@@ -78,21 +78,117 @@ inline bool sameAuthored(const NorthlightLocalLights::Light& a,const NorthlightL
     for(unsigned k=0;k<3;++k)if(!std::isfinite(a.position[k])||!std::isfinite(b.position[k])||std::fabs(a.position[k]-b.position[k])>.005f||!close(a.diffuse[k],b.diffuse[k],.0001f))return false;
     return close(a.attenuationStart,b.attenuationStart,.0001f)&&close(a.attenuationEnd,b.attenuationEnd,.0001f);
 }
-template<class Binding> inline void ownExtraBank(bool terrain,float* bank,const float* inverseView,const float* camera,const Binding* bindings,unsigned bindingCount){
+// One immutable binding generation. A slot within .005 of a source can only
+// occupy its own 1/32-unit X cell or a neighbour. Hash collisions only add
+// exact tests. Never discard an ambiguity witness, even one with zero gain.
+class BindingIndex {
+    static constexpr unsigned Capacity=320,Cells=256;
+    std::array<std::uint16_t,Cells> heads_;
+    std::array<std::uint16_t,Capacity> next_;
+    unsigned size_=0;
+    static bool usable(float x){return std::fabs(x)<1048576.f;}
+    static unsigned cell(float x){return unsigned(int(x*32.f))&(Cells-1);}
+public:
+    template<class Binding> void rebuild(const Binding* bindings,unsigned count){
+        size_=0;
+        if(!bindings||count<12||count>Capacity)return;
+        heads_.fill(0);
+        for(unsigned n=count;n>0;--n){
+            const auto& b=bindings[n-1];
+            if(!b.authored&&!b.native)continue;
+            const float x=b.authored?b.authored->position[0]:b.native->position[0];
+            if(!usable(x))return;
+            auto& head=heads_[cell(x)];
+            next_[n-1]=head;head=std::uint16_t(n);
+        }
+        size_=count;
+    }
+    template<class Matches> static int unique(const BindingIndex* index,unsigned count,float x,Matches matches){
+        int found=-1;
+        const auto visit=[&](unsigned i){
+            if(!matches(i))return true;
+            if(found>=0)return false;
+            found=int(i);return true;
+        };
+        if(index&&index->size_&&index->size_==count&&usable(x)){
+            const auto first=cell(x)-1;
+            for(unsigned j=0;j<3;++j)
+                for(auto n=index->heads_[(first+j)&(Cells-1)];n;n=index->next_[n-1])
+                    if(!visit(n-1))return -2;
+        }else for(unsigned i=0;i<count;++i)if(!visit(i))return -2;
+        return found;
+    }
+};
+template<class Binding> inline void ownExtraBank(bool terrain,float* bank,const float* inverseView,const float* camera,const Binding* bindings,unsigned bindingCount,const BindingIndex* index=nullptr){
     if(!bank||!inverseView||!camera||(!bindings&&bindingCount))return;
         for(unsigned slot=0;slot<(terrain?5u:4u);++slot){
             NorthlightEquipmentLights::Native value;bool valid=true;
             if(terrain){for(unsigned k=0;k<3;++k){value.position[k]=inverseView[12+k]+bank[12*slot+k];value.color[k]=bank[12*slot+4+k];value.attenuation[k]=bank[12*slot+8+k];
                     valid=valid&&std::isfinite(value.position[k])&&std::isfinite(value.color[k])&&value.color[k]>=0&&std::isfinite(value.attenuation[k])&&value.attenuation[k]>=0;}}
             else valid=NorthlightEquipmentLights::Detail::decodeSlot(bank,slot,inverseView,camera,value);
-            if(!valid)continue;int match=-1;
-            for(unsigned i=0;i<bindingCount;++i){const auto& binding=bindings[i];
-                if(!(binding.ownerGain>0&&binding.ownerGain<=1))continue;
-                if(binding.authored?!NorthlightNativeDirect::authoredSlot(*binding.authored,value):!binding.native||!NorthlightNativeDirect::same(value,*binding.native))continue;
-                if(match>=0){match=-2;break;}match=int(i);}
+            if(!valid)continue;
+            const int match=BindingIndex::unique(index,bindingCount,value.position[0],[&](unsigned i){
+                const auto& binding=bindings[i];
+                if(!(binding.ownerGain>0&&binding.ownerGain<=1))return false;
+                return binding.authored?authoredSlot(*binding.authored,value):binding.native&&same(value,*binding.native);
+            });
             if(match>=0)for(unsigned k=0;k<3;++k)bank[(terrain?12*slot+4:4*slot)+k]*=1-bindings[unsigned(match)].ownerGain;
         }
 }
+// Slot ownership is fixed until the next binding rebuild. Extra slots only
+// consider positive gains. The base bank still needs all ambiguity witnesses.
+template<std::size_t Capacity> class ExtraOwners {
+    struct Owner {
+        const NorthlightNativeLights::Point* native;
+        const NorthlightLocalLights::Light* authored;
+        float ownerGain;
+    };
+    std::array<Owner,Capacity> owners_{};
+    BindingIndex index_;
+    unsigned count_=0,words_=0;
+    float view_[16]{},camera_[3]{},input_[60]{},output_[60]{};
+public:
+    void reset(){count_=words_=0;}
+    bool active()const{return count_!=0;}
+    template<class Binding> void rebuild(const std::array<Binding,Capacity>& bindings,unsigned count){
+        reset();
+        for(unsigned i=0;i<count;++i){
+            const auto& b=bindings[i];
+            if(b.ownerGain>0&&b.ownerGain<=1)owners_[count_++]={b.native,b.authored,b.ownerGain};
+        }
+        index_.rebuild(owners_.data(),count_);
+    }
+private:
+    bool modelUnchanged_=false;
+    void resolve(bool terrain,const float* bank,const float* view,const float* camera){
+        // The model test and the draw share this result. A rebuild clears
+        // words_, and changes to any input invalidate both decisions.
+        const unsigned words=terrain?60:44;
+        const auto bytes=words*sizeof(float);
+        if(words_==words&&!NorthlightMem::compare(input_,bank,bytes)&&
+           !NorthlightMem::compare(view_,view,sizeof view_)&&!NorthlightMem::compare(camera_,camera,sizeof camera_))return;
+        std::memcpy(input_,bank,bytes);
+        std::memcpy(view_,view,sizeof view_);
+        std::memcpy(camera_,camera,sizeof camera_);
+        std::memcpy(output_,bank,bytes);
+        ownExtraBank(terrain,output_,view,camera,owners_.data(),count_,&index_);
+        // Only c236..239 can change in a model bank.
+        modelUnchanged_=!terrain&&!NorthlightMem::compare(input_,output_,16*sizeof(float));
+        words_=words;
+    }
+public:
+    bool preservesModel(const float* bank,const float* view,const float* camera){
+        if(!bank||!view||!camera)return false;
+        if(!active())return true;
+        resolve(false,bank,view,camera);
+        return modelUnchanged_;
+    }
+    void apply(bool terrain,float* bank,const float* view,const float* camera){
+        if(!active()||!bank||!view||!camera)return;
+        resolve(terrain,bank,view,camera);
+        std::memcpy(bank,output_,words_*sizeof(float));
+    }
+};
 inline bool uniqueAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native* values,const bool* valid,unsigned count,unsigned slot){
     if(count>4||slot>=count||!valid[slot]||!authoredSlot(light,values[slot]))return false;
     for(unsigned i=0;i<count;++i)if(i!=slot&&valid[i]&&authoredSlot(light,values[i]))return false;
@@ -100,18 +196,21 @@ inline bool uniqueAuthoredSlot(const NorthlightLocalLights::Light& light,const N
 }
 // Pure counterpart of the receiver's slot-by-slot binding search. Indices
 // keep ambiguity distinct from absence without retaining external pointers.
-template<class Binding> inline std::array<int,4> matchDecoded(const NorthlightEquipmentLights::Native* values,const bool* valid,unsigned count,const Binding* bindings,unsigned bindingCount){
+template<class Binding> inline std::array<int,4> matchDecoded(const NorthlightEquipmentLights::Native* values,const bool* valid,unsigned count,const Binding* bindings,unsigned bindingCount,const BindingIndex* index=nullptr){
     std::array<int,4> result{{-1,-1,-1,-1}};
     if(!values||!valid||count>4||(!bindings&&bindingCount))return result;
-    for(unsigned slot=0;slot<count;++slot)if(valid[slot])for(unsigned i=0;i<bindingCount;++i){const auto& candidate=bindings[i];
-        if(candidate.authored?!uniqueAuthoredSlot(*candidate.authored,values,valid,count,slot):!candidate.native||!same(values[slot],*candidate.native))continue;
-        if(result[slot]>=0){result[slot]=-2;break;}result[slot]=int(i);
+    for(unsigned slot=0;slot<count;++slot)if(valid[slot]){
+        result[slot]=BindingIndex::unique(index,bindingCount,values[slot].position[0],[&](unsigned i){
+            const auto& b=bindings[i];
+            return b.authored?uniqueAuthoredSlot(*b.authored,values,valid,count,slot):b.native&&same(values[slot],*b.native);
+        });
     }
     return result;
 }
 struct BankMatch {
     NorthlightEquipmentLights::Native values[4]{};bool valid[4]{};
     std::array<int,4> bindings{{-1,-1,-1,-1}};
+    unsigned matchedMask=0;
 };
 template<class Binding> inline unsigned ownedBank(const float* bank,unsigned count,const BankMatch& match,const Binding* bindings,float* rgb){
     std::copy_n(bank,16,rgb);unsigned mask=0;
@@ -136,6 +235,7 @@ class BankMemo {
         }
     };
     std::array<Entry,Capacity> entries_;
+    BindingIndex index_;
     BankMatch invalid_;
     float view_[16]{},camera_[3]{};
     unsigned last_=Capacity,bindingCount_=0;
@@ -157,6 +257,7 @@ public:
         if(last_==Capacity){
             std::memcpy(view_,view,sizeof view_);std::memcpy(camera_,camera,sizeof camera_);
             bindingCount_=bindingCount;bindingIdentity_=bindings;
+            index_.rebuild(bindings,bindingCount);
         }else if(entries_[last_].matches(bank,count)){
             hit=true;
             return entries_[last_].result;
@@ -175,7 +276,8 @@ public:
         if(!hit){
             entry.count=count;std::memcpy(entry.bank,bank,sizeof entry.bank);entry.result={};
             NorthlightEquipmentLights::decodeBank(bank,count,view,camera,entry.result.values,entry.result.valid);
-            entry.result.bindings=matchDecoded(entry.result.values,entry.result.valid,count,bindings,bindingCount);
+            entry.result.bindings=matchDecoded(entry.result.values,entry.result.valid,count,bindings,bindingCount,&index_);
+            for(unsigned i=0;i<count;++i)if(entry.result.bindings[i]>=0)entry.result.matchedMask|=1u<<i;
         }
         return entry.result;
     }

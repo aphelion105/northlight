@@ -126,6 +126,12 @@ def verify_installer(path):
         check(problems, bp.check_dll(dll, machine) == info['dll_version'], 'renderer machine or version')
     except (SystemExit, struct.error) as error:
         problems.append(str(error))
+    catalog = bp.SHADOW_BUILDS.name
+    if x64:
+        check(problems, catalog in payload and files.get('payload/' + catalog) == bp.SHADOW_BUILDS.read_bytes(),
+              'missing or stale x64 shadow build catalog')
+    else:
+        check(problems, catalog not in payload, 'unexpected x64 catalog in 32-bit payload')
     try:
         asset_name = bp.build_renderer_assets.FILENAME
         asset_identity = bp.build_renderer_assets.verify_pair(dll, files.get('payload/' + asset_name, b''))

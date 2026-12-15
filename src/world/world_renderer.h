@@ -66,6 +66,7 @@
 #include "particle_uploads.h"
 #include "equipment_light_proof.h"
 #include "native_direct_ownership.h"
+#include "passive_model_lights.h"
 #include "native_point_submit.h"
 #include "native_local_light_renderer.h"
 #include "local_light_scissor.h"
@@ -147,6 +148,7 @@
 #include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
+#include "crowd_shadow_choice.h"
 #include "sun_hue.h"
 #include "replay_constant_ranges.h"
 #include "replay_pose_groups.h"
@@ -172,6 +174,9 @@
 #include "point_opaque_face_cache.h"
 #include "point_mixed_face_cache.h"
 #include "shadow_palette_pass.h"
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#include "m2_shadow_page.h"
+#endif
 #include "gpu_scene.h"
 #include "world_replay_buffers.h"
 #include "live_terrain_indices.h"
@@ -667,7 +672,7 @@ private:
     void* nativeSamplerContext=nullptr;bool(*nativeSamplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
     NorthlightNativeLights::Snapshot nativeDirectScene;unsigned nativeDirectFrame=~0u;
     NorthlightNativePointSubmit nativePointSubmit;
-    bool nativeExtraRequested=false,nativeExtraOwners=false;
+    bool nativeExtraRequested=false,nativeFullModel=false,nativeCrowdLayers=false;
     struct NativeDirectBinding {
         const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;NorthlightNativeLocalDraw light;
         NorthlightNativeLights::Point observed{};bool drawWitness=false;
@@ -676,7 +681,10 @@ private:
         const bool *ready=nullptr,*usable=nullptr;const float* gain=nullptr;const uint32_t* updated=nullptr;const std::string* map=nullptr;uint64_t sourceId=0;float ownerGain=0;
     };
     std::array<NativeDirectBinding,NorthlightPointShadow::MaxLights+NorthlightLocalLightSelection::Slots> nativeDirectBindings{};unsigned nativeDirectBindingCount=0;
+    NorthlightNativeDirect::ExtraOwners<std::tuple_size<decltype(nativeDirectBindings)>::value> nativeExtraOwners;
     NorthlightNativeDirect::BankMemo nativeDirectBankMemo;unsigned nativeDirectBankHits=0,nativeDirectBankMisses=0;
+    NorthlightNativeDirect::PassiveModel passiveModel;
+    bool nativeHasCubeBindings=false;
     std::string nativeDirectMap;float nativeDirectView[16]{};uint64_t nativeDirectStamp=0,nativeCubeRevision=0,nativeDirectCubeRevision=~uint64_t(0);unsigned nativeDirectSceneCount=0;const void *nativeDirectSnapshot=nullptr,*nativeDirectWorld=nullptr;
     unsigned nativeDirectMatched=0,nativeDirectMultiple=0,nativeDirectMissingCube=0,nativeDirectSlots=0,nativeDirectTraces=0;
     unsigned nativeObservedOwnedSlots=0;
@@ -887,6 +895,8 @@ private:
     NorthlightStreaming::RetirementBacklog retirementBacklog; /* render thread only */
     NorthlightVertexDeclarations::Cache declarationCache;
     NorthlightReplayBounds::Cache replayBoundsCache;
+    std::unique_ptr<NorthlightCrowdShadow::Prediction> crowdBounds;
+    std::unique_ptr<NorthlightCrowdShadow::Choice> crowdChoice;
     NorthlightReplayMetadata::Cache<NorthlightReplayBounds::Prepared,IDirect3DVertexShader9,IDirect3DVertexDeclaration9> replayBoundsMetadata;
     std::unordered_set<IDirect3DVertexShader9*> terrainShaders;
     // Live terrain has float positions and zero UVs; its shadow shaders never read a normal.
@@ -910,6 +920,9 @@ private:
     struct Replay {
         IDirect3DVertexShader9* shader=nullptr,*originalShader=nullptr;
         NorthlightReplayBounds::Bounds pointBounds,materialViewBounds;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        NorthlightReplayBounds::SkinEnvelope::ReplayView replayView;
+#endif
         NorthlightReplayBounds::WorkInfo boundsWork; // scheduling hint; cleared every frame, never an identity proof
         std::shared_ptr<const NorthlightReplayBounds::Prepared> boundsPrepared;
         IDirect3DVertexDeclaration9* decl=nullptr;
@@ -1470,12 +1483,11 @@ private:
             uploadedSerial=0;
             releaseShadowTransitions();releaseNearEnvironment();
             releasePointGPU(true);flashShadows.reset();
-            if(memoryPressure){
-                // The expired region has no terrain or replay consumers. Use
-                // their address space for the replacement's immutable pages.
-                expireGeometryScratch();
-                reclaimInactiveCasters(true);
-            }
+            // A caster pinned by the old continent cannot be used by the
+            // incoming one. Start its asynchronous retirement now, before
+            // a failed upload would put the next attempt into backoff.
+            if(memoryPressure)expireGeometryScratch();
+            if(mapChanged||memoryPressure)reclaimInactiveCasters(true);
         }
         invalidateShadowCache();fogScreen.invalidateHistory();history.invalidate();
         workerMemoryTrim.store(true,std::memory_order_relaxed);
@@ -1758,6 +1770,7 @@ public:
     ~WorldRenderer(){prepareWorker.join(); /* 0.3.179: first: an abandoned worker may still be inside a record */
         stopWorker();if(updateProfile)updateProfile->reset("shutdown");std::atomic_store(&gpuScene->workerPreparation,std::shared_ptr<void>{});releaseGPU();for(auto& p:captureShaders)drop(p.second.replacement);}
     void actorSettingsChanged(){
+        if(crowdChoice)crowdChoice->cancel(replayJobs_);
         // Actor controls change dynamic caster coverage, not the shared scene,
         // static maps, GI, terrain/replay buffers or world/fog shader programs.
         actorMaps.settingsChanged();
@@ -1800,6 +1813,8 @@ public:
         screenResourceRetry=false;
         NorthlightMemoryProfile::store().invalidateGpu();resourceMemoryProfileAt=0;
         materialPixelAudit.reset();replayBoundsAbandon();releaseReplayProbe();
+        crowdChoice.reset();
+        if(crowdBounds)crowdBounds->reset();
 
         // Drain workers before invalidating the replay inputs they can read.
         staticCasters.settle();
@@ -1877,22 +1892,20 @@ public:
     }
     bool northlightShadowsRequested()const{return effects.shadows&&quality.shadowProvider;}
     bool directionalShadowWork()const{return northlightShadowsRequested()&&(menuDomain||nativeShadowAvailable);}
-    // A zone skybox can retain a strong painted key between sunset and moonrise.
+    // Both the native sky and a zone skybox can retain a painted key at twilight.
     // Shadow that existing key in the vacant surface pass. Keep the orbit, GI
     // request, fog glow and daylight controls at their actual (dark) values.
     void resolveSkyboxFill(){
         skyboxFillWeight=0;
         if(menuDomain||!directionalShadowWork()||!quality.celestialEffects||!celestialValid||
            sourceWeights[0]>0||sourceWeights[1]>0)return;
-        // The AMD64 clock has no billboard coverage. Require a resolved
-        // imported sky and a valid native key instead of guessing coverage.
-        const float coverage=celestial.clockOnly?(celestialSkyPalette()?1.f:0.f):celestial.skyboxCover;
-        if(!(coverage>0))return;
+        // Sky availability is independent of the selected artwork.
+        const float weight=NorthlightCelestial::surfaceKeyWeight(celestial,skyEnvironment.skyValid);
+        if(!(weight>0))return;
         const V key=vec(context.direct),dir=vec(context.lightDirection);
         const float length2=NorthlightGI::dot(dir,dir),energy=NorthlightGI::dot(key,key);
         if(!(dir.z>0&&length2>.5f&&length2<1.5f&&energy>1e-10f&&std::isfinite(energy)))return;
-        skyboxFillWeight=std::min(coverage,1.f)*NorthlightCelestial::belowHorizonFade(celestial);
-        if(!(skyboxFillWeight>0))return;
+        skyboxFillWeight=weight;
         rawSourceDirections[0]=dir*(1.f/std::sqrt(length2));
         sourceDirections[0]=NorthlightWorldMath::quantizeDirection(rawSourceDirections[0],float(quality.shadowDirectionSteps));
         sourceColors[0]=key*(.5f*skyboxFillWeight);
@@ -2026,6 +2039,7 @@ public:
             else if(DWORD(tick-lockMeterTick)>=2000){lockMeterTick=tick;logLockMeter();}}
         prepareQuiesce();prepareEndFrame(); /* 0.3.177: before the replays are recycled */
         replayBoundsAbandon(); /* render() joined it; packets are recycled below */
+        if(crowdBounds)crowdBounds->cancel();
         paletteFrameValid=false;staticPivotReady=false;rigidMemory.clearDrawn(); /* 0.3.173: drawn marks are per capture frame */
         if(!valid||failed||workerFault())stateBlocks.clear();
         /* 0.3.149 RenderProfile lines: after every measured span of the frame */
@@ -2184,6 +2198,12 @@ public:
             [&](auto* surface){inventory.surface(surface,ShadowMaps);});
         pointMixedFaces.visitTextures([&](auto* texture){inventory.texture(texture,ShadowMaps);});
         inventory.buffer(shadowPalette.buffer(),ShadowMaps,D3DVERTEXBUFFER_DESC{});
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        m2Pages.buffers([&](auto* vb,auto* ib){
+            inventory.buffer(vb,ShadowMaps,D3DVERTEXBUFFER_DESC{});
+            inventory.buffer(ib,ShadowMaps,D3DINDEXBUFFER_DESC{});
+        });
+#endif
         shadowReplayIndices.buffers([&](auto* buffer){inventory.buffer(buffer,ShadowMaps,D3DINDEXBUFFER_DESC{});});
         flashShadows.visitTextures([&](auto* texture){inventory.texture(texture,ShadowMaps);});
         for(auto* texture:{screenLighting.raw().texture,fogScreen.raw().texture,fogScreen.scratch().texture,composite.scratchTexture(),screenLighting.baseline().texture,worldNormals.texture(),fogScreen.history().texture,screenLighting.prelit().texture})inventory.texture(texture,PostTargets);
@@ -2358,6 +2378,10 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
+    void configureCrowdDraws(){
+        nativeCrowdLayers=true;
+        crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
+    }
     void configureNativeX86Uploads(){
         if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))replaySnapshots.enableTrackedIndexReuse();
         terrainBoundsCache.enableBoundsReuse();
@@ -2367,6 +2391,7 @@ public:
         retainSceneTargets=true;
     }
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
+    void setPointCopyClearEnabled(bool enabled){pointCopyClear=enabled;}
     void setNativeTemporalRemoval(){history.permitNativeRemoval();}
     void setStaggerColdCaptures(bool enabled){staggerColdCaptures=enabled;}
     bool modelNormalsSampleGrid=false;
@@ -2694,10 +2719,10 @@ public:
             if(token&0x80000000u)++nativeDiagnosticWmoImages;}}catch(...){}
         const HRESULT result=submit();if(nativeDiagnosticCapture)nativeDiagnosticCapture->nativeAfter(token,0,result,terrain?"native-terrain-without-proven-point-bank":"native-wmo-without-proven-point-bank");return result;
     }
-    void requestNativeExtra(bool value){nativeExtraRequested=value;}
-    bool ownsNativeExtra()const{return nativePointSubmit.ownsExtra()&&nativeExtraOwners;}
+    void requestNativeExtra(bool value,bool fullModel){nativeExtraRequested=value;nativeFullModel=fullModel;}
+    bool ownsNativeExtra()const{return nativePointSubmit.ownsExtra()&&nativeExtraOwners.active();}
     void nativeExtraRgb(bool terrain,float* bank){
-        if(nativePointSubmit.ownsExtra())NorthlightNativeDirect::ownExtraBank(terrain,bank,context.inverseView,context.camera,nativeDirectBindings.data(),nativeDirectBindingCount);
+        if(nativePointSubmit.ownsExtra())nativeExtraOwners.apply(terrain,bank,context.inverseView,context.camera);
     }
     using NativeLightDraw=HRESULT(*)(void*,const NorthlightEffectCoverage::NativePixel*,IDirect3DPixelShader9*);
     using NativeLightPaint=HRESULT(*)(void*,void*,NativeLightDraw);
@@ -2727,10 +2752,11 @@ public:
         const unsigned sceneCount=snapshot?snapshot->nativeLights.count:0;
         if(nativeDirectFrame!=rendererFrame||nativeDirectMap!=active->map||nativeDirectStamp!=stamp||nativeDirectSceneCount!=sceneCount||nativeDirectSnapshot!=snapshot||nativeDirectWorld!=active.get()||nativeDirectCubeRevision!=nativeCubeRevision||std::memcmp(nativeDirectView,context.inverseView,64)){
             nativeDirectBankMemo.reset();
+            passiveModel.reset();
             try{nativeDirectMap=active->map;}catch(const std::bad_alloc&){return submit();}
             nativeDirectFrame=rendererFrame;nativeDirectStamp=stamp;nativeDirectSceneCount=sceneCount;nativeDirectSnapshot=snapshot;nativeDirectWorld=active.get();std::memcpy(nativeDirectView,context.inverseView,64);
             nativeDirectCubeRevision=nativeCubeRevision;
-            if(menuDomain)nativeDirectScene=menuLights;else NorthlightNativeLights::frame(active->map.c_str(),context.camera,nativeDirectScene);nativeDirectBindingCount=0;nativeExtraOwners=false;
+            if(menuDomain)nativeDirectScene=menuLights;else NorthlightNativeLights::frame(active->map.c_str(),context.camera,nativeDirectScene);nativeDirectBindingCount=0;nativeExtraOwners.reset();
             if(!NorthlightNativeLights::wellFormed(nativeDirectScene))nativeDirectScene.clear();
             if(quality.pointShadows)for(const auto& candidate:pointTargets.slots()){
                 if(!candidate.cube||!candidate.ready||!candidate.schedule.usable||candidate.map!=active->map)continue;
@@ -2779,10 +2805,26 @@ public:
                 for(unsigned j=0;j<nativeDirectBindingCount;++j)if(nativeDirectBindings[j].sourceId==selected.sourceId||nativeDirectBindings[j].native==native){binding=&nativeDirectBindings[j];break;}
                 if(!binding){binding=&nativeDirectBindings[nativeDirectBindingCount++];*binding={};binding->sourceId=selected.sourceId;
                     if(drawWitness){binding->observed=observed;binding->native=&binding->observed;binding->drawWitness=true;}else binding->native=native;}
-                binding->ownerGain=gain;nativeExtraOwners=true;
+                binding->ownerGain=gain;
             }
+            nativeExtraOwners.rebuild(nativeDirectBindings,nativeDirectBindingCount);
+            nativeHasCubeBindings=false;
+            for(unsigned i=0;i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].light.cube){nativeHasCubeBindings=true;break;}
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
+        const bool fullModel=nativeCrowdLayers&&(!nativeExtraRequested||nativeFullModel)&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+            !prepared&&!pom&&!displacement&&!coverage&&!nativePointSubmit.ownsExtra();
+        if(fullModel&&mirror&&mirror->active()&&mirror->heldByThisThread()&&
+           passiveModel.matches(mirror->constantEpoch,shader->second,context.camera,nativeExtraRequested)){
+            nativeDirectSlots+=shader->second;
+            return submit();
+        }
+        // A non-terrain receiver without Z writes cannot own any light
+        // bank. A live cube can still affect its pixels.
+        if(nativeCrowdLayers&&!nativeHasCubeBindings&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+           !prepared&&!pom&&!displacement&&!nativePointSubmit.ownsExtra()&&mirror&&mirror->active()&&
+           mirror->heldByThisThread()&&mirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&!mirror->renderStates[D3DRS_ZWRITEENABLE])
+            return submit();
         const bool cached=terrainReceiver?NorthlightEquipmentLights::cachedTerrainBank(mirror):NorthlightEquipmentLights::cachedBank(mirror);NorthlightDrawSnapshot::Ref<IDirect3DSurface9> depth;
         if(!mainDepth||(cached?mirror->depth!=mainDepth:FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=mainDepth))return submit();
         float projectionBank[16],lightBank[44];const float* q=cached?mirror->vsFloat[terrainReceiver?4:2]:projectionBank;
@@ -2800,10 +2842,20 @@ public:
         bool bankHit=false;const auto& bankMatch=nativeDirectBankMemo.resolve(bank,shader->second,context.inverseView,context.camera,nativeDirectBindings.data(),nativeDirectBindingCount,bankHit);
         if(nativeTelemetry){if(bankHit)++nativeDirectBankHits;else ++nativeDirectBankMisses;}
         const auto& nativeValues=bankMatch.values;const auto& nativeValid=bankMatch.valid;const auto& nativeBindings=bankMatch.bindings;
+        // With no base match there is no cube or RGB change in c17..20.
+        // Only an unrestricted model bank can be tested before slot masking.
+        // Keep private materials, diagnostic counters and nested owners intact.
+        if(!bankMatch.matchedMask&&cached&&fullModel){
+            const auto* extra=nativeExtraRequested?mirror->borrowKnownVertexFloats(236,11):nullptr;
+            if(!nativeExtraRequested||(extra&&nativeExtraOwners.preservesModel(extra[0],context.inverseView,context.camera))){
+                passiveModel.record(mirror->constantEpoch,shader->second,context.camera,nativeExtraRequested);
+                return submit();
+            }
+        }
         float ownedRGB[16],originalRGB[16];unsigned ownerMask=0;
         const auto owner=nativePointOwners.find(sourceVS);
         const bool canOwn=!privateMismatch&&(!prepared||pom||displacement)&&owner!=nativePointOwners.end()&&owner->second;
-        const unsigned candidateMask=canOwn||gpuNormalDiagnosticRequested?NorthlightNativeDirect::ownedBank(bank,shader->second,bankMatch,nativeDirectBindings.data(),ownedRGB):0;
+        const unsigned candidateMask=(canOwn&&bankMatch.matchedMask)||gpuNormalDiagnosticRequested?NorthlightNativeDirect::ownedBank(bank,shader->second,bankMatch,nativeDirectBindings.data(),ownedRGB):0;
         bool extraCanOwn=false;
         if(canOwn&&(candidateMask||nativeExtraRequested)){
             if(!ps&&SUCCEEDED(d->GetPixelShader(psOwner.out())))ps=psOwner.p;
@@ -2826,6 +2878,10 @@ public:
             terrainReceiver?terrainOriginal:originalRGB,terrainReceiver?terrainOwned:ownedRGB};
         const auto ownedSubmit=[&]{return nativePointSubmit.draw(d,submitBank,extraCanOwn,failed,submit);};
         for(unsigned k=0;k<4;++k)if((ownerMask&(1u<<k))&&nativeDirectBindings[unsigned(nativeBindings[k])].drawWitness)++nativeObservedOwnedSlots;
+        // RGB ownership (including extra slots) still applies without a cube.
+        // A missing binding cannot become usable until the next rebuild.
+        if(!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+           (!nativeHasCubeBindings||!(bankMatch.matchedMask&~ownerMask)))return ownedSubmit();
         if(gpuNormalDiagnosticRequested&&candidateMask)for(unsigned slot=0;slot<shader->second;++slot)if(candidateMask&(1u<<slot)){
             captureFocus=true;captureSources[capturedSources++]=nativeDirectBindings[unsigned(nativeBindings[slot])].sourceId;
         }
@@ -3500,8 +3556,12 @@ public:
             CaptureShader metadata;metadata.replacement=replacement.p;metadata.projectionKind=kind;metadata.color0W=info.color0W;metadata.detailDoodad=detail;
             metadata.wmo=wmoShaders.count(shader)!=0;
             metadata.usage=NorthlightShaderConstants::analyze(words.data(),words.size(),kind);
-            if(metadata.usage.relativeFloat)
-                metadata.usage.weightedFloats=NorthlightShaderConstants::analyze(submitted->data(),submitted->size(),kind).weightedFloats;
+            if(metadata.usage.relativeFloat){
+                const auto replayUsage=NorthlightShaderConstants::analyze(submitted->data(),submitted->size(),kind);
+                metadata.usage.weightedFloats=replayUsage.weightedFloats;
+                metadata.usage.pageMask=replayUsage.pageMask;
+                metadata.usage.pageBones=replayUsage.pageBones;
+            }
             metadata.fog=NorthlightSpellFog::vsFogProven(words.data(),words.size());
             NorthlightActorDeformation::Program program;
             if(NorthlightActorDeformation::compile(words.data(),words.size(),program,false,kind)){
@@ -3540,6 +3600,15 @@ public:
         appendTerrain(std::make_shared<const NorthlightTerrainCapture::MeshSnapshot>(std::move(snapshot)));
     }
     bool terrainShader(IDirect3DVertexShader9* shader){return lookupShader(shader).terrain;}
+#ifndef NORTHLIGHT_REPLAY_STAND
+    // Called after equipment observation. Blending rejects ordinary casters,
+    // but grass, remembered rigid props and diagnostics have earlier consumers.
+    bool blendedCaptureEmpty(IDirect3DVertexShader9* shader,UINT primitives){
+        const auto& meta=lookupShader(shader);
+        return !meta.terrain&&(!meta.capture||(!meta.capture->detailDoodad&&!shadowFate.active()&&
+            (rigidDrawKeys.empty()||!rigidDrawKeys.contains(shader,primitives))));
+    }
+#endif
     void capture(D3DPRIMITIVETYPE type,INT base,UINT min,UINT vertexTotal,UINT start,UINT count,bool indexed,IDirect3DVertexShader9* current,bool selfCheck,bool sample,NorthlightCaptureMetadata::PositionBounds* positions=nullptr,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* captured=nullptr,IDirect3DVertexDeclaration9* capturedDeclaration=nullptr,const NorthlightPoseBounds::Handoff* pose=nullptr,const NorthlightConstantEpoch::BankHandoff* bank=nullptr){
         if(positions)positions->known=false;
         constantSelfCheck=selfCheck;sample=sample&&NorthlightDiagnostics::enabled();
@@ -4163,6 +4232,22 @@ public:
             captureShortfall=true;return;
         }
         p->materialViewBounds={};
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        p->replayView.reset();
+        if(kind==2&&pose&&pose->replay.ready()&&borrowSource&&p->shared&&*capturedSource){
+            auto& probe=NorthlightPoseBounds::probe;++probe.received;
+            const auto& mesh=**capturedSource;
+            // Independently retained snapshots need the full tracked key,
+            // including resource revisions, declaration and draw ranges.
+            const bool same=p->shared==*capturedSource||
+                (mesh.vertexCount==p->shared->vertexCount&&NorthlightSourceIdentity::same(mesh.sourceIdentity,p->shared->sourceIdentity));
+            const bool exact=pose->matches(&mesh,current,p->decl,p->constantStamp);
+            probe.same+=same;probe.stamp+=exact;
+            if(same&&exact&&constantEpochSource.attached()&&constantEpochSource.mirror->heldByThisThread()&&d->GetNPatchMode()==0){
+                p->replayView=pose->replay;++probe.accepted;
+            }
+        }
+#endif
         if(kind==2&&pose&&pose->bounds.valid&&borrowSource&&p->shared&&p->shared==*capturedSource&&
            constantEpochSource.attached()&&constantEpochSource.mirror->heldByThisThread()&&
            pose->matches(p->shared.get(),current,p->decl,p->constantStamp)&&d->GetNPatchMode()==0)
@@ -4208,8 +4293,109 @@ public:
         const auto handoffStart=timedHandoff?prepareMeter.start():std::chrono::steady_clock::time_point{};
         if(handoff)prepareFill(*p,metadata); /* 0.3.177: the stable selection's inputs */
         replays.emplace_back(p.release());preparePublish();if(timedHandoff)prepareMeter.stop(handoffStart);if(detailed)++capturePhaseAccepted;
+#ifndef NORTHLIGHT_REPLAY_STAND
+        if(crowdBounds&&crowdBounds->ready(replays.size())&&!captureSampled&&!shadowSelectionDone&&
+           !menuDomain&&!lastRenderDebug&&jobsOn()&&!memoryPressure&&!replayBoundsWorker.pending()){
+            // The prepare worker owns its caches until this join. A later
+            // capture forces prepareStable's normal alignment check and resync.
+            prepareJoin();
+            replayBoundsBegin();
+            replayBoundsKick(crowdBounds.get());
+            if(replayBoundsWorker.pending()){
+                crowdBounds->issued(context.inverseView);
+                if(prepareOutputsReady&&actorShadowOriginValid&&selectionTuning().stableIdentity&&
+                   effectiveActorShadowRadius()){
+                    if(!crowdChoice)crowdChoice.reset(new(std::nothrow) NorthlightCrowdShadow::Choice);
+                    if(crowdChoice)crowdChoice->start(replayJobs_,prepareFrameSerial,replays.size(),prepareWorker.outputs(),
+                        prepareCount,actorShadowHistory,size_t(actorShadowBudgetMiB)*1048576,
+                        float(effectiveActorShadowRadius()),context.camera,actorShadowOrigin);
+                }
+            }
+        }
+#endif
     }
 
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    size_t crowdCaptureCount()const{return replays.size();}
+    bool crowdPoseAccepted()const{return !replays.empty()&&replays.back()->materialViewBounds.valid;}
+    unsigned takeCrowdSeeded(){const auto n=crowdSeeded;crowdSeeded=0;return n;}
+#ifndef _WIN64
+    NorthlightReplayBoundsJob::PoseStats poseStats;
+    void reportPoseTrial(unsigned frame){
+        const auto mode=NorthlightM2Pages::requested();
+        if(mode!=NorthlightM2Pages::Mode::Off){
+            const auto& s=m2Pages.stats;
+            logf("M2_PAGE frame=%u active=%u packets=%u draws=%u planned=%u verified=%u batched=%u pages=%u hits=%u uploads=%u errors=%u weighted=%u skinReads=%u skinScans=%u",
+                frame,unsigned(NorthlightM2Pages::active(mode,frame)),s.packets,s.draws,s.planned,s.verified,s.batched,s.pages,s.hits,s.uploads,s.errors,s.weighted,s.skinReads,s.skinScans);
+            m2Pages.next();
+        }
+        if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;
+        auto& probe=NorthlightPoseBounds::probe;
+        logf("M2_POSE frame=%u active=%u offered=%u compared=%u unknown=%u conflicts=%u reused=%u failed=%u recovered=%u checked=%u skin=%u computed=%u published=%u received=%u same=%u stamp=%u accepted=%u",
+             frame,unsigned(NorthlightPoseBounds::reuse(frame)),poseStats.offered,poseStats.compared,
+             poseStats.unknown,poseStats.conflicts,poseStats.reused,poseStats.failed,poseStats.recovered,
+             probe.checked,probe.skin,probe.computed,probe.published,probe.received,probe.same,probe.stamp,probe.accepted);
+        poseStats={};probe={};
+    }
+#endif
+    template<class Metadata,class Source,class Identity> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
+                            NorthlightReplayBounds::Budget& budget,NorthlightReplayBounds::Bounds& view,
+                            bool captured,NorthlightDrawSnapshot::Frame& resident,const NorthlightDrawSnapshot::Draw& draw,
+                            Source* reuse,Identity* id){
+        const auto it=actorPrograms.find(vs);
+        if(it==actorPrograms.end()||!it->second->skinned||d->GetNPatchMode()!=0)return false;
+        const auto* meta=lookupShader(vs).capture;
+        if(!meta||meta->projectionKind!=2)return false;
+        NorthlightDrawSnapshot::Ref<IDirect3DVertexDeclaration9> held;
+        IDirect3DVertexDeclaration9* declaration=nullptr;
+        std::shared_ptr<const NorthlightDrawSnapshot::Mesh> mesh;
+        const float* constants=nullptr;
+        float bank[1024];
+        if(captured){
+            const auto& packet=*replays.back();
+            if(packet.originalShader!=vs||!packet.shadowSkinned||!packet.shared||!packet.constantBank)return false;
+            declaration=packet.decl;mesh=packet.shared;constants=packet.constants;
+        }else{
+            // Resident-only reads reject untracked buffers and misses before
+            // either the vertex buffer or the index buffer can be locked.
+            const auto* mirror=constantEpochSource.mirror;
+            if(mirror&&mirror->knownIndexedStreamZero(vs,mirror->declaration)&&mirror->declaration){
+                UINT extent[4];declaration=mirror->declaration;
+                const auto& stream=mirror->streams[0];
+                if(declarationCache.captureLayout(declaration,extent))
+                    resident.readResidentIndexed(declaration,draw,extent,stream.buffer,stream.offset,stream.stride,mirror->indices,mesh);
+            }
+            if(!mesh){
+                if(FAILED(d->GetVertexDeclaration(held.out()))||!held.p)return false;
+                declaration=held.p;
+                NorthlightDrawSnapshot::Mesh unused;
+                if(!resident.read(d,declaration,draw,unused,nullptr,false,&mesh,false,true)||!mesh)return false;
+            }
+            if(reuse)reuse->setGeometry(mesh,declaration);
+            if(mirror)if(const auto* values=mirror->borrowKnownVertexFloats(0,256))constants=values[0];
+            if(!constants){
+                if(FAILED(d->GetVertexShaderConstantF(0,bank,256)))return false;
+                constants=bank;
+            }
+        }
+        const D3DVERTEXELEMENT9* elements=nullptr;UINT count=0;
+        if(!declarationCache.get(declaration,elements,count))return false;
+        // The palette already puts vertices in view space. Leave them there.
+        static constexpr float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        const auto prepared=metadata.get(vs,declaration,[&]{
+            return NorthlightReplayBounds::EnvelopeCache::prepareProgram(*it->second,elements,count);
+        });
+        if(prepared){
+            if(envelopes.calculatePrepared(*prepared,*mesh,mesh,constants,identity,budget,view,
+               reuse?NorthlightReplayBounds::EnvelopeCache::Stage::Cheap:NorthlightReplayBounds::EnvelopeCache::Stage::All)!=NorthlightReplayBounds::Status::Valid)return false;
+            if(id)id->remember(draw,declaration,mesh,resident,prepared,envelopes);
+            return true;
+        }
+        if(reuse)return false;
+        return envelopes.calculate(*it->second,*mesh,mesh,elements,count,constants,identity,
+                                   budget,view)==NorthlightReplayBounds::Status::Valid;
+    }
+#endif
     // One directional replay draw in the 0.3.142 order: geometry, pose constants,
     // material, draw. The cascade loop and DiagReplayProbe (world_replay_probe.inl)
     // share it. Split marks the state/own/draw spans on RenderProfile sample frames;
@@ -4319,7 +4505,12 @@ public:
         bool directionalDeferred=wantsDirectionalShadows&&shadowReplayAlpha.retryAt();
         const bool directionalShadows=wantsDirectionalShadows&&!directionalDeferred;
         bool applyDirectionalShadows=directionalShadows&&(menuDomain||nativeShadowOwned);
-        replayBoundsBegin();
+        const bool overlap=crowdBounds&&directionalShadows&&pipelineActive&&!debug&&!menuDomain&&
+            replayBoundsWorker.pending()&&crowdBounds->matches(rendererFrame,replays.size(),context.inverseView);
+        if(!overlap){
+            if(crowdBounds)crowdBounds->cancel();
+            replayBoundsBegin();
+        }
         if(!pipelineActive)return debug?emptyDiagnosticView(targetSurface,w,h,debug):false;
         const bool hdrMode=hdrBase&&debug==0;
         bool probeLamps=false;
@@ -4359,10 +4550,19 @@ public:
         const bool replaysComplete=freshReplays||!actorShadows;
         replayProbeFrame(); /* DiagReplayProbe window of this frame (nothing unless RenderProfile) */
         finishActorScene();
+        const size_t capturedCount=replays.size(),heldCount=heldShadowReplays.size();
         if(replayShadows)selectShadowReplays();
         bucket(NorthlightEffectsBuckets::Selection);
         bool sourceActive[2]={NorthlightGI::dot(sourceColors[0],sourceColors[0])>1e-10f,NorthlightGI::dot(sourceColors[1],sourceColors[1])>1e-10f};
         const bool directionalReplayBounds=directionalShadows&&replayShadows&&(sourceActive[0]||sourceActive[1]);
+        if(crowdBounds){
+            const bool eligible=directionalReplayBounds&&!debug&&!menuDomain&&!memoryPressure;
+            const bool accepted=eligible&&crowdBounds->finish(rendererFrame,replays,capturedCount,heldCount!=heldShadowReplays.size());
+            if(!eligible)crowdBounds->reset();
+            // Removed packets remain pinned in heldShadowReplays. Discard
+            // their job before gathering the final list with any injected props.
+            if(overlap&&!accepted)replayBoundsAbandon();
+        }
         if(directionalReplayBounds)replayBoundsKick(); /* joined by the first pointBounds reader */
         struct BoundsJoin {WorldRenderer& r;~BoundsJoin(){r.replayBoundsJoin();}} boundsJoin{*this};
         // 0.3.152 RenderProfile: the upload window after selection and the bounds kick (locks,
@@ -4966,7 +5166,7 @@ public:
         // The stress route samples consumed state after a successful composite.
         static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
         if(stressRoute&&rendererFrame%8==0){
-            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu",
+            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu clockOnly=%u skyValid=%u sunWeight=%.5f moonWeight=%.5f fill=%.5f below=%.5f direct=%.5f,%.5f,%.5f",
                 rendererFrame,(unsigned long)GetTickCount(),frameMap.c_str(),context.camera[0],context.camera[1],context.camera[2],
                 std::atan2(context.inverseView[9],context.inverseView[8]),context.ambient[0],context.ambient[1],context.ambient[2],
                 context.lightDirection[2],horizonHazeState.end,haze.haze[3]/NorthlightHorizonHaze::Log2e,wx.rain,
@@ -4977,7 +5177,10 @@ public:
                 unsigned(fullMaterial||combinedMaterial),unsigned(waterMask!=nullptr),unsigned(foldAO!=nullptr),
                 unsigned(geometryReady),unsigned(wantsDirectionalShadows&&nativeShadowOwned),unsigned(sourceActive[0]||sourceActive[1]),
                 unsigned(fogResult.imported),unsigned(fogResult.atlas),farZ,
-                (unsigned long long)replayDroppedPackets,(unsigned long long)replayGrowthDenied);
+                (unsigned long long)replayDroppedPackets,(unsigned long long)replayGrowthDenied,
+                unsigned(celestialValid&&celestial.clockOnly),unsigned(skyEnvironment.skyValid),
+                sourceWeights[0],sourceWeights[1],skyboxFillWeight,celestialValid?NorthlightCelestial::belowHorizonFade(celestial):0.f,
+                context.direct[0],context.direct[1],context.direct[2]);
         }
         bucket(NorthlightEffectsBuckets::Composite); /* the world composite, temporal and the frame's logs */
         return true;

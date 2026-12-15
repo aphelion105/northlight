@@ -874,6 +874,7 @@ void hostDeviceGone(Device* dev){
         cubes.tried=false;cubes.ok=false;
     }
     host.staticMirror.active.reset();
+    host.staticSunNear.active.reset();
     host.staticSunFar.active.reset();
     host.staticSunTerrain.active.reset();
     hostFreeImmutable(dev,host.noise.texture);

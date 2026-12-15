@@ -17,7 +17,7 @@ std::vector<NorthlightGI::Vec3> readActorRoots(Device* dev,const OpenPass& world
             if(op.kind!=ReplayOp::Actor)continue;
             if(op.indirect.args){
                 IndirectRead read;
-                if(readIndirect(dev,op,state,read))for(const auto& sub:read.subs)xyz.insert(xyz.end(),sub.roots.begin(),sub.roots.end());
+                if(readIndirect(dev,op,state,read))xyz.insert(xyz.end(),read.roots.begin(),read.roots.end());
                 continue;
             }
             if(!op.instances||!op.primitives||!actorProjectionMatches(dev,op,state.projection))continue;

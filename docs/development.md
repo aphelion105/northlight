@@ -155,6 +155,18 @@ python3 scripts/build_renderer.py           # -> renderer/frd9.dll
 python3 scripts/pe_normalized_hash.py renderer/frd9.dll
 ```
 
+For private desktop timing on native x86, use `python scripts/build_renderer.py --offscreen`.
+Stage `renderer/frd9-offscreen.dll` and `renderer/frd9-offscreen.assets.bin` as
+`d3d9.dll` and `northlight-assets.bin` in the benchmark runtime. For x64,
+use `python scripts/build_renderer.py --x64 --offscreen` and stage the pair
+from `out/x64-offscreen-proxy/` with the x64 client build catalog.
+See the [stress route](stress-route.md) for private desktop settings,
+recovery checks and the separate Dalaran measurement. This variant
+keeps the hidden HAL host needed by `--desktop private` and the normal
+Present timing code. It omits the per-draw profiling probes. Use
+`--profile-symbols` for diagnostic trials. The package check rejects both
+variants. Use the same build mode for both sides of a comparison.
+
 The default x86 tests (for example `tests/test_renderer_assets_dll.py`) load
 `renderer/frd9.dll` and do not rebuild it. If one fails at startup (for example
 `host.exe` exits 1 with `UNSUPPORTED BACKEND` in `northlight-renderer.log`),
@@ -303,7 +315,8 @@ Both native proxies reuse unchanged model-normal replay bindings. With the
 command stream enabled, geometry capture can read exact ranges from replayed
 buffer uploads, including newly uploaded grass vertices. A small miss in a large
 native dynamic buffer locks only the requested range. Unknown writes, memory
-pressure and Reset invalidate the cached ranges. Native x86 uses the original draw for eligible model-normal
+pressure and Reset invalidate the cached ranges. Both native proxy architectures
+use the original draw for eligible streamed model-normal
 MRT writes. Set `NORTHLIGHT_NATIVE_MODEL_NORMAL_MRT=1` or `0` to compare this
 path on either architecture.
 On x86 and x64, native D3D9 and packaged DXVK support the optional
@@ -336,8 +349,9 @@ did not consistently reduce frame time. Set `NORTHLIGHT_NORMAL_PALETTE=0` to dis
 pack only bone transforms, or `2` to allow the extra rows. The compact
 shader wins ties. A different texture, sampler state, raster state, or
 geometry range still splits the group.
-With x64 DXVK, `CommandStream` and 1× MSAA, `NORTHLIGHT_X64_M2_NORMAL_MRT=1`
-opts into writing normals for eligible opaque skinned models in the game draw.
+With x64 DXVK, `CommandStream` and 1× MSAA, eligible opaque skinned models
+write normals in the game draw by default. Use `NORTHLIGHT_X64_M2_NORMAL_MRT=0`
+to compare against replay.
 `RenderProfile` logs the MRT writes and the remaining CPU replay packets.
 On Windows with DXVK 3.1.1 and CommandStream, eligible single-sample M2 draws
 write material detail alongside game color in SDR and HDR on x86 and x64.

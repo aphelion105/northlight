@@ -80,7 +80,9 @@ def audit():
     assert 'DXVK_ASYNC' not in src.replace('DXVK_ASYNC is left to the runtime','')
     assert 'if(NorthlightBackend::isPackagedDxvk(kind))configureDxvkCompatibility(info,engineNameWorkaround,latencyX86,latencySleep);' in loader and src.count('configureDxvkCompatibility(')==2
     assert 'latencyX86=sizeof(void*)==4&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine' in loader
-    assert 'latencySleep=info.dxvkVersion=="v3.1.1";' in loader
+    # The audited 3.2 path retains the queue depth setting and omits the
+    # old sleep and low-latency switches. The loader test checks the string.
+    assert 'const bool latencySleep=false;' in loader
     assert 'DxvkEngineNameWorkaround' in loader and 'dxvkMajor(info.dxvkVersion)==3&&!wine' in loader
     assert 'if(m&&(engineNameWorkaround||presentWaitWorkaround))' in loader
     assert 'info.dxvk&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine' in loader and 'DxvkPresentWaitWorkaround' in loader

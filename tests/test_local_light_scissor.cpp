@@ -133,6 +133,15 @@ int main(){
     {const float inside[4]={0,0,.5f,1};Bounds b;const View v=view(identity,proj,.1f,3.5f,64,48);add(v,inside,b);auto r=rect(v,b);assert(r.left==0&&r.top==0&&r.right==32&&r.bottom==24);}
     {const float behind[4]={0,0,-10,1};Bounds b;const View v=view(identity,proj,.1f,3.5f,64,48);add(v,behind,b);assert(b.empty()&&rect(v,b).area()==0);}
     {Bounds b;const View v=view(identity,proj,.1f,3.5f,64,48);add(v,nearLight,b);auto r=rect(v,b);assert(r.area()>0&&r.area()<32*24);}
+    for(float side:{-1.f,1.f})for(float sign:{-1.f,1.f}){
+        const float mirrored[3]={sign,1,1};
+        const auto v=view(identity,mirrored,.1f,3.5f,3840,2160);
+        const float lateral[4]={side*1.25f,0,.9f,1},outside[4]={side*3,0,-.2f,1};
+        Bounds b;add(v,lateral,b);const auto r=rect(v,b);
+        assert(r.area()>0&&r.area()<1920*1080/2);
+        assert(side*sign>0?r.left>960:r.right<960);
+        Bounds away;add(v,outside,away);assert(!rect(v,away).area());
+    }
     // Invalid views fail open: full rect, never empty (NaN basis, fro .3, P0=0, near 0).
     {float nanView[16];std::copy(identity,identity+16,nanView);nanView[5]=NAN;
      float skewed[16];std::copy(identity,identity+16,skewed);skewed[0]=std::sqrt(1.3f);

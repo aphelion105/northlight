@@ -121,6 +121,7 @@ public:
         std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
         bool indexedRanges=false;
         bool quadUploads=false;
+        MirrorGate* packetGate=nullptr;
         void (*queryCaller)(std::uint64_t,void*,void*)=nullptr;
         // Direct replay: the ExtensionDevice (same real device and mirror as the Device) and the resolver of a Device-level object to the backend
         // object the Device would unwrap it to (null: not provably a pure unwrap). Both null / directReplay off: everything goes through the Device.
@@ -373,6 +374,23 @@ public:
                 if(!dirty.count){filtered();return D3D_OK;}
                 if(core.timing&&dirty.count!=count)own(core.q.stats.vertexConstantBytesSaved,16ull*(count-dirty.count));
                 reg+=dirty.first;data+=4*dirty.first;count=dirty.count;
+#ifndef NORTHLIGHT_REPLAY_STAND
+                // A model draw often changes both ends of a long float bank.
+                // Only split a fully known hardware range. Keep ordinary queue
+                // commands so replay and its constant epochs see both writes.
+                if(count>=96){
+                    const auto gap=NorthlightReplayConstants::Detail::interiorFloatRun(st.vsF.at(reg),data,count);
+                    if(gap.count){
+                        const unsigned tail=gap.first+gap.count;
+                        if(core.timing)own(core.q.stats.vertexConstantBytesSaved,16ull*gap.count);
+                        std::memcpy(st.vsF.at(reg),data,16*gap.first);
+                        std::memcpy(st.vsF.at(reg+tail),data+4*tail,16*(count-tail));
+                        record_Device_SetVertexShaderConstantF(streamQueue(),reg,data,gap.first);
+                        record_Device_SetVertexShaderConstantF(streamQueue(),reg+tail,data+4*tail,count-tail);
+                        return D3D_OK;
+                    }
+                }
+#endif
             }else if(!std::memcmp(st.vsF.at(reg),data,std::size_t(count)*16)){
                 filtered();return D3D_OK;
             }
@@ -976,6 +994,7 @@ private:
         replayer.particlePair=std::move(opt.particlePair);
         replayer.indexedRanges=opt.indexedRanges;
         replayer.quadUploads=opt.quadUploads;
+        replayer.packetGate=opt.packetGate;
         if(kDirectReplay&&opt.directReplay&&opt.extension&&opt.rawOf){core.ext=opt.extension;auto f=opt.rawOf;core.reg.rawOf=[f](IUnknown* e,Kind k){return f(e,unsigned(k));};}
         if(p)pp=*p;
         sc0=new StreamSwapChain(&core);sc0->baseline=1;sc0->pp=pp;

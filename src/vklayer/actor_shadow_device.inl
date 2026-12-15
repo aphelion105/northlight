@@ -79,10 +79,11 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     if(!dev->actorSun.enabled||info.pNext||info.stageCount!=2||!info.renderPass||info.subpass||
        (info.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)||!info.pRasterizationState||!info.pViewportState||
        !info.pMultisampleState||info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||
-       !info.pDepthStencilState||!info.pDepthStencilState->depthTestEnable||!info.pDepthStencilState->depthWriteEnable||
+       !info.pDepthStencilState||!info.pDepthStencilState->depthTestEnable||
        info.pDepthStencilState->stencilTestEnable||info.pDepthStencilState->depthBoundsTestEnable||
        !info.pColorBlendState||info.pColorBlendState->attachmentCount!=1||!info.pColorBlendState->pAttachments||
-       info.pColorBlendState->pAttachments[0].blendEnable||
+       NorthlightActorDraw::surface(info.pDepthStencilState->depthWriteEnable!=0,
+          info.pColorBlendState->pAttachments[0].blendEnable!=0)!=NorthlightActorDraw::Surface::Opaque||
        !info.pDynamicState||info.pDynamicState->dynamicStateCount<2||info.pViewportState->viewportCount!=1||
        info.pViewportState->scissorCount!=1)return;
     const auto compare=info.pDepthStencilState->depthCompareOp;

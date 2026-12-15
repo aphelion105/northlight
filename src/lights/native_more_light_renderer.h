@@ -16,6 +16,8 @@ class NorthlightNativeMoreLightRenderer {
     };
     IDirect3DDevice9* device;
     std::unordered_map<IDirect3DVertexShader9*,Kind> kinds;
+    mutable IDirect3DVertexShader9* lastShader=nullptr;
+    mutable Kind lastKind=Kind::None;
     std::unordered_map<IDirect3DVertexShader9*,std::unique_ptr<Entry>> sources,derived;
     static unsigned rgbOffset(bool terrain,unsigned slot){return terrain?12*slot+4:4*slot;}
     static bool extraRgb(bool terrain,const float* bank,unsigned allowed){
@@ -57,12 +59,22 @@ public:
     unsigned modelLimit=8,terrainLimit=8;bool restoreFailed=false;
     explicit NorthlightNativeMoreLightRenderer(IDirect3DDevice9* d):device(d){}
     void registerShader(IDirect3DVertexShader9* shader,const DWORD* words,size_t count,bool terrain){
+        lastShader=nullptr;lastKind=Kind::None;
         kinds.erase(shader);sources.erase(shader);derived.erase(shader);if(!shader)return;
         if(auto* entry=prepare(shader,terrain,words,count,true))kinds[shader]=entry->kind;
     }
-    Kind kind(IDirect3DVertexShader9* shader)const{const auto i=kinds.find(shader);return i==kinds.end()?Kind::None:i->second;}
+    Kind kind(IDirect3DVertexShader9* shader)const{
+        if(shader==lastShader)return lastKind;
+        const auto i=kinds.find(shader);lastShader=shader;
+        return lastKind=i==kinds.end()?Kind::None:i->second;
+    }
     void limits(unsigned models,unsigned terrain){modelLimit=std::clamp(models,4u,8u);terrainLimit=std::clamp(terrain,3u,8u);}
     void deviceReset(){restoreFailed=false;}
+    bool alreadyExpandedModel(IDirect3DVertexShader9* original,IDirect3DVertexShader9* variant)const{
+        if(restoreFailed||modelLimit!=8||kind(original)!=Kind::Model)return false;
+        const auto i=derived.find(variant);
+        return i!=derived.end()&&i->second->kind==Kind::Model&&!i->second->expanded;
+    }
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9* source,IDirect3DVertexShader9* bound){
         const auto it=sources.find(source);
         if(it==sources.end()||it->second->kind!=Kind::Model||it->second->expanded!=bound)return nullptr;
@@ -105,8 +117,13 @@ public:
     template<class Mirror,class Handoff,class Draw> HRESULT draw(Kind expected,const Mirror* mirror,Handoff handoff,Draw submit,bool handoffActive=true){
         if(restoreFailed)return E_FAIL;
         if(expected==Kind::None)return submit();
-        IDirect3DVertexShader9* current=nullptr;if(FAILED(device->GetVertexShader(&current))||!current)return submit();
-        struct Hold {IDirect3DVertexShader9* value;~Hold(){value->Release();}} held{current};
+        // The current binding is stable under the mirror gate. Borrow only
+        // until a shader swap, which needs its own reference for restoration.
+        const bool known=mirror&&mirror->heldByThisThread()&&mirror->active()&&mirror->vertexShaderKnown;
+        IDirect3DVertexShader9* current=known?mirror->vertexShader:nullptr;
+        if(!known&&FAILED(device->GetVertexShader(&current)))return submit();
+        if(!current)return submit();
+        struct Hold {IDirect3DVertexShader9* value;~Hold(){if(value)value->Release();}} held{known?nullptr:current};
         Entry* entry=nullptr;try{entry=prepare(current,expected==Kind::Terrain);}catch(const std::bad_alloc&){return submit();}
         if(!entry||entry->kind!=expected)return submit();
         const unsigned registers=expected==Kind::Terrain?15:11,count=expected==Kind::Terrain?5:4;
@@ -119,12 +136,18 @@ public:
         const float* cached=mirroredBank(mirror,readCount);
         const float* bank=cached?cached:before;
         if(!cached&&FAILED(device->GetVertexShaderConstantF(236,before,readCount)))return submit();
-        if(!unchanged){if(cached)std::copy_n(bank,4*registers,before);std::copy_n(before,4*registers,after);
-            prepareBank(expected==Kind::Terrain,after,allowed,count,handoff,handoffActive);bank=after;
-            last=registers;while(first<last&&!std::memcmp(before+4*first,after+4*first,4*sizeof(float)))++first;
-            while(last>first&&!std::memcmp(before+4*(last-1),after+4*(last-1),4*sizeof(float)))--last;
-        }
-        if(entry->expanded&&!extraRgb(expected==Kind::Terrain,bank,allowed))return submit();
+        if(!unchanged){
+            std::copy_n(bank,4*registers,after);
+            prepareBank(expected==Kind::Terrain,after,allowed,count,handoff,handoffActive);
+            if(entry->expanded&&!extraRgb(expected==Kind::Terrain,after,allowed))return submit();
+            if(std::memcmp(bank,after,registers*4*sizeof(float))){
+                last=registers;
+                while(first<last&&!std::memcmp(bank+4*first,after+4*first,4*sizeof(float)))++first;
+                while(last>first&&!std::memcmp(bank+4*(last-1),after+4*(last-1),4*sizeof(float)))--last;
+                if(cached)std::copy(bank+4*first,bank+4*last,before+4*first);
+            }
+        }else if(entry->expanded&&!extraRgb(expected==Kind::Terrain,bank,allowed))return submit();
+        if(known&&entry->expanded){current->AddRef();held.value=current;}
         bool constantsSet=false;
         const auto retry=[](auto action){return SUCCEEDED(action())||SUCCEEDED(action());};
         const auto restore=[&]{bool ok=true;if(constantsSet)ok=retry([&]{return device->SetVertexShaderConstantF(236+first,before+4*first,last-first);});

@@ -19,8 +19,43 @@ __attribute__((noinline)) static DirtySpan oldSpan(const float* a,const float* b
 __attribute__((noinline)) static DirtySpan newSpan(const float* a,const float* b,unsigned count){
     return count>=192?NorthlightReplayConstants::Detail::knownFloatSpan(a,b,count):oldSpan(a,b,count);
 }
+// Reconstruct the consumer bank from two ordered uploads. In particular,
+// never treat two NaNs, signed zeros or a one-byte edge change as equal.
+static void checkInteriorRuns(){
+    using NorthlightReplayConstants::Detail::interiorFloatRun;
+    assert(!interiorFloatRun(nullptr,nullptr,0).count);
+    for(unsigned offset=0;offset<4;++offset)for(unsigned n=2;n<=256;++n){
+        std::vector<float> old(n*4+offset),desired(old);
+        auto* a=old.data()+offset;
+        auto* b=desired.data()+offset;
+        const unsigned qnan=0x7fc00001u;
+        std::memcpy(a+4*(n/2),&qnan,4);
+        std::memcpy(b+4*(n/2),&qnan,4);
+        b[0]=1;b[4*n-1]=2;
+        const auto initial=interiorFloatRun(a,b,n);
+        assert(n<96?!initial.count:(initial.first==1&&initial.count==n-2));
+        if(n<96)continue;
+        for(unsigned i=1;i<n-1;++i){
+            auto* byte=reinterpret_cast<unsigned char*>(b+i*4)+(i==n/2?0:15);
+            *byte^=i==n/2?2:128;
+            const auto hole=interiorFloatRun(a,b,n);
+            if(hole.count){
+                const unsigned tail=hole.first+hole.count;
+                assert(hole.first&&hole.count>=48&&tail<n);
+                assert(i<hole.first||i>=tail);
+                float out[4*256];
+                std::memcpy(out,a,n*16);
+                std::memcpy(out,b,hole.first*16);
+                std::memcpy(out+4*tail,b+4*tail,(n-tail)*16);
+                assert(!std::memcmp(out,b,n*16));
+            }
+            *byte^=i==n/2?2:128;
+        }
+    }
+}
 static volatile unsigned sink=0;
 int main(int argc,char**){
+    checkInteriorRuns();
     unsigned random=991;
     for(unsigned test=0;test<20000;++test){
         random=random*1664525+1013904223;const unsigned count=random%257,offset=(random>>16)%4;

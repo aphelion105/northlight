@@ -5,6 +5,9 @@
 #include "ui_draw_diagnostic.h"
 #include <windows.h>
 #include <d3d9.h>
+#ifdef NORTHLIGHT_PROFILE_BUILD
+#include "crowd_visibility_probe.h"
+#endif
 #include <cstdio>
 #include <cstdarg>
 #include <cstdint>
@@ -102,6 +105,7 @@
 #endif
 #include "ao_actor_stencil.h"
 #include "ao_actor_policy.h"
+#include "actor_draw_policy.h"
 #ifdef NORTHLIGHT_EXTERNAL_ASSETS
 #include "renderer_assets.h"
 #include "renderer_shader_catalog.h"
@@ -128,7 +132,7 @@ static LONG deviceSerial=0,liveDevices=0;
 static NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Legacy;
 static std::string materialCacheBackendIdentity;
 static bool materialCacheAsyncReadback=false;
-static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false;
+static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false,backendPointCopyClear=false;
 static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
 #include "renderer_log.h"
 // CPU wall-time samples include driver calls but never wait on the GPU.
@@ -224,6 +228,17 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #include "gpu_budget.h"
 #include "water_renderer.h"
 #include "world_renderer.h"
+#ifdef NORTHLIGHT_PROFILE_BUILD
+#include "early_crowd_probe.h"
+#ifndef _WIN64
+#include "model_packet_trial.h"
+#endif
+#include "crowd_probe_movie.h"
+#endif
+#if defined(NORTHLIGHT_PROFILE_BUILD) || defined(NORTHLIGHT_OFFSCREEN_HOST)
+#define NORTHLIGHT_PRIVATE_HOST 1
+#include "private_d3d9_host.h"
+#endif
 #include "native_canopy_lighting.h"
 #include "frame_parity_capture.h"
 #ifdef NORTHLIGHT_REPLAY_STAND
@@ -525,6 +540,11 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightNativeShadow::Limiter nativeShadowLimiter;
     NorthlightNativeLocalLight::Probe nativeLocalLightProbe;
     bool nativeLocalDomain=false;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    NorthlightCrowdVisibilityProbe crowdVisibility;
+    NorthlightEarlyCrowdProbe earlyCrowd;
+    NorthlightCrowdMovie crowdMovie;
+#endif
     struct VsClass {IDirect3DVertexShader9* vs=nullptr;std::uint32_t gen=~0u;int entry=0;bool wmo=false,world=false,skinned=false,terrain=false,authoredLighting=false;unsigned family=0;const NorthlightNativeShadow::Proof* nativeShadow=nullptr;};
     std::uint32_t vsGeneration=0;VsClass lastVs,vsClasses[64]{};unsigned long long vsCacheHits=0,vsCacheMisses=0;
     int registerNativeShadow(IDirect3DVertexShader9* vs,const std::vector<DWORD>& words){
@@ -597,18 +617,26 @@ private:
     std::unique_ptr<BufferedRendererLog> bufferedLog;
     IDirect3DQuery9* latencyQuery=nullptr;bool latencyPending=false,latencyFailed=false;std::uint64_t latencyWaits=0;double latencyWaitMs=0;double latencyLastMs=0; /* task 45: the last Present's wait, not reset by logging */
     bool earlySceneSubmit=false;
+    bool nativeLightingSubmit=false;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0;
     bool retainM2MaterialTargets=false;
     unsigned terrainSubmitFrame=~0u;
     unsigned earlySceneSubmits=0,terrainSceneSubmits=0;
-    void submitSceneBeforeEffects(bool afterTerrain=false){
-        if(!earlySceneSubmit||terrainSubmitFrame==frame||!latencyPending||!latencyQuery||latencyQuery->GetData(nullptr,0,0)!=S_OK)return;
-        // Previous-frame pacing has already been satisfied. Reuse the query for
-        // a nonblocking submit hint before the depth resolve and effects.
+    enum class SceneBoundary {Terrain,Depth,Lighting};
+    void submitSceneBeforeEffects(SceneBoundary boundary=SceneBoundary::Depth){
+        if(boundary==SceneBoundary::Lighting){
+            // In dense native scenes overlap AO with CPU shadow setup. Both
+            // sides of the command stream must have sustained waits.
+            if(!nativeLightingSubmit||hdr.active||drawCalls-frameStartDrawCalls<4096||
+               !gpuBound.bound()||!replayWait.bound())return;
+        }else if(!earlySceneSubmit)return;
+        if(terrainSubmitFrame==frame||!latencyPending||!latencyQuery||latencyQuery->GetData(nullptr,0,0)!=S_OK)return;
+        // Previous-frame pacing is complete. Submit once without polling.
+        // The game's own EVENT/FLUSH still waits for the entire frame.
         latencyPending=false;
         if(SUCCEEDED(latencyQuery->Issue(D3DISSUE_END))){
             (void)latencyQuery->GetData(nullptr,0,D3DGETDATA_FLUSH);
-            if(afterTerrain){terrainSubmitFrame=frame;++terrainSceneSubmits;}
+            if(boundary==SceneBoundary::Terrain){terrainSubmitFrame=frame;++terrainSceneSubmits;}
             else ++earlySceneSubmits;
         }
     }
@@ -975,7 +1003,12 @@ private:
         const bool zWrite=drawRenderState(D3DRS_ZWRITEENABLE)!=FALSE;
         const bool blend=drawRenderState(D3DRS_ALPHABLENDENABLE)!=FALSE;
         const bool marker=!replay&&questMarkerDraw;
-        if(zWrite&&!blend&&!marker&&!effectCoverage.active())return fallback();
+        if(zWrite&&!blend&&!marker&&!effectCoverage.active()){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            if(hybridNormalDraw&&hybridNormalDraw->packet.proposed&&!replay)hybridNormalDraw->packet.coverageBypass=true;
+#endif
+            return fallback();
+        }
         using namespace NorthlightEffectCoverage;
         unsigned entry=0;
         // Depth writes cannot be protected overlays or enter a particle batch.
@@ -1873,8 +1906,90 @@ private:
         shadowSwapOriginal=ps;shadowSwapReplacement=replacement;
     }
     void dropTerrainShadowSwap(){if(shadowSwapOriginal)shadowSwapOriginal->Release();shadowSwapOriginal=shadowSwapReplacement=nullptr;if(shadowSwapVertexOriginal)shadowSwapVertexOriginal->Release();shadowSwapVertexOriginal=shadowSwapVertexReplacement=nullptr;}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    NorthlightModelPacketTrial modelPackets;
+#endif
+#ifndef NORTHLIGHT_REPLAY_STAND
+    // The spell gate has run and this opaque packet has no sky, rain,
+    // shadow replacement or particle work. Continue an existing unmark
+    // only when the AO and material hooks leave this draw unchanged.
+    template<class Draw> bool resumeActorStencil(Draw draw,HRESULT& result){
+        if(maskKind!=2||nameRun||!unmarkRunReuse||!mirrorState.deferredUnmarkCount||
+           aoActorOn||uiDrawDiagnostic.left||indexedPairStencilKind||shadowSwapOriginal||blobOriginal||
+           !ordinaryActor())return false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(modelPackets.mode!=NorthlightModelPacketTrial::Off)return false;
+#endif
+        constexpr auto& states=NorthlightUnlitReceiver::Unmark;
+        DWORD previous[std::size(states)];
+        const auto count=mirrorState.deferredUnmarkCount;
+        if(!ext->reuseUnmark(states,previous))return false;
+        const auto serial=mirrorState.mutations;
+        maskKind=0;
+        autoBump->beforeNativeDraw();
+        auto& model=*hybridNormalDraw;
+        model.ordinary=model.prechecked=true;
+        result=nativeEffectDraw(false,draw);
+        model.prechecked=false;
+        // Only the accepted native draw may have advanced the serial.
+        // Other successful submissions must recompute the delta.
+        if(SUCCEEDED(result)){
+            if(model.submitted&&model.written&&ext->resumeUnmark(count,serial+1))return true;
+            if(ext->deferUnmark(states,previous))return true;
+        }
+        maskRestore(states,previous);
+        return true;
+    }
+    bool plainLayer(){
+        // Only nativeCapturePlan can mark a blended draw with no material
+        // or world capture. Check the original binding again after spells.
+        return hybridNormalDraw&&hybridNormalDraw->emptyLayer&&
+            hybridNormalDraw->emptyLayer==mirrorState.vertexShader&&mirrorState.vertexShaderKnown&&
+            mirrorState.active()&&!mirrorState.targetWrites&&mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&
+            !mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&autoBump->plainLayer(mirrorState.vertexShader);
+    }
+    bool submitPlainLayer(){
+        if(indexedPairGate||particlePairGate||hdr.active||hdrSkyReplaying||hdrUiPhase||auroraDrawProven||
+           skyPlanet.ready()||questMarkerDraw||spellTraceFrame||!enabled||applied||failed||!nativeLocalDomain||
+           !projectionValid||debugMode||worldDebug||diagnostics()||!plainLayer())return false;
+        const auto& tag=classifyVs(mirrorState.vertexShader);
+        return tag.wmo||tag.skinned;
+    }
+    bool ordinaryActor(){
+        // This is a per-draw proof. Recheck it at submission after the
+        // stencil and actor AO hooks. Skinned shaders cannot teach UI text.
+        return hybridNormalDraw&&hybridNormalDraw->shader.p&&NorthlightBackend::supportsStreamedDraws(selectedBackend)&&
+            streamStats&&mirrorState.active()&&!mirrorState.targetWrites&&
+            mirrorState.vertexShaderKnown&&mirrorState.vertexShader==hybridNormalDraw->shader.p&&
+            !indexedPairGate&&!particlePairGate&&!hdr.active&&!hdrSkyReplaying&&!hdrUiPhase&&
+            !auroraDrawProven&&!skyPlanet.ready()&&!questMarkerDraw&&!spellTraceFrame&&
+            !failed&&enabled&&!applied&&terrain&&nativeLocalDomain&&projectionValid&&!debugMode&&!worldDebug&&
+            !diagnostics()&&world&&autoBump&&autoBump->ordinaryModel(mirrorState.vertexShader)&&classifyVs(mirrorState.vertexShader).skinned&&
+            !effectCoverage.active()&&
+            mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&
+            mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!mirrorState.renderStates[D3DRS_ALPHABLENDENABLE];
+    }
+#endif
     template<class Draw> HRESULT materialNativeDraw(Draw draw,IDirect3DVertexShader9* vs=nullptr,IDirect3DPixelShader9* ps=nullptr){
         if(autoBump&&enabled&&!applied&&!failed){
+#ifndef NORTHLIGHT_REPLAY_STAND
+            if(!vs&&!ps&&plainLayer()){
+                hybridNormalDraw->plain=true;
+                autoBump->beforeNativeDraw();
+                return draw();
+            }
+            if(!vs&&!ps&&ordinaryActor()){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(modelPackets.mode!=NorthlightModelPacketTrial::Off){
+                    hybridNormalDraw->packet.proposed=modelPackets.observing(frame);
+                    if(!modelPackets.active(frame))return autoBump->nativeDraw(draw,vs,ps);
+                }
+#endif
+                hybridNormalDraw->ordinary=true;
+                autoBump->beforeNativeDraw();
+                return draw();
+            }
+#endif
             // Replay restores state through ext; keeping the mirror avoids per-draw cache resets.
             return autoBump->nativeDraw(draw,vs,ps);
         }return draw();
@@ -1882,7 +1997,13 @@ private:
     struct HybridNormalDraw {
         NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> shader;
         NorthlightAutoDisplacement::CaptureSource handoff;
-        bool submitted=false,written=false,terrain=false;
+        bool submitted=false,written=false,terrain=false,ordinary=false;
+        bool direct=false,resident=false,prechecked=false;
+        bool plain=false;
+        IDirect3DVertexShader9* emptyLayer=nullptr;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        NorthlightModelPacketTrial::Draw packet;
+#endif
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
     bool hybridNormalAlpha(){
@@ -1896,10 +2017,10 @@ private:
     }
     bool hybridNormalReceiver(IDirect3DVertexShader9* vs){
         const auto& shader=classifyVs(vs);
-        const bool native=sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native;
+        const bool supported=NorthlightBackend::supportsStreamedDraws(selectedBackend);
         // The extra receivers use the same domain as captureModelNormals.
         // Terrain supplies a world-space normal and has its own distance limit.
-        if(!shader.skinned&&!(native&&(shader.terrain||shader.family==3)))return false;
+        if(!shader.skinned&&!(supported&&(shader.terrain||shader.family==3)))return false;
         return drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&
                hybridNormalAlpha()&&(drawRenderState(D3DRS_COLORWRITEENABLE)&7)==7;
     }
@@ -1910,6 +2031,25 @@ private:
         auto* original=hybridNormalDraw->shader.p;
         auto& written=hybridNormalDraw->written;
         const bool terrain=hybridNormalDraw->terrain;
+#ifndef NORTHLIGHT_REPLAY_STAND
+        // The ordinary indexed path has already applied stencil, AO and
+        // native receiver ownership. Keep the parked normal pair in place
+        // only if the remaining material and light steps are identities.
+        const auto& pair=mirrorState.normalPair;
+        if(std::exchange(hybridNormalDraw->direct,false)&&!terrain&&!indexedCoverageDraw&&pair.backend&&
+           !world->ownsNativeExtra()&&ext->retainedNormalState()&&
+           modelNormals->retainedModel(mirrorState,worldDepth,original)&&
+           prove(original,original,pair.pixel)==NorthlightNativeModelNormals::PairValid&&
+           (!nativeMoreLights||nativeMoreLights->alreadyExpandedModel(original,pair.installedVertex))&&
+           (!mirrorState.textureKnown[0]||!NorthlightTreeCanopy::contains(mirrorState.textures[0]))){
+            hybridNormalDraw->resident=true;
+            const HRESULT result=draw();
+            hybridNormalDraw->resident=false;
+            written=SUCCEEDED(result);
+            modelNormals->finishRetainedModel(result);
+            return result;
+        }
+#endif
         if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written,terrain);
         LONGLONG submitTime=0,hybridTime=0;
         HRESULT result;
@@ -1923,6 +2063,9 @@ private:
         return result;
     }
     template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool prepared=false,IDirect3DVertexShader9* source=nullptr){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(hybridNormalDraw&&hybridNormalDraw->packet.proposed&&!prepared&&!source)++hybridNormalDraw->packet.ordinary;
+#endif
         // Factory provenance names the original material and bound private pair
         // for POM and supported skinned displacement.
         auto native=[&](){
@@ -2010,6 +2153,33 @@ private:
         ++captureWorkRows;
     }
 #endif
+#if defined(_WIN32) && !defined(NORTHLIGHT_REPLAY_STAND)
+    enum class NativeCapture {Full,Empty,World};
+    NativeCapture nativeCapturePlan(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry){
+        const auto& a=geometry.draw;
+        if(!a.indexed||a.topology!=D3DPT_TRIANGLELIST||!vs||!world||!autoBump||!modelNormals||
+           !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||drawWaterVS||applied||!enabled||failed||
+           hdr.active||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
+           !mirrorState.active()||!mirrorState.heldByThisThread()||mirrorState.targetWrites||
+           !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE])
+            return NativeCapture::Full;
+        const bool write=mirrorState.renderStates[D3DRS_ZWRITEENABLE]!=0;
+        const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
+        const auto surface=NorthlightActorDraw::surface(write,blend);
+        if(surface==NorthlightActorDraw::Surface::Overlay&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
+           autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives)){
+            if(hybridNormalDraw)hybridNormalDraw->emptyLayer=vs;
+            return NativeCapture::Empty;
+        }
+        if(surface==NorthlightActorDraw::Surface::Opaque&&hybridNormalDraw&&modelNormalsNeeded&&modelNormals->hybridStartedFor(worldDepth)&&
+           classifyVs(vs).skinned&&!world->terrainShader(vs)&&hybridNormalReceiver(vs)&&
+           autoBump->normalOnlyCaptureEmpty(vs,geometry,mirrorState)){
+            vs->AddRef();hybridNormalDraw->shader.p=vs;
+            return NativeCapture::World;
+        }
+        return NativeCapture::Full;
+    }
+#endif
     template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,Raw raw,Draw draw,bool* scalarIndexed=nullptr){
         constexpr bool userMemory=UserPointer!=NorthlightWaterRenderer::NoUserPointer;
         // DF24 is the normal post-effect snapshot. It is writable scratch until
@@ -2017,11 +2187,19 @@ private:
         const bool shareM2Depth=selectedBackend==NorthlightBackend::Kind::Dxvk&&depthTex&&
             depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4'));
         if(autoBump)autoBump->setSceneDepthScratch(shareM2Depth,shareM2Depth&&!captured?depthTex:nullptr);
+        bool worldOnly=false;
+#if defined(_WIN32) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if constexpr(!userMemory){
+            const auto plan=nativeCapturePlan(vs,geometry);
+            if(plan==NativeCapture::Empty)return;
+            worldOnly=plan==NativeCapture::World;
+        }
+#endif
         static const bool fusedM2Enabled=[]{
             const auto* value=std::getenv("NORTHLIGHT_GAME_M2_FUSED_CAPTURE");
             return !value||value[0]!='0'||value[1];
         }();
-        if constexpr(!userMemory)if(fusedM2Enabled&&autoBump&&autoBump->active()){
+        if constexpr(!userMemory)if(!worldOnly&&fusedM2Enabled&&autoBump&&autoBump->active()){
             bool canFuse=!hdr.active;
 #ifndef NORTHLIGHT_REPLAY_STAND
             if(hdr.active&&((hdr.dxvk&&hdr.stream)||hdr.nativeOutput)&&!hdrUiPhase&&hdrLegacyBack&&
@@ -2068,7 +2246,7 @@ private:
                 if constexpr(!userMemory)if(hybridNormalDraw&&modelNormalsNeeded&&modelNormals->beginHybridMrt(worldDepth)&&
                     ((autoBump&&autoBump->nativeMaterialPending())||
                      hybridNormalReceiver(vs))){
-                    hybridNormalDraw->terrain=sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&classifyVs(vs).terrain;
+                    hybridNormalDraw->terrain=classifyVs(vs).terrain;
                     vs->AddRef();hybridNormalDraw->shader.p=vs;return;
                 }
                 captureModelNormals(vs,raw,userMemory,geometry,&source);
@@ -2078,7 +2256,7 @@ private:
             ,audit?&route:nullptr
 #endif
             ,sourceHint?&sourceHint:nullptr
-            ,hybridNormalDraw?&hybridNormalDraw->handoff:nullptr
+            ,hybridNormalDraw?&hybridNormalDraw->handoff:nullptr,worldOnly
         );
 #ifdef NORTHLIGHT_REPLAY_STAND
         if(audit)logCaptureWork(geometry.draw,userMemory,route,before,shaderClass,alphaTest);
@@ -2891,6 +3069,19 @@ private:
         return match&&inWorld();
     }
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
+    // At this point capture has already scheduled shadow and normal work.
+    // A world triangle list cannot be a sky flash or a Tideglass strip.
+    // Both blob actions require blending. Keep particle admission independent
+    // since an unknown or changing blend state must reach the full route.
+    bool opaqueWorldPacket(D3DPRIMITIVETYPE type,bool sky,bool weather)const{
+        if(type!=D3DPT_TRIANGLELIST||sky||weather||
+           !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||!nativeLocalDomain||!terrain||
+           applied||failed||!enabled||diagnostics()||worldDebug||debugMode||hdr.active||
+           waterPending.valid||(water&&water->isMrtBound())||rainMrtBound||
+           shadowSwapOriginal||blobOriginal||!knownWorldViewport())return false;
+        if(!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||mirrorState.renderStates[D3DRS_ALPHABLENDENABLE])return false;
+        return !particleOn||(!mirrorState.particleDraw.writes&&mirrorState.particleDraw.rejectedBlend);
+    }
     bool knownWorldViewport()const{
         return mirrorState.heldByThisThread()&&mirrorState.active()&&mirrorState.viewportKnown&&
             !mirrorState.targetWrites&&!mirrorState.viewportWrites&&
@@ -3615,7 +3806,7 @@ private:
             if(tag==1){
                 ++terrainDraws;
                 if(terrainSubmitDraw&&terrainDraws-terrainSubmitBase==terrainSubmitDraw&&projectionValid&&!menuScene)
-                    submitSceneBeforeEffects(true);
+                    submitSceneBeforeEffects(SceneBoundary::Terrain);
                 if(terrain&&projectionValid&&!menuScene&&worldDepthDescKnown&&terrainAdmission.depth==worldDepth&&
                    world&&world->hasContext()&&world->hasOriginalFog()&&
                    terrainAdmission.matches(mirrorState)){
@@ -4100,6 +4291,7 @@ public:
         world->setStaggerColdCaptures(dxvkWindowsStream||native);
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
+        nativeLightingSubmit=native&&presentation.stream&&!presentation.dxvk;
         retainM2MaterialTargets=dxvkWindowsStream||native;
         mirrorState.dxvkResolvePointSize=dxvkX86;
         // DXVK's command thread can wait in convertIr() when the first draw
@@ -4131,7 +4323,11 @@ public:
         // Shader parity and buffer lock flags are independent backend contracts.
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
         if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();
+#ifndef NORTHLIGHT_REPLAY_STAND
+        if(NorthlightBackend::orderedDraws(selectedBackend,presentation.stream))world->configureCrowdDraws();
+#endif
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
+        world->setPointCopyClearEnabled(backendPointCopyClear);
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
         bool reuseNormalReplayBindings=sizeof(void*)==8&&presentation.dxvk&&presentation.stream;
 #if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
@@ -4144,26 +4340,29 @@ public:
         modelNormals->enableNativeMrt(true);
 #ifdef _WIN64
         const char* hybridMrt=std::getenv("NORTHLIGHT_X64_M2_NORMAL_MRT");
-        const bool hybrid=presentation.dxvk&&presentation.stream&&hybridMrt&&!std::strcmp(hybridMrt,"1");
+        const bool hybrid=presentation.dxvk&&presentation.stream&&(!hybridMrt||!std::strcmp(hybridMrt,"1"));
         const char* grace=std::getenv("NORTHLIGHT_X64_M2_MRT_SHADER_GRACE");
         modelNormals->enableHybridMrt(hybrid,std::chrono::milliseconds(hybrid&&(!grace||std::strcmp(grace,"0"))?50:0));
 #elif !defined(NORTHLIGHT_REPLAY_STAND)
-        modelNormals->enableHybridMrt(dxvkX86,std::chrono::milliseconds(dxvkX86?x86ShaderWarmupMs:0));
+        const bool hybrid=presentation.dxvk&&presentation.stream&&NorthlightBackend::isPackagedDxvk(selectedBackend)&&
+            !useWineVirtualMemoryBias();
+        modelNormals->enableHybridMrt(hybrid,std::chrono::milliseconds(hybrid?x86ShaderWarmupMs:0));
 #endif
 #ifndef NORTHLIGHT_REPLAY_STAND
+        modelNormals->enablePairReuse(presentation.stream&&NorthlightBackend::supportsStreamedDraws(selectedBackend)&&
+                                      !useWineVirtualMemoryBias());
         if(native&&presentation.stream){
 #ifndef _WIN64
             modelNormals->keepLiveTargetOnTrim(!useWineVirtualMemoryBias());
-            modelNormals->enablePairReuse(!presentation.dxvk&&!useWineVirtualMemoryBias());
 #endif
             // Both native process architectures can write eligible opaque
             // normals with the original indexed draw. The shader/target and
             // depth proofs in beginHybridMrt/hybridDraw own admission.
             const char* setting=std::getenv("NORTHLIGHT_NATIVE_MODEL_NORMAL_MRT");
-            modelNormals->enableHybridMrt(setting?std::strcmp(setting,"1")==0:sizeof(void*)==4);
+            modelNormals->enableHybridMrt(!setting||std::strcmp(setting,"1")==0);
         }
 #endif
-        autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata,sizeof(void*)==4&&native&&presentation.stream&&!presentation.dxvk);autoBump->configure(world->surfaceSettings());
+        autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata,presentation.stream&&NorthlightBackend::supportsStreamedDraws(selectedBackend));autoBump->configure(world->surfaceSettings());
         autoBump->enableTargetPreparation(selectedBackend==NorthlightBackend::Kind::Native&&!presentation.dxvk);
         unmarkRunReuse=presentation.stream&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native);
         modelNormals->setDrawStateSource(*ext);
@@ -4284,6 +4483,9 @@ public:
         spellTeardown();
         mirrorState.beforeDisable=nullptr;mirrorState.disableContext=nullptr;
         surface.reset();autoBump.reset();modelNormals.reset();gameIndexedPair.reset();gameParticlePair.reset();
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        crowdVisibility.reset();earlyCrowd.reset();crowdMovie.reset();
+#endif
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
         skyLayers.reset();skyFlash.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
         hdrOutput.shutdown();
@@ -4434,6 +4636,9 @@ public:
         resetMark(1);
         flushFrameIntervals("device-reset",enabled,effectKeys.settings);
         frameIntervals.reset();frameCost.reset();stallFrames.reset();mirrorResources.queryProfile={};backDescKnown=false;backSurface=nullptr;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        crowdVisibility.reset();earlyCrowd.reset();crowdMovie.reset();
+#endif
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
         terrainSubmitFrame=~0u;resetMark(2);
         releaseResources(true);resetMark(3);
@@ -4593,6 +4798,10 @@ public:
         monitorPrimary=implicitChain;extensionWork("frame finish",[&]{finishFrameImpl();});
         if(hdr.active&&!hdrUiPhase)extensionWork("HDR frame finish",[&]{if(SUCCEEDED(hdrBegin(true)))hdrBoundaryLog("present",finishedFrame,effectsApplied,worldSeen);});
         drawOverlay(implicitChain);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(implicitChain&&(diagnostics()||earlyCrowd.full()))
+            crowdMovie.record(real,finishedFrame,earlyCrowd.dense(),[](const char* format,auto... args){logf(format,args...);});
+#endif
         if(hdrCapture)extensionWork("HDR diagnostic capture",[&]{
             ExtensionDevice::RawScope raw(*ext);
             D3DSURFACE_DESC target{};
@@ -4772,6 +4981,17 @@ public:
             const auto deltas=intervalReport.csv();
             logf("FRAME interval device=%ld frame=%u tick=%lu enabled=%d samples=%u meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%u shadows=%u fog=%u focus=%d qpcHz=%lld lastPresent=%u lastQpc=%lld deltas=%s",diagnosticId,frame,(unsigned long)GetTickCount(),enabled,intervalReport.count,intervalReport.meanMs,intervalReport.p50Ms,intervalReport.p95Ms,intervalReport.maxMs,1000.0/intervalReport.meanMs,unsigned(frameEffects.gi),unsigned(frameEffects.shadows),unsigned(frameEffects.fog),int(intervalFocus),(long long)intervalReport.frequency,intervalReport.lastFrame,(long long)intervalTick.QuadPart,deltas.data());intervalFocus=true;}
         if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
+        if(diagnostics()||earlyCrowd.full())
+            earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);},world?world->takeCrowdSeeded():0);
+#if !defined(_WIN64)
+            modelPackets.report(frame,[](const char* format,auto... args){logf(format,args...);});
+#endif
+#ifndef _WIN64
+        if(world)world->reportPoseTrial(frame);
+#endif
+#endif
         if(materialProfile)materialProfile->poll();if(world)world->pollMaterialProfile();pollProjectedAudit();
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
         if (shaderClockReady && frame % 16 == 0) {
@@ -5168,9 +5388,10 @@ public:
         mirrorState.rawCounting=sampled()&&NorthlightRenderThreadProbe::profiling();
         terrainSwapCalls={};
         particleRouteStats={};
+        frameStartDrawCalls=drawCalls;
         if(mirrorState.rawCounting){std::memset(mirrorState.rawMethodCalls,0,sizeof mirrorState.rawMethodCalls);
             mirrorState.epochProfile={};
-            frameStartDrawCalls=drawCalls;frameStartAnswered=mirrorState.answered;frameStartForwarded=mirrorState.forwarded;frameStartScopeReads=CpuScope::reads;}
+            frameStartAnswered=mirrorState.answered;frameStartForwarded=mirrorState.forwarded;frameStartScopeReads=CpuScope::reads;}
         gateFrame=mirrorState.rawCounting;
         mirrorState.gate.counting.store(gateFrame,std::memory_order_relaxed);perfCounting.store(gateFrame,std::memory_order_relaxed);
         if(gateFrame){gateCounts={};effectCoverageShaderSkips=0;gateStart={missingVS,terrainDraws,uiDraws,terrainShadowDraws,NorthlightTrackedBuffers::clock.load(std::memory_order_relaxed),vsCacheHits,vsCacheMisses};
@@ -5235,6 +5456,9 @@ public:
         return hr;
     }
     HRESULT STDMETHODCALLTYPE Clear(DWORD n,const D3DRECT* rects,DWORD flags,D3DCOLOR color,float z,DWORD stencil) override { Guard mirrorLock(mirrorState.gate);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(flags&D3DCLEAR_ZBUFFER)earlyCrowd.invalidate();
+#endif
         if(autoBump&&(flags&D3DCLEAR_ZBUFFER))autoBump->beforeDepthChange();
         const bool clearHybridNormals=modelNormals&&(flags&(D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER))&&modelNormals->nativeDepthChanged(flags);
         nameMaskRunEnd(); /* 0.3.212 (task 32): a run of names never spans a Clear */
@@ -5423,7 +5647,9 @@ public:
     template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw submit,
                                                const NorthlightDrawSnapshot::Draw* ordered=nullptr){
         const auto kind=nativeMoreLights?nativeMoreLights->kind(mirrorState.vertexShader):NorthlightNativeMoreLightShader::Kind::None;
-        if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None);
+        if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None,
+            kind==NorthlightNativeMoreLightShader::Kind::Model&&nativeMoreLights->modelLimit==8&&
+            NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats)));
         const auto handoff=[&](bool terrain,float* bank){if(world)world->nativeExtraRgb(terrain,bank);};
         const auto expanded=[&](auto draw)->HRESULT{if(!nativeMoreLights)return draw();
             const HRESULT result=nativeMoreLights->draw(kind,&mirrorState,handoff,draw,world&&world->ownsNativeExtra());
@@ -5435,6 +5661,28 @@ public:
             return submitGameMaterial(submit,expandedMaterial);
         });};
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
+#ifndef NORTHLIGHT_REPLAY_STAND
+        if(ordered&&hybridNormalDraw&&std::exchange(hybridNormalDraw->plain,false)&&!nativeSky&&submitPlainLayer()){
+            // Transparent overlays still contribute to both coverage planes.
+            return world->captureNativeSceneDraw(frame,count,[&]{
+                return effectCoverageDraw([&]{return nativeLocalSubmit(final);},false,false,skyCaptured);
+            });
+        }
+        if(ordered&&hybridNormalDraw&&hybridNormalDraw->ordinary&&!nativeSky&&
+           (std::exchange(hybridNormalDraw->prechecked,false)||ordinaryActor())){
+            // Same fallback as effectCoverageDraw for an opaque writer before
+            // the first overlay. Keep the native light, normal and canopy chain.
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            hybridNormalDraw->packet.direct=true;
+#endif
+            effectCoverage.endBatch();
+            auto& model=*hybridNormalDraw;
+            model.direct=true;
+            return world->captureNativeSceneDraw(frame,count,[&]{
+                return nativeLocalSubmit([&]{return model.resident?submit():final();});
+            });
+        }
+#endif
         return hdrDraw([&]{
             auto sceneDraw=[&](){
             if(questMarkerDraw)return submitQuestMarker([&]{return effectCoverageDraw(submit,false,nativeSky,skyCaptured);});
@@ -5483,6 +5731,7 @@ public:
         }
         return true;
     }
+    MirrorGate* nativeGate(){return &mirrorState.gate;}
     bool enableIndexedPair(bool& indexedRanges,const bool*& allowed){
         const char* option=std::getenv("NORTHLIGHT_GAME_PALETTE");
         if(!NorthlightBackend::isPackagedDxvk(selectedBackend))return false;
@@ -5562,6 +5811,50 @@ public:
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::primitive(t,start,count);
         return drawHook(t,count,[&](IDirect3DVertexShader9* vs){captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw);},draw,&nativeSky,&skyCaptured,&geometry);}
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count) override { Guard mirrorLock(mirrorState.gate);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        const bool probeCrowd=crowdVisibility.take(frame)&&diagnostics()&&!applied&&!spellQueryN&&!spellQueryUnknown&&
+            mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
+            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE);
+        const unsigned crowdKind=!probeCrowd?0:!drawRenderState(D3DRS_ZWRITEENABLE)||drawRenderState(D3DRS_ALPHABLENDENABLE)?2:
+            drawRenderState(D3DRS_ALPHATESTENABLE)?1:0;
+        NorthlightEarlyCrowdProbe::Sample early;
+        bool hiddenCamera=false;
+        if(earlyCrowd.take(frame)&&(earlyCrowd.full()||diagnostics())&&sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
+           !applied&&!failed&&enabled&&world&&autoBump&&!hdr.active&&!spellQueryN&&!spellQueryUnknown&&
+           mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
+           (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE)==D3DZB_TRUE&&
+           worldDepthBound()&&!earlyCrowd.begin(real,frame,early,[&]{return knownWorldViewport();})){failed=true;return E_FAIL;}
+        if(early.beforeCapture&&t==D3DPT_TRIANGLELIST&&
+           !(earlyCrowd.full()&&spellOn&&spell.armed()&&!drawRenderState(D3DRS_ZWRITEENABLE))&&
+#ifdef NORTHLIGHT_WATER
+           !(cooperativeWater.sceneryPoses&&cooperativeWater.sceneryPoses->waiting)&&
+#endif
+           !worldDebug&&!debugMode&&!indexedPairGate&&!particlePairGate&&autoBump->crowdCameraOnly()&&
+           !menuScene&&projectionValid&&world->hasContext()&&!rainMrtBound&&!nameRun&&
+           !shadowSwapOriginal&&!blobOriginal&&(!water||!water->isMrtBound())&&
+           NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth).inWorld){
+            auto* vs=mirrorState.vertexShader;
+            NorthlightAutoDisplacement::CaptureSource reuse;
+            NorthlightDrawSnapshot::Draw draw{t,base,min,vertices,start,count,true};
+            earlyCrowd.observe(real,*world,early,0,vs,autoBump->captureSources(),draw,&reuse,mirrorState);
+            hiddenCamera=earlyCrowd.full()&&earlyCrowd.reject(early,[&](auto key){return drawRenderState(key);});
+            if(hiddenCamera&&earlyCrowd.culling()){
+                // Visibility from the camera says nothing about light-space
+                // casters or equipment emitters. Keep their source draw.
+                ++drawCalls;
+                const auto before=world->crowdCaptureCount();
+                const auto& tag=classifyVs(vs);
+                observeNativeShadow(vs,tag);
+                observeNativeLocalLights(vs,tag);
+                if(world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);
+                world->capture(t,base,min,vertices,start,count,true,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame),
+                               nullptr,&reuse.mesh,reuse.declaration,&reuse.pose);
+                const bool retained=world->crowdCaptureCount()>before;
+                earlyCrowd.noteSkip(retained,retained&&world->crowdPoseAccepted());
+                return D3D_OK;
+            }
+        }
+#endif
         std::optional<HybridNormalDraw> hybrid;
         if(modelNormals&&modelNormals->hybridRequested()&&t==D3DPT_TRIANGLELIST&&!indexedPairGate&&!particlePairGate&&!worldDebug)
             hybrid.emplace();
@@ -5592,8 +5885,20 @@ public:
         bool scalarIndexed=false;
         auto serial=[&]{
             if(hybrid)hybrid->submitted=true;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            if(hybrid&&hybrid->packet.proposed)++hybrid->packet.submissions;
+#endif
+            auto submit=[&]{
+                if(hybrid&&hybrid->resident)return ext->retainedNormalDraw(t,base,min,vertices,start,count);
+                return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
+            };
 #ifdef NORTHLIGHT_PROFILE_BUILD
-            auto physical=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
+            auto physical=[&]{
+                if(early.active()&&!earlyCrowd.full())return earlyCrowd.verify(real,early,worldDepthBound(),submit);
+                auto repeat=[&]{return real->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
+                return probeCrowd&&crowdVisibility.take(frame)?crowdVisibility.submit(real,frame,count,crowdKind,
+                    hybrid&&hybrid->handoff.pose.bounds.valid,submit,repeat):submit();
+            };
             auto measured=[&]{return materialProfile?materialProfile->measureIndexedSubmit(vertices,start,physical):physical();};
             if(timing){
                 const auto submitStart=NorthlightStream::nowNs();
@@ -5603,7 +5908,7 @@ public:
             }
             return measured();
 #else
-            return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
+            return submit();
 #endif
         };
         auto coveredSerial=[&]{
@@ -5615,7 +5920,32 @@ public:
         auto raw=[&]{return scalarIndexed?coveredSerial():submitIndexedPair(geometry.draw,coveredSerial);};
         auto draw=[&]{return submitGameDraw(count,nativeSky,&skyCaptured,raw,&geometry.draw);};
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::indexed(t,base,min,vertices,start,count);
-        const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);},draw,&nativeSky,&skyCaptured,&geometry);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        // A logical call may take a fused path or run several physical draws.
+        // Audit the entire region that the camera shortcut would bypass.
+        auto original=[&]{
+        bool spellDeferred=false;
+#endif
+        const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){
+#ifdef NORTHLIGHT_PROFILE_BUILD
+            const auto prior=early.active()&&!early.beforeCapture?world->crowdCaptureCount():0;
+#endif
+            captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+            if(early.active()&&!early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw,
+                static_cast<NorthlightAutoDisplacement::CaptureSource*>(nullptr),mirrorState);
+#endif
+        },draw,&nativeSky,&skyCaptured,&geometry
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        ,&spellDeferred
+#endif
+        );
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(spellDeferred&&early.active())earlyCrowd.deferredSpell(early);
+#endif
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(hybrid&&hybrid->packet.proposed)modelPackets.finish(hybrid->packet,SUCCEEDED(result)&&!failed&&!nativeSky&&!skyCaptured);
+#endif
         if(hybrid&&hybrid->submitted&&hybrid->shader.p&&!hybrid->written&&SUCCEEDED(result)&&!failed){
             extensionWork("normal fallback",[&]{
                 CpuScope captureCost(sampledDrawTimers()?&cpuCapture:nullptr),prepCost(sampledDrawTimers()?&cpuPrep:nullptr);
@@ -5623,6 +5953,9 @@ public:
             });
         }
 #ifdef NORTHLIGHT_PROFILE_BUILD
+        return result;
+        };
+        const auto result=hiddenCamera?earlyCrowd.audit(real,early,worldDepthBound(),original):original();
         if(timing)timing->ns+=NorthlightStream::nowNs()-drawStart;
 #endif
         return result;}
@@ -5674,6 +6007,9 @@ static const char* tclCallerModule(void* address){
 class Factory final : public ForwardIDirect3D9 {
     LONG refs=1;
 public:
+#ifdef NORTHLIGHT_PRIVATE_HOST
+    std::unique_ptr<NorthlightPrivateD3D9Host> privateHost;
+#endif
     explicit Factory(IDirect3D9* p):ForwardIDirect3D9(p){}
     ~Factory(){real->Release();}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
@@ -5700,6 +6036,8 @@ public:
 #endif
 #ifndef NORTHLIGHT_REPLAY_STAND
         if(options.creatorLifecycle)options.prepareVertexReuse=&NorthlightTrackedBuffers::prepareVertexBacking;
+        if(NorthlightBackend::supportsStreamedDraws(selectedBackend)&&!useWineVirtualMemoryBias())
+            options.packetGate=target->nativeGate();
 #ifndef _WIN64
         options.quadUploads=options.creatorLifecycle&&!useWineVirtualMemoryBias();
         // This is a one-time spare allocation, never a probe in the draw loop.
@@ -5869,7 +6207,11 @@ public:
 #endif
         if(presentation.supportsSubmission()&&presentation.dxvk)presentation.formatsPrepared=NorthlightHdr::unlockFormats(real);
         memmapProcess("pre-create",InterlockedCompareExchange(&deviceSerial,0,0)+1); /* task 42 (MEMMAP): what the backend's CreateDevice (and our Device) add shows in the create diff */
-        HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);
+        HRESULT hr=
+#ifdef NORTHLIGHT_PRIVATE_HOST
+            privateHost?privateHost->create(adapter,type,flags,pp,out):
+#endif
+            real->CreateDevice(adapter,type,window,flags,pp,out);
         logf("CreateDevice HRESULT=0x%08lx flags=0x%lx",(unsigned long)hr,(unsigned long)flags);
         if(SUCCEEDED(hr)&&pp)presentation.logical=*pp;
 #ifndef NORTHLIGHT_REPLAY_STAND
@@ -6544,6 +6886,20 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
 #endif
     auto fn=procedure<IDirect3D9*(WINAPI*)(UINT)>("Direct3DCreate9");
     if(!fn)return nullptr;
+#ifdef NORTHLIGHT_PRIVATE_HOST
+    if(!NorthlightBackendLoader::ExportScope::reentered()&&selectedBackend==NorthlightBackend::Kind::Native&&
+       NorthlightPrivateD3D9Host::requested()){
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+        if(!rendererAssetsReady())return nullptr;
+#endif
+        auto host=std::make_unique<NorthlightPrivateD3D9Host>();
+        auto raw=host->start(fn,sdk);
+        logf("OFFSCREEN private client hidden HAL host ready=%u",unsigned(raw!=nullptr));
+        if(!raw)return nullptr;
+        auto wrapped=new Factory(raw);wrapped->privateHost=std::move(host);
+        return wrapped;
+    }
+#endif
     // The outer (game) call wraps once; a re-entered call returns the raw runtime.
     IDirect3D9* p=fn(sdk);
     if(!p||NorthlightBackendLoader::ExportScope::reentered())return p;

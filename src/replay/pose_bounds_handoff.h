@@ -1,12 +1,35 @@
 #pragma once
 #include "replay_bounds.h"
 #include "captured_constant_epoch.h"
+#include <cstdlib>
 
 namespace NorthlightPoseBounds {
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+enum class PoseTrial {Off,Verify,Reuse,Rotate};
+struct PoseProbe {unsigned checked=0,skin=0,computed=0,published=0,received=0,same=0,stamp=0,accepted=0;};
+inline thread_local PoseProbe probe;
+inline PoseTrial trial(){
+    static const auto mode=[]{
+        const char* value=std::getenv("NORTHLIGHT_M2_POSE");
+        if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return PoseTrial::Off;
+        if(!std::strcmp(value,"verify"))return PoseTrial::Verify;
+        if(!std::strcmp(value,"reuse"))return PoseTrial::Reuse;
+        if(!std::strcmp(value,"rotate"))return PoseTrial::Rotate;
+        return PoseTrial::Off;
+    }();
+    return mode;
+}
+inline bool reuse(unsigned frame){
+    return trial()==PoseTrial::Reuse||(trial()==PoseTrial::Rotate&&(frame/16)%2);
+}
+#endif
 // Ephemeral metadata; the containing CaptureSource owns the raw mesh/declaration.
 // No pose cache: only an unchanged current bank can consume this draw's result.
 struct Handoff {
     NorthlightReplayBounds::Bounds bounds;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    NorthlightReplayBounds::SkinEnvelope::ReplayView replay;
+#endif
     // Exactly the words compared by ConstantEpoch::exact; block dirtiness is
     // unnecessary because this consumer never accepts a partially changed bank.
     std::uint64_t reset=0,floats=0,booleans=0,integers=0;

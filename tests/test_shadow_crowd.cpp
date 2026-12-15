@@ -9,6 +9,10 @@ struct CrowdClock {
 };
 #define NORTHLIGHT_REPLAY_BOUNDS_CLOCK CrowdClock
 #include "replay_bounds_job.h"
+#include "crowd_camera_bounds.h"
+#include "model_packet_trial.h"
+#include "crowd_coverage_plan.h"
+#include "crowd_shadow_choice.h"
 #include "point_light_shadow.h"
 #include <cassert>
 #include <cstdio>
@@ -17,7 +21,438 @@ using namespace NorthlightReplayBounds;
 using namespace NorthlightReplayBoundsJob;
 using NorthlightDrawSnapshot::Mesh;
 
+static void earlyShadowBounds(){
+    struct Packet {
+        std::shared_ptr<const Mesh> shared;
+        const float* constants=nullptr;
+        std::shared_ptr<const Prepared> boundsPrepared;
+        Bounds pointBounds;
+        WorkInfo boundsWork;
+        const void* originalShader=nullptr;
+        const void* decl=nullptr;
+        bool selfShadow=false;
+        const float* position()const{return nullptr;}
+    };
+    Packet other,self;self.selfShadow=true;
+    std::vector<Packet*> packets(1024,&other);
+    packets[765]=&self;
+    float inverse[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    NorthlightCrowdShadow::Prediction prediction;
+    const auto count=packets.size();
+    assert(!prediction.ready(count));
+    assert(!prediction.finish(7,packets,count,false));
+    assert(prediction.ready(count)&&!prediction.ready(count-1));
+    // Gathering precedes selection. Previous priorities can schedule work
+    // but cannot change a current packet's actual self flag.
+    packets[765]=&other;
+    NorthlightReplayBoundsNear::List priority;
+    priority.begin(inverse,true,nullptr,false);
+    std::vector<Item> items;
+    assert(gather(items,packets,[](auto,auto){return std::shared_ptr<const Prepared>{};},&priority,&prediction));
+    assert(priority.ring[0].size()==1&&priority.ring[0][0]==765&&!other.selfShadow);
+    prediction.issued(inverse);
+    assert(prediction.matches(8,count,inverse)&&!prediction.ready(count));
+    assert(!prediction.matches(9,count,inverse)&&!prediction.matches(8,count+1,inverse));
+    inverse[12]=1;assert(!prediction.matches(8,count,inverse));inverse[12]=0;
+    packets[765]=&self;
+    assert(prediction.finish(8,packets,count,false));
+    prediction.issued(inverse);
+    packets[765]=&other;packets[17]=&self;
+    assert(!prediction.finish(9,packets,count,false)&&!prediction.ready(count));
+    for(unsigned i=10;i<18;++i)assert(!prediction.finish(i,packets,count,false));
+    assert(prediction.ready(count));
+    prediction.issued(inverse);
+    // A removed actor and a newly injected prop can leave the total unchanged.
+    assert(!prediction.finish(18,packets,count,true)&&!prediction.ready(count));
+    prediction.reset();
+    assert(!prediction.finish(19,packets,count-1,false)&&!prediction.ready(count));
+    assert(!prediction.finish(20,packets,count,false)&&prediction.ready(count));
+    prediction.issued(inverse);
+    prediction.cancel();
+    assert(!prediction.matches(21,count,inverse)&&!prediction.ready(count));
+    prediction.reset();
+    packets.resize(count-1);
+    assert(!prediction.finish(21,packets,packets.size(),false)&&!prediction.ready(packets.size()));
+}
+
+static void earlyShadowChoice(){
+    namespace Policy=NorthlightActorShadowSelection;
+    struct Output {Policy::Draw item;};
+    std::vector<Output> outputs(256);
+    NorthlightJobs::System jobs;
+    NorthlightCrowdShadow::Choice choice;
+    Policy::Scratch scratch,referenceScratch;
+    Policy::History history,reference;
+    Policy::Result result;
+    std::vector<Policy::Draw> draws;
+    float eye[3]{},pivot[3]{0,8,0};
+    Policy::Radius radius{40,eye,true,true};
+    const unsigned count=unsigned(outputs.size());
+    const auto start=[&](unsigned frame){
+        return choice.start(jobs,frame,count,outputs.data(),count,history,65536,radius.yards,eye,pivot);
+    };
+    const auto take=[&](unsigned frame,unsigned n){
+        return choice.adopt(jobs,frame,n,65536,radius,pivot,history,draws,scratch,result);
+    };
+    assert(!start(0)&&jobs.start(4));
+    for(unsigned frame=1;frame<=60;++frame){
+        draws.clear();
+        for(unsigned i=0;i<count;++i){
+            Policy::Draw item;
+            item.index=i;item.group=i;item.key=i+1;item.bytes=1024;
+            item.known=true;item.rigid=i%2;item.bone=item.rigid?1.f:0.f;
+            item.at[0]=float(int(i/2)%16-8);item.at[1]=float(i/32)*8.f+float(frame)*.05f;
+            item.distanceSquared=item.at[0]*item.at[0]+item.at[1]*item.at[1];
+            outputs[i].item=item;draws.push_back(item);
+        }
+        assert(start(frame)&&!start(frame));
+        auto expected=draws;
+        const auto check=Policy::choose(expected,referenceScratch,65536,reference,false,pivot,Policy::active(),&radius);
+        assert(take(frame,count)&&!take(frame,count));
+        assert(history.size()==reference.size()&&history.selfHold()==reference.selfHold());
+        assert(result.kept==check.kept&&result.dropped==check.dropped&&result.toggles==check.toggles);
+        assert(scratch.actors.size()==referenceScratch.actors.size());
+        for(unsigned i=0;i<count;++i)assert(draws[i].keep==expected[i].keep);
+        for(size_t i=0;i<scratch.actors.size();++i){
+            const auto& a=scratch.actors[i];const auto& b=referenceScratch.actors[i];
+            assert(a.self==b.self&&a.body==b.body&&a.outside==b.outside);
+        }
+    }
+    const auto* original=draws.data();
+    assert(start(61)&&!take(62,count));
+    assert(start(62)&&!take(62,count+1));
+    assert(start(63));eye[1]=1;assert(!take(63,count));eye[1]=0;
+    assert(start(64));pivot[2]=1;assert(!take(64,count));pivot[2]=0;
+    assert(start(65));radius.yards=20;assert(!take(65,count));
+    assert(start(66));choice.cancel(jobs);assert(!take(66,count));
+    assert(original==draws.data()&&history.size()==reference.size());
+}
+
+static void cameraCoverage(){
+    using namespace NorthlightCrowdCamera;
+    const Box target{1,1,11,11,.75f};
+    Box pair[]={{0,0,7,12,.5f},{5,0,12,12,.5f}};
+    assert(covered(target,pair,2)&&!covered(target,pair,1));
+    pair[1].left=6;
+    assert(!covered(target,pair,2)); // insufficient seam
+    pair[1].left=5;pair[0].z=.8f;
+    assert(!covered(target,pair,2)); // one half behind the tested depth
+    pair[0]={1,1,11,7,.6f};pair[1]={1,5,11,11,.75f};
+    assert(covered(target,pair,2));
+    pair[1].z=0;
+    assert(!covered(target,pair,2));
+    float rows[12]{};
+    const auto a=Root::read(rows);
+    rows[11]=10;
+    const auto b=Root::read(rows);
+    assert(a.known&&a.xyz!=b.xyz&&!Root::read(nullptr).known);
+    CoverageBatch<16,8> batch{};
+    for(unsigned i=0;i<16;++i)batch.entries[i]={target,i%2?a:b,i};
+    batch.size=16;batch.build();
+    assert(batch.shared==14&&batch.removed==14&&batch.emit[0]&&batch.emit[8]);
+    for(unsigned i=0;i<16;i+=2)batch.entries[i].retry=batch.retryOrder(i,123);
+    batch.build();
+    for(unsigned i=0;i<16;++i)assert((batch.entries[batch.order[i]].retry!=0)==(i>=8));
+    // Independent grid oracle. No removed sample may depend on another
+    // query or on a farther rectangle, even for partial groups.
+    unsigned seed=17;
+    auto next=[&](){seed=1664525u*seed+1013904223u;return (seed>>16)%8;};
+    for(unsigned round=0;round<500;++round){
+        batch.size=1+round%16;
+        for(unsigned j=0;j<batch.size;++j){
+            float x=float(next()),y=float(next());
+            batch.entries[j]={{x,y,x+1+next(),y+1+next(),.1f+.1f*next()},next()%2?a:b,j};
+            if((round+j)%3==0)batch.entries[j].retry=batch.retryOrder(j,round);
+        }
+        batch.build();
+        unsigned seen=0,removed=0;
+        for(unsigned i=0;i<batch.size;++i){
+            const auto idx=batch.order[i];
+            assert(idx<batch.size&&!(seen&(1u<<idx)));seen|=1u<<idx;
+            if(batch.emit[i])continue;
+            ++removed;
+            const auto& box=batch.entries[idx].box;
+            for(float x=box.left;x<box.right;++x)for(float y=box.top;y<box.bottom;++y){
+                bool hit=false;
+                for(unsigned j=i-i%8;j<i;++j)if(batch.emit[j])
+                    hit|=batch.entries[batch.order[j]].box.contains({x,y,x+1,y+1,box.z});
+                assert(hit);
+            }
+        }
+        assert(removed==batch.removed);
+    }
+}
+
+static void cameraEnclosure(){
+    using NorthlightCrowdCamera::project;
+    for(float sign:{-1.f,1.f}){
+        const D3DVIEWPORT9 vp{20,37,3840,2160,.1f,.94f};
+        float c[16]={1.2f,0,0,0,0,1.8f,0,0,0,0,sign*1.0001f,-.2f,0,0,sign,0};
+        for(float x:{-2.f,-.5f,.5f})for(float y:{-1.5f,-.25f,1.f}){
+            Bounds b{{x,y,sign>0?5.f:-8.f},{x+1,y+.75f,sign>0?8.f:-5.f},true};
+            const auto box=project(b,c,vp),query=box.predict();
+            assert(box.valid()&&query.contains(box));
+            for(float z:{5.f,6.f,8.f})for(float u:{x,x+1})for(float v:{y,y+.75f}){
+                const double px=vp.X+vp.Width*.5*(1+u*c[0]/z);
+                const double py=vp.Y+vp.Height*.5*(1-v*c[5]/z);
+                const double depth=vp.MinZ+(vp.MaxZ-vp.MinZ)*(sign*c[10]+c[11]/z);
+                assert(box.left<px&&box.right>px&&box.top<py&&box.bottom>py&&box.z<depth);
+            }
+            auto moved=box;moved.left=query.left-1;assert(!query.contains(moved));
+            moved=box;moved.z=query.z-.000001f;assert(!query.contains(moved));
+            moved=box;moved.top=NAN;assert(!query.contains(moved));
+            b.valid=false;assert(!query.contains(project(b,c,vp)));
+            b.valid=true;b.low[2]=-1;b.high[2]=1;assert(!project(b,c,vp).valid());
+        }
+        Bounds b{{0,0,sign>0?5.f:-8.f},{1,1,sign>0?8.f:-5.f},true};
+        for(float x:{-6.f,-4.f,0.f,3.f,5.f})for(float y:{-4.f,-2.f,0.f,2.f,3.f}){
+            Bounds edge{{x,y,b.low[2]},{x+1,y+1,b.high[2]},true};
+            const auto part=project(edge,c,vp,true),query=part.predict().clipped(vp);
+            if(part.valid()){
+                assert(query.contains(part)&&query.left>=vp.X&&query.right<=vp.X+vp.Width);
+                assert(query.top>=vp.Y&&query.bottom<=vp.Y+vp.Height);
+            }
+            for(float z:{5.f,6.f,8.f})for(float u:{x,x+.5f,x+1})for(float v:{y,y+.5f,y+1}){
+                const double px=vp.X+vp.Width*.5*(1+u*c[0]/z);
+                const double py=vp.Y+vp.Height*.5*(1-v*c[5]/z);
+                if(px<vp.X||py<vp.Y||px>=vp.X+vp.Width||py>=vp.Y+vp.Height)continue;
+                assert(part.valid()&&part.left<=px&&part.right>px&&part.top<=py&&part.bottom>py);
+                assert(part.z<vp.MinZ+(vp.MaxZ-vp.MinZ)*(sign*c[10]+c[11]/z));
+            }
+        }
+        auto off=b;off.low[0]=10;off.high[0]=11;assert(!project(off,c,vp,true).valid());
+        off=b;off.low[2]=-1;off.high[2]=1;assert(!project(off,c,vp,true).valid());
+        c[2]=.01f;assert(!project(b,c,vp).valid());
+        assert(!project(b,c,vp,true).valid());
+        c[2]=0;c[11]=.1f;assert(!project(b,c,vp).valid());
+        c[11]=NAN;assert(!project(b,c,vp).valid());
+    }
+}
+
+static void entryBounds(){
+    using namespace NorthlightActorDeformation;
+    const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+                                  {0,12,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},D3DDECL_END()};
+    auto source=std::make_shared<Mesh>();source->vertexCount=6;source->primitiveCount=2;
+    source->topology=D3DPT_TRIANGLELIST;source->indexed=false;
+    auto& stream=source->streams[0];stream.stride=16;stream.bytes.resize(96);
+    for(unsigned i=0;i<6;++i){
+        const float xyz[]={float(i)-3,float(i%3)-1,float(i%2)*2};
+        std::memcpy(stream.bytes.data()+16*i,xyz,12);stream.bytes[16*i+12]=i<3?0:74;
+    }
+    for(unsigned variant=0;variant<3;++variant){
+        Program p;p.major=3;p.positionRegister=0;p.inputs={{0,D3DDECLUSAGE_POSITION,0}};
+        auto op=[&](unsigned code,unsigned dst,unsigned a,unsigned b=0,unsigned addr=0){
+            Operation o;o.code=code;o.destination=dst;o.source[0].token=a;o.source[0].address=addr;
+            o.source[1].token=b;p.operations.push_back(o);
+        };
+        p.skinned=true;p.inputs.push_back({1,D3DDECLUSAGE_BLENDINDICES,0});
+        if(variant!=2)p.definitions={{0,{3,1,0,0}}};
+        if(!variant)p.definitions.push_back({127,{5,6,7,8}});
+        op(1,0x80080000,0xa0550000);op(5,0x80010001,0xa0000000,0x90000001);
+        op(46,0xb0010000,0x80000001);
+        for(unsigned j=0;j<3;++j)op(9,0x80000000u|(1u<<(16+j)),0xa0e4201fu+j,0x90e40000,0xb0000000);
+        buildKernel(p);assert(p.kernel.singleSkin());
+        auto key=EnvelopeCache::prepareProgram(p,decl,3);assert(key);
+        float bank[1024]={3,1},basis[16]={};
+        for(unsigned i=0;i<4;++i)basis[5*i]=1;
+        EnvelopeCache cache;cache.beginFrame(false);
+        EnvelopeCache::SingleView shape;
+        assert(!cache.singleView(*key,source,shape));
+        Budget budget;Bounds result;
+        assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
+        assert(cache.singleView(*key,source,shape));
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        auto typed=std::make_shared<Mesh>();typed->vertexCount=6;typed->primitiveCount=2;
+        typed->topology=D3DPT_TRIANGLELIST;
+        auto& bytes=typed->streams[0];bytes.stride=20;bytes.bytes.resize(120);
+        for(unsigned i=0;i<6;++i){
+            std::memcpy(bytes.bytes.data()+20*i,stream.bytes.data()+16*i,12);
+            bytes.bytes[20*i+16]=74;
+        }
+        D3DVERTEXELEMENT9 layout[]={decl[0],decl[1],decl[2]};layout[1].Offset=16;
+        auto typedKey=EnvelopeCache::prepareProgram(p,layout,3);assert(typedKey);
+        EnvelopeCache aligned(true);aligned.beginFrame(false);
+        Item item;item.owner=typed;item.prepared=typedKey;
+        PoseStats audit;
+        const float basis2[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,100,-777,55,1};
+#endif
+        for(unsigned pose=0;pose<64;++pose){
+            for(unsigned row:{31u,253u})for(unsigned i=0;i<12;++i)
+                bank[4*row+i]=std::sin(float(pose+row+17*i))*(i%4==3?100.f:2.f);
+            assert(shape.evaluate(bank,result)&&result.valid);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            Bounds material;
+            assert(aligned.calculatePrepared(*typedKey,*typed,typed,bank,basis,budget,material,
+                   EnvelopeCache::Stage::All,nullptr,nullptr,&item.replay)==Status::Valid);
+            assert(!item.replay.paletteEnd&&item.replay.paletteFirst==74&&item.replay.paletteSpan==75);
+            assert(cache.calculatePrepared(*typedKey,*typed,typed,bank,basis2,budget,item.bounds,
+                   EnvelopeCache::Stage::All,&item.work)==Status::Valid);
+            audit.evaluate(item,basis2,true);assert(audit.compared==pose+1&&!audit.conflicts);
+            item.work={};audit.evaluate(item,basis2,false);
+            assert(item.work.paletteFirst==74&&item.work.paletteSpan==75&&!item.work.weightedPaletteEnd);
+            assert(aligned.calculatePrepared(*key,*source,source,bank,basis,budget,material,
+                   EnvelopeCache::Stage::All,nullptr,nullptr,&item.replay)==Status::Valid);
+            assert(!item.replay.ready());
+#endif
+            std::vector<Position> points;
+            assert(worldPositions(p,*source,decl,3,bank,basis,points)&&points.size()==6);
+            for(const auto& v:points){
+                const float xyz[]={v.x,v.y,v.z};
+                for(unsigned j=0;j<3;++j)assert(result.low[j]<=xyz[j]&&xyz[j]<=result.high[j]);
+            }
+        }
+        bank[0]=4;
+        assert(shape.evaluate(bank,result)==(variant!=2));bank[0]=3;
+        bank[4*31+1]=NAN;
+        assert(!shape.evaluate(bank,result)&&!result.valid);
+        assert(!cache.singleView(*key,{},shape)&&!shape.evaluate(bank,result));
+        bank[4*31+1]=1;
+        p.definitions.push_back({254,{0,0,0,1}});
+        buildKernel(p);
+        auto overrideKey=EnvelopeCache::prepareProgram(p,decl,3);assert(overrideKey);
+        assert(cache.calculatePrepared(*overrideKey,*source,source,bank,basis,budget,result)==Status::Valid);
+        assert(!cache.singleView(*overrideKey,source,shape));
+    }
+}
+
+static void weightedEntryBounds(){
+    using namespace NorthlightActorDeformation;
+    const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+        {0,12,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_BLENDWEIGHT,0},
+        {0,28,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},D3DDECL_END()};
+    auto source=std::make_shared<Mesh>();source->vertexCount=3;source->primitiveCount=1;
+    source->topology=D3DPT_TRIANGLELIST;source->indexed=false;
+    auto& stream=source->streams[0];stream.stride=32;stream.bytes.resize(96);
+    for(unsigned i=0;i<3;++i){
+        const float input[]={float(i),-float(i),1,.25f,.75f,0,0};
+        std::memcpy(stream.bytes.data()+32*i,input,sizeof input);
+        stream.bytes[32*i+29]=1;stream.bytes[32*i+31]=74;
+    }
+    Program p;p.major=3;p.positionRegister=0;p.skinned=true;
+    p.inputs={{0,0,0},{1,1,0},{2,2,0}};
+    auto op=[&](unsigned code,unsigned target,unsigned a,unsigned b=0,unsigned c=0,unsigned aa=0,unsigned ba=0){
+        Operation o;o.code=code;o.destination=target;o.source[0].token=a;o.source[0].address=aa;
+        o.source[1].token=b;o.source[1].address=ba;o.source[2].token=c;p.operations.push_back(o);
+    };
+    op(1,0x80080000,0xa0550000);op(5,0x800f0001,0xa0000000,0x90e40002);op(46,0xb00f0000,0x80e40001);
+    for(unsigned j=0;j<3;++j){
+        const unsigned r=j?2:1,dst=0x800f0000|r,src=0x80e40000|r,matrix=0xa0e4201f+j;
+        op(5,dst,0x90550001,matrix,0,0,0xb0550000);op(4,dst,matrix,0x90000001,src,0xb0000000);
+        op(4,dst,matrix,0x90aa0001,src,0xb0aa0000);op(4,dst,matrix,0x90ff0001,src,0xb0ff0000);
+        op(9,0x80000000u|(1u<<(16+j)),src,0x90e40000);
+    }
+    float bank[1024]={},basis[16]={};
+    for(unsigned i=0;i<4;++i)basis[5*i]=1;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    {
+        SkinEnvelope tight,full;tight.cameraSupport=true;
+        const Four a[3]={{2,0,0,1},{1,0,0,0},{0,1,74,0}};
+        const Four b[3]={{4,0,0,1},{.25f,.75f,0,0},{0,1,74,0}};
+        assert(tight.add(a)&&tight.add(b)&&full.add(a)&&full.add(b));
+        assert(tight.bones[74].used&&tight.bones[74].validationOnly&&tight.paletteEnd==75);
+        assert(!tight.bones[1].validationOnly&&tight.bones[1].low[0]==4);
+        float rows[1024]={};rows[31*4]=rows[34*4]=1;rows[34*4+3]=2;rows[253*4+3]=900;
+        Bounds box,wide;
+        assert(tight.evaluate(rows,basis,box)&&full.evaluate(rows,basis,wide));
+        assert(box.low[0]<=2&&box.high[0]>=5.5f&&box.high[0]<7&&wide.high[0]>=900);
+        rows[254*4]=NAN;
+        assert(!tight.evaluate(rows,basis,box));
+        rows[254*4]=0;
+        assert(!tight.evaluate(rows,basis,box,nullptr,nullptr,true));
+        const Four zero[3]={{10,0,0,1},{0,0,0,0},{0,1,74,0}};
+        SkinEnvelope empty;empty.cameraSupport=true;
+        assert(empty.add(zero)&&!empty.evaluate(rows,basis,box));
+        assert(tight.add(zero)&&tight.evaluate(rows,basis,box)&&box.low[0]<=0&&box.high[0]>=5.5f);
+    }
+#endif
+    for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)bank[4*row+i]=float(i+row)*.03f;
+    // c254 belongs to a zero-weight lane. It still participates in the shader.
+    for(unsigned reg:{127u,31u,254u}){
+        p.definitions={{0,{3,1,0,0}},{reg,{1,2,3,44}}};buildKernel(p);
+        assert(SkinEnvelope::supports(p));
+        auto key=EnvelopeCache::prepareProgram(p,decl,4);assert(key);
+        EnvelopeCache cache;cache.beginFrame(false);
+        Budget budget;Bounds result,oracle;
+        assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
+        auto shape=cache.cameraSkin(*key,source);
+        assert(bool(shape)==(reg==127));
+        assert((cache.stats().effectiveCopiedBytes==0)==(reg==127));
+        SkinEnvelope reference;assert(reference.addMesh(p,*source,decl,4));
+        float resolved[1024];std::memcpy(resolved,bank,sizeof resolved);
+        for(const auto& def:p.definitions)std::memcpy(resolved+4*def.reg,def.value.data(),16);
+        assert(reference.evaluate(resolved,basis,oracle));
+        assert(!std::memcmp(result.low,oracle.low,12)&&!std::memcmp(result.high,oracle.high,12));
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        // The aligned material path must preserve its own rounded result,
+        // while the shadow worker gets the exact independent replay interval.
+        Item item;item.owner=source;item.prepared=key;
+        const auto equal=[](const Bounds& a,const Bounds& b){
+            return a.valid&&b.valid&&!std::memcmp(a.low,b.low,12)&&!std::memcmp(a.high,b.high,12);
+        };
+        EnvelopeCache aligned(true);aligned.beginFrame(false);
+        Bounds material,shared;
+        assert(aligned.calculatePrepared(*key,*source,source,bank,basis,budget,shared,
+               EnvelopeCache::Stage::All,nullptr,nullptr,&item.replay)==Status::Valid);
+        assert(reference.evaluate(resolved,basis,material,nullptr,nullptr,true)&&equal(material,shared));
+        assert(item.replay.paletteEnd==75&&item.replay.project(basis,result)&&equal(result,oracle));
+        PoseStats audit;
+        audit.evaluate(item,basis,true);assert(audit.unknown==1&&!item.bounds.valid);
+        std::vector<Item> pending{item};
+        pending.front().constants=bank;
+        PoseStats isolated;
+        isolated.verifyFrame(pending,basis);
+        assert(!pending.front().bounds.valid&&isolated.recovered==1&&isolated.compared==1&&!isolated.unknown&&!isolated.conflicts);
+        std::atomic<bool> stop{true};
+        isolated.verifyFrame(pending,basis,&stop);
+        assert(isolated.unknown==1&&isolated.recovered==1&&!pending.front().bounds.valid);
+        audit.evaluate(item,basis,false);assert(audit.reused==1&&item.work.weightedPaletteEnd==75&&equal(item.bounds,oracle));
+        audit.evaluate(item,basis,true);assert(audit.compared==1&&!audit.conflicts);
+        item.work.weightedPaletteEnd=74;
+        audit.evaluate(item,basis,true);assert(audit.conflicts==1);
+        item.work.weightedPaletteEnd=75;item.bounds.low[0]=std::nextafter(item.bounds.low[0],-INFINITY);
+        audit.evaluate(item,basis,true);assert(audit.conflicts==2);
+        float transform[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,100,-777,55,1};
+        for(unsigned n=0;n<128;++n){
+            for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)
+                resolved[4*row+i]=std::sin(float(n+row*7+13*i))*(i%4==3?400.f:4.f);
+            assert(reference.evaluate(resolved,basis,material,nullptr,nullptr,true));
+            assert(reference.evaluate(resolved,basis,shared,nullptr,nullptr,true,&item.replay)&&equal(material,shared));
+            assert(reference.evaluate(resolved,transform,oracle));
+            assert(item.replay.project(transform,result)&&equal(result,oracle));
+        }
+        transform[3]=1;assert(!item.replay.project(transform,result)&&!result.valid);
+        transform[3]=0;assert(reference.evaluate(resolved,transform,shared,nullptr,nullptr,true,&item.replay));
+        assert(!item.replay.paletteEnd&&!item.replay.project(basis,result));
+        resolved[4*254]=NAN;
+        assert(!reference.evaluate(resolved,basis,shared,nullptr,nullptr,true,&item.replay)&&!item.replay.paletteEnd);
+#endif
+    }
+}
+
 int main(){
+    earlyShadowBounds();
+    earlyShadowChoice();
+    {
+        using Trial=NorthlightModelPacketTrial;
+        Trial verify{Trial::Verify},submit{Trial::Submit},rotate{Trial::Rotate};
+        assert(!rotate.active(15)&&rotate.active(16)&&!rotate.active(32));
+        Trial::Draw observed{true,false,true,1,1};
+        verify.finish(observed,true);
+        assert(verify.verified==1&&!verify.conflicts);
+        observed.coverageBypass=false;verify.finish(observed,true);
+        assert(verify.conflicts==1);
+        observed.direct=true;submit.finish(observed,true);
+        assert(submit.direct==1&&!submit.conflicts);
+        observed.submissions=2;submit.finish(observed,true);
+        observed.submissions=1;observed.ordinary=0;submit.finish(observed,true);
+        observed.ordinary=1;submit.finish(observed,false);
+        assert(submit.conflicts==3);
+    }
+    cameraCoverage();
+    cameraEnclosure();
+    entryBounds();
+    weightedEntryBounds();
     Cache budgets;
     budgets.beginFrame(false,1024,true);assert(budgets.operationLimit()==BaseOperationLimit);
     budgets.beginFrame(false,1800,true);assert(budgets.operationLimit()==BaseOperationLimit+776*256);
@@ -75,6 +510,26 @@ int main(){
     };
     Cache baseline,current,reference,async;warm(baseline);warm(current);warm(reference);warm(async);
     auto expected=input;reference.beginFrame();auto ref=schedule(reference,expected,inverse);assert(ref.valid==Count);
+    const auto same=[](const Bounds& a,const Bounds& b){return a.valid==b.valid&&
+        !std::memcmp(a.low,b.low,sizeof a.low)&&!std::memcmp(a.high,b.high,sizeof a.high);};
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    {
+        Cache seeded;warm(seeded);
+        std::vector<Item> packets(input.begin(),input.begin()+4);
+        for(auto& packet:packets)packet.view=expected[0].bounds;
+        packets[1].owner.reset();packets[2].prepared.reset();
+        packets[3].view.low[0]=NAN;
+        seeded.beginFrame();
+        const auto totals=schedule(seeded,packets,inverse);
+        assert(totals.seeded==1&&totals.valid==2&&totals.cheapVisited==1);
+        assert(packets[0].bounds.valid&&!packets[1].bounds.valid&&!packets[2].bounds.valid);
+        assert(same(packets[3].bounds,expected[3].bounds));
+        for(unsigned axis=0;axis<3;++axis){
+            assert(packets[0].bounds.low[axis]<=expected[0].bounds.low[axis]);
+            assert(packets[0].bounds.high[axis]>=expected[0].bounds.high[axis]);
+        }
+    }
+#endif
     // Charge enough per batched clock read to exhaust the fixed allowance.
     CrowdClock::step=5000;
     auto old=input;baseline.beginFrame();const auto before=schedule(baseline,old,inverse);
@@ -83,8 +538,6 @@ int main(){
     assert(current.envelopeReadyMilliseconds()<4.1&&after.boundVertices==0);
     Worker worker;worker.items()=input;async.beginFrame(true,Count);assert(worker.start(async,inverse));const auto result=worker.finish();
     assert(!result.failed&&!result.cancelled&&result.totals.valid==Count);
-    const auto same=[](const Bounds& a,const Bounds& b){return a.valid==b.valid&&
-        !std::memcmp(a.low,b.low,sizeof a.low)&&!std::memcmp(a.high,b.high,sizeof a.high);};
     for(size_t i=0;i<Count;++i){
         assert(same(updated[i].bounds,expected[i].bounds));
         assert(same(worker.items()[i].bounds,expected[i].bounds));

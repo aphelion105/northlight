@@ -13,6 +13,38 @@
 
 namespace nl11 {
 enum class LiquidSurface {Unknown,Water,Slime,Lava,Fel};
+// Magma can arrive between terrain and the first opaque models. Save
+// its coverage until the world composite. Only a proven native depth
+// writer can own a tie with final world depth. Do not mix the two modes.
+inline bool canDeferMagma(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *color,const Targets &world,
+                          bool first,bool &writesDepth) {
+    if (!world.w || !color) return false;
+    ComPtr<ID3D11DepthStencilState> state;
+    ctx->OMGetDepthStencilState(&state,nullptr);
+    if (!state) return false; // Default depth state writes Z.
+    D3D11_DEPTH_STENCIL_DESC depth{};
+    state->GetDesc(&depth);
+    if (depth.StencilEnable || !depth.DepthEnable) return false;
+    const bool writer=depth.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL;
+    if (writer && (world.samples.Count!=1 || depth.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL ||
+        (world.depthFormat!=DXGI_FORMAT_R24G8_TYPELESS && world.depthFormat!=DXGI_FORMAT_D24_UNORM_S8_UINT &&
+         world.depthFormat!=DXGI_FORMAT_R32_TYPELESS && world.depthFormat!=DXGI_FORMAT_D32_FLOAT))) return false;
+    if (!first) return writer==writesDepth;
+    writesDepth=writer;
+    // The composite prepares the contact targets later. Refuse a stale
+    // size, format or sample layout across resize and MSAA switches.
+    ComPtr<ID3D11Resource> resource;
+    ComPtr<ID3D11Texture2D> texture;
+    color->GetResource(&resource);
+    if (FAILED(resource.As(&texture))) return false;
+    D3D11_TEXTURE2D_DESC desc{};
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    texture->GetDesc(&desc);
+    color->GetDesc(&view);
+    return desc.MipLevels==1 && desc.ArraySize==1 && desc.Width==world.w && desc.Height==world.h &&
+        view.Format==world.colorFormat && desc.SampleDesc.Count==world.samples.Count &&
+        desc.SampleDesc.Quality==world.samples.Quality;
+}
 inline LiquidSurface identifyLiquidMip(uint64_t hash) {
     switch(hash) {
 #include "d3d11_liquid_ids.inl"

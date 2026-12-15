@@ -255,7 +255,8 @@ std::pair<int,int> terrainChunk(Vec3 a,Vec3 b,Vec3 c){
 struct TerrainRun {int x=-1,y=-1;uint32_t first=0,count=0;uint64_t membership[2]={};bool complete=false;NorthlightMeshPageKey::Hasher hash;};
 // hintVertices/hintTriangles (0 = not hinted): result was pre-reserved to these counts; only the first overflow past that reserve grows +1/4, then x2.
 bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Vec3 high,WorldScene& result,
-                    std::vector<uint32_t>& materialRemap,uint64_t& textureBytes,std::string& error,const AllocationAdmission& admit,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {},size_t hintVertices = 0,size_t hintTriangles = 0,bool copyTextures=true,uint64_t* membership=nullptr,std::vector<TerrainRun>* terrainRuns=nullptr,bool completeTerrainRuns=true,const std::string* modelKey=nullptr){
+                    std::vector<uint32_t>& materialRemap,uint64_t& textureBytes,std::string& error,const AllocationAdmission& admit,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {},size_t hintVertices = 0,size_t hintTriangles = 0,bool copyTextures=true,uint64_t* membership=nullptr,std::vector<TerrainRun>* terrainRuns=nullptr,bool completeTerrainRuns=true,const std::string* modelKey=nullptr,
+                    const MaterialProjection* project=nullptr){
     float normal[9];if(!normalMatrix(instance.matrix,normal)){error="FGS3 singular instance transform";return false;}
     AdaptiveGeometryArray<uint32_t> remap;
     if(model.vertices.chunked()||result.vertices.chunked()||(admit&&!admit(model.vertices.size()*sizeof(uint32_t))))remap.chunks(&admit);
@@ -298,7 +299,7 @@ bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Ve
             if(previous.first>=0&&tl.x>origin-(previous.second+1)*size+margin&&th.x<origin-previous.second*size-margin&&tl.y>origin-(previous.first+1)*size+margin&&th.y<origin-previous.first*size-margin)chunk=previous;
             else{const double x=std::floor((origin-(double(positions[0].y)+positions[1].y+positions[2].y)/3)/size),y=std::floor((origin-(double(positions[0].x)+positions[1].x+positions[2].x)/3)/size);if(x>=0&&y>=0&&x<256&&y<256)chunk={int(x),int(y)};}
         }
-        if(result.vertices.size()>4000000-3||result.triangles.size()>=6000000){error="FGS3 local region geometry limit exceeded";return false;}
+        if(result.vertices.size()>4000000-3||result.triangles.size()>=6000000){error=RegionGeometryLimit;return false;}
         if(!reserve(result.vertices,result.vertices.size()+3,hintVertices)||!reserve(result.triangles,result.triangles.size()+1,hintTriangles))return false;
         WorldTriangle out;uint32_t* target[3]={&out.v0,&out.v1,&out.v2};
         for(unsigned j=0;j<3;++j){
@@ -313,6 +314,7 @@ bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Ve
             if(result.materials.size()>=65536||textureBytes+(copyTextures?m.texels().size():0)>256ull*1024*1024){error="FGS3 local region material limit exceeded";return false;}
             if(!reserve(result.materials,result.materials.size()+1)||(admit&&!admit(copyTextures?m.texels().size():0))){error="Geometry allocation deferred";return false;}
             materialRemap[t.material]=uint32_t(result.materials.size());
+            if(project&&!(*project)(materialRemap[t.material],m,error))return false;
             if(copyTextures)result.materials.push_back(m);
             else{WorldMaterial metadata;metadata.albedo=m.albedo;metadata.roomDiffuse=m.roomDiffuse;metadata.alphaCutoff=m.alphaCutoff;metadata.addressU=m.addressU;metadata.addressV=m.addressV;result.materials.push_back(std::move(metadata));}
             result.materials.back().terrain=instance.terrain;result.materials.back().wmo=instance.wmo;textureBytes+=copyTextures?m.texels().size():0;
@@ -382,7 +384,8 @@ bool selectInstances(const std::vector<std::string>& files,Vec3 low,Vec3 high,ui
 }
 
 static bool loadInstances(const std::vector<std::string>& files,const std::string& modelDirectory,
-                         Vec3 low,Vec3 high,WorldScene& output,std::string& error,uint32_t categoryMask,const AllocationAdmission& admission,const std::function<bool(Vec3,Vec3)>& instanceFilter,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter,SceneSizeHint* sizeHint,const SceneSourceProvider& sourceProvider,bool terrainChunkProvenance,bool chunkedTerrain,bool spooledTerrain,PointTransmissionBudget* pointBudget){
+                         Vec3 low,Vec3 high,WorldScene& output,std::string& error,uint32_t categoryMask,const AllocationAdmission& admission,const std::function<bool(Vec3,Vec3)>& instanceFilter,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter,SceneSizeHint* sizeHint,const SceneSourceProvider& sourceProvider,bool terrainChunkProvenance,bool chunkedTerrain,bool spooledTerrain,PointTransmissionBudget* pointBudget,
+                         const MaterialProjection* project=nullptr){
     AllocationAdmission bounded;
     if(pointBudget){
         *pointBudget=PointTransmissionBudget{pointBudget->limit};
@@ -441,7 +444,8 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
                 const bool chunks=terrainChunkProvenance&&instance.terrain&&model.sourceIdentity;
                 auto& materials=materialRemap[instance.terrain?1:instance.wmo?2:0];
                 for(size_t m=0;m<model.materials.size();++m)if(model.materials[m].lampLocalId)materials[m]=UINT32_MAX;
-                if(!appendInstance(model,instance,low,high,result,materialRemap[instance.terrain?1:instance.wmo?2:0],textureBytes,error,admit,terrainChunkFilter,hintV,hintT,true,model.sourceIdentity?membership:nullptr,chunks?&terrainRuns:nullptr,false,&group.first))return false;
+                if(!appendInstance(model,instance,low,high,result,materialRemap[instance.terrain?1:instance.wmo?2:0],textureBytes,error,admit,terrainChunkFilter,hintV,hintT,
+                                   !project,model.sourceIdentity?membership:nullptr,chunks?&terrainRuns:nullptr,false,&group.first,project))return false;
                 if(model.sourceIdentity&&result.triangles.size()>before){
                     // Provenance is optional: refusal must retain every accepted triangle.
                     const auto publish=[&](bool chunkRanges){
@@ -503,6 +507,20 @@ static bool loadInstances(const std::vector<std::string>& files,const std::strin
 bool loadInstancedScenes(const std::vector<std::string>& files,const std::string& modelDirectory,
                          Vec3 low,Vec3 high,WorldScene& output,std::string& error,uint32_t categoryMask,const AllocationAdmission& admission,const std::function<bool(Vec3,Vec3)>& instanceFilter,const std::function<bool(Vec3,Vec3)>& terrainChunkFilter,SceneSizeHint* sizeHint,const SceneSourceProvider& sourceProvider,bool terrainChunkProvenance,bool chunkedTerrain,bool spooledTerrain){
     return loadInstances(files,modelDirectory,low,high,output,error,categoryMask,admission,instanceFilter,terrainChunkFilter,sizeHint,sourceProvider,terrainChunkProvenance,chunkedTerrain,spooledTerrain,nullptr);
+}
+
+bool loadDepthCasters(const std::vector<std::string>& tiles,const std::string& models,
+                      Vec3 low,Vec3 high,WorldScene& output,std::string& error,
+                      uint32_t mask,const AllocationAdmission& admit,const MaterialProjection& project,
+                      const std::function<bool(Vec3,Vec3)>& instanceFilter,
+                      const std::function<bool(Vec3,Vec3)>& terrainChunkFilter){
+    if(!project){error="Missing depth material projection";return false;}
+    const auto source=[](const std::string& path,std::string& failure,const AllocationAdmission& allow){
+        auto model=std::make_shared<WorldScene>();
+        return loadSceneWithCutoutTexels(path.c_str(),*model,failure,allow)?model:nullptr;
+    };
+    return loadInstances(tiles,models,low,high,output,error,mask,admit,instanceFilter,terrainChunkFilter,
+                         nullptr,source,mask==1,false,false,nullptr,&project);
 }
 
 bool loadPointTransmission(const std::vector<std::string>& tiles,const std::string& models,Vec3 low,Vec3 high,
@@ -1364,7 +1382,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                 stamp=CacheClock::now();const auto& p=*piece;const auto& scene=p.transport();
                 auto& remap=materialRemap[instance.terrain?1:instance.wmo?2:0];uint32_t vertexBase=uint32_t(next.vertices.size()),triangleBase=uint32_t(next.triangles.size());
                 for(size_t i=0;i<materials.size();++i)if(materials[i].lampLocalId)remap[i]=UINT32_MAX;
-                if(uint64_t(vertexBase)+scene.vertices.size()>4000000||uint64_t(triangleBase)+scene.triangles.size()>6000000){error="FGS3 local region geometry limit exceeded";return false;}
+                if(uint64_t(vertexBase)+scene.vertices.size()>4000000||uint64_t(triangleBase)+scene.triangles.size()>6000000){error=RegionGeometryLimit;return false;}
                 if(!reserve(next.vertices,vertexBase+scene.vertices.size())||!reserve(next.triangles,triangleBase+scene.triangles.size()))return false;
                 next.vertices.insert(next.vertices.end(),scene.vertices.begin(),scene.vertices.end());
                 for(const auto& triangle:scene.triangles){auto t=triangle;uint32_t original=p.materialSources[t.material];

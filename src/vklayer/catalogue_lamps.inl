@@ -2,9 +2,8 @@
 
 // The scissor view of the lamp passes (D3D9 localScissorView).
 NorthlightLocalLightScissor::View catalogueLampView(const nlvk::FrameState& state,unsigned width,unsigned height){
-    constexpr float LampFogNear=3.5f; // D3D9's c58.x glow start, the scissor view's fog near
     const float projection[3]={state.projection.px,state.projection.py,1.f}; // c1: x and y scales, w from z
-    return NorthlightLocalLightScissor::view(state.inverseView,projection,state.projection.nearZ,LampFogNear,width,height);
+    return NorthlightLocalLightScissor::view(state.inverseView,projection,state.projection.nearZ,NorthlightAtmosphere::LampNear,width,height);
 }
 
 // `equipment` (null: equipment lights off) holds this pass's decoded banks; they join the selection as D3D9's `additional` input.

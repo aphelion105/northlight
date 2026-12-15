@@ -1,5 +1,19 @@
 {
   "builds": {
+    "da1acf00a2960ceb40678d843c04c54b0db3f222fbe1e300b4a6e4397f200965": {
+      "note": "WowClient64.exe, PE timestamp 0x6b0dd6ba, image size 0x21a7000",
+      "quality": "0x1c0d764",
+      "dirty": "0x10ff8cc",
+      "cvar": "0x1e58110",
+      "proofs": [
+        {"rva": "0x87e4d8", "size": 72, "hash": "0x89bd7b744714a9e6"},
+        {"rva": "0x87d8b0", "size": 65, "hash": "0x16fc725dbcc61496"},
+        {"rva": "0x307bae", "size": 21, "hash": "0x997a5ad74cf21b1d"},
+        {"rva": "0x307c48", "size": 23, "hash": "0x92cd1ffaafc94b0b"},
+        {"rva": "0x307d4e", "size": 15, "hash": "0x7df0f2349ffbc5b5"},
+        {"rva": "0x307d99", "size": 23, "hash": "0x55ba0af536e67504"}
+      ]
+    },
     "51fce663c50395078ae3f5369b15dcb55bbd908e5a0d8650fde93d280f2cf268": {
       "note": "WowClient64.exe, PE timestamp 0x6b167243",
       "quality": "0x1d2ab74",

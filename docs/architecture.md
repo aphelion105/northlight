@@ -647,6 +647,8 @@ passes that use them.
 | Effect | Shared code | Host-specific work |
 | --- | --- | --- |
 | Contact AO and indirect bounce | `src/core/effect_registers.h` | Probe availability, menu and debug policy |
+| Actor draw classification | `src/core/actor_draw_policy.h` | Confirm depth and blend state, shader family, targets and grass fade before admitting a draw |
+| Menu and weather texture identity | `src/core/texture_identity.h` | D3D11 stages the selected mip. The Vulkan layer reads submitted upload ranges and can reject unlikely menu textures from a single block. |
 | Directional shadows | `src/core/directional_shadow_parameters.h` | Cascade selection, contact filtering and the fourth tuning component |
 | Air, light shafts and lamp fog | `src/sky/atmosphere_parameters.h`, `src/sky/spell_fog_march.h` | Direct3D uses c22.w for forest extinction. Vulkan reserves c20–22 for shadows and uses c111.x. |
 | Fog banks and projected clouds | `src/sky/regional_fog.h`, `src/sky/fog_clouds.h`, `src/sky/moon_cloud_field.h` | Field acquisition, clock history and native cloud visibility |
@@ -687,6 +689,26 @@ use `model_normal_palette.h` to select an ordered prefix. GameScene uses
 the same register capacity calculation. The optional Windows DXVK mode
 requires a compatible stream and `NORTHLIGHT_DXVK_INSTANCING=1`.
 D3D11 and Vulkan have no D3D9 packet pool, register bank or stream gate.
+
+### Crowd submission and static depth
+
+The D3D9 proxies, linked renderer, D3D11 add-on and Vulkan layer classify
+known depth writes and blending with `NorthlightActorDraw::surface`. This
+is one input to each host's draw checks. A blended model can still emit
+light. An actor outside the camera view can still cast a visible shadow.
+Camera visibility never decides whether to remove a light or a caster.
+
+| Host | Work shared across passes |
+| --- | --- |
+| D3D9 | The current pose and immutable mesh feed the bounds worker. Streamed submissions group already published commands until a synchronization, query or resource boundary. Linked D3D9Ex keeps direct draws on the owner of the current frame. |
+| D3D11 | An original draw supplies one state check. Verified depth programs emit only the alpha information they use. The full shader path handles unknown programs. |
+| Vulkan layer | Actor replay resolves the captured direct and indirect records once per pass. The layer builds separate depth and reflection data. Near, far and terrain projections use `loadDepthCasters` and `caster_coverage.h`. The point pass shares the position and UV layout. |
+| Linked Vulkan | The engine owns its draw lists. `caster_texture_layout.h` checks the padded position and reference images against the upload budget, including the alpha atlas. |
+
+Depth-only projections keep the original geometry, texture coordinates
+and test thresholds. A nearest-sampled mask stores one bit per texel
+while the source model is resident. Filtered materials, reflection rays
+and probe transport keep their original texture data.
 
 ### Bloom
 
@@ -884,12 +906,30 @@ selection. Set `NORTHLIGHT_CACHE_PLACEMENT=0` before launch to opt out.
 [Input reader](../src/core/client_snapshot_read.h) ·
 [CPU preference](../src/stream/stream_cache_placement.h)
 
-For eligible native x86 draws the game shader writes normals into an
+For eligible streamed x86 and x64 D3D9 draws the game shader writes normals into an
 additional render target during the original depth test. The shader keeps
 the game's colour and alpha. Terrain uses its own distance range. A cold
 shader pair, unverified state or unavailable target takes the replay path.
 [Normal capture](../src/proxy/model_normal_renderer.h) ·
 [4K measurements](investigations/native-d3d9-4k-20261214.md)
+
+For ordered D3D9 draws, the capture planner checks the current state
+after equipment light observation. Blended draws with depth writes off
+can bypass empty capture stages. Opaque skinned draws with a proven
+normal-map miss still arm hybrid normals and publish world geometry for
+shadows. Both paths preserve the original draw and coverage. Unknown
+state, material overlays, water and diagnostic draws retain the general
+route. See the [Dalaran comparison](investigations/dalaran-crowd128-20261214.md#native-capture-decisions-for-blended-and-opaque-geometry).
+
+For large D3D9 crowds the early bounds job can also start actor
+selection from the joined preparation records. The worker runs the
+existing shadow policy on its own history. The render thread publishes
+its decisions only if the capture list and camera still match and
+preparation required no resynchronization. Settings changes, interrupted
+captures and reset discard pending work. The next frame always observes
+the last committed history.
+[Selection job](../src/replay/crowd_shadow_choice.h) ·
+[Policy](../src/shadows/actor_shadow_selection.h)
 
 On x64 DXVK, the producer captures the verified client's camera, view stack,
 sky lighting and native shadow state at the existing draw triggers. The replay
@@ -1431,8 +1471,20 @@ terrain binds, palette instancing and the union quad invalidate the retained
 bindings.
 
 `world_shadow_bounds.inl` schedules the common current-pose bounds job for
-directional, point and flash shadows. The first consumer joins it. The
-committed-mesh path in `world_point_mesh.inl` owns per-light terrain masks
+directional, point and flash shadows. The first consumer joins it.
+
+On streamed D3D9 and linked D3D9Ex, a previous selection of at least 1,024 packets can
+predict the last capture. The renderer joins actor preparation and starts
+bounds work with the current meshes, poses and inverse view. Selection
+continues on the render thread. Only the previous count and player priority
+bits pass between frames. The frame number, inverse view, packet count,
+removals and player priority must agree before the job can be used. On
+a mismatch the renderer cancels the job and gathers the selected list
+again. Removed packets stay alive through cancellation. A missed prediction
+pauses early scheduling for eight selections. Memory pressure disables
+early submission.
+
+The committed-mesh path in `world_point_mesh.inl` owns per-light terrain masks
 and uses the same validated mesh boxes for every cube in a mesh generation.
 The optional CPU box cache is capped at 2 MiB. Oversized meshes and failed
 allocations use the raw bounds, with the same masks and submission order.

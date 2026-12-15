@@ -742,10 +742,16 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         float2 vertices[6]={float2(-3,-3),float2(3,3),float2(-3,3),float2(-3,-3),float2(3,-3),float2(3,3)};
         float2 v=vertices[i]; Output o=(Output)0; o.p=float4(v+offset.xy,9.99,10);
         o.clip0=1; o.clip1=1; o.uv[0].x=v.x;
+        if (offset.w<0) {
+            o.c[0].a=v.x/6+.5;
+            o.clip0.z=v.y+1; o.clip1.x=2-v.y;
+        }
         if (offset.w>0) { o.uv[0].xy=v/6+.5; o.c[0].a=1; o.c[1].x=offset.z; }
         return o;
     }
     float4 PS(Output v):SV_Target {clip(v.uv[0].x); return 1;}
+    cbuffer Extra:register(b1) { float4 test; };
+    float4 AlphaPS(Output v):SV_Target {if (test.x>.5) clip(v.c[0].a-test.y); return v.c[0];}
     )";
     ComPtr<ID3DBlob> vsCode,psCode,errors;
     HRESULT hr=D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"VS","vs_5_0",0,0,&vsCode,&errors);
@@ -852,6 +858,81 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
                   stippled[face]>.35f*clipped[face] && stippled[face]<.65f*clipped[face] &&
                   !hidden[face] && rejected[face]==-1,"Grass alpha, distance fade and blend admission on directional and point maps");
     }
+    {
+        // A 35th light crosses both the 8- and 32-light view boundaries.
+        // Compare every texel on all six faces, plus both directional maps.
+        constexpr unsigned lightCount=35;
+        NorthlightLocalLights::Light many[lightCount]{};
+        NorthlightPointShadow::Picks selected; selected.count=lightCount;
+        for (unsigned i=0;i<lightCount;++i) {
+            many[i]=lamp; selected.index[i]=int(i);
+            many[i].position[0]=float(int(i%5)-2)*4.5f;
+            many[i].position[1]=float(int(i/5)-3)*3;
+        }
+        check(casters.alphaDepth && casters.alphaFine && casters.alphaPoint && casters.alphaProject &&
+              !vertexAlphaShader(0),"Available alpha-only programs and unknown shader fallback");
+        ComPtr<ID3DBlob> code;
+        ComPtr<ID3D11PixelShader> alpha;
+        ComPtr<ID3D11Buffer> threshold;
+        check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"AlphaPS","ps_5_0",0,0,&code,nullptr)) &&
+              SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&alpha)) &&
+              SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&threshold)),"Reference alpha-only depth program");
+        auto depthImages=[&](bool compact,bool enabled) {
+            ctx->ClearState();
+            D3D11_VIEWPORT vp{0,0,64,64,0,1}; ctx->RSSetViewports(1,&vp);
+            ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            const float vertex[]={0,0,0,-1},pixel[]={float(enabled),.4f,0,0};
+            ctx->UpdateSubresource(pose.Get(),0,nullptr,vertex,0,0);
+            ctx->UpdateSubresource(threshold.Get(),0,nullptr,pixel,0,0);
+            ctx->VSSetShader(vs.Get(),nullptr,0);ctx->VSSetConstantBuffers(0,1,pose.GetAddressOf());
+            ctx->PSSetShader(alpha.Get(),nullptr,0);ctx->PSSetConstantBuffers(1,1,threshold.GetAddressOf());
+            ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
+            alpha->SetPrivateData(actorVertexAlpha,sizeof compact,&compact);
+            ActorDrawState state{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
+            unsigned calls=0;
+            DrawCall call{6,1,0,0,0,false};
+            call.observer=&calls;
+            call.observe=[](void *p,ID3D11DeviceContext *,const DrawCall &) { ++*static_cast<unsigned *>(p); };
+            {
+                ActorCasters::Batch batch(state);
+                check(casters.capture(batch,call,"fixture",sun,many,selected,true) && batch.alphaBound==compact &&
+                      casters.cubeCount==lightCount && calls==(compact?4u:7u),"Full and compact shadow draw counts");
+            }
+            ComPtr<ID3D11PixelShader> restored;ctx->PSGetShader(&restored,nullptr,nullptr);
+            check(restored==alpha,"Shadow pass restores the original material");
+            std::vector<uint8_t> bytes;
+            auto append=[&](ID3D11ShaderResourceView *view,unsigned slices,unsigned stride) {
+                ComPtr<ID3D11Resource> resource;view->GetResource(&resource);
+                ComPtr<ID3D11Texture2D> texture,readback;
+                check(SUCCEEDED(resource.As(&texture)),"Shadow texture");
+                D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+                desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.BindFlags=desc.MiscFlags=0;desc.Usage=D3D11_USAGE_STAGING;
+                check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&readback)),"Depth image readback");
+                ctx->CopyResource(readback.Get(),texture.Get());
+                bytes.reserve(bytes.size()+size_t(desc.Width)*desc.Height*stride*slices);
+                for (unsigned face=0;face<slices;++face) {
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    check(SUCCEEDED(ctx->Map(readback.Get(),face,D3D11_MAP_READ,0,&m)),"Shadow face readback");
+                    for (unsigned y=0;y<desc.Height;++y) {
+                        auto *row=static_cast<uint8_t*>(m.pData)+y*m.RowPitch;
+                        bytes.insert(bytes.end(),row,row+desc.Width*stride);
+                    }
+                    ctx->Unmap(readback.Get(),face);
+                }
+            };
+            append(casters.cubes.Get(),6*lightCount,2);
+            const auto cubeBytes=bytes.size();
+            check(std::count(bytes.begin(),bytes.end(),uint8_t(255))<cubeBytes,"Nonempty point shadows");
+            append(casters.nearMap.view.Get(),1,4);append(casters.fineMap.view.Get(),1,4);
+            return bytes;
+        };
+        auto full=depthImages(false,false);
+        check(depthImages(true,false)==full,"Exact full-alpha directional and point depth");
+        auto clipped=depthImages(false,true);
+        check(full!=clipped && depthImages(true,true)==clipped,"Exact clipped directional and point depth");
+        printf("Vertex alpha matches both cascades and %u point faces with and without alpha testing\n",lightCount*6);
+        ctx->ClearState();
+    }
     const auto verifyFog=[&](float shift) {
         auto bound=fog;
         for (auto &source:bound.source) casters.bindFog(source,f.world,sun,1);
@@ -915,6 +996,8 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     }
     ActorGeometry geometry;
     check(geometry.init(dev),"Actor stream-output initialization");
+    ActorCasters twilight;
+    check(twilight.init(dev,true,false),"Alternate directional map initialization");
     Texture red; check(red.create(dev,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},false),"Actor reflectance texture");
     uint32_t rgba=0xff0000ff; ctx->UpdateSubresource(red.texture.Get(),0,nullptr,&rgba,4,0);
     auto posedMesh=[&](float shift,ULONGLONG now,const NorthlightGI::BVH *old) {
@@ -926,7 +1009,34 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         ctx->PSSetShader(ps.Get(),nullptr,0); ctx->PSSetShaderResources(0,1,red.srv.GetAddressOf());
         ctx->PSSetSamplers(0,1,renderer.point.GetAddressOf());
         ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
-        check(geometry.capture(ctx,f.scene.rtv.Get(),f.depth.Get(),{6,1,0,0,0,false},f.world,0,true),"Capture posed probe geometry");
+        const DrawCall call{6,1,0,0,0,false};
+        ActorDrawState state{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
+        check(geometry.capture(state,call,0,true) && state.checked && state.accepted,"Capture posed probe geometry");
+        ctx->GSSetConstantBuffers(0,1,pose.GetAddressOf());
+        const float alternate[]={0,.6f,.8f};
+        NorthlightLocalLights::Light lampsForView[]={lamp,lamp,lamp,lamp};
+        for (auto &light:lampsForView) {light.position[2]=0;light.attenuationEnd=1;}
+        lampsForView[1].position[0]=35; // In caster range, wholly outside the viewport.
+        lampsForView[2].position[0]=12; // Intersects the right edge.
+        lampsForView[3].position[2]=22; // Behind the eye.
+        NorthlightPointShadow::Picks selected;selected.count=4;
+        for (unsigned i=0;i<4;++i) selected.index[i]=int(i);
+        {
+            ActorCasters::Batch batch(state);
+            check(casters.capture(batch,call,"fixture",sun,lampsForView,selected,true,f.world[6]),"Primary projection after GI");
+            check(casters.cubeCount==2 && casters.capturedLights[1].position[0]==12,"Only disjoint point cubes are culled");
+            check(twilight.capture(batch,call,"fixture",alternate,nullptr,{},true,f.world[6]),"Second projection shares original state");
+        }
+        ComPtr<ID3D11RenderTargetView> color; ComPtr<ID3D11DepthStencilView> depth;
+        ComPtr<ID3D11Buffer> constants; ComPtr<ID3D11GeometryShader> gs;
+        D3D11_VIEWPORT after{}; UINT count=1;
+        ctx->OMGetRenderTargets(1,&color,&depth); ctx->RSGetViewports(&count,&after);
+        ctx->GSGetShader(&gs,nullptr,nullptr); ctx->GSGetConstantBuffers(0,1,&constants);
+        check(color==f.scene.rtv && depth==f.depth && pose==constants && !gs && count==1 && !std::memcmp(&after,&vp,sizeof vp),
+              "GI and both shadow projections restore the native draw");
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+        ActorDrawState changed{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
+        check(!changed.eligible(),"Draw proof cannot carry over to another topology");
         geometry.finish(ctx); ctx->Flush();
         for (unsigned i=0;i<1000;++i) {
             geometry.startFrame(ctx,"fixture",now);

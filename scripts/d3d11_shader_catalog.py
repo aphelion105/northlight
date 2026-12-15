@@ -9,16 +9,20 @@ import tempfile
 import sys
 
 
-def instruction_hash(blob):
+def instructions(blob):
     count, = struct.unpack_from('<I', blob, 28)
     for offset in struct.unpack_from(f'<{count}I', blob, 32):
         if blob[offset:offset + 4] in (b'SHEX', b'SHDR'):
             size, = struct.unpack_from('<I', blob, offset + 4)
-            value = 14695981039346656037
-            for byte in blob[offset + 8:offset + 8 + size]:
-                value = ((value ^ byte) * 1099511628211) & 0xffffffffffffffff
-            return value
+            return blob[offset + 8:offset + 8 + size]
     raise ValueError('Missing shader instructions')
+
+
+def instruction_hash(blob):
+    value = 14695981039346656037
+    for byte in instructions(blob):
+        value = ((value ^ byte) * 1099511628211) & 0xffffffffffffffff
+    return value
 
 
 def grass_variants(assets):

@@ -77,28 +77,31 @@ static void pairedAndNextFace(){
     assert(f.device.calls==expected);
 }
 
-static void copiedAndUnion(bool copyFails,bool staticOnly){
+static void copiedAndUnion(bool copyFails,bool staticOnly,bool preclear=false,bool fillFails=false){
     Fixture f;
     NorthlightPointShadow::BaseCopyProfile copies;
-    NorthlightPointShadow::FacePass pass(&f.device,Fixture::Check{&f},256,f.depth,f.caster,nullptr,&copies);
+    NorthlightPointShadow::FacePass pass(&f.device,Fixture::Check{&f},256,f.depth,f.caster,nullptr,&copies,preclear);
     assert(pass.beginFace(f.working,12));
     auto expected=prepare();
-    if(copyFails)f.device.fault={Copy,2,1};
+    if(preclear)append(expected,{{FillFace,1,0xffffffff}});
+    if(fillFails)f.device.fault={FillFace,1,0xffffffff};
+    else if(copyFails)f.device.fault={Copy,2,1};
     pass.chooseDestination(true,f.cached,staticOnly,f.minBlend);
-    assert(pass.usesUnion()==copyFails&&f.minBlend!=copyFails);
-    assert(copies.attempts==1&&copies.failures==unsigned(copyFails));
-    append(expected,{{Copy,2,1}});
+    const bool fallback=copyFails||fillFails;
+    assert(pass.usesUnion()==fallback&&f.minBlend!=fallback);
+    assert(copies.attempts==1&&copies.failures==unsigned(fallback));
+    if(!fillFails)append(expected,{{Copy,2,1}});
     if(!staticOnly){
         assert(pass.beginDynamic(f.scratch,f.minBlend,[&]{return SUCCEEDED(f.device.record({Geometry}));}));
         f.device.record({DynamicDraw});
-        append(expected,{{Depth},{Target,0,copyFails?3u:1u},{Depth,4},{Viewport,256,256},
-            {Op::Clear,D3DCLEAR_ZBUFFER|(copyFails?D3DCLEAR_TARGET:0u),0xffffffff},{Pixel,7},{PixelRows,1,1},{Geometry}});
-        if(!copyFails)append(expected,{{State,D3DRS_SRCBLEND,D3DBLEND_ONE},{State,D3DRS_DESTBLEND,D3DBLEND_ONE},
+        append(expected,{{Depth},{Target,0,fallback?3u:1u},{Depth,4},{Viewport,256,256},
+            {Op::Clear,D3DCLEAR_ZBUFFER|(fallback?D3DCLEAR_TARGET:0u),0xffffffff},{Pixel,7},{PixelRows,1,1},{Geometry}});
+        if(!fallback)append(expected,{{State,D3DRS_SRCBLEND,D3DBLEND_ONE},{State,D3DRS_DESTBLEND,D3DBLEND_ONE},
             {State,D3DRS_BLENDOP,D3DBLENDOP_MIN},{State,D3DRS_ALPHABLENDENABLE,TRUE}});
         append(expected,{{DynamicDraw}});
     }
     assert(pass.resolve(staticOnly,f.cacheTex,f.scratchTex,f.merge));
-    if(copyFails){
+    if(fallback){
         append(expected,{{Depth},{Target,0,1},{Viewport,256,256},{State,D3DRS_ZENABLE,FALSE},{State,D3DRS_ZWRITEENABLE,FALSE},
             {Vertex},{Fvf,D3DFVF_XYZRHW|D3DFVF_TEX1},{Frequency,0,1},{Stage,0,D3DTSS_TEXCOORDINDEX,0},
             {Stage,0,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE},{Texture,0,staticOnly?5u:6u},{Texture,1,5}});
@@ -319,6 +322,11 @@ int main(){
     copiedAndUnion(false,true);
     copiedAndUnion(true,false);
     copiedAndUnion(true,true);
+    for(bool staticOnly:{false,true}){
+        copiedAndUnion(false,staticOnly,true);
+        copiedAndUnion(true,staticOnly,true);
+        copiedAndUnion(false,staticOnly,true,true);
+    }
     failuresAndReset();
     refusedStaticAllocation();
     for(bool failure:{false,true}){

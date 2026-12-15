@@ -122,10 +122,11 @@ struct PointTerrainCoverageTest {
   std::printf("TELREDOR_UPLOAD_PASS buffers=%u skipped=%llu changedRestoredExact=1 productionReplayer=1\n",buffers,(unsigned long long)skipped);std::fflush(stdout);
  }
  static void run(IDirect3DDevice9* d,const std::string& cache,const std::string& output,bool benchmark,
-                 const std::string& map="Expansion01",NorthlightGI::Vec3 center={278.582f,6001.27f,144.73f}){
+                 bool clearCopy,const std::string& map="Expansion01",NorthlightGI::Vec3 center={278.582f,6001.27f,144.73f}){
   snapshotMetadata(d);
   const auto built=NorthlightScenePressureFixture::build(cache,{},center,{},map);
   auto renderer=std::make_unique<WorldRenderer>(d);auto& w=*renderer;w.valid=true;
+  w.setPointCopyClearEnabled(clearCopy);
   w.quality.pointShadowFacesPerFrame=6;w.quality.pointShadowRefreshMs=0;w.frames=1;
   assert(w.resources(128,128,D3DFMT_A8R8G8B8));
   auto snapshot=std::make_shared<WorldRenderer::Snapshot>();snapshot->map=map;snapshot->bvh=built.bvh;snapshot->meshPlan=built.plan;snapshot->serial=1;snapshot->atlas.resize(NorthlightGI::probeLayout().atlasSize());snapshot->center=center;
@@ -221,5 +222,14 @@ int main(int argc,char** argv){
  const std::string map=argc>=9?argv[5]:"Expansion01";
  const NorthlightGI::Vec3 center=argc>=9?NorthlightGI::Vec3(float(std::atof(argv[6])),float(std::atof(argv[7])),float(std::atof(argv[8]))):NorthlightGI::Vec3(278.582f,6001.27f,144.73f);
  assert(std::isfinite(center.x)&&std::isfinite(center.y)&&std::isfinite(center.z));
- PointTerrainCoverageTest::run(d,argv[2],argv[4],argc==6||argc==10,map,center);d->Release();api->Release();FreeLibrary(module);DestroyWindow(hwnd);
+ // This stand creates its raw device outside the proxy. Use the same
+ // version inspection and copy policy as the production loader.
+ const bool clearCopy=[&]{
+  std::ifstream input(argv[1],std::ios::binary);assert(input);
+  const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(input)),{});
+  const auto info=NorthlightBackendLoader::inspect(bytes.data(),bytes.size());
+  return NorthlightBackend::clearPointCopyDestination(info.dxvk,info.dxvkVersion);
+ }();
+ std::printf("POINT_COPY_CLEAR enabled=%u\n",unsigned(clearCopy));
+ PointTerrainCoverageTest::run(d,argv[2],argv[4],argc==6||argc==10,clearCopy,map,center);d->Release();api->Release();FreeLibrary(module);DestroyWindow(hwnd);
 }

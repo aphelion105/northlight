@@ -256,7 +256,9 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 const VkDescriptorSet sets[2]={c.set,item.casters->set};
                 const uint32_t offsets[2]={uint32_t(VkDeviceSize(index)*PointCubeRecord+256),uint32_t(VkDeviceSize(index)*PointCubeRecord)};   // bindings 16, 18
                 dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.layout,0,2,sets,2,offsets);
-                dev->CmdDraw(cb,item.casters->faceCount*3,1,0,0);
+                const auto& spans=item.casters->cubeOffsets;
+                const uint32_t first=spans[face],count=spans[face+1]-first;
+                if(count)dev->CmdDraw(cb,count*3,1,first*3,0);
                 dev->CmdEndRenderPass(cb);
                 ++faces;
             }

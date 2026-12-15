@@ -1,8 +1,12 @@
 // Replay bounds shared by directional, point, and flash shadow passes.
-    // Directional shadows start after selection; point/flash-only refreshes
-    // request the same job on demand. The first bounds reader joins it.
+    // Directional shadows can start on the predicted last capture. Selection
+    // checks the packet order and priority before any consumer can join it.
+    // Point and flash refreshes can request the same job on demand.
     // Pending or unavailable bounds draw, never cull.
     NorthlightReplayBoundsJob::Worker replayBoundsWorker;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    unsigned crowdSeeded=0;
+#endif
     bool replayBoundsResolved=false;unsigned replayBoundsRuns=0;
     bool replayBoundsDiagnostics=false;double replayBoundsKickMs=0;
     unsigned replayBoundsLogFrame=0;bool replayBoundsLogSeen=false;
@@ -73,7 +77,7 @@
         try{replayBoundsFallbacks.push_back({shader,decl,prepared});}catch(...){}
         return prepared;
     }
-    void replayBoundsKick(){
+    void replayBoundsKick(const NorthlightCrowdShadow::Prediction* prediction=nullptr){
         if(replayBoundsResolved||!NorthlightReplayBoundsJob::Async||replayBoundsWorker.pending())return;
         const auto start=std::chrono::steady_clock::now();
         // Allocation or thread failure leaves the frame to the synchronous pass,
@@ -86,7 +90,26 @@
         // Program/declaration lookups stay on the render thread.
         replayBoundsFallbacks.clear();replayBoundsCapped=0;
         replayBoundsWorker.nearList().begin(actorMatrices[0],actorValid[0],actorMatrices[1],actorValid[1]); /* the actor maps as last drawn: casters that can be wholly inside one are visited first, the self's own packets before all */
-        NorthlightReplayBoundsJob::gather(items,replays,[&](IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* decl){return replayBoundsPrepared(shader,decl);},&replayBoundsWorker.nearList());
+        NorthlightReplayBoundsJob::gather(items,replays,[&](IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* decl){return replayBoundsPrepared(shader,decl);},&replayBoundsWorker.nearList(),prediction);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        // The capture handoff already checked mesh, shader, declaration and
+        // constant epoch. Keep single-bone packets on their normal path to
+        // retain instancing metadata. Unknown transforms still run the worker.
+        static const bool sharePose=std::getenv("NORTHLIGHT_CROWD_PLAN")!=nullptr;
+#ifndef _WIN64
+        if(NorthlightPoseBounds::trial()!=NorthlightPoseBounds::PoseTrial::Off&&items.size()==replays.size())
+            for(size_t i=0;i<items.size();++i){
+                const auto& p=*replays[i];
+                if(p.replayView.ready()&&p.program&&p.program->kernel.singleSkin()==bool(p.replayView.paletteSpan))
+                    items[i].replay=p.replayView;
+            }
+#endif
+        if(sharePose&&items.size()==replays.size())for(size_t i=0;i<items.size();++i){
+            const auto& p=*replays[i];
+            if(p.materialViewBounds.valid&&p.program&&!p.program->kernel.singleSkin()&&items[i].owner)
+                items[i].view=p.materialViewBounds;
+        }
+#endif
         replayBoundsFallbacks.clear(); /* pins now live in the items only */
         if(replayBoundsWorker.start(replayBoundsCache,context.inverseView))++replayBoundsRuns;
         replayBoundsDiagnostics=diagnostics;
@@ -107,6 +130,12 @@
         const auto result=replayBoundsWorker.finish();
         const double waitMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         NorthlightReplayBoundsJob::apply(replayBoundsWorker.items(),replays,!result.failed);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(!result.failed)crowdSeeded+=result.totals.seeded;
+#ifndef _WIN64
+        if(!result.failed)poseStats.add(result.totals.poses);
+#endif
+#endif
         replayBoundsResolved=true;
         pointBoundsValid=result.failed?0:result.totals.valid;pointBoundVertices=result.totals.boundVertices;pointBoundOperations=result.totals.boundOperations;
         if(!result.failed)completeMaterialBounds();
@@ -119,6 +148,10 @@
     // Before the bounds cache or the packets change outside render(): the job's
     // results are discarded (the packets still hold cleared bounds).
     void replayBoundsAbandon(){
+        if(crowdChoice){
+            crowdChoice->cancel(replayJobs_);
+            if(memoryPressure)crowdChoice.reset();
+        }
         replayBoundsResolved=false;
         if(!replayBoundsWorker.pending())return;
         replayBoundsWorker.finish(true);

@@ -48,6 +48,63 @@ bool actorReplaySet(Device* dev,HostFrame& frame){
     return true;
 }
 
+// The executable journal and its descriptor bindings belong to this world
+// pass. Keep only the resolved handles and operation addresses until the last
+// projection. No mapped pointer, pose or handle survives command recording.
+// Build once for the current world pass. Indexing the decision by command
+// avoids hashing ReplayOp addresses again in each of the three projections.
+enum class ActorRegion : unsigned char { Near,Detail,Dropped };
+struct ActorCommand {
+    const ReplayOp* op=nullptr; // null starts a new secondary, invalidating the current pipeline
+    VkPipeline pipeline{};
+    VkPipelineLayout layout{};
+    uint32_t split=0; // 1-based index for a mixed indirect op, otherwise zero
+    ActorRegion region=ActorRegion::Near;
+};
+struct ActorFunnel {
+    uint32_t lists=0,skipped=0,actors=0,notCast=0,noGeometry=0,badProjection=0,indirect=0;
+};
+template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
+        const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,Emit emit,ActorFunnel& counts){
+    for(const auto secondary:world.secondaries){
+        const ReplayList* list=nullptr;
+        {
+            std::lock_guard<std::mutex> guard(replayLock);
+            const auto journal=dev->replayLists.find(secondary);
+            if(journal!=dev->replayLists.end())list=journal->second.get();
+        }
+        ++counts.lists;
+        if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass){++counts.skipped;continue;}
+        VkPipeline current=VK_NULL_HANDLE;
+        nlvk::actor_shadow::Variant variant{};
+        emit(ActorCommand{},current,false);
+        for(const auto& op:list->ops){
+            if(op.kind==ReplayOp::State){emit(ActorCommand{&op},current,false);continue;}
+            if(op.kind==ReplayOp::Pipeline){
+                std::lock_guard<std::mutex> guard(objectLock);
+                current=op.pipeline;
+                const auto found=variants.find(current);
+                variant=found==variants.end()?nlvk::actor_shadow::Variant{}:found->second;
+                continue;
+            }
+            if(op.kind!=ReplayOp::Actor)continue;
+            ++counts.actors;
+            if(!variant.pipeline){++counts.notCast;continue;}
+            if(op.indirect.args)++counts.indirect;
+            if(!op.instances||!op.primitives)++counts.noGeometry;
+            if(op.instances){
+                if(!actorProjectionMatches(dev,op,state.projection)){++counts.badProjection;continue;}
+            }else{
+                if(!variant.indirect||list->inheritedPass!=world.rp)continue;
+                std::lock_guard<std::mutex> guard(objectLock);
+                const auto [records,rows]=actorRows(dev,op);
+                if(!records||!rows)continue;
+            }
+            emit(ActorCommand{&op,op.instances?variant.pipeline:variant.indirect,variant.layout},current,variant.rigid);
+        }
+    }
+}
+
 #include "actor_shadow_selection.inl"
 
 struct ActorProjectionDraws {unsigned direct=0,indirect=0;};
@@ -58,9 +115,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
                                const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,
                                VkRenderPass pass,VkFramebuffer framebuffer,uint32_t width,uint32_t height,
                                const float (&matrix)[4][4],bool colour,const char* name,const VkViewport* projectedViewport=nullptr,
-                               const std::unordered_set<const ReplayOp*>* dropped=nullptr,
-                               const std::unordered_set<const ReplayOp*>* only=nullptr,
-                               const std::unordered_map<const ReplayOp*,std::vector<char>>* split=nullptr,SplitPass splitPass=SplitPass::Whole){
+                               const ActorSelection* selection=nullptr,SplitPass splitPass=SplitPass::Whole){
     float constants[8][4];
     std::memcpy(constants,matrix,sizeof matrix);
     std::memcpy(constants+4,state.projectionRows,sizeof state.projectionRows);
@@ -77,74 +132,45 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
     const VkViewport viewport=projectedViewport?*projectedViewport:VkViewport{0,0,float(width),float(height),0,1};
     const VkRect2D scissor{{0,0},{width,height}};
     ActorProjectionDraws draws;
-    for(const auto secondary:world.secondaries){
-        const ReplayList* list=nullptr;
-        {
-            std::lock_guard<std::mutex> guard(replayLock);
-            const auto journal=dev->replayLists.find(secondary);
-            if(journal!=dev->replayLists.end())list=journal->second.get();
+    VkPipeline bound=VK_NULL_HANDLE;
+    VkPipelineLayout layout=VK_NULL_HANDLE;
+    const auto submit=[&](const ActorCommand& command,VkPipeline,bool){
+        if(!command.op){bound=VK_NULL_HANDLE;return;}
+        const auto& op=*command.op;
+        if(op.kind==ReplayOp::State){bound=VK_NULL_HANDLE;op.run(dev,cb);return;}
+        if(command.region==ActorRegion::Dropped)return;
+        const std::vector<char>* flags=nullptr;
+        if(splitPass!=SplitPass::Whole){
+            if(command.split)flags=&selection->split[command.split-1];
+            else if((command.region==ActorRegion::Detail)!=(splitPass==SplitPass::Detail))return;
         }
-        if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass)continue;
-        nlvk::actor_shadow::Variant variant;
-        VkPipeline bound=VK_NULL_HANDLE;
-        VkPipelineLayout layout=VK_NULL_HANDLE;
-        const auto bindActor=[&](VkPipeline pipeline){
-            if(bound==pipeline&&layout==variant.layout)return;
-            bound=pipeline;layout=variant.layout;
-            dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-            dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.layout,4,1,&frame.actorSunSet,0,nullptr);
+        const char want=splitPass==SplitPass::Detail;
+        if(flags&&std::find(flags->begin(),flags->end(),want)==flags->end())return;
+        if(op.instances)++draws.direct;else ++draws.indirect;
+        if(bound!=command.pipeline||layout!=command.layout){
+            bound=command.pipeline;layout=command.layout;
+            dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bound);
+            dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,4,1,&frame.actorSunSet,0,nullptr);
             dev->CmdSetViewport(cb,0,1,&viewport);
             dev->CmdSetScissor(cb,0,1,&scissor);
-        };
-        for(const auto& op:list->ops){
-            if(op.kind==ReplayOp::State){bound=VK_NULL_HANDLE;op.run(dev,cb);continue;}
-            if(op.kind==ReplayOp::Pipeline){
-                std::lock_guard<std::mutex> guard(objectLock);
-                const auto found=variants.find(op.pipeline);
-                variant=found==variants.end()?nlvk::actor_shadow::Variant{}:found->second;
-                continue;
-            }
-            if(op.kind!=ReplayOp::Actor||!variant.pipeline)continue;
-            VkPipeline pipeline=variant.pipeline;
-            if(dropped&&dropped->count(&op))continue;
-            const std::vector<char>* flags=nullptr;   // a split indirect op: one flag per sub-draw, 1 = detail map
-            if(split&&splitPass!=SplitPass::Whole&&!op.instances){
-                const auto found=split->find(&op);
-                if(found!=split->end())flags=&found->second;
-            }
-            if(only&&!flags&&!only->count(&op))continue;
-            if(op.instances){
-                if(!actorProjectionMatches(dev,op,state.projection))continue;
-                ++draws.direct;
-            }else{
-                if(!variant.indirect||list->inheritedPass!=world.rp)continue;
-                {
-                    std::lock_guard<std::mutex> guard(objectLock);
-                    const auto [records,rows]=actorRows(dev,op);
-                    if(!records||!rows)continue;
-                }
-                pipeline=variant.indirect;
-                if(flags){
-                    const char want=splitPass==SplitPass::Detail;
-                    if(std::find(flags->begin(),flags->end(),want)==flags->end())continue;
-                    ++draws.indirect;
-                    bindActor(pipeline);
-                    // One draw per sub-draw at its command: firstInstance still comes from the command, so the shader reads the same record.
-                    const auto& in=op.indirect;
-                    const uint32_t stride=in.stride?in.stride:(in.indexed?20u:16u);
-                    for(size_t i=0;i<flags->size();++i){
-                        if((*flags)[i]!=want)continue;
-                        const VkDeviceSize offset=in.argsOffset+VkDeviceSize(i)*stride;
-                        if(in.indexed)dev->CmdDrawIndexedIndirect(cb,in.args,offset,1,stride);
-                        else dev->CmdDrawIndirect(cb,in.args,offset,1,stride);
-                    }
-                    continue;
-                }
-                ++draws.indirect;
-            }
-            bindActor(pipeline);
-            op.run(dev,cb);
         }
+        if(!flags){op.run(dev,cb);return;}
+        // Preserve the original offsets and firstInstance of every sub-draw.
+        const auto& in=op.indirect;
+        const uint32_t stride=in.stride?in.stride:(in.indexed?20u:16u);
+        for(size_t i=0;i<flags->size();++i){
+            if((*flags)[i]!=want)continue;
+            const VkDeviceSize offset=in.argsOffset+VkDeviceSize(i)*stride;
+            if(in.indexed)dev->CmdDrawIndexedIndirect(cb,in.args,offset,1,stride);
+            else dev->CmdDrawIndirect(cb,in.args,offset,1,stride);
+        }
+    };
+    if(selection&&selection->complete){
+        for(const auto& command:selection->commands)submit(command,VK_NULL_HANDLE,false);
+    }else{
+        // A single reflection and allocation failures use the streaming path.
+        ActorFunnel unused;
+        visitActorCommands(dev,world,state,variants,submit,unused);
     }
     dev->CmdEndRenderPass(cb);
     return draws;
@@ -172,8 +198,7 @@ void actorMapMatrix(const nlvk::FrameState& state,const float (&rows)[3][4],cons
 // Rasters the selected actors into a 1024 depth map (cleared to 1, nearest kept). null when nothing was drawn.
 const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                                const char* targetName,const float (&matrix)[4][4],
-                               const std::unordered_set<const ReplayOp*>* dropped,const std::unordered_set<const ReplayOp*>* only,
-                               const std::unordered_map<const ReplayOp*,std::vector<char>>* split,SplitPass splitPass,
+                               const ActorSelection& selection,SplitPass splitPass,
                                ActorProjectionDraws& draws){
     if(!dev->actorSun.enabled||!frame.regs||!state.hazeInputs)return nullptr;
     const auto pass=dev->actorSun.pass;
@@ -198,7 +223,7 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         if(!actorReplaySet(dev,frame))return nullptr;
     }
     draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
-                                SunMapSize,SunMapSize,matrix,false,targetName,nullptr,dropped,only,split,splitPass);
+                                SunMapSize,SunMapSize,matrix,false,targetName,nullptr,&selection,splitPass);
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
     if(draws.indirect&&!dev->actorSun.indirectDrawn.exchange(true))logf("STATICSUN actor indirect replay batches=%u",draws.indirect);
@@ -225,22 +250,20 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     float matrix[4][4];
     ActorProjectionDraws draws;
     // The near cascade skips the casters the detail map draws, as D3D9 does (nearActorSkip).
-    auto nearDropped=selection.dropped;
-    nearDropped.insert(selection.inside.begin(),selection.inside.end());
     actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
-    output.nearActors=drawActorMap(dev,cb,frame,world,state,"actor sun map",matrix,&nearDropped,nullptr,&selection.split,SplitPass::Near,draws);
+    output.nearActors=drawActorMap(dev,cb,frame,world,state,"actor sun map",matrix,selection,SplitPass::Near,draws);
     if(output.nearActors)record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
     if(farRows&&output.farMap){
         actorMapMatrix(state,firstRows(*farRows),(*farRows)[3],true,matrix);
-        output.farActors=drawActorMap(dev,cb,frame,world,state,"actor far map",matrix,&selection.dropped,nullptr,&selection.split,SplitPass::Whole,draws);
+        output.farActors=drawActorMap(dev,cb,frame,world,state,"actor far map",matrix,selection,SplitPass::Whole,draws);
         if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     }
     if(!detail)return;
     float rows[3][4];
     for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
     actorMapMatrix(state,rows,nullptr,false,matrix);
-    output.detailMap=drawActorMap(dev,cb,frame,world,state,"actor detail map",matrix,&selection.dropped,&selection.inside,&selection.split,SplitPass::Detail,draws);
+    output.detailMap=drawActorMap(dev,cb,frame,world,state,"actor detail map",matrix,selection,SplitPass::Detail,draws);
     if(!output.detailMap)return;
     record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The compiled actor filter reads the map as D3D9's pixel grid does: rows flipped (v = .5 - y/2) and a half texel added.
@@ -251,5 +274,13 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     output.actorMatrix[12]-=texel;output.actorMatrix[13]+=texel;
     static unsigned lastLog=0;
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-    if(present-lastLog>=600u||!lastLog){lastLog=present;logf("ACTORSHADOW detail map inside=%zu dropped=%zu split=%zu",selection.inside.size(),selection.dropped.size(),selection.split.size());}
+    if(present-lastLog>=600u||!lastLog){
+        lastLog=present;
+        size_t inside=0,dropped=0;
+        for(const auto& cmd:selection.commands){
+            inside+=cmd.region==ActorRegion::Detail;
+            dropped+=cmd.region==ActorRegion::Dropped;
+        }
+        logf("ACTORSHADOW detail map inside=%zu dropped=%zu split=%zu",inside,dropped,selection.split.size());
+    }
 }

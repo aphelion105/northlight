@@ -174,6 +174,7 @@ struct Point {std::uint64_t cell=0;float x=0,y=0,z=0;std::size_t actor=0;};
 struct Scratch {
     std::vector<Actor> actors;
     std::vector<std::size_t> order,candidates,linkedBy;
+    std::vector<std::size_t> bodyHeads,bodyNext,groupPoints,cellHeads,cellNext;
     std::vector<Point> points;
     std::vector<std::pair<std::size_t,std::size_t>> links;
 };
@@ -530,6 +531,14 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
             if(e&&e->settled&&!e->attachment)e=nullptr;} /* a settled prop never moves with the camera: a same-model neighbour's entry */if(e)e->used=true;a.entry=e;result.rigidNew+=!e;
         float m=0;if(e&&e->settled)for(unsigned k=0;k<3;++k){const float x=a.at[k]-e->anchor[k];m+=x*x;}
         a.search=!(e&&e->settled&&!(m>tuning.settledMove*tuning.settledMove))||diagnostics;anySearch=anySearch||a.search;}
+    // Classification never turns a rigid actor into a body. Determine the
+    // body quota first unless diagnostics need attachment transition counts.
+    // ActorShadowRadius: before the quota, so a body outside is never ranked.
+    bool ranked=!radiusOn||radius->ranked;
+    auto classifyBodies=[&]{detail::radiusStage(draws,actors,history,*radius,origin,move,moved,tuning,result,diagnostics);
+        std::size_t total=0;for(const auto& d:draws)total+=d.bytes;result.radiusInsideBytes=total-result.radiusDroppedBytes;
+        if(radius->decide)ranked=budget&&history.shouldRank(result.radiusInsideBytes,budget,tuning);};
+    if(radiusOn&&!diagnostics)classifyBodies();
     // Every sampled vertex of every non-rigid actor in a reach-sized xy grid.
     const float reach=AttachRadius*KeepReach;
     const auto gridCoordinate=[reach](float position){
@@ -543,9 +552,29 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
             if(!(d.known&&std::isfinite(d.distanceSquared)&&d.distanceSquared>=0))continue;
             if(!points.empty()){const auto& p=points.back();if(p.actor==n&&p.x==d.at[0]&&p.y==d.at[1]&&p.z==d.at[2])continue;}
             points.push_back({cellOf(gridCoordinate(d.at[0]),gridCoordinate(d.at[1])),d.at[0],d.at[1],d.at[2],n});}}
-    std::sort(points.begin(),points.end(),[](const Point& a,const Point& b){return a.cell<b.cell||(a.cell==b.cell&&(a.x<b.x||(a.x==b.x&&a.actor<b.actor)));});
     auto& linkedBy=scratch.linkedBy;
     if(anySearch)linkedBy.assign(actors.size(),SIZE_MAX);
+    // When all bodies cast, only the player's group can affect a neighbour's
+    // attachment. Look up confirmed links by identity and keep a separate
+    // spatial index for new or detached equipment. Both ties below are
+    // explicit, so neither lookup requires sorting every body sample.
+    const bool allInside=!diagnostics&&!ranked&&!result.radiusDropped&&points.size()>=64;
+    const auto bucket=[](std::uint64_t key){return (std::uint32_t(key^(key>>32))*0x9e3779b9u)>>24;};
+    auto& heads=scratch.bodyHeads;auto& next=scratch.bodyNext;auto& group=scratch.groupPoints;
+    auto& cells=scratch.cellHeads;auto& cellNext=scratch.cellNext;
+    const auto cellBucket=[](std::uint64_t cell){
+        return (std::uint32_t(cell>>32)*0x9e3779b9u+std::uint32_t(cell)*0x85ebca6bu)>>24;
+    };
+    if(allInside){
+        heads.assign(256,SIZE_MAX);next.resize(points.size());group.clear();
+        cells.assign(256,SIZE_MAX);cellNext.resize(points.size());
+        for(std::size_t j=0;j<points.size();++j){
+            const auto& body=actors[points[j].actor];
+            if(body.self||body.companion)group.push_back(j);
+            auto& head=heads[bucket(body.key)];next[j]=head;head=j;
+            auto& cell=cells[cellBucket(points[j].cell)];cellNext[j]=cell;cell=j;
+        }
+    }else std::sort(points.begin(),points.end(),[](const Point& a,const Point& b){return a.cell<b.cell||(a.cell==b.cell&&(a.x<b.x||(a.x==b.x&&a.actor<b.actor)));});
     for(std::size_t n=0;n<actors.size();++n){auto& a=actors[n];if(!a.rigid||draws[a.first].bone==MergedRigid)continue;float best=reach*reach;std::size_t inReach=SIZE_MAX,same=SIZE_MAX;
         auto* e=a.entry;const std::size_t linked=links.size();
         // Nearest body over all draws of the rigid actor; ties go to the earlier
@@ -561,28 +590,60 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
             // Visit a column with one search unless the unsigned row wraps.
             // Keep the original row order in that case for attachment ties.
             const auto cx=gridCoordinate(d.at[0]),cy=gridCoordinate(d.at[1]);
-            const bool contiguous=cy!=0&&cy!=UINT32_MAX;
+            const auto considerPrevious=[&](const Point& p){
+                const auto& body=actors[p.actor];
+                if(body.key!=e->bodyKey||!body.located)return;
+                if(sameAt&&!(p.x<sameAt->x||(p.x==sameAt->x&&p.actor<sameAt->actor)))return;
+                float b=0,c=0;
+                for(unsigned k=0;k<3;++k){const float t=body.at[k]-e->bodyAt[k];b+=t*t;c+=(t-move[k])*(t-move[k]);}
+                if(b<=IdentityTolerance*IdentityTolerance||(moved>0&&c<=IdentityTolerance*IdentityTolerance))sameAt=&p;
+            };
+            if(allInside&&e&&e->attachment){
+                const auto squared=[&](const Point& p){
+                    const float x=p.x-d.at[0],y=p.y-d.at[1],z=p.z-d.at[2];return x*x+y*y+z*z;
+                };
+                // Preserve both the reach and the grid's unsigned wraparound.
+                if(same==SIZE_MAX)for(auto j=heads[bucket(e->bodyKey)];j!=SIZE_MAX;j=next[j]){
+                    const auto& p=points[j];
+                    if(std::uint32_t(p.cell>>32)-cx+1>2||std::uint32_t(p.cell)-cy+1>2||squared(p)>reach*reach)continue;
+                    considerPrevious(p);
+                }
+                if(sameAt)same=sameAt->actor;
+                if(same!=SIZE_MAX){
+                    if(group.empty())break;
+                    for(auto j:group){const auto& p=points[j];
+                        if(linkedBy[p.actor]!=n&&squared(p)<=AttachRadius*AttachRadius){
+                            linkedBy[p.actor]=n;links.emplace_back(n,p.actor);
+                        }
+                    }
+                    continue;
+                }
+            }
+            const auto consider=[&](const Point& p){
+                const float x=p.x-d.at[0],y=p.y-d.at[1],z=p.z-d.at[2],q=x*x+y*y+z*z;
+                if(q>reach*reach)return;
+                if(q<=AttachRadius*AttachRadius&&linkedBy[p.actor]!=n&&
+                   (!allInside||actors[p.actor].self||actors[p.actor].companion)){
+                    linkedBy[p.actor]=n;
+                    links.emplace_back(n,p.actor);
+                }
+                if(e&&e->attachment&&same==SIZE_MAX)considerPrevious(p);
+                if(q<best||(q==best&&inReach!=SIZE_MAX&&p.actor<inReach)){best=q;inReach=p.actor;}
+            };
+            const bool contiguous=!allInside&&cy!=0&&cy!=UINT32_MAX;
             const int lastRowDelta=contiguous?-1:1;
             for(int dx=-1;dx<=1;++dx){
                 const auto cellX=cx+std::uint32_t(dx);
                 for(int dy=-1;dy<=lastRowDelta;++dy){
                     const auto cell=cellOf(cellX,cy+std::uint32_t(dy));
+                    if(allInside){
+                        for(auto j=cells[cellBucket(cell)];j!=SIZE_MAX;j=cellNext[j])
+                            if(points[j].cell==cell)consider(points[j]);
+                        continue;
+                    }
                     const auto last=contiguous?cellOf(cellX,cy+1):cell;
                     auto it=std::lower_bound(points.begin(),points.end(),cell,[](const Point& p,std::uint64_t c){return p.cell<c;});
-                    for(;it!=points.end()&&it->cell<=last;++it){const float x=it->x-d.at[0],y=it->y-d.at[1],z=it->z-d.at[2],q=x*x+y*y+z*z;
-                        if(q>reach*reach)continue;
-                        // Both link consumers depend only on the first encounter
-                        // with a body, even when several samples reach it.
-                        if(q<=AttachRadius*AttachRadius&&linkedBy[it->actor]!=n){
-                            linkedBy[it->actor]=n;
-                            links.emplace_back(n,it->actor);
-                        }
-                        if(e&&e->attachment&&same==SIZE_MAX&&actors[it->actor].key==e->bodyKey&&actors[it->actor].located&&
-                           (!sameAt||it->x<sameAt->x||(it->x==sameAt->x&&it->actor<sameAt->actor))){float b=0,c=0; /* c: moved with the camera (radius only) */
-                            for(unsigned k=0;k<3;++k){const float t=actors[it->actor].at[k]-e->bodyAt[k];b+=t*t;c+=(t-move[k])*(t-move[k]);}
-                            if(b<=IdentityTolerance*IdentityTolerance||(moved>0&&c<=IdentityTolerance*IdentityTolerance))sameAt=&*it;}
-                        if(q<best||(q==best&&inReach!=SIZE_MAX&&it->actor<inReach)){best=q;inReach=it->actor;}
-                    }
+                    for(;it!=points.end()&&it->cell<=last;++it)consider(*it);
                 }
             }
             if(sameAt)same=sameAt->actor;}
@@ -610,11 +671,7 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
         a.rigid=false;
         if(inReach!=SIZE_MAX){a.body=inReach;a.bodyKey=actors[inReach].key;std::memcpy(a.bodyAt,actors[inReach].at,sizeof a.bodyAt);++result.attached;result.attachedBytes+=a.bytes;}
         else{a.orphan=true;++result.orphans;}}
-    // ActorShadowRadius: before the quota, so a body outside is never ranked.
-    bool ranked=!radiusOn||radius->ranked;
-    if(radiusOn){detail::radiusStage(draws,actors,history,*radius,origin,move,moved,tuning,result,diagnostics);
-        std::size_t total=0;for(const auto& d:draws)total+=d.bytes;result.radiusInsideBytes=total-result.radiusDroppedBytes;
-        if(radius->decide)ranked=budget&&history.shouldRank(result.radiusInsideBytes,budget,tuning);}
+    if(radiusOn&&diagnostics)classifyBodies();
     result.ranked=ranked;
     auto finish=[&]{
         for(auto& a:actors){if(a.body!=SIZE_MAX)a.keep=actors[a.body].keep;if(a.orphan)a.keep=a.previous;

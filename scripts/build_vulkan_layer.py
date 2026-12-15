@@ -639,9 +639,9 @@ struct NL_VertexOut {
 };
 NL_VertexOut main(uint id : SV_VertexID) {
     uint face = CasterArena[1] + (id / 3) * 4;
-    uint vertex = CasterArena[2] + CasterArena[face + id % 3] * 8;
+    uint vertex = CasterArena[2] + CasterArena[face + id % 3] * 5;
     float3 position = asfloat(uint3(CasterArena[vertex], CasterArena[vertex + 1], CasterArena[vertex + 2]));
-    float2 uv = asfloat(uint2(CasterArena[vertex + 6], CasterArena[vertex + 7]));
+    float2 uv = asfloat(uint2(CasterArena[vertex + 3], CasterArena[vertex + 4]));
     LocalCaster c = LocalShadowVS(position, uv);
     NL_VertexOut o;
     o.position = c.position; o.uv = c.uv; o.clip = c.clip; o.diffuse = float4(1, 1, 1, 1);

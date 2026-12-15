@@ -79,6 +79,27 @@ inline bool faceMatrix(const float* p,float nearZ,float farZ,unsigned face,float
     }
     out[14]+=b;return true;
 }
+// Centred cube renderers share the face bases. Undo the D3D9 texel
+// correction in the same float order used by the D3D11 depth shader.
+// The linked Vulkan pass flips Y and maps near to one and far to zero.
+enum class CenteredProjection { Forward, InvertedYReverseZ };
+inline bool centeredCube(const float* position,float nearZ,float farZ,unsigned resolution,
+                         CenteredProjection projection,float (&matrices)[6][16]){
+    for(unsigned face=0;face<6;++face){
+        float* m=matrices[face];
+        if(!faceMatrix(position,nearZ,farZ,face,m,resolution))return false;
+        for(unsigned row=0;row<4;++row){
+            const auto offset=row*4;
+            m[offset]+=m[offset+3]/resolution;
+            m[offset+1]-=m[offset+3]/resolution;
+            if(projection==CenteredProjection::InvertedYReverseZ){
+                m[offset+1]=-m[offset+1];
+                m[offset+2]=(row==3?farZ-m[offset+3]:-m[offset+3])*(nearZ/(farZ-nearZ));
+            }
+        }
+    }
+    return true;
+}
 // The sphere broad phase is evaluated once by the caller. Invalid/unknown
 // bounds retain all six faces; projection uses the same conservative predicate
 // as the previous per-face draw loop.

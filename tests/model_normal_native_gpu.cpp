@@ -99,10 +99,11 @@ int main(int argc,char** argv){
     auto pose=[&](float z,float side){for(unsigned b=0;b<75;++b){const auto r=31+3*b;bank[r][0]=bank[r+1][1]=z*.4f;bank[r+2][2]=.01f;bank[r][3]=z*side;bank[r+1][3]=-.3f*z;bank[r+2][3]=z;}ok(d->SetVertexShaderConstantF(0,bank[0],256));};
     auto draw=[&]{return d->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,nv,ni/3,indices,D3DFMT_INDEX32,vertices,Stride);};
     IDirect3DVertexBuffer9* vb=nullptr;IDirect3DIndexBuffer9* ib=nullptr;
-    if(timing||captureSource){ok(d->CreateVertexBuffer(nv*Stride,0,0,D3DPOOL_MANAGED,&vb,nullptr));ok(d->CreateIndexBuffer(ni*4,0,D3DFMT_INDEX32,D3DPOOL_MANAGED,&ib,nullptr));void* p=nullptr;
+    if(timing||captureSource||testHybrid){ok(d->CreateVertexBuffer(nv*Stride,0,0,D3DPOOL_MANAGED,&vb,nullptr));ok(d->CreateIndexBuffer(ni*4,0,D3DFMT_INDEX32,D3DPOOL_MANAGED,&ib,nullptr));void* p=nullptr;
         ok(vb->Lock(0,0,&p,0));std::memcpy(p,vertices,nv*Stride);ok(vb->Unlock());ok(ib->Lock(0,0,&p,0));std::memcpy(p,indices,ni*4);ok(ib->Unlock());
-        m->sourceIdentity=NorthlightSourceIdentity::make({0x6d7274u,1});m->sharedCapture=true;}
-    auto nativeGeometry=[&]{return timing||captureSource?d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,nv,0,ni/3):draw();};
+        if(timing||captureSource){m->sourceIdentity=NorthlightSourceIdentity::make({0x6d7274u,1});m->sharedCapture=true;}}
+    bool retainedRun=false;
+    auto nativeGeometry=[&]{return timing||captureSource||retainedRun?d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,nv,0,ni/3):draw();};
 
     auto state=[&](Target& color){for(unsigned i=1;i<4;++i)ok(d->SetRenderTarget(i,nullptr));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,color.s));ok(d->SetDepthStencilSurface(depth));viewport(color);
         for(auto key:{D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_FOGENABLE})ok(d->SetRenderState(key,FALSE));
@@ -211,6 +212,7 @@ int main(int argc,char** argv){
         bool evictSource=false,downstreamRead=false;double captureUs=0;
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
         std::chrono::milliseconds hybridWarmup{};
+        unsigned retainedDraws=0;
 #endif
         auto frame=[&](bool mrt,unsigned scenario=0,unsigned fault=0,bool hybrid=false,bool sparse=false){
             const bool fused=scenario==39||scenario==40;
@@ -259,7 +261,7 @@ int main(int argc,char** argv){
                 ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,drawAlpha));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,128));pose(i==2?49.f:i?20.f:2.f,i==2?.5f:0);
                 if(scenario==42)ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));
                 if(timing)pose(10.f+(i%7)*.1f,(int(i%17)-8)*.025f);
-                if(timing||captureSource){ok(d->SetStreamSource(0,vb,0,Stride));ok(d->SetIndices(ib));}
+                if(timing||captureSource||(retainedRun&&i==0)){ok(d->SetStreamSource(0,vb,0,Stride));ok(d->SetIndices(ib));}
                 std::shared_ptr<const NorthlightDrawSnapshot::Mesh> published;IDirect3DVertexDeclaration9* publishedDecl=nullptr;
                 if(evictSource)sourcePool.clearSnapshotCache();
                 const auto start=evictSource?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
@@ -300,6 +302,19 @@ int main(int argc,char** argv){
                 if(fault&&i==1){calls.after=fault&1;calls.failAfter=fault&1;switch(fault/2){case 1:calls.failTarget=calls.targetSets+1;break;case 2:calls.failRender=calls.renderSets+1;break;case 3:calls.failVS=calls.vsSets+1;break;case 4:calls.failPS=calls.psSets+1;break;}}
                 const auto drawGeometry=[&]{++nativeDraws;return nativeGeometry();};
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
+                if(retainedRun&&i&&deferred){
+                    assert(extension.retainedNormalState());
+                    assert(n->retainedModel(mirror,depth,receiver));
+                    assert(!n->retainedModel(mirror,alternateDepth,receiver));
+                    ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));
+                    assert(!n->retainedModel(mirror,depth,receiver));
+                    ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE));
+                    assert(n->retainedModel(mirror,depth,receiver));
+                    ++nativeDraws;++retainedDraws;
+                    const auto hr=extension.retainedNormalDraw(D3DPT_TRIANGLELIST,0,0,nv,0,ni/3);
+                    written=SUCCEEDED(hr);n->finishRetainedModel(hr);
+                    return hr;
+                }
                 const auto fusedProof=[&](auto* original,auto* vertex,auto* pixel)->unsigned{
                     return original==receiver&&vertex==fusedVS.p&&pixel==fusedPS.p?NorthlightNativeModelNormals::PairValid:0u;
                 };
@@ -444,13 +459,18 @@ int main(int argc,char** argv){
                 if(scenario==0||scenario==17||scenario==38||scenario==41||scenario==42)assert(committed==N);
             }
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
-            if(sizeof(void*)==4){
+            {
                 n->reset();frame(false,43);
                 for(unsigned i=0;i<8;++i)frame(true,43,0,true);
                 const auto before=mirror.normalPairReuses;
                 assert(frame(true,43,0,true)==N);
                 assert(!mirror.normalPair.backend&&mirror.normalPairReuses-before==N-1);
                 std::printf("MODEL_NORMAL_PAIR_PASS color=exact normals=exact reused=%u\n",mirror.normalPairReuses-before);
+                retainedRun=true;
+                assert(frame(true,43,0,true)==N);
+                retainedRun=false;
+                assert(!mirror.normalPair.backend&&!mirror.deferredTargetMask&&retainedDraws==N-1);
+                std::printf("MODEL_NORMAL_RETAINED_PASS color=exact normals=exact retained=%u\n",retainedDraws);
             }
             assert(!NorthlightWaterShaderPatch::patch(vcode.data(),vcode.size(),patched));
             ok(d->CreateVertexShader(reinterpret_cast<const DWORD*>(patched.data()),fusedVS.out()));

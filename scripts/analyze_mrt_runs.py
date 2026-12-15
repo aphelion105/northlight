@@ -10,6 +10,27 @@ GAPS = {4: 'texture', 8: 'shader', 16: 'geometry binding', 32: 'pixel constants'
         64: 'raster or sampler', 128: 'render target', 256: 'other command', 512: 'publication or express'}
 
 
+def indexed_neighbors(rows):
+    """Measure replay continuity, including draws without a fused material."""
+    totals = Counter()
+    for prev, draw in zip(rows, rows[1:]):
+        gaps = int(draw[3], 16)
+        # A publication boundary can end a lookahead even if state did not
+        # change. Anything except vertex constants breaks this window.
+        if gaps & ~3 or prev[6] != '4' or draw[6] != '4' or prev[4:6] != draw[4:6]:
+            continue
+        if not int(draw[4], 16) or not int(draw[5], 16):
+            continue
+        totals['adjacent'] += 1
+        totals['second_draw_ns'] += int(draw[14])
+        totals['fixed_registers' if gaps & 2 else 'pose_only' if gaps else 'no_commands'] += 1
+        if draw[7:12] == prev[7:12]:
+            totals['same_range'] += 1
+        if draw[12] == '1' or prev[12] == '1':
+            totals['touches_material_mrt'] += 1
+    return totals
+
+
 def summarize(rows):
     pairs = {}
     previous = None
@@ -56,7 +77,7 @@ def summarize(rows):
                 if gaps & 2:
                     totals['requires fixed-register proof'] += 1
         previous = pair, topology, geometry, ns
-    return {'indexed': len(rows), 'pairs': pairs}
+    return {'indexed': len(rows), 'pairs': pairs, 'neighbors': indexed_neighbors(rows)}
 
 
 def analyze(capture, first, last):

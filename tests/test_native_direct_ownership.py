@@ -21,7 +21,9 @@ assert 'binding->native=&binding->observed;' in draw
 assert 'if(!gpuNormalDiagnosticRequested||privateMismatch)return submit();' in draw
 assert 'return captureNativeWmoDraw(' in draw
 assert 'if(canOwn&&(candidateMask||nativeExtraRequested)){' in draw
-assert 'canOwn||gpuNormalDiagnosticRequested?' in draw
+assert '(canOwn&&bankMatch.matchedMask)||gpuNormalDiagnosticRequested?' in draw
+assert draw.index('nativeExtraOwners.rebuild(')<draw.index('nativeHasCubeBindings=false;')<draw.index('nativeDirectBankMemo.resolve(')
+assert draw.index('const auto ownedSubmit=')<draw.index('!nativeHasCubeBindings||!(bankMatch.matchedMask&~ownerMask)')<draw.index('!*binding->ready')
 assert 'if(gpuNormalDiagnosticRequested&&candidateMask)' in draw
 assert 'selected-native-source-unmodified' in draw
 assert 'nativeTerrainPointShaders.count(sourceVS)!=0' in draw

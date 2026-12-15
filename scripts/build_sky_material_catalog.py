@@ -43,7 +43,7 @@ def role(materials, texture, primitives):
     return item
 
 
-def texture_mips(blob, texture):
+def texture_mip_data(blob, texture):
     encoding, alpha_depth, alpha_encoding = struct.unpack_from('<3B', blob, 8)
     mips = []
     for level, w, h, pos, size in blp_mips(blob):
@@ -60,9 +60,13 @@ def texture_mips(blob, texture):
             data = bytearray(rgba)
             data[0::4], data[2::4] = rgba[2::4], rgba[0::4]
             fmt = 21
-        mips.append((fnv(data), fmt, w, h))
+        mips.append((data, fmt, w, h))
     assert mips, texture
     return mips
+
+
+def texture_mips(blob, texture):
+    return [(fnv(data), fmt, w, h) for data, fmt, w, h in texture_mip_data(blob, texture)]
 
 
 def compile_catalog(assets):

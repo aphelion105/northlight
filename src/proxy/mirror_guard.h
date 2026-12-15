@@ -190,8 +190,14 @@ public:
         }
         return t.tid;
     }
-    explicit MirrorGuard(MirrorGate& gate,MirrorSite site=MirrorSite::Device):gate_(&gate),previous_(thread_.held),mode_(Mode::Nested){
+    // Keep the same-gate case local to the many small draw-state getters.
+    // Only outer entries need the thread id and synchronization protocol.
+    [[gnu::always_inline]] explicit MirrorGuard(MirrorGate& gate,MirrorSite site=MirrorSite::Device):gate_(&gate),previous_(thread_.held),mode_(Mode::Nested){
         if(kMirrorSingleGate&&previous_==&gate)return;
+        enterOuter(gate,site);
+    }
+private:
+    [[gnu::noinline]] void enterOuter(MirrorGate& gate,MirrorSite site){
         const bool owner=threadId()==gate.ownerTid;
         if(!owner){gate.enterForeign();mode_=Mode::Foreign;}
         else switch(kMirrorOwnerFastPath?gate.enterOwner():MirrorGate::Lock){
@@ -205,8 +211,13 @@ public:
         thread_.held=&gate;
         gate.entered(site,NORTHLIGHT_GATE_CENSUS_BY_HELD?previous_!=nullptr:!owner);
     }
-    ~MirrorGuard(){
+public:
+    [[gnu::always_inline]] ~MirrorGuard(){
         if(mode_==Mode::Nested)return;
+        leaveOuter();
+    }
+private:
+    [[gnu::noinline]] void leaveOuter(){
         thread_.held=previous_;
 #if NORTHLIGHT_GATE_ELISION_COUNTERFACTUAL==4
         mode_=threadId()!=gate_->ownerTid?Mode::Foreign:gate_->foreignActive.load(std::memory_order_seq_cst)?Mode::Locked:Mode::Elided;
@@ -218,6 +229,7 @@ public:
         case Mode::Reentered:case Mode::Nested:break;
         }
     }
+public:
     MirrorGuard(const MirrorGuard&)=delete;
     MirrorGuard& operator=(const MirrorGuard&)=delete;
     bool elided()const{return mode_==Mode::Elided;}

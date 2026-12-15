@@ -26,20 +26,27 @@ bool actorWorld(ModelVertex vertices[3],out float4 world[3]) {
     float3 nearest=max(0,max(min(relative[0],min(relative[1],relative[2])),-max(relative[0],max(relative[1],relative[2]))));
     return projection.w==0 || dot(nearest,nearest)<=projection.w*projection.w;
 }
-void directional(ModelVertex vertices[3],bool fine,inout TriangleStream<ModelVertex> output) {
+bool actorDirectional(ModelVertex vertices[3],bool fine,inout float4 positions[3]) {
     float4 world[3];
-    if (!actorWorld(vertices,world)) return;
+    if (!actorWorld(vertices,world)) return false;
     bool inset=true;
     float4 detail[3];
     [unroll] for (uint k=0;k<3;++k) {
         detail[k]=mul(world[k],fineMatrix);
         inset=inset && all(abs(detail[k].xy)<.80) && detail[k].z>0 && detail[k].z<1;
     }
-    if (!fine && inset) return;
-    for (uint i=0;i<3;++i) {
+    [unroll] for (uint i=0;i<3;++i) {
+        positions[i]=fine?detail[i]:mul(world[i],nearMatrix);
+        positions[i].xy+=float2(1,-1)/1024;
+    }
+    return fine || !inset;
+}
+void directional(ModelVertex vertices[3],bool fine,inout TriangleStream<ModelVertex> output) {
+    float4 positions[3]={(float4)0,(float4)0,(float4)0};
+    if (!actorDirectional(vertices,fine,positions)) return;
+    [unroll] for (uint i=0;i<3;++i) {
         ModelVertex v=vertices[i];
-        v.position=fine?detail[i]:mul(world[i],nearMatrix);
-        v.position.xy+=float2(1,-1)/1024;
+        v.position=positions[i];
         output.Append(v);
     }
 }
@@ -48,35 +55,103 @@ void ActorProject(triangle ModelVertex v[3],inout TriangleStream<ModelVertex> ou
 [maxvertexcount(3)]
 void ActorFineProject(triangle ModelVertex v[3],inout TriangleStream<ModelVertex> outVertices) { directional(v,true,outVertices); }
 
+// The compact path is only for pixel shaders whose complete depth program
+// is the vertex alpha test. Native clip distances remain active on every face.
+struct AlphaVertex {
+    float4 position:SV_Position;
+    float alpha:COLOR0;
+    float4 clip0:SV_ClipDistance0;
+    float2 clip1:SV_ClipDistance1;
+};
+AlphaVertex alphaVertex(ModelVertex source,float4 position) {
+    AlphaVertex v;
+    v.position=position; v.alpha=source.colors[0].w;
+    v.clip0=source.clip0; v.clip1=source.clip1;
+    return v;
+}
+void alphaDirectional(ModelVertex vertices[3],bool fine,inout TriangleStream<AlphaVertex> output) {
+    float4 positions[3]={(float4)0,(float4)0,(float4)0};
+    if (!actorDirectional(vertices,fine,positions)) return;
+    [unroll] for (uint i=0;i<3;++i) output.Append(alphaVertex(vertices[i],positions[i]));
+}
+[maxvertexcount(3)]
+void ActorAlphaProject(triangle ModelVertex v[3],inout TriangleStream<AlphaVertex> result) { alphaDirectional(v,false,result); }
+[maxvertexcount(3)]
+void ActorAlphaFine(triangle ModelVertex v[3],inout TriangleStream<AlphaVertex> result) { alphaDirectional(v,true,result); }
+
+uint actorFaces(float4 world[3],float4 lamp) {
+    float3 a=world[0].xyz-lamp.xyz,b=world[1].xyz-lamp.xyz,c=world[2].xyz-lamp.xyz;
+    float3 lo=min(a,min(b,c)),hi=max(a,max(b,c));
+    float3 nearest=max(0,max(lo,-hi));
+    if (dot(nearest,nearest)>lamp.w*lamp.w) return 0;
+    // Every visible point must reach the near plane and its forward
+    // coordinate must dominate both transverse axes. Bound that minimum
+    // once per triangle. Ties stay on both faces at cube seams.
+    float forward=max(.1,max(nearest.x,max(nearest.y,nearest.z)));
+    return (hi.x>=forward?1u:0u) | (-lo.x>=forward?2u:0u) |
+              (hi.y>=forward?4u:0u) | (-lo.y>=forward?8u:0u) |
+              (hi.z>=forward?16u:0u) | (-lo.z>=forward?32u:0u);
+}
+// The D3D cube convention is independent of the game's world up axis.
+bool actorFace(float4 world[3],float4 lamp,uint face,out float4 clipPosition[3]) {
+    float scale=lamp.w/(lamp.w-.1);
+    [unroll] for (uint j=0;j<3;++j) {
+        float3 d=world[j].xyz-lamp.xyz;
+        float3 p=face==0?float3(-d.z,d.y,d.x):face==1?float3(d.z,d.y,-d.x):
+                 face==2?float3(d.x,-d.z,d.y):face==3?float3(d.x,d.z,-d.y):
+                 face==4?d:float3(-d.x,d.y,-d.z);
+        clipPosition[j]=float4(p.xy,(p.z-.1)*scale,p.z);
+    }
+    float4 left=clipPosition[0],mid=clipPosition[1],right=clipPosition[2];
+    return !(any(max(max(left.wwww+float4(left.xy,-left.xy),mid.wwww+float4(mid.xy,-mid.xy)),
+                    right.wwww+float4(right.xy,-right.xy))<0) || max(left.z,max(mid.z,right.z))<0);
+}
 cbuffer CubeLamps:register(b1) { float4 lamps[8]; }
 struct CubeVertex { ModelVertex model; uint slice:SV_RenderTargetArrayIndex; };
 [instance(8)] [maxvertexcount(18)]
 void ActorPointProject(triangle ModelVertex vertices[3],uint index:SV_GSInstanceID,inout TriangleStream<CubeVertex> output) {
     float4 lamp=lamps[index],world[3];
     if (lamp.w<=.1 || !actorWorld(vertices,world)) return;
-    float3 a=world[0].xyz-lamp.xyz,b=world[1].xyz-lamp.xyz,c=world[2].xyz-lamp.xyz;
-    float3 nearest=max(0,max(min(a,min(b,c)),-max(a,max(b,c))));
-    if (dot(nearest,nearest)>lamp.w*lamp.w) return;
-    float scale=lamp.w/(lamp.w-.1);
-    // The D3D cube convention is independent of the game's world up axis.
-    [loop] for (uint face=0;face<6;++face) {
+    uint mask=actorFaces(world,lamp);
+    [loop] while (mask) {
+        uint face=firstbitlow(mask);
+        mask&=mask-1;
         float4 clipPosition[3];
-        [unroll] for (uint j=0;j<3;++j) {
-            float3 d=world[j].xyz-lamp.xyz;
-            float3 p=face==0?float3(-d.z,d.y,d.x):face==1?float3(d.z,d.y,-d.x):
-                     face==2?float3(d.x,-d.z,d.y):face==3?float3(d.x,d.z,-d.y):
-                     face==4?d:float3(-d.x,d.y,-d.z);
-            clipPosition[j]=float4(p.xy,(p.z-.1)*scale,p.z);
-        }
-        float4 left=clipPosition[0],mid=clipPosition[1],right=clipPosition[2];
-        if (any(max(max(left.wwww+float4(left.xy,-left.xy),mid.wwww+float4(mid.xy,-mid.xy)),
-                        right.wwww+float4(right.xy,-right.xy))<0) || max(left.z,max(mid.z,right.z))<0) continue;
+        if (!actorFace(world,lamp,face,clipPosition)) continue;
         [unroll] for (uint i=0;i<3;++i) {
             CubeVertex v;
             v.model=vertices[i]; v.model.position=clipPosition[i]; v.slice=index*6+face;
             output.Append(v);
         }
         output.RestartStrip();
+    }
+}
+
+// Four lights per GS instance. At most 4 * 6 * 3 * 12 = 864 output
+// components and 8 * 72 = 576 vertices across instances. Keep the same
+// D16 cube slices as the full material path, including partial final groups.
+cbuffer AlphaLamps:register(b1) { float4 cluster[32]; }
+struct AlphaCube { AlphaVertex model; uint slice:SV_RenderTargetArrayIndex; };
+[instance(8)] [maxvertexcount(72)]
+void ActorAlphaPoint(triangle ModelVertex vertices[3],uint group:SV_GSInstanceID,inout TriangleStream<AlphaCube> output) {
+    float4 world[3];
+    if (!actorWorld(vertices,world)) return;
+    [loop] for (uint index=group*4;index<group*4+4;++index) {
+        float4 lamp=cluster[index];
+        if (lamp.w<=.1) continue;
+        uint mask=actorFaces(world,lamp);
+        [loop] while (mask) {
+            uint face=firstbitlow(mask);
+            mask&=mask-1;
+            float4 clipPosition[3];
+            if (!actorFace(world,lamp,face,clipPosition)) continue;
+            [unroll] for (uint i=0;i<3;++i) {
+                AlphaCube v;
+                v.model=alphaVertex(vertices[i],clipPosition[i]); v.slice=index*6+face;
+                output.Append(v);
+            }
+            output.RestartStrip();
+        }
     }
 }
 Texture2D<float> staticNear:register(t0);
@@ -99,7 +174,10 @@ cbuffer ProbeCapture:register(b2) {
 };
 Texture2D<float4> ProbeDiffuse:register(t0);
 SamplerState ProbeFilter:register(s0);
-cbuffer GrassAlpha:register(b1) { float4 nativeAlpha; }
+cbuffer NativeAlphaTest:register(b1) { float4 nativeAlpha; }
+void ActorAlphaDepth(AlphaVertex v) {
+    [branch] if (nativeAlpha.x>.5) clip(v.alpha-nativeAlpha.y);
+}
 void GrassShadowCutout(ModelVertex blade) {
     if (nativeAlpha.x<=.5) discard;
     clip(ProbeDiffuse.Sample(ProbeFilter,blade.texcoords[0].xy).a*blade.colors[1].x-nativeAlpha.y);

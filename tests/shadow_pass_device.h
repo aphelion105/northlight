@@ -6,7 +6,7 @@
 #include <vector>
 
 enum Op {Texture, Target, Frequency, State, Depth, Viewport, Clear, Pixel, PixelRows, Layout,
-         Vertex, VertexRows, Stream, Index, Sampler, Fvf, Stage, Copy, Geometry, StaticDraw, DynamicDraw, Quad, IndexedDraw, Touch, Scissor, GetSampler};
+         Vertex, VertexRows, Stream, Index, Sampler, Fvf, Stage, FillFace, Copy, Geometry, StaticDraw, DynamicDraw, Quad, IndexedDraw, Touch, Scissor, GetSampler};
 struct Call {
     Op op;
     std::uintptr_t a=0,b=0,c=0;
@@ -104,6 +104,10 @@ struct Device {
     HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT min,UINT vertices,UINT start,UINT count){
         assert(type==D3DPT_TRIANGLELIST&&!base);
         return record({IndexedDraw,start,count,std::uintptr_t(min)<<16|vertices});
+    }
+    HRESULT ColorFill(IDirect3DSurface9* target,const RECT* rect,D3DCOLOR color){
+        assert(!rect);
+        return record({FillFace,id(target),color});
     }
     HRESULT StretchRect(IDirect3DSurface9* from,const RECT* source,IDirect3DSurface9* to,const RECT* target,D3DTEXTUREFILTERTYPE filter){
         assert(!source&&!target&&filter==D3DTEXF_NONE);

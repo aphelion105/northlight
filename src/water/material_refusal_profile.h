@@ -11,6 +11,47 @@ inline long long materialProfileQpc(){
 }
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
+
+// Trial for the native offscreen fixture. In verify mode the complete
+// material path still runs. Observe its exit and all downstream handoffs.
+struct ModelAdmissionTrial {
+    enum Mode {Off,Verify,Skip,Rotate};
+    static Mode requested(){
+        const char* value=std::getenv("NORTHLIGHT_M2_ADMISSION");
+        if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Off;
+        if(!std::strcmp(value,"verify"))return Verify;
+        if(!std::strcmp(value,"skip"))return Skip;
+        if(!std::strcmp(value,"rotate"))return Rotate;
+        return Off;
+    }
+    const Mode mode=requested();
+    unsigned proposed=0,skipped=0,refused=0,other=0,conflicts=0;
+    bool active(unsigned frame)const{return mode==Skip||(mode==Rotate&&((frame/16)&1));}
+    struct Check {
+        ModelAdmissionTrial* trial=nullptr;
+        const NorthlightMaterialProfile::MaterialAttempt& attempt;
+        const NorthlightAutoDisplacement::CaptureSource* source;
+        ~Check(){
+            if(!trial)return;
+            using P=NorthlightMaterialProfile;
+            const bool published=source&&(source->mesh||source->declaration||source->bank.bank||
+                source->pose.bounds.valid||source->pose.outsideRange||source->pose.outsideViewport||
+                source->unprovenSingleRange||source->missingCoarseShape);
+            if(published)++trial->conflicts;
+            else if(attempt.result==P::NormalRefused)++trial->refused;
+            else if(attempt.result==P::AdmissionRefused)++trial->other;
+            else ++trial->conflicts;
+        }
+    };
+    void finish(unsigned frame){
+        if(mode==Off)return;
+        logf("M2_ADMISSION frame=%u active=%u proposed=%u skipped=%u refused=%u other=%u conflicts=%u",
+             frame,unsigned(active(frame)),proposed,skipped,refused,other,conflicts);
+        proposed=skipped=refused=other=conflicts=0;
+    }
+};
 
 // Sample the replay thread outside the general material profiler's timed frames.
 // The empty A/B/C sequence includes the same two clocks as an observed section.

@@ -14,7 +14,7 @@ void capture(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& 
              ,NorthlightCaptureWork::Route* audit=nullptr
 #endif
              ,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* sourceHint=nullptr,
-             NorthlightAutoDisplacement::CaptureSource* captureHandoff=nullptr
+             NorthlightAutoDisplacement::CaptureSource* captureHandoff=nullptr,bool worldOnly=false
              ){
     const auto& args=geometry.draw;
     NorthlightAutoDisplacement::CaptureSource localSource;
@@ -28,6 +28,9 @@ void capture(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& 
         if constexpr(userMemory)world->captureUP(args.topology,args.minimum,args.vertices,args.primitives,geometry.indices,geometry.format,geometry.vertices,geometry.stride,args.indexed,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame));
         else world->capture(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives,args.indexed,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame),bounds,&source.mesh,source.declaration,&source.pose,&source.bank);
     };
+    // An opaque hybrid draw may have an empty material capture. The caller
+    // has already armed normals and ruled out water. Keep the world publisher.
+    if constexpr(!userMemory)if(worldOnly){captureWorld();return;}
     // Only buffered indexed terrain publishes bounds before material work.
     const bool sharedTerrain=!userMemory&&args.indexed&&autoBump&&autoBump->active()&&canCapture()&&world->terrainShader(vs);
     if(sharedTerrain)captureWorld(&positions);

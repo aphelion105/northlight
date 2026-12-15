@@ -250,6 +250,7 @@
         const auto tuning=selectionTuning();
         // 0.3.177 (r83): the stable identity path is prepareRecord (prepare_worker.h) per selected skinned
         // draw in replays order, the same function the prepare worker runs.
+        const bool preparedChoice=crowdChoice&&prepareOutputsReady&&tuning.stableIdentity&&!captureSampled;
         if(tuning.stableIdentity)prepareStable(distanceTests,distanceReused);
         else{ /* the legacy tuning (FlickerFixes=false): the 0.3.139 loop */
         unsigned previousGroup=UINT_MAX;IDirect3DVertexShader9* previousShader=nullptr;
@@ -292,8 +293,12 @@
         // Radius: the eye and the pivot (origin) find the player on the centre ray; the quota
         // ranks (shouldRank) on the bytes inside the radius.
         const NorthlightActorShadowSelection::Radius radius{float(effectiveActorShadowRadius()),context.camera,true,true};
-        const auto result=NorthlightActorShadowSelection::choose(actorShadowDraws,actorShadowScratch,budget,actorShadowHistory,captureSampled,
-            NorthlightActorShadowSelection::FlickerFixes&&actorShadowOriginValid?actorShadowOrigin:nullptr,tuning,radius.active()?&radius:nullptr);
+        const auto* origin=NorthlightActorShadowSelection::FlickerFixes&&actorShadowOriginValid?actorShadowOrigin:nullptr;
+        NorthlightActorShadowSelection::Result result;
+        const bool adopted=preparedChoice&&!prepareStats.resync&&crowdChoice->adopt(replayJobs_,prepareFrameSerial,
+            replays.size(),budget,radius,origin,actorShadowHistory,actorShadowDraws,actorShadowScratch,result);
+        if(!adopted)result=NorthlightActorShadowSelection::choose(actorShadowDraws,actorShadowScratch,budget,
+            actorShadowHistory,captureSampled,origin,tuning,radius.active()?&radius:nullptr);
         if(captureSampled){const auto chosen=std::chrono::steady_clock::now();
             actorShadowPrepareMs=std::chrono::duration<double,std::milli>(prepared-started).count();actorShadowChooseMs=std::chrono::duration<double,std::milli>(chosen-prepared).count();}
         for(const auto& item:actorShadowDraws)replays[item.index]->shadowSelected=item.keep;

@@ -11,7 +11,9 @@ struct Range {unsigned first=0,count=0;};
 struct Usage {
     Range floats{0,256},booleans{0,16},integers{0,16};
     bool analyzed=false,relativeFloat=false;
+    unsigned char pageBones=0;
     Range weightedFloats{}; // Fixed rows of an audited c[31..33 + 3 * BLENDINDICES0] shader.
+    uint32_t pageMask=0; // Direct reads below c31, including projection. Zero forbids palette remapping.
 };
 
 namespace Detail {
@@ -37,6 +39,8 @@ inline Usage analyze(const uint32_t* words,std::size_t wordCount,unsigned projec
     unsigned major=(words[0]>>8)&255;
     if(major<1||major>3||words[0]!=(major==1?0xfffe0101u:major==2?0xfffe0200u:0xfffe0300u))return fallback;
     bool floats[256]={},booleans[16]={},integers[16]={};
+    uint32_t direct=0;
+    bool separatePalette=true;
     bool defFloat[256]={},defBool[16]={},defInt[16]={};
     bool relative=false,executable=false,ended=false;
     bool palette=major>=2,blendIndices=false,scaleThree=false,hasAddress=false;
@@ -108,6 +112,10 @@ inline Usage analyze(const uint32_t* words,std::size_t wordCount,unsigned projec
                     if(operand==2&&op>=20&&op<=24)rows=(op==20||op==22)?4u:op==24?2u:3u;
                     if(type==2){
                         if(index>=256||rows>256-index)return fallback;
+                        if(!indirect){
+                            if(index+rows>31)separatePalette=false;
+                            else for(unsigned row=0;row<rows;++row)direct|=1u<<(index+row);
+                        }
                         for(unsigned row=0;row<rows;++row)floats[index+row]=true;
                     }else if(type==7){
                         if(index>=16||rows>16-index)return fallback;
@@ -152,6 +160,17 @@ inline Usage analyze(const uint32_t* words,std::size_t wordCount,unsigned projec
     Usage result;result.analyzed=true;result.relativeFloat=relative;
     result.floats=relative?Range{0,256}:Detail::range(floats);
     if(relative&&palette&&blendIndices&&scaleThree&&hasAddress)result.weightedFloats=Detail::range(floats);
+    if(result.weightedFloats.count&&separatePalette&&projectionKind==2){
+        // A DEF inside the bank could overwrite a newly assigned matrix.
+        // Keep the original range for existing unmodified replay uploads.
+        unsigned stop=31;
+        while(stop<256&&!defFloat[stop])++stop;
+        if(stop>=34){
+            result.pageBones=static_cast<unsigned char>((stop-31)/3);
+            for(unsigned i=0;i<31;++i)if(defFloat[i])direct&=~(1u<<i);
+            result.pageMask=direct|0x3cu;
+        }
+    }
     result.booleans=Detail::range(booleans);result.integers=Detail::range(integers);
     return result;
 }

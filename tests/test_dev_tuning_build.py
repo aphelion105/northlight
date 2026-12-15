@@ -91,6 +91,28 @@ class DevTuningBuild(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'profiling build'):
             bp.check_dll(fake_dll(b'NORTHLIGHT PROFILING BUILD'))
 
+    def test_offscreen_build_is_isolated_from_probes_and_packages(self):
+        command = self.zig_command(['--offscreen'])
+        self.assertIn('-O2', command)
+        self.assertIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', command)
+        self.assertNotIn('-DNORTHLIGHT_PROFILE_BUILD=1', command)
+        self.assertNotIn('-g', command)
+        self.assertEqual(Path(command[-1]).name, 'frd9-offscreen.dll')
+        self.assertNotIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', self.zig_command([]))
+        x64 = self.zig_command(['--x64', '--offscreen'])
+        self.assertIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', x64)
+        self.assertNotIn('-DNORTHLIGHT_PROFILE_BUILD=1', x64)
+        self.assertIn('x86_64-windows-gnu', x64)
+        self.assertEqual(Path(x64[-1]).parts[-2:], ('x64-offscreen-proxy', 'd3d9.dll'))
+        self.assertNotIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', self.zig_command(['--x64']))
+        for option in ('--native-static', '--profile-symbols', '--x86-on12', '--stand-replay', '--dev-tuning'):
+            with self.assertRaisesRegex(SystemExit, '--offscreen'):
+                self.zig_command(['--offscreen', option])
+        header = fp.src('renderer_backend_windows.h').read_text()
+        marker = re.search(r'logf\("(NORTHLIGHT PROFILING BUILD [^"]*privateHost=1[^"]*)"', header)
+        with self.assertRaisesRegex(SystemExit, 'profiling build'):
+            bp.check_dll(fake_dll(marker.group(1).encode()))
+
     def test_x64_proxy_keeps_export_ordinals_and_has_separate_outputs(self):
         with tempfile.TemporaryDirectory(dir=fp.output_dir()) as folder, \
                 mock.patch.object(br.northlight_paths, 'out', return_value=Path(folder)):

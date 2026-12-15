@@ -3,6 +3,9 @@
 // evaluates a pose and cannot spend either evaluation budget.
 class EnvelopeCache {
     const bool alignedSkin_;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    bool cameraSupport_=false;
+#endif
     std::uint64_t readySkinPrograms_=0;
     using Key=std::shared_ptr<const std::vector<std::uint32_t>>;
     struct Binding {unsigned reg;D3DVERTEXELEMENT9 element;};
@@ -530,6 +533,9 @@ public:
         poses_(expandedPoses_?expandedPoses_.get():inlinePoses_.data()),
         poseCapacity_(expandedPoses_?ExpandedPoseCapacity:unsigned(inlinePoses_.size())),
         poseValues_(comparePoseValues?new(std::nothrow) PoseValues[poseCapacity_]:nullptr){}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    void enableCameraSupport(){if(!alignedSkin_&&entries_.empty())cameraSupport_=true;}
+#endif
     EnvelopeCache(const EnvelopeCache&)=delete;EnvelopeCache& operator=(const EnvelopeCache&)=delete;
     EnvelopeCache(EnvelopeCache&&)=delete;EnvelopeCache& operator=(EnvelopeCache&&)=delete;
     void clearPoseCertificates(){for(unsigned slot=0;slot<poseCapacity_;++slot)poses_[slot].serial=0;nextPose_=0;}
@@ -630,8 +636,9 @@ public:
     }
     Status calculatePrepared(const Prepared& prepared,const NorthlightDrawSnapshot::Mesh& mesh,
         const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,const float* constants,const float* inverse,
-        Budget& budget,Bounds& output,Stage stage=Stage::All,WorkInfo* info=nullptr,const NorthlightConstantEpoch::Stamp* poseStamp=nullptr){
-        return calculateImpl(prepared.program_,mesh,owner,prepared.declaration_.data(),prepared.declaration_.size(),constants,inverse,budget,output,stage,info,&prepared,poseStamp);
+        Budget& budget,Bounds& output,Stage stage=Stage::All,WorkInfo* info=nullptr,const NorthlightConstantEpoch::Stamp* poseStamp=nullptr,SkinEnvelope::ReplayView* replay=nullptr){
+        if(replay)replay->reset();
+        return calculateImpl(prepared.program_,mesh,owner,prepared.declaration_.data(),prepared.declaration_.size(),constants,inverse,budget,output,stage,info,&prepared,poseStamp,replay);
     }
     // Optional material broad phase. Only completed immutable sources and this
     // draw's palette participate; survivors still need the exact aligned bounds.
@@ -647,6 +654,87 @@ public:
         ~CoarseProbe(){stats.coarseNanoseconds+=elapsedNs(BoundsClock::now(),start);}
     };
     CoarseProbe beginCoarse(){++stats_.coarseAttempts;return {stats_,BoundsClock::now()};}
+    // Frozen local bounds for the audited single-index DP4 program.
+    // The view transform is always evaluated from the current draw's palette.
+    struct SingleView {
+        struct Part { unsigned row;float low[3],high[3]; };
+        std::vector<Part> parts;
+        unsigned begin=256,end=0;
+        bool readControl=false;
+        bool evaluate(const float* bank,Bounds& out)const{
+            out={};
+            if(!bank||parts.empty()||(readControl&&(bank[0]!=3||bank[1]!=1)))return false;
+            double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY};
+            for(const auto& part:parts)for(unsigned a=0;a<3;++a){
+                if(part.row<31||part.row>253)return false;
+                const float* row=bank+4*(part.row+a);
+                for(unsigned j=0;j<4;++j){
+                    std::uint32_t bits;std::memcpy(&bits,row+j,4);bits&=0x7fffffffu;
+                    if(bits>0x47800000u||(bits&&bits<0x00800000u))return false;
+                }
+                double l=row[3],h=l,magnitude=std::fabs(l);
+                for(unsigned j=0;j<3;++j){
+                    const double x=double(row[j])*part.low[j],y=double(row[j])*part.high[j];
+                    l+=std::min(x,y);h+=std::max(x,y);magnitude+=std::max(std::fabs(x),std::fabs(y));
+                }
+                // Four products and three adds, including fused or reordered DP4.
+                // Use the absolute sum before cancellation and a world-unit floor.
+                const double margin=.001+128*std::numeric_limits<float>::epsilon()*(magnitude+1);
+                low[a]=std::min(low[a],l-margin);high[a]=std::max(high[a],h+margin);
+            }
+            for(unsigned a=0;a<3;++a){
+                if(!(low[a]>=-65536&&high[a]<=65536))return false;
+                out.low[a]=detail::outwardNormal<false>(float(low[a]));
+                out.high[a]=detail::outwardNormal<true>(float(high[a]));
+            }
+            out.valid=true;return true;
+        }
+    };
+    bool singleView(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,SingleView& dst){
+        dst={};
+        if(!owner)return false;
+        const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
+        if(found==entries_.end())return false;
+        const auto& e=found->second;const auto& p=prepared.program_;
+        if(!e.ready||e.unsupported||!e.bindings||e.groups.empty()||e.groups.size()>32||
+           !p.kernel.valid||p.kernel.ops.size()!=p.operations.size())return false;
+        if(!e.singleBone||e.bindings->size()!=2)return false;
+        SingleView view;
+        const unsigned pos=(*e.bindings)[0].reg==0?0:1,idx=1-pos;
+        if((*e.bindings)[pos].reg!=0||(*e.bindings)[idx].reg!=1)return false;
+        bool literal=false;
+        for(const auto& def:p.definitions)if(def.reg==0){
+            if(literal||def.value[0]!=3||def.value[1]!=1)return false;
+            literal=true;
+        }
+        if(!literal){view.readControl=true;view.begin=0;}
+        view.parts.reserve(e.groups.size());
+        for(const auto& pair:e.groups){
+            const auto& v=pair.second.limits;
+            if(v.size()!=8*e.bindings->size()||v[pos*8+3]!=1||v[pos*8+7]!=1)return false;
+            const float bone=v[idx*8];
+            if(!(bone>=0&&bone<=74&&bone==v[idx*8+4]&&std::floor(bone)==bone))return false;
+            const unsigned row=31+3*unsigned(bone);
+            for(const auto& def:p.definitions)if(def.reg>=row&&def.reg<row+3)return false;
+            SingleView::Part part{row,{},{}};
+            for(unsigned j=0;j<3;++j){
+                const float lo=v[pos*8+j],hi=v[pos*8+j+4];
+                if(!(lo>=-65536&&lo<=hi&&hi<=65536))return false;
+                part.low[j]=lo;part.high[j]=hi;
+            }
+            view.begin=std::min(row,view.begin);view.end=std::max(row+3,view.end);
+            view.parts.push_back(part);
+        }
+        dst=std::move(view);return true;
+    }
+    std::shared_ptr<const SkinEnvelope> cameraSkin(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner){
+        if(!owner)return {};
+        const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
+        if(found==entries_.end())return {};
+        auto& e=found->second;
+        if(!e.ready||e.unsupported||!e.skin||!canBorrowPalette(prepared.program_,*e.skin))return {};
+        e.touched=++clock_;return e.skin;
+    }
     std::shared_ptr<const SkinEnvelope> coarseSource(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner){
         const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
         std::shared_ptr<const SkinEnvelope> shape;
@@ -683,8 +771,16 @@ public:
         return calculateImpl(p,mesh,owner,elements,count,constants,inverse,budget,output,stage,info,nullptr);
     }
 private:
+    // SkinEnvelope reads only c31..c255 for the referenced bones. Unrelated
+    // literals cannot affect it. Include zero-weight lanes in this proof.
+    static bool canBorrowPalette(const NorthlightActorDeformation::Program& program,const SkinEnvelope& skin){
+        for(const auto& def:program.definitions)if(def.reg>=31){
+            if(def.reg>=256||skin.bones[(def.reg-31)/3].used)return false;
+        }
+        return true;
+    }
     const float* effectiveConstants(const NorthlightActorDeformation::Program& p,const Entry& e,const float* captured,float* storage){
-        if(!e.copyDefinitions)return captured;
+        if(!e.copyDefinitions||(e.skin&&canBorrowPalette(p,*e.skin)))return captured;
         const size_t copied=size_t(e.constantCount)*16;
         if(copied)std::memcpy(storage+4*e.constantFirst,captured+4*e.constantFirst,copied);
         stats_.effectiveCopiedBytes+=copied;
@@ -692,7 +788,7 @@ private:
         return storage;
     }
     template<bool CompactSingle,class Stop> static Status evaluateGroupsImpl(const NorthlightActorDeformation::Program& p,const Entry& e,
-        const float* constants,const float* inverse,Budget& budget,Bounds& output,Stop&& stop){
+        const float* constants,const float* inverse,Budget& budget,Bounds& output,Stop&& stop,[[maybe_unused]] SkinEnvelope::ReplayView* replay=nullptr){
         double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY};
         for(const auto& pair:e.groups){
             if(stop())return Status::Budget;
@@ -710,6 +806,14 @@ private:
                     if(!detail::evaluateIntervals(p,fallback,constants,position,e.copyDefinitions))return Status::Unsupported;
                 }else if(!detail::evaluateIntervals(p,inputs,constants,position,e.copyDefinitions))return Status::Unsupported;
             }
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            // A single typed group has exactly one view interval. Multiple
+            // groups must be transformed independently before taking extrema.
+            if constexpr(CompactSingle)if(replay&&e.groups.size()==1&&e.paletteSpan&&e.paletteSpan<=75&&
+                e.paletteFirst<e.paletteSpan&&position[3].value==1&&position[3].error==0){
+                replay->axes=position;replay->paletteFirst=e.paletteFirst;replay->paletteSpan=e.paletteSpan;
+            }
+#endif
             for(unsigned axis=0;axis<3;++axis){detail::Value world=detail::mul(position[3],{inverse[12+axis],0});double magnitude=std::fabs(world.value)+world.error;
                 for(unsigned k=0;k<3;++k){auto term=detail::mul(position[k],{inverse[4*k+axis],0});magnitude+=std::fabs(term.value)+term.error;world=detail::add(world,term);}
                 world.error+=detail::roundError(magnitude)*8+.001;
@@ -721,17 +825,17 @@ private:
         output.valid=true;return Status::Valid;
     }
     template<class Stop> __attribute__((always_inline)) static inline Status evaluateGroups(const NorthlightActorDeformation::Program& p,const Entry& e,
-        const float* constants,const float* inverse,Budget& budget,Bounds& output,Stop&& stop){
+        const float* constants,const float* inverse,Budget& budget,Bounds& output,Stop&& stop,SkinEnvelope::ReplayView* replay=nullptr){
         // The audited single-bone kernel uses only v0/v1. All other programs
         // keep the complete register bank; a declined fast kernel does too.
         const bool compact=e.singleBone&&e.bindings->size()==2&&(((*e.bindings)[0].reg==0&&(*e.bindings)[1].reg==1)||((*e.bindings)[0].reg==1&&(*e.bindings)[1].reg==0));
-        if(compact)return evaluateGroupsImpl<true>(p,e,constants,inverse,budget,output,std::forward<Stop>(stop));
+        if(compact)return evaluateGroupsImpl<true>(p,e,constants,inverse,budget,output,std::forward<Stop>(stop),replay);
         return evaluateGroupsImpl<false>(p,e,constants,inverse,budget,output,std::forward<Stop>(stop));
     }
     // Warm cheap skins and small generic envelopes share the batched clock.
     // Cold/heavy work retains its interruptible Timer path and reserved budget.
     bool fastReady(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,const float* constants,const float* inverse,
-        Budget& budget,Bounds& output,WorkInfo* info,Status& status,Entry*& source,Timer* individual=nullptr,const NorthlightConstantEpoch::Stamp* poseStamp=nullptr){
+        Budget& budget,Bounds& output,WorkInfo* info,Status& status,Entry*& source,Timer* individual=nullptr,const NorthlightConstantEpoch::Stamp* poseStamp=nullptr,SkinEnvelope::ReplayView* replay=nullptr){
         const bool batched=!individual;
         auto found=findSource(owner,*prepared.key_,prepared.key_.get());Entry* e=found==entries_.end()?nullptr:&found->second;
         source=e;
@@ -760,8 +864,8 @@ private:
         }else{
             float storage[1024];const float* effective=effectiveConstants(p,*e,constants,storage);
             if(!effective){++stats_.invalid;status=Status::Invalid;}
-            else if(e->skin){budget.operations+=operations;status=e->skin->evaluate(effective,inverse,output,nullptr,nullptr,alignedSkin_)?Status::Valid:Status::Unsupported;}
-            else status=evaluateGroups(p,*e,effective,inverse,budget,output,[]{return false;});
+            else if(e->skin){budget.operations+=operations;status=e->skin->evaluate(effective,inverse,output,nullptr,nullptr,alignedSkin_,replay)?Status::Valid:Status::Unsupported;}
+            else status=evaluateGroups(p,*e,effective,inverse,budget,output,[]{return false;},replay);
             if(status==Status::Valid){certifyPose(*e,poseStamp,constants,inverse,output);++stats_.ready;stats_.skinValid+=bool(e->skin);stats_.cheapValid+=batched;++stats_.fastValid;}
             else {output={};if(status==Status::Unsupported)++stats_.unsupported;}
         }
@@ -770,7 +874,7 @@ private:
     }
     Status calculateImpl(const NorthlightActorDeformation::Program& p,const NorthlightDrawSnapshot::Mesh& mesh,
         const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,const D3DVERTEXELEMENT9* elements,size_t count,
-        const float* constants,const float* inverse,Budget& budget,Bounds& output,Stage stage,WorkInfo* info,const Prepared* prepared,const NorthlightConstantEpoch::Stamp* poseStamp=nullptr){
+        const float* constants,const float* inverse,Budget& budget,Bounds& output,Stage stage,WorkInfo* info,const Prepared* prepared,const NorthlightConstantEpoch::Stamp* poseStamp=nullptr,SkinEnvelope::ReplayView* replay=nullptr){
         output={};if(info)*info={};
         if(!owner||owner.get()!=&mesh||!constants||!inverse){if(info)info->kind=Kind::Unsupported;return Status::Unsupported;}
         if(stage==Stage::Build?!canBuild():stage==Stage::Heavy?!canHeavy():!canReady())return timeBudget();
@@ -784,7 +888,7 @@ private:
         Status evaluationStatus=Status::Budget;
         Timer timer{*this,stage==Stage::Build,stage==Stage::Heavy};
         if(FastReady&&stage==Stage::All&&prepared){
-            if(fastReady(*prepared,owner,constants,inverse,budget,output,info,evaluationStatus,source,&timer,poseStamp))return evaluationStatus;
+            if(fastReady(*prepared,owner,constants,inverse,budget,output,info,evaluationStatus,source,&timer,poseStamp,replay))return evaluationStatus;
             if((!source||!source->ready)&&timer.expired())return timeBudget();
         }
         const auto lookupStart=timer.start;bool classified=false;
@@ -808,6 +912,9 @@ private:
                 if(pending_){++stats_.pendingDeferred;return Status::Budget;}
                 Entry e;e.owner=owner;e.sourceAddress=owner.get();e.identity=identity(mesh);e.key=prepared?prepared->key_:std::make_shared<const std::vector<std::uint32_t>>(exactKey);e.programHash=prepared?prepared->hash_:programHash(p);
                 const bool supported=prepare(p,mesh,elements,count,e,prepared);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(e.skin)e.skin->cameraSupport=cameraSupport_;
+#endif
                 if(!supported){++stats_.invalid;e.unsupported=true;e.skin.reset();}
                 e.baseBytes=sizeof(Entry)+sizeof(*e.key)+e.key->capacity()*4+32+(e.bindings?sizeof(*e.bindings)+e.bindings->capacity()*sizeof(Binding)+32:0)+256+(e.identity?e.identity->bytes():0);
                 e.bytes=e.baseBytes+(e.skin?sizeof(SkinEnvelope)+32:0);if(e.bytes>Limit)return supported?Status::Unsupported:Status::Invalid;
@@ -866,13 +973,13 @@ private:
                 bool interrupted=false;
                 struct StopContext {Timer* timer;bool* interrupted;};StopContext stop{&timer,&interrupted};
                 const auto shouldStop=[](void* context){auto& s=*static_cast<StopContext*>(context);if(s.timer->expired()){*s.interrupted=true;return true;}return false;};
-                if(!e.skin->evaluate(effective,inverse,output,shouldStop,&stop,alignedSkin_)){output={};
+                if(!e.skin->evaluate(effective,inverse,output,shouldStop,&stop,alignedSkin_,replay)){output={};
                     if(interrupted){if(stage==Stage::Cheap&&timer.sliceExpired()){++stats_.cheapSliceDeferred;if(info)info->kind=Kind::Heavy;}return timeBudget();}
                     ++stats_.unsupported;evaluationStatus=Status::Unsupported;return evaluationStatus;}
                 ++stats_.ready;++stats_.skinValid;if(stage==Stage::Cheap)++stats_.cheapValid;if(stage==Stage::Heavy)++stats_.heavyValid;
                 certifyPose(e,poseStamp,constants,inverse,output);evaluationStatus=Status::Valid;return evaluationStatus;
             }
-            evaluationStatus=evaluateGroups(p,e,effective,inverse,budget,output,[&]{return timer.expired();});
+            evaluationStatus=evaluateGroups(p,e,effective,inverse,budget,output,[&]{return timer.expired();},replay);
             if(evaluationStatus==Status::Budget){if(stage==Stage::Cheap&&timer.sliceExpired()){++stats_.cheapSliceDeferred;if(info)info->kind=Kind::Heavy;}return timeBudget();}
             if(evaluationStatus!=Status::Valid){++stats_.unsupported;return evaluationStatus;}
             ++stats_.ready;if(stage==Stage::Cheap)++stats_.cheapValid;if(stage==Stage::Heavy)++stats_.heavyValid;certifyPose(e,poseStamp,constants,inverse,output);return evaluationStatus;

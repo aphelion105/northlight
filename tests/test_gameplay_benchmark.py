@@ -96,6 +96,12 @@ class GameplayBenchmarkTests(unittest.TestCase):
             path.write_text(rows + 'E,64,6\n')
             frame = analyze_mrt_runs.analyze(path, 64, 64)[64]
             self.assertEqual(frame['indexed'], 6)
+            self.assertEqual(frame['neighbors'], dict(adjacent=4, no_commands=3, pose_only=1,
+                                                       same_range=2, touches_material_mrt=4, second_draw_ns=400))
+            mixed = [draw(1), draw(2, gap=3), draw(3, gap=512), draw(4).replace(',a,b,', ',0,b,')]
+            self.assertEqual(analyze_mrt_runs.indexed_neighbors([r.split(',') for r in mixed]),
+                             dict(adjacent=1, fixed_registers=1, same_range=1, second_draw_ns=100,
+                                  touches_material_mrt=1))
             pair = frame['pairs']['a:b']
             self.assertEqual((pair['fused'], pair['runs'], pair['potential_saved'], pair['candidate_group_ns']), (5, 1, 1, 200))
             self.assertEqual((pair['texture'], pair['contiguous index neighbors']), (1, 1))
@@ -337,6 +343,24 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertEqual(settings['Diagnostics'], str(int(requested)))
                     self.assertEqual(settings['DiagReplayProbe'], str(int(not requested)))
             self.assertEqual(template.read_text(encoding='ascii'), original)
+            args.dxvk2 = True
+            client = root / 'version2'
+            bench.stage(args, 'crowd8', client, {'runtime': {}})
+            self.assertIn('Backend=dxvk2\n', (client / 'northlight-renderer.ini').read_text())
+
+    def test_dxvk2_requires_a_matching_runtime_and_rules(self):
+        prefix = 'D3D9 device wrapped.\nQUALITY preset=Quality Effects=1(file)\nCSTREAM active gameTid=1 frameSkip=0 occlusionLocal=1\n'
+        with TemporaryDirectory() as temporary, patch.object(bench.live, 'dxvk_adapter', return_value='test'):
+            output = Path(temporary)
+            log = output / bench.live.LOG
+            args = Namespace(case='x64-dxvk', effects=1, dxvk2=True, dxvk_adapter=None)
+            for value in ('v2.7.1 rules=dxvk', 'v3.2 rules=dxvk2', 'v2.7.1 rules=dxvk2'):
+                log.write_text(prefix + f'BACKEND selected=backend_d3d9.dll runtime={value} fallback=0\n')
+                if value == 'v2.7.1 rules=dxvk2':
+                    self.assertTrue(bench.backend_evidence(args, output)['renderer_active'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'DXVK'):
+                        bench.backend_evidence(args, output)
 
     def test_only_x64_proxy_stages_the_supplied_shadow_catalog(self):
         with (TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
@@ -353,7 +377,8 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 (runtime / name).touch()
             catalog = runtime / 'northlight-client-builds.json'
             (root / catalog.name).write_bytes(b'installed')
-            for case, supplied in (('x64-dxvk', False), ('x64-dxvk', True), ('x86-dxvk', True)):
+            for case, supplied in (('x64-dxvk', False), ('x64-native', False), ('x64-dxvk', True),
+                                   ('x64-native', True), ('x86-native', True), ('x86-dxvk', True)):
                 if supplied:
                     catalog.write_bytes(b'{"builds": {}}')
                 client = root / f'{case}-{supplied}'
@@ -361,7 +386,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                  backend=runtime / 'd3d9.dll', render_profile=False)
                 receipt = {'runtime': {}}
                 bench.stage(args, 'crowd8', client, receipt)
-                if case == 'x64-dxvk' and supplied:
+                if case in ('x64-native', 'x64-dxvk') and supplied:
                     self.assertEqual((client / catalog.name).read_bytes(), catalog.read_bytes())
                     self.assertEqual(receipt['runtime_sha256'][catalog.name], bench.live.digest(catalog))
                 else:
@@ -414,6 +439,24 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     log.write_text(lines, encoding='ascii')
                     with self.assertRaisesRegex(ValueError, 'Effects=0'):
                         bench.backend_evidence(args, output)
+
+    def test_native_private_route_requires_hidden_hal_and_every_frame(self):
+        lines = ['D3D9 device wrapped.', 'QUALITY preset=Quality Effects=1(file)',
+                 'BACKEND selected=system runtime=non-DXVK rules=native BackendPath=(default) fallback=0',
+                 'CSTREAM active gameTid=1 frameSkip=0 occlusionLocal=1',
+                 'OFFSCREEN private client hidden HAL host ready=1']
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            log = output / bench.live.LOG
+            for case in ('x86-native', 'x64-native'):
+                args = Namespace(case=case, desktop='private', effects=1)
+                log.write_text('\n'.join(lines) + '\n', encoding='ascii')
+                self.assertEqual(bench.backend_evidence(args, output)['backend'], lines[2])
+                for missing in lines:
+                    with self.subTest(case=case, missing=missing):
+                        log.write_text('\n'.join(line for line in lines if line != missing) + '\n', encoding='ascii')
+                        with self.assertRaises(ValueError):
+                            bench.backend_evidence(args, output)
 
     def test_native_sdr_reports_passthrough_and_hdr_requires_gpu_transfer(self):
         with TemporaryDirectory() as temporary:
@@ -1118,6 +1161,249 @@ class StressRouteTests(unittest.TestCase):
              'item': 2000+i, 'item_display': 3000+i, 'weapon': f'weapon{i}.m2'}
             for i in range(bench.stress_route.COUNT)]}
 
+    def test_crowd_visibility_keeps_depth_rejection_separate(self):
+        timing = dict(first_present=100, last_present=130)
+        line = ('CROWD_VISIBILITY frame=100 kind=0 draws=8 zero=5 tiny=1 triangles=30 rejectedTriangles=20 '
+                'unknown=1 paired=7 depth=3 depthTriangles=10 other=2 reverse=0 bounded=2 boundedDepth=1 stride=8')
+        ready = 'CROWD_QUERY_READY frame=120 drawsLater=256 checks=8 ready=4 zero=3'
+        result = bench.crowd_visibility([line, ready, line.replace('kind=0', 'kind=2'),
+                                         line.replace('frame=100', 'frame=99')], timing)
+        self.assertEqual(result['query_readiness_by_draw_delay']['256']['ready'], 4)
+        self.assertEqual(result['total']['zero'], 10)
+        self.assertEqual(result['total']['boundedDepth'], 2)
+        self.assertEqual(result['by_kind']['opaque']['other'], 2)
+        self.assertEqual(result['sampled_frames'], 1)
+        self.assertEqual(result['depth_rejected_fraction'], 3 / 7)
+        for lines in ([], [line, line], [line, ready.replace('ready=4', 'ready=9')], [line.replace('depth=3', 'depth=4')],
+                      [line.replace('reverse=0', 'reverse=1')], [line.replace('paired=7', 'paired=1')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_visibility(lines, timing)
+
+    def test_crowd_video_detects_large_single_frame_changes(self):
+        dark = bytes(100)
+        bright = bytes([255]) * 100
+        small = bytes([40]) * 4 + bytes(96)
+        self.assertEqual(bench.crowd_video_transients([dark, small, dark], 101), 4)
+        self.assertEqual(bench.crowd_video_transients([dark, bright, bright, dark], 101), 0)
+        with self.assertRaisesRegex(ValueError, r'frames \[102, 105\]'):
+            bench.crowd_video_transients([dark, bright, dark, dark, bright, dark], 101)
+
+    @patch.object(bench, 'crowd_frame_luma', return_value=[bytes(100)] * 3)
+    @patch.object(Path, 'open')
+    def test_crowd_video_requires_full_consecutive_sequence(self, opened, luma):
+        line = 'CROWD_VIDEO first=123 last=432 count=310 width=1920 height=1080'
+        with patch.object(Path, 'is_file', return_value=True), patch.object(Path, 'stat') as stat:
+            stat.return_value.st_size = 310 * 1920 * 1080 * 4
+            result = bench.crowd_video_report([line], Path('video'))
+            self.assertEqual(result['first_frame'], 123)
+            self.assertFalse(result['fps_eligible'])
+            for rows in ([], [line, line], [line.replace('432', '431')], ['CROWD_VIDEO failed frame=431']):
+                with self.assertRaises(ValueError):
+                    bench.crowd_video_report(rows, Path('video'))
+            stat.return_value.st_size -= 4
+            with self.assertRaises(ValueError):
+                bench.crowd_video_report([line], Path('video'))
+
+    def test_entry_trial_distinguishes_proposals_skips_and_audits(self):
+        timing = dict(first_present=101, last_present=131)
+        line = ('CROWD_ENTRY frame=107 eligible=80 queries=1 issued=6 ready=5 hidden=4 '
+                'bounded=4 candidates=3 skipped=0 retained=0 errors=0')
+        cull = line.replace('skipped=0 retained=0', 'skipped=3 retained=1')
+        audit = 'CROWD_AUDIT frame=107 expected=3 verified=3 visible=0 unknown=0 errors=0'
+        self.assertEqual(bench.crowd_entry_report([line, audit], timing, 'verify')['total']['verified'], 3)
+        self.assertEqual(bench.crowd_entry_report([cull], timing, 'cull')['skipped_fraction'], 3 / 80)
+        for rows in ([line], [line, audit, audit], [line, audit.replace('visible=0', 'visible=1')],
+                     [line, audit.replace('verified=3', 'verified=2')], [line, audit.replace('unknown=0', 'unknown=1')],
+                     [line, audit.replace('frame=107', 'frame=102')], [cull, audit],
+                     [line, audit.replace('expected=3 verified=3', 'expected=2 verified=2')],
+                     [line, audit, line.replace('frame=107', 'frame=120')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_entry_report(rows, timing, 'verify')
+        for rows in ([], [line], [cull, cull], [cull.replace('retained=1', 'retained=4')],
+                     [cull.replace('hidden=4', 'hidden=2')], [cull.replace('errors=0', 'errors=1')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_entry_report(rows, timing, 'cull')
+
+    def test_m2_admission_requires_complete_offscreen_evidence(self):
+        intervals = [(i, 80 if i % 16 < 3 else 25 if i % 32 >= 16 else 27) for i in range(13, 105)]
+        self.assertEqual(bench.m2_admission_pairs(intervals), dict(
+            pairs=2, intervals_per_arm=26, control_ms=27, skip_ms=25, skip_wins=2))
+        for bad in ([], intervals[:15], intervals + [intervals[0]], intervals[:25] + intervals[26:]):
+            with self.assertRaises(ValueError):
+                bench.m2_admission_pairs(bad)
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        row = 'M2_ADMISSION frame=15 active=0 proposed=4 skipped=0 refused=3 other=1 conflicts=0'
+        control = 'M2_ADMISSION frame=15 active=0 proposed=0 skipped=0 refused=0 other=0 conflicts=0'
+        skip = 'M2_ADMISSION frame=16 active=1 proposed=4 skipped=4 refused=0 other=0 conflicts=0'
+        verify = dict(first_present=15, last_present=15)
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.m2_admission_report([host, row], verify, 'verify')['total']['refused'], 3)
+        summary = bench.m2_admission_report([host, control, skip], pair, 'rotate')
+        self.assertEqual(summary['total']['active_frames'], 1)
+        self.assertEqual(summary['total']['skipped'], 4)
+        for lines in ([row], [host], [host, row, row], [host, control], [host, row.replace('refused=3', 'refused=2')],
+                      [host, row.replace('active=0', 'active=1')], [host, row.replace('conflicts=0', 'conflicts=1')],
+                      [host, row.replace('other=1', '')], [host, row.replace('skipped=0', 'skipped=1')]):
+            with self.assertRaises(ValueError):
+                bench.m2_admission_report(lines, verify, 'verify')
+        with self.assertRaises(ValueError):
+            bench.m2_admission_report([host, skip], pair, 'rotate')
+
+    def test_m2_pages_requires_exact_verification_and_real_draws(self):
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        base = 'M2_PAGE frame=15 active=0 packets=12 draws=10 planned=0 verified=0 batched=0 pages=0 hits=0 uploads=0 errors=0 weighted=0'
+        verify = base.replace('planned=0 verified=0', 'planned=6 verified=6').replace('weighted=0', 'weighted=4')
+        batch = 'M2_PAGE frame=16 active=1 packets=12 draws=7 planned=6 verified=0 batched=5 pages=2 hits=1 uploads=1 errors=0 weighted=3'
+        one = dict(first_present=15, last_present=15)
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.m2_page_report([host, verify], one, 'verify')['control']['verified'], 6)
+        self.assertEqual(bench.m2_page_report([host, base, batch], pair, 'rotate')['trial']['draws'], 7)
+        for bad in ([verify], [host], [host, verify, verify], [host, base], [host, verify.replace('weighted=4', 'weighted=7')],
+                    [host, verify.replace('verified=6', 'verified=5')], [host, verify.replace('errors=0', 'errors=1')]):
+            with self.assertRaises(ValueError):
+                bench.m2_page_report(bad, one, 'verify')
+        for bad in ([host, batch], [host, base, batch.replace('pages=2', 'pages=3')],
+                    [host, base, batch.replace('hits=1', 'hits=3')]):
+            with self.assertRaises(ValueError):
+                bench.m2_page_report(bad, pair, 'rotate')
+
+    def test_m2_pose_requires_exact_reference_and_offscreen_evidence(self):
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        row = 'M2_POSE frame=15 active=0 offered=4 compared=3 unknown=1 conflicts=0 reused=0 failed=0'
+        control = 'M2_POSE frame=15 active=0 offered=0 compared=0 unknown=0 conflicts=0 reused=0 failed=0'
+        reuse = 'M2_POSE frame=16 active=1 offered=4 compared=0 unknown=0 conflicts=0 reused=4 failed=0'
+        verify = dict(first_present=15, last_present=15)
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.m2_pose_report([host, row], verify, 'verify')['total']['compared'], 3)
+        retried = bench.m2_pose_report([host, row + ' recovered=2'], verify, 'verify')
+        self.assertEqual(retried['total']['recovered'], 2)
+        with self.assertRaises(ValueError):
+            bench.m2_pose_report([host, row + ' recovered=4'], verify, 'verify')
+        self.assertEqual(bench.m2_pose_report([host, control, reuse], pair, 'rotate')['total']['reused'], 4)
+        for bad in ([row], [host], [host, row, row], [host, control], [host, row.replace('unknown=1', 'unknown=2')],
+                    [host, row.replace('compared=3 unknown=1', 'compared=0 unknown=4')],
+                    [host, row.replace('failed=0', 'failed=1')], [host, row.replace('conflicts=0', 'conflicts=1')]):
+            with self.assertRaises(ValueError):
+                bench.m2_pose_report(bad, verify, 'verify')
+        for bad in ([host, reuse], [host, row, reuse], [host, control, reuse.replace('reused=4', 'reused=3')]):
+            with self.assertRaises(ValueError):
+                bench.m2_pose_report(bad, pair, 'rotate')
+
+    def test_opaque_models_require_exact_submission_counts(self):
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        row = 'M2_PACKET frame=16 active=0 proposed=7 verified=7 direct=0 conflicts=0'
+        window = dict(first_present=16, last_present=16)
+        self.assertEqual(bench.model_packet_report([host, row], window, 'verify')['total']['verified'], 7)
+        direct = row.replace('active=0', 'active=1').replace('verified=7 direct=0', 'verified=0 direct=7')
+        self.assertEqual(bench.model_packet_report([host, direct], window, 'submit')['total']['direct'], 7)
+        control = 'M2_PACKET frame=15 active=0 proposed=0 verified=0 direct=0 conflicts=0'
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.model_packet_report([host, control, direct], pair, 'rotate')['total']['active_frames'], 1)
+        with self.assertRaises(ValueError):
+            bench.model_packet_report([host, control, direct.replace('active=1', 'active=0')], pair, 'rotate')
+        for rows in ([row], [host], [host, row, row], [host, direct], [host, row.replace('conflicts=0', 'conflicts=1')],
+                     [host, row.replace('verified=7', 'verified=6')]):
+            with self.assertRaises(ValueError):
+                bench.model_packet_report(rows, window, 'verify')
+
+    def test_combined_crowd_probe_is_private_and_isolated(self):
+        argv = ['benchmark_gameplay.py', '--case', 'x86-native', '--output', 'unused',
+                '--scene', 'crowd128', '--resolution', '3840x2160', '--effects', '1',
+                '--profile-crowd-pipeline', 'run']
+        for extra in ([], ['--desktop', 'private', '--render-profile'],
+                      ['--desktop', 'private', '--profile-crowd-entry', 'verify'],
+                      ['--desktop', 'private', '--profile-m2-pages', 'batch']):
+            with (self.subTest(extra=extra), patch.object(sys, 'argv', argv + extra),
+                  patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                with self.assertRaises(SystemExit) as error:
+                    bench.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--profile-crowd-pipeline', stderr.getvalue())
+
+    def test_crowd_plan_requires_matching_queries_and_pose_transfers(self):
+        timing = dict(first_present=101, last_present=131)
+        entry = 'CROWD_ENTRY frame=107 queries=2 issued=6 retained=1'
+        plan = 'CROWD_PLAN frame=107 batches=1 sharedRoots=3 removedRects=2 poseTransfers=1 seededBounds=4'
+        report = bench.crowd_plan_report([plan, entry, plan.replace('107', '100')], timing)
+        self.assertEqual(report['removed_fraction'], 2 / 6)
+        self.assertEqual(report['total']['poseTransfers'], 1)
+        self.assertEqual(report['total']['seededBounds'], 4)
+        edge = plan + ' projected=5 edgeBoxes=3 edgeHits=2'
+        self.assertEqual(bench.crowd_plan_report([entry, edge], timing)['total']['edgeHits'], 2)
+        for bad in (edge.replace('edgeHits=2', 'edgeHits=4'), edge.replace('projected=5', 'projected=2'),
+                    edge.replace(' edgeHits=2', '')):
+            with self.assertRaises(ValueError):
+                bench.crowd_plan_report([entry, bad], timing)
+        for rows in ([], [entry], [plan], [entry, plan, plan], [entry, plan.replace('107', '108')],
+                     [entry, plan.replace('batches=1', 'batches=0')],
+                     [entry, plan.replace('removedRects=2', 'removedRects=5')],
+                     [entry, plan.replace('poseTransfers=1', 'poseTransfers=2')],
+                     [entry, plan.replace('sharedRoots=3', 'sharedRoots=-1')],
+                     [entry, plan.replace('poseTransfers=1', '')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_plan_report(rows, timing)
+
+    def test_early_crowd_requires_current_frame_verification(self):
+        timing = dict(first_present=101, last_present=131)
+        line = ('CROWD_EARLY frame=101 eligible=80 sampled=10 captured=4 bounded=7 projected=6 '
+                'issued=6 ready=5 hidden=4 contained=4 candidates=3 verified=3 visible=0 unknown=0 '
+                'errors=0 original=10 zero=7 projectedZero=4 queries=6 issueNs=100000 checkNs=300000 repeated=1')
+        result = bench.early_crowd_visibility([line.replace('frame=101', 'frame=100'), line], timing)
+        self.assertEqual(result['sampled_frames'], 1)
+        self.assertEqual(result['verified_fraction'], .3)
+        self.assertEqual(result['mean_issue_ms'], .1)
+        spell = line.replace('original=10', 'original=9') + ' deferred=1 deferredProposals=1'
+        self.assertEqual(bench.early_crowd_visibility([spell], timing)['total']['deferredProposals'], 1)
+        for invalid in (spell.replace('original=9', 'original=10'), spell.replace('verified=3', 'verified=2'),
+                        spell.replace('deferredProposals=1', 'deferredProposals=2'), spell.replace('hidden=4', 'hidden=3')):
+            with self.assertRaises(ValueError):
+                bench.early_crowd_visibility([invalid], timing)
+        group = line.replace('CROWD_EARLY', 'CROWD_PACKED').replace('queries=6', 'queries=1')
+        packed = bench.early_crowd_visibility([line, group], timing, packed=True)
+        self.assertEqual(packed['mean_query_count'], 1)
+        with self.assertRaises(ValueError):
+            bench.early_crowd_visibility([group.replace('issued=6', 'issued=9')], timing, packed=True)
+        for rows in ([], [line, line], [line.replace('visible=0', 'visible=1')],
+                     [line.replace('verified=3', 'verified=2')], [line.replace('ready=5', 'ready=3')],
+                     [line.replace('unknown=0', 'unknown=1')], [line.replace('contained=4', 'contained=2')],
+                     [line.replace('original=10', 'original=0')], [line.replace('errors=0', 'errors=1')]):
+            with self.assertRaises(ValueError):
+                bench.early_crowd_visibility(rows, timing)
+
+    def test_crowd_recovery_needs_recent_dalaran_gi_and_both_shadow_sources(self):
+        measure = bench.stress_route.crowd_effects
+        intervals = [(frame, 25.) for frame in range(100, 200)]
+        eye = ','.join(map(str, fixture.spawn_for('crowd')[:3]))
+        good = f'STRESS_RENDER frame=192 map=Northrend eye={eye} gi=1 shadows=1 actors=1'
+        old = good.replace('192 ', '104 ')
+        ignored = [good.replace('Northrend', 'Azeroth'), good.replace(eye, '0,0,0'),
+                   good.replace(eye, 'nan,0,0'), good.replace('192 ', '199 '), good.replace('192 ', '99 ')]
+        self.assertEqual(measure([old, good], intervals)['missing_at_end'], [])
+        for rows in [ignored, [old, *ignored]]:
+            report = measure(rows, intervals)
+            self.assertEqual(report['missing_at_end'], ['GI', 'shadows', 'actors'])
+        failed = good.replace('actors=1', 'actors=0')
+        result = measure([old, failed, *ignored], intervals)
+        self.assertEqual(result['missing_at_end'], ['actors'])
+        self.assertEqual(result['gameplay_effects']['actors']['active_pct'], 50)
+        self.assertEqual(result['last_scene_witness_before_end_ms'], 200)
+
+    def test_native_stress_requires_separate_equipped_dalaran_window(self):
+        args = Namespace(case='x86-native', scene=['stress-route'], present_intervals=False, effects=None)
+        with patch.object(bench, 'attempt', side_effect=['route', 'equipped']) as run:
+            self.assertEqual(bench.run_scenes(args), ['route', 'equipped'])
+        crowd, scene = run.call_args.args
+        self.assertEqual((scene, crowd.scene, crowd.effects), ('crowd128', ['crowd128'], 1))
+        self.assertTrue(crowd.present_intervals and crowd.stress_crowd)
+        self.assertFalse(args.present_intervals)
+        for case, scene in [('x86-dxvk', 'stress-route'), ('x86-native', 'crowd128')]:
+            with patch.object(bench, 'attempt', return_value=scene):
+                self.assertEqual(bench.run_scenes(Namespace(case=case, scene=[scene])), [scene])
+        bench.check_stress_crowd(dict(effects_enabled=True, worst_ms=31), 31)
+        for enabled, limit in [(False, None), (True, 30)]:
+            with self.assertRaises(ValueError):
+                bench.check_stress_crowd(dict(effects_enabled=enabled, worst_ms=31), limit)
+
     def test_complete_ordered_route_with_distinct_crowd_and_transfers(self):
         stress = bench.stress_route
         ticks = iter(range(0, 1000_000_000_000, 4_000_000_000))
@@ -1171,6 +1457,16 @@ class StressRouteTests(unittest.TestCase):
         other_map = witness + ' map=NotKalimdor'
         local = witness + ' map=' + fixture.map_for(stop.scene)[2]
         markers = [(stop, marks, 'digest', stress.COUNT)]
+        trace = f'STRESS_RENDER tick=19500 eye={eye} map={fixture.map_for(stop.scene)[2]} gi=1 shadows=1 actors=0'
+        common, _ = stress.report([timing, trace], markers, foreground=False,
+                                  require_recovery=True, common_witnesses=True)
+        self.assertEqual(common['failures'], [])
+        effects = common['checkpoints'][0]['gameplay_effects']
+        self.assertEqual(set(effects), {'GI', 'shadows', 'actors'})
+        self.assertEqual(effects['actors']['active_samples'], 0)
+        failed, _ = stress.report([timing, trace.replace('gi=1', 'gi=0')], markers,
+                                  foreground=False, require_recovery=True, common_witnesses=True)
+        self.assertTrue(any('GI lacked' in issue for issue in failed['failures']))
         report, _ = stress.report([timing, other_map, local], markers, foreground=False)
         self.assertEqual(report['checkpoints'][0]['scene_samples'], 1)
         self.assertEqual(report['checkpoints'][0]['gameplay_tideglass'], {'world_samples': 1, 'water_samples': 0})

@@ -50,6 +50,8 @@ zig-cache/
 *.renderer-tmp
 /renderer/northlight-assets.bin
 /renderer/*.assets.bin
+# build_renderer.py stages the DLL here before replacing the output.
+/renderer/.link-*/
 # local diagnostics and review folders
 northlight-diagnostics/
 rollback-*/

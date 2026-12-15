@@ -150,7 +150,8 @@ checks['actor map log line: hold band, overflows, near list size and near walk s
     and 'actorHold[source].bandHeld,actorHold[source].overflows,replayNearSize,replayNearStops,' in actor and 'actorSide[source].sideFlipsRooted,actorSide[source].sideFlipsUnrooted,' in actor and 'actorHold[source].carried,actorHold[source].carriedTotal);' in actor
     and 'if(NorthlightDiagnostics::enabled()){replayNearSize=unsigned(replayBoundsWorker.nearList().size());replayNearStops+=result.totals.nearStops;}' in point)
 checks['bounds near-first: the list is filled by gather with the items, walks rotate per phase and take at most half of a phase budget']=(
-    'priority->consider(i,p.position(),p.selfShadow)' in job and 'schedule(*cache_,items_,inverse_,&cancel_,priority_.on?&priority_:nullptr)' in job
+    'prediction?prediction->priorities(packets.size()):nullptr' in job
+    and 'schedule(*cache_,items_,inverse_,&cancel_,priority_.on?&priority_:nullptr)' in job
     and 'halfLeft(budget.operations,budget.maxOperations)' in job and 'halfLeft(budget.vertices,budget.maxVertices)' in job and 'used+(max>used?(max-used)/2:0)' in job and 'cache.phaseNanoseconds(phase)<until' in job and job.count('nearWalk(')==3 and 'NorthlightReplaySchedule::pass(index.size(),list->cursor[phase][r]%index.size()' in near
     and not re.search(r'\bnear[(=]',job+near+hold)) # near is a Windows macro
 rigidm=fp.src('world_rigid_memory.inl').read_text()
@@ -160,7 +161,11 @@ checks['position without bounds: the palette root, or the origin of an injected 
     and 'p->captureRootValid=false;p->selfShadow=false;std::memcpy(p->anchor,e.world+9,sizeof p->anchor);p->anchorValid=true;' in rigidm)
 checks['near list: current actor maps and self; hard half-budget caps, then every unfinished packet keeps its rotating turn']=(
     'nearList().begin(actorMatrices[0],actorValid[0],actorMatrices[1],actorValid[1])' in point
-    and 'if(priority)priority->consider(i,p.position(),p.selfShadow);' in job
+    and 'if(priority)priority->consider(i,p.position(),selfPriority?selfPriority[i]!=0:p.selfShadow);' in job
+    and 0 <= w.find('if(replayShadows)selectShadowReplays();')
+    < w.find('crowdBounds->finish(rendererFrame,replays,capturedCount,heldCount!=heldShadowReplays.size())')
+    < w.find('if(overlap&&!accepted)replayBoundsAbandon();')
+    < w.find('if(directionalReplayBounds)replayBoundsKick();')
     and 'budget.maxOperations=operations;if(maxVertices)budget.maxVertices=vertices;' in job
     and 'budget.maxOperations=maxOperations;budget.maxVertices=maxVertices;' in job
     and job.index('budget.maxOperations=operations;')<job.index('NorthlightReplayBoundsNear::nearFirst(')<job.index('budget.maxOperations=maxOperations;')

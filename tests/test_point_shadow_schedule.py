@@ -12,6 +12,8 @@ face=fp.src('point_shadow_face_pass.h').read_text()
 # The same per-face invariants now apply to each independently owned light slot.
 
 body=pt[pt.index('    bool renderPointShadow('):pt.index('    bool renderPointLighting(')]
+assert body.index('NorthlightLocalLightScissor::batchRect(')<body.index('if(!screenArea){')<body.index('if(!pointResources(replacements))')
+assert 'pointSlot().schedule.invalidate();pointSlot().faceCycle.reset();return false;' in body[body.index('if(!screenArea){'):body.index('if(!pointResources(replacements))')]
 pred=pt[pt.index('    bool pointRefreshPredicted()const{'):pt.index('    bool renderPointShadow(')]
 # 3a: static faces keyed on content; the generation only through the unknown-records fallback.
 assert 'pointCacheSerial' not in pt and pt.count('pointStaticRebuild(')==2
@@ -21,7 +23,7 @@ assert 'const unsigned rebuildMask=pointStaticRebuild(pointSlot().selected,light
 assert 'if(!pointSlot().cacheValid||lightChanged||pointSlot().cacheSource!=light.sourceId)return 63;' in pt
 assert 'if(pointStaticCandidates[face].empty()){drop(pointSlot().cacheSurface[face]);drop(pointSlot().cacheFace[face]);}' in body
 static_submission='drawMesh(pointStaticCandidates[face],MeshPass::Static,pointWork.statics)'
-assert body.index('if(!pointCacheResources(face)||') < body.index('!facePass.beginStatic(pointSlot().cacheSurface[face]') < body.index(static_submission)
+assert body.index('if(!pointCacheResources(face,replacements)||') < body.index('!facePass.beginStatic(pointSlot().cacheSurface[face]') < body.index(static_submission)
 assert 'pointSlot().faceContent[face]=digests?digests[face]' in pt
 assert body.index('pointRememberStaticFace(face,lightChanged)')>body.index(static_submission),'a face key is recorded only after its static draws'
 # S1'': no fragment beyond the light's range is stored (every cube caster, one shader), so a
@@ -44,7 +46,9 @@ assert loop.index('facePass.beginStatic(pointSlot().cacheSurface[face]') < loop.
 for draw in ('drawMesh(pointTerrainCandidates[face],MeshPass::Terrain','facePass.drawLiveTerrain(','submitPointReplayFace('):
     assert loop.index('facePass.beginDynamic(pointTargets.scratchSurface()')<loop.index(draw),draw
 assert body.index('facePass.resolve(staticOnly')<body.index('pointSlot().schedule.commit(',body.index('const auto& bindings='))
-assert 'recordOutsideSphere(r.low,r.high,l,FaceContentSphereMargin)' in fp.src('point_light_shadow.h').read_text()
+point_source = fp.src('point_light_shadow.h').read_text()
+assert 'recordOutsideSphere(low,high,light,FaceContentSphereMargin)' in point_source
+assert 'staticCasterFaces(clip,l,r.low,r.high)' in point_source
 assert 'POINT static faces rebuilt=%u keptByContent=%u' in pt and 'if(NorthlightQuality::renderProfile(quality))' in pt
 # 3b: default 6 draws all six; any light change or unusable cube draws all six and invalidates first.
 assert 'const auto choice=NorthlightPointShadow::chooseFaces(pointSlot().schedule,pointSlot().faceCycle,quality.pointShadowFacesPerFrame,' in body

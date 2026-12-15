@@ -10,8 +10,6 @@
 // Indirect draws carry none of these (their range is read by the GPU) and are always kept.
 struct ActorSelectionDevice {
     nlvk::actor_selection::Selector selector;
-    std::vector<nlvk::actor_selection::Candidate> candidates;
-    std::vector<const ReplayOp*> ops;
     std::vector<char> keep;
     LARGE_INTEGER lastEnd{};
     bool logged=false;unsigned lastLog=0;
@@ -47,17 +45,22 @@ const unsigned char* actorBinding(Device* dev,const SetBinding& binding,VkDevice
 // The draws the selection leaves out, and (with an actor detail map) the kept draws that lie inside it. D3D9 tests each caster's
 // bounds against Inset and Stay of the map; the stream carries only the palette root, so the root is tested against those limits
 // minus DetailRootMargin yards of body (decisions log, task 4.2; nlvk::actor_selection::detailInside).
-// An indirect op batches the draws of many actors, near and far, so the detail decision is made per draw inside it:
-// split[op][i] is 1 when sub-draw i of the op belongs to the detail map and 0 when the near cascade keeps it.
+// One indirect op batches many actors. A flag of 1 sends a sub-draw to the detail map. Keep 0 in the near cascade.
 struct ActorSelection {
-    std::unordered_set<const ReplayOp*> dropped,inside;
-    std::unordered_map<const ReplayOp*,std::vector<char>> split;
+    std::vector<ActorCommand> commands;
+    std::vector<std::vector<char>> split;
+    bool complete=true;
 };
 
 // What the host reads of one indirect draw's command: the first instance's palette block and every instance's root
-// (empty `roots`, instances 0: no instance range or an unreadable root, so the sub-draw is not a detail candidate).
-struct IndirectSub {uint32_t bone=0,instances=0;std::vector<float> roots;};
-struct IndirectRead {const ReplayOp* op=nullptr;std::vector<IndirectSub> subs;};
+// (instances 0: no range or an unreadable root). Store all positions in
+// one array so an indirect batch does not allocate per sub-draw.
+struct IndirectSub {uint32_t bone=0,instances=0;size_t first=0;};
+struct IndirectRead {
+    size_t command=0;
+    std::vector<IndirectSub> subs;
+    std::vector<float> roots;
+};
 
 // Reads the commands an indirect actor op will execute (count, args, records, rows are host-mapped). False when any
 // read fails: the op then replays whole, as before. Takes objectLock; the caller must not hold hostLock.
@@ -74,21 +77,25 @@ bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,I
     const auto [records,rows]=actorRows(dev,op);
     if(!records||!rows)return false;
     const uint32_t size=in.indexed?20u:16u,stride=in.stride?in.stride:size;
-    out.op=&op;out.subs.assign(n,{});
+    out.subs.assign(n,{});
+    out.roots.clear();
+    out.roots.reserve(3*size_t(n));
     for(uint32_t i=0;i<n;++i){
         const unsigned char* cmd=bufferBytes(dev,in.args,in.argsOffset+VkDeviceSize(i)*stride,size);
         if(!cmd)return false;
         const auto command=A::indirectCommand(cmd,in.indexed);
         if(command.instances<1||command.instances>64)continue;
-        auto& sub=out.subs[i];
+        auto& sub=out.subs[i];sub.first=out.roots.size();
         for(uint32_t k=0;k<command.instances;++k){
             uint32_t bone=0;float root[3];
             if(const auto* b=actorBinding(dev,*records,(VkDeviceSize(command.firstInstance)+k)*160+148,4))std::memcpy(&bone,b,4);
-            if(!bone||!A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(bone)*16,48),state.inverseView,root)){sub.roots.clear();break;}
+            if(!bone||!A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(bone)*16,48),state.inverseView,root)){
+                out.roots.resize(sub.first);break;
+            }
             if(!k)sub.bone=bone;
-            sub.roots.insert(sub.roots.end(),root,root+3);
+            out.roots.insert(out.roots.end(),root,root+3);
         }
-        if(!sub.roots.empty())sub.instances=command.instances;
+        if(out.roots.size()>sub.first)sub.instances=command.instances;
     }
     return true;
 }
@@ -110,75 +117,51 @@ ActorRecord readActorRecord(Device* dev,const ReplayOp& op,const nlvk::FrameStat
 }
 ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
         const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,const float* pivot,const nlvk::AoSettings& settings,
-        const float* detailMatrix=nullptr){
+        const float* detailMatrix=nullptr) try {
     namespace A=nlvk::actor_selection;
     ActorSelection result;
-    auto& dropped=result.dropped;
     const A::Config config{settings.shadow.actorRadius,settings.shadow.actorBudgetMiB,settings.shadow.actorCpuMs,settings.shadow.minSkinnedTriangles};
-    std::vector<A::Candidate> candidates;std::vector<const ReplayOp*> ops;
+    std::vector<A::Candidate> candidates;std::vector<size_t> ops;
     uint32_t unreadable=0x80000000u;
-    // Collection funnel, logged with the selection: where actor ops leave before becoming candidates.
-    uint32_t lists=0,listsSkipped=0,actorOps=0,notCast=0,noGeometry=0,badProjection=0,noRows=0;
-    uint32_t indirectOps=0,splitOps=0,detailDraws=0;
+    ActorFunnel counts;
+    uint32_t noRows=0,splitOps=0,detailDraws=0;
     std::vector<IndirectRead> indirects;
-    for(const auto secondary:world.secondaries){
-        const ReplayList* list=nullptr;
-        {
-            std::lock_guard<std::mutex> guard(replayLock);
-            const auto journal=dev->replayLists.find(secondary);
-            if(journal!=dev->replayLists.end())list=journal->second.get();
+    visitActorCommands(dev,world,state,variants,[&](const ActorCommand& command,VkPipeline current,bool rigid){
+        const size_t index=result.commands.size();
+        result.commands.push_back(command);
+        if(!command.op||command.op->kind!=ReplayOp::Actor)return;
+        const auto& op=*command.op;
+        if(detailMatrix&&op.indirect.args){
+            indirects.emplace_back();indirects.back().command=index;
+            if(!readIndirect(dev,op,state,indirects.back()))indirects.pop_back();
         }
-        ++lists;
-        if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass){++listsSkipped;continue;}
-        bool cast=false,rigid=false,indirectCast=false;VkPipeline current=VK_NULL_HANDLE;
-        for(const auto& op:list->ops){
-            if(op.kind==ReplayOp::Pipeline){
-                std::lock_guard<std::mutex> guard(objectLock);
-                const auto found=variants.find(op.pipeline);
-                cast=found!=variants.end()&&found->second.pipeline;rigid=found!=variants.end()&&found->second.rigid;
-                indirectCast=cast&&found->second.indirect!=VK_NULL_HANDLE;current=op.pipeline;
-                continue;
-            }
-            if(op.kind!=ReplayOp::Actor)continue;
-            ++actorOps;
-            if(!cast){++notCast;continue;}
-            if(op.indirect.args){
-                // The gates the draw path applies to an indirect op; it is split per sub-draw after the selector runs.
-                ++indirectOps;
-                if(detailMatrix&&indirectCast&&list->inheritedPass==world.rp){
-                    indirects.emplace_back();
-                    if(!readIndirect(dev,op,state,indirects.back()))indirects.pop_back();
-                }
-            }
-            if(!op.instances||!op.primitives){++noGeometry;continue;}
-            if(!actorProjectionMatches(dev,op,state.projection)){++badProjection;continue;}
-            A::Candidate candidate;
-            candidate.triangles=uint32_t(std::min<uint64_t>(uint64_t(op.primitives)*op.instances,UINT32_MAX));
-            const auto record=readActorRecord(dev,op,state);
-            if(!record.rows){++noRows;continue;}
-            const uint32_t bone=record.bone;
-            if(record.hasRoot){std::memcpy(candidate.root,record.root,sizeof candidate.root);candidate.hasRoot=true;}
-            candidate.group=bone?bone:unreadable++;
-            candidate.rigid=rigid;
-            candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,record.textures);
-            candidates.push_back(candidate);ops.push_back(&op);
-        }
-    }
+        if(!op.instances||!op.primitives)return;
+        A::Candidate candidate;
+        candidate.triangles=uint32_t(std::min<uint64_t>(uint64_t(op.primitives)*op.instances,UINT32_MAX));
+        const auto record=readActorRecord(dev,op,state);
+        if(!record.rows){++noRows;return;}
+        const uint32_t bone=record.bone;
+        if(record.hasRoot){std::memcpy(candidate.root,record.root,sizeof candidate.root);candidate.hasRoot=true;}
+        candidate.group=bone?bone:unreadable++;
+        candidate.rigid=rigid;
+        candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,record.textures);
+        candidates.push_back(candidate);ops.push_back(index);
+    },counts);
     if(candidates.empty()&&indirects.empty())return result;
     std::lock_guard<std::mutex> guard(hostLock);
-    try{
+    {
         auto& device=actorSelections[dev];
         nlvk::actor_selection::Report report;
         if(!candidates.empty()){
             report=device.selector.select(candidates,device.keep,config,state.position,pivot);
-            for(size_t i=0;i<ops.size();++i)if(!device.keep[i])dropped.insert(ops[i]);
+            for(size_t i=0;i<ops.size();++i)if(!device.keep[i])result.commands[ops[i]].region=ActorRegion::Dropped;
         }
         if(detailMatrix){
             std::unordered_set<uint32_t> now;
             for(size_t i=0;i<ops.size();++i){
                 if(!device.keep[i]||!candidates[i].hasRoot)continue;
                 if(A::detailInside(candidates[i].root,detailMatrix,device.inDetail.count(candidates[i].group)!=0)){
-                    result.inside.insert(ops[i]);now.insert(candidates[i].group);
+                    result.commands[ops[i]].region=ActorRegion::Detail;now.insert(candidates[i].group);
                 }
             }
             for(auto& read:indirects){
@@ -189,11 +172,15 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                     if(!sub.instances)continue;
                     const bool stay=device.inDetail.count(sub.bone)!=0;
                     bool in=true;
-                    for(uint32_t k=0;k<sub.instances&&in;++k)in=A::detailInside(&sub.roots[3*size_t(k)],detailMatrix,stay);
+                    for(uint32_t k=0;k<sub.instances&&in;++k)in=A::detailInside(&read.roots[sub.first+3*size_t(k)],detailMatrix,stay);
                     if(!in)continue;
                     flags[i]=1;any=true;now.insert(sub.bone);++detailDraws;
                 }
-                if(any){result.split.emplace(read.op,std::move(flags));++splitOps;}
+                if(any){
+                    result.split.push_back(std::move(flags));
+                    result.commands[read.command].split=uint32_t(result.split.size());
+                    ++splitOps;
+                }
             }
             device.inDetail.swap(now);
         }else device.inDetail.clear();
@@ -203,10 +190,13 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
             logf("ACTORSHADOW selected=%zu radius=%u level=%u candidates=%zu small=%zu mode=%d",
                  report.selected,report.radius,report.level,report.candidates,report.small,int(report.mode));
             logf("ACTORSHADOW funnel lists=%u skipped=%u actorOps=%u notCast=%u noGeometry=%u badProjection=%u noRows=%u candidates=%zu indirectOps=%u splitOps=%u detailDraws=%u eye=(%.1f,%.1f,%.1f) pivot=(%.1f,%.1f,%.1f)",
-                 lists,listsSkipped,actorOps,notCast,noGeometry,badProjection,noRows,candidates.size(),indirectOps,splitOps,detailDraws,
+                 counts.lists,counts.skipped,counts.actors,counts.notCast,counts.noGeometry,counts.badProjection,noRows,candidates.size(),counts.indirect,splitOps,detailDraws,
                  state.position[0],state.position[1],state.position[2],
                  pivot?pivot[0]:0.f,pivot?pivot[1]:0.f,pivot?pivot[2]:0.f);
         }
-    }catch(const std::bad_alloc&){dropped.clear();result.inside.clear();result.split.clear();}
+    }
     return result;
+}catch(const std::bad_alloc&){
+    // No half-built plan: stream all eligible draws to the ordinary maps.
+    ActorSelection fallback;fallback.complete=false;return fallback;
 }

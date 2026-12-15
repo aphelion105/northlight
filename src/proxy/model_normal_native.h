@@ -133,6 +133,36 @@ public:
     bool usesDepth(IDirect3DSurface9* value)const{return sceneDepth&&sceneDepth==value;}
     bool accepting()const{return enabled&&capable&&!refused&&complete;}
     bool acceptingHybrid()const{return enabled&&capable&&!refused;}
+    // Limit continuation to the opaque slot-one variant. A hit is valid
+    // only while this very vertex/pixel pair and surface remain installed.
+    template<class Mirror> bool heldModel(const Mirror& m,IDirect3DSurface9* target,IDirect3DSurface9* color,IDirect3DSurface9* depth,
+                                        UINT width,UINT height,IDirect3DVertexShader9* original)const{
+        const auto& pair=m.normalPair;
+        if(!pair.backend||!pair.installedVertex||!pair.installedPixel||!target||!color||!original||
+           original!=pair.vertex||!recentVertex||!recentPixel||
+           recentVertex->source!=original||recentPixel->source!=pair.pixel||
+           sceneDepth!=depth||describedColor!=color||m.viewport.X||m.viewport.Y||
+           m.viewport.Width!=width||m.viewport.Height!=height||!m.viewportKnown||m.viewportWrites||
+           !m.depthKnown||m.depth!=depth||!m.targetKnown[0]||m.targets[0]!=color||
+           !m.deferredModelNormal[1]||m.deferredTargetMask!=2||m.deferredTargets[1]!=target||
+           !m.targetAbsent[2]||!m.targetAbsent[3]||
+           !m.vertexShaderKnown||!m.pixelShaderKnown||m.vertexShader!=original||m.pixelShader!=pair.pixel)return false;
+        const auto known=[&](auto key,DWORD value){return m.renderStateKnown[key]&&m.renderStates[key]==value;};
+        if(!known(D3DRS_ZENABLE,D3DZB_TRUE)||!known(D3DRS_ZWRITEENABLE,TRUE)||
+           !known(D3DRS_ALPHABLENDENABLE,FALSE)||!known(D3DRS_SRGBWRITEENABLE,FALSE)||
+           !known(D3DRS_ALPHATESTENABLE,FALSE)||!known(D3DRS_COLORWRITEENABLE,15)||
+           !known(D3DRS_COLORWRITEENABLE1,15)||
+           (!known(D3DRS_ZFUNC,D3DCMP_LESS)&&!known(D3DRS_ZFUNC,D3DCMP_LESSEQUAL)))return false;
+        const unsigned used=recentVertex->semantics|recentPixel->semantics;
+        unsigned semantic=0;while(semantic<8&&(used&(1u<<semantic)))++semantic;
+        return semantic<8&&recentVertex->shader[semantic]==pair.installedVertex&&
+           recentPixel->normal[semantic][0]==pair.installedPixel;
+    }
+    void noteHeldModel(HRESULT hr){
+        ++probes;
+        if(SUCCEEDED(hr))++modelDraws;
+        else{++hybridRefusals[SubmitFailed];cancel("draw-restore");}
+    }
     bool clearHybrid(IDirect3DSurface9* target){return clear(target);}
     void cancel(const char* cause){if(complete){reason=cause;
             // Structural refusal keeps exact replay. Probe again shortly so a

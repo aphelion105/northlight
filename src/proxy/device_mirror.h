@@ -165,6 +165,14 @@ struct DeviceMirror {
     // nothing else mutated the mirror during its own backend call (re-entry).
     std::uint64_t mutations=0;
     bool active()const{return enabled&&!recording&&!rawDepth;}
+    // A material miss is final only if the current scene target cannot
+    // trigger a cache resize. Borrow the identity for this held read only.
+    IDirect3DBaseTexture9* heldSceneDiffuse(IDirect3DSurface9* scene,UINT width,UINT height)const{
+        if(!kMirrorBorrowedPeek||!scene||!width||!height||!heldByThisThread()||!active()||
+           targetWrites||viewportWrites||!targetKnown[0]||targets[0]!=scene||!viewportKnown||
+           viewport.Width!=width||viewport.Height!=height||!textureKnown[0])return nullptr;
+        return textures[0];
+    }
     bool knownAlphaDepthWriter()const{
         return heldByThisThread()&&active()&&
             renderStateKnown[D3DRS_ALPHATESTENABLE]&&renderStates[D3DRS_ALPHATESTENABLE]&&
@@ -939,6 +947,21 @@ public:
 #include "extension_raw_methods.inl"
 
     ExtensionDevice(IDirect3DDevice9* device,DeviceMirror* mirror):MirrorDevice(device,mirror){}
+    // The caller already owns the gate and has checked both retained programs
+    // and the sole auxiliary attachment. A normal draw would drain them here.
+    bool retainedNormalState()const{
+        return m->heldByThisThread()&&m->active()&&m->gate.exclusive.load(std::memory_order_relaxed)&&
+            indexedPairOwner!=this&&!rawActive()&&!m->targetWrites&&!m->pixelShaderWrites&&
+            !m->materialRun.backend&&!m->materialRun.busy&&!m->deferredUnmarkCount&&m->programmableVS&&
+            m->normalPair.backend==real&&m->deferredTargetDevice==real;
+    }
+    HRESULT retainedNormalDraw(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count){
+        Guard lock(m->gate);
+        const auto serial=m->mutations;
+        const auto hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);
+        m->afterDraw(false,serial!=m->mutations);accepted(hr);
+        return hr;
+    }
     template<size_t N> bool reuseUnmark(const NorthlightNameStencil::Set (&states)[N],DWORD (&previous)[N]){
         if(!m->deferredUnmarkCount||!m->heldByThisThread()||!m->active()||indexedPairOwner==this)return false;
         for(size_t i=0;i<N;++i){
@@ -953,6 +976,20 @@ public:
         m->deferredUnmarkCount=0;
         ++m->mutations;
         ++m->unmarkRunsReused;
+        return true;
+    }
+    // A programmable draw does not invalidate stencil. If no setter or
+    // nested scope changed the mirror, reuse the exact same delta list.
+    bool resumeUnmark(unsigned count,std::uint64_t serial){
+        if(!count||count>m->deferredUnmark.size()||m->mutations!=serial||m->deferredUnmarkCount||m->restoringUnmark||
+           m->deferredUnmarkDevice!=real||!m->active()||!m->gate.exclusive.load(std::memory_order_relaxed)||
+           indexedPairOwner==this||!m->heldByThisThread())return false;
+        for(unsigned i=0;i<count;++i){
+            const auto& write=m->deferredUnmark[i];
+            m->logicalUnmarkState(write.state,write.logical);
+        }
+        m->deferredUnmarkCount=count;
+        ++m->mutations;
         return true;
     }
     // Keep only the states the temporary unmark draw actually changed. The

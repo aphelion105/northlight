@@ -42,6 +42,7 @@ struct Args{NorthlightDrawSnapshot::Draw draw;const void* indices=nullptr;D3DFOR
 }
 namespace NorthlightWaterRenderer {enum UserPointer{NoUserPointer,UserVertices,UserVerticesAndIndices};}
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model};}
+#include "backend_policy.h"
 namespace NorthlightSpellLayer {
 struct DrawArgs{
     template<class... T> static int primitive(T...){return 1;}
@@ -70,9 +71,12 @@ struct Model {
     struct HybridNormalDraw {
         struct {IDirect3DVertexShader9* p=nullptr;} shader;
         int handoff=0;
-        bool submitted=false,written=false;
+        bool submitted=false,written=false,ordinary=false,direct=false,resident=false,plain=false,prechecked=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
+    bool ordinaryActor()const{return hybridNormalDraw&&hybridNormalDraw->ordinary;}
+    bool submitPlainLayer()const{return true;}
+    template<class... T> HRESULT retainedNormalDraw(T...){assert(false);return HRESULT(-1);}
     bool fusedMaterial=false,canopyPatch=false;
     unsigned normalProof=0;
     IDirect3DVertexShader9 materialVertex;
@@ -88,7 +92,7 @@ struct Model {
     struct {bool active=true;} hdr;
     struct {bool ready()const{return false;}} skyPlanet;
     struct {bool left=false;} uiDrawDiagnostic;
-    struct {void* nativePixel()const{return nullptr;}} effectCoverage;
+    struct {unsigned ends=0;void endBatch(){++ends;}void* nativePixel()const{return nullptr;}} effectCoverage;
     bool diagnostics()const{return false;}
     bool atlasEnabled()const{return true;}
     bool hdrSkyHasEmission()const{return false;}
@@ -98,7 +102,10 @@ struct Model {
     bool ownsNativeExtra()const{return false;}
     bool peekVertexShader(IDirect3DVertexShader9*& out){out=&source;return true;}
     auto kind(IDirect3DVertexShader9*){return NorthlightNativeMoreLightShader::Kind::Model;}
-    void requestNativeExtra(bool){}
+    unsigned modelLimit=8;
+    bool streamStats=true;
+    NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Native;
+    void requestNativeExtra(bool,bool){}
     void nativeExtraRgb(bool,float*){}
     template<class... T> bool keepsModelState(T...){return true;}
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9*,IDirect3DVertexShader9*,IDirect3DVertexShader9*){return nullptr;}
@@ -219,6 +226,28 @@ int main(){
     bool nativeSky=false,captured=false;
     assert(marker.submitGameDraw(484,nativeSky,&captured,[]{return 23;})==23);
     assert((marker.stages==std::vector<Stage>{Scene,QuestMarker}));
+#ifndef NORTHLIGHT_REPLAY_STAND
+    for(int result:{-7,23}){
+        Current1 packet;packet.form=1;
+        Model::HybridNormalDraw hybrid;hybrid.ordinary=true;packet.hybridNormalDraw=&hybrid;
+        NorthlightDrawSnapshot::Draw geometry{};unsigned draws=0;
+        assert(packet.submitGameDraw(6,nativeSky,&captured,[&]{++draws;return result;},&geometry)==result);
+        assert(draws==1&&packet.effectCoverage.ends==1);
+        assert((packet.stages==std::vector<Stage>{Scene,Material,Canopy}));
+        assert((packet.trace==std::vector<int>{7,0,0,8}));
+    }
+    for(bool fail:{false,true}){
+        Current1 packet;packet.form=1;packet.flags=2;
+        Model::HybridNormalDraw hybrid;hybrid.plain=true;packet.hybridNormalDraw=&hybrid;
+        bool sky=false;unsigned calls=0;NorthlightDrawSnapshot::Draw geometry{};
+        const auto result=packet.submitGameDraw(6,sky,nullptr,[&]{
+            ++calls;assert(packet.bound==60);return HRESULT(fail?-7:3);
+        },&geometry);
+        assert(result==(fail?-7:3)&&calls==1&&!packet.bound&&!hybrid.plain&&!packet.effectCoverage.ends);
+        assert((packet.stages==std::vector<Stage>{Scene,Material,Canopy}));
+        assert((packet.trace==std::vector<int>{4,0,0,7,0,0,8,6}));
+    }
+#endif
     for(bool canopy:{false,true})for(bool material:{false,true})for(bool matches:{false,true}){
         Current1 device;
         Model::HybridNormalDraw hybrid;
@@ -241,6 +270,8 @@ harness+='std::printf("PASS submission routes: %u cases, four actual draw adapte
 out=fp.output_dir()
 source=out/'submission.cpp'
 source.write_text(harness,encoding='utf-8')
-exe=out/'submission.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',str(source),'-o',str(exe)],env=fp.zig_env(),check=True)
-subprocess.run([str(exe)],check=True)
+for machine in ('x86','x86_64'):
+    exe=out/f'submission-{machine}.exe'
+    subprocess.run([str(fp.zig()),'c++','-target',machine+'-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+                    *fp.test_include_flags(),str(source),'-o',str(exe)],env=fp.zig_env(),check=True)
+    subprocess.run([str(exe)],check=True)

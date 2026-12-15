@@ -69,7 +69,7 @@ void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_
     VkImage color=VK_NULL_HANDLE,depth=VK_NULL_HANDLE;
     uint32_t width=0,height=0;
     MenuRows rows;
-    const WeatherImage* backdrop=nullptr;
+    MenuBackdropFrame::Hit backdrop{};
     MenuBackdropFrame::Seen seen[8]{};unsigned seenCount=0;
     {
         std::lock_guard<std::mutex> g(objectLock);
@@ -95,7 +95,11 @@ void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_
             const auto found=t.images.find(image);
             if(found==t.images.end())return false;
             const auto& w=found->second;
-            if(w.tag==nlvk::weathertex::Tag::Backdrop){backdrop=&w;return true;}
+            // Only a unique scene is evidence. Copy the static catalogue
+            // pointer and mood under objectLock before uploads can reuse w.
+            if(w.tag==nlvk::weathertex::Tag::Backdrop&&w.scene){
+                backdrop={color,depth,w.scene,w.mood};return true;
+            }
             if(w.hash&&seenCount<8){
                 bool known=false;
                 for(unsigned i=0;i<seenCount;++i)known=known||seen[i].hash==w.hash;
@@ -112,7 +116,7 @@ void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_
         f.color=color;f.depth=depth;f.width=width;f.height=height;f.projection=rows.projection;f.camera=true;f.lit=false;
     }
     if(rows.lit&&f.camera&&f.color==color&&f.depth==depth){f.light=rows.light;f.lit=true;}
-    if(backdrop&&f.hitCount<4)f.hits[f.hitCount++]={color,depth,backdrop->scene,backdrop->mood};
+    if(backdrop.scene&&f.hitCount<4)f.hits[f.hitCount++]=backdrop;
     for(unsigned i=0;i<seenCount&&f.seenCount<8;++i){
         bool known=false;
         for(unsigned k=0;k<f.seenCount;++k)known=known||f.seen[k].hash==seen[i].hash;

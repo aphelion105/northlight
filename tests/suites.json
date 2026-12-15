@@ -6,6 +6,7 @@
       "test_scene_profile_analysis.py",
       "test_affected_tests.py",
       "test_build_source_identity.py",
+      "test_d3d11_actor_coverage.py",
       "test_player_water_core.py",
       "test_tideglass_native_shaders.py",
       "test_build_combo.py",

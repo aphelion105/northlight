@@ -1,7 +1,11 @@
 #pragma once
 #include "replay_bounds.h"
 #include "replay_bounds_near.h"
+#include "crowd_shadow_schedule.h"
 #include "replay_bounds_schedule.h"
+#ifdef NORTHLIGHT_PROFILE_BUILD
+#include "pose_bounds_handoff.h"
+#endif
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -25,8 +29,73 @@ struct Item {
     std::shared_ptr<const NorthlightReplayBounds::Prepared> prepared; // null: no program/declaration, Unsupported
     const float* constants=nullptr; // the packet's frozen capture bank
     NorthlightReplayBounds::Bounds bounds;NorthlightReplayBounds::WorkInfo work; // results
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    NorthlightReplayBounds::Bounds view{};
+#ifndef _WIN64
+    NorthlightReplayBounds::SkinEnvelope::ReplayView replay;
+#endif
+#endif
 };
-struct Totals {size_t cheapVisited=0,heavyVisited=0,buildVisited=0,reservedCheapVisited=0,boundVertices=0,boundOperations=0;unsigned valid=0,nearStops=0;}; /* nearStops: phases whose near walk ended on its half of the budget */
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+struct PoseStats {
+    unsigned offered=0,compared=0,unknown=0,conflicts=0,reused=0,failed=0,recovered=0;
+    void add(const PoseStats& other){
+        offered+=other.offered;compared+=other.compared;unknown+=other.unknown;
+        conflicts+=other.conflicts;reused+=other.reused;failed+=other.failed;recovered+=other.recovered;
+    }
+    void evaluate(Item& item,const float* inverse,bool verify){
+        if(!item.replay.ready()||!item.owner||!item.prepared)return;
+        ++offered;
+        NorthlightReplayBounds::Bounds box;
+        if(!item.replay.project(inverse,box)){++failed;return;}
+        if(verify){
+            // A budget miss is not evidence that the two paths agree.
+            if(!item.bounds.valid){++unknown;return;}
+            ++compared;
+            conflicts+=item.work.weightedPaletteEnd!=item.replay.paletteEnd||
+                item.work.paletteSpan!=item.replay.paletteSpan||item.work.paletteFirst!=item.replay.paletteFirst||
+                std::memcmp(box.low,item.bounds.low,sizeof box.low)||std::memcmp(box.high,item.bounds.high,sizeof box.high);
+            return;
+        }
+        item.bounds=box;item.work.kind=NorthlightReplayBounds::WorkKind::Cheap;
+        item.work.skin=item.replay.paletteEnd!=0;item.work.weightedPaletteEnd=item.replay.paletteEnd;
+        item.work.paletteSpan=item.replay.paletteSpan;item.work.paletteFirst=item.replay.paletteFirst;++reused;
+    }
+    // The production schedule can exhaust its budget before an offered
+    // packet gets a reference. Rebuild only those references in a private,
+    // bounded cache. Never publish audit results to a draw or the live cache.
+    void verifyFrame(std::vector<Item>& items,const float* inverse,const std::atomic<bool>* cancel=nullptr){
+        using namespace NorthlightReplayBounds;
+        std::unique_ptr<EnvelopeCache> reference;
+        Budget budget{0,0,131072,4194304};
+        for(auto& item:items){
+            if(!item.replay.ready()||!item.owner||!item.prepared)continue;
+            if(!item.bounds.valid&&item.constants&&(!cancel||!cancel->load(std::memory_order_relaxed))){
+                if(!reference){
+                    reference=std::make_unique<EnvelopeCache>();
+                    reference->beginFrame(false,items.size(),true,true,true);
+                }
+                Item check=item;check.work={};
+                if(reference->calculatePrepared(*item.prepared,*item.owner,item.owner,item.constants,inverse,
+                     budget,check.bounds,EnvelopeCache::Stage::All,&check.work)==Status::Valid&&check.bounds.valid){
+                    ++recovered;evaluate(check,inverse,true);continue;
+                }
+            }
+            evaluate(item,inverse,true);
+        }
+    }
+};
+#endif
+struct Totals {
+    size_t cheapVisited=0,heavyVisited=0,buildVisited=0,reservedCheapVisited=0,boundVertices=0,boundOperations=0;
+    unsigned valid=0,nearStops=0; // phases whose near walk ended on its half of the budget
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    unsigned seeded=0;
+#ifndef _WIN64
+    PoseStats poses;
+#endif
+#endif
+};
 // pointCalculateReplayBounds' schedule over pre-resolved items. Metadata was
 // resolved before the job, so no preparation is charged to the cheap turn.
 // Cancellation (only when results will be discarded) stops between packets.
@@ -37,6 +106,20 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
     heavyBudget.maxVertices=0;heavyBudget.maxOperations=32768;
     buildBudget.maxVertices=2048;buildBudget.maxOperations=65536;
     Totals t;const size_t count=items.size();
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    for(auto& item:items)if(item.view.valid&&item.owner&&item.prepared){
+        item.bounds=NorthlightPoseBounds::inWorld(item.view,inverseView);
+        t.valid+=item.bounds.valid;
+    }
+    t.seeded=t.valid;
+#ifndef _WIN64
+    const bool verify=NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Verify;
+    if(!verify&&NorthlightPoseBounds::trial()!=NorthlightPoseBounds::PoseTrial::Off){
+        for(auto& item:items)if(!item.bounds.valid)t.poses.evaluate(item,inverseView,false);
+        t.valid+=t.poses.reused;
+    }
+#endif
+#endif
     const auto live=[&]{return !cancel||!cancel->load(std::memory_order_relaxed);};
     const auto visit=[&](size_t index,unsigned phase){
         auto& p=items[index];if(p.bounds.valid)return false;
@@ -94,16 +177,27 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
     const auto cold=[&](size_t index){return !items[index].bounds.valid&&items[index].work.kind==WorkKind::Cold;};
     if(t.buildVisited||cache.hasPendingBuild())NorthlightReplaySchedule::finishCold(count,cache.buildStart(count),cache,cheapBudget,heavyBudget,buildBudget,live,visit,cold);
     t.boundVertices=buildBudget.vertices;t.boundOperations=cheapBudget.operations+heavyBudget.operations+buildBudget.operations;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    if(verify)t.poses.verifyFrame(items,inverseView,cancel);
+#endif
     return t;
 }
 // Render thread, before start(): clears each packet's per-frame results and
 // pins its inputs. resolve(shader,declaration) runs once per run of equal pairs.
-template<class Packets,class Resolve> bool gather(std::vector<Item>& items,Packets& packets,Resolve resolve,NorthlightReplayBoundsNear::List* priority=nullptr){
+template<class Packets,class Resolve> bool gather(std::vector<Item>& items,Packets& packets,Resolve resolve,NorthlightReplayBoundsNear::List* priority=nullptr,
+                                                 const NorthlightCrowdShadow::Prediction* prediction=nullptr){
     try{items.resize(packets.size());}catch(...){items.clear();return false;}
+    const auto* selfPriority=prediction?prediction->priorities(packets.size()):nullptr;
     const void* shader=nullptr;const void* decl=nullptr;std::shared_ptr<const NorthlightReplayBounds::Prepared> prepared;bool resolved=false;
     for(size_t i=0;i<packets.size();++i){auto& p=*packets[i];auto& item=items[i];
         p.pointBounds={};p.boundsWork={};p.boundsPrepared.reset();
-        item.owner=p.shared;item.constants=p.constants;item.bounds={};item.work={};item.prepared.reset();if(priority)priority->consider(i,p.position(),p.selfShadow);
+        item.owner=p.shared;item.constants=p.constants;item.bounds={};item.work={};item.prepared.reset();if(priority)priority->consider(i,p.position(),selfPriority?selfPriority[i]!=0:p.selfShadow);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        item.view={};
+#ifndef _WIN64
+        item.replay.reset();
+#endif
+#endif
         if(!p.shared)continue;
         if(!resolved||p.originalShader!=shader||p.decl!=decl){shader=p.originalShader;decl=p.decl;prepared=resolve(p.originalShader,p.decl);resolved=true;}
         item.prepared=prepared;

@@ -288,7 +288,9 @@ struct MockExt{
 struct MockWorld{
     bool wantsWaterMask(bool,bool)const{return false;}
     bool authoredLightingShader(IDirect3DVertexShader9*,bool,bool)const{return false;}
-    bool nativeExtra=false;void requestNativeExtra(bool value){nativeExtra=value;}bool ownsNativeExtra()const{return false;}void nativeExtraRgb(bool,float*){}
+    bool nativeExtra=false,fullModel=false;
+    void requestNativeExtra(bool value,bool full){nativeExtra=value;fullModel=full;}
+    bool ownsNativeExtra()const{return false;}void nativeExtraRgb(bool,float*){}
     unsigned sceneTraceCalls=0;template<class Draw> HRESULT captureNativeSceneDraw(unsigned,unsigned,Draw draw){++sceneTraceCalls;return draw();}
     Env* env=nullptr;bool context=true,actorShadows=true,shadows=true,composited=true;IDirect3DPixelShader9 replacement{9,nullptr};
     using SurfaceSettings=NorthlightQuality::Settings;SurfaceSettings settings; // Historical trace uses the legacy sky style.
@@ -340,7 +342,9 @@ namespace NorthlightSpellLayer{struct DrawArgs{template<class... A> static DrawA
 struct Gate{int drawTid=7;void noteFirst(int){}};
 struct MirrorStateMock{Gate gate;IDirect3DVertexShader9* vertexShader=nullptr;std::uint64_t forwarded=0;bool textureKnown[1]={};void* textures[1]={};bool viewportKnown=false;struct{float MinZ=0,MaxZ=1;}viewport;};
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model,Terrain};}
+#include "backend_policy.h"
 struct MoreLightsMock {bool restoreFailed=false;unsigned draws=0;NorthlightNativeMoreLightShader::Kind kind(IDirect3DVertexShader9*)const{return NorthlightNativeMoreLightShader::Kind::Model;}
+    unsigned modelLimit=8;
     template<class... Args> bool keepsModelState(Args&&...)const{return false;}
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9*,IDirect3DVertexShader9*,IDirect3DVertexShader9*){return nullptr;}
     template<class Mirror,class Handoff,class Draw> HRESULT draw(NorthlightNativeMoreLightShader::Kind,const Mirror*,Handoff handoff,Draw submit,bool=false){++draws;float bank[60]{};handoff(false,bank);return submit();}};
@@ -364,9 +368,14 @@ using NorthlightAutoBump=BumpMock;
 struct Base{
     template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand){return draw();}
     bool questMarkerDraw=false;
+    // The historical model has no mirrored particle state. The live native
+    // gate and its stencil and spell paths run in draw_orchestration.cpp.
+    bool opaqueWorldPacket(D3DPRIMITIVETYPE,bool,bool)const{return false;}
     bool worldQuestMarker(UINT)const{return false;}
     template<class Draw> HRESULT submitQuestMarker(Draw draw){return draw();}
     MoreLightsMock* nativeMoreLights=nullptr;
+    bool streamStats=true;
+    NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Native;
     struct ParticlePairMock{bool atlasEnabled()const{return false;}};ParticlePairMock* gameParticlePair=nullptr;
     bool particlePairGate=false,indexedPairGate=false;
     struct NormalStub{unsigned begins=0;void beginNativeDraw(){++begins;}};NormalStub* modelNormals=nullptr;
@@ -376,9 +385,18 @@ struct Base{
     MockExt* ext=&extObj;MockWorld* world=&worldObj;MockSky* celestialDiscs=nullptr;MockBlobs* shadowBlobs=nullptr;
     MirrorStateMock mirrorState;
     std::unique_ptr<BumpMock> autoBump;struct{bool capsHalved()const{return false;}}memoryGuard;
-    struct{const void* nativePixel()const{return nullptr;}}effectCoverage;
+    struct{unsigned ends=0;void endBatch(){++ends;}const void* nativePixel()const{return nullptr;}}effectCoverage;
+    struct Hybrid {bool ordinary=false,direct=false,resident=false,plain=false,prechecked=false;} hybrid;
+    template<class Draw> bool resumeActorStencil(Draw,HRESULT&){return false;}
+    Hybrid* hybridNormalDraw=nullptr;
+    bool layerReady=false;
+    bool plainLayer()const{return hybridNormalDraw&&layerReady;}
+    bool submitPlainLayer()const{return plainLayer();}
+    bool packetReady=false;
+    bool ordinaryActor()const{return hybridNormalDraw&&packetReady;}
     template<class Draw> HRESULT hdrDraw(Draw draw){return draw();}
-    template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool=false,IDirect3DVertexShader9* =nullptr){return draw();}
+    unsigned localDraws=0;
+    template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool=false,IDirect3DVertexShader9* =nullptr){++localDraws;return draw();}
     template<class Draw> HRESULT submitCanopy(const Draw& draw){return draw();} // Canopy shading is outside the draw-gate model.
     bool effectCoverageNative=false,hdrRainDraw=false;template<class Draw> HRESULT effectCoverageDraw(Draw draw,bool=false,bool=false,bool* =nullptr,const NorthlightDrawSnapshot::Draw* =nullptr){return draw();}template<class Draw> HRESULT aoActorNativeDraw(Draw draw){return draw();}
     struct{bool active=false;}hdr;bool diagnostics()const{return true;}HRESULT hdrResumeWorld(){return D3D_OK;}bool hdrSkyAdmission(){return false;}bool hdrSkyHasEmission()const{return false;}template<class Draw> void hdrReplaySky(bool,bool,Draw){}
@@ -535,10 +553,38 @@ int main(){
      d.enabled=false;d.latchDrawGates();assert(!d.indexedPairAutoAllowed);}
     {NewDevice d;MoreLightsMock more;d.nativeMoreLights=&more;bool sky=false;unsigned draws=0;
      for(bool enabled:{true,false}){d.enabled=enabled;assert(d.submitGameDraw(2,sky,nullptr,[&]{assert(more.draws==draws+1&&d.worldObj.nativeExtra);++draws;return HRESULT(23);})==23);}
-     assert(draws==2&&more.draws==2);}
+     assert(draws==2&&more.draws==2&&d.worldObj.fullModel);
+     more.modelLimit=7;d.submitGameDraw(2,sky,nullptr,[]{return HRESULT(1);});
+     assert(d.worldObj.nativeExtra&&!d.worldObj.fullModel);
+     more.modelLimit=8;d.selectedBackend=NorthlightBackend::Kind::Dxvk;
+     d.submitGameDraw(2,sky,nullptr,[]{return HRESULT(1);});assert(d.worldObj.fullModel);
+     d.streamStats=false;
+     d.submitGameDraw(2,sky,nullptr,[]{return HRESULT(1);});assert(!d.worldObj.fullModel);}
     {NewDevice d;d.enabled=true;d.applied=d.failed=d.projectionValid=false;d.worldDebug=0;bool sky=false;unsigned draws=0;
      assert(d.submitGameDraw(2,sky,nullptr,[&]{++draws;return HRESULT(17);})==17);assert(draws==1&&d.worldObj.sceneTraceCalls==1);
      d.applied=true;assert(d.submitGameDraw(2,sky,nullptr,[&]{++draws;return HRESULT(19);})==19);assert(draws==2&&d.worldObj.sceneTraceCalls==1);}
+#ifndef NORTHLIGHT_REPLAY_STAND
+    for(bool stillReady:{true,false}){
+        NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.enabled=d.packetReady=true;d.hybridNormalDraw=&d.hybrid;
+        bool sky=false;unsigned draws=0;NorthlightDrawSnapshot::Draw geometry{};
+        const auto hr=d.materialNativeDraw([&]{
+            assert(d.hybrid.ordinary);d.packetReady=stillReady;
+            return d.submitGameDraw(12,sky,nullptr,[&]{++draws;return HRESULT(31);},&geometry);
+        });
+        assert(hr==31&&draws==1&&d.localDraws==1&&d.worldObj.sceneTraceCalls==1);
+        assert(d.effectCoverage.ends==unsigned(stillReady));
+    }
+    for(bool stillReady:{true,false}){
+        NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.enabled=d.layerReady=true;d.hybridNormalDraw=&d.hybrid;
+        bool sky=false;unsigned draws=0;NorthlightDrawSnapshot::Draw geometry{};
+        const auto hr=d.materialNativeDraw([&]{
+            assert(d.hybrid.plain&&!d.hybrid.ordinary);d.layerReady=stillReady;
+            return d.submitGameDraw(12,sky,nullptr,[&]{++draws;return HRESULT(31);},&geometry);
+        });
+        assert(hr==31&&draws==1&&d.localDraws==1&&d.worldObj.sceneTraceCalls==1);
+        assert(!d.hybrid.plain&&!d.effectCoverage.ends);
+    }
+#endif
     {NewDevice d;d.worldObj.settings.celestialEffects=0;d.latchDrawGates();assert(!d.drawGates.sky);bool claimed=false;
      d.skyClaim(D3DPT_TRIANGLELIST,2,claimed);d.skyObserve(D3D_OK,D3DPT_TRIANGLELIST,2);assert(!claimed&&d.trace.empty());}
     for(bool gates:{false,true})for(unsigned mode=0;mode<4;++mode){

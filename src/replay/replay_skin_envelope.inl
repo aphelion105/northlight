@@ -15,7 +15,15 @@ template<bool Upper> inline float outwardNormal(float value){
 // blend. This is a bound on the ORIGINAL geometry; no shadow mesh is simplified.
 // All other programs retain the general interval evaluator.
 struct SkinEnvelope {
-    struct Bone {float low[3]={},high[3]={};bool used=false;};
+    struct Bone {
+        float low[3]={},high[3]={};bool used=false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        bool validationOnly=false;
+#endif
+    };
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    bool cameraSupport=false;
+#endif
     Bone bones[75];unsigned usedBones=0,paletteEnd=0;unsigned char order[75]={}; /* used bones in first-use order */double sumLow=INFINITY,sumHigh=-INFINITY,maxPosition[4]={0,0,0,1};
     static bool supports(const NorthlightActorDeformation::Program& p){
         if((p.major!=2&&p.major!=3)||p.positionRegister>1||p.textureCoordinates||p.operations.size()!=18||p.inputs.size()!=3)return false;
@@ -68,8 +76,19 @@ struct SkinEnvelope {
         sumLow=std::min(sumLow,std::max(0.,sumLo));sumHigh=std::max(sumHigh,sumHi);
         for(unsigned axis=0;axis<3;++axis)maxPosition[axis]=std::max(maxPosition[axis],std::fabs(double(position[axis])));
         for(unsigned slot=0;slot<4;++slot){const auto index=unsigned(indices[slot]);auto& b=bones[index];
-            for(unsigned axis=0;axis<3;++axis){if(!b.used)b.low[axis]=b.high[axis]=position[axis];else{b.low[axis]=std::min(b.low[axis],position[axis]);b.high[axis]=std::max(b.high[axis],position[axis]);}}
-            if(!b.used){order[usedBones++]=static_cast<unsigned char>(index);paletteEnd=std::max(paletteEnd,index+1);b.used=true;}
+            bool first=!b.used;
+            if(first){order[usedBones++]=static_cast<unsigned char>(index);paletteEnd=std::max(paletteEnd,index+1);b.used=true;}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            // A zero coefficient still reads the palette. Keep its membership,
+            // literal checks and arithmetic error bound, but it cannot enlarge
+            // the positive-weight convex hull of this vertex.
+            if(cameraSupport&&weights[slot]==0){
+                if(first)b.validationOnly=true;
+                continue;
+            }
+            if(b.validationOnly){first=true;b.validationOnly=false;}
+#endif
+            for(unsigned axis=0;axis<3;++axis){if(first)b.low[axis]=b.high[axis]=position[axis];else{b.low[axis]=std::min(b.low[axis],position[axis]);b.high[axis]=std::max(b.high[axis],position[axis]);}}
         }return true;
     }
     // supports() proves this kernel reads POSITION0, BLENDWEIGHT0 and
@@ -93,14 +112,51 @@ struct SkinEnvelope {
         }
         return true;
     }
-    bool evaluate(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*)=nullptr,void* stopContext=nullptr,bool aligned=false)const{
+    // View-space intermediates, before either consumer rounds a box to float.
+    // A zero span means no result. Never transform a rounded material AABB
+    // back to world space as a substitute for the replay calculation.
+    struct ReplayView {
+        detail::Vector axes{};
+        unsigned paletteEnd=0,paletteFirst=0,paletteSpan=0;
+        void reset(){paletteEnd=paletteFirst=paletteSpan=0;}
+        bool ready()const{return paletteEnd||paletteSpan;}
+        bool project(const float* inverse,Bounds& output)const{
+            output={};
+            return ready()&&paletteEnd<=75&&paletteSpan<=75&&(!paletteSpan||(!paletteEnd&&paletteFirst<paletteSpan))&&
+                axes[3].value==1&&axes[3].error==0&&validBasis(inverse)&&projectView(axes,inverse,output);
+        }
+    };
+    bool evaluate(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*)=nullptr,void* stopContext=nullptr,bool aligned=false,ReplayView* replay=nullptr)const{
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(replay){
+            replay->reset();
+            constexpr float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+            if(aligned&&FastReady&&inverse&&!std::memcmp(identity,inverse,sizeof identity))
+                return evaluateImpl<true,true>(constants,inverse,output,shouldStop,stopContext,replay);
+        }
+#else
+        (void)replay;
+#endif
         return aligned?evaluateImpl<true>(constants,inverse,output,shouldStop,stopContext):evaluateImpl<false>(constants,inverse,output,shouldStop,stopContext);
     }
 private:
-    template<bool Aligned> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext)const{
-        output={};if(!constants||!inverse)return false;
+    static bool validBasis(const float* inverse){
+        if(!inverse)return false;
         for(unsigned i=0;i<16;++i)if(!std::isfinite(inverse[i])||(inverse[i]!=0&&std::fabs(inverse[i])<std::numeric_limits<float>::min()))return false;
-        if(inverse[3]!=0||inverse[7]!=0||inverse[11]!=0||inverse[15]!=1)return false;
+        return inverse[3]==0&&inverse[7]==0&&inverse[11]==0&&inverse[15]==1;
+    }
+    detail::Value interval(double low,double high,double error)const{
+        const double values[]={low*sumLow,low*sumHigh,high*sumLow,high*sumHigh};
+        const double lo=*std::min_element(values,values+4)-error,hi=*std::max_element(values,values+4)+error;
+        const float mid=float((lo+hi)*.5);
+        return {mid,std::max(double(mid)-lo,hi-double(mid))};
+    }
+    template<bool Aligned,bool Export=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
+        output={};if(!constants||!validBasis(inverse))return false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        // Camera support never substitutes for the aligned replay envelope.
+        if(cameraSupport&&(Aligned||!(sumHigh>0)))return false;
+#endif
         if(!std::isfinite(sumLow)||!std::isfinite(sumHigh)||sumLow<0||sumHigh<sumLow||sumHigh>16)return false;
         double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY},magnitude[3]={};
         double largest[3][4]={};bool any=false;unsigned checkedBones=0;
@@ -130,6 +186,9 @@ private:
                 // Aligned bounds below compose the camera basis before extrema.
                 // Their view-axis box was discarded; keep only validation/maxima.
                 if constexpr(!Aligned){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                    if(b.validationOnly)continue;
+#endif
 #if defined(__SSE2__)
                     // Pair X/Y with the same sum order. SSE min/max's second
                     // operand wins ties, as std::min/max's first operand does.
@@ -179,6 +238,9 @@ private:
             if((checkedBones++&7u)==0&&shouldStop&&shouldStop(stopContext))return false;any=true;
             for(unsigned axis=0;axis<3;++axis){const float* row=constants+4*(31+3*bone+axis);double lo=row[3],hi=row[3];
                 for(unsigned j=0;j<4;++j){if(!std::isfinite(row[j])||(row[j]!=0&&std::fabs(row[j])<std::numeric_limits<float>::min()))return false;largest[axis][j]=std::max(largest[axis][j],std::fabs(double(row[j])));}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(b.validationOnly)continue;
+#endif
                 if constexpr(!Aligned){for(unsigned j=0;j<3;++j){double x=double(row[j])*b.low[j],y=double(row[j])*b.high[j];lo+=std::min(x,y);hi+=std::max(x,y);}
                     low[axis]=std::min(low[axis],lo);high[axis]=std::max(high[axis],hi);}
             }
@@ -197,12 +259,8 @@ private:
             // The absolute-product sum bounds cancellation independently of pose.
             const double error=64*std::numeric_limits<float>::epsilon()*magnitude[axis]+1024*std::numeric_limits<float>::min()*positionScale;
             if(!std::isfinite(magnitude[axis])||magnitude[axis]>double(std::numeric_limits<float>::max())/32)return false;
-            if constexpr(!Aligned){
-                const double values[]={low[axis]*sumLow,low[axis]*sumHigh,high[axis]*sumLow,high[axis]*sumHigh};
-                double lo=*std::min_element(values,values+4),hi=*std::max_element(values,values+4);
-                lo-=error;hi+=error;const float mid=float((lo+hi)*.5);
-                view[axis]={mid,std::max(double(mid)-lo,hi-double(mid))};
-            }
+            if constexpr(!Aligned)view[axis]=interval(low[axis],high[axis],error);
+            if constexpr(Export)view[axis].error=error;
         }
         if constexpr(Aligned){
             // Compose before taking extrema. Transforming a view-axis AABB loses
@@ -243,14 +301,21 @@ private:
 #else
                     a=b=coefficient[3];for(unsigned k=0;k<3;++k){const double x=coefficient[k]*bone.low[k],y=coefficient[k]*bone.high[k];a+=std::min(x,y);b+=std::max(x,y);}
 #endif
+                    if constexpr(Export){low[axis]=std::min(low[axis],a);high[axis]=std::max(high[axis],b);}
                     lo=std::min(lo,a-rounding);hi=std::max(hi,b+rounding);scale=std::max(scale,std::max(std::fabs(a),std::fabs(b))+rounding);
                 }
+                if constexpr(Export)replay->axes[axis]=interval(low[axis],high[axis],view[axis].error);
                 const double values[]={lo*sumLow,lo*sumHigh,hi*sumLow,hi*sumHigh};lo=*std::min_element(values,values+4)+inverse[12+axis];hi=*std::max_element(values,values+4)+inverse[12+axis];
                 error+=detail::roundError(scale*sumHigh+std::fabs(double(inverse[12+axis])))*8+.001;
                 if(!std::isfinite(lo)||!std::isfinite(hi)||!std::isfinite(error)||std::max(std::fabs(lo),std::fabs(hi))+error>1000000)return false;
                 output.low[axis]=detail::outwardNormal<false>(float(lo-error));output.high[axis]=detail::outwardNormal<true>(float(hi+error));
-            }output.valid=true;return true;
+            }
+            if constexpr(Export){replay->axes[3]={1,0};replay->paletteEnd=paletteEnd;}
+            output.valid=true;return true;
         }
+        return projectView(view,inverse,output);
+    }
+    static bool projectView(const detail::Vector& view,const float* inverse,Bounds& output){
 #if defined(__SSE2__)
         detail::IntervalPair worldXY{_mm_cvtps_pd(_mm_loadu_ps(inverse+12)),_mm_setzero_pd()};
         auto scaleXY=detail::pairAbs(worldXY.value);

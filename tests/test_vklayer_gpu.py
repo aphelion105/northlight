@@ -2104,6 +2104,12 @@ concurrent, worker_log = run(3, extra_frames=8, **both)
 for source, triangles in ((30, 4), (40, 2)):
     assert f'caster cache ready map=Kalimdor id={source} triangles={triangles} ' in worker_log, worker_log[-2400:]
 assert concurrent == serial, 'concurrent point-shadow crops changed the final frame'
+unclipped, full_log = run(3, catalogue_point_shadow='unclipped', **both)
+assert unclipped == serial, 'per-face clipping changed the lamp shadow'
+def face_refs(text, source):
+    return int(re.search(rf'caster cache ready map=Kalimdor id={source} .*?faceRefs=(\d+)', text).group(1))
+for source, triangles in ((30, 4), (40, 2)):
+    assert face_refs(worker_log, source) < face_refs(full_log, source) == triangles * 6
 lamp_file.write_bytes(original_lamps)
 wide_tile.unlink()
 # The limit and the face budget: one slot still lights both lamps (the second stays unshadowed); one face per frame converges on later frames.

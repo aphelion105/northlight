@@ -5,6 +5,9 @@
     NorthlightWorldPointTargets pointTargets;
     unsigned pointIndexedPairDraws=0,pointIndexedBatchDraws=0,pointIndexedBatchPackets=0;
     NorthlightShadowPalettePass shadowPalette;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    NorthlightM2Pages::Cache m2Pages;
+#endif
     NorthlightWorldPointLighting pointLighting;
     NorthlightPointShadow::SelectionTracker pointSelection;std::string pointSelectionMap;
     unsigned pointIndex=0;bool pointReady=false;
@@ -76,7 +79,7 @@
     std::vector<PointPalettePacket> pointReplayPalette;
     std::vector<PointReplaySortKey> pointReplaySortKeys;
     bool pointReplayOrderReady=false;
-    UINT pointPrimitiveLimit=0;bool pointMinBlend=false,pointPairedTargets=false;
+    UINT pointPrimitiveLimit=0;bool pointMinBlend=false,pointPairedTargets=false,pointCopyClear=false;
     struct PointWork {unsigned selected=0,statics=0,terrain=0,live=0,replay=0,replayMerged=0,crossGroupMerged=0,duplicateInstances=0,unions=0,rebuilt=0,pairedFaces=0,restored=0,unboundedRigid=0,unboundedSkinned=0,whiteLightingSkipped=0,paletteDraws=0,palettePackets=0,paletteRegisters=0,paletteRebased=0,paletteSavedRegisters=0,adaptiveHeld=0;uint64_t triangles=0,bridged=0;} pointWork;
     unsigned pointAdaptiveMotionHeld=0,pointAdaptiveMotionPeakAge=0;
     NorthlightPointShadow::ReplayCasters pointReplayCasters;
@@ -110,6 +113,9 @@
         size_t mixedBytes=0;
         pointMixedFaces.visitTextures([&](auto*){mixedBytes+=NorthlightPointShadow::CubeFaceBytes;});
         pointMixedFaces.clear();
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        mixedBytes+=m2Pages.clear();
+#endif
         return mixedBytes+pointTargets.keeps().trim()+shadowReplayIndices.clear();
     }
     void keepPointSlot(PointSlot& p,unsigned capacity){
@@ -122,11 +128,14 @@
         pointOpaqueFaces.clear();
         pointMixedFaces.clear();
         ++nativeCubeRevision;
-        if(nativeDirectRenderer)nativeDirectRenderer->reset();nativeDirectBankMemo.reset();nativeDirectScene.clear();nativeDirectFrame=~0u;nativeDirectBindingCount=0;
+        if(nativeDirectRenderer)nativeDirectRenderer->reset();nativeDirectBankMemo.reset();nativeExtraOwners.reset();nativeDirectScene.clear();nativeDirectFrame=~0u;nativeDirectBindingCount=0;
         pointTargets.resetSlots();
         pointIndex=0;
         pointTargets.keeps().reset();
         shadowReplayIndices.clear();
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        m2Pages.clear();
+#endif
         pointTargets.releaseShared();
         shadowPalette.reset(preserveShaders);
         if(!preserveShaders)pointTargets.releaseCasterShaders();
@@ -354,7 +363,7 @@
         unsigned emptyAuxiliaryTargets=0;
         for(unsigned i=1;i<4;++i)if(!saved.targets[i])emptyAuxiliaryTargets|=1u<<i;
         NorthlightPointShadow::FacePass bake(d,check,PointResolution,pointTargets.depth(),pointTargets.casterPixel(),
-            &emptyAuxiliaryTargets,NorthlightQuality::renderProfile(quality)?&pointBaseCopies:nullptr);
+            &emptyAuxiliaryTargets,NorthlightQuality::renderProfile(quality)?&pointBaseCopies:nullptr,pointCopyClear);
         bool allowBlend=pointMinBlend;
         const bool ok=bake.beginFace(target,pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected))&&bake.copyCachedBase(staticSurface)&&
             bake.beginDynamic(nullptr,allowBlend,[]{return true;})&&
@@ -516,7 +525,7 @@
         const auto check=[&](HRESULT hr,const char* operation){return pointCheck(hr,operation);};
         NorthlightPointShadow::FacePass facePass(d,check,
             PointResolution,pointTargets.depth(),pointTargets.casterPixel(),emptyAuxiliaryTargets,
-            pointTimed?&pointBaseCopies:nullptr);
+            pointTimed?&pointBaseCopies:nullptr,pointCopyClear);
         using MeshPass=decltype(facePass)::MeshPass;
         const bool opaqueEnabled=pointOpaqueReuseEnabled()&&!memoryPressure&&lampSplits.empty();
         const bool mixedEnabled=pointMixedReuseEnabled()&&!memoryPressure&&lampSplits.empty();

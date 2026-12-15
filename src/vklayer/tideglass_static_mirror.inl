@@ -34,30 +34,29 @@ std::vector<std::string> casterTileFiles(const std::filesystem::path& root,const
     return files;
 }
 
-template<class SceneCache>
-Arena buildStaticMirror(std::filesystem::path root,Location here,SceneCache& cache,
-                        NorthlightGI::Vec3 extent={CoverageRadius,CoverageRadius,220.f},bool complete=false,
-                        uint32_t faceLimit=UINT32_MAX,uint64_t arenaBudget=ArenaBudget,std::string* rejection=nullptr){
+Arena buildStaticMirror(std::filesystem::path root,Location here,NorthlightGI::LocalSceneCache& cache){
+    const NorthlightGI::Vec3 extent{CoverageRadius,CoverageRadius,220.f};
     using namespace NorthlightGI;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     const Vec3 low=here.eye-extent,high=here.eye+extent;
-    const auto files=casterTileFiles(root,here,low,high,complete);
-    auto reject=[&](const std::string& reason)->Arena{if(rejection)*rejection=reason;return {};};
+    const auto files=casterTileFiles(root,here,low,high);
+    auto reject=[&](const std::string& reason)->Arena{
+        logf("TIDEGLASS static mirror refused map=%s reason=%s",here.map.c_str(),reason.c_str());return {};
+    };
     if(files.empty())return reject("missing required tiles");
     BVH tree;
     std::string error;
     if(!cache.build(files,NorthlightFiles::pathUtf8(root/"models"),here.map,low,high,tree,error,
-                            [arenaBudget](uint64_t bytes){return bytes<=2*arenaBudget;}))return reject(error);
+                            [](uint64_t bytes){return bytes<=ResidentBudget;}))return reject(error);
 
     const auto& scene=tree.scene();
-    if(scene.triangles.size()>faceLimit)return reject("triangle limit exceeded");
     std::vector<BVH::RayNode> nodes;
     std::vector<uint32_t> order;
     tree.exportRayTree(nodes,order);
     const uint64_t fixed=sizeof(MirrorArenaHeader)+nodes.size()*sizeof(BVH::RayNode)+order.size()*sizeof(WorldTriangle)+
                          scene.vertices.size()*sizeof(WorldVertex)+scene.materials.size()*sizeof(MirrorArenaMaterial);
     if(nodes.empty()||order.empty())return reject("no casters in range");
-    if(fixed+sizeof(uint32_t)>arenaBudget)return reject("arena byte limit exceeded");
+    if(fixed+sizeof(uint32_t)>ArenaBudget)return reject("arena byte limit exceeded");
 
     Arena result{std::move(here),{},uint32_t(nodes.size())};
     auto& words=result.words;
@@ -86,7 +85,7 @@ Arena buildStaticMirror(std::filesystem::path root,Location here,SceneCache& cac
             const auto prior=textureOffsets.emplace(bytes.data(),uint32_t(texels.size()));
             value.offset=prior.first->second;
             if(prior.second){
-                if(bytes.size()>arenaBudget-fixed-texels.size()*4)return reject("arena byte limit exceeded");
+                if(bytes.size()>ArenaBudget-fixed-texels.size()*4)return reject("arena byte limit exceeded");
                 texels.resize(texels.size()+bytes.size()/4);
                 std::memcpy(texels.data()+value.offset,bytes.data(),bytes.size());
             }
@@ -158,6 +157,9 @@ std::shared_ptr<const DeviceArena> uploadStaticMirror(Device* dev,const Arena& s
     MirrorArenaHeader header{};
     std::memcpy(&header,source.words.data(),sizeof header);
     result->faceCount=header.faceCount;
+    result->cubeOffsets=source.cubeOffsets;
+    // Point cubes also pin uploads when sun shadows and reflections are off.
+    dev->host.staticMirror.used.store(true,std::memory_order_relaxed);
     return result;
 }
 
@@ -173,7 +175,6 @@ std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::Fra
             if(source.location.covers(here)&&state.retiring.expired()){
                 if(auto next=uploadStaticMirror(dev,source)){
                     state.retiring=state.active;state.active=std::move(next);
-                    state.used.store(true,std::memory_order_relaxed);
                     logf("TIDEGLASS static mirror ready map=%s nodes=%u bytes=%llu radius=%.0f",here.map.c_str(),source.nodes,
                          static_cast<unsigned long long>(state.active->bytes),CoverageRadius);
                 }else state.retryAt=now+3000;
@@ -188,7 +189,7 @@ std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::Fra
             state.pending=std::async(std::launch::async,[root,here,cache=state.cache]{return buildStaticMirror(root,here,*cache);});
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
-    // The new build is under way: keep drawing from the old mirror meanwhile, so the sun shadows do not go out for the build.
+    // Reuse a matching mirror while the next cell is built.
     if(state.active&&state.active->location.serves(here))return state.active;
     return {};
 }

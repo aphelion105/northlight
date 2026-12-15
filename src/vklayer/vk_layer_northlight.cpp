@@ -111,6 +111,8 @@
 #include "../sky/native_cloud_appearance.h"
 #include "../sky/night_floor.h"
 #include "../core/ao_actor_policy.h"
+#include "../core/actor_draw_policy.h"
+#include "../core/benchmark_present_windows.h"
 #include "../sky/weather_effects.h"
 #include "../sky/spell_fog_march.h"
 #include "../world/stock_renderer_frame_x64.h"
@@ -129,6 +131,7 @@
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
+#include "../shadows/caster_coverage.h"
 #include "catalogue_lamps_state.h"
 #include "point_shadow_cubes_state.h"
 #include "receiver_marks_state.h"
@@ -3247,7 +3250,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     StaticSunApplyWork sunWork;
     const bool deferResolve=sunMaps&&worldLighting&&(s.lights.on||s.gi.on)&&!r.broken&&!r.missing;
     bool sunVisible=false;
+    bool sunResolved=false;
     const auto sunApplied=[&]{
+        sunResolved=true;
         if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d",state.map,s.staticShadows,int(preAo!=nullptr));
         record(cb,"NORTHLIGHT_STATIC_SUN_PASS");
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
@@ -3288,6 +3293,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
     }
     if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();
+    if(NorthlightBenchmark::enabled()){
+        const bool shadows=sunResolved||(composited&&lighting.shadowed);
+        NorthlightBenchmark::trace().world(state.map,state.position,
+            {s.live&&!s.debug,s.gi.on,s.staticShadows!=0,s.worldFog!=0},
+            {composited&&lighting.probes,shadows,shadows&&(sunShadows.nearActors||sunShadows.farActors||sunShadows.detailMap)});
+    }
     const HostTarget* bloomScene=composited&&aoShadowed?aoShadowed:preAo;
     const auto matchedGlow=bloomScene&&bloom?sampleContactBloom(dev,cb,*f,*bloomScene,s):BloomSample{};
     float indirect=0.f;
@@ -4519,6 +4530,7 @@ bool captureRequested(unsigned long long frame){
 
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfoKHR* info){
     Device* dev=deviceOf(queue);
+    if(NorthlightBenchmark::enabled()&&info->swapchainCount)NorthlightBenchmark::trace().present(dev);
     static thread_local unsigned long long lastWrites=0;
     const unsigned long long frame=presents.fetch_add(1)+1;
     if(frame==1||frame%3600==0){

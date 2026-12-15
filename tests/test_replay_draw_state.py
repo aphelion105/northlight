@@ -41,7 +41,7 @@ point_start=point.index('bool renderPointShadow(')
 bake=point[bake_start:point_start]
 assert bake.count('NorthlightShadowReplay::Pass ') == 1
 assert point[point_start:].count('NorthlightShadowReplay::Pass ') == 1
-assert bake.index('SavedState saved(') < bake.index('submitPointReplayFace(') < bake.index('saved.restore()')
+assert bake.index('SavedState saved(') < bake.index('submitPointReplayFace(') < bake.index('stateRestored=saved.restore(emptyAuxiliaryTargets);') < bake.index('return ok&&stateRestored;')
 issue = probe[probe.index('NorthlightShadowReplay::Pass replayPass(d);'):probe.index('        if(draws==replayProbeList.size())return true;')]
 assert 'submitReplay(p,replayPass,rows,worldMatrix,mode,' in issue
 for forbidden in ('SetTexture(', 'SetSamplerState(', 'SetPixelShader(', 'SetPixelShaderConstantF(', 'SetRenderState('):
@@ -95,7 +95,10 @@ assert 'const HRESULT hr=NorthlightShadowAlpha::draw(device_,mode,' in read('sha
 directional = fp.src('world_directional_replays.inl').read_text(encoding='utf-8')
 assert 'NorthlightShadowAlpha::drawSequence(d,candidates.size()' in directional
 assert 'shadowReplayDraw(*replays[candidates[at]],draw)' in directional
-assert directional.index('shadowPalette.submit(') < directional.index('replayPass.afterPalette();') < directional.index('return result;')
+pages = directional[directional.index('const auto result=m2Pages.submit('):directional.index('if(palette&&shadowPalette.canAttempt(')]
+assert pages.index('if(result!=S_FALSE)') < pages.index('replayPass.afterPalette();') < pages.index('return result;') < pages.index('return D3D_OK;')
+palette = directional[directional.index('const HRESULT result=shadowPalette.submit('):]
+assert palette.index('replayPass.afterPalette();') < palette.index('return result;')
 assert 'pointReplayBatchState(first,next,skipOpaque)' in directional and 'NorthlightReplayPoses::sameCaptured(first,next)' in directional
 assert 'next.index!=first.index||next.base!=first.base' in directional
 pair = fp.src('world_shadow_index_pairs.inl').read_text(encoding='utf-8')

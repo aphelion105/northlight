@@ -179,7 +179,7 @@ struct Weather {
             auto &rt=desc.RenderTarget[0];
             // An unrecognized material sharing the dimensions of the rain strip keeps its own blend.
             if (!rt.BlendEnable) return false;
-            using SW=NorthlightStockWeather;
+            namespace SW=NorthlightStockWeather;
             const auto fac=[](D3D11_BLEND b){return b==D3D11_BLEND_DEST_COLOR?SW::Factor::DestColor:b==D3D11_BLEND_SRC_COLOR?SW::Factor::SrcColor:
                 b==D3D11_BLEND_SRC_ALPHA?SW::Factor::SrcAlpha:b==D3D11_BLEND_INV_SRC_ALPHA?SW::Factor::InvSrcAlpha:
                 b==D3D11_BLEND_DEST_ALPHA?SW::Factor::DestAlpha:SW::Factor::Other;};

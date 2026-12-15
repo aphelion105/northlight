@@ -255,8 +255,9 @@ static HMODULE backend() {
     backendHdrExpandedMaterial=loadedDxvk&&NorthlightBackend::parityVerifiedDxvk3(last.info.dxvkVersion);
     backendTemporalZeroWeight=loadedDxvk&&NorthlightBackend::parityVerifiedDxvk3(last.info.dxvkVersion);
     backendPointPipelinePrewarm=verifiedDxvk1||verifiedDxvk2||dxvk3;
+    backendPointCopyClear=NorthlightBackend::clearPointCopyDestination(loadedDxvk,last.info.dxvkVersion);
     materialCacheAsyncReadback=verifiedDxvk1||verifiedDxvk2||(loadedDxvk&&NorthlightBackend::auditedDxvk3(last.info.dxvkVersion));
-    logf("BACKEND_WORK hdrBaseComposite=%u pointPipelinePrewarm=%u asyncMaterialReadback=%u expandedHdrMaterial=%u temporalZeroWeight=%u",unsigned(backendHdrBaseComposite),unsigned(backendPointPipelinePrewarm),unsigned(materialCacheAsyncReadback),unsigned(backendHdrExpandedMaterial),unsigned(backendTemporalZeroWeight));
+    logf("BACKEND_WORK hdrBaseComposite=%u pointPipelinePrewarm=%u asyncMaterialReadback=%u expandedHdrMaterial=%u temporalZeroWeight=%u pointCopyClear=%u",unsigned(backendHdrBaseComposite),unsigned(backendPointPipelinePrewarm),unsigned(materialCacheAsyncReadback),unsigned(backendHdrExpandedMaterial),unsigned(backendTemporalZeroWeight),unsigned(backendPointCopyClear));
     NorthlightStream::dxvk311EventPayload.store(module&&!result.fallback&&last.info.dxvk&&NorthlightBackend::auditedDxvk3(last.info.dxvkVersion),std::memory_order_relaxed);
     logf("CSTREAM EVENT wait=bounded-timer shortSpinUs=2000 queueFence=0 completion=real-GetData csPendingSpinUs=200 backendObservation=trip-final");
     NorthlightUpload::ReadBackNoOverwrite.store(module&&!result.fallback&&last.info.dxvk&&NorthlightBackend::dxvkMajor(last.info.dxvkVersion)>=3,std::memory_order_relaxed);
@@ -264,6 +265,8 @@ static HMODULE backend() {
     logf("BUILD identity source=%s built=%s",NORTHLIGHT_SOURCE_ID,NORTHLIGHT_BUILD_UTC);
 #ifdef NORTHLIGHT_PROFILE_BUILD
     logf("NORTHLIGHT PROFILING BUILD optimized=O2 symbols=1");
+#elif defined(NORTHLIGHT_OFFSCREEN_HOST)
+    logf("NORTHLIGHT PROFILING BUILD optimized=O2 symbols=0 privateHost=1 probes=0");
 #endif
     logf("MEMORY policy terrain=demand-full/address-space-half normalMiB=32 lowMiB=16");
     if(result.fallback&&module)logf("BACKEND SELF-LOAD REFUSED: the configured backend resolves to this proxy (or another Northlight build); fell back to the system d3d9 runtime. Fix northlight-renderer.ini Backend/BackendPath.");

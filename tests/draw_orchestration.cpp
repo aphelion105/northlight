@@ -59,6 +59,7 @@ struct Ext {
  HRESULT DrawPrimitive(D3DPRIMITIVETYPE t,UINT start,UINT count){return draw(0,t,0,0,0,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
  HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT minimum,UINT vertices,UINT start,UINT count){return draw(1,t,base,minimum,vertices,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
  void observeIndexedStencil(D3DRENDERSTATETYPE){assert(false);}
+ template<class... T> HRESULT retainedNormalDraw(T...){assert(false);return E_FAIL;}
  HRESULT DrawPrimitiveUP(D3DPRIMITIVETYPE t,UINT count,const void* data,UINT stride){return draw(2,t,0,0,0,0,count,nullptr,D3DFMT_UNKNOWN,data,stride);}
  HRESULT DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE t,UINT minimum,UINT vertices,UINT count,const void* indices,D3DFORMAT format,const void* data,UINT stride){return draw(3,t,0,minimum,vertices,0,count,indices,format,data,stride);}
 };
@@ -91,10 +92,7 @@ struct BumpHandle {
  explicit operator bool()const{return pointer!=nullptr;}
  BumpHandle& operator=(Bump* value){pointer=value;return *this;}
 };
-namespace NorthlightBackend {
- enum class Kind{Dxvk,Native};
- bool isPackagedDxvk(Kind k){return k==Kind::Dxvk;}
-}
+#include "backend_policy.h"
 struct Normals {
  void setCaptureProfiling(bool){}
  bool hybridRequested()const{return false;}
@@ -104,13 +102,18 @@ struct Normals {
  }
 };
 struct Base {
+ // Exercise the general adapter here. test_shared_terrain_bounds runs the
+ // native capture planner with both empty and shadow-only material paths.
+ enum class NativeCapture {Full,Empty,World};
+ NativeCapture nativeCapturePlan(IDirect3DVertexShader9*,const NorthlightAutoDisplacement::Args&){return NativeCapture::Full;}
  LONGLONG cpuNormalCapture=0,cpuCapture=0,cpuPrep=0;
  struct HybridNormalDraw {
   struct {IDirect3DVertexShader9* p=nullptr;} shader;
   NorthlightAutoDisplacement::CaptureSource handoff;
-  bool submitted=false,written=false,terrain=false;
+  bool submitted=false,written=false,terrain=false,direct=false,resident=false;
  };
  HybridNormalDraw* hybridNormalDraw=nullptr;
+ template<class Draw> bool resumeActorStencil(Draw,HRESULT&){return false;}
  DWORD drawRenderState(D3DRENDERSTATETYPE)const{return 0;}
  bool sampledDrawTimers()const{return env.cfg.diagnostics;}
  bool auroraDrawProven=true;std::array<float,3> auroraDrawScale{1,2,3};float auroraDrawIntensity=2;
@@ -131,7 +134,15 @@ struct Base {
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;D3DPRESENT_PARAMETERS logical{};}hdr;
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
  struct WaterState{bool bound=false;bool isMrtBound()const{return bound;}}waterStorage;WaterState* water=&waterStorage;
- struct {bool sky=true,blob=false;}drawGates;struct {Gate gate;bool textureKnown[1]={};const void* textures[1]={};bool viewportKnown=true;struct {float MinZ=0,MaxZ=1;}viewport={};}mirrorState{{&env}};
+ struct {bool sky=true,blob=false;}drawGates;
+ bool streamStats=false,nativeLocalDomain=false,terrain=false,debugMode=false;
+ bool knownWorldViewport()const{return mirrorState.viewportKnown;}
+ struct {
+  Gate gate;bool textureKnown[1]={};const void* textures[1]={};bool viewportKnown=true;
+  struct {float MinZ=0,MaxZ=1;}viewport={};
+  bool renderStateKnown[256]={};DWORD renderStates[256]={};
+  struct {unsigned writes=0,rejectedBlend=0;}particleDraw={};
+ }mirrorState{{&env}};
  struct {const void* hot=nullptr;NorthlightWeather::Kind hotKind=NorthlightWeather::Kind::None;bool mistArmed=false;}weatherDetect;struct {unsigned primitives=0,draws=0;}weatherSample;
  struct CelestialDiscs{bool claimSkyArtwork(){return false;}}celestialStorage;CelestialDiscs* celestialDiscs=&celestialStorage;
  struct SkyLayers{Env* e;void invalidate(){e->event(Invalidate);}}skyLayers{&env};
@@ -189,6 +200,32 @@ struct Base {
 template<class T>static HRESULT dispatch(T& d,unsigned form,unsigned count){const auto* v=reinterpret_cast<const void*>(0x12340);const auto* i=reinterpret_cast<const void*>(0x56780);switch(form){case 0:return d.DrawPrimitive(D3DPT_TRIANGLELIST,13,count);case 1:return d.DrawIndexedPrimitive(D3DPT_TRIANGLELIST,-3,7,19,13,count);case 2:return d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,count,v,48);default:return d.DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,7,19,count,i,count&1?D3DFMT_INDEX16:D3DFMT_INDEX32,v,48);}}
 static void normalize(std::vector<Record>& rows){for(size_t i=1;i<rows.size();++i)if(rows[i-1][0]==DropBlob&&rows[i][0]==First){auto b=i;while(b+1<rows.size()&&rows[b+1][0]!=DropTerrain)++b;if(b+1<rows.size()){auto value=rows[i-1];rows.erase(rows.begin()+i-1);rows.insert(rows.begin()+b+1,value);}}}
 int main(int argc,char**){unsigned checked=0;
+ for(bool defer:{false,true}){
+  Current d;Config config;config.diagnostics=false;config.spell=true;config.defer=defer;d.configure(config);
+  d.selectedBackend=NorthlightBackend::Kind::Native;
+  d.streamStats=d.nativeLocalDomain=d.terrain=true;
+  auto allowed=[&]{return d.opaqueWorldPacket(D3DPT_TRIANGLELIST,false,false);};
+  auto& m=d.mirrorState;
+  assert(!allowed());
+  m.renderStateKnown[D3DRS_ALPHABLENDENABLE]=true;
+  assert(allowed()&&!d.opaqueWorldPacket(D3DPT_TRIANGLESTRIP,false,false));
+  for(auto kind:{NorthlightBackend::Kind::Invalid,NorthlightBackend::Kind::Legacy}){d.selectedBackend=kind;assert(!allowed());}
+  for(auto kind:{NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2,NorthlightBackend::Kind::Native}){
+   d.selectedBackend=kind;assert(allowed());d.streamStats=false;assert(!allowed());d.streamStats=true;
+  }
+  assert(!d.opaqueWorldPacket(D3DPT_TRIANGLELIST,true,false)&&!d.opaqueWorldPacket(D3DPT_TRIANGLELIST,false,true));
+  m.renderStates[D3DRS_ALPHABLENDENABLE]=1;assert(!allowed());m.renderStates[D3DRS_ALPHABLENDENABLE]=0;
+  d.particleOn=true;assert(!allowed());
+  m.particleDraw.rejectedBlend=1;assert(allowed());
+  m.particleDraw.writes=1;assert(!allowed());m.particleDraw.writes=0;
+  d.waterPending.valid=true;assert(!allowed());d.waterPending.valid=false;
+  d.waterStorage.bound=true;assert(!allowed());d.waterStorage.bound=false;
+  m.viewportKnown=false;assert(!allowed());m.viewportKnown=true;
+  assert(SUCCEEDED(dispatch(d,1,128)));
+  auto events=[&](Event e){unsigned n=0;for(const auto& row:d.env.trace)n+=row[0]==e;return n;};
+  assert(events(Prepare)==1&&events(Spell)==1&&!events(SkyBefore)&&!events(Particle)&&!events(WaterMrt));
+  assert(events(NameMask)==unsigned(!defer)&&events(Raw)==unsigned(!defer));
+ }
  for(bool reject:{false,true}){
   Current draw;draw.configure(Config{});draw.indexedPairGate=true;draw.indexedPair.rejected=reject;
   assert(SUCCEEDED(dispatch(draw,1,2)));

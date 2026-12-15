@@ -120,12 +120,15 @@ public:
         ctx->CopyResource(copy.Get(),samples.Get()); ctx->End(fence.Get()); reading=true;
     }
     bool capture(ID3D11DeviceContext1 *ctx,ID3D11RenderTargetView *color,ID3D11DepthStencilView *worldDepth,const DrawCall &draw,
-                 const float (*rows)[4],unsigned uvRoute,bool textured,float range=64) {
+                 float (*rows)[4],unsigned uvRoute,bool textured,float range=64) {
+        ActorDrawState state{ctx,color,worldDepth,rows};
+        return capture(state,draw,uvRoute,textured,range);
+    }
+    bool capture(ActorDrawState &state,const DrawCall &draw,unsigned uvRoute,bool textured,float range=64) {
         if (!recording || draw.instances!=1 || !draw.count || draw.count%3 || draw.count/3>Capacity-used) return false;
-        D3D11_PRIMITIVE_TOPOLOGY type; ctx->IAGetPrimitiveTopology(&type);
-        if (type!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return false;
-        D3D11_VIEWPORT view; UINT ref=0; ComPtr<ID3D11DepthStencilState> z;
-        if (!opaqueActorDraw(ctx,color,worldDepth,rows,view,z,ref)) return false;
+        if (state.grass || !state.eligible() || state.topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return false;
+        auto *ctx=state.ctx;
+        const auto *rows=state.rows;
         ID3D11Buffer *so[D3D11_SO_BUFFER_SLOT_COUNT]{}; ctx->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
         bool occupied=false; for (auto *b:so) if (b) { occupied=true; b->Release(); }
         if (occupied) return false;
@@ -158,8 +161,8 @@ public:
         ctx->SOSetTargets(0,nullptr,nullptr); ctx->GSSetShader(nullptr,nullptr,0);
         ctx->GSSetConstantBuffers1(2,1,oldCB.GetAddressOf(),&first,&length);
         ctx->GSSetShaderResources(0,1,oldView.GetAddressOf()); ctx->GSSetSamplers(0,1,oldFilter.GetAddressOf());
-        ctx->RSSetState(oldRS.Get()); ctx->RSSetViewports(1,&view);
-        ctx->OMSetRenderTargets(1,&color,worldDepth); ctx->OMSetDepthStencilState(z.Get(),ref);
+        ctx->RSSetState(oldRS.Get()); ctx->RSSetViewports(1,&state.viewport);
+        ctx->OMSetRenderTargets(1,&state.color,state.worldDepth); ctx->OMSetDepthStencilState(state.z.Get(),state.ref);
         batches.push_back({used,draw.count/3}); used+=draw.count/3;
         return true;
     }

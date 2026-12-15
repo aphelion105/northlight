@@ -43,8 +43,17 @@ checks['CreateDevice: stream flag read before the real create, streamActive befo
     request in create
     and 'const bool stream=streamRequested&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native||sizeof(void*)==4);' in create
     and create.index(request)<create.index('if(stream)flags|=D3DCREATE_MULTITHREADED;')
-        <create.index('HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);',create.index(request))
+        <create.index('HRESULT hr=\n#ifdef NORTHLIGHT_PRIVATE_HOST',create.index(request))
+        <create.index('privateHost?privateHost->create(adapter,type,flags,pp,out):')
+        <create.index('real->CreateDevice(adapter,type,window,flags,pp,out);',create.index(request))
         <create.index('streamSetup(stream&&SUCCEEDED(hr)&&out&&*out)')<create.index('new Device(*out,this,presentation,directDepth)'))
+host=fp.src('private_d3d9_host.h').read_text()
+checks['Offscreen native timing and profiling keep the HAL window hidden and never switch desktops']=(
+    '#if defined(NORTHLIGHT_PROFILE_BUILD) || defined(NORTHLIGHT_OFFSCREEN_HOST)\n#define NORTHLIGHT_PRIVATE_HOST 1' in r
+    and 'selectedBackend==NorthlightBackend::Kind::Native&&\n       NorthlightPrivateD3D9Host::requested()' in r
+    and all(token in host for token in ('NORTHLIGHT_TEST_PRIVATE_DESKTOP','NorthlightM2','WS_EX_NOACTIVATE',
+        'WS_POPUP','!pp->Windowed','IsWindowVisible(target)','type!=D3DDEVTYPE_HAL','D3DCREATE_MULTITHREADED'))
+    and not any(token in host for token in ('ShowWindow','WS_VISIBLE','SwitchDesktop','SetForegroundWindow')))
 checks['CreateDevice: any stream failure logs CSTREAM disabled and returns the Device unchanged']=(
     'logf("CSTREAM disabled reason=%s",reason);return device;' in r and 'catch(...){reason="exception";}' in r
     and '~StreamSetup(){rollback();}' in create

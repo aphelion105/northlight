@@ -1,6 +1,7 @@
 // Production point-cube batching, source proof, fault fallback and paired timings.
 #undef NDEBUG
 #include "renderer.cpp"
+#include "m2_shadow_page.h"
 #include "actor_client_programs.h"
 #include <cassert>
 #include <cstdio>
@@ -275,6 +276,17 @@ struct PointTerrainCoverageTest {
         auto bounds=[&](unsigned expected){for(auto& p:w.replays){p->pointBounds={};p->boundsWork={};}
             for(unsigned pass=0;pass<128;++pass){w.replayBoundsBegin();w.pointCalculateReplayBounds();bool complete=true;for(const auto& p:w.replays)complete&=p->pointBounds.valid&&p->boundsWork.paletteSpan==expected;if(complete){w.replayBoundsResolved=true;return;}if(pass==127)std::fprintf(stderr,"BOUNDS expected=%u valid=%u firstSpan=%u firstKind=%u\n",expected,w.pointBoundsValid,w.replays[0]->boundsWork.paletteSpan,unsigned(w.replays[0]->boundsWork.kind));assert(pass<127);}};
         bounds(21);
+        {
+            const auto& packet=*w.replays.front();
+            assert(w.pointPaletteSpan(packet)==21);
+            program->definitions.push_back({255,{}});
+            assert(w.pointPaletteSpan(packet)==21);
+            for(unsigned reg:{2u,5u,31u,93u,256u}){
+                program->definitions.back().reg=reg;assert(!w.pointPaletteSpan(packet));
+            }
+            program->definitions.back().reg=94;assert(w.pointPaletteSpan(packet)==21);
+            program->definitions.pop_back();
+        }
         for(auto state:{D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_FOGENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE})must(d->SetRenderState(state,FALSE));
         must(d->SetRenderState(D3DRS_ZENABLE,TRUE));must(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));must(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));must(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
         IDirect3DSurface9* read=nullptr;must(d->CreateOffscreenPlainSurface(256,256,D3DFMT_R32F,D3DPOOL_SYSTEMMEM,&read,nullptr));IDirect3DQuery9* event=nullptr;must(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));
@@ -299,7 +311,35 @@ struct PointTerrainCoverageTest {
             bounds(21);
             const float matrix[]={.125f,0,0,0,0,.125f,0,0,0,0,.125f,0,0,0,0,1};
             const std::vector<uint32_t> packets{0,1,2};
-            const auto directional=[&](bool palette){
+            NorthlightM2Pages::Cache pages;
+            const auto& four=ClientShaders::FourBoneVs3;
+            NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> weighted;
+            std::vector<uint32_t> skinCode,compact;
+            assert(NorthlightShadowShader::patch(four,std::size(four),skinCode));
+            if(NorthlightModelNormalSlice::shadowVertex(skinCode.data(),skinCode.size(),compact))skinCode.swap(compact);
+            must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(skinCode.data()),weighted.out()));
+            auto skin=std::make_shared<NorthlightDrawSnapshot::Mesh>();
+            skin->vertexCount=source->vertexCount;skin->primitiveCount=source->primitiveCount;
+            skin->indices=source->indices;skin->indexed=true;skin->topology=D3DPT_TRIANGLELIST;
+            auto& stream=skin->streams[0];stream.stride=48;stream.bytes.resize(48*vertices.size());
+            for(unsigned j=0;j<vertices.size();++j){
+                auto v=vertices[j];
+                v.weights[0]=100;v.weights[1]=80;v.weights[2]=50;v.weights[3]=25;
+                for(unsigned lane=0;lane<4;++lane)v.bones[lane]=BYTE((j+lane*3)%17);
+                if(!j){v.weights[0]+=v.weights[3];v.weights[3]=0;v.bones[3]=74;}
+                std::memcpy(stream.bytes.data()+size_t(j)*48,&v,sizeof v);
+            }
+            NorthlightM2Pages::Palette proof;
+            stream.bytes[19]=75;assert(!proof.scan(*skin));
+            stream.bytes[19]=74;assert(proof.scan(*skin)&&proof.count==18);
+            const std::shared_ptr<const NorthlightDrawSnapshot::Mesh> immutable=skin;
+            NorthlightM2Pages::Plan limited;
+            assert(!pages.appendSkin(limited,immutable,0,72)&&!limited.count);
+            assert(pages.appendSkin(limited,immutable,0,75)&&limited.bones==18);
+            assert(!pages.appendSkin(limited,immutable,skin->primitiveCount,75)&&limited.count==1);
+            assert(pages.stats.skinReads==3&&pages.stats.skinScans==1);
+            pages.next();
+            const auto directional=[&](bool palette,bool packed=false,bool fourBone=false){
                 w.shadowPalette.unsupported_=!palette;
                 WorldRenderer::DirectionalReplayWork work;
                 NorthlightShadowReplay::Pass replayPass(d);
@@ -310,7 +350,38 @@ struct PointTerrainCoverageTest {
                 };
                 must(d->BeginScene());w.prepareWorldShadowState();must(d->SetRenderTarget(0,target.p));must(d->SetDepthStencilSurface(depth.p));
                 must(d->SetPixelShader(pixel.p));must(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff,1,0));
-                assert(w.runDirectionalReplays(packets,matrix,matrix,replayPass,work,issue,[](uint32_t){}));
+                if(fourBone){
+                    const auto get=[&](unsigned i){return w.replays[packets[i]]->constants;};
+                    if(packed){
+                        NorthlightM2Pages::Plan plan;
+                        for(unsigned i=0;i<packets.size();++i)assert(pages.appendSkin(plan,immutable,0));
+                        const auto allow=[](unsigned){return true;};
+                        assert(pages.submit(d,weighted.p,plan,matrix,get,allow,true,decl)==S_FALSE);
+                        assert(!pages.stats.errors&&pages.stats.verified==3);
+                        assert(pages.submit(d,weighted.p,plan,matrix,get,allow,false,decl)==S_OK);
+                    }else{
+                        const float opaque[]={0,0,0,-1};
+                        must(d->SetVertexShader(weighted.p));must(d->SetVertexDeclaration(decl));
+                        must(d->SetTexture(0,nullptr));must(d->SetPixelShaderConstantF(0,opaque,1));
+                        for(unsigned i=0;i<packets.size();++i){
+                            must(d->SetVertexShaderConstantF(0,get(i),256));
+                            must(d->SetVertexShaderConstantF(2,matrix,4));
+                            must(d->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,skin->vertexCount,skin->primitiveCount,
+                                skin->indices.data(),D3DFMT_INDEX32,stream.bytes.data(),48));
+                        }
+                    }
+                }else if(packed){
+                    NorthlightM2Pages::Plan plan;
+                    for(auto i:packets){
+                        const auto& p=*w.replays[i];
+                        assert(plan.append(p.shared,p.boundsWork.paletteFirst,w.pointPaletteSpan(p),0));
+                    }
+                    const auto get=[&](unsigned i){return w.replays[packets[i]]->constants;};
+                    const auto allow=[](unsigned){return true;};
+                    assert(pages.submit(d,w.shadowPalette.shader(),plan,matrix,get,allow,true)==S_FALSE);
+                    assert(!pages.stats.errors&&pages.stats.verified==3);
+                    assert(pages.submit(d,w.shadowPalette.shader(),plan,matrix,get,allow,false)==S_OK);
+                }else assert(w.runDirectionalReplays(packets,matrix,matrix,replayPass,work,issue,[](uint32_t){}));
                 must(d->EndScene());drain();must(d->GetRenderTargetData(target.p,readback.p));
                 for(UINT stream=0;stream<2;++stream){UINT frequency=0;must(d->GetStreamSourceFreq(stream,&frequency));assert(frequency==1);}
                 std::vector<float> image(size_t(size)*size);D3DLOCKED_RECT lock{};must(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
@@ -329,9 +400,30 @@ struct PointTerrainCoverageTest {
             assert(scalar.first.draws==3&&instanced.first.draws==2&&instanced.first.palettePackets==2);
             assert(std::count_if(scalar.second.begin(),scalar.second.end(),[](float z){return z<.99f;})>1000);
             assert(scalar.second==instanced.second);
+            assert(directional(true,true).second==scalar.second);
+            assert(pages.stats.pages==1&&pages.stats.batched==3&&pages.stats.uploads==1);
+            pages.next();
             for(unsigned b=0;b<21;++b)middle.writableConstants()[4*(31+3*b)+3]=3;
             bounds(21);const auto overlap=directional(true);
             assert(overlap.first.draws==3&&!overlap.first.paletteDraws&&overlap.second==directional(false).second);
+            assert(directional(true,true).second==overlap.second);
+            assert(pages.stats.hits==1&&!pages.stats.uploads&&pages.clear()>0);
+            std::puts("M2_PAGE_GPU_PASS disjoint=3 overlapping=3 cached=1 exactDepth=1");
+            pages.next();
+            for(auto i:packets)for(unsigned b=0;b<17;++b){
+                auto* m=w.replays[i]->writableConstants()+4*(31+3*b);
+                m[3]=float(i)*3-3+.01f*b;m[7]=.005f*b;m[11]=2+.03f*b+.2f*i;
+            }
+            const auto separate=directional(false,false,true).second;
+            assert(std::count_if(separate.begin(),separate.end(),[](float z){return z<.99f;})>1000);
+            assert(directional(true,true,true).second==separate);
+            assert(pages.stats.pages==1&&pages.stats.batched==3&&pages.stats.uploads==1);
+            pages.next();
+            for(unsigned b=0;b<17;++b)middle.writableConstants()[4*(31+3*b)+3]=3.f;
+            const auto moved=directional(false,false,true).second;
+            assert(moved!=separate&&directional(true,true,true).second==moved);
+            assert(pages.stats.hits==1&&!pages.stats.uploads&&pages.clear()>0);
+            std::puts("M2_WEIGHTED_GPU_PASS influences=4 zeroLane=1 cached=1 exactDepth=1");
             --middle.base;middle.offset[0]+=sizeof(Vertex);
             for(unsigned i=0;i<saved.size();++i)std::copy_n(saved[i].data(),1024,w.replays[i]->writableConstants());
             bounds(21);w.shadowPalette.unsupported_=false;

@@ -270,7 +270,7 @@ class NorthlightAutoDisplacement {
     }
     void touchBounds(Bounds& value){value.used=++clock;boundsLRU.touch(value);}
     NorthlightReplayBounds::Status poseEnvelope(const Program& program,const std::shared_ptr<const Mesh>& source,const D3DVERTEXELEMENT9* elements,UINT count,
-        const float* bank,NorthlightReplayBounds::Bounds& result,IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* declaration,NorthlightReplayBounds::EnvelopeCache::WorkInfo* info=nullptr,const float* basis=nullptr){
+        const float* bank,NorthlightReplayBounds::Bounds& result,IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* declaration,NorthlightReplayBounds::EnvelopeCache::WorkInfo* info=nullptr,const float* basis=nullptr,NorthlightReplayBounds::SkinEnvelope::ReplayView* replay=nullptr){
         const float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
         // Finish an admitted immutable source even when its original draw is
         // absent. Otherwise it can block every other cold source indefinitely.
@@ -290,7 +290,7 @@ class NorthlightAutoDisplacement {
             bank==rangeConstants&&rangeConstantFirst==0&&rangeConstantCount==256?&rangeConstantStamp:nullptr;
         current.requestHeld=true;
         if(prepared&&trustedConstants&&captured&&constantReader&&constantReader(constantContext,current)&&current.held&&NorthlightConstantEpoch::exact(*captured,current))certificate=&current;
-        return prepared?poseEnvelopes.calculatePrepared(*prepared,*source,source,bank,basis,envelopeBudget,result,NorthlightReplayBounds::EnvelopeCache::Stage::All,info,certificate):
+        return prepared?poseEnvelopes.calculatePrepared(*prepared,*source,source,bank,basis,envelopeBudget,result,NorthlightReplayBounds::EnvelopeCache::Stage::All,info,certificate,replay):
                         poseEnvelopes.calculate(program,*source,source,elements,count,bank,basis,envelopeBudget,result,NorthlightReplayBounds::EnvelopeCache::Stage::All,info);
     }
     bool canChargePoseVertices(unsigned vertices)const{return vertices<=8192-poseVerticesThisFrame;}
@@ -778,10 +778,11 @@ public:
     // draws retain per-pixel checks. UP skin draws have no reusable source owner.
     // Classification for model normal-only draws before the range query.
     // Rigid bounds never publish a mesh. These skinned exits precede publication.
-    bool rangeCannotPublish(IDirect3DVertexShader9* original,const Args& args,const DeviceMirror* mirror)const{
+    bool rangeCannotPublish(IDirect3DVertexShader9* original,const Args& args,const DeviceMirror* mirror,bool skinOnly=false)const{
         const auto it=materials.find(original);
-        if(it==materials.end())return true;
+        if(it==materials.end())return !skinOnly;
         const auto& shader=it->second;
+        if(skinOnly&&!shader.skinned)return false;
         return !shader.skinned||args.vertices||!shader.view.skinned||
             (!poseEnvelopes.canReady()&&(shader.rangeKind!=NorthlightModelNormalRange::Single||!mirror||!args.draw.indexed));
     }
@@ -884,12 +885,37 @@ public:
         if(skin){
             NorthlightConstantEpoch::Stamp residentStamp;residentStamp.requestHeld=true;
             bool borrowed=false;
+            NorthlightReplayBounds::SkinEnvelope::ReplayView* replay=nullptr;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            NorthlightReplayBounds::SkinEnvelope::ReplayView scratch;
+            if(mirror&&captureSource&&trustedConstants&&!coarseOnly&&
+               (NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Verify||
+                NorthlightPoseBounds::reuse(mirror->gate.frame.load(std::memory_order_relaxed)))){
+                ++NorthlightPoseBounds::probe.checked;
+                NorthlightPoseBounds::probe.skin+=shader->second.envelopeSkin;
+                replay=&scratch;
+            }
+#endif
             const auto publish=[&](const NorthlightReplayBounds::Bounds* bounds){
                 if(!captureSource||!trustedConstants)return;
-                if(bounds&&bounds->low[2]<=48.01f&&bounds->high[2]>=-48.01f)return;
+                const bool nearPose=bounds&&bounds->low[2]<=48.01f&&bounds->high[2]>=-48.01f;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(replay&&replay->ready())++NorthlightPoseBounds::probe.computed;
+#endif
+                if(nearPose&&(!replay||!replay->ready()))return;
                 NorthlightConstantEpoch::Stamp current;current.requestHeld=true;
                 const auto& previous=(envelopeClosed||borrowed)?residentStamp:rangeConstantStamp;
                 if(!constantReader||!constantReader(constantContext,current)||!NorthlightConstantEpoch::exact(previous,current))return;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                // Only the replay consumer may see a near result. Normal range,
+                // hybrid MRT and camera visibility keep their original inputs.
+                if(nearPose){
+                    if(captureSource->pose.bind(current,source.get(),original,decl.p)){
+                        captureSource->pose.replay=*replay;++NorthlightPoseBounds::probe.published;
+                    }
+                    return;
+                }
+#endif
                 if(!bounds)captureSource->pose.publishFar(current,source.get(),original,decl.p);
                 else if(shader->second.rangeKind==NorthlightModelNormalRange::Envelope&&rangeConstantFirst<=2&&rangeConstantFirst+rangeConstantCount>=6)
                     captureSource->pose.publish(*bounds,rangeConstants,current,source.get(),original,decl.p);
@@ -963,7 +989,7 @@ public:
                 const float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
                 if(std::fabs(rangeConstants[4*31+11])<=2*modelRange||!poseEnvelopes.evaluateCoarse(*shape,rangeConstants,identity,result))return false;
                 coarseLocalValid+=local;
-            }else if(poseEnvelope(program,source,elements,count,rangeConstants,result,original,decl.p)!=NorthlightReplayBounds::Status::Valid)return false;
+            }else if(poseEnvelope(program,source,elements,count,rangeConstants,result,original,decl.p,nullptr,nullptr,replay)!=NorthlightReplayBounds::Status::Valid)return false;
             publish(&result);
             if(farthest)*farthest=NorthlightMaterialViewBounds::farthest(result);
             nearest=NorthlightMaterialViewBounds::nearest(result);

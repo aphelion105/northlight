@@ -6,11 +6,12 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                                                          const nlvk::CataloguePointCasters::Key& wanted){
     constexpr uint32_t FaceLimit=16384;
     constexpr uint64_t ByteLimit=8ull*1024*1024;
-    bool wait=false;
+    bool wait=false,reference=false;
     uint32_t faceLimit=FaceLimit;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* fixture=getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW")){
         wait=true;
+        reference=!std::strcmp(fixture,"unclipped");
         if(!std::strcmp(fixture,"budget"))faceLimit=1;
     }
 #endif
@@ -29,8 +30,8 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                     cache.residentKey=wanted;
                     cache.retiring=cache.resident;
                     cache.resident=std::move(uploaded);
-                    logf("CATALOGUEPOINTSHADOW caster cache ready map=%s id=%llu triangles=%u bytes=%llu",wanted.map.c_str(),
-                         (unsigned long long)wanted.source,cache.resident->faceCount,(unsigned long long)cache.resident->bytes);
+                    logf("CATALOGUEPOINTSHADOW caster cache ready map=%s id=%llu triangles=%u bytes=%llu faceRefs=%u",wanted.map.c_str(),
+                         (unsigned long long)wanted.source,built.triangles,(unsigned long long)cache.resident->bytes,cache.resident->faceCount);
                     return;
                 }
                 reason="caster upload failed";
@@ -49,12 +50,48 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
             const Location here{wanted.map,{wanted.pose[0],wanted.pose[1],wanted.pose[2]}};
             // The receiver normal and depth comparison use a 0.065-yard bias.
-            const float radius=wanted.pose[3]+.125f;
+            const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,faceLimit,geometry]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,geometry,reference]{
                 nlvk::CataloguePointCasters::Build built;
-                built.arena=buildStaticMirror(root,here,*geometry,extent,true,faceLimit,ByteLimit,&built.rejection);
+                SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                const auto low=here.eye-extent,high=here.eye+extent;
+                const auto files=casterTileFiles(root,here,low,high,true);
+                NorthlightGI::WorldScene scene;
+                // LocalShadowArenaVS needs only the cropped triangles. Keep
+                // the same complete-tile, face and allocation limits.
+                if(files.empty())built.rejection="missing required tiles";
+                else if(NorthlightGI::loadInstancedScenes(files,NorthlightFiles::pathUtf8(root/"models"),
+                        low,high,scene,built.rejection,15,[](uint64_t bytes){return bytes<=2*ByteLimit;},
+                        {},{},nullptr,geometry->sources.provider())){
+                    built.triangles=uint32_t(scene.triangles.size());
+                    NorthlightLocalLights::Light light{};
+                    light.position[0]=here.eye.x;light.position[1]=here.eye.y;light.position[2]=here.eye.z;
+                    light.attenuationEnd=range;
+                    float matrices[6][16]{};
+                    for(unsigned face=0;face<6;++face){
+                        if(!NorthlightPointShadow::faceMatrix(light.position,.1f,range,face,matrices[face],nlvk::PointShadowCubes::Size)){
+                            built.rejection="invalid cube projection";
+                            return built;
+                        }
+                    }
+                    const NorthlightPointShadow::FaceClip clip(matrices);
+                    CubeLists lists;
+                    for(uint32_t i=0;i<built.triangles;++i){
+                        const auto& t=scene.triangles[i];
+                        const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
+                        const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
+                        const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};
+                        const unsigned faces=reference?63:NorthlightPointShadow::staticCasterFaces(clip,light,lo,hi);
+                        for(unsigned f=0;f<6;++f)if(faces&(1u<<f)){
+                            // Preserve the per-draw and total work limits. Never truncate a shadow.
+                            if(lists[f].size()==faceLimit){built.rejection="triangle limit exceeded";return built;}
+                            lists[f].push_back(i);
+                        }
+                    }
+                    built.arena=packRasterCasters(here,scene,nullptr,extent.x,ByteLimit,built.rejection,&lists);
+                }
                 return built;
             });
             if(wait){cache.pending.wait();poll();}

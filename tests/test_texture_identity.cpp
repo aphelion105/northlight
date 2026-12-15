@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#include "texture_sample_filter.inl"
 using namespace NorthlightTextureIdentity;
 using Bytes=std::vector<std::uint8_t>;
 // Independent reference: plain FNV-1a64 over a byte sequence.
@@ -45,6 +46,37 @@ int main() {
     assert(c.hash==0x8eff93dfb8141245ull && c.hash==fnv(bc) && c.rgba==0 && c.format==DXT5);
     Bytes bc1(bc.begin(),bc.begin()+16);
     assert(identify(bc1.data(),bc1.size(),DXT1,8,4,true).hash==fnv(bc1));
+
+    // Independent generator values. Only the logical mip may participate,
+    // even for an unaligned base or a padded row on a staging allocation.
+    std::uint32_t key=0,other=0;
+    assert(sample(bc.data(),bc.size(),DXT5,8,4,true,0,key) && key==0xc387224du);
+    assert(sample(bc1.data(),bc1.size(),DXT1,8,4,true,0,key) && key==0xda8688fdu);
+    assert(sample(bgra.data(),bgra.size(),A8R8G8B8,2,2,true,0,key));
+    assert(sample(rgbaMem.data(),rgbaMem.size(),A8R8G8B8,2,2,false,0,other) && other==key);
+    assert(sample(padded.data(),padded.size(),A8R8G8B8,2,2,true,12,other) && other==key);
+    for (unsigned fmt:{unsigned(DXT1),unsigned(DXT3),unsigned(DXT5),unsigned(A8R8G8B8)}) {
+        const unsigned rows=fmt==A8R8G8B8?128:32;
+        const unsigned pitch=fmt==DXT1?256:512;
+        Bytes source,upload{0};
+        for (unsigned y=0;y<rows;++y) {
+            for (unsigned x=0;x<pitch;++x) {
+                source.push_back(std::uint8_t(source.size()*37+5));
+                upload.push_back(source.back());
+            }
+            if (y+1<rows) upload.insert(upload.end(),17,0xcc);
+        }
+        assert(identify(upload.data()+1,upload.size()-1,fmt,128,128,true,pitch+17).hash==fnv(source));
+        assert(sample(upload.data()+1,upload.size()-1,fmt,128,128,true,pitch+17,key));
+        assert(key==(fmt==DXT1?0xc5ad1dd9u:fmt==DXT3?0x7d0806d9u:fmt==DXT5?0xbf0806d9u:0xc81fad38u));
+        assert(backdropCandidate(key) && !backdropCandidate(0));
+        upload[1]^=1; // Same sampled block, different full identity.
+        assert(sample(upload.data()+1,upload.size()-1,fmt,128,128,true,pitch+17,other) && other==key);
+        assert(identify(upload.data()+1,upload.size()-1,fmt,128,128,true,pitch+17).hash!=fnv(source));
+        assert(!sample(upload.data()+1,upload.size()-2,fmt,128,128,true,pitch+17,key));
+        assert(!sample(upload.data()+1,upload.size()-1,fmt,128,128,true,std::size_t(-1),key));
+        assert(!identify(upload.data()+1,upload.size()-1,fmt,128,128,true,pitch-1).format);
+    }
 
     // Rejections: unknown format, too few bytes, over 128.
     assert(identify(bgra.data(),bgra.size(),1234,2,2,true).format==0);

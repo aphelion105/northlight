@@ -54,6 +54,7 @@ KEEP={
  'X64 camera layout %s':'device startup layout verdict',
  'CreateDevice: Northlight allocation failed':'device allocation error',
  'CreateDevice: Northlight initialization failed':'device initialization error',
+ 'OFFSCREEN private client hidden HAL host ready=':'private test builds only, once per private desktop factory creation',
  'Northlight Outland planet model=':'model initialization',
  'VULKAN_DIAGNOSTICS logging=':'debug settings changed',
  'VULKAN_MEMMAP could not queue':'explicit memory sampler queue error',
@@ -154,6 +155,8 @@ KEEP={
  'WORLD GPU_DIAGNOSTIC_FRAME':'explicit diagnostic capture only; excluded from FPS',
  'NATIVE_SHADOW observe':'bounded diagnostic/profiling limiter',
  'FRAME interval':'requires diagnostics or explicit benchmark intervals',
+ 'M2_POSE frame=':'explicit private desktop pose trial in the x86 profiling build',
+ 'M2_PAGE frame=':'explicit private desktop M2 batch trial in the x86 profiling build',
  'EFFECT_SUBMISSION ':'sampled GPU profile with the explicit deep scene submission clock',
  'REPLAY_CONSUMERS ':'emitted by logRenderProfile() only for a sampled RenderProfile frame',
  'WORLD normal GPU capture request':'explicit Alt+Ctrl+Shift+F12 request',
@@ -255,6 +258,15 @@ def conditions(s,pos):
             else:depth-=1
     return out
 def indirect_gate(file,source,position,fmt):
+    if file=='renderer.cpp' and fmt.startswith('logf(format,args...);});'):
+        site='#if !defined(_WIN64)\n            modelPackets.report(frame,[](const char* format,auto... args){'
+        if source[:position].endswith(site):
+            trial=fp.src('model_packet_trial.h').read_text()
+            return (source[:position].split('#ifdef NORTHLIGHT_PROFILE_BUILD\n')[-1].startswith('        if(diagnostics())crowdVisibility.poll(')
+                    and 'std::getenv("NORTHLIGHT_MODEL_PACKET")' in trial
+                    and 'if(!mode||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Off;' in trial
+                    and 'const Mode mode=requested();' in trial
+                    and 'if(mode==Off)return;\n        log("M2_PACKET frame=' in trial)
     if file=='renderer.cpp' and fmt.startswith('VULKAN_SPELLTRACE frame='):
         patch=(fp.SCRIPTS/'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
         # Both initial configuration and live updates close the trace when diagnostics are off.
@@ -347,7 +359,22 @@ def cpu_scopes_sampled(source):
     return True
 
 contact=fp.src('contact_ao_pass.h').read_text()
+pose_handoff=fp.src('pose_bounds_handoff.h').read_text()
+page_trial=fp.src('m2_shadow_page.h').read_text()
 checks={
+ 'M2 batch reporting requires a private profiling run and an explicit mode':
+   'std::getenv("NORTHLIGHT_M2_PAGES")' in page_trial
+   and 'if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Mode::Off;' in page_trial
+   and w.count('logf("M2_PAGE frame=')==1
+   and 'if(mode!=NorthlightM2Pages::Mode::Off)' in
+       w[w.index('void reportPoseTrial('):w.index('logf("M2_PAGE frame=')],
+ 'M2 pose logging requires a private profiling run and an explicit mode':
+   '#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)\nenum class PoseTrial' in pose_handoff
+   and 'std::getenv("NORTHLIGHT_M2_POSE")' in pose_handoff
+   and 'if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return PoseTrial::Off;' in pose_handoff
+   and w.count('logf("M2_POSE frame=')==1
+   and 'if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;' in
+       w[w.index('void reportPoseTrial('):w.index('logf("M2_POSE frame=')],
  'Vulkan sampling flags follow the diagnostic and profile settings':
    'const bool diagnostic=quality.diagnostics!=0;' in r and 'session.diagnostics=diagnostic;' in r
    and 'const bool profile=NorthlightQuality::renderProfile(quality);' in r and 'session.profile=profile;' in r,

@@ -3,6 +3,7 @@
 #include "../shadows/shadow_cascades.h"
 #include "static_sun_rejection.h"
 #include "vklayer_logic.h"
+#include <array>
 #include <atomic>
 #include <future>
 #include <limits>
@@ -19,6 +20,9 @@ inline constexpr float CoverageRadius=160.f;
 struct Location {
     std::string map;
     NorthlightGI::Vec3 eye;
+    bool sameCell(const Location& next)const{
+        return !map.empty()&&map==next.map&&eye.x==next.eye.x&&eye.y==next.eye.y&&eye.z==next.eye.z;
+    }
     bool covers(const Location& next)const{
         const auto delta=next.eye-eye;
         return !map.empty()&&map==next.map&&nlvk::StaticMirrorRange::covers(dot(delta,delta));
@@ -30,6 +34,10 @@ struct Location {
     }
 };
 
+// Six consecutive triangle lists share one vertex table. An empty span
+// still clears its cube face when the slot is assigned to a new light.
+using CubeOffsets=std::array<uint32_t,7>;
+
 struct Arena {
     Location location;
     std::vector<uint32_t> words;
@@ -37,7 +45,8 @@ struct Arena {
     // Far-caster builds only: the crop half-width, and for terrain the loaded reach, the ground under the eye
     // (NaN: unknown), the flight reach that ground implies, and whether the arena budget refused an extended reach.
     float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f;
-    bool overBudget=false;
+    bool overBudget=false,reuseBase=false;
+    CubeOffsets cubeOffsets{};
 };
 
 struct DeviceArena {
@@ -52,6 +61,7 @@ struct DeviceArena {
     VkDescriptorSet set=VK_NULL_HANDLE;
     VkDeviceSize bytes=0;
     uint32_t faceCount=0;
+    CubeOffsets cubeOffsets{};
 
     ~DeviceArena(){
         if(pool)destroyPool(device,pool,nullptr);

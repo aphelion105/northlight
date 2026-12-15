@@ -16,7 +16,12 @@ renderer = source_text(fp.src('renderer.cpp'))
 world = fp.src('world_renderer.h').read_text()
 assert renderer.count('auto draw=[&]{return submitGameDraw(') == 4
 submission = renderer[renderer.index('    template<class Draw> HRESULT submitGameDraw('):renderer.index('    // 0.3.187: the four draw entry points')]
-assert submission.index('effectCoverageDraw(') < submission.index('auroraNativeDraw(') < submission.index('nativeLocalSubmit(')
+direct, regular = submission.split('return hdrDraw([&]{', 1)
+assert regular.index('effectCoverageDraw(') < regular.index('auroraNativeDraw(') < regular.index('nativeLocalSubmit(')
+layer, opaque = direct.split('if(ordered&&hybridNormalDraw&&hybridNormalDraw->ordinary', 1)
+assert layer.index('submitPlainLayer()') < layer.index('effectCoverageDraw(') < layer.index('nativeLocalSubmit(final)')
+assert opaque.index('prechecked,false)||ordinaryActor()') < opaque.index('effectCoverage.endBatch()') < opaque.index('nativeLocalSubmit(')
+assert opaque.count('nativeLocalSubmit(') == layer.count('nativeLocalSubmit(') == 1
 assert 'autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel())' in renderer
 assert 'owner.effectCoverageDraw([&]{return args.submit(device);},true)' in renderer
 assert 'void spellSync(){effectCoverage.endBatch();' in renderer

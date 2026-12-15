@@ -22,6 +22,7 @@ public:
     static constexpr UINT InstanceBytes=84*sizeof(float);
 
     IDirect3DVertexBuffer9* buffer()const{return ids_;}
+    IDirect3DVertexShader9* shader()const{return shader_;}
     bool unsupported()const{return unsupported_;}
     std::uint64_t retryIn(std::uint64_t frame)const{return retryFrame_>frame?retryFrame_-frame:0;}
     bool canAttempt(std::uint64_t frame)const{return !unsupported_&&frame>=retryFrame_;}

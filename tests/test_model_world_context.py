@@ -31,6 +31,8 @@ def method(file, signature):
 MODEL = method('src/world/world_renderer.h', 'bool modelContext(')
 MENU = method('src/world/world_renderer.h', 'bool menuContext(')
 BEFORE = method('src/proxy/renderer.cpp', 'void beforeDraw(')
+ORDINARY = method('src/proxy/renderer.cpp', 'bool ordinaryActor(')
+MATERIAL = method('src/water/auto_bump_renderer.h', 'bool ordinaryModel(')
 TERRAIN_DEPTH = method('src/proxy/renderer.cpp', 'void beginTerrainDepth(')
 PROJECTION = method('src/proxy/renderer.cpp', 'bool readProjection(')
 assert 'metadata.fog=NorthlightSpellFog::vsFogProven' in (ROOT / 'src/world/world_renderer.h').read_text()
@@ -47,6 +49,7 @@ HARNESS = r'''
 #include "world_camera.h"
 #include "wmo_context.h"
 #include "world_draw_domain.h"
+#include "backend_policy.h"
 #include "draw_world_state.h"
 #include "frame_requirements.h"
 #include "ui_boundary.h"
@@ -149,7 +152,8 @@ struct Device {
     bool hdrBackTarget(){return backTarget;}
     unsigned terrainDraws=0,projectionRejects=0,earlyResolveUndone=0,earlyResolveUndoneTotal=0,uiDraws=0,uiAfterTerrain=0,frame=0,drawCalls=0,binds=0,allocations=0;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0,terrainSubmitAttempts=0;
-    void submitSceneBeforeEffects(bool afterTerrain){assert(afterTerrain);++terrainSubmitAttempts;}
+    enum class SceneBoundary {Terrain,Depth,Lighting};
+    void submitSceneBeforeEffects(SceneBoundary stage){assert(stage==SceneBoundary::Terrain);++terrainSubmitAttempts;}
     float nearZ=0,farZ=0,scaleX=0,scaleY=0,fogForward=1,worldMinDepth=0,worldMaxDepth=.94f;
     struct Early{bool earlyCaptured=false;void undo(){}}earlyDepth;
     std::map<IDirect3DPixelShader9*,int> psTags;
@@ -170,8 +174,57 @@ __PROJECTION__
 __TERRAIN_DEPTH__
 __BEFORE__
 };
+struct OpaqueTest : Device {
+    using Kind=NorthlightBackend::Kind;
+    Kind selectedBackend=Kind::Native;
+    bool streamStats=true,indexedPairGate=false,particlePairGate=false,hdrSkyReplaying=false,hdrUiPhase=false;
+    bool auroraDrawProven=false,questMarkerDraw=false,spellTraceFrame=false,failed=false,enabled=true;
+    bool nativeLocalDomain=true,debugMode=false,diagnostic=false;
+    bool diagnostics()const{return diagnostic;}
+    struct Gate {bool on=false;bool ready()const{return on;}bool active()const{return on;}} skyPlanet,effectCoverage;
+    struct Draw {struct {IDirect3DVertexShader9* p=nullptr;} shader;} draw,*hybridNormalDraw=&draw;
+    struct Mirror {
+        bool valid=true,vertexShaderKnown=true,renderStateKnown[256]={};
+        unsigned renderStates[256]={},targetWrites=0;
+        IDirect3DVertexShader9* vertexShader=nullptr;
+        bool active()const{return valid;}
+    } mirrorState;
+    struct Material {
+        struct Program {unsigned kind=4;};
+        std::map<IDirect3DVertexShader9*,Program> vertices;
+        unsigned modes[4]={0,0,0,1};
+        struct {bool on=false;bool shared()const{return on;}} parallax;
+        struct {bool on=false;bool prepared()const{return on;}} displacement;
+        bool pending=false,singleSampleBatch=false,drawDeferred=false;
+        std::set<int> deferred;
+        bool nativeMaterialPending()const{return pending;}
+        __MATERIAL__
+    } material,*autoBump=&material;
+    __ORDINARY__
+    void check(IDirect3DVertexShader9* vs){
+        terrain=projectionValid=true;draw.shader.p=mirrorState.vertexShader=vs;
+        mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]=mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]=true;
+        mirrorState.renderStates[D3DRS_ZWRITEENABLE]=1;
+        assert(!ordinaryActor());material.vertices[vs]={};assert(ordinaryActor());
+        for(bool* gate:{&streamStats,&mirrorState.valid,&mirrorState.vertexShaderKnown,&vc.skinned,&nativeLocalDomain,
+                       &mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE],&mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE],
+                       &hdr.active,&questMarkerDraw,&effectCoverage.on,&diagnostic,&indexedPairGate,&particlePairGate,
+                       &material.pending,&material.displacement.on,&material.parallax.on}){
+            *gate=!*gate;assert(!ordinaryActor());*gate=!*gate;
+        }
+        for(auto kind:{Kind::Invalid,Kind::Legacy}){selectedBackend=kind;assert(!ordinaryActor());}
+        for(auto kind:{Kind::Dxvk,Kind::Dxvk2,Kind::Native}){selectedBackend=kind;assert(ordinaryActor());}
+        mirrorState.vertexShader=nullptr;assert(!ordinaryActor());mirrorState.vertexShader=vs;
+        mirrorState.renderStates[D3DRS_ZWRITEENABLE]=0;assert(!ordinaryActor());mirrorState.renderStates[D3DRS_ZWRITEENABLE]=1;
+        mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]=1;assert(!ordinaryActor());mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]=0;
+        material.modes[3]=2;assert(!ordinaryActor());material.modes[3]=1;
+        material.singleSampleBatch=true;material.deferred.insert(1);assert(!ordinaryActor());
+        material.drawDeferred=true;assert(ordinaryActor());
+    }
+};
 int main(){
     auto* shader=reinterpret_cast<IDirect3DVertexShader9*>(1);unsigned cases=0;
+    OpaqueTest{}.check(shader);
     for(float a:{0.f,.01f,.1f,1.f,3.f}){
         angle=a;Device p;p.world->captureShaders[shader]={};p.beforeDraw(shader);
         assert(p.terrain&&p.projectionValid&&p.world->hasContext()&&p.binds==1&&p.allocations==1);
@@ -322,6 +375,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='model-context-', dir=fp.output_dir()) as tmp:
         source = Path(tmp) / 'test.cpp'
         source.write_text(HARNESS.replace('__MODEL__', MODEL).replace('__MENU__', MENU).replace('__BEFORE__', BEFORE)
+                          .replace('__ORDINARY__', ORDINARY).replace('__MATERIAL__', MATERIAL)
                           .replace('__PROJECTION__', PROJECTION).replace('__TERRAIN_DEPTH__', TERRAIN_DEPTH))
         binary = Path(tmp) / ('test.exe' if os.name == 'nt' else 'test')
         subprocess.run([*compiler, '-std=c++17', '-O2', '-UNDEBUG', *includes, str(source), '-luser32', '-o', str(binary)], check=True)

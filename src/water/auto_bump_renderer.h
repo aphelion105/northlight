@@ -39,8 +39,9 @@ class NorthlightAutoBump {
     NorthlightAutoNormalCache& normals;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
     MaterialRefusalProfile refusalProfile;
+    ModelAdmissionTrial admissionTrial;
 #endif
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
     bool earlyModelRefusal=false;
     unsigned skippedModelRefusals=0;
 #endif
@@ -812,6 +813,60 @@ public:
             logf("MATERIAL_MEMORY_POLICY episode=%u critical=%u replayLimitMiB=%zu packetLimit=%u packetMiB=%zu",unsigned(episode),unsigned(critical),deferredGPU.limit()>>20,packets,bytes>>20);}
     }
     bool geometryPrepared()const{return displacement.prepared();}
+    bool crowdCameraOnly()const{return modes[3]<=1;}
+#if defined(_WIN32)
+    bool modelMapUnavailable(const Vertex& v,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror* mirror){
+        if(v.kind!=4||modes[3]!=1||modelMinPixels||!v.patched||!geometry.draw.indexed||
+           width!=sceneColor.desc.Width||heightPixels!=sceneColor.desc.Height||!captureNeeded(4))return false;
+        auto* diffuse=mirror->heldSceneDiffuse(sceneColor.owner,width,heightPixels);
+        return diffuse&&mirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&mirror->renderStates[D3DRS_ZWRITEENABLE]&&
+            normals.cannotAdmit(diffuse,true);
+    }
+#ifndef NORTHLIGHT_REPLAY_STAND
+    // A read-only depth pass can still prepare displacement on an overlay.
+    // Leave missing shaders to recoverVertex if the registry overflowed.
+    bool readOnlyMaterialEmpty(IDirect3DVertexShader9* vs)const{
+        if(!active())return true;
+        const auto v=vertices.find(vs);
+        if(v==vertices.end())return !vertexOverflow;
+        return v->second.kind!=1&&(v->second.kind!=4||modes[3]!=3);
+    }
+    bool normalOnlyCaptureEmpty(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror& mirror){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(admissionTrial.mode!=ModelAdmissionTrial::Off)return false;
+#endif
+        if(!active()||!drawStateSource||drawStateSource->constantMirror()!=&mirror)return false;
+        const auto v=vertices.find(vs);
+        if(v==vertices.end()||!modelMapUnavailable(v->second,geometry,&mirror))return false;
+        // A refused normal-only material has no geometry of its own to draw.
+        // With the live indexed binding, world replay and the normal fallback
+        // can read the draw directly. Leave pose and palette work to consumers
+        // that survive admission instead of preparing a speculative handoff.
+        if(mirror.declaration&&mirror.indices&&mirror.streams[0].buffer&&
+           mirror.knownIndexedStreamZero(vs,mirror.declaration)&&displacement.skinned(vs))return true;
+        return displacement.rangeCannotPublish(vs,geometry,&mirror,true);
+    }
+#endif
+#endif
+#ifndef NORTHLIGHT_REPLAY_STAND
+    bool plainLayer(IDirect3DVertexShader9* original)const{
+        if(parallax.shared()||displacement.prepared()||nativeMaterialPending()||
+           (singleSampleBatch&&!deferred.empty()&&!drawDeferred))return false;
+        const auto v=vertices.find(original);
+        if(v==vertices.end())return false;
+        // Wall POM requires material 3, 5 or 6. All three require depth writes.
+        return (v->second.kind==2&&v->second.patched)||
+            (v->second.kind==4&&modes[3]==1);
+    }
+    bool ordinaryModel(IDirect3DVertexShader9* original)const{
+        // The current admission saw a compiled normal-only model. Its
+        // geometry and native shader are unchanged. Keep replay ordering.
+        const auto v=vertices.find(original);
+        return v!=vertices.end()&&v->second.kind==4&&modes[3]==1&&!parallax.shared()&&
+               !displacement.prepared()&&!nativeMaterialPending()&&
+               (!singleSampleBatch||deferred.empty()||drawDeferred);
+    }
+#endif
     unsigned geometryPrimitives()const{return displacement.preparedPrimitives();}
     bool geometryHeightGPU()const{return displacement.preparedHeightGPU();}
     void allowNativeM2Fusion(bool allow,IDirect3DSurface9* worldDepth,float nearZ,bool warmup=false){allowFusedM2=allow;fusedM2Warmup=warmup;fusedM2WorldDepth=worldDepth;fusedM2Near=nearZ;}
@@ -821,7 +876,7 @@ public:
         const bool deltas=flag&&std::strcmp(flag,"2")==0;
         allowMaterialRuns=sizeof(void*)==8&&retain&&flag&&(deltas||std::strcmp(flag,"1")==0);
         allowSamplerDeltas=allowMaterialRuns&&deltas;
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
         const auto* early=std::getenv("NORTHLIGHT_M2_EARLY_NORMAL_REFUSAL");
         earlyModelRefusal=early&&std::strcmp(early,"1")==0;
 #endif
@@ -908,12 +963,14 @@ public:
                 r.drains[R::Audit],r.drains[R::Invalidated],materialClaims19,materialClaims29,r.longest,
                 r.movedBank,r.changedValues,r.changedOriginal,r.changedSampler,r.samplerTransitions,r.transitionWrites,materialProfileQpc());
         }
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
         if(earlyModelRefusal&&frames%31==7)
             logf("MATERIAL_REFUSAL_EARLY frame=%u skipped=%u qpc=%lld",frames,skippedModelRefusals,materialProfileQpc());
 #endif
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
         refusalProfile.finish(frames);
+        if(admissionTrial.mode!=ModelAdmissionTrial::Off&&drawStateSource)
+            admissionTrial.finish(drawStateSource->constantMirror()->gate.frame.load(std::memory_order_relaxed));
 #endif
         drop(sceneColor.owner);drop(sceneDepth.owner);
         deferredDiscarded+=unsigned(deferred.size());clearDeferred();
@@ -1056,6 +1113,25 @@ public:
         P::Scope timing(profile,P::Admission,profileTag);if(profile)profile->count(P::Candidates);
         float nearestDepth=0,farthestDepth=INFINITY;bool rangeAttempted=false;
         const auto* sourceMirror=drawStateSource?drawStateSource->constantMirror():nullptr;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+        ModelAdmissionTrial::Check admissionCheck{nullptr,materialAttempt,source};
+        // A compiled normal-only model with no remaining source handoff
+        // cannot contribute once a stable map miss is guaranteed. Decide
+        // before gathering seven raster states, the pixel pair and range.
+        if(sourceMirror&&admissionTrial.mode!=ModelAdmissionTrial::Off&&
+           (admissionTrial.mode==ModelAdmissionTrial::Verify||
+            admissionTrial.active(sourceMirror->gate.frame.load(std::memory_order_relaxed)))&&
+           geometry&&!userMemory&&modelMapUnavailable(v->second,*geometry,sourceMirror)&&
+           displacement.rangeCannotPublish(original,*geometry,sourceMirror,true)){
+            ++admissionTrial.proposed;
+            if(admissionTrial.mode==ModelAdmissionTrial::Verify)admissionCheck.trial=&admissionTrial;
+            else{
+                ++admissionTrial.skipped;materialAttempt.result=P::NormalRefused;
+                if(profile)profile->count(P::EarlyNormalRefused);
+                return;
+            }
+        }
+#endif
         NorthlightAutoDisplacement::CaptureSource geometrySource;
         const auto handoff=[&]{
             if(source&&geometrySource.mesh&&geometrySource.declaration){source->setGeometry(geometrySource.mesh,geometrySource.declaration);source->pose=geometrySource.pose;source->bank=geometrySource.bank;}
@@ -1111,7 +1187,7 @@ public:
         const auto readMapRefusal=[&](IDirect3DBaseTexture9*& diffuse){
             return domain==4&&!geometryMode&&drawStateSource&&drawStateSource->peekTexture(0,diffuse);
         };
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
         const auto noRangeHandoff=[&]{
             return !source||!geometry||displacement.rangeCannotPublish(original,*geometry,sourceMirror);
         };

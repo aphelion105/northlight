@@ -246,7 +246,10 @@ Working:
   pipeline creation (it fails closed and logs `TERRAINSHADOW`). The blob decal filter
   (`BlobShadows`, `BlobShadowStrength`) recognises the decal by decoding BC1/2/3 blocks on the host
   and fades it with a fragment variant. Regional reach comes from `terrain_radius` in
-  `shadow-range-profiles.ini`, with terrain casters in their own 64 MiB arena and growth in flight.
+  `shadow-range-profiles.ini`. Terrain has its own raster arena, capped at 192 MiB
+  and subject to the device storage-buffer limit. The terrain and far-model
+  regions grow in flight. If a larger region exceeds the geometry or arena
+  limit, the layer retries at the base reach.
   Only the sun casts: moon shadows are deferred to the Sky family, and the sun-elevation cut-off
   (`lightDirection.z > .15`) is kept. The layer draws only while the client's own shadow quality is 0 on a verified,
   readable build. Otherwise the layer logs `STATICSUN native owned=0`. Set `WorldShadows = 0` to disable both.
@@ -367,8 +370,12 @@ Working:
   `PointShadows = 1` (`PointShadowLimit`, `PointShadowDistance`, `PointShadowRefreshMs`,
   `PointShadowFacesPerFrame` and `ShadowRefreshCpuMs` bound it). The layer schedules
   D3D9's shared point-shadow refresh and draws 256x256 cube faces (R32F plus depth, 6 per
-  light) from the static caster mirror with D3D9's `LocalShadowVS/PS`; each shadowed light
-  then gets its own `LocalLighting*` pass in the half-resolution local-lighting buffer.
+  light) with D3D9's `LocalShadowVS/PS`. A worker builds six lists over one
+  vertex table using the same guarded sphere and face planes as the D3D9
+  static shadow cache. Each face can draw up to 16,384 triangles. The full
+  cube shares an 8 MiB geometry budget. Empty faces still clear to full
+  visibility. Each shadowed light gets its own `LocalLighting*` pass in the
+  half-resolution local-lighting buffer.
   Skinned and rigid actors cast no lamp shadows, and static casters have no alpha test.
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
   same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does.
@@ -388,6 +395,27 @@ The [Vulkan parity tracker](x64-vulkan-parity.md) records remaining effects
 and gameplay coverage. Players set effects in `northlight-quality.ini`, `northlight-renderer.ini` and
 `water.ini`, or in game with Ctrl+Shift+F11. `northlight\debug.ini` holds
 diagnostics only (see "Settings").
+
+## Crowds and texture uploads
+
+Direct and indirect actor replay share the current pass's validated
+records. A failed view or descriptor check cannot reuse another draw's
+pose. The layer retains the game's skinning, alpha tests and shadow ranges.
+
+Directional depth can reuse a resident reflection scene. Otherwise a
+worker builds an indexed position and UV buffer with one coverage bit per
+texel for alpha-tested materials. Near, far and terrain use the same
+projection. The point pass requests just the cropped geometry and keeps
+its own triangle, byte and complete-tile limits. Reflection rays still use
+the full tree, normals and colour textures. The depth buffers never supply
+a reflection. Watch for `STATICSUN near cache ready`, `far cache ready` and
+`CATALOGUEPOINTSHADOW caster cache` in the layer log.
+
+Outside menus, an eight-byte sample of an uploaded mip can rule out a
+backdrop. A positive sample still requires the complete canonical hash,
+format, dimensions and an unambiguous scene. Menu diagnostics and mist
+recognition retain full identification. D3D11 shares the row layout and
+hash code. Rebuild the sample filter with the menu catalog generator.
 
 ## Tests
 

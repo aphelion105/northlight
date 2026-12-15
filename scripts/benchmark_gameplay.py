@@ -54,21 +54,25 @@ CASES = {
     'x86-dxvk': ('Wow.exe', '', 'GxWindowClassD3d'),
     'x86-native': ('Wow.exe', '', 'GxWindowClassD3d'),
     'x86-native-hdr': ('Wow.exe', '', 'GxWindowClassD3d'),
+    'x64-native': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
     'x64-dxvk': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
     'native-d3d9ex': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-d3d9ex-hdr': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-vulkan': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
     'native-vulkan-hdr': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
 }
-NATIVE_PROXY_CASES = frozenset({'x86-native', 'x86-native-hdr'})
+NATIVE_PROXY_CASES = frozenset({'x86-native', 'x86-native-hdr', 'x64-native'})
 PROXY_CASES = NATIVE_PROXY_CASES | {'x86-dxvk', 'x64-dxvk'}
 NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
+PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
+PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
 GAME_SCREENSHOT_CASES = frozenset({'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
                  'shadow-range-profiles.ini', 'water-core.dll', 'water.ini', 'water-host.ini')
-LOGS = (live.LOG, 'water-core.log', 'Logs/gx.log', 'Logs/d3d11.log', 'ReShade.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log', 'Logs/Extensions.log',
+PRESENT_TRACE = 'northlight-present.log'
+LOGS = (live.LOG, PRESENT_TRACE, 'water-core.log', 'Logs/gx.log', 'Logs/d3d11.log', 'ReShade.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log', 'Logs/Extensions.log',
         'Logs/DevLua.log', 'northlight/northlight-vklayer.log', 'Wow_d3d9.log', 'WowClient64_d3d9.log')
 
 
@@ -130,6 +134,397 @@ def read_timing(events, scene):
     elif turn:
         raise ValueError('A stationary scene reported a rotation')
     return report, frames
+
+
+def crowd_frame_luma(source):
+    """Sample one pixel per 8x8 tile in each stationary Dalaran frame."""
+    pitch = 1920 * 4
+    for _ in range(310):
+        frame = source.read(pitch * 1080)
+        if len(frame) != pitch * 1080:
+            raise ValueError('Truncated crowd video')
+        grid = b''.join(frame[y * pitch:(y + 1) * pitch] for y in range(4, 1080, 8))
+        yield bytes((77 * r + 150 * g + 29 * b) >> 8
+                    for b, g, r in zip(grid[16::32], grid[17::32], grid[18::32]))
+
+
+def crowd_video_transients(luma, first):
+    """Flag large one-frame flashes while allowing ordinary character movement."""
+    before = current = None
+    peak, flagged = 0, []
+    for index, after in enumerate(luma):
+        if before is not None:
+            count = sum(abs(a - c) < 12 and abs(a - b) >= 40 and abs(b - c) >= 40
+                        for a, b, c in zip(before, current, after))
+            peak = max(peak, count)
+            if count * 20 >= len(current):
+                flagged.append(first + index - 1)
+        before, current = current, after
+    if flagged:
+        raise ValueError(f'Large single-frame crowd changes at renderer frames {flagged}')
+    return peak
+
+
+def crowd_video_report(lines, output):
+    """Match the raw capture to exact renderer frame numbers, including warmup."""
+    rows = [line for line in lines if line.startswith('CROWD_VIDEO ')]
+    if len(rows) != 1 or not rows[0].startswith('CROWD_VIDEO first='):
+        raise ValueError('Missing or incomplete crowd video')
+    data = dict(part.split('=', 1) for part in rows[0].split()[1:])
+    first, last = int(data['first']), int(data['last'])
+    video = output / 'crowd-1920x1080.bgra'
+    if (last - first + 1 != 310 or data['count'] != '310' or data['width'] != '1920' or
+            data['height'] != '1080' or not video.is_file() or video.stat().st_size != 310 * 1920 * 1080 * 4):
+        raise ValueError('Invalid crowd frame sequence or video size')
+    with video.open('rb') as source:
+        peak = crowd_video_transients(crowd_frame_luma(source), first)
+    return {'file': video.name, 'format': 'bgra', 'width': 1920, 'height': 1080, 'frames': 310,
+            'peak_transient_samples': peak, 'samples_per_frame': 240 * 135,
+            'first_frame': first, 'last_frame': last, 'fps_eligible': False}
+
+
+def crowd_entry_report(lines, timing, mode):
+    """Report entry proposals separately from excluded native submissions."""
+    totals, tested, seen = Counter(), {}, {}
+    for line in lines:
+        if not line.startswith(('CROWD_ENTRY ', 'CROWD_AUDIT ')):
+            continue
+        try:
+            row = {key: int(value) for key, value in (part.split('=', 1) for part in line.split()[1:])}
+            frame = row.pop('frame')
+            audit = line.startswith('CROWD_AUDIT ')
+            keys = ('expected', 'verified', 'visible', 'unknown', 'errors') if audit else (
+                'eligible', 'queries', 'issued', 'ready', 'hidden', 'bounded', 'candidates', 'skipped', 'retained', 'errors')
+            values = {key: row[key] for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing crowd entry counters') from error
+        if min(values.values()) < 0 or values['errors']:
+            raise ValueError(f'Invalid crowd entry counters at frame {frame}')
+        if audit:
+            if (mode != 'verify' or values['visible'] or values['unknown'] or
+                    values['expected'] != values['verified']):
+                raise ValueError(f'Unsafe crowd entry decision at frame {frame}')
+        elif (not values['retained'] <= values['skipped'] <= values['candidates'] <= values['hidden']
+              <= values['ready'] <= values['issued'] <= 8 * values['queries'] or
+              values['queries'] > values['issued'] or values['candidates'] > values['bounded'] or
+              values['bounded'] > values['eligible'] or
+              values['skipped'] != (values['candidates'] if mode == 'cull' else 0)):
+            raise ValueError(f'Inconsistent crowd entry counters at frame {frame}')
+        if not timing['first_present'] <= frame <= timing['last_present']:
+            continue
+        frames = tested if audit else seen
+        if frame in frames:
+            raise ValueError('Duplicate crowd entry frame')
+        frames[frame] = values['expected' if audit else 'candidates']
+        totals.update(values)
+    if mode == 'verify' and tested != {frame: n for frame, n in seen.items() if n and frame % 13 == 3}:
+        raise ValueError('Missing or incomplete crowd entry audit')
+    if not totals['candidates'] or (mode == 'verify' and not totals['verified']):
+        raise ValueError('No crowd entry coverage in the timed window')
+    return {'mode': mode, 'frames': len(seen), 'audit_frames': len(tested),
+            'total': dict(totals), 'skipped_fraction': totals['skipped'] / totals['eligible']}
+
+
+def model_packet_report(lines, timing, mode):
+    """Require one ordinary local-light submission per eligible game draw."""
+    first, last = timing['first_present'], timing['last_present']
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    seen, totals = set(), Counter()
+    for line in lines:
+        if not line.startswith('M2_PACKET '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in ('proposed', 'verified', 'direct', 'conflicts')}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete opaque model counters') from error
+        if counts['conflicts'] or min(counts.values()) < 0:
+            raise ValueError(f'Unsafe opaque model submission at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'submit' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or
+                counts['verified'] != (counts['proposed'] if mode == 'verify' else 0) or
+                counts['direct'] != (counts['proposed'] if active else 0) or
+                (not active and mode != 'verify' and counts['proposed'])):
+            raise ValueError(f'Inconsistent opaque model counters at frame {frame}')
+        seen.add(frame)
+        totals.update(counts)
+        totals['active_frames'] += active
+    if len(seen) != last - first + 1 or not totals['proposed']:
+        raise ValueError('Incomplete opaque model coverage')
+    return {'mode': mode, 'frames': len(seen), 'total': dict(totals)}
+
+
+def m2_admission_pairs(intervals, candidate='skip'):
+    """Use complete 32-frame pairs. Discard three transition intervals per arm."""
+    data = dict(intervals)
+    if not data or len(data) != len(intervals):
+        raise ValueError('Missing or duplicate M2 intervals')
+    pairs = []
+    for frame in range((min(data) + 31) // 32 * 32, max(data) - 30, 32):
+        block = [data.get(i, 0) for i in range(frame, frame + 32)]
+        if any(not math.isfinite(ms) or ms <= 0 for ms in block):
+            raise ValueError('Incomplete M2 timing pair')
+        pairs.append((mean(block[3:16]), mean(block[19:32])))
+    if not pairs:
+        raise ValueError('No complete M2 timing pairs')
+    return {'pairs': len(pairs), 'intervals_per_arm': len(pairs) * 13,
+            'control_ms': mean(a for a, _ in pairs), candidate + '_ms': mean(b for _, b in pairs),
+            candidate + '_wins': sum(b < a for a, b in pairs)}
+
+
+def m2_pose_report(lines, timing, mode):
+    """Keep unknown reference bounds distinct from bit-exact comparisons."""
+    first, last = timing['first_present'], timing['last_present']
+    totals, seen = Counter(), set()
+    keys = ('offered', 'compared', 'unknown', 'conflicts', 'reused', 'failed')
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    for line in lines:
+        if not line.startswith('M2_POSE '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in keys}
+            counts['recovered'] = int(row.get('recovered', 0))
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete pose counters') from error
+        if (counts['conflicts'] or counts['failed'] or min(counts.values()) < 0 or
+                counts['recovered'] > counts['compared']):
+            raise ValueError(f'Unsafe pose reuse at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'reuse' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or
+                counts['reused'] != (counts['offered'] if active else 0) or
+                counts['compared'] + counts['unknown'] != (counts['offered'] if mode == 'verify' else 0) or
+                (not active and mode != 'verify' and counts['offered'])):
+            raise ValueError(f'Inconsistent pose reuse at frame {frame}')
+        seen.add(frame)
+        totals.update(counts)
+        totals['active_frames'] += active
+    if (len(seen) != last - first + 1 or not totals['compared' if mode == 'verify' else 'reused'] or
+            (mode == 'rotate' and totals['active_frames'] == len(seen))):
+        raise ValueError('Incomplete pose window')
+    return {'mode': mode, 'frames': len(seen), 'total': dict(totals)}
+
+
+def m2_page_report(lines, timing, mode):
+    """Track physical shadow draws, including the regular batching path."""
+    first, last = timing['first_present'], timing['last_present']
+    keys = ('packets', 'draws', 'planned', 'verified', 'batched', 'pages', 'hits', 'uploads', 'errors', 'weighted')
+    controls, trials, seen = Counter(), Counter(), set()
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    for line in lines:
+        if not line.startswith('M2_PAGE '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete M2 page counters') from error
+        if counts['errors'] or min(counts.values()) < 0:
+            raise ValueError(f'Invalid M2 page at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'batch' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or counts['draws'] > counts['packets'] or
+                counts['planned'] > counts['packets'] or counts['batched'] > counts['planned'] or
+                counts['weighted'] > counts['planned'] or
+                counts['verified'] != (counts['planned'] if mode == 'verify' else 0) or
+                not active and (counts['batched'] or counts['hits'] or counts['uploads']) or
+                counts['pages'] * 2 > counts['batched'] or counts['pages'] * 16 < counts['batched'] or
+                counts['hits'] > counts['pages'] or counts['pages'] > counts['draws']):
+            raise ValueError(f'Inconsistent M2 page counters at frame {frame}')
+        seen.add(frame)
+        arm = trials if active else controls
+        arm.update(counts)
+        arm['frames'] += 1
+    if (len(seen) != last - first + 1 or
+            not (controls['verified'] if mode == 'verify' else trials['batched']) or
+            (mode == 'rotate' and not controls['packets'])):
+        raise ValueError('Incomplete M2 page window')
+    return {'mode': mode, 'frames': len(seen), 'control': dict(controls), 'trial': dict(trials)}
+
+
+def m2_admission_report(lines, timing, mode):
+    """Audit the normal-map gate against full material exits and handoffs."""
+    first, last = timing['first_present'], timing['last_present']
+    totals, seen = Counter(), set()
+    keys = ('proposed', 'skipped', 'refused', 'other', 'conflicts')
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    for line in lines:
+        if not line.startswith('M2_ADMISSION '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete M2 admission counters') from error
+        if counts['conflicts'] or min(counts.values()) < 0:
+            raise ValueError(f'Unsafe M2 admission at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'skip' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or
+                counts['skipped'] != (counts['proposed'] if active else 0) or
+                counts['refused'] + counts['other'] != (counts['proposed'] if mode == 'verify' else 0)):
+            raise ValueError(f'Inconsistent M2 admission at frame {frame}')
+        seen.add(frame)
+        totals.update(counts)
+        totals['active_frames'] += active
+    if (len(seen) != last - first + 1 or not totals['proposed'] or
+            (mode == 'verify' and not totals['refused']) or
+            (mode == 'rotate' and totals['active_frames'] == len(seen))):
+        raise ValueError('Incomplete M2 admission window')
+    return {'mode': mode, 'frames': len(seen), 'total': dict(totals)}
+
+
+def crowd_plan_report(lines, timing):
+    """Match worker results to the same frame's logical queries and retained casters."""
+    entries, plans, totals = {}, {}, Counter()
+    for line in lines:
+        if not line.startswith(('CROWD_ENTRY ', 'CROWD_PLAN ')):
+            continue
+        is_plan = line.startswith('CROWD_PLAN ')
+        keys = ('batches', 'sharedRoots', 'removedRects', 'poseTransfers', 'seededBounds') if is_plan else (
+            'issued', 'queries', 'retained')
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame = int(row['frame'])
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            values = {key: int(row[key]) for key in keys}
+            edge = ('projected', 'edgeBoxes', 'edgeHits')
+            if is_plan and any(key in row for key in edge):
+                values.update({key: int(row[key]) for key in edge})
+                if not values['edgeHits'] <= values['edgeBoxes'] <= values['projected']:
+                    raise ValueError('Inconsistent edge coverage')
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing or inconsistent crowd plan counters') from error
+        target = plans if is_plan else entries
+        if frame in target or min(values.values()) < 0:
+            raise ValueError(f'Invalid crowd plan counters at frame {frame}')
+        target[frame] = values
+    if entries.keys() != plans.keys():
+        raise ValueError('Unmatched crowd plan frames')
+    for frame, plan in plans.items():
+        entry = entries[frame]
+        if (plan['batches'] > entry['queries'] or plan['poseTransfers'] > entry['retained'] or
+                max(plan['sharedRoots'], plan['removedRects']) > entry['issued'] - entry['queries'] or
+                (not plan['batches'] and (plan['sharedRoots'] or plan['removedRects']))):
+            raise ValueError(f'Inconsistent crowd plan counters at frame {frame}')
+        totals.update(plan)
+        totals['issued'] += entry['issued']
+    if not totals['batches']:
+        raise ValueError('No worker coverage in the timed window')
+    return {'frames': len(plans), 'total': dict(totals),
+            'removed_fraction': totals['removedRects'] / totals['issued']}
+
+
+def early_crowd_visibility(lines, timing, *, packed=False):
+    """Audit proposed camera skips against their actual GPU queries."""
+    seen, totals = set(), Counter()
+    keys = ('eligible', 'sampled', 'captured', 'bounded', 'projected', 'issued', 'ready',
+            'hidden', 'contained', 'candidates', 'verified', 'visible', 'unknown',
+            'errors', 'original', 'zero', 'projectedZero', 'queries', 'issueNs', 'checkNs', 'repeated')
+    prefix = 'CROWD_PACKED ' if packed else 'CROWD_EARLY '
+    for line in lines:
+        if not line.startswith(prefix):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame = int(row['frame'])
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            data = {key: int(row[key]) for key in keys}
+            data['deferred'] = int(row.get('deferred', 0))
+            data['deferredProposals'] = int(row.get('deferredProposals', 0))
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing early crowd counters') from error
+        if (frame in seen or min(data.values()) < 0 or data['captured'] > data['sampled'] or
+                data['deferredProposals'] > data['deferred'] or
+                data['original'] + data['deferred'] > data['sampled'] or
+                data['candidates'] + data['deferredProposals'] > min(data['hidden'], data['contained']) or
+                not data['queries'] <= data['issued'] <= data['queries'] * (8 if packed else 1) or
+                not data['projected'] <= data['bounded'] <= data['sampled'] <= data['eligible'] or
+                not data['candidates'] <= data['hidden'] <= data['ready'] <= data['issued'] or
+                not data['candidates'] <= data['contained'] <= min(data['issued'], data['projected']) or
+                not data['verified'] <= data['projectedZero'] <= data['zero'] <= data['original'] <= data['sampled'] or
+                data['projectedZero'] > data['projected']):
+            raise ValueError('Inconsistent early crowd counters')
+        if data['visible'] or data['errors'] or data['unknown'] or data['verified'] != data['candidates']:
+            raise ValueError(f'Unsafe or unverified early crowd decision at frame {frame}')
+        totals.update(data)
+        seen.add(frame)
+    if not totals['sampled'] or not totals['issued'] or not totals['original']:
+        raise ValueError('No early crowd query coverage in the timed window')
+    return {'sampled_frames': len(seen), 'total': dict(totals),
+            'mean_query_count': totals['queries'] / len(seen),
+            'mean_issue_ms': totals['issueNs'] / (1e6 * len(seen)),
+            'mean_check_ms': totals['checkNs'] / (1e6 * len(seen)),
+            'verified_fraction': totals['verified'] / totals['sampled']}
+
+
+def crowd_visibility(lines, timing):
+    """Count sampled native submissions inside the timed interval, never characters."""
+    kinds = ('opaque', 'alpha_test', 'blended_or_no_depth_write')
+    totals = {kind: Counter() for kind in kinds}
+    frames, checks = set(), set()
+    readiness = {}
+    for line in lines:
+        if line.startswith('CROWD_QUERY_READY '):
+            try:
+                fields = dict(part.split('=', 1) for part in line.split()[1:])
+                frame, delay, count, ready, zero = (int(fields[name]) for name in
+                                                    ('frame', 'drawsLater', 'checks', 'ready', 'zero'))
+            except (KeyError, ValueError) as error:
+                raise ValueError('Missing crowd query timing counters') from error
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            if (frame, delay) in checks or delay <= 0 or not 0 <= zero <= ready <= count:
+                raise ValueError('Inconsistent crowd query timing counters')
+            checks.add((frame, delay))
+            readiness.setdefault(str(delay), Counter()).update(checks=count, ready=ready, zero=zero)
+            continue
+        if not line.startswith('CROWD_VISIBILITY '):
+            continue
+        row = dict(part.split('=', 1) for part in line.split()[1:])
+        try:
+            frame = int(row['frame'])
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            kind = int(row['kind'])
+            values = {key: int(row[key]) for key in ('draws', 'zero', 'tiny', 'triangles', 'rejectedTriangles',
+                                                     'unknown', 'paired', 'depth', 'depthTriangles', 'other', 'reverse',
+                                                     'bounded', 'boundedDepth')}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing or invalid crowd visibility counters') from error
+        if (row.get('stride') != '8' or not 0 <= kind < len(kinds) or (frame, kind) in frames or
+                min(values.values()) < 0 or values['zero'] + values['tiny'] > values['draws'] or
+                values['depth'] + values['other'] > values['zero'] or values['paired'] > values['draws'] or
+                values['depth'] + values['other'] > values['paired'] or
+                values['bounded'] > values['paired'] or values['boundedDepth'] > min(values['bounded'], values['depth']) or
+                not values['depthTriangles'] <= values['rejectedTriangles'] <= values['triangles'] or values['reverse']):
+            raise ValueError('Inconsistent crowd visibility counters')
+        frames.add((frame, kind))
+        totals[kinds[kind]].update(values)
+    combined = Counter()
+    for counts in totals.values():
+        combined.update(counts)
+    if not combined['paired']:
+        raise ValueError('No paired crowd samples in the timed window. Use a --profile-symbols DLL.')
+    return {'stride': 8, 'sampled_frames': len({frame for frame, _ in frames}),
+            'by_kind': totals, 'total': dict(combined), 'depth_rejected_fraction': combined['depth'] / combined['paired'],
+            'query_readiness_by_draw_delay': readiness}
 
 
 def present_timing(lines, phases, *, foreground):
@@ -258,8 +653,10 @@ def stage(args, scene, client, report):
             path = runtime / name
             if path.is_file() or name in ('northlight-assets.bin', 'd3d9.dll', game):
                 files[Path(name)] = path
+        if native and (runtime / 'XvidDecoder.dll').is_file():
+            files[Path('XvidDecoder.dll')] = runtime / 'XvidDecoder.dll'
         builds = Path('northlight-client-builds.json')
-        if args.case == 'x64-dxvk' and (runtime / builds).is_file():
+        if args.case in ('x64-native', 'x64-dxvk') and (runtime / builds).is_file():
             files[builds] = runtime / builds
         for preset in sorted((runtime / 'appearance-presets').glob('*.ini')):
             if preset.is_file():
@@ -347,7 +744,8 @@ def stage(args, scene, client, report):
         if args.case in NATIVE_PROXY_CASES:
             config += 'Backend=native\nNativeHDROn12=0\nHDRColorSpace=1\n'
         if dxvk:
-            config += 'Backend=dxvk\nBackendPath=backend_d3d9.dll\n'
+            rule = 'dxvk2' if getattr(args, 'dxvk2', False) else 'dxvk'
+            config += f'Backend={rule}\nBackendPath=backend_d3d9.dll\n'
             (client / 'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.allowFse = False\n'
                                              'd3d9.enumerateByDisplays = False\n', encoding='ascii')
             inputs['dxvk.conf'] = live.digest(client / 'dxvk.conf')
@@ -377,7 +775,7 @@ def stage(args, scene, client, report):
             settings.update(WorldFog=1, HorizonHaze=haze_strength)
         if spell_fog is not None:
             settings.update(SpellFog=spell_fog, **({'SpellLayer': 1} if spell_fog else {}))
-        if not shared_layer and args.render_profile:
+        if not shared_layer and (args.render_profile or getattr(args, 'profile_crowd_visibility', False)):
             settings.update(Diagnostics=1, DiagReplayProbe=0)
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
@@ -752,8 +1150,10 @@ def backend_evidence(args, output, scene=None):
         if not (active and profile.startswith('PROFILE effective diagnostics=1 renderProfile=1 replayProbe=0 ')):
             raise ValueError('Expected active Northlight RenderProfile with diagnostics enabled')
     if args.case.endswith('-dxvk'):
-        backend = [line for line in lines if line.startswith('BACKEND selected=') and ' rules=dxvk ' in line
-                   and line.endswith(' fallback=0')]
+        v2 = getattr(args, 'dxvk2', False)
+        rule = 'dxvk2' if v2 else 'dxvk'
+        backend = [line for line in lines if line.startswith('BACKEND selected=') and f' rules={rule} ' in line
+                   and line.endswith(' fallback=0') and (not v2 or ' runtime=v2.' in line)]
         stream = any(line.startswith('CSTREAM active ') and ' frameSkip=0 ' in line for line in lines)
         if not (backend and stream and active) or hdr:
             raise ValueError('Expected active DXVK SDR effects and CommandStream with frame skipping off')
@@ -994,6 +1394,8 @@ def backend_evidence(args, output, scene=None):
                 result['horizon_haze'] = bool(haze_strength)
         return result
     if args.case in NATIVE_PROXY_CASES:
+        if getattr(args, 'desktop', None) == 'private' and 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+            raise ValueError('Private native D3D9 requires the matching --offscreen or profiling build with a hidden HAL host')
         backend = next((line for line in lines if line.startswith('BACKEND selected=') and
                         ' runtime=non-DXVK rules=native ' in line and line.endswith(' fallback=0')), None)
         present = next((line for line in lines if line.startswith('HDR native DXGI Present ') and
@@ -1152,10 +1554,29 @@ def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout)
     return stops
 
 
+def layer_snapshot(client, process):
+    # The readback waits for the GPU. Request it after timing has completed.
+    layer_dir = client / 'northlight'
+    (layer_dir / 'shot.request').touch()
+    deadline = time.monotonic() + 10
+    while process.poll() is None and time.monotonic() < deadline:
+        if (layer_dir / 'shot.bmp').is_file() and any('SHOT wrote ' in line for line in
+                live.log_lines(layer_dir / 'northlight-vklayer.log')):
+            break
+        time.sleep(.1)
+    else:
+        raise ValueError('The Vulkan layer did not complete a fresh in-world snapshot within 10s')
+
+
+def present_log(root, case):
+    return live.log_lines(root / (PRESENT_TRACE if case in PRESENT_TRACE_CASES else live.LOG))
+
+
 def collect_stress(args, output, report, lines, markers, *, partial=False):
     result, intervals = stress_route.report(lines, markers, foreground=args.desktop == 'foreground',
                                              max_frame=args.stress_max_frame_ms,
-                                             require_recovery=args.stress_require_recovery, partial=partial)
+                                             require_recovery=args.stress_require_recovery, partial=partial,
+                                             common_witnesses=args.case in PRESENT_TRACE_CASES)
     result['complete'] = not partial
     report.update(stress_route=result, timing=result['timing'], timing_scope='CPU Present intervals')
     with (output / 'present-frame-times.csv').open('x', encoding='ascii', newline='') as file:
@@ -1206,6 +1627,21 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    if getattr(args, 'profile_crowd_entry', None):
+        env['NORTHLIGHT_CROWD_ENTRY'] = args.profile_crowd_entry
+    if getattr(args, 'profile_m2_admission', None):
+        env['NORTHLIGHT_M2_ADMISSION'] = args.profile_m2_admission
+    if getattr(args, 'profile_m2_pose', None):
+        env['NORTHLIGHT_M2_POSE'] = args.profile_m2_pose
+    if getattr(args, 'profile_m2_pages', None):
+        env['NORTHLIGHT_M2_PAGES'] = args.profile_m2_pages
+    if getattr(args, 'profile_m2_packet', None):
+        env['NORTHLIGHT_MODEL_PACKET'] = args.profile_m2_packet
+    if getattr(args, 'profile_crowd_plan', False):
+        env['NORTHLIGHT_CROWD_PLAN'] = '1'
+        report['profile_crowd_plan'] = True
+    if getattr(args, 'profile_crowd_video', None):
+        env['NORTHLIGHT_CROWD_VIDEO'] = str(output / 'crowd-1920x1080.bgra')
     if args.case == 'x64-d3d11' and scene == 'felwood' and args.effects != 0:
         env['NORTHLIGHT_D3D11_REGIONAL_SLIME_WITNESS'] = '1'
     if mesh_travel:
@@ -1219,6 +1655,7 @@ def measure(args, scene, output, client, report):
                              ('shader_clock', 'NORTHLIGHT_PROFILE_SHADER_CLOCK'),
                              ('shader_material', 'NORTHLIGHT_PROFILE_SHADER_MATERIAL'),
                              ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE'),
+                             ('profile_crowd_visibility', 'NORTHLIGHT_CROWD_VISIBILITY'),
                              ('dxvk_instancing', 'NORTHLIGHT_DXVK_INSTANCING'),
                              ('normal_palette', 'NORTHLIGHT_NORMAL_PALETTE')):
         if value := getattr(args, option, None):
@@ -1240,9 +1677,9 @@ def measure(args, scene, output, client, report):
         report['m2_early_normal_refusal'] = True
     if getattr(args, 'profile_mrt_runs', False):
         env['NORTHLIGHT_PROFILE_MRT_RUNS'] = str((output / 'mrt-runs.csv').resolve())
-    if (stress or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in PROXY_CASES:
-        env['NORTHLIGHT_FRAME_INTERVALS'] = '1'
-    if stress:
+    if (stress or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in PRESENT_CASES:
+        env['NORTHLIGHT_BENCHMARK_PRESENT' if args.case in PRESENT_TRACE_CASES else 'NORTHLIGHT_FRAME_INTERVALS'] = '1'
+    if stress or (scene == 'crowd128' and getattr(args, 'stress_require_recovery', False)):
         env['NORTHLIGHT_STRESS_ROUTE'] = '1'
     private_native = private and args.case.startswith('native-')
     scripted_login = private_native and launch_flag == '-d3d9ex'
@@ -1389,6 +1826,9 @@ def measure(args, scene, output, client, report):
             events = live.log_lines(server_log)
             if menu_race and menu_ready_at is None and 'CHAR_LIST' in events:
                 menu_ready_at = now + 12
+            if private_native and not spawned and any('GlueXML is modified or corrupt' in line
+                                                      for line in live.log_lines(client / 'Logs/GlueXML.log')):
+                raise ValueError('The linked client rejected the staged interface. Use --data with the original archives for this locale.')
             spawned = spawned or any(line.startswith('PLAYER_SPAWN ') for line in events)
             armed = armed or any(line.startswith('BENCH_ARM ') for line in events)
             spell_capture = getattr(args, 'spell_visual_kit', None) is not None and any(
@@ -1464,11 +1904,13 @@ def measure(args, scene, output, client, report):
                          expected_size, foreground=foreground)
             deadline = time.monotonic() + 25
             while True:
-                lines = live.log_lines(client / live.LOG)
+                lines = present_log(client, args.case)
                 if stress_route.present_rows(lines, end_ns, fixture.benchmark_clock_ns(), foreground) or time.monotonic() >= deadline:
                     break
                 time.sleep(.2)
             collect_stress(args, output, report, lines, markers)
+            if args.case == 'x64-vklayer':
+                layer_snapshot(client, process)
             return
         timing, frames = read_timing(events, scene)
         ticks = timing['phase_tick_ns']
@@ -1484,17 +1926,7 @@ def measure(args, scene, output, client, report):
             report['mesh_travel'] = d3d11_mesh_travel(process, world, travel_signal, server_log,
                                                     client / 'ReShade.log', args.timeout)
         if args.case == 'x64-vklayer':
-            # The readback waits for the GPU. Request it after timing has completed.
-            layer_dir = client / 'northlight'
-            (layer_dir / 'shot.request').touch()
-            deadline = time.monotonic() + 10
-            while process.poll() is None and time.monotonic() < deadline:
-                if (layer_dir / 'shot.bmp').is_file() and any('SHOT wrote ' in line for line in
-                        live.log_lines(layer_dir / 'northlight-vklayer.log')):
-                    break
-                time.sleep(.1)
-            else:
-                raise ValueError('The Vulkan layer did not complete a fresh in-world snapshot within 10s')
+            layer_snapshot(client, process)
         if screenshot:
             # Fixture phase ticks use QPC. Compare the file's wall timestamp to the same endpoint.
             done_ns = time.time_ns() - (fixture.benchmark_clock_ns() - ticks['done'])
@@ -1504,8 +1936,8 @@ def measure(args, scene, output, client, report):
             report['vulkan_effect_profile'] = vulkan_effect_profile(live.log_lines(client / live.LOG), ticks)
         if args.profile_d3d11_color_chain:
             report['d3d11_color_chain'] = d3d11_color_chain(live.log_lines(client / 'ReShade.log'), ticks, frames)
-        if args.case in NORTHLIGHT_D3D9_CASES:
-            renderer_lines = live.log_lines(client / live.LOG)
+        if args.case in NORTHLIGHT_D3D9_CASES or (args.case in PRESENT_TRACE_CASES and args.present_intervals):
+            renderer_lines = present_log(client, args.case)
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
             require_present_timing = anchored or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)
             # A complete block holds 120 Presents. A slow crowd can take over
@@ -1518,7 +1950,7 @@ def measure(args, scene, output, client, report):
                 if desktop:
                     desktop.confirm_inactive()
                 time.sleep(.1)
-                renderer_lines = live.log_lines(client / live.LOG)
+                renderer_lines = present_log(client, args.case)
             if not presents and require_present_timing:
                 raise ValueError('Complete Present timing was unavailable in the renderer log')
             if presents:
@@ -1527,6 +1959,48 @@ def measure(args, scene, output, client, report):
                     rows = csv.writer(file)
                     rows.writerow(('present', 'interval_ms'))
                     rows.writerows(intervals)
+                if getattr(args, 'profile_crowd_video', False):
+                    report['crowd_video'] = crowd_video_report(renderer_lines, output)
+                if getattr(args, 'profile_m2_packet', None):
+                    report['m2_packet'] = model_packet_report(renderer_lines, report['present_timing'], args.profile_m2_packet)
+                    if args.profile_m2_packet == 'rotate':
+                        report['m2_packet']['comparison'] = m2_admission_pairs(intervals, 'submit')
+                if getattr(args, 'profile_m2_admission', None):
+                    report['m2_admission'] = m2_admission_report(
+                        renderer_lines, report['present_timing'], args.profile_m2_admission)
+                    if args.profile_m2_admission == 'rotate':
+                        report['m2_admission']['comparison'] = m2_admission_pairs(intervals)
+                if getattr(args, 'profile_m2_pose', None):
+                    report['m2_pose'] = m2_pose_report(renderer_lines, report['present_timing'], args.profile_m2_pose)
+                    if args.profile_m2_pose == 'rotate':
+                        report['m2_pose']['comparison'] = m2_admission_pairs(intervals, 'reuse')
+                if getattr(args, 'profile_m2_pages', None):
+                    report['m2_pages'] = m2_page_report(renderer_lines, report['present_timing'], args.profile_m2_pages)
+                    if args.profile_m2_pages == 'rotate':
+                        report['m2_pages']['comparison'] = m2_admission_pairs(intervals, 'batch')
+                if getattr(args, 'profile_crowd_entry', None):
+                    report['crowd_entry'] = crowd_entry_report(renderer_lines, report['present_timing'], args.profile_crowd_entry)
+                    if getattr(args, 'profile_crowd_plan', False):
+                        report['crowd_plan'] = crowd_plan_report(renderer_lines, report['present_timing'])
+                    if getattr(args, 'profile_crowd_pipeline', None):
+                        if any(report[k]['frames'] != report['present_timing']['frames']
+                               for k in ('crowd_entry', 'crowd_plan', 'm2_admission', 'm2_pose')):
+                            raise ValueError('Incomplete crowd pipeline coverage')
+                        report['crowd_pipeline'] = args.profile_crowd_pipeline
+                        if report['m2_pose']['total']['unknown']:
+                            raise ValueError('Unverified pose bounds in the combined crowd audit')
+                if getattr(args, 'profile_crowd_visibility', False):
+                    report['crowd_visibility'] = crowd_visibility(renderer_lines, report['present_timing'])
+                    report['crowd_visibility']['early'] = early_crowd_visibility(renderer_lines, report['present_timing'])
+                    report['crowd_visibility']['packed'] = early_crowd_visibility(renderer_lines, report['present_timing'], packed=True)
+                if scene == 'crowd128' and getattr(args, 'stress_require_recovery', False):
+                    report['crowd_recovery'] = stress_route.crowd_effects(renderer_lines, intervals)
+                    missing = report['crowd_recovery']['missing_at_end']
+                    if missing:
+                        raise ValueError('Missing late Dalaran render samples for ' + ', '.join(missing))
+                if scene == 'crowd128' and (getattr(args, 'stress_crowd', False) or
+                                            getattr(args, 'stress_require_recovery', False)):
+                    check_stress_crowd(report['present_timing'], args.stress_max_frame_ms)
                 if getattr(args, 'profile_mrt_runs', False):
                     import analyze_mrt_runs
                     capture = output / 'mrt-runs.csv'
@@ -1679,7 +2153,7 @@ def attempt(args, scene):
                 markers = stress_route.phase_markers(live.log_lines(output / 'server.log'), args.stress_laps,
                                                      stress_route.load_catalog(catalog), partial=True)
                 if markers:
-                    collect_stress(args, output, report, live.log_lines(output / live.LOG), markers, partial=True)
+                    collect_stress(args, output, report, present_log(output, args.case), markers, partial=True)
         except (OSError, ValueError) as error:
             report['stress_analysis_error'] = str(error)
     if 'stress_route' in report and (output / 'water-core.log').is_file():
@@ -1800,6 +2274,26 @@ def attempt(args, scene):
     return report
 
 
+def check_stress_crowd(timing, max_frame):
+    if not timing['effects_enabled']:
+        raise ValueError('Dalaran crowd requires Northlight effects throughout the measurement')
+    if max_frame is not None and timing['worst_ms'] > max_frame:
+        raise ValueError(f"Dalaran crowd exceeded {max_frame:g} ms at {timing['worst_ms']:.3f} ms")
+
+
+def run_scenes(args):
+    reports = [attempt(args, scene) for scene in args.scene]
+    if args.scene == [stress_route.SCENE] and args.case == 'x86-native':
+        # A fresh process keeps the equipped player workload independent of
+        # route memory pressure, creature models and the route's gxFixLag override.
+        crowd = argparse.Namespace(**vars(args))
+        crowd.scene = ['crowd128']
+        crowd.stress_crowd = crowd.present_intervals = True
+        crowd.effects = 1
+        reports.append(attempt(crowd, 'crowd128'))
+    return reports
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', choices=CASES, required=True)
@@ -1812,6 +2306,7 @@ def main():
     parser.add_argument('--locale', help='Client locale, such as enUS, when Data holds several (default: the only one)')
     parser.add_argument('--runtime', type=Path, help='Unpacked Northlight runtime or player package')
     parser.add_argument('--backend', type=Path, help='DXVK d3d9.dll with the same bitness as the proxy')
+    parser.add_argument('--dxvk2', action='store_true', help='Use the DXVK 2 backend rules and verify a 2.x runtime')
     parser.add_argument('--private-adapter-probe', type=Path,
                         help='DXVK d3d9.dll for the stock client legacy adapter probe on an inactive desktop')
     parser.add_argument('--dxvk-adapter', help='Optional DXVK device name filter')
@@ -1825,6 +2320,25 @@ def main():
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
+    m2 = parser.add_mutually_exclusive_group()
+    parser.add_argument('--profile-m2-packet', choices=('verify', 'rotate', 'submit'),
+                        help='Audit or submit opaque models through the native light and normal path')
+    m2.add_argument('--profile-crowd-pipeline', choices=('verify', 'run'),
+                    help='Audit or run grouped camera queries, early material admission and shared pose bounds together')
+    m2.add_argument('--profile-m2-pages', choices=('verify', 'batch', 'rotate'),
+                    help='Audit or combine adjacent M2 shadow casters on the private desktop')
+    m2.add_argument('--profile-m2-pose', choices=('verify', 'reuse', 'rotate'),
+                    help='Audit or reuse M2 pose intervals for shadows on the private desktop')
+    m2.add_argument('--profile-m2-admission', choices=('verify', 'skip', 'rotate'),
+                    help='Audit or measure early rejection of unavailable normal maps on the private desktop')
+    parser.add_argument('--profile-crowd-plan', action='store_true',
+                        help='Use worker-planned crowd queries and share current pose bounds on the private desktop')
+    parser.add_argument('--profile-crowd-entry', choices=('verify', 'cull'),
+                        help='Profile DLL only, isolated x86-native crowd128. Verify real draws or skip hidden camera draws')
+    parser.add_argument('--profile-crowd-video', action='store_true',
+                        help='Record 310 consecutive half-size BGRA frames for 4K crowd visibility diagnosis')
+    parser.add_argument('--profile-crowd-visibility', action='store_true',
+                        help='Measure depth rejection and audit early camera queries with a profiling DLL')
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
     parser.add_argument('--dxvk-instancing', action='store_true',
                         help='Enable experimental alpha-tested GameScene and model-normal instancing on Windows DXVK')
@@ -1842,7 +2356,7 @@ def main():
     parser.add_argument('--shader-spans', type=int, metavar='1..8192',
                         help='Timestamp budget for a targeted shader pair (default 256)')
     parser.add_argument('--present-intervals', action='store_true',
-                        help='Record D3D9 proxy Present intervals with diagnostics disabled')
+                        help='Record Northlight CPU Present intervals with diagnostics disabled')
     parser.add_argument('--m2-material-runs', action='store_true',
                         help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
     parser.add_argument('--m2-sampler-deltas', action='store_true',
@@ -1924,15 +2438,28 @@ def main():
     parser.add_argument('--stress-texture-cache-mib', type=int, choices=range(4097), metavar='0..4096',
                         help='Game texture cache size for the route (x86 default: 128; 0 uses the game default)')
     parser.add_argument('--stress-require-recovery', action='store_true',
-                        help='Fail if expected GI or directional shadows are absent at checkpoint departure')
+                        help='Require late GI and shadows on the route and GI, shadows and actor casters in crowd128')
     args = parser.parse_args()
+    if args.dxvk2 and not args.case.endswith('-dxvk'):
+        parser.error('--dxvk2 requires x86-dxvk or x64-dxvk')
     if args.timeout is None:
         args.timeout = 340 if stress_route.SCENE in args.scene and args.stress_laps == 2 else 180
     if stress_route.SCENE in args.scene:
-        if args.scene != [stress_route.SCENE] or args.case not in PROXY_CASES or args.desktop == 'private':
-            parser.error('Stress route requires its own run with a D3D9 proxy on the interactive or foreground desktop')
+        if args.scene != [stress_route.SCENE] or args.case not in PRESENT_CASES:
+            parser.error('Stress route requires its own run with a Northlight renderer')
+        if args.capture_frame:
+            parser.error('Stress route timing cannot include a frame readback')
+        args.capture_frame = False
         if args.effects == 0 or args.weather or args.rain or args.snow or args.sand:
             parser.error('Stress route owns weather changes and requires enabled effects')
+    elif args.stress_require_recovery and args.scene == ['crowd128']:
+        if args.case not in PRESENT_CASES or args.effects == 0:
+            parser.error('Dalaran recovery requires a Northlight renderer with effects enabled')
+        if args.stress_laps != 1 or args.stress_texture_cache_mib is not None:
+            parser.error('Stress laps and texture cache overrides require --scene stress-route')
+        if args.case not in ('native-vulkan', 'native-vulkan-hdr'):
+            args.effects = 1
+        args.present_intervals = True
     elif (args.stress_laps != 1 or args.stress_max_frame_ms is not None or args.stress_require_recovery or
           args.stress_texture_cache_mib is not None):
         parser.error('Stress flags require --scene stress-route')
@@ -1954,13 +2481,60 @@ def main():
             parser.error('--shader-spans must be between 1 and 8192')
         if not args.shader_pair or args.profile_game_scene:
             parser.error('--shader-spans requires --shader-pair in pair-only mode')
+    if args.profile_crowd_video:
+        if args.resolution != '3840x2160':
+            parser.error('--profile-crowd-video requires 3840x2160')
+        if not args.profile_crowd_entry and not args.profile_crowd_pipeline and not args.profile_m2_packet:
+            args.profile_crowd_visibility = True
+    if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or args.profile_crowd_pipeline or args.profile_m2_packet:
+        if (args.case != 'x86-native' or args.desktop != 'private' or args.scene != ['crowd128'] or
+                args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or
+                args.profile_crowd_entry or args.profile_crowd_visibility or args.shader_pixels):
+            flag = '--profile-m2-admission' if args.profile_m2_admission else '--profile-m2-pose'
+            if args.profile_m2_pages:
+                flag = '--profile-m2-pages'
+            if args.profile_crowd_pipeline:
+                flag = '--profile-crowd-pipeline'
+            elif args.profile_m2_packet:
+                flag = '--profile-m2-packet'
+            parser.error(flag + ' requires a private 4K x86-native crowd128 run with --effects 1')
+        args.present_intervals = True
+    if args.profile_m2_packet and (
+            args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or
+            (args.profile_crowd_pipeline and (args.profile_crowd_pipeline, args.profile_m2_packet)
+             not in (('verify', 'verify'), ('run', 'submit')))):
+        parser.error('--profile-m2-packet requires an isolated trial or matching crowd pipeline mode')
+    if args.profile_crowd_pipeline:
+        verify = args.profile_crowd_pipeline == 'verify'
+        args.profile_crowd_entry = 'verify' if verify else 'cull'
+        args.profile_crowd_plan = True
+        args.profile_m2_admission = 'verify' if verify else 'skip'
+        args.profile_m2_pose = 'verify' if verify else 'reuse'
+    elif args.profile_crowd_video and args.profile_m2_packet:
+        # The recorder needs the dense draw count. Verify keeps all camera
+        # draws, including on both sides of a packet mode transition.
+        args.profile_crowd_entry = 'verify'
+    if args.profile_crowd_plan and (not args.profile_crowd_entry or args.desktop != 'private'):
+        parser.error('--profile-crowd-plan requires --profile-crowd-entry on the private desktop')
+    if args.profile_crowd_entry:
+        if (args.case != 'x86-native' or args.scene != ['crowd128'] or args.profile_crowd_visibility or
+                args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or args.shader_pixels):
+            parser.error('--profile-crowd-entry requires isolated 3840x2160 x86-native crowd128 with --effects 1')
+        args.present_intervals = True
+    if args.profile_crowd_visibility:
+        if args.case != 'x86-native' or args.scene != ['crowd128'] or args.shader_pixels:
+            parser.error('--profile-crowd-visibility requires x86-native crowd128 without --shader-pixels')
+        args.present_intervals = True
     if args.shader_pixels and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-pixels requires --shader-pair in pair-only mode')
     if args.shader_clock and (not args.shader_pair or args.profile_game_scene or args.case != 'x64-dxvk'):
         parser.error('--shader-clock requires a targeted shader pair on x64 DXVK')
     if args.shader_material and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-material requires --shader-pair in pair-only mode')
-    if (args.profile_updates or args.profile_game_scene or args.profile_mrt_runs or args.shader_top or args.shader_pair or
+    if args.profile_mrt_runs and (not args.render_profile or not (
+            args.case in ('x86-dxvk', 'x64-dxvk') or (args.case == 'x86-native' and args.desktop == 'private'))):
+        parser.error('--profile-mrt-runs requires --render-profile on DXVK or private x86-native')
+    if (args.profile_updates or args.profile_game_scene or args.shader_top or args.shader_pair or
             args.dxvk_instancing or args.normal_palette) and (
             not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')
@@ -1986,8 +2560,8 @@ def main():
         parser.error('--require-d3d11-pass requires the x64-d3d11 add-on with effects enabled')
     if args.mesh_travel and (args.case != 'x64-d3d11' or args.effects == 0 or set(args.scene) - {'crowd8', 'ratchet'}):
         parser.error('--mesh-travel requires enabled x64-d3d11 effects in the crowd8 or ratchet scene')
-    if args.present_intervals and args.case not in PROXY_CASES:
-        parser.error('--present-intervals requires a D3D9 proxy case')
+    if args.present_intervals and args.case not in PRESENT_CASES:
+        parser.error('--present-intervals requires a Northlight renderer')
     if args.capture_frame is None:
         args.capture_frame = args.case in ('x64-d3d11', 'x64-vklayer')
     if (args.d3d11_direct_composite is not None or args.profile_d3d11_color_chain) and (
@@ -2047,7 +2621,7 @@ def main():
         if source and (args.output.is_relative_to(source.resolve()) or source.resolve().is_relative_to(args.output)):
             parser.error('Benchmark output must be disjoint from client, runtime and shader inputs')
     args.output.mkdir(parents=True, exist_ok=False)
-    reports = [attempt(args, scene) for scene in args.scene]
+    reports = run_scenes(args)
     passed = all(report['status'] == 'PASS' for report in reports)
     live.write_json(args.output / 'summary.json', {'status': 'PASS' if passed else 'FAIL', 'runs': reports})
     return 0 if passed else 1

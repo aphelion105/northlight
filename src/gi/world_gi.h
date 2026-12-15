@@ -215,6 +215,7 @@ struct PointTransmissionBudget {
         live+=bytes;peak=std::max(peak,live);return true;
     }
 };
+inline constexpr char RegionGeometryLimit[]="FGS3 local region geometry limit exceeded";
 bool loadInstancedScenes(const std::vector<std::string>& tileFiles,
                          const std::string& modelDirectory,
                          Vec3 low, Vec3 high, WorldScene& output,
@@ -225,6 +226,15 @@ bool loadInstancedScenes(const std::vector<std::string>& tileFiles,
                          SceneSizeHint* sizeHint = nullptr,
                          const SceneSourceProvider& sourceProvider = {},
                          bool terrainChunkProvenance = false, bool chunkedTerrain = false, bool spooledTerrain = false);
+// A depth-only consumer can project each accepted material to a compact
+// side buffer while its source model is alive. Output materials retain
+// metadata only. The caller publishes the side buffer only on success.
+using MaterialProjection = std::function<bool(uint32_t, const WorldMaterial&, std::string&)>;
+bool loadDepthCasters(const std::vector<std::string>& tiles, const std::string& models,
+                      Vec3 low, Vec3 high, WorldScene& output, std::string& error,
+                      uint32_t mask, const AllocationAdmission& admit, const MaterialProjection& project,
+                      const std::function<bool(Vec3,Vec3)>& instanceFilter = {},
+                      const std::function<bool(Vec3,Vec3)>& terrainChunkFilter = {});
 bool loadPointTransmission(const std::vector<std::string>& tiles,const std::string& models,Vec3 low,Vec3 high,
                            WorldScene& output,std::string& error,const AllocationAdmission& admission,PointTransmissionBudget& budget);
 

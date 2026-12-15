@@ -61,7 +61,7 @@ struct CataloguePointCasters {
         std::array<float,4> pose{};
         bool operator==(const Key& other)const{return map==other.map&&source==other.source&&pose==other.pose;}
     };
-    struct Build {static_mirror::Arena arena;std::string rejection;};
+    struct Build {static_mirror::Arena arena;std::string rejection;uint32_t triangles=0;};
     Key pendingKey,residentKey,rejectedKey;
     std::future<Build> pending;
     std::shared_ptr<const static_mirror::DeviceArena> resident;

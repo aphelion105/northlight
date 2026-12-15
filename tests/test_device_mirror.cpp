@@ -1379,6 +1379,14 @@ static void deferredUnmarkStates(){
  DWORD again[3]{};
  assert(ext.reuseUnmark(states,again)&&std::equal(std::begin(previous),std::end(previous),again));
  assert(b.sets==sets&&m.unmarkRunsReused==1&&m.unmarkStatesReused==3);
+ const auto serial=m.mutations;
+ assert(SUCCEEDED(ext.DrawPrimitive(0,0,1)));
+ assert(!ext.resumeUnmark(3,serial)&&!ext.resumeUnmark(9,serial+1));
+ assert(ext.resumeUnmark(3,serial+1)&&m.deferredUnmarkCount==3);
+ assert(!ext.resumeUnmark(3,m.mutations));
+ assert(b.state.rs[D3DRS_STENCILENABLE]==TRUE&&b.sets==sets+1); // DrawPrimitive is the only backend write.
+ assert(SUCCEEDED(game.GetRenderState(D3DRS_STENCILENABLE,&value))&&value==FALSE);
+ assert(ext.reuseUnmark(states,again)&&std::equal(std::begin(previous),std::end(previous),again));
  assert(SUCCEEDED(ext.DrawPrimitive(0,0,1))&&ext.deferUnmark(states,again));
  assert(SUCCEEDED(game.DrawPrimitive(0,0,1))&&!m.deferredUnmarkCount&&m.unmarkStatesRestored==3);
  assert(b.state.rs[D3DRS_STENCILENABLE]==FALSE&&b.state.rs[NorthlightNameStencil::StencilPass]==NorthlightNameStencil::kOpKeep);
@@ -1414,6 +1422,23 @@ static void normalPairBoundaries(){
  assert(pair(false)&&m.normalPairReuses==1&&v->refs==1&&p->refs==1);
  read(false);assert(pair(true));
  assert(SUCCEEDED(game.DrawPrimitive(0,0,1)));physical();
+ assert(!ext.retainedNormalState());
+ auto* normal=new Object<IDirect3DSurface9>();
+ for(bool fail:{false,true}){
+  assert(SUCCEEDED(ext.SetRenderTarget(1,normal)));prepare();
+  assert(SUCCEEDED(ext.releaseAuxiliaryTarget(1,normal,true)));
+  assert(ext.retainedNormalState());
+  b.failNext=fail;
+  const HRESULT hr=ext.retainedNormalDraw(D3DPT_TRIANGLELIST,-2,7,17,5,3);
+  assert(FAILED(hr)==fail);
+  if(!fail){
+   assert(b.up.count==3&&b.drawBase==-2&&b.drawStart==5&&b.up.minimum==7&&b.up.vertices==17);
+   assert(m.normalPair.backend&&b.state.targets[1].p==normal&&b.state.vs.p==vs&&b.state.ps.p==ps);
+   read(true);
+  }else assert(!ext.retainedNormalState());
+  assert(m.finishDeferredTargets());physical();assert(!b.state.targets[1].p);
+ }
+ normal->Release();
  prepare();{ExtensionDevice::RawScope raw(ext);physical();}
  prepare();assert(!ext.audit());physical();
  prepare();b.failNext=true;assert(SUCCEEDED(game.DrawIndexedPrimitive(0,0,0,3,0,1)));physical();
