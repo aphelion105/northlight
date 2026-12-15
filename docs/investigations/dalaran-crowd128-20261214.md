@@ -1435,6 +1435,116 @@ retained bindings were reused. The trial won 15 of 37 matched pairs,
 with mean time moving from 22.587 to 22.616 ms. The coverage path
 still restores its shader after each draw.
 
+### Preparing camera bounds on the command producer
+
+A private x86 experiment moved skinned bounds and projection to the
+producer, where the client's current vertex constants are already
+available. An ordinal proposed a job. Replay still checked the mesh,
+program, declaration, indexed range, viewport and exact constant bytes
+before accepting it. A busy or unmatched slot used the original
+calculation. Only a current depth query could reject a camera draw.
+
+In the verification launch 1,159,976 accepted results matched the
+ordinary computation. Another 1,594 attempts missed the cache. All
+91,898 audited candidates produced zero passing samples on the original
+draw. These are counts across the logged verification run, including
+warmup.
+
+With the query trial enabled in both arms, preparing the bounds and
+projection on the producer reduced mean time from 23.364 to 23.097 ms
+across 37 matched pairs of 16-frame blocks. The first three frames of
+each block were excluded. The candidate won 27 pairs, but p95 was
+25.616 and 25.641 ms and the resampled interval included zero.
+
+Four independent launches with the same profiling DLL then compared
+the complete camera trial to regular drawing in candidate, control,
+control, candidate order.
+
+| Camera path | Present intervals | FPS | Mean ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Regular drawing | 881 | 44.105 | 22.673 | 24.583 |
+| Producer bounds and grouped queries | 871 | 43.593 | 22.940 | 25.221 |
+
+The candidate skipped 1,106,078 of 3,393,524 eligible sections and
+retained 200,425 shadow captures on the skipped path. The whole
+visibility pass still cost more than it saved in this comparison.
+The producer experiment was removed. Camera culling remains optional
+in profiling builds.
+
+### Following the command stream to the first model
+
+A separate instrumented launch tracked both threads in 415 complete
+frames. The median replay time to the first indexed triangle call was
+6.790 ms, including 6.777 ms waiting for commands. The client reached
+the same call 6.697 ms after its previous Present returned. These times
+overlap. The median delay from recording to replay was 0.566 ms for
+the first indexed call, 1.680 ms after 1,000 calls, 3.785 ms after
+3,000 and 4.620 ms after 5,000.
+
+Sampling one command in 19 attributed about 1.58 ms per frame to
+3,471 vertex float uploads from the game. A second probe separated
+the device call and mirror bookkeeping. Calls larger than 120 float4
+registers averaged 218.6 registers. Across 384 frames they took about
+1.13 ms per frame inside D3D9, plus 0.15 ms updating the mirror.
+Aligned and unaligned inputs measured 682 and 683 ns per device call.
+Probe timings include clock overhead.
+
+Two smaller experiments were removed. Both alternated 16-frame
+blocks, dropping the first three frames of each block.
+
+* Reading the parked coverage surfaces and write masks in place
+  matched 2,694,700 direct device checks. Mean time across 39 pairs
+  changed from 22.656 to 22.666 ms.
+* Prefetching the published command payload about 1 KiB ahead changed
+  mean time from 23.374 to 23.453 ms in 37 pairs.
+
+### Skipping the unchanged middle of a vertex palette
+
+The producer already trims unchanged ends of a vertex constant upload.
+In 384 frames the remaining large writes (at least 64 float4 rows)
+averaged 363,962 rows per frame. Only 137,334 actually differed. About
+1,098 writes per frame still had a contiguous interior gap of at least
+24 unchanged rows.
+
+On native x86 the producer now checks the center of a trimmed upload
+of at least 96 rows. A matching center expands in both directions
+through full 16-row chunks and then individual registers. At 48
+unchanged rows or more, two ordinary ordered uploads carry both ends.
+This limits the extra call to cases saving at least 768 bytes. It
+preserves the original constant values and the normal replay path.
+The comparison uses all bits, including signed zeros and NaN payloads.
+Recording state blocks, unknown rows, invalid ranges, missing hardware
+limits and disabled filtering keep the prior behavior.
+
+A private verification build read back the complete trimmed range from
+the physical D3D9 device immediately after the second write. All
+1,777,006 checks across the logged launch matched the client input,
+including 455,732 checks in 13 complete measurement blocks. No reads
+failed. The release code carries neither the readback nor its payload.
+
+In three offscreen launches with alternating 16-frame blocks, the new
+path won 34 of 38 pairs after excluding each block's first three frames.
+Mean time fell from 23.206 to 22.639 ms, with 494 intervals per arm.
+The 95% resampled interval for the mean saving was 0.41 to 0.72 ms.
+Keeping all frames gave 23.221 and 22.622 ms respectively.
+
+Eight independent launches compared the optimized offscreen builds
+on the same private desktop configuration. All 18 effect settings were
+enabled. Only the renderer DLL changed in the runtime manifest.
+The scene does not exercise every enabled effect.
+
+| Order | Control FPS | Split FPS |
+| --- | ---: | ---: |
+| Split then control | 43.25 | 43.81 |
+| Control then split | 42.74 | 43.76 |
+| Control then split | 42.09 | 43.77 |
+| Split then control | 37.75 | 43.06 |
+
+The pooled result was 41.456 to 43.601 FPS (1,656 and 1,742 Present
+intervals). The last control was unusually slow. Omitting that whole
+pair gives 42.691 to 43.781 FPS and 23.424 to 22.841 ms, close to the
+within-launch estimate. Use roughly 0.57 ms as the estimated saving.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

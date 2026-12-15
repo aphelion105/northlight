@@ -59,6 +59,18 @@ __attribute__((always_inline)) inline DirtySpan knownFloatSpan(const float* a,co
     }
     return {first,last-first};
 }
+// Look for a single unchanged interval between two dirty ends. A missed
+// interval only costs an upload. Always keep both end rows in the writes.
+inline DirtySpan interiorFloatRun(const float* a,const float* b,unsigned count)noexcept{
+    if(count<96)return {};
+    unsigned first=count/2,last=first+1;
+    if(!equalRegister<16>(a+4*first,b+4*first))return {};
+    while(first>16&&equalFloatChunk(a+4*(first-16),b+4*(first-16)))first-=16;
+    while(count-last>16&&equalFloatChunk(a+4*last,b+4*last))last+=16;
+    while(first>1&&equalRegister<16>(a+4*(first-1),b+4*(first-1)))--first;
+    while(last<count-1&&equalRegister<16>(a+4*last,b+4*last))++last;
+    return last-first>=48?DirtySpan{first,last-first}:DirtySpan{};
+}
 }
 
 template<class T,std::size_t Count,std::size_t Width>
