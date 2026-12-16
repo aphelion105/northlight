@@ -22,13 +22,22 @@ inline void drawShaderWarmup(const ShaderWarmupProgress& progress,float unit){
     const bool ready=progress.completed==progress.total;
     const ImVec2 center(x+22*unit,y+24*unit);
     if(ready&&!progress.failed){
+        // Use AddLine instead of AddPolyline/PathStroke: ReShade's ImGui 1.93+ table omits _AddPolyline.
         const ImVec2 check[]={{center.x-4*unit,center.y},{center.x-1*unit,center.y+3*unit},{center.x+5*unit,center.y-4*unit}};
-        draw->AddPolyline(check,3,accent,0,2*unit);
+        draw->AddLine(check[0],check[1],accent,2*unit);
+        draw->AddLine(check[1],check[2],accent,2*unit);
     }else if(!ready){
         const float angle=float(std::fmod(ImGui::GetTime()*6.,6.28318530718));
-        draw->AddCircle(center,7*unit,color(ImGuiCol_FrameBg),24,2*unit);
-        draw->PathArcTo(center,7*unit,angle,angle+4.4f,18);
-        draw->PathStroke(accent,0,2*unit);
+        const float radius=7*unit;
+        draw->AddCircle(center,radius,color(ImGuiCol_FrameBg),24,2*unit);
+        constexpr int segments=18;
+        ImVec2 prev(center.x+std::cos(angle)*radius,center.y+std::sin(angle)*radius);
+        for(int i=1;i<=segments;++i){
+            const float a=angle+4.4f*(float(i)/float(segments));
+            const ImVec2 next(center.x+std::cos(a)*radius,center.y+std::sin(a)*radius);
+            draw->AddLine(prev,next,accent,2*unit);
+            prev=next;
+        }
     }
     const float textY=center.y-ImGui::GetTextLineHeight()*.5f;
     draw->AddText(ImVec2(x+40*unit,textY),color(ImGuiCol_Text),ready?(progress.failed?"Shader warm-up incomplete":"Shaders ready"):"Preparing shaders");

@@ -122,6 +122,7 @@ def compile_shaders(tool, generated):
     compile_ao_variants(tool, generated)
     compile_directional_shadow(tool, generated)
     compile_world_lighting(tool, generated)
+    compile_menu_weather(tool, generated)
     compile_spell_fog(tool, generated)
     compile_celestial_veil(tool, generated)
     compile_aurora(tool, generated)
@@ -565,6 +566,38 @@ float4 NL_HardDirectionalShadow(float2 uv : TEXCOORD0) : COLOR0 {
         *accessors, '}', '',
     ]), encoding='utf-8')
     return outputs
+
+
+# Layer bindings for D3D9's menu precipitation entries (shaders/surface_effects.hlsl).
+MENU_WEATHER_BINDINGS = {'SnowMaterial': 2, 'FinalDepth': 3, 'WeatherRoof': 5}
+
+
+def compile_menu_weather(tool, generated):
+    """D3D9's precipitation entries (shaders/surface_effects.hlsl), rebound onto the layer's ABI."""
+    source = inline_hlsl_includes((northlight_paths.SHADERS / 'surface_effects.hlsl').read_text(
+        encoding='utf-8').replace('\r\n', '\n'))
+    rebound = rebind_source(source, MENU_WEATHER_BINDINGS)
+    outputs = []
+    for name, entry in (
+            ('menu_rain_quality', 'RainQuality'),
+            ('menu_snow_quality', 'SnowQuality'),
+            ('menu_rain_performance', 'RainPerformance'),
+            ('menu_snow_performance', 'SnowPerformance')):
+        compile_hlsl_fragment(tool, generated, name, rebound, entry, 'float4')
+        outputs.append((name, entry))
+    accessors = [f'inline MenuWeatherShader menu{entry}() {{ return {{{name}_spv, sizeof {name}_spv}}; }}'
+                 for name, entry in outputs]
+    bindings = ', '.join(f'{k} = {v}' for k, v in MENU_WEATHER_BINDINGS.items())
+    (generated / 'menu_weather.h').write_text('\n'.join([
+        '#pragma once', '#include <cstddef>', '#include <cstdint>',
+        *(f'#include "{name}.h"' for name, _ in outputs),
+        'namespace nlvk {',
+        '// D3D9 precipitation entries from shaders/surface_effects.hlsl (constants at binding 16, D3D9 rows).',
+        f'namespace menuWeather {{ enum : unsigned {{ {bindings} }}; }}',
+        'struct MenuWeatherShader { const uint32_t* code; std::size_t bytes; };',
+        *accessors, '}', '',
+    ]), encoding='utf-8')
+    return [name for name, _ in outputs]
 
 
 # --- D3D9 screen-lighting family: lighting buffer, GI, light history, local lights, caster, composite ---

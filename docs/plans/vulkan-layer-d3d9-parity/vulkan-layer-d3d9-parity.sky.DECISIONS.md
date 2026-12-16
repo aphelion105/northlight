@@ -1,0 +1,3 @@
+# Vulkan layer: D3D9 parity — Sky slice decisions log
+
+- Baseline at `13d03059` (pre-Step 1, idle machine, outside sandbox on Windows): `vklayer --strict` PASS=12 FAIL=0 SKIP=0; `source --strict` PASS=45 FAIL=0 SKIP=0; `architecture --strict` PASS=89 FAIL=0 SKIP=0; `gpu --strict` PASS=52 FAIL=4 SKIP=3 (pre-existing failures: `test_captured_lamp_actor_gpu.py`, `test_renderer_assets_gpu.py`, `test_weather_motion_gpu.py`, `test_world_screen_effects_gpu.py`; pre-existing skips: `test_city_lamp_regression.py` [patch-d-lamps], `test_d3d11_world_gpu.py` [reshade-sdk], `test_m2_lamp_self_shadow_gpu.py` [patch-d-lamps]).

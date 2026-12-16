@@ -882,6 +882,9 @@ void hostDeviceGone(Device* dev){
     for(auto& volume:host.skyCloudVolume.textures)hostFreeImmutable(dev,volume);
     hostFreeImmutable(dev,host.lunarArt);
     hostFreeImmutable(dev,host.underwaterEmpty);
+    hostFreeImmutable(dev,host.menuSnowArt);
+    hostFreeImmutable(dev,host.menuRoofArt);
+    hostFreeImmutable(dev,host.menuZeroMask);
     for(const auto& entry:host.pipelines)dev->DestroyPipeline(device,entry.pipeline,nullptr);
     for(const auto& entry:dev->maskVariants)dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
     for(const auto& entry:dev->surfaceMaskVariants){

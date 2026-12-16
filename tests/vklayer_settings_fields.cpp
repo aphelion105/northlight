@@ -33,6 +33,20 @@ int main() {
     auto sky = field(0, "SkyClouds");
     CHECK(!nlvk::availableLayerSetting(sky, aoBloom));
     CHECK(nlvk::availableLayerSetting(sky, nlvk::Evidence::all()));
+    const nlvk::Evidence skyEvidence{1u << unsigned(nlvk::Family::Sky)};
+    for (const char* key : {"Palette", "sun_disc", "moon_disc", "shadow_contrast", "day_curve", "tone_curve_strength"}) {
+        auto f = field(2, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(!nlvk::availableLayerSetting(f, aoBloom));
+        CHECK(nlvk::availableLayerSetting(f, skyEvidence));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
+    }
+    for (const char* key : {"day_fog_tint", "sun_fog_density", "sun_terrain_snow"}) {
+        auto f = field(2, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(!nlvk::availableLayerSetting(f, skyEvidence));
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
+    }
     const nlvk::Evidence shadows{1u << unsigned(nlvk::Family::Shadows)};
     for (const char* key : {"ShadowProvider", "SoftShadows", "ShadowDirectionSteps", "StaticCacheSlices", "FarShadowInterval", "NearShadowInterval",
                             "ShadowPivotCorrection", "ActorShadowDetail", "ActorShadowRadius", "ActorShadowBudgetMiB", "ActorShadowCpuMs",
@@ -58,7 +72,7 @@ int main() {
     CHECK(nlvk::availableLayerSetting(rainLens, screenWeather));
     for (const char* key : {"RainDropSize", "SnowFlakeSize"}) {
         auto f = field(0, key);
-        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // gated until Screen weather acceptance
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // accepted family: available without evidence
         CHECK(nlvk::availableLayerSetting(f, screenWeather));
     }
     auto coldLamp = field(0, "ColdLampBounds");   // not built: never available

@@ -232,7 +232,7 @@ inline bool nameBlend(const Blend& n){
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,false,false,true,true,true};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,false,false,true,true,true,false,true};
 inline const char* familyName(Family f){
     static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
         "Directional shadows","Local lights","GI","Materials and surface weather","Screen weather","Tideglass",
@@ -314,6 +314,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool hazeTerrain=true,hazeEdge=true,hazeSolar=true;
     bool skyClouds=false,skyCloudVolume=false,foreverCelestial=false;
     bool celestialEffects=false;
+    bool skyParity=false;
     unsigned skyCloudCoverage=32;
     bool wideBloom=false;
     float bloomStrength=1.f;
@@ -321,6 +322,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool snowLens=true,snowFrost=true,sandLens=true,weatherMemory=true,weather=false;   // weather: Weather with Effects (the rain mist skip)
     float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowFrostStrength=.70f,sandLensStrength=.60f;
     float snowLensSize=1.f,sandLensSize=1.f;
+    float rainDropSize=1.f,snowFlakeSize=1.f;bool menuWeatherPerformance=false;
     unsigned weatherWindDirection=0,weatherWindStrength=100;
     bool weatherCameraMotion=true,godrays=true;
     bool nameMask=false,nameMaskDebug=false;

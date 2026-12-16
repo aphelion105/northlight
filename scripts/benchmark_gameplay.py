@@ -848,6 +848,17 @@ def vulkan_image_detail(width, height, pixel, name):
     return {'terrain_luma_p10': low, 'terrain_luma_p90': high, 'terrain_nonblack': round(nonblack, 4)}
 
 
+def move_menu_screenshot(screenshots_dir, menu_dir, output, resolution, after_ns):
+    """Move a fresh menu-phase TGA out of Screenshots/ so the in-world game_screenshot check still sees one TGA."""
+    paths = sorted(p for p in screenshots_dir.glob('WoWScrnShot_*.tga') if p.stat().st_mtime_ns >= after_ns)
+    if len(paths) != 1:
+        raise ValueError(f'Expected one fresh menu-phase screenshot, found {len(paths)}')
+    menu_dir.mkdir(parents=True, exist_ok=True)
+    moved = menu_dir / paths[0].name
+    paths[0].replace(moved)
+    return game_screenshot(menu_dir, output, resolution, after_ns)
+
+
 def game_screenshot(directory, output, resolution, done_ns):
     from PIL import Image
 
@@ -1264,6 +1275,9 @@ def backend_evidence(args, output, scene=None):
             snow = any('SNOWLENS active' in line for line in layer)
             frost = any('FROST active' in line for line in layer)
             sand = any('SANDLENS active' in line for line in layer)
+            rain_blend = any('RAINBLEND ' in line for line in layer)
+            menu_backdrop = any('MENUBACKDROP proven' in line for line in layer)
+            menu_weather_active = any('MENUWEATHER active' in line for line in layer)
             if effects is not None:
                 settings = [line for line in layer if re.search(r'CONTACTAO settings:', line)]
                 # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
@@ -1305,6 +1319,13 @@ def backend_evidence(args, output, scene=None):
                         raise ValueError('Expected STATICSUN active or WORLDCOMPOSITE active with the Shadows family on')
                     if scene == 'crowd8' and not actor_shadow:
                         raise ValueError('Expected ACTORSHADOW lines on crowd8 with the Shadows family on')
+                if effects == 1 and ('ScreenWeather' in gate or gate == ['1']):
+                    if getattr(args, 'menu_weather', False) and not (menu_backdrop and menu_weather_active):
+                        raise ValueError('Expected MENUBACKDROP proven and MENUWEATHER active with --menu-weather')
+                    if getattr(args, 'menu_backdrop', None) and not menu_backdrop:
+                        raise ValueError('Expected MENUBACKDROP proven with --menu-backdrop')
+                    if (getattr(args, 'rain', False) or getattr(args, 'weather', None) == 'rain') and not rain_blend:
+                        raise ValueError('Expected RAINBLEND with rain weather on x64-vklayer')
             world = disabled or next((line for line in layer if 'EFFECTHOST frame over colour view ' in line and 'ok=1' in line), None)
             if not world or any('a pass could not be recorded' in line for line in layer):
                 raise ValueError('The Vulkan layer did not record a successful world pass')
@@ -1818,6 +1839,8 @@ def measure(args, scene, output, client, report):
         if private_native and not scripted_login:
             # A cold linked client can create its window long before the login form.
             login_start += min(48, args.timeout - 42)
+        menu_start_ns = menu_end_ns = menu_shot_after_ns = None
+        menu_shot_moved = False
         while process.poll() is None and time.monotonic() - start < args.timeout:
             if desktop:
                 desktop.confirm_inactive()
@@ -1826,6 +1849,23 @@ def measure(args, scene, output, client, report):
             events = live.log_lines(server_log)
             if menu_race and menu_ready_at is None and 'CHAR_LIST' in events:
                 menu_ready_at = now + 12
+            if menu_race and menu_ready_at is not None:
+                if menu_start_ns is None and now >= menu_ready_at - 10:
+                    menu_start_ns = fixture.benchmark_clock_ns()
+                if menu_end_ns is None and now >= menu_ready_at - 2:
+                    menu_end_ns = fixture.benchmark_clock_ns()
+                    if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False) and not (output / 'capture.request').exists():
+                        (output / 'capture.request').touch()
+                    elif screenshot and hwnd and args.case in ('x64-vklayer', 'x64-dxvk') and menu_shot_after_ns is None:
+                        menu_shot_after_ns = time.time_ns()
+                        user.PostMessageW(hwnd, 0x0100, 0x2C, 0)
+                        user.PostMessageW(hwnd, 0x0101, 0x2C, 0)
+                if menu_shot_after_ns is not None and not menu_shot_moved and now >= menu_ready_at - 0.5:
+                    if list((client / 'Screenshots').glob('WoWScrnShot_*.tga')):
+                        report.setdefault('menu', {})['screenshot'] = move_menu_screenshot(
+                            client / 'Screenshots', output / 'menu-screenshots', output / 'menu-screenshot.png',
+                            args.resolution, menu_shot_after_ns)
+                        menu_shot_moved = True
             if private_native and not spawned and any('GlueXML is modified or corrupt' in line
                                                       for line in live.log_lines(client / 'Logs/GlueXML.log')):
                 raise ValueError('The linked client rejected the staged interface. Use --data with the original archives for this locale.')
@@ -1936,8 +1976,12 @@ def measure(args, scene, output, client, report):
             report['vulkan_effect_profile'] = vulkan_effect_profile(live.log_lines(client / live.LOG), ticks)
         if args.profile_d3d11_color_chain:
             report['d3d11_color_chain'] = d3d11_color_chain(live.log_lines(client / 'ReShade.log'), ticks, frames)
-        if args.case in NORTHLIGHT_D3D9_CASES or (args.case in PRESENT_TRACE_CASES and args.present_intervals):
+        if args.case in NORTHLIGHT_D3D9_CASES or (args.case in PRESENT_TRACE_CASES and (args.present_intervals or menu_race)):
             renderer_lines = present_log(client, args.case)
+            if menu_race and menu_start_ns is not None and menu_end_ns is not None:
+                menu_presents = present_timing(renderer_lines, {'start': menu_start_ns, 'done': menu_end_ns}, foreground=foreground)
+                if menu_presents:
+                    report.setdefault('menu', {})['present_timing'] = menu_presents[0]
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
             require_present_timing = anchored or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)
             # A complete block holds 120 Presents. A slow crowd can take over
@@ -2540,10 +2584,10 @@ def main():
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')
     if args.require_native_rain and (args.case != 'x64-d3d11' or not args.rain or 'harbour' not in args.scene or args.effects == 0):
         parser.error('--require-native-rain requires x64-d3d11, --scene harbour, --rain and enabled effects')
-    if args.menu_weather and args.case != 'x64-d3d11':
-        parser.error('--menu-weather requires the x64-d3d11 case')
-    if args.menu_backdrop and args.case != 'x64-d3d11':
-        parser.error('--menu-backdrop requires the x64-d3d11 case')
+    if args.menu_weather and args.case not in ('x64-d3d11', 'x64-vklayer'):
+        parser.error('--menu-weather requires the x64-d3d11 or x64-vklayer case')
+    if args.menu_backdrop and args.case not in ('x64-d3d11', 'x64-vklayer', 'x64-dxvk'):
+        parser.error('--menu-backdrop requires the x64-d3d11, x64-vklayer or x64-dxvk case')
     if args.menu_weather and args.menu_backdrop not in (None, 'dwarf'):
         parser.error('--menu-weather uses the dwarf backdrop')
     if args.require_water_reflections and (args.case not in ('x64-d3d11', 'x64-vklayer') or args.effects == 0):

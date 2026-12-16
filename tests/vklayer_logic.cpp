@@ -8,6 +8,7 @@
 #include "equipment_fog.h"
 #include "actor_selection.h"
 #include "frame_state.h"
+#include "sky_state.h"
 #include "probe_centre.h"
 #include "probe_request.h"
 #include "world_dynamic_probes.h"
@@ -532,9 +533,20 @@ static void sharedQuality(){
     CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
-    // (b) evidence: gated features follow the keys
-    quality.weather=1;
+    // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
+    quality.weather=1;quality.rainDropSize=250;quality.snowFlakeSize=175;
+    nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
+    CHECK(nearly(settings.rainDropSize,2.5f,1e-6f)&&nearly(settings.snowFlakeSize,1.75f,1e-6f)&&!settings.menuWeatherPerformance);
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
+    CHECK(nearly(settings.rainDropSize,2.5f,1e-6f)&&nearly(settings.snowFlakeSize,1.75f,1e-6f)&&!settings.menuWeatherPerformance);
+    {auto perf=quality;perf.preset=NorthlightQuality::Preset::Performance;nlvk::AoSettings ps;
+     nlvk::applySharedQuality(ps,perf,water,nlvk::Evidence{});CHECK(ps.menuWeatherPerformance);}
+    // ScreenWeather step 11: weather alone (with Effects=1) drives AoSettings::weather even when Contact AO, haze and RainLens are off.
+    {NorthlightQuality::Settings wOnly{};wOnly.effects=1;wOnly.weather=1;wOnly.contactAO=0;wOnly.horizonHaze=0;wOnly.rainLens=0;
+     nlvk::AoSettings ws;nlvk::applySharedQuality(ws,wOnly,water,nlvk::Evidence{});
+     CHECK(ws.weather&&ws.strength==0.f&&ws.haze==0&&!ws.rainLens);
+     auto fxOff=wOnly;fxOff.effects=0;nlvk::applySharedQuality(ws,fxOff,water,nlvk::Evidence{});CHECK(!ws.weather);
+     auto wOff=wOnly;wOff.weather=0;nlvk::applySharedQuality(ws,wOff,water,nlvk::Evidence{});CHECK(!ws.weather);}
     CHECK(settings.staticShadows==125&&settings.gi.on&&settings.tideglassSurface&&settings.wmoCavity);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
     CHECK(settings.lights.limit==quality.localLightLimit);
@@ -619,7 +631,7 @@ static void lightsGiSettings(){
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
     CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
@@ -1190,6 +1202,105 @@ static void receiverKinds(){
     CHECK(R::roomStencilMask(1u|(1u<<3))==(R::AuthoredBit|R::PrelitBit)&&R::RoomLevelCount==6);
 }
 
+static void skyFrameState(){
+    using namespace nlvk;
+    // applySharedQuality gates skyParity on Family::Sky and Effects!=0.
+    NorthlightQuality::Settings q;
+    AoSettings s;
+    applySharedQuality(s,q,SharedWater{},Evidence{});
+    CHECK(!s.skyParity);
+    const Evidence skyEv{1u<<unsigned(Family::Sky)};
+    applySharedQuality(s,q,SharedWater{},skyEv);
+    CHECK(s.skyParity);
+    q.effects=0;
+    applySharedQuality(s,q,SharedWater{},skyEv);
+    CHECK(!s.skyParity);
+
+    // Parse a synthetic celestial-profiles.ini with [Appearance] Palette, [default], and [Azeroth:12] (Elwynn Forest).
+    NorthlightCelestialProfiles::Table table;
+    std::string err;
+    std::istringstream ini(
+        "[Appearance]\nPalette=Vibrant\n"
+        "[default]\nshadow_contrast=0.20\ntone_curve_strength=0.40\nday_curve=0.5,0.55\n"
+        "sun_disc=1.0 0.90 0.70\nmoon_disc=0.60 0.80 1.00\nsun_disc_size=1.0\n"
+        "[Azeroth:12]\nshadow_contrast=0.50\ntone_curve_strength=0.80\nday_curve=0.5,0.65\n"
+        "sun_disc=1.0 0.80 0.50\nmoon_disc=0.50 0.75 1.00\nsun_disc_size=1.5\n"
+        "sun_light_strength=1.2\nmoon_light_strength=1.3\n");
+    CHECK(NorthlightCelestialProfiles::parse(ini,table,err)&&err.empty()&&table.palette=="Vibrant");
+
+    // Synthetic regional area tile covering (100, 100) with zone 12.
+    NorthlightRegionalFog::Region region;
+    NorthlightRegionalFog::Tile tile;
+    tile.x=int(std::floor((NorthlightRegionalFog::WorldZero-100.f)/NorthlightRegionalFog::TileSize));
+    tile.y=int(std::floor((NorthlightRegionalFog::WorldZero-100.f)/NorthlightRegionalFog::TileSize));
+    tile.zones.fill(12u);
+    region.tiles.push_back(tile);
+
+    FrameState state;
+    state.camera=true;state.sky=true;state.outdoorFog=true;
+    std::strcpy(state.map,"Azeroth");
+    state.position[0]=100.f;state.position[1]=100.f;state.position[2]=10.f;
+    state.lightDirection[0]=0.f;state.lightDirection[1]=0.f;state.lightDirection[2]=1.f;
+    state.direct[0]=.8f;state.direct[1]=.75f;state.direct[2]=.65f;
+    state.ambient[0]=.2f;state.ambient[1]=.25f;state.ambient[2]=.3f;
+    state.dayFraction=.5f;   // noon
+
+    AoSettings skyOn;
+    skyOn.skyParity=true;skyOn.celestialEffects=true;skyOn.foreverCelestial=false;
+    skyOn.shadow.directionSteps=2048;
+
+    // Gated off -> invalid SkyFrame.
+    SkyDeviceState dev;
+    AoSettings skyOff=skyOn;skyOff.skyParity=false;
+    CHECK(!resolveSkyFrame(dev,state,skyOff,&table,&region,0.f,10.0).valid);
+
+    // Noon with zone 12: sun active, moon inactive, zone shadow_contrast & disc size applied.
+    const SkyFrame noon=resolveSkyFrame(dev,state,skyOn,&table,&region,0.f,10.0);
+    CHECK(noon.valid);
+    CHECK(nearly(noon.profile.shadowContrast,.50f,1e-4f));
+    CHECK(nearly(noon.appearance[3],.35f*.50f,1e-4f));
+    CHECK(noon.gradeKeys[0].strength>0.f);
+    CHECK(nearly(noon.orbit.sun.tint[1],.80f,1e-4f));
+    CHECK(nearly(noon.orbit.moon.tint[0],.50f,1e-4f));
+    CHECK(noon.sourceWeights[0]>.9f&&noon.sourceActive[0]);
+    CHECK(noon.sourceWeights[1]<.05f&&!noon.sourceActive[1]);
+    CHECK(nearly(noon.authoredFill,0.f,1e-5f));
+
+    // Compare disc size: sun_disc_size=1.5 enlarges sun angularRadius over default 1.0.
+    SkyDeviceState devDefault;
+    const SkyFrame noonFallback=resolveSkyFrame(devDefault,state,skyOn,&table,nullptr,0.f,10.0);
+    CHECK(noonFallback.valid&&nearly(noonFallback.profile.shadowContrast,.20f,1e-4f));
+    CHECK(noon.orbit.sun.angularRadius>noonFallback.orbit.sun.angularRadius);
+
+    // Midnight (dayFraction=0.05): moon active, sun inactive.
+    state.dayFraction=.05f;
+    const SkyFrame midnight=resolveSkyFrame(dev,state,skyOn,&table,&region,0.f,10.1);
+    CHECK(midnight.valid);
+    CHECK(midnight.sourceWeights[0]<.05f&&!midnight.sourceActive[0]);
+    CHECK(midnight.sourceWeights[1]>.5f&&midnight.sourceActive[1]);
+
+    // Forever sky active: renderDirect/renderAmbient come from Forever frame and glowHue uses sky.color[6].
+    SkyDeviceState devForever;
+    NorthlightForever::Light light{};
+    light.id=1;light.map=0;light.start=0;light.end=0;light.params[0]=1;
+    NorthlightForever::Key key{};
+    key.param=1;key.time=1440;
+    key.direct[0]=.9f;key.direct[1]=.6f;key.direct[2]=.3f;
+    key.ambient[0]=.15f;key.ambient[1]=.20f;key.ambient[2]=.35f;
+    NorthlightForever::SkyKey skyKey{};
+    skyKey.color[6][0]=1.f;skyKey.color[6][1]=.5f;skyKey.color[6][2]=.25f;
+    devForever.foreverTable.lights.push_back(light);
+    devForever.foreverTable.keys.push_back(key);
+    devForever.foreverTable.skies.push_back(skyKey);
+    devForever.foreverLoaded=true;
+    state.dayFraction=.5f;
+    skyOn.foreverCelestial=true;
+    const SkyFrame foreverFrame=resolveSkyFrame(devForever,state,skyOn,&table,&region,0.f,10.0);
+    CHECK(foreverFrame.valid&&foreverFrame.foreverSkyActive);
+    CHECK(nearly(foreverFrame.renderDirect[0],.9f,1e-4f)&&nearly(foreverFrame.renderAmbient[2],.35f,1e-4f));
+    CHECK(foreverFrame.glowHue.nativeColors&&nearly(foreverFrame.glareHue.sun[1],.5f,1e-4f));
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -1211,7 +1322,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

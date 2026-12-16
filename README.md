@@ -116,6 +116,8 @@ Every effect below is on by default and is drawn on top of the game's own frame.
 
 See [the development guide](docs/development.md) for repository structure, setup, build and validation commands, and [the architecture map](docs/architecture.md) for runtime ownership and contracts.
 
+Coding agents start from [AGENTS.md](AGENTS.md); [agent setup](.agents/docs/agent-setup.md) explains the layout and how to wire up an agent.
+
 ## Install on macOS (WoWSilicon)
 
 With the game closed:

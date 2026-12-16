@@ -79,7 +79,8 @@ set_property(SOURCE d3d11_addon.cpp APPEND PROPERTY OBJECT_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_settings.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index_catalog.h"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index_ui.h")
+  "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index_ui.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/shader_warmup_overlay.h")
 set_target_properties(NorthlightD3D11 PROPERTIES SUFFIX ".addon64")
 target_compile_features(NorthlightD3D11 PRIVATE cxx_std_17)
 target_compile_definitions(NorthlightD3D11 PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN WOWDECOMP_NORTHLIGHT)

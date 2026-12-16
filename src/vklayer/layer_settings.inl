@@ -8,12 +8,20 @@ struct LayerSettings {
     NorthlightQuality::Settings quality;
     nlvk::SharedWater water;
     std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();
+    std::mutex celestialLock;
+    std::shared_ptr<const NorthlightCelestialProfiles::Table> celestial;
+    bool celestialValid=false;
     nlvk::Evidence evidence;
     int instances = 0;
 };
 LayerSettings layerSettings;
+bool skyFamilyOn() { return nlvk::familyOn(nlvk::Family::Sky, layerSettings.evidence); }
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
 bool screenWeatherFamilyOn() { return nlvk::familyOn(nlvk::Family::ScreenWeather, layerSettings.evidence); }
+std::shared_ptr<const NorthlightCelestialProfiles::Table> layerCelestialTable() {
+    std::lock_guard<std::mutex> guard(layerSettings.celestialLock);
+    return layerSettings.celestialValid ? layerSettings.celestial : nullptr;
+}
 
 nlvk::SharedWater readSharedWater() {
     tideglassSurfaceConfigReload();
@@ -79,6 +87,20 @@ void layerSettingsStartup() {
         S::Documents docs;
         docs[1] = S::Document(S::readImage(root / "northlight-renderer.ini").raw);
         L.hdr = S::configOf(docs, "").hdr;
+        auto celestial = std::make_shared<NorthlightCelestialProfiles::Table>();
+        std::string celestialError;
+        bool celestialOk = NorthlightCelestialProfiles::load(NorthlightFiles::pathUtf8(root / "celestial-profiles.ini"), *celestial, celestialError);
+        if (celestialOk && !S::applyAppearancePreset(*celestial, root)) {
+            celestialOk = false;
+            celestialError = "selected appearance preset unavailable";
+        }
+        const size_t celestialZones = celestialOk ? celestial->zones.size() : 0;
+        {
+            std::lock_guard<std::mutex> guard(L.celestialLock);
+            L.celestialValid = celestialOk;
+            L.celestial = celestialOk ? std::move(celestial) : nullptr;
+        }
+        logf("CELESTIAL profiles loaded=%d zones=%zu %s", int(celestialOk), celestialZones, celestialError.c_str());
         logf("QUALITY shared profile preset=%s effects=%u", NorthlightQuality::name(L.quality.preset), L.quality.effects);
     } catch (const std::exception& ex) {
         logf("SETTINGS failed, using built-in defaults: %s", ex.what());
@@ -124,6 +146,11 @@ bool layerSettingsPoll() {
         if (!update) return dirty;
         L.quality = update->runtime->quality;
         L.hdr = update->runtime->hdr;
+        {
+            std::lock_guard<std::mutex> guard(L.celestialLock);
+            L.celestial = std::make_shared<NorthlightCelestialProfiles::Table>(update->runtime->celestial);
+            L.celestialValid = true;
+        }
         L.revision = update->revision;
         L.service->acknowledge(*update);
         L.water = readSharedWater();

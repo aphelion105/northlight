@@ -1,14 +1,12 @@
 # Northlight Vulkan layer for the stock x64 client
 
-This is the working guide for the Vulkan layer that injects Northlight into an
-unmodified `WowClient64.exe -vulkan`. It is written for whoever continues the
-project, human or agent. It covers the current state, how to build, run and
-test, how the code is organised, what is known about the client's frame, and
-what to do next. For the reasoning behind the approach and the dated history of
+This is working guide for Vulkan layer that injects Northlight into unmodified `WowClient64.exe -vulkan`. Written for whoever continues the project, human or agent. It covers the current state, how to build, run and
+test, how code is organised, what is known about the client's frame, and
+what to do next. For reasoning behind approach and dated history of
 each iteration, see
 [the injection investigation](investigations/x64-vulkan-injection-investigation-20261129.md).
 
-Do not confuse it with the other x64 Vulkan work:
+Do not confuse it with other x64 Vulkan work:
 
 | Route | What it is | Where |
 | --- | --- | --- |
@@ -134,7 +132,8 @@ Working:
 
 - **Rain on the lens.** The layer reads precipitation from the verified x64 weather object for rain, snow and sand. If the read fails or `WeatherMemory=0` is set, native draws drive the lens. Cached roofs shelter all three effects. The layer samples the current scene through the water before the HUD. In `northlight-quality.ini`, `RainLens` enables the effect, `RainLensStrength` sets its opacity (0–100), `RainLensSize` scales the drops (25–300 percent), and `RainRivulets` enables flowing trails.
 - **Snow on the lens.** Snow deposits crystals of different sizes. They melt into individual beads and refracting channels near classified fire fixtures. For proximity heat the layer reads the installed Northlight light catalog at `world-cache/lights/<map>.fgl` on a worker. Without the catalog, flakes stay cold. The layer checks nearby world geometry for shelter and line of sight to the flame. Use `SnowLens`, `SnowLensStrength` and `SnowLensSize` to tune the layer. Edge frost has separate `SnowFrost` and `SnowFrostStrength` controls and can grow with the individual flakes hidden.
-- **Sand on the lens.** Sandstorms leave a wind-blown veil, angular grains and fixed dust deposits. Set `SandLens`, `SandLensStrength` and `SandLensSize` in `northlight-quality.ini`. Projected wind and camera motion move the veil while adhered dust stays on the glass. Set `WeatherCameraMotion=0` to disable the camera response for rain, snow and sand.
+- **Sand on the lens.** Sandstorms leave a wind-blown veil, angular grains and fixed dust deposits. Set `SandLens`, `SandLensStrength` and `SandLensSize` in `northlight-quality.ini`. Projected wind and camera motion move the veil while adhered dust stays on the glass. Set `WeatherCameraMotion=0` to disable the camera response for rain, snow and sand. The layer keeps its GLSL lens glue (`lens_rain.frag`, `lens_grit.frag`, `lens_deposit.frag`, `lens_material.glsl`) over the shared `rain_lens.hlsli`, `snow_lens.hlsli` and `lens_coatings.hlsli` maths; `x64-d3d11` is the parity reference for all Screen weather keys and keyless features, and there is no rain mask MRT.
+- **Screen weather.** With `Weather = 1` (and `Effects = 1`), world rain streaks run with D3D11's source-alpha blend (`RAINBLEND`), and uploaded textures are tagged with the D3D11-shared `NorthlightTextureIdentity` and `NorthlightStockWeather` rules so native rain mist draws are hidden while it rains (`MISTSKIP`). On character/menu glue frames, the layer recognises catalogued backdrops without a client patch (`MENUBACKDROP`), builds a bind-pose actor BVH for shelter checks, runs D3D9's compiled `surface_effects.hlsl` precipitation entries sized by `RainDropSize`/`SnowFlakeSize` (`MENUWEATHER`), and draws the snow lens on the backdrop. Contact AO, fog, lighting, shadows and HDR on the backdrop are out of scope for this family.
 
 - **Loading.** The loader inserts the layer for one process, alongside the
   ReShade 6.8 implicit layer. The client runs from login to in-world.
@@ -1132,6 +1131,39 @@ family that gets no class.
   between on and off. Depth-writing models carry the real fog.
 - **The AO snapshot buffer** is replaced when the world size changes and the
   old one is not freed. It is a diagnostic only.
+- **Vulkan rules D3D9/D3D11 hides:**
+  - `VK_NO_PROTOTYPES`: load physical-device calls via `nextI`. Enabling a
+    feature in `CreateDevice` when `pNext` holds `VkPhysicalDeviceFeatures2`
+    must clone that node with `pEnabledFeatures = NULL`
+    (`VUID-VkDeviceCreateInfo-pNext-00373`).
+  - `independentBlend` is off: all `pAttachments` must match
+    (`VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605`). Skip an
+    MRT slot via `VK_ATTACHMENT_UNUSED` in the subpass (keeping identical
+    `pAttachments`), not `colorWriteMask = 0`.
+  - `HostPass` uses `vkCmdUpdateBuffer` (illegal in-pass,
+    `VUID-vkCmdUpdateBuffer-renderpass`), and `updateFrameState` runs in
+    `passEnded` after secondaries finish — inject passes post-world-pass, never
+    inline in a client draw.
+  - Staging readbacks polled via `vkGetEventStatus` require a
+    `TRANSFER_WRITE -> HOST_READ` barrier (`TRANSFER_BIT -> HOST_BIT`) before
+    `CmdSetEvent(..., VK_PIPELINE_STAGE_TRANSFER_BIT)` (`aurora_capture.inl`).
+- **Layer host and hook boundaries:**
+  - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
+    before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from
+    `aoShadowed`/`preAo` and overwrites later draws.
+  - `dev->host.linear` clamps to mip 0 (`maxLod = 0`); mipmapped textures need
+    an explicit mipmapped sampler on `HostImmutableTexture`.
+  - `blob_shadow.inl`'s `boundSetHit`/`recordHit` only see images whose family
+    arms `blobshadow::tracking` (`blobImageCreated`, `blobModule`) and
+    registers in `blobTracked`.
+  - Check `world_composite.inl`'s neutral stubs (`LegacyFog`, `WaterMask`,
+    `EffectCoverage`) before folding a pass into `WorldComposite`; stubbed
+    inputs skip masking and attenuation.
+  - Size world targets and bounds from `frame.world.key.w`/`h`, never swapchain
+    extent (`gxWorldRenderScale < 100` shrinks the world target).
+  - Sky-viewport hooks (`[1023/1024, 1.0]`) see `GetQueryOcclusion()`
+    (`vkCmdBeginQuery`/`vkCmdEndQuery`, `colorWriteMask == 0`) — exclude
+    query-bracketed and zero-mask draws.
 
 ## Next steps
 
