@@ -1,14 +1,12 @@
 # Northlight Vulkan layer for the stock x64 client
 
-This is the working guide for the Vulkan layer that injects Northlight into an
-unmodified `WowClient64.exe -vulkan`. It is written for whoever continues the
-project, human or agent. It covers the current state, how to build, run and
-test, how the code is organised, what is known about the client's frame, and
-what to do next. For the reasoning behind the approach and the dated history of
+This is working guide for Vulkan layer that injects Northlight into unmodified `WowClient64.exe -vulkan`. Written for whoever continues the project, human or agent. It covers the current state, how to build, run and
+test, how code is organised, what is known about the client's frame, and
+what to do next. For reasoning behind approach and dated history of
 each iteration, see
 [the injection investigation](investigations/x64-vulkan-injection-investigation-20261129.md).
 
-Do not confuse it with the other x64 Vulkan work:
+Do not confuse it with other x64 Vulkan work:
 
 | Route | What it is | Where |
 | --- | --- | --- |

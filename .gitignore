@@ -12,6 +12,9 @@
 !/docs/
 !/README.md
 !/AGENTS.md
+!/.agents/
+/.agents/plans/
+/.agents/skills/
 !/LICENSE
 !/*.py
 !/client-config/
