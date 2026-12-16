@@ -1564,6 +1564,7 @@ class StressRouteTests(unittest.TestCase):
             stress.present_rows([line, unfocused], 0, 180_000_000, False)
         self.assertEqual(stress.present_rows([line, unfocused], 0, 180_000_000, False, partial=True), rows)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
     def test_menu_backdrop_and_weather_flags_and_screenshot_isolation(self):
         from PIL import Image
 
