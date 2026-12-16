@@ -108,9 +108,23 @@ Liquid shading runs on the legacy scene before the effects copy. The core
 resolves multisampled colour into its snapshot textures and keeps the game's
 multisampled targets for liquid shading. A conversion at the handoff expands
 the compact distance mask into the distance and coverage channels the core
-expects. The depth-scrubbed rain mask and premultiplied streak colour restore
-native rain over the liquid pixels Tideglass replaces. The underwater pass
-runs before HDR decode, or on the
+expects. After liquid shading, the proxy restores premultiplied native effects
+and additive light over wet pixels still in front of the final opaque depth.
+Classic D3D9 with MSAA compares two GPU colour resolves and keeps the native
+pixel where a later overlay changed it. The separate rain layer is applied
+once. D3D11 and linked Vulkan finish ordinary water at the liquid batch.
+The stock Vulkan layer protects depth-tested blended models and ripples
+through the effect mask. Across all hosts, mirror coverage fades over the
+combined camera-to-water and reflected path using the native fog range.
+
+`water_fog_range.h` converts native visibility coefficients for D3D9 x64,
+D3D11 and the Vulkan layer. `foreground_blend.h` classifies D3D9 and Vulkan
+source-over and additive draws independently of API enum values. D3D11 and
+Vulkan share ray construction, screen tracing and scene depth matching in
+`water_screen_reflection.hlsli`. All mirrors use the Tideglass
+`reflection_visibility.hlsli` ramp, including the linked client.
+
+The underwater pass runs before HDR decode, or on the
 completed world target in SDR, including frames without a visible liquid draw.
 Frame completion closes the Tideglass session, Reset releases
 default-pool resources, and teardown destroys the context on the device owner.

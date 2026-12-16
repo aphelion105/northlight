@@ -1,5 +1,27 @@
 #ifdef NORTHLIGHT_WATER
-    IDirect3DTexture9* tideglassMask=nullptr;
+    IDirect3DTexture9 *tideglassMask=nullptr,*tideglassBaseline=nullptr;
+    IDirect3DPixelShader9* tideglassForegroundPS=nullptr;
+    IDirect3DSurface9* tideglassBaselineTarget=nullptr;
+    bool tideglassWaterDrawn=false,tideglassOverlayDrawn=false;
+    // On classic MSAA the auxiliary MRTs are unsafe. Save one resolved
+    // colour copy before the first post-liquid overlay, on the GPU only.
+    void captureTideglassBaseline(){
+        if(tideglassBaselineTarget||!worldDepthDescKnown||!worldDepthDesc.MultiSampleType||
+           NorthlightBackend::isPackagedDxvk(selectedBackend))return;
+        IDirect3DSurface9 *target=nullptr,*copy=nullptr;
+        if(FAILED(ext->GetRenderTarget(0,&target))||!target)return;
+        D3DSURFACE_DESC desc{},existing{};
+        if(SUCCEEDED(target->GetDesc(&desc))&&desc.MultiSampleType&&desc.Width==width&&desc.Height==height){
+            if(tideglassBaseline&&(FAILED(tideglassBaseline->GetLevelDesc(0,&existing))||
+               desc.Width!=existing.Width||desc.Height!=existing.Height||desc.Format!=existing.Format))drop(tideglassBaseline);
+            if(!tideglassBaseline)ext->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,desc.Format,
+                                                    D3DPOOL_DEFAULT,&tideglassBaseline,nullptr);
+            if(tideglassBaseline&&SUCCEEDED(tideglassBaseline->GetSurfaceLevel(0,&copy))&&
+               SUCCEEDED(ext->StretchRect(target,nullptr,copy,nullptr,D3DTEXF_NONE)))
+                tideglassBaselineTarget=std::exchange(target,nullptr);
+        }
+        drop(copy);drop(target);
+    }
     IDirect3DSurface9* tideglassMaskSurface=nullptr;
     IDirect3DPixelShader9 *tideglassMaskPS=nullptr,*tideglassRainPS=nullptr;
 #ifdef _WIN64
@@ -67,6 +89,7 @@
         return legacy;
     }
     void releaseTideglassTargets(){
+        drop(tideglassBaselineTarget);drop(tideglassBaseline);drop(tideglassForegroundPS);
         drop(tideglassMaskSurface);drop(tideglassMask);drop(tideglassMaskPS);drop(tideglassRainPS);
 #ifdef _WIN64
         directTideglassFrame=~0u;
@@ -103,21 +126,46 @@
     bool snapshotTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage){
         return coverage&&SUCCEEDED(ext->StretchRect(target,nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE));
     }
+    void restoreTideglassLayers(IDirect3DSurface9* target,IDirect3DTexture9* foreground,IDirect3DTexture9* water,
+                                IDirect3DTexture9* coverage,IDirect3DTexture9* liquid,IDirect3DTexture9* color,
+                                bool sceneSaved,DWORD nameStencil,bool surfaceOnly=false){
+        // Native MSAA snapshots already include the rain. Restore those pixels
+        // last, while the independent MRT foreground belongs under the rain.
+        const bool compare=foreground&&!effectCoverage.hasEmission();
+        if(!compare)restoreTideglassForeground(target,foreground,water,nameStencil);
+        restoreTideglassRain(target,coverage,liquid,color,sceneSaved,nameStencil,surfaceOnly);
+        if(compare)restoreTideglassForeground(target,foreground,water,nameStencil);
+    }
     void restoreTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage,IDirect3DTexture9* liquid,
-                              IDirect3DTexture9* color,bool sceneSaved,DWORD nameStencil,bool surfaceOnly=false){
+                              IDirect3DTexture9* color,bool sceneSaved,DWORD nameStencil,bool surfaceOnly){
         if(!coverage||!liquid||(!color&&!sceneSaved)||
            (!tideglassRainPS&&FAILED(ext->CreatePixelShader(kTideglassRetainRainShader,&tideglassRainPS))))return;
+        blendTideglassLayer(target,color?color:scene.get(),coverage,liquid,nullptr,tideglassRainPS,
+                            nameStencil,color?1.f:0.f,surfaceOnly?1.f:0.f,0.f);
+    }
+    void restoreTideglassForeground(IDirect3DSurface9* target,IDirect3DTexture9* layer,IDirect3DTexture9* liquid,
+                                     DWORD nameStencil){
+        if(!layer||!liquid||!depthTex||farZ<=nearZ||
+           (!tideglassForegroundPS&&FAILED(ext->CreatePixelShader(kTideglassForegroundShader,&tideglassForegroundPS))))return;
+        const float scale=(worldMaxDepth-worldMinDepth)*farZ/(farZ-nearZ);
+        const float mode=layer==tideglassBaseline?1.f:effectCoverage.hasEmission()?0.f:2.f;
+        blendTideglassLayer(target,mode?scene.get():layer,depthTex,liquid,layer,tideglassForegroundPS,
+                            nameStencil,worldMinDepth+scale,-nearZ*scale,mode);
+    }
+    void blendTideglassLayer(IDirect3DSurface9* target,IDirect3DTexture9* source,IDirect3DTexture9* mask,
+                             IDirect3DTexture9* liquid,IDirect3DTexture9* layer,IDirect3DPixelShader9* shader,
+                             DWORD nameStencil,float x,float y,float mode){
         SavedState state(ext,&stateBlocks);
         if(!state.ok)return;
         effectState();
         if(FAILED(ext->SetRenderTarget(0,target)))return;
         NameMaskCompositeBind protect(ext,nameStencil?worldDepth:nullptr);
         if(nameStencil&&!protect.bound)return;
-        const float info[]={color?1.f:0.f,surfaceOnly?1.f:0.f,0,0};
+        const float info[]={x,y,mode,0};
         if(FAILED(ext->SetPixelShaderConstantF(0,info,1))||
-           FAILED(ext->SetTexture(0,color?color:scene.get()))||FAILED(ext->SetTexture(1,coverage))||
+           FAILED(ext->SetTexture(0,source))||FAILED(ext->SetTexture(1,mask))||FAILED(ext->SetTexture(3,layer))||
            FAILED(ext->SetTexture(4,liquid))||
-           FAILED(ext->SetPixelShader(tideglassRainPS))||
+           FAILED(ext->SetPixelShader(shader))||
            FAILED(ext->SetRenderState(D3DRS_COLORWRITEENABLE,7))||
            FAILED(ext->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE))||
            FAILED(ext->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE))||

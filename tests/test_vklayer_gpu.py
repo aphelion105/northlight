@@ -57,7 +57,9 @@ for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag
                      ('vklayer_liquid.frag', 'liquid.frag.spv')):
     subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name),
                     str(fp.TESTS / source)], check=True, capture_output=True)
-# Give the model its own SPIR-V identity while retaining the quad's geometry.
+# Give models and ripples distinct SPIR-V identities while retaining the quad's geometry.
+subprocess.run([str(layer.glslang(None)), '-V', '-g', '--target-env', 'vulkan1.1', '-o', str(shaders / 'ripples.vert.spv'),
+                str(fp.TESTS / 'vklayer_quad.vert')], check=True, capture_output=True)
 subprocess.run([str(layer.glslang(None)), '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'model.vert.spv'),
                 str(fp.TESTS / 'vklayer_quad.vert')], check=True, capture_output=True)
 subprocess.run([str(layer.glslang(None)), '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'detail.frag.spv'),
@@ -86,6 +88,8 @@ subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.0', '-D
                                       'name DetailDoodad:3\n'
                                       'record 00112233445566778899aabbccddeeff vertex vs_3_0 model.vert.spv\n'
                                       'name Diffuse_T1:0\n'
+                                      'record 312233445566778899aabbccddeeff00 vertex vs_3_0 ripples.vert.spv\n'
+                                      'name WaterRipples:0\n'
                                       'record 112233445566778899aabbccddeeff00 vertex vs_3_0 indirect.vert.spv\n'
                                       'name Diffuse_T1:1\n'
                                       'record 112233445566778899aabbccddeeff01 vertex vs_3_0 actor-shadow.vert.spv\n'

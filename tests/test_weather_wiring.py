@@ -137,8 +137,8 @@ checks['rain scrub: Tideglass uses the prepared mask to preserve native rain ove
     r.count('rainMaskPrepare(')==2 and 'IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;' in effects
     and effects.index('rainMaskPrepare(')<effects.index('snapshotTideglassRain(saved.targets[0],rainMaskTex)')
     <effects.index('cooperativeWater.CompositeSurfaces(depthTex,worldDepth)')
-    <effects.index('restoreTideglassRain(saved.targets[0],rainMaskTex,shadedMask,')<effects.index('const bool rendered=world->render(outputTarget,')
-    and 'deferredRain&&cooperativeWater.SurfaceStatus(status)' in effects
+    <effects.index('restoreTideglassLayers(saved.targets[0],liquidForeground,liquidShaded?liquidMask:nullptr,')<effects.index('const bool rendered=world->render(outputTarget,')
+    and 'deferredLayers&&cooperativeWater.SurfaceStatus(status)' in effects
     and 'setRainMask' not in effects)
 checks['rain scrub: RT1 unbound, MSAA twin resolved by StretchRect (failure: nullptr and a one-shot log), ONE full-screen quad into the mask texture with depthTex (s0) and rainDepth (s1) POINT, alpha-only write, own SavedState']=(
     'audit=nullptr){\n        rainMrtUnbind();' in pr and 'if(!rainMaskDrawn||!rainDepthOk||' in pr and 'ext->StretchRect(rainMaskMS,nullptr,rainMaskSurface,nullptr,D3DTEXF_NONE)' in pr and 'rainMaskResolveHr=rh;' in pr and 'bindingSkip("RainScrub","resolve-failed")' in pr

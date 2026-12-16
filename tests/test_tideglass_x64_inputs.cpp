@@ -1,4 +1,5 @@
 #include "tideglass_x64_inputs.h"
+#include "water_fog_range.h"
 #include "tideglass_ripple_clock.h"
 #include "tideglass_reflection_levels.h"
 #include "frame/reflection_object.h"
@@ -10,6 +11,13 @@ int main(){
     assert(goldenHour(0.f)==0.f&&goldenHour(.5f)==0.f);
     assert(goldenHour(6.f/24.f)>.9f&&goldenHour(21.f/24.f)>.9f);
     assert(goldenHour(4.5f/24.f)>0.f&&goldenHour(4.5f/24.f)<.1f);
+
+    const auto range=NorthlightWater::fogRange(-.125f,1.5f,100.f);
+    assert(range.start==4.f && range.end==12.f);
+    const auto disabled=NorthlightWater::fogRange(0.f,1.f,100.f);
+    assert(disabled.start==100.f && disabled.end==200.f);
+    const auto invalid=NorthlightWater::fogRange(-1.f,std::numeric_limits<float>::infinity(),{4.f,9.f});
+    assert(invalid.start==4.f && invalid.end==9.f);
 
     RippleClock clock;
     assert(clock.advance(1000)==0);

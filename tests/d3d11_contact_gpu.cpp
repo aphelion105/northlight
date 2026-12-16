@@ -797,6 +797,22 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     printf("Water mirror: opaque red %u, green behind cutout %u, miss alpha %u, dry alpha %u\n",
            pixel(8,16)[0],pixel(22,16)[1],pixel(32,16)[3],pixel(8,0)[3]);
     ctx->Unmap(staging.Get(),0); check(correct,"Off-camera reflected geometry, cutout, miss and dry coverage");
+    // The eye is two yards above the mirror. The panels add three and five yards.
+    c[15][0]=4; c[15][1]=6;
+    ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+    ctx->PSSetShaderResources(20,5,sceneViews);
+    ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
+    ctx->PSSetSamplers(0,16,samplers); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->RSSetViewports(1,&vp);
+    ctx->ClearRenderTargetView(output.rtv.Get(),clear); ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+    ctx->Draw(3,0); ctx->ClearState(); ctx->CopyResource(staging.Get(),output.texture.Get());
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Fogged reflection readback");
+    const unsigned nearAlpha=pixel(8,16)[3],farAlpha=pixel(22,16)[3];
+    const bool premultiplied=pixel(8,16)[0]<=nearAlpha && pixel(22,16)[1]==0;
+    ctx->Unmap(staging.Get(),0);
+    printf("Fogged water mirror: near alpha %u, far alpha %u\n",nearAlpha,farAlpha);
+    check(nearAlpha>=125 && nearAlpha<=136 && !farAlpha && premultiplied,"Mirror visibility over both fog segments");
+    c[15][0]=100; c[15][1]=101;
     for (bool left:{true,false}) {
         scene={};
         panel(left?-8.f:0.f,left?0.f:8.f,2.75f,{0,0,255,255});

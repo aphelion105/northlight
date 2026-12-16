@@ -1028,7 +1028,15 @@ private:
         const unsigned family=(entry>>kFamilyShift)&7u;
         const DWORD src=blend?drawRenderState(D3DRS_SRCBLEND):0,dst=blend?drawRenderState(D3DRS_DESTBLEND):0,op=blend?drawRenderState(D3DRS_BLENDOP):0;
         const bool additive=blend&&op==D3DBLENDOP_ADD&&dst==D3DBLEND_ONE;
-        const bool nativeOverlay=(entry&kUnlitTag)||family==unsigned(NorthlightSpellLayer::Family::Particle)||
+        // A lit alpha mesh (fins, crests) or ripple drawn over native water
+        // must survive the later surface replacement just like particles.
+        bool waterOverlay=false;
+#ifdef NORTHLIGHT_WATER
+        waterOverlay=tideglassWaterDrawn&&!zWrite&&!hdrRainDraw&&!(entry&kWaterTag)&&
+            (blend||family==unsigned(NorthlightSpellLayer::Family::Ripples)||
+             family==unsigned(NorthlightSpellLayer::Family::Model));
+#endif
+        const bool nativeOverlay=waterOverlay||(entry&kUnlitTag)||family==unsigned(NorthlightSpellLayer::Family::Particle)||
             family==unsigned(NorthlightSpellLayer::Family::ParticleUnlit)||
             (additive&&(family==unsigned(NorthlightSpellLayer::Family::Model)||family==unsigned(NorthlightSpellLayer::Family::Projected)));
         const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);
@@ -1037,6 +1045,12 @@ private:
         if(write==Write::None)return fallback();
         const auto worldState=NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth);
         if(!worldState.inWorld||!nameMaskFullViewport(worldState.viewport)||!worldDepthBound())return fallback();
+#ifdef NORTHLIGHT_WATER
+        if(waterOverlay){
+            tideglassOverlayDrawn=true;
+            captureTideglassBaseline();
+        }
+#endif
         effectCoverage.allowMultisample(NorthlightBackend::isPackagedDxvk(selectedBackend));
         if(ordered&&!replay&&!sky&&zWrite&&!blend&&write==Write::Clear&&canDeferIndexedCoverage()){
             struct Restore {bool& routed;~Restore(){routed=false;}} restore{indexedCoverageDraw};
@@ -1310,6 +1324,7 @@ private:
         const bool cleanupSample=sampled()&&NorthlightRenderThreadProbe::profiling();
         {CpuScope cost(cleanupSample?cpuCleanupOwners:nullptr);if(world)world->endFrame(!extensionFault,frame);}
 #ifdef NORTHLIGHT_WATER
+        tideglassWaterDrawn=tideglassOverlayDrawn=false;drop(tideglassBaselineTarget);
         if(cooperativeWaterEnabled&&!waterResetOnReplay){
             ExtensionDevice::RawScope raw(*ext);
             cooperativeWater.End();

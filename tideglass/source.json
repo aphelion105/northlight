@@ -29,7 +29,7 @@
     "generated/ps_probe.h": "0b23d70c3878008acb2b7adeb87fd593eb069515f9b87c328e22eee6f5d9c3cb",
     "generated/ps_puddle.h": "2835756d5f19cf9644643fae5a952bfef845dc0f17081b070fd1cfb8e615384f",
     "generated/ps_reflection_capture_copy.h": "42b2cb9bdb96298133b3a65fdfa1c1e857d73b6755f7f8083e90d32c196ce509",
-    "generated/ps_reflection_scenery.h": "04a3860f1796fdbb476eb437a9c2c6012762c510c5c30f945141ad794a450265",
+    "generated/ps_reflection_scenery.h": "b50b05dad542aa7a588d1e3afb48be241d9103b5347d0f34da83cb66507e7b6d",
     "generated/ps_ring.h": "368a3babad2c39aae5f9f640f52b0a069d37a18320e64ef424997ae70bfdc572",
     "generated/ps_ripple.h": "9df3939651db15611d3bdccc858f22d835d305deaabb125734f3f4143c25c663",
     "generated/ps_sky_memory.h": "c33904b988002bd7aff15698efd8b18dcfb9b63353debcaaa949b5253fee08a0",
@@ -39,7 +39,7 @@
     "generated/ps_slime_deferred.h": "3b854b79b87f1722c57ef1dd3c71b9a20dbba584287bf2911a7e8075a778bcb6",
     "generated/ps_slime_deferred_fine.h": "ec41b18d3e4451b91dc7a95fa343cb26df8bd73c448343547c1426ba1e839cd0",
     "generated/ps_slime_lift.h": "4c7d51534b4890fa79f898144ed78493f34697ea7a7b153c0616ebb6c884cf80",
-    "generated/ps_slime_reflection.h": "0ec9f4c72697ff27d2971322eed47e121b658096a9490df334fb0337c74f9ca1",
+    "generated/ps_slime_reflection.h": "95510aa8af19c13d7a848a16c528fc6ccc797dec0640239e48090d2014ace266",
     "generated/ps_slime_reflection_view.h": "0c1a3d4580b17c7dc66d7f352fc800f694137b6c918bf1e97ee279a1f9c12b5b",
     "generated/ps_slime_underwater_scenery.h": "818b7389ba437d01b20070b6b8eaceee86addd3c15d178a57e924203a364284e",
     "generated/ps_slime_undo.h": "ad4612c39a95368a23fa08dcb83c9b35f918ee86c34f3058736b4a9da30b1479",
@@ -110,9 +110,10 @@
     "shaders/reflection_common.hlsli": "53175cd52cc94dffe2d6c696eb67823a39d2d9288599c6dfd79d6f62856fc623",
     "shaders/reflection_lookup.hlsli": "22f194f54a15bb2b59e85a26b1ea2937ebcd1829a0ab0fd617e6e3ebe9402ac9",
     "shaders/reflection_resolve.hlsli": "9a47d032646b4b647f5e5e6b4ee5cb7aee7b61faf50abd7a785f5d29a11fb7b0",
-    "shaders/reflection_scenery.hlsli": "3726686e72c5bfcbaa76d01a146034501aeceb22bab201a14276c714d80f0459",
+    "shaders/reflection_scenery.hlsli": "fe31f2265580a6f5ec215607f5c3ee05dae31279ab290125a8de408d3f6221a1",
     "shaders/reflection_scenery_ps.hlsl": "f32a311eae1a6959459f1e51a657593b51224d806f2896434c2d8b059770484d",
     "shaders/reflection_scenery_raster.hlsli": "b3df631d5b524f9209a7dcbadebe15cc56964051863e62459dc4afe7c4204dfc",
+    "shaders/reflection_visibility.hlsli": "1afd582f0fefeb6f6516ce65aad490f55592455ca89d04958194beb4affa450b",
     "shaders/ring_ps.hlsl": "385b2771ac2487e0cb0972c1bbd7515282ff5c48f0650dafdec07753fae74c6d",
     "shaders/ring_vs.hlsl": "f34a08a9cf9fe049bda5310fc325f2f29b40f7c6e6d073dd0940535459c00f36",
     "shaders/ripple_ps.hlsl": "09f28251dfd9f6bc48997aedb32a87c4b72d8157a814b8c2232f0037a6c59e79",
@@ -291,7 +292,8 @@
     "Report accepted underwater draws and owned reflection geometry to stress instrumentation through optional size-checked frame status.",
     "Recognize exact one-turn rotations on repeated cross-tile water and scenery placements. Preserve the first transform and reject other conflicts.",
     "Filter rain packets in groups of four on Win32 while preserving landing order, per-drop age and map extent.",
-    "Classify missing textures during streaming with the existing material checks. Keep terrain mandatory and reject the entire optional model or building when its material is unavailable."
+    "Classify missing textures during streaming with the existing material checks. Keep terrain mandatory and reject the entire optional model or building when its material is unavailable.",
+    "Fade premultiplied mirror coverage over the full reflected path so distant fog cannot leave a silhouette against the sky."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {
@@ -562,6 +564,7 @@
       "target": "ps_3_0"
     },
     "ps_reflection_scenery": {
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
       "dependencies": {
         "shaders/common.hlsli": "4d00796044a00963c0920089bda7f0abe911f48f4ca8128455d15b0898faf82d",
         "shaders/crest_light.hlsli": "34473d782f0a31eee33591c203ea8f6c91c9e74132a76a81a1ed8c95c246893f",
@@ -570,16 +573,17 @@
         "shaders/reflection_common.hlsli": "53175cd52cc94dffe2d6c696eb67823a39d2d9288599c6dfd79d6f62856fc623",
         "shaders/reflection_lookup.hlsli": "22f194f54a15bb2b59e85a26b1ea2937ebcd1829a0ab0fd617e6e3ebe9402ac9",
         "shaders/reflection_resolve.hlsli": "9a47d032646b4b647f5e5e6b4ee5cb7aee7b61faf50abd7a785f5d29a11fb7b0",
-        "shaders/reflection_scenery.hlsli": "3726686e72c5bfcbaa76d01a146034501aeceb22bab201a14276c714d80f0459",
+        "shaders/reflection_scenery.hlsli": "fe31f2265580a6f5ec215607f5c3ee05dae31279ab290125a8de408d3f6221a1",
         "shaders/reflection_scenery_ps.hlsl": "f32a311eae1a6959459f1e51a657593b51224d806f2896434c2d8b059770484d",
         "shaders/reflection_scenery_raster.hlsli": "b3df631d5b524f9209a7dcbadebe15cc56964051863e62459dc4afe7c4204dfc",
+        "shaders/reflection_visibility.hlsli": "1afd582f0fefeb6f6516ce65aad490f55592455ca89d04958194beb4affa450b",
         "shaders/water_common.hlsli": "d52afc2eeff9ba9d256651adfb4ae14b339ba60ddb509bd08ee178f800a206d2",
         "shaders/water_foam.hlsli": "30977f21b6d470cb4ebe9f2fd20768b5c62cbee8b669a0e87eb2939f9e7b0fd9",
         "shaders/water_palette.hlsli": "ba52cc98a36a304a7604cd891deb933a2cca8f313a20c36fe82460a8cac1122d",
         "shaders/water_ps.hlsl": "93ee908736dd1de514db7726e7a13aecc3d3459611209461b6cc07734dc723ef",
         "shaders/water_registers.hlsli": "a2d788807eb0050fc62a3f9c3d42f63670e1dfc0c4c39d0137c3fc6e359379f1"
       },
-      "sha256": "04a3860f1796fdbb476eb437a9c2c6012762c510c5c30f945141ad794a450265",
+      "sha256": "87f363bec8b7fb88439d747b509b02766e9e0fd9f3d714033b42cad5ece03686",
       "source": "shaders/reflection_scenery_ps.hlsl",
       "target": "ps_3_0"
     },
@@ -689,6 +693,7 @@
       "target": "ps_3_0"
     },
     "ps_slime_reflection": {
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
       "dependencies": {
         "shaders/common.hlsli": "4d00796044a00963c0920089bda7f0abe911f48f4ca8128455d15b0898faf82d",
         "shaders/crest_light.hlsli": "34473d782f0a31eee33591c203ea8f6c91c9e74132a76a81a1ed8c95c246893f",
@@ -697,15 +702,16 @@
         "shaders/reflection_common.hlsli": "53175cd52cc94dffe2d6c696eb67823a39d2d9288599c6dfd79d6f62856fc623",
         "shaders/reflection_lookup.hlsli": "22f194f54a15bb2b59e85a26b1ea2937ebcd1829a0ab0fd617e6e3ebe9402ac9",
         "shaders/reflection_resolve.hlsli": "9a47d032646b4b647f5e5e6b4ee5cb7aee7b61faf50abd7a785f5d29a11fb7b0",
-        "shaders/reflection_scenery.hlsli": "3726686e72c5bfcbaa76d01a146034501aeceb22bab201a14276c714d80f0459",
+        "shaders/reflection_scenery.hlsli": "fe31f2265580a6f5ec215607f5c3ee05dae31279ab290125a8de408d3f6221a1",
         "shaders/reflection_scenery_raster.hlsli": "b3df631d5b524f9209a7dcbadebe15cc56964051863e62459dc4afe7c4204dfc",
+        "shaders/reflection_visibility.hlsli": "1afd582f0fefeb6f6516ce65aad490f55592455ca89d04958194beb4affa450b",
         "shaders/slime_reflection_ps.hlsl": "c9d021f8213acf5ac5145075978099bbf76344255fe3e2e13500eeeabced0538",
         "shaders/water_common.hlsli": "d52afc2eeff9ba9d256651adfb4ae14b339ba60ddb509bd08ee178f800a206d2",
         "shaders/water_palette.hlsli": "ba52cc98a36a304a7604cd891deb933a2cca8f313a20c36fe82460a8cac1122d",
         "shaders/water_ps.hlsl": "93ee908736dd1de514db7726e7a13aecc3d3459611209461b6cc07734dc723ef",
         "shaders/water_registers.hlsli": "a2d788807eb0050fc62a3f9c3d42f63670e1dfc0c4c39d0137c3fc6e359379f1"
       },
-      "sha256": "0ec9f4c72697ff27d2971322eed47e121b658096a9490df334fb0337c74f9ca1",
+      "sha256": "e25d65ad4a14a0f184e1a31be279533394e556f9e0a07bc3ad65247fca19e3c7",
       "source": "shaders/slime_reflection_ps.hlsl",
       "target": "ps_3_0"
     },

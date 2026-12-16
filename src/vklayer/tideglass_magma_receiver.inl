@@ -75,8 +75,8 @@ const HostTarget* tideglassMagmaNeutral(Device* dev,VkCommandBuffer cb,HostFrame
 void tideglassMagmaFogRows(const nlvk::FrameState& state,float (*rows)[4]){
     const auto& p=state.projection;
     rows[14][0]=state.fog.r;rows[14][1]=state.fog.g;rows[14][2]=state.fog.b;
-    rows[15][0]=p.farZ;rows[15][1]=p.farZ*2.f;
-    if(state.fog.on&&state.fog.x<0.f){rows[15][0]=(1.f-state.fog.y)/state.fog.x;rows[15][1]=-state.fog.y/state.fog.x;}
+    const auto [fogStart,fogEnd]=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,p.farZ);
+    rows[15][0]=fogStart;rows[15][1]=fogEnd;
 }
 
 void drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,

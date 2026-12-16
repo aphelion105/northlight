@@ -11,6 +11,7 @@
 #include <vector>
 #include "../core/effect_registers.h"
 #include "../core/name_blend.h"
+#include "../core/foreground_blend.h"
 #include "../sky/stock_weather_art.h"
 #include "../world/receiver_light_bank.h"
 
@@ -141,11 +142,12 @@ inline bool parseDrawClasses(const char* text,uint32_t& mask){
 
 // ---- masks --------------------------------------------------------------------------------------
 // After the world pass the layer replays these classes' draws into two masks (see the mask replay section
-// of vk_layer_northlight.cpp): water from liquid surfaces, effect coverage from particles, projected
+// of vk_layer_northlight.cpp): water from liquid surfaces, effect coverage from ripples, particles, projected
 // textures, weather and the client's built-in programs (name plates and other overlays).
-constexpr uint32_t WaterMaskClasses=(1u<<unsigned(DrawClass::Liquid))|(1u<<unsigned(DrawClass::Ripples));
+// WaterRipples is a blended overlay drawn after the liquid batch with depth writes off.
+constexpr uint32_t WaterMaskClasses=(1u<<unsigned(DrawClass::Liquid));
 constexpr uint32_t EffectMaskClasses=(1u<<unsigned(DrawClass::Particle))|(1u<<unsigned(DrawClass::ParticleUnlit))|
-    (1u<<unsigned(DrawClass::Projected))|(1u<<unsigned(DrawClass::Weather))|(1u<<unsigned(DrawClass::FixedFunction));
+    (1u<<unsigned(DrawClass::Ripples))|(1u<<unsigned(DrawClass::Projected))|(1u<<unsigned(DrawClass::Weather))|(1u<<unsigned(DrawClass::FixedFunction));
 
 // VkBlendFactor and VkBlendOp values, mirrored so this header stays free of Vulkan (the layer checks them).
 namespace blend {
@@ -155,6 +157,11 @@ enum : uint32_t {Add=0};
 // One colour attachment's blend state (VkPipelineColorBlendAttachmentState without the Vulkan types).
 struct Blend {bool enable=false;uint32_t srcColor=blend::One,dstColor=blend::Zero,colorOp=blend::Add,
                                     srcAlpha=blend::One,dstAlpha=blend::Zero,alphaOp=blend::Add,writeMask=0xf;};
+
+inline NorthlightForeground::Blend foregroundBlend(const Blend& n){
+    constexpr NorthlightForeground::Factors factors{blend::One,blend::SrcAlpha,blend::OneMinusSrcAlpha};
+    return factors.classify(n.enable,n.colorOp==blend::Add,n.srcColor,n.dstColor);
+}
 
 inline bool blendRain(Blend& state){
     using namespace blend;
@@ -186,20 +193,26 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
     if((n.writeMask&7)!=7)return false;
     out=Blend{};out.enable=true;out.writeMask=0xf;
     const bool opaque=!n.enable||(n.srcColor==One&&n.dstColor==Zero&&n.colorOp==Add);
-    const bool alpha=n.enable&&n.colorOp==Add&&n.dstColor==OneMinusSrcAlpha&&(n.srcColor==SrcAlpha||n.srcColor==One);
+    const auto foreground=foregroundBlend(n);
+    const bool alpha=foreground==NorthlightForeground::Blend::Straight||foreground==NorthlightForeground::Blend::Premultiplied;
     if(opaque||alpha){
         const uint32_t keep=opaque?Zero:OneMinusSrcAlpha;
         out.srcColor=Zero;out.dstColor=keep;
         out.srcAlpha=depthWrite?Zero:One;out.dstAlpha=keep;
         return true;
     }
-    const bool additive=n.colorOp==Add&&n.dstColor==One&&(n.srcColor==One||n.srcColor==SrcAlpha);
+    const bool additive=foreground==NorthlightForeground::Blend::Additive;
     const bool modulate=n.colorOp==Add&&((n.srcColor==DstColor&&n.dstColor==Zero)||(n.srcColor==Zero&&n.dstColor==SrcColor)||
                                          (n.srcColor==DstColor&&n.dstColor==SrcColor));
     if(!(additive&&!depthWrite)&&!modulate)return false;
     out.srcColor=n.srcColor;out.dstColor=n.dstColor;
     out.srcAlpha=Zero;out.dstAlpha=One;
     return true;
+}
+
+// Only alpha and additive draws contribute a visible foreground on a clear mask.
+inline bool modelOverlay(const Blend& n){
+    return (n.writeMask&7)==7&&foregroundBlend(n)!=NorthlightForeground::Blend::Other;
 }
 
 // A draw that writes neither colour nor depth (the client's occlusion query boxes) changes nothing the effect

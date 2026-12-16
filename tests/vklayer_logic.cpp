@@ -341,7 +341,7 @@ static void hide(){
 static void masks(){
     using nlvk::Blend;namespace b=nlvk::blend;
     auto in=[](DrawClass c,uint32_t mask){return (mask&nlvk::drawClassBit(c))!=0;};
-    CHECK(in(DrawClass::Liquid,nlvk::WaterMaskClasses)&&in(DrawClass::Ripples,nlvk::WaterMaskClasses));
+    CHECK(in(DrawClass::Liquid,nlvk::WaterMaskClasses)&&in(DrawClass::Ripples,nlvk::EffectMaskClasses));
     for(DrawClass c:{DrawClass::Particle,DrawClass::ParticleUnlit,DrawClass::Projected,DrawClass::Weather,DrawClass::FixedFunction})
         CHECK(in(c,nlvk::EffectMaskClasses)&&!in(c,nlvk::WaterMaskClasses));
     for(DrawClass c:{DrawClass::Terrain,DrawClass::Wmo,DrawClass::Model,DrawClass::Detail,DrawClass::Shadow,DrawClass::PostFx,DrawClass::UI,DrawClass::Unknown})
@@ -355,6 +355,11 @@ static void masks(){
     Blend rain=make(b::DstColor,b::SrcColor);
     CHECK(nlvk::blendRain(rain)&&is(rain,b::SrcAlpha,b::OneMinusSrcAlpha,b::SrcAlpha,b::OneMinusSrcAlpha));
     CHECK(nlvk::effectBlend(rain,false,o)&&o.srcAlpha==b::One);
+    CHECK(nlvk::modelOverlay(make(b::SrcAlpha,b::OneMinusSrcAlpha)));
+    CHECK(nlvk::modelOverlay(make(b::One,b::OneMinusSrcAlpha)));
+    CHECK(nlvk::modelOverlay(make(b::SrcAlpha,b::One)));
+    CHECK(!nlvk::modelOverlay(make(b::One,b::Zero)));
+    CHECK(!nlvk::modelOverlay(make(b::DstColor,b::SrcColor)));
     Blend separate=make(b::DstColor,b::SrcColor);separate.srcAlpha=b::One;separate.dstAlpha=b::Zero;
     CHECK(nlvk::blendRain(separate)&&is(separate,b::SrcAlpha,b::OneMinusSrcAlpha,b::One,b::Zero));
     Blend additive=make(b::SrcAlpha,b::One);

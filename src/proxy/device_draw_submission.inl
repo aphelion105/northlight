@@ -91,6 +91,9 @@
 #ifdef NORTHLIGHT_WATER
         const HRESULT hr=cooperativeWaterEnabled
             ? cooperativeSurface(t,geometry?geometry->stride:0,particleSkipped,submit) : submit();
+        // A pending spell batch can drain just before the first water draw.
+        // Only later native submissions and early drains belong over the water.
+        if(SUCCEEDED(hr)&&drawWaterVS&&cooperativeWater.Liquid())tideglassWaterDrawn=true;
 #else
         const HRESULT hr=submit();
 #endif

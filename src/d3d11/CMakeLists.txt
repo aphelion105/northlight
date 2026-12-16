@@ -226,9 +226,11 @@ shader(WaterFogSurface ps_5_0 d3d11_water_fog.hlsl "${sm5}/sources.stamp" "${CMA
 shader(WaterContactStep ps_5_0 d3d11_water_contacts.hlsl)
 shader(WaterRingVertex vs_5_0 d3d11_water_splashes.hlsl "${sm5}/water/sources.stamp")
 shader(WaterRingPixel ps_5_0 d3d11_water_splashes.hlsl "${sm5}/water/sources.stamp")
-shader(WaterMirror ps_5_0 d3d11_water_mirror.hlsl "${sm5}/water/sources.stamp" "${shader_root}/world_effects_transfer.hlsl")
-shader(UnderwaterMirror ps_5_0 d3d11_water_mirror.hlsl "${sm5}/water/sources.stamp" "${shader_root}/world_effects_transfer.hlsl")
-shader(WaterMirrorShore ps_5_0 d3d11_water_mirror.hlsl "${sm5}/water/sources.stamp" "${shader_root}/world_effects_transfer.hlsl")
+set(mirror_inputs "${sm5}/water/sources.stamp" "${shader_root}/world_effects_transfer.hlsl"
+                  "${CMAKE_CURRENT_SOURCE_DIR}/../water/water_screen_reflection.hlsli")
+shader(WaterMirror ps_5_0 d3d11_water_mirror.hlsl ${mirror_inputs})
+shader(UnderwaterMirror ps_5_0 d3d11_water_mirror.hlsl ${mirror_inputs})
+shader(WaterMirrorShore ps_5_0 d3d11_water_mirror.hlsl ${mirror_inputs})
 shader(RegionalSlime ps_5_0 d3d11_regional_slime.hlsl "${sm5}/water/sources.stamp")
 shader(TideglassLava ps_5_0 d3d11_lava.hlsl "${sm5}/water/sources.stamp")
 foreach(water_pass IN ITEMS TideglassSurface TideglassDetail TideglassUnderwater TideglassSkyMemory TideglassSkyExtend TideglassSlime
