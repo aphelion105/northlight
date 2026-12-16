@@ -93,17 +93,16 @@ def check_weather_textures(out, exe, runtime):
 
     result = {}
 
-    # Rain blend: a running feature, so no evidence family. The default RainLens=1 keeps worldRainBlendEnabled() true while the
-    # lens strength 0 keeps its particles off the sampled pixels.
+    # Rain blend: runs on Weather=1 (with Effects=1) even when Contact AO, Horizon Haze and RainLens are all off.
     left, right, log = render('rain', shader='rain_blend.frag.spv', raining=True, family=False, blend='rain',
-                              quality={'RainLens': 1, 'RainLensStrength': 0})
+                              quality={'Weather': 1, 'RainLens': 0})
     assert 'RAINBLEND' in log, log[-1500:]
     assert all(abs(c - 64) <= 2 for c in left + right), f'rain streaks did not blend with source alpha: {left!r} {right!r}'
     result['rain_blend'] = left[0]
     print(f'rain blend: source-alpha result {left[0]} (a 0.25 source)')
 
     for path in ('record', 'inline'):   # the per-draw record (bindless set 2) and the client's own set 0
-        base = dict(shader='blob.frag.spv', raining=True, family=True, path=path)
+        base = dict(shader='blob.frag.spv', raining=True, family=False, path=path)
         drawn, hidden, log = render('rain', **base)
         assert 'MISTSKIP hiding rain mist' in log, log[-1500:]
         assert drawn == bytes(3), f'{path}: the control draw changed: {drawn!r}'
@@ -111,7 +110,6 @@ def check_weather_textures(out, exe, runtime):
         assert background > 40 and hidden == bytes([background]) * 3, f'{path}: the mist was not hidden: {hidden!r}'
         cases = {   # name: render arguments -> the right half is drawn (black)
             'dry': dict(base, raining=False),
-            'no-family': dict(base, family=False),
             'weather-off': dict(base, quality={'Weather': 0}),
         }
         if path == 'inline':
@@ -122,7 +120,7 @@ def check_weather_textures(out, exe, runtime):
             assert 'MISTSKIP hiding' not in log, (path, name)
             if name == 'opaque':
                 assert 'is not a SrcAlpha/InvSrcAlpha blend' in log, log[-1500:]   # a hit on the wrong blend is only logged
-        print(f'rain mist ({path}): hidden while raining (background {background}); drawn when dry, without the family, with Weather=0'
+        print(f'rain mist ({path}): hidden while raining without evidence (background {background}); drawn when dry or with Weather=0'
               + (', opaque' if path == 'inline' else ''))
         result[path] = {'background': background}
 
@@ -132,7 +130,7 @@ def check_weather_textures(out, exe, runtime):
     def diff_pixels(a, b):
         return sum(1 for i in range(0, len(a), 4) if a[i:i + 3] != b[i:i + 3])
 
-    base = dict(shader='blob.frag.spv', raining=False, family=True, backdrop='lit', full_image=True)
+    base = dict(shader='blob.frag.spv', raining=False, family=False, backdrop='lit', full_image=True)
     proven_img, log = render('backdrop', **base)
     assert 'MENUBACKDROP proven scene=Menu:ui_dwarf' in log and 'climate=snow' in log, log[-1500:]
     assert 'MENUBACKDROP not a backdrop' not in log, log[-1500:]
@@ -147,11 +145,10 @@ def check_weather_textures(out, exe, runtime):
         assert 'MENUWEATHER active' not in log, (name, log[-1500:])
         if name == 'unlit':
             assert diff_pixels(proven_img, img) > 0, 'proven backdrop did not draw precipitation over unproven frame'
-    for name, arguments in {'no-family': dict(base, family=False), 'weather-off': dict(base, quality={'Weather': 0})}.items():
-        _, log = render(f'backdrop-{name}', **arguments)
-        assert 'MENUBACKDROP' not in log and 'MENUWEATHER' not in log, (name, log[-1500:])
-    print('menu backdrop: proven with a full-viewport model draw, rows and a backdrop texture; not with a half viewport, '
-          'a failed lighting proof, without the family or with Weather=0')
+    _, log = render('backdrop-weather-off', **dict(base, quality={'Weather': 0}))
+    assert 'MENUBACKDROP' not in log and 'MENUWEATHER' not in log, ('weather-off', log[-1500:])
+    print('menu backdrop: proven without evidence with a full-viewport model draw, rows and a backdrop texture; '
+          'not with a half viewport, a failed lighting proof, or with Weather=0')
 
     # Menu precipitation sizing (RainDropSize / SnowFlakeSize) and climate selection via NORTHLIGHT_TEST_MENU_BACKDROP.
     menu_base = dict(shader='blob.frag.spv', raining=False, family=True, blend='menu', menu_backdrop='ui_dwarf', full_image=True)

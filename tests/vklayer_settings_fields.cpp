@@ -58,7 +58,7 @@ int main() {
     CHECK(nlvk::availableLayerSetting(rainLens, screenWeather));
     for (const char* key : {"RainDropSize", "SnowFlakeSize"}) {
         auto f = field(0, key);
-        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // gated until Screen weather acceptance
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // accepted family: available without evidence
         CHECK(nlvk::availableLayerSetting(f, screenWeather));
     }
     auto coldLamp = field(0, "ColdLampBounds");   // not built: never available

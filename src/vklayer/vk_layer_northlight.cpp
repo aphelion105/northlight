@@ -1381,7 +1381,7 @@ std::mutex aoLock;   // guards the live settings and screenshot requests
 nlvk::AoSettings aoSettings;     // debug.ini (see the contact AO section)
 bool worldRainBlendEnabled(){
     std::lock_guard<std::mutex> g(aoLock);
-    return markerMode==3&&(aoSettings.strength>0||aoSettings.haze||aoSettings.rainLens);
+    return markerMode==3&&aoSettings.weather;
 }
 std::mutex frameLock;            // guards frameState (see the frame state section)
 

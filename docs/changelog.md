@@ -20,7 +20,7 @@ The [December 16 refresh](https://github.com/aphelion105/northlight/releases/tag
 
 * **Shop signs, notice boards and banners.** The world cache now includes static objects placed by the server. Their sun shadows can stay on the ground after the objects leave the screen. The four D3D9 installers include [AzerothCore placement data](../licenses/azerothcore-spawns.txt). Older scenes [rebuild once](../renderer/docs/cache-generator-versions.md) on the next cache build.
 * **DXVK 3.2.** Reusing a shadow map could leave the previous lamp’s shadow in place. Northlight now clears the destination before restoring a cached face on this runtime. Image checks covered 1,704 visible and 6,816 restored faces on each of system D3D9, DXVK 2.7.1 and DXVK 3.2.
-* **Stock x64 clients.** The D3D9 and Vulkan downloads include the updated client catalogue for shadow control. The Vulkan layer shares menu and weather texture recognition with D3D11 and skips unrelated uploads before scanning their contents. [Vulkan settings and feature coverage](x64-vulkan-layer.md)
+* **Stock x64 clients.** The D3D9 and Vulkan downloads include the updated client catalogue for shadow control. The Vulkan layer shares menu and weather texture recognition with D3D11, skips unrelated uploads before scanning their contents, and now enables the Screen weather family by default (rain-streak blending gated on `Weather`, rain mist suppression, character/menu backdrop precipitation and snow lens, and `RainDropSize`/`SnowFlakeSize`). [Vulkan settings and feature coverage](x64-vulkan-layer.md)
 
 #### What we tested
 

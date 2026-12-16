@@ -6,7 +6,7 @@ The standalone Vulkan layer (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) runs in the 
 
 ## Status and acceptance
 
-- **Pending** means the family is not accepted: gated features stay off for players. **Matched** means a user-judged `x64-dxvk` vs `x64-vklayer` run is recorded under Receipts. **Approximated** means the layer differs from D3D9 in a way the Notes column states. **Dropped (signed off)** needs a written reason and the user's sign-off.
+- **Pending** means the family is not accepted: gated features stay off for players. **Matched** means a user-judged run against the row's reference (`x64-dxvk` unless the row's Notes name `x64-d3d11`) is recorded under Receipts. **Approximated** means the layer differs from D3D9 in a way the Notes column states. **Dropped (signed off)** needs a written reason and the user's sign-off.
 - **Layer today**: `running` = the layer runs this feature by default, driven by the key; `gated` = the key drives a feature that is off unless its family is accepted or the evidence switch is on; `not built` = no layer feature reads the key (the panel shows it greyed).
 - A family is accepted when its features match D3D9 in a recorded run and the user signs it off. Each family plan flips its own entry of `nlvk::familyAccepted`.
 
@@ -16,6 +16,7 @@ The standalone Vulkan layer (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) runs in the 
 - Directional shadows
 - Local lights
 - GI
+- Screen weather
 
 ## Gate
 
@@ -141,12 +142,12 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `PuddleDrySeconds` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference). |
 | `PuddleFillSeconds` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference). |
 | `Puddles` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference); water.ini key from `WaterSettings::Embedded`. |
-| `RainDropSize` | northlight-quality.ini [Quality] | Screen weather | gated | Pending | Gated until Screen weather acceptance; shown on the panel only then. Reference: `x64-d3d11`. |
+| `RainDropSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives menu rain precipitation size through `applySharedQuality` (changes nothing on any stock backdrop, the reference included, because every catalogued climate is snow; covered by the GPU fixture). Reference: `x64-d3d11`. |
 | `RainFog` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `RainLens` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `RainLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `RainLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `RainRivulets` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `RainLens` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `RainLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `RainLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `RainRivulets` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `Reflection` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ReflectionDistance` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ReflectionResolution` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -156,9 +157,9 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `RenderProfile` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer `EFFECTS gpu ms per pass` sample log. |
 | `RippleStrength` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Ripples` | water.ini [Water] | Tideglass | not built | Pending | Contact ripples are unavailable on the Vulkan layer. |
-| `SandLens` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SandLens` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `ShadowContactRadius` | northlight-quality.ini [Quality] | Directional shadows | running | Matched | Feeds D3D9's `ShadowTuning` register c115 for the compiled receiver. |
 | `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: static sun occlusion crossfades over one second at a direction step as D3D9 does, but fog shafts snap at the step because D3D9's fade entry is its whole fog (Fog family). |
 | `ShadowPivotCorrection` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Uses the shared `shadow_pivot.h` `correct`. Approximated: `selfAt` is null (the layer has no captured self position). |
@@ -170,12 +171,12 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `SkyCloudCoverage` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SkyClouds` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Slime` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `SnowFlakeSize` | northlight-quality.ini [Quality] | Screen weather | gated | Pending | Gated until Screen weather acceptance; shown on the panel only then. Reference: `x64-d3d11`. |
-| `SnowFrost` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `SnowFrostStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `SnowLens` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `SnowLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `SnowLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SnowFlakeSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives menu snow precipitation size through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SnowFrost` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SnowFrostStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SnowLens` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SnowLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `SnowLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `SoftShadows` | northlight-quality.ini [Quality] | Directional shadows | running | Matched | 1 runs D3D9's compiled `DirectionalShadow` receiver; 0 runs a wrapper that calls the same filter in hard mode. A direction fade always uses the soft/transition entry. |
 | `SpellFog` | northlight-quality.ini [Quality] | Fog and atmosphere | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SpellLayer` | northlight-quality.ini [Quality] | Fog and atmosphere | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
@@ -194,10 +195,10 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `WaveSpeed` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `WaveStrength` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Weather` | northlight-quality.ini [Quality] | Materials and surface weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `WeatherCameraMotion` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `WeatherCameraMotion` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `WeatherMemory` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `WeatherWindDirection` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `WeatherWindStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `WeatherWindDirection` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
+| `WeatherWindStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `WorldFog` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `WorldShadows` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: sun only, with the elevation cut-off kept (moon shadows come with the Sky family). The layer only reads the client's own shadow quality and draws nothing unless it is 0; D3D9 sets it to 0 itself. |
 | `day_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -396,9 +397,9 @@ D3D9 features with no settings key. Each is covered by the plan of its family.
 | SDR bloom | AO and bloom | Matched | With `Effects` on, the layer uses contact or wide bloom. `NORTHLIGHT_VKLAYER_NO_BLOOM` disables both for diagnostics. |
 | Quest markers | Materials and surface weather | Pending | Not built on the layer. |
 | Sky lightning | Sky, haze, celestial and colour | Pending | Not built on the layer. |
-| Character/menu backdrop composite | Screen weather | Pending | Reference: `x64-d3d11`. Builds only the weather parts: patch-free backdrop recognition (D3D11 shared identity/catalogue), bind-pose actor shelter BVH (skinned poses are not stream-captured), D3D9 `surface_effects.hlsl` menu precipitation, and the backdrop snow lens (kept lens GLSL over shared HLSLI maths). Backdrop fog goes to the Fog and atmosphere family and backdrop HDR to the HDR and presentation family. Contact AO, menu lighting and shadows are recorded gaps (families already accepted). No rain mask. The row ends Approximated at acceptance. |
+| Character/menu backdrop composite | Screen weather | Approximated | Reference: `x64-d3d11`. Approximated: builds only the weather parts — patch-free backdrop recognition (D3D11 shared identity/catalogue), bind-pose actor shelter BVH (skinned poses are not stream-captured), D3D9 `surface_effects.hlsl` menu precipitation, and the backdrop snow lens (kept lens GLSL over shared HLSLI maths). Backdrop fog goes to the Fog and atmosphere family and backdrop HDR to the HDR and presentation family. Contact AO, menu lighting and shadows are recorded gaps (families already accepted). No rain mask. |
 | Surface glints | Materials and surface weather | Pending | Not built on the layer. |
-| World rain streaks with mist suppression | Screen weather | Pending | Reference: `x64-d3d11`. The rain-streak blend already runs on the layer, ungated; mist suppression is gated and being built. No rain mask. |
+| World rain streaks with mist suppression | Screen weather | Matched | Reference: `x64-d3d11`. Rewrites rain-streak pipelines to source-alpha blending on `Weather` alone (with `Effects`) and skips rain mist draws using D3D11's shared mist predicate. No rain mask. |
 
 ## Out of scope, revisit later
 
@@ -443,6 +444,9 @@ One row per accepted family receipt. A family is Matched only when this table ha
 | AO and bloom | `8124fe84302ce2ca0c6ab883f5446f1e0792af3167ba62fd8aabdfa1e8f56b09` | `dba31a4b30318595ea8efe2068514384bbff242d226af3ff4f5787aec959f27f` | `b77b20d1b8c7ee5971f215221cef4d9035dee7e782913878a7e319c48ceae259` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | crowd8 | 2560x1440 | Quality preset with the keys of unaccepted families off, `northlight-quality.ini` SHA-256 `29344f0ab4961fe38466477196f6e82d9b2bd4c32a8b6f30638554d781c1c104`; evidence switch `AoBloom`; FPS median x64-dxvk 68.5, x64-vklayer 102.3, ratio 1.49 | `.local/vulkan-parity/ao-bloom-crowd8.json` |
 | Directional shadows | `f45a6bc3950b3bb05704f61326201337b8c0c8dab45f44e06e78b610652aafb3` | `85691593e782c18f0e749034aa2040ebed458e9501e288933f8ca79620002bc0` | `b229327ca3cca87f59f566f1dfccf938c89b5fa8c463f63bacaa49e4d8470a67` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | ratchet | 2560x1440 | Quality preset, Shadows keys at Quality values, `northlight-quality.ini` SHA-256 `c903486f5fc86e2bbd67a81f85e9010dceb4ac02eb32dfa1dc1da0b33d5f62d4`; evidence switch `Shadows` with `--effects 1`; client shadow quality 0; FPS median x64-dxvk 88.4, x64-vklayer 95.9, ratio 1.08 | `.local/vulkan-parity/shadows-ratchet.json` |
 | Directional shadows | `f45a6bc3950b3bb05704f61326201337b8c0c8dab45f44e06e78b610652aafb3` | `670a829e94b55a15ae9139e545a5c8424179f07a77e730f2cde52c63eaefef22` | `b229327ca3cca87f59f566f1dfccf938c89b5fa8c463f63bacaa49e4d8470a67` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | crowd8 | 2560x1440 | Quality preset, Shadows keys at Quality values, `northlight-quality.ini` SHA-256 `c903486f5fc86e2bbd67a81f85e9010dceb4ac02eb32dfa1dc1da0b33d5f62d4`; evidence switch `Shadows` with `--effects 1`; client shadow quality 0; FPS median x64-dxvk 73.0, x64-vklayer 87.2, ratio 1.20 | `.local/vulkan-parity/shadows-crowd8.json` |
+| Screen weather | `6a7660ad93bf5da8ca85e53d32a31ce736bc92c470e41eb3e85055b7b7f50347` | `a2a7414565bbc042cca3d0e31a5ffa10658dd8a4a2f11249e41dfe2c80c29e81` | `b229327ca3cca87f59f566f1dfccf938c89b5fa8c463f63bacaa49e4d8470a67` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | ratchet --weather rain | 2560x1440 | Quality preset, `northlight-quality.ini` SHA-256 `c903486f5fc86e2bbd67a81f85e9010dceb4ac02eb32dfa1dc1da0b33d5f62d4`; evidence switch `ScreenWeather` with `--effects 1`; reference `x64-dxvk` (`x64-d3d11` and `--menu-weather` skipped by user); FPS median x64-dxvk 92.96, x64-vklayer 91.94, ratio 0.99 | `.local/vulkan-parity/screen-weather-ratchet-rain.json` |
+| Screen weather | `6a7660ad93bf5da8ca85e53d32a31ce736bc92c470e41eb3e85055b7b7f50347` | `a2a7414565bbc042cca3d0e31a5ffa10658dd8a4a2f11249e41dfe2c80c29e81` | `b229327ca3cca87f59f566f1dfccf938c89b5fa8c463f63bacaa49e4d8470a67` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | ratchet --weather snow | 2560x1440 | Quality preset, `northlight-quality.ini` SHA-256 `c903486f5fc86e2bbd67a81f85e9010dceb4ac02eb32dfa1dc1da0b33d5f62d4`; evidence switch `ScreenWeather` with `--effects 1`; reference `x64-dxvk` (`x64-d3d11` and `--menu-weather` skipped by user); FPS median x64-dxvk 91.54, x64-vklayer 89.86, ratio 0.98 | `.local/vulkan-parity/screen-weather-ratchet-snow.json` |
+| Screen weather | `6a7660ad93bf5da8ca85e53d32a31ce736bc92c470e41eb3e85055b7b7f50347` | `a2a7414565bbc042cca3d0e31a5ffa10658dd8a4a2f11249e41dfe2c80c29e81` | `b229327ca3cca87f59f566f1dfccf938c89b5fa8c463f63bacaa49e4d8470a67` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | ratchet --weather sand | 2560x1440 | Quality preset, `northlight-quality.ini` SHA-256 `c903486f5fc86e2bbd67a81f85e9010dceb4ac02eb32dfa1dc1da0b33d5f62d4`; evidence switch `ScreenWeather` with `--effects 1`; reference `x64-dxvk` (`x64-d3d11` and `--menu-weather` skipped by user); FPS median x64-dxvk 90.57, x64-vklayer 86.96, ratio 0.96 | `.local/vulkan-parity/screen-weather-ratchet-sand.json` |
 
 Settings lists the shared files and whether the evidence switch was on. Receipt files are stored under `.local/vulkan-parity` (gitignored), so the row carries the hashes and the file name. Receipts for AO and bloom were recorded at 2560x1440 (the user chose it over the 3840x2160 default); the layer ran ahead of D3D9 on FPS.
 

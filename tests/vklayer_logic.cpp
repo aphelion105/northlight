@@ -527,14 +527,20 @@ static void sharedQuality(){
     CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
-    // (b) evidence: gated features follow the keys
+    // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
     quality.weather=1;quality.rainDropSize=250;quality.snowFlakeSize=175;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
-    CHECK(nearly(settings.rainDropSize,1.f,1e-6f)&&nearly(settings.snowFlakeSize,1.f,1e-6f)&&!settings.menuWeatherPerformance);
+    CHECK(nearly(settings.rainDropSize,2.5f,1e-6f)&&nearly(settings.snowFlakeSize,1.75f,1e-6f)&&!settings.menuWeatherPerformance);
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
     CHECK(nearly(settings.rainDropSize,2.5f,1e-6f)&&nearly(settings.snowFlakeSize,1.75f,1e-6f)&&!settings.menuWeatherPerformance);
     {auto perf=quality;perf.preset=NorthlightQuality::Preset::Performance;nlvk::AoSettings ps;
-     nlvk::applySharedQuality(ps,perf,water,nlvk::Evidence::all());CHECK(ps.menuWeatherPerformance);}
+     nlvk::applySharedQuality(ps,perf,water,nlvk::Evidence{});CHECK(ps.menuWeatherPerformance);}
+    // ScreenWeather step 11: weather alone (with Effects=1) drives AoSettings::weather even when Contact AO, haze and RainLens are off.
+    {NorthlightQuality::Settings wOnly{};wOnly.effects=1;wOnly.weather=1;wOnly.contactAO=0;wOnly.horizonHaze=0;wOnly.rainLens=0;
+     nlvk::AoSettings ws;nlvk::applySharedQuality(ws,wOnly,water,nlvk::Evidence{});
+     CHECK(ws.weather&&ws.strength==0.f&&ws.haze==0&&!ws.rainLens);
+     auto fxOff=wOnly;fxOff.effects=0;nlvk::applySharedQuality(ws,fxOff,water,nlvk::Evidence{});CHECK(!ws.weather);
+     auto wOff=wOnly;wOff.weather=0;nlvk::applySharedQuality(ws,wOff,water,nlvk::Evidence{});CHECK(!ws.weather);}
     CHECK(settings.staticShadows==125&&settings.gi.on&&settings.tideglassSurface&&settings.wmoCavity);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
     CHECK(settings.lights.limit==quality.localLightLimit);
@@ -619,7 +625,7 @@ static void lightsGiSettings(){
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
     CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
