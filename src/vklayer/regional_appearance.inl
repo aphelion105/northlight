@@ -4,37 +4,14 @@ bool stockAppearanceEnabled(){
     return gatedRegionalAppearance.load(std::memory_order_relaxed);
 }
 
-void stockAppearanceAllocate(Device* dev,const VkCommandBufferAllocateInfo& info,const VkCommandBuffer* buffers){
-    if(!dev->appearance.supported||info.level!=VK_COMMAND_BUFFER_LEVEL_PRIMARY)return;
-    auto& appearance=dev->appearance;
-    std::lock_guard<std::mutex> guard(appearance.lock);
-    for(unsigned i=0;i<info.commandBufferCount;++i)appearance.recording.emplace(buffers[i],false);
-}
-
-void stockAppearanceBegin(Device* dev,VkCommandBuffer cb,VkCommandBufferUsageFlags flags){
-    if(!dev->appearance.supported)return;
-    auto& appearance=dev->appearance;
-    std::lock_guard<std::mutex> guard(appearance.lock);
-    constexpr auto incompatible=VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT|VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
-    const auto recording=appearance.recording.find(cb);
-    if(recording!=appearance.recording.end())recording->second=(flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(flags&incompatible);
-}
-
-void stockAppearanceForget(Device* dev,VkCommandBuffer cb){
-    if(!dev->appearance.supported)return;
-    std::lock_guard<std::mutex> guard(dev->appearance.lock);
-    dev->appearance.recording.erase(cb);
-}
-
-StockAppearance::Profiles loadStockAppearance(const std::filesystem::path& root){
-    StockAppearance::Profiles result;
-    const auto path=NorthlightFiles::pathUtf8(root/"celestial-profiles.ini");
-    result.valid=NorthlightCelestialProfiles::load(path,result.table,result.error);
-    if(result.valid&&!NorthlightSettings::applyAppearancePreset(result.table,root)){
-        result.valid=false;
-        result.error="selected appearance preset unavailable";
-    }
-    return result;
+bool stockAppearanceWanted(const Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                           const nlvk::SkyFrame& sky,bool fullSdr){
+    return dev->appearance.supported&&s.skyParity&&stockAppearanceEnabled()&&fullSdr&&s.live&&!s.debug&&
+           state.camera&&state.sky&&sky.valid&&NorthlightCelestialProfiles::safeMapName(state.map)&&
+           std::isfinite(state.dayFraction)&&state.dayFraction>=0.f&&state.dayFraction<1.f&&
+           std::isfinite(state.position[0])&&std::isfinite(state.position[1])&&
+           std::abs(state.position[0])<=100000.f&&std::abs(state.position[1])<=100000.f&&
+           std::any_of(sky.gradeKeys.begin(),sky.gradeKeys.end(),[](const auto& key){return key.strength!=0;});
 }
 
 struct StockAppearanceLook {
@@ -43,39 +20,10 @@ struct StockAppearanceLook {
     uint32_t zone=0;
 };
 
-StockAppearanceLook stockAppearanceLook(Device* dev,VkCommandBuffer cb,const nlvk::FrameState& state){
-    using namespace NorthlightRegionalFog;
+StockAppearanceLook stockAppearanceLook(Device* dev,const nlvk::SkyFrame& sky){
     auto& appearance=dev->appearance;
     std::lock_guard<std::mutex> guard(appearance.lock);
-    const auto recording=appearance.recording.find(cb);
-    if(recording==appearance.recording.end()||!recording->second)return {};
-    recording->second=false;
-    const auto root=settingsRoot();
-    if(!appearance.profilesRequested){
-        appearance.profilesRequested=true;
-        try {appearance.profileLoad=std::async(std::launch::async,loadStockAppearance,root);}
-        catch(const std::exception&){logf("REGIONALAPPEARANCE profile worker unavailable");}
-    }
-    bool fixture=false;
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    fixture=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR")!=nullptr;
-#endif
-    if(appearance.profileLoad.valid()&&(fixture||appearance.profileLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready)){
-        try {appearance.profiles=appearance.profileLoad.get();}
-        catch(const std::exception&){appearance.profiles.error="profile load failed";}
-        logf("REGIONALAPPEARANCE profiles %s %s",appearance.profiles.valid?"loaded":"unavailable",appearance.profiles.error.c_str());
-    }
-    if(!appearance.profiles.valid)return {};
-    const std::string map=state.map;
-    const float x=state.position[0],y=state.position[1];
-    const auto& table=appearance.profiles.table;
-    auto profile=table.fallbackFor(map);
-    StockAppearanceLook look;
-    if(NorthlightCelestialProfiles::hasRegionalAreaData(map)){
-        if((look.zone=appearance.zone.at(root,map,x,y,fixture)))
-            profile=NorthlightCelestialProfiles::sample(table,appearance.zone.tiles.areas,map,x,y);
-    }
-    const auto keys=NorthlightTone::makeBakeKeys(profile.grade,profile.toneStrength);
+    const auto& keys=sky.gradeKeys;
     if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return {};
     if(appearance.waiting){
         std::array<char,80> failure{};
@@ -85,18 +33,22 @@ StockAppearanceLook stockAppearanceLook(Device* dev,VkCommandBuffer cb,const nlv
         appearance.requested=keys;
         appearance.waiting=appearance.worker.request(keys)!=0;
     }
+    StockAppearanceLook look;
+    look.zone=sky.zone;
     look.grade=appearance.worker.ready(keys);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(fixture){
+    const char* hourEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR");
+    const char* appEnv=getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE");
+    if(hourEnv||(appEnv&&atoi(appEnv)!=0)){
         for(unsigned tries=0;!look.grade&&tries<500;++tries){
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             look.grade=appearance.worker.ready(keys);
         }
     }
 #endif
-    look.clock=NorthlightTone::clockWeights(state.dayFraction*24.f);
+    look.clock=sky.clock;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(fixture)look.clock=NorthlightTone::clockWeights(float(std::atof(getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR"))));
+    if(hourEnv)look.clock=NorthlightTone::clockWeights(float(std::atof(hourEnv)));
 #endif
     return look;
 }
@@ -157,23 +109,23 @@ void uploadStockAppearance(Device* dev,VkCommandBuffer cb,HostFrame::AppearanceU
 }
 
 void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& pass,HostWorld world,
-                                 const nlvk::FrameState& state,bool ownTiming){
-    if(!dev->appearance.supported||!pass.legacySecondary||!pass.earlySpellStamp||
-       spellFogOpenFrame(false)!=pass.earlySpellStamp||!state.camera||!state.sky||!state.outdoorFog||
-       !NorthlightCelestialProfiles::safeMapName(state.map)||!std::isfinite(state.dayFraction)||state.dayFraction<0.f||state.dayFraction>=1.f||
-       !std::isfinite(state.position[0])||!std::isfinite(state.position[1])||std::abs(state.position[0])>100000.f||std::abs(state.position[1])>100000.f)return;
-    const auto look=stockAppearanceLook(dev,cb,state);
-    if(!look.grade||spellFogOpenFrame(false)!=pass.earlySpellStamp)return;
+                                 const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                                 const nlvk::SkyFrame& sky,bool fullSdr,HostFrame* existingFrame,bool ownTiming){
+    if(!stockAppearanceWanted(dev,state,s,sky,fullSdr))return;
+    const auto look=stockAppearanceLook(dev,sky);
+    if(!look.grade)return;
     float rows[1][4]={{look.grade->volumes[0]?look.clock.day:0.f,look.grade->volumes[1]?look.clock.dusk:0.f,
                        look.grade->volumes[2]?look.clock.night:0.f,0.f}};
     if(rows[0][0]+rows[0][1]+rows[0][2]<=0.f)return;
     // The textures and coherent staging belong to this primary. Vulkan allows
     // rerecording only after its previous execution has completed.
-    world.key.owner=cb;
-    HostFrame* frame;
+    HostFrame* frame=existingFrame;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        frame=hostFrame(dev,world);
+        if(!frame){
+            world.key.owner=cb;
+            frame=hostFrame(dev,world);
+        }
         if(!frame||!frame->regs)return;
         auto& upload=frame->appearance;
         if(!upload.counted){
@@ -197,7 +149,8 @@ void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& 
         log=!dev->appearance.logged;
         dev->appearance.logged=true;
     }
+    const unsigned long long frameIdx=pass.earlySpellStamp?pass.earlySpellStamp:worldFrame();
     if(log)logf("REGIONALAPPEARANCE active map=%s zone=%u frame=%llu weights=%.3f/%.3f/%.3f",
-                state.map,look.zone,(unsigned long long)pass.earlySpellStamp,rows[0][0],rows[0][1],rows[0][2]);
+                state.map,look.zone,frameIdx,rows[0][0],rows[0][1],rows[0][2]);
     record(cb,"NORTHLIGHT_REGIONAL_APPEARANCE_PASS");
 }

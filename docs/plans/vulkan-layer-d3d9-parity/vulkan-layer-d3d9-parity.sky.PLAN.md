@@ -351,7 +351,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `tests/test_vklayer_parity_inventory.py` reports all 161 Sky keys in `celestial-profiles.ini` as `gated` (with Fog/Materials keys still `not built`), `vklayer_settings_fields` and `vklayer_logic` pass, and `tests/test_vklayer_switches.py` passes.
   - *Satisfies* AC-1, AC-2, AC-3, AC-4, AC-5, AC-9, AC-10
   - *Commit* `Wire Sky celestial profile keys, live reloads and per-frame SkyFrame`
-- [ ] **1.2 Upgrade Regional Appearance LUT grading to live every-world-frame parity** — step 2
+- [x] **1.2 Upgrade Regional Appearance LUT grading to live every-world-frame parity** — step 2
   - *Done when* `tests/test_vklayer_gpu.py` passes with indoor and reusable frames graded, `Palette` / `day_curve` / `tone_curve_strength` edits changing output pixels while name-masked pixels stay untouched, and missing `celestial-profiles.ini` skipping cleanly.
   - *Satisfies* AC-1, AC-3, AC-4, AC-9, AC-10
   - *Commit* `Run Vulkan Regional Appearance LUT grading on every world frame`

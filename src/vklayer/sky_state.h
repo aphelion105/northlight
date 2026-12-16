@@ -53,6 +53,7 @@ struct SkyFrame {
     NorthlightHorizonHaze::Constants hazeConstants{};
     float horizonSine = 0.f;
     float nativeSkyVisibility[2] = {1.f, 1.f};
+    uint32_t zone = 0;
     bool valid = false;
 };
 

@@ -1105,9 +1105,46 @@ expected, actual = appearance_base[sample_y][sample_x], adt_grade[sample_y][samp
 assert actual[1] < expected[1] - 25 and abs(actual[2] - expected[2]) <= 1
 assert 'REGIONALAPPEARANCE active map=Kalimdor zone=717 frame=1 weights=1.000/0.000/0.000' in adt_log, adt_log[-1800:]
 for options in (dict(pose='indoors'), dict(regional_appearance_reusable=1)):
-    fallback, appearance_log = appearance_frame(12, **options)
-    assert fallback == appearance_base and 'REGIONALAPPEARANCE active' not in appearance_log
-print('Regional appearance: Native day, dusk and night curves, exact map and ADT selection, alpha and unowned fallback verified')
+    graded_every, appearance_log = appearance_frame(12, **options)
+    assert graded_every == adt_grade and 'REGIONALAPPEARANCE active' in appearance_log, appearance_log[-1800:]
+
+# Per-zone day_curve and tone_curve_strength edits change output pixels.
+appearance_ini.write_text(
+    '[default]\n[Kalimdor:default]\ntone_curve_strength = 1\n'
+    '[Kalimdor:717]\ntone_curve_strength = 0.5\n'
+    'day_curve = 0.25,0.10 0.5,0.22 0.75,0.52\n',
+    encoding='ascii')
+edited_grade, edited_log = appearance_frame(12)
+assert 'REGIONALAPPEARANCE active map=Kalimdor zone=717' in edited_log, edited_log[-1800:]
+assert edited_grade[sample_y][sample_x][:3] != appearance_base[sample_y][sample_x][:3]
+assert edited_grade[sample_y][sample_x][:3] != adt_grade[sample_y][sample_x][:3]
+
+# [Appearance] Palette selects an appearance-presets/<Name>.ini look.
+presets_dir = appearance_layer.parent / 'appearance-presets'
+presets_dir.mkdir(parents=True, exist_ok=True)
+(presets_dir / 'WarmTest.ini').write_text(
+    '[default]\ntone_curve_strength = 1\n'
+    'day_blue_curve = 0.25,0.10 0.5,0.20 0.75,0.50\n',
+    encoding='ascii')
+appearance_ini.write_text('[Appearance]\nPalette = WarmTest\n[default]\n', encoding='ascii')
+palette_grade, palette_log = appearance_frame(12)
+expected, actual = appearance_base[sample_y][sample_x], palette_grade[sample_y][sample_x]
+assert 'REGIONALAPPEARANCE active' in palette_log, palette_log[-1800:]
+assert actual[0] < expected[0] - 25 and abs(actual[1] - expected[1]) <= 1 and abs(actual[2] - expected[2]) <= 1
+shutil.rmtree(presets_dir, ignore_errors=True)
+
+# World names stay ungraded even when Regional Appearance is the only active effect.
+appearance_ini.write_text(
+    '[default]\n[Kalimdor:default]\ntone_curve_strength = 1\n'
+    'day_green_curve = 0.25,0.12 0.5,0.24 0.75,0.55\n',
+    encoding='ascii')
+name_pixels = [(x, y) for y in range(76, 100) for x in range(98, 118)]
+named_base, _ = appearance_frame(12, False, name_mask=True, quads=True, quality={'NameMask': 1})
+named_graded, named_log = appearance_frame(12, True, name_mask=True, quads=True, quality={'NameMask': 1})
+assert 'REGIONALAPPEARANCE active' in named_log and 'NAMEMASK active path=matched' in named_log, named_log[-1800:]
+assert named_graded[sample_y][sample_x][1] < named_base[sample_y][sample_x][1] - 25
+assert all(named_graded[y][x] == named_base[y][x] for x, y in name_pixels), 'Regional Appearance graded name-masked pixels'
+print('Regional appearance: live SkyFrame day/dusk/night curves, map/ADT, Palette, indoors/reusable and NameMask verified')
 
 assert fogged[H - 10][W // 2][2] < unfogged[H - 10][W // 2][2] - 10, 'volume missed distant geometry'
 assert fogged[H // 2][BOX[0]] == unfogged[H // 2][BOX[0]], 'volume crossed a foreground depth discontinuity'
