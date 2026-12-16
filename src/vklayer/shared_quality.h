@@ -70,6 +70,10 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.weatherWindDirection=q.weatherWindDirection;
     s.weatherWindStrength=q.weatherWindStrength;
     s.weatherCameraMotion=q.weatherCameraMotion!=0;
+    const bool screenWeather=on(Family::ScreenWeather)&&q.weather;
+    s.rainDropSize=screenWeather?q.rainDropSize*.01f:1.f;
+    s.snowFlakeSize=screenWeather?q.snowFlakeSize*.01f:1.f;
+    s.menuWeatherPerformance=q.preset==NorthlightQuality::Preset::Performance;
     // Gated: Fog
     s.regionalFog=on(Family::Fog)&&q.worldFog;
     // Gated: Sky

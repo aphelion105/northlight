@@ -1564,6 +1564,63 @@ class StressRouteTests(unittest.TestCase):
             stress.present_rows([line, unfocused], 0, 180_000_000, False)
         self.assertEqual(stress.present_rows([line, unfocused], 0, 180_000_000, False, partial=True), rows)
 
+    def test_menu_backdrop_and_weather_flags_and_screenshot_isolation(self):
+        from PIL import Image
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client, data, runtime_dir, shaders, backend = (root / name for name in ('client', 'data', 'runtime', 'shaders', 'd3d9.dll'))
+            for d in (client, data, runtime_dir, shaders):
+                d.mkdir()
+            backend.write_bytes(b'dxvk')
+            (client / 'WowClient64.exe').write_bytes(b'exe')
+            (shaders / 'manifest.txt').write_text('manifest\n', encoding='ascii')
+            base = ['benchmark_gameplay.py', '--client', str(client), '--data', str(data), '--runtime', str(runtime_dir),
+                    '--scene', 'ratchet']
+            for idx, (case, flag) in enumerate((('x64-d3d11', '--menu-backdrop'), ('x64-vklayer', '--menu-backdrop'),
+                                                ('x64-dxvk', '--menu-backdrop'), ('x64-d3d11', '--menu-weather'),
+                                                ('x64-vklayer', '--menu-weather'))):
+                argv = [*base, '--output', str(root / f'out-{idx}'), '--case', case, '--resolution', '1280x720']
+                if case == 'x64-vklayer':
+                    argv += ['--vulkan-shaders', str(shaders)]
+                if case == 'x64-dxvk':
+                    argv += ['--backend', str(backend)]
+                argv += [flag, 'dwarf'] if flag == '--menu-backdrop' else [flag]
+                with (patch.object(sys, 'argv', argv),
+                      patch.object(bench.live.fp, 'is_client', return_value=True),
+                      patch.object(bench, 'primary_display_pixels', return_value=(1920, 1080)),
+                      patch.object(bench.live, 'data_locale', return_value='enUS'),
+                      patch.object(bench, 'run_scenes', return_value=[{'status': 'PASS'}]) as mocked_run):
+                    self.assertEqual(bench.main(), 0)
+                    self.assertTrue(mocked_run.called, (case, flag))
+            for idx, (case, extra_flags, expected) in enumerate((
+                    ('x64-dxvk', ['--backend', str(backend), '--menu-weather'], '--menu-weather requires'),
+                    ('x86-dxvk', ['--backend', str(backend), '--menu-backdrop', 'dwarf'], '--menu-backdrop requires'))):
+                with (patch.object(sys, 'argv', [*base, '--output', str(root / f'err-{idx}'), '--case', case, *extra_flags]),
+                      patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                    with self.assertRaises(SystemExit) as error:
+                        bench.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn(expected, stderr.getvalue())
+
+            shots = root / 'Screenshots'
+            shots.mkdir()
+            def write_gradient(path, bias):
+                img = Image.new('RGB', (32, 32))
+                for y in range(32):
+                    for x in range(32):
+                        img.putpixel((x, y), ((x * 7 + bias) & 255, (y * 7 + bias) & 255, ((x + y) * 3 + bias) & 255))
+                img.save(path)
+            menu_tga = shots / 'WoWScrnShot_010126_000001.tga'
+            write_gradient(menu_tga, 0)
+            moved = bench.move_menu_screenshot(shots, root / 'menu-screenshots', root / 'menu.png', '32x32', 0)
+            self.assertEqual(moved['width'], 32)
+            self.assertEqual(list(shots.glob('WoWScrnShot_*.tga')), [])
+            world_tga = shots / 'WoWScrnShot_010126_000002.tga'
+            write_gradient(world_tga, 30)
+            world_shot = bench.game_screenshot(shots, root / 'world.png', '32x32', 0)
+            self.assertEqual(world_shot['width'], 32)
+
 
 if __name__ == '__main__':
     unittest.main()

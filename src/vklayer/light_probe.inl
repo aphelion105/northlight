@@ -79,18 +79,14 @@ void pipeline(VkPipeline handle,const VkGraphicsPipelineCreateInfo& c,uint64_t v
     p.blend=!a||!a->blendEnable?"none":a->dstColorBlendFactor==VK_BLEND_FACTOR_ONE?"additive":
             a->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&a->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA?"alpha":"other";
     const auto* vi=c.pVertexInputState;
-    bool oneBinding=vi&&vi->vertexAttributeDescriptionCount>=3;
+    const auto pos=nlvk::positionInput(vi);
+    const bool oneBinding=pos.oneBinding;
+    p.posOffset=pos.offset;p.binding=pos.binding;p.stride=pos.stride;
     for(uint32_t i=0;vi&&i<vi->vertexAttributeDescriptionCount;++i){
         const auto& at=vi->pVertexAttributeDescriptions[i];
         p.attrs+=fmt("%sloc%u:fmt%d@b%u+%u",i?",":"",at.location,int(at.format),at.binding,at.offset);
-        if(at.binding!=vi->pVertexAttributeDescriptions[0].binding||at.binding>=4)oneBinding=false;
-        if(at.location==0&&(at.format==VK_FORMAT_R32G32B32_SFLOAT||at.format==VK_FORMAT_R32G32B32A32_SFLOAT))p.posOffset=int32_t(at.offset);
     }
-    if(vi&&vi->vertexAttributeDescriptionCount){
-        p.binding=vi->pVertexAttributeDescriptions[0].binding;
-        for(uint32_t i=0;i<vi->vertexBindingDescriptionCount;++i)
-            if(vi->pVertexBindingDescriptions[i].binding==p.binding)p.stride=vi->pVertexBindingDescriptions[i].stride;
-    }else p.attrs="none/dynamic";
+    if(!vi||!vi->vertexAttributeDescriptionCount)p.attrs="none/dynamic";
     p.particle=particle&&oneBinding&&p.posOffset>=0&&(p.blend=="additive"||p.blend=="alpha");
     if(particle&&particlePipelinesLogged++<200)
         emit(fmt("PROBE_PARTICLE pipeline pipe=%llx vs=%016llx ps=%016llx class=%s candidate=%d blend=%s oneBinding=%d binding=%u stride=%u posOffset=%d attrs=%s",

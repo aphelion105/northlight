@@ -131,12 +131,16 @@ void menuBackdropReset(Device* dev){
     l.drops={};l.sand={};l.motion={};
 }
 
-// Once per world pass, from updateFrameState with what readWorld reported: judges the glue frame the draws above described.
+void drawMenuWeatherPass(Device* dev,VkCommandBuffer cb,const OpenPass& pass);
+
+// Once per world pass (or inline glue pass via menuBackdropGluePass), with what readWorld reported: judges the glue frame.
 void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
     auto& m=dev->weatherLens.menu;
+    if(read==nlvk::WorldRead::Ok)m.lastWorldPresent.store(presents.load(std::memory_order_relaxed),std::memory_order_relaxed);
     bool glue=read==nlvk::WorldRead::Scene;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    glue=glue||(read==nlvk::WorldRead::NoClient&&std::getenv("NORTHLIGHT_TEST_BACKDROP_HASH"));   // the fixture has no client to read
+    const char* forcedScene=std::getenv("NORTHLIGHT_TEST_MENU_BACKDROP");
+    glue=glue||(read==nlvk::WorldRead::NoClient&&(std::getenv("NORTHLIGHT_TEST_BACKDROP_HASH")||forcedScene));
 #endif
     const bool wanted=menuBackdropWanted.load(std::memory_order_relaxed);
     m.glue.store(glue,std::memory_order_relaxed);
@@ -148,8 +152,26 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
         m.frame=MenuBackdropFrame{};
         if(!glue||!wanted){   // a world frame, or the family is off: no backdrop
             reset=m.proven.exchange(false)||!m.scene.empty();
-            m.scene.clear();m.climate={};m.reasonsLogged=0;
+            m.scene.clear();m.climate={};m.reasonsLogged=0;m.weatherLoggedScene.clear();m.weatherSkipLogged=0;
         }else{
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(forcedScene&&*forcedScene){
+                const std::string key=std::string("Menu:")+forcedScene;
+                m.proven.store(true,std::memory_order_relaxed);
+                m.projection={1.f,16.f/9.f,.2f,2500.f};
+                m.light={{0.f,0.f,1.f},{.8f,.8f,.8f},{.4f,.4f,.4f}};
+                const uint32_t w=f.width?f.width:320u,h=f.height?f.height:180u;
+                NorthlightEffectRegisters::cameraRows({w,h,m.projection.px,m.projection.py,m.projection.nearZ,m.projection.farZ,0.f,1.f,1.f},
+                                                      NorthlightMenuBackdrop::viewRows(),m.rows);
+                if(key!=m.scene){
+                    m.scene=key;m.mood=unsigned(NorthlightMenu::Mood::Day);m.climate=NorthlightMenu::backdropWeather(key);
+                    m.reasonsLogged=0;m.weatherLoggedScene.clear();m.weatherSkipLogged=0;reset=true;
+                    logf("MENUBACKDROP proven scene=%s mood=day climate=%s target=%ux%u (fixture)",
+                         key.c_str(),NorthlightWeather::kindName(m.climate.kind),w,h);
+                }
+            }else
+#endif
+            {
             const MenuBackdropFrame::Hit* hit=nullptr;
             for(unsigned i=0;i<f.hitCount&&!hit;++i)if(f.camera&&f.hits[i].color==f.color&&f.hits[i].depth==f.depth)hit=&f.hits[i];
             const unsigned why=!f.camera?1:!f.lit?2:!hit?3:0;
@@ -162,6 +184,7 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
                 if(key!=m.scene){
                     static const char* const moods[]={"unknown","day","night","snow"};
                     m.scene=key;m.mood=hit->mood;m.climate=NorthlightMenu::backdropWeather(key);m.reasonsLogged=0;
+                    m.weatherLoggedScene.clear();m.weatherSkipLogged=0;
                     reset=true;
                     logf("MENUBACKDROP proven scene=%s mood=%s climate=%s target=%ux%u projection px=%.4f py=%.4f near=%.3f far=%.1f "
                          "light=(%.3f %.3f %.3f) direct=(%.3f %.3f %.3f) ambient=(%.3f %.3f %.3f)",
@@ -190,7 +213,53 @@ void menuBackdropFrame(Device* dev,nlvk::WorldRead read){
                              f.seen[i].code,f.seen[i].width,f.seen[i].height);
                 }
             }
+            }
         }
     }
     if(reset)menuBackdropReset(dev);
+}
+
+// Re-arm glue-frame tracking if the client returned from in-world to character select (no world pass ran).
+void menuBackdropPresent(Device* dev,unsigned long long frame){
+    if(!menuBackdropWanted.load(std::memory_order_relaxed))return;
+    auto& m=dev->weatherLens.menu;
+    if(!m.glue.load(std::memory_order_relaxed)&&m.lastWorldPresent.load(std::memory_order_relaxed)+1<frame)
+        m.glue.store(true,std::memory_order_relaxed);
+}
+
+// Per-glue-frame hook from passEnded when an inline pass is not a learned world pass: judges the backdrop and runs
+// menu weather right after the backdrop render pass ends, before the UI/HUD overlay pass.
+void menuBackdropGluePass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    if(!menuBackdropWanted.load(std::memory_order_relaxed)||markerMode!=3||pass.executes)return;
+    auto& m=dev->weatherLens.menu;
+    const unsigned long long frameNow=worldFrame();
+    if(!m.glue.load(std::memory_order_relaxed)||m.glueVerdictFrame.load(std::memory_order_relaxed)==frameNow)return;
+    VkImage color=VK_NULL_HANDLE,depth=VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        const auto fb=dev->framebuffers.find(pass.fb);
+        if(fb==dev->framebuffers.end())return;
+        for(const VkImageView view:fb->second.views){
+            const auto info=dev->views.find(view);
+            if(info==dev->views.end())continue;
+            if(!color&&(info->second.aspect&VK_IMAGE_ASPECT_COLOR_BIT))color=info->second.image;
+            else if(!depth&&(info->second.aspect&VK_IMAGE_ASPECT_DEPTH_BIT))depth=info->second.image;
+        }
+    }
+    if(!color||!depth)return;
+    bool matches=false;
+    {
+        std::lock_guard<std::mutex> g(m.lock);
+        const auto& f=m.frame;
+        matches=(f.camera&&f.color==color&&f.depth==depth);
+        for(unsigned i=0;i<f.hitCount&&!matches;++i)matches=(f.hits[i].color==color&&f.hits[i].depth==depth);
+        if(!matches&&!f.camera&&!f.hitCount&&f.seenCount)matches=true;
+    }
+    if(!matches)return;
+    nlvk::FrameState tmp;
+    const nlvk::WorldRead r=nlvk::readWorld(tmp,nullptr,false);
+    if(r!=nlvk::WorldRead::Scene)return;
+    m.glueVerdictFrame.store(frameNow,std::memory_order_relaxed);
+    menuBackdropFrame(dev,r);
+    if(m.proven.load(std::memory_order_relaxed))drawMenuWeatherPass(dev,cb,pass);
 }

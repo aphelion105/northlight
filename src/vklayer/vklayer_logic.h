@@ -313,6 +313,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool snowLens=true,snowFrost=true,sandLens=true,weatherMemory=true,weather=false;   // weather: Weather with Effects (the rain mist skip)
     float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowFrostStrength=.70f,sandLensStrength=.60f;
     float snowLensSize=1.f,sandLensSize=1.f;
+    float rainDropSize=1.f,snowFlakeSize=1.f;bool menuWeatherPerformance=false;
     unsigned weatherWindDirection=0,weatherWindStrength=100;
     bool weatherCameraMotion=true,godrays=true;
     bool nameMask=false,nameMaskDebug=false;

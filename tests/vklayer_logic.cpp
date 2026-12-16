@@ -528,8 +528,13 @@ static void sharedQuality(){
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys
-    quality.weather=1;
+    quality.weather=1;quality.rainDropSize=250;quality.snowFlakeSize=175;
+    nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
+    CHECK(nearly(settings.rainDropSize,1.f,1e-6f)&&nearly(settings.snowFlakeSize,1.f,1e-6f)&&!settings.menuWeatherPerformance);
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
+    CHECK(nearly(settings.rainDropSize,2.5f,1e-6f)&&nearly(settings.snowFlakeSize,1.75f,1e-6f)&&!settings.menuWeatherPerformance);
+    {auto perf=quality;perf.preset=NorthlightQuality::Preset::Performance;nlvk::AoSettings ps;
+     nlvk::applySharedQuality(ps,perf,water,nlvk::Evidence::all());CHECK(ps.menuWeatherPerformance);}
     CHECK(settings.staticShadows==125&&settings.gi.on&&settings.tideglassSurface&&settings.wmoCavity);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
     CHECK(settings.lights.limit==quality.localLightLimit);

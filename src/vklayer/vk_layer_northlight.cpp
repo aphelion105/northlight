@@ -46,6 +46,8 @@
 #include "ao_bloom_matched.h"
 #include "../core/wide_bloom_layout.h"
 #include "directional_shadow.h"
+#include "menu_weather.h"
+#include "vertex_input_info.h"
 #include "settings_ui_vert.h"
 #include "settings_ui_frag.h"
 #include "../overlay/vulkan_settings_host.h"
@@ -93,6 +95,9 @@
 #include "../generated/d3d11_menu_weather_catalog.h"
 #include "../sky/menu_weather.h"
 #include "../world/menu_backdrop.h"
+#include "../world/menu_backdrop_bvh.h"
+#include "../sky/weather_shelter.h"
+#include <future>
 #include "../sky/horizon_haze.h"
 #include "../sky/apparent_horizon.h"
 #include "../sky/forever_atmosphere.h"
@@ -703,7 +708,21 @@ void menuBackdropPass(VkCommandBuffer cb,VkFramebuffer fb);
 void menuBackdropBegin(VkCommandBuffer cb,const VkCommandBufferBeginInfo* info);
 void menuBackdropViewport(VkCommandBuffer cb,const VkViewport& viewport);
 void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_t firstInstance);
+unsigned long long worldFrame();
 void menuBackdropFrame(Device* dev,nlvk::WorldRead read);
+void menuBackdropPresent(Device* dev,unsigned long long frame);
+void menuBackdropGluePass(Device* dev,VkCommandBuffer cb,const OpenPass& pass);
+namespace menugeom {
+void pipeline(Device* dev,VkPipeline handle,const VkGraphicsPipelineCreateInfo& c);
+void pipelineGone(Device* dev,VkPipeline handle);
+void vertex(VkCommandBuffer cb,uint32_t first,uint32_t count,const VkBuffer* buffers,const VkDeviceSize* offsets);
+void indices(VkCommandBuffer cb,VkBuffer buffer,VkDeviceSize offset,VkIndexType type);
+void draw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,bool indexed,uint32_t count,uint32_t instances,
+          uint32_t first,int32_t vertexOffset,uint32_t firstInstance);
+void poll(Device* dev,const std::string& scene);
+void finish(Device* dev);
+std::shared_ptr<const NorthlightGI::BVH> sceneFor(Device* dev,const std::string& scene);
+}
 // Fades an indirect call: the faint pipeline is bound for the rest of the hook and the original restored on the way out.
 struct BlobScope {
     Device* dev;VkCommandBuffer cb;BlobDraw blob;
@@ -1089,6 +1108,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         spellConsumerPipeline(dev,out[i],infos[i]);
         blobPipeline(dev,out[i],infos[i]);
         weatherPipeline(dev,out[i],infos[i]);
+        menugeom::pipeline(dev,out[i],infos[i]);
         if(classes[i]==nlvk::DrawClass::Terrain){
             trackTerrainWeatherPipeline(dev,out[i],infos[i]);
             terrainAutoPipeline(dev,out[i],infos[i]);
@@ -1380,6 +1400,7 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "world_composite.inl"
 #include "catalogue_fog.inl"
 #include "lens_weather.inl"
+#include "menu_weather.inl"
 
 VkRenderPass markerPass(Device* dev,VkRenderPass app){
     std::lock_guard<std::mutex> g(objectLock);
@@ -2228,6 +2249,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     terrainShadowForgetPipeline(dev,pipeline);
     blobPipelineGone(dev,pipeline);
     weatherPipelineGone(dev,pipeline);
+    menugeom::pipelineGone(dev,pipeline);
     spellConsumerForgetPipeline(dev,pipeline);
     if(dev->actorSun.enabled){
         const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
@@ -3165,6 +3187,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
         }
+        if(!state.camera&&dev->weatherLens.menu.proven.load(std::memory_order_relaxed))drawMenuWeatherPass(dev,cb,pass);
         regionalAppearance(!bloom);
         capture();
         return;
@@ -3391,7 +3414,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }else if(!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
     }
     using NorthlightWeather::Kind;
-    if(rain>0 && rain>=snow && rain>=sand){
+    if(!state.camera&&dev->weatherLens.menu.proven.load(std::memory_order_relaxed)){
+        drawMenuWeatherFrame(dev,cb,*f,s,false);
+    }else if(rain>0 && rain>=snow && rain>=sand){
         if(drawWeatherLens(dev,cb,*f,state,s,Kind::Rain,rain,*effect))record(cb,"NORTHLIGHT_RAIN_LENS_PASS");
     }else if(sand>snow){
         if(drawWeatherLens(dev,cb,*f,state,s,Kind::Sand,sand,*effect))record(cb,"NORTHLIGHT_SAND_LENS_PASS");
@@ -3435,6 +3460,7 @@ bool journalWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
 // are pointers to aligned objects, so this is never a real command buffer.
 VkCommandBuffer prepassKey(VkCommandBuffer primary){return reinterpret_cast<VkCommandBuffer>(std::uintptr_t(primary)|1);}
 #include "weather_textures.inl"
+#include "menu_geometry.inl"
 #include "menu_backdrop.inl"
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary=false){
     menuBackdropPass(cb,b->framebuffer);
@@ -3562,7 +3588,10 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                 if(i==known.end()){
                     // Not the world pass. An inline pass on the world framebuffer clears it and draws terrain and WMOs and,
                     // when the client does not split them across worker secondaries, the models: then it takes the effects.
-                    if(pass.executes||!nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(pass.fb)))return;
+                    if(pass.executes||!nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(pass.fb))){
+                        prepass=false;
+                        goto not_world_pass;
+                    }
                     if(!nlvk::prepassInjects(pass.executes,models,actors))return;
                     prepass=true;
                     dev->prepassClaims.claim();
@@ -3573,6 +3602,11 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                 }
             }
             if(proven)dev->prepassClaims.skip(pass.executes);
+        }
+        if(false){
+        not_world_pass:
+            menuBackdropGluePass(dev,cb,pass);
+            return;
         }
     }
     // An inline world pass leaves the primary's state bound for the commands after it (the overlay pass), so the
@@ -3974,7 +4008,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     lightprobe::draw(deviceOf(cb),cb,false,v,fv,0,fi);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
     BlobDraw blob;
-    if(keep)menuBackdropDraw(deviceOf(cb),cb,cls,fi);
+    if(keep){menuBackdropDraw(deviceOf(cb),cb,cls,fi);menugeom::draw(deviceOf(cb),cb,cls,false,v,inst,fv,0,fi);}
     if(keep){blob=blobDraw(deviceOf(cb),cb,fi,v);if(weatherMistDraw(deviceOf(cb),cb,fi))blob.skip=true;}
     if(keep&&!blob.skip){
         auto* dev=deviceOf(cb);
@@ -3998,7 +4032,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
     BlobDraw blob;
-    if(keep)menuBackdropDraw(dev,cb,cls,finst);
+    if(keep){menuBackdropDraw(dev,cb,cls,finst);menugeom::draw(dev,cb,cls,true,n,inst,fi,vo,finst);}
     if(keep){blob=blobDraw(dev,cb,finst,n);if(weatherMistDraw(dev,cb,finst))blob.skip=true;}
     if(keep&&!blob.skip){
         receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});});
@@ -4245,12 +4279,14 @@ VKAPI_ATTR void VKAPI_CALL CmdSetScissor(VkCommandBuffer cb,uint32_t first,uint3
 // State commands kept only for the mask replay.
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
     lightprobe::vertex(cb,first,n,b,o);
+    menugeom::vertex(cb,first,n,b,o);
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n)](Device* d,VkCommandBuffer c){
         d->CmdBindVertexBuffers(c,first,uint32_t(bs.size()),bs.data(),os.data());});
     deviceOf(cb)->CmdBindVertexBuffers(cb,first,n,b,o);
 }
 void replayVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,const VkDeviceSize* sizes,const VkDeviceSize* strides){
     lightprobe::vertex(cb,first,n,b,o);
+    menugeom::vertex(cb,first,n,b,o);
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n),
                     ss=sizes?std::vector<VkDeviceSize>(sizes,sizes+n):std::vector<VkDeviceSize>(),
                     st=strides?std::vector<VkDeviceSize>(strides,strides+n):std::vector<VkDeviceSize>()](Device* d,VkCommandBuffer c){
@@ -4264,6 +4300,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2EXT(VkCommandBuffer cb,uint32_t 
     replayVertexBuffers2(cb,first,n,b,o,s,st);deviceOf(cb)->CmdBindVertexBuffers2EXT(cb,first,n,b,o,s,st);}
 VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkIndexType type){
     lightprobe::indices(cb,b,o,type);
+    menugeom::indices(cb,b,o,type);
     replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer(c,b,o,type);});
     deviceOf(cb)->CmdBindIndexBuffer(cb,b,o,type);
 }
@@ -4539,6 +4576,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         lastWrites=writes;
     }
     endFrameClasses(frame);
+    menuBackdropPresent(dev,frame);
     {std::lock_guard<std::mutex> g(aoLock);readAoFile(dev);}
     {const auto& q=layerSettings.quality;gpuBudgetFrame(dev,q.gpuBudgetMs,NorthlightQuality::renderProfile(q),q.diagnostics!=0);}
     const int phase=capturing.load();

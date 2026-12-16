@@ -41,10 +41,11 @@ def check_weather_textures(out, exe, runtime):
     settings_root.mkdir(exist_ok=True)
     log_path = Path(runtime) / 'northlight-vklayer.log'
 
-    def render(name, *, shader, raining, family, blend='mist', path='record', opaque=False, quality=(), backdrop=None, full=True):
+    def render(name, *, shader, raining, family, blend='mist', path='record', opaque=False, quality=(), backdrop=None, full=True,
+               menu_backdrop=None, menu_climate=None, full_image=False):
         # `rain` names the vertex shader a Weather-class pipeline, so its draws count as native rain. A menu backdrop's draws are
         # the model class ("Diffuse_T1").
-        shaderName = 'rain' if raining else 'Diffuse_T1' if backdrop else 'MapObjDiffuse_T1'
+        shaderName = 'rain' if raining else 'Diffuse_T1' if (backdrop or menu_backdrop) else 'MapObjDiffuse_T1'
         (shaders / 'manifest.txt').write_text('record 10000000000000000000000000000000 vertex vs_3_0 wmo.vert.spv\n'
                                               f'name {shaderName}:0\n', encoding='ascii')
         image = out / f'weather-{blend}-{path}-{name}.bgra'
@@ -56,7 +57,11 @@ def check_weather_textures(out, exe, runtime):
                    NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none', NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0',
                    NORTHLIGHT_TEST_REGIONAL_FOG='0')
-        if backdrop:
+        if menu_backdrop:
+            env['NORTHLIGHT_TEST_MENU_BACKDROP'] = menu_backdrop
+            if menu_climate:
+                env['NORTHLIGHT_TEST_MENU_CLIMATE'] = menu_climate
+        elif backdrop:
             env.update(NORTHLIGHT_TEST_BACKDROP_TEXTURE='1', NORTHLIGHT_TEST_BACKDROP_HASH='%x' % fnv1a64(BACKDROP),
                        NORTHLIGHT_TEST_BACKDROP_ROWS=backdrop)
             if full:
@@ -82,6 +87,8 @@ def check_weather_textures(out, exe, runtime):
         assert 'LAYER VK_LAYER_NORTHLIGHT loaded' in log, log[:400]
         data = image.read_bytes()
         assert len(data) == W * H * 4
+        if full_image:
+            return data, log
         return data[LEFT:LEFT + 3], data[RIGHT:RIGHT + 3], log
 
     result = {}
@@ -119,23 +126,57 @@ def check_weather_textures(out, exe, runtime):
               + (', opaque' if path == 'inline' else ''))
         result[path] = {'background': background}
 
-    # Menu backdrop recognition (menu_backdrop.inl). A glue frame (the fixture has no client to read, so NORTHLIGHT_TEST_BACKDROP_HASH
-    # also makes it one) whose full-viewport Model draw has a projection and lighting in its rows and samples the synthetic upload
-    # (admitted as a Backdrop by the same knob) is a proven backdrop: scene "Menu:ui_dwarf", a snow climate.
-    base = dict(shader='blob.frag.spv', raining=False, family=True, backdrop='lit')
-    _, _, log = render('backdrop', **base)
+    # Menu backdrop recognition (menu_backdrop.inl) and precipitation (menu_weather.inl). A glue frame whose full-viewport
+    # Model draw has a projection and lighting in its rows and samples the synthetic upload is a proven backdrop ("Menu:ui_dwarf",
+    # a snow climate) and draws precipitation; half-viewport or unlit rows leave it unproven (no change).
+    def diff_pixels(a, b):
+        return sum(1 for i in range(0, len(a), 4) if a[i:i + 3] != b[i:i + 3])
+
+    base = dict(shader='blob.frag.spv', raining=False, family=True, backdrop='lit', full_image=True)
+    proven_img, log = render('backdrop', **base)
     assert 'MENUBACKDROP proven scene=Menu:ui_dwarf' in log and 'climate=snow' in log, log[-1500:]
     assert 'MENUBACKDROP not a backdrop' not in log, log[-1500:]
+    assert 'MENUWEATHER active scene=Menu:ui_dwarf kind=snow' in log, log[-1500:]
     cases = {   # name: render arguments, the reason expected instead of a proof
         'half-viewport': (dict(base, full=False), 'no full-viewport model draw'),
         'unlit': (dict(base, backdrop='unlit'), 'no lighting proof'),
     }
     for name, (arguments, expected) in cases.items():
-        _, _, log = render(f'backdrop-{name}', **arguments)
+        img, log = render(f'backdrop-{name}', **arguments)
         assert f'MENUBACKDROP not a backdrop: {expected}' in log and 'MENUBACKDROP proven' not in log, (name, log[-1500:])
+        assert 'MENUWEATHER active' not in log, (name, log[-1500:])
+        if name == 'unlit':
+            assert diff_pixels(proven_img, img) > 0, 'proven backdrop did not draw precipitation over unproven frame'
     for name, arguments in {'no-family': dict(base, family=False), 'weather-off': dict(base, quality={'Weather': 0})}.items():
-        _, _, log = render(f'backdrop-{name}', **arguments)
-        assert 'MENUBACKDROP' not in log, (name, log[-1500:])
+        _, log = render(f'backdrop-{name}', **arguments)
+        assert 'MENUBACKDROP' not in log and 'MENUWEATHER' not in log, (name, log[-1500:])
     print('menu backdrop: proven with a full-viewport model draw, rows and a backdrop texture; not with a half viewport, '
           'a failed lighting proof, without the family or with Weather=0')
+
+    # Menu precipitation sizing (RainDropSize / SnowFlakeSize) and climate selection via NORTHLIGHT_TEST_MENU_BACKDROP.
+    menu_base = dict(shader='blob.frag.spv', raining=False, family=True, blend='menu', menu_backdrop='ui_dwarf', full_image=True)
+    rain100, log_r100 = render('rain-100', **menu_base, menu_climate='rain', quality={'RainDropSize': 100})
+    rain300, log_r300 = render('rain-300', **menu_base, menu_climate='rain', quality={'RainDropSize': 300})
+    assert 'MENUWEATHER active scene=Menu:ui_dwarf kind=rain variant=quality size=1.00' in log_r100, log_r100[-1500:]
+    assert 'MENUWEATHER active scene=Menu:ui_dwarf kind=rain variant=quality size=3.00' in log_r300, log_r300[-1500:]
+    rain_diff = diff_pixels(rain100, rain300)
+    assert rain_diff > 0, 'RainDropSize=300 did not change menu rain precipitation pixels'
+
+    snow100, log_s100 = render('snow-100', **menu_base, menu_climate='snow', quality={'SnowFlakeSize': 100})
+    snow300, log_s300 = render('snow-300', **menu_base, menu_climate='snow', quality={'SnowFlakeSize': 300})
+    assert 'MENUWEATHER active scene=Menu:ui_dwarf kind=snow variant=quality size=1.00' in log_s100, log_s100[-1500:]
+    assert 'MENUWEATHER active scene=Menu:ui_dwarf kind=snow variant=quality size=3.00' in log_s300, log_s300[-1500:]
+    snow_diff = diff_pixels(snow100, snow300)
+    assert snow_diff > 0, 'SnowFlakeSize=300 did not change menu snow precipitation pixels'
+    assert diff_pixels(rain100, snow100) > 0, 'snow climate did not differ from rain climate'
+
+    # Backdrop snow lens: on a proven glue frame with the snow climate, SnowLens=1 changes pixels vs SnowLens=0.
+    lens_on, log_lens = render('snow-lens-on', **menu_base, menu_climate='snow',
+                               quality={'SnowFlakeSize': 100, 'SnowLens': 1, 'SnowLensStrength': 100,
+                                        'SnowFrost': 1, 'SnowFrostStrength': 100})
+    lens_diff = diff_pixels(snow100, lens_on)
+    assert lens_diff > 0, 'backdrop snow lens did not change pixels against SnowLens=0'
+    assert ('SNOWLENS active' in log_lens or 'FROST active' in log_lens), log_lens[-1500:]
+    print(f'menu weather: rain size diff={rain_diff} px, snow size diff={snow_diff} px, snow lens diff={lens_diff} px')
+    result['menu_weather'] = {'rain_size_diff': rain_diff, 'snow_size_diff': snow_diff, 'snow_lens_diff': lens_diff}
     return result

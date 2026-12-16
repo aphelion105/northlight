@@ -396,7 +396,7 @@ D3D9 features with no settings key. Each is covered by the plan of its family.
 | SDR bloom | AO and bloom | Matched | With `Effects` on, the layer uses contact or wide bloom. `NORTHLIGHT_VKLAYER_NO_BLOOM` disables both for diagnostics. |
 | Quest markers | Materials and surface weather | Pending | Not built on the layer. |
 | Sky lightning | Sky, haze, celestial and colour | Pending | Not built on the layer. |
-| Character/menu backdrop composite | Screen weather | Pending | Reference: `x64-d3d11`. Builds only the weather parts: backdrop recognition, menu precipitation and the snow lens. Backdrop fog goes to the Fog and atmosphere family and backdrop HDR to the HDR and presentation family. Contact AO, menu lighting and shadows are recorded gaps (families already accepted). No rain mask. The row ends Approximated at acceptance. |
+| Character/menu backdrop composite | Screen weather | Pending | Reference: `x64-d3d11`. Builds only the weather parts: patch-free backdrop recognition (D3D11 shared identity/catalogue), bind-pose actor shelter BVH (skinned poses are not stream-captured), D3D9 `surface_effects.hlsl` menu precipitation, and the backdrop snow lens (kept lens GLSL over shared HLSLI maths). Backdrop fog goes to the Fog and atmosphere family and backdrop HDR to the HDR and presentation family. Contact AO, menu lighting and shadows are recorded gaps (families already accepted). No rain mask. The row ends Approximated at acceptance. |
 | Surface glints | Materials and surface weather | Pending | Not built on the layer. |
 | World rain streaks with mist suppression | Screen weather | Pending | Reference: `x64-d3d11`. The rain-streak blend already runs on the layer, ungated; mist suppression is gated and being built. No rain mask. |
 

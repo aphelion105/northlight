@@ -196,6 +196,11 @@ inline VkPipelineColorBlendAttachmentState hostBlendAlpha(){
     return {VK_TRUE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,
             VK_BLEND_OP_ADD,0xf};
 }
+// blend: premultiplied alpha over RGB, alpha untouched (D3D11 Weather::premultiplied, d3d11_weather.h).
+inline VkPipelineColorBlendAttachmentState hostBlendPremultiplied(){
+    return {VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,
+            VK_BLEND_OP_ADD,VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT};
+}
 
 // GPU time per pass: two timestamps per pass, Slots world passes in flight, read back (without waiting)
 // when a slot comes round again or the device goes, summed per name and logged every LogFrames passes.
@@ -228,6 +233,7 @@ struct HostState {
         NorthlightFogClouds::Quantiles distribution;
     } noise;
     HostImmutableTexture skyCloudAtlas;
+    HostImmutableTexture menuSnowArt,menuRoofArt,menuZeroMask;
     struct SkyCloudVolume {
         using Levels=std::vector<std::vector<uint8_t>>;
         bool requested=false,usable=false;

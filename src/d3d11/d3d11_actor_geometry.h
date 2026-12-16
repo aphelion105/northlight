@@ -1,6 +1,7 @@
 #pragma once
 #include "d3d11_actor.h"
 #include "ActorProbeCapture.h"
+#include "../world/menu_backdrop_bvh.h"
 #include <future>
 
 namespace nl11 {
@@ -54,9 +55,7 @@ class ActorGeometry {
             }
             if (scene.triangles.size()!=before) scene.materials.push_back(std::move(mat));
         }
-        if (scene.triangles.empty()) return {};
-        auto result=std::make_shared<BVH>(); std::string error;
-        return result->build(std::move(scene),error)?result:nullptr;
+        return NorthlightMenuBackdrop::buildBvh(std::move(scene));
     }
     void poll(ID3D11DeviceContext1 *ctx,const char *map) {
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
