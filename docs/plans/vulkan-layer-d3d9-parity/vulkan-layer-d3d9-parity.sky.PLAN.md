@@ -355,7 +355,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `tests/test_vklayer_gpu.py` passes with indoor and reusable frames graded, `Palette` / `day_curve` / `tone_curve_strength` edits changing output pixels while name-masked pixels stay untouched, and missing `celestial-profiles.ini` skipping cleanly.
   - *Satisfies* AC-1, AC-3, AC-4, AC-9, AC-10
   - *Commit* `Run Vulkan Regional Appearance LUT grading on every world frame`
-- [ ] **1.3 Upgrade Horizon Haze, NightBrightness, and twilight fill from `SkyFrame`** — step 3
+- [x] **1.3 Upgrade Horizon Haze, NightBrightness, and twilight fill from `SkyFrame`** — step 3
   - *Done when* `vklayer_logic` and the new `tests/vklayer_sky_gpu.py` cases (via `tests/test_vklayer_gpu.py`) confirm zone haze scaling/tint, Forever-schedule `NightBrightness` with water/effect masking, and `c18.w` twilight + rain fill.
   - *Satisfies* AC-1, AC-3, AC-4, AC-8, AC-10
   - *Commit* `Drive Vulkan Horizon Haze, NightBrightness and twilight fill from SkyFrame`

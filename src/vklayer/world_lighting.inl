@@ -60,7 +60,8 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
 // Draws raw, baseline and prelit. False (nothing the later steps can read) when a target or pass is unavailable; the caller
 // then leaves the frame as the shadows apply left it.
 bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                       const StaticSunFrame& sun,const ProbeGiFrame& probes,WorldLightingFrame& out){
+                       const StaticSunFrame& sun,const ProbeGiFrame& probes,const nlvk::SkyFrame& sky,
+                       const NorthlightWeatherEffects::Frame& climate,WorldLightingFrame& out){
     using namespace nlvk::worldlighting::lighting;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h,half_w=std::max(1u,width/2),half_h=std::max(1u,height/2);
     {
@@ -97,7 +98,9 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         rows[10][2]=rows[14][2]=.5f;rows[10][3]=rows[14][3]=1.f;   // D3D9's neutral matrices pass the cover test
     }
     std::copy_n(direction,3,rows[16]);std::copy_n(state.direct,3,rows[17]);rows[17][3]=out.shadowed?1.f:0.f;
-    std::copy_n(state.ambient,3,rows[18]);   // c18.w (the twilight fill gain) waits for the Sky family
+    const float* ambient=(settings.skyParity&&sky.valid)?sky.renderAmbient:state.ambient;
+    std::copy_n(ambient,3,rows[18]);
+    rows[18][3]=nlvk::resolveTwilightFill(state,settings,sky,climate.ambientLift());
     rows[20][0]=float(NorthlightGI::probeLayout().atlas);
     rows[20][1]=settings.gi.on?.5f*float(settings.gi.strength)/60.f:0.f;
     rows[20][2]=NorthlightDirectionalShadow::receiverGain(settings.staticShadows);

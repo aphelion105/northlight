@@ -1294,6 +1294,48 @@ static void skyFrameState(){
     CHECK(foreverFrame.valid&&foreverFrame.foreverSkyActive);
     CHECK(nearly(foreverFrame.renderDirect[0],.9f,1e-4f)&&nearly(foreverFrame.renderAmbient[2],.35f,1e-4f));
     CHECK(foreverFrame.glowHue.nativeColors&&nearly(foreverFrame.glareHue.sun[1],.5f,1e-4f));
+
+    // Step 3: Horizon Haze zone scaling (sun_horizon_haze / moon_horizon_haze).
+    NorthlightCelestialProfiles::Profile hazeProfile;
+    hazeProfile.horizonHaze[0]=1.6f;
+    hazeProfile.horizonHaze[1]=0.4f;
+    CHECK(nearly(NorthlightCelestialProfiles::horizonHaze(hazeProfile,0.f),1.6f,1e-5f));
+    CHECK(nearly(NorthlightCelestialProfiles::horizonHaze(hazeProfile,1.f),0.4f,1e-5f));
+    CHECK(nearly(NorthlightCelestialProfiles::horizonHaze(hazeProfile,0.5f),1.0f,1e-5f));
+
+    // Step 3: Forever NightBrightness schedule & renderAmbient vs native.
+    // At dayFraction=0.835, native sun is above +4 deg (weight=0) while Forever sun is below 0 deg (weight>0).
+    state.dayFraction=.835f;
+    AoSettings nightSettings=skyOn;
+    nightSettings.nightBrightness=100;
+    nightSettings.foreverCelestial=false;
+    float nightNative[3]{},nightForever[3]{},nightParityOff[3]{};
+    resolveNightAmbient(state,nightSettings,foreverFrame,nightNative);
+    CHECK(nightNative[0]==0.f&&nightNative[1]==0.f&&nightNative[2]==0.f);
+    nightSettings.foreverCelestial=true;
+    resolveNightAmbient(state,nightSettings,foreverFrame,nightForever);
+    CHECK(nightForever[0]>0.f&&nightForever[1]>0.f&&nightForever[2]>0.f);
+    // Uses SkyFrame::renderAmbient (0.15, 0.20, 0.35) instead of state.ambient (0.20, 0.25, 0.30).
+    SkyFrame stateAmbientSky=foreverFrame;
+    std::copy_n(state.ambient,3,stateAmbientSky.renderAmbient);
+    float nightFromState[3]{};
+    resolveNightAmbient(state,nightSettings,stateAmbientSky,nightFromState);
+    CHECK(nightForever[0]<nightFromState[0]&&nightForever[2]>nightFromState[2]);
+    // With skyParity=false, Forever schedule is ignored so dayFraction=0.835 stays 0.
+    AoSettings nightOffParity=nightSettings;
+    nightOffParity.skyParity=false;
+    resolveNightAmbient(state,nightOffParity,foreverFrame,nightParityOff);
+    CHECK(nightParityOff[0]==0.f&&nightParityOff[1]==0.f&&nightParityOff[2]==0.f);
+
+    // Step 3: c18.w twilight fill + rain ambient lift.
+    state.dayFraction=.5f;   // noon: no twilight fill
+    CHECK(nearly(resolveTwilightFill(state,skyOn,foreverFrame,0.f),0.f,1e-6f));
+    CHECK(nearly(resolveTwilightFill(state,skyOn,foreverFrame,.25f),.25f,1e-6f));
+    state.dayFraction=.86f;  // twilight gap between sunset and moonrise
+    const float twilightDry=resolveTwilightFill(state,skyOn,foreverFrame,0.f);
+    const float twilightWet=resolveTwilightFill(state,skyOn,foreverFrame,.25f);
+    CHECK(twilightDry>.05f&&nearly(twilightWet,twilightDry+.25f,1e-5f));
+    CHECK(nearly(resolveTwilightFill(state,skyOff,foreverFrame,.25f),0.f,1e-6f));
 }
 
 int main(int argc,char** argv){

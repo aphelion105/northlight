@@ -1,0 +1,92 @@
+"""Offscreen Vulkan GPU checks for the Sky, haze, celestial and colour parity slice."""
+from shutil import copy2
+import struct
+
+
+def _write_forever_atmosphere(path, sun_rgb, ambient_rgb=(0.25, 0.35, 0.70)):
+    """Write a minimal valid v2 forever-atmosphere.bin covering Kalimdor (map 1)."""
+    header = struct.pack('<6I', 0x3141464E, 2, 1, 1, 0, 0)
+    light = struct.pack('<2I5f8I', 1, 1, 0.0, 0.0, 0.0, 0.0, 0.0, 1, 0, 0, 0, 0, 0, 0, 0)
+    key = struct.pack('<4I6f', 1, 1440, 1, 0, 0.8, 0.75, 0.65, *ambient_rgb) + b'\x00' * (160 * 3)
+    sky = b'\x00' * (6 * 12) + struct.pack('<3f', *sun_rgb) + b'\x00' * 12
+    path.write_bytes(header + light + key + sky)
+
+
+def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
+    sky_layer = out / 'sky-parity' / 'northlight'
+    sky_layer.mkdir(parents=True, exist_ok=True)
+    for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+        copy2(fixture_dir / name, sky_layer / name)
+    sky_root = sky_layer.parent
+    profiles_ini = sky_root / 'celestial-profiles.ini'
+    forever_bin = sky_root / 'forever-atmosphere.bin'
+    forever_bin.unlink(missing_ok=True)
+
+    # Step 3a: sun_horizon_haze (day) and moon_horizon_haze (night) scale Horizon Haze optical depth.
+    def sky_haze(ini_text, pose='haze-solar', haze=50, **options):
+        profiles_ini.write_text(ini_text, encoding='ascii')
+        return run(3, directory=sky_layer, haze_scene=pose, ao_strength=0, haze=haze, worldfog=0,
+                   celestialstyle=options.pop('celestialstyle', 0), **options)
+
+    sample_y, sample_x = height - 10, width // 2
+    low_sun, _ = sky_haze('[default]\nsun_horizon_haze = 0.25\n', pose='level', day_fraction='0.5')
+    high_sun, _ = sky_haze('[default]\nsun_horizon_haze = 2.0\n', pose='level', day_fraction='0.5')
+    assert high_sun[sample_y][sample_x][2] < low_sun[sample_y][sample_x][2] - 10, (
+        low_sun[sample_y][sample_x], high_sun[sample_y][sample_x])
+
+    low_moon, _ = sky_haze('[default]\nmoon_horizon_haze = 0.25\n', pose='level', day_fraction='0.0')
+    high_moon, _ = sky_haze('[default]\nmoon_horizon_haze = 2.0\n', pose='level', day_fraction='0.0')
+    assert high_moon[sample_y][sample_x][2] < low_moon[sample_y][sample_x][2] - 10, (
+        low_moon[sample_y][sample_x], high_moon[sample_y][sample_x])
+
+    # Step 3b: HorizonHaze lift colour shifts with Forever sky sun hue (sky.hazeLift).
+    _write_forever_atmosphere(forever_bin, sun_rgb=(0.05, 1.0, 0.05))
+    green_lift, _ = sky_haze('[default]\n', pose='haze-solar', haze=100, celestialstyle=1, celestialeffects=1)
+    _write_forever_atmosphere(forever_bin, sun_rgb=(1.0, 0.05, 0.05))
+    red_lift, _ = sky_haze('[default]\n', pose='haze-solar', haze=100, celestialstyle=1, celestialeffects=1)
+    forever_bin.unlink(missing_ok=True)
+    # BGRA: index 1 is green, index 2 is red; sunward right edge receives the solar lift lobe.
+    sunward_x = width - 8
+    assert green_lift[sample_y][sunward_x][1] > red_lift[sample_y][sunward_x][1] + 2, (
+        green_lift[sample_y][sunward_x], red_lift[sample_y][sunward_x])
+    assert red_lift[sample_y][sunward_x][2] > green_lift[sample_y][sunward_x][2], (
+        green_lift[sample_y][sunward_x], red_lift[sample_y][sunward_x])
+
+    # Step 3c: NightBrightness uses the Forever schedule while keeping water and transparent effects masked.
+    # At day_fraction=0.835, native sun is above +4 deg (NightBrightness off) while Forever sun is below 0 deg (on).
+    # CelestialStyle=Forever requires CelestialEffects=1 (NorthlightQuality::foreverCelestial).
+    profiles_ini.write_text('[default]\n', encoding='ascii')
+    night_base, _ = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+                        worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=1)
+    night_native_base, _ = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+                               worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=0)
+    night_native, native_log = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+                                   worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=0)
+    night_forever, forever_log = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+                                     worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=1)
+    assert 'NIGHTBRIGHTNESS active' not in native_log and night_native == night_native_base
+    assert 'NIGHTBRIGHTNESS active' in forever_log
+    assert night_forever[90][130][2] > night_base[90][130][2]
+    assert night_forever[10] == night_base[10], 'Forever NightBrightness changed the sky'
+    assert all(a[3] == b[3] == 96 for row, other in zip(night_forever, night_base) for a, b in zip(row, other))
+
+    masked_off, _ = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', quads=True, ao_strength=0,
+                        haze=0, worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=1)
+    masked_on, masked_log = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', quads=True, ao_strength=0,
+                                haze=0, worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=1)
+    assert 'NIGHTBRIGHTNESS active' in masked_log
+    for x in (width // 8, 7 * width // 8):
+        assert masked_on[sample_y][x] == masked_off[sample_y][x], f'Forever NightBrightness changed masked pixel at x={x}'
+
+    # Step 3d: WorldLighting/WorldGI c18.w adds twilight fill and rain ambient lift into composited lighting.
+    # Reuse fixture_dir's Kalimdor world-cache with local-probe-gi so probes are resident and faded in;
+    # keep CelestialEffects=0 so probeDirectScale is identical across noon and twilight.
+    lighting_opts = dict(directory=fixture_dir, haze_scene='local-probe-gi', ao_strength=0, haze=0, worldfog=0,
+                         static_shadows=0, catalogue_lamps=0, probe_gi=1,
+                         celestialeffects=0, celestialstyle=0, rainfog=2)
+    noon_dry, _ = run(3, day_fraction='0.5', **lighting_opts)
+    twilight_dry, _ = run(3, day_fraction='0.88', **lighting_opts)
+    noon_rain, _ = run(3, day_fraction='0.5', rain=1, **lighting_opts)
+    assert twilight_dry[90][130][1] > noon_dry[90][130][1] + 3, (noon_dry[90][130], twilight_dry[90][130])
+    assert noon_rain[90][130][1] > noon_dry[90][130][1] + 10, (noon_dry[90][130], noon_rain[90][130])
+    print('Sky parity GPU (Step 3): Horizon Haze profile/lift, Forever NightBrightness masking, and c18.w twilight/rain fill verified')
