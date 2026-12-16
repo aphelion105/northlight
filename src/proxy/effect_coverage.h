@@ -5,6 +5,7 @@
 #include "hdr_ui_patch.h"
 #include "saved_state.h"
 #include "hdr_sky_foreground.h"
+#include "foreground_blend.h"
 
 // Coverage of proven native overlays already drawn into Scene before composition.
 // Depth still belongs to the surface behind them. Accumulate A = a+(1-a)*A
@@ -19,12 +20,14 @@ inline Write classify(bool active,bool zWrite,bool blend,unsigned src,unsigned d
     const bool protect=nativeOverlay&&!zWrite;
     if(!blend||(src==D3DBLEND_ONE&&dst==D3DBLEND_ZERO&&op==D3DBLENDOP_ADD))
         return protect?Write::Replace:(active?Write::Clear:Write::None);
-    if(op==D3DBLENDOP_ADD&&dst==D3DBLEND_INVSRCALPHA){
-        if(src==D3DBLEND_SRCALPHA)return protect?Write::Alpha:!zWrite?Write::LitAlpha:(active?Write::Clear:Write::None);
-        if(src==D3DBLEND_ONE)return protect?Write::Premultiplied:!zWrite?Write::LitPremultiplied:(active?Write::Clear:Write::None);
+    constexpr NorthlightForeground::Factors factors{D3DBLEND_ONE,D3DBLEND_SRCALPHA,D3DBLEND_INVSRCALPHA};
+    using NorthlightForeground::Blend;
+    switch(factors.classify(blend,op==D3DBLENDOP_ADD,src,dst)){
+    case Blend::Straight: return protect?Write::Alpha:!zWrite?Write::LitAlpha:(active?Write::Clear:Write::None);
+    case Blend::Premultiplied: return protect?Write::Premultiplied:!zWrite?Write::LitPremultiplied:(active?Write::Clear:Write::None);
+    case Blend::Additive: return protect?Write::Additive:Write::None;
+    case Blend::Other: break;
     }
-    if(op==D3DBLENDOP_ADD&&dst==D3DBLEND_ONE&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA))
-        return protect?Write::Additive:Write::None;
     if(active&&op==D3DBLENDOP_ADD&&((src==D3DBLEND_DESTCOLOR&&dst==D3DBLEND_ZERO)||
        (src==D3DBLEND_ZERO&&dst==D3DBLEND_SRCCOLOR)||(src==D3DBLEND_DESTCOLOR&&dst==D3DBLEND_SRCCOLOR)))return Write::Modulate;
     return Write::None;

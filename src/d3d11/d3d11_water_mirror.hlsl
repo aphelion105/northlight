@@ -3,6 +3,7 @@
 #include "water/water_ps.hlsl"
 #undef main
 #include "../../tideglass/shaders/reflection_visibility.hlsli"
+#include "../water/water_screen_reflection.hlsli"
 
 struct Box { float3 lo; uint end; float3 hi; uint first; uint count; };
 struct Vertex { float3 p; float3 n; float2 uv; };
@@ -40,37 +41,6 @@ float4 diffuse(StructuredBuffer<uint> pixels,Material m,float2 uv) {
                 lerp(tap(pixels,m,base+int2(0,1)),tap(pixels,m,base+1),f.x),f.y);
 }
 struct MirrorResult {float4 colour:SV_Target0; float4 hit:SV_Target1;};
-// Search the current opaque image as well as the streamed BVH. This supplies
-// the native colour of moving models and scenery missing from the cache.
-bool visibleReflection(float3 origin,float3 direction,float3 normal,float reach,out float2 hitPixel,out float hitDistance,bool aboveWater=true) {
-    hitPixel=0; hitDistance=0;
-    float3 a=WorldToView(origin);
-    float3 d=direction.x*cWorldToView0.xyz+direction.y*cWorldToView1.xyz+direction.z*cWorldToView2.xyz;
-    if (a.z<=.01) return false;
-    if (d.z<0) reach=min(reach,(.01-a.z)/d.z);
-    if (reach<=.05) return false;
-    float2 start=ViewToPixel(a),delta=ViewToPixel(a+d*reach)-start;
-    float2 border=cViewportPx.xy+float2(delta.x>=0?cViewportPx.z-1:0,delta.y>=0?cViewportPx.w-1:0);
-    float2 limit=float2(abs(delta.x)>.001?(border.x-start.x)/delta.x:1,
-                        abs(delta.y)>.001?(border.y-start.y)/delta.y:1);
-    delta*=saturate(min(limit.x,limit.y));
-    float span=max(abs(delta.x),abs(delta.y));
-    int steps=clamp(int(ceil(span)),1,64);
-    [loop] for (int i=1;i<=steps;++i) {
-        float2 pixel=floor(start+delta*(float(i)/steps)+.5);
-        float raw=SampleRawDepth(sOpaqueDepth,pixel);
-        if (IsTrueSky(raw) || BeyondFarClip(raw) || (aboveWater && SampleRawDepth(sDepth,pixel)<raw)) continue;
-        float z=ViewZ(raw);
-        float3 offset=WorldPosition(ViewPosition(pixel,z))-origin;
-        float travel=dot(offset,direction);
-        float footprint=max(.025,1.5*z*max(cTexelGrid.x/abs(cViewToNdc.x),cTexelGrid.y/abs(cViewToNdc.y)));
-        float3 separation=offset-direction*travel;
-        if (travel>.04 && travel<reach && dot(offset,normal)>0 && dot(separation,separation)<=footprint*footprint) {
-            hitPixel=pixel; hitDistance=travel; return true;
-        }
-    }
-    return false;
-}
 bool traceSurface(StructuredBuffer<Box> nodes,StructuredBuffer<uint4> triangles,StructuredBuffer<Vertex> verts,
         StructuredBuffer<Material> mats,StructuredBuffer<uint> pixels,uint count,float3 origin,float3 dir,
         inout float best,out float3 color) {
@@ -118,35 +88,26 @@ MirrorResult WaterMirror(float4 raster:SV_Position) {
     float thickness=WaterThickness(pixel,depth);
     if (thickness<=0) discard;
     LiquidSurface surface=SurfaceAt(pixel,depth,thickness);
-    float3 origin=surface.world+.04*surface.baseNormal;
-    float3 dir=reflect(-surface.toCamera,surface.baseNormal);
-    if (!FlatReflectionSurface() && cReflectionOptions.z>.5) {
-        float2 at=ReflectionLookupPixel(pixel,surface);
-        float2 ray=ViewPosition(at,1).xy;
-        float3 incident=normalize(ray.x*cViewToWorld0.xyz+ray.y*cViewToWorld1.xyz+cViewToWorld2.xyz);
-        dir=reflect(incident,float3(0,0,1));
-    }
+    float3 origin,dir;
+    reflectionRay(pixel,surface,origin,dir);
     float reach=nlRegisters[100].y,best=reach;
     float3 color,actor;
     traceSurface(boxes,faces,vertices,materials,texels,uint(nlRegisters[100].x),origin,dir,best,color);
     if (traceSurface(actorBoxes,actorFaces,actorVertices,actorMaterials,actorTexels,uint(nlRegisters[100].z),origin,dir,best,actor)) color=actor;
     MirrorResult result;
     float2 screenPixel; float nativeDistance;
-    if (visibleReflection(origin,dir,surface.baseNormal,best,screenPixel,nativeDistance)) {
+    if (visibleReflection(origin,dir,surface.baseNormal,best,screenPixel,nativeDistance,true)) {
         result.colour=float4(tex2Dlod(sSceneBefore,float4((screenPixel+.5)*cTexelGrid.xy,0,0)).rgb,1)
                       * ReflectionVisibility(surface,nativeDistance);
         result.hit=float4(3,nativeDistance,0,surface.world.z);
         return result;
     }
     if (best>=reach) discard;
-    color=lerp(color,cFogColor.rgb,saturate((surface.distance+best-cFogRange.x)/max(.01,cFogRange.y-cFogRange.x)));
-    // Visible hits can reuse the native material, lighting and fog at the actual hit.
-    float3 view=WorldToView(origin+best*dir);
-    if (view.z>0) {
-        float2 at=ViewToPixel(view);
-        if (InsideViewport(at) && !IsTrueSky(SampleRawDepth(sOpaqueDepth,at)) && abs(SceneViewZ(at)-view.z)<max(.12,.002*view.z))
-            color=tex2Dlod(sSceneBefore,float4((at+.5)*cTexelGrid.xy,0,0)).rgb;
-    }
+    bool onScreen;
+    if (reflectionScenePixel(origin+best*dir,screenPixel,onScreen))
+        color=tex2Dlod(sSceneBefore,float4((screenPixel+.5)*cTexelGrid.xy,0,0)).rgb;
+    else
+        color=foggedReflection(color,surface,best);
     result.colour=float4(color,1)*ReflectionVisibility(surface,best);
     result.hit=float4(3,best,0,surface.world.z);
     return result;

@@ -15,6 +15,7 @@
 #ifdef _WIN64
 #include "host_api.h"
 #include "tideglass_x64_inputs.h"
+#include "water_fog_range.h"
 #endif
 #endif
 #include "weather_shelter.h"
@@ -2503,9 +2504,10 @@ public:
         input.ambientColor=pack(context.ambient);
         const auto& fog=legacyFogConstants();
         input.fogColor=pack(fog.color);
-        if(fog.parameters[3]>.5f&&fog.parameters[0]<0.f){
-            input.fogStart=(1.f-fog.parameters[1])/fog.parameters[0];
-            input.fogEnd=-fog.parameters[1]/fog.parameters[0];
+        if(fog.parameters[3]>.5f){
+            const auto range=NorthlightWater::fogRange(fog.parameters[0],fog.parameters[1],{input.fogStart,input.fogEnd});
+            input.fogStart=range.start;
+            input.fogEnd=range.end;
         }
         const auto& weather=weatherState;
         input.weatherType=unsigned(weather.kind);

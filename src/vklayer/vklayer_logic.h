@@ -11,6 +11,7 @@
 #include <vector>
 #include "../core/effect_registers.h"
 #include "../core/name_blend.h"
+#include "../core/foreground_blend.h"
 #include "../sky/stock_weather_art.h"
 #include "../world/receiver_light_bank.h"
 
@@ -157,6 +158,11 @@ enum : uint32_t {Add=0};
 struct Blend {bool enable=false;uint32_t srcColor=blend::One,dstColor=blend::Zero,colorOp=blend::Add,
                                     srcAlpha=blend::One,dstAlpha=blend::Zero,alphaOp=blend::Add,writeMask=0xf;};
 
+inline NorthlightForeground::Blend foregroundBlend(const Blend& n){
+    constexpr NorthlightForeground::Factors factors{blend::One,blend::SrcAlpha,blend::OneMinusSrcAlpha};
+    return factors.classify(n.enable,n.colorOp==blend::Add,n.srcColor,n.dstColor);
+}
+
 inline bool blendRain(Blend& state){
     using namespace blend;
     namespace SW=NorthlightStockWeather;
@@ -187,14 +193,15 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
     if((n.writeMask&7)!=7)return false;
     out=Blend{};out.enable=true;out.writeMask=0xf;
     const bool opaque=!n.enable||(n.srcColor==One&&n.dstColor==Zero&&n.colorOp==Add);
-    const bool alpha=n.enable&&n.colorOp==Add&&n.dstColor==OneMinusSrcAlpha&&(n.srcColor==SrcAlpha||n.srcColor==One);
+    const auto foreground=foregroundBlend(n);
+    const bool alpha=foreground==NorthlightForeground::Blend::Straight||foreground==NorthlightForeground::Blend::Premultiplied;
     if(opaque||alpha){
         const uint32_t keep=opaque?Zero:OneMinusSrcAlpha;
         out.srcColor=Zero;out.dstColor=keep;
         out.srcAlpha=depthWrite?Zero:One;out.dstAlpha=keep;
         return true;
     }
-    const bool additive=n.colorOp==Add&&n.dstColor==One&&(n.srcColor==One||n.srcColor==SrcAlpha);
+    const bool additive=foreground==NorthlightForeground::Blend::Additive;
     const bool modulate=n.colorOp==Add&&((n.srcColor==DstColor&&n.dstColor==Zero)||(n.srcColor==Zero&&n.dstColor==SrcColor)||
                                          (n.srcColor==DstColor&&n.dstColor==SrcColor));
     if(!(additive&&!depthWrite)&&!modulate)return false;
@@ -205,9 +212,7 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
 
 // Only alpha and additive draws contribute a visible foreground on a clear mask.
 inline bool modelOverlay(const Blend& n){
-    using namespace blend;
-    return n.enable&&(n.writeMask&7)==7&&n.colorOp==Add&&(n.srcColor==SrcAlpha||n.srcColor==One)&&
-        (n.dstColor==OneMinusSrcAlpha||n.dstColor==One);
+    return (n.writeMask&7)==7&&foregroundBlend(n)!=NorthlightForeground::Blend::Other;
 }
 
 // A draw that writes neither colour nor depth (the client's occlusion query boxes) changes nothing the effect

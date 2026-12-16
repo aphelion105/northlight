@@ -11,6 +11,7 @@
 #include "TideglassFine.h"
 #include "TideglassSlimeFine.h"
 #include "tideglass_x64_liquid.h"
+#include "water_fog_range.h"
 #include "d3d11_liquid_tiles.h"
 #include "d3d11_water_ground.h"
 #include "d3d11_water_mirror.h"
@@ -323,8 +324,7 @@ struct Water {
         const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
         NorthlightWmoContext::rgb(sky.packedDirect,c[12]);NorthlightWmoContext::rgb(sky.packedAmbient,c[13]);
         c[12][3]=c[13][3]=1;colorRow(14,world[26],1);
-        float start=f,end=f*2;
-        if (world[25][0]<0) { start=(1-world[25][1])/world[25][0]; end=-world[25][1]/world[25][0]; }
+        const auto [start,end]=NorthlightWater::fogRange(world[25][0],world[25][1],f);
         const bool froxelFog=renderer.froxelFogRendered && renderer.froxels.valid;
         const bool hostFog=regular && !under && shadeBase &&
             !cfg.reflectionView && !cfg.reflectionDebug && !cfg.refractionDebug && !cfg.seabedDebug &&

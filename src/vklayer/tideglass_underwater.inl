@@ -75,8 +75,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     set(10,slime?slimeStyle.reflection:config.reflection,config.specular,slime?slimeStyle.stockTint:config.stockTint,0);
     rgb(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));
     rgb(12,state.direct,1);rgb(13,state.ambient,1);set(14,state.fog.r,state.fog.g,state.fog.b,1);
-    float fogStart=p.farZ,fogEnd=p.farZ*2;
-    if(state.fog.x<0){fogStart=(1-state.fog.y)/state.fog.x;fogEnd=-state.fog.y/state.fog.x;}
+    const auto [fogStart,fogEnd]=NorthlightWater::fogRange(state.fog.x,state.fog.y,p.farZ);
     set(15,fogStart,fogEnd,1,slime?slimeStyle.waveSpeed:config.waveSpeed);rgb(20,state.direct,1);
     const float gradientDepth=slime?slimeStyle.gradientDepth:config.gradientDepth;
     const float daylight=1-NorthlightRegionalFog::nightFactor(state.dayFraction);

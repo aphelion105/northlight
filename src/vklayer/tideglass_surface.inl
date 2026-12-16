@@ -83,8 +83,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     set(10,style.reflection,config.specular,style.stockTint,0);
     color(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));
     color(12,state.direct,1);color(13,state.ambient,1);set(14,state.fog.r,state.fog.g,state.fog.b,1);
-    float fogStart=p.farZ,fogEnd=p.farZ*2.f;
-    if(state.fog.on&&state.fog.x<0.f){fogStart=(1.f-state.fog.y)/state.fog.x;fogEnd=-state.fog.y/state.fog.x;}
+    const auto [fogStart,fogEnd]=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,p.farZ);
     set(15,fogStart,fogEnd,1,style.waveSpeed);
     for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
         c[16+i][j]=state.inverseView[j*4+i];

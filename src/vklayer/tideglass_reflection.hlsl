@@ -49,18 +49,11 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     if (thickness <= 0.0) return 0;
 
     LiquidSurface surface = SurfaceAt(pixel, water.x, thickness);
-    float3 origin = surface.world + .04 * surface.baseNormal;
-    float3 direction = reflect(-surface.toCamera, surface.baseNormal);
-    if (!FlatReflectionSurface() && cReflectionOptions.z > .5)
-    {
-        float2 at = ReflectionLookupPixel(pixel, surface);
-        float2 ray = ViewPosition(at, 1).xy;
-        float3 incident = normalize(ray.x * cViewToWorld0.xyz + ray.y * cViewToWorld1.xyz + cViewToWorld2.xyz);
-        direction = reflect(incident, float3(0, 0, 1));
-    }
+    float3 origin, direction;
+    reflectionRay(pixel, surface, origin, direction);
     float2 hit;
     float distance;
-    const bool screenHit = visibleReflection(origin, direction, surface.baseNormal, cReflectionTuning.w, hit, distance);
+    const bool screenHit = visibleReflection(origin, direction, surface.baseNormal, cReflectionTuning.w, hit, distance, true);
 #ifdef NORTHLIGHT_ACTOR_MIRROR
     float actorDistance;
     const bool actorHit = actorMirrorHit(pixel, surface, origin, direction, actorDistance) &&
@@ -86,19 +79,12 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 #endif
     if (staticHit)
     {
-        float3 view = WorldToView(origin + cachedDistance * direction);
-        float producer = -2.0;
-        if (view.z > 0.0)
-        {
-            float2 pixelHit = ViewToPixel(view);
-            if (InsideViewport(pixelHit))
-            {
-                producer = -1.0;
-                if (!IsTrueSky(SampleRawDepth(sOpaqueDepth, pixelHit)) && abs(SceneViewZ(pixelHit) - view.z) < max(.12, .002 * view.z))
-                    return float4((pixelHit + .5) * cTexelGrid.xy, cachedDistance, ReflectionVisibility(surface, cachedDistance));
-            }
-        }
-        cached = lerp(cached, cFogColor.rgb, saturate((surface.distance + cachedDistance - cFogRange.x) / max(.01, cFogRange.y - cFogRange.x)));
+        float2 pixelHit;
+        bool onScreen;
+        if (reflectionScenePixel(origin + cachedDistance * direction, pixelHit, onScreen))
+            return float4((pixelHit + .5) * cTexelGrid.xy, cachedDistance, ReflectionVisibility(surface, cachedDistance));
+        float producer = onScreen ? -1.0 : -2.0;
+        cached = foggedReflection(cached, surface, cachedDistance);
         return packedReflection(cached, producer, cachedDistance, ReflectionVisibility(surface, cachedDistance));
     }
 #endif

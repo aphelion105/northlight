@@ -126,6 +126,7 @@
 #include "spell_fog_consumer_state.h"
 #include "atmosphere_terrain.h"
 #include "lens_weather_world.h"
+#include "../water/water_fog_range.h"
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "blob_shadow.h"       // blob decal filter logic (tested alone)
 #include "shared_quality.h"
