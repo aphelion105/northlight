@@ -134,6 +134,7 @@
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
+#include "sky_state.h"       // unified per-frame SkyFrame resolver (sky parity slice)
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
 #include "../shadows/caster_coverage.h"
@@ -328,6 +329,8 @@ struct Device {
     TerrainWeatherAutoState terrainAuto;
     SpellFogConsumerState spellConsumer;
     StockAppearance appearance;
+    nlvk::SkyDeviceState skyState;
+    LayerZone skyZone;
     AoShot aoShot;
     LiveProjection liveProjection;
     LiveFog liveFog;
@@ -2649,6 +2652,36 @@ NorthlightForever::Frame atmosphereProfile(Device* dev,const nlvk::FrameState& s
     return dev->atmosphereTransition.update(selected,state.map,state.position,double(GetTickCount64())*.001);
 }
 
+nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& s,float storm){
+    if(!s.skyParity||!state.camera||!state.sky)return {};
+    const auto table=layerCelestialTable();
+    std::lock_guard<std::mutex> guard(frameLock);
+    if(s.foreverCelestial&&!dev->atmosphereRequested){
+        dev->atmosphereRequested=true;
+        const auto path=NorthlightFiles::pathUtf8(std::filesystem::path(layerDir).parent_path()/"forever-atmosphere.bin");
+        try {
+            dev->atmosphereLoad=std::async(std::launch::async,[path]{
+                NorthlightForever::Table loaded;
+                loaded.load(path);
+                return loaded;
+            });
+        } catch(const std::exception&){logf("WORLDFOG could not start atmosphere profile load");}
+    }
+    if(dev->atmosphereLoad.valid()&&dev->atmosphereLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        try {dev->atmosphereTable=dev->atmosphereLoad.get();}
+        catch(const std::exception&){}
+        logf("WORLDFOG atmosphere profile %s",dev->atmosphereTable.keys.empty()?"unavailable":"loaded");
+    }
+    const std::string map=state.map;
+    const NorthlightRegionalFog::Region* areas=nullptr;
+    if(NorthlightCelestialProfiles::hasRegionalAreaData(map)){
+        const auto root=settingsRoot();
+        if(dev->skyZone.at(root,map,state.position[0],state.position[1],false))areas=&dev->skyZone.tiles.areas;
+    }
+    const auto* forever=dev->atmosphereTable.keys.empty()?nullptr:&dev->atmosphereTable;
+    return nlvk::resolveSkyFrame(dev->skyState,state,s,table.get(),areas,storm,double(GetTickCount64())*.001,forever,s.worldFog&&state.fog.on);
+}
+
 bool createFogTerrainUpload(Device* dev,HostFrame::TerrainUpload& upload,VkDeviceSize bytes){
     constexpr auto n=NorthlightRegionalFog::N;
     VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -3158,6 +3191,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
+    const nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    (void)skyFrame;
     const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
     float nightAmbient[3]{};
     if(s.nightBrightness&&outdoorFog){

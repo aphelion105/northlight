@@ -77,6 +77,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     // Gated: Fog
     s.regionalFog=on(Family::Fog)&&q.worldFog;
     // Gated: Sky
+    s.skyParity=on(Family::Sky);
     s.skyClouds=on(Family::Sky)&&q.skyClouds;
     s.skyCloudCoverage=q.skyCloudCoverage;
     s.skyCloudVolume=s.skyClouds;

@@ -131,7 +131,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `NearShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Cadence comes from the shared `directional_refresh.h`. Approximated: 1024 maps with a 64-texel reuse margin instead of D3D9's 1280/128, and no `local-content` reason. |
 | `NightBrightness` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `OpenWaterCrestFoam` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `Palette` | celestial-profiles.ini [Appearance] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `Palette` | celestial-profiles.ini [Appearance] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `PointShadowAdaptiveRefresh` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Approximated: runs D3D9's range and default through `applySharedQuality`, with the family's gaps listed on its main row. No recorded matched-run receipt yet, so no row of this family is Matched. |
 | `PointShadowDistance` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Approximated: runs D3D9's range and default through `applySharedQuality`, with the family's gaps listed on its main row. No recorded matched-run receipt yet, so no row of this family is Matched. |
 | `PointShadowFacesPerFrame` | northlight-quality.ini [Quality] | Local lights | running | Approximated | Approximated: runs D3D9's range and default through `applySharedQuality`, with the family's gaps listed on its main row. No recorded matched-run receipt yet, so no row of this family is Matched. |
@@ -201,191 +201,191 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `WeatherWindStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `WorldFog` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `WorldShadows` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: sun only, with the elevation cut-off kept (moon shadows come with the Sky family). The layer only reads the client's own shadow quality and draws nothing unless it is 0; D3D9 sets it to 0 itself. |
-| `day_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_blue_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_cyan_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_cyan_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_cyan_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `day_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_blue_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_cyan_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_cyan_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_cyan_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `day_fog_brightness` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `day_fog_tint` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `day_fog_tint_strength` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_green_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_magenta_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_magenta_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_magenta_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_orange_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_orange_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_orange_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_red_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_vibrance` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `day_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_blue_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_cyan_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_cyan_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_cyan_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `day_green_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_green_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_magenta_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_magenta_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_magenta_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_orange_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_orange_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_orange_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_red_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_vibrance` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `day_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_blue_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_cyan_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_cyan_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_cyan_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `dusk_fog_brightness` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `dusk_fog_tint` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `dusk_fog_tint_strength` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_green_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_magenta_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_magenta_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_magenta_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_orange_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_orange_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_orange_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_red_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_vibrance` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `dusk_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `dusk_green_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_green_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_magenta_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_magenta_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_magenta_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_orange_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_orange_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_orange_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_red_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_vibrance` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `dusk_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `fog_strength` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `local_surface_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_disc` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_disc_gain` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_disc_size` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `moon_disc` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_disc_gain` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_disc_size` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `moon_fog_density` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_fog_gain` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_fog_height_scale` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_foliage_transmission` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_glow` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_glow_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_glow_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_horizon_haze` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_light` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_light_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_light_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `moon_glow` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_glow_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_glow_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_horizon_haze` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_light` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_light_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `moon_light_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `moon_terrain_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_blue_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_cyan_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_cyan_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_cyan_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `night_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_blue_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_cyan_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_cyan_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_cyan_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `night_fog_brightness` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `night_fog_tint` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `night_fog_tint_strength` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_green_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_magenta_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_magenta_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_magenta_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_orange_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_orange_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_orange_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_red_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_vibrance` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `night_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `shadow_contrast` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_disc` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_disc_gain` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_disc_size` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `night_green_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_green_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_magenta_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_magenta_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_magenta_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_orange_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_orange_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_orange_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_low_bend` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_low_input` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_midtone_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_red_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_shadow_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_vibrance` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `night_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `shadow_contrast` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_disc` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_disc_gain` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_disc_size` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `sun_fog_density` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_fog_gain` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_fog_height_scale` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_foliage_transmission` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_glow` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_glow_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_glow_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_horizon_haze` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_light` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_light_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_light_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `sun_glow` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_glow_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_glow_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_horizon_haze` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_light` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_light_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
+| `sun_light_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 | `sun_surface_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_terrain_ice` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_terrain_snow` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_wet_stone_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `terrain_radius` | shadow-range-profiles.ini [per zone] | Directional shadows | running | Approximated | Terrain casters load into their own arena (64 MiB budget) and are drawn into the far map; reach comes from `shadow-range-profiles.ini` through the shared range and reach headers. Approximated: a reach over the arena budget is refused and rebuilt at 1120, and there are no memory-headroom tiers. |
-| `tone_curve_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `tone_curve_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with NORTHLIGHT_VKLAYER_EVIDENCE=1 or once the family is accepted. |
 
 ## Keyless families
 

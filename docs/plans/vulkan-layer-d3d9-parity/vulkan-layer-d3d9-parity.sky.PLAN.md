@@ -347,7 +347,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 - *Depends on* nothing
 - *Try it* Build `VkLayer_northlight.dll` (`python scripts/build_vulkan_layer.py`), launch `WowClient64.exe` with `NORTHLIGHT_VKLAYER_EVIDENCE=Sky`, open the Northlight ImGui panel, and edit `Palette`, per-zone `celestial-profiles.ini` grading/haze keys, `HorizonHaze*`, `NightBrightness`, or `CelestialStyle=Forever` — world frames update live while nameplates stay ungraded.
 
-- [ ] **1.1 Wire Sky `celestial-profiles.ini` keys, live reloads, and `SkyFrame`** — step 1
+- [x] **1.1 Wire Sky `celestial-profiles.ini` keys, live reloads, and `SkyFrame`** — step 1
   - *Done when* `tests/test_vklayer_parity_inventory.py` reports all 161 Sky keys in `celestial-profiles.ini` as `gated` (with Fog/Materials keys still `not built`), `vklayer_settings_fields` and `vklayer_logic` pass, and `tests/test_vklayer_switches.py` passes.
   - *Satisfies* AC-1, AC-2, AC-3, AC-4, AC-5, AC-9, AC-10
   - *Commit* `Wire Sky celestial profile keys, live reloads and per-frame SkyFrame`
