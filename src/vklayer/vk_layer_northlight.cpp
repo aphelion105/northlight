@@ -2655,10 +2655,15 @@ NorthlightForever::Frame atmosphereProfile(Device* dev,const nlvk::FrameState& s
             });
         } catch(const std::exception&){logf("WORLDFOG could not start atmosphere profile load");}
     }
-    if(dev->atmosphereLoad.valid()&&dev->atmosphereLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        try {dev->atmosphereTable=dev->atmosphereLoad.get();}
-        catch(const std::exception&){}
-        logf("WORLDFOG atmosphere profile %s",dev->atmosphereTable.keys.empty()?"unavailable":"loaded");
+    if(dev->atmosphereLoad.valid()){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        dev->atmosphereLoad.wait();
+#endif
+        if(dev->atmosphereLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try {dev->atmosphereTable=dev->atmosphereLoad.get();}
+            catch(const std::exception&){}
+            logf("WORLDFOG atmosphere profile %s",dev->atmosphereTable.keys.empty()?"unavailable":"loaded");
+        }
     }
     if(dev->atmosphereTable.keys.empty())return {};
     const auto selected=dev->atmosphereTable.sample(state.map,state.position,state.dayFraction,state.storm);
@@ -2680,10 +2685,15 @@ nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,co
             });
         } catch(const std::exception&){logf("WORLDFOG could not start atmosphere profile load");}
     }
-    if(dev->atmosphereLoad.valid()&&dev->atmosphereLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        try {dev->atmosphereTable=dev->atmosphereLoad.get();}
-        catch(const std::exception&){}
-        logf("WORLDFOG atmosphere profile %s",dev->atmosphereTable.keys.empty()?"unavailable":"loaded");
+    if(dev->atmosphereLoad.valid()){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        dev->atmosphereLoad.wait();
+#endif
+        if(dev->atmosphereLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try {dev->atmosphereTable=dev->atmosphereLoad.get();}
+            catch(const std::exception&){}
+            logf("WORLDFOG atmosphere profile %s",dev->atmosphereTable.keys.empty()?"unavailable":"loaded");
+        }
     }
     const std::string map=state.map;
     uint32_t zone=0;
@@ -2699,7 +2709,7 @@ nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,co
         if((zone=dev->skyZone.at(root,map,state.position[0],state.position[1],waitZone)))areas=&dev->skyZone.tiles.areas;
     }
     const auto* forever=dev->atmosphereTable.keys.empty()?nullptr:&dev->atmosphereTable;
-    auto sky=nlvk::resolveSkyFrame(dev->skyState,state,s,table.get(),areas,storm,double(GetTickCount64())*.001,forever,s.worldFog&&state.fog.on);
+    auto sky=nlvk::resolveSkyFrame(dev->skyState,state,s,table.get(),areas,storm,double(GetTickCount64())*.001,forever,(s.worldFog||s.haze>0)&&state.fog.on);
     sky.zone=zone;
     return sky;
 }
@@ -2892,12 +2902,14 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
 }
 
 bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
-                        const nlvk::AoSettings& s,const float (&ambient)[3],const HostTarget& water,const HostTarget& effect){
+                        const nlvk::AoSettings& s,const nlvk::SkyFrame& sky,const float (&ambient)[3],const HostTarget& water,const HostTarget& effect){
     const uint32_t w=f.world.key.w,h=f.world.key.h;
     const auto& p=state.projection;
     float rows[34][4]{};
     NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
-    std::copy_n(state.lightDirection,3,rows[16]);std::copy_n(state.direct,3,rows[17]);std::copy_n(state.ambient,3,rows[18]);
+    const float* direct=(s.skyParity&&sky.valid)?sky.renderDirect:state.direct;
+    const float* baseAmbient=(s.skyParity&&sky.valid)?sky.renderAmbient:state.ambient;
+    std::copy_n(state.lightDirection,3,rows[16]);std::copy_n(direct,3,rows[17]);std::copy_n(baseAmbient,3,rows[18]);
     std::copy_n(ambient,3,rows[19]);
     const auto& fog=state.fog;
     rows[23][0]=fog.x;rows[23][1]=fog.y;
@@ -2963,23 +2975,46 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
 }
 
 bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                     const NorthlightWeatherEffects::Frame& climate,const HostTarget& water,const HostTarget& effect){
+                     const NorthlightWeatherEffects::Frame& climate,const HostTarget& water,const HostTarget& effect,
+                     nlvk::SkyFrame& skyFrame,float underwaterScale){
     const auto& p=state.projection;
     const auto& fog=state.fog;
     const float parameters[]={fog.x,fog.y,fog.power,1.f},rgb[]={fog.r,fog.g,fog.b};
     if(!NorthlightHorizonHaze::fogEnd(parameters,1.f))return false;
-    // These maps share the validated native solar orbit. Authored skies on other maps retain their own azimuth.
-    const std::string_view map=state.map;
-    const bool nativeSky=map=="Azeroth"||map=="Kalimdor"||map=="Northrend";
-    const auto sky=nativeSky&&state.outdoorFog?NorthlightCelestialOrbit::evaluateNative(state.dayFraction):NorthlightCelestialOrbit::Result{};
-    const auto* sun=sky.sun.direction;
-    const float weight=s.hazeSolar&&sky.valid?NorthlightCelestial::discVisibility(sun[2],float(NorthlightCelestialOrbit::kSunAngularRadius)):0.f;
-    const auto terrain=s.hazeEdge&&sky.valid?fogTerrain(dev,state):nullptr;
-    const float edge=terrain?NorthlightApparentHorizon::sine(state.position,sun,p.farZ,[&](float x,float y,float& height){
-        const auto surface=NorthlightSpellFog::fieldAt(*terrain,x,y);
-        height=surface.ground;
-        return surface.coverage>.5f;
-    }):0.f;
+    const bool skyParity=s.skyParity&&skyFrame.valid;
+    float zoneScale=1.f;
+    float weight=0.f;
+    const float* sun=nullptr;
+    const float* liftColour=nullptr;
+    std::shared_ptr<const NorthlightRegionalFog::Field> terrain;
+    float edge=0.f;
+    NorthlightCelestialOrbit::Result nativeOrbit;
+    if(skyParity){
+        const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
+        zoneScale=NorthlightCelestialProfiles::horizonHaze(skyFrame.profile,night);
+        sun=skyFrame.sourceDirections[0];
+        weight=s.hazeSolar?underwaterScale*skyFrame.sourceWeights[0]:0.f;
+        liftColour=skyFrame.hazeLift;
+        terrain=s.hazeEdge?fogTerrain(dev,state):nullptr;
+        edge=terrain?NorthlightApparentHorizon::sine(state.position,skyFrame.orbit.sun.direction,p.farZ,[&](float x,float y,float& height){
+            const auto surface=NorthlightSpellFog::fieldAt(*terrain,x,y);
+            height=surface.ground;
+            return surface.coverage>.5f;
+        }):0.f;
+    }else{
+        // These maps share the validated native solar orbit. Authored skies on other maps retain their own azimuth.
+        const std::string_view map=state.map;
+        const bool nativeSky=map=="Azeroth"||map=="Kalimdor"||map=="Northrend";
+        nativeOrbit=nativeSky&&state.outdoorFog?NorthlightCelestialOrbit::evaluateNative(state.dayFraction):NorthlightCelestialOrbit::Result{};
+        sun=nativeOrbit.sun.direction;
+        weight=s.hazeSolar&&nativeOrbit.valid?NorthlightCelestial::discVisibility(sun[2],float(NorthlightCelestialOrbit::kSunAngularRadius)):0.f;
+        terrain=s.hazeEdge&&nativeOrbit.valid?fogTerrain(dev,state):nullptr;
+        edge=terrain?NorthlightApparentHorizon::sine(state.position,sun,p.farZ,[&](float x,float y,float& height){
+            const auto surface=NorthlightSpellFog::fieldAt(*terrain,x,y);
+            height=surface.ground;
+            return surface.coverage>.5f;
+        }):0.f;
+    }
     NorthlightHorizonHaze::Constants haze;
     float horizonSine=0.f;
     {
@@ -2989,7 +3024,12 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         if(terrain)horizonSine=dev->horizonEdge.update(edge,uint32_t(now));
         dev->horizon.update(state.map,parameters,rgb,1.f,double(now)*.001);
         const NorthlightHorizonHaze::Settings settings{s.haze,s.hazeStart,s.hazeBand,unsigned(s.hazeTerrain)};
-        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,1.f,true,weight>0.f,sun,weight,nullptr,climate.hazeTauScale());
+        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,zoneScale,true,weight>0.f,sun,weight,liftColour,climate.hazeTauScale());
+        if(skyParity)NorthlightHorizonHaze::applyAppearance(haze,skyFrame.appearance);
+    }
+    if(skyParity){
+        skyFrame.hazeConstants=haze;
+        skyFrame.horizonSine=horizonSine;
     }
     const auto* scene=hostSceneCopy(dev,cb,f);
     if(!scene)return false;
@@ -3045,6 +3085,7 @@ NorthlightWeather::State outdoorWeather(Device* dev,const nlvk::FrameState& stat
     }
     if(!state.outdoorFog)return {};
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(getenv("NORTHLIGHT_TEST_RAIN"))return {Kind::Rain,1.f,1.f};
     if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE")){
         if(!std::strcmp(pose,"rain-haze")||!std::strcmp(pose,"rain-regional")||!std::strncmp(pose,"rain-clouds",11))
             return {Kind::Rain,1.f,1.f};
@@ -3210,18 +3251,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
     if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s));
-    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid?
+    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid||(s.skyParity&&worldLighting)?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
-    const nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
     const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
     float nightAmbient[3]{};
-    if(s.nightBrightness&&outdoorFog){
-        const auto bodies=NorthlightCelestialOrbit::evaluateNative(state.dayFraction);
-        NorthlightNightFloor::nightAmbient(s.nightBrightness,NorthlightNightFloor::weight(bodies.valid,bodies.sun.direction[2]),
-                                           state.ambient,nightAmbient);
-    }
+    if(s.nightBrightness&&outdoorFog)nlvk::resolveNightAmbient(state,s,skyFrame,nightAmbient);
     const bool night=std::any_of(nightAmbient,nightAmbient+3,[](float light){return light>0.f;});
     auto capture=[&]{
         std::lock_guard<std::mutex> g(aoLock);
@@ -3340,7 +3377,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     WorldLightingFrame lighting;
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
-                                                                   probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),lighting)){
+                                                                   probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
+                                                                   skyFrame,climate,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         drawLightHistory(dev,cb,*f,state,s,lighting);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -3391,7 +3429,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }
-    if(night&&!r.broken&&!r.missing&&drawNightBrightness(dev,cb,*f,state,s,nightAmbient,*water,*effect)){
+    if(night&&!r.broken&&!r.missing&&drawNightBrightness(dev,cb,*f,state,s,skyFrame,nightAmbient,*water,*effect)){
         if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
@@ -3410,7 +3448,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,*water,*effect)){
+    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,*water,*effect,skyFrame,belowSurface?0.f:1.f)){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");

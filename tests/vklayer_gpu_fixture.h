@@ -55,6 +55,7 @@ inline void applyGpuFixture(FrameState& frame) {
         frame.direct[1] = .3f;
         frame.direct[2] = .15f;
     }
+    if (const char* df = std::getenv("NORTHLIGHT_TEST_DAY_FRACTION")) frame.dayFraction = float(std::atof(df));
     frame.outdoorFog = std::strcmp(pose, "indoors") != 0;
     std::strcpy(frame.map, "Kalimdor");
 

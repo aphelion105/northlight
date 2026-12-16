@@ -17,7 +17,9 @@
 #include "../sky/expansion_atmosphere.h"
 #include "../sky/forever_atmosphere.h"
 #include "../sky/horizon_haze.h"
+#include "../sky/night_floor.h"
 #include "../sky/sun_hue.h"
+#include "../sky/twilight_fill.h"
 #ifdef NLVK_SKY_STATE_DEFINED_NO_NATIVE_READER
 #undef NORTHLIGHT_CELESTIAL_NO_NATIVE_READER
 #undef NLVK_SKY_STATE_DEFINED_NO_NATIVE_READER
@@ -180,6 +182,35 @@ inline SkyFrame resolveSkyFrame(SkyDeviceState& dev, const FrameState& state, co
     out.appearance = NorthlightCelestialProfiles::appearance(out.profile, fogColor ? fogColor : defaultFog, fogOn, out.clock);
     out.valid = true;
     return out;
+}
+
+// Selected natural solar/lunar schedule for ambient policies (NightBrightness and TwilightFill).
+inline NorthlightCelestialOrbit::Result naturalSkyOrbit(const FrameState& state, const AoSettings& s, const SkyFrame& sky) {
+    if (s.skyParity) {
+        const bool forever = s.foreverCelestial && (!sky.valid || sky.orbit.lunarBody);
+        return NorthlightForeverSky::evaluateSelected(state.dayFraction, forever);
+    }
+    return NorthlightCelestialOrbit::evaluateNative(state.dayFraction);
+}
+
+// NightBrightness ambient floor from the selected schedule and SkyFrame's renderAmbient.
+inline void resolveNightAmbient(const FrameState& state, const AoSettings& s, const SkyFrame& sky, float (&out)[3]) {
+    out[0] = out[1] = out[2] = 0.f;
+    if (!s.nightBrightness) return;
+    const auto natural = naturalSkyOrbit(state, s, sky);
+    const float* ambient = (s.skyParity && sky.valid) ? sky.renderAmbient : state.ambient;
+    NorthlightNightFloor::nightAmbient(s.nightBrightness,
+                                       NorthlightNightFloor::weight(natural.valid, natural.sun.direction[2]),
+                                       ambient, out);
+}
+
+// WorldLighting c18.w: twilight ambient bridge + rain ambient lift (0 when Sky parity is off).
+inline float resolveTwilightFill(const FrameState& state, const AoSettings& s, const SkyFrame& sky, float rainAmbientLift) {
+    if (!s.skyParity) return 0.f;
+    const auto natural = naturalSkyOrbit(state, s, sky);
+    return NorthlightTwilightFill::gain(natural.valid, state.dayFraction,
+                                        natural.sun.direction[2], natural.moon.direction[2]) +
+           rainAmbientLift;
 }
 
 } // namespace nlvk

@@ -24,6 +24,7 @@ from vklayer_blob_gpu import check_blob_decal  # noqa: E402
 from vklayer_weather_texture_gpu import check_weather_textures  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
+from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
 
 W, H = 320, 180
@@ -104,6 +105,7 @@ QUALITY_KEYS = {'ao_strength': 'AOStrength', 'ao_method': 'AOMethod', 'ao_qualit
                 'sand_lens': 'SandLens', 'godrays': 'Godrays', 'worldfog': 'WorldFog', 'fogclouds': 'FogClouds',
                 'fogclouddensity': 'FogCloudDensity', 'night_brightness': 'NightBrightness'}
 GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCoverage', 'celestialeffects': 'CelestialEffects',
+                      'celestialstyle': 'CelestialStyle',
                       'actor_shadows': 'ActorShadows', 'catalogue_lamps': 'LocalLights', 'probe_gi': 'GI',
                       'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit',
                       'shadow_direction_steps': 'ShadowDirectionSteps', 'far_shadow_interval': 'FarShadowInterval',
@@ -135,7 +137,7 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'static_mirror': 'STATIC_MIRROR', 'tideglass_actor_mirror': 'TIDEGLASS_ACTOR_MIRROR',
                     'tideglass_wakes': 'TIDEGLASS_WAKES'}
 # Family token each gated kwarg needs (AO and bloom are accepted: no token); NORTHLIGHT_VKLAYER_EVIDENCE lists only these.
-KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'actor_shadows': 'Shadows',
+KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'celestialstyle': 'Sky', 'actor_shadows': 'Shadows',
                   'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
                   'near_shadow_interval': 'Shadows', 'soft_shadows': 'Shadows', 'shadow_softness': 'Shadows',
                   'shadow_contact': 'Shadows', 'actor_radius': 'Shadows', 'actor_budget': 'Shadows', 'min_skinned': 'Shadows',
@@ -248,7 +250,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     settings.setdefault('fogclouds', 0)
     for key in ('equipment_fog_hash', 'equipment_fog_bank', 'regional_appearance_hour', 'regional_appearance_reusable',
                 'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve', 'light_history_jump',
-            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks', 'extra_frames'):
+            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks', 'extra_frames', 'day_fraction', 'rain'):
         if key in settings:
             env[f'NORTHLIGHT_TEST_{key.upper()}'] = str(settings.pop(key))
     if spell_fog_layer:
@@ -2255,6 +2257,9 @@ _, no_cache_log = run(3, catalogue_lamps=1, probe_gi=1, extra_frames=75, **dict(
 assert no_cache_log.count('LOCALLIGHTS cache missing map=Kalimdor') == 1, no_cache_log[-1500:]
 assert no_cache_log.count('LOCALPROBEGI geometry missing map=Kalimdor') == 1, no_cache_log[-1500:]
 print('missing world cache: one LOCALLIGHTS and one LOCALPROBEGI line for the map')
+
+# Sky parity slice GPU checks (Step 3+): Horizon Haze, NightBrightness, twilight fill, etc.
+check_sky_gpu(out, fixture_dir, run, W, H, SKY_ROWS)
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.
 check_gates_off(run, write_world_geometry, fixture_dir)
