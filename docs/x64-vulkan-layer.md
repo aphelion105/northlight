@@ -1131,6 +1131,39 @@ family that gets no class.
   between on and off. Depth-writing models carry the real fog.
 - **The AO snapshot buffer** is replaced when the world size changes and the
   old one is not freed. It is a diagnostic only.
+- **Vulkan rules D3D9/D3D11 hides:**
+  - `VK_NO_PROTOTYPES`: load physical-device calls via `nextI`. Enabling a
+    feature in `CreateDevice` when `pNext` holds `VkPhysicalDeviceFeatures2`
+    must clone that node with `pEnabledFeatures = NULL`
+    (`VUID-VkDeviceCreateInfo-pNext-00373`).
+  - `independentBlend` is off: all `pAttachments` must match
+    (`VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605`). Skip an
+    MRT slot via `VK_ATTACHMENT_UNUSED` in the subpass (keeping identical
+    `pAttachments`), not `colorWriteMask = 0`.
+  - `HostPass` uses `vkCmdUpdateBuffer` (illegal in-pass,
+    `VUID-vkCmdUpdateBuffer-renderpass`), and `updateFrameState` runs in
+    `passEnded` after secondaries finish — inject passes post-world-pass, never
+    inline in a client draw.
+  - Staging readbacks polled via `vkGetEventStatus` require a
+    `TRANSFER_WRITE -> HOST_READ` barrier (`TRANSFER_BIT -> HOST_BIT`) before
+    `CmdSetEvent(..., VK_PIPELINE_STAGE_TRANSFER_BIT)` (`aurora_capture.inl`).
+- **Layer host and hook boundaries:**
+  - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
+    before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from
+    `aoShadowed`/`preAo` and overwrites later draws.
+  - `dev->host.linear` clamps to mip 0 (`maxLod = 0`); mipmapped textures need
+    an explicit mipmapped sampler on `HostImmutableTexture`.
+  - `blob_shadow.inl`'s `boundSetHit`/`recordHit` only see images whose family
+    arms `blobshadow::tracking` (`blobImageCreated`, `blobModule`) and
+    registers in `blobTracked`.
+  - Check `world_composite.inl`'s neutral stubs (`LegacyFog`, `WaterMask`,
+    `EffectCoverage`) before folding a pass into `WorldComposite`; stubbed
+    inputs skip masking and attenuation.
+  - Size world targets and bounds from `frame.world.key.w`/`h`, never swapchain
+    extent (`gxWorldRenderScale < 100` shrinks the world target).
+  - Sky-viewport hooks (`[1023/1024, 1.0]`) see `GetQueryOcclusion()`
+    (`vkCmdBeginQuery`/`vkCmdEndQuery`, `colorWriteMask == 0`) — exclude
+    query-bracketed and zero-mask draws.
 
 ## Next steps
 
