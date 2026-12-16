@@ -135,7 +135,39 @@ static void tideglassInputs(Fixture& fixture){
     const auto colour=fixture.pixels(output,2,1);
     assert(colour[0][0]==0.f&&colour[0][2]==1.f);
     assert(std::abs(colour[1][0]-128.f/255.f)<.005f&&std::abs(colour[1][2]-127.f/255.f)<.005f);
-    drop(shader);drop(target);drop(output);drop(scene);drop(rainMask);drop(liquid);
+    drop(shader);
+    ok(device->CreatePixelShader(kTideglassForegroundShader,&shader));
+    // Glow adds red without alpha. The translucent mesh is premultiplied green.
+    const Image effects{2,1,D3DFMT_A8R8G8B8,4,{0,0,64,0,0,128,0,128}};
+    auto* layer=texture(device,effects);
+    auto restore=[&](IDirect3DTexture9* mask,IDirect3DTexture9* depth,IDirect3DTexture9* foreground,float mode){
+        ok(device->ColorFill(target,nullptr,0xff0000ff));
+        ok(device->BeginScene());
+        ok(NorthlightHdr::quadState(device,target,2,1));
+        ok(device->SetTexture(0,scene));ok(device->SetTexture(1,depth));
+        ok(device->SetTexture(3,foreground));ok(device->SetTexture(4,mask));
+        const float info[]={1.f,-1.f,mode,0.f};
+        ok(device->SetPixelShaderConstantF(0,info,1));ok(device->SetPixelShader(shader));
+        ok(device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
+        ok(device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE));
+        ok(device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+        ok(NorthlightHdr::drawQuad(device,2,1));ok(device->EndScene());
+        return fixture.pixels(output,2,1);
+    };
+    auto mixed=restore(liquid,scene,layer,0.f);
+    assert(std::abs(mixed[0][0]-64.f/255.f)<.005f&&mixed[0][2]==1.f);
+    assert(std::abs(mixed[1][1]-128.f/255.f)<.005f&&std::abs(mixed[1][2]-127.f/255.f)<.005f);
+    auto occluded=restore(liquid,rainMask,layer,0.f);
+    assert(occluded[0][0]==0&&occluded[1][2]==1);
+    auto dry=restore(rainMask,scene,layer,0.f);
+    assert(dry[0][0]==0&&dry[0][2]==1);
+    auto unchanged=restore(liquid,scene,scene,1.f);
+    auto changed=restore(liquid,scene,layer,1.f);
+    assert(unchanged[0][2]==1&&changed[0][0]==1&&changed[0][2]==0);
+    auto alphaOnly=restore(liquid,scene,rainMask,2.f);
+    assert(alphaOnly[0][2]==1&&std::abs(alphaOnly[1][0]-128.f/255.f)<.005f);
+    drop(layer);drop(shader);drop(target);drop(output);drop(scene);drop(rainMask);drop(liquid);
+    std::puts("TIDEGLASS_FOREGROUND_PASS additive, alpha, dry, occluded and native colour fallback");
     std::puts("TIDEGLASS_INPUTS_PASS compact coverage and retained precipitation");
 }
 enum class Capture { Bare, Wide, Compact, DirectCoverage };

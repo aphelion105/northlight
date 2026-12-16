@@ -2,6 +2,7 @@
 #define main TideglassWaterPixel
 #include "water/water_ps.hlsl"
 #undef main
+#include "../../tideglass/shaders/reflection_visibility.hlsli"
 
 struct Box { float3 lo; uint end; float3 hi; uint first; uint count; };
 struct Vertex { float3 p; float3 n; float2 uv; };
@@ -132,7 +133,8 @@ MirrorResult WaterMirror(float4 raster:SV_Position) {
     MirrorResult result;
     float2 screenPixel; float nativeDistance;
     if (visibleReflection(origin,dir,surface.baseNormal,best,screenPixel,nativeDistance)) {
-        result.colour=float4(tex2Dlod(sSceneBefore,float4((screenPixel+.5)*cTexelGrid.xy,0,0)).rgb,1);
+        result.colour=float4(tex2Dlod(sSceneBefore,float4((screenPixel+.5)*cTexelGrid.xy,0,0)).rgb,1)
+                      * ReflectionVisibility(surface,nativeDistance);
         result.hit=float4(3,nativeDistance,0,surface.world.z);
         return result;
     }
@@ -145,7 +147,8 @@ MirrorResult WaterMirror(float4 raster:SV_Position) {
         if (InsideViewport(at) && !IsTrueSky(SampleRawDepth(sOpaqueDepth,at)) && abs(SceneViewZ(at)-view.z)<max(.12,.002*view.z))
             color=tex2Dlod(sSceneBefore,float4((at+.5)*cTexelGrid.xy,0,0)).rgb;
     }
-    result.colour=float4(color,1); result.hit=float4(3,best,0,surface.world.z);
+    result.colour=float4(color,1)*ReflectionVisibility(surface,best);
+    result.hit=float4(3,best,0,surface.world.z);
     return result;
 }
 

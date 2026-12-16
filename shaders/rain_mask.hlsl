@@ -82,3 +82,26 @@ float4 TideglassRetainRain(float2 uv : TEXCOORD0) : COLOR0
     clip(min(min(coverage, liquid.r) - .001, liquid.g * ForegroundInfo.y - 1.5 * ForegroundInfo.y));
     return float4(tex2D(Scene, uv).rgb * lerp(coverage, 1, ForegroundInfo.x), coverage);
 }
+
+// Restore only wet pixels still in front of the final opaque scene. The
+// native water mask predates later depth writers (e.g. a nearby character).
+float4 TideglassForeground(float2 uv : TEXCOORD0) : COLOR0
+{
+    float distance = tex2D(RainWater, uv).r;
+    float surfaceZ = ForegroundInfo.x + ForegroundInfo.y / max(distance, .001);
+    clip(min(distance - .001, tex2D(Depth, uv).r - surfaceZ + 2.0e-7));
+    float4 layer = tex2D(Foreground, uv);
+    // Classic D3D9 MSAA cannot safely attach the two auxiliary targets.
+    // Compare resolved native colours across the translucent draws instead.
+    if (ForegroundInfo.z > .5) {
+        float3 native = tex2D(Scene, uv).rgb;
+        // A device with only one free MRT can retain coverage without RGB.
+        if (ForegroundInfo.z > 1.5) return float4(native * layer.r, layer.r);
+        float3 delta = abs(native - layer.rgb);
+        clip(max(delta.r, max(delta.g, delta.b)) - .5/255.0);
+        return float4(native, 1);
+    }
+    // Packed RGB already includes the native source blend. Additive spells
+    // have nonzero RGB even when there is no alpha coverage at all.
+    return layer;
+}

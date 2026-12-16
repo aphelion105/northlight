@@ -106,7 +106,7 @@
         IDirect3DTexture9* hdrDecodeDepth=depthTex;
         bool hdrWaterShaded=false,hdrWaterFinalized=false;
 #ifdef NORTHLIGHT_WATER
-        IDirect3DTexture9* liquidMask=nullptr;
+        IDirect3DTexture9 *liquidMask=nullptr,*liquidForeground=nullptr;
         bool liquidShaded=false;
         if(cooperativeWaterEnabled&&debugMode==0&&worldDebug==0){
 #ifdef _WIN64
@@ -121,6 +121,12 @@
                 liquidMask=cooperativeWater.Liquid()?tideglassCoverage(waterMask):nullptr;
                 const bool keepRain=!rainColorTex&&cooperativeWater.HasSurface()&&snapshotTideglassRain(saved.targets[0],rainMaskTex);
                 if(liquidMask){
+                    if(tideglassOverlayDrawn){
+                        liquidForeground=tideglassBaselineTarget==saved.targets[0]?tideglassBaseline:coverage;
+                        if(liquidForeground&&!effectCoverage.hasEmission()&&!keepRain&&
+                           FAILED(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE)))
+                            liquidForeground=nullptr;
+                    }
                     cooperativeWater.Composite(depthTex,liquidMask,worldDepth,nearZ,farZ,worldMinDepth,worldMaxDepth,
                                                false,nullptr,nullptr,false,waterNameStencil);
                     WaterHostSurfaceStatus status{};
@@ -141,7 +147,8 @@
                     }
                     if(hdr.active)hdrDecodeDepth=cooperativeWater.SurfaceDepth();
                 }
-                restoreTideglassRain(saved.targets[0],rainMaskTex,shadedMask,rainColorTex,keepRain,waterNameStencil,surfaceOnly);
+                restoreTideglassLayers(saved.targets[0],liquidForeground,liquidShaded?liquidMask:nullptr,
+                                       rainMaskTex,shadedMask,rainColorTex,keepRain,waterNameStencil,surfaceOnly);
                 // Tideglass takes encoded game colour. HDR decodes that result once.
                 if(hdr.active){
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(_WIN64)
@@ -178,8 +185,10 @@
 #endif
                     hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil);
                     WaterHostSurfaceStatus status{};
-                    if(liquidMask&&!liquidShaded&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded)
-                        restoreTideglassRain(saved.targets[0],rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
+                    if(liquidMask&&!liquidShaded&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){
+                        restoreTideglassLayers(saved.targets[0],liquidForeground,liquidMask,
+                                               rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
+                    }
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(_WIN64)
                     if(tideglassAudit){
                         tideglassAudit->image("tideglass-underwater-composite",saved.targets[0]);
@@ -372,13 +381,15 @@
         bool waterFinalDraw=false;
         if(currentWater){
             const DWORD waterNameStencil=maskOn?NorthlightNameStencil::kBit:0;
-            const bool deferredRain=liquidMask&&!liquidShaded&&rainMaskTex;
-            const bool keepRain=deferredRain&&!rainColorTex&&snapshotTideglassRain(outputTarget,rainMaskTex);
+            const bool deferredLayers=liquidMask&&!liquidShaded&&(rainMaskTex||liquidForeground);
+            const bool keepRain=deferredLayers&&!rainColorTex&&snapshotTideglassRain(outputTarget,rainMaskTex);
             const bool tideglassDrawn=cooperativeWater.WorldDone(worldDepth,outputTarget,depthTex,&saved.viewport,waterNameStencil);
             waterFinalDraw=tideglassDrawn;
             WaterHostSurfaceStatus status{};
-            if(deferredRain&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded)
-                restoreTideglassRain(outputTarget,rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
+            if(deferredLayers&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded){
+                restoreTideglassLayers(outputTarget,liquidForeground,liquidMask,
+                                       rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
+            }
 #ifdef _WIN64
             if(tideglassDrawn&&tideglassSubmerged())reportTideglassFeature(8,"underwater view drawn");
             reportTideglassSurface();

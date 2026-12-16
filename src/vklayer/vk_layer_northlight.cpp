@@ -1667,7 +1667,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
 // count once per call.
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
-thread_local bool boundFogSource=false,boundEquipmentBank=false;
+thread_local bool boundFogSource=false,boundEquipmentBank=false,boundModelEffect=false;
 thread_local NorthlightWeather::Kind boundWeather=NorthlightWeather::Kind::None;
 std::atomic<uint32_t> hiddenClasses{0};
 std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
@@ -1679,6 +1679,11 @@ void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     {std::shared_lock<std::shared_mutex> r(classLock);auto i=dev->pipelineClasses.find(pipeline);if(i!=dev->pipelineClasses.end())c=i->second;
      const auto source=dev->fogSources.find(pipeline);
      fog=source!=dev->fogSources.end();boundEquipmentBank=fog&&source->second;
+     boundModelEffect=false;
+     if(c==nlvk::DrawClass::Model&&!fog){
+         const auto mask=dev->maskVariants.find(pipeline);
+         boundModelEffect=mask!=dev->maskVariants.end()&&mask->second.kind==MaskKind::Effect;
+     }
      const auto weather=dev->weatherPipelines.find(pipeline);
      boundWeather=c==nlvk::DrawClass::Weather&&weather!=dev->weatherPipelines.end()?weather->second:NorthlightWeather::Kind::None;}
     boundCb=cb;boundClass=c;boundFogSource=fog;boundPipeline=pipeline;
@@ -1867,7 +1872,8 @@ template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_
     }
 }
 template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct){
-    const bool mask=(MaskClasses&nlvk::drawClassBit(c))!=0;
+    const bool mask=(MaskClasses&nlvk::drawClassBit(c))!=0||
+        (c==nlvk::DrawClass::Model&&boundCb==cb&&boundModelEffect);
     if(!mask&&!waterSnapshotEnabled&&!capturing.load(std::memory_order_relaxed))return;
     if(ReplayList* l=replayOf(cb)){
         const auto previous=l->liquidOrder;
@@ -2004,7 +2010,11 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
     const auto* ds=c.pDepthStencilState;const auto* cbs=c.pColorBlendState;
     const bool depthWrite=ds&&ds->depthTestEnable&&ds->depthWriteEnable;
     const bool actor=cls==nlvk::DrawClass::Model&&depthWrite&&!ds->stencilTestEnable;
-    if(!replayEnabled||(!actor&&!(MaskClasses&nlvk::drawClassBit(cls))))return;
+    // Depth-tested translucent M2 attachments share the particle mask.
+    // Leave opaque actors and sky models on their existing paths.
+    const bool modelEffect=cls==nlvk::DrawClass::Model&&ds&&ds->depthTestEnable&&!depthWrite&&
+        !ds->stencilTestEnable&&cbs&&cbs->attachmentCount==1&&cbs->pAttachments&&cbs->pAttachments[0].blendEnable;
+    if(!replayEnabled||(!actor&&!modelEffect&&!(MaskClasses&nlvk::drawClassBit(cls))))return;
     const bool single=actor||surface;
     const bool water=!surface&&(nlvk::WaterMaskClasses&nlvk::drawClassBit(cls));
     if(surface&&(!depthWrite||ds->stencilTestEnable||ds->depthBoundsTestEnable||
@@ -2083,6 +2093,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         const auto& n=cbs->pAttachments[0];
         nlvk::Blend in{bool(n.blendEnable),uint32_t(n.srcColorBlendFactor),uint32_t(n.dstColorBlendFactor),uint32_t(n.colorBlendOp),
                        uint32_t(n.srcAlphaBlendFactor),uint32_t(n.dstAlphaBlendFactor),uint32_t(n.alphaBlendOp),uint32_t(n.colorWriteMask)},out;
+        if(modelEffect&&!nlvk::modelOverlay(in))return;
         nlvk::Blend written=in;
         for(uint32_t k=1;k<cbs->attachmentCount;++k)written.writeMask|=cbs->pAttachments[k].colorWriteMask;
         if(nlvk::maskInert(written,depthWrite)){

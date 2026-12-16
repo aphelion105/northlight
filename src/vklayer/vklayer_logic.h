@@ -141,11 +141,12 @@ inline bool parseDrawClasses(const char* text,uint32_t& mask){
 
 // ---- masks --------------------------------------------------------------------------------------
 // After the world pass the layer replays these classes' draws into two masks (see the mask replay section
-// of vk_layer_northlight.cpp): water from liquid surfaces, effect coverage from particles, projected
+// of vk_layer_northlight.cpp): water from liquid surfaces, effect coverage from ripples, particles, projected
 // textures, weather and the client's built-in programs (name plates and other overlays).
-constexpr uint32_t WaterMaskClasses=(1u<<unsigned(DrawClass::Liquid))|(1u<<unsigned(DrawClass::Ripples));
+// WaterRipples is a blended overlay drawn after the liquid batch with depth writes off.
+constexpr uint32_t WaterMaskClasses=(1u<<unsigned(DrawClass::Liquid));
 constexpr uint32_t EffectMaskClasses=(1u<<unsigned(DrawClass::Particle))|(1u<<unsigned(DrawClass::ParticleUnlit))|
-    (1u<<unsigned(DrawClass::Projected))|(1u<<unsigned(DrawClass::Weather))|(1u<<unsigned(DrawClass::FixedFunction));
+    (1u<<unsigned(DrawClass::Ripples))|(1u<<unsigned(DrawClass::Projected))|(1u<<unsigned(DrawClass::Weather))|(1u<<unsigned(DrawClass::FixedFunction));
 
 // VkBlendFactor and VkBlendOp values, mirrored so this header stays free of Vulkan (the layer checks them).
 namespace blend {
@@ -200,6 +201,13 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
     out.srcColor=n.srcColor;out.dstColor=n.dstColor;
     out.srcAlpha=Zero;out.dstAlpha=One;
     return true;
+}
+
+// Only alpha and additive draws contribute a visible foreground on a clear mask.
+inline bool modelOverlay(const Blend& n){
+    using namespace blend;
+    return n.enable&&(n.writeMask&7)==7&&n.colorOp==Add&&(n.srcColor==SrcAlpha||n.srcColor==One)&&
+        (n.dstColor==OneMinusSrcAlpha||n.dstColor==One);
 }
 
 // A draw that writes neither colour nor depth (the client's occlusion query boxes) changes nothing the effect

@@ -83,7 +83,7 @@ checks['the frame latch requests water for enabled consumers, materials and diag
     'waterEffects=world&&world->wantsWaterMask(' in latch and 'water->setMaskDemand(enabled&&!failed&&(waterEffects' in latch
     and 'autoBump&&autoBump->active(),worldDebug!=0||world->needsDiagnosticFallback()' in latch
     and cw.index('water->usable()')<cw.index('ext->peekDepthStencilSurface('))
-fx=between(r,'        rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */\n        ExtensionDevice::RawScope rawEffects','        // discs and glare')
+fx=between(r,'    void renderEffects() {','        IDirect3DTexture9* hdrDecodeDepth=depthTex;')
 checks['renderEffects: render target 1 unbound, then the water data decoded, then the mask handed out']=(
     fx.index('rainMrtUnbind();')<fx.index('if(water&&water->maskRequested()&&debugMode==0&&!normalsView)')<fx.index('water->resolveMask()')<fx.index('water->maskTextureForDepth(worldMinDepth,worldMaxDepth)'))
 resolve=between(w,'    bool resolveMask(','    bool mrtResources(')

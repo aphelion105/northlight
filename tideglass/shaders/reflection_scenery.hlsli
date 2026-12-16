@@ -9,6 +9,7 @@ float4 cSceneryMapping : register(c76); // source/main projection scale.xy and N
 float4 cReceiverContinuation : register(c77); // continuation interval (xy), coverage half-height minus half-width (z), flat receiver height (w)
 float4 cReceiverCoverageFade : register(c78); // world XY centre, inner X reach, reciprocal fade width
 #include "reflection_scenery_raster.hlsli"
+#include "reflection_visibility.hlsli"
 ReflectionOutput SampleSceneryReflection(float2 pixel, LiquidSurface surface, out float excludedLand)
 {
     // D3D9 integer raster centres and the independently rendered view's FOV.
@@ -85,5 +86,7 @@ ReflectionOutput SceneryReflection(float2 pixel, float2 unbentPixel, LiquidSurfa
         result.colour+=float4(fallback.colour.rgb/max(fallback.colour.a,1e-5),1)*recovered;
         result.hit.r=result.colour.a>0 ? 3:2;
     }
+    // Apply after shore recovery so the fallback cannot fill a fogged hit.
+    result.colour *= ReflectionVisibility(surface, result.hit.g);
     return result;
 }

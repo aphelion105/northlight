@@ -1,6 +1,7 @@
 #define main TideglassWaterPixel
 #include "water_ps.hlsl"
 #undef main
+#include "reflection_visibility.hlsli"
 #include "water_screen_reflection.hlsli"
 #ifdef NORTHLIGHT_STATIC_MIRROR
 #include "tideglass_static_mirror.hlsli"
@@ -32,11 +33,11 @@ bool actorMirrorHit(float2 pixel, LiquidSurface surface, float3 origin, float3 d
 }
 #endif
 
-float4 packedReflection(float3 color, float producer, float distance, float surfaceHeight)
+float4 packedReflection(float3 color, float producer, float distance, float visibility)
 {
     const uint3 rgb = uint3(saturate(color) * 255.0 + .5);
     // A numeric R32 float exactly holds every 24-bit native SDR color.
-    return float4(float(rgb.r | (rgb.g << 8) | (rgb.b << 16)), producer, distance, surfaceHeight);
+    return float4(float(rgb.r | (rgb.g << 8) | (rgb.b << 16)), producer, distance, visibility);
 }
 
 float4 main(float4 raster : SV_Position) : SV_Target0
@@ -68,7 +69,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 #else
     if (screenHit)
 #endif
-        return float4((hit + .5) * cTexelGrid.xy, distance, surface.world.z);
+        return float4((hit + .5) * cTexelGrid.xy, distance, ReflectionVisibility(surface, distance));
 #ifdef NORTHLIGHT_STATIC_MIRROR
     float3 cached;
     const float sceneReach = min(cReflectionTuning.w, 160.0);
@@ -79,9 +80,9 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     if (actorHit && complete && actorDistance + .12 < (staticHit ? cachedDistance : sceneReach))
     {
         float3 actor = tex2Dlod(sMirrorActorColour, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).rgb;
-        return packedReflection(actor, -3.0, actorDistance, surface.world.z);
+        return packedReflection(actor, -3.0, actorDistance, ReflectionVisibility(surface, actorDistance));
     }
-    if (screenHit) return float4((hit + .5) * cTexelGrid.xy, distance, surface.world.z);
+    if (screenHit) return float4((hit + .5) * cTexelGrid.xy, distance, ReflectionVisibility(surface, distance));
 #endif
     if (staticHit)
     {
@@ -94,11 +95,11 @@ float4 main(float4 raster : SV_Position) : SV_Target0
             {
                 producer = -1.0;
                 if (!IsTrueSky(SampleRawDepth(sOpaqueDepth, pixelHit)) && abs(SceneViewZ(pixelHit) - view.z) < max(.12, .002 * view.z))
-                    return float4((pixelHit + .5) * cTexelGrid.xy, cachedDistance, surface.world.z);
+                    return float4((pixelHit + .5) * cTexelGrid.xy, cachedDistance, ReflectionVisibility(surface, cachedDistance));
             }
         }
         cached = lerp(cached, cFogColor.rgb, saturate((surface.distance + cachedDistance - cFogRange.x) / max(.01, cFogRange.y - cFogRange.x)));
-        return packedReflection(cached, producer, cachedDistance, surface.world.z);
+        return packedReflection(cached, producer, cachedDistance, ReflectionVisibility(surface, cachedDistance));
     }
 #endif
     return 0;
