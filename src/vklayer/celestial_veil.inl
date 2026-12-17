@@ -1,5 +1,6 @@
 #include "celestial_glare.h"
 #include "celestial_veil.h"
+#include "solar_visibility.h"
 
 HostTexture loadCelestialArt(Device* dev, VkCommandBuffer cb, unsigned body, unsigned& outWidth) {
     outWidth = 0;
@@ -43,7 +44,26 @@ struct CelestialBodiesResult {
     uint32_t drawnBodiesMask = 0;
     float sunRows[58][4]{};
     bool sunVeilValid = false;
+    VkImageView solarCoverage = VK_NULL_HANDLE;
 };
+
+VkImageView measureSolarCoverage(Device* dev, VkCommandBuffer cb, HostFrame& frame,
+                                 const HostTarget& water, const float (*rows)[4]) {
+    HostPass pass;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        pass.target = hostTarget(dev, frame, "solar coverage", 1, 1, VK_FORMAT_R8_UNORM);
+    }
+    if (!pass.target) return VK_NULL_HANDLE;
+    pass.name = "solar visibility";
+    pass.code = solar_visibility_spv;
+    pass.bytes = sizeof solar_visibility_spv;
+    pass.rows = rows;
+    pass.rowCount = 47;
+    pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[2] = {water.view};
+    return hostDraw(dev, cb, frame, pass) ? pass.target->view : VK_NULL_HANDLE;
+}
 
 CelestialBodiesResult drawCelestialBodies(
     Device* dev, VkCommandBuffer cb, HostFrame& frame,
@@ -109,6 +129,11 @@ CelestialBodiesResult drawCelestialBodies(
         const float glareGain = edge * celBody.glareGain * weatherGain;
         rows[12][2] *= glareGain;
         rows[47][3] *= glareGain;
+        if (!body) {
+            if (glareGain > 0 && solarTaps(disc, state.inverseView, projection, rows))
+                res.solarCoverage = measureSolarCoverage(dev, cb, frame, water, rows);
+            NorthlightCelestialGlow::solarCoverage(rows, res.solarCoverage != VK_NULL_HANDLE);
+        }
         for (unsigned i = 0; i < bounds.size(); ++i)
             rows[57][i] = float(bounds[i]) * rows[0][i % 2];
 
@@ -131,6 +156,7 @@ CelestialBodiesResult drawCelestialBodies(
             pass.rowCount = 58;
             pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
             pass.textures[1] = artwork;
+            if (!body && res.solarCoverage) pass.textures[3] = {res.solarCoverage};
             pass.textures[6] = {skyLayers->view, false};
             pass.textures[8] = {water.view};
             pass.textures[9] = {effect.view};
@@ -175,6 +201,7 @@ CelestialBodiesResult drawCelestialBodies(
             const bool discOk = hostDraw(dev, cb, frame, discPass);
 
             HostPass glarePass = discPass;
+            if (!body && res.solarCoverage) glarePass.textures[3] = {res.solarCoverage};
             glarePass.rows = rows;
             glarePass.name = body ? "lunar glare" : "solar glare";
             glarePass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
@@ -217,6 +244,7 @@ bool drawSolarVeil(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     pass.rowCount = 58;
     pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[1] = pass.textures[0];
+    pass.textures[3] = {celestialRes.solarCoverage};
     pass.textures[6] = {effect.view};
     pass.textures[8] = {water.view};
     pass.textures[9] = {effect.view};

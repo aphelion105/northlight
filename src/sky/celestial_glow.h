@@ -152,8 +152,7 @@ inline float normalizeOnScreen(float (*taps)[4],unsigned count){
 }
 // Screen-edge fade of the glare and veil: by how far the disc CENTRE lies
 // outside the screen, in disc radii (continuous, not the 1/32 tap count).
-// Full until the disc has left (1R), zero at 6R; the glow holds the last
-// on-screen visibility meanwhile, so a 20R glow cannot vanish in a few pixels.
+// The solar visibility pass also clips samples beyond the viewport.
 constexpr float EdgeFadeStart=1.f,EdgeFadeEnd=6.f;
 inline float edgeFade(float outsideRadii){return 1-smoothstep(EdgeFadeStart,EdgeFadeEnd,outsideRadii);}
 // Distance of the projected centre (x,y pixels) outside a width x height
@@ -174,26 +173,48 @@ inline float centreOutside(const NorthlightCelestialDisc::Disc& disc,const float
     if(!front)return 1e9f;
     return NorthlightCelestialGlow::outsideRadii(true,centre[0],centre[1],std::hypot(rim[0]-centre[0],rim[1]-centre[1]),float(width),float(height));
 }
-// Source-visibility taps c13..c44: xy scene UV (-1 off screen), zw terrain-mask UV.
-// Off-screen slots are refilled from on-screen taps; returns the on-screen fraction.
+// xy scene UV (-1 outside the viewport), zw terrain-mask UV.
+inline bool projectTap(const NorthlightCelestialDisc::Disc& disc,const float* inverseView,const float* projection,
+                       float ox,float oy,float maskRadius,bool clipHorizon,float (&tap)[4]){
+    float ray[3],v[3]={};
+    tap[0]=tap[1]=-1;
+    tap[2]=.5f+.5f*ox/maskRadius;tap[3]=.5f-.5f*oy/maskRadius;
+    for(unsigned k=0;k<3;++k)ray[k]=disc.direction[k]+disc.tangentRadius*(disc.right[k]*ox+disc.up[k]*oy);
+    if(clipHorizon&&ray[2]<=0)return false;
+    for(unsigned row=0;row<3;++row)for(unsigned k=0;k<3;++k)v[row]+=ray[k]*inverseView[row*4+k];
+    const float forward=v[2]*projection[2];if(!(forward>.000001f))return false;
+    const float u=v[0]*projection[0]/forward*.5f+.5f,vv=.5f-v[1]*projection[1]/forward*.5f;
+    if(!(u>=0&&u<1&&vv>=0&&vv<1))return false;
+    tap[0]=u;tap[1]=vv;return true;
+}
+// Solar glare needs a visible source this frame. Offscreen samples carry no
+// energy, so a hidden disc cannot illuminate a wall at the screen edge.
+inline bool solarTaps(const NorthlightCelestialDisc::Disc& disc,const float* view,const float* projection,float (*rows)[4]){
+    const auto& pattern=NorthlightCelestialHalo::solarPattern();
+    bool any=false;
+    for(unsigned i=0;i<pattern.size();++i)
+        any|=projectTap(disc,view,projection,pattern[i][0],pattern[i][1],SunMaskRadius,true,rows[13+i]);
+    return any;
+}
+// A missing measurement must not expose stale light. Preserve the disc
+// opacity for hosts that composite the sky and the glare in the same pass.
+inline void solarCoverage(float (*rows)[4],bool ready){
+    if(ready)rows[12][3]=2.f;
+    else rows[12][2]=rows[47][3]=0.f;
+}
+// The cloud transmission estimate averages only the visible part of the footprint.
 inline float sourceTaps(const NorthlightCelestialDisc::Disc& disc,const float* inverseView,const float* projection,unsigned width,unsigned height,
                         float maskRadius,bool ring,float (*c)[4]){
+    if(!width||!height)return 0;
     for(unsigned sample=0;sample<NorthlightCelestialHalo::Samples;++sample){
-        float ray[3],v[3]={},ox,oy;
+        float ox,oy;
         if(ring)NorthlightCelestialGlow::ringOffset(sample,ox,oy);else NorthlightCelestialHalo::offset(sample,ox,oy);
-        c[13+sample][0]=c[13+sample][1]=-1;
-        c[13+sample][2]=.5f+.5f*ox/maskRadius;c[13+sample][3]=.5f-.5f*oy/maskRadius;
-        for(unsigned k=0;k<3;++k)ray[k]=disc.direction[k]+disc.tangentRadius*(disc.right[k]*ox+disc.up[k]*oy);
-        for(unsigned row=0;row<3;++row)for(unsigned k=0;k<3;++k)v[row]+=ray[k]*inverseView[row*4+k];
-        const float forward=v[2]*projection[2];if(forward<=.000001f)continue;
-        const float x=(v[0]*projection[0]/forward*.5f+.5f)*width,y=(.5f-v[1]*projection[1]/forward*.5f)*height;
-        if(x<0||x>=width||y<0||y>=height)continue;
-        c[13+sample][0]=x/width;c[13+sample][1]=y/height;
+        projectTap(disc,inverseView,projection,ox,oy,maskRadius,false,c[13+sample]);
     }
     return NorthlightCelestialGlow::normalizeOnScreen(c+13,NorthlightCelestialHalo::Samples);
 }
 
-// The fade filtered like the halo visibility (fall 60 ms, rise 140 ms, FPS
+// Screen-edge fade (fall 60 ms, rise 140 ms, FPS
 // independent; a skipped frame or stale state starts at the target).
 struct Fade {
     bool valid=false;std::uint32_t tick=0,frame=0;float value=0;

@@ -1,3 +1,13 @@
+// Same source test for the native billboard and the projected disc. Use raw
+// depth because distant silhouettes can lie past the world viewport's MaxZ.
+static const int SolarSamples=16;
+float solarTapVisibility(float2 uv,float rawDepth){
+    return all(uv>=0)&&all(uv<1)&&rawDepth>=1.0-1.0/16777216.0?1:0;
+}
+float solarVisibility(float visible){
+    return visible*(1.0/SolarSamples);
+}
+
 // Radius and support are measured in disc radii. Emission stores the
 // exponential core rate, support, peak and pass selector, as in c12.
 float celestialGlare(float radius, bool solar, float4 emission, float tailWeight){

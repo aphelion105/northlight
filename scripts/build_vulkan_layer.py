@@ -284,6 +284,8 @@ bool protectedCelestialPixel(float2 uv) {
         f'    {decl} : packoffset({slot});' for decl, slot in registers
     ) + '\n    float4 LayerCelestialBounds : packoffset(c57);\n};\n' + mask_adapter
     shared = adapter + source
+    compile_hlsl_fragment(tool, generated, 'solar_visibility', '#define NORTHLIGHT_SOLAR_WATER_MASK\n' + shared,
+                          'SolarVisibilityPS', 'float4')
     for shader, entry in (('celestial_glare', 'CelestialDiscPS'), ('celestial_veil', 'CelestialVeilPS')):
         wrapped = shared + f'''
 float4 applyLayerCelestial(float2 uv) {{

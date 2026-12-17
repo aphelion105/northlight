@@ -31,7 +31,7 @@
     },
     "Sky": {
       "aliases": ["Skybox", "Aurora"],
-      "passes": ["sky-layer-capture", "sky-background", "hdr-sky-foreground", "aurora-emission", "celestial-terrain", "celestial-disc", "moon-cloud-sky"],
+      "passes": ["sky-layer-capture", "sky-background", "hdr-sky-foreground", "aurora-emission", "celestial-terrain", "solar-visibility", "celestial-disc", "moon-cloud-sky"],
       "admission": "Sky viewport band, main target, material role and current camera decide whether native sky layers, an owned disc or aurora emission can be captured.",
       "fallback": "Unproven sky ownership keeps the native artwork. Failed optional HDR foreground work preserves the ordinary scene and restores draw state."
     },
@@ -158,6 +158,7 @@
     "celestial-disc-art": {"shape": "Managed A8R8G8B8 sun and moon textures", "lifetime": "Celestial renderer owns the generated or loaded art and leases only the selected body texture for the current draw."},
     "moon-cloud-atlas": {"shape": "256 x 256 periodic A8R8G8B8 optical density texture", "lifetime": "World renderer owns the texture and binds the same drifting field for surfaces, fog and sky until reset."},
     "celestial-terrain-mask": {"shape": "A8R8G8B8 target per active body", "lifetime": "Optional terrain occlusion is valid for the current camera/body. Missing terrain proof leaves depth-based occlusion available."},
+    "solar-coverage": {"shape": "One A8R8G8B8 texel", "lifetime": "The late sun and veil share the current frame measurement. Reset releases the target."},
     "sky-fog-transmittance": {"shape": "CPU scalar estimate of attenuation towards the sun", "lifetime": "WorldRenderer updates it with the admitted fog/cloud profile; the SDR veil reads the current value."},
     "composite-color": {"shape": "Full-resolution SDR or linear HDR composite destination", "lifetime": "NorthlightWorldComposite borrows the destination and owns the scratch result used by the standalone material pass. HDR may compose into the MSAA presentation target before HDR finishing."},
     "composite-scratch": {"shape": "Full-resolution scene format or RGBA16F for HDR, single sample", "lifetime": "NorthlightWorldComposite owns the texture and surface. The ordinary composite writes it when a separate material draw follows. The renderer can also use it for the legacy scene copy."},
@@ -740,6 +741,15 @@
       "fallback": "An unavailable or offscreen sky sample briefly retains the last measurement before returning to clear transmission.",
       "tests": ["test_celestial_composition_gpu.py", "test_world_lighting_gi_gpu.py"]
     },
+    "solar-visibility": {
+      "owner": "NorthlightCelestialDiscRenderer::measureSun",
+      "code": {"src/sky/celestial_disc_renderer.h": ["CreatePixelShader(kSolarVisibilityPSShader", "SetRenderTarget(0,solarTarget)"]},
+      "source": "celestial_disc_effects.hlsl",
+      "entries": {"SolarVisibilityPS": "Measure clear raw depth across the projected sun with water and terrain occlusion"},
+      "writes": {"solar-coverage": "Visible fraction of the current sun disc"},
+      "fallback": "An offscreen sun or unavailable measurement suppresses glare and veil.",
+      "tests": ["test_celestial_composition_gpu.py", "test_celestial_veil.py"]
+    },
     "celestial-disc": {
       "owner": "NorthlightCelestialDisc native claim and captured sky background",
       "code": {"src/sky/celestial_disc_renderer.h": ["bool drawDisc(", "hdrSkyWritten=true;drawDisc(", "SetTexture(4,terrainReady[i]?terrainMask[i]:nullptr)"], "src/proxy/device_frame_effects.inl": ["celestialDiscs->render(target,depthTex,waterMask"]},
@@ -831,7 +841,7 @@
     "RegionalFog": "fog-regional-field", "FogHeightBounds": "fog-height-bounds", "DirectFogFloor": "fog-direct-floor",
     "CloudNoise": "fog-cloud-noise", "FogActorMap": "actor-shadow-depth", "FogActorTiles": "actor-tiles",
     "SurfaceMoonCloudAtlas": "moon-cloud-atlas", "FogMoonCloudAtlas": "moon-cloud-atlas", "ClockMoonArt": "celestial-disc-art", "MoonNativeSky": "sky-layer-color",
-    "DiscDepth": "scene-depth", "DiscWater": "water-mask",
+    "DiscDepth": "scene-depth", "DiscWater": "water-mask", "SolarCoverage": "solar-coverage",
     "DiscTerrain": "celestial-terrain-mask", "DiscSkyLayers": "sky-layer-color"
   }
 }
