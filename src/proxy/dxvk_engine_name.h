@@ -38,13 +38,15 @@ template<class To,class From> To pointer(From value){
 }
 inline int32_t WINAPI createInstance(const InstanceCreateInfo* info,const void* allocator,void** instance){
     const auto next=nextCreateInstance.load();if(!next)return -3; // VK_ERROR_INITIALIZATION_FAILED
-    const bool change=engineNameEnabled&&info&&info->application&&info->application->engine&&
-        !std::strcmp(info->application->engine,"DXVK")&&((info->application->engineVersion>>22)&127u)==3;
-    if(!change)return next(info,allocator,instance);
+    if(!engineNameEnabled||!info||!info->application||!info->application->engine||
+       std::strcmp(info->application->engine,"DXVK"))return next(info,allocator,instance);
+    constexpr uint32_t dxvk271=(2u<<22)|(7u<<12)|1u;
+    const unsigned major=(info->application->engineVersion>>22)&127u;
+    if(major!=3&&info->application->engineVersion!=dxvk271)return next(info,allocator,instance);
     ApplicationInfo app=*info->application;app.engine=Engine;
     InstanceCreateInfo copy=*info;copy.application=&app;
     const int32_t result=next(&copy,allocator,instance);
-    if(log)log("DXVK3 engine-name instance original=DXVK replacement=%s result=%ld",Engine,long(result));
+    if(log)log("DXVK%u engine-name instance original=DXVK replacement=%s result=%ld",major,Engine,long(result));
     return result;
 }
 inline void filterPresentWait(void* physical,FeatureHeader* features,GetFeatures next){

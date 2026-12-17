@@ -1,4 +1,4 @@
 [Renderer]
 Backend=dxvk
-; Clean Windows installations use 1 with bundled DXVK 3.2. Set to 0 to opt out.
+; Also works with Backend=dxvk2 (bundled DXVK 2.7.1). Set to 0 to opt out.
 DxvkEngineNameWorkaround=1

@@ -83,7 +83,8 @@ def audit():
     # The audited 3.2 path retains the queue depth setting and omits the
     # old sleep and low-latency switches. The loader test checks the string.
     assert 'const bool latencySleep=false;' in loader
-    assert 'DxvkEngineNameWorkaround' in loader and 'dxvkMajor(info.dxvkVersion)==3&&!wine' in loader
+    assert 'DxvkEngineNameWorkaround' in loader and 'isPackagedDxvk(kind)&&info.dxvk&&!wine&&' in loader
+    assert '(major==3||info.dxvkVersion=="v2.7.1")' in loader
     assert 'if(m&&(engineNameWorkaround||presentWaitWorkaround))' in loader
     assert 'info.dxvk&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine' in loader and 'DxvkPresentWaitWorkaround' in loader
     # 0.3.189: both option names (2.x / >=3.0), dxvk2 shares the DXVK rules, default-path dxvk falls back to dxvk2 once.

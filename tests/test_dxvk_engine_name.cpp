@@ -75,8 +75,13 @@ int main(){
     assert(observed.engineVersion==app.engineVersion&&observed.apiVersion==app.apiVersion&&logs==1);
     app.engine="other";create(&info,reinterpret_cast<void*>(33),&instance);assert(observed.engine==app.engine&&logs==1);
     app.engine="DXVK";app.engineVersion=2u<<22;create(&info,reinterpret_cast<void*>(33),&instance);assert(observed.engine==app.engine&&logs==1);
+    app.engineVersion=(2u<<22)|(7u<<12)|1u;
+    create(&info,reinterpret_cast<void*>(33),&instance);
+    assert(!std::strcmp(observed.engine,"Northlight")&&observed.engineVersion==app.engineVersion&&logs==2);
+    ++app.engineVersion;create(&info,reinterpret_cast<void*>(33),&instance);
+    assert(observed.engine==app.engine&&logs==2);
     info.application=nullptr;create(&info,reinterpret_cast<void*>(33),&instance);
-    create(nullptr,reinterpret_cast<void*>(33),&instance);assert(creates==5&&logs==1);
+    create(nullptr,reinterpret_cast<void*>(33),&instance);assert(creates==7&&logs==2);
     E::presentWaitEnabled=true;
     E::PresentWaitFeature wait2{1000480001u,nullptr,0},wait1{1000248000u,reinterpret_cast<E::FeatureHeader*>(&wait2),0};
     E::FeatureHeader unrelated{123,reinterpret_cast<E::FeatureHeader*>(&wait1)},root{1000059000u,&unrelated};
@@ -96,5 +101,5 @@ int main(){
     const std::string white="250";ini.set("Renderer","HDRPaperWhite",&white);
     assert(ini.text().find("DxvkEngineNameWorkaround=1")!=std::string::npos);
     assert(ini.text().find("HDRPaperWhite=250")!=std::string::npos);
-    std::puts("PASS DXVK3 engine-name: import scope, Vulkan ABI/forwarding, DXVK2 exclusion, FSE precedence, INI preservation");
+    std::puts("PASS DXVK engine-name: import scope, Vulkan ABI/forwarding, 3.x and 2.7.1 version checks, FSE precedence, INI preservation");
 }

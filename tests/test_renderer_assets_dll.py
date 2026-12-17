@@ -26,7 +26,7 @@ parser.add_argument('--direct', action='store_true', help='Exercise native direc
 parser.add_argument('--hdr', action='store_true', help='Verify direct scRGB output on the current Windows HDR display')
 parser.add_argument('--hdr10', action='store_true', help='With --hdr, require HDR10 Rec.2020/PQ presentation')
 parser.add_argument('--gpu-transfer', action='store_true', help='Require native D3D9On12 HDR presentation without CPU readback')
-parser.add_argument('--dxvk-engine-workaround', action='store_true', help='Require DXVK 3 instance-name workaround')
+parser.add_argument('--dxvk-engine-workaround', action='store_true', help='Require the packaged DXVK instance-name workaround')
 args = parser.parse_args()
 dxvk_path = args.dxvk or args.dxvk2
 backend_name = 'dxvk2' if args.dxvk2 else 'dxvk'
@@ -44,8 +44,8 @@ if args.hdr10 and not args.hdr:
     parser.error('--hdr10 requires --hdr')
 if args.gpu_transfer and (not args.hdr or dxvk_path):
     parser.error('--gpu-transfer requires native --hdr')
-if args.dxvk_engine_workaround and not args.dxvk:
-    parser.error('--dxvk-engine-workaround requires --dxvk')
+if args.dxvk_engine_workaround and not dxvk_path:
+    parser.error('--dxvk-engine-workaround requires --dxvk or --dxvk2')
 if args.factory_only and (args.hdr or args.direct or args.dxvk_engine_workaround):
     parser.error('--factory-only cannot check device or presentation options')
 standalone = x64 or args.x86_on12
@@ -136,5 +136,8 @@ for name, content in [('valid', bundle), ('missing', None), ('damaged', bundle[:
                 assert log.count(f'color={"HDR10" if args.hdr10 else "scRGB"} transfer=D3D9On12 GPU') == 2, log
     if args.dxvk_engine_workaround and name == 'valid':
         assert 'active-module-pinned engine-name=1' in log, log
-        assert 'DXVK3 engine-name instance original=DXVK replacement=Northlight result=0' in log, log
+        major = 2 if args.dxvk2 else 3
+        assert f'DXVK{major} engine-name instance original=DXVK replacement=Northlight result=0' in log, log
+        if args.dxvk2:
+            assert 'engine-name=1 present-wait=0' in log, log
     print('PASS DLL resource startup:', name)

@@ -27,7 +27,7 @@ static void configureDxvkCompatibility(const NorthlightBackendLoader::Inspection
         // 0.3.189: DXVK 2.x reads cachedDynamicBuffers, >=3.0 cachedWriteOnlyBuffers; each ignores the other's key.
         logf("DXVK compatibility process defaults applied=%u vendor=1002 cachedDynamicBuffers(2.x)=True cachedWriteOnlyBuffers(>=3.0)=True descriptorHeap=False explicitInlineOverrides=%u dxvk=%s DXVK_CONFIG supported=%u",
              unsigned(set!=FALSE),unsigned(!existing.empty()),info.dxvkVersion.empty()?"unknown":info.dxvkVersion.c_str(),unsigned(info.dxvkConfigEnv));
-        if(disableFse)logf("DXVK3 engine-name FSE forced=False process-config-applied=%u",unsigned(set!=FALSE));
+        if(disableFse)logf("DXVK%d engine-name FSE forced=False process-config-applied=%u",NorthlightBackend::dxvkMajor(info.dxvkVersion),unsigned(set!=FALSE));
         if(latencyX86)logf("DXVK x86 pacing defaults applied=%u",
             unsigned(set!=FALSE&&combined.find("d3d9.maxFrameLatency=1;")!=std::string::npos));
     }catch(...){logf("DXVK compatibility defaults unavailable: allocation failure");}
@@ -74,10 +74,13 @@ struct Win32BackendSys {
         const bool requested=GetPrivateProfileIntW(L"Renderer",L"DxvkEngineNameWorkaround",0,(std::wstring(rootPath)+L"northlight-renderer.ini").c_str())==1;
         const HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
         const bool wine=ntdll&&GetProcAddress(ntdll,"wine_get_version");
-        engineNameWorkaround=requested&&NorthlightBackend::isPackagedDxvk(kind)&&info.dxvk&&NorthlightBackend::dxvkMajor(info.dxvkVersion)==3&&!wine;
+        // Both bundled runtimes identify as "DXVK" to the Windows Vulkan driver.
+        const int major=NorthlightBackend::dxvkMajor(info.dxvkVersion);
+        engineNameWorkaround=requested&&NorthlightBackend::isPackagedDxvk(kind)&&info.dxvk&&!wine&&
+            (major==3||info.dxvkVersion=="v2.7.1");
         const bool presentWaitRequested=GetPrivateProfileIntW(L"Renderer",L"DxvkPresentWaitWorkaround",1,(std::wstring(rootPath)+L"northlight-renderer.ini").c_str())!=0;
         presentWaitWorkaround=presentWaitRequested&&NorthlightBackend::isPackagedDxvk(kind)&&info.dxvk&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine;
-        if(requested)logf("DXVK3 engine-name requested=1 eligible=%u wine=%u backend=%s version=%s",unsigned(engineNameWorkaround),unsigned(wine),NorthlightBackend::name(kind),info.dxvkVersion.c_str());
+        if(requested&&info.dxvk)logf("DXVK%d engine-name requested=1 eligible=%u wine=%u backend=%s version=%s",major,unsigned(engineNameWorkaround),unsigned(wine),NorthlightBackend::name(kind),info.dxvkVersion.c_str());
         const bool latencyX86=sizeof(void*)==4&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine;
         // DXVK 3.2 removed dxvk.latencySleep (and its frame limiter);
         const bool latencySleep=false;
@@ -85,7 +88,7 @@ struct Win32BackendSys {
     }
     HMODULE load(const std::wstring& path,unsigned long& error){
         HMODULE m=LoadLibraryW(path.c_str());error=m?0:GetLastError();
-        if(m&&(engineNameWorkaround||presentWaitWorkaround))logf("DXVK3 compatibility import status=%s engine-name=%u present-wait=%u",NorthlightDxvkEngineName::install(m,&logf,engineNameWorkaround,presentWaitWorkaround),unsigned(engineNameWorkaround),unsigned(presentWaitWorkaround));
+        if(m&&(engineNameWorkaround||presentWaitWorkaround))logf("DXVK compatibility import status=%s engine-name=%u present-wait=%u",NorthlightDxvkEngineName::install(m,&logf,engineNameWorkaround,presentWaitWorkaround),unsigned(engineNameWorkaround),unsigned(presentWaitWorkaround));
         return m;
     }
     bool isSelf(HMODULE m){return m==selfModule;}
