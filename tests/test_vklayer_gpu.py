@@ -4,6 +4,7 @@
 injected passes (off, marker, depth inset, world grid, contact AO) through the effect host, its scene copy and
 pass timing, the water and effect masks on a synthetic world pass, and the\nversion.dll loader stub enabling the layer with no loader settings in the environment.
 See tests/vklayer_gpu.cpp."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from shutil import copy2
 import shutil
@@ -12,6 +13,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -43,39 +45,44 @@ for name in ('directional_shadow', 'directional_UnifiedDirectionalShadow', 'dire
     assert (layer_dir / 'generated' / (name + '.h')).is_file(), f'build_vulkan_layer.py did not emit {name}.h'
 # The fixture build also reads the NORTHLIGHT_TEST_* knobs, including the settings root.
 fixture_dir = out / 'haze-layer'
-layer.build(fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)))
+layer.build(fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)),
+            generated_dir=layer_dir / 'generated', shared_obj_dir=layer_dir / 'obj', opt_level='-O0')
 exe = out / 'vklayer-gpu.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
-                '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion'],
-               env=fp.zig_env(), check=True)
 
 # The mask quads' shaders, and a manifest that names the liquid pixel shader like the client's psLiquid.
 shaders = out / 'vklayer-shaders'
 shaders.mkdir(exist_ok=True)
-for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag', 'quad.frag.spv'), ('vklayer_actor.frag', 'actor.frag.spv'),
-                     ('vklayer_reflection_water.vert', 'reflection_water.vert.spv'),
-                     ('vklayer_liquid.frag', 'liquid.frag.spv')):
-    subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name),
-                    str(fp.TESTS / source)], check=True, capture_output=True)
-# Give models and ripples distinct SPIR-V identities while retaining the quad's geometry.
-subprocess.run([str(layer.glslang(None)), '-V', '-g', '--target-env', 'vulkan1.1', '-o', str(shaders / 'ripples.vert.spv'),
-                str(fp.TESTS / 'vklayer_quad.vert')], check=True, capture_output=True)
-subprocess.run([str(layer.glslang(None)), '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'model.vert.spv'),
-                str(fp.TESTS / 'vklayer_quad.vert')], check=True, capture_output=True)
-subprocess.run([str(layer.glslang(None)), '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'detail.frag.spv'),
-                str(fp.TESTS / 'vklayer_quad.frag')], check=True, capture_output=True)
-subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_SURFACE=1',
-                '-o', str(shaders / 'liquid_surface.frag.spv'), str(fp.TESTS / 'vklayer_liquid.frag')],
-               check=True, capture_output=True)
-for source, name in (('vklayer_quad.vert', 'magma.vert.spv'), ('vklayer_liquid.frag', 'magma.frag.spv')):
-    subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_MAGMA=1',
-                    '-o', str(shaders / name), str(fp.TESTS / source)], check=True, capture_output=True)
-for source, name in (('vklayer_quad.vert', 'indirect.vert.spv'), ('vklayer_actor.frag', 'indirect.frag.spv')):
-    subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.0', '-DNORTHLIGHT_TEST_INDIRECT_ACTOR=1',
-                    '-o', str(shaders / name), str(fp.TESTS / source)], check=True, capture_output=True)
-subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.0', '-DNORTHLIGHT_TEST_INDIRECT_ACTOR=1',
-                '-DNORTHLIGHT_TEST_SHADOW_ACTOR=1', '-o', str(shaders / 'actor-shadow.vert.spv'),
-                str(fp.TESTS / 'vklayer_quad.vert')], check=True, capture_output=True)
+_glslang = str(layer.glslang(None))
+_setup_commands = [
+    ([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
+      '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion'],
+     fp.zig_env(), False),
+    *[([_glslang, '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
+      for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag', 'quad.frag.spv'),
+                           ('vklayer_actor.frag', 'actor.frag.spv'),
+                           ('vklayer_reflection_water.vert', 'reflection_water.vert.spv'),
+                           ('vklayer_liquid.frag', 'liquid.frag.spv'))],
+    # Give models and ripples distinct SPIR-V identities while retaining the quad's geometry.
+    ([_glslang, '-V', '-g', '--target-env', 'vulkan1.1', '-o', str(shaders / 'ripples.vert.spv'),
+      str(fp.TESTS / 'vklayer_quad.vert')], None, True),
+    ([_glslang, '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'model.vert.spv'),
+      str(fp.TESTS / 'vklayer_quad.vert')], None, True),
+    ([_glslang, '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'detail.frag.spv'),
+      str(fp.TESTS / 'vklayer_quad.frag')], None, True),
+    ([_glslang, '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_SURFACE=1',
+      '-o', str(shaders / 'liquid_surface.frag.spv'), str(fp.TESTS / 'vklayer_liquid.frag')], None, True),
+    *[([_glslang, '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_MAGMA=1',
+        '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
+      for source, name in (('vklayer_quad.vert', 'magma.vert.spv'), ('vklayer_liquid.frag', 'magma.frag.spv'))],
+    *[([_glslang, '-V', '--target-env', 'vulkan1.0', '-DNORTHLIGHT_TEST_INDIRECT_ACTOR=1',
+        '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
+      for source, name in (('vklayer_quad.vert', 'indirect.vert.spv'), ('vklayer_actor.frag', 'indirect.frag.spv'))],
+    ([_glslang, '-V', '--target-env', 'vulkan1.0', '-DNORTHLIGHT_TEST_INDIRECT_ACTOR=1',
+      '-DNORTHLIGHT_TEST_SHADOW_ACTOR=1', '-o', str(shaders / 'actor-shadow.vert.spv'),
+      str(fp.TESTS / 'vklayer_quad.vert')], None, True),
+]
+with ThreadPoolExecutor(max_workers=min(len(_setup_commands), os.cpu_count() or 4)) as _setup_pool:
+    list(_setup_pool.map(lambda item: subprocess.run(item[0], env=item[1], check=True, capture_output=item[2]), _setup_commands))
 (shaders / 'manifest.txt').write_text('record 0123456789abcdef0123456789abcdef pixel ps_3_0 liquid.frag.spv\n'
                                       'name psLiquidWater:0\n'
                                       'record 123456789abcdef0123456789abcdef0 pixel ps_3_0 liquid_surface.frag.spv\n'
@@ -231,9 +238,12 @@ def write_quality_ini(root, keys):
 
 
 sun_frames = {}   # the extra frames of the last run(sun_step=...), by file suffix
+_run_seq = 0
+_run_lock = threading.Lock()
+_run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, _isolated=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -241,7 +251,24 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     env.update(VK_ADD_LAYER_PATH=str(directory), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
-    root = Path(settings_root) if settings_root else directory.parent
+    if _isolated:
+        with _run_lock:
+            global _run_seq
+            _run_seq += 1
+            slot_dir = out / 'run-tmp' / f'r{_run_seq}'
+        slot_dir.mkdir(parents=True, exist_ok=True)
+        root = Path(settings_root) if settings_root else slot_dir
+        if settings_root is None and directory != fixture_dir:
+            for aux in ('water.ini', 'northlight-liquids-d3d11.bin'):
+                src_aux = directory.parent / aux
+                if src_aux.is_file():
+                    copy2(src_aux, slot_dir / aux)
+        log_path = slot_dir / 'northlight-vklayer.log'
+        env['NORTHLIGHT_TEST_LOG_PATH'] = str(log_path)
+    else:
+        slot_dir = None
+        root = Path(settings_root) if settings_root else directory.parent
+        log_path = directory / 'northlight-vklayer.log'
     root.mkdir(parents=True, exist_ok=True)
     env['NORTHLIGHT_TEST_SETTINGS_ROOT'] = str(root)
     settings.setdefault('bloom', 0)
@@ -323,7 +350,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_WORLD_SECONDARIES'] = str(world_secondaries)
     if world_inline:
         env['NORTHLIGHT_TEST_WORLD_INLINE'] = '1'
-    image = out / (f'hdr-{hdr_presentation}.bgra' if hdr_presentation else f'frame-mode{mode}.bgra')
+    image = (slot_dir if slot_dir is not None else out) / (f'hdr-{hdr_presentation}.bgra' if hdr_presentation else f'frame-mode{mode}.bgra')
     result = subprocess.run([str(exe), str(image)] + ([str(shaders)] if quads or haze_scene or actor_scene or water_scene or spell_fog or hdr_presentation else []), env=env,
                             capture_output=True, text=True, timeout=60)
     print(f'mode {mode}: {result.stdout.strip()} {result.stderr.strip()}')
@@ -337,8 +364,20 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     if sun_step:
         sun_frames.update({suffix: Path(str(image) + suffix).read_bytes() for suffix in ('.sunstep', '.sunfade', '.sunend')})
     assert len(data) == W * H * 4
-    pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] for y in range(H)]
-    return pixels, (directory / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
+    flat = list(struct.iter_unpack('4B', data))
+    pixels = [flat[y * W:(y + 1) * W] for y in range(H)]
+    return pixels, log_path.read_text(encoding='utf-8', errors='replace')
+
+
+def run_parallel(calls):
+    """Run independent GPU cases concurrently; each item is (fn, args, kwargs) or (mode, kwargs)."""
+    def invoke(item):
+        if callable(item[0]):
+            fn, args, kwargs = item
+            return fn(*args, _isolated=True, **kwargs)
+        mode, kwargs = item
+        return run(mode, _isolated=True, **kwargs)
+    return list(_run_pool.map(invoke, calls))
 
 
 WHITE, MAGENTA = (255, 255, 255, 255), (255, 0, 255, 255)
@@ -379,8 +418,8 @@ subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '--
                 str(shaders / 'spell_fog_consumer.vert.spv'), str(fp.TESTS / 'vklayer_spell_fog_consumer.vert')],
                check=True, capture_output=True)
 consumer_stock, _ = run(0, spell_fog='consumer-stock')
-for control in ('missing', 'stale', 'stale-frame', 'foreign-owner', 'neutral'):
-    frame, _ = run(0, spell_fog=f'consumer-{control}')
+_controls = ('missing', 'stale', 'stale-frame', 'foreign-owner', 'neutral')
+for control, (frame, _) in zip(_controls, run_parallel([(0, dict(spell_fog=f'consumer-{c}')) for c in _controls])):
     assert frame == consumer_stock, f'{control} medium changed the stock combiner result'
 consumer_fog, _ = run(0, spell_fog='consumer-current', recreate=True)
 for x in (W//4, 3*W//4):
@@ -547,15 +586,16 @@ pixels, _ = run(3, quads=True, recreate=True, live_projection=0, ao_debug=6)
 assert pixels[150][40] == (0, 0, 255, 255) and pixels[150][280] == (255, 0, 0, 255)
 
 # The matched AO path: a recessed strip is a concave receiver for all methods, including HDAO (verified world: no bounce).
-for method in range(5):
-    for quality in range(3):
-        edited, log = run(3, ao_method=method, ao_quality=quality, ao_strength=200, ao_groove=True, haze=0)
-        assert f'CONTACTAO path=matched method={method} quality={quality}' in log, (method, quality, log[-1200:])
-        assert 'path=matched (see EFFECTHOST' not in log, (method, quality)
-        assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
-        assert all(p == WHITE for row in edited[:SKY_ROWS - 2] for p in row), (method, quality)
-        assert all(p[3] == 255 for row in edited for p in row), (method, quality)
-        assert all(p[0] == p[1] == p[2] for row in edited for p in row), f'D3D9 AO tinted the colour {(method, quality)}'
+_ao_pairs = [(method, quality) for method in range(5) for quality in range(3)]
+for (method, quality), (edited, log) in zip(
+        _ao_pairs,
+        run_parallel([(3, dict(ao_method=m, ao_quality=q, ao_strength=200, ao_groove=True, haze=0)) for m, q in _ao_pairs])):
+    assert f'CONTACTAO path=matched method={method} quality={quality}' in log, (method, quality, log[-1200:])
+    assert 'path=matched (see EFFECTHOST' not in log, (method, quality)
+    assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
+    assert all(p == WHITE for row in edited[:SKY_ROWS - 2] for p in row), (method, quality)
+    assert all(p[3] == 255 for row in edited for p in row), (method, quality)
+    assert all(p[0] == p[1] == p[2] for row in edited for p in row), f'D3D9 AO tinted the colour {(method, quality)}'
 
 # No verified world: the bounce term is on. The fixture has no coloured neighbour, so only the log, darkening and alpha are checked.
 edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, world_ready=0)
@@ -572,8 +612,10 @@ _, log = run(3, actor_scene=True, ao_method=2, ao_quality=0, ao_strength=200)
 assert 'AOACTOR active path=matched' in log, log[-1200:]
 _, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, world_ready=0)
 assert 'AOACTOR active' in log and 'bounce=0.12' in log, log[-1200:]
-for method, quality in ((0, 0), (1, 0), (4, 0), (3, 1)):
-    _, log = run(3, actor_scene=True, ao_method=method, ao_quality=quality, ao_strength=200)
+_actor_neg = ((0, 0), (1, 0), (4, 0), (3, 1))
+for (method, quality), (_, log) in zip(
+        _actor_neg,
+        run_parallel([(3, dict(actor_scene=True, ao_method=m, ao_quality=q, ao_strength=200)) for m, q in _actor_neg])):
     assert 'CONTACTAO path=matched' in log and 'AOACTOR active' not in log, (method, quality, log[-1200:])
 
 # Strength scales it; ContactAO 0 is a no-op.
@@ -600,9 +642,11 @@ assert all(p == WHITE for row in pixels for p in row), 'the matched scene copy d
 
 # Debug views 1-7 run on the matched path: no failed pass, and each shows something other than the plain scene.
 debug_views = {}
-for view in range(1, 8):
-    scene = dict(ao_groove=True) if view in (1, 4, 5) else dict(quads=True, live_projection=0)
-    pixels, log = run(3, ao_strength=200, ao_debug=view, haze=0, **scene)
+for view, (pixels, log) in zip(
+        range(1, 8),
+        run_parallel([(3, dict(ao_strength=200, ao_debug=v, haze=0,
+                               **(dict(ao_groove=True) if v in (1, 4, 5) else dict(quads=True, live_projection=0))))
+                      for v in range(1, 8)])):
     assert 'CONTACTAO a pass could not be recorded' not in log, (view, log[-1200:])
     assert any(p != WHITE for row in pixels for p in row), f'debug view {view} left the plain scene'
     debug_views[view] = pixels
@@ -625,16 +669,22 @@ assert 'AOACTOR indirect replay batches=1' in log, log[-1200:]
 assert indirect[96][230] == WHITE and indirect[130][230] == WHITE, 'missing indirect actor'
 assert all(indirect[y][x] == BLACK for y, x in ((105, 230), (112, 230), (96, 48), (96, 112), (96, 280))), (
     'indirect replay ignored alpha, final depth, rigid ownership, the legacy zero record or GPU draw count')
-for scene in ('direct', 'indirect'):
-    for method in (2, 3):
-        baseline, log = run(3, actor_scene=scene, ao_method=method, masks=0, ao_strength=200)
-        assert 'AOACTOR active' not in log, log[-1200:]
-        corrected, log = run(3, actor_scene=scene, ao_method=method, ao_strength=200)
-        assert f'AOACTOR active path=matched method={method} draws=1' in log and 'actor ao prepare' in log, log[-1200:]
-        recovered = sum(luma(corrected[y][x]) > luma(baseline[y][x]) for y in range(90, 139) for x in range(214, 247))
-        print(f'{scene} actor AO method={method}: {recovered} brighter pixels near the silhouette')
-        assert recovered > 0, (scene, method)
-        assert all(a[3] == b[3] for row_a, row_b in zip(baseline, corrected) for a, b in zip(row_a, row_b)), (scene, method)
+_actor_ao_pairs = [(scene, method) for scene in ('direct', 'indirect') for method in (2, 3)]
+_actor_ao_res = run_parallel([
+    item for scene, method in _actor_ao_pairs for item in (
+        (3, dict(actor_scene=scene, ao_method=method, masks=0, ao_strength=200)),
+        (3, dict(actor_scene=scene, ao_method=method, ao_strength=200)),
+    )
+])
+for idx, (scene, method) in enumerate(_actor_ao_pairs):
+    baseline, log = _actor_ao_res[idx * 2]
+    assert 'AOACTOR active' not in log, log[-1200:]
+    corrected, log = _actor_ao_res[idx * 2 + 1]
+    assert f'AOACTOR active path=matched method={method} draws=1' in log and 'actor ao prepare' in log, log[-1200:]
+    recovered = sum(luma(corrected[y][x]) > luma(baseline[y][x]) for y in range(90, 139) for x in range(214, 247))
+    print(f'{scene} actor AO method={method}: {recovered} brighter pixels near the silhouette')
+    assert recovered > 0, (scene, method)
+    assert all(a[3] == b[3] for row_a, row_b in zip(baseline, corrected) for a, b in zip(row_a, row_b)), (scene, method)
 
 # Exercise the player pass on the GPU with a known camera, fog colour and range.
 # Only this second build can supply the frame inputs normally read from the game.
@@ -1014,7 +1064,7 @@ mixed_paint, _ = fog_frame('noise-terrain', spell_fog_curve=4, **early_options)
 assert mixed_paint[H//2][3*W//16] == mixed_base[H//2][3*W//16], 'early view covered the later opaque draw'
 assert mixed_paint[H//2][7*W//8] != mixed_base[H//2][7*W//8], 'curve was not readable before the mixed secondary'
 assert all(a[3] == b[3] for row, control in zip(mixed_paint, mixed_base) for a, b in zip(row, control))
-for pose, options, reason in (
+_early_skip_cases = (
     ('level', early_options, 'current terrain field unavailable'),
     ('spell-fog-stale-frame', early_options, 'owning stock frame unavailable'),
     ('spell-fog-stale-secondary', early_options, 'secondary belongs to another stock frame'),
@@ -1022,9 +1072,16 @@ for pose, options, reason in (
     ('spell-fog-no-resume', early_options, 'no compatible LOAD render pass'),
     ('static-sun-fog', dict(early_options, fogterrain=0, static_shadows=125, godrays=1),
      'atmosphere may use later static sun shadows'),
-):
-    baseline, _ = fog_frame(pose, **options)
-    fallback, log = fog_frame(pose, spell_fog_curve=4, **options)
+)
+_early_skip_res = run_parallel([
+    item for pose, options, _ in _early_skip_cases for item in (
+        (fog_frame, (pose,), options),
+        (fog_frame, (pose,), dict(options, spell_fog_curve=4)),
+    )
+])
+for idx, (pose, options, reason) in enumerate(_early_skip_cases):
+    baseline, _ = _early_skip_res[idx * 2]
+    fallback, log = _early_skip_res[idx * 2 + 1]
     assert fallback == baseline and f'SPELLFOG early curve skipped: {reason}' in log, log[-2400:]
 
 # Exercise the opt-in layer on the real mixed fixture secondary. The next
@@ -1237,9 +1294,20 @@ assert fog_frame('sky-clouds', masks=0, **sky_options)[0] == bare_sky
 assert fog_frame('indoors', **sky_options)[0] == bare_sky
 
 volume_options = dict(sky_options, skycloudvolume=1)
-volume_sky, volume_log = fog_frame('sky-clouds', **volume_options)
-volume_later, _ = fog_frame('sky-clouds-later', **volume_options)
-volume_covered, _ = fog_frame('sky-clouds-covered', quads=True, **volume_options)
+authored_options = dict(volume_options, skycloudcoverage=32)
+((volume_sky, volume_log), (volume_later, _), (volume_covered, _),
+ (fallback, fallback_log), (no_source_missing, no_source_missing_log), (no_source_stale, no_source_stale_log),
+ (blue, clear_weather_log), (red, _), (overcast, overcast_log)) = run_parallel([
+    (fog_frame, ('sky-clouds',), volume_options),
+    (fog_frame, ('sky-clouds-later',), volume_options),
+    (fog_frame, ('sky-clouds-covered',), dict(volume_options, quads=True)),
+    (fog_frame, ('sky-clouds',), dict(volume_options, skycloud_volume_unavailable=1)),
+    (fog_frame, ('sky-clouds',), dict(volume_options, skycloud_source='missing')),
+    (fog_frame, ('sky-clouds',), dict(volume_options, skycloud_source='stale')),
+    (fog_frame, ('sky-clouds',), authored_options),
+    (fog_frame, ('sky-clouds',), dict(authored_options, skycloud_source='red')),
+    (fog_frame, ('sky-clouds',), dict(authored_options, skycloud_source='rain')),
+])
 assert 'SKYCLOUDS volumetric active shape=64 detail=32' in volume_log
 assert sum(a != b for line, bare in zip(volume_sky[:SKY_ROWS], bare_sky) for a, b in zip(line, bare)) > W
 assert volume_sky != volume_later and volume_sky != cloud_sky
@@ -1247,15 +1315,10 @@ assert volume_sky[SKY_ROWS:] == bare_sky[SKY_ROWS:], 'volumetric clouds changed 
 assert all(a[3] == b[3] == 96 for first, second in zip(volume_sky, volume_later) for a, b in zip(first, second))
 for x in (10, W - 11):
     assert volume_covered[10][x] == cover_control[10][x], x
-fallback, fallback_log = fog_frame('sky-clouds', skycloud_volume_unavailable=1, **volume_options)
 assert fallback == cloud_sky and 'SKYCLOUDS volumetric active' not in fallback_log
-for source in ('missing', 'stale'):
-    no_source, no_source_log = fog_frame('sky-clouds', skycloud_source=source, **volume_options)
+for source, no_source, no_source_log in (('missing', no_source_missing, no_source_missing_log),
+                                         ('stale', no_source_stale, no_source_stale_log)):
     assert no_source == cloud_sky and 'SKYCLOUDS volumetric active' not in no_source_log, source
-authored_options = dict(volume_options, skycloudcoverage=32)
-blue, clear_weather_log = fog_frame('sky-clouds', **authored_options)
-red, _ = fog_frame('sky-clouds', skycloud_source='red', **authored_options)
-overcast, overcast_log = fog_frame('sky-clouds', skycloud_source='rain', **authored_options)
 assert 'authored=1 weather=none cover=0.5625' in clear_weather_log
 assert 'authored=1 weather=rain cover=0.8125' in overcast_log
 assert blue != overcast and red != blue
@@ -1263,8 +1326,13 @@ assert sum(red[y][x][2] for y in range(SKY_ROWS) for x in range(W)) > sum(blue[y
 assert red[SKY_ROWS:] == blue[SKY_ROWS:] == overcast[SKY_ROWS:] == bare_sky[SKY_ROWS:]
 
 # Test the shared solar shaders on both sides of the clear-sky depth boundary.
-solar_off, _ = fog_frame('solar-clear', enabled=0)
-solar_on, solar_log = fog_frame('solar-clear', enabled=0, celestialeffects=1)
+((solar_off, _), (solar_on, solar_log), (occluded, _), (occluded_off, _), (solar_unmasked, _)) = run_parallel([
+    (fog_frame, ('solar-clear',), dict(enabled=0)),
+    (fog_frame, ('solar-clear',), dict(enabled=0, celestialeffects=1)),
+    (fog_frame, ('solar-occluded',), dict(enabled=0, celestialeffects=1)),
+    (fog_frame, ('solar-occluded',), dict(enabled=0)),
+    (fog_frame, ('solar-clear',), dict(masks=0, enabled=0, celestialeffects=1)),
+])
 assert 'solar glare' in solar_log and 'solar veil' in solar_log
 assert solar_on[SKY_ROWS - 3][W//2][2] > solar_off[SKY_ROWS - 3][W//2][2] + 30
 assert solar_on[SKY_ROWS + 3][W//2][2] > solar_off[SKY_ROWS + 3][W//2][2] + 5
@@ -1272,12 +1340,10 @@ assert solar_on[-1] == solar_off[-1], 'solar terms escaped their projected suppo
 assert all(a[3] == b[3] for row, control in zip(solar_on, solar_off) for a, b in zip(row, control))
 # Current-frame depth masks the compact glare. The diffuse solar veil can
 # still light the opaque silhouette inside its projected support.
-occluded, _ = fog_frame('solar-occluded', enabled=0, celestialeffects=1)
-occluded_off, _ = fog_frame('solar-occluded', enabled=0)
 assert occluded[H//2 + 12][W//2][2] > occluded_off[H//2 + 12][W//2][2] + 5
 assert occluded[-1] == occluded_off[-1], 'solar veil escaped its projected support'
 assert all(a[3] == b[3] for row, control in zip(occluded, occluded_off) for a, b in zip(row, control))
-assert fog_frame('solar-clear', masks=0, enabled=0, celestialeffects=1)[0] == solar_off
+assert solar_unmasked == solar_off
 
 # The layer uses only the authored alpha for lunar glare and leaves the disc centre untouched.
 moon_art = fixture_dir.parent / 'world-cache' / 'celestial' / 'moon.fct'
@@ -1843,7 +1909,8 @@ assert coarse_frame != fine_frame, 'ActorShadowDetail 0 and 1 gave the same acto
 actor_clear, _ = run(3, actor_shadows=0, **actor_options)
 def shadow_pixels(frame):
     dark = [max(0, ref[2] - px[2]) for row, control in zip(frame, actor_clear) for px, ref in zip(row, control)]
-    return sum(1 for v in dark if v > max(dark) * .1)
+    limit = max(dark) * .1
+    return sum(1 for v in dark if v > limit)
 assert shadow_pixels(fine_frame) < shadow_pixels(coarse_frame) * 1.1, (shadow_pixels(fine_frame), shadow_pixels(coarse_frame))
 print(f'actor detail map: detail 0 and 1 differ in {sum(a != b for ra, rb in zip(coarse_frame, fine_frame) for a, b in zip(ra, rb))} pixels')
 # The far cascade replays the selected actors with its own matrix (D3D9 world_directional_pass.inl:324-346). The actor is 100 yards out,
@@ -1851,10 +1918,12 @@ print(f'actor detail map: detail 0 and 1 differ in {sum(a != b for ra, rb in zip
 # carry it. A small far caster out of view keeps the far map alive. Sweep, 2026-12-07: 24 yd casts with either map, 100 yd only with the far one.
 write_world_geometry([(150, -1, 60), (150, 1, 60), (150, 1, 62), (150, -1, 62)], faces)
 far_scene = dict(shadow_options, haze_scene='static-sun-actor-far', static_shadows=125, actor_distance=100, sun_direction='-.8,0,.6')
-far_off, _ = run(3, actor_shadows=0, **far_scene)
-far_on, far_actor_log = run(3, actor_shadows=1, **far_scene)
-near_off, _ = run(3, actor_shadows=0, **dict(far_scene, static_shadow_far=0))
-near_on, _ = run(3, actor_shadows=1, **dict(far_scene, static_shadow_far=0))
+((far_off, _), (far_on, far_actor_log), (near_off, _), (near_on, _)) = run_parallel([
+    (3, dict(actor_shadows=0, **far_scene)),
+    (3, dict(actor_shadows=1, **far_scene)),
+    (3, dict(actor_shadows=0, **dict(far_scene, static_shadow_far=0))),
+    (3, dict(actor_shadows=1, **dict(far_scene, static_shadow_far=0))),
+])
 assert 'actor far map' in far_actor_log, far_actor_log[-1600:]
 assert shadow_darkness(far_on, far_off) > 400, 'an actor beyond the near cascade did not cast on a far receiver'
 assert shadow_darkness(near_on, near_off) == 0, 'the near cascade shaded an actor that lies beyond it'
@@ -1863,10 +1932,13 @@ write_world_geometry([(46, -3, 0), (46, 3, 0), (46, 3, 4), (46, -3, 4)], faces)
 
 # Indirect actor draws are split per sub-draw: the ones whose palette root lies in the detail map go there, the rest stay in the near cascade.
 indirect_detail_options = dict(actor_options, haze_scene='static-sun-actor-indirect-indexed')
-indirect_coarse, indirect_coarse_log = run(3, actor_shadows=1, actor_detail=0, **indirect_detail_options)
-indirect_outside, indirect_outside_log = run(3, actor_shadows=1, actor_detail=1, **indirect_detail_options)
-indirect_fine, indirect_fine_log = run(3, actor_shadows=1, actor_detail=1, actor_in_detail=1, **indirect_detail_options)
-indirect_clear, _ = run(3, actor_shadows=0, **indirect_detail_options)
+((indirect_coarse, indirect_coarse_log), (indirect_outside, indirect_outside_log),
+ (indirect_fine, indirect_fine_log), (indirect_clear, _)) = run_parallel([
+    (3, dict(actor_shadows=1, actor_detail=0, **indirect_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=1, **indirect_detail_options)),
+    (3, dict(actor_shadows=1, actor_detail=1, actor_in_detail=1, **indirect_detail_options)),
+    (3, dict(actor_shadows=0, **indirect_detail_options)),
+])
 assert 'ACTORSHADOW detail map' in indirect_fine_log and 'split=1' in indirect_fine_log, indirect_fine_log[-1600:]
 assert shadow_darkness(indirect_coarse, indirect_clear) > 400 and shadow_darkness(indirect_fine, indirect_clear) > 400, 'a split indirect actor lost its shadow'
 assert indirect_fine != indirect_coarse, 'the detail map did not change the indirect actor shadow'
@@ -1920,27 +1992,34 @@ print(f'Tideglass reflected actor snapshot: {len(left_pixels)} colour and depth 
 receiver_archive(-1)
 
 
-def reflected_occlusion(actors, wall, scene='reflection-pools'):
+def reflected_occlusion_batch(wall, specs):
     cache = plane_layer.parent/'world-cache'
     if wall is None:
         (cache/'Kalimdor'/'32_32.fg3').unlink(missing_ok=True)
     else:
         write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)], faces,
                              cache_root=cache)
-    options = dict(plane_options, haze_scene='static-sun-actor-mirror', water_scene=scene)
-    return run(3, actor_occlusion=actors, static_mirror=1, tideglass_actor_mirror=int(actors), tideglass_reflection_view=6, **options)
+    return run_parallel([
+        (3, dict(plane_options, haze_scene='static-sun-actor-mirror', water_scene=scene,
+                 actor_occlusion=actors, static_mirror=1, tideglass_actor_mirror=int(actors),
+                 tideglass_reflection_view=6))
+        for actors, scene in specs
+    ])
 
 
-far_wall, far_wall_log = reflected_occlusion(True, 38)
-far_ref, _ = reflected_occlusion(False, 38)
-near_wall, near_wall_log = reflected_occlusion(True, 10)
-near_ref, _ = reflected_occlusion(False, 10)
-screen_wall, screen_wall_log = reflected_occlusion(True, 38, 'reflection-pools-screen')
-screen_ref, _ = reflected_occlusion(False, 38, 'reflection-pools-screen')
-subpixel, subpixel_log = reflected_occlusion(True, 38, 'reflection-pools-subpixel')
-subpixel_ref, _ = reflected_occlusion(False, 38, 'reflection-pools-subpixel')
-no_archive, no_archive_log = reflected_occlusion(True, None)
-no_archive_ref, _ = reflected_occlusion(False, None)
+((far_wall, far_wall_log), (far_ref, _),
+ (screen_wall, screen_wall_log), (screen_ref, _),
+ (subpixel, subpixel_log), (subpixel_ref, _)) = reflected_occlusion_batch(38, [
+    (True, 'reflection-pools'), (False, 'reflection-pools'),
+    (True, 'reflection-pools-screen'), (False, 'reflection-pools-screen'),
+    (True, 'reflection-pools-subpixel'), (False, 'reflection-pools-subpixel'),
+])
+((near_wall, near_wall_log), (near_ref, _)) = reflected_occlusion_batch(10, [
+    (True, 'reflection-pools'), (False, 'reflection-pools'),
+])
+((no_archive, no_archive_log), (no_archive_ref, _)) = reflected_occlusion_batch(None, [
+    (True, 'reflection-pools'), (False, 'reflection-pools'),
+])
 assert all('TIDEGLASS actor reflection submitted flat-plane static-cache' in log
            for log in (far_wall_log, near_wall_log, screen_wall_log, subpixel_log)), far_wall_log[-2400:]
 assert near_wall == near_ref and screen_wall == screen_ref and no_archive == no_archive_ref
@@ -2090,17 +2169,24 @@ print(f'stock M2 light fog: {changed} pixels lit. Invalid, unexecuted and alread
 # Lights-gi step 10: the same fixture bank lights the receiver through the direct pass with Fog off (lamp fog is a Fog-family
 # feature and stays out). The extra frames give the equipment tracker's fade-in a running session.
 equipment_lamp_options = dict(lamp_options, equipment_fog_hash=f'{equipment_hash:016x}', extra_frames=12)
-eq_off, eq_off_log = run(3, catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='valid', **equipment_lamp_options)
-eq_on, eq_log = run(3, catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid', **equipment_lamp_options)
+((eq_off, eq_off_log), (eq_on, eq_log),
+ (inv_clear, _), (inv_dark, inv_log),
+ (unex_clear, _), (unex_dark, unex_log)) = run_parallel([
+    (3, dict(catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='valid', **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid', **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='invalid', **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='invalid', **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='unexecuted', **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='unexecuted', **equipment_lamp_options)),
+])
 assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in eq_log and 'EQUIPMENTLIGHTS' not in eq_off_log, eq_log[-2400:]
 assert 'STOCKM2FOGLIGHT' not in eq_log and 'CATALOGUEFOG active' not in eq_log
 eq_lit = sum(px[2] > ref[2] + 4 for row, control in zip(eq_on, eq_off) for px, ref in zip(row, control))
 assert 20 < eq_lit < W*H//3, eq_lit
 assert eq_on[:SKY_ROWS] == eq_off[:SKY_ROWS], 'equipment light lit the sky'
 assert all(px[3] == ref[3] for row, control in zip(eq_on, eq_off) for px, ref in zip(row, control))
-for bank in ('invalid', 'unexecuted'):
-    clear, _ = run(3, catalogue_lamps=1, equipment_lights=0, equipment_fog_bank=bank, **equipment_lamp_options)
-    dark, log = run(3, catalogue_lamps=1, equipment_lights=1, equipment_fog_bank=bank, **equipment_lamp_options)
+for bank, clear, dark, log in (('invalid', inv_clear, inv_dark, inv_log),
+                               ('unexecuted', unex_clear, unex_dark, unex_log)):
     assert dark == clear and 'EQUIPMENTLIGHTS' not in log, bank
 print(f'equipment lights: {eq_lit} receiver pixels lit by one light bank with Fog off; invalid and unexecuted banks add none')
 
@@ -2188,10 +2274,12 @@ for tile in ('31_31', '31_32', '32_31', '32_33', '33_31', '33_32', '33_33', '31_
 attached_options = dict(point_shadow_options, catalogue_lamps=1, equipment_lights=1, equipment_fog_hash=f'{equipment_hash:016x}',
                         equipment_fog_bank='valid', extra_frames=14, catalogue_point_shadow='wait', point_shadows=1,
                         point_shadow_slots=4, point_shadow_distance=48, quality={'WorldShadows': 1, 'ShadowStrength': 0})
-held_plain, _ = run(3, attached_light_shadows=0, **attached_options)
-held_cast, held_log = run(3, attached_light_shadows=1, attached_shadow_inner=0, **attached_options)
-held_inner, _ = run(3, attached_light_shadows=1, attached_shadow_inner=150, **attached_options)
-held_wide, _ = run(3, attached_light_shadows=1, attached_shadow_inner=300, **attached_options)
+((held_plain, _), (held_cast, held_log), (held_inner, _), (held_wide, _)) = run_parallel([
+    (3, dict(attached_light_shadows=0, **attached_options)),
+    (3, dict(attached_light_shadows=1, attached_shadow_inner=0, **attached_options)),
+    (3, dict(attached_light_shadows=1, attached_shadow_inner=150, **attached_options)),
+    (3, dict(attached_light_shadows=1, attached_shadow_inner=300, **attached_options)),
+])
 assert 'POINTSHADOW refresh map=Kalimdor slots=1' in held_log, held_log[-1500:]
 held_shaded = sum(any(px[i] < ref[i] - 4 for i in range(3)) for row, control in zip(held_cast, held_plain) for px, ref in zip(row, control))
 assert held_shaded > 100, f'the attached light cast no shadow: {held_shaded}'
@@ -2241,19 +2329,20 @@ assert gain > 20, f'a stronger GI brightened {gain} receiver pixels'
 # change from none to some); the key off sends none. The fixture's actor stands next to the camera, far from the receiver, so the frame
 # itself is not asserted to change.
 dyn_options = dict(directory=fixture_dir, haze_scene='static-sun-actor', ao_strength=0, haze=0, static_shadows=0, extra_frames=60)
-_, dyn_off_log = run(3, probe_gi=1, gi_dynamic_probes=0, **dyn_options)
-_, dyn_on_log = run(3, probe_gi=1, gi_dynamic_probes=1, **dyn_options)
-assert 'LOCALPROBEGI active map=Kalimdor' in dyn_off_log and 'LOCALPROBEGI active map=Kalimdor' in dyn_on_log, dyn_on_log[-1500:]
-assert 'LOCALPROBEGI actors' not in dyn_off_log, dyn_off_log[-1500:]
-assert 'LOCALPROBEGI actors map=Kalimdor count=1' in dyn_on_log, dyn_on_log[-1500:]
-
 # Lights-gi step 16 (AC-9): no world cache beside the layer. Each missing-cache line is logged once for the map, though the lamp load runs
 # on every region reload and probe GI retries every 3 seconds (75 frames 50 ms apart cover more than one retry).
 no_cache_layer = out / 'no-cache/northlight'
 no_cache_layer.mkdir(parents=True, exist_ok=True)
 for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
     copy2(fixture_dir / name, no_cache_layer / name)
-_, no_cache_log = run(3, catalogue_lamps=1, probe_gi=1, extra_frames=75, **dict(lamp_options, directory=no_cache_layer))
+((_, dyn_off_log), (_, dyn_on_log), (_, no_cache_log)) = run_parallel([
+    (3, dict(probe_gi=1, gi_dynamic_probes=0, **dyn_options)),
+    (3, dict(probe_gi=1, gi_dynamic_probes=1, **dyn_options)),
+    (3, dict(catalogue_lamps=1, probe_gi=1, extra_frames=75, **dict(lamp_options, directory=no_cache_layer))),
+])
+assert 'LOCALPROBEGI active map=Kalimdor' in dyn_off_log and 'LOCALPROBEGI active map=Kalimdor' in dyn_on_log, dyn_on_log[-1500:]
+assert 'LOCALPROBEGI actors' not in dyn_off_log, dyn_off_log[-1500:]
+assert 'LOCALPROBEGI actors map=Kalimdor count=1' in dyn_on_log, dyn_on_log[-1500:]
 assert no_cache_log.count('LOCALLIGHTS cache missing map=Kalimdor') == 1, no_cache_log[-1500:]
 assert no_cache_log.count('LOCALPROBEGI geometry missing map=Kalimdor') == 1, no_cache_log[-1500:]
 print('missing world cache: one LOCALLIGHTS and one LOCALPROBEGI line for the map')

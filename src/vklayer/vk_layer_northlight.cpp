@@ -185,6 +185,10 @@ void logRaw(const char* text){
     std::lock_guard<std::mutex> g(logLock);
     if(!logFile){
         if(layerDir.empty())layerDir=moduleDir();
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const char* t=getenv("NORTHLIGHT_TEST_LOG_PATH"))if(*t)logFile=_wfopen(std::filesystem::path(t).wstring().c_str(),L"w");
+        if(!logFile)
+#endif
         logFile=_wfopen((layerDir+L"\\northlight-vklayer.log").c_str(),L"w");
         if(!logFile)return;
     }

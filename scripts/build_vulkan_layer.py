@@ -8,6 +8,7 @@ Vulkan headers: --vulkan-headers, VULKAN_SDK, or tools/Vulkan-Headers-*/ (Khrono
 glslang: --glslang, VULKAN_SDK, or tools/glslang-*/bin (KhronosGroup/glslang release).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -53,8 +54,29 @@ def glslang(explicit):
                      'or extract a KhronosGroup/glslang release to tools/glslang-<version>).')
 
 
+_shader_pool = None
+_shader_futures = None
+
+
+def _run_glslang(command, label, *, input=None):
+    kwargs = {'capture_output': True, 'encoding': 'utf-8'} if input is not None else {'capture_output': True, 'text': True}
+    if input is not None:
+        kwargs['input'] = input
+    result = subprocess.run(command, **kwargs)
+    if result.returncode:
+        raise SystemExit(f'glslang failed on {label}: {result.stdout}{result.stderr}')
+
+
+def _submit_shader(fn, *args, **kwargs):
+    if _shader_pool is not None:
+        _shader_futures.append(_shader_pool.submit(fn, *args, **kwargs))
+    else:
+        fn(*args, **kwargs)
+
+
 def compile_shaders(tool, generated):
     """src/vklayer/*.vert|*.frag -> <generated>/<name>_<stage>.h, a uint32_t array named like the file."""
+    global _shader_pool, _shader_futures
     generated.mkdir(parents=True, exist_ok=True)
     layer = northlight_paths.SRC / 'vklayer'
     haze = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders/HorizonHaze.frag'
@@ -100,34 +122,44 @@ def compile_shaders(tool, generated):
             ('TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
         )
     )
-    for source, suffix, variant in [*((source, '', []) for source in sources), *variants]:
-        name = source.stem + suffix + '_' + source.suffix[1:]
-        defines = ['-DNORTHLIGHT_VKLAYER_MASKS=1'] if source in (haze, static_sun) else []
-        if source == lens:
-            defines.append('-DNORTHLIGHT_LAYER_RAIN=1')
-        if source in atmosphere or source in regional_fog:
-            defines.append('-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1')
-        if source in local_fog:
-            defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
-        defines.extend(variant)
-        defines.append('-I' + str(northlight_paths.SHADERS))
-        if source.name == 'stock_terrain_weather.frag':
-            defines.append('-I' + str(haze.parent))
-        if source.name == 'stock_wmo_diffuse.frag':
-            defines.append('-I' + str(generated))
-        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', *defines, '--vn', name + '_spv',
-                                 '-o', str(generated / (name + '.h')), str(source)], capture_output=True, text=True)
-        if result.returncode:
-            raise SystemExit(f'glslang failed on {source.name}: {result.stdout}{result.stderr}')
-    compile_ao_variants(tool, generated)
-    compile_directional_shadow(tool, generated)
-    compile_world_lighting(tool, generated)
-    compile_menu_weather(tool, generated)
-    compile_spell_fog(tool, generated)
-    compile_celestial_veil(tool, generated)
-    compile_aurora(tool, generated)
-    compile_sky_clouds(tool, generated)
-    compile_tideglass(tool, generated)
+    with ThreadPoolExecutor(max_workers=min(32, (os.cpu_count() or 4) * 2)) as pool:
+        _shader_pool, _shader_futures = pool, []
+        try:
+            for source, suffix, variant in [*((source, '', []) for source in sources), *variants]:
+                name = source.stem + suffix + '_' + source.suffix[1:]
+                defines = ['-DNORTHLIGHT_VKLAYER_MASKS=1'] if source in (haze, static_sun) else []
+                if source == lens:
+                    defines.append('-DNORTHLIGHT_LAYER_RAIN=1')
+                if source in atmosphere or source in regional_fog:
+                    defines.append('-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1')
+                if source in local_fog:
+                    defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
+                defines.extend(variant)
+                defines.append('-I' + str(northlight_paths.SHADERS))
+                if source.name == 'stock_terrain_weather.frag':
+                    defines.append('-I' + str(haze.parent))
+                if source.name == 'stock_wmo_diffuse.frag':
+                    defines.append('-I' + str(generated))
+                _submit_shader(
+                    _run_glslang,
+                    [str(tool), '-V', '--target-env', 'vulkan1.2', *defines, '--vn', name + '_spv',
+                     '-o', str(generated / (name + '.h')), str(source)],
+                    source.name,
+                )
+            compile_ao_variants(tool, generated)
+            compile_directional_shadow(tool, generated)
+            compile_world_lighting(tool, generated)
+            compile_menu_weather(tool, generated)
+            compile_spell_fog(tool, generated)
+            compile_celestial_veil(tool, generated)
+            compile_aurora(tool, generated)
+            compile_sky_clouds(tool, generated)
+            compile_tideglass(tool, generated)
+            for fut in _shader_futures:
+                fut.result()
+        finally:
+            _shader_pool = None
+            _shader_futures = None
 
 
 def prepare_stock_wmo_cavity(source, generated):
@@ -150,13 +182,14 @@ const MaterialRelief nl = MaterialRelief(
 def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle=''):
     wrapper = (source + f'\n{output_type} main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ '
                f'return {entry}(uv){swizzle}; }}\n')
-    result = subprocess.run(
+    _submit_shader(
+        _run_glslang,
         [str(tool), '--stdin', '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
          '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
          '-o', str(generated / (shader + '.h'))],
-        input=wrapper, capture_output=True, encoding='utf-8')
-    if result.returncode:
-        raise SystemExit(f'glslang failed on {entry}: {result.stdout}{result.stderr}')
+        entry,
+        input=wrapper,
+    )
 
 
 def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
@@ -212,10 +245,12 @@ vec4 nlSpellCurve(float u) {
     for name, output, body, header in versions:
         path = generated / f'{name}.frag'
         path.write_text(source.replace(marker, body), encoding='utf-8')
-        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *header,
-                                 '-o', str(generated / output), str(path)], capture_output=True, text=True)
-        if result.returncode:
-            raise SystemExit(f'glslang failed on {name}: {result.stdout}{result.stderr}')
+        _submit_shader(
+            _run_glslang,
+            [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *header,
+             '-o', str(generated / output), str(path)],
+            name,
+        )
 
 
 def compile_celestial_veil(tool, generated):
@@ -723,25 +758,30 @@ def compile_world_lighting_stage(tool, generated, name, source, stage, table, ex
     """Compile one wrapped HLSL entry; fail when it reads anything outside its pass table (AC-16)."""
     if len(set(table.values())) > 16:
         raise SystemExit(f'{name}: pass table needs more than 16 sampler bindings')
-    result = subprocess.run(
-        [str(tool), '--stdin', '-D', '-V', '-S', stage, '-e', 'main', '--hlsl-dx9-compatible',
-         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '-o', str(generated / (name + '.spv'))],
-        input=source, capture_output=True, encoding='utf-8')
-    if result.returncode:
-        raise SystemExit(f'glslang failed on {name}: {result.stdout}{result.stderr}')
-    spirv = (generated / (name + '.spv')).read_bytes()
-    (generated / (name + '.spv')).unlink()
     allowed = {*table.values(), *extra_bindings}
-    for descriptor_set, binding in pass_bindings(spirv):
-        if (descriptor_set, binding) == (1, 0) and name == 'wl_LocalShadowArenaVS':
-            continue
-        if descriptor_set != 0 or binding not in allowed:
-            raise SystemExit(f'{name}: reads a descriptor (set {descriptor_set}, binding {binding}) outside its '
-                             f'pass table {sorted(allowed)}; add the sampler to the table or fix the entry')
-    words = struct.unpack(f'<{len(spirv) // 4}I', spirv)
-    rows = ',\n'.join('    ' + ', '.join(f'0x{w:08x}' for w in words[i:i + 6]) for i in range(0, len(words), 6))
-    (generated / (name + '.h')).write_text(
-        f'#pragma once\n#include <cstdint>\nstatic const uint32_t {name}_spv[] = {{\n{rows}\n}};\n', encoding='utf-8')
+
+    def run_stage():
+        spv_path = generated / (name + '.spv')
+        _run_glslang(
+            [str(tool), '--stdin', '-D', '-V', '-S', stage, '-e', 'main', '--hlsl-dx9-compatible',
+             '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '-o', str(spv_path)],
+            name,
+            input=source,
+        )
+        spirv = spv_path.read_bytes()
+        spv_path.unlink()
+        for descriptor_set, binding in pass_bindings(spirv):
+            if (descriptor_set, binding) == (1, 0) and name == 'wl_LocalShadowArenaVS':
+                continue
+            if descriptor_set != 0 or binding not in allowed:
+                raise SystemExit(f'{name}: reads a descriptor (set {descriptor_set}, binding {binding}) outside its '
+                                 f'pass table {sorted(allowed)}; add the sampler to the table or fix the entry')
+        words = struct.unpack(f'<{len(spirv) // 4}I', spirv)
+        rows = ',\n'.join('    ' + ', '.join(f'0x{w:08x}' for w in words[i:i + 6]) for i in range(0, len(words), 6))
+        (generated / (name + '.h')).write_text(
+            f'#pragma once\n#include <cstdint>\nstatic const uint32_t {name}_spv[] = {{\n{rows}\n}};\n', encoding='utf-8')
+
+    _submit_shader(run_stage)
 
 
 def compile_world_lighting(tool, generated):
@@ -833,11 +873,12 @@ def compile_aurora(tool, generated):
     path = generated / 'AuroraStock.frag'
     path.write_text(source, encoding='utf-8')
     for name, options in (('AuroraStock', []), ('AuroraRepaired', ['-DAURORA_REPAIRED_MASK=1'])):
-        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *options,
-                                 '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
-                                capture_output=True, text=True)
-        if result.returncode:
-            raise SystemExit(f'glslang failed on {name}: {result.stdout}{result.stderr}')
+        _submit_shader(
+            _run_glslang,
+            [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *options,
+             '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
+            name,
+        )
 
 
 def compile_sky_clouds(tool, generated):
@@ -883,12 +924,13 @@ float3 viewPositionDistance(float2 uv,float z) {
 
 
 def compile_tideglass_fragment(tool, generated, source, shader):
-    result = subprocess.run([str(tool), '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
-                             '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
-                             '-o', str(generated / (shader + '.h')), str(source)],
-                            capture_output=True, encoding='utf-8')
-    if result.returncode:
-        raise SystemExit(f'glslang failed on {shader}: {result.stdout}{result.stderr}')
+    _submit_shader(
+        _run_glslang,
+        [str(tool), '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+         '-o', str(generated / (shader + '.h')), str(source)],
+        shader,
+    )
 
 
 def compile_tideglass(tool, generated):
@@ -1027,39 +1069,75 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, actor_reflection, 'tideglass_actor_reflection')
 
 
-def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=()):
+def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
+          opt_level='-O2', shared_obj_dir=None):
     include = headers(vulkan_headers)
     out.mkdir(parents=True, exist_ok=True)
-    generated = out / 'generated'
-    compile_shaders(glslang(glslang_tool), generated)
-    # Key driver data by the actual SPIR-V and the layer's pipeline recipes.
-    # Ignore GLSL intermediates and the generated signature itself.
-    signature = hashlib.sha256()
-    inputs = [p for p in generated.glob('*.h') if p.name != 'pipeline_cache_signature.h']
-    inputs.extend(p for p in SOURCE.parent.iterdir() if p.suffix in ('.h', '.inl', '.cpp'))
-    for path in sorted(inputs):
-        signature.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
-    (generated / 'pipeline_cache_signature.h').write_text(
-        'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
+    if generated_dir is not None:
+        generated = Path(generated_dir)
+    else:
+        generated = out / 'generated'
+        compile_shaders(glslang(glslang_tool), generated)
+        # Key driver data by the actual SPIR-V and the layer's pipeline recipes.
+        # Ignore GLSL intermediates and the generated signature itself.
+        signature = hashlib.sha256()
+        inputs = [p for p in generated.glob('*.h') if p.name != 'pipeline_cache_signature.h']
+        inputs.extend(p for p in SOURCE.parent.iterdir() if p.suffix in ('.h', '.inl', '.cpp'))
+        for path in sorted(inputs):
+            signature.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+        (generated / 'pipeline_cache_signature.h').write_text(
+            'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
     dll = out / 'VkLayer_northlight.dll'
-    command = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-shared',
-               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated),
-               '-I', str(northlight_paths.GENERATED), '-I', str(northlight_paths.SRC / 'lights'),
-               '-I', str(northlight_paths.SRC / 'water'), '-I', str(northlight_paths.SRC / 'core'),
-               '-I', str(northlight_paths.SRC / 'gi'), '-I', str(northlight_paths.SRC / 'world'),
-               '-I', str(northlight_paths.SRC / 'proxy'), '-I', str(northlight_paths.SRC / 'settings'),
-                 '-I', str(northlight_paths.SRC / 'stream'), '-I', str(northlight_paths.SRC / 'replay'),
-                 '-I', str(northlight_paths.SRC / 'gamedata'),
-               '-I', str(northlight_paths.SRC / 'sky'), '-I', str(northlight_paths.SRC / 'shadows'),
-               '-I', str(northlight_paths.REPO / 'tideglass' / 'src'),
-               '-I', str(northlight_paths.SRC / 'overlay'), '-I', str(northlight_paths.SRC / 'imgui'),
-               '-DNORTHLIGHT_OVERLAY_VULKAN=1', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
-               *cxx_flags, str(SOURCE),
-               *(str(northlight_paths.SRC / folder / name) for folder, name in OVERLAY_SOURCES), str(northlight_paths.SRC / 'gi' / 'world_gi.cpp'),
-               str(northlight_paths.REPO / 'tideglass' / 'src' / 'settings' / 'config.cpp'),
-               str(northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp'),
-               '-x', 'c++', str(northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c'), '-o', str(dll), '-luser32', '-luuid']
-    result = subprocess.run(command, env=northlight_paths.zig_env())
+    common_flags = [
+        str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17',
+        '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include),
+        '-I', str(generated),
+        '-I', str(northlight_paths.GENERATED), '-I', str(northlight_paths.SRC / 'lights'),
+        '-I', str(northlight_paths.SRC / 'water'), '-I', str(northlight_paths.SRC / 'core'),
+        '-I', str(northlight_paths.SRC / 'gi'), '-I', str(northlight_paths.SRC / 'world'),
+        '-I', str(northlight_paths.SRC / 'proxy'), '-I', str(northlight_paths.SRC / 'settings'),
+        '-I', str(northlight_paths.SRC / 'stream'), '-I', str(northlight_paths.SRC / 'replay'),
+        '-I', str(northlight_paths.SRC / 'gamedata'),
+        '-I', str(northlight_paths.SRC / 'sky'), '-I', str(northlight_paths.SRC / 'shadows'),
+        '-I', str(northlight_paths.REPO / 'tideglass' / 'src'),
+        '-I', str(northlight_paths.SRC / 'overlay'), '-I', str(northlight_paths.SRC / 'imgui'),
+        '-DNORTHLIGHT_OVERLAY_VULKAN=1', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
+    ]
+    obj_dir = out / 'obj'
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    support_dir = Path(shared_obj_dir) if shared_obj_dir is not None else obj_dir
+    support_dir.mkdir(parents=True, exist_ok=True)
+    support_sources = [
+        *(northlight_paths.SRC / folder / name for folder, name in OVERLAY_SOURCES),
+        northlight_paths.SRC / 'gi' / 'world_gi.cpp',
+        northlight_paths.REPO / 'tideglass' / 'src' / 'settings' / 'config.cpp',
+        northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp',
+        northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c',
+    ]
+    zig_env = northlight_paths.zig_env()
+    tasks = [
+        ([*common_flags, opt_level, *cxx_flags, '-c', str(SOURCE), '-o',
+          str(obj_dir / 'vk_layer_northlight.o')], obj_dir / 'vk_layer_northlight.o', True),
+    ]
+    for src in support_sources:
+        obj = support_dir / (src.stem + '.o')
+        extra = ['-x', 'c++'] if src.suffix == '.c' else []
+        need_build = shared_obj_dir is None or not obj.is_file()
+        tasks.append(([*common_flags, '-O2', '-c', *extra, str(src), '-o', str(obj)], obj, need_build))
+
+    def compile_tu(cmd):
+        result = subprocess.run(cmd, env=zig_env)
+        if result.returncode:
+            raise SystemExit(result.returncode)
+
+    to_compile = [cmd for cmd, _, need in tasks if need]
+    with ThreadPoolExecutor(max_workers=min(len(to_compile), os.cpu_count() or 4)) as pool:
+        for fut in [pool.submit(compile_tu, cmd) for cmd in to_compile]:
+            fut.result()
+    objects = [str(obj) for _, obj, _ in tasks]
+    link_cmd = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-shared',
+                *objects, '-o', str(dll), '-luser32', '-luuid']
+    result = subprocess.run(link_cmd, env=zig_env)
     if result.returncode:
         raise SystemExit(result.returncode)
     manifest = {
