@@ -23,6 +23,8 @@ def rejected(check):
 def main():
     assert gate.launch_profile('[renderer]\nBackend=dxvk\nBackendPath=backend_d3d9.dll\nExperimentalHDR=1\n', 'dxvk2') == (
         '[renderer]\nBackend=dxvk2\nExperimentalHDR=1\n')
+    assert gate.launch_profile('[renderer]\nBackend=dxvk\nBackendPath=backend_d3d9.dll\nExperimentalHDR=1\n', 'native') == (
+        '[renderer]\nBackend=native\nExperimentalHDR=0\n')
     assert gate.world_quality('[Quality]\nPreset=Quality\nDiagnostics=0\n;RenderProfile=0\n') == (
         '[Quality]\nDiagnostics=1\nPreset=Quality\n;RenderProfile=0\n')
     with patch.object(baseline, 'press_key') as key:
@@ -79,27 +81,51 @@ def main():
         native['observation'].update(baseline.scan([
             f'BACKEND selected={windows / "System32/d3d9.dll"} runtime=non-DXVK rules=native BackendPath=(default) fallback=0',
             'BUILD identity source=current built=fixture',
-            'HDR experimental requested=1 active=0 reason=backend',
+            'HDR experimental requested=0 active=0',
             'SDR primary target 3840x2160 format=22 msaa=2',
         ]))
-        gate.validate_live(native, expected, 'current', client, 'native', 'menu', video)
+        def verify_native(report, mode=video, depth='resz'):
+            gate.validate_live(report, expected, 'current', client, 'native', 'menu', mode, native_depth=depth)
+
+        verify_native(native)
+        rejected(lambda: verify_native(native, depth='direct-intz'))
         for key, value in [('backend', 'v2.7.1'), ('backend_path', str(client / 'd3d9.dll')),
                            ('sdr_output', None), ('hdr_active', True)]:
             bad = deepcopy(native)
             bad['observation'][key] = value
-            rejected(lambda: gate.validate_live(bad, expected, 'current', client, 'native', 'menu', video))
+            rejected(lambda: verify_native(bad))
         for key, value in [('status', 'UNSUPPORTED'), ('exit_code', 1), ('forced_shutdown', True),
                            ('crash_files', ['crash.dmp'])]:
             bad = deepcopy(native)
             bad[key] = value
-            rejected(lambda: gate.validate_live(bad, expected, 'current', client, 'native', 'menu', video))
+            rejected(lambda: verify_native(bad))
+        single = dict(video, msaa=1)
+        native['observation']['sdr_output'] = single.copy()
+        rejected(lambda: verify_native(native, single, 'direct-intz'))
+        bound = 'X86 native depth INTZ=1 status=0x00000000'
+        native['observation']['native_intz'] = baseline.scan([bound])['native_intz']
+        verify_native(native, single, 'direct-intz')
+        for failure in (bound.replace('INTZ=1', 'INTZ=0'), bound.replace('0x00000000', '0x8876086a')):
+            native['observation']['native_intz'] = baseline.scan([bound, failure])['native_intz']
+            rejected(lambda: verify_native(native, single, 'direct-intz'))
     caps = 'NATIVE_D3D9_CAPS adapter=0 vendor=10de device=2684 INTZ=1 RESZ=0 floatRT=1 SM3=1\n'
-    assert gate.parse_native_capabilities(caps) == {
-        'status': 'UNSUPPORTED', 'adapter': 0, 'vendor': '10de', 'device': '2684',
+    assert gate.parse_native_capabilities(caps, msaa=1) == {
+        'status': 'SUPPORTED', 'adapter': 0, 'vendor': '10de', 'device': '2684',
+        'msaa': 1, 'depth_path': 'direct-intz', 'missing': [],
         'capabilities': {'INTZ': True, 'RESZ': False, 'floatRT': True, 'SM3': True}}
-    assert gate.parse_native_capabilities(caps.replace('RESZ=0', 'RESZ=1'))['status'] == 'SUPPORTED'
+    multi = gate.parse_native_capabilities(caps, msaa=2)
+    assert multi['status'] == 'UNSUPPORTED' and multi['depth_path'] is None and multi['missing'] == ['RESZ']
+    full = caps.replace('RESZ=0', 'RESZ=1')
+    for samples in (1, 2):
+        assert gate.parse_native_capabilities(full, msaa=samples)['depth_path'] == 'resz'
+        for feature in ('INTZ', 'floatRT', 'SM3'):
+            for probe in (caps, full):
+                result = gate.parse_native_capabilities(probe.replace(feature + '=1', feature + '=0'), msaa=samples)
+                assert result['status'] == 'UNSUPPORTED' and feature in result['missing']
+    for invalid in (0, True, '1', None):
+        rejected(lambda: gate.parse_native_capabilities(caps, msaa=invalid))
     for invalid in (caps.replace(' RESZ=0', ''), caps.replace('RESZ=0', 'RESZ=2'), caps.replace('adapter=0', 'adapter=1')):
-        rejected(lambda: gate.parse_native_capabilities(invalid))
+        rejected(lambda: gate.parse_native_capabilities(invalid, msaa=1))
     switch = baseline.scan(['HDR experimental requested=0 active=0', 'SDR primary target 3840x2160 format=22 msaa=2',
                             'HDR experimental requested=1 active=1'])
     assert baseline.measured_output(switch, 'sdr') is None

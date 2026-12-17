@@ -828,11 +828,17 @@ Set `NORTHLIGHT_RELEASE_BACKGROUND=1` for a release check on an occupied desktop
 
 The gate runs `verify_packages.py`, then checks both the character menu and
 a 128-player Dalaran scene on packaged DXVK 3, packaged DXVK 2 and
-system D3D9. The DXVK cases check the active HDR target. System D3D9 checks
-the primary SDR backbuffer. Each check uses the staged resolution and MSAA.
-An x86 probe uses the renderer's capability checks with the default system
-D3D9 adapter. If a required feature is missing, the receipt records the probe
-and marks both native cases `UNSUPPORTED` without opening WoW for those cases.
+system D3D9. The DXVK cases check the active HDR target. System D3D9 requests
+`ExperimentalHDR=0` in the private launch profile and checks the primary SDR
+backbuffer. Each check uses the staged resolution and MSAA.
+
+The x86 probe checks the default system D3D9 adapter for INTZ, floating-point
+render targets and Shader Model 3. At 1× without RESZ, both native runs must
+confirm a successful direct INTZ binding in the renderer log. At 2× MSAA,
+RESZ is required. The gate never changes the sample count to pass a check.
+The `native_qualification` record lists the capabilities, sample count, depth
+path and missing requirements. Missing requirements mark both native cases
+`UNSUPPORTED` before launch. A failed binding on a qualified device fails the run.
 The two packaged DXVK backends still have to complete all their cases.
 World cases turn on diagnostic logging in the packaged quality profile. The
 default mode requests focus for the private window. Both modes require a

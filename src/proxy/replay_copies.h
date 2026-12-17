@@ -266,8 +266,18 @@ inline bool copy(const void* key,UINT off,UINT size,void* output,bool* hasBuffer
     if(hasBuffer)*hasBuffer=it!=s.registry.end()&&it->second->state.load()==Slot::Valid;
     if(it==s.registry.end())return false;
     Slot& c=*it->second;detail::touch(s,c);
-    if(!detail::readable(c,off,size,false))return false;
-    std::memcpy(output,c.data.data()+off,size);c.used=++s.clock;return true;
+    if(detail::readable(c,off,size,false)){
+        std::memcpy(output,c.data.data()+off,size);c.used=++s.clock;return true;
+    }
+    // Native D3D9 can retain an exact upload range without a whole-buffer copy.
+    // Particle probes may consume those bytes, but must never trigger a readback.
+    if(!c.captureUploads||!c.uploads||c.gpuWritten||!s.uploadLimit()||
+       (c.locks&&c.locks->load())||!size||std::uint64_t(off)+size>c.size||
+       !c.uploads->covers(off,size))return false;
+    c.uploads->read(output,off,size);s.uploadsFor(c).touch(c);
+    ++s.uploadHits;s.uploadServed+=size;
+    if(hasBuffer)*hasBuffer=true;
+    return true;
 }
 // Drops one pin; the bytes go if the slot was dropped meanwhile. The wrapper reference is released last, outside the mutex (it may be the final one).
 inline void unpin(Slot& c){

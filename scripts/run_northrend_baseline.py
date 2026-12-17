@@ -453,6 +453,8 @@ def scan(lines, spawn=SPAWN, world=SCENE, *, camera_history=False):
             result['assets'] = line.split(':', 1)[1].split()[0] if fields.get('loaded') == '1' else None
         elif line.startswith('NATIVE capture '):
             result['capture_active'] = fields.get('active') == '1'
+        elif line.startswith('X86 native depth '):
+            result['native_intz'] = fields.get('INTZ') == '1' and fields.get('status') == '0x00000000'
         elif line.startswith('HDR experimental ') and fields.get('active') in ('0', '1'):
             result['hdr_active'] = fields['active'] == '1'
             result['hdr_state'] = {name: fields[name] for name in ('requested', 'active', 'status', 'reason') if name in fields}

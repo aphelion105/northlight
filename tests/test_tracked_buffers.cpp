@@ -272,6 +272,11 @@ static void nativeUploadRanges(){
  write(128,64,0,17);write(192,64,0,23);
  assert(C::store().uploadBytes==(sizeof(void*)==4?1024u:NorthlightStream::RangeShadowMinAllocation));
  auto calls=buffer.raw->lockCalls;
+ // Draw-time particle reads can span adjacent uploads, never gaps or stale bytes.
+ unsigned char probe[90]={};bool present=false;
+ assert(C::copy(buffer.raw,150,sizeof(probe),probe,&present)&&present);
+ assert(probe[0]==17&&probe[41]==17&&probe[42]==23&&probe[89]==23);
+ assert(!C::copy(buffer.raw,127,2,probe)&&!C::copy(buffer.vb,255,2,probe));
  assert(readSame(buffer,150,90)&&buffer.raw->lockCalls==calls);
  C::Reader<IDirect3DVertexBuffer9> held(buffer.raw);void* bytes=nullptr;
  assert(held.lock(128,64,&bytes)==S_OK);
@@ -293,9 +298,12 @@ static void nativeUploadRanges(){
  assert(held.unlock()==S_OK);
  freeVB(buffer);buffer=makeVB(owner,1u<<20);
  write(512,32,D3DLOCK_DISCARD,5);calls=buffer.raw->lockCalls;
+ assert(C::copy(buffer.vb,512,32,probe)&&probe[0]==5);
+ assert(!C::copy(buffer.raw,128,64,probe)&&buffer.raw->lockCalls==calls);
  assert(readSame(buffer,128,64)&&buffer.raw->lockCalls==calls+1);
  calls=buffer.raw->lockCalls;assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls);
  replayWrite(buffer,512,32,0,1);calls=buffer.raw->lockCalls;
+ assert(!C::copy(buffer.raw,512,32,probe));
  assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls+1);
  write(512,32,0,7);assert(C::store().uploadBytes);
  C::setPressure(true);

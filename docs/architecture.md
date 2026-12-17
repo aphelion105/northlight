@@ -988,9 +988,12 @@ restoration for both the scene and rain depth snapshots. The Device unbinds the
 rain MRT before the copy and keeps the per-frame `captured` and early-resolve
 latches. Scene-copy failures can disable effects. Rain-copy failures discard
 only the rain snapshot. Native D3D9 uses a write-disabled point draw before
-the trigger. With the x64 native HDR backend, 1× scenes use an INTZ depth
-attachment. The same snapshot boundaries sample it into R32F, with the
-depth attachment unbound for the copy and restored before the game resumes.
+the trigger. On native x86 and x64 D3D9, a 1× scene with automatic depth
+can use an INTZ depth attachment directly. This path handles SDR on drivers
+without RESZ and windowed native HDR. At each snapshot boundary the renderer
+unbinds the attachment, samples it into R32F and restores it before the game
+resumes. A single-sample INTZ texture cannot replace a multisampled depth
+surface. The native MSAA path still needs RESZ.
 [Depth copy](../src/proxy/scene_depth_resolve.h) · [State and failure checks](../tests/test_saved_state.cpp)
 
 The proxy resolves the private or game root before loading its backend and

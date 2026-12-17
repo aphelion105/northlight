@@ -89,6 +89,9 @@ def launch_profile(text, backend):
     profile, count = re.subn(r'(?im)^[ \t]*Backend[ \t]*=[^\r\n]*', f'Backend={backend}', profile)
     if count != 1:
         raise ValueError('The private renderer profile needs exactly one Backend setting')
+    if backend == 'native':
+        # Native HDR can now succeed at 1x. Exercise the SDR path explicitly.
+        profile = baseline.sdr_stand_profile(profile.encode('utf-8')).decode('utf-8')
     return profile
 
 
@@ -99,18 +102,25 @@ def world_quality(text):
     return re.sub(r'(?im)^\[Quality\][ \t]*$', '[Quality]\nDiagnostics=1', text, count=1)
 
 
-def parse_native_capabilities(text):
+def parse_native_capabilities(text, *, msaa):
+    if type(msaa) is not int or msaa not in (1, 2):
+        raise ValueError('Expected a 1x or 2x MSAA stage')
     match = re.fullmatch(r'NATIVE_D3D9_CAPS adapter=0 vendor=([0-9a-f]{4,8}) device=([0-9a-f]{4,8}) '
                          r'INTZ=([01]) RESZ=([01]) floatRT=([01]) SM3=([01])\s*', text)
     if not match:
         raise ValueError('System D3D9 capability probe did not return a complete result')
     vendor, device, *bits = match.groups()
     caps = {name: bit == '1' for name, bit in strict_zip(NATIVE_CAPS, bits)}
-    return {'status': 'SUPPORTED' if all(caps.values()) else 'UNSUPPORTED', 'adapter': 0,
-            'vendor': vendor, 'device': device, 'capabilities': caps}
+    # Match the x86 native SDR device path. At 1x the game can render
+    # directly into INTZ. The live log must confirm the attachment below.
+    missing = [key for key, present in caps.items() if not present and (key != 'RESZ' or msaa != 1)]
+    depth = 'resz' if caps['RESZ'] else 'direct-intz'
+    return {'status': 'UNSUPPORTED' if missing else 'SUPPORTED', 'adapter': 0,
+            'vendor': vendor, 'device': device, 'capabilities': caps, 'msaa': msaa,
+            'depth_path': None if missing else depth, 'missing': missing}
 
 
-def qualify_native(run):
+def qualify_native(run, *, msaa):
     folder = run / 'native-qualification'
     folder.mkdir()
     probe = folder / 'd3d9-caps.exe'
@@ -120,12 +130,12 @@ def qualify_native(run):
         raise ValueError('Failed to build the native D3D9 capability probe')
     if baseline.run_logged([probe, '--native-capabilities'], folder, baseline.child_environment(folder), 'probe', 30):
         raise ValueError('System D3D9 did not complete its capability probe')
-    observed = parse_native_capabilities((folder / 'probe.stdout').read_text(encoding='ascii'))
+    observed = parse_native_capabilities((folder / 'probe.stdout').read_text(encoding='ascii'), msaa=msaa)
     observed['probe_sha256'] = baseline.digest(probe)
     return observed
 
 
-def validate_live(report, expected, source, client, backend, target, video, *, background=False):
+def validate_live(report, expected, source, client, backend, target, video, *, background=False, native_depth=None):
     evidence = report.get('observation', {})
     selected = evidence.get('backend_path')
     if (report.get('status') != 'PASS' or report.get('exit_code') != 0 or
@@ -138,6 +148,13 @@ def validate_live(report, expected, source, client, backend, target, video, *, b
         allowed = {(windows / system / 'd3d9.dll').resolve() for system in ('System32', 'SysWOW64')}
         if evidence.get('backend') != 'non-DXVK':
             raise ValueError(f'{target} did not report the native D3D9 runtime')
+        if evidence.get('hdr_state', {}).get('requested') != '0':
+            raise ValueError(f'{target} did not explicitly request native SDR')
+        if native_depth == 'direct-intz':
+            if video['msaa'] != 1 or evidence.get('native_intz') is not True:
+                raise ValueError(f'{target} did not confirm a single-sample native INTZ attachment')
+        elif native_depth != 'resz':
+            raise ValueError(f'{target} lacks a qualified native depth path')
     else:
         allowed = {(client / BACKENDS[backend]).resolve()}
     if not selected or evidence.get('backend_fallback') is not False or Path(selected).resolve() not in allowed:
@@ -191,7 +208,7 @@ def gate(args):
             output_mode = 'sdr' if backend == 'native' else 'hdr'
             if backend == 'native':
                 if 'native_qualification' not in report:
-                    report['native_qualification'] = qualify_native(run)
+                    report['native_qualification'] = qualify_native(run, msaa=video['msaa'])
                 if report['native_qualification']['status'] == 'UNSUPPORTED':
                     report['cases'].append({'name': name, 'backend': backend, 'output_mode': output_mode,
                                             'status': 'UNSUPPORTED', 'capability_log': 'native-qualification/probe.stdout'})
@@ -227,7 +244,8 @@ def gate(args):
                 raise ValueError(f'{name} did not complete; see {name}/validation.json')
             if live['baseline_sha256'] != report['baseline_sha256']:
                 raise ValueError('Private stage manifest changed between release gate cases')
-            validate_live(live, expected, source, root / 'client', backend, target, video, background=background)
+            validate_live(live, expected, source, root / 'client', backend, target, video, background=background,
+                          native_depth=report.get('native_qualification', {}).get('depth_path'))
         if source_identity() != source or baseline.digest(package) != archive_hash:
             raise ValueError('Renderer source or package changed during the live gate')
         report['status'] = 'PASS'
