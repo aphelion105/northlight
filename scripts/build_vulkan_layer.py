@@ -1137,7 +1137,7 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         compile_shaders(glslang(glslang_tool), generated)
         # Key driver data by the actual SPIR-V and the layer's pipeline recipes.
         # Ignore GLSL intermediates and the generated signature itself.
-        signature = hashlib.sha256()
+        signature = hashlib.sha256(b'northlight-vulkan-pipelines-v2\0')
         inputs = [p for p in generated.glob('*.h') if p.name != 'pipeline_cache_signature.h']
         inputs.extend(p for p in SOURCE.parent.iterdir() if p.suffix in ('.h', '.inl', '.cpp'))
         for path in sorted(inputs):

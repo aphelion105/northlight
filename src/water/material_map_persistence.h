@@ -46,7 +46,7 @@ public:
     struct Probe {Status status=Status::Skip;std::array<float,4> profile{};Store::Handle ticket;};
     std::uint64_t uploads=0,copies=0,busy=0,unsupported=0,uploadCreates=0,uploadReuses=0;
     NorthlightMaterialMapPersistence(IDirect3DDevice9* device,const std::filesystem::path& path,const char* backend,const char* backendIdentity=nullptr,bool asyncReadback=false):d(device),store(path),queuedReadback(asyncReadback){
-        const unsigned version=2;append(environment,version);
+        const unsigned version=3;append(environment,version); // Refresh generated material maps with the 0.4.1 world data.
         const auto shaders=NorthlightMaterialDisk::hash(kAutoNormalShader,sizeof kAutoNormalShader,NorthlightMaterialDisk::hash(kAutoNormalModelShader,sizeof kAutoNormalModelShader));append(environment,shaders);
         if(backend)environment.insert(environment.end(),backend,backend+std::strlen(backend));
         if(backendIdentity)environment.insert(environment.end(),backendIdentity,backendIdentity+std::strlen(backendIdentity));

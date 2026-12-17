@@ -154,6 +154,10 @@ except SystemExit as e:
 (client / 'version.dll').unlink()
 assert not (client / 'WTF/Config.wtf').exists()
 
+with patch.object(package, 'refresh_cache') as refresh:
+    package.install(pkg, client, cache_only=True)
+    refresh.assert_called_once_with(client.resolve())
+    assert not (client / 'version.dll').exists() and not (client / 'WTF/Config.wtf').exists()
 package.install(pkg, client)
 addon = client / 'Interface/AddOns/NorthlightSceneWarmup'
 assert not addon.exists()

@@ -93,7 +93,19 @@ FORMAT = 'northlight-world-cache-install/1'
 # Scene v3 stores authored indoor diffuse lighting for GI probes.
 # Scene v4 resolves reviewed native-anchor variants for the hanging lantern.
 # Fog v2 includes indoor exclusion bounds for the added expansion regions.
-CACHE_VERSIONS = {'scene': 4, 'lights': 2, 'fog': 2, 'celestial': 1, 'instances': 1, 'validation': 1}
+# 0.4.1 (December 18) refreshes every stage, including independently reusable instance geometry.
+CACHE_VERSIONS = {'scene': 5, 'lights': 3, 'fog': 3, 'celestial': 2, 'instances': 2, 'validation': 2}
+
+
+def stale_cache_steps(manifest):
+    """Use the same revision check when packaging, extracting or keeping a prebuilt cache."""
+    build = manifest.get('build')
+    versions = build.get('cache_versions') if isinstance(build, dict) else None
+    if not isinstance(versions, dict):
+        versions = {}
+    return sorted(k for k, v in CACHE_VERSIONS.items() if type(versions.get(k)) is not int or versions[k] != v)
+
+
 # Source provenance and legacy digest dependencies. New cache compatibility is
 # controlled by CACHE_VERSIONS, never by a DLL or source-file hash.
 STEP_SOURCES = {
@@ -976,10 +988,29 @@ def carry_model_lighting(source, target):
         target.unlink(missing_ok=True)
 
 
+def outdated_instance_layer(manifest, variant):
+    inputs = manifest.get('build' if variant else 'inputs')
+    versions = inputs.get('cache_versions') if isinstance(inputs, dict) else None
+    return not isinstance(versions, dict) or versions.get('instances') != CACHE_VERSIONS['instances']
+
+
+def refresh_instance_layer(root):
+    """A full installer swap can discard obsolete groups once their selection is saved."""
+    choice = read_json(root.with_name(root.name + '.instances.json'))
+    if not isinstance(choice, dict) or not isinstance(choice.get('groups'), list):
+        return False
+    variant = read_json(root / 'northlight-cache.json')
+    return outdated_instance_layer(variant or read_json(root / 'install-manifest.json') or {}, bool(variant))
+
+
 def carry_instances(old_root, new_root):
     """Move the instance layer of old_root into new_root (a continent swap replaces the folder): the instance map
     folders, their lights/<map>.fgl and lights/instances-manifest.json, the models/*.fgs their tiles reference that
     new_root lacks, and instances-manifest.json last. Returns the maps moved."""
+    # Avoid merging old emitter indices, transmission meshes or optional light sidecars
+    # into the fresh cache. The installer rebuilds every saved group after the swap.
+    if refresh_instance_layer(old_root):
+        return []
     moved = []
     for name in instance_maps.ALL_MAPS:
         source, target = old_root / name, new_root / name

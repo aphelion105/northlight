@@ -71,7 +71,7 @@ assert iwc.step_digests(dict(inputs,dll_version='new release',dll_sha256='differ
 for step, affected in [('scene',set(base)-{'celestial'}),('lights',{'lights'}),('fog',{'fog'}),('celestial',{'celestial'})]:
     changed = {k for k,v in digests(versions={step:iwc.CACHE_VERSIONS[step]+1}).items() if base[k]!=v}
     assert changed == affected, (step,changed)
-assert digests(versions={'instances':2,'validation':2}) == base
+assert digests(versions={k: iwc.CACHE_VERSIONS[k] + 1 for k in ('instances', 'validation')}) == base
 assert inputs['server_spawns'] == {'sha256': server_spawns.fingerprint(server_spawns.SHIPPED)}   # the shipped spawns by default
 with_spawns = iwc.step_digests(dict(inputs, server_spawns={'core': 'c', 'sha256': 'a'}))
 assert all(with_spawns[k] != base[k] for k in set(base) - {'celestial'}) and with_spawns['celestial'] == base['celestial']
@@ -108,6 +108,11 @@ cache = out / 'world-cache'
 recorded = fake_cache(cache, {'digests': base})
 assert iwc.plan(base, recorded, cache, False, 'z') == ('up_to_date', [])
 assert iwc.plan(base, recorded, cache, True, 'z') == ('full', iwc.POST)
+# December 17 installers shipped these versions. Even identical archives require a full refresh.
+dec17 = dict(inputs, cache_versions={'scene': 4, 'lights': 2, 'fog': 2, 'celestial': 1, 'instances': 1, 'validation': 1})
+old_steps = iwc.step_digests(dec17)
+assert all(old_steps[k] != digest for k, digest in base.items())
+assert iwc.plan(base, dict(recorded, inputs=dec17, digests=old_steps), cache, False, 'z') == ('full', iwc.POST)
 for invalid in (None, {}, [], dict(iwc.CACHE_VERSIONS, scene=True)):
     malformed = dict(recorded,inputs=dict(inputs,cache_versions=invalid))
     assert iwc.plan(base,malformed,cache,False,'z') == ('full',iwc.POST)
@@ -445,7 +450,7 @@ assert iwc.instance_digests(dict(inputs, locale='deDE')) != inst
 assert iwc.instance_digests(dict(inputs, sources={n:'another build' for n in iwc.SOURCES})) == inst
 def inst_with(**versions):
     return iwc.instance_digests(dict(inputs, cache_versions=dict(inputs['cache_versions'], **versions)))
-assert inst_with(fog=2,celestial=2) == inst
+assert inst_with(**{k: iwc.CACHE_VERSIONS[k] + 1 for k in ('fog', 'celestial')}) == inst
 assert all(inst_with(**{n:iwc.CACHE_VERSIONS[n]+1}) != inst for n in ('scene','lights','instances','validation'))
 assert digests() == base                                                       # the continents never see the layer
 os.rename(client / 'Data/PATCH-3.mpq', client / 'Data/patch-3.MPQ')
@@ -601,18 +606,22 @@ assert list(json.loads((icache / iwc.INSTANCE_MANIFEST).read_text())['groups']) 
 assert [m['map'] for m in json.loads((icache / 'lights' / iwc.INSTANCE_MANIFEST).read_text())['maps']] == raids + wotlk
 assert iwc.plan(base, recorded, icache, False, 'z') == ('up_to_date', [])
 # Existing selected groups must rebuild their geometry, including legacy combined-only records.
-for with_steps in (False, True):
+for previous, previous_steps in ((pre_ownership_instances, None),
+                                 (pre_ownership_instances, pre_ownership_instance_steps),
+                                 (iwc.instance_digests(dec17), iwc.instance_step_digests(dec17))):
     stale = iwc.read_json(icache / iwc.INSTANCE_MANIFEST)
     for k, group in stale['groups'].items():
-        group['digest'] = pre_ownership_instances[k]
+        group['digest'] = previous[k]
         group.pop('digests', None)
-        if with_steps:
-            group['digests'] = pre_ownership_instance_steps[k]
+        if previous_steps:
+            group['digests'] = previous_steps[k]
     (icache / iwc.INSTANCE_MANIFEST).write_text(json.dumps(stale))
     code, last = inst_run('classic-raids,wotlk-raids')
     assert (code, last['built'], last['kept']) == (0, ['classic-raids', 'wotlk-raids'], []), last
     assert set(called_steps) == {'instances scene', 'instances lights', 'instances validate'}, called_steps
     assert sorted(built_groups) == ['classic-raids', 'wotlk-raids'], built_groups
+    code, last = inst_run('classic-raids,wotlk-raids')
+    assert (code, last['event'], called_steps) == (0, 'up_to_date', [])
 # --instances-plan is a dry run: it names what would be built and changes nothing
 before_plan = sorted(p.relative_to(icache).as_posix() for p in icache.rglob('*'))
 code, last = inst_run('classic-raids,tbc-raids', '--instances-plan')
@@ -640,7 +649,7 @@ try:
     assert built_groups == [] and called_steps == ['instances lights', 'instances validate'], called_steps
     assert all((p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_ino) == value for p, value in unchanged.items())
     light_versions = dict(iwc.CACHE_VERSIONS)
-    iwc.CACHE_VERSIONS = dict(light_versions, validation=2)
+    iwc.CACHE_VERSIONS = dict(light_versions, validation=light_versions['validation'] + 1)
     light_times = {p: p.stat().st_mtime_ns for p in (icache / 'lights').glob('*.fgl')}
     assert inst_run('2 6')[1]['built'] == ['classic-raids', 'wotlk-raids']
     assert built_groups == [] and called_steps == ['instances validate'], called_steps

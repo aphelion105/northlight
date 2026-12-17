@@ -245,11 +245,7 @@ def variant_digest(files):
 
 def check_variant_sources(manifest):
     """Ship only compatible cache revisions; DLL/source rebuilds are irrelevant."""
-    expected = install_world_cache.CACHE_VERSIONS
-    actual = manifest.get('build', {}).get('cache_versions') or {}
-    if not isinstance(actual, dict):
-        actual = {}
-    changed = sorted(name for name, version in expected.items() if type(actual.get(name)) is not int or actual[name] != version)
+    changed = install_world_cache.stale_cache_steps(manifest)
     if changed:
         raise SystemExit('Stale cache variant ' + str(manifest.get('variant', '?')) +
                          ': regenerate with scripts/build_cache_variant.py (cache versions: ' + ', '.join(changed) + ')')
@@ -412,6 +408,14 @@ def launchers(platform, version):
             'Uninstall Northlight.command': command('uninstall', 'uninstall')}
 
 
+def verified_stormlib(platform, stormlib_dir):
+    lib = build_stormlib.build(platform, stormlib_dir / platform)
+    problems, _ = build_stormlib.verify(lib)
+    if problems or sha(lib) != PINS['stormlib'][platform + '_sha256']:
+        raise SystemExit(f'StormLib {platform} build does not verify or does not match its pin: {problems or sha(lib)}')
+    return lib
+
+
 def build(platform, version, dll, variants, out, stormlib_dir, atmosphere=None, core=None):
     x64 = platform == WINDOWS_X64
     platform = 'windows' if x64 else platform
@@ -431,10 +435,7 @@ def build(platform, version, dll, variants, out, stormlib_dir, atmosphere=None, 
     bundle = dll.with_name(build_renderer_assets.FILENAME) if x64 else build_renderer_assets.built_path(dll)
     resources = bundle.read_bytes()
     resource_identity = build_renderer_assets.verify_pair(dll_data, resources)
-    lib = build_stormlib.build(platform, stormlib_dir / platform)
-    problems, _ = build_stormlib.verify(lib)
-    if problems or sha(lib) != PINS['stormlib'][platform + '_sha256']:
-        raise SystemExit(f'StormLib {platform} build does not verify or does not match its pin: {problems or sha(lib)}')
+    lib = verified_stormlib(platform, stormlib_dir)
     runtime_pin = PINS['python_' + platform]
     {'windows': windows_runtime, 'mac': mac_runtime, 'linux': linux_runtime}[platform](tree, runtime_pin, lib)
     payload = {n: (fp.REPO / src).read_bytes() for n, src in PAYLOAD_COMMON.items()}
