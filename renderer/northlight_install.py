@@ -975,7 +975,7 @@ class Installer:
         """Conservative build identity; renderer DLL releases are not art inputs."""
         import install_world_cache as iwc
         sources = sorted({p for folder in (APP, APP / 'renderer') for pattern in ('*.py', '*.json')
-                          for p in folder.glob(pattern) if p.is_file()})
+                          for p in folder.glob(pattern) if p.is_file() and p.name != 'extract_signatures.py'})
         cache = client / CACHE
         data = sorted((cache / 'fog').rglob('*.frf'))
         data += [cache / 'lights/world-emitters-v1.json',
@@ -1465,26 +1465,57 @@ class Installer:
                 './' + path.relative_to(client).as_posix() + '\n' for path in paths).encode('utf-8')
         return report, layer, instance_changed
 
-    def refresh_managed_cache(self, client):
-        """Refresh an existing x64 installation under the caller's lock, without switching graphics APIs."""
+    def standalone_emission(self, client, locale, without):
+        """Keep emission available when the art MPQs belong to another installation."""
+        import emission_catalog
+        from world_scene_builder import Assets
+        import tempfile
+        name, state = emission_catalog.FILE, 'northlight-emission-cache.json'
+        inputs = self.art_inputs(client, locale, False)
+        record = read_json(INSTALL.safe_path(client, state))
+        target = INSTALL.safe_path(client, name)
+        if isinstance(record, dict) and record.get('inputs') == inputs and target.is_file() and record.get('sha256') == sha(target):
+            return {}
+        self.say('Building the live emission catalog from this client.')
+        with tempfile.TemporaryDirectory(dir=self.pkg.root) as tmp:
+            with contextlib.closing(Assets(client=client, locale=locale, without=without)) as assets:
+                emission_catalog.build(assets, tmp)
+            data = (Path(tmp) / name).read_bytes()
+        record = {'inputs': inputs, 'sha256': hashlib.sha256(data).hexdigest()}
+        return {name: data, state: (json.dumps(record, sort_keys=True) + '\n').encode()}
+
+    def refresh_managed_cache(self, client, *, provision=False):
+        """Run under the caller's lock. Standalone installers can also provision a missing cache."""
+        locale = self.preflight(client, None) if provision else None
         if not (client / CACHE).exists() and any((client / PREVIOUS / name).is_file()
                                                  for name in ('install-manifest.json', VARIANT_FILE)):
             self.recover(client)
-        if self.cache_owner(client)[0] not in ('local', 'variant'):
+        owner, _ = self.cache_owner(client)
+        if provision and owner == 'foreign':
+            raise Refusal('This world-cache has no Northlight manifest. Move it aside before installing.')
+        if not provision and owner not in ('local', 'variant'):
             self.say('No managed Northlight world cache found. Skipping cache refresh.')
             return
-        locale = self.preflight(client, None)
+        locale = locale or self.preflight(client, None)
         previous = self.installed_versions(client) or {}
-        art = previous.get('art_layer', (client / ART_STATE).is_file())
+        art = previous.get('art_layer', provision or (client / ART_STATE).is_file())
+        if provision and art:
+            folders = (client_archives.data_dir(client), client_archives.locale_dir(client, locale))
+            if any(path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()) for path in folders):
+                self.say('Keeping linked game archives read-only. The emission catalog will be built locally.')
+                art = False
         plan = self.plan_cache(client, locale, None, None, art, True, None, [])
         plan['use_water'] = bool(previous.get('tideglass'))
         try:
             report, layer, _ = self.apply_cache(plan, None, cache_only=True)
+            if provision and (plan['foreign'] or not art):
+                layer.update(self.standalone_emission(client, locale, plan['without']))
             changes, staged = INSTALL.extra_plan(client, layer)
             if changes:
                 self.still_closed(client, 'updating Northlight art')
                 INSTALL.commit(client, changes, staged, version=self.pkg.version)
             self.say('World cache:', report['world_cache'])
+            return locale
         finally:
             if plan['source']:
                 plan['source'].close()

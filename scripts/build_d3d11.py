@@ -37,6 +37,7 @@ def main():
     parser.add_argument('--engine', type=Path, help='Build the offline SM3 translator from a wowdecomp source tree')
     parser.add_argument('--gpu-test', action='store_true')
     parser.add_argument('--package', action='store_true', help='Create the x64 add-on distribution in the build directory')
+    parser.add_argument('--version', default='dev', help='Version recorded in the player installer')
     parser.add_argument('--shader-pack', type=Path, help='Also create every shader in this compiled pack on the hardware')
     materials = parser.add_mutually_exclusive_group()
     materials.add_argument('--material-cache', type=Path, help='Validate a locally generated material cache on the GPU')
@@ -60,6 +61,7 @@ def main():
         parser.error('--client requires --engine to build the stock shader translator')
     out = args.out.resolve()
     configure = [cmake, '-S', fp.SRC / 'd3d11', '-B', out, '-G', 'NMake Makefiles', '-DCMAKE_BUILD_TYPE=Release',
+                 '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',  # player tools need no separate VC runtime
                  f'-DRESHADE_INCLUDE={sdk.resolve()}', f'-DPython3_EXECUTABLE={sys.executable}',
                  f'-DWOWDECOMP_SOURCE={args.engine.resolve() if args.engine else ""}']
     subprocess.run(configure, env=env, check=True)
@@ -129,13 +131,23 @@ def main():
         if spell_fog_cache:
             inputs['northlight-spell-fog-d3d11.bin'] = spell_fog_cache
             package = out / 'Northlight-D3D11-x64-local.zip'
+        tools = {}
+        if args.engine and package.name == 'Northlight-D3D11-x64.zip':
+            from package_x64_backend import installer_files
+            tools = installer_files('d3d11', binary, translator=out / 'translate_d3d11.exe',
+                                    metadata={'version': args.version})
         with NamedTemporaryFile(dir=out, suffix='.zip', delete=False) as temporary:
             path = Path(temporary.name)
         try:
             with ZipFile(path, 'w', compression=ZIP_DEFLATED) as archive:
                 for name, source in inputs.items():
                     archive.write(source, name)
+                for name, data in tools.items():
+                    archive.writestr(name, data)
             with ZipFile(path) as archive:
+                for name, data in tools.items():
+                    if archive.read(name) != data:
+                        raise ValueError(f'Installer verification failed for {name}')
                 for name, source in inputs.items():
                     if archive.read(name) != source.read_bytes():
                         raise ValueError(f'Package verification failed for {name}')

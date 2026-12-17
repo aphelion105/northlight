@@ -318,7 +318,7 @@ class Preflight(Base):
         self.assertIn('--locale', self.refused())
 
     def test_non_ascii_path(self):
-        moved = self.base / 'Spiel-Äpfel-世界-🎮' / 'WoW'
+        moved = self.base / 'Spiel-Г„pfel-дё–з•Њ-рџЋ®' / 'WoW'
         moved.parent.mkdir(parents=True); self.client.rename(moved); self.client = moved
         self.installer().install(self.client, instances='classic-raids')
         report = self.installer().install(self.client)
@@ -408,6 +408,91 @@ class WindowsPreflight(Preflight):
         self.assertIn('too long', self.refused())
 
 
+class StandaloneX64(Base):
+    platform = 'windows'
+
+    def prepare_backend(self, backend):
+        import install_x64_backend as x64
+        game, payload = x64.BACKENDS[backend]
+        (self.client / game).write_bytes(b'MZ' + bytes(58) + (64).to_bytes(4, 'little') +
+                                         b'PE\x00\x00\x64\x86' + bytes(18) + b'\x0b\x02')
+        inst = self.installer(yes=True)
+        names = [payload]
+        if backend == 'd3d11':
+            names.extend([x64.TRANSLATOR, *('app/' + path for path in x64.D3D11_FILES)])
+        inst.pkg.info['sha256'] = {}
+        for name in names:
+            path = self.pkg_root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'new')
+            inst.pkg.info['sha256'][name] = sha(b'new')
+        (self.client / payload).write_bytes(b'old')
+        (self.client / 'northlight-quality.ini').write_bytes(b'user settings')
+        (self.client / 'd3d9.dll').write_bytes(b'preserve')
+        return x64, inst, payload
+
+    def test_native_uses_linked_executable_and_rebuilds_chosen_instances(self):
+        x64, inst, payload = self.prepare_backend('native-vulkan')
+        inst.remember_instances(self.client, ['classic-raids'])
+        x64.install(inst, self.client, 'native-vulkan')
+        self.assertTrue((self.client / fi.ART_STATE).is_file())
+        old = json.loads((self.client / fi.CACHE / fi.VARIANT_FILE).read_text())
+        old['build']['cache_versions']['scene'] -= 1
+        (self.client / fi.CACHE / fi.VARIANT_FILE).write_text(json.dumps(old))
+        x64.install(inst, self.client, 'native-vulkan')
+        self.assertEqual(inst.cache_owner(self.client)[1]['build']['cache_versions'], iwc.CACHE_VERSIONS)
+        self.assertEqual(inst.chosen_instances(self.client), ['classic-raids'])
+        self.assertEqual((self.client / payload).read_bytes(), b'new')
+        self.assertEqual((self.client / 'd3d9.dll').read_bytes(), b'preserve')
+        self.assertEqual((self.client / 'northlight-quality.ini').read_bytes(), b'user settings')
+        self.assertFalse((self.client / 'version.dll').exists())
+        self.assertFalse((self.client / 'northlight-native.lib').exists())
+
+    def test_d3d11_rebuild_is_atomic_verified_and_idempotent(self):
+        x64, inst, payload = self.prepare_backend('d3d11')
+        built = []
+        def generate(script, args, show=True):
+            if 'd3d11' not in script.name:
+                return self.fake_run(script, args, show)
+            self.assertTrue((self.client / fi.LOCK).is_file())
+            path = args[args.index('--output') + 1]
+            built.append(path.name)
+            if len(built) == len(x64.D3D11_BUILDERS):
+                return 1, None
+            path.write_bytes(x64.D3D11_BUILDERS[path.name][1] + b'data')
+            return 0, None
+        inst.run = generate
+        for name in x64.D3D11_BUILDERS:
+            (self.client / name).write_bytes(b'previous')
+        with self.assertRaises(x64.Failed):
+            x64.install(inst, self.client, 'd3d11')
+        self.assertEqual((self.client / payload).read_bytes(), b'old')
+        self.assertFalse((self.client / x64.STATE).exists())
+        for name in x64.D3D11_BUILDERS:
+            self.assertEqual((self.client / name).read_bytes(), b'previous')
+        x64.install(inst, self.client, 'd3d11')
+        before = tree(self.client)
+        x64.install(inst, self.client, 'd3d11')
+        self.assertEqual(tree(self.client), before)
+        self.assertEqual(built, list(x64.D3D11_BUILDERS) * 2)
+        (self.client / built[0]).write_bytes(b'damaged')
+        x64.install(inst, self.client, 'd3d11')
+        self.assertEqual(tree(self.client), before)
+        self.assertEqual(built, list(x64.D3D11_BUILDERS) * 3)
+        self.assertEqual(before[payload], b'new')
+        self.assertEqual(before['northlight-quality.ini'], b'user settings')
+        self.assertNotIn('version.dll', before)
+
+    def test_unknown_world_cache_is_preserved(self):
+        x64, inst, payload = self.prepare_backend('native-vulkan')
+        (self.client / fi.CACHE).mkdir()
+        (self.client / fi.CACHE / 'user.txt').write_bytes(b'preserve')
+        before = tree(self.client)
+        with self.assertRaisesRegex(fi.Refusal, 'no Northlight manifest'):
+            x64.install(inst, self.client, 'native-vulkan')
+        self.assertEqual(tree(self.client), before)
+
+
 class WindowsRunningCheck(Base):
     platform = 'windows'
 
@@ -432,6 +517,9 @@ class WindowsRunningCheck(Base):
                 inst.install(self.client, instances='classic-raids')
             processes[11] = self.client / 'WOW.EXE'
             self.assertEqual(INSTALL.windows_running(self.client), ['wow.exe', 'WowClient64.exe'])
+            processes[33] = self.client / 'WowClientNorthlight64.exe'
+            tasklist.stdout += '"WowClientNorthlight64.exe","33"\n'
+            self.assertIn('WowClientNorthlight64.exe', INSTALL.windows_running(self.client))
 
 
 class LinuxPreflight(WindowsPreflight):

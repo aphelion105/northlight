@@ -3,13 +3,33 @@
 #include "../../src/proxy/patch_terrain_shadow.h"
 #include "../../src/proxy/model_normal_mrt_patch.h"
 #include <cstdio>
+#include <cwchar>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#pragma comment(lib, "d3dcompiler.lib")
 #include <fstream>
 #include <iterator>
 
-int main(int argc,char **argv) {
-    const bool terrain=argc==4 && !std::strcmp(argv[3],"--neutral-terrain");
-    const bool terrainNormal=argc==4 && !std::strcmp(argv[3],"--normal-terrain");
-    const bool modelNormal=argc==4 && !std::strcmp(argv[3],"--normal-model");
+// The player installer uses the Windows shader compiler without requiring the SDK's fxc.exe.
+static int compile(const wchar_t* stage,const wchar_t* source,const wchar_t* output) {
+    const char* profile=!std::wcscmp(stage,L"ps") ? "ps_5_0" : !std::wcscmp(stage,L"vs") ? "vs_5_0" : nullptr;
+    if (!profile) return 2;
+    Microsoft::WRL::ComPtr<ID3DBlob> code,errors;
+    const auto hr=D3DCompileFromFile(source,nullptr,D3D_COMPILE_STANDARD_FILE_INCLUDE,"main",profile,
+                                     D3DCOMPILE_OPTIMIZATION_LEVEL1,0,&code,&errors);
+    if (FAILED(hr)) {
+        if (errors) std::fwrite(errors->GetBufferPointer(),1,errors->GetBufferSize(),stderr);
+        return 1;
+    }
+    return std::ofstream(output,std::ios::binary).write(static_cast<const char*>(code->GetBufferPointer()),
+                                                       code->GetBufferSize()) ? 0 : 1;
+}
+
+int wmain(int argc,wchar_t **argv) {
+    if (argc==5 && !std::wcscmp(argv[1],L"--compile")) return compile(argv[2],argv[3],argv[4]);
+    const bool terrain=argc==4 && !std::wcscmp(argv[3],L"--neutral-terrain");
+    const bool terrainNormal=argc==4 && !std::wcscmp(argv[3],L"--normal-terrain");
+    const bool modelNormal=argc==4 && !std::wcscmp(argv[3],L"--normal-model");
     if (argc!=3 && !terrain && !terrainNormal && !modelNormal) {
         std::fprintf(stderr,"Usage: translate_d3d11 input.bin output.hlsl [--neutral-terrain|--normal-terrain|--normal-model]\n"); return 2;
     }
@@ -32,7 +52,7 @@ int main(int argc,char **argv) {
     std::string source;
     D3d9ShaderInfo info;
     if (!D3d9ShaderToHlsl(code.data(),code.size(),source,info)) {
-        std::fprintf(stderr,"Unsupported shader instruction %u in %s\n",info.m_failOp,argv[1]); return 1;
+        std::fprintf(stderr,"Unsupported shader instruction %u in %ls\n",info.m_failOp,argv[1]); return 1;
     }
     if (terrainNormal || modelNormal) {
         const auto output="  OUT.gx_i"+std::to_string(semantic+2)+" = ";

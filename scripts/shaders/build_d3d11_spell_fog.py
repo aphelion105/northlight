@@ -15,6 +15,7 @@ sys.path.insert(0, str(fp.REPO / 'scripts'))
 from d3d11_shader_catalog import instruction_hash
 from extract_signatures import fnv1a64, variants
 from world_scene_builder import Assets
+from d3d11_cache_compiler import compile_shader, prepare_headers
 
 
 def build(client, translator, fxc, output):
@@ -33,6 +34,7 @@ def build(client, translator, fxc, output):
         assets.close()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        prepare_headers(tmp)
         def compile_one(program):
             stage, code = program
             stem = Path(tmp) / f'{stage}-{fnv1a64(code):016x}'
@@ -47,9 +49,7 @@ def build(client, translator, fxc, output):
                 return None
 
             def fxc_bytes():
-                subprocess.run([fxc, '/nologo', '/O1', '/E', 'main', '/T', stage+'_5_0',
-                                '/I', fp.SRC/'d3d11', '/Fo', shader, source],
-                               check=True, stdout=subprocess.DEVNULL)
+                compile_shader(fxc, translator, stage, source, shader)
                 return shader.read_bytes()
 
             key = instruction_hash(fxc_bytes())
