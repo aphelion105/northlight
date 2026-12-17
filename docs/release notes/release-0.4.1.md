@@ -1,14 +1,20 @@
-## Sunlight, moving lights and water fog
-
-Walk behind a tower at sunset. The glare fades as the roof covers the sun. When the last sliver disappears, the walls lose their bright wash of light. Step back into the open and the glow returns.
+## HDR colours on NVIDIA and particle lights on native D3D9
 
 **Northlight 0.4.1 + Tideglass 0.2.0** · December 17 update
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
+### Windows D3D9 fixes
+
+* **DXVK 2.7.1 on NVIDIA.** If the character and sky looked blown out in windowed HDR, install the refreshed package. The colour fix for DXVK 3 now works with the bundled 2.7.1 backend too. **Enable it even on a fresh `dxvk2` install.** Set `DxvkEngineNameWorkaround=1` under `[Renderer]` in `northlight-renderer.ini` and restart WoW. [Check the setting and log](https://github.com/aphelion105/northlight/blob/main/renderer/docs/dxvk3-engine-name-test.md)
+* **Native D3D9.** Lights from particle effects can illuminate nearby surfaces again. If your driver supports INTZ but lacks RESZ, use `SET gxMultisample "1"` in `WTF/Config.wtf` to let Northlight read depth directly at 1×. Native MSAA still requires RESZ.
+
+### Sunlight, moving lights and water fog
+
+* **Solar glare.** Walk behind a tower at sunset. The glare fades as the roof covers the sun. When the last sliver disappears, the walls lose their bright wash of light.
 * **Moving lights.** Turn the camera while carrying a torch. Its light stays with you, even when other effects overlap it. Spell lights also stay steadier, while brief flashes still appear immediately.
 * **Fog over water.** Look across a lake in mist. With game fog enabled, distant water now fades at the same rate as the shore. Spell shields, fishing pool rings and loot sparkles remain visible in front of the water.
-* **Stock x64 Vulkan, experimental.** The **Forever** sky can show cloud shadows on the ground and separate sun and moon shadows at twilight. Lightning can briefly illuminate terrain, and the aurora can tint nearby surfaces through indirect lighting. [See how to enable these effects](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#experimental-sky-lighting-on-stock-x64-vulkan)
+* **Stock x64 Vulkan, experimental.** The **Forever** sky now respects `Effects=0` for the sun and moon. With effects enabled, it can show cloud shadows on the ground and separate sun and moon shadows at twilight. Lightning can briefly illuminate terrain, and the aurora can tint nearby surfaces through indirect lighting. [See how to enable these effects](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#experimental-sky-lighting-on-stock-x64-vulkan)
 
 ### What changes in town
 
@@ -23,7 +29,9 @@ Walk behind a tower at sunset. The glare fades as the roof covers the sun. When 
 
 **December 17.** In [GPU replays of Ironforge and Elwynn](https://github.com/aphelion105/northlight/pull/90), all eight views with the sun fully hidden showed no solar glare or veil. The open sky retained its glow. [Moving light and water tests](https://github.com/aphelion105/northlight/pull/89) covered overlapping lights and fog over water 317 yards away.
 
-We tested the Windows x86 ZIP at 1920 × 1080 on DXVK 3.2 and 2.7.1. Both passed the character menu check and a Dalaran scene with 128 simulated players. The test adapter lacks RESZ, so the package check marked native D3D9 as `UNSUPPORTED`.
+**Windows x86 on an RTX 4090.** At 1920 × 1080, the refreshed ZIP passed character selection and a Dalaran scene with 128 simulated players in all three configurations. We tested DXVK 3.2 and 2.7.1 in HDR and native D3D9 in SDR. The native test confirmed that Northlight used INTZ without RESZ and that particle lights reached the scene.
+
+Before the Vulkan update, we also checked the character selection screen visually in windowed HDR on DXVK 2.7.1 with the colour fix enabled and on classic D3D9 with `NativeHDROn12=0`. Both showed normal colours.
 
 **Earlier 4K tests.** The [previous water build](https://github.com/aphelion105/northlight/pull/88) passed 20 runs at 3840 × 2160 on Quality. Each of ten Windows configurations ran a ten-stop route and a fixed-camera Dalaran scene with 128 NPCs. [Crowd test matrix](https://github.com/aphelion105/northlight/pull/87) · [Dalaran measurements](https://github.com/aphelion105/northlight/blob/main/docs/investigations/dalaran-crowd128-20261214.md)
 
@@ -64,7 +72,7 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 **Linux and macOS** — Run `bash install.sh` on Linux or open **Install Northlight.command** on macOS.
 
-**Building your own client?** Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-x64-Native-Vulkan-Build-Kit.zip) with the [source-linked build guide](https://github.com/aphelion105/northlight/blob/main/docs/native-vulkan.md). For embedded water, point `NORTHLIGHT_TIDEGLASS_SHADER_DIR` at the [Tideglass directory for this build](https://github.com/aphelion105/northlight/tree/6068d5b823e4541c862dea93d28d3d8674bf8188/tideglass) so the reflection shaders match. The regular x64 Vulkan client uses the layer in the table.
+**Building your own client?** Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-x64-Native-Vulkan-Build-Kit.zip) with the [source-linked build guide](https://github.com/aphelion105/northlight/blob/main/docs/native-vulkan.md). For embedded water, point `NORTHLIGHT_TIDEGLASS_SHADER_DIR` at the [Tideglass directory for this build](https://github.com/aphelion105/northlight/tree/cb84482fe67b36b383ec222569cce64cc8dba308/tideglass) so the reflection shaders match. The regular x64 Vulkan client uses the layer in the table.
 
 ## Under the hood
 
@@ -83,8 +91,8 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 19 commits since the water update](https://github.com/aphelion105/northlight/compare/22329db4fe17fb3e9d0e61af304e643f2f3dfbba...6068d5b823e4541c862dea93d28d3d8674bf8188) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous December 17 build](https://github.com/aphelion105/northlight/compare/6068d5b823e4541c862dea93d28d3d8674bf8188...cb84482fe67b36b383ec222569cce64cc8dba308) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives come from [`6068d5b8`](https://github.com/aphelion105/northlight/commit/6068d5b823e4541c862dea93d28d3d8674bf8188). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives come from [`cb84482f`](https://github.com/aphelion105/northlight/commit/cb84482fe67b36b383ec222569cce64cc8dba308). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.

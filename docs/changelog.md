@@ -2,9 +2,18 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 17 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) stops solar glare from shining through walls, steadies moving lights and matches water fog to the shore. We built all seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) from [`6068d5b8`](https://github.com/aphelion105/northlight/commit/6068d5b823e4541c862dea93d28d3d8674bf8188).
+The [December 17 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) fixes washed-out HDR highlights on NVIDIA with DXVK 2.7.1 and restores missing particle lights on native Direct3D 9. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`cb84482f`](https://github.com/aphelion105/northlight/commit/cb84482fe67b36b383ec222569cce64cc8dba308).
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Windows HDR, native Direct3D 9 and Vulkan skies (2026-12-17)
+
+* **DXVK 2.7.1 on NVIDIA.** Windowed HDR could turn the character and sky white even when the log reported active HDR. The Windows colour fix for DXVK 3 now also covers the bundled 2.7.1 backend. On a fresh `dxvk2` install or an existing client, set `DxvkEngineNameWorkaround=1` under `[Renderer]` in `northlight-renderer.ini` and restart WoW. An explicit `0` keeps it off. [How to check the fix](../renderer/docs/dxvk3-engine-name-test.md)
+* **Particle lighting.** Native D3D9 can now use the portions of vertex and index buffers that the game has already uploaded. This restores lights that went missing when Northlight had only part of a buffer. It adds no GPU readback for particle lights.
+* **Depth without RESZ.** On drivers that support INTZ but lack RESZ, Northlight can read depth directly at 1×. The release check now verifies that the renderer attached the depth texture before accepting this configuration. For native D3D9 on those drivers, use `SET gxMultisample "1"` in `WTF/Config.wtf`. Native MSAA still requires RESZ.
+* **Stock x64 Vulkan.** Setting `Effects=0` now disables the **Forever** sky’s sun and moon effects too. The gameplay benchmark now includes the sky assets.
+
+[Changes since the previous December 17 build](https://github.com/aphelion105/northlight/compare/6068d5b823e4541c862dea93d28d3d8674bf8188...cb84482fe67b36b383ec222569cce64cc8dba308)
 
 ### Sunlight, moving lights and water fog (2026-12-17)
 
