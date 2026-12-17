@@ -417,7 +417,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 6
 
-- [ ] **7.1 Run live in-game A/B and matched 3× `x64-dxvk` vs `x64-vklayer` acceptance runs for visual sign-off** — step 11
+- [x] **7.1 Run live in-game A/B and matched 3× `x64-dxvk` vs `x64-vklayer` acceptance runs for visual sign-off** — step 11
   - *Done when* `.local/vulkan-parity/sky-ratchet-day.json`, `sky-night.json`, and `sky-aurora.json` meet the >= 98 % median FPS bar at 2560×1440, live ImGui edits and `--effects 0` are verified in-game, and the user signs off on the side-by-side screenshots.
   - *Satisfies* AC-3, AC-12
   - *Commit* `none (manual sign-off gate; receipts are gitignored under .local/vulkan-parity/)`
