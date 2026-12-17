@@ -30,6 +30,7 @@ void auroraForgetLayout(Device* dev,VkPipelineLayout layout){
     const auto found=dev->aurora.layouts.find(layout);
     if(found==dev->aurora.layouts.end())return;
     if(found->second.repaired)dev->aurora.retiredLayouts.push_back(found->second.repaired);
+    if(found->second.angular)dev->aurora.retiredLayouts.push_back(found->second.angular);
     dev->aurora.layouts.erase(found);
 }
 
@@ -117,6 +118,74 @@ void auroraPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCrea
             if(auroraCaptureEnabled)logf("AURORA repaired pipeline=%llx status=%d",hid(original),int(repaired));
         }
     }
+    if(dev->aurora.geometryShader&&info.pRasterizationState&&auroraAngularInit(dev)&&
+       fragmentModule(dev->aurora.angularGeom,aurora_angular_geom_spv,sizeof aurora_angular_geom_spv)&&
+       fragmentModule(dev->aurora.angularFragment,AuroraAngularStock_frag_spv,sizeof AuroraAngularStock_frag_spv)){
+        {
+            std::lock_guard<std::mutex> guard(objectLock);
+            auto& current=dev->aurora.layouts.at(info.layout);
+            if(!current.angular){
+                const VkDescriptorSetLayout sets[]={current.sets[0],current.sets[1],current.sets[2],current.sets[3],dev->aurora.angular.setLayout};
+                const VkPushConstantRange range{nlvk::aurora::stages,0,nlvk::aurora::pushBytes};
+                VkPipelineLayoutCreateInfo extended{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                extended.flags=current.flags;extended.setLayoutCount=uint32_t(std::size(sets));extended.pSetLayouts=sets;
+                extended.pushConstantRangeCount=1;extended.pPushConstantRanges=&range;
+                dev->CreatePipelineLayout(dev->handle,&extended,nullptr,&current.angular);
+            }
+            result.angularLayout=current.angular;
+        }
+        if(result.angularLayout){
+            VkPipelineShaderStageCreateInfo geomStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+            geomStage.stage=VK_SHADER_STAGE_GEOMETRY_BIT;geomStage.module=dev->aurora.angularGeom;geomStage.pName="main";
+            VkPipelineShaderStageCreateInfo fragStage=info.pStages[fragment];
+            fragStage.module=dev->aurora.angularFragment;
+            VkPipelineShaderStageCreateInfo angularStages[3]={info.pStages[1-fragment],geomStage,fragStage};
+            VkPipelineDepthStencilStateCreateInfo noDepth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+            VkPipelineRasterizationStateCreateInfo raster=*info.pRasterizationState;
+            raster.cullMode=VK_CULL_MODE_NONE;raster.depthClampEnable=VK_FALSE;
+            VkPipelineColorBlendAttachmentState add{};
+            add.blendEnable=VK_TRUE;
+            add.srcColorBlendFactor=VK_BLEND_FACTOR_ONE;add.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;add.colorBlendOp=VK_BLEND_OP_ADD;
+            add.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;add.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;add.alphaBlendOp=VK_BLEND_OP_ADD;
+            add.colorWriteMask=0xf;
+            VkPipelineColorBlendStateCreateInfo addBlend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+            addBlend.attachmentCount=1;addBlend.pAttachments=&add;
+            std::vector<VkDynamicState> dynStates;
+            bool hasVp=false,hasSc=false;
+            if(info.pDynamicState&&info.pDynamicState->pDynamicStates){
+                for(uint32_t i=0;i<info.pDynamicState->dynamicStateCount;++i){
+                    const auto ds=info.pDynamicState->pDynamicStates[i];
+                    if(ds==VK_DYNAMIC_STATE_VIEWPORT)hasVp=true;
+                    if(ds==VK_DYNAMIC_STATE_SCISSOR)hasSc=true;
+                    dynStates.push_back(ds);
+                }
+            }
+            if(!hasVp)dynStates.push_back(VK_DYNAMIC_STATE_VIEWPORT);
+            if(!hasSc)dynStates.push_back(VK_DYNAMIC_STATE_SCISSOR);
+            VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+            dyn.dynamicStateCount=uint32_t(dynStates.size());dyn.pDynamicStates=dynStates.data();
+            VkPipelineViewportStateCreateInfo vpState{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+            vpState.viewportCount=1;vpState.scissorCount=1;
+            auto angularVariant=info;
+            angularVariant.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+            angularVariant.basePipelineHandle=VK_NULL_HANDLE;angularVariant.basePipelineIndex=-1;
+            angularVariant.stageCount=3;angularVariant.pStages=angularStages;
+            angularVariant.pViewportState=&vpState;
+            angularVariant.pRasterizationState=&raster;
+            angularVariant.pDepthStencilState=&noDepth;
+            angularVariant.pColorBlendState=&addBlend;
+            angularVariant.pDynamicState=&dyn;
+            angularVariant.layout=result.angularLayout;
+            angularVariant.renderPass=dev->aurora.angular.renderPass;
+            angularVariant.subpass=0;
+            dev->createNorthlightPipeline(angularVariant,&result.angularStyled);
+            if(auroraMask(dev)&&fragmentModule(dev->aurora.angularRepairedFragment,AuroraAngularRepaired_frag_spv,sizeof AuroraAngularRepaired_frag_spv)){
+                auroraAngularBindMask(dev);
+                angularStages[2].module=dev->aurora.angularRepairedFragment;
+                dev->createNorthlightPipeline(angularVariant,&result.angularRepaired);
+            }
+        }
+    }
     std::lock_guard<std::mutex> guard(objectLock);
     dev->aurora.variants[original]=result;
 }
@@ -133,6 +202,8 @@ void auroraForgetPipeline(Device* dev,VkPipeline pipeline){
     }
     if(variant.styled)dev->DestroyPipeline(dev->handle,variant.styled,nullptr);
     if(variant.repaired)dev->DestroyPipeline(dev->handle,variant.repaired,nullptr);
+    if(variant.angularStyled)dev->DestroyPipeline(dev->handle,variant.angularStyled,nullptr);
+    if(variant.angularRepaired)dev->DestroyPipeline(dev->handle,variant.angularRepaired,nullptr);
 }
 
 void auroraImage(Device* dev,VkImage image,const VkImageCreateInfo& info){
@@ -357,6 +428,8 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
         result.original=variant->second.original;result.originalLayout=layout;
         result.styled=repair?variant->second.repaired:variant->second.styled;
         result.styledLayout=repair?variant->second.repairedLayout:layout;
+        result.angular=repair?variant->second.angularRepaired:variant->second.angularStyled;
+        result.angularLayout=variant->second.angularLayout;
         if(repair)result.mask=dev->aurora.mask.descriptor;
         result.previous=current.nativePush;
         std::copy_n(dev->aurora.style,4,result.push.style);
@@ -383,6 +456,12 @@ template<class Submit>
 void auroraIndirectCount(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,
                          const nlvk::aurora::Indirect& args,const Submit& original){
     if(const auto styled=auroraDraw(dev,cb,args);styled.styled){
+        if(styled.angular){
+            if(auto* replay=replayOf(cb)){
+                replay->aurora.angularDraw=styled;replay->aurora.angularCall=args;
+                replay->aurora.angularStateEnd=replay->ops.size();
+            }
+        }
         if(styled.mask){
             auto* replay=replayOf(cb);
             replay->aurora.late=styled;replay->aurora.lateCall=args;

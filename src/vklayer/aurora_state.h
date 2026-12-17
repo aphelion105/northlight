@@ -1,6 +1,9 @@
 #pragma once
 
+#include "../sky/aurora_source.h"
 #include <array>
+#include <memory>
+#include <string>
 
 namespace nlvk::aurora {
 // Authored ribbon and mask materials at the full BC3 32×16 mip.
@@ -48,11 +51,15 @@ struct Layout {
     std::array<VkDescriptorSetLayout,4> sets{};
     VkPipelineLayoutCreateFlags flags=0;
     VkPipelineLayout repaired{};
+    VkPipelineLayout angular{};
 };
-struct Variant {VkPipeline original{},styled{},repaired{};VkPipelineLayout layout{},repairedLayout{};};
+struct Variant {
+    VkPipeline original{},styled{},repaired{},angularStyled{},angularRepaired{};
+    VkPipelineLayout layout{},repairedLayout{},angularLayout{};
+};
 struct Draw {
-    VkPipeline original{},styled{};
-    VkPipelineLayout originalLayout{},styledLayout{};
+    VkPipeline original{},styled{},angular{};
+    VkPipelineLayout originalLayout{},styledLayout{},angularLayout{};
     VkDescriptorSet mask{};
     Push push;
     std::array<uint8_t,pushBytes> previous{};
@@ -67,6 +74,9 @@ struct Recording {
     Draw late;
     Indirect lateCall;
     size_t lateStateEnd=0;
+    Draw angularDraw;
+    Indirect angularCall;
+    size_t angularStateEnd=0;
 };
 
 struct Texture {uint32_t mip=0;unsigned material=0;uint64_t proofHash=0;};
@@ -113,12 +123,35 @@ struct Mask {
     std::array<VkBufferImageCopy,10> mips{};
     bool tried=false;
 };
+struct AngularCapture {
+    static constexpr uint32_t Size=32;
+    VkRenderPass renderPass{};
+    VkDescriptorSetLayout setLayout{};
+    VkDescriptorPool pool{};
+    VkDescriptorSet descriptor{};
+    VkBuffer cameraBuffer{};
+    VkDeviceMemory cameraMemory{};
+    void* cameraMapped=nullptr;
+    VkImage image{};
+    VkDeviceMemory memory{};
+    VkImageView view{};
+    VkFramebuffer framebuffer{};
+    VkBuffer staging{};
+    VkDeviceMemory stagingMemory{};
+    void* stagingMapped=nullptr;
+    VkFence done{};
+    VkCommandBuffer recordedCb{};
+    VkCommandPool recordedPool{};
+    bool pending=false,maskBound=false,logged=false;
+    uint64_t nextCaptureMs=0,selection=1,revision=0;
+    std::string map;
+};
 struct State {
     std::unordered_map<VkShaderModule,uint64_t> shaders;
     std::unordered_map<VkPipelineLayout,Layout> layouts;
     std::vector<VkPipelineLayout> retiredLayouts;
     std::unordered_map<VkPipeline,Variant> variants;
-    VkShaderModule fragment{},repairedFragment{};
+    VkShaderModule fragment{},repairedFragment{},angularGeom{},angularFragment{},angularRepairedFragment{};
     std::mutex pipelineLock;
     std::unordered_map<VkImage,Texture> images;
     std::unordered_map<VkImage,ImageShape> shapes;
@@ -128,10 +161,12 @@ struct State {
     std::unordered_map<VkCommandBuffer,std::vector<Upload>> uploads;
     std::unordered_map<VkCommandBuffer,VkCommandPool> commandPools;
     float style[4]{};
-    bool enabled=false,readyLogged=false;
+    bool enabled=false,readyLogged=false,geometryShader=false;
     unsigned probeDraws=0,probeUploads=0;
     Readback read;
     Mask mask;
+    AngularCapture angular;
+    std::shared_ptr<const NorthlightAuroraSource::Snapshot> giSource;
     std::atomic<bool> maskResident{false};
     bool maskSupported=false;
 };

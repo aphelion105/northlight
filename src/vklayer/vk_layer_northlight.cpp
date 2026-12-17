@@ -67,6 +67,9 @@
 #include "aurora_state.h"
 #include "AuroraStock_frag.h"
 #include "AuroraRepaired_frag.h"
+#include "AuroraAngularStock_frag.h"
+#include "AuroraAngularRepaired_frag.h"
+#include "aurora_angular_geom.h"
 #include "../sky/aurora_emission.h"
 #include "mask_water_frag.h"
 #include "world_grid_frag.h"
@@ -677,6 +680,9 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocatio
 }
 
 // ---- device ---------------------------------------------------------------------------------------
+bool auroraAngularInit(Device* dev);
+void auroraAngularBindMask(Device* dev);
+void auroraFreeAngular(Device* dev);
 #include "aurora_mask.inl"
 #include "aurora_draw.inl"
 #include "aurora_capture.inl"
@@ -794,8 +800,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     auto create=reinterpret_cast<PFN_vkCreateDevice>(nextI(inst->handle,"vkCreateDevice"));
     if(!create)return VK_ERROR_INITIALIZATION_FAILED;
     // Mask and MRT lighting pipelines use per-attachment blend/write-mask states, which requires independentBlend.
+    // Aurora 6-face angular GI capture also uses geometryShader when supported.
     VkPhysicalDeviceFeatures supported{};
-    if(inst->GetPhysicalDeviceFeatures)inst->GetPhysicalDeviceFeatures(physical,&supported);
+    auto getFeatures=inst->GetPhysicalDeviceFeatures?inst->GetPhysicalDeviceFeatures
+        :reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(nextI(inst->handle,"vkGetPhysicalDeviceFeatures"));
+    if(getFeatures)getFeatures(physical,&supported);
     const VkPhysicalDeviceFeatures2* appFeatures2=nullptr;
     bool prefixOnlyLoader=true;
     for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s;s=s->pNext){
@@ -807,6 +816,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     }
     bool independentBlend=appFeatures2?appFeatures2->features.independentBlend==VK_TRUE
                                        :(info->pEnabledFeatures&&info->pEnabledFeatures->independentBlend==VK_TRUE);
+    bool geometryShader=appFeatures2?appFeatures2->features.geometryShader==VK_TRUE
+                                     :(info->pEnabledFeatures&&info->pEnabledFeatures->geometryShader==VK_TRUE);
     const bool textureCompressionBC=appFeatures2?appFeatures2->features.textureCompressionBC==VK_TRUE
                                                  :(info->pEnabledFeatures&&info->pEnabledFeatures->textureCompressionBC==VK_TRUE);
     VkDeviceCreateInfo patchedInfo=*info;
@@ -814,24 +825,26 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     VkPhysicalDeviceFeatures2 patchedFeatures2{};
     std::vector<VkLayerDeviceCreateInfo> patchedLoaderNodes;
     const VkDeviceCreateInfo* createInfo=info;
-    if(!independentBlend&&supported.independentBlend==VK_TRUE){
+    const bool wantIndependent=!independentBlend&&supported.independentBlend==VK_TRUE;
+    const bool wantGeometry=!geometryShader&&supported.geometryShader==VK_TRUE;
+    if(wantIndependent||wantGeometry){
         if(!appFeatures2){
             if(info->pEnabledFeatures)patchedFeatures=*info->pEnabledFeatures;
-            patchedFeatures.independentBlend=VK_TRUE;
+            if(wantIndependent){patchedFeatures.independentBlend=VK_TRUE;independentBlend=true;}
+            if(wantGeometry){patchedFeatures.geometryShader=VK_TRUE;geometryShader=true;}
             patchedInfo.pEnabledFeatures=&patchedFeatures;
             createInfo=&patchedInfo;
-            independentBlend=true;
         }else if(prefixOnlyLoader){
             for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s&&s!=reinterpret_cast<const VkBaseInStructure*>(appFeatures2);s=s->pNext)
                 patchedLoaderNodes.push_back(*reinterpret_cast<const VkLayerDeviceCreateInfo*>(s));
             patchedFeatures2=*appFeatures2;
-            patchedFeatures2.features.independentBlend=VK_TRUE;
+            if(wantIndependent){patchedFeatures2.features.independentBlend=VK_TRUE;independentBlend=true;}
+            if(wantGeometry){patchedFeatures2.features.geometryShader=VK_TRUE;geometryShader=true;}
             for(size_t i=0;i<patchedLoaderNodes.size();++i)
                 patchedLoaderNodes[i].pNext=(i+1<patchedLoaderNodes.size())?static_cast<void*>(&patchedLoaderNodes[i+1]):static_cast<void*>(&patchedFeatures2);
             patchedInfo.pNext=patchedLoaderNodes.empty()?static_cast<const void*>(&patchedFeatures2):static_cast<const void*>(patchedLoaderNodes.data());
             patchedInfo.pEnabledFeatures=nullptr;
             createInfo=&patchedInfo;
-            independentBlend=true;
         }
     }
     const VkResult r=create(physical,createInfo,alloc,out);
@@ -928,6 +941,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         dev->host.magmaGraphicsQueues=graphicsQueues;
         dev->host.magmaPatternsSupported=graphicsFamilies==1&&(graphicsQueues==1||timeline)&&mipSupport&&
             (format.optimalTilingFeatures&sampledColor)==sampledColor;
+        constexpr VkFormatFeatureFlags auroraAngularFlags=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+        dev->aurora.geometryShader=geometryShader&&p.limits.maxBoundDescriptorSets>=5&&p.limits.maxFramebufferLayers>=6&&
+            (format.optimalTilingFeatures&auroraAngularFlags)==auroraAngularFlags;
     }
     for(uint32_t i=0;i<info->enabledExtensionCount;++i)logf("  device ext %s",info->ppEnabledExtensionNames[i]);
     for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s;s=s->pNext)logf("  device pNext sType=%d",int(s->sType));
@@ -3102,6 +3118,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 #include "sky_clouds.inl"
 #include "sky_textures.inl"
 #include "sky_flash.inl"
+#include "aurora_radiance.inl"
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
@@ -3418,7 +3435,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
-    if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s));
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid||
         (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
@@ -3435,6 +3451,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         cloudSeconds=std::strcmp(pose,"sky-clouds-later")==0?120.:0.;
 #endif
     const auto moonClouds=nlvk::updateLayerMoonClouds(state,s,skyFrame,cloudSeconds);
+    const auto auroraGiSource=auroraRadiancePoll(dev,state,s);
+    if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s),skyFrame,moonClouds,auroraGiSource);
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
     const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
     float nightAmbient[3]{};
@@ -3548,6 +3566,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const uint64_t skyPassIndex=dev->skyTextures.worldPasses.fetch_add(1,std::memory_order_relaxed)+1;
     const SkyLayersFrameResult skyLayersRes=drawSkyLayersAndForeverDome(dev,cb,*f,pass,state,s,skyFrame,fullSdr,skyPassIndex);
     if(s.skyParity&&equipmentLights&&fullSdr&&!s.debug)recordSkyFlash(dev,cb,pass,state,skyPassIndex);
+    if(s.skyParity&&s.gi.on&&s.aurora&&fullSdr&&!s.debug)auroraRadianceRecord(dev,cb,pass,state,s);
     CelestialBodiesResult celestialRes;
     if(celestial&&!r.broken&&!r.missing&&!skyLayersRes.preserveNative){
         celestialRes=drawCelestialBodies(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,
@@ -4047,6 +4066,7 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device,VkCommandPool pool
     if(count)spellConsumerForgetCommands(dev,pool,count,list,false);
     if(count)auroraMaskCommands(dev,pool,count,list,false);
     if(count)skyFlashForgetCommands(dev,VK_NULL_HANDLE,count,list);
+    if(count)auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,count,list);
     if(count)releaseWaterCommands(dev,pool,count,list);
 }
 
@@ -4057,6 +4077,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice device,VkCommandPool pool
     if(pool)spellConsumerForgetCommands(dev,pool,0,nullptr,false);
     if(pool)auroraMaskCommands(dev,pool,0,nullptr,false);
     if(pool)skyFlashForgetCommands(dev,pool,0,nullptr);
+    if(pool)auroraRadianceForgetCommands(dev,pool,0,nullptr);
     if(pool)releaseWaterCommands(dev,pool,0,nullptr);
 }
 
@@ -4068,6 +4089,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb,VkCommandBu
         spellConsumerForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         skyFlashForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
+        auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
         hostResetMagmaBake(dev,cb);
     }
     return result;
@@ -4081,6 +4103,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device,VkCommandPool po
         spellConsumerForgetCommands(dev,pool,0,nullptr,true);
         auroraMaskCommands(dev,pool,0,nullptr,true);
         skyFlashForgetCommands(dev,pool,0,nullptr);
+        auroraRadianceForgetCommands(dev,pool,0,nullptr);
         if(dev->host.magmaBakeTracked.load(std::memory_order_relaxed)||dev->host.magmaQueueSyncUsed.load(std::memory_order_relaxed)){
             std::vector<VkCommandBuffer> owners;
             {
@@ -4117,6 +4140,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
     if(result==VK_SUCCESS&&!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)){
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         skyFlashForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
+        auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
         hostResetStaticMirrorPins(dev,cb);
         hostResetMagmaBake(dev,cb);
     }
@@ -4862,6 +4886,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         const auto result=dev->QueueSubmit(queue,count,submits,fence);
         terrainAutoSubmitResult(dev,activated,result);
         skyFlashOnSubmit(dev,queue,hasCommand,result);
+        auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
     return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
@@ -4887,6 +4912,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         const auto result=next(queue,count,submits,fence);
         terrainAutoSubmitResult(dev,activated,result);
         skyFlashOnSubmit(dev,queue,hasCommand,result);
+        auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
     return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});

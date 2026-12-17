@@ -6,7 +6,9 @@ layout(location = 11) flat in uint vDrawIndex;
 layout(set = 2, binding = 0) uniform sampler2D bindlessTextures[];
 #ifdef AURORA_REPAIRED_MASK
 layout(set = 4, binding = 0) uniform sampler2D authoredMask;
+#ifndef AURORA_ANGULAR_LINEAR
 layout(depth_less) out float gl_FragDepth;
+#endif
 #endif
 struct PerDrawData {
     mat4 xform;

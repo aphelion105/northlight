@@ -16,14 +16,22 @@ void auroraFreeDevice(Device* dev){
     for(auto& variant:dev->aurora.variants){
         if(variant.second.styled)dev->DestroyPipeline(dev->handle,variant.second.styled,nullptr);
         if(variant.second.repaired)dev->DestroyPipeline(dev->handle,variant.second.repaired,nullptr);
+        if(variant.second.angularStyled)dev->DestroyPipeline(dev->handle,variant.second.angularStyled,nullptr);
+        if(variant.second.angularRepaired)dev->DestroyPipeline(dev->handle,variant.second.angularRepaired,nullptr);
     }
-    for(auto& layout:dev->aurora.layouts)
+    for(auto& layout:dev->aurora.layouts){
         if(layout.second.repaired)dev->DestroyPipelineLayout(dev->handle,layout.second.repaired,nullptr);
+        if(layout.second.angular)dev->DestroyPipelineLayout(dev->handle,layout.second.angular,nullptr);
+    }
     for(VkPipelineLayout layout:dev->aurora.retiredLayouts)
         if(layout)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
     dev->aurora.retiredLayouts.clear();
     if(dev->aurora.fragment)dev->DestroyShaderModule(dev->handle,dev->aurora.fragment,nullptr);
     if(dev->aurora.repairedFragment)dev->DestroyShaderModule(dev->handle,dev->aurora.repairedFragment,nullptr);
+    if(dev->aurora.angularGeom)dev->DestroyShaderModule(dev->handle,dev->aurora.angularGeom,nullptr);
+    if(dev->aurora.angularFragment)dev->DestroyShaderModule(dev->handle,dev->aurora.angularFragment,nullptr);
+    if(dev->aurora.angularRepairedFragment)dev->DestroyShaderModule(dev->handle,dev->aurora.angularRepairedFragment,nullptr);
+    auroraFreeAngular(dev);
     auroraFreeMask(dev);
 }
 

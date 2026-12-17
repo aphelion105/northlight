@@ -11,6 +11,7 @@
 #include "sky_state.h"
 #include "sky_textures.h"
 #include "../src/sky/native_sky_flash_sample.h"
+#include "../src/sky/aurora_angular_integrate.h"
 #include "probe_centre.h"
 #include "probe_request.h"
 #include "world_dynamic_probes.h"
@@ -1506,6 +1507,97 @@ static void skyFlashSample(){
     CHECK(nearly(s.position[0],lobeX,1e-5f)&&nearly(s.position[1],expectedY,1e-5f));
 }
 
+static void auroraAngularAndProbeGi(){
+    using namespace NorthlightAuroraAngular;
+    // IEEE-754 half-to-float conversion checks.
+    CHECK(halfToFloat(0x0000u)==0.f);
+    CHECK(nearly(halfToFloat(0x3c00u),1.f,1e-6f));
+    CHECK(nearly(halfToFloat(0x3800u),0.5f,1e-6f));
+    CHECK(nearly(halfToFloat(0x4000u),2.f,1e-6f));
+    CHECK(nearly(halfToFloat(0xbc00u),-1.f,1e-6f));
+    CHECK(std::isnan(halfToFloat(0x7e00u)));
+    CHECK(std::isinf(halfToFloat(0x7c00u)));
+
+    constexpr unsigned N=8;
+    std::vector<std::uint16_t> cube(6*N*N*4u,0);
+    const std::uint16_t* faces[6];
+    for(unsigned f=0;f<6;++f)faces[f]=cube.data()+f*N*N*4u;
+    NorthlightAuroraSource::Snapshot snap;
+    // Black faces and invalid arguments return false.
+    CHECK(!integrateFaces(faces,N,N*8u,1,1,snap));
+    CHECK(!integrateFaces(nullptr,N,N*8u,1,1,snap));
+    CHECK(!integrateFaces(faces,0,N*8u,1,1,snap));
+    CHECK(!integrateFaces(faces,N,N*4u,1,1,snap));
+
+    // Constant radiance {0.5, 1.0, 0.25} across all 6 faces reproduces uniform sector radiance.
+    const std::uint16_t hHalf=0x3800u,hOne=0x3c00u,hQuarter=0x3400u;
+    for(size_t i=0;i<6*N*N;++i){
+        cube[i*4+0]=hHalf;cube[i*4+1]=hOne;cube[i*4+2]=hQuarter;cube[i*4+3]=hOne;
+    }
+    CHECK(integrateFaces(faces,N,N*8u,7,3,snap));
+    CHECK(snap.complete&&snap.selection==7&&snap.revision==3);
+    for(unsigned s=0;s<NorthlightAuroraSource::SectorCount;++s){
+        CHECK(nearly(snap.radiance[s][0],0.5f,1e-4f)&&
+              nearly(snap.radiance[s][1],1.0f,1e-4f)&&
+              nearly(snap.radiance[s][2],0.25f,1e-4f));
+    }
+
+    // Single bright zenith face (+Z = face 4) illuminates upper height ring, leaves horizon ring dark.
+    std::fill(cube.begin(),cube.end(),0);
+    for(unsigned i=0;i<N*N;++i){
+        const size_t idx=(4*N*N+i)*4u;
+        cube[idx+0]=0;cube[idx+1]=0x4000u;cube[idx+2]=0;cube[idx+3]=hOne; // G=2.0
+    }
+    CHECK(integrateFaces(faces,N,N*8u,9,4,snap));
+    const int zenithSector=NorthlightAuroraSource::sector(0.f,0.f,1.f);
+    CHECK(zenithSector>=0&&nearly(snap.radiance[unsigned(zenithSector)][1],2.f,1e-3f));
+    const int horizonSector=NorthlightAuroraSource::sector(1.f,0.f,0.05f);
+    CHECK(horizonSector>=0&&snap.radiance[unsigned(horizonSector)][1]<1e-5f);
+
+    // ProbeRequest::sameLighting and deferAnimatedAuroraAfter.
+    CHECK(NorthlightGI::configureProbeLayout(NorthlightGI::probeLayoutFor(10)));
+    nlvk::ProbeRequest base;
+    base.map="Northrend";
+    base.sunDirection={0.f,0.f,1.f};base.sunIrradiance={1.f,1.f,1.f};
+    base.moonDirection={0.f,1.f,0.5f};base.moonIrradiance={0.1f,0.15f,0.25f};
+    base.sky={0.1f,0.2f,0.3f};
+    nlvk::ProbeRequest next=base;
+    CHECK(next.sameLighting(base));
+    next.moonIrradiance.z=0.30f;CHECK(!next.sameLighting(base)); // > 0.02
+    next.moonIrradiance.z=0.26f;CHECK(next.sameLighting(base));  // <= 0.02
+    next.moonDirection.x=0.05f;CHECK(!next.sameLighting(base));  // > 0.02
+
+    // Moon cloud invalidation: coverage toggle, >= 3 yd motion invalidates, < 3 yd stays same.
+    next=base;
+    NorthlightMoonClouds::layer(next.moonClouds.layer,0.5f,"Northrend",0.0);
+    const float sunDir[3]={0.f,0.6f,0.8f},moonDir[3]={0.f,-0.6f,0.8f};
+    NorthlightMoonClouds::sources(next.moonClouds.moon,next.moonClouds.sun,moonDir,sunDir,1.f);
+    CHECK(!next.sameLighting(base));
+    base.moonClouds=next.moonClouds;
+    CHECK(next.sameLighting(base));
+    next.moonClouds.layer[2]+=1.f/NorthlightMoonClouds::TileYards; // 1 yd < 3 yd
+    CHECK(next.sameLighting(base));
+    next.moonClouds.layer[2]+=4.f/NorthlightMoonClouds::TileYards; // 5 yd >= 3 yd
+    CHECK(!next.sameLighting(base));
+
+    // Aurora snapshot invalidation + animated refresh deferral.
+    next=base;
+    auto a1=std::make_shared<NorthlightAuroraSource::Snapshot>(snap);
+    auto a2=std::make_shared<NorthlightAuroraSource::Snapshot>(snap);
+    a2->revision=a1->revision+1;
+    auto a3=std::make_shared<NorthlightAuroraSource::Snapshot>(snap);
+    a3->selection=a1->selection+1;
+    base.aurora=a1;next.aurora=a1;
+    CHECK(next.sameLighting(base));
+    next.aurora=a2;
+    CHECK(!next.sameLighting(base));
+    CHECK(next.deferAnimatedAuroraAfter(base,true,32.f));
+    CHECK(!next.deferAnimatedAuroraAfter(base,false,32.f));
+    next.aurora=a3;
+    CHECK(!next.sameLighting(base));
+    CHECK(!next.deferAnimatedAuroraAfter(base,true,32.f));
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -1527,7 +1619,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

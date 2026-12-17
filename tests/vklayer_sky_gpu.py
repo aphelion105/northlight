@@ -304,3 +304,33 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     flash_luma = terrain_luma(flash_on_px)
     assert flash_luma > base_luma + 500, (base_luma, flash_luma)
     print('Sky parity GPU (Step 8): Sky lightning capture -> LocalFlash and missing-emission-catalog fail-closed verified')
+
+    # Step 9: Moon GI bounce at night, 2D cloud-shadow GI attenuation, and Aurora snapshot GI bounce.
+    gi_base_opts = dict(directory=fixture_dir, settings_root=sky_root, haze_scene='local-probe-gi',
+                        ao_strength=0, haze=0, worldfog=0, static_shadows=0, catalogue_lamps=0, probe_gi=1,
+                        celestialeffects=1, celestialstyle=0, rainfog=0)
+    # 9a: Night moon irradiance contributes to probe GI bounce (moon_light_strength=0 vs 2.0 at day_fraction=0.05).
+    profiles_ini.write_text('[default]\nmoon_light_strength = 0.0\n', encoding='ascii')
+    moon_gi_off, _ = run(3, day_fraction='0.05', skyclouds=0, skycloudcoverage=0, **gi_base_opts)
+    profiles_ini.write_text('[default]\nmoon_light_strength = 2.0\n', encoding='ascii')
+    moon_gi_on, _ = run(3, day_fraction='0.05', skyclouds=0, skycloudcoverage=0, **gi_base_opts)
+    assert terrain_luma(moon_gi_on) > terrain_luma(moon_gi_off) + 150, (
+        terrain_luma(moon_gi_off), terrain_luma(moon_gi_on))
+
+    # 9b: 2D cloud shadows attenuate probe GI and world lighting at SkyCloudCoverage=100 vs 0.
+    profiles_ini.write_text('[default]\n', encoding='ascii')
+    gi_clear, _ = run(3, day_fraction='0.5', skyclouds=0, skycloudcoverage=0, **gi_base_opts)
+    gi_cloudy, _ = run(3, day_fraction='0.5', skyclouds=1, skycloudcoverage=100, **gi_base_opts)
+    assert terrain_luma(gi_cloudy) < terrain_luma(gi_clear) - 200, (
+        terrain_luma(gi_clear), terrain_luma(gi_cloudy))
+
+    # 9c: Aurora angular snapshot feeds probe GI bounce and logs AURORAGI snapshot active.
+    aurora_gi_off, _ = run(3, day_fraction='0.05', skyclouds=0, skycloudcoverage=0,
+                           aurora_gi='0.0,6.0,1.0', quality={'AuroraStrength': 0}, **gi_base_opts)
+    aurora_gi_on, aurora_gi_log = run(3, day_fraction='0.05', skyclouds=0, skycloudcoverage=0,
+                                      aurora_gi='0.0,6.0,1.0', quality={'AuroraStrength': 100}, **gi_base_opts)
+    assert 'AURORAGI snapshot active' in aurora_gi_log, aurora_gi_log[-1200:]
+    green_off = sum(aurora_gi_off[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
+    green_on = sum(aurora_gi_on[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
+    assert green_on > green_off + 300, (green_off, green_on)
+    print('Sky parity GPU (Step 9): Moon GI bounce, cloud-shadow GI attenuation, and Aurora GI bounce verified')

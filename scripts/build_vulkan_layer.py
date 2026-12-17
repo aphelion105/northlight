@@ -882,15 +882,29 @@ def compile_aurora(tool, generated):
          'uint material = auroraMaterial();\n'
          '#ifdef AURORA_REPAIRED_MASK\n'
          '    if (material != 7u) discard;\n'
+         '#ifndef AURORA_ANGULAR_LINEAR\n'
          '    gl_FragDepth = 0.995;\n'
+         '#endif\n'
          '#endif\n'
          '    vec4 light = sampleRibbon(0u, lightUv.xy, ribbon);'),
         ('texture(mask, maskUv.xy)', 'sampleAuroraMask(maskUv.xy, mask, material)'),
         ('if (regs.misc.x > 0.0 && alpha < regs.misc.x) discard;',
          'float alphaRef = nativePixelRow(16u).x;\n    if (alphaRef > 0.0 && alpha < alphaRef) discard;'),
         ('regs.p[2].rgb', 'nativePixelRow(2u).rgb'),
-        ('vec4 style = regs.p[12];', 'if (material == 0u) { colour = vec4(native, alpha); return; }\n'
+        ('vec4 style = regs.p[12];',
+         '#ifdef AURORA_ANGULAR_LINEAR\n'
+         '    if (material == 0u) discard;\n'
+         '#else\n'
+         '    if (material == 0u) { colour = vec4(native, alpha); return; }\n'
+         '#endif\n'
          '    vec4 style = transfer.style;'),
+        ('colour = vec4(encodeSrgb(radiance), clamp(alpha, 0.0, 1.0));',
+         '#ifdef AURORA_ANGULAR_LINEAR\n'
+         '    float outAlpha = clamp(alpha, 0.0, 1.0);\n'
+         '    colour = vec4(radiance * outAlpha, outAlpha);\n'
+         '#else\n'
+         '    colour = vec4(encodeSrgb(radiance), clamp(alpha, 0.0, 1.0));\n'
+         '#endif'),
     )
     for before, after in adapters:
         if source.count(before) != 1:
@@ -901,13 +915,25 @@ def compile_aurora(tool, generated):
         raise SystemExit('Aurora.frag: expected the native HDR branch')
     path = generated / 'AuroraStock.frag'
     path.write_text(source, encoding='utf-8')
-    for name, options in (('AuroraStock', []), ('AuroraRepaired', ['-DAURORA_REPAIRED_MASK=1'])):
+    for name, options in (
+        ('AuroraStock', []),
+        ('AuroraRepaired', ['-DAURORA_REPAIRED_MASK=1']),
+        ('AuroraAngularStock', ['-DAURORA_ANGULAR_LINEAR=1']),
+        ('AuroraAngularRepaired', ['-DAURORA_REPAIRED_MASK=1', '-DAURORA_ANGULAR_LINEAR=1']),
+    ):
         _submit_shader(
             _run_glslang,
             [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *options,
              '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
             name,
         )
+    geom = northlight_paths.SRC / 'vklayer/aurora_angular.geom'
+    _submit_shader(
+        _run_glslang,
+        [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val',
+         '--vn', 'aurora_angular_geom_spv', '-o', str(generated / 'aurora_angular_geom.h'), str(geom)],
+        'aurora_angular.geom',
+    )
 
 
 def compile_sky_clouds(tool, generated):

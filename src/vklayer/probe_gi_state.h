@@ -47,6 +47,7 @@ struct ProbeGi {
     Request submitted;
     bool haveSubmitted=false,logged=false,faded=false;
     std::atomic<bool> stopFlag{false};   // read by the solver's geometry admission
+    std::atomic<bool> solving{false};    // true while solver thread is running solve()
     std::atomic<unsigned> solved{0};
 
     // The atlas textures (render thread only). Each is device-local, filled from its own host-visible staging buffer.

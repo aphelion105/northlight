@@ -98,6 +98,9 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
 
     Lighting light;
     light.sunDirection=r.sunDirection;light.sunIrradiance=r.sunIrradiance;light.skyRadiance=r.sky;light.maxBounces=r.bounces;
+    light.additionalDirections.push_back({r.moonDirection,r.moonIrradiance});
+    light.moonClouds=r.moonClouds;
+    light.aurora=r.aurora;
     // As D3D9: every cache light within 520 yards of the geometry centre that does not need the native client, diffuse x pi.
     std::vector<NorthlightLocalLights::Light> raw;
     const float eye[]={r.geometryCentre.x,r.geometryCentre.y,r.geometryCentre.z};
@@ -201,8 +204,10 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
             request=gi->request;gi->pending=false;
         }
         bool ok=false;
+        gi->solving.store(true,std::memory_order_relaxed);
         try{ok=solve(*gi,worker,request,*stop);}
         catch(const std::exception& error){logf("LOCALPROBEGI solve failed: %s",error.what());}
+        gi->solving.store(false,std::memory_order_relaxed);
         if(ok)continue;
         // Geometry unavailable (not streamed to the world cache yet): retry in 3 s unless a newer request arrives.
         std::unique_lock<std::mutex> lock(gi->mutex);
@@ -213,7 +218,10 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
 }   // namespace probegi
 
 // Render thread: configure the process-wide probe layout once, then request a solve whenever the window, lighting or crop moved.
-void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float sunScale,const std::vector<NorthlightGI::Vec3>& actors){
+void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float sunScale,
+                    const std::vector<NorthlightGI::Vec3>& actors,const nlvk::SkyFrame& skyFrame,
+                    const NorthlightMoonClouds::Field& moonClouds,
+                    const std::shared_ptr<const NorthlightAuroraSource::Snapshot>& aurora){
     using namespace probegi;
     auto& gi=dev->probeGi;
     if(!NorthlightLocalLights::safeMap(state.map))return;
@@ -229,11 +237,23 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
                                                  state.handedness(),settings.gi.ahead);
     request.centre=V(centre.x,centre.y,centre.z);
     request.geometryCentre=request.camera;
-    request.sunDirection=V(state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]);
-    // The sun term follows the celestial weight (Overrides): none below the horizon or when the weight is 0.
-    const bool sun=state.lightDirection[2]>0.f&&sunScale>0.f;
-    request.sunIrradiance=sun?V(state.direct[0],state.direct[1],state.direct[2])*(Pi*sunScale):V();
-    request.sky=V(state.ambient[0],state.ambient[1],state.ambient[2]);
+    if(settings.skyParity&&skyFrame.valid){
+        request.sunDirection=V(skyFrame.sourceDirections[0][0],skyFrame.sourceDirections[0][1],skyFrame.sourceDirections[0][2]);
+        request.sunIrradiance=skyFrame.sourceActive[0]
+            ?V(skyFrame.sourceColors[0][0],skyFrame.sourceColors[0][1],skyFrame.sourceColors[0][2])*(Pi*skyFrame.nativeSkyVisibility[0]):V();
+        request.moonDirection=V(skyFrame.sourceDirections[1][0],skyFrame.sourceDirections[1][1],skyFrame.sourceDirections[1][2]);
+        request.moonIrradiance=skyFrame.sourceActive[1]
+            ?V(skyFrame.sourceColors[1][0],skyFrame.sourceColors[1][1],skyFrame.sourceColors[1][2])*(Pi*skyFrame.nativeSkyVisibility[1]):V();
+        request.sky=V(skyFrame.renderAmbient[0],skyFrame.renderAmbient[1],skyFrame.renderAmbient[2]);
+        request.moonClouds=moonClouds;
+        if(settings.aurora&&aurora)request.aurora=aurora;
+    }else{
+        request.sunDirection=V(state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]);
+        // The sun term follows the celestial weight (Overrides): none below the horizon or when the weight is 0.
+        const bool sun=state.lightDirection[2]>0.f&&sunScale>0.f;
+        request.sunIrradiance=sun?V(state.direct[0],state.direct[1],state.direct[2])*(Pi*sunScale):V();
+        request.sky=V(state.ambient[0],state.ambient[1],state.ambient[2]);
+    }
     request.rays=settings.gi.rays;request.bounces=settings.gi.bounces;request.fast=settings.gi.fastBvh;
     request.threads=std::max(1u,settings.gi.threads);
     request.radius=288.f*float(std::clamp(settings.gi.chunkRadius,1u,3u));
@@ -243,7 +263,14 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
         const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
         gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
     }
+    const bool solveInFlight=gi.pending||gi.solving.load(std::memory_order_relaxed);
+    if(gi.haveSubmitted&&solveInFlight&&request.map==gi.submitted.map&&
+       !nlvk::ProbeRequest::moonCloudsModeChanged(request.moonClouds,gi.submitted.moonClouds)&&
+       nlvk::ProbeRequest::moonCloudsMoved(request.moonClouds,gi.submitted.moonClouds)){
+        request.moonClouds=gi.submitted.moonClouds;
+    }
     if(gi.haveSubmitted&&request.redundantAfter(gi.submitted,GeometryReuse))return;
+    if(gi.haveSubmitted&&request.deferAnimatedAuroraAfter(gi.submitted,solveInFlight,GeometryReuse))return;
     gi.submitted=request;gi.haveSubmitted=true;
     gi.request=request;gi.pending=true;
     gi.wake.notify_one();

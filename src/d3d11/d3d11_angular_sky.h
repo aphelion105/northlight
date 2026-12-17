@@ -3,10 +3,10 @@
 #include "SkyAngularProject.h"
 #include "SkyAngularFaces.h"
 #include "SkyAngularRadiance.h"
+#include "aurora_angular_integrate.h"
 #include "aurora_asset_data.h"
 #include "aurora_emission.h"
 #include "particle_lights.h"
-#include <DirectXPackedVector.h>
 
 namespace nl11 {
 struct AngularSky {
@@ -59,39 +59,22 @@ struct AngularSky {
             SUCCEEDED(dev->CreatePixelShader(bytes_SkyAngularRadiance,sizeof bytes_SkyAngularRadiance,nullptr,&radiance));
     }
     static std::array<float,3> direction(unsigned face,float u,float v) {
-        std::array<float,3> d=face==0?std::array<float,3>{1,v,-u}:face==1?std::array<float,3>{-1,v,u}:
-            face==2?std::array<float,3>{u,1,-v}:face==3?std::array<float,3>{u,-1,v}:
-            face==4?std::array<float,3>{u,v,1}:std::array<float,3>{-u,v,-1};
-        const float inv=1/std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);for(auto &c:d)c*=inv;return d;
+        return NorthlightAuroraAngular::direction(face,u,v);
     }
     bool read(ID3D11DeviceContext *ctx,Group &group,bool wait) {
-        auto value=std::make_shared<NorthlightAuroraSource::Snapshot>();
-        double weights[NorthlightAuroraSource::SectorCount]{};
+        NorthlightAuroraAngular::Accumulator acc;
         NorthlightParticleLights::Sample flash;
         const UINT n=group.image.size;
         for(unsigned face=0;face<6;++face) {
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(ctx->Map(group.staging.Get(),face,D3D11_MAP_READ,wait?0:D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped))) return false;
-            for(UINT y=0;y<n;++y) for(UINT x=0;x<n;++x) {
-                const float u=2*(x+.5f)/n-1,v=1-2*(y+.5f)/n;
-                const auto d=direction(face,u,v);const int sector=NorthlightAuroraSource::sector(d[0],d[1],d[2]);
-                if(sector<0)continue;
-                const auto *pixel=reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(mapped.pData)+y*mapped.RowPitch)+x*4;
-                float rgb[3];for(unsigned c=0;c<3;++c)rgb[c]=std::max(0.f,DirectX::PackedVector::XMConvertHalfToFloat(pixel[c]));
-                const float weight=std::pow(1+u*u+v*v,-1.5f);weights[sector]+=weight;
-                for(unsigned c=0;c<3;++c)value->radiance[sector][c]+=rgb[c]*weight;
-                const float peak=std::max({rgb[0],rgb[1],rgb[2]});
-                if(peak>flash.brightest) {flash.brightest=std::min(16.f,peak);std::copy(d.begin(),d.end(),flash.position);for(unsigned c=0;c<3;++c)flash.rgb[c]=std::min(16.f,rgb[c]);}
-            }
+            acc.addFace(face,static_cast<const uint16_t*>(mapped.pData),n,mapped.RowPitch,group.family==2?&flash:nullptr);
             ctx->Unmap(group.staging.Get(),face);
         }
         if(group.family==2) {flashes.observeSky(flash);return true;}
-        for(unsigned i=0;i<NorthlightAuroraSource::SectorCount;++i) if(weights[i]>0)
-            for(auto &c:value->radiance[i])c/=float(weights[i]);
-        float peak=0;for(const auto &sector:value->radiance)for(float c:sector)peak=std::max(peak,c);
-        if(peak<=1e-9f) {group.source.reset();return true;}
-        value->selection=selection;value->revision=++revision;value->complete=true;
-        if(!NorthlightAuroraSource::valid(*value))return false;
+        auto value=std::make_shared<NorthlightAuroraSource::Snapshot>();
+        if(!acc.finalize(selection,revision+1,*value)) {group.source.reset();return true;}
+        ++revision;
         group.source=std::move(value);group.sampled=now;return true;
     }
     void begin(ID3D11DeviceContext *ctx,const char *currentMap) {
