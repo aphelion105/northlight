@@ -1210,12 +1210,13 @@ static void skyFrameState(){
     // applySharedQuality gates skyParity on Family::Sky and Effects!=0.
     NorthlightQuality::Settings q;
     AoSettings s;
+    q.celestialEffects=1;q.celestialStyle=1;
     applySharedQuality(s,q,SharedWater{},Evidence{});
-    CHECK(!s.skyParity);
+    CHECK(!s.skyParity&&!s.celestialEffects&&!s.foreverCelestial);
     const Evidence skyEv{1u<<unsigned(Family::Sky)};
     applySharedQuality(s,q,SharedWater{},skyEv);
-    CHECK(s.skyParity);
-    q.effects=0;q.celestialEffects=1;q.celestialStyle=1;q.skyClouds=1;q.auroraStrength=100;q.horizonHaze=80;q.nightBrightness=80;
+    CHECK(s.skyParity&&s.celestialEffects&&s.foreverCelestial);
+    q.effects=0;q.skyClouds=1;q.auroraStrength=100;q.horizonHaze=80;q.nightBrightness=80;
     applySharedQuality(s,q,SharedWater{},skyEv);
     CHECK(!s.skyParity&&!s.celestialEffects&&!s.foreverCelestial&&!s.skyClouds&&s.aurora==0&&s.haze==0&&s.nightBrightness==0);
     CHECK(!gatedExtras(q,skyEv).regionalAppearance);

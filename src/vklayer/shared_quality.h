@@ -82,7 +82,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.skyCloudCoverage=q.skyCloudCoverage;
     s.skyCloudVolume=s.skyClouds;
     s.celestialEffects=on(Family::Sky)&&q.celestialEffects;
-    s.foreverCelestial=active&&NorthlightQuality::foreverCelestial(q);
+    s.foreverCelestial=on(Family::Sky)&&NorthlightQuality::foreverCelestial(q);
     s.aurora=on(Family::Sky)?q.auroraStrength:0;
     // Gated: Shadows
     const bool shadows=on(Family::Shadows);

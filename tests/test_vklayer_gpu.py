@@ -1058,8 +1058,8 @@ def fog_frame(pose='level', enabled=1, **options):
 
 # Use the actual 0..0.94 geometry viewport and the separate horizon viewport.
 # This also exercises profile selection and the exclusion of conventional haze.
-ridge, ridge_log = fog_frame('night-ridge', quality={'CelestialEffects': 1, 'CelestialStyle': 1})
-control, _ = fog_frame('night-ridge', quality={'CelestialEffects': 1, 'CelestialStyle': 0})
+ridge, ridge_log = fog_frame('night-ridge', celestialeffects=1, celestialstyle=1)
+control, _ = fog_frame('night-ridge', celestialeffects=1, celestialstyle=0)
 assert 'WORLDFOG active' in ridge_log and 'HORIZONHAZE active' not in ridge_log
 land, seam, mountain, rim = (ridge[H // 2][i * W // 8] for i in (1, 3, 5, 7))
 assert land == seam and land[1] + 8 < mountain[1] and rim[1] > land[1], (land, seam, mountain, rim)
