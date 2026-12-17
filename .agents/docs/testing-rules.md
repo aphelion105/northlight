@@ -8,6 +8,8 @@ Suites for `python scripts/run_tests.py`:
 - `--list`: inspect a selection without starting tools
 - `--strict`: everything must PASS for success
 
+`python scripts/run_tests.py test_name.py`: run single test by name
+
 Also run affected tests beyond these suites.
 
 After adding a test, run `python scripts/run_tests.py --update-discovery` (updates
