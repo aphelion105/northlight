@@ -4046,6 +4046,7 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device,VkCommandPool pool
     if(count)terrainAutoForgetCommands(dev,pool,count,list,false);
     if(count)spellConsumerForgetCommands(dev,pool,count,list,false);
     if(count)auroraMaskCommands(dev,pool,count,list,false);
+    if(count)skyFlashForgetCommands(dev,VK_NULL_HANDLE,count,list);
     if(count)releaseWaterCommands(dev,pool,count,list);
 }
 
@@ -4055,6 +4056,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice device,VkCommandPool pool
     if(pool)terrainAutoForgetCommands(dev,pool,0,nullptr,false);
     if(pool)spellConsumerForgetCommands(dev,pool,0,nullptr,false);
     if(pool)auroraMaskCommands(dev,pool,0,nullptr,false);
+    if(pool)skyFlashForgetCommands(dev,pool,0,nullptr);
     if(pool)releaseWaterCommands(dev,pool,0,nullptr);
 }
 
@@ -4065,6 +4067,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb,VkCommandBu
         terrainAutoForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         spellConsumerForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
+        skyFlashForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
         hostResetMagmaBake(dev,cb);
     }
     return result;
@@ -4077,6 +4080,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device,VkCommandPool po
         terrainAutoForgetCommands(dev,pool,0,nullptr,true);
         spellConsumerForgetCommands(dev,pool,0,nullptr,true);
         auroraMaskCommands(dev,pool,0,nullptr,true);
+        skyFlashForgetCommands(dev,pool,0,nullptr);
         if(dev->host.magmaBakeTracked.load(std::memory_order_relaxed)||dev->host.magmaQueueSyncUsed.load(std::memory_order_relaxed)){
             std::vector<VkCommandBuffer> owners;
             {
@@ -4112,6 +4116,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
     if(result==VK_SUCCESS){terrainAutoBegin(dev,cb,*info);spellConsumerBegin(dev,cb,*info);}
     if(result==VK_SUCCESS&&!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)){
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
+        skyFlashForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
         hostResetStaticMirrorPins(dev,cb);
         hostResetMagmaBake(dev,cb);
     }
@@ -4856,6 +4861,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
                 terrainAutoSubmit(dev,submits[i].pCommandBuffers[k],activated);
         const auto result=dev->QueueSubmit(queue,count,submits,fence);
         terrainAutoSubmitResult(dev,activated,result);
+        skyFlashOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
     return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
@@ -4880,6 +4886,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
                 terrainAutoSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer,activated);
         const auto result=next(queue,count,submits,fence);
         terrainAutoSubmitResult(dev,activated,result);
+        skyFlashOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
     return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});

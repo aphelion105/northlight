@@ -332,7 +332,9 @@ struct SkyFlashSlot {
     VkBuffer staging=VK_NULL_HANDLE;
     VkDeviceMemory stagingMemory=VK_NULL_HANDLE;
     void* mapped=nullptr;
-    VkEvent done=VK_NULL_HANDLE;
+    VkFence fence=VK_NULL_HANDLE;
+    VkCommandBuffer recordedCb=VK_NULL_HANDLE;
+    VkCommandPool recordedPool=VK_NULL_HANDLE;
     bool pending=false;
     uint64_t submittedFrame=0;
     float projection[3]{};

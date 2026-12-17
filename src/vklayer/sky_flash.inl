@@ -8,7 +8,10 @@ namespace {
 void skyFreeFlashSlot(Device* dev, SkyFlashSlot& slot) {
     const VkDevice d = dev->handle;
     if (slot.mapped) dev->UnmapMemory(d, slot.stagingMemory);
-    if (slot.done) dev->DestroyEvent(d, slot.done, nullptr);
+    if (slot.fence) {
+        if (slot.pending) dev->WaitForFences(d, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+        dev->DestroyFence(d, slot.fence, nullptr);
+    }
     if (slot.staging) dev->DestroyBuffer(d, slot.staging, nullptr);
     if (slot.stagingMemory) dev->FreeMemory(d, slot.stagingMemory, nullptr);
     if (slot.framebuffer) dev->DestroyFramebuffer(d, slot.framebuffer, nullptr);
@@ -32,7 +35,7 @@ bool skyCreateFlashSlot(Device* dev, SkyFlashSlot& slot, VkRenderPass rp) {
     ii.arrayLayers = 1;
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (dev->CreateImage(d, &ii, nullptr, &slot.image) != VK_SUCCESS) {
         skyFreeFlashSlot(dev, slot);
@@ -85,12 +88,12 @@ bool skyCreateFlashSlot(Device* dev, SkyFlashSlot& slot, VkRenderPass rp) {
     VkMemoryAllocateInfo bai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     bai.allocationSize = breq.size;
     bai.memoryTypeIndex = bmem;
-    const VkEventCreateInfo ei{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    const VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     if (bmem == ~0u ||
         dev->AllocateMemory(d, &bai, nullptr, &slot.stagingMemory) != VK_SUCCESS ||
         dev->BindBufferMemory(d, slot.staging, slot.stagingMemory, 0) != VK_SUCCESS ||
         dev->MapMemory(d, slot.stagingMemory, 0, VK_WHOLE_SIZE, 0, &slot.mapped) != VK_SUCCESS ||
-        dev->CreateEvent(d, &ei, nullptr, &slot.done) != VK_SUCCESS) {
+        dev->CreateFence(d, &fci, nullptr, &slot.fence) != VK_SUCCESS) {
         skyFreeFlashSlot(dev, slot);
         return false;
     }
@@ -103,14 +106,45 @@ void skyFlashFree(Device* dev) {
     for (auto& slot : dev->skyTextures.flashSlots) skyFreeFlashSlot(dev, slot);
 }
 
+void skyFlashForgetCommands(Device* dev, VkCommandPool pool, uint32_t count, const VkCommandBuffer* list) {
+    std::lock_guard<std::mutex> g(hostLock);
+    for (auto& slot : dev->skyTextures.flashSlots) {
+        if (slot.pending || !slot.recordedCb) continue;
+        bool match = (pool && slot.recordedPool == pool);
+        for (uint32_t i = 0; !match && i < count; ++i) {
+            if (list[i] == slot.recordedCb) match = true;
+        }
+        if (match) {
+            slot.recordedCb = VK_NULL_HANDLE;
+            slot.recordedPool = VK_NULL_HANDLE;
+        }
+    }
+}
+
+template <typename HasCommand>
+void skyFlashOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasCommand, VkResult submitResult) {
+    if (submitResult != VK_SUCCESS) return;
+    std::lock_guard<std::mutex> g(hostLock);
+    for (auto& slot : dev->skyTextures.flashSlots) {
+        if (slot.pending || !slot.recordedCb || !slot.fence) continue;
+        if (!hasCommand(slot.recordedCb)) continue;
+        slot.recordedCb = VK_NULL_HANDLE;
+        slot.recordedPool = VK_NULL_HANDLE;
+        if (dev->QueueSubmit(queue, 0, nullptr, slot.fence) == VK_SUCCESS) {
+            slot.pending = true;
+        }
+    }
+}
+
 // Polls both ping-pong 80x45 readback slots without stalling and extracts the peak flash lobe.
 // Called at the start of drawWorldEffects before catalogueLamps (does not touch dev->catalogueLamps).
 std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64_t frameNow) {
     std::lock_guard<std::mutex> g(hostLock);
     SkyFlashSlot* latest = nullptr;
     for (auto& slot : dev->skyTextures.flashSlots) {
-        if (!slot.pending || !slot.done) continue;
-        if (dev->GetEventStatus(dev->handle, slot.done) != VK_EVENT_SET) continue;
+        if (!slot.pending || !slot.fence) continue;
+        if (dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, 0) != VK_SUCCESS) continue;
+        if (dev->ResetFences(dev->handle, 1, &slot.fence) != VK_SUCCESS) continue;
         slot.pending = false;
         if (frameNow >= slot.submittedFrame && frameNow - slot.submittedFrame <= 2 &&
             (!latest || slot.submittedFrame > latest->submittedFrame)) {
@@ -139,10 +173,11 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
 }
 
 // Replays recorded ReplayMask::SkyFlash draws into an available 80x45 ping-pong slot and
-// schedules an async transfer-to-host readback with VkEvent.
+// schedules an async transfer-to-host readback synchronized by a submit-time VkFence.
 bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
                     const nlvk::FrameState& state, uint64_t frameNow) {
     bool hasFlash = false;
+    VkCommandPool cbPool = VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> g(replayLock);
         for (VkCommandBuffer sc : pass.secondaries) {
@@ -153,6 +188,10 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
                 break;
             }
         }
+        if (hasFlash) {
+            const auto pit = dev->waterCommandPools.find(cb);
+            if (pit != dev->waterCommandPools.end()) cbPool = pit->second;
+        }
     }
     if (!hasFlash) return false;
     const VkRenderPass rp = skyLayersRenderPass(dev);
@@ -162,19 +201,20 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
     {
         std::lock_guard<std::mutex> g(hostLock);
         for (auto& candidate : dev->skyTextures.flashSlots) {
-            if (!candidate.pending) {
+            if (!candidate.pending && candidate.recordedCb == VK_NULL_HANDLE) {
                 slot = &candidate;
                 break;
             }
         }
         if (!slot || !skyCreateFlashSlot(dev, *slot, rp)) return false;
+        slot->recordedCb = cb;
+        slot->recordedPool = cbPool;
     }
 
     constexpr uint32_t W = NorthlightNativeSkyFlashSample::Width;
     constexpr uint32_t H = NorthlightNativeSkyFlashSample::Height;
     {
         HostStage timing(dev, cb, "sky flash");
-        dev->CmdResetEvent(cb, slot->done, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkClearValue clear{};
         clear.color = {{0.f, 0.f, 0.f, 0.f}};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -203,26 +243,15 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
         copy.imageExtent = {W, H, 1};
         dev->CmdCopyImageToBuffer(cb, slot->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot->staging, 1, &copy);
 
-        VkImageMemoryBarrier toRead = toSrc;
-        toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        toRead.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        dev->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                0, 0, nullptr, 0, nullptr, 1, &toRead);
-
         VkMemoryBarrier hostReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         hostReady.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         hostReady.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
         dev->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                                 0, 1, &hostReady, 0, nullptr, 0, nullptr);
-        dev->CmdSetEvent(cb, slot->done, VK_PIPELINE_STAGE_TRANSFER_BIT);
     }
 
     {
         std::lock_guard<std::mutex> g(hostLock);
-        slot->pending = true;
         slot->submittedFrame = frameNow;
         slot->projection[0] = state.projection.px;
         slot->projection[1] = state.projection.py;
