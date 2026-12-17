@@ -2,9 +2,19 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 17 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) fixes washed-out HDR highlights on NVIDIA with DXVK 2.7.1 and restores missing particle lights on native Direct3D 9. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`cb84482f`](https://github.com/aphelion105/northlight/commit/cb84482fe67b36b383ec222569cce64cc8dba308).
+The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) stabilizes local lighting and rebuilds the full Northlight cache once. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`1c67f78d`](https://github.com/aphelion105/northlight/commit/1c67f78dfcc704f9fb7754fd4f8da0850e76833b).
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Local lights and a full cache refresh (2026-12-18)
+
+* **One full rebuild.** Run the new installer even if you already have 0.4.1. It regenerates terrain and models for all four continents, local lights, fog, sun and moon assets, then rebuilds and validates your selected dungeons and raids. It also regenerates the enabled art layer, including the emission catalogue. The installer keeps your settings, presets and choice of instance groups. You can leave WoW’s own cache alone.
+* **Materials and water.** D3D9 generates fresh material maps as you play. Tideglass rebuilds reflection textures on demand and the Vulkan layer starts a fresh pipeline cache. A second install with identical inputs reuses the new data.
+* **Lanterns, weapons and spells.** A swinging lantern’s glass could block its own light. Northlight now distinguishes overlapping glass from the frame, which still casts a shadow. Weapon and spell lights stay attached to their source when effects overlap. D3D9 also keeps the original particle data available for delayed draws. The animated glow on the Goldshire cart lantern can still flicker with Northlight disabled.
+* **Hidden surfaces.** D3D9 can skip work on objects confirmed to be hidden from the camera. D3D11 and Vulkan can reject covered pixels earlier in supported passes. Objects outside the view can still cast visible shadows. Frame rate depends on the scene.
+* **x64 upgrades.** The Vulkan installer refreshes an existing managed world cache. D3D11 and Native Vulkan users can run `Install.cmd "C:\Games\WoW" --cache-only` from the extracted Vulkan layer package to update the shared cache while keeping their renderer.
+
+[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...1c67f78dfcc704f9fb7754fd4f8da0850e76833b) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
 
 ### Windows HDR, native Direct3D 9 and Vulkan skies (2026-12-17)
 

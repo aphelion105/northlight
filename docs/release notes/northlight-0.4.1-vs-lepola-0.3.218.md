@@ -2,6 +2,11 @@
 
 The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
 
+## December 18 highlights
+
+* **Local lighting and shadows.** The new build keeps lantern frames casting shadows while reducing self-shadowing through glass. It also stabilizes moving weapon and spell lights and skips some work hidden by scenery. [Rendering changes](https://github.com/aphelion105/northlight/pull/91)
+* **Cache upgrade.** Run the new installer for a one-time rebuild, including your selected dungeons and raids. The Vulkan archive includes a cache-only mode for other x64 renderers. [Upgrade instructions](release-0.4.1.md#choose-your-download)
+
 ## December 17 highlights
 
 * **Windows Direct3D 9.** The NVIDIA window colour workaround now covers DXVK 2.7.1 as well as DXVK 3. Native D3D9 restores particle lighting when only part of a buffer is available. The release check also covers direct INTZ depth at 1× on drivers without RESZ. [Settings and limitations](../changelog.md#windows-hdr-native-direct3d-9-and-vulkan-skies-2026-12-17)
@@ -98,11 +103,11 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,512 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,512 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,520 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,520 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |
-| aphelion105 0.4.1, all seven archives including the Vulkan installer | [`cb84482f`](https://github.com/aphelion105/northlight/commit/cb84482fe67b36b383ec222569cce64cc8dba308), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
+| aphelion105 0.4.1, all seven archives including the Vulkan installer | [`1c67f78d`](https://github.com/aphelion105/northlight/commit/1c67f78dfcc704f9fb7754fd4f8da0850e76833b), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
 | lepola 0.3.218 + Tideglass 0.2.0 beta, Windows, Linux and macOS | [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611), the [published release tag](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) |
 
 The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag matches all seven package revisions, including the stock Vulkan installer. Photo Mode and the benchmark server are internal development tools.
