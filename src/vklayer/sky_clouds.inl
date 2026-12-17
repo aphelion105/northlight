@@ -81,7 +81,8 @@ bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
 bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                    const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
                    const NorthlightMoonClouds::Field& moonClouds,double seconds,
-                   const HostTarget& water,const HostTarget& effect){
+                   const HostTarget& water,const HostTarget& effect,
+                   const HostTarget* skyLayers=nullptr,uint32_t suppressedMask=0){
     NorthlightCelestial::Context fallbackOrbit;
     const bool useSkyFrame=settings.skyParity&&sky.valid;
     const NorthlightCelestial::Context* orbit=nullptr;
@@ -126,5 +127,16 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
     pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2]=texture;pass.textures[3]={water.view};pass.textures[4]={effect.view};
     pass.textures[5]={effect.view};pass.textures[6]={effect.view};
+    unsigned artWidth=0;
+    const HostTexture moonArt=(useSkyFrame&&sky.orbit.clockOnly&&sky.orbit.moonWeight>0.f&&!(suppressedMask&2u))
+        ?loadCelestialArt(dev,cb,1,artWidth):HostTexture{};
+    if(moonArt.view){
+        rows[163][0]=std::tan(sky.orbit.moon.angularRadius);
+        rows[163][1]=sky.orbit.moon.alpha;
+        rows[163][2]=sky.orbit.moon.emission;
+        rows[163][3]=skyLayers?1.f:0.f;
+        pass.textures[5]=moonArt;
+        if(skyLayers)pass.textures[6]={skyLayers->view,false};
+    }
     return hostDraw(dev,cb,frame,pass);
 }

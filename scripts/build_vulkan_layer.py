@@ -280,10 +280,6 @@ bool protectedCelestialPixel(float2 uv) {
     disc_sample = 'float4 texel=tex2Dlod(DiscTexture,float4(local*.5+.5,0,DiscTerrainPolicy.z));'
     if source.count(disc_sample) != 1:
         raise SystemExit(f'{path.name}: celestial body sampler changed')
-    source = source.replace(disc_sample, disc_sample + '''
-    // The layer uploads the verified lunar artwork's alpha as a single channel.
-    if (DiscRepair.w < .5) texel.a = max(abs(local.x), abs(local.y)) <= 1 ? texel.r : 0;
-''')
     adapter = '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(
         f'    {decl} : packoffset({slot});' for decl, slot in registers
     ) + '\n    float4 LayerCelestialBounds : packoffset(c57);\n};\n' + mask_adapter

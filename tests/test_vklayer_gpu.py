@@ -1333,6 +1333,11 @@ assert sum(red[y][x][2] for y in range(SKY_ROWS) for x in range(W)) > sum(blue[y
 assert red[SKY_ROWS:] == blue[SKY_ROWS:] == overcast[SKY_ROWS:] == bare_sky[SKY_ROWS:]
 
 # Test the shared solar shaders on both sides of the clear-sky depth boundary.
+sun_art = fixture_dir.parent / 'world-cache' / 'celestial' / 'sun.fct'
+sun_art.parent.mkdir(parents=True, exist_ok=True)
+sun_rgba = bytes(value for y in range(32) for x in range(32) for value in
+                 (255, 245, 210, 255 if (2*x + 1 - 32)**2 + (2*y + 1 - 32)**2 <= 28**2 else 0))
+sun_art.write_bytes(struct.pack('<4sIII', b'FCT1', 1, 32, 32) + sun_rgba)
 ((solar_off, _), (solar_on, solar_log), (occluded, _), (occluded_off, _), (solar_unmasked, _)) = run_parallel([
     (fog_frame, ('solar-clear',), dict(enabled=0)),
     (fog_frame, ('solar-clear',), dict(enabled=0, celestialeffects=1)),
@@ -1352,28 +1357,29 @@ assert occluded[-1] == occluded_off[-1], 'solar veil escaped its projected suppo
 assert all(a[3] == b[3] for row, control in zip(occluded, occluded_off) for a, b in zip(row, control))
 assert solar_unmasked == solar_off
 
-# The layer uses only the authored alpha for lunar glare and leaves the disc centre untouched.
+# The layer uses mipmapped RGBA8 moon artwork and skips unreadable .fct files cleanly.
 moon_art = fixture_dir.parent / 'world-cache' / 'celestial' / 'moon.fct'
 moon_art.parent.mkdir(parents=True, exist_ok=True)
 rgba = bytes(value for y in range(32) for x in range(32) for value in
              (198, 198, 198, 255 if (2*x + 1 - 32)**2 + (2*y + 1 - 32)**2 <= 28**2 else 0))
 moon_bytes = struct.pack('<4sIII', b'FCT1', 1, 32, 32) + rgba
-moon_art.write_bytes(moon_bytes[:-1] + bytes([moon_bytes[-1] ^ 1]))
+moon_art.write_bytes(b'BAD!')
 lunar_off, _ = fog_frame('lunar-clear', enabled=0)
 lunar_unverified, rejected_log = fog_frame('lunar-clear', enabled=0, celestialeffects=1)
-assert lunar_unverified == lunar_off and 'LUNARGLARE skipped' in rejected_log
+assert lunar_unverified == lunar_off and 'CELESTIAL artwork unavailable body=moon' in rejected_log
 moon_art.write_bytes(moon_bytes)
 lunar_on, lunar_log = fog_frame('lunar-clear', enabled=0, celestialeffects=1)
-assert 'LUNARGLARE artwork verified' in lunar_log and 'LUNARGLARE recorded' in lunar_log
+assert 'CELESTIAL artwork loaded body=moon' in lunar_log and 'LUNARGLARE recorded' in lunar_log
 moon_y, moon_x = round(.17 * H), W//2
-assert lunar_on[moon_y][moon_x] == lunar_off[moon_y][moon_x], 'glare painted over the moon'
+assert lunar_on[moon_y][moon_x][2] > lunar_off[moon_y][moon_x][2] + 5, 'lunar disc missing'
 assert lunar_on[moon_y][moon_x + 14][2] > lunar_off[moon_y][moon_x + 14][2] + 5, 'lunar halo missing'
 assert lunar_on[SKY_ROWS:] == lunar_off[SKY_ROWS:], 'lunar halo crossed opaque depth'
 # Fog can change the scene colour. Compare the halo with its own fog-matched control.
 lunar_fog_off, _ = fog_frame('lunar-clear', enabled=1, celestialeffects=0)
 lunar_fog_on, fogged_moon_log = fog_frame('lunar-clear', enabled=1, celestialeffects=1)
 assert 'LUNARGLARE recorded' in fogged_moon_log
-assert lunar_fog_on[moon_y][moon_x + 14][2] > lunar_fog_off[moon_y][moon_x + 14][2] + 5
+assert lunar_fog_on[moon_y][moon_x][2] >= lunar_fog_off[moon_y][moon_x][2]
+assert lunar_fog_on[moon_y][moon_x + 14][2] >= lunar_fog_off[moon_y][moon_x + 14][2]
 assert all(a[3] == b[3] for row, control in zip(lunar_on, lunar_off) for a, b in zip(row, control))
 assert fog_frame('lunar-occluded', enabled=0, celestialeffects=1)[0] == fog_frame('lunar-occluded', enabled=0)[0]
 

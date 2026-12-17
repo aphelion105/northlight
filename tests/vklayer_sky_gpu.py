@@ -214,3 +214,73 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
 
     forever_bin.unlink(missing_ok=True)
     print(f'Sky parity GPU (Step 6): Forever sky dome, skyLayers cloud transmission, 1-frame billboard suppression, query preservation, and visibility readback ({clear_vis:.2f} -> {cloud_vis:.2f}) verified')
+
+    # Step 7: Mipmapped sun.fct/moon.fct discs, profile-tuned glare, skyLayers cloud occlusion, and post-haze fallback veil.
+    cel_dir = sky_root / 'world-cache' / 'celestial'
+    cel_dir.mkdir(parents=True, exist_ok=True)
+    sun_fct = cel_dir / 'sun.fct'
+    moon_fct = cel_dir / 'moon.fct'
+    sun_fct.unlink(missing_ok=True)
+    moon_fct.unlink(missing_ok=True)
+
+    # 7a: Missing .fct files skip cleanly without crashing.
+    profiles_ini.write_text('[default]\n', encoding='ascii')
+    miss_off, _ = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=0)
+    miss_on, miss_log = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)
+    assert miss_on == miss_off and 'CELESTIAL artwork unavailable body=sun' in miss_log, miss_log[-800:]
+
+    # Stage synthetic 32x32 sun.fct and moon.fct.
+    disc_rgba = bytes(v for y in range(32) for x in range(32) for v in
+                      (240, 240, 240, 255 if (2*x + 1 - 32)**2 + (2*y + 1 - 32)**2 <= 28**2 else 0))
+    fct_bytes = struct.pack('<4sIII', b'FCT1', 1, 32, 32) + disc_rgba
+    sun_fct.write_bytes(fct_bytes)
+    moon_fct.write_bytes(fct_bytes)
+
+    # 7b: sun_disc*, sun_glow*, moon_disc*, moon_glow* modulate discs & glare, and fallback solar veil runs post-haze.
+    sun_opts = dict(directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)
+    sun_y, sun_x = round(0.226 * height), width // 2
+    profiles_ini.write_text('[default]\nsun_disc = 1.0, 0.2, 0.2\nsun_disc_gain = 1.0\nsun_glow_strength = 0.2\n', encoding='ascii')
+    sun_red, _ = run(3, **sun_opts)
+    profiles_ini.write_text('[default]\nsun_disc = 0.2, 1.0, 0.2\nsun_disc_gain = 1.0\nsun_glow_strength = 0.2\n', encoding='ascii')
+    sun_green, _ = run(3, **sun_opts)
+    profiles_ini.write_text('[default]\nsun_disc = 0.2, 1.0, 0.2\nsun_disc_gain = 1.0\nsun_glow_strength = 2.0\n', encoding='ascii')
+    sun_green_glow, _ = run(3, **sun_opts)
+    assert sun_red[sun_y][sun_x][2] > sun_green[sun_y][sun_x][2] + 15, (sun_red[sun_y][sun_x], sun_green[sun_y][sun_x])
+    assert sun_green[sun_y][sun_x][1] > sun_red[sun_y][sun_x][1] + 15, (sun_red[sun_y][sun_x], sun_green[sun_y][sun_x])
+    assert sun_green_glow[sky_rows - 3][sun_x + 12][1] > sun_green[sky_rows - 3][sun_x + 12][1] + 15, (
+        sun_green[sky_rows - 3][sun_x + 12], sun_green_glow[sky_rows - 3][sun_x + 12])
+
+    moon_opts = dict(directory=sky_layer, haze_scene='lunar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)
+    moon_y, moon_x = round(0.17 * height), width // 2
+    profiles_ini.write_text('[default]\nmoon_disc = 1.0, 0.2, 0.2\nmoon_disc_gain = 1.0\nmoon_glow_strength = 0.2\n', encoding='ascii')
+    moon_red, _ = run(3, **moon_opts)
+    profiles_ini.write_text('[default]\nmoon_disc = 0.2, 0.4, 1.0\nmoon_disc_gain = 1.5\nmoon_glow_strength = 0.2\n', encoding='ascii')
+    moon_blue, _ = run(3, **moon_opts)
+    profiles_ini.write_text('[default]\nmoon_disc = 0.2, 0.4, 1.0\nmoon_disc_gain = 1.5\nmoon_glow_strength = 2.0\n', encoding='ascii')
+    moon_blue_glow, _ = run(3, **moon_opts)
+    assert moon_red[moon_y][moon_x][2] > moon_blue[moon_y][moon_x][2] + 15
+    assert moon_blue_glow[moon_y][moon_x + 14][0] > moon_blue[moon_y][moon_x + 14][0] + 10
+
+    # Fallback post-haze veil on solar-occluded without skyLayers.
+    profiles_ini.write_text('[default]\n', encoding='ascii')
+    occ_off, _ = run(3, directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=0)
+    occ_on, occ_log = run(3, directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)
+    assert 'solar veil' in occ_log and occ_on[height // 2 + 12][width // 2][2] > occ_off[height // 2 + 12][width // 2][2] + 5
+
+    # 7c: skyLayers cloud transmission attenuates the sun disc/glare behind clouds (x >= width/2) and skips separate veil.
+    clear_sky_off, _ = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0,
+                           celestialeffects=0, sky_band='dome')
+    cloud_sky_off, _ = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0,
+                           celestialeffects=0, sky_band='dome,cloud')
+    clear_sky_disc, clear_disc_log = run(3, sky_band='dome', **sun_opts)
+    cloud_sky_disc, cloud_disc_log = run(3, sky_band='dome,cloud', **sun_opts)
+    assert 'solar veil' not in clear_disc_log and 'solar veil' not in cloud_disc_log
+    assert cloud_sky_disc[sun_y][sun_x + 1][2] < clear_sky_disc[sun_y][sun_x + 1][2] - 10, (
+        clear_sky_disc[sun_y][sun_x + 1], cloud_sky_disc[sun_y][sun_x + 1])
+    clear_delta = clear_sky_disc[sky_rows - 3][sun_x + 8][2] - clear_sky_off[sky_rows - 3][sun_x + 8][2]
+    cloud_delta = cloud_sky_disc[sky_rows - 3][sun_x + 8][2] - cloud_sky_off[sky_rows - 3][sun_x + 8][2]
+    assert cloud_delta < clear_delta - 30, (clear_delta, cloud_delta)
+
+    sun_fct.unlink(missing_ok=True)
+    moon_fct.unlink(missing_ok=True)
+    print('Sky parity GPU (Step 7): Mipmapped sun/moon discs, profile glare, skyLayers occlusion, fallback veil, and missing-.fct skip verified')

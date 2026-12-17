@@ -381,7 +381,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `vklayer_logic` and `tests/vklayer_sky_gpu.py` verify sky texture tagging (dual-mip `<=128` and `<=32`), occlusion-query preservation, 1-frame warm-up billboard suppression, Forever sky dome replacement (`CelestialSkyPS`), and `skyLayers` cloud transmission capture + readback.
   - *Satisfies* AC-1, AC-3, AC-4, AC-7, AC-9, AC-10
   - *Commit* `Intercept sky-band draws for Forever sky dome and skyLayers capture`
-- [ ] **3.2 Render mipmapped `sun.fct`/`moon.fct` discs, profile-tuned glare, cloud occlusion, and solar veil** — step 7
+- [x] **3.2 Render mipmapped `sun.fct`/`moon.fct` discs, profile-tuned glare, cloud occlusion, and solar veil** — step 7
   - *Done when* `tests/vklayer_sky_gpu.py` confirms `sun.fct`/`moon.fct` discs respond to `sun_disc*`/`moon_disc*` and `sun_glow*`/`moon_glow*`, attenuate behind `skyLayers` clouds, run before `preAo` with post-haze fallback veil, and skip missing `.fct` files cleanly.
   - *Satisfies* AC-1, AC-3, AC-4, AC-7, AC-9, AC-10
   - *Commit* `Render mipmapped celestial discs, profile glare and solar veil in Vulkan layer`

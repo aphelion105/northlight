@@ -516,6 +516,7 @@ struct SkyLayersFrameResult {
     const HostTarget* layers = nullptr;
     bool preserveNative = false;
     bool foreverReplaced = false;
+    uint32_t suppressedMask = 0;
 };
 
 // Replays skyLayers, replaces Forever sky dome via CelestialSkyPS, and schedules async nativeSkyVisibility readback.
@@ -541,6 +542,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         }
     }
     res.preserveNative = preserveNative;
+    res.suppressedMask = suppressed;
     if (!hasDraws || preserveNative) return res;
 
     const VkRenderPass rp = skyLayersRenderPass(dev);

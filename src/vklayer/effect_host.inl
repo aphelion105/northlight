@@ -508,10 +508,11 @@ bool hostAllocateImmutable(Device* dev,HostImmutableTexture& state,const uint8_t
                   depth,VK_IMAGE_ASPECT_COLOR_BIT,count,count))return false;
     VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
     if(dev->CreateEvent(vk,&event,nullptr,&state.uploaded)!=VK_SUCCESS)return false;
-    if(repeat){
+    if(repeat||count>1){
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sampler.minFilter=sampler.magFilter=VK_FILTER_LINEAR;
-        sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        const auto mode=repeat?VK_SAMPLER_ADDRESS_MODE_REPEAT:VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=mode;
         sampler.mipmapMode=count>1?VK_SAMPLER_MIPMAP_MODE_LINEAR:VK_SAMPLER_MIPMAP_MODE_NEAREST;
         sampler.maxLod=float(count-1);
         if(dev->CreateSampler(vk,&sampler,nullptr,&state.wrap)!=VK_SUCCESS)return false;
@@ -933,7 +934,7 @@ void hostDeviceGone(Device* dev){
     hostFreeImmutable(dev,host.noise.texture);
     hostFreeImmutable(dev,host.skyCloudAtlas);
     for(auto& volume:host.skyCloudVolume.textures)hostFreeImmutable(dev,volume);
-    hostFreeImmutable(dev,host.lunarArt);
+    for(auto& art:host.celestialArt)hostFreeImmutable(dev,art);
     hostFreeImmutable(dev,host.underwaterEmpty);
     hostFreeImmutable(dev,host.menuSnowArt);
     hostFreeImmutable(dev,host.menuRoofArt);

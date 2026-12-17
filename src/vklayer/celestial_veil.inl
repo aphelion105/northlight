@@ -1,117 +1,226 @@
 #include "celestial_glare.h"
 #include "celestial_veil.h"
 
-HostTexture verifiedLunarAlpha(Device* dev, VkCommandBuffer cb) {
-    auto& texture = dev->host.lunarArt;
+HostTexture loadCelestialArt(Device* dev, VkCommandBuffer cb, unsigned body, unsigned& outWidth) {
+    outWidth = 0;
+    if (body >= 2) return {};
+    auto& texture = dev->host.celestialArt[body];
     {
         std::lock_guard<std::mutex> guard(hostLock);
         if (!texture.tried) {
             texture.tried = true;
-            const auto path = std::filesystem::path(layerDir).parent_path() / "world-cache" / "celestial" / "moon.fct";
-            std::ifstream file(path, std::ios::binary | std::ios::ate);
-            const auto length = file.tellg();
-            constexpr size_t header = 16;
-            unsigned width = 0;
-            uint64_t expected = 0;
-            // FCT1 byte identities from textures\moon.blp in common.MPQ and the verified HD archive.
-            if (length == header + 128 * 128 * 4) {
-                width = 128;
-                expected = 0x8eab40c2c2570351ull;
-            } else if (length == header + 512 * 512 * 4) {
-                width = 512;
-                expected = 0xe2ffdadf57cfee85ull;
-            }
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-            else if (length == header + 32 * 32 * 4) {
-                width = 32;
-                expected = 0x32985db605559c4cull;
-            }
-#endif
-            if (width) {
-                file.seekg(0);
-                std::vector<uint8_t> bytes(header + width * width * 4);
-                if (file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) &&
-                    fnv(bytes.data(), bytes.size()) == expected) {
-                    std::vector<uint8_t> alpha(width * width);
-                    for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = bytes[header + i * 4 + 3];
-                    if (hostCreateImmutableR8(dev, texture, alpha.data(), width, width))
-                        logf("LUNARGLARE artwork verified size=%u hash=%016llx", width,
-                             static_cast<unsigned long long>(expected));
+            const auto path = (std::filesystem::path(layerDir).parent_path() / "world-cache" / "celestial" /
+                               (body ? "moon.fct" : "sun.fct"))
+                                  .string();
+            NorthlightCelestialDisc::Texture source;
+            if (NorthlightCelestialDisc::loadTexture(path, source)) {
+                dev->host.celestialArtWidth[body] = source.width;
+                if (body == 1) NorthlightCelestialDisc::softenMoonRim(source);
+                std::vector<NorthlightCelestialDisc::Texture> mips;
+                mips.push_back(std::move(source));
+                while (mips.back().width > 1 || mips.back().height > 1)
+                    mips.push_back(NorthlightCelestialDisc::halve(mips.back()));
+                std::vector<const uint8_t*> levels;
+                levels.reserve(mips.size());
+                for (const auto& m : mips) levels.push_back(m.rgba.data());
+                if (hostCreateImmutable(dev, texture, levels.data(), uint32_t(levels.size()),
+                                        mips[0].width, mips[0].height, 1,
+                                        VK_FORMAT_R8G8B8A8_UNORM, 4, false)) {
+                    logf("CELESTIAL artwork loaded body=%s size=%ux%u mips=%zu",
+                         body ? "moon" : "sun", mips[0].width, mips[0].height, mips.size());
                 }
             }
-            if (!texture.usable) logf("LUNARGLARE skipped: local stock moon artwork unavailable");
+            if (!texture.usable)
+                logf("CELESTIAL artwork unavailable body=%s", body ? "moon" : "sun");
         }
+        outWidth = dev->host.celestialArtWidth[body];
     }
-    return hostImmutableTexture(dev, cb, texture, "lunar art upload");
+    return hostImmutableTexture(dev, cb, texture, body ? "moon art upload" : "sun art upload");
 }
 
-bool drawCelestialGlare(Device* dev, VkCommandBuffer cb, HostFrame& frame,
-                        const nlvk::FrameState& state, const nlvk::AoSettings& settings,
-                        const HostTarget& water, const HostTarget& effect, bool lunar) {
+struct CelestialBodiesResult {
+    bool anyDrawn = false;
+    uint32_t drawnBodiesMask = 0;
+    float sunRows[58][4]{};
+    bool sunVeilValid = false;
+};
+
+CelestialBodiesResult drawCelestialBodies(
+    Device* dev, VkCommandBuffer cb, HostFrame& frame,
+    const nlvk::FrameState& state, const nlvk::AoSettings& s, const nlvk::SkyFrame& sky,
+    const NorthlightWeatherEffects::Frame& climate, float underwaterScale,
+    const HostTarget& water, const HostTarget& effect,
+    const HostTarget* skyLayers, bool foreverSkyReplaced, uint32_t suppressedMask) {
     using namespace NorthlightCelestialGlow;
-    NorthlightCelestial::Context orbit;
-    if (!NorthlightCelestial::fromWorldClock(state.dayFraction, state.map, orbit)) return false;
-    if (!NorthlightCelestial::resolveRendererSky(orbit, state.direct, !lunar && settings.foreverCelestial, state.map).valid)
-        return false;
+    CelestialBodiesResult res;
+    if (!s.skyParity || !sky.valid) return res;
 
-    const auto& body = lunar ? orbit.moon : orbit.sun;
-    NorthlightCelestialDisc::Disc disc;
-    const float opacity = body.alpha * (1.f - clamp01(state.storm));
-    if (body.direction[2] <= -std::sin(body.angularRadius) ||
-        !NorthlightCelestialDisc::prepare(body.direction, body.tint, opacity, body.angularRadius, disc)) return false;
-
+    const float weatherGain = climate.discGain() * underwaterScale;
     const auto width = frame.world.key.w, height = frame.world.key.h;
     const auto& camera = state.projection;
     const float projection[] = {camera.px, camera.py, 1.f, 0.f};
-    const float edge = edgeFade(centreOutside(disc, state.inverseView, projection, width, height));
-    if (edge <= 0.f) return false;
-    const float supportRadius = NorthlightCelestialGlow::supportRadius(lunar);
-    auto support = disc;
-    support.tangentRadius *= supportRadius;
-    std::array<int, 4> bounds;
-    if (!NorthlightCelestialDisc::screenBounds(support, state.inverseView, camera.px, camera.py,
-                                               1.f, width, height, bounds.data())) return false;
 
-    float rows[58][4]{};
-    rows[0][0] = 1.f / width;
-    rows[0][1] = 1.f / height;
-    rows[0][3] = 1.f / settings.depthMax;
-    std::copy_n(projection, 4, rows[1]);
-    std::memcpy(&rows[2], state.inverseView, sizeof state.inverseView);
-    NorthlightCelestialDisc::discRows(rows,disc);
-    rows[9][3] *= edge;
-    rows[10][3] = 1.f; // Require clear native depth for the sky glare.
-    rows[11][3] = lunar ? 0.f : 1.f; // Use real lunar coverage or the analytic solar rim.
-    NorthlightCelestialGlow::emissionRow(rows[12],lunar);
-    rows[46][3] = 2.f; // Use current-frame depth-aware core and tail.
-    const auto tail = sunTailWeight(disc.direction[2]);
-    glareConstants({}, unsigned(lunar), disc.tint, tail,
-                   0.f, rows[47], rows[48]);
-    for (unsigned i = 0; i < bounds.size(); ++i)
-        rows[57][i] = bounds[i] * rows[0][i % 2];
+    for (unsigned body = 0; body < 2; ++body) {
+        const auto& celBody = body == 0 ? sky.orbit.sun : sky.orbit.moon;
+        if (celBody.alpha <= 0.f || celBody.direction[2] <= -std::sin(celBody.angularRadius)) continue;
 
-    const auto artwork = lunar ? verifiedLunarAlpha(dev, cb) : HostTexture{};
-    if (lunar && !artwork.view) return false;
+        NorthlightCelestialDisc::Disc disc;
+        if (!NorthlightCelestialDisc::prepare(celBody.direction, celBody.tint, celBody.alpha,
+                                              celBody.angularRadius, disc))
+            continue;
+
+        const float edge = edgeFade(centreOutside(disc, state.inverseView, projection, width, height));
+        if (edge <= 0.f) continue;
+
+        auto halo = disc;
+        halo.tangentRadius *= supportRadius(body != 0);
+        std::array<int, 4> bounds;
+        if (!NorthlightCelestialDisc::screenBounds(halo, state.inverseView, camera.px, camera.py,
+                                                   1.f, width, height, bounds.data()))
+            continue;
+
+        unsigned artWidth = 0;
+        const auto artwork = loadCelestialArt(dev, cb, body, artWidth);
+        if (!artwork.view || !artWidth) continue;
+
+        float rows[58][4]{};
+        rows[0][0] = 1.f / float(width);
+        rows[0][1] = 1.f / float(height);
+        rows[0][3] = 1.f / s.depthMax;
+        std::copy_n(projection, 4, rows[1]);
+        std::memcpy(&rows[2], state.inverseView, sizeof state.inverseView);
+        NorthlightCelestialDisc::discRows(rows, disc);
+        rows[9][3] *= edge;
+        rows[10][3] = 1.f; // Require clear native depth for the sky glare.
+        rows[11][3] = (body == 0) ? 1.f : 0.f;
+        emissionRow(rows[12], body != 0, true, celBody.emission, false);
+        rows[46][2] = NorthlightCelestialDisc::discLod(
+            artWidth, disc.tangentRadius * std::fabs(camera.py) * 0.5f * float(height));
+        rows[46][3] = 2.f;
+
+        auto glareHue = sky.glareHue;
+        if (sky.orbit.clockOnly) {
+            glareHue.strength = 0.f;
+            glareHue.moonStrength = 0.f;
+        }
+        const float tail = sunTailWeight(disc.direction[2]);
+        glareConstants(glareHue, body, disc.tint, tail, 0.f, rows[47], rows[48],
+                       celBody.glareTint, celBody.glareTintMix);
+        const float glareGain = edge * celBody.glareGain * weatherGain;
+        rows[12][2] *= glareGain;
+        rows[47][3] *= glareGain;
+        for (unsigned i = 0; i < bounds.size(); ++i)
+            rows[57][i] = float(bounds[i]) * rows[0][i % 2];
+
+        if (skyLayers) {
+            rows[49][0] = 1.f;
+            rows[49][1] = celBody.emission;
+            rows[49][2] = disc.opacity * weatherGain;
+            rows[49][3] = foreverSkyReplaced ? 1.f : 0.f;
+            surfaceTint(glareHue, body, disc.tint, false, rows[50]);
+            if (foreverSkyReplaced) {
+                for (unsigned i = 0; i < 6; ++i) {
+                    rows[51 + i][0] = sky.environment.sky.color[i][0];
+                    rows[51 + i][1] = sky.environment.sky.color[i][1];
+                    rows[51 + i][2] = sky.environment.sky.color[i][2];
+                    rows[51 + i][3] = 1.f;
+                }
+            }
+            HostPass pass;
+            pass.rows = rows;
+            pass.rowCount = 58;
+            pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            pass.textures[1] = artwork;
+            pass.textures[6] = {skyLayers->view, false};
+            pass.textures[8] = {water.view};
+            pass.textures[9] = {effect.view};
+            pass.name = body ? "lunar glare" : "solar glare";
+            pass.code = celestial_glare_spv;
+            pass.bytes = sizeof celestial_glare_spv;
+            pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
+                          VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
+            if (hostDraw(dev, cb, frame, pass)) {
+                res.anyDrawn = true;
+                res.drawnBodiesMask |= (1u << body);
+                if (body == 0) {
+                    std::memcpy(res.sunRows, rows, sizeof rows);
+                    res.sunVeilValid = true;
+                }
+            }
+        } else {
+            float discRows[58][4];
+            std::memcpy(discRows, rows, sizeof rows);
+            emissionRow(discRows[12], body != 0, false, celBody.emission, false);
+            constants(glareHue, body, 0.f, discRows[47], discRows[48]);
+            discRows[9][3] *= weatherGain;
+            discRows[46][3] = 0.f;
+            std::fill_n(discRows[49], 4, 0.f);
+
+            HostPass discPass;
+            discPass.rows = discRows;
+            discPass.rowCount = 58;
+            discPass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            discPass.textures[1] = artwork;
+            discPass.textures[6] = {effect.view};
+            discPass.textures[8] = {water.view};
+            discPass.textures[9] = {effect.view};
+            discPass.name = body ? "lunar disc" : "solar disc";
+            discPass.code = celestial_glare_spv;
+            discPass.bytes = sizeof celestial_glare_spv;
+            const VkBlendFactor dstBlend = (suppressedMask & (1u << body))
+                                               ? VK_BLEND_FACTOR_ONE
+                                               : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            discPass.blend = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, dstBlend, VK_BLEND_OP_ADD,
+                              VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
+            const bool discOk = hostDraw(dev, cb, frame, discPass);
+
+            HostPass glarePass = discPass;
+            glarePass.rows = rows;
+            glarePass.name = body ? "lunar glare" : "solar glare";
+            glarePass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
+                               VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
+            if (hostDraw(dev, cb, frame, glarePass) || discOk) {
+                res.anyDrawn = true;
+                res.drawnBodiesMask |= (1u << body);
+                if (body == 0) {
+                    std::memcpy(res.sunRows, rows, sizeof rows);
+                    res.sunVeilValid = true;
+                }
+            }
+        }
+    }
+    return res;
+}
+
+bool drawSolarVeil(Device* dev, VkCommandBuffer cb, HostFrame& frame,
+                   const CelestialBodiesResult& celestialRes, const nlvk::SkyFrame& sky,
+                   const HostTarget& water, const HostTarget& effect, bool hasSkyLayers) {
+    if (!celestialRes.sunVeilValid || hasSkyLayers) return false;
+    const float hazeAtSun = NorthlightCelestialGlow::hazeAtSun(
+        sky.hazeConstants.haze[3], sky.hazeConstants.shape[2],
+        sky.orbit.sun.direction[2] - sky.horizonSine);
+    const float veil = NorthlightCelestialGlow::veilStrength(
+        celestialRes.sunRows[9][3], 1.f, hazeAtSun, 1.f);
+    if (!(veil > 0.f)) return false;
+
+    float rows[58][4];
+    std::memcpy(rows, celestialRes.sunRows, sizeof rows);
+    rows[12][2] = 0.f;
+    rows[47][3] *= veil;
+    if (!(rows[47][3] > 0.f)) return false;
+
     HostPass pass;
-    pass.rows = rows;
-    pass.rowCount = 58;
-    pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    pass.textures[8] = {water.view};
-    pass.textures[9] = {effect.view};
-    pass.name = lunar ? "lunar glare" : "solar glare";
-    pass.code = celestial_glare_spv;
-    pass.bytes = sizeof celestial_glare_spv;
-    // The solar branch uses analytic alpha, but the shared shader still declares body artwork.
-    pass.textures[1] = lunar ? artwork : pass.textures[0];
-    pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
-                  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-    if (!hostDraw(dev, cb, frame, pass)) return false;
-    if (lunar) return true;
-
     pass.name = "solar veil";
     pass.code = celestial_veil_spv;
     pass.bytes = sizeof celestial_veil_spv;
-    rows[12][2] = 0.f;
-    rows[47][3] = tail * veilStrength(disc.opacity, edge, 0.f);
+    pass.rows = rows;
+    pass.rowCount = 58;
+    pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[1] = pass.textures[0];
+    pass.textures[6] = {effect.view};
+    pass.textures[8] = {water.view};
+    pass.textures[9] = {effect.view};
+    pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
+                  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
     return hostDraw(dev, cb, frame, pass);
 }

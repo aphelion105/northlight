@@ -247,7 +247,8 @@ struct HostState {
         HostImmutableTexture textures[2];
         NorthlightX64World::StockCloudCover weather;
     } skyCloudVolume;
-    HostImmutableTexture lunarArt;
+    HostImmutableTexture celestialArt[2];
+    unsigned celestialArtWidth[2]={};
     HostImmutableTexture underwaterEmpty;
     bool magmaPatternsSupported=false,magmaGlowSupported=false;
     VkSampler magmaGlowSampler=VK_NULL_HANDLE;

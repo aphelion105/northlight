@@ -3078,8 +3078,8 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 }
 
 #include "fog_clouds.inl"
-#include "sky_clouds.inl"
 #include "celestial_veil.inl"
+#include "sky_clouds.inl"
 #include "sky_textures.inl"
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
@@ -3523,7 +3523,23 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     const uint64_t skyPassIndex=dev->skyTextures.worldPasses.fetch_add(1,std::memory_order_relaxed)+1;
     const SkyLayersFrameResult skyLayersRes=drawSkyLayersAndForeverDome(dev,cb,*f,pass,state,s,skyFrame,fullSdr,skyPassIndex);
-    if(s.skyParity&&s.celestialEffects&&skyFrame.valid&&!skyLayersRes.preserveNative&&(skyLayersRes.layers||celestial))
+    CelestialBodiesResult celestialRes;
+    if(celestial&&!r.broken&&!r.missing&&!skyLayersRes.preserveNative){
+        celestialRes=drawCelestialBodies(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,
+                                         skyLayersRes.layers,skyLayersRes.foreverReplaced,skyLayersRes.suppressedMask);
+        if(celestialRes.drawnBodiesMask&1u){
+            if(!dev->solarVeilRecorded.exchange(true))
+                logf("SOLARGLARE recorded map=%s day=%.4f style=%s glare=1",
+                     state.map,state.dayFraction,s.foreverCelestial?"Forever":"Default");
+            record(cb,"NORTHLIGHT_SOLAR_GLARE_PASS");
+        }
+        if(celestialRes.drawnBodiesMask&2u){
+            if(!dev->lunarGlareRecorded.exchange(true))
+                logf("LUNARGLARE recorded map=%s day=%.4f stockart=1 glare=1",state.map,state.dayFraction);
+            record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
+        }
+    }
+    if(s.skyParity&&s.celestialEffects&&skyFrame.valid&&!skyLayersRes.preserveNative&&(skyLayersRes.layers||celestialRes.anyDrawn))
         dev->skyTextures.lastCelestialFrame.store(skyPassIndex,std::memory_order_relaxed);
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
@@ -3643,24 +3659,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
-    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect)){
+    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
         if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
             s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
         record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
     }
     if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,state,s,submerged,*effect);
-    if(celestial&&!r.broken&&!r.missing){
-        if(drawCelestialGlare(dev,cb,*f,state,s,*water,*effect,false)){
-            if(!dev->solarVeilRecorded.exchange(true))
-                logf("SOLARGLARE recorded map=%s day=%.4f style=%s glare=1 veil=1",
-                     state.map,state.dayFraction,s.foreverCelestial?"Forever":"Default");
-            record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
-        }
-        if(drawCelestialGlare(dev,cb,*f,state,s,*water,*effect,true)){
-            if(!dev->lunarGlareRecorded.exchange(true))
-                logf("LUNARGLARE recorded map=%s day=%.4f stockart=1 glare=1",state.map,state.dayFraction);
-            record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
-        }
+    if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
+        record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }
     if(matchedGlow.texture)compositeContactBloom(dev,cb,*f,matchedGlow,s);
     if(appearanceWanted)drawStockRegionalAppearance(dev,cb,pass,world,state,s,skyFrame,fullSdr,f,false);
@@ -4280,7 +4286,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
         receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});});
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
-            replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
+            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
             replayActorDraw(cb,fi,inst,v/3,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,skyAct,draw);
         }
@@ -4306,7 +4312,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
-            replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
+            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
             replayActorDraw(cb,finst,inst,n/3,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,skyAct,draw);
         }
