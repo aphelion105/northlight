@@ -58,11 +58,12 @@ struct ReplayOp {
     ReplayIndirect indirect{}; // set for indirect Actor draws
     uint8_t skyLayerRole=0;    // 0=none, 1=SkyBackground, 2=SkyForeground (ReplayMask::SkyLayers)
     bool skyOpaqueBg=false;    // true when opaque SkyBackground (for after-foreground fail-closed guard)
+    bool skyFlashDraw=false;   // true when additive SkyLightning draw (ReplayMask::SkyFlash)
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0;
+    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0;
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
     uint32_t skySuppressedMask=0;
     unsigned activeQueries=0;
@@ -311,6 +312,7 @@ struct SkyPipelineInfo {
     VkColorComponentFlags colorWriteMask=0xf;
     VkPrimitiveTopology topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     bool dynamicTopology=false;
+    bool dynamicViewportScissor=false;
     bool replayable=false;
     VkPipeline bgPipeline=VK_NULL_HANDLE,fgPipeline=VK_NULL_HANDLE;
 };
@@ -322,6 +324,19 @@ struct SkyVisReadback {
     bool pending=false;
     uint64_t submittedFrame=0;
 };
+struct SkyFlashSlot {
+    VkImage image=VK_NULL_HANDLE;
+    VkDeviceMemory imageMemory=VK_NULL_HANDLE;
+    VkImageView view=VK_NULL_HANDLE;
+    VkFramebuffer framebuffer=VK_NULL_HANDLE;
+    VkBuffer staging=VK_NULL_HANDLE;
+    VkDeviceMemory stagingMemory=VK_NULL_HANDLE;
+    void* mapped=nullptr;
+    VkEvent done=VK_NULL_HANDLE;
+    bool pending=false;
+    uint64_t submittedFrame=0;
+    float projection[3]{};
+};
 struct SkyTexturesState {
     bool assetsLoaded=false;
     std::vector<NorthlightCelestialDisc::MatchMip> sunMatch,moonMatch;
@@ -331,9 +346,12 @@ struct SkyTexturesState {
     VkRenderPass layersPass=VK_NULL_HANDLE;
     SkyVisReadback visReadback[2];
     nlvk::skytex::NativeSkyVisibilitySmoother visSmoother[2];
+    SkyFlashSlot flashSlots[2];
     std::atomic<uint64_t> worldPasses{0};
     std::atomic<uint64_t> lastCelestialFrame{0};
     std::atomic<uint32_t> billboardLogged{0};
     std::atomic<bool> foreverDomeLogged{false};
     std::atomic<bool> visLogged[2]{{false},{false}};
+    std::atomic<bool> flashLogged{false};
+    std::atomic<bool> emissionMissingLogged{false};
 };

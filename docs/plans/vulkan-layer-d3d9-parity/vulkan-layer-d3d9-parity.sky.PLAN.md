@@ -390,7 +390,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 3
 
-- [ ] **4.1 Extract shared sky-flash lobe sampling, capture sky lightning, and wire into `LocalFlash`** — step 8
+- [x] **4.1 Extract shared sky-flash lobe sampling, capture sky lightning, and wire into `LocalFlash`** — step 8
   - *Done when* D3D9 (`src/sky/native_sky_flash.h`) and the layer share `src/sky/native_sky_flash_sample.h`, `vklayer_logic` verifies peak-lobe extraction, and `tests/vklayer_sky_gpu.py` confirms a sky-band lightning draw triggers `LocalFlash` on the next frame (with safe fail-closed when `northlight-emission.bin` is absent).
   - *Satisfies* AC-1, AC-3, AC-4, AC-8, AC-9, AC-10
   - *Commit* `Capture sky lightning flashes into Vulkan LocalFlash via shared lobe helper`

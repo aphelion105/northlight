@@ -278,7 +278,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     for key in ('equipment_fog_hash', 'equipment_fog_bank', 'regional_appearance_hour', 'regional_appearance_reusable',
                 'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve', 'light_history_jump',
             'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks', 'extra_frames', 'day_fraction', 'rain',
-            'sky_twilight_overlap'):
+            'sky_twilight_overlap', 'sky_flash_hash'):
         if key in settings:
             env[f'NORTHLIGHT_TEST_{key.upper()}'] = str(settings.pop(key))
     if spell_fog_layer:

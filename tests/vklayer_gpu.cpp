@@ -465,7 +465,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             skyBlend.srcColorBlendFactor=skyBlend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
             skyBlend.dstColorBlendFactor=skyBlend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyFgPipe));
-            if(std::strstr(skyBand,"billboard")||std::strstr(skyBand,"query")){
+            if(std::strstr(skyBand,"billboard")||std::strstr(skyBand,"query")||std::strstr(skyBand,"flash")){
+                if(std::strstr(skyBand,"flash")){
+                    skyBlend.srcColorBlendFactor=skyBlend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+                    skyBlend.dstColorBlendFactor=skyBlend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+                }
                 VkDescriptorSetLayoutBinding b{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
                 VkDescriptorSetLayoutCreateInfo sli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
                 sli.bindingCount=1;sli.pBindings=&b;

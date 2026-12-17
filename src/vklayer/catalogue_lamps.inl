@@ -7,8 +7,10 @@ NorthlightLocalLightScissor::View catalogueLampView(const nlvk::FrameState& stat
 }
 
 // `equipment` (null: equipment lights off) holds this pass's decoded banks; they join the selection as D3D9's `additional` input.
+// `skyFlash` (null: no sky lightning flash this frame) joins through `lamps.particles` so `LocalFlash` dispatches even without a light cache.
 NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height,
-                                                        const nlvk::EquipmentBanks* equipment=nullptr,bool attachedShadows=false){
+                                                        const nlvk::EquipmentBanks* equipment=nullptr,bool attachedShadows=false,
+                                                        const NorthlightParticleLights::Sample* skyFlash=nullptr){
     if(!NorthlightLocalLights::safeMap(state.map))return {};
     constexpr float RefreshDistance=48.f,MaxDistance=64.f;
     std::lock_guard<std::mutex> guard(hostLock);
@@ -42,22 +44,33 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
             }
         }
     }catch(const std::exception&){return {};}
-    if(!lamps.resident.covers(state.map,state.position,MaxDistance))return {};
+    const bool residentReady=lamps.resident.covers(state.map,state.position,MaxDistance);
+    if(!residentReady&&!skyFlash&&!equipment)return {};
+    static const std::vector<NorthlightLocalLights::Light> emptyFixed;
+    const auto& fixed=residentReady?lamps.resident.lights:emptyFixed;
     // D3D9's per-frame selection: the shared Tracker (fades, incumbents, view preference), then screen-coherent batches.
     const auto now=std::chrono::steady_clock::now();
     const bool continuous=lamps.trackerMap==state.map&&lamps.lastUpdate.time_since_epoch().count()!=0;
     const float dt=continuous?std::chrono::duration<float>(now-lamps.lastUpdate).count():0.f;
     if(!continuous){lamps.tracker.reset();lamps.equipment.reset();lamps.particles.reset();}
+    lamps.particles.nextFrame();
     lamps.trackerMap=state.map;lamps.lastUpdate=now;
     const auto view=catalogueLampView(state,width,height);
     const uint32_t tick=uint32_t(GetTickCount64());
+    if(skyFlash){
+        lamps.particles.observeSky(*skyFlash);
+        lamps.particles.projectSky(state.inverseView,state.position);
+    }
     if(equipment){
-        nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,lamps.resident.lights,equipment->banks.data(),equipment->count,
+        nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,fixed,equipment->banks.data(),equipment->count,
                                      state.position,tick,dt,attachedShadows);
+        lamps.equipmentOn=true;
+    }else if(skyFlash){
+        lamps.particles.publish(nullptr,0,fixed,state.position,lamps.tracker,dt);
         lamps.equipmentOn=true;
     }else if(lamps.equipmentOn){lamps.equipment.reset();lamps.particles.reset();lamps.equipmentOn=false;}
     const bool published=lamps.equipmentOn;
-    auto selection=lamps.tracker.update(lamps.resident.lights,state.position,limit,dt,continuous,&view,
+    auto selection=lamps.tracker.update(fixed,state.position,limit,dt,continuous,&view,
                                         published?lamps.particles.output.data():nullptr,published?lamps.particles.outputCount:0,
                                         published?lamps.particles.immediate.data():nullptr,published?lamps.particles.immediateCount:0,tick);
     NorthlightLocalLightBatches::arrange(selection,view);

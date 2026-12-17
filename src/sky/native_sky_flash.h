@@ -1,11 +1,11 @@
 #pragma once
-#include "particle_lights.h"
+#include "native_sky_flash_sample.h"
 #include "saved_state.h"
 
 // Replay the proven emissive sky draw at low resolution. Its own shader
 // evaluates the animated opacity, colour and second texture.
 class NorthlightNativeSkyFlash {
-    static constexpr UINT Width=80,Height=45;
+    static constexpr UINT Width=NorthlightNativeSkyFlashSample::Width,Height=NorthlightNativeSkyFlashSample::Height;
     static constexpr unsigned NoFrame=~0u;
     struct Slot {
         IDirect3DSurface9* surface=nullptr;
@@ -38,37 +38,14 @@ class NorthlightNativeSkyFlash {
         return true;
     }
 
-    static unsigned strength(DWORD color){return std::max({(color>>16)&255u,(color>>8)&255u,color&255u});}
     bool read(IDirect3DDevice9* d,const Slot& slot,const float* projection,NorthlightParticleLights::Sample& sample){
         if(FAILED(d->GetRenderTargetData(slot.surface,staging)))return false;
         D3DLOCKED_RECT image{};
         if(FAILED(staging->LockRect(&image,nullptr,D3DLOCK_READONLY)))return false;
-        const auto row=[&](UINT y){return reinterpret_cast<const DWORD*>(static_cast<const char*>(image.pBits)+y*image.Pitch);};
-        UINT bestX=0,bestY=0,best=0;
-        for(UINT y=0;y<Height;++y)for(UINT x=0;x<Width;++x){
-            const unsigned value=strength(row(y)[x]);
-            if(value>best){best=value;bestX=x;bestY=y;}
-        }
-        if(best<3){staging->UnlockRect();return false;}
-        unsigned sum=0;
-        float xsum=0,ysum=0;
-        // Follow the brightest lobe if several bolts overlap in the frame.
-        for(UINT y=bestY>3?bestY-3:0;y<std::min(Height,bestY+4);++y)
-            for(UINT x=bestX>3?bestX-3:0;x<std::min(Width,bestX+4);++x){
-                const unsigned weight=strength(row(y)[x]);
-                if(weight*2<best)continue;
-                sum+=weight;xsum+=(x+.5f)*weight;ysum+=(y+.5f)*weight;
-            }
-        const DWORD color=row(bestY)[bestX];
+        const bool ok=image.Pitch>0&&NorthlightNativeSkyFlashSample::extract(
+            static_cast<const std::uint8_t*>(image.pBits),Width,Height,unsigned(image.Pitch),true,projection,sample);
         staging->UnlockRect();
-        sample.position[0]=(2*xsum/(sum*Width)-1)/projection[0];
-        sample.position[1]=(1-2*ysum/(sum*Height))/projection[1];
-        sample.position[2]=1/projection[2];
-        for(unsigned c=0;c<3;++c){
-            const float encoded=float((color>>(16-c*8))&255)/255;
-            sample.rgb[c]=.22f*encoded*encoded;
-        }
-        return true;
+        return ok;
     }
 public:
     ~NorthlightNativeSkyFlash(){reset();}

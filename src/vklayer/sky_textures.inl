@@ -14,7 +14,10 @@ void skyEnsureAssetsLocked(Device* dev) {
     const auto celDir = gameRoot / "world-cache" / "celestial";
     NorthlightCelestialDisc::loadMatch((celDir / "sun.fcm").u8string(), st.sunMatch);
     NorthlightCelestialDisc::loadMatch((celDir / "moon.fcm").u8string(), st.moonMatch);
-    st.emissionCatalog.read(gameRoot / "northlight-emission.bin");
+    if (!st.emissionCatalog.read(gameRoot / "northlight-emission.bin") &&
+        !st.emissionMissingLogged.exchange(true, std::memory_order_relaxed)) {
+        logf("SKYFLASH emission catalog missing");
+    }
 }
 
 // Single-attachment R8G8B8A8_UNORM render pass for skyLayers replay (no depth attachment).
@@ -207,10 +210,14 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
     SkyPipelineInfo pi;
     if (info.pInputAssemblyState) pi.topology = info.pInputAssemblyState->topology;
     if (info.pDynamicState) {
+        bool hasVp = false, hasSc = false;
         for (uint32_t i = 0; i < info.pDynamicState->dynamicStateCount; ++i) {
             const auto ds = info.pDynamicState->pDynamicStates[i];
             if (ds == VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY) pi.dynamicTopology = true;
+            else if (ds == VK_DYNAMIC_STATE_VIEWPORT) hasVp = true;
+            else if (ds == VK_DYNAMIC_STATE_SCISSOR) hasSc = true;
         }
+        pi.dynamicViewportScissor = hasVp && hasSc;
     }
     if (info.pColorBlendState && info.pColorBlendState->attachmentCount && info.pColorBlendState->pAttachments) {
         const auto& a = info.pColorBlendState->pAttachments[0];
@@ -336,6 +343,7 @@ void skyTexturesFree(Device* dev) {
         rp = st.layersPass;
         st.layersPass = VK_NULL_HANDLE;
     }
+    skyFlashFree(dev);
     for (VkPipeline p : toDestroy) dev->DestroyPipeline(dev->handle, p, nullptr);
     if (rp) dev->DestroyRenderPass(dev->handle, rp, nullptr);
     for (auto& slot : dev->skyTextures.visReadback) skyFreeVisReadback(dev, slot);
@@ -355,7 +363,7 @@ void skyTopology(VkCommandBuffer cb, VkPrimitiveTopology topology) {
     if (ReplayList* l = replayListOf(cb)) l->dynamicTopology = topology;
 }
 
-enum class SkyDrawAction : uint8_t { None, Suppress, RecordBackground, RecordOpaqueBackground, RecordForeground };
+enum class SkyDrawAction : uint8_t { None, Suppress, RecordBackground, RecordOpaqueBackground, RecordForeground, RecordFlash };
 
 // Classifies a sky-band direct draw: returns Suppress for stock billboards after 1-frame warm-up,
 // Record* for skyLayers capture, or None for non-sky / occlusion-query / additive-foreground draws.
@@ -433,6 +441,13 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint3
         return SkyDrawAction::Suppress;
     }
 
+    // 1b. Sky-band additive lightning flash capture (capped at 4 draws/frame).
+    if (hitImg && hitImg->tag == nlvk::skytex::Tag::SkyLightning &&
+        pipe.blendEnable && pipe.colorBlendOp == VK_BLEND_OP_ADD &&
+        pipe.dstColor == VK_BLEND_FACTOR_ONE && pipe.replayable && pipe.dynamicViewportScissor) {
+        return l->skyFlashDraws < 4u ? SkyDrawAction::RecordFlash : SkyDrawAction::None;
+    }
+
     // 2. Determine skyLayers role.
     using Role = NorthlightSkyComposition::Role;
     Role role = catalogRole;
@@ -476,6 +491,13 @@ void skyRecordLayerDraw(VkCommandBuffer cb, SkyDrawAction action, F&& draw) {
     if (action == SkyDrawAction::None || action == SkyDrawAction::Suppress) return;
     ReplayList* l = replayOf(cb);
     if (!l || l->broken) return;
+    if (action == SkyDrawAction::RecordFlash) {
+        if (l->skyFlashDraws >= 4u) return;
+        l->ops.push_back({ReplayOp::SceneDraw, VK_NULL_HANDLE, std::forward<F>(draw)});
+        l->ops.back().skyFlashDraw = true;
+        ++l->skyFlashDraws;
+        return;
+    }
     const uint8_t role = (action == SkyDrawAction::RecordForeground) ? 2u : 1u;
     const bool opaqueBg = (action == SkyDrawAction::RecordOpaqueBackground);
     if (role == 2u) {

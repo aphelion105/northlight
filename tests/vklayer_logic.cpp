@@ -10,6 +10,7 @@
 #include "frame_state.h"
 #include "sky_state.h"
 #include "sky_textures.h"
+#include "../src/sky/native_sky_flash_sample.h"
 #include "probe_centre.h"
 #include "probe_request.h"
 #include "world_dynamic_probes.h"
@@ -1466,6 +1467,45 @@ static void skyTextures(){
     CHECK(nearly(vis.gain(),1.f,1e-6f)&&!vis.valid());
 }
 
+// Sky parity Step 8: shared 80x45 sky-flash peak-lobe centroid & view-ray extraction.
+static void skyFlashSample(){
+    using namespace NorthlightNativeSkyFlashSample;
+    constexpr unsigned W=Width,H=Height;
+    std::vector<std::uint8_t> buf(W*H*4u,0);
+    const float proj[3]={1.5f,2.0f,1.0f};
+    NorthlightParticleLights::Sample s{};
+
+    // Black frame and invalid args return false.
+    CHECK(!extract(buf.data(),W,H,W*4u,false,proj,s));
+    CHECK(!extract(nullptr,W,H,W*4u,false,proj,s));
+    CHECK(!extract(buf.data(),W,H,W*4u,false,nullptr,s));
+    const float badProj[3]={0.f,2.f,1.f};
+    CHECK(!extract(buf.data(),W,H,W*4u,false,badProj,s));
+
+    // Single bright RGBA pixel at (20, 10): exact view ray and 0.22*(c/255)^2 RGB.
+    auto setPx=[&](unsigned x,unsigned y,std::uint8_t c0,std::uint8_t c1,std::uint8_t c2){
+        std::uint8_t* p=&buf[(y*W+x)*4u];
+        p[0]=c0;p[1]=c1;p[2]=c2;p[3]=255;
+    };
+    setPx(20,10,204,102,255); // RGBA: R=0.8, G=0.4, B=1.0
+    CHECK(extract(buf.data(),W,H,W*4u,false,proj,s));
+    const float expectedX=(2.f*20.5f/float(W)-1.f)/proj[0];
+    const float expectedY=(1.f-2.f*10.5f/float(H))/proj[1];
+    CHECK(nearly(s.position[0],expectedX,1e-5f)&&nearly(s.position[1],expectedY,1e-5f)&&nearly(s.position[2],1.f,1e-6f));
+    CHECK(nearly(s.rgb[0],0.22f*0.8f*0.8f,1e-4f)&&nearly(s.rgb[1],0.22f*0.4f*0.4f,1e-4f)&&nearly(s.rgb[2],0.22f,1e-4f));
+
+    // Same buffer read as BGRA swaps R and B.
+    CHECK(extract(buf.data(),W,H,W*4u,true,proj,s));
+    CHECK(nearly(s.rgb[0],0.22f,1e-4f)&&nearly(s.rgb[1],0.22f*0.4f*0.4f,1e-4f)&&nearly(s.rgb[2],0.22f*0.8f*0.8f,1e-4f));
+
+    // Overlapping bolts: distant weaker bolt at (70, 35) is ignored; brightest 7x7 lobe at (20..21, 10) drives centroid.
+    setPx(70,35,180,180,180);
+    setPx(21,10,255,255,255); // weight 255 alongside (20,10) weight 255 -> centroid x = 21.0
+    CHECK(extract(buf.data(),W,H,W*4u,false,proj,s));
+    const float lobeX=(2.f*21.0f/float(W)-1.f)/proj[0];
+    CHECK(nearly(s.position[0],lobeX,1e-5f)&&nearly(s.position[1],expectedY,1e-5f));
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -1487,7 +1527,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();skyTextures();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

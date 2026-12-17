@@ -731,6 +731,7 @@ void skyUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const Vk
 void skyPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info);
 void skyPipelineGone(Device* dev,VkPipeline pipeline);
 void skyTexturesFree(Device* dev);
+void skyFlashFree(Device* dev);
 void skyQueryBegin(VkCommandBuffer cb);
 void skyQueryEnd(VkCommandBuffer cb);
 void skyTopology(VkCommandBuffer cb,VkPrimitiveTopology topology);
@@ -1901,7 +1902,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
     l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
     l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-    l->actorDraws=l->nameDraws=l->skyLayerDraws=0;
+    l->actorDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=0;
     l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
     l->skySuppressedMask=0;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
@@ -2439,8 +2440,8 @@ bool skinnedActor(Device* dev,const ReplayOp& op){
     return false;
 }
 
-struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,actor=0,indirectActor=0,name=0,skyLayers=0;};
-enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected,Name,SkyLayers};
+struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,actor=0,indirectActor=0,name=0,skyLayers=0,skyFlash=0;};
+enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected,Name,SkyLayers,SkyFlash};
 // Records the mask draws of these secondaries (in execution order) into cb, inside the mask pass.
 // Name replays only the world-name program's draws whose recorded viewport covers the w x h world (as the stock
 // world does, with an offset below half a pixel).
@@ -2449,13 +2450,14 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
     ReplayStats s;
     const bool name=mask==ReplayMask::Name;
     const bool skyLayers=mask==ReplayMask::SkyLayers;
+    const bool skyFlash=mask==ReplayMask::SkyFlash;
     const bool actor=mask==ReplayMask::Actor,projected=mask==ReplayMask::MagmaProjected;
     const bool surface=mask==ReplayMask::Surface||mask==ReplayMask::Magma||projected;
     const auto material=mask==ReplayMask::Magma||projected?nlvk::LiquidSurface::Magma:nlvk::LiquidSurface::Water;
     for(VkCommandBuffer sc:secondaries){
         ReplayList* l=nullptr;
         {std::lock_guard<std::mutex> g(replayLock);auto i=dev->replayLists.find(sc);if(i!=dev->replayLists.end())l=i->second.get();}
-        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws))continue;
+        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws)||(skyFlash&&!l->skyFlashDraws))continue;
         if(l->broken){++s.broken;continue;}
         ++s.secondaries;
         VkPipeline current=VK_NULL_HANDLE,bound=VK_NULL_HANDLE;
@@ -2464,6 +2466,24 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
             ++s.ops;
             if(op.kind==ReplayOp::State){op.run(dev,cb);continue;}
             if(op.kind==ReplayOp::Pipeline){current=op.pipeline;looked=false;continue;}
+            if(skyFlash){
+                if(!op.skyFlashDraw)continue;
+                VkPipeline variantPipeline=VK_NULL_HANDLE;
+                {
+                    std::lock_guard<std::mutex> g(objectLock);
+                    const auto it=dev->skyTextures.pipelines.find(current);
+                    if(it!=dev->skyTextures.pipelines.end())variantPipeline=it->second.bgPipeline;
+                }
+                if(!variantPipeline){++s.missing;continue;}
+                if(variantPipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variantPipeline);bound=variantPipeline;}
+                const VkViewport vp{0.f,0.f,float(w),float(h),0.f,1.f};
+                const VkRect2D scRect{{0,0},{w,h}};
+                dev->CmdSetViewport(cb,0,1,&vp);
+                dev->CmdSetScissor(cb,0,1,&scRect);
+                op.run(dev,cb);
+                ++s.skyFlash;
+                continue;
+            }
             if(skyLayers){
                 if(!op.skyLayerRole)continue;
                 VkPipeline variantPipeline=VK_NULL_HANDLE;
@@ -3081,6 +3101,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 #include "celestial_veil.inl"
 #include "sky_clouds.inl"
 #include "sky_textures.inl"
+#include "sky_flash.inl"
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
@@ -3379,12 +3400,15 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
     const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
-    // Equipment lights (step 10): the bank read runs outside hostLock, before the selection that takes its output.
+    // Equipment lights (step 10) and sky lightning flashes (sky slice step 8): read outside hostLock before selection.
     nlvk::EquipmentBanks equipmentBanks;
     const bool equipmentLights=localLighting&&s.lights.equipment;
     if(equipmentLights)readEquipmentLights(dev,pass,state,equipmentBanks);
+    const uint64_t flashFrameNow=dev->skyTextures.worldPasses.load(std::memory_order_relaxed)+1;
+    const auto skyFlashSample=(s.skyParity&&equipmentLights)?pollSkyFlash(dev,flashFrameNow):std::optional<NorthlightParticleLights::Sample>{};
     auto selectedLamps=localLighting||catalogueMedium?
-        catalogueLamps(dev,state,s.lights.limit,w,h,equipmentLights?&equipmentBanks:nullptr,s.lights.pointShadows&&s.lights.attachedShadows):
+        catalogueLamps(dev,state,s.lights.limit,w,h,equipmentLights?&equipmentBanks:nullptr,s.lights.pointShadows&&s.lights.attachedShadows,
+                       skyFlashSample?&*skyFlashSample:nullptr):
         NorthlightLocalLightSelection::Selection{};
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
     // The lamp fog path still takes at most Capacity lamps (the Fog family lifts this when it is accepted).
@@ -3523,6 +3547,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     const uint64_t skyPassIndex=dev->skyTextures.worldPasses.fetch_add(1,std::memory_order_relaxed)+1;
     const SkyLayersFrameResult skyLayersRes=drawSkyLayersAndForeverDome(dev,cb,*f,pass,state,s,skyFrame,fullSdr,skyPassIndex);
+    if(s.skyParity&&equipmentLights&&fullSdr&&!s.debug)recordSkyFlash(dev,cb,pass,state,skyPassIndex);
     CelestialBodiesResult celestialRes;
     if(celestial&&!r.broken&&!r.missing&&!skyLayersRes.preserveNative){
         celestialRes=drawCelestialBodies(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,
@@ -3754,7 +3779,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }

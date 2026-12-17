@@ -284,3 +284,23 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     sun_fct.unlink(missing_ok=True)
     moon_fct.unlink(missing_ok=True)
     print('Sky parity GPU (Step 7): Mipmapped sun/moon discs, profile glare, skyLayers occlusion, fallback veil, and missing-.fct skip verified')
+
+    # Step 8: Sky lightning capture into LocalFlash + safe fail-closed when northlight-emission.bin is absent.
+    emission_bin = sky_layer.parent / 'northlight-emission.bin'
+    emission_bin.unlink(missing_ok=True)
+    flash_base_opts = dict(directory=sky_layer, haze_scene='lunar-clear', ao_strength=0, haze=0, worldfog=0,
+                           celestialeffects=0, catalogue_lamps=1, equipment_lights=1, extra_frames=2,
+                           quality={'LocalLights': 1, 'EquipmentLights': 1, 'SkyClouds': 0, 'HorizonHaze': 0, 'NightBrightness': 0})
+    flash_missing_px, flash_missing_log = run(3, sky_band='dome,flash', **flash_base_opts)
+    assert 'SKYFLASH emission catalog missing' in flash_missing_log, flash_missing_log[-1200:]
+    assert 'SKYFLASH active' not in flash_missing_log, flash_missing_log[-1200:]
+    assert 'flash=1' not in flash_missing_log, flash_missing_log[-1200:]
+
+    flash_on_px, flash_on_log = run(3, sky_band='dome,flash', sky_flash_hash=sun_hash, **flash_base_opts)
+    assert 'SKYFLASH active' in flash_on_log, flash_on_log[-1600:]
+    assert 'LOCALLIGHTS active' in flash_on_log and 'flash=1' in flash_on_log, flash_on_log[-1600:]
+    # World terrain below the sky must brighten when the sky lightning LocalFlash runs.
+    base_luma = terrain_luma(flash_missing_px)
+    flash_luma = terrain_luma(flash_on_px)
+    assert flash_luma > base_luma + 500, (base_luma, flash_luma)
+    print('Sky parity GPU (Step 8): Sky lightning capture -> LocalFlash and missing-emission-catalog fail-closed verified')
