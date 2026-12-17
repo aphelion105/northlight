@@ -408,7 +408,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 4, Group 5
 
-- [ ] **6.1 Stage Sky assets in `benchmark_gameplay.py`, guard `vklayer_sky_gpu.py` switches, and run all 4 strict suites** — step 10
+- [x] **6.1 Stage Sky assets in `benchmark_gameplay.py`, guard `vklayer_sky_gpu.py` switches, and run all 4 strict suites** — step 10
   - *Done when* `tests/test_gameplay_benchmark.py`, `scripts/check_layout.py`, `tests/test_vklayer_switches.py` (with `tests/vklayer_sky_gpu.py` in `OTHER_FILES`), `scripts/build_vulkan_layer.py`, and all four `--strict` suites (`vklayer`, `source`, `architecture`, `gpu`) pass with zero new failures vs the pre-Step-1 baseline recorded in `vulkan-layer-d3d9-parity.sky.DECISIONS.md`.
   - *Satisfies* AC-4, AC-11
   - *Commit* `Stage Sky assets in gameplay benchmark and complete Vulkan Sky test suite`

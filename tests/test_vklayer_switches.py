@@ -19,8 +19,8 @@ MACRO = re.compile(r'^\s*#\s*(define|ifdef|ifndef|if|elif|undef)\b')
 SOURCE_SUFFIXES = {'.cpp', '.h', '.inl', '.vert', '.frag', '.comp'}
 OTHER_FILES = ['scripts/benchmark_gameplay.py', 'scripts/launch_vulkan_layer.ps1', 'scripts/package_vulkan_layer.py',
                'scripts/build_vulkan_layer.py', 'tests/test_vklayer_gpu.py', 'tests/vklayer_gpu.cpp',
-               'tests/vklayer_gpu_fixture.h', 'tests/vklayer_terrain_weather_gpu.py', 'tests/vklayer_wmo_gpu.py',
-               'tests/test_gameplay_benchmark.py']
+               'tests/vklayer_gpu_fixture.h', 'tests/vklayer_sky_gpu.py', 'tests/vklayer_terrain_weather_gpu.py',
+               'tests/vklayer_wmo_gpu.py', 'tests/test_gameplay_benchmark.py']
 
 
 def env_names(path):

@@ -334,3 +334,13 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     green_on = sum(aurora_gi_on[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
     assert green_on > green_off + 300, (green_off, green_on)
     print('Sky parity GPU (Step 9): Moon GI bounce, cloud-shadow GI attenuation, and Aurora GI bounce verified')
+
+    # Step 10: Effects=0 disables every Sky feature cleanly.
+    _, off_log = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=100, worldfog=1,
+                     night_brightness=100, skyclouds=1, skycloudcoverage=100, celestialeffects=1, celestialstyle=1,
+                     sky_band='dome,cloud', quality={'Effects': 0, 'AuroraStrength': 100})
+    assert 'VULKAN world effects disabled' in off_log, off_log[-1200:]
+    for token in ('HORIZONHAZE active', 'NIGHTBRIGHTNESS active', 'SKYCLOUDS active', 'SKYDOME ',
+                  'SKYLAYERS ', 'SKYFLASH active', 'AURORAGI snapshot active', 'REGIONALAPPEARANCE active'):
+        assert token not in off_log, (token, off_log[-1200:])
+    print('Sky parity GPU (Step 10): Effects=0 disables every Sky feature cleanly')

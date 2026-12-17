@@ -1215,9 +1215,10 @@ static void skyFrameState(){
     const Evidence skyEv{1u<<unsigned(Family::Sky)};
     applySharedQuality(s,q,SharedWater{},skyEv);
     CHECK(s.skyParity);
-    q.effects=0;
+    q.effects=0;q.celestialEffects=1;q.celestialStyle=1;q.skyClouds=1;q.auroraStrength=100;q.horizonHaze=80;q.nightBrightness=80;
     applySharedQuality(s,q,SharedWater{},skyEv);
-    CHECK(!s.skyParity);
+    CHECK(!s.skyParity&&!s.celestialEffects&&!s.foreverCelestial&&!s.skyClouds&&s.aurora==0&&s.haze==0&&s.nightBrightness==0);
+    CHECK(!gatedExtras(q,skyEv).regionalAppearance);
 
     // Parse a synthetic celestial-profiles.ini with [Appearance] Palette, [default], and [Azeroth:12] (Elwynn Forest).
     NorthlightCelestialProfiles::Table table;

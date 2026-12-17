@@ -1622,6 +1622,80 @@ class StressRouteTests(unittest.TestCase):
             world_shot = bench.game_screenshot(shots, root / 'world.png', '32x32', 0)
             self.assertEqual(world_shot['width'], 32)
 
+    def test_vklayer_stages_sky_assets_and_records_celestial_profiles_hash(self):
+        self.assertEqual(bench.evidence_family('Sky'), 'Sky')
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            client_src = root / 'client-src'
+            runtime_dir = root / 'runtime'
+            data_dir = root / 'data'
+            data_dir.mkdir()
+            (client_src / 'WowClient64.exe').parent.mkdir(parents=True, exist_ok=True)
+            (client_src / 'WowClient64.exe').write_bytes(b'MZ' + b'\x00' * 64)
+            (client_src / 'world-cache' / 'celestial').mkdir(parents=True)
+            for name in ('sun.fct', 'sun.fcm', 'moon.fct', 'moon.fcm'):
+                (client_src / 'world-cache' / 'celestial' / name).write_bytes(f'client-{name}'.encode())
+            (client_src / 'appearance-presets').mkdir(parents=True)
+            (client_src / 'appearance-presets' / 'Vibrant.ini').write_text('[default]\n', encoding='ascii')
+            (client_src / 'celestial-profiles.ini').write_text('[default]\nsun_disc=1 1 1\n', encoding='ascii')
+            (client_src / 'northlight-emission.bin').write_bytes(b'emit')
+            (client_src / 'forever-atmosphere.bin').write_bytes(b'forever')
+            (client_src / 'northlight').mkdir(parents=True)
+            (client_src / 'northlight' / 'aurora-mask.blp').write_bytes(b'aurora')
+
+            for rel in bench.VKLAYER_FILES:
+                p = runtime_dir / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text('debug = 0\n', encoding='ascii') if p.suffix == '.ini' else p.write_bytes(b'vklayer')
+            (runtime_dir / 'northlight-quality.ini').write_text('[Quality]\nEffects=1\n', encoding='ascii')
+            (runtime_dir / 'celestial-profiles.ini').write_text('[default]\nsun_disc=0.9 0.8 0.7\n', encoding='ascii')
+            (runtime_dir / 'appearance-presets').mkdir(parents=True)
+            (runtime_dir / 'appearance-presets' / 'Classic.ini').write_text('[default]\n', encoding='ascii')
+
+            for scene in ('ratchet', 'valgarde', 'aurora'):
+                staged = root / f'staged-{scene}'
+                report = {'runtime': {}}
+                args = Namespace(case='x64-vklayer', client=client_src, runtime=runtime_dir, data=data_dir,
+                                 effects=1, evidence_family='Sky', render_profile=False, locale='enGB')
+                with (patch.object(bench.live, 'copies', return_value=[Path('WowClient64.exe')]),
+                      patch.object(bench.live, 'stage_pe'),
+                      patch.object(bench.live, 'link_asset', side_effect=bench.shutil.copyfile)):
+                    bench.stage(args, scene, staged, report)
+                self.assertIn('celestial-profiles.ini', report['runtime_sha256'])
+                self.assertEqual((staged / 'celestial-profiles.ini').read_text(encoding='ascii'),
+                                 '[default]\nsun_disc=0.9 0.8 0.7\n')
+                for rel in ('appearance-presets/Vibrant.ini', 'appearance-presets/Classic.ini',
+                            'world-cache/celestial/sun.fct', 'world-cache/celestial/sun.fcm',
+                            'world-cache/celestial/moon.fct', 'world-cache/celestial/moon.fcm',
+                            'northlight-emission.bin', 'forever-atmosphere.bin', 'northlight/aurora-mask.blp'):
+                    self.assertTrue((staged / rel).is_file(), (scene, rel))
+
+            # Effects=0 rejects any newly added Sky log line.
+            ev_root = root / 'ev'
+            ev_root.mkdir()
+            shaders = root / 'shaders'
+            shaders.mkdir()
+            (ev_root / 'vulkan.log').write_text(
+                'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
+            base_log = (
+                'LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
+                f'MANIFEST {shaders} records=2 spirvFilesHashed=2\n'
+                'GATE evidence=Sky\n'
+                'CONTACTAO settings: debug=0 bloom=0 worldfog=0 regionalfog=0 hide=none strength=0.000 '
+                'haze=0 nightbrightness=0 rainlens=0 snowlens=0 snowfrost=0 sandlens=0\n'
+                'OUTDOOR settings: fogclouds=0\nSKYCLOUDS settings: skyclouds=0\n'
+                'TIDEGLASS settings: tideglassunderwater=0\n'
+                'VULKAN world effects disabled\nSHOT wrote 1280x720 world target\n')
+            ev_args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=shaders, effects=0)
+            (ev_root / 'northlight-vklayer.log').write_text(base_log, encoding='utf-8')
+            bench.backend_evidence(ev_args, ev_root)
+            for forbidden in ('SKYDOME forever active map=Kalimdor\n', 'SKYLAYERS clock artwork replaced index=0\n',
+                              'SKYFLASH active frame=2 rgb=0.1,0.1,0.1\n', 'AURORAGI snapshot active map=Northrend peak=1.0\n',
+                              'REGIONALAPPEARANCE active map=Kalimdor zone=0 frame=1 weights=1/0/0\n'):
+                (ev_root / 'northlight-vklayer.log').write_text(base_log + forbidden, encoding='utf-8')
+                with self.subTest(forbidden=forbidden), self.assertRaisesRegex(ValueError, 'Effects=0'):
+                    bench.backend_evidence(ev_args, ev_root)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -684,8 +684,14 @@ def stage(args, scene, client, report):
         quality = Path('northlight-quality.ini')
         if (runtime / quality).is_file():
             files[quality] = runtime / quality
-        for name in ('forever-atmosphere.bin', 'northlight-liquids-d3d11.bin', 'water.ini', 'northlight/aurora-mask.blp',
-                     moon_art):
+        for base in (args.client, runtime):
+            for preset in sorted((base / 'appearance-presets').glob('*.ini')):
+                if preset.is_file():
+                    files[preset.relative_to(base)] = preset
+        for name in ('celestial-profiles.ini', 'forever-atmosphere.bin', 'northlight-emission.bin',
+                     'northlight-liquids-d3d11.bin', 'water.ini', 'northlight/aurora-mask.blp',
+                     'world-cache/celestial/sun.fct', 'world-cache/celestial/sun.fcm',
+                     'world-cache/celestial/moon.fct', 'world-cache/celestial/moon.fcm'):
             path = Path(name)
             source = next((base / path for base in (runtime, args.client) if (base / path).is_file()), None)
             if source:
@@ -1278,6 +1284,11 @@ def backend_evidence(args, output, scene=None):
             rain_blend = any('RAINBLEND ' in line for line in layer)
             menu_backdrop = any('MENUBACKDROP proven' in line for line in layer)
             menu_weather_active = any('MENUWEATHER active' in line for line in layer)
+            sky_dome = any('SKYDOME ' in line for line in layer)
+            sky_layers = any('SKYLAYERS ' in line for line in layer)
+            sky_flash = any('SKYFLASH active' in line for line in layer)
+            aurora_gi = any('AURORAGI snapshot active' in line for line in layer)
+            regional_appearance = any('REGIONALAPPEARANCE active' in line for line in layer)
             if effects is not None:
                 settings = [line for line in layer if re.search(r'CONTACTAO settings:', line)]
                 # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
@@ -1307,7 +1318,9 @@ def backend_evidence(args, output, scene=None):
                                                           sun_shadow, far_sun_shadow, actor_sun_draws, actor_sun_batches,
                                                           native_owned, actor_shadow,
                                                           fog_sun_shadow, fog_depth_filter,
-                                                          solar_glare, lunar_glare, ship_wakes))):
+                                                          solar_glare, lunar_glare, ship_wakes,
+                                                          sky_dome, sky_layers, sky_flash, aurora_gi,
+                                                          regional_appearance))):
                     raise ValueError('Expected the Vulkan layer to confirm Effects=0 with no injected world effects')
                 if effects == 1 and (disabled or not (contact and bloom)):
                     raise ValueError('Expected an active Vulkan layer world pass with Effects=1')
