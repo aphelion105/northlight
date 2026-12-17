@@ -8,9 +8,11 @@ The package holds the version.dll loader stub (src/vklayer/version_stub.cpp) and
     northlight/VkLayer_northlight.json its loader manifest
     northlight/debug.ini                  diagnostics only (effects live in northlight-quality.ini)
 
-Extract the player ZIP and run Install.cmd to install the layer. With the payload installed,
+Extract the player ZIP and run Install.cmd to refresh a managed cache and install the layer.
+Use Install.cmd "C:\\Games\\WoW" --cache-only to refresh an existing cache without installing Vulkan.
+With the payload installed,
 starting WowClient64.exe -vulkan in any way (the game's launcher, a
-shortcut) runs Northlight. Nothing is written outside the client folder and no registry key is set.
+shortcut) runs Northlight. Cache tools use the package work directory. No registry key is set.
 Removing version.dll (or setting NORTHLIGHT_DISABLE=1) turns it off.
 
     python scripts/package_vulkan_layer.py                     build <out>/vklayer-package and its zip inside it
@@ -37,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths  # noqa: E402
-from renderer.northlight_install import INSTALL as windows, locked  # noqa: E402
+from renderer.northlight_install import INSTALL as windows, Failed, Installer, Package, Refusal, locked  # noqa: E402
 
 STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
 STUB_MARK = 'NorthlightLoaderVersion'
@@ -140,8 +142,17 @@ PLAYER_LAUNCHER = (
 
 def player_runtime():
     # Keep compiler and dependency discovery outside the shipped installer.
-    from renderer.build_packages import PINS, windows_python_runtime
-    return windows_python_runtime(PINS['python_windows'])
+    from renderer import build_packages as packages
+    runtime = packages.windows_python_runtime(packages.PINS['python_windows'])
+    packages.check_closure(packages.APP_FILES)
+    for path in packages.APP_FILES:
+        if path not in PLAYER_APP_FILES:
+            runtime[f'app/{path}'] = (northlight_paths.REPO / path).read_bytes()
+    runtime['runtime/StormLib.dll'] = packages.verified_stormlib('windows', northlight_paths.out() / 'vk-stormlib').read_bytes()
+    storm = packages.build_stormlib
+    runtime['LICENSES/StormLib-NOTICES.txt'] = storm.notices(storm.source_root()).encode('utf-8')
+    runtime['LICENSES/AzerothCore-spawns.txt'] = (northlight_paths.REPO / 'licenses/azerothcore-spawns.txt').read_bytes()
+    return runtime
 
 
 def write_player_archive(package, archive):
@@ -190,8 +201,13 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
                 raise SystemExit(f'{folder} is not a Northlight package folder.')
             try:
                 with zipfile.ZipFile(archive_path) as existing:
+                    prior_app = {f'app/{path}' for path in PLAYER_APP_FILES}
+                    prior = {n for n in archive_members or () if n == 'Install.cmd' or n.startswith('payload/') or
+                             (n.startswith('runtime/') and n != 'runtime/StormLib.dll') or
+                             n in prior_app}
                     owned = set(existing.namelist()) in (
                         archive_members,
+                        prior or None,
                         archive_members | {f'app/renderer/windows-package/NorthlightSceneWarmup/{name}'
                                            for name in windows.LEGACY_SCENE_FILES} if archive_members else None,
                         {p.as_posix() for p in PACKAGE_FILES},
@@ -308,11 +324,14 @@ def vulkan_config(data):
     return bom + text.encode(encoding, errors='surrogatepass')
 
 
-def install(package, folder):
+def install(package, folder, *, cache_only=False):
     folder = folder.resolve()
     with locked(folder):
         if os.name == 'nt' and windows.windows_running(folder):
             raise SystemExit(f'Close the game in {folder} before installing Northlight Vulkan.')
+        if cache_only:
+            refresh_cache(folder)
+            return
         target = windows.safe_path(folder, 'version.dll')
         if target.exists() and not is_stub(target):
             raise SystemExit(f'{target} exists and is not the Northlight loader stub; not replacing it.')
@@ -326,6 +345,7 @@ def install(package, folder):
         if not windows.safe_path(folder, 'northlight/debug.ini').exists():
             paths.append('northlight/debug.ini')
         files = [(package / name, windows.safe_path(folder, name)) for name in (*paths, 'version.dll')]
+        refresh_cache(folder)
 
         # Each replacement is atomic. Revert earlier copies if configuring the
         # game or replacing any file fails.
@@ -356,6 +376,18 @@ def install(package, folder):
     print(f'Installed Northlight Vulkan into {folder}. gxDxgiPresent is 0 in WTF/Config.wtf.')
 
 
+def refresh_cache(folder):
+    """Use the same cache and art transactions as the D3D9 installer."""
+    app = northlight_paths.REPO
+    root = app.parent if app.name == 'app' else northlight_paths.out() / 'vk-cache-installer'
+    package = Package(root, 'windows')
+    package.x64, package.game_exe = True, 'WowClient64.exe'
+    try:
+        Installer(package, yes=True).refresh_managed_cache(folder)
+    except (Failed, Refusal, ValueError, OSError) as exc:
+        raise SystemExit(f'Northlight cache refresh failed: {exc}') from exc
+
+
 def uninstall(folder):
     target = folder / 'version.dll'
     if target.exists():
@@ -378,7 +410,10 @@ def main():
     source = ap.add_mutually_exclusive_group()
     source.add_argument('--out', type=Path, help='package folder (default <out>/vklayer-package)')
     source.add_argument('--package', type=Path, help='install from an extracted Vulkan package without rebuilding')
+    ap.add_argument('--cache-only', action='store_true', help='refresh an existing Northlight cache without installing Vulkan')
     args = ap.parse_args()
+    if args.cache_only and args.install is None:
+        ap.error('--cache-only requires --install')
     if args.install == '':
         try:
             args.install = input('Game folder containing WowClient64.exe: ').strip().strip('"')
@@ -393,7 +428,7 @@ def main():
         check_package_output(package, f'{package.name}.zip')
         if not (package / 'version.dll').is_file():
             ap.error(f'{package} is missing the Northlight Vulkan package files.')
-        install(package, client_dir(args.install))
+        install(package, client_dir(args.install), cache_only=args.cache_only)
         return
     if args.uninstall is not None:
         uninstall(client_dir(args.uninstall))
@@ -402,7 +437,7 @@ def main():
     archive = build(package)
     print(f'{package}\n{archive}')
     if args.install is not None:
-        install(package, client_dir(args.install))
+        install(package, client_dir(args.install), cache_only=args.cache_only)
 
 
 if __name__ == '__main__':

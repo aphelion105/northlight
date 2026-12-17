@@ -4,6 +4,19 @@
 lights, fog, celestial assets, instance metadata and validation. They are recorded
 in cache inputs, prebuilt variant manifests and installer `BUILD-INFO.json`.
 
+The December 18 refresh of 0.4.1 advances every revision. Scene 5, lights 3,
+fog 3, celestial 2, instances 2 and validation 2 replace the December 17
+data in one pass. The installer saves the group selection before the swap
+and rebuilds the selected dungeons and raids from the new geometry. Old
+emitter indices and transmission meshes stay out of the replacement.
+The art cache also includes these revisions in its input hash.
+
+The Windows Vulkan installer shares the same upgrade path for an existing
+managed cache. Run `Install.cmd "C:\Games\WoW" --cache-only` from that
+package to refresh a shared x64 cache without changing graphics APIs.
+Generated D3D9 material maps, Tideglass reflection textures and Vulkan
+pipelines have separate keys and rebuild on demand.
+
 A DLL release, rebuild, source edit or source hash change does not invalidate a
 versioned cache. Source hashes remain provenance. The client archive chain,
 locale, selected maps and tiles still identify the data being generated.

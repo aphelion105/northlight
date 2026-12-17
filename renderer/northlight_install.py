@@ -736,6 +736,7 @@ class Installer:
 
     def find_source(self, variant, manifest, given):
         """The cache zip or expanded folder for this variant, or None."""
+        import install_world_cache as iwc
         prefix = f'Northlight-cache-{variant}-{manifest["cache_digest"][:12]}'
         if given:
             candidates = [Path(given).expanduser()]
@@ -749,7 +750,7 @@ class Installer:
             except (OSError, zipfile.BadZipFile):
                 continue
             found = source.manifest()
-            if found and found.get('cache_digest') == manifest['cache_digest']:
+            if isinstance(found, dict) and found.get('cache_digest') == manifest['cache_digest'] and not iwc.stale_cache_steps(found):
                 return source
             source.close()
         if given:
@@ -847,18 +848,21 @@ class Installer:
         """Stream every manifest file into world-cache.extract with a sha256 check, then swap it in.
         A killed extraction resumes: files already verified are kept. (world-cache.staging belongs to
         install_world_cache.py and is left alone.)"""
+        import install_world_cache as iwc
         staging = client / EXTRACT
         self.recover(client)
         state = read_json(staging / EXTRACTING)
         done = read_json(staging / VARIANT_FILE)
-        if staging.exists() and not (state or done or {}).get('cache_digest') == manifest['cache_digest']:
+        if staging.exists() and ((state or done or {}).get('cache_digest') != manifest['cache_digest'] or
+                                 iwc.stale_cache_steps(state or done or {})):
             self.say('Removing an unfinished extraction of another cache version...')
             remove_tree(staging)
+            done = None
         files = manifest['files']
         total = sum(meta['bytes'] for meta in files.values())
         if not (done and done.get('cache_digest') == manifest['cache_digest']):
             staging.mkdir(exist_ok=True)
-            INSTALL.atomic_json(staging / EXTRACTING, {'cache_digest': manifest['cache_digest']})
+            INSTALL.atomic_json(staging / EXTRACTING, {'cache_digest': manifest['cache_digest'], 'build': manifest['build']})
             written, step, next_report = 0, max(total // 10, 1), 0
             self.say(f'Installing the world cache: {len(files)} files, {total / GIB:.1f} GiB ...')
             for name, meta in sorted(files.items()):
@@ -969,6 +973,7 @@ class Installer:
 
     def art_inputs(self, client, locale, use_water=None):
         """Conservative build identity; renderer DLL releases are not art inputs."""
+        import install_world_cache as iwc
         sources = sorted({p for folder in (APP, APP / 'renderer') for pattern in ('*.py', '*.json')
                           for p in folder.glob(pattern) if p.is_file()})
         cache = client / CACHE
@@ -976,6 +981,7 @@ class Installer:
         data += [cache / 'lights/world-emitters-v1.json',
                  client / 'Cache/WDB' / locale / 'creaturecache.wdb']
         inputs = {'locale': locale, 'letter': LETTER, 'tideglass': self.pkg.tideglass if use_water is None else use_water,
+                  'cache_versions': iwc.CACHE_VERSIONS,
                   'archives': client_archives.fingerprint(client_archives.chain(client, 'all', locale, LETTER), client),
                   'sources': {p.relative_to(APP).as_posix(): sha(p) for p in sources},
                   'data': {p.relative_to(client).as_posix(): sha(p) if p.is_file() else None for p in data}}
@@ -1166,9 +1172,7 @@ class Installer:
         import client_identity
         import install_world_cache as iwc
         try:
-            versions = manifest.get('build', {}).get('cache_versions')
-            if not isinstance(versions, dict) or any(type(versions.get(k)) is not int or versions[k] != v
-                                                    for k, v in iwc.CACHE_VERSIONS.items()):
+            if iwc.stale_cache_steps(manifest):
                 return False
             identity = manifest['identity']
             if not isinstance(manifest.get('variant'), str) or not manifest['variant'] or not isinstance(identity, dict) or \
@@ -1313,6 +1317,10 @@ class Installer:
             except ValueError as e:
                 raise Refusal(str(e))
         old = self.legacy(client)
+        return self.plan_cache(client, locale, cache, backend, art, world_cache, instances, old)
+
+    def plan_cache(self, client, locale, cache, backend, art, world_cache, instances, old):
+        import install_world_cache as iwc
         foreign = self.foreign_z(client, locale)
         # An old full package's letters (patch-y) go away before the cache step: identify without them.
         without = ('' if foreign else LETTER) + ''.join(x for x in self.legacy_letters(old) if x != LETTER)
@@ -1324,10 +1332,12 @@ class Installer:
         except (ValueError, OSError) as e:
             raise Refusal(f'Cannot read the game archives: {e}. Check that the client is complete.')
         manifest = self.pkg.variants.get(variant) if variant else None
+        if world_cache and manifest and iwc.stale_cache_steps(manifest):
+            self.say('The prebuilt cache uses outdated data. Northlight will ignore it.')
+            manifest = None
         owner, current = self.cache_owner(client)
         local_plan = None
         if world_cache and owner == 'local' and not old:
-            import install_world_cache as iwc
             try:
                 inputs = iwc.gather_inputs(client, 'all', locale, iwc.MAPS, None, without)
                 local_plan = iwc.plan(iwc.step_digests(inputs), current, client / CACHE, False, without)
@@ -1368,7 +1378,11 @@ class Installer:
                                   for step in local_plan[1]))
         need = MIN_FREE + (sum(m['bytes'] for m in manifest['files'].values()) if action == 'extract' else
                            build_bytes if action == 'build' else 0)
-        building = self.instances_to_build(client, locale, without, keys)   # kept groups need no space
+        refresh = action in ('build', 'extract') and owner in ('local', 'variant') and \
+            iwc.outdated_instance_layer(current, owner == 'variant')
+        if refresh:
+            self.say('Full Northlight cache refresh. All selected dungeons and raids will be rebuilt.')
+        building = keys if refresh else self.instances_to_build(client, locale, without, keys)
         need += int(sum(g['est_gb'] for g in instance_maps.GROUPS if g['key'] in building) * INSTANCE_DISK * GIB)
         free = self.free_bytes(client)
         if free < need:
@@ -1382,15 +1396,14 @@ class Installer:
         self.say('Checks passed.')
         return {'client': client, 'locale': locale, 'backend': backend, 'art': art, 'old': old, 'foreign': foreign,
                 'without': without, 'variant': variant, 'manifest': manifest, 'source': source, 'action': action,
-                'instances': keys}
+                'instances': keys, 'refresh': refresh}
 
-    def apply_install(self, p, jobs):
+    def apply_cache(self, p, jobs, *, cache_only=False):
         client, locale, action, foreign = p['client'], p['locale'], p['action'], p['foreign']
         self.still_closed(client, 'changing anything')
         use_water = p.get('use_water', self.pkg.tideglass)
-        leave_out = WATER_FILES if self.pkg.tideglass and not use_water else ()
         instance_step = action != 'skip' and bool(p['instances'] or self.built_instances(client))
-        self.expect_parts(3 + instance_step)
+        self.expect_parts(2 + instance_step + (not cache_only))
         for backup, _ in reversed(p['old']):
             self.say('Restoring the older package first:', backup)
             INSTALL.restore(client, backup)
@@ -1419,13 +1432,15 @@ class Installer:
                 work['result'] = 'skipped'
         if instance_step:
             with self.working('Dungeon and raid lighting') as work:
-                # The layer is optional: its failure is a warning in the summary, never a reason to skip the renderer.
+                # Do not report a successful migration with an incomplete instance layer.
                 self.still_closed(client, 'building the instance world cache')
                 try:
                     done = self.build_instances(client, locale, jobs, p['without'], p['instances'])
                     report['instances'] = done
                     instance_changed = bool(done['built'] or done['removed'])
                 except Failed as e:
+                    if p['refresh'] or cache_only:
+                        raise
                     logs = getattr(e, 'logs', None) or [str(self.log.name) if self.log else 'the installer log']
                     report['instances_failed'] = {'groups': p['instances'], 'log': logs[0]}
                     work['result'] = 'failed; continuing with the renderer'
@@ -1448,6 +1463,37 @@ class Installer:
             paths = client_archives.chain(client, locale=locale, pending=actions)
             layer['northlight-water-archives.txt'] = ''.join(
                 './' + path.relative_to(client).as_posix() + '\n' for path in paths).encode('utf-8')
+        return report, layer, instance_changed
+
+    def refresh_managed_cache(self, client):
+        """Refresh an existing x64 installation under the caller's lock, without switching graphics APIs."""
+        if not (client / CACHE).exists() and any((client / PREVIOUS / name).is_file()
+                                                 for name in ('install-manifest.json', VARIANT_FILE)):
+            self.recover(client)
+        if self.cache_owner(client)[0] not in ('local', 'variant'):
+            self.say('No managed Northlight world cache found. Skipping cache refresh.')
+            return
+        locale = self.preflight(client, None)
+        previous = self.installed_versions(client) or {}
+        art = previous.get('art_layer', (client / ART_STATE).is_file())
+        plan = self.plan_cache(client, locale, None, None, art, True, None, [])
+        plan['use_water'] = bool(previous.get('tideglass'))
+        try:
+            report, layer, _ = self.apply_cache(plan, None, cache_only=True)
+            changes, staged = INSTALL.extra_plan(client, layer)
+            if changes:
+                self.still_closed(client, 'updating Northlight art')
+                INSTALL.commit(client, changes, staged, version=self.pkg.version)
+            self.say('World cache:', report['world_cache'])
+        finally:
+            if plan['source']:
+                plan['source'].close()
+
+    def apply_install(self, p, jobs):
+        client = p['client']
+        use_water = p.get('use_water', self.pkg.tideglass)
+        leave_out = WATER_FILES if self.pkg.tideglass and not use_water else ()
+        report, layer, instance_changed = self.apply_cache(p, jobs)
         with self.working('Renderer and settings'):
             offer = {'format': RECEIPT_FORMAT, 'northlight': self.pkg.info.get('dll_version') or self.pkg.version,
                      'tideglass': self.pkg.info.get('tideglass', {}).get('version') if use_water else None,

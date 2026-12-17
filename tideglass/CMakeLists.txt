@@ -42,6 +42,7 @@ target_link_libraries(water-core PRIVATE "$<LINK_ONLY:storm>" wininet advapi32 d
 # A changed decoder, dependency or compiler must never reuse another build's decoded textures.
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/source.json" source_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" recipe_hash)
-string(SHA256 cache_recipe "${source_hash};${recipe_hash};${STORM_REVISION};${CMAKE_CXX_COMPILER_VERSION};${CMAKE_SIZEOF_VOID_P}")
+set(texture_cache_revision 2)
+string(SHA256 cache_recipe "${texture_cache_revision};${source_hash};${recipe_hash};${STORM_REVISION};${CMAKE_CXX_COMPILER_VERSION};${CMAKE_SIZEOF_VOID_P}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/source.json")
 target_compile_definitions(water-core PRIVATE WATER_TEXTURE_RECIPE="${cache_recipe}")

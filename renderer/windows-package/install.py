@@ -722,12 +722,19 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
         if entry['after'] is None: continue
         # The proxy is written last: every earlier crash point still starts a working game.
         if old != entry['after']: (proxy_entry if e['path'] == PROXY else plan).append(entry)
+    extra_entries, extra_staged = extra_plan(client, extra)
+    staged.update(extra_staged)
+    return plan+extra_entries+proxy_entry, staged, foreign
+
+def extra_plan(client, extra):
+    """Stage generated cache files independently of renderer deployment."""
+    plan, staged = [], {}
     for name, data in (extra or {}).items():
         dst = safe_path(client, name)
         old, new = (sha(dst) if dst.exists() else None), hashlib.sha256(data).hexdigest()
         if old != new:
             staged[name] = data; plan.append({'path':name, 'before':old, 'after':new, 'source':'staged'})
-    return plan+proxy_entry, staged, foreign
+    return plan, staged
 
 def install(client, package=PACKAGE, use_existing=False, backend=None, extra=None, version='__RELEASE_VERSION__'):
     if client == package or client in package.parents:

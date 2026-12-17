@@ -203,6 +203,15 @@ class Base(unittest.TestCase):
             inst.install(self.client)
         self.assertEqual(len(self.calls), calls + 2)
 
+    def test_art_cache_refreshes_once_even_when_generated_world_files_are_identical(self):
+        self.installer().install(self.client)
+        inst = self.installer()
+        with patch.dict(iwc.CACHE_VERSIONS, scene=iwc.CACHE_VERSIONS['scene'] + 1):
+            inputs = inst.art_inputs(self.client, 'enUS')
+            self.assertIsNone(inst.cached_art(self.client, 'enUS', inputs))
+            inst.install(self.client, world_cache=False)
+            self.assertIsNotNone(inst.cached_art(self.client, 'enUS', inputs))
+
     def test_art_cache_rejects_missing_modified_or_unsafe_outputs(self):
         self.installer().install(self.client)
         inst = self.installer()
@@ -537,6 +546,29 @@ class LinuxOnlyChecks(Base):
 
 
 class Install(Base):
+    def test_managed_cache_refresh_does_not_replace_the_renderer_or_settings(self):
+        self.installer().install(self.client, instances='classic-raids')
+        (self.client / 'northlight-quality.ini').write_bytes(b'user settings')
+        before = tree(self.client)
+        old = json.loads((self.client / fi.CACHE / fi.VARIANT_FILE).read_text())
+        old['build']['cache_versions']['instances'] -= 1
+        (self.client / fi.CACHE / fi.VARIANT_FILE).write_text(json.dumps(old))
+        inst = self.installer()
+        with patch.object(INSTALL, 'payload_plan', side_effect=AssertionError('renderer deployment')):
+            inst.refresh_managed_cache(self.client)
+        self.assertEqual(tree(self.client), before)
+        self.assertEqual(inst.chosen_instances(self.client), ['classic-raids'])
+
+    def test_outdated_packaged_variant_cannot_reintroduce_the_old_cache(self):
+        self.installer().install(self.client)
+        inst = self.installer()
+        stale = inst.pkg.variants['stock']
+        stale['build']['cache_versions']['scene'] -= 1
+        (self.client / fi.CACHE / fi.VARIANT_FILE).write_text(json.dumps(stale))
+        with patch.object(inst, 'find_source', side_effect=AssertionError('outdated prebuilt cache')):
+            plan = inst.plan_install(self.client, None, self.zip, None, True, True)
+        self.assertEqual(plan['action'], 'build')
+
     def test_versioned_variant_survives_a_package_without_prebuilt_variants(self):
         self.installer().install(self.client)
         cache=self.client/fi.CACHE;before=tree(cache)
@@ -558,7 +590,8 @@ class Install(Base):
 
     def test_incompatible_incomplete_or_changed_client_variant_is_rebuilt(self):
         self.installer().install(self.client);cache=self.client/fi.CACHE;manifest_path=cache/fi.VARIANT_FILE
-        for versions in (None,{},dict(iwc.CACHE_VERSIONS,lights=True),dict(iwc.CACHE_VERSIONS,lights=2)):
+        for versions in (None,{},dict(iwc.CACHE_VERSIONS,lights=True),
+                         dict(iwc.CACHE_VERSIONS,lights=iwc.CACHE_VERSIONS['lights'] - 1)):
             current=json.loads(json.dumps(self.manifest));current['build']['cache_versions']=versions
             manifest_path.write_text(json.dumps(current));inst=self.installer();inst.pkg.variants.clear();del inst.identify_chain
             self.assertEqual(inst.plan_install(self.client,None,None,None,True,True)['action'],'build')
@@ -1200,6 +1233,19 @@ class Install(Base):
         self.assertIn('Kept the instance world cache (6 maps).', self.last_output)
         self.assertEqual(self.instance_calls()[-1][self.instance_calls()[-1].index('--instances') + 1], 'classic-raids')
         self.assertFalse((self.client / 'world-cache.previous').exists())
+
+    def test_full_refresh_preserves_choice_without_carrying_obsolete_instance_data(self):
+        self.installer().install(self.client, instances='classic-raids')
+        cache = self.client / fi.CACHE
+        old = json.loads((cache / fi.VARIANT_FILE).read_text())
+        old['build']['cache_versions']['instances'] -= 1
+        (cache / fi.VARIANT_FILE).write_text(json.dumps(old))
+        stale = cache / 'lights/world-emitters-v1.json'
+        stale.write_text(json.dumps({'version': 1, 'owner': 'northlight-local-direct', 'models': {'obsolete': {}}}))
+        report = self.installer().install(self.client)
+        self.assertEqual(report['instances']['built'], ['classic-raids'])
+        self.assertFalse(stale.exists())
+        self.assertEqual(self.installer().install(self.client)['instances']['kept'], ['classic-raids'])
 
     def test_a_failing_instance_build_names_its_logs(self):
         log = self.client / 'world-cache.instmp/logs/instances-scene-classic-raids.log'
