@@ -31,13 +31,14 @@ int main() {
     CHECK(nlvk::availableLayerSetting(nameMask, aoBloom));
     CHECK(nlvk::availableLayerSetting(gated, aoBloom));   // accepted: no evidence needed
     auto sky = field(0, "SkyClouds");
-    CHECK(!nlvk::availableLayerSetting(sky, aoBloom));
+    CHECK(nlvk::availableLayerSetting(sky, nlvk::Evidence{}));   // Sky is accepted
+    CHECK(nlvk::availableLayerSetting(sky, aoBloom));
     CHECK(nlvk::availableLayerSetting(sky, nlvk::Evidence::all()));
     const nlvk::Evidence skyEvidence{1u << unsigned(nlvk::Family::Sky)};
     for (const char* key : {"Palette", "sun_disc", "moon_disc", "shadow_contrast", "day_curve", "tone_curve_strength"}) {
         auto f = field(2, key);
-        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
-        CHECK(!nlvk::availableLayerSetting(f, aoBloom));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // Sky is accepted
+        CHECK(nlvk::availableLayerSetting(f, aoBloom));
         CHECK(nlvk::availableLayerSetting(f, skyEvidence));
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
     }

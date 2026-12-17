@@ -290,7 +290,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     std::copy_n(dom.nearOffset,3,rows[6]);
     std::memcpy(rows[7],dom.nearRows,sizeof dom.nearRows);
     rows[14][0]=rows[14][2]=1.f;
-    std::copy_n(skyDual?dom.direction:state.lightDirection,3,rows[16]);
+    std::copy_n(skyDual?sky.rawSourceDirections[domIdx]:state.lightDirection,3,rows[16]);
     std::copy_n(skyDual?sky.sourceColors[domIdx]:state.direct,3,rows[17]);
     std::copy_n(skyDual?sky.renderAmbient:state.ambient,3,rows[18]);
     NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,

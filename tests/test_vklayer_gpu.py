@@ -284,9 +284,12 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     if spell_fog_layer:
         env['NORTHLIGHT_TEST_SPELL_FOG_LAYER'] = '1'
     quality_keys, evidence = shared_settings(settings, env, spell_fog_layer)
-    # Lights and GI are accepted families (on by default); scenes that do not ask for them keep them off.
+    # Accepted families (on by default); scenes that do not ask for them keep them off.
     quality_keys.setdefault('LocalLights', 0)
     quality_keys.setdefault('GI', 0)
+    quality_keys.setdefault('SkyClouds', 0)
+    quality_keys.setdefault('CelestialEffects', 0)
+    quality_keys.setdefault('AuroraStrength', 0)
     quality_keys.update(quality or {})
     if write_quality:
         write_quality_ini(root, quality_keys)
@@ -483,7 +486,7 @@ _, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=F
 assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
 assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
 assert (fresh_root / 'northlight-renderer.ini').is_file()
-assert 'GATE evidence=none accepted=AO and bloom, Directional shadows' in log, log[-800:]
+assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
 # An old debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.

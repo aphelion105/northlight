@@ -2908,6 +2908,17 @@ nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,co
     auto sky=nlvk::resolveSkyFrame(dev->skyState,state,s,table.get(),areas,storm,double(GetTickCount64())*.001,forever,(s.worldFog||s.haze>0)&&state.fog.on);
     sky.zone=zone;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(sky.valid){
+        if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");
+           pose&&!std::strncmp(pose,"static-sun",10)&&!getenv("NORTHLIGHT_TEST_DAY_FRACTION")&&
+           !getenv("NORTHLIGHT_TEST_SKY_TWILIGHT_OVERLAP")){
+            std::copy_n(state.lightDirection,3,sky.rawSourceDirections[0]);
+            std::copy_n(state.lightDirection,3,sky.sourceDirections[0]);
+            std::copy_n(state.direct,3,sky.sourceColors[0]);
+            sky.sourceWeights[0]=1.f;sky.sourceActive[0]=state.lightDirection[2]>.15f;
+            sky.sourceWeights[1]=0.f;sky.sourceActive[1]=false;
+        }
+    }
     if(sky.valid&&getenv("NORTHLIGHT_TEST_SKY_TWILIGHT_OVERLAP")){
         sky.sourceWeights[0]=.5f;sky.sourceWeights[1]=.5f;
         sky.sourceActive[0]=sky.sourceActive[1]=true;

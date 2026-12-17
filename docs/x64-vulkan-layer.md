@@ -68,11 +68,12 @@ proxy, through the same settings service, and no longer from `debug.ini` or
   methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
   brightness, rain, snow and sand on the lens, weather wind) keep running and
   follow the shared keys. Directional shadows also run without the evidence switch
-  when the game’s shadow quality is 0. The remaining gated effects include sky clouds, celestial
-  effects, Aurora and regional appearance (Sky), regional fog and spell fog (Fog),
-  catalogue lamps, catalogue-lamp fog, point shadows, equipment fog and probe GI
-  (Local lights, GI), WMO cavity and
-  terrain weather (Materials), and all Tideglass passes (Tideglass).
+  when the game’s shadow quality is 0. Sky, haze, celestial and colour (sky clouds,
+  celestial effects, Forever sky dome, Aurora, regional appearance and sky lightning),
+  Directional shadows, Local lights, GI and Screen weather are also accepted and run
+  without the evidence switch. The remaining gated effects include regional fog and
+  spell fog (Fog), catalogue-lamp fog and equipment fog (Local lights + Fog), WMO
+  cavity and terrain weather (Materials), and all Tideglass passes (Tideglass).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
@@ -82,12 +83,9 @@ proxy, through the same settings service, and no longer from `debug.ini` or
   launcher's `-Evidence` sets `1`, `-Evidence AoBloom` a list; the benchmark's
   `--evidence-family` does the same). The log line
   `GATE evidence=<0|tokens> accepted=<families or none>` shows the state.
-  AO and bloom are accepted: contact AO, bloom and `NameMask` match D3D9 (see
-  "Matched AO") and are always on, with no evidence needed; the evidence list
-  stays for the other families. `Effects = 0` turns every layer effect off, gated or not.
-  Because Aurora, sky clouds, celestial effects and regional appearance are gated, players who
-  already had a `northlight-quality.ini` lose them until the Sky family is
-  accepted.
+  Accepted families (AO and bloom, Sky, Directional shadows, Local lights, GI and
+  Screen weather) follow the shared keys with no evidence needed; the evidence list
+  stays for the remaining families. `Effects = 0` turns every layer effect off, gated or not.
 - **In-game panel.** Ctrl+Shift+F11 opens the shared settings panel (the
   `[Renderer] SettingsOverlayKey` key, default on with `SettingsOverlay = 1`).
   A fixed set of keys that make no sense for the stock client (`hidden()` in
@@ -211,11 +209,12 @@ Working:
   layout, and GPU timestamps per pass (see "Effect host" below). Contact AO
   through the host gives the same frame, byte for byte, as before it.
 - **Horizon Haze.** The layer uses the source-linked client's GLSL and the
-  shared horizon constants. It refreshes the scene copy after Contact AO and
-  applies haze using the current world camera, projection and native fog.
-  Water and transparent effect coverage retain their captured colour. Hardware
-  tests cover distant geometry, the near box, world elevation, camera roll,
-  alpha preservation and unavailable frame inputs.
+  shared horizon constants driven by `SkyFrame` (resolved sun/moon orbit, per-zone
+  `sun_horizon_haze`/`moon_horizon_haze`, sun lift hue, and appearance offset). It
+  refreshes the scene copy after Contact AO and applies haze using the current world
+  camera, projection and native fog. Water and transparent effect coverage retain
+  their captured colour. Hardware tests cover distant geometry, the near box, world
+  elevation, camera roll, alpha preservation and unavailable frame inputs.
 - **Bloom.** With `Effects` enabled, `HDRBloomStrength` scales the SDR gain
   for both radii. Zero disables the effect. The default strength is 1.
   `HDRWideBloom` defaults to 0. Both keys live in the `[Renderer]` section of
@@ -250,8 +249,9 @@ Working:
   and subject to the device storage-buffer limit. The terrain and far-model
   regions grow in flight. If a larger region exceeds the geometry or arena
   limit, the layer retries at the base reach.
-  Only the sun casts: moon shadows are deferred to the Sky family, and the sun-elevation cut-off
-  (`lightDirection.z > .15`) is kept. The layer draws only while the client's own shadow quality is 0 on a verified,
+  Both sun and moon cast directional shadows via dual-source `WorldLighting` (with
+  `shadow_contrast`, rain/underwater shadow softening, and 2D `NorthlightMoonClouds`
+  cloud shadows from the accepted Sky family). The layer draws only while the client's own shadow quality is 0 on a verified,
   readable build. Otherwise the layer logs `STATICSUN native owned=0`. Set `WorldShadows = 0` to disable both.
 - **Animated caster shadows.** Set `ActorShadows = 1` before launch and enable
   `WorldShadows`. Compatible direct and indirect M2 draws keep their stock
@@ -281,24 +281,27 @@ Working:
   `RainLensStrength` and `RainLensSize` take the D3D9 defaults.
 - **Regional Fog.** Regional fog follows `WorldFog` and is gated (Fog). It uses the cached density field
   where the imported atmosphere is inactive. Light shafts need shadow maps.
-- **NightBrightness.** The native solar orbit ramps in the shared ambient
-  lift at dusk. Half-resolution world normals come from the captured depth.
-  `NightBrightness` sets the strength; the pass treats sky, water and transparent
-  coverage as protected.
-- **Sky clouds.** Set `SkyClouds = 1` for the shared moving cloud layer over
-  clear outdoor sky. `SkyCloudCoverage` sets coverage in percent.
-  `CelestialStyle = 1` lights the clouds using the Forever orbit. Gated (Sky).
-- **Solar glare and veil.** Set `CelestialEffects = 1` to enable the SDR
-  passes. The shared shader measures the visible fraction of the sun at
-  16 points using current depth and water coverage. A fully hidden sun
-  contributes neither glare on the sky nor a veil on geometry. Water and
-  effect coverage keep their original colour and alpha.
-  The stock client draws the discs. The layer records `SOLARGLARE` when it
-  submits both passes. With a verified local `world-cache/celestial/moon.fct`
-  from `renderer/build_celestial_disc_assets.py`, the setting also adds
-  depth-aware SDR lunar glare. The layer uses the stock orbit and the
-  original moon coverage so the native disc stays visible through the glare.
-  `LUNARGLARE` records the successful artwork check and pass submission.
+- **NightBrightness.** The selected native or Forever solar orbit ramps in the
+  shared ambient lift (`renderAmbient`) at dusk. Half-resolution world normals come
+  from the captured depth. `NightBrightness` sets the strength; the pass treats sky,
+  water and transparent coverage as protected.
+- **Sky clouds.** Set `SkyClouds = 1` for sky clouds over clear outdoor sky; the
+  layer keeps its 3D raymarched volumetric cloud pass as default when stock cloud
+  bands are readable (falling back to D3D9's 2D `WorldMoonCloudSky` otherwise,
+  signed off as Approximated). `SkyCloudCoverage` sets coverage in percent and also
+  casts D3D9's 2D `NorthlightMoonClouds` cloud shadows into `WorldLighting` and
+  probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
+- **Celestial discs, glare, Forever sky and regional appearance.** Set
+  `CelestialEffects = 1` to replace stock sun and moon billboards with mipmapped
+  `world-cache/celestial/{sun,moon}.fct` discs, profile-tuned glare occluded by the
+  captured `skyLayers` cloud mask, and a haze-coupled fallback solar veil. Set
+  `CelestialStyle = 1` to replace the sky dome gradient with `CelestialSkyPS` from
+  `forever-atmosphere.bin` / `ExpansionAtmosphere`. Live per-zone
+  `celestial-profiles.ini` keys and `[Appearance] Palette` drive the 3D grading LUT
+  on every world frame before `name restore`, plus `shadow_contrast` and horizon
+  haze. Sky-band lightning draws (from `northlight-emission.bin` or Zul'Drak's DXT1
+  hashes) are captured into an 80x45 target and feed `LocalFlash` when
+  `EquipmentLights` is on.
 - **Tideglass underwater.** With `Underwater = 1` in `water.ini` (gated, Tideglass), the layer applies the shared
   absorption and underside optics in water and slime. The layer uses the
   verified camera immersion depth to place the water plane and keeps world
@@ -336,7 +339,9 @@ Working:
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
   controlled by `RainRingStrength` in `[Water]`.
-- **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength). Gated (Sky).
+- **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)
+  and 6-face cubemap angular radiance capture into Probe GI (when `geometryShader`
+  is supported).
   The layer identifies the authored stock sky draws. The local mask path
   blends the ribbons after the world pass, against the final depth and
   with destination alpha preserved.
@@ -379,7 +384,7 @@ Working:
   half-resolution local-lighting buffer.
   Skinned and rigid actors cast no lamp shadows, and static casters have no alpha test.
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
-  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does.
+  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does, plus sun and moon irradiance with native sky visibility, 2D cloud shadows and 6-face Aurora angular radiance from Sky.
   With `GIDynamicProbes` the final publish adds a moving-actor correction from up to 128 actor roots (1x1x2 yd boxes).
   It builds from the
   same map's static world cache and leaves the fog and liquid paths separate.

@@ -40,6 +40,7 @@ inline void applyGpuFixture(FrameState& frame) {
     }
     frame.ambient[0] = .25f; frame.ambient[1] = .35f; frame.ambient[2] = .7f;
     if (std::strncmp(pose, "static-sun", 10) == 0) {
+        frame.dayFraction = .5f;
         frame.lightDirection[0] = -.6f;
         frame.lightDirection[2] = .8f;
         frame.direct[0] = frame.direct[1] = frame.direct[2] = .8f;

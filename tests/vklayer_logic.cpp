@@ -532,9 +532,9 @@ static void sharedQuality(){
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
     CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
-    CHECK(settings.lights.on&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
+    CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&!settings.regionalFog);
     CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
-    CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
+    CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
     quality.weather=1;quality.rainDropSize=250;quality.snowFlakeSize=175;
@@ -591,7 +591,8 @@ static void sharedQuality(){
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence::all()).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence::all()).regionalAppearance);
     // Family gate
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
-    CHECK(!nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
+    CHECK(nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
+    CHECK(!nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
     evidenceFamilies();
     shadowSettings();lightsGiSettings();equipmentLights();
 }
@@ -634,7 +635,7 @@ static void lightsGiSettings(){
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
     CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Sky)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&!nlvk::familyAccepted[unsigned(Family::Fog)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
@@ -757,11 +758,11 @@ static void evidenceFamilies(){
     const nlvk::SharedWater w;
     nlvk::AoSettings s;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&!s.regionalFog);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&!s.regionalFog);
     nlvk::applySharedQuality(s,q,w,Evidence::all());
     CHECK(s.nameMask&&s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
-    CHECK(s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&s.aurora==0&&!s.celestialEffects&&!s.regionalFog);
+    CHECK(s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.aurora==q.auroraStrength&&s.celestialEffects==(q.celestialEffects!=0)&&!s.regionalFog);
     q.nameMaskDebug=0;
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(s.nameMask&&!s.nameMaskDebug);
@@ -1207,12 +1208,12 @@ static void receiverKinds(){
 
 static void skyFrameState(){
     using namespace nlvk;
-    // applySharedQuality gates skyParity on Family::Sky and Effects!=0.
+    // applySharedQuality enables skyParity on accepted Family::Sky and gates it on Effects!=0.
     NorthlightQuality::Settings q;
     AoSettings s;
     q.celestialEffects=1;q.celestialStyle=1;
     applySharedQuality(s,q,SharedWater{},Evidence{});
-    CHECK(!s.skyParity&&!s.celestialEffects&&!s.foreverCelestial);
+    CHECK(s.skyParity&&s.celestialEffects&&s.foreverCelestial);
     const Evidence skyEv{1u<<unsigned(Family::Sky)};
     applySharedQuality(s,q,SharedWater{},skyEv);
     CHECK(s.skyParity&&s.celestialEffects&&s.foreverCelestial);
