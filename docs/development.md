@@ -798,7 +798,7 @@ it is ignored by git), then a default. `python3 northlight_paths.py` prints what
   import northlight_paths as fp
   ```
 - Tests never write next to the sources. They write to `fp.output_dir()`.
-- `.gitattributes` has `* -text`: hash gates compare raw bytes, so keep LF line endings.
+- `.gitattributes` has `* -text`: hash gates compare raw bytes, so preserve each existing file's line endings (new files match siblings or use LF).
 - The pre-commit hook rejects files over 5 MB and game or binary payloads, then checks
   layout, discovery and suite definitions without starting tools. Enable it in each
   clone with `git config core.hooksPath githooks`. The hook tries `python3`, then

@@ -28,8 +28,11 @@ approval mechanism (Codex: `exec_command` with `sandbox_permissions:
 
 - Every file basename must be unique across the repository: includes use bare
   names. `scripts/check_layout.py` enforces this.
-- Keep LF line endings. `.gitattributes` has `* -text` because hash gates
-  compare raw bytes.
+- Preserve each file's line endings (repo has both LF and CRLF; `.gitattributes`
+  has `* -text` because hash gates compare raw bytes; new files match siblings
+  or use LF). After bulk edits or delegated passes, compare `git diff HEAD --stat`
+  against `--ignore-space-at-eol`, match any flipped file to `git cat-file blob
+  HEAD:<file>` (not `git show`), and instruct delegated agents to preserve EOLs.
 - `.gitignore` starts with `/*`, so a new top-level folder is ignored until it
   is allowed explicitly. Prefer the existing folders.
 - Existing root Python entry points and installer paths are public

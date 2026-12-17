@@ -11,5 +11,9 @@ and note the exe's PE timestamp.
 
 Before any reverse engineering (disassembly, signature hunting, offset or layout
 work), look for a PDB beside `WowClient64.exe` (`WowClient64.pdb` or any `*.pdb`
-in the client directory) and use its symbols and types instead of guesswork.
-Findings so far: [wowclient64-pdb-20261215.md](../../docs/investigations/wowclient64-pdb-20261215.md).
+in the client directory), verify its GUID/age matches the exe, and query it with
+`scripts/pdb_query.py <pdb> struct|enum|data|func ...` instead of guesswork.
+Source-verified layouts in [x64-client-renderer-reference.md](../../docs/x64-client-renderer-reference.md)
+win over the PDB when a PDB type has conflicting layouts (e.g. `CGWorldFrame`,
+`CM2Scene`). Findings so far:
+[wowclient64-pdb-20261215.md](../../docs/investigations/wowclient64-pdb-20261215.md).
