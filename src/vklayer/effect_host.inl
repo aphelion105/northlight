@@ -953,6 +953,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->actorFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
+    for(const auto& entry:dev->cameraFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     dev->DestroyShaderModule(device,host.vertex,nullptr);
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);

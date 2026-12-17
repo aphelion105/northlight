@@ -102,6 +102,11 @@ struct Normals {
  }
 };
 struct Base {
+    struct CameraEntry {std::optional<HRESULT> result;};
+    CameraEntry checkCameraDraw(int,int,UINT,UINT,UINT,UINT){return {};}
+    template<class Shader,class Draw,class Capture>
+    void learnCameraBounds(const CameraEntry&,Shader,const Draw&,Capture capture){capture();}
+    void checkCameraDepthOrder(){}
  // Exercise the general adapter here. test_shared_terrain_bounds runs the
  // native capture planner with both empty and shadow-only material paths.
  enum class NativeCapture {Full,Empty,World};

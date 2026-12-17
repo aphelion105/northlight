@@ -6,6 +6,40 @@
 // products. A history rectangle only proposes a query. Its result has no
 // relevance unless it encloses the *current* rectangle including depth.
 namespace NorthlightCrowdCamera {
+// A query has its own raster and submission cost. Only look ahead after a
+// dense frame. Back off when queries arrive late or the camera keeps moving.
+struct Demand {
+    static constexpr unsigned Window=384, MinDraws=2*Window, MaxQueries=128, Refresh=96, Cooldown=96;
+    unsigned seen=0,idle=0,age=0,misses=0,first=0,issueAt=0,rotation=0;
+    bool active=false;
+    // Learn one bounded slice. Later draws benefit from earlier occluders.
+    // Probe far enough ahead that GetData never needs a flush or a spin.
+    bool visit(){
+        const auto i=seen++;
+        return active&&((age&&i==issueAt)||(i>=first&&i-first<Window));
+    }
+    void finish(unsigned queries,unsigned saved,unsigned errors){
+        if(idle)--idle;
+        if(seen<MinDraws){active=false;age=misses=0;}
+        else if(active&&age){
+            // Count the query draws against savings. A lost surface or a
+            // device with no timely answers should not pay every frame.
+            misses=errors||!queries||saved<=queries*2?misses+1:0;
+            if(misses>=3){idle=Cooldown;active=false;age=misses=0;}
+            // A productive slice already tracks its current poses. Keep
+            // testing it instead of paying to rediscover the same boxes.
+            else if(age+1==Refresh&&saved>=24&&!misses)age=3;
+            else age=(age+1)%Refresh;
+        }else if(active)age=1;
+        else if(!idle)active=true;
+        if(active&&!age){
+            const unsigned last=seen-Window;
+            first=last-((last/8)*(rotation++%4));
+            issueAt=first>2*Window?first-2*Window:0;
+        }
+        seen=0;
+    }
+};
 struct Box {
     float left=0,top=0,right=0,bottom=0,z=0;
     bool valid()const{return left<right&&top<bottom&&z>0&&z<1;}

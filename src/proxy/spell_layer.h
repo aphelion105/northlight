@@ -97,7 +97,7 @@ inline unsigned subClass(const DrawFacts& f){
 // samples (samplesRenderTargetTexture), claimed, rt0IsTarget, colorWrite, worldDomain, zWrite, water, rain, uiTag, fadeRun, skinned, family, pending, fixedFunction, zEnable,
 // stencil, dsIsWorldDepth, mrtBound, instanced, occlusionActive, and opaqueBlend() / subClass() computed from the blend facts (blend enable, src, dst, op, separate alpha).
 // A fact is read at most when the decision reaches it, so a lazy F never needs the rest. EagerFacts adapts a filled DrawFacts (classify() below).
-template<class F> inline Result classifyWith(F& f,unsigned classMask){
+template<class F> inline Result classifyWith(F& f,unsigned classMask,bool localReceiver=false){
     Result r;
     auto hazard=[&](Reason why){r.kind=Kind::Hazard;r.reason=why;return r;};
     if(f.samples())return hazard(Reason::Sample);
@@ -116,6 +116,10 @@ template<class F> inline Result classifyWith(F& f,unsigned classMask){
     if(f.occlusionActive())return hazard(Reason::Query);
     const unsigned sub=f.subClass();
     if(!(classMask&sub))return hazard(Reason::Order);
+    // Spell replay submits the original constants without the world's local
+    // shadow correction. Keep lit receivers on the same path during cooldown
+    // and normal frames, after all sampling and ordering checks.
+    if(localReceiver){r.kind=Kind::InPlace;return r;}
     r.kind=Kind::Defer;r.sub=sub;return r;
 }
 struct EagerFacts{
@@ -381,7 +385,8 @@ struct Config{
     bool on=false;unsigned classMask=SubAdditive|SubAlpha|SubModulate|SubOther;
     unsigned maxEntries=4096,maxFixed=512; // maxFixed: fixed-function entries (each carries a 2.2 KB FfRec, allocated in chunks of 8)
     size_t arenaBytes=3u<<20,arenaStartBytes=512u<<10,uploadVbBytes=3u<<20,uploadIbBytes=768u<<10,deltaBytes=2u<<20; // uploadVbBytes matches arenaBytes: every copied vertex byte is uploaded once (a 1 MiB VB overflowed before the 3 MiB arena with ~1300 entries); the caps (entries, delta bytes, arena bytes, upload bytes) bound the layer's memory; deltaBytes: cap of the state delta storage, allocated on demand in chunks of deltaChunkWords words (an entry's delta never spans two)
-    bool conflictCopy=true;                       // false on a non-DXVK backend: a conflicting write flushes instead of copying
+    bool conflictCopy=true;                       // Only directly mapped backends may lock the buffer for readback.
+    bool (*copyUpload)(const void*,uint32_t,uint32_t,void*)=nullptr;
     DWORD readBackLockFlags=D3DLOCK_READONLY;     // NorthlightUpload::readBackLock()
     void (*markGuard)(void* ctx,void* rawBuffer,bool guarded)=nullptr;void* markCtx=nullptr; // sets/clears the per-buffer "call onBufferWrite" flag
     NorthlightStateBlockPool* savedPool=nullptr;  // the renderer's SavedState pool for the replay scope (optional; used only when minimalRestore is off or a drain cannot use it)
@@ -1156,13 +1161,17 @@ private:
         count([](Counters& c){++c.conflicts;});
         for(const Seg& s:segs_){
             const uint32_t len=s.hi-s.lo;void* p=nullptr;
-            HRESULT hr=index?static_cast<IDirect3DIndexBuffer9*>(key)->Lock(s.lo,len,&p,cfg_.readBackLockFlags):static_cast<IDirect3DVertexBuffer9*>(key)->Lock(s.lo,len,&p,cfg_.readBackLockFlags);
-            if(FAILED(hr)||!p){ // a failed lock leaves nothing to unlock; a success with no pointer is unlocked again
-                if(SUCCEEDED(hr)){if(index)static_cast<IDirect3DIndexBuffer9*>(key)->Unlock();else static_cast<IDirect3DVertexBuffer9*>(key)->Unlock();}
-                hazard(Reason::BufWrite);return false;
+            auto* destination=arena_.get()+arenaUsed_;
+            if(!cfg_.copyUpload||!cfg_.copyUpload(key,s.lo,len,destination)){
+                if(!cfg_.conflictCopy){hazard(Reason::BufWrite);return false;}
+                HRESULT hr=index?static_cast<IDirect3DIndexBuffer9*>(key)->Lock(s.lo,len,&p,cfg_.readBackLockFlags):static_cast<IDirect3DVertexBuffer9*>(key)->Lock(s.lo,len,&p,cfg_.readBackLockFlags);
+                if(FAILED(hr)||!p){ // a failed lock leaves nothing to unlock; a success with no pointer is unlocked again
+                    if(SUCCEEDED(hr)){if(index)static_cast<IDirect3DIndexBuffer9*>(key)->Unlock();else static_cast<IDirect3DVertexBuffer9*>(key)->Unlock();}
+                    hazard(Reason::BufWrite);return false;
+                }
+                std::memcpy(destination,p,len);
+                if(index)static_cast<IDirect3DIndexBuffer9*>(key)->Unlock();else static_cast<IDirect3DVertexBuffer9*>(key)->Unlock();
             }
-            std::memcpy(arena_.get()+arenaUsed_,p,len);
-            if(index)static_cast<IDirect3DIndexBuffer9*>(key)->Unlock();else static_cast<IDirect3DVertexBuffer9*>(key)->Unlock();
             uint32_t& upUsed=index?ibUsed_[fmt]:vbUsed_;
             blobs_.push_back(Blob{arenaUsed_,len,s.lo,upUsed,index,uint8_t(fmt)});
             const int32_t id=int32_t(blobs_.size()-1);
@@ -1728,7 +1737,7 @@ public:
         if(!count_||(flags&D3DLOCK_READONLY))return;
         hits_.clear();
         if(!guards_.collect(rawBuffer,offset,size,flags,hits_))return;
-        if(!cfg_.conflictCopy||!(usage&D3DUSAGE_DYNAMIC)||outstandingLocks){hazard(Reason::BufWrite);return;}
+        if((!cfg_.conflictCopy&&!cfg_.copyUpload)||!(usage&D3DUSAGE_DYNAMIC)||outstandingLocks){hazard(Reason::BufWrite);return;}
         copyOut(rawBuffer);
     }
     // True when onBufferWrite() would copy or flush (a pending draw reads bytes this write replaces). No side effects: the integration enters its raw

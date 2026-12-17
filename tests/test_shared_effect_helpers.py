@@ -16,6 +16,8 @@ paths = ("WoW/Source/WorldClient/Northlight/VulkanEffects.cpp",
          "WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp",
          "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp",
          "Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp",
+         "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Build.cpp",
+         "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.cpp",
          "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Queue.cpp")
 linked = {Path(path).name: linked.split("+++ b/" + path, 1)[1].split("diff --git", 1)[0]
           for path in paths}
@@ -50,6 +52,9 @@ addon = "d3d11_addon.cpp"
 layer = "vk_layer_northlight.cpp"
 consumers("NorthlightActorDraw::surface(", "renderer.cpp", "d3d11_actor.h",
           "actor_shadow_device.inl", "CGxDeviceVulkanDraw.cpp")
+consumers("CameraDepth depth", "early_crowd_probe.h", "d3d11_materials.h", "camera_pipeline_vulkan.h")
+consumers("NorthlightActorDraw::cameraModule(", layer, "Shaders.cpp")
+consumers("NorthlightActorDraw::cameraStages(", "material_relief.inl", "Build.cpp")
 consumers("NorthlightBenchmark::trace().present(", addon, layer, "Queue.cpp")
 consumers("NorthlightBenchmark::trace().world(", addon, layer, native)
 consumers("NorthlightFrameIntervals::Window", "renderer.cpp", "benchmark_present_windows.h")

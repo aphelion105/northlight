@@ -161,9 +161,13 @@ checks['rain mask MRT: Reset, Present and EndScene unbind first; finishFrame (al
     and 'void finishFrame(bool implicitChain=true) {\n        Guard mirrorLock(mirrorState.gate);\n        rainMrtUnbind();' in r and 'finishDeviceFrame(owner,primary);' in r)
 checks['rain mask MRT: renderEffects unbinds before its first device work; drawHook unbinds for every draw that is not a rain draw, before any capture or effect work']=(
     'rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */\n        ExtensionDevice::RawScope rawEffects(*ext);' in r and 'if(rainMrtBound&&!rainBlend)rainMrtUnbind();' in hook and hook.index('if(rainMrtBound&&!rainBlend)rainMrtUnbind();')<hook.index('if(!frameDrawGates){')<hook.index('prepareDrawImpl(capture,count);'))
-checks['rain mask MRT: logical HDR target mapping stays on the Device; depth target remains a pure forward']=(
+depth_set=dmethod('SetDepthStencilSurface')
+checks['rain mask MRT: logical HDR mapping stays on the Device, depth changes invalidate queries and forward the original surface']=(
     'if(hdr.active&&hdrUiPhase&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrPresentBack;const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;' in r
-    and 'return ext->SetDepthStencilSurface(mirrorResources.unwrap(pNewZStencil));' in r)
+    and 'auto* surface=mirrorResources.unwrap(pNewZStencil);' in depth_set
+    and 'if(surface!=worldDepth)earlyCrowd.invalidate();' in depth_set
+    and 'return ext->SetDepthStencilSurface(surface);' in depth_set
+    and depth_set.count('surface=')==1)
 pdi_=r[r.index('template<class Capture> void prepareDrawImpl('):r.index('    // Terrain draws run with the game')]
 checks['rain mask: no scrub left in prepareDrawImpl or the hook']=('rainScrubDraw' not in pdi_ and 'rainScrubDraw' not in hook)
 imported_fog=fp.src('world_atmospheric_fog.inl').read_text()
@@ -182,10 +186,10 @@ checks['rain mask: after the depth snapshot the mirror relearns stage 0 from the
     'snapped=resolveDepthInto(rainDepth,false);}' in st and st.index('resolveDepthInto(rainDepth,false)')<st.index('{IDirect3DBaseTexture9* stage0=nullptr;if(SUCCEEDED(ext->GetTexture(0,&stage0)))drop(stage0);}')<st.index('if(!snapped)return false;'))
 # Render target 1 stays bound across consecutive rain draws only: a game target change unbinds it first (rain or water owner),
 # so the mask never meets another render target 0 or depth, and a render target 1 the game binds itself is not dropped later.
-for site in ('HRESULT STDMETHODCALLTYPE SetRenderTarget(','HRESULT STDMETHODCALLTYPE SetDepthStencilSurface('):
-    i=r.index(site);body=r[i:r.index('\n',i)]
-    checks[f'rain mask: {site.split()[-1].rstrip("(")} unbinds render target 1 unconditionally, before the device call']=(
-        '{Guard mirrorLock(mirrorState.gate);rainMrtUnbind();' in body and body.index('rainMrtUnbind();')<body.index('ext->Set'))
+for name in ('SetRenderTarget', 'SetDepthStencilSurface'):
+    body=dmethod(name)
+    checks[f'rain mask: {name} unbinds render target 1 unconditionally, before the device call']=(
+        '{Guard mirrorLock(mirrorState.gate);rainMrtUnbind();' in body and body.index('rainMrtUnbind();')<body.index('ext->'+name+'('))
 native = (fp.SCRIPTS / 'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
 glue = native.split('diff --git a/WoW/Source/Glue/CSimpleModelFFX.cpp ', 1)[1].split('\ndiff --git ', 1)[0]
 menu = native.split('void NorthlightVulkan::DrawMenuWeatherLens() {', 1)[1].split('void NorthlightVulkan::DrawBloom()', 1)[0]

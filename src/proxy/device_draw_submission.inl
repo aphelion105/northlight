@@ -5,6 +5,7 @@
         cooperativeSurfaceDraw=WaterHostLiquidUnknown;
         cooperativeDrawArgs=geometry;
 #endif
+        checkCameraDepthOrder();
         skyPlanet.clear();
         questMarkerDraw=false;
         auroraDrawProven=false;auroraDrawScale={};auroraDrawIntensity=1;

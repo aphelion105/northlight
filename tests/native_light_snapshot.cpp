@@ -110,6 +110,15 @@ static void cachedAttachment(){
     assert(!attachments.needsDrawPose()); // Current native poses must not force extra model replay capture.
     auto output=attachments.apply(fixed,moved);assert(output.size()==2&&output[0].position[0]==4&&output[1].position[0]==50);
     assert(output[0].sourceId==77&&output[0].flags==lamp.flags&&output[0].attenuationEnd==lamp.attenuationEnd);
+    for(float dx:{-.10f,-.006f,-.003f,0.f,.003f,.006f,.10f}){
+        s.lights[0].position[0]=lamp.position[0]+dx;
+        attachments.observeScene(s,fixed,1000);
+        const auto& binding=attachments.nativeBindings.at(lamp.sourceId);
+        const auto& published=attachments.apply(fixed,moved).front();
+        assert(binding.id==s.lights[0].id&&binding.present);
+        assert(binding.light.position[0]==published.position[0]&&published.position[0]==s.lights[0].position[0]);
+    }
+    s.lights[0].position[0]=4;attachments.observeScene(s,fixed,1000);
     NorthlightEquipmentLights::Tracker native;float camera[3]{};native.observeScene(s,1000,output,camera);native.publish(1100,&output);assert(!native.outputCount);
     s.lights[0].position[0]=20;attachments.observeScene(s,fixed,1000);assert(attachments.apply(fixed,moved)[0].position[0]==20&&fixed[0].position[0]==3);
     s.count=0;attachments.observeScene(s,fixed,1050);assert(attachments.apply(fixed,moved).size()==2);attachments.observeScene(s,fixed,1100);output=attachments.apply(fixed,moved);assert(output.size()==1&&output[0].sourceId==88);

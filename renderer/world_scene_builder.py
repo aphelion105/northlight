@@ -426,7 +426,7 @@ class Builder:
         invisible=hidden_batches(b,batches);faint=hidden_batches(b,batches,CASTER_MIN_ALPHA)
         shells={};lights=[]
         if any(blend in (0,1) for flag,blend in flags):
-            # Tag only a bounded, static, opaque luminous shell containing one
+            # Tag only a bounded, opaque luminous shell containing one
             # source. The tag changes ownership, not caster geometry. Resolve
             # native and renderer-owned sources exactly as the FGL builder does.
             from world_lights_builder import extract_m2,m2_sources,static_bone_offset,Unsupported
@@ -440,6 +440,8 @@ class Builder:
                 lights=[(offsets[s[4]]['position'],*s[1:]) if s[4] in offsets else s for s in lights]
             except (ValueError,FileNotFoundError,IndexError,KeyError,struct.error):lights=[]
             candidates=collections.defaultdict(list)
+            moving={}
+            native_count,native_offset=unpack('<II',b,264)
             for bi,batch in enumerate(batches):
                 if bi in invisible or bi in faint or batch[0]&4 or batch[2]==0x8000 or batch[7]:continue
                 flag,blend=flags[batch[6]]
@@ -448,14 +450,26 @@ class Builder:
                 if not size or size%3 or size>4096*3 or first+size>len(indices):continue
                 ids=set(indices[first:first+size])
                 if not ids or max(ids)>=len(vertices):continue
+                bones={v[7+k] for i in ids for v in [data[i]] for k in range(4) if v[3+k]}
                 try:
-                    bones={v[7+k] for i in ids for v in [data[i]] for k in range(4) if v[3+k]}
                     if any(static_bone_offset(b,bone)!=(0.,0.,0.) for bone in bones):continue
-                except Unsupported:continue
+                    animated=False
+                except Unsupported:
+                    if len(bones)!=1:continue
+                    animated=True
                 low=tuple(min(vertices[i][k] for i in ids) for k in range(3))
                 high=tuple(max(vertices[i][k] for i in ids) for k in range(3))
                 inside=[l for l in lights if l[6]&2 and all(0<high[k]-low[k]<=l[3] and low[k]<l[0][k]<high[k] for k in range(3))]
-                if len(inside)==1:candidates[inside[0][4]].append(batch[3])
+                if len(inside)!=1:continue
+                source=inside[0][4]
+                if animated:
+                    # Only a rigid skin driven by the emitter's own bone can
+                    # keep its membership as the model moves.
+                    if inside[0][5]!=2 or not 0<=source<native_count:continue
+                    bone=unpack('<h',b,native_offset+156*source+2)[0]
+                    if bones!={bone}:continue
+                    moving[source]=bone
+                candidates[source].append(batch[3])
             for light,subs in candidates.items():
                 if len(subs)==1:
                     if 0<=light<4096:shells[subs[0]]=0x800000+light
@@ -509,6 +523,12 @@ class Builder:
                 return alpha>=255*ALPHA_KEY_CUTOFF
             owned=source_components(vertices,triangles,materials,lights,static_vertex,alpha_at)
             owned.update(paired_source_layers(vertices,triangles,materials,lights,static_vertex,owned))
+            for source,bone in moving.items():
+                if len(candidates[source])!=1:continue
+                def attached(i):
+                    v=data[i]
+                    return any(v[3:7]) and all(not w or b==bone for w,b in zip(v[3:7],v[7:11]))
+                owned.update(paired_source_layers(vertices,triangles,materials,lights,attached,attached_source=source))
             tagged={}
             for i,source in owned.items():
                 if 0<=source<4096:tag=0x800000+source

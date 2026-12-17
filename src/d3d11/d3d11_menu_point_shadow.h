@@ -136,7 +136,7 @@ struct MenuPointShadow {
         bool submitted=false;
         for (unsigned i=0;i<pick.count;++i) {
             // Validate and measure this source with the real material, skinning, and cutout.
-            const auto original=native && slots?transfer.bind(dev,ctx,native,rows,slots,frame.world,&lights[i],1,constants):nullptr;
+            const auto original=native && slots?transfer.bind(dev,ctx,native,rows,slots,frame.world,&lights[i],1,constants,NativeLighting::Source::MenuBank):nullptr;
             if (!original && !matched[i]) continue;
             submitted=true;
             ctx->OMSetDepthStencilState(state.Get(),0);

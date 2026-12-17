@@ -20,7 +20,7 @@
         std::vector<float> constants;
         D3DPRIMITIVETYPE topology{};
         UINT declarationCount=0;
-        bool matched=false;
+        bool matched=false,attached=false;
         PointReplayRuns runs;
     };
     std::array<PlacedShellMemo,128> placedShellMemo;
@@ -61,6 +61,28 @@
         bool matched=false;PointReplayRuns runs;
     };
     std::array<NativeShellMemo,32> nativeShellMemo;unsigned nativeShellNext=0;
+    using PointPositions=std::vector<NorthlightActorDeformation::Position>;
+    static bool pointLocalPositions(const Replay& p,const D3DVERTEXELEMENT9* elements,UINT elementCount,PointPositions& raw){
+        const D3DVERTEXELEMENT9* position=nullptr;
+        for(UINT i=0;i<elementCount&&elements[i].Stream!=0xff;++i)if(elements[i].Usage==D3DDECLUSAGE_POSITION&&!elements[i].UsageIndex){if(position)return false;position=elements+i;}
+        if(!position||position->Stream>=4||position->Method!=D3DDECLMETHOD_DEFAULT)return false;
+        const auto& stream=p.mesh().streams[position->Stream];const unsigned width=NorthlightDrawSnapshot::declarationBytes(position->Type);
+        if(!width||unsigned(position->Offset)+width>stream.stride||!p.mesh().vertexCount||std::uint64_t(p.mesh().vertexCount-1)*stream.stride+position->Offset+width>stream.bytes.size())return false;
+        raw.resize(p.mesh().vertexCount);
+        for(UINT i=0;i<p.mesh().vertexCount;++i){NorthlightActorDeformation::Four value;
+            if(!NorthlightActorDeformation::decodeElement(stream.bytes.data()+std::size_t(i)*stream.stride+position->Offset,position->Type,value))return false;
+            raw[i]={value[0],value[1],value[2]};}
+        return true;
+    }
+    static bool pointBindPositions(const Replay& p,const D3DVERTEXELEMENT9* elements,UINT count,PointPositions& positions){
+        if(!pointLocalPositions(p,elements,count,positions))return false;
+        const auto& m=p.attachment->placement;
+        for(auto& v:positions){
+            const auto axis=[&](unsigned k){return m[3*k]*v.x+m[3*k+1]*v.y+m[3*k+2]*v.z+m[9+k];};
+            v={axis(0),axis(1),axis(2)};
+        }
+        return true;
+    }
     bool pointOwnNativeShell(const Replay& p,const NorthlightLocalLights::Light& light,PointReplayRuns& remaining,const NorthlightEquipmentLights::Tracker::Entry* entry){
         if(!entry||!nativeFixtures||entry->fixtureTag>nativeFixtures->records.size()||(p.cutoff>=0&&p.cutoff!=.5f)||!p.count||p.count>4096||
            p.mesh().vertexCount>12288||p.count!=p.mesh().primitiveCount||(p.type!=D3DPT_TRIANGLELIST&&p.type!=D3DPT_TRIANGLESTRIP))return false;
@@ -84,15 +106,8 @@
         memo->mesh=p.shared;memo->catalog=nativeFixtures;memo->program=program->second;memo->declaration=declaration;memo->tag=entry->fixtureTag;memo->source=source;
         const auto& record=nativeFixtures->records[entry->fixtureTag-1];
         const NorthlightNativeFixtures::ShellView shell{nativeFixtures->shells.data()+record.shellFirst,record.shellCount};
-        const D3DVERTEXELEMENT9* position=nullptr;
-        for(UINT i=0;i<elementCount&&elements[i].Stream!=0xff;++i)if(elements[i].Usage==D3DDECLUSAGE_POSITION&&!elements[i].UsageIndex){if(position)return false;position=elements+i;}
-        if(!position||position->Stream>=4||position->Method!=D3DDECLMETHOD_DEFAULT)return false;
-        const auto& stream=p.mesh().streams[position->Stream];const unsigned width=NorthlightDrawSnapshot::declarationBytes(position->Type);
-        if(!width||unsigned(position->Offset)+width>stream.stride||!p.mesh().vertexCount||std::uint64_t(p.mesh().vertexCount-1)*stream.stride+position->Offset+width>stream.bytes.size())return false;
-        std::vector<NorthlightActorDeformation::Position> raw(p.mesh().vertexCount);
-        for(UINT i=0;i<p.mesh().vertexCount;++i){NorthlightActorDeformation::Four value;
-            if(!NorthlightActorDeformation::decodeElement(stream.bytes.data()+std::size_t(i)*stream.stride+position->Offset,position->Type,value))return false;
-            raw[i]={value[0],value[1],value[2]};}
+        std::vector<NorthlightActorDeformation::Position> raw;
+        if(!pointLocalPositions(p,elements,elementCount,raw))return false;
         if(!StaticShadowDedup::makeTriangles(raw,p.mesh().indices,p.mesh().indexed,p.count,p.type==D3DPT_TRIANGLESTRIP,memo->local,4096))return false;
         memo->prepared=NorthlightNativeFixtureShadow::prepare(shell,source,memo->local);if(!memo->prepared.valid())return false;
         const auto& excluded=memo->prepared.excluded;
@@ -114,7 +129,10 @@
     bool pointOwnShell(const Replay& p,const Batch& shell,PointReplayRuns& remaining,PointWorldTriangles* world=nullptr,size_t index=0){
         if(!shell.lampTriangles||shell.count!=shell.lampTriangles->size()||(p.cutoff>=0&&p.cutoff!=.5f)||!p.count||p.count>4096||
            p.mesh().vertexCount>12288||p.count!=p.mesh().primitiveCount||(p.type!=D3DPT_TRIANGLELIST&&p.type!=D3DPT_TRIANGLESTRIP))return false;
-        if(p.pointBounds.valid){const auto& b=p.pointBounds;const float lo[]={shell.boundsLow.x,shell.boundsLow.y,shell.boundsLow.z},hi[]={shell.boundsHigh.x,shell.boundsHigh.y,shell.boundsHigh.z};
+        // Placed geometry is stored in bind pose. Only an exact palette and
+        // triangle witness for this instance can match it before skinning.
+        const bool attached=p.attachment&&p.attachment->sourceId==shell.lampSourceId;
+        if(!attached&&p.pointBounds.valid){const auto& b=p.pointBounds;const float lo[]={shell.boundsLow.x,shell.boundsLow.y,shell.boundsLow.z},hi[]={shell.boundsHigh.x,shell.boundsHigh.y,shell.boundsHigh.z};
             for(unsigned k=0;k<3;++k)if(b.high[k]<lo[k]-.003f||b.low[k]>hi[k]+.003f)return false;}
         ++pointCold.placedShellChecks;
         CpuScope work(NorthlightQuality::renderProfile(quality)?&pointCold.placedShell:nullptr);
@@ -127,14 +145,14 @@
                 hi.y<shellLo.y-.003f||lo.y>shellHi.y+.003f||
                 hi.z<shellLo.z-.003f||lo.z>shellHi.z+.003f;
         };
-        auto* cached=world&&index<world->entries.size()?&world->entries[index]:nullptr;
+        auto* cached=!attached&&world&&index<world->entries.size()?&world->entries[index]:nullptr;
         if(cached&&cached->valid&&outsideShell(*cached)){++pointCold.placedBoxRejects;return false;}
         const auto program=actorPrograms.find(p.originalShader);const D3DVERTEXELEMENT9* elements=nullptr;UINT count=0;
         if(program==actorPrograms.end()||!program->second||!declarationCache.get(p.decl,elements,count))return false;
         const bool cache=!memoryPressure&&p.shared&&count<=MAXD3DDECLLENGTH+1;
         pointCold.placedCacheable+=cache;
         unsigned first=0,last=0;
-        if(cache){
+        if(cache&&!attached){
             const auto& kernel=program->second->kernel;
             bool wholeBank=!kernel.valid||kernel.ops.size()!=program->second->operations.size()||
                 kernel.evaluator!=NorthlightActorDeformation::Kernel::Generic;
@@ -153,14 +171,14 @@
         const size_t constantOffset=first*4,constantCount=(last-first)*4;
         // Identity proves immutable geometry and shader contents. Reuse also
         // requires the exact current layout, palette and camera basis.
-        if(cache&&std::memcmp(placedShellView.data(),context.inverseView,sizeof context.inverseView)){
+        if(cache&&!attached&&std::memcmp(placedShellView.data(),context.inverseView,sizeof context.inverseView)){
             std::copy_n(context.inverseView,placedShellView.size(),placedShellView.begin());
             placedShellCount=placedShellNext=0;
             ++pointCold.placedViewResets;
         }
         if(cache)for(unsigned i=0;i<placedShellCount;++i){
             const auto& memo=placedShellMemo[i];
-            if(memo.declarationCount!=count||memo.topology!=p.type||
+            if(memo.attached!=attached||memo.declarationCount!=count||memo.topology!=p.type||
                memo.mesh.lock()!=p.shared||memo.shell.lock()!=shell.lampTriangles||
                memo.program.lock()!=program->second||
                std::memcmp(memo.declaration.data(),elements,count*sizeof(*elements)))continue;
@@ -182,7 +200,8 @@
             CpuScope transform(NorthlightQuality::renderProfile(quality)?&pointCold.placedWorld:nullptr);
             std::vector<NorthlightActorDeformation::Position> transientPositions;
             auto& positions=world?world->positions:transientPositions;
-            geometry.valid=NorthlightActorDeformation::worldPositions(*program->second,p.mesh(),elements,count,p.constants,context.inverseView,positions)&&
+            geometry.valid=(attached?pointBindPositions(p,elements,count,positions):
+                NorthlightActorDeformation::worldPositions(*program->second,p.mesh(),elements,count,p.constants,context.inverseView,positions))&&
                 StaticM2Dedup::boundsOf(positions,geometry.low,geometry.high)&&
                 StaticShadowDedup::makeTriangles(positions,p.mesh().indices,p.mesh().indexed,p.count,p.type==D3DPT_TRIANGLESTRIP,geometry.triangles,4096);
             geometry.built=true;
@@ -207,7 +226,7 @@
             std::vector<float> constants(p.constants+constantOffset,p.constants+constantOffset+constantCount);
             auto& memo=placedShellMemo[placedShellNext];
             memo.mesh=p.shared;memo.shell=shell.lampTriangles;memo.program=program->second;
-            memo.topology=p.type;memo.declarationCount=count;memo.matched=matched;
+            memo.topology=p.type;memo.declarationCount=count;memo.matched=matched;memo.attached=attached;
             std::copy_n(elements,count,memo.declaration.begin());
             memo.constants=std::move(constants);
             memo.runs=std::move(runs);

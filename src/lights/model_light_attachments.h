@@ -58,10 +58,10 @@ struct Tracker {
             binding->second.seen=now;
             binding->second.present=std::max({point.color[0],point.color[1],point.color[2]})>=.01f;
             if(!binding->second.present)continue;
-            std::copy_n(point.position,3,positions[binding->first].begin());
             const auto proof=nativeProofs.find(binding->first);
+            auto light=binding->second.light;
+            std::copy_n(point.position,3,light.position);
             if(proof!=nativeProofs.end()){
-                auto light=binding->second.light;
                 if(binding->second.required){std::copy_n(point.color,3,light.diffuse);light=NorthlightLocalLights::nativeTransport(light,point.attenuation);}
                 light.flags&=~NorthlightLocalLights::RequiresNative;
                 // The content-matched live profile is authoritative when
@@ -69,8 +69,10 @@ struct Tracker {
                 const float* offset=point.flags&NorthlightNativeLights::ResolvedEmitter?point.emitterOffset:proof->second->point;
                 for(unsigned k=0;k<3;++k)light.position[k]=point.position[k]+offset[k];
                 if(!NorthlightLocalLights::valid(light)){binding->second.present=false;continue;}
-                binding->second.light=light;std::copy_n(light.position,3,positions[binding->first].begin());
             }
+            // The selected emitter and its binding must describe the same
+            // pose, including roots tracked without an authored offset.
+            binding->second.light=light;std::copy_n(light.position,3,positions[binding->first].begin());
         }
         // Claims outlive a missing observation only for the same bounded fresh
         // interval as RGB ownership; a reader stall cannot create a ghost lamp.
@@ -102,9 +104,10 @@ struct Tracker {
     }
     // A fixed reference bone plus the exact skin triangle identifies a placed
     // source even while its emitting bone rotates, translates or scales.
-    void observe(const std::array<float,9>& witness,const float* constants,unsigned paletteBase,const float* inverseView){
-        if(!active()||!constants||!inverseView)return;
-        for(float v:witness)if(!std::isfinite(v))return;
+    const Attachment* observe(const std::array<float,9>& witness,const float* constants,unsigned paletteBase,const float* inverseView){
+        if(!active()||!constants||!inverseView)return nullptr;
+        for(float v:witness)if(!std::isfinite(v))return nullptr;
+        const Attachment* owner=nullptr;bool ambiguous=false;
         auto at=std::lower_bound(records->begin(),records->end(),witness,[](const Attachment& a,const auto& key){return a.witness<key;});
         unsigned previousReference=75,previousBone=75;float baseReference[12],source[12];bool referenceValid=false,sourceValid=false;
         for(;at!=records->end()&&at->witness==witness;++at){const auto& a=*at;
@@ -120,8 +123,13 @@ struct Tracker {
             std::array<float,3> point{};bool valid=true;
             for(unsigned k=0;k<3;++k){point[k]=source[9+k];for(unsigned j=0;j<3;++j)point[k]+=source[3*j+k]*a.point[j];
                 valid=valid&&std::isfinite(point[k])&&std::fabs(point[k])<100000;}
-            if(valid)positions[a.sourceId]=point;
+            if(valid){
+                positions[a.sourceId]=point;
+                if(owner&&owner->sourceId!=a.sourceId)ambiguous=true;
+                owner=&a;
+            }
         }
+        return ambiguous?nullptr:owner;
     }
     const std::vector<NorthlightLocalLights::Light>& apply(const std::vector<NorthlightLocalLights::Light>& fixed,std::vector<NorthlightLocalLights::Light>& output){
         if(checkedSources!=&fixed){checkedSources=&fixed;requiresNative=std::any_of(fixed.begin(),fixed.end(),[](const auto& l){return l.flags&NorthlightLocalLights::RequiresNative;});}

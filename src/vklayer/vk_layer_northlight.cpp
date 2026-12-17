@@ -120,6 +120,7 @@
 #include "../sky/night_floor.h"
 #include "../core/ao_actor_policy.h"
 #include "../core/actor_draw_policy.h"
+#include "../core/camera_pipeline_vulkan.h"
 #include "../core/benchmark_present_windows.h"
 #include "../sky/weather_effects.h"
 #include "../sky/spell_fog_march.h"
@@ -405,6 +406,7 @@ struct Device {
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
     std::unordered_set<VkShaderModule> actorVertices;
     std::unordered_map<VkShaderModule,VkShaderModule> actorFragments;
+    std::unordered_map<VkShaderModule,VkShaderModule> cameraFragments;
     std::unordered_map<VkShaderModule,VkShaderModule> terrainShadowFragments;   // original -> no-shadow terrain fragment
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
     std::unordered_set<uint64_t> terrainShadowLogged;
@@ -1047,7 +1049,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
     const VkResult r=dev->CreateShaderModule(device,info,alloc,out);
     if(r==VK_SUCCESS){
         const uint64_t h=fnv(info->pCode,info->codeSize);
-        bool actorCandidate,terrainCandidate;
+        bool actorCandidate,terrainCandidate,cameraCandidate;
         {
             std::lock_guard<std::mutex> g(objectLock);
             const auto i=spirvLabels.find(h);
@@ -1058,7 +1060,17 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
             dev->moduleClasses[*out]=cls;
             auroraShader(dev,*out,h);
             actorCandidate=replayEnabled&&cls.value==nlvk::DrawClass::Model;
+            cameraCandidate=cls.listed&&cls.value==nlvk::DrawClass::Model;
             terrainCandidate=cls.value==nlvk::DrawClass::Terrain;
+        }
+        if(cameraCandidate){
+            const auto shader=NorthlightActorDraw::cameraModule(*info,[&](auto* code,auto* dest){
+                return dev->CreateShaderModule(device,code,nullptr,dest);
+            });
+            if(shader){
+                std::lock_guard<std::mutex> g(objectLock);
+                dev->cameraFragments.emplace(*out,shader);
+            }
         }
         if(terrainCandidate)terrainShadowModule(dev,info,*out,h);
         blobModule(dev,info,*out);
@@ -1095,7 +1107,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device,VkShaderModule sh
             forgetActorShadow(dev->actorSun.vertex,shader,destroy);
             forgetActorShadow(dev->actorSun.guardedVertex,shader,destroy);
         }
-        VkShaderModule derived=VK_NULL_HANDLE,terrainDerived=VK_NULL_HANDLE;
+        VkShaderModule derived=VK_NULL_HANDLE,terrainDerived=VK_NULL_HANDLE,camera=VK_NULL_HANDLE;
         {
             std::lock_guard<std::mutex> g(objectLock);
             dev->modules.erase(shader);dev->moduleClasses.erase(shader);
@@ -1103,10 +1115,13 @@ VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device,VkShaderModule sh
             dev->aurora.shaders.erase(shader);
             const auto found=dev->actorFragments.find(shader);
             if(found!=dev->actorFragments.end()){derived=found->second;dev->actorFragments.erase(found);}
+            const auto early=dev->cameraFragments.find(shader);
+            if(early!=dev->cameraFragments.end()){camera=early->second;dev->cameraFragments.erase(early);}
             const auto terrain=dev->terrainShadowFragments.find(shader);
             if(terrain!=dev->terrainShadowFragments.end()){terrainDerived=terrain->second;dev->terrainShadowFragments.erase(terrain);}
         }
         if(derived)dev->DestroyShaderModule(device,derived,nullptr);
+        if(camera)dev->DestroyShaderModule(device,camera,nullptr);
         if(terrainDerived)dev->DestroyShaderModule(device,terrainDerived,nullptr);
     }
     dev->DestroyShaderModule(device,shader,alloc);

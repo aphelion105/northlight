@@ -84,7 +84,7 @@ def source_components(vertices,triangles,materials,lights,static_vertex,alpha_at
     return result
 
 
-def paired_source_layers(vertices,triangles,materials,lights,static_vertex,owners=None):
+def paired_source_layers(vertices,triangles,materials,lights,static_vertex,owners=None,*,attached_source=None):
     """An exact UV/normal copy of a complete owned luminous region shares it.
 
     Some opaque base meshes duplicate an unlit source layer with a small depth
@@ -103,12 +103,18 @@ def paired_source_layers(vertices,triangles,materials,lights,static_vertex,owner
     sources={s[4]:s for s in lights if s[6]&2}
     groups=collections.defaultdict(list)
     for i,source in owned.items():groups[(source,triangles[i][3])].append(i)
+    # Animated emissive overlays can use a separate glow texture and
+    # smoothed vertex normals. Both layers must follow the same emitter bone,
+    # with a complete one-to-one UV, position and face orientation match.
+    attached=attached_source is not None
+    def layer_key(material):
+        return material[1:3] if attached else material[:3]
     def uv_key(t):return tuple(sorted((round(vertices[v][6],5),round(vertices[v][7],5)) for v in t[:3]))
     candidates=collections.defaultdict(list)
     for i,t in enumerate(triangles):
         material=materials[t[3]]
         if i not in owned and len(material)==3 and material[1]==0:
-            candidates[(material,uv_key(t))].append(i)
+            candidates[(layer_key(material),uv_key(t))].append(i)
     def parallel(a,b):
         product=dot(a,b)
         return product>0 and product*product>=.999**2*dot(a,a)*dot(b,b)
@@ -118,24 +124,24 @@ def paired_source_layers(vertices,triangles,materials,lights,static_vertex,owner
     for group in groups.values():
         if not 4<=len(group)<=4096:continue
         source=owned[group[0]];light=sources.get(source);material=materials[triangles[group[0]][3]]
-        if light is None or material[1]!=0:continue
+        if light is None or material[1]!=0 or (attached and source!=attached_source):continue
         ids={v for i in group for v in triangles[i][:3]}
         low=[min(vertices[v][k] for v in ids) for k in range(3)];high=[max(vertices[v][k] for v in ids) for k in range(3)]
         if not all(low[k]<light[0][k]<high[k] for k in range(3)) or max(high[k]-low[k] for k in range(3))>light[3] or not all(static_vertex(v) for v in ids):continue
         # Classification tolerance for an authored duplicate, never a ray bias
         # or a vertex move. It scales with the luminous region, not the model.
-        tolerance=max(high[k]-low[k] for k in range(3))*.005
+        tolerance=max(high[k]-low[k] for k in range(3))*(.02 if attached else .005)
         matched=[];work=0
         for i in group:
             a=triangles[i];found=[]
-            for j in candidates[(material[:3],uv_key(a))]:
+            for j in candidates[(layer_key(material),uv_key(a))]:
                 work+=1
                 if work>65536:break
                 b=triangles[j]
                 if not all(static_vertex(v) for v in b[:3]) or not parallel(face(a),face(b)):continue
                 for order in itertools.permutations(range(3)):
                     pairs=[(vertices[a[k]],vertices[b[order[k]]]) for k in range(3)]
-                    if all(math.dist(x[:3],y[:3])<=tolerance and max(abs(x[k]-y[k]) for k in (6,7))<=1e-6 and parallel(x[3:6],y[3:6]) for x,y in pairs):
+                    if all(math.dist(x[:3],y[:3])<=tolerance and max(abs(x[k]-y[k]) for k in (6,7))<=1e-6 and (attached or parallel(x[3:6],y[3:6])) for x,y in pairs):
                         found.append(j);break
             if work>65536 or len(found)!=1:break
             matched.extend(found)

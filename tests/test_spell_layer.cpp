@@ -25,6 +25,16 @@ static void expect(const DrawFacts& f,Kind k,unsigned sub=0,Reason why=Reason::C
 }
 static void testClassify(){
     expect(cand(),Kind::Defer,SubAdditive);
+    // A translucent lit model still needs the native local-shadow submit.
+    // It may follow queued spells, but cannot ignore a real query hazard.
+    for(bool pending:{false,true}){
+        auto f=cand();f.family=Family::Model;f.destBlend=kInvSrcAlpha;f.pending=pending;
+        EagerFacts facts{f};
+        CHECK(classifyWith(facts,15,true).kind==Kind::InPlace);
+        CHECK(classifyWith(facts,15,false).kind==Kind::Defer);
+        f.occlusionActive=true;
+        CHECK(classifyWith(facts,15,true).reason==Reason::Query);
+    }
     for(Family fam:{Family::Particle,Family::ParticleUnlit,Family::Model,Family::Projected}){DrawFacts f=cand();f.family=fam;expect(f,Kind::Defer,SubAdditive);}
     {DrawFacts f=cand();f.destBlend=kInvSrcAlpha;expect(f,Kind::Defer,SubAlpha);}
     {DrawFacts f=cand();f.srcBlend=kDestColor;f.destBlend=kBlendZero;expect(f,Kind::Defer,SubModulate);}
@@ -282,7 +292,7 @@ static bool gDirty=true; // Config::dirtyRecord of every Rig (the whole suite al
 static bool gMinimal=true; // Config::minimalRestore of every Rig (main runs the whole suite with it on and off: the end state must be identical)
 static unsigned gTexGeneration=0;static unsigned texGeneration(void*){return gTexGeneration;}
 static uint64_t gTicks=0;static uint64_t fakeClock(void*){return ++gTicks;}static bool fakeTiming(void*){return true;} // every read advances one tick: a timed phase costs exactly 1
-struct Opts{bool audit=false;bool fogFresh=true;unsigned maxFogFits=16;bool fogOn=false;const NorthlightSpellFog::Frame* fog=nullptr;unsigned maxOrderSplits=8;bool allowMismatch=false,failSafe=false;bool dirty=gDirty;unsigned maxTexSplits=8;bool minimal=gMinimal;bool timed=false;size_t deltaBytes=2u<<20;unsigned deltaChunk=16384;bool verdictCache=false;bool on=true;unsigned maxEntries=512;bool conflictCopy=true;unsigned mask=15;size_t arena=1u<<20,upVb=1u<<16,upIb=1u<<14;};
+struct Opts{bool audit=false;bool fogFresh=true;unsigned maxFogFits=16;bool fogOn=false;const NorthlightSpellFog::Frame* fog=nullptr;unsigned maxOrderSplits=8;bool allowMismatch=false,failSafe=false;bool dirty=gDirty;unsigned maxTexSplits=8;bool minimal=gMinimal;bool timed=false;size_t deltaBytes=2u<<20;unsigned deltaChunk=16384;bool verdictCache=false;bool on=true;unsigned maxEntries=512;bool conflictCopy=true,uploadMirror=false;unsigned mask=15;size_t arena=1u<<20,upVb=1u<<16,upIb=1u<<14;};
 struct Rig{
     Fake::FakeDevice dev;Layer layer;Opts o;
     unsigned auditCalls[2]={};
@@ -338,7 +348,13 @@ struct Rig{
         dev.SetStreamSource(0,stat,0,16);dev.SetStreamSource(3,extra,0,8);dev.SetIndices(stIb);
         const float c[4]={1,2,3,4};dev.SetVertexShaderConstantF(5,c,1);dev.SetPixelShaderConstantF(2,c,1);dev.SetSamplerState(0,5,2);dev.SetRenderState(D3DRS_ALPHAREF,128);
         opaqueZ();translucent(kSrcAlpha,kBlendOne);
-        Config c2;c2.on=o.on;c2.classMask=o.mask;c2.maxEntries=o.maxEntries;c2.arenaBytes=o.arena;c2.uploadVbBytes=o.upVb;c2.uploadIbBytes=o.upIb;
+        Config c2;
+        if(o.uploadMirror)c2.copyUpload=[](const void* key,uint32_t offset,uint32_t size,void* out){
+            auto& data=static_cast<Fake::VB*>(static_cast<IDirect3DVertexBuffer9*>(const_cast<void*>(key)))->b;
+            if(offset>data.size||size>data.size-offset)return false;
+            std::memcpy(out,data.cur()+offset,size);return true;
+        };
+        c2.on=o.on;c2.classMask=o.mask;c2.maxEntries=o.maxEntries;c2.arenaBytes=o.arena;c2.uploadVbBytes=o.upVb;c2.uploadIbBytes=o.upIb;
         c2.minimalRestore=o.minimal;c2.maxOrderSplits=o.maxOrderSplits;c2.fogOn=o.fogOn;c2.fog=o.fog;c2.maxFogFits=o.maxFogFits;c2.fogLog=true;c2.dirtyRecord=o.dirty;c2.dirtyCheck=true;c2.dirtyDisableOnMismatch=o.failSafe;c2.synced=&dev.synced;c2.maxTexSplits=o.maxTexSplits;c2.conflictCopy=o.conflictCopy;c2.deltaChunkWords=o.deltaChunk;c2.deltaBytes=o.deltaBytes;
         if(gMirrorMode){
             Fake::Mirror& m=dev.mir;view=Fake::makeView(dev);c2.source=&view;
@@ -744,6 +760,11 @@ static void testConflictCopyDisabled(){
     Opts o;o.conflictCopy=false;Pair p=runBoth(sDiscard,o);const Counters& c=p.lay->layer.totalCounters();
     CHECK(c.hazards[unsigned(Reason::BufWrite)]==1&&c.conflicts==0&&p.lay->drawsAtWrite.back()==2&&p.lay->deferredTags.size()==2);
     checkEquivalent(p);CHECK(p.lay->order()==p.ref->order());
+    o.uploadMirror=true;
+    Pair cached=runBoth(sDiscard,o);const auto& counters=cached.lay->layer.totalCounters();
+    CHECK(counters.hazards[unsigned(Reason::BufWrite)]==0&&counters.conflictBytes>0);
+    CHECK(cached.lay->drawsAtWrite.back()==0&&cached.lay->deferredTags.size()==2);
+    checkEquivalent(cached,{1,2});
 }
 static void testOutstandingLockFlushes(){
     Rig r(Opts{});deferQuad(r,1);

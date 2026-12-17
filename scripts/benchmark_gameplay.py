@@ -1661,6 +1661,8 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    if getattr(args, 'disable_crowd_culling', False):
+        env['NORTHLIGHT_CROWD_CULLING'] = '0'
     if getattr(args, 'profile_crowd_entry', None):
         env['NORTHLIGHT_CROWD_ENTRY'] = args.profile_crowd_entry
     if getattr(args, 'profile_m2_admission', None):
@@ -2395,6 +2397,8 @@ def main():
                         help='Profile DLL only, isolated x86-native crowd128. Verify real draws or skip hidden camera draws')
     parser.add_argument('--profile-crowd-video', action='store_true',
                         help='Record 310 consecutive half-size BGRA frames for 4K crowd visibility diagnosis')
+    parser.add_argument('--disable-crowd-culling', action='store_true',
+                        help='Disable automatic camera culling for a matched baseline run')
     parser.add_argument('--profile-crowd-visibility', action='store_true',
                         help='Measure depth rejection and audit early camera queries with a profiling DLL')
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
