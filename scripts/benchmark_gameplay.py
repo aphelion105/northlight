@@ -1741,7 +1741,7 @@ def measure(args, scene, output, client, report):
                 env['NORTHLIGHT_VKLAYER_TIDEGLASS_REFLECTION_VIEW'] = '1'
             elif getattr(args, 'require_static_mirror', False):
                 env['NORTHLIGHT_VKLAYER_TIDEGLASS_REFLECTION_VIEW'] = '6'
-        if args.case == 'x64-vklayer' and scene == 'aurora':
+        if args.case == 'x64-vklayer' and scene == 'aurora' and getattr(args, 'require_aurora', False):
             env['NORTHLIGHT_VKLAYER_AURORA_CAPTURE'] = '1'
         if args.case == 'x64-vklayer' and (args.effects == 1 or getattr(args, 'stock_spell_fog', None) == 1):
             # Gated families run only in evidence captures (Effects=0 still turns every layer feature off).
@@ -1886,7 +1886,8 @@ def measure(args, scene, output, client, report):
             armed = armed or any(line.startswith('BENCH_ARM ') for line in events)
             spell_capture = getattr(args, 'spell_visual_kit', None) is not None and any(
                 line.startswith('SPELL_VISUAL_SENT ') for line in events)
-            if armed and args.case == 'x64-vklayer' and (scene == 'aurora' or spell_capture) and not command_capture:
+            aurora_capture = scene == 'aurora' and getattr(args, 'require_aurora', False)
+            if armed and args.case == 'x64-vklayer' and (aurora_capture or spell_capture) and not command_capture:
                 (client / 'northlight' / 'capture.request').touch()
                 command_capture = True
             if armed and args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False) and not (output / 'capture.request').exists():

@@ -264,9 +264,9 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
         gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
     }
     const bool solveInFlight=gi.pending||gi.solving.load(std::memory_order_relaxed);
-    if(gi.haveSubmitted&&solveInFlight&&request.map==gi.submitted.map&&
+    if(gi.haveSubmitted&&request.map==gi.submitted.map&&
        !nlvk::ProbeRequest::moonCloudsModeChanged(request.moonClouds,gi.submitted.moonClouds)&&
-       nlvk::ProbeRequest::moonCloudsMoved(request.moonClouds,gi.submitted.moonClouds)){
+       (solveInFlight||!nlvk::ProbeRequest::moonCloudsMoved(request.moonClouds,gi.submitted.moonClouds))){
         request.moonClouds=gi.submitted.moonClouds;
     }
     if(gi.haveSubmitted&&request.redundantAfter(gi.submitted,GeometryReuse))return;
