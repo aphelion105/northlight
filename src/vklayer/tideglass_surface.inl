@@ -33,7 +33,7 @@ void tideglassSurfaceConfigReload(){tideglassSurfaceConfigStore()=loadTideglassS
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain){
+                         const VkViewport& liquidViewport,float trackedRain,const HostTarget*& fogSurface){
     const auto& world=frame.world;
     const auto& p=state.projection;
     const float depthMin=liquidViewport.minDepth,depthMax=liquidViewport.maxDepth;
@@ -85,6 +85,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     color(12,state.direct,1);color(13,state.ambient,1);set(14,state.fog.r,state.fog.g,state.fog.b,1);
     const auto [fogStart,fogEnd]=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,p.farZ);
     set(15,fogStart,fogEnd,1,style.waveSpeed);
+    NorthlightWater::surfaceFog(state.fog.on?state.fog.x:0.f,state.fog.y,state.fog.power).controls(config,c[88]);
     for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
         c[16+i][j]=state.inverseView[j*4+i];
         c[19][j]-=state.position[i]*c[16+i][j];
@@ -152,5 +153,6 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!ringsLogged.exchange(true))logf("TIDEGLASS rain rings active model=analytic intensity=%.3f",rain);
         record(cb,"NORTHLIGHT_TIDEGLASS_RAIN_RINGS_PASS");
     }
+    fogSurface=surface;
     return true;
 }

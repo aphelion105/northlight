@@ -1527,6 +1527,16 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "local_lights.inl"
 #include "point_shadow_cubes.inl"
 #include "world_composite.inl"
+// Only a liquid that won the depth test can receive atmosphere at world depth.
+// Without a verified surface the binary water mask still protects all liquids.
+struct FogReceivers {
+    const HostTarget& water;
+    const HostTarget* surface=nullptr;
+    void bind(HostPass& pass)const{
+        pass.textures[2]={surface?surface->view:water.view};
+        pass.textures[3]={water.view};
+    }
+};
 #include "catalogue_fog.inl"
 #include "lens_weather.inl"
 #include "menu_weather.inl"
@@ -2984,7 +2994,7 @@ void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const Hos
     record(cb,"NORTHLIGHT_WORLD_FOG_DEPTH_FILTER");
 }
 
-bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const HostTarget& water,const HostTarget& effect){
+bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const FogReceivers& receivers,const HostTarget& effect){
     const auto& key=f.world.key;
     const HostTarget* volume;
     {
@@ -3003,7 +3013,7 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
     pass.target=nullptr;pass.textures[0]={scene->view};
     pass.textures[13]={};pass.textures[14]={};
     pass.textures[7]={};
-    pass.textures[3]={water.view};pass.textures[4]={volume->view};pass.textures[5]={effect.view};
+    receivers.bind(pass);pass.textures[4]={volume->view};pass.textures[5]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     return hostDraw(dev,cb,f,pass);
 }
@@ -3011,7 +3021,7 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
 #include "spell_fog_curve.inl"
 
 bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                  const NorthlightForever::Frame& profile,const HostTarget& water,const HostTarget& effect,
+                  const NorthlightForever::Frame& profile,const FogReceivers& receivers,const HostTarget& effect,
                   const StaticSunFrame& sun,const NorthlightWeatherEffects::Frame& climate,bool aboveWater,
                   const NorthlightCelestial::Context& orbit,bool& ridgeApplied,
                   std::shared_ptr<const NorthlightRegionalFog::Field>* lampField){
@@ -3065,7 +3075,7 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
             NorthlightRegionalFog::nightFactor(state.dayFraction),climate.fog,1.f,
             orbit.sun.direction,orbit.sunWeight,orbit.moon.direction,orbit.moonWeight);
     }
-    if(!drawAtmospherePass(dev,cb,f,pass,water,effect))return false;
+    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
     ridgeApplied=rows[12][3]>0.f;
     if(field&&lampField)*lampField=terrain;
     recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);
@@ -3122,7 +3132,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
-                     const HostTarget& water,const HostTarget& effect,NorthlightSpellFog::March* lampMedium){
+                     const FogReceivers& receivers,const HostTarget& effect,NorthlightSpellFog::March* lampMedium){
     const uint32_t w=f.world.key.w,h=f.world.key.h;
     const auto& p=state.projection;
     float rows[112][4]{};
@@ -3151,7 +3161,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     if(!hostDraw(dev,cb,f,pass))return false;
     pass.name="regional fog composite";pass.code=RegionalFogComposite_frag_spv;pass.bytes=sizeof RegionalFogComposite_frag_spv;
     pass.target=nullptr;pass.textures[0]={scene->view};
-    pass.textures[3]={water.view};pass.textures[4]={volume->view};pass.textures[5]={effect.view};pass.textures[13]={};
+    receivers.bind(pass);pass.textures[4]={volume->view};pass.textures[5]={effect.view};pass.textures[13]={};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,f,pass))return false;
     if(lampMedium)*lampMedium=NorthlightSpellFog::mediumFromRows(rows,rows[111][0],rows[59][3]);
@@ -3159,7 +3169,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
 }
 
 bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                     const NorthlightWeatherEffects::Frame& climate,const HostTarget& water,const HostTarget& effect,
+                     const NorthlightWeatherEffects::Frame& climate,const FogReceivers& receivers,const HostTarget& effect,
                      nlvk::SkyFrame& skyFrame,float underwaterScale){
     const auto& p=state.projection;
     const auto& fog=state.fog;
@@ -3225,7 +3235,7 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     pass.name="horizon haze";pass.code=HorizonHaze_frag_spv;pass.bytes=sizeof HorizonHaze_frag_spv;
     pass.rows=rows;pass.rowCount=68;
     pass.textures[0]={scene->view};pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    pass.textures[3]={water.view};pass.textures[4]={effect.view};
+    receivers.bind(pass);pass.textures[4]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,f,pass))return false;
     if(horizonSine<0.f&&!dev->hazeEdgeActive.exchange(true))logf("HORIZONHAZE edge active map=%s sine=%.5f",state.map,horizonSine);
@@ -3538,6 +3548,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.masks&&state.serial%3600==1)
         logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u name=%u noVariant=%u variants=%u skipped=%u",
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
+    FogReceivers receivers{*water};
     if(liquidSurface){
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
@@ -3545,7 +3556,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaReceiver());
             if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
             else{
-                if(s.tideglassSurface&&waterDraws&&!drawTideglassSurface(dev,cb,*f,pass,state,s,*visible,*effect,surfaceViewport,waterRain))
+                if(s.tideglassSurface&&waterDraws&&!drawTideglassSurface(dev,cb,*f,pass,state,s,*visible,*effect,surfaceViewport,waterRain,receivers.surface))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.wantsMagmaReceiver()){
                     unsigned magmaDraws=0;
@@ -3670,7 +3681,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     NorthlightSpellFog::March lampMedium;
     const NorthlightForever::Frame* lampProfile=nullptr;
     bool ridgeApplied=false;
-    if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,*water,*effect,sunShadows,
+    if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,receivers,*effect,sunShadows,
                                                          climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
                                                          localFog?&lampField:nullptr)){
         if(lampField){
@@ -3680,24 +3691,24 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,*water,*effect,skyFrame,belowSurface?0.f:1.f)){
+    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f)){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");
     }
-    if(regional&&!r.broken&&!r.missing&&drawRegionalFog(dev,cb,*f,state,s,*local,climate,*water,*effect,
+    if(regional&&!r.broken&&!r.missing&&drawRegionalFog(dev,cb,*f,state,s,*local,climate,receivers,*effect,
                                                       localFog?&lampMedium:nullptr)){
         if(localFog)lampField=local;
         if(!dev->regionalFogActive.exchange(true))logf("REGIONALFOG active map=%s cells=%u",state.map,local->groundCells);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_REGIONAL_FOG_PASS");
     }
-    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,*local,climate,*water,*effect))
+    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,*local,climate,receivers,*effect))
         record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
     if(lampField){
         auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};
         if(s.equipmentFog)appendEquipmentFog(dev,pass,state,fogLights,s.lights.limit);
-        if(drawCatalogueFog(dev,cb,*f,state,s,fogLights,*lampField,lampProfile,lampMedium,climate,*water,*effect)){
+        if(drawCatalogueFog(dev,cb,*f,state,s,fogLights,*lampField,lampProfile,lampMedium,climate,receivers,*effect)){
             if(s.catalogueFog&&selectedLamps.count&&!dev->catalogueFogActive.exchange(true))
                 logf("CATALOGUEFOG active map=%s medium=%s",state.map,lampProfile?"imported":"regional");
             record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");

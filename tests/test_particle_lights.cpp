@@ -83,9 +83,8 @@ int main(){
     frame.reset();frame.observe(blue,camera);Light native{};
     for(unsigned k=0;k<3;++k){native.position[k]=blue.position[k];native.diffuse[k]=blue.rgb[k];}
     native.kind=2;native.attenuationStart=.5f;native.attenuationEnd=8;native.sourceId=0xfec0000000000001ull;
-    frame.publish(&native,1,fixed,camera,selection);assert(frame.outputCount==1&&frame.immediateCount==1);
     // A matching glow must preserve the emitter's identity, range and shadow policy.
-    for(auto flags:{NorthlightLocalLights::CastShadow,NorthlightLocalLights::NativeSceneEmitter}){
+    for(unsigned flags:std::array<unsigned,3>{0u,NorthlightLocalLights::CastShadow,NorthlightLocalLights::NativeSceneEmitter}){
         native.flags=flags;
         for(unsigned i=0;i<4;++i){frame.nextFrame();if(i%2==0)frame.observe(blue,camera);
             frame.publish(&native,1,fixed,camera,selection);
@@ -99,14 +98,35 @@ int main(){
     {fixed.clear();frame.reset();Sample white{{0,0,4},{.5f,.5f,.5f}},pale=blue;pale.rgb[0]=.3f;
      frame.observe(blue,camera);frame.observe(white,camera);frame.observe(pale,camera);frame.publish(nullptr,0,fixed,camera,selection);
      assert(frame.outputCount==1&&std::fabs(peak(frame.output[0].diffuse)-.7f*.7f)<1e-5f&&frame.output[0].diffuse[2]>frame.output[0].diffuse[0]);}
-    // Continuous frames: a source shows this frame's samples only and keeps its id while it is drawn.
+    // At high refresh rates established glows survive a skipped capture.
     const float dt=1.f/170,goal=blue.rgb[2]*.7f;fixed.clear();frame.reset();
     frame.observe(blue,camera);frame.publish(nullptr,0,fixed,camera,selection,dt);
     assert(frame.outputCount==1&&std::fabs(frame.output[0].diffuse[2]-goal)<1e-6f);const auto flash=frame.output[0].sourceId;
     for(unsigned f=0;f<20;++f){frame.nextFrame();frame.observe(blue,camera);frame.publish(nullptr,0,fixed,camera,selection,dt);}
     assert(frame.outputCount==1&&frame.output[0].sourceId==flash);
-    frame.nextFrame();frame.publish(nullptr,0,fixed,camera,selection,dt);assert(frame.outputCount==0); // no release tail
-    for(unsigned f=0;f<170;++f){frame.nextFrame();frame.publish(nullptr,0,fixed,camera,selection,dt);}assert(frame.outputCount==0);
+    frame.nextFrame();frame.publish(nullptr,0,fixed,camera,selection,dt);
+    assert(frame.outputCount==1&&frame.output[0].sourceId==flash&&frame.output[0].diffuse[2]==goal);
+    for(float step:{1.f/30,1.f/60,1.f/170}){
+        frame.reset();
+        const auto tick=[&](bool draw,float delta){
+            frame.nextFrame();if(draw)frame.observe(blue,camera);
+            frame.publish(nullptr,0,fixed,camera,selection,delta);
+        };
+        tick(true,step);const auto glow=frame.output[0].sourceId;
+        tick(false,step);assert(!frame.outputCount); // isolated flashes stay instantaneous
+        tick(true,step);tick(false,step);
+        assert(frame.outputCount==1&&frame.output[0].sourceId==glow&&frame.output[0].diffuse[2]==goal);
+        blue.position[0]+=.25f;tick(true,step);
+        assert(frame.output[0].sourceId==glow&&frame.output[0].position[0]<blue.position[0]);
+        tick(false,.075f);assert(frame.outputCount==1&&std::fabs(frame.output[0].diffuse[2]-goal*.5f)<1e-5f);
+        tick(false,.026f);assert(!frame.outputCount);
+        tick(true,step);tick(true,step);tick(false,0);assert(!frame.outputCount);
+        tick(true,step);tick(true,step);
+        native.position[0]=blue.position[0];native.flags=0;frame.nextFrame();
+        frame.publish(&native,1,fixed,camera,selection,step);
+        assert(frame.outputCount==1&&frame.output[0].sourceId==native.sourceId);
+        blue.position[0]=0;
+    }
 
     // Native lights at equal reach retain source-id ordering; nearby spheres
     // outrank farther bulbs even when the latter have lower source ids.
@@ -140,9 +160,9 @@ int main(){
      // Native duplicate suppression also covers entries beyond the old cap.
      combined.reset();Sample same{};std::copy_n(nativePool.output[31].position,3,same.position);std::copy_n(source.color,3,same.rgb);
      combined.observe(same,camera);combined.publish(nativePool.output.data(),nativePool.outputCount,{},camera,selected);
-     assert(combined.outputCount==32&&combined.immediateCount==1);
-     for(unsigned i=0;i<combined.outputCount;++i)assert(combined.output[i].sourceId!=lateId);
-     for(unsigned i=0;i<selected.count;++i)assert(selected.entries[i].id!=lateId);
+     assert(combined.outputCount==32&&combined.immediateCount==0);
+     assert(std::any_of(combined.output.begin(),combined.output.begin()+combined.outputCount,[&](const auto& v){return v.sourceId==lateId;}));
+     assert(std::any_of(selected.entries.begin(),selected.entries.begin()+selected.count,[&](const auto& v){return v.id==lateId;}));
      // A full native pool shares the global publication cap, while ordinary
      // particles and flashes retain their independent eight/two limits.
      combined.reset();std::array<Light,NativeCapacity> lamps{};
@@ -206,5 +226,5 @@ int main(){
     uploads.nextFrame();for(unsigned i=unsigned(keys.size());i>0;--i)uploads.write(&keys[i-1],1,0,large.data(),unsigned(large.size()),false);
     assert(uploads.bytes()<=NorthlightParticleUploads::ByteBudget&&uploads.stats().evictions>0);
     uploads.clear();assert(uploads.bytes()==0);
-    std::cout<<"PASS particle lights: actual colour, compact clustering (one light per place), indexed bounds, shared cap/dedup, instantaneous lifecycle without a frame clock, no fade with one, and bounded replay upload bytes\n";
+    std::cout<<"PASS particle lights: colour, clustering, bounds, shared cap, native priority, isolated flashes, bounded glow continuity and replay upload bytes\n";
 }

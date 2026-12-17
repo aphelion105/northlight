@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_values.h"
+#include "surface_fog.h"
 #include <cstddef>
 
 // Local integration ABI. The module owns no D3D device or render hooks. Explicit
@@ -89,6 +90,13 @@ struct WaterHostResources
     // Consumed synchronously by CompositeWater; null keeps native lighting.
     // The host owns allocation/contents through the call, including failure.
     IDirect3DTexture9* surfaceVisibility = nullptr;
+};
+// Optional liquid ABI 12 tail. Keep the original resources size for older
+// cores and for passes that do not consume the terrain fog measurement.
+struct WaterHostFogResources
+{
+    WaterHostResources base;
+    water::SurfaceFog fog;
 };
 struct WaterHostAPI
 {

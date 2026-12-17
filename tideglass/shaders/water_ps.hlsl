@@ -1190,10 +1190,10 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
         // Reflections follow the mirrored ray; the intervening air follows the viewing ray.
         float3 atmosphere=SurfaceEnvironmentColor(-toCamera);
         color=lerp(atmosphere,color,transmission);
-    }else if(cSkyLayout.x<1.5) color=lerp(color,BeyondWaterColor(world,toCamera),DistanceFade(distance));
+    }else if(cSkyLayout.x<1.5 && cGameFog.x<.5) color=lerp(color,BeyondWaterColor(world,toCamera),DistanceFade(distance));
     // WaterGameFog: the whole surface behind the same air as the land beside it, fogged as the game fogs its own
     // surfaces. Mirrored scenery already carries fog over its mirrored path, so it fades a little sooner than exact.
-    color=lerp(color,cFogColor.rgb,GameFog(distance,toCamera));
+    color=lerp(color,cFogColor.rgb,GameFog(surfaceDepth));
 
 #ifdef WATER_FILTERED_MATERIAL
     // At grazing angles the last few screen rows can span hundreds of yards.
@@ -1280,7 +1280,9 @@ void PixelWaveMoments(float2 pixel, out float2 mean, out float3 second, out floa
     float elevation = dot(toCamera,baseNormal);
     // No averaging across a discontinuous depth edge or the local surface's own horizon.
     float extent = max(length(vx),length(vy));
-    if (!WaveMomentsOn() || elevation <= 0.0 || extent > distance*0.25 || GameFog(distance,toCamera)>=1.0) blend=0;
+    // At zero visibility every positive fog exponent has the same endpoint.
+    bool hidden = cGameFog.x > 0.5 && distance * abs(dot(toCamera,cViewToWorld2.xyz)) >= cFogRange.y;
+    if (!WaveMomentsOn() || elevation <= 0.0 || extent > distance*0.25 || hidden) blend=0;
     [branch] if (blend > 0)
     {
         float2 ripple = RippleSlope(world.xy);

@@ -72,10 +72,15 @@ inline void decodeBank(const float* bank,unsigned count,const float* inverseView
 inline float distance2(const float* a,const float* b){float d=0;for(unsigned k=0;k<3;++k){const float v=a[k]-b[k];d+=v*v;}return d;}
 inline bool hueClose(const float* a,const float* b){const float ap=std::max({a[0],a[1],a[2]}),bp=std::max({b[0],b[1],b[2]});
     if(!(ap>0&&bp>0))return false;for(unsigned k=0;k<3;++k)if(std::fabs(a[k]/ap-b[k]/bp)>.08f)return false;return true;}
-inline bool positionAndAttenuation(const Native& source,const float* position,const float* denominator){
-    if(distance2(source.position,position)>=.25f*.25f)return false;
+inline bool sameEmitter(const float* position,const float* rgb,const float* other,const float* colour,float radius=1.f){
+    return distance2(position,other)<radius*radius&&hueClose(rgb,colour);
+}
+inline bool sameAttenuation(const Native& source,const float* denominator){
     for(unsigned k=0;k<3;++k)if(std::fabs(source.attenuation[k]-denominator[k])>1e-4f*std::max(1.f,denominator[k]))return false;
     return true;
+}
+inline bool positionAndAttenuation(const Native& source,const float* position,const float* denominator){
+    return distance2(source.position,position)<.25f*.25f&&sameAttenuation(source,denominator);
 }
 using StaticLightIndex=std::vector<std::pair<float,size_t>>;
 inline StaticLightIndex indexStaticLights(const std::vector<NorthlightLocalLights::Light>& lights){
@@ -199,11 +204,17 @@ struct Tracker {
                 if(match){ambiguous=true;break;}match=&entries[i];}
             if(match&&!ambiguous){match->source=n;match->seen=now;return;}
         }
-        unsigned at=count;float best=1.f;
+        unsigned at=count;float best=4.f;
         for(unsigned i=0;i<count;++i){
             if(nativeId&&entries[i].nativeId==nativeId){at=i;break;}
             const float d=distance2(n.position,entries[i].source.position);
-            if((!nativeId||!entries[i].nativeId)&&d<best&&hueClose(n.color,entries[i].source.color)){at=i;best=d;}}
+            if((nativeId&&entries[i].nativeId)||d>=best)continue;
+            // A missed bank can move a running character beyond the one-yard
+            // match radius. Extend it only for a recent, compatible old bank.
+            const auto age=std::uint32_t(now-entries[i].seen);
+            if(d>=1.f&&(nativeId||entries[i].nativeId||!age||age>FreshMilliseconds||
+                !sameAttenuation(n,entries[i].source.attenuation)))continue;
+            if(hueClose(n.color,entries[i].source.color)){at=i;best=d;}}
         if(at==count){
             if(count==Capacity){
                 unsigned worst=0;bool stale=false;float farthest=-1;
@@ -299,7 +310,8 @@ struct Tracker {
 // local-selection entry is fading. Its native replacement must not overlap it.
 inline void replaceFadingDuplicates(NorthlightLocalLightSelection::Tracker& selection,const NorthlightLocalLights::Light* lights,unsigned count){
     for(unsigned n=0;n<count;++n)for(unsigned i=0;i<selection.count;){const auto& old=selection.entries[i];
-        if(old.id!=lights[n].sourceId&&distance2(old.light.position,lights[n].position)<.25f*.25f&&hueClose(old.light.diffuse,lights[n].diffuse))selection.forget(old.id);
+        if(old.id!=lights[n].sourceId&&sameEmitter(old.light.position,old.light.diffuse,lights[n].position,lights[n].diffuse,.25f)&&
+           std::none_of(lights,lights+count,[&](const auto& live){return live.sourceId==old.id;}))selection.forget(old.id);
         else ++i;}
 }
 } // namespace NorthlightEquipmentLights

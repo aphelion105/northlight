@@ -5,7 +5,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
                       const nlvk::AoSettings& settings,const NorthlightLocalLightSelection::Selection& selected,
                       const NorthlightRegionalFog::Field& field,
                       const NorthlightForever::Frame* imported,const NorthlightSpellFog::March& medium,
-                      const NorthlightWeatherEffects::Frame& climate,const HostTarget& water,const HostTarget& effect){
+                      const NorthlightWeatherEffects::Frame& climate,const FogReceivers& receivers,const HostTarget& effect){
     namespace Scissor=NorthlightLocalLightScissor;
     if(!selected.count)return false;
     const auto [width,height]=std::pair{frame.world.key.w,frame.world.key.h};
@@ -77,7 +77,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     pass.name="catalogue fog composite";pass.code=LocalFogComposite_frag_spv;pass.bytes=sizeof LocalFogComposite_frag_spv;
     pass.target=nullptr;pass.clearTarget=false;pass.rowCount=33;
     pass.viewport={{int32_t(left),int32_t(top)},{uint32_t(right-left),uint32_t(bottom-top)}};
-    pass.textures[0]={scene->view};pass.textures[3]={water.view};pass.textures[4]={scatter->view};pass.textures[5]={effect.view};
+    pass.textures[0]={scene->view};receivers.bind(pass);pass.textures[4]={scatter->view};pass.textures[5]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,frame,pass))return false;
     if(equipmentContributed){

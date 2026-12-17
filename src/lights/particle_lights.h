@@ -5,8 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-// Candidates are submitted for this frame only. No native-light TTL or
-// selection fade is allowed to keep a retired particle source alive.
+// Particle history is owned here, independently of native-light and selection fades.
 namespace NorthlightParticleLights {
 using Light=NorthlightLocalLights::Light;
 inline constexpr unsigned ParticleCapacity=8,NativeCapacity=NorthlightEquipmentLights::Capacity,Capacity=NorthlightLocalLightSelection::Capacity;
@@ -20,10 +19,9 @@ inline constexpr unsigned FlashProbeLimit=64;
 inline constexpr float SkyMinEnergy=.000012f;
 inline constexpr float EmissionTriangleWeights[4][3]={
     {1.f/3,1.f/3,1.f/3},{.6f,.2f,.2f},{.2f,.6f,.2f},{.2f,.2f,.6f}};
-// A source keeps its id while its samples stay within 2 yards, and its position
-// follows them over ~FollowSeconds. Its light shows only this frame's samples:
-// no fade-in (it swallowed one-frame flashes) and no release tail.
-inline constexpr float FollowSeconds=.05f,MinEnergy=.003f;
+// Established glows can miss a draw or a GPU readback while the camera turns.
+// Single observations and lightning still have no fade-in or release tail.
+inline constexpr float FollowSeconds=.05f,HoldSeconds=.05f,ReleaseSeconds=.05f,MinEnergy=.003f;
 enum class ModelEmission : uint8_t { ProvenProduct, MaskedReflection, AddReflection, CutoutAddReflection, RetailGlow };
 inline std::array<float,4> reflectionEmission(ModelEmission mode,const std::array<float,4>& tint,
                                                const std::array<float,4>& base,const std::array<float,4>& reflection){
@@ -86,11 +84,16 @@ class Frame {
     std::array<Cluster,Clusters> current_{};unsigned count_=0;
     std::array<Sample,8> sky_{};unsigned skyCount_=0;
     std::array<std::uint64_t,ParticleCapacity> previous_{};unsigned previousCount_=0;std::uint64_t serial_=0;
-    struct Track {float position[3]{},rgb[3]{},target[3]{};std::uint64_t id=0;bool seen=false;float flashRadius=0;};
+    struct Track {
+        float position[3]{},rgb[3]{};
+        std::uint64_t id=0;
+        bool seen=false,established=false;
+        float flashRadius=0,missing=0;
+    };
     std::array<Track,Tracks> tracks_{};unsigned trackCount_=0;
 public:
     bool hasFlash()const{if(skyCount_)return true;for(unsigned i=0;i<count_;++i)if(current_[i].sample.flashRadius>0)return true;return false;}
-    bool hasLights()const{return count_||outputCount;}
+    bool hasLights()const{return count_||outputCount||trackCount_;}
     std::array<Light,Capacity> output{};unsigned outputCount=0;
     std::array<std::uint64_t,ParticleCapacity> immediate{};unsigned immediateCount=0;
     unsigned draws=0,backgroundDraws=0,accepted=0,deferred=0,triangles=0,points=0,dropped=0,probes=0,distant=0,flashDraws=0,flashProbes=0;
@@ -164,54 +167,77 @@ public:
             std::swap(current_[at],current_[at-1]);--at;
         }
     }
-    // dtSeconds 0 (a gap, a new map, the tests' single frames): every source shows its current samples at once.
+    // The source-linked host supplies its native observations separately.
+    void retireDuplicate(const float* position,const float* colour){
+        for(unsigned t=0;t<trackCount_;){
+            const auto& c=tracks_[t];
+            if(!c.flashRadius&&NorthlightEquipmentLights::sameEmitter(c.position,c.rgb,position,colour))
+                tracks_[t]=tracks_[--trackCount_];
+            else ++t;
+        }
+    }
+    // A discontinuity snaps to the current observations and clears all holds.
     void publish(const Light* native,unsigned nativeCount,const std::vector<Light>& fixed,
                  const float* camera,NorthlightLocalLightSelection::Tracker& selection,float dtSeconds=0){
-        const auto rate=[&](float seconds){return dtSeconds>0?1-std::exp(-dtSeconds/seconds):1.f;};
-        const float follow=rate(FollowSeconds);
+        const bool continuous=dtSeconds>0&&dtSeconds<=NorthlightLocalLightSelection::MaxGapSeconds;
+        const float follow=continuous?1-std::exp(-dtSeconds/FollowSeconds):1.f;
+        const auto owned=[&](const float* position,const float* rgb){
+            for(const auto& l:fixed)
+                if(NorthlightEquipmentLights::sameEmitter(position,rgb,l.position,l.diffuse,.25f))return true;
+            // Draw-bank emitters also have stable IDs and calibrated falloff.
+            for(unsigned j=0;native&&j<nativeCount&&j<NativeCapacity;++j)
+                if(NorthlightEquipmentLights::sameEmitter(position,rgb,native[j].position,native[j].diffuse))return true;
+            return false;
+        };
         for(unsigned t=0;t<trackCount_;++t)tracks_[t].seen=false;
         for(unsigned i=0;i<count_;++i){
-            const auto& s=current_[i].sample;bool duplicate=false;
-            for(const auto& l:fixed)if(NorthlightEquipmentLights::distance2(s.position,l.position)<.25f*.25f&&
-                NorthlightEquipmentLights::hueClose(s.rgb,l.diffuse)){duplicate=true;break;}
-            for(unsigned j=0;native&&j<nativeCount&&j<NativeCapacity&&!duplicate;++j)
-                if((native[j].flags&(NorthlightLocalLights::CastShadow|NorthlightLocalLights::NativeSceneEmitter))&&NorthlightEquipmentLights::distance2(s.position,native[j].position)<1.f&&
-                   NorthlightEquipmentLights::hueClose(s.rgb,native[j].diffuse))duplicate=true;
-            if(duplicate)continue;
+            const auto& s=current_[i].sample;
+            if(!s.flashRadius&&owned(s.position,s.rgb))continue;
             // The average colour at the strongest sample's level (at most 1): not the sum of a draw's particles.
             float target[3];for(unsigned k=0;k<3;++k)target[k]=s.rgb[k]/peak(s.rgb)*(s.flashRadius?
                 std::min(256.f,s.flashRadius*.2f)*brightness(s):std::min(1.f,.7f*brightness(s)));
             Track* track=nullptr;float best=2.f*2.f;
             for(unsigned t=0;t<trackCount_;++t){auto& c=tracks_[t];if(c.seen)continue;const float d=NorthlightEquipmentLights::distance2(s.position,c.position);
                 if(bool(c.flashRadius)==bool(s.flashRadius)&&d<best){track=&c;best=d;}} // hue varies between frames
-            if(track){for(unsigned k=0;k<3;++k){track->position[k]+=(s.position[k]-track->position[k])*follow;track->target[k]=target[k];}}
+            if(track){
+                track->established=continuous&&!s.flashRadius;
+                const float blend=track->established&&NorthlightEquipmentLights::hueClose(track->rgb,target)?follow:1.f;
+                for(unsigned k=0;k<3;++k){
+                    track->position[k]+=(s.position[k]-track->position[k])*follow;
+                    track->rgb[k]+=(target[k]-track->rgb[k])*blend;
+                }
+            }
             else{
                 if(trackCount_<Tracks)track=&tracks_[trackCount_++];
                 else{float weakest=INFINITY;for(auto& c:tracks_)if(!c.seen&&peak(c.rgb)<weakest){weakest=peak(c.rgb);track=&c;}
                     if(!track){++dropped;continue;}}
                 *track={};track->id=0xfed0000000000000ull|++serial_;
-                for(unsigned k=0;k<3;++k){track->position[k]=s.position[k];track->target[k]=target[k];}
+                for(unsigned k=0;k<3;++k){track->position[k]=s.position[k];track->rgb[k]=target[k];}
             }
-            track->seen=true;track->flashRadius=s.flashRadius;
+            track->seen=true;track->flashRadius=s.flashRadius;track->missing=0;
         }
         std::array<Light,Tracks+NativeCapacity> candidates;unsigned count=0;
         for(unsigned t=0;t<trackCount_;){auto& c=tracks_[t];
-            for(unsigned k=0;k<3;++k){const float goal=c.seen?c.target[k]:0.f;c.rgb[k]=goal;}
-            if(!c.seen&&peak(c.rgb)<MinEnergy){c=tracks_[--trackCount_];continue;}
-            Light l{};for(unsigned k=0;k<3;++k){l.position[k]=c.position[k];l.diffuse[k]=c.rgb[k];}
+            float gain=1.f;
+            if(!c.seen){
+                c.missing+=dtSeconds;
+                if(!continuous||c.flashRadius||c.missing>=HoldSeconds+ReleaseSeconds||owned(c.position,c.rgb)){
+                    c=tracks_[--trackCount_];continue;
+                }
+                // Remember an isolated sample for association only. This also
+                // detects a recurring source sampled on alternate frames.
+                if(!c.established){++t;continue;}
+                gain=1.f-std::max(0.f,c.missing-HoldSeconds)/ReleaseSeconds;
+            }
+            Light l{};for(unsigned k=0;k<3;++k){l.position[k]=c.position[k];l.diffuse[k]=c.rgb[k]*gain;}
             l.attenuationStart=.5f;l.attenuationEnd=2.f+4.f*std::sqrt(std::min(1.f,peak(c.rgb)));l.kind=2;l.sourceId=c.id;
             // Live glows and particles provide light only, regardless of mesh size.
             if(c.flashRadius){l.attenuationEnd=c.flashRadius;l.flags=NorthlightLocalLights::Flash;}
             candidates[count++]=l;++t;
         }
         const unsigned particleCount=count;
-        std::array<std::uint64_t,NativeCapacity+ParticleCapacity> forgotten;unsigned forgottenCount=0;
-        for(unsigned i=0;native&&i<nativeCount&&i<NativeCapacity;++i){
-            bool duplicate=false;for(unsigned j=0;j<particleCount;++j)if(
-                NorthlightEquipmentLights::distance2(native[i].position,candidates[j].position)<1.f&&
-                NorthlightEquipmentLights::hueClose(native[i].diffuse,candidates[j].diffuse)){duplicate=true;forgotten[forgottenCount++]=native[i].sourceId;break;}
-            if(!duplicate)candidates[count++]=native[i];
-        }
+        std::array<std::uint64_t,ParticleCapacity> forgotten;unsigned forgottenCount=0;
+        for(unsigned i=0;native&&i<nativeCount&&i<NativeCapacity;++i)candidates[count++]=native[i];
         const auto score=[&](const Light& l){return std::sqrt(NorthlightEquipmentLights::distance2(l.position,camera))-l.attenuationEnd;};
         std::array<unsigned char,Tracks+NativeCapacity> order;order[0]=0;
         if(count>1){std::array<float,Tracks+NativeCapacity> scores;

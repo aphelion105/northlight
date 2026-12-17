@@ -61,13 +61,16 @@ public:
         m_liquid = Draw(WaterHostBeforeLiquid, resources);
         return m_liquid;
     }
-    bool AfterLiquid(const WaterHostResources& resources, bool drewWater, uint32_t stencilBit = 0)
+    bool AfterLiquid(const WaterHostResources& resources, bool drewWater, uint32_t stencilBit = 0,
+                     water::SurfaceFog fog = {})
     {
         if (!m_liquid) return false;
         m_liquid = false;
+        WaterHostFogResources input{resources, fog};
+        if (m_liquidAPI && m_liquidAPI->abi >= 12 && fog.valid()) input.base.size = sizeof(input);
         if(drewWater && stencilBit && Current() && m_liquidAPI && m_liquidAPI->abi>=10)
-            return m_liquidAPI->composite_masked_water(m_context,m_stamp,&resources,stencilBit);
-        return Draw(WaterHostCompositeWater, resources, drewWater);
+            return m_liquidAPI->composite_masked_water(m_context,m_stamp,&input.base,stencilBit);
+        return Draw(WaterHostCompositeWater, input.base, drewWater);
     }
     bool FinishWorld(const WaterHostResources& resources, uint32_t stencilBit)
     {

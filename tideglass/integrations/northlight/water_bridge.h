@@ -116,7 +116,8 @@ public:
     }
     bool Composite(IDirect3DTexture9* opaqueDepth, IDirect3DTexture9* mask, IDirect3DSurface9* boundDepth,
                    float nearPlane, float farPlane, float minDepth, float maxDepth, bool enhancedFogReady,
-                   IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, bool spatialFog = false, uint32_t stencilBit = 0)
+                   IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, bool spatialFog = false, uint32_t stencilBit = 0,
+                   water::SurfaceFog fog = {})
     {
         if (!m_liquid) return false;
         m_liquid = false;
@@ -131,10 +132,11 @@ public:
         if (!m_frameDepth) { ReleaseColour(); m_passes.End(); return false; }
         m_passes.Fog(enhancedFogReady, spatialFog);
         if (northlightWaterSettings.CompositeAfterEffects()) {
+            m_pendingFog = fog;
             m_pendingComposite = true;
             return true;
         }
-        return m_passes.AfterLiquid({sizeof(WaterHostResources), m_frameDepth, boundDepth, mask, refractionScene, surfaceVisibility}, true, stencilBit);
+        return m_passes.AfterLiquid({sizeof(WaterHostResources), m_frameDepth, boundDepth, mask, refractionScene, surfaceVisibility}, true, stencilBit, fog);
     }
     // scene, sceneDepth and sceneViewport: the host's finished world colour, its resolved depth and viewport, used when
     // no liquid was drawn this frame. The camera can be under a surface it cannot see (looking down from under the sea,
@@ -169,7 +171,7 @@ public:
         bound = SUCCEEDED(m_device->SetDepthStencilSurface(boundDepth)) && bound;
         bound = SUCCEEDED(m_device->SetViewport(&m_frameViewport)) && bound;
         const WaterHostResources resources = {sizeof(WaterHostResources), m_frameDepth, boundDepth, m_nativeWater};
-        const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit);
+        const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog);
         // A memory-only WorldDone can succeed internally while reporting no
         // on-screen draw. Never use its result to skip restoration or composition.
         const bool drawn = bound && m_passes.FinishWorld(resources, stencilBit);
@@ -235,6 +237,7 @@ private:
     void ReleaseColour() { m_nativeWater = nullptr; if (m_frameColour) { m_frameColour->Release(); m_frameColour = nullptr; } }
     bool m_poseConnected=false;
     WaterHostPasses m_passes;
+    water::SurfaceFog m_pendingFog{};
     IDirect3DTexture9* m_nativeWater = nullptr; // borrowed only while m_frameDepth/m_frameColour are valid
     water::SurfaceDepth m_depth;
     IDirect3DDevice9* m_device = nullptr;

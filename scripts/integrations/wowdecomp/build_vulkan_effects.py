@@ -615,17 +615,20 @@ void main()""", 1)
         # The reviewed shader differentiates the view position split across
         # r1.xy and r0.w. Reconstruct the two samples in each screen quad so
         # the compute pass can write both maps without fragment derivatives.
-        derivatives = """    r7.xy = dFdx(r1.xy);
-    r7.z = dFdx(r0.w);
-    r9.xy = dFdy(r1.xy);
-    r9.z = dFdy(r0.w);"""
+        # Register allocation changes with unrelated material instructions.
+        # Require the same packed inputs and paired destinations.
+        derivatives = re.compile(
+            r"    (?P<dx>r\d+)\.xy = dFdx\(r1\.xy\);\n    (?P=dx)\.z = dFdx\(r0\.w\);\n"
+            r"    (?P<dy>r\d+)\.xy = dFdy\(r1\.xy\);\n    (?P=dy)\.z = dFdy\(r0\.w\);")
         source = sources[wave_detail]
-        if source.count(derivatives) != 1:
+        pairs = derivatives.findall(source)
+        if len(pairs) != 1 or pairs[0][0] == pairs[0][1]:
             raise ValueError("Tideglass wave moment view derivative ABI changed")
-        source = source.replace(derivatives, """    vec2 pixel = floor(gl_FragCoord.xy - vec2(0.5));
+        dx, dy = pairs[0]
+        source = derivatives.sub(f"""    vec2 pixel = floor(gl_FragCoord.xy - vec2(0.5));
     vec2 quad = floor(pixel * 0.5) * 2.0;
-    r7.xyz = momentView(vec2(quad.x + 1.0, pixel.y)) - momentView(vec2(quad.x, pixel.y));
-    r9.xyz = momentView(vec2(pixel.x, quad.y + 1.0)) - momentView(vec2(pixel.x, quad.y));""")
+    {dx}.xyz = momentView(vec2(quad.x + 1.0, pixel.y)) - momentView(vec2(quad.x, pixel.y));
+    {dy}.xyz = momentView(vec2(pixel.x, quad.y + 1.0)) - momentView(vec2(pixel.x, quad.y));""", source)
         sources[wave_detail] = source.replace("void main()", """vec3 momentView(vec2 pixel)
 {
     float depth = nativeLiquidDepth((pixel + 0.5) * regs.c[1].xy, 0.0).r;

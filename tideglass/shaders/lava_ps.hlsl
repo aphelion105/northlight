@@ -374,7 +374,7 @@ LavaOutput Shade(float2 pixel, float surfaceDepth, float fel)
         colour = lerp(colour, BeyondWaterColor(world, toCamera),
                       smoothstep(min(cFogRange.y, FarClip() * 0.6), FarClip() * 0.95, dist));
     }
-    colour = lerp(colour, cFogColor.rgb, GameFog(dist, toCamera));
+    colour = lerp(colour, cFogColor.rgb, GameFog(surfaceDepth));
 
     LavaOutput output;
     output.color = float4(colour, 1.0);

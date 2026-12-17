@@ -196,6 +196,17 @@ int main(){
     publication.publish(4500);assert(!publication.count&&!publication.outputCount&&publication.suppressedCount==1);
     for(unsigned i=0;i<publication.suppressedCount;++i)pubSelect.forget(publication.suppressed[i]);
     assert(pubSelect.update(none,camera,8,.016f,true).count==0); // No second selection fade after native expiry.
+    {Tracker moving;auto wand=n;
+     moving.observe(wand,5000,none);moving.publish(5000);moving.publish(5050);
+     assert(moving.outputCount==1);const auto id=moving.output[0].sourceId;
+     wand.position[0]+=1.25f;moving.observe(wand,5080,none);moving.publish(5080);
+     assert(moving.outputCount==1&&moving.output[0].sourceId==id);
+     wand.position[0]+=1.25f;moving.observe(wand,5080,none);assert(moving.count==2);
+     NorthlightLocalLightSelection::Tracker nearby;
+     auto a=moving.output[0],b=a;b.sourceId++;b.position[0]+=.1f;
+     const NorthlightLocalLights::Light pair[]{a,b};
+     nearby.update(none,camera,8,.016f,false,nullptr,pair,2);
+     replaceFadingDuplicates(nearby,pair,2);assert(nearby.count==2);}
     // Additional lights share the original global limit and deterministic sort.
     fixed={l};Tracker e;e.observe(n,4000,none);e.publish(4000);e.publish(4050);
     NorthlightLocalLightSelection::Tracker select;auto out=select.update(fixed,camera,8,.016f,false,nullptr,e.output.data(),e.outputCount);assert(out.count==2);

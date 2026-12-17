@@ -1406,6 +1406,19 @@ static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     check(host==reference && std::abs(host[0]-89)<=1 && host[0]==host[1] && host[1]==host[2] &&
           std::abs(material[0]-host[0])+std::abs(material[1]-host[1])+std::abs(material[2]-host[2])>30,
           "Host fog attenuates mode 1 water to the same optical endpoint as the world");
+    // At depth .998 the .1..100 projection puts the water at 33.36 yards.
+    // The native ramp still has half visibility here before the density power.
+    cfg.waterGameFog=true;
+    f.world[25][0]=-.015f;f.world[25][1]=1;f.world[25][2]=1;f.world[25][3]=1;
+    f.world[26][1]=1;
+    const auto linear=render(2,false);
+    f.world[25][2]=4;
+    const auto dense=render(2,false);
+    f.world[25][0]=-.04f;
+    const auto horizon=render(2,false);
+    std::printf("Water visibility green: linear %d dense %d horizon %d\n",linear[1],dense[1],horizon[1]);
+    check(dense[1]>linear[1]+15 && horizon[1]>=250 && horizon[0]<5 && horizon[2]<5 &&
+          std::abs(dense[1]-horizon[1])<20,"Distant water follows the native powered fog ramp to the horizon");
 }
 static void testDirectWaterFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     constexpr UINT n=32;
@@ -1991,7 +2004,9 @@ static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     const std::vector<NorthlightLocalLights::Light> empty;
     NorthlightLocalLightSelection::Tracker tracker;
     const auto *eye=f.world[6];
-    auto measure=[&](float x,bool strip,bool blue,bool visible) {
+    std::chrono::steady_clock::time_point now{};
+    auto measure=[&](float x,bool strip,bool blue,bool visible,int milliseconds=125) {
+        now+=std::chrono::milliseconds(milliseconds);
         ctx->ClearState();
         const float input[8]={x,0,strip?1.f:0.f,visible?1.f:-1.f,blue?.05f:1,0,blue?1.f:.05f,.75f};
         ctx->UpdateSubresource(pose.Get(),0,nullptr,input,0,0);
@@ -2011,10 +2026,11 @@ static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
         capture.finish(ctx); ctx->Flush();
         bool ready=false;
         for (unsigned attempt=0;attempt<500 && !ready;++attempt) {
-            ready=capture.publish(ctx,"Fixture",eye,empty,nullptr,0,tracker);
+            ready=capture.sample(ctx,"Fixture",eye);
             if (!ready) Sleep(1);
         }
         check(ready,"Particle GPU signal and asynchronous readback");
+        capture.publish(ctx,"Fixture",eye,empty,nullptr,0,tracker,now);
     };
     measure(0,false,false,true);
     check(capture.lights.outputCount==1,"Native particle clusters to one local light");
@@ -2042,8 +2058,11 @@ static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ct
     };
     const auto lit=receiver(&blue),emptyPixel=receiver(nullptr);
     check(lit[2]>emptyPixel[2]+3,"Blue particle illuminates nearby geometry");
+    measure(1,true,true,false,16);
+    check(capture.lights.outputCount==1 && capture.lights.output[0].sourceId==blue.sourceId,
+          "A short capture gap keeps the moving light stable");
     measure(1,true,true,false);
-    check(!capture.lights.outputCount,"Native particle cutout removes light with no release tail");
+    check(!capture.lights.outputCount,"An absent particle expires after the bounded hold and release");
     std::printf("Moving particle lights: red %.3f, moved blue %.3f, receiver blue %d vs %d\n",
                 red.diffuse[0],blue.diffuse[2],lit[2],emptyPixel[2]);
 }

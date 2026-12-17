@@ -13,11 +13,14 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "LocalFogCommon.glsl"
+#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
+#include "VisibleFogSurface.glsl"
+#endif
 
 void main() {
     vec2 uv = gl_FragCoord.xy * regs.c[0].xy;
 #ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
-    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
+    visibleFogWater();
 #endif
     float z = viewDepth(uv);
     ivec2 size = textureSize(fog, 0);

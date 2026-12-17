@@ -327,7 +327,8 @@ bool ResourcesSize(const WaterHostResources* resources)
 {
     return resources && (resources->size == offsetof(WaterHostResources, nativeWater) ||
         resources->size == offsetof(WaterHostResources, refractionScene) ||
-        resources->size == offsetof(WaterHostResources, surfaceVisibility) || resources->size == sizeof(*resources));
+        resources->size == offsetof(WaterHostResources, surfaceVisibility) || resources->size == sizeof(*resources) ||
+        resources->size == sizeof(WaterHostFogResources));
 }
 bool LiquidResources(WaterHostContext* context, WaterHostStamp stamp, const WaterHostResources* resources)
 {
@@ -544,6 +545,15 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
         case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
         case WaterHostCompositeWater:
+            if (resources->size == sizeof(WaterHostFogResources)) {
+                const auto& fog = reinterpret_cast<const WaterHostFogResources*>(resources)->fog;
+                if (fog.valid()) {
+                    input.fogStart = fog.start;
+                    input.fogEnd = fog.end;
+                    input.fogPower = fog.power;
+                    if (fog.color) input.fogColor = fog.color;
+                }
+            }
             // A source-linked frame can supply the native sky bands for material-only atmosphere.
             // A host that selected its own environment or explicitly cleared it keeps that choice.
             if (shade && t && z && cfg.waterAtmosphere == 2 && !context->environmentSelected &&
@@ -553,7 +563,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
             result = session.CompositeWater(d, t, z, input, cfg, shade != 0,
             resources->size >= offsetof(WaterHostResources, refractionScene) ? resources->nativeWater : nullptr,
             resources->size >= offsetof(WaterHostResources, surfaceVisibility) ? resources->refractionScene : nullptr,
-            resources->size == sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit); break;
+            resources->size >= sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit); break;
         case WaterHostWorldDone: result = session.Render(d, t, z, input, cfg, stencilBit); session.CaptureFinished(d); break;
         default: break;
         }
@@ -662,6 +672,8 @@ extern "C" __declspec(dllexport) const WaterHostLiquidAPI* __cdecl WaterHostGetL
     if(abi==9 && size==previous9.size)return &previous9;
     static const WaterHostLiquidAPI previous10 = {10, offsetof(WaterHostLiquidAPI, finish_masked_world), ClassifyLiquid, ObserveLiquid, BeforeSurface, AfterSurface, CompositeSurfaces, CaptureClientMapped, EffectsMask, SceneBefore, ObserveLiquidDraw, MaskedPass<WaterHostCompositeWater>, nullptr};
     if(abi==10 && size==previous10.size)return &previous10;
+    static const WaterHostLiquidAPI previous11 = [] { auto api = liquid; api.abi = 11; return api; }();
+    if(abi==11 && size==sizeof(WaterHostLiquidAPI))return &previous11;
     return abi==kWaterLiquidABI && size==sizeof(WaterHostLiquidAPI)?&liquid:nullptr;
 }
 #endif

@@ -197,6 +197,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* waterScene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");
     const bool magmaScene=waterScene&&std::strncmp(waterScene,"magma-receiver",14)==0;
     const bool surface=magmaScene||(waterScene&&std::strncmp(waterScene,"surface",7)==0);
+    const bool distantWater=waterScene&&!std::strcmp(waterScene,"surface-distant");
     const bool receiverPools=waterScene&&!std::strncmp(waterScene,"reflection-pools",16);
     const bool biasedViewport=(surface||receiverPools)&&std::strstr(waterScene,"subpixel");
     const bool reflectionFullOccluder=receiverPools&&std::strstr(waterScene,"-screen");
@@ -766,7 +767,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(prefix){
                 const Quad q=reflectionScene?Quad{{reflectionFullOccluder?-.95f:-.48f,-.75f,
                                                    reflectionFullOccluder?.95f:.48f,.32f},{.97f,.17f,.08f,1.f},.98008f}
-                                            :Quad{{-1.f,-.5f,1.f,1.f},{.25f,.5f,.75f,1.f},LiquidPrefixDepth};
+                                            :Quad{{-1.f,-.5f,1.f,1.f},{.25f,.5f,.75f,1.f},distantWater?.9999f:LiquidPrefixDepth};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
                 vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
@@ -779,7 +780,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     vkCmdSetViewport(secondaries[i],0,1,&liquidViewport);
                 }
                 const Quad q=reflectionScene?Quad{{-.94f,.18f,receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},1.f}
-                                            :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},.35f};
+                                            :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
                 if(!mixedWater)vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
@@ -918,7 +919,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                               !std::strncmp(hazePose,"lunar-",6))))
         clears[0].color={{.25f,.25f,.25f,.375f}};
     // ~500 yards on the distant plane, with the original 3.5-yard box in front.
-    clears[1].depthStencil={reflectionScene?1.f:hazePose?.9397f:Background,0};
+    clears[1].depthStencil={reflectionScene||distantWater?1.f:hazePose?.9397f:Background,0};
     if(hazePose&&!std::strcmp(hazePose,"haze-ramp"))clears[1].depthStencil.depth=.93938f;
     if(hazePose&&(!std::strcmp(hazePose,"static-sun")||!std::strcmp(hazePose,"static-sun-fog")))clears[1].depthStencil.depth=.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-far"))clears[1].depthStencil.depth=.9388f;

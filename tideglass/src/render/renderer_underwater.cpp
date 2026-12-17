@@ -64,7 +64,7 @@ bool Renderer::DrawUnderwaterFoam(IDirect3DDevice9* dev, IDirect3DTexture9* dept
     dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
     dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants);
     dev->SetPixelShaderConstantF(kFrameConstants, &water[0][0], kWaterConstants);
-    BindWaterControls(dev, cfg, m_usingEnvironment, m_usingWaveMoments);
+    BindWaterControls(dev, cfg, in, m_usingEnvironment, m_usingWaveMoments);
     if (FAILED(BindPixelShader(dev, m_underwaterFoamPs))) return false;
     BindPointTexture(dev, 1, m_snapshotValid && m_sceneValid ? m_snapshot : depthTexture);
     BindPointTexture(dev, 4, m_level[0] ? m_level[m_levelIndex] : nullptr);
