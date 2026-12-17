@@ -4,7 +4,7 @@
 // Optional companion to render ABI 1. The host identifies a native liquid draw
 // by its geometry/shader, then asks the shared classifier about captured native
 // material metadata. Capture is game-thread only; drawing uses the owner/stamp.
-constexpr uint32_t kWaterLiquidABI = 11;
+constexpr uint32_t kWaterLiquidABI = 12;
 using WaterHostTextureMap=uintptr_t(__cdecl*)(void*,uintptr_t);
 // Optional Win32 producer extension. The reader is borrowed only for this call.
 using WaterHostInputReader=int(__cdecl*)(uintptr_t,void*,size_t);

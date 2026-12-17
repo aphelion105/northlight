@@ -127,8 +127,11 @@
                            FAILED(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE)))
                             liquidForeground=nullptr;
                     }
+                    // The proxy observes the terrain bank after the producer captured the liquid frame.
+                    const auto fog=world?world->legacyFogConstants():NorthlightLegacyFog::Constants{};
+                    const auto surfaceFog=NorthlightWater::observedSurfaceFog(fog.parameters,fog.color,fogForward);
                     cooperativeWater.Composite(depthTex,liquidMask,worldDepth,nearZ,farZ,worldMinDepth,worldMaxDepth,
-                                               false,nullptr,nullptr,false,waterNameStencil);
+                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog);
                     WaterHostSurfaceStatus status{};
                     liquidShaded=cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded;
                     if(liquidShaded&&hdr.active&&cooperativeWater.SurfaceDepth()){

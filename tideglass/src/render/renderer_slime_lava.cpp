@@ -229,7 +229,7 @@ bool Renderer::CompositeDeferredSlime(IDirect3DDevice9* dev, IDirect3DTexture9* 
         saved.Restore();
         return true;
     }
-    const bool controls=BindLiquidOptions(dev,cfg,false)&&BindWaterControls(dev,cfg,false);
+    const bool controls=BindLiquidOptions(dev,cfg,false)&&BindWaterControls(dev,cfg,in,false);
     TimeBegin(GpuTimer::SlimeRays);
     // Building slime can use the owned scene's imported receiver mask. A host
     // mirror without that mask has no proof that it represents this pool.
@@ -470,7 +470,7 @@ bool Renderer::CompositeDeferredLava(IDirect3DDevice9* dev, IDirect3DTexture9* d
     TimeBegin(GpuTimer::LavaHalo);
     prepared = prepared && DrawLavaHalo(dev, desc, frame);
     TimeEnd(GpuTimer::LavaHalo);
-    prepared = prepared && BindLiquidOptions(dev, cfg, false) && BindWaterControls(dev, cfg, false);
+    prepared = prepared && BindLiquidOptions(dev, cfg, false) && BindWaterControls(dev, cfg, in, false);
     if (!prepared)
     {
         saved.Restore();

@@ -14,6 +14,9 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "FogReceiverDepth.glsl"
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#include "VisibleFogSurface.glsl"
+#endif
 
 float viewDepth(float raw) {
     if (raw < 0.0) return -1.0;
@@ -84,12 +87,14 @@ vec3 ridgeAtmosphere(vec3 source, float raw, float z) {
 
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
+    bool water = visibleFogWater();
 #endif
     float raw = fogReceiverDepth(uv, false);
     float z = viewDepth(raw);
     bool ridge = regs.c[12].w > 0.0 && regs.c[32].x <= 0.5;
-#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    ridge = ridge && !water;
+#else
     ridge = ridge && regs.c[111].y < 0.5;
 #endif
     if (z < 0.0) discard;

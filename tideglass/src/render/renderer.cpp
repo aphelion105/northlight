@@ -580,7 +580,7 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     {
         BeginReflectionCapture(cfg, in);
         m_usingWaveMoments = FilteredWaterMaterial(cfg,m_usingEnvironment) && PrepareWaveMoments(dev,cfg);
-        const bool controls=BindWaterControls(dev,cfg,m_usingEnvironment,m_usingWaveMoments);
+        const bool controls=BindWaterControls(dev,cfg,in,m_usingEnvironment,m_usingWaveMoments);
         TimeBegin(GpuTimer::WaterDetail);
         m_surfaceDetailDrawn=controls&&PrepareShipWakes(dev,in,cfg,frame,constants)&&DrawSurfaceDetail(dev,depthTexture,in,cfg,frame,constants);
         TimeEnd(GpuTimer::WaterDetail);
@@ -608,7 +608,7 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         IDirect3DPixelShader9*& composite=m_usingWaveMoments ? m_waterMomentsPs : m_waterPs;
         IDirect3DPixelShader9*& fine=m_usingWaveMoments ? m_waterMomentsFinePs : m_waterFinePs;
         bound=SUCCEEDED(BindHighlightShader(dev,cfg,composite,fine))&&bound;
-        bound=BindWaterControls(dev,cfg,m_usingEnvironment,m_usingWaveMoments,surfaceVisibility!=nullptr,reflections && hasIndoorWater)&&bound;
+        bound=BindWaterControls(dev,cfg,in,m_usingEnvironment,m_usingWaveMoments,surfaceVisibility!=nullptr,reflections && hasIndoorWater)&&bound;
         bound=BindWaterTextures(dev,depthTexture,in,cfg)&&bound;
         bound=BindSurfaceDetail(dev)&&bound;
         // Composite normals/foam already come from surface detail: s9 no longer

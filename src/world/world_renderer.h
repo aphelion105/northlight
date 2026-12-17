@@ -12,10 +12,10 @@
 #ifdef NORTHLIGHT_WATER
 #include "host_scenery_pose.h"
 #include "water_environment.h"
+#include "water_fog_range.h"
 #ifdef _WIN64
 #include "host_api.h"
 #include "tideglass_x64_inputs.h"
-#include "water_fog_range.h"
 #endif
 #endif
 #include "weather_shelter.h"

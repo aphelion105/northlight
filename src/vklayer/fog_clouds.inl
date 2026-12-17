@@ -1,6 +1,6 @@
 bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                    const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
-                   const HostTarget& water,const HostTarget& effect){
+                   const FogReceivers& receivers,const HostTarget& effect){
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
     const auto zone=cloudZone(&terrain,state.position,0.f);
@@ -60,7 +60,7 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
     pass.name="fog clouds";pass.code=AtmosphereVolumeClouds_frag_spv;pass.bytes=sizeof AtmosphereVolumeClouds_frag_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[13]={field};pass.textures[14]=noise;
-    if(!drawAtmospherePass(dev,cb,f,pass,water,effect))return false;
+    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
     if(!dev->fogCloudsActive.exchange(true))logf("FOGCLOUDS active map=%s coverage=%.3f density=%u",state.map,cloud.coverage,s.fogCloudDensity);
     return true;
 }

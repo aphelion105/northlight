@@ -30,13 +30,13 @@ float4 cGroundInfo : WATER_C_REGISTER(WATER_SLOT_cGroundInfo);
 // 8 wave moments (1 and 2 retired); w: 1 + open-water crest gain (old captures zero = neutral).
 float4 cWaterDebug : WATER_C_REGISTER(WATER_SLOT_cWaterDebug);
 float4 cWaveMomentSamples : WATER_C_REGISTER(WATER_SLOT_cWaveMomentSamples); // x: rows of the wave-moment filter (WaterWaveMomentSamples / 2)
-float4 cGameFog : WATER_C_REGISTER(WATER_SLOT_cGameFog); // x: 1 WaterGameFog (only with WaterAtmosphere=2); after cEnvironmentPalette, unused elsewhere
-// The game's linear distance fog by view depth, as it fogs its terrain and its own water (WaterGameFog). View depth
-// from values the water shader keeps live anyway (distance, toCamera): no depth decode in its tight register budget.
-float GameFog(float distance, float3 toCamera)
+float4 cGameFog : WATER_C_REGISTER(WATER_SLOT_cGameFog); // enabled, exponent, slope, intercept
+// Match the terrain visibility curve at the rasterized liquid depth. Wave
+// displacement and the stabilized reflection plane must not move this endpoint.
+float GameFog(float surfaceDepth)
 {
-    float viewZ = distance * abs(dot(toCamera, cViewToWorld2.xyz)); // sign-free: either view handedness
-    return cGameFog.x > 0.5 ? saturate((viewZ - cFogRange.x) / max(cFogRange.y - cFogRange.x, 1.0)) : 0.0;
+    float visibility = saturate(mad(ViewZ(surfaceDepth), cGameFog.z, cGameFog.w));
+    return cGameFog.x > 0.5 ? 1.0 - pow(visibility, cGameFog.y) : 0.0;
 }
 // x: each ship's place along its path is read from the wake map (see MappedPlace), which only the water's own passes
 // draw; slime and lava walk the path for each pixel (AlongPath). Diagnostics (tests use them as exact references):

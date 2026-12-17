@@ -53,5 +53,5 @@ float4 main(float2 pixel : VPOS) : COLOR0
         }
     }
     float air=cEnvironment.x>.5 ? exp(cEnvironment.w*distance/max(cEnvironment.z,1)) : 1;
-    return float4(sum*(SpecularStrength()*air*(1-GameFog(distance,view))*(1-saturate(detail.z))*saturate(thickness/.35)),0);
+    return float4(sum*(SpecularStrength()*air*(1-GameFog(depth))*(1-saturate(detail.z))*saturate(thickness/.35)),0);
 }

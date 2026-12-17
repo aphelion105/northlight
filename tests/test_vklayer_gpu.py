@@ -753,6 +753,27 @@ for scene in ('surface', 'surface-mixed', 'surface-subpixel'):
         assert stock[y][x] == surfaced[y][x], (scene, label, stock[y][x], surfaced[y][x])
     print(f'{scene}: visible water changes RGB and preserves alpha, discard, opaque foreground and transparent overlay')
 
+# At 317 yards the fixture's native visibility has reached zero. The visible
+# liquid must get the same RGB endpoint, then receive the world volume once.
+water_root = out / 'distant-water'
+water_root.mkdir(exist_ok=True)
+water_options = dict(directory=fixture_dir, settings_root=water_root, water_scene='surface-distant',
+                     haze_scene='tideglass-surface', tideglass_surface=1, ao_strength=0, haze=0, depth_max=1)
+(water_root/'water.ini').write_text(
+    '[Water]\nEnable=1\nSurface=1\nAnimationSeconds=2.75\nTestRain=0\nWaterAtmosphere=2\nWaterGameFog=1\n', encoding='ascii')
+clear_water, _ = run(3, **dict(water_options, tideglass_surface=0))
+pixels, log = run(3, **water_options)
+assert 'TIDEGLASS surface active' in log, log[-2400:]
+wet = pixels[165][242]
+assert all(abs(a-b)<=1 for a,b in zip(wet[:3], (166,102,51))), wet
+assert wet[:3]!=clear_water[165][242][:3] and wet[3]==clear_water[165][242][3]
+for x,y in ((221,130),(204,148),(270,139)):
+    assert pixels[y][x]==clear_water[y][x], (x,y,pixels[y][x],clear_water[y][x])
+volume_water, log = run(3, worldfog=1, **water_options)
+assert volume_water[165][242][:3]!=wet[:3] and volume_water[165][242][3]==wet[3], (wet,volume_water[165][242],log[-1200:])
+assert volume_water[139][270]==pixels[139][270]
+print('Distant water reaches native fog colour and receives the world volume behind protected overlays')
+
 # Use the same render pass for magma, ordinary water and blended effects.
 magma_layer = out/'tideglass-magma'/'layer'
 magma_layer.mkdir(parents=True, exist_ok=True)

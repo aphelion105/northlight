@@ -25,6 +25,7 @@ struct FrameInputs : WaterFrameValues
     NativeLiquidFrame nativeLiquids;
     bool cacheRainPicks = false; // x86 native capture only, internal to the core
     float reflectedFogWeight = 0;
+    float fogPower = 1;
     WaterSceneryPoseRequests* sceneryPoses=nullptr; // render-owner only, after immutable frame capture
     WaterLampSamples lamps{};
     // Native material lighting is distinct from the visible celestial direction.

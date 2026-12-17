@@ -14,10 +14,13 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "FogReceiverDepth.glsl"
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#include "VisibleFogSurface.glsl"
+#endif
 
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
+    visibleFogWater();
 #endif
     vec2 clip = regs.c[0].zw;
     float raw = fogReceiverDepth(uv, false);

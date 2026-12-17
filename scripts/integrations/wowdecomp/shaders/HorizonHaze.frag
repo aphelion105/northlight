@@ -13,6 +13,9 @@ layout(location = 0) out vec4 outputColour;
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
 #include "world_effects_haze.hlsl"
+#ifdef NORTHLIGHT_VKLAYER_MASKS
+#include "VisibleFogSurface.glsl"
+#endif
 
 void main() {
     vec4 clip = regs.c[0];
@@ -21,15 +24,14 @@ void main() {
     vec4 haze = regs.c[34];
     float z = clamp((texture(depth, uv).r - projection.w) * regs.c[2].x, 0.0, 1.0);
     float distanceToSurface = clip.z * clip.w / max(clip.w - z * (clip.w - clip.z), 0.00001);
-    float range = horizonRange(distanceToSurface, z >= 0.99999, shape);
+    bool sky = z >= 0.99999;
+#ifdef NORTHLIGHT_VKLAYER_MASKS
+    if (visibleFogWater()) sky = false;
+#endif
+    float range = horizonRange(distanceToSurface, sky, shape);
     if (range <= 0.0) discard;
 
     // The standalone native pass uses Vulkan pixel centres. The D3D9 world composite uses integer VPOS.
-#ifdef NORTHLIGHT_VKLAYER_MASKS
-    // The stock world pass has already composited liquids, particles and world text.
-    // Their unblended source colours are unavailable, so preserve every covered pixel.
-    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
-#endif
     vec3 ray = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / projection.xy, 1.0);
     vec3 world = ray.x * regs.c[3].xyz + ray.y * regs.c[4].xyz + ray.z * regs.c[5].xyz;
     float amount = horizonAmount(range, haze.w, shape.z, regs.c[64].w, ray, world);

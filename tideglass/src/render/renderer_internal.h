@@ -2,6 +2,7 @@
 // Shared by the files that define Renderer's methods (renderer.cpp and renderer_*.cpp) and by nothing else: the shader
 // register and sampler numbers, tuning constants and small helpers that more than one of them uses.
 #include "render/renderer.h"
+#include "surface_fog.h"
 
 #include "math/matrix.h"
 #include "base/gpu_timer.h"
@@ -46,7 +47,7 @@ inline bool FilteredWaterMaterial(const Config& cfg, bool environmentAvailable)
 }
 
 constexpr UINT kGameFogRegister = WATER_SLOT_cGameFog, kWaveMomentSamplesRegister = WATER_SLOT_cWaveMomentSamples, kSurfaceVisibilityRegister = WATER_SLOT_cSurfaceVisibility;
-inline bool BindWaterControls(IDirect3DDevice9* dev, const Config& cfg, bool environmentAvailable, bool momentsAvailable = false, bool surfaceVisibilityAvailable = false, bool hasIndoorWater = false)
+inline bool BindWaterControls(IDirect3DDevice9* dev, const Config& cfg, const FrameInputs& in, bool environmentAvailable, bool momentsAvailable = false, bool surfaceVisibilityAvailable = false, bool hasIndoorWater = false)
 {
     const float controls[4] = {static_cast<float>(cfg.refractionDebug), cfg.waterSceneExposure,
                                (FilteredWaterMaterial(cfg, environmentAvailable) ? 4.f : 0.f) +
@@ -55,7 +56,8 @@ inline bool BindWaterControls(IDirect3DDevice9* dev, const Config& cfg, bool env
     // c88: the game's own distance fog over the water, only where the host shades water distance: the host's haze
     // assumes every pixel already carries the game's fog, as the game's own surfaces do. Its own register: c29 is the
     // underwater window inside the water constants block, uploaded after these controls by some passes.
-    const float gameFog[4] = {cfg.waterAtmosphere == 2 && cfg.waterGameFog ? 1.f : 0.f, 0.f, 0.f, 0.f};
+    float gameFog[4];
+    water::SurfaceFog{in.fogStart, in.fogEnd, in.fogPower}.controls(cfg, gameFog);
     const float samples[4] = {cfg.waterWaveMomentSamples * 0.5f, cfg.waveCrestShape, 0.f, 0.f};
     const float visibility[4] = {surfaceVisibilityAvailable ? 1.f : 0.f, hasIndoorWater ? 1.f : 0.f, 0.f, 0.f};
     return SUCCEEDED(dev->SetPixelShaderConstantF(kWaterDebugRegister, controls, 1)) &&

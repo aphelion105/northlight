@@ -385,7 +385,7 @@ struct Water {
         set(48,0,float(cfg.reflectionSurfaceFlat),float(cfg.reflectionView),0);
         set(55,0,0,float(cfg.reflectionScenery),0); set(56,0,cfg.reflectionWarp,cfg.reflectionBendReach,0);
         c[46][3]=float(cfg.reflectionDebug);
-        c[88][0]=float(cfg.waterAtmosphere==2 && cfg.waterGameFog);
+        NorthlightWater::surfaceFog(world[25][0],world[25][1],world[25][2]).controls(cfg,c[88]);
         if (palette) {
             skyRead=-1;
             c[45][0]=2;

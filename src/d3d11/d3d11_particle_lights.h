@@ -3,6 +3,7 @@
 #include "d3d11_sky_emission.h"
 #include "particle_lights.h"
 #include "ParticleLightCapture.h"
+#include <chrono>
 #include <unordered_map>
 
 namespace nl11 {
@@ -32,7 +33,9 @@ class MovingParticleLights {
     std::string captureMap,publishedMap;
     UINT used=0;
     uint64_t frame=1,publishedFrame=0;
-    bool sampled=false;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point lastPublication{};
+    uint64_t sampledFrame=0,lastPacket=0;
 
     static bool intrinsic(const std::vector<char> &code) {
         ComPtr<ID3D11ShaderReflection> reflection;
@@ -194,10 +197,13 @@ public:
     }
     void finish(ID3D11DeviceContext1 *ctx) {
         if (used) {
-            auto slot=std::find_if(std::begin(packets),std::end(packets),[&](Packet &p) {
-                return !p.pending || ctx->GetData(p.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK;
-            });
-            if (slot!=std::end(packets)) {
+            // Leave last frame's query intact if it completed after publication.
+            Packet* slot=nullptr;
+            for (auto &p:packets) {
+                if (!p.pending) { slot=&p; break; }
+                if (p.frame+1<frame && ctx->GetData(p.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK) slot=&p;
+            }
+            if (slot) {
                 D3D11_BOX bytes{0,0,0,UINT(used*sizeof(Point)),1,1};
                 ctx->CopySubresourceRegion(slot->world.Get(),0,0,0,0,stream.Get(),0,&bytes);
                 ctx->CopyResource(slot->color.Get(),atlas.texture.Get()); ctx->End(slot->ready.Get());
@@ -207,24 +213,31 @@ public:
         }
         ++frame;
     }
-    bool publish(ID3D11DeviceContext1 *ctx,const char *map,const float *eye,const std::vector<NorthlightLocalLights::Light> &fixed,
-                 const NorthlightLocalLights::Light *native,unsigned nativeCount,NorthlightLocalLightSelection::Tracker &selection) {
-        if (publishedMap!=map) { lights.reset(); publishedMap=map; publishedFrame=0; }
-        if (publishedFrame!=frame) {lights.nextFrame(); publishedFrame=frame; sampled=false;}
-        if (sampled) return true;
-        for (auto &p:packets) if (p.pending && p.frame+1==frame && p.map==map) {
-            if (ctx->GetData(p.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK && read(ctx,p,eye)) {
-                p.pending=false; sampled=true; break;
-            }
-            // Until this packet completes, publish only the native lamps and
-            // keep the previous source identities available for association.
-            lights.immediateCount=0;
-            lights.outputCount=std::min(nativeCount,UINT(lights.output.size()));
-            if (lights.outputCount) std::copy_n(native,lights.outputCount,lights.output.begin());
-            return false;
+    // Polling a query must not advance the light clock. Prefer the latest
+    // completed packet and never replay an older packet after a newer one.
+    bool sample(ID3D11DeviceContext1 *ctx,const char *map,const float *eye) {
+        if (publishedMap!=map) {
+            lights.reset(); publishedMap=map; publishedFrame=sampledFrame=lastPacket=0;
         }
-        lights.publish(native,nativeCount,fixed,eye,selection);
-        return sampled;
+        if (sampledFrame==frame) return true;
+        if (publishedFrame==frame) return false;
+        lights.nextFrame();
+        for (unsigned age=1;age<=2;++age) for (auto &p:packets) {
+            if (!p.pending || p.frame+age!=frame || p.frame<=lastPacket || p.map!=map) continue;
+            if (ctx->GetData(p.ready.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK && read(ctx,p,eye)) {
+                p.pending=false; lastPacket=p.frame; sampledFrame=frame; return true;
+            }
+        }
+        return false;
+    }
+    void publish(ID3D11DeviceContext1 *ctx,const char *map,const float *eye,const std::vector<NorthlightLocalLights::Light> &fixed,
+                 const NorthlightLocalLights::Light *native,unsigned nativeCount,NorthlightLocalLightSelection::Tracker &selection,
+                 Clock::time_point now=Clock::now()) {
+        sample(ctx,map,eye);
+        if (publishedFrame==frame) return;
+        const float elapsed=publishedFrame && publishedFrame+1==frame ? std::chrono::duration<float>(now-lastPublication).count() : 0.f;
+        lastPublication=now; publishedFrame=frame;
+        lights.publish(native,nativeCount,fixed,eye,selection,elapsed);
     }
 };
 }

@@ -18,6 +18,24 @@ int main(){
     assert(disabled.start==100.f && disabled.end==200.f);
     const auto invalid=NorthlightWater::fogRange(-1.f,std::numeric_limits<float>::infinity(),{4.f,9.f});
     assert(invalid.start==4.f && invalid.end==9.f);
+    struct Settings {int waterAtmosphere=2;bool waterGameFog=true;} settings;
+    float row[4]{};
+    for(float forward:{1.f,-1.f}){
+        const auto fog=NorthlightWater::surfaceFog(-.125f*forward,1.5f,4.f,forward);
+        fog.controls(settings,row);
+        assert(row[0]==1&&row[1]==4&&row[2]==-.125f&&row[3]==1.5f);
+        assert(std::pow(8.f*row[2]+row[3],row[1])==.0625f);
+        assert(4.f*row[2]+row[3]==1&&12.f*row[2]+row[3]==0);
+    }
+    NorthlightWater::surfaceFog(0.f,1.f,4.f).controls(settings,row);
+    assert(!row[0]&&row[1]==1&&row[2]==0&&row[3]==1);
+    settings.waterGameFog=false;
+    NorthlightWater::surfaceFog(-.125f,1.5f,4.f).controls(settings,row);
+    assert(!row[0]&&row[2]==0&&row[3]==1);
+    float ramp[]={.125f,1.5f,4.f,1.f}, rgb[]={.5f,.2f,1.f};
+    const auto measured=NorthlightWater::observedSurfaceFog(ramp,rgb,-1);
+    assert(measured.valid()&&measured.color==0xff8033ff&&measured.end==12.f);
+    ramp[3]=0;assert(!NorthlightWater::observedSurfaceFog(ramp,rgb,-1).valid());
 
     RippleClock clock;
     assert(clock.advance(1000)==0);

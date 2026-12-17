@@ -14514,7 +14514,7 @@ new file mode 100644
 index 0000000..d1d83a4
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6291 @@
+@@ -0,0 +1,6292 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14631,6 +14631,7 @@ index 0000000..d1d83a4
 +#include "tideglass/src/settings/config.h"
 +#include "tideglass/src/settings/config_reader.h"
 +#include "tideglass/src/water_environment.h"
++#include "tideglass/src/surface_fog.h"
 +#endif
 +#include "water_registers.hlsli"
 +
@@ -19948,7 +19949,7 @@ index 0000000..d1d83a4
 +        constants[WATER_SLOT_cSkyLayout][3] = 0.0f;
 +    }
 +#endif
-+    row(WATER_SLOT_cGameFog, config.waterAtmosphere == 2 && config.waterGameFog ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
++    water::SurfaceFog{day.m_fog.m_start, day.m_fog.m_end, day.m_fog.m_density}.controls(config, constants[WATER_SLOT_cGameFog]);
 +    row(30, config.twilightShallowColor[0], config.twilightShallowColor[1], config.twilightShallowColor[2], 0.0f);
 +    if (banks & magmaBanks) DrawMagma(*device, capture, banks, constants);
 +    if (!(banks & 0xBu) || !LiquidPatterns(*device)) return;
@@ -22773,7 +22774,7 @@ new file mode 100644
 index 0000000..6ee25dd
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanParticleLights.cpp
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,733 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanParticleLights.h"
@@ -23011,8 +23012,7 @@ index 0000000..6ee25dd
 +    sample.position[1] = position.y;
 +    sample.position[2] = position.z;
 +    const auto duplicate = std::any_of(native, native + nativeCount, [&](const auto& source) {
-+        return NorthlightEquipmentLights::distance2(sample.position, source.position) < 1.0f &&
-+            NorthlightEquipmentLights::hueClose(sample.rgb, source.colour);
++        return NorthlightEquipmentLights::sameEmitter(sample.position, sample.rgb, source.position, source.colour);
 +    });
 +    if (!duplicate) frame.observe(sample, eye);
 +}
@@ -23490,7 +23490,9 @@ index 0000000..6ee25dd
 +bool NorthlightVulkan::CaptureParticleLights() {
 +    if (!sceneThisFrame) return false;
 +    std::array<NearbyPoint, Particles::NativeCapacity> native;
-+    const unsigned nativeCount = queued ? ReadNativePoints(native) : 0;
++    const unsigned nativeCount = (queued || frame.hasLights()) ? ReadNativePoints(native) : 0;
++    for (unsigned i = 0; i < nativeCount; ++i)
++        frame.retireDuplicate(native[i].position, native[i].colour);
 +    GxProbeMaterials::CaptureBudget textureBudget;
 +    for (unsigned i = 0; i < queued; ++i)
 +        std::visit([&](const auto& source) { Sample(source, textureBudget, native.data(), nativeCount); }, candidates[i].source);
