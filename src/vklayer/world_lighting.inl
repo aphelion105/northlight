@@ -61,7 +61,8 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
 // then leaves the frame as the shadows apply left it.
 bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                        const StaticSunFrame& sun,const ProbeGiFrame& probes,const nlvk::SkyFrame& sky,
-                       const NorthlightWeatherEffects::Frame& climate,WorldLightingFrame& out){
+                       const NorthlightWeatherEffects::Frame& climate,const NorthlightMoonClouds::Field& moonClouds,
+                       WorldLightingFrame& out){
     using namespace nlvk::worldlighting::lighting;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h,half_w=std::max(1u,width/2),half_h=std::max(1u,height/2);
     {
@@ -118,7 +119,19 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     rows[83][3]=1.f;
     NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
                                         settings.staticShadowContactRadius).write(rows[115]);rows[115][3]=1.f;
-    std::copy_n(direction,3,rows[165]);rows[165][3]=1.f;   // sky cloud sun direction and day share; the moon clouds stay zero
+    HostTexture cloudAtlas;
+    if(settings.skyParity&&sky.valid){
+        if(moonClouds.layer[0]>0.f){
+            cloudAtlas=hostMoonCloudAtlas(dev,cb);
+            if(cloudAtlas.view)std::copy_n(moonClouds.layer,4,rows[160]);
+        }
+        std::copy_n(moonClouds.moon,4,rows[161]);
+        rows[164][0]=1.f-sky.nativeSkyVisibility[1];
+        rows[164][1]=1.f-sky.nativeSkyVisibility[0];
+        std::copy_n(moonClouds.sun,4,rows[165]);
+    }else{
+        std::copy_n(direction,3,rows[165]);rows[165][3]=1.f;   // sky cloud sun direction and day share; the moon clouds stay zero
+    }
 
     HostPass pass;
     pass.name="world lighting";pass.code=entry.code;pass.bytes=entry.bytes;
@@ -130,6 +143,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     pass.textures[NormalBuffer]={out.normals->view};
     pass.textures[ActorVisibility]={out.white->view};
     pass.textures[DirectionalVisibility]={out.shadowed?sun.visibility->view:out.white->view};
+    if(cloudAtlas.view)pass.textures[SurfaceMoonCloudAtlas]=cloudAtlas;
     if(probes.ready){
         pass.textures[ProbeR]={probes.channel[0]};pass.textures[ProbeG]={probes.channel[1]};pass.textures[ProbeB]={probes.channel[2]};
         pass.textures[ProbeVisibility]={probes.channel[3]};pass.textures[ProbeMetadata]={probes.channel[4]};

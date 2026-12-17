@@ -1341,6 +1341,40 @@ static void skyFrameState(){
     const float twilightWet=resolveTwilightFill(state,skyOn,foreverFrame,.25f);
     CHECK(twilightDry>.05f&&nearly(twilightWet,twilightDry+.25f,1e-5f));
     CHECK(nearly(resolveTwilightFill(state,skyOff,foreverFrame,.25f),0.f,1e-6f));
+
+    // Step 4: updateLayerMoonClouds (coverage 0 vs 50, Northrend 1050 yd vs Azeroth 520 yd, skyParity gate, clockOnly).
+    state.dayFraction=.5f;
+    std::snprintf(state.map,sizeof state.map,"Azeroth");
+    AoSettings cloudSettings=skyOn;
+    cloudSettings.skyClouds=true;
+    cloudSettings.skyCloudCoverage=50;
+    const auto azeroth50=updateLayerMoonClouds(state,cloudSettings,noon,10.0);
+    CHECK(azeroth50.active()&&nearly(azeroth50.layer[0],.5f,1e-5f)&&nearly(azeroth50.layer[1],520.f,1e-4f));
+    CHECK(nearly(azeroth50.sun[3],noon.sourceWeights[0],1e-5f));
+    std::snprintf(state.map,sizeof state.map,"Northrend");
+    const auto northrend50=updateLayerMoonClouds(state,cloudSettings,noon,10.0);
+    CHECK(northrend50.active()&&nearly(northrend50.layer[0],.5f,1e-5f)&&nearly(northrend50.layer[1],1050.f,1e-4f));
+    cloudSettings.skyCloudCoverage=0;
+    const auto cov0=updateLayerMoonClouds(state,cloudSettings,noon,10.0);
+    CHECK(!cov0.active()&&nearly(cov0.layer[0],0.f,1e-6f));
+    cloudSettings.skyCloudCoverage=50;
+    cloudSettings.skyParity=false;
+    const auto parityOffClouds=updateLayerMoonClouds(state,cloudSettings,noon,10.0);
+    CHECK(!parityOffClouds.active()&&nearly(parityOffClouds.layer[0],0.f,1e-6f));
+    // Clock-only twilight residual direct replacement in moon[3].
+    SkyFrame twilightSky=noon;
+    twilightSky.orbit.clockOnly=true;
+    twilightSky.sourceWeights[0]=.2f;
+    twilightSky.sourceWeights[1]=.3f;
+    cloudSettings.skyParity=true;
+    const auto twilightClouds=updateLayerMoonClouds(state,cloudSettings,twilightSky,10.0);
+    CHECK(nearly(twilightClouds.moon[3],.5f,1e-5f));
+    // 3D volumetric clouds remain default when SkyClouds=1 under Sky evidence.
+    NorthlightQuality::Settings qSky;
+    qSky.effects=1;qSky.skyClouds=1;qSky.skyCloudCoverage=50;
+    AoSettings appliedSky;
+    applySharedQuality(appliedSky,qSky,SharedWater{},Evidence{1u<<unsigned(Family::Sky)});
+    CHECK(appliedSky.skyClouds&&appliedSky.skyCloudVolume&&appliedSky.skyCloudCoverage==50);
 }
 
 int main(int argc,char** argv){

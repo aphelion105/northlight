@@ -3255,6 +3255,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
     nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    double cloudSeconds=GetTickCount64()*.001;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE"))
+        cloudSeconds=std::strcmp(pose,"sky-clouds-later")==0?120.:0.;
+#endif
+    const auto moonClouds=nlvk::updateLayerMoonClouds(state,s,skyFrame,cloudSeconds);
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
     const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
     float nightAmbient[3]{};
@@ -3378,7 +3384,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
                                                                    probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
-                                                                   skyFrame,climate,lighting)){
+                                                                   skyFrame,climate,moonClouds,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         drawLightHistory(dev,cb,*f,state,s,lighting);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -3471,7 +3477,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
-    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,*water,*effect)){
+    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect)){
         if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
             s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
         record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");

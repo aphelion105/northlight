@@ -4,7 +4,7 @@
 
 bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,
-                        const NorthlightCelestial::Context& orbit,double seconds){
+                        const NorthlightCelestial::Context& orbit,const float* keyColor,bool useMoon,double seconds){
     if(frame.world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM||!state.cloudBands.valid||!state.cloudWeather.frameSerial)return false;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(getenv("NORTHLIGHT_VKLAYER_SKYCLOUD_VOLUME_UNAVAILABLE"))return false;
@@ -59,12 +59,10 @@ bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     const float cover=NorthlightCloudAppearance::coverage(state.cloudBands.density,state.storm,gathered);
     rows[161][0]=std::clamp(cover*(float(settings.skyCloudCoverage)/32.f),0.f,1.f);
     rows[162][0]=wind*.95f;rows[162][1]=wind*.31f;
-    const bool moon=orbit.moonWeight>orbit.sunWeight;
-    const auto* tint=moon?orbit.moonColor:orbit.sunColor;
-    for(unsigned i=0;i<3;++i)rows[163][i]=std::clamp(.17f+.83f*tint[i],0.f,1.f);
+    for(unsigned i=0;i<3;++i)rows[163][i]=std::clamp(.17f+.83f*keyColor[i],0.f,1.f);
     rows[163][3]=35.f;
     rows[164][0]=1.f;
-    std::copy_n(moon?orbit.moon.direction:orbit.sun.direction,3,rows[165]);
+    std::copy_n(useMoon?orbit.moon.direction:orbit.sun.direction,3,rows[165]);
     std::copy_n(state.cloudBands.lit,3,rows[166]);
     std::copy_n(state.cloudBands.shade,3,rows[167]);
     std::copy_n(state.cloudBands.sun,3,rows[168]);
@@ -81,25 +79,29 @@ bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
 }
 
 bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
-                   const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect){
-    NorthlightCelestial::Context orbit;
-    if(!NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))return false;
-    if(!NorthlightCelestial::resolveRendererSky(orbit,state.direct,settings.foreverCelestial,state.map).valid)return false;
-
-    double seconds=GetTickCount64()*.001;
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE"))
-        seconds=std::strcmp(pose,"sky-clouds-later")==0?120.:0.;
-#endif
-    if(settings.skyCloudVolume&&drawSkyCloudVolume(dev,cb,frame,state,settings,water,effect,orbit,seconds))return true;
-
-    auto& atlas=dev->host.skyCloudAtlas;
-    {
-        std::lock_guard<std::mutex> guard(hostLock);
-        constexpr unsigned size=NorthlightMoonClouds::Size;
-        if(!atlas.tried&&!hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true))return false;
+                   const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
+                   const NorthlightMoonClouds::Field& moonClouds,double seconds,
+                   const HostTarget& water,const HostTarget& effect){
+    NorthlightCelestial::Context fallbackOrbit;
+    const bool useSkyFrame=settings.skyParity&&sky.valid;
+    const NorthlightCelestial::Context* orbit=nullptr;
+    const float* keyColor=nullptr;
+    bool useMoon=false;
+    if(useSkyFrame){
+        orbit=&sky.orbit;
+        useMoon=sky.sourceWeights[1]>sky.sourceWeights[0];
+        keyColor=sky.sourceColors[useMoon?1:0];
+    }else{
+        if(!NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,fallbackOrbit))return false;
+        if(!NorthlightCelestial::resolveRendererSky(fallbackOrbit,state.direct,settings.foreverCelestial,state.map).valid)return false;
+        orbit=&fallbackOrbit;
+        useMoon=fallbackOrbit.moonWeight>fallbackOrbit.sunWeight;
+        keyColor=useMoon?fallbackOrbit.moonColor:fallbackOrbit.sunColor;
     }
-    const auto texture=hostImmutableTexture(dev,cb,atlas,"sky cloud atlas upload");
+
+    if(settings.skyCloudVolume&&drawSkyCloudVolume(dev,cb,frame,state,settings,water,effect,*orbit,keyColor,useMoon,seconds))return true;
+
+    const auto texture=hostMoonCloudAtlas(dev,cb);
     if(!texture.view)return false;
 
     float rows[166][4]{};
@@ -107,14 +109,22 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
     NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,settings.depthMax},
                                          state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
-    NorthlightMoonClouds::layer(rows[160],.01f*settings.skyCloudCoverage,state.map,seconds);
-    NorthlightMoonClouds::sources(rows[161],rows[165],orbit.moon.direction,orbit.sun.direction,orbit.sunWeight);
-    std::copy_n(orbit.moonWeight>orbit.sunWeight?orbit.moonColor:orbit.sunColor,3,rows[162]);
+    if(useSkyFrame&&moonClouds.layer[0]>0.f){
+        std::copy_n(moonClouds.layer,4,rows[160]);
+        std::copy_n(moonClouds.moon,4,rows[161]);
+        std::copy_n(moonClouds.sun,4,rows[165]);
+    }else{
+        NorthlightMoonClouds::layer(rows[160],.01f*settings.skyCloudCoverage,state.map,seconds);
+        NorthlightMoonClouds::sources(rows[161],rows[165],orbit->moon.direction,orbit->sun.direction,
+                                      useSkyFrame?sky.sourceWeights[0]:orbit->sunWeight);
+    }
+    std::copy_n(keyColor,3,rows[162]);
 
     HostPass pass;
     pass.name="sky clouds";pass.code=sky_clouds_spv;pass.bytes=sizeof sky_clouds_spv;
     pass.rows=rows;pass.rowCount=166;pass.blend=hostBlendScaleDestination();
     pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2]=texture;pass.textures[3]={water.view};pass.textures[4]={effect.view};
+    pass.textures[5]={effect.view};pass.textures[6]={effect.view};
     return hostDraw(dev,cb,frame,pass);
 }

@@ -560,6 +560,16 @@ HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTex
     return texture;
 }
 
+HostTexture hostMoonCloudAtlas(Device* dev,VkCommandBuffer cb){
+    auto& atlas=dev->host.skyCloudAtlas;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        constexpr unsigned size=NorthlightMoonClouds::Size;
+        if(!atlas.tried&&!hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true))return {};
+    }
+    return hostImmutableTexture(dev,cb,atlas,"sky cloud atlas upload");
+}
+
 HostTexture hostAtmosphereNoise(Device* dev,VkCommandBuffer cb,NorthlightFogClouds::Quantiles* distribution=nullptr){
     auto& noise=dev->host.noise;
     {

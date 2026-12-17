@@ -846,8 +846,8 @@ def compile_sky_clouds(tool, generated):
     begin = geometry.index('float moonCloudTransmission(')
     end = geometry.index('float waterDistance(', begin)
     cloud = geometry[begin:end]
-    registers = ('MoonCloudLayer', 'MoonCloudDirection', 'MoonCloudSkyLight', 'SkyCloudSunDirection')
-    block = [f'float4 {name} : packoffset(c{slot});' for name, slot in zip(registers, (160, 161, 162, 165))
+    registers = ('MoonCloudLayer', 'MoonCloudDirection', 'MoonCloudSkyLight', 'ClockMoonDisc', 'SkyCloudSunDirection')
+    block = [f'float4 {name} : packoffset(c{slot});' for name, slot in zip(registers, (160, 161, 162, 163, 165))
              if f'{name} : register(c{slot});' in geometry]
     if len(block) != len(registers):
         raise SystemExit('world_effects_geometry.hlsl: sky-cloud constant layout changed')
@@ -861,10 +861,8 @@ def compile_sky_clouds(tool, generated):
 [[vk::binding(2, 0)]] sampler2D SurfaceMoonCloudAtlas;
 [[vk::binding(3, 0)]] sampler2D WaterCoverage;
 [[vk::binding(4, 0)]] sampler2D EffectCoverage;
-// D3D11 leaves the optional clock moon off in this cloud-only pass.
 [[vk::binding(5, 0)]] sampler2D ClockMoonArt;
 [[vk::binding(6, 0)]] sampler2D MoonNativeSky;
-static const float4 ClockMoonDisc = 0;
 [[vk::binding(16, 0)]] cbuffer Regs {
     float4 Projection : packoffset(c1);
     row_major float4x4 InverseView : packoffset(c3);

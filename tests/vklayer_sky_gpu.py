@@ -90,3 +90,20 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert twilight_dry[90][130][1] > noon_dry[90][130][1] + 3, (noon_dry[90][130], twilight_dry[90][130])
     assert noon_rain[90][130][1] > noon_dry[90][130][1] + 10, (noon_dry[90][130], noon_rain[90][130])
     print('Sky parity GPU (Step 3): Horizon Haze profile/lift, Forever NightBrightness masking, and c18.w twilight/rain fill verified')
+
+    # Step 4: 2D cloud shadows in WorldLighting via SurfaceMoonCloudAtlas, bit-identical at coverage=0,
+    # and 3D volumetric clouds kept as default when stock cloud bands are readable.
+    cloud_light_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
+                            static_shadows=0, catalogue_lamps=1, probe_gi=0,
+                            celestialeffects=0, celestialstyle=0, rainfog=0)
+    unclouded, _ = run(3, day_fraction='0.5', skyclouds=0, skycloudcoverage=0, **cloud_light_opts)
+    zero_cov, _ = run(3, day_fraction='0.5', skyclouds=1, skycloudcoverage=0, **cloud_light_opts)
+    assert zero_cov == unclouded, 'SkyCloudCoverage=0 changed WorldLighting output'
+    clouded, _ = run(3, day_fraction='0.5', skyclouds=1, skycloudcoverage=100, **cloud_light_opts)
+    terrain_unclouded = sum(unclouded[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
+    terrain_clouded = sum(clouded[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
+    assert terrain_clouded < terrain_unclouded - 500, (terrain_unclouded, terrain_clouded)
+    _, default_vol_log = run(3, directory=fixture_dir, haze_scene='sky-clouds', ao_strength=0, haze=0, worldfog=0,
+                             skyclouds=1, skycloudcoverage=50, skycloudvolume=1)
+    assert 'SKYCLOUDS volumetric active' in default_vol_log
+    print('Sky parity GPU (Step 4): WorldLighting 2D cloud shadows and 3D volumetric sky clouds verified')

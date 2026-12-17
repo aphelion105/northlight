@@ -17,6 +17,7 @@
 #include "../sky/expansion_atmosphere.h"
 #include "../sky/forever_atmosphere.h"
 #include "../sky/horizon_haze.h"
+#include "../sky/moon_cloud_field.h"
 #include "../sky/night_floor.h"
 #include "../sky/sun_hue.h"
 #include "../sky/twilight_fill.h"
@@ -211,6 +212,22 @@ inline float resolveTwilightFill(const FrameState& state, const AoSettings& s, c
     return NorthlightTwilightFill::gain(natural.valid, state.dayFraction,
                                         natural.sun.direction[2], natural.moon.direction[2]) +
            rainAmbientLift;
+}
+
+// Per-frame 2D cloud shadow field (mirrors D3D9 world_moon_clouds.inl:21-31).
+inline NorthlightMoonClouds::Field updateLayerMoonClouds(const FrameState& state, const AoSettings& s,
+                                                         const SkyFrame& sky, double seconds) {
+    NorthlightMoonClouds::Field field{};
+    if (!s.skyParity || !sky.valid || !(s.celestialEffects || (s.skyClouds && s.skyCloudCoverage)))
+        return field;
+    if (sky.orbit.clockOnly)
+        field.moon[3] = std::max(0.f, 1.f - sky.sourceWeights[0] - sky.sourceWeights[1]);
+    NorthlightMoonClouds::sources(field.moon, field.sun,
+                                  sky.orbit.moon.direction, sky.orbit.sun.direction,
+                                  sky.sourceWeights[0]);
+    if (s.skyCloudCoverage > 0)
+        NorthlightMoonClouds::layer(field.layer, float(s.skyCloudCoverage) * 0.01f, state.map, seconds);
+    return field;
 }
 
 } // namespace nlvk
