@@ -5,7 +5,7 @@ import argparse, hashlib, os, re, shutil, subprocess, sys, json, struct
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-p=argparse.ArgumentParser();p.add_argument('--backend',default='C:/Windows/SysWOW64/d3d9.dll');p.add_argument('--reuse-exe',type=Path)
+p=argparse.ArgumentParser();p.add_argument('--backend',default=str(fp.system_d3d9()));p.add_argument('--reuse-exe',type=Path)
 p.add_argument('--body-budget',action='store_true',help='Real R0 body shader with forced envelope and vertex budget exhaustion')
 p.add_argument('--stress',action='store_true',help='96 rapid yaw changes, including offscreen frames')
 p.add_argument('--reference-headers',type=Path,help='Frozen auto_bump/auto_displacement headers for the broken-body negative control')

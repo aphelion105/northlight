@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
-backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(Path(os.environ['SystemRoot']) / 'SysWOW64' / 'd3d9.dll'))
+backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.system_d3d9()))
 output = fp.output_dir() / Path(backend).stem
 output.mkdir(parents=True, exist_ok=True)
 executable = output / 'particle-lighting.exe'

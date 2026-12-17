@@ -77,7 +77,7 @@ for backend in [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d
  for entry in ['WorldFog','FogClouds']:
   for bits in ([16] if a.benchmark else [16,32]):
    for case in ([0,2,4,6] if a.benchmark else range(9)):
-    folder=a.output/(('native' if 'SysWOW64' in str(backend) else 'dxvk')+f'-{entry}-{bits}-{case}');folder.mkdir(exist_ok=True)
+    folder=a.output/(('native' if backend==fp.system_d3d9() else 'dxvk')+f'-{entry}-{bits}-{case}');folder.mkdir(exist_ok=True)
     env=fp.zig_env();env.update(NORTHLIGHT_FOG_CASTER_CASE=str(case),NORTHLIGHT_FOG_CASTER_SHADER=str(a.output)+'/')
     new_entry=entry+'Baseline' if a.benchmark and a.actor_entry and case in [0,6] else entry
     command=[str(exe),a.prefix,str(a.output/'old'/(entry+'.bin')),str(a.output/'new'/(new_entry+'.bin')),entry,str(backend),'7',str(bits),*(['1920','1080','8'] if a.benchmark else ['0','0','1'])]

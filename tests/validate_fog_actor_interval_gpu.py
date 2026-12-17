@@ -78,6 +78,6 @@ rows=[]
 for backend in [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']:
  for bits in [16,32]:
   for case in [1,2,4,8,9]:
-   guard.processes();folder=a.output/(('native' if 'SysWOW64' in str(backend) else 'dxvk')+f'-{bits}-{case}');folder.mkdir(exist_ok=True);env=fp.zig_env();env.update(NORTHLIGHT_FOG_SPARSE='1' if a.sparse else '',NORTHLIGHT_FOG_CASTER_CASE=str(case),NORTHLIGHT_FOG_CASTER_SHADER=str(a.output)+'/')
+   guard.processes();folder=a.output/(('native' if backend==fp.system_d3d9() else 'dxvk')+f'-{bits}-{case}');folder.mkdir(exist_ok=True);env=fp.zig_env();env.update(NORTHLIGHT_FOG_SPARSE='1' if a.sparse else '',NORTHLIGHT_FOG_CASTER_CASE=str(case),NORTHLIGHT_FOG_CASTER_SHADER=str(a.output)+'/')
    run=subprocess.run([str(exe),a.prefix,str(a.output/'old.bin'),str(a.output/'new.bin'),'WorldFog',str(backend),'7',str(bits),'128','64','1'],cwd=folder,env=env,capture_output=True,text=True,timeout=120);(folder/'gpu.log').write_text(run.stdout+run.stderr);assert run.returncode==0,(folder,run.stdout[-1000:],run.stderr[-600:]);result=next(s for s in run.stdout.splitlines() if s.startswith('INTERVAL_REFERENCE'));print(str(backend),result,flush=True);rows.append(result)
 (a.output/'validation.json').write_text(json.dumps({'pass':True,'cases':rows,'reference':'Independent CPU sorted grid-plane intersections over the actual rasterized R32 actor depth; midpoint destructive control'},indent=2)+'\n');print('INTERVAL_ORACLE_PASS cases='+str(len(rows)),flush=True)

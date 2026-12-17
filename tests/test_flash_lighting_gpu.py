@@ -10,5 +10,5 @@ import northlight_paths as fp
 out=fp.output_dir()/'flash-lighting';out.mkdir(parents=True,exist_ok=True)
 exe=out/'flash.exe'
 subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type',*fp.include_flags(),str(fp.TESTS/'flash_lighting_gpu.cpp'),'-luser32','-o',str(exe)],check=True,env=fp.zig_env())
-backend=os.environ.get('NORTHLIGHT_TEST_D3D9',str(Path(os.environ['SystemRoot'])/'SysWOW64'/'d3d9.dll'))
+backend=os.environ.get('NORTHLIGHT_TEST_D3D9',str(fp.system_d3d9()))
 subprocess.run([str(exe),str(fp.COMPILED),backend],check=True,timeout=90)

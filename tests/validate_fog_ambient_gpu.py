@@ -5,7 +5,7 @@ from pathlib import Path
 import argparse,ctypes,importlib.util,json,os,struct,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-p=argparse.ArgumentParser();p.add_argument('--backend',type=Path,default=Path(r'C:\Windows\SysWOW64\d3d9.dll'));p.add_argument('--prefix');p.add_argument('--output',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--backend',type=Path,default=fp.system_d3d9());p.add_argument('--prefix');p.add_argument('--output',type=Path);a=p.parse_args()
 out=a.output or fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 spec=importlib.util.spec_from_file_location('ambient_guard',fp.TESTS/'validate_native_scene_trace.py');guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
 def closed():

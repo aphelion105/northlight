@@ -26,7 +26,7 @@ parser.add_argument('--allow-running-game', action='store_true',
 args = parser.parse_args()
 if os.name != 'nt':
     raise SystemExit('This GPU regression requires Windows')
-backend = args.backend or Path(os.environ['WINDIR']) / 'SysWOW64' / 'd3d9.dll'
+backend = args.backend or fp.system_d3d9()
 out = fp.output_dir()
 exe = out / 'weather-occlusion.exe'
 asset_flags, asset_sources = [], []

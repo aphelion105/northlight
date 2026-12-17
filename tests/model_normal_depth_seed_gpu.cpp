@@ -44,7 +44,7 @@ int main(int argc,char** argv){assert(argc>=6);std::setvbuf(stdout,nullptr,_IONB
     IDirect3DTexture9 *resolved=nullptr,*white=nullptr;ok(d->CreateTexture(W,H,1,0,D3DFMT_R32F,D3DPOOL_MANAGED,&resolved,nullptr));ok(d->CreateTexture(2,2,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&white,nullptr));D3DLOCKED_RECT lock{};ok(white->LockRect(0,&lock,nullptr,0));*static_cast<DWORD*>(lock.pBits)=0xffffffff;ok(white->UnlockRect(0));
     IDirect3DTexture9* resolvedSnapshot=nullptr;
     if(snapshot)ok(d->CreateTexture(W,H,1,D3DUSAGE_DEPTHSTENCIL,format=="DF24"?(D3DFORMAT)MAKEFOURCC('D','F','2','4'):(D3DFORMAT)MAKEFOURCC('I','N','T','Z'),D3DPOOL_DEFAULT,&resolvedSnapshot,nullptr));
-    const bool directDepth=snapshot&&std::strstr(argv[1],"SysWOW64");
+    const bool directDepth=snapshot&&(std::strstr(argv[1],"SysWOW64")||std::strstr(argv[1],"System32"));
     if(directDepth){ds->Release();ok(resolvedSnapshot->GetSurfaceLevel(0,&ds));}
     auto modelVS=vs(argv[2]);auto modelPS=ps(argv[3]);auto alphaPS=ps(argv[4]);IDirect3DPixelShader9* consumer=nullptr;ok(d->CreatePixelShader(kWorldNormalsNoDistanceShader,&consumer));
     D3DVERTEXELEMENT9 elements[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},{0,12,D3DDECLTYPE_UBYTE4N,0,D3DDECLUSAGE_BLENDWEIGHT,0},{0,16,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},{0,20,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_NORMAL,0},{0,32,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0},{0,40,D3DDECLTYPE_D3DCOLOR,0,D3DDECLUSAGE_COLOR,0},D3DDECL_END()};IDirect3DVertexDeclaration9* decl=nullptr;ok(d->CreateVertexDeclaration(elements,&decl));
@@ -61,7 +61,7 @@ int main(int argc,char** argv){assert(argc>=6);std::setvbuf(stdout,nullptr,_IONB
             if(snapshot){
                 if(shape==7){D3DRECT rect={LONG(W/2+1),0,LONG(W),LONG(H)};ok(d->Clear(1,&rect,D3DCLEAR_ZBUFFER,0,1,0));}
                 if(!directDepth){SavedState state(d);assert(state.ok);ok(d->SetTexture(0,resolvedSnapshot));
-                if(std::strstr(argv[1],"SysWOW64")){
+                if(std::strstr(argv[1],"SysWOW64")||std::strstr(argv[1],"System32")){
                     ok(d->SetVertexShader(nullptr));ok(d->SetPixelShader(nullptr));ok(d->SetFVF(D3DFVF_XYZ));
                     for(auto k:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_STENCILENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE,D3DRS_COLORWRITEENABLE1,D3DRS_COLORWRITEENABLE2,D3DRS_COLORWRITEENABLE3})ok(d->SetRenderState(k,0));
                     ok(d->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1));ok(d->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE));ok(d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE));

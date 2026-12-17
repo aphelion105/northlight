@@ -7,7 +7,6 @@ The installed game DLL, client settings and game process are not used.
 """
 from array import array
 import argparse
-import ctypes
 import hashlib
 import json
 import os
@@ -55,11 +54,7 @@ def main():
         if args.backend:
             backend = args.backend.resolve()
         else:
-            directory = ctypes.create_unicode_buffer(32768)
-            assert ctypes.windll.kernel32.GetSystemDirectoryW(directory, len(directory)) and directory.value
-            system = Path(directory.value)
-            wow = system.parent / 'SysWOW64/d3d9.dll'
-            backend = wow if wow.is_file() else system / 'd3d9.dll'
+            backend = fp.system_d3d9().resolve()
         client = fp.client_root(required=False)
         assert backend.is_file() and (client is None or backend != (client / 'd3d9.dll').resolve()), backend
         evidence['backend_sha256'] = digest(backend)

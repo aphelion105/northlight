@@ -219,7 +219,7 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
     const auto samples=static_cast<D3DMULTISAMPLE_TYPE>(std::getenv("NORTHLIGHT_TEST_MSAA")?std::atoi(std::getenv("NORTHLIGHT_TEST_MSAA")):0);
     const bool pressure=std::getenv("NORTHLIGHT_TEST_PRESSURE")!=nullptr;
     const bool pomOnly=std::getenv("NORTHLIGHT_TEST_POM_ONLY")!=nullptr;
-    const bool resolveMSDepth=samples&&!std::getenv("NORTHLIGHT_TEST_RASTER_DEPTH")&&std::strstr(argv[1],"SysWOW64")==nullptr;
+    const bool resolveMSDepth=samples&&!std::getenv("NORTHLIGHT_TEST_RASTER_DEPTH")&&std::strstr(argv[1],"SysWOW64")==nullptr&&std::strstr(argv[1],"System32")==nullptr;
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"NormalOblique";wc.hInstance=GetModuleHandleW(nullptr);assert(RegisterClassW(&wc));
     HWND window=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,wc.hInstance,nullptr);assert(window);
     auto module=LoadLibraryA(argv[1]);assert(module);auto create=(IDirect3D9*(WINAPI*)(UINT))GetProcAddress(module,"Direct3DCreate9");auto api=create(D3D_SDK_VERSION);
