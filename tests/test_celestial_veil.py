@@ -69,8 +69,12 @@ budget={}
 if compiled:
     shaders=manifest['shaders']
     assert 'CelestialHaloVisibilityPS' not in shaders
+    solar=shaders['SolarVisibilityPS']
+    assert solar['samplers']==[0,2,4] and solar['static_instruction_slots']<=80
+    assert solar['instructions']['texldl']==3 and solar['instructions']['rep']==1
+    assert 'i<SolarSamples' in body(shader,'float4 SolarVisibilityPS(')
     for entry in ('CelestialDiscPS','CelestialVeilPS'):
-        assert not {3,5}.intersection(shaders[entry]['samplers']),entry
+        assert 3 in shaders[entry]['samplers'] and 5 not in shaders[entry]['samplers'],entry
         assert shaders[entry]['static_instruction_slots']<=480 and shaders[entry]['temporary_registers']<=32,entry
         budget[entry]=shaders[entry]['static_instruction_slots']
 print(json.dumps({'status':'PASS','native':native,'call_order':len(order),

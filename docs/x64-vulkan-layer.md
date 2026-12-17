@@ -289,9 +289,10 @@ Working:
   clear outdoor sky. `SkyCloudCoverage` sets coverage in percent.
   `CelestialStyle = 1` lights the clouds using the Forever orbit. Gated (Sky).
 - **Solar glare and veil.** Set `CelestialEffects = 1` to enable the SDR
-  passes. The shared celestial shader samples the live depth and coverage at
-  the clock-driven sun, then applies glare to sky pixels and the veil to
-  geometry. Water and effect coverage keep their original colour and alpha.
+  passes. The shared shader measures the visible fraction of the sun at
+  16 points using current depth and water coverage. A fully hidden sun
+  contributes neither glare on the sky nor a veil on geometry. Water and
+  effect coverage keep their original colour and alpha.
   The stock client draws the discs. The layer records `SOLARGLARE` when it
   submits both passes. With a verified local `world-cache/celestial/moon.fct`
   from `renderer/build_celestial_disc_assets.py`, the setting also adds

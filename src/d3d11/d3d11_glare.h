@@ -120,6 +120,7 @@ struct PlanetGlare {
         }
         ID3D11ShaderResourceView *inputs[]={depth,layered?(resolved.srv?resolved.srv.Get():mask.srv.Get()):nullptr,moonArt,hdr?t.scene.srv.Get():nullptr};
         ctx->PSSetShaderResources(1,4,inputs);
+        ctx->VSSetShaderResources(1,1,inputs);
         ctx->PSSetSamplers(0,1,renderer.linear.GetAddressOf());
         ctx->VSSetShader(vs.Get(),nullptr,0); ctx->PSSetShader(ps.Get(),nullptr,0);
         ctx->VSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
@@ -131,6 +132,11 @@ struct PlanetGlare {
             std::copy_n(tint[i],3,c[0]); c[0][3]=strength[i];
             c[1][0]=float(i); c[1][1]=float(layered); c[1][2]=float(hdr); c[1][3]=NorthlightCelestialGlow::SunTailWeight;
             NorthlightCelestialGlow::emissionRow(c[2],i!=0);
+            if(!i){
+                c[3][0]=float(t.w);c[3][1]=float(t.h);
+                const auto& pattern=NorthlightCelestialHalo::solarPattern();
+                for(unsigned j=0;j<pattern.size();++j)std::copy_n(pattern[j].data(),2,c[4+j]);
+            }
             ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
             ctx->VSSetShaderResources(0,1,anchorViews[i].GetAddressOf()); ctx->Draw(4,0);
         }

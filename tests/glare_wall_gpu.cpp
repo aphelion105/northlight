@@ -3,6 +3,7 @@
 #include "composite_distance_gpu.cpp"
 #undef main
 #include "celestial_disc_compiled_shaders.h"
+#include "celestial_glow.h"
 
 int main(int argc,char** argv){
     assert(argc==2);constexpr unsigned N=64;
@@ -11,7 +12,11 @@ int main(int argc,char** argv){
     auto module=LoadLibraryA(argv[1]);assert(module);auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(GetProcAddress(module,"Direct3DCreate9"));assert(create);auto api=create(D3D_SDK_VERSION);assert(api);
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=N;pp.BackBufferHeight=N;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
     IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
-    IDirect3DPixelShader9 *disc=nullptr,*veil=nullptr;
+    IDirect3DPixelShader9 *disc=nullptr,*veil=nullptr,*solar=nullptr;
+    ok(d->CreatePixelShader(kSolarVisibilityPSShader,&solar));
+    IDirect3DTexture9* coverage=nullptr;IDirect3DSurface9* solarTarget=nullptr;
+    ok(d->CreateTexture(1,1,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&coverage,nullptr));
+    ok(coverage->GetSurfaceLevel(0,&solarTarget));
     ok(d->CreatePixelShader(kCelestialDiscPSShader,&disc));ok(d->CreatePixelShader(kCelestialVeilPSShader,&veil));
     IDirect3DSurface9 *scene=nullptr,*sceneRead=nullptr;
     ok(d->CreateRenderTarget(N,N,D3DFMT_A32B32G32R32F,D3DMULTISAMPLE_NONE,0,FALSE,&scene,nullptr));
@@ -28,15 +33,19 @@ int main(int argc,char** argv){
         ok(d->SetPixelShaderConstantF(0,c[0],49));ok(d->SetPixelShader(ps));ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Vertex)));ok(d->EndScene());
     };
     unsigned cases=0,failures=0;
-    for(float maxZ:{.94f,1.f})for(unsigned scenario=0;scenario<5;++scenario){
+    float open=0,partial=0;
+    enum Scene { Sky, Wall, Half, Far, Sea, Trunk, Terrain, Reopened };
+    for(float maxZ:{.94f,1.f})for(unsigned scenario=Sky;scenario<=Reopened;++scenario){
         Image depth{N,N,D3DFMT_R32F,4,std::vector<unsigned char>(N*N*4)};
         for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){float raw=1;
-            if(scenario==1||scenario==2&&x<N/2)raw=maxZ*.7f;
-            if(scenario==3)raw=.9995f;
+            if(scenario==Wall||(scenario==Half&&x<N/2))raw=maxZ*.7f;
+            if(scenario==Far)raw=.9995f;
+            // Block only the 6.4 px radius disc, leaving the nearby sky clear.
+            if(scenario==Trunk&&x>=N/2-7&&x<N/2+7)raw=maxZ*.5f;
             std::memcpy(depth.pixels.data()+(y*N+x)*4,&raw,4);
         }auto dep=texture(d,depth);
         float c[49][4]{};const float pitch=.4f,cs=std::cos(pitch),sn=std::sin(pitch);
-        c[0][0]=c[0][1]=1.f/N;c[0][3]=1/maxZ;c[1][0]=c[1][1]=5;c[1][2]=1;c[1][3]=scenario==4?1:0;
+        c[0][0]=c[0][1]=1.f/N;c[0][3]=1/maxZ;c[1][0]=c[1][1]=5;c[1][2]=1;c[1][3]=scenario==Sea?1:0;
         c[2][1]=1;c[3][0]=-sn;c[3][2]=cs;c[4][0]=cs;c[4][2]=sn;c[5][3]=1;
         c[6][0]=cs;c[6][2]=sn;c[6][3]=.04f;c[7][1]=1;c[8][0]=-sn;c[8][2]=cs;
         c[9][3]=1;c[10][1]=.2f;c[10][2]=1000;c[10][3]=1;c[11][0]=.9999f;c[11][1]=1;c[11][2]=1.f/16777215;c[11][3]=1;
@@ -44,19 +53,32 @@ int main(int argc,char** argv){
         c[9][0]=c[9][1]=c[9][2]=1;
         c[48][0]=c[48][1]=c[48][2]=1;
         ok(d->SetTexture(0,dep));ok(d->SetTexture(1,art));ok(d->SetTexture(2,water));
+        ok(d->SetTexture(3,nullptr));ok(d->SetTexture(4,scenario==Terrain?one:zero));
+        c[46][0]=scenario==Terrain;c[46][1]=NorthlightCelestialGlow::SunMaskRadius;
+        NorthlightCelestialDisc::Disc body{{cs,0,sn},{0,1,0},{-sn,0,cs},{1,1,1},.04f,1};
+        assert(NorthlightCelestialGlow::solarTaps(body,c[2],c[1],c));
+        draw(solarTarget,1,solar,c);ok(d->SetRenderTarget(0,scene));ok(d->SetTexture(3,coverage));
+        NorthlightCelestialGlow::solarCoverage(c,true);
         for(auto* shader:{disc,veil}){
             draw(scene,N,shader,c);ok(d->GetRenderTargetData(scene,sceneRead));
             D3DLOCKED_RECT lock{};ok(sceneRead->LockRect(&lock,nullptr,D3DLOCK_READONLY));
             for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
                 float value;std::memcpy(&value,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*16,4);
-                const bool opaque=scenario==1||scenario==3||(scenario==2&&x<N/2);
-                const bool shouldGlow=scenario!=4&&(shader==disc?!opaque:opaque);
+                const bool opaque=scenario==Half&&x<N/2;
+                const bool lit=scenario==Sky||scenario==Half||scenario==Reopened;
+                const bool shouldGlow=lit&&(shader==disc?!opaque:opaque);
                 if(!std::isfinite(value)||(value>1e-5)!=shouldGlow)++failures;
+                if(shader==disc&&y==N/2&&x==3*N/4){
+                    if(scenario==Sky)open=value;
+                    if(scenario==Half){partial=value;assert(partial>0&&partial<open);}
+                    if(scenario==Reopened)assert(value==open);
+                }
             }
             ok(sceneRead->UnlockRect());++cases;
         }
         dep->Release();
     }
-    std::printf("GLARE_WALL_RESULT cases=%u failures=%u\n",cases,failures);
+    std::printf("GLARE_WALL_RESULT cases=%u failures=%u open=%g partial=%g\n",cases,failures,open,partial);
+    ok(d->SetTexture(3,nullptr));solarTarget->Release();coverage->Release();solar->Release();
     for(unsigned s=0;s<6;++s)d->SetTexture(s,nullptr);d->SetPixelShader(nullptr);disc->Release();art->Release();veil->Release();zero->Release();one->Release();water->Release();scene->Release();sceneRead->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);return failures?1:0;
 }

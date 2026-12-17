@@ -8,6 +8,7 @@
 sampler2D DiscDepth : register(s0);
 sampler2D DiscTexture : register(s1);
 sampler2D DiscWater : register(s2);
+sampler2D SolarCoverage : register(s3); // current frame, one texel shared by glare and veil
 sampler2D DiscTerrain : register(s4); // viewer-ray coverage of already loaded terrain
 sampler2D DiscSkyLayers : register(s6); // RGB: attenuated background; A: cloud transmission
 float4 DiscSkyComposition : register(c49); // enabled, surface emission, surface opacity, replacement sky
@@ -24,7 +25,7 @@ float4 DiscColor : register(c9); // original encoded texture tint RGB, opacity*h
 float4 DiscPolicy : register(c10); // output: 0 SDR, 1 sRGB-write, 2/3 HDR sun/moon, 4/5 HDR residual; near,far, occlusion
 float4 DiscRepair : register(c11); // early raw depth, repair enabled, D24 tolerance, analytic sun alpha
 float4 DiscEmission : register(c12); // disc: core gain; glare: hot-core rate; glare radius in disc radii, glare core weight, glare pass
-float4 DiscSourceUV[32] : register(c13); // fixed equal-area taps: xy native sky transmission UV
+float4 DiscSourceUV[32] : register(c13); // scene UV and terrain UV for sunlight, scene UV for clouds
 float4 DiscGlowHue : register(c47); // glow hue RGB (zone/time sun glow colour); disc: hue mix, glare: tail weight
 float4 DiscGlowCore : register(c48); // hot-core colour RGB
 // Solar emission must retain HDR headroom through daytime -2 EV adaptation
@@ -54,8 +55,31 @@ float terrainVisibility(float3 ray){
 // M1 skirt .35*2^(-1.11(r-1)) times c12.z. The edge fades both to 0 at the support.
 // The compact core uses per-pixel depth.
 #include "celestial_glare_profile.hlsli"
+// Evaluate the source once, independently of the size of the glare rectangle.
+float4 SolarVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
+    float visible=0;
+    [loop]for(int i=0;i<SolarSamples;++i){
+        float4 tap=DiscSourceUV[i];
+        float raw=tex2Dlod(DiscDepth,float4(tap.xy,0,0)).r;
+        float open=solarTapVisibility(tap.xy,raw);
+        if(DiscTerrainPolicy.x>.5)
+            open*=1-saturate(tex2Dlod(DiscTerrain,float4(tap.zw,0,0)).r);
+#ifdef NORTHLIGHT_SOLAR_WATER_MASK
+        if(tex2Dlod(DiscWater,float4(tap.xy,0,0)).r>0)open=0;
+#else
+        if(DiscProjection.w>.5){
+            float2 water=tex2Dlod(DiscWater,float4(tap.xy,0,0)).rg;
+            if(water.x>DiscPolicy.y&&water.x<=DiscPolicy.z&&water.y>.003)open=0;
+        }
+#endif
+        visible+=open;
+    }
+    return solarVisibility(visible).xxxx;
+}
 float glareProfile(float radius){
-    return celestialGlare(radius,DiscRepair.w>.5,DiscEmission,DiscGlowHue.w);
+    // Mode 2 is late solar glare. Early sky draws precede world depth.
+    float visible=DiscEmission.w>1.5?tex2Dlod(SolarCoverage,float4(.5,.5,0,0)).r:1;
+    return visible*celestialGlare(radius,DiscRepair.w>.5,DiscEmission,DiscGlowHue.w);
 }
 // Tinted by the glow hue; inside the hot core it goes to the core colour, so a
 // saturated sunset hue turns warm white instead of a red core. Mirrors

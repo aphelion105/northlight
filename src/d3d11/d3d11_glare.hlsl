@@ -39,6 +39,8 @@ cbuffer Glare:register(b0) {
     float4 appearance; // calibrated tint, gain
     float4 options; // lunar, native transmission, encoded HDR, tail weight
     float4 emission; // shared glare profile
+    float4 screen;
+    float4 solarTaps[SolarSamples];
 };
 struct GlareVertex {
     float4 position:SV_Position;
@@ -52,6 +54,17 @@ GlareVertex PlanetGlareVS(uint id:SV_VertexID) {
     float4 clipPos=c+v.local.x*right+v.local.y*down;
     v.position=float4(clipPos.xy,0,clipPos.w);
     v.tint=billboard[3]*appearance;
+    // Native billboard anchors live on the GPU. Evaluate the shared solar
+    // footprint at the four vertices instead of issuing a separate draw.
+    if(options.x<.5){
+        float visible=0;
+        [unroll]for(int k=0;k<SolarSamples;++k){
+            float4 tap=c+right*solarTaps[k].x-down*solarTaps[k].y;
+            float2 uv=tap.w>1e-6?tap.xy/tap.w*float2(.5,-.5)+.5:-1;
+            visible+=solarTapVisibility(uv,opaque.Load(int3(saturate(uv)*screen.xy,0)));
+        }
+        v.tint.a*=solarVisibility(visible);
+    }
     return v;
 }
 float4 PlanetGlarePS(GlareVertex v):SV_Target {

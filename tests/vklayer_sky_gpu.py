@@ -261,11 +261,11 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert moon_red[moon_y][moon_x][2] > moon_blue[moon_y][moon_x][2] + 15
     assert moon_blue_glow[moon_y][moon_x + 14][0] > moon_blue[moon_y][moon_x + 14][0] + 10
 
-    # Fallback post-haze veil on solar-occluded without skyLayers.
+    # The fallback post-haze veil shares the current solar measurement.
     profiles_ini.write_text('[default]\n', encoding='ascii')
     occ_off, _ = run(3, directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=0)
     occ_on, occ_log = run(3, directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)
-    assert 'solar veil' in occ_log and occ_on[height // 2 + 12][width // 2][2] > occ_off[height // 2 + 12][width // 2][2] + 5
+    assert 'solar visibility' in occ_log and 'solar veil' in occ_log and occ_on == occ_off
 
     # 7c: skyLayers cloud transmission attenuates the sun disc/glare behind clouds (x >= width/2) and skips separate veil.
     clear_sky_off, _ = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0,

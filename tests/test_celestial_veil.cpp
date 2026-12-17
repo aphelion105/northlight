@@ -46,6 +46,28 @@ struct Device{
 };
 
 int main(){
+    {
+        NorthlightCelestialDisc::Disc sun{{0,0,1},{1,0,0},{0,1,0},{1,1,1},.1f,1};
+        const float view[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},projection[]={1,1,1};
+        float rows[49][4]{};
+        assert(solarTaps(sun,view,projection,rows));
+        unsigned left=0;
+        for(unsigned i=0;i<NorthlightCelestialHalo::SolarSamples;++i){
+            const auto& t=rows[13+i];
+            assert(std::hypot(t[0]-.5f,t[1]-.5f)<.05f);
+            assert(std::fabs((t[2]-.5f)*SunMaskRadius*.1f-(t[0]-.5f))<1e-6f);
+            left+=t[0]<.5f;
+        }
+        assert(left*2==NorthlightCelestialHalo::SolarSamples);
+        sun.direction[0]=2;
+        assert(!solarTaps(sun,view,projection,rows));
+        for(unsigned i=0;i<NorthlightCelestialHalo::SolarSamples;++i)assert(rows[13+i][0]==-1);
+        sun.direction[2]=-1;
+        assert(!solarTaps(sun,view,projection,rows));
+        rows[9][3]=.75f;rows[12][2]=rows[47][3]=1;
+        solarCoverage(rows,true);assert(rows[12][3]==2);
+        solarCoverage(rows,false);assert(rows[12][2]==0&&rows[47][3]==0&&rows[9][3]==.75f);
+    }
     // Gating: the veil strength folds opacity, the edge fade and the horizon
     // haze at the sun; 0 means no draw call at all.
     assert(std::fabs(veilStrength(1,1,0)-VeilStrength)<1e-6f); // scales both glare weights

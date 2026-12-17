@@ -89,6 +89,26 @@ class NorthlightCelestialDiscRenderer {
                SUCCEEDED(d->SetVertexShaderConstantF(0,matrix,4));
     }
     IDirect3DPixelShader9* veilPS=nullptr;
+    IDirect3DPixelShader9* solarPS=nullptr;
+    IDirect3DTexture9* solarTexture=nullptr;
+    IDirect3DSurface9* solarTarget=nullptr;
+    // Called with the late disc's point depth, liquid and terrain bindings.
+    // A single colour texel lasts through the veil. No history or readback.
+    bool measureSun(float (*c)[4]){
+        if(!solarPS&&!check(d->CreatePixelShader(kSolarVisibilityPSShader,&solarPS),"solar visibility shader"))return false;
+        if(!solarTexture&&!check(d->CreateTexture(1,1,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,
+                                                 &solarTexture,nullptr),"solar coverage texture"))return false;
+        if(!solarTarget&&!check(solarTexture->GetSurfaceLevel(0,&solarTarget),"solar coverage surface"))return false;
+        if(!check(d->SetRenderTarget(0,solarTarget),"solar coverage target"))return false;
+        const D3DVIEWPORT9 vp={0,0,1,1,0,1};
+        const RECT rect={0,0,1,1};
+        const float quad[][6]={{-.5f,-.5f,0,1,0,0},{.5f,-.5f,0,1,1,0},{-.5f,.5f,0,1,0,1},{.5f,.5f,0,1,1,1}};
+        d->SetViewport(&vp);d->SetScissorRect(&rect);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);d->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE);
+        return check(d->SetPixelShader(solarPS),"solar visibility bind")&&
+               check(d->SetPixelShaderConstantF(0,c[0],13+NorthlightCelestialHalo::SolarSamples),"solar visibility constants")&&
+               check(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof quad[0]),"solar visibility draw");
+    }
     // 0.3.198 (rain): detected rain or snow dims the sun and moon: disc opacity and the sun glare weights (which the veil inherits) x
     // weatherEffects().discGain() = 1 - 0.85 f, set once per frame before render() (one frame late for the sky-phase disc); exactly 1 when dry.
     std::atomic<float> weatherGain{1.f};
@@ -242,6 +262,7 @@ public:
     ~NorthlightCelestialDiscRenderer(){reset();}
     NorthlightCelestialDiscRenderer(const NorthlightCelestialDiscRenderer&)=delete;
     void reset(){clockSkyReady=false;skyLayers=nullptr;replacedSkyFrame=~0u;earlySkyOk=false;earlySkyMap.clear();drop(veilPS);sunGlare=Glare{};glow=NorthlightCelestialGlow::Hue{};
+        drop(solarTarget);drop(solarTexture);drop(solarPS);
         for(auto& fade:edge)fade={};
         for(auto& t:terrainMask)drop(t);for(auto& t:terrainSurface)drop(t);drop(terrainVS);drop(terrainPS);for(unsigned i=0;i<2;++i){terrainReady[i]=false;terrainGeneration[i]=0;std::fill(terrainCamera[i],terrainCamera[i]+3,0.f);terrainNear[i]=0;}maskFarClip=0;skyBand={};for(auto& p:earlyPlacement)p.valid=false;for(auto& t:texture)drop(t);drop(ps);drop(skyBackgroundPS);observer.reset();loaded=false;failed=false;drawn=0;earlyValid=false;drawnEarly=drawnSkyboxEarly=0;earlyWidth=earlyHeight=0;glareRead=false;drawnLate=offscreenOwned=0;suppressed=suppressedPrevious=lateOwnedPrevious=0;ownFrame=~0u;skyMode.reset();skyModePrevious=-1;renderFrame=~0u;}
     // Ownership: once the renderer has a validated sky context,
@@ -417,6 +438,17 @@ public:
         (void)legacyFog;c[11][0]=repairDepth;c[11][1]=repairDepth>=0?1.f:0.f;c[11][2]=NorthlightCelestialDisc::RepairDepthTolerance;c[11][3]=i==0?1.f:0.f;
         std::memcpy(c[1],projection,12);c[1][3]=water?1.f:0.f;std::memcpy(c[2],inverseView,64);c[10][0]=hdr?(i?3.f:2.f)+(residual?2.f:0.f):srgb?1.f:0.f;c[10][1]=nearZ;c[10][2]=farZ;c[10][3]=occlude?1.f:0.f;
         struct V{float x,y,z,w,u,v;} vertices[]={{-.5f,-.5f,spriteDepth,1,0,0},{float(width)-.5f,-.5f,spriteDepth,1,1,0},{-.5f,float(height)-.5f,spriteDepth,1,0,1},{float(width)-.5f,float(height)-.5f,spriteDepth,1,1,1}};
+        if(glare&&occlude&&!i){
+            bool ready=false;
+            if(depth&&(c[12][2]>0||c[47][3]>0)&&NorthlightCelestialGlow::solarTaps(disc,inverseView,projection,c)){
+                ready=measureSun(c);
+                if(!check(d->SetRenderTarget(0,target),"restore solar target")||!check(d->SetPixelShader(ps),"restore disc shader"))return false;
+                d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+                d->SetRenderState(D3DRS_SRGBWRITEENABLE,hdr?FALSE:srgb);
+                if(ready)ready=check(d->SetTexture(3,solarTexture),"solar coverage bind");
+            }
+            NorthlightCelestialGlow::solarCoverage(c,ready);
+        }
         D3DVIEWPORT9 viewport={0,0,width,height,0,1};d->SetViewport(&viewport);
         NorthlightCelestialDisc::discRows(c,disc);
         if(!glare)c[9][3]*=weatherGain.load(std::memory_order_relaxed);
@@ -535,7 +567,7 @@ public:
         D3DSURFACE_DESC desc{};target->GetDesc(&desc);c[10][0]=desc.Format==D3DFMT_A16B16G16R16F?2.f:0.f;
         if(!(veil>0)||!(c[12][2]+c[47][3]>0)){++veilStats.skipped;return false;}
         if(!veilPS&&!check(d->CreatePixelShader(kCelestialVeilPSShader,&veilPS),"veil shader"))return false;
-        IDirect3DTexture9* const textures[NorthlightCelestialVeil::Samplers]={g.depth,nullptr,g.water,nullptr,terrainReady[0]?terrainMask[0]:nullptr};
+        IDirect3DTexture9* const textures[NorthlightCelestialVeil::Samplers]={g.depth,nullptr,g.water,solarTexture,terrainReady[0]?terrainMask[0]:nullptr};
         return NorthlightCelestialVeil::draw(d,target,veilPS,textures,c,g.bounds,g.width,g.height,veilStats);
     }
 };

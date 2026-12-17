@@ -1540,6 +1540,14 @@ reports section-local reuse and evaluations in `MATERIAL_LOCAL_POSE`.
 Independent sky/fog controls, the AO-only HDR specialization and current native
 precipitation ownership are documented in
 [celestial controls and weather ownership](celestial-controls-20261114.md).
+Late solar glare and the diffuse veil scale with the visible fraction of
+the sun. All hosts use the same 16 paired disc samples and raw depth test
+from `celestial_halo_visibility.h` and `celestial_glare_profile.hlsli`.
+D3D9 and both Vulkan hosts measure coverage once per frame in a single
+texel. D3D11 projects the samples from the captured native billboard in
+the glare vertex shader. No host reads visibility back or carries light
+from a previous frame. The disc itself still uses per-pixel occlusion.
+
 The celestial renderer owns the terrain-mask target, shaders and Reset.
 The terrain pass culls and submits indexed ranges. World supplies the committed
 mesh generation and binds each page through the shared page store. A current

@@ -1,8 +1,8 @@
 {
-  "source_sha256": "1af7695d75d68ff2b5b2d094520b5672efb55210e9e1ca7101890579f0cbe3eb",
+  "source_sha256": "802dc88f79fcfe594de57e53f66c2806333b592001cc907078917df98b18864c",
   "sources": {
-    "celestial_disc_effects.hlsl": "1af7695d75d68ff2b5b2d094520b5672efb55210e9e1ca7101890579f0cbe3eb",
-    "celestial_glare_profile.hlsli": "601bc0a0d7405f259719c2d1ab1a34c92224b15561763db371c55e42e277736b"
+    "celestial_disc_effects.hlsl": "802dc88f79fcfe594de57e53f66c2806333b592001cc907078917df98b18864c",
+    "celestial_glare_profile.hlsli": "87a83e1ad2179e2aa6f5958aa7da06bd0a4622fc7d8bffeb0dccd0af1a37e79d"
   },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
@@ -10,28 +10,29 @@
   "device_created": false,
   "shader": {
     "target": "ps_3_0",
-    "bytes": 7448,
-    "sha256": "a0f3c59118f3044cb5e1a6c070c222e4107666a2fbf7a03fd5b0835a5c02e1e0",
-    "static_instruction_slots": 448,
+    "bytes": 7592,
+    "sha256": "66420c0688a28192e16a18875b979e7111fd282c9ddfab228258ab71845201ca",
+    "static_instruction_slots": 454,
     "temporary_registers": 13,
     "samplers": [
       0,
       1,
       2,
+      3,
       4,
       6
     ],
     "instructions": {
       "rcp": 11,
-      "add": 94,
+      "add": 95,
       "frc": 2,
-      "mul": 114,
+      "mul": 115,
       "max": 5,
       "min": 2,
-      "mov": 25,
-      "texldl": 5,
+      "mov": 26,
+      "texldl": 6,
       "texkill": 7,
-      "cmp": 48,
+      "cmp": 49,
       "if": 8,
       "else": 8,
       "endif": 8,
@@ -46,28 +47,29 @@
   "shaders": {
     "CelestialDiscPS": {
       "target": "ps_3_0",
-      "bytes": 7448,
-      "sha256": "a0f3c59118f3044cb5e1a6c070c222e4107666a2fbf7a03fd5b0835a5c02e1e0",
-      "static_instruction_slots": 448,
+      "bytes": 7592,
+      "sha256": "66420c0688a28192e16a18875b979e7111fd282c9ddfab228258ab71845201ca",
+      "static_instruction_slots": 454,
       "temporary_registers": 13,
       "samplers": [
         0,
         1,
         2,
+        3,
         4,
         6
       ],
       "instructions": {
         "rcp": 11,
-        "add": 94,
+        "add": 95,
         "frc": 2,
-        "mul": 114,
+        "mul": 115,
         "max": 5,
         "min": 2,
-        "mov": 25,
-        "texldl": 5,
+        "mov": 26,
+        "texldl": 6,
         "texkill": 7,
-        "cmp": 48,
+        "cmp": 49,
         "if": 8,
         "else": 8,
         "endif": 8,
@@ -107,26 +109,27 @@
     },
     "CelestialVeilPS": {
       "target": "ps_3_0",
-      "bytes": 3052,
-      "sha256": "d0afa70aca253029197868a1788a4cbb2aadeb93be122f0835c152ad87e5c607",
-      "static_instruction_slots": 168,
+      "bytes": 3208,
+      "sha256": "abc28dec726791b0ea01e96945cb7c9731366f9c821c8792de565e6f6573e925",
+      "static_instruction_slots": 173,
       "temporary_registers": 6,
       "samplers": [
         0,
         2,
+        3,
         4
       ],
       "instructions": {
         "rcp": 8,
-        "add": 33,
+        "add": 34,
         "frc": 2,
-        "mul": 37,
+        "mul": 38,
         "max": 2,
         "min": 1,
         "mov": 14,
-        "texldl": 3,
+        "texldl": 4,
         "if": 4,
-        "cmp": 12,
+        "cmp": 13,
         "else": 4,
         "endif": 4,
         "dp3": 6,
@@ -177,6 +180,29 @@
         "texldl": 1,
         "endrep": 1,
         "mul": 1
+      }
+    },
+    "SolarVisibilityPS": {
+      "target": "ps_3_0",
+      "bytes": 1496,
+      "sha256": "eef855701ac625aed96a65cb2aebf10311e234119634e23c205c1f900f27f93d",
+      "static_instruction_slots": 64,
+      "temporary_registers": 4,
+      "samplers": [
+        0,
+        2,
+        4
+      ],
+      "instructions": {
+        "mov": 4,
+        "rep": 1,
+        "add": 11,
+        "cmp": 23,
+        "mul": 7,
+        "texldl": 3,
+        "if": 2,
+        "endif": 2,
+        "endrep": 1
       }
     }
   }

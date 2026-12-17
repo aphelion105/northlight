@@ -1371,11 +1371,8 @@ assert solar_on[SKY_ROWS - 3][W//2][2] > solar_off[SKY_ROWS - 3][W//2][2] + 30
 assert solar_on[SKY_ROWS + 3][W//2][2] > solar_off[SKY_ROWS + 3][W//2][2] + 5
 assert solar_on[-1] == solar_off[-1], 'solar terms escaped their projected support'
 assert all(a[3] == b[3] for row, control in zip(solar_on, solar_off) for a, b in zip(row, control))
-# Current-frame depth masks the compact glare. The diffuse solar veil can
-# still light the opaque silhouette inside its projected support.
-assert occluded[H//2 + 12][W//2][2] > occluded_off[H//2 + 12][W//2][2] + 5
-assert occluded[-1] == occluded_off[-1], 'solar veil escaped its projected support'
-assert all(a[3] == b[3] for row, control in zip(occluded, occluded_off) for a, b in zip(row, control))
+# An open sky elsewhere cannot light the wall when it covers the entire source.
+assert occluded == occluded_off, 'occluded sun leaked into the sky or onto geometry'
 assert solar_unmasked == solar_off
 
 # The layer uses mipmapped RGBA8 moon artwork and skips unreadable .fct files cleanly.

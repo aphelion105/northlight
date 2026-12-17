@@ -375,4 +375,20 @@ static void testNativeGlare(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact
     ctx->Unmap(staging.Get(),0);
     std::printf("Native glare: clear sky %u, storm transmission %u\n",clear,cloud);
     check(clear>cloud+10 && cloud>32 && alpha,"Glare transmission, visible energy and scene alpha");
+    // Cover the source, leaving the measured sky pixel to its left untouched.
+    auto solarPixel=[&](unsigned columns){
+        std::fill(depth.begin(),depth.end(),0xffffff);
+        for(unsigned y=0;y<h;++y)for(unsigned x=w/2-5;x<w/2-5+columns;++x)
+            depth[y*w+x]=0xffe000; // beyond the normal world depth range
+        ctx->UpdateSubresource(renderer.targets.depth.texture.Get(),0,nullptr,depth.data(),w*4,0);
+        ctx->ClearRenderTargetView(color.rtv.Get(),background);
+        check(glare.render(ctx,renderer,color.rtv.Get(),tint,strength,nullptr,false),"Solar coverage draw");
+        ctx->ClearState();ctx->CopyResource(staging.Get(),color.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Solar coverage readback");
+        const unsigned value=static_cast<const BYTE*>(read.pData)[h/2*read.RowPitch+4*(w/2-7)];
+        ctx->Unmap(staging.Get(),0);return value;
+    };
+    const unsigned half=solarPixel(5),hidden=solarPixel(10),restored=solarPixel(0);
+    check(hidden==32 && half>hidden && half<clear && restored==clear,"Solar glare follows partial and full disc coverage without history");
+    std::printf("Solar glare open %u, partial %u, blocked %u, reopened %u\n",clear,half,hidden,restored);
 }

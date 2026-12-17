@@ -10197,7 +10197,7 @@ index e92fb9f..de12bf2 100644
 +        "${NORTHLIGHT_BYTECODE}/SnowQuality.bin" "${NORTHLIGHT_BYTECODE}/SnowPerformance.bin"
 +        "${NORTHLIGHT_BYTECODE}/WeatherLensParticle.bin" "${NORTHLIGHT_BYTECODE}/FrostVignette.bin"
 +        "${NORTHLIGHT_BYTECODE}/SandLens.bin" "${NORTHLIGHT_BYTECODE}/Hdr*.bin"
-+        "${NORTHLIGHT_BYTECODE}/CelestialDiscPS.bin" "${NORTHLIGHT_BYTECODE}/CelestialVeilPS.bin")
++        "${NORTHLIGHT_BYTECODE}/CelestialDiscPS.bin" "${NORTHLIGHT_BYTECODE}/CelestialVeilPS.bin" "${NORTHLIGHT_BYTECODE}/SolarVisibilityPS.bin")
 +    add_custom_command(OUTPUT "${NORTHLIGHT_EFFECTS_INC}"
 +        COMMAND "${Python3_EXECUTABLE}" "${NORTHLIGHT_BUILD_EFFECTS}"
 +            --wowdecomp "${CMAKE_SOURCE_DIR}" --bytecode "${NORTHLIGHT_BYTECODE}"
@@ -14514,7 +14514,7 @@ new file mode 100644
 index 0000000..d1d83a4
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6292 @@
+@@ -0,0 +1,6310 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14677,7 +14677,7 @@ index 0000000..d1d83a4
 +    NORTHLIGHT_MODULE(TideglassMagmaContactSpread), NORTHLIGHT_MODULE(TideglassMagmaStir),
 +    NORTHLIGHT_MODULE(TideglassUnderwaterShared), NORTHLIGHT_MODULE(TideglassUnderwaterFoam),
 +    NORTHLIGHT_MODULE(TideglassUnderwaterScenery),
-+    NORTHLIGHT_MODULE(CelestialDiscPS), NORTHLIGHT_MODULE(CelestialVeilPS),
++    NORTHLIGHT_MODULE(SolarVisibilityPS), NORTHLIGHT_MODULE(CelestialDiscPS), NORTHLIGHT_MODULE(CelestialVeilPS),
 +    NORTHLIGHT_MODULE(TideglassWakeMapCompute), NORTHLIGHT_MODULE(TideglassRipple),
 +    NORTHLIGHT_MODULE(TideglassRainRingVertex), NORTHLIGHT_MODULE(TideglassRainRing),
 +    NORTHLIGHT_MODULE(TideglassPuddles), NORTHLIGHT_MODULE(TideglassFxaa),
@@ -14726,7 +14726,7 @@ index 0000000..d1d83a4
 +                 BakeMagmaCells, BakeMagmaSlope, BakeMagmaNoise, BakeMagmaFoam, BakeMagmaFlow,
 +                 ApplyMagma, RenderMagmaHalo, RenderMagmaHaloColours, ApplyMagmaGlow,
 +                 SampleMagmaPlane, MarkMagmaContact, SpreadMagmaContact, AdvanceMagmaStir,
-+                 ApplyUnderwaterShared, RenderUnderwaterFoam, ApplyUnderwaterScenery, ApplyCelestialGlare, ApplyCelestialVeil,
++                 ApplyUnderwaterShared, RenderUnderwaterFoam, ApplyUnderwaterScenery, MeasureSolarCoverage, ApplyCelestialGlare, ApplyCelestialVeil,
 +                 BakeShipWakes, AdvanceRippleGrid, RainRingVertices, RasterRainRings, ApplyPuddles, ApplyTideglassFxaa,
 +                 RasterSeabedVertices, RasterSeabed, PrepareSeabedField, BuildSurfaceDetail,
 +                 BuildRefractionScene, PullRefractionScene, PushRefractionScene, RenderWaterVisibility,
@@ -14908,6 +14908,7 @@ index 0000000..d1d83a4
 +    GxEffects::Format sceneFormat = GxEffects::Format::BGRA8;
 +    GxEffects::Texture* scene = nullptr;
 +    GxEffects::Texture* depth = nullptr;
++    GxEffects::Texture* solarCoverage = nullptr;
 +    GxEffects::Texture* nameDepth = nullptr;
 +    bool nameMaskReady = false;
 +    bool receiverStencil = false;
@@ -15155,7 +15156,7 @@ index 0000000..d1d83a4
 +    const auto generation = GxEffects::DeviceGeneration();
 +    const auto format = device->TargetColorFormat();
 +    if (state.generation != generation || state.width != width || state.height != height || state.sceneFormat != format) {
-+        for (auto* texture : {state.scene, state.depth, state.nameDepth, state.raw, state.probeCoefficients, state.directionalVisibility, state.atmosphere.prefix,
++        for (auto* texture : {state.scene, state.depth, state.solarCoverage, state.nameDepth, state.raw, state.probeCoefficients, state.directionalVisibility, state.atmosphere.prefix,
 +                             state.atmosphere.injected, state.atmosphere.history, state.filtered, state.normal, state.materialNormals, state.inspection,
 +                             state.underwaterScene, state.underwaterDepth, state.underwaterFoam, state.lensParticles, state.frostArt,
 +                             state.snowArt, state.sandArt, state.magma.halo, state.magma.haloColours,
@@ -15168,7 +15169,7 @@ index 0000000..d1d83a4
 +        for (auto* texture : state.airSky.memory) device->Destroy(texture);
 +        state.airSky = {};
 +#endif
-+        state.scene = state.depth = state.nameDepth = state.raw = state.filtered = state.normal = nullptr;
++        state.scene = state.depth = state.solarCoverage = state.nameDepth = state.raw = state.filtered = state.normal = nullptr;
 +        state.probeCoefficients = nullptr;
 +        state.directionalVisibility = nullptr;
 +        state.atmosphere = {};
@@ -19444,6 +19445,23 @@ index 0000000..d1d83a4
 +        pass.textures[0].texture = state.depth;
 +        pass.textures[1] = {nullptr, texture, true, false, true};
 +        pass.textures[2].texture = regs[1][3] > 0.5f ? state.liquid.mask : nullptr;
++        if (!body) {
++            bool ready = false;
++            if (framePalette.glowStrength[body] > 0 && NorthlightCelestialGlow::solarTaps(disc, camera[2], camera[1], regs)) {
++                if (!state.solarCoverage)
++                    state.solarCoverage = device->CreateTexture(1, 1, GxEffects::Format::R32F, true);
++                GxEffects::Pass sample;
++                sample.program = Program(*device, MeasureSolarCoverage);
++                sample.target = state.solarCoverage;
++                sample.textures[0].texture = state.depth;
++                sample.textures[2] = pass.textures[2];
++                sample.constants = regs;
++                sample.constantRows = 47;
++                ready = sample.target && sample.program && device->Draw(sample);
++                if (ready) pass.textures[3].texture = state.solarCoverage;
++            }
++            NorthlightCelestialGlow::solarCoverage(regs, ready);
++        }
 +        pass.constants = regs;
 +        pass.constantRows = 50;
 +        pass.writeMask = 0x7;

@@ -40,14 +40,15 @@ int main(int argc,char** argv){
         c[6][0]=cs;c[6][2]=sn;c[6][3]=radius;c[7][1]=1;c[8][0]=-sn;c[8][2]=cs;
         c[9][0]=c[9][1]=c[9][2]=c[9][3]=1;c[10][1]=.2f;c[10][2]=1000;c[10][3]=1;
         c[11][0]=.9999219f;c[11][1]=1;c[11][2]=1.5f/16777215;c[11][3]=1;
-        c[12][0]=1.1f;c[12][1]=20;c[12][3]=1; // no compact core in either late pass
+        c[12][0]=1.1f;c[12][1]=20; // no compact core in either late pass
+        NorthlightCelestialGlow::solarCoverage(c,true);
         c[47][0]=.8f;c[47][1]=.5f;c[47][2]=.2f;c[47][3]=.9f;c[48][0]=c[48][1]=c[48][2]=1;c[48][3]=wrap;
         auto repaired=capture(veil,c);c[48][3]=oldWrap;auto before=capture(oldVeil,c);c[48][3]=wrap;
         auto clearSky=capture(sky,c);
         for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
             const bool geometry=x>=40&&x<88&&y>=24&&y<104;
             const float vx=(float(x)/N*2-1)/5,vy=(1-float(y)/N*2)/5,r=std::sqrt(vx*vx+vy*vy)/radius;
-            const float optical=NorthlightCelestialGlow::sunProfile(r,.9f,0);
+            const float optical=disc*NorthlightCelestialGlow::sunProfile(r,.9f,0);
             for(unsigned k=0;k<3;++k){
                 const float color[]={.8f,.5f,.2f};const float expected=geometry?1-std::exp(-optical*color[k]):0;
                 const float got=repaired[(y*N+x)*4+k];const double error=std::fabs(got-expected);maxError=std::max(maxError,error);
@@ -62,7 +63,7 @@ int main(int argc,char** argv){
         }
         dep->Release();source->Release();surround->Release();++cases;
     }
-    if(!(restoredPixels>10000&&newSky>0&&hotPeak>diffusePeak+.3))++failures;
+    if(!(restoredPixels>10000&&newSky==0&&hotPeak>diffusePeak+.3))++failures;
     std::printf("diffuse bloom GPU cases=%u pixels=%u restoredAcrossSilhouette=%u coreBlockedPixels=%u skyAroundHiddenDisc=%.4f hotPeak=%.4f diffusePeak=%.4f maxError=%.9g failures=%u\n",cases,cases*N*N,restoredPixels,coreRejected,newSky,hotPeak,diffusePeak,maxError,failures);
     for(unsigned s=0;s<6;++s)d->SetTexture(s,nullptr);d->SetPixelShader(nullptr);white->Release();oldVeil->Release();hotVeil->Release();veil->Release();sky->Release();target->Release();staging->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);return failures?1:0;
 }

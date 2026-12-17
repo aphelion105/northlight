@@ -16,6 +16,7 @@ for y in range(size):
         pixels.extend((190,190,190,255 if radius<.9 else 0))
 moon.write_bytes(struct.pack('<4I',0x31544346,1,size,size)+pixels)
 cases=[('sky_layer_capture_gpu.cpp',[]),
+       ('glare_wall_gpu.cpp',[]),
        ('celestial_occlusion_gpu.cpp',['sky-before-CelestialDiscPS.bin','sky-before-CelestialVeilPS.bin']),
        ('celestial_cloud_order_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
        ('celestial_sky_restore_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
@@ -27,4 +28,4 @@ for source,arguments in cases:
                     '-Wno-return-type',*fp.include_flags(),str(fp.TESTS/source),'-luser32','-o',str(exe)])
     args=[str(argument if isinstance(argument,Path) else baseline/argument) for argument in arguments]
     subprocess.run([str(exe),backend,*args],cwd=out,check=True,timeout=90)
-print('PASS six celestial production-shader and layer-capture replay families')
+print('PASS seven celestial production-shader and layer-capture replay families')
