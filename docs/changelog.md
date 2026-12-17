@@ -2,9 +2,18 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 16 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) reduces repeated work in crowded scenes, keeps shop-sign shadows visible beyond the edge of the screen and fixes a DXVK 3.2 bug that could give one lamp another lamp’s shadow. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418). The original release date and Tideglass version are unchanged.
+The [water update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) keeps translucent effects visible against water and fades reflections as scenery disappears into fog. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`22329db4`](https://github.com/aphelion105/northlight/commit/22329db4fe17fb3e9d0e61af304e643f2f3dfbba). The original release date and Tideglass version are unchanged.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Water and reflections
+
+[All 17 commits since the December 16 packages](https://github.com/aphelion105/northlight/compare/c323c68e0de9d7a73d9229199da7f6243a020418...22329db4fe17fb3e9d0e61af304e643f2f3dfbba) · [Rendering changes and stress tests](https://github.com/aphelion105/northlight/pull/88)
+
+* Tideglass preserves spell shields, loot sparkles, fishing pool rings and translucent model details such as siren fins when water is behind them.
+* Scenery reflections fade with the game’s fog. Fully obscured hills no longer leave a solid outline across the water. Clear views keep their long reflections.
+* The Vulkan layer recognises `WowClient64-v0.9.0-dda4e629`. Tideglass on this layer still requires the [experimental switch](x64-vulkan-layer.md). The stress tests ran with all experimental families enabled.
+* The renderers share the fog visibility calculation. D3D11 and the Vulkan layer also share screen-space reflection tracing, and D3D9 and the Vulkan layer use the same rules to recognise foreground blends.
 
 ### Package refresh (2026-12-16)
 

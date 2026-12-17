@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The December 16 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The water update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`22329db4`](https://github.com/aphelion105/northlight/commit/22329db4fe17fb3e9d0e61af304e643f2f3dfbba). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,472 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,489 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,472 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,489 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 c323c68e0de9d7a73d9229199da7f6243a020418
+git diff 6d69aef57f87516dca806f4459b865f21861e611 22329db4fe17fb3e9d0e61af304e643f2f3dfbba
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418) | 1,472 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`22329db4`](https://github.com/aphelion105/northlight/commit/22329db4fe17fb3e9d0e61af304e643f2f3dfbba) | 1,489 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,23 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [22329db4](https://github.com/aphelion105/northlight/commit/22329db4fe17fb3e9d0e61af304e643f2f3dfbba) Merge pull request #88 from aphelion105/codex/water-foreground-fog
+- [0afcb981](https://github.com/aphelion105/northlight/commit/0afcb9815ed5950b413b22a70f9c2cdf8ab38c29) Merge remote-tracking branch 'fork/main' into codex/water-foreground-fog
+- [4583cedc](https://github.com/aphelion105/northlight/commit/4583cedc4f2560179ea552b26516a4581e0f12ee) Drive Vulkan Horizon Haze, NightBrightness and twilight fill from SkyFrame
+- [6e531256](https://github.com/aphelion105/northlight/commit/6e531256aed0eb8a5a0d0076547963258339a795) Define stencil states used by the water mask mirror fixture
+- [00526216](https://github.com/aphelion105/northlight/commit/00526216ed61adc36994974a5cb868b47ca0172b) Share water reflection tracing, fog ranges and foreground blend rules across renderers
+- [5b3f798a](https://github.com/aphelion105/northlight/commit/5b3f798a880c353189d76e45b90c13b86bf09ec3) Merge remote-tracking branch 'fork/main' into codex/water-foreground-fog
+- [0e3e27b1](https://github.com/aphelion105/northlight/commit/0e3e27b1732f12d16fa0ddb71b342fd927cee555) Run Vulkan Regional Appearance LUT grading on every world frame
+- [65467311](https://github.com/aphelion105/northlight/commit/65467311b7d15894aa000f9cf233f48a420d28f1) Fixed test failing on CI due to needing win32
+- [6e40cd41](https://github.com/aphelion105/northlight/commit/6e40cd41558273937abf26d01cdbaa9c76acc3f7) Wire Sky celestial profile keys, live reloads and per-frame SkyFrame
+- [13d03059](https://github.com/aphelion105/northlight/commit/13d030599b1771c7ac96123e07077be65d10460d) Added new sky PLAN and updated vulkan layer info
+- [5c81c8fe](https://github.com/aphelion105/northlight/commit/5c81c8fe4666d8154375b8f628459a5246105d80) Complete screen effect plan steps 11/12
+- [a6c79b63](https://github.com/aphelion105/northlight/commit/a6c79b63ab3804e8278bbe81ea4a4d71f25c1b1f) Fixed d3d11 build failure relating to reshade
+- [1c1184b1](https://github.com/aphelion105/northlight/commit/1c1184b13481004af0730f6c14bca39b90688fd5) Completed steps 8-10 of vulkan-layer-d3d9-parity.screen-weather.PLAN
+- [6b446540](https://github.com/aphelion105/northlight/commit/6b4465400ae5bb95c3e13be62e45087cb603bdb6) Updated agents.md and related files, move content into .agents folder
+- [313d774c](https://github.com/aphelion105/northlight/commit/313d774c0e8611566c78e5290b9983c40a672280) Added vulkan support for WowClient64-v0.9.0-dda4e629
+- [124a4a0b](https://github.com/aphelion105/northlight/commit/124a4a0b3884d5cd5543054e7a33a5a98ea7f625) Preserve native foreground effects over water and fade fogged reflections across backends
+- [2c00a52b](https://github.com/aphelion105/northlight/commit/2c00a52b0c71bb295821589e657a7dc2eef824ba) Refresh 0.4.1 for crowded cities, persistent sign shadows and DXVK 3.2
 - [c323c68e](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418) Merge pull request #87 from aphelion105/codex/dalaran-crowd128
 - [1de7db9f](https://github.com/aphelion105/northlight/commit/1de7db9fbbc64c4fa425f570e38c714385d01bb4) Verify replay state restoration across both directional submission paths
 - [c25688e5](https://github.com/aphelion105/northlight/commit/c25688e5b2a4fe242a12aeb767b6600583ebd1a9) Prevent stale point-shadow faces across DXVK 3.2 cache restores
