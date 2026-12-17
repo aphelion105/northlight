@@ -116,6 +116,7 @@ struct Mask {
 struct State {
     std::unordered_map<VkShaderModule,uint64_t> shaders;
     std::unordered_map<VkPipelineLayout,Layout> layouts;
+    std::vector<VkPipelineLayout> retiredLayouts;
     std::unordered_map<VkPipeline,Variant> variants;
     VkShaderModule fragment{},repairedFragment{};
     std::mutex pipelineLock;

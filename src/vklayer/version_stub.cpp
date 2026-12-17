@@ -71,7 +71,7 @@ __asm__(".section .drectve\n" VERSION_EXPORTS(EXPORT) ".text\n");
 namespace {
 
 // Appends item to the environment list name, separated by sep, unless it is already there.
-void appendEnv(const wchar_t* name,const wchar_t* item,wchar_t sep){
+void appendEnv(const wchar_t* name,const wchar_t* item,wchar_t sep,bool caseInsensitive=true){
     wchar_t value[4096]={};
     const DWORD n=GetEnvironmentVariableW(name,value,4096);
     if(n>=4096-std::wcslen(item)-2)return;   // too long to extend safely; leave it alone
@@ -79,7 +79,8 @@ void appendEnv(const wchar_t* name,const wchar_t* item,wchar_t sep){
         for(const wchar_t* at=value;*at;){
             const wchar_t* end=std::wcschr(at,sep);
             const size_t len=end?size_t(end-at):std::wcslen(at);
-            if(len==std::wcslen(item)&&!_wcsnicmp(at,item,len))return;
+            const bool equal=len==std::wcslen(item)&&(caseInsensitive?!_wcsnicmp(at,item,len):!std::wcsncmp(at,item,len));
+            if(equal)return;
             if(!end)break;
             at=end+1;
         }
@@ -101,9 +102,9 @@ void enableLayer(HMODULE self){
     wchar_t manifest[MAX_PATH*2+32];
     std::wcscpy(manifest,dir);std::wcscat(manifest,L"\\VkLayer_northlight.json");
     if(GetFileAttributesW(manifest)==INVALID_FILE_ATTRIBUTES)return;
-    appendEnv(L"VK_ADD_LAYER_PATH",dir,L';');
-    appendEnv(L"VK_LOADER_LAYERS_ENABLE",L"VK_LAYER_NORTHLIGHT",L',');
-    appendEnv(L"VK_INSTANCE_LAYERS",L"VK_LAYER_NORTHLIGHT",L';');
+    appendEnv(L"VK_ADD_LAYER_PATH",dir,L';',true);
+    appendEnv(L"VK_LOADER_LAYERS_ENABLE",L"VK_LAYER_NORTHLIGHT",L',',true);
+    appendEnv(L"VK_INSTANCE_LAYERS",L"VK_LAYER_NORTHLIGHT",L';',false);
 }
 
 }  // namespace

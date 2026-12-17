@@ -39,6 +39,8 @@ bool pointCubesCreate(Device* dev,unsigned slots){
     // LocalShadowPS declares LocalAlpha (s0); it is read only by alpha-tested casters, which the layer does not draw (LocalMaterial.w < 0).
     if(!image(c.alpha,c.alphaMemory,VK_FORMAT_R8_UNORM,1,1,0,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
        !view(c.alphaView,c.alpha,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_R8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,0,1))return false;
+    VkEventCreateInfo ev{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    if(dev->CreateEvent(device,&ev,nullptr,&c.alphaUploaded)!=VK_SUCCESS)return false;
 
     // One subpass: the face (cleared to 1, left readable) and the shared depth (cleared, discarded).
     const VkAttachmentDescription attachments[2]={
@@ -143,7 +145,7 @@ bool pointCubesEnsure(Device* dev,unsigned slots){
     auto& c=dev->pointCubes;
     if(c.tried)return c.ok;
     c.tried=true;
-    c.ok=slots&&slots<=nlvk::PointShadowCubes::MaxSlots&&hostInit(dev)&&pointCubesCreate(dev,slots);
+    c.ok=slots&&slots<=nlvk::PointShadowCubes::MaxSlots&&dev->staticSunFormat&&dev->depth32Format&&hostInit(dev)&&pointCubesCreate(dev,slots);
     c.geometry=std::make_shared<nlvk::PointCasterGeometry>();
     if(!c.ok)logf("POINTSHADOW unavailable: cube image, render pass or pipeline could not be created (slots=%u)",slots);
     else logf("POINTSHADOW cubes ready slots=%u size=%u",slots,nlvk::PointShadowCubes::Size);
@@ -215,13 +217,20 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     // Face passes. Constants first (CmdUpdateBuffer is not allowed inside a render pass), then one pass per face.
     if(!work.empty()){
         HostStage timing(dev,cb,"point shadow faces");
-        if(!c.alphaReady){
-            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=c.alpha;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-            dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
-            c.alphaReady=true;
+        if(!c.alphaResident){
+            if(c.alphaUploaded&&dev->GetEventStatus(dev->handle,c.alphaUploaded)==VK_EVENT_SET)c.alphaResident=true;
+            else{
+                VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=c.alpha;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+                dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+                if(c.alphaUploaded)dev->CmdSetEvent(cb,c.alphaUploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+            }
         }
+        VkMemoryBarrier beforeUpdate{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        beforeUpdate.srcAccessMask=VK_ACCESS_UNIFORM_READ_BIT;beforeUpdate.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&beforeUpdate,0,nullptr,0,nullptr);
         for(const auto& item:work){
             const auto& light=lamps.sources[picks[item.slot].index];
             const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);

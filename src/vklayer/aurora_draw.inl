@@ -26,15 +26,11 @@ void auroraLayout(Device* dev,VkPipelineLayout layout,const VkPipelineLayoutCrea
 }
 
 void auroraForgetLayout(Device* dev,VkPipelineLayout layout){
-    VkPipelineLayout repaired{};
-    {
-        std::lock_guard<std::mutex> guard(objectLock);
-        const auto found=dev->aurora.layouts.find(layout);
-        if(found==dev->aurora.layouts.end())return;
-        repaired=found->second.repaired;
-        dev->aurora.layouts.erase(found);
-    }
-    if(repaired)dev->DestroyPipelineLayout(dev->handle,repaired,nullptr);
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto found=dev->aurora.layouts.find(layout);
+    if(found==dev->aurora.layouts.end())return;
+    if(found->second.repaired)dev->aurora.retiredLayouts.push_back(found->second.repaired);
+    dev->aurora.layouts.erase(found);
 }
 
 void auroraPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info){

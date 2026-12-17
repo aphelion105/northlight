@@ -37,7 +37,8 @@ struct PointShadowCubes {
     VkBuffer constants=VK_NULL_HANDLE;                  // per face: the face matrix (vertex binding 18) and LocalMaterial/LocalSphere (binding 16)
     VkDeviceMemory constantsMemory=VK_NULL_HANDLE;
     VkPipeline pipeline=VK_NULL_HANDLE;
-    bool alphaReady=false;
+    VkEvent alphaUploaded=VK_NULL_HANDLE;
+    bool alphaResident=false;
 
     // The static casters of each slot (the layer's caster mirror, cropped to the light's range) and its refresh state.
     struct Slot {

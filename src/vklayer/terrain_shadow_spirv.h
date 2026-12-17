@@ -36,7 +36,7 @@ inline bool idOperands(const uint32_t* i,unsigned& first,unsigned& last){
         case op::FNegate:case op::FAdd:case op::FSub:case op::FMul:case op::FDiv:case op::FRem:case op::FMod:
         case op::VectorTimesScalar:case op::Select:case op::CompositeConstruct:return true;
         case op::ExtInst:first=5;return true;
-        case op::Store:first=2;return true;
+        case op::Store:first=2;last=3;return true;
         case op::CompositeExtract:last=4;return true;
         case op::CompositeInsert:last=5;return true;
         default:break;
@@ -89,7 +89,7 @@ inline Result rewrite(const Module& m){
     for(size_t i=0;i<candidates[0].at&&definition==m.instructions.size();++i){
         const auto* in=m.instructions[i];
         if(opcode(in)==op::Function)inBody=true;
-        else if(inBody&&length(in)>=3&&opcode(in)!=op::Store&&in[2]==shadow)definition=i;
+        else if(inBody&&length(in)>=3&&opcode(in)!=op::Store&&in[1]==type&&in[2]==shadow)definition=i;
     }
     if(definition==m.instructions.size()){result.status=Status::Unsafe;return result;}
 

@@ -101,7 +101,8 @@ proxy, through the same settings service, and no longer from `debug.ini` or
   the session (`NORTHLIGHT Vulkan layer effects ON|OFF` in the log).
   Ctrl+Shift+F12 cycles the layer debug view. Ctrl+Shift+F9 still requests a
   capture. The panel is drawn just before present, on 8-bit UNORM and sRGB
-  swapchains; float (scRGB) swapchains get no panel.
+  swapchains (`B8G8R8A8` or `R8G8B8A8` with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`);
+  float (scRGB) and other colour-space swapchains get no panel.
 - **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
   controller. At level 3 the atmosphere volume marches 40 steps instead of 48.
   Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
@@ -612,10 +613,12 @@ When using the repository script with an extracted player ZIP, point
 The client imports `VERSION.dll` statically, and `version.dll` is not a
 KnownDLL, so the copy in the client folder loads before the client's code
 runs. In `DllMain` the stub appends `<its folder>\northlight` to
-`VK_ADD_LAYER_PATH` and `VK_LAYER_NORTHLIGHT` to `VK_LOADER_LAYERS_ENABLE` and
-`VK_INSTANCE_LAYERS`. The client loads `vulkan-1.dll` later, so the loader sees
-them. The stub hooks nothing, and does nothing when the layer's manifest is
-missing or `NORTHLIGHT_DISABLE=1` is set.
+`VK_ADD_LAYER_PATH` and `VK_LAYER_NORTHLIGHT` to `VK_LOADER_LAYERS_ENABLE`
+(Vulkan Loader 1.3.234+) and `VK_INSTANCE_LAYERS` (older loaders). The client
+loads `vulkan-1.dll` later, so the loader sees them. Note that the Vulkan loader
+ignores `VK_ADD_LAYER_PATH` when the application runs with elevated
+(administrator) privileges. The stub hooks nothing, and does nothing when the
+layer's manifest is missing or `NORTHLIGHT_DISABLE=1` is set.
 
 Each of the 17 system `version.dll` exports is an assembly trampoline. The
 first call loads the system DLL by its full path (not in `DllMain`, which runs
@@ -672,12 +675,12 @@ converts it is about 15 lines of PowerShell.
 | Section | Contents |
 | --- | --- |
 | logging | `logf`, `fmt`, the log beside the DLL |
-| dispatch | `Instance`, `Device`; `NL_DEVICE_FUNCS` (intercepted) and `NL_DEVICE_EXTRA` (called but not intercepted) X-macros; `instanceOf`/`deviceOf` by dispatch key |
+| dispatch | `Instance`, `Device` (including `VK_LOADER_DATA_CALLBACK` for layer-owned command buffers); `NL_DEVICE_FUNCS` (intercepted) and `NL_DEVICE_EXTRA` (called but not intercepted) X-macros; `instanceOf`/`deviceOf` by dispatch key |
 | tracked objects | Shader labels from `VulkanShaders/manifest.txt`, memories, buffers, descriptor-set bindings, render-pass shapes (`PassShape`), image views (`ViewInfo`), framebuffers |
 | capture | `PendingRead`, `Recording`, deferred reads at submit, per-draw record decoding |
 | instance, device | Creation hooks; memory properties for allocation |
 | shaders, pipelines, passes | Module labelling, pipeline naming, render-pass and framebuffer tracking |
-| memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
+| memory and descriptors | Allocate, free, map and unmap (including `*2`/`KHR` aliases); buffer creation, destruction and binding (`BindBufferMemory*`); descriptor writes and update templates |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2, and mode 4 (the world grid, `world_grid.frag`) |
 | frame state | `updateFrameState`, once per world pass: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads are in `frame_state.h` |
@@ -685,11 +688,11 @@ converts it is about 15 lines of PowerShell.
 | draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
 | mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
 | effect host | `effect_host.inl`, included after the marker pass: `hostOpen`, `hostTarget`, `hostDraw`, `hostSceneCopy`, `hostDepthBarrier`, the timer and `hostForget` (see "Effect host") |
-| freeing per-target objects | The `DestroyImageView`, `DestroyImage` and `DestroyFramebuffer` hooks, which call `hostForget` |
+| freeing per-target objects | `DestroyImageView` and `DestroyImage` (which call `hostForget`) and `DestroyFramebuffer` (which drops tracked framebuffers and learned world-pass pairs) |
 | contact AO | Mode 3: settings (`debug.ini` lines, the fallback projection and `aoRows` are in `vklayer_logic.h`), `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
-| proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
+| proc lookup | `CreateWin32SurfaceKHR`, `DestroySurfaceKHR`, `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
 
 `src/vklayer/version_stub.cpp` is the loader stub (see "Player package").
 `src/vklayer/frame_state.h` holds `FrameState` and `readWorld` (see "World
@@ -739,7 +742,7 @@ Shaders:
    them for the commands that follow.
 3. The mode's pass looks up the pass shape and framebuffer views. That yields the
    colour view and image (B8G8R8A8, final layout 5 =
-   `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D32S8, final layout
+   `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D24S8, final layout
    3 = `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`).
 4. It moves depth to `DEPTH_STENCIL_READ_ONLY_OPTIMAL` and records its own
    render passes through the effect host. A pass into the world colour uses
@@ -779,10 +782,11 @@ it.
   `vkCmdUpdateBuffer`, between barriers, so no frame in flight sees another
   frame's rows.
 - **Per world framebuffer** (`HostFrame`, keyed by the colour view, depth
-  view, depth image and size): the sampled depth view, named targets
-  (`hostTarget`: `ao raw`, `ao filtered`, the masks, `scene`), framebuffers
-  and descriptor sets. `hostForget` frees them when the client destroys the
-  view or image.
+  view, depth image, size and owning command buffer): the sampled depth view,
+  named targets (`hostTarget`: `ao raw`, `ao filtered`, the masks, `scene`),
+  framebuffers and descriptor sets. `hostForget` frees them when the client
+  destroys the view or image, or resets/frees that owning command buffer or its
+  pool.
 - **Scene copy.** `hostSceneCopy` draws the world colour into the frame's
   `scene` target, for passes that read the scene while they write the world
   colour. `debug=8` checks it: AO runs, then the copy taken before it is put
@@ -935,10 +939,17 @@ Checked in game on 30 November 2026, flying high over hazy forest:
 
 Measured on the 26 November build, RTX 3080, 2560×1440.
 
-**Instance and device.** Vulkan is loaded at run time (`LoadLibrary` of
-`vulkan-1.dll`). The instance is Vulkan 1.2; the device is 1.4, with dynamic
-rendering, `push_descriptor`, `draw_indirect_count`, `maintenance5`,
-`host_image_copy` and external memory. One graphics queue carries the frame.
+**Instance and device.** Vulkan is loaded at run time via
+`LoadLibraryExA("vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)`, so a
+drop-in `vulkan-1.dll` beside the executable is ignored. The client creates a
+Vulkan 1.2 instance (the RTX 3080 physical device reports API 1.4) and uses
+classic `VkRenderPass` with `draw_indirect_count` and external memory; extra
+extensions seen in early captures (such as `dynamic_rendering`, `maintenance5`
+or `host_image_copy`) came from implicit layers such as ReShade rather than the
+client itself. One graphics queue carries the render passes; the client may also
+create separate present, dedicated transfer (`gxVkTransferQueue`) and compute
+(`gxHiZCulling`) queues ([client reference](x64-client-renderer-reference.md)
+3.5).
 
 **Frame order (in world).**
 
@@ -1031,9 +1042,11 @@ constants are not D3D9 registers:
 manifest by an FNV hash of their content. The manifest keys them by the MD5 of
 the DX9 bytecode, so pipelines are named like `Terrain:13 | Terrain3:40`.
 
-**Memory mapping.** The client maps with `VK_WHOLE_SIZE`. A reader must bound
-by the allocation size (`Memory::allocation`), not the map size, and must drop
-freed memory (`FreeMemory` hook).
+**Memory mapping.** The client maps with `VK_WHOLE_SIZE`. Per the Vulkan
+specification, `VK_WHOLE_SIZE` covers `allocationSize - mapOffset` (computed by
+`nlvk::mappedBytes`), not the literal sentinel value. Readers must also clear
+mappings on `UnmapMemory`/`UnmapMemory2(KHR)`, drop them on `FreeMemory`, and
+track `MapMemory2(KHR)`.
 
 ## Draw classes
 
@@ -1129,24 +1142,36 @@ family that gets no class.
   black fog colour, some blended models grey, and the sky dome a flat
   (switched-off) ramp. Reading the fog from any model draw made it flicker
   between on and off. Depth-writing models carry the real fog.
-- **The AO snapshot buffer** is replaced when the world size changes and the
-  old one is not freed. It is a diagnostic only.
-- **Vulkan rules D3D9/D3D11 hides:**
+- **The AO snapshot buffer** is a diagnostic-only host-visible staging buffer
+  freed via `freeShot` when the world size changes (after the previous shot has
+  retired) and on device destruction.
+- **Vulkan rules D3D9/D3D11 hides** (see
+  [Vulkan layer rules](../.agents/docs/vulkan-layer-rules.md) for the full
+  checklist):
   - `VK_NO_PROTOTYPES`: load physical-device calls via `nextI`. Enabling a
-    feature in `CreateDevice` when `pNext` holds `VkPhysicalDeviceFeatures2`
-    must clone that node with `pEnabledFeatures = NULL`
-    (`VUID-VkDeviceCreateInfo-pNext-00373`).
-  - `independentBlend` is off: all `pAttachments` must match
-    (`VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605`). Skip an
-    MRT slot via `VK_ATTACHMENT_UNUSED` in the subpass (keeping identical
-    `pAttachments`), not `colorWriteMask = 0`.
-  - `HostPass` uses `vkCmdUpdateBuffer` (illegal in-pass,
-    `VUID-vkCmdUpdateBuffer-renderpass`), and `updateFrameState` runs in
-    `passEnded` after secondaries finish — inject passes post-world-pass, never
-    inline in a client draw.
-  - Staging readbacks polled via `vkGetEventStatus` require a
-    `TRANSFER_WRITE -> HOST_READ` barrier (`TRANSFER_BIT -> HOST_BIT`) before
-    `CmdSetEvent(..., VK_PIPELINE_STAGE_TRANSFER_BIT)` (`aurora_capture.inl`).
+    feature in `CreateDevice` when `pNext` includes `VkPhysicalDeviceFeatures2`
+    must clone that node (and any preceding `VkLayerDeviceCreateInfo` nodes)
+    with `pEnabledFeatures = NULL` (`VUID-VkDeviceCreateInfo-pNext-00373`).
+  - `CreateDevice` enables `independentBlend` when the physical device supports
+    it (`dev->independentBlend`). When `independentBlend` is off or unsupported,
+    all `pAttachments` must be identical
+    (`VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605`): skip an MRT
+    slot via `VK_ATTACHMENT_UNUSED` in the subpass (keeping identical
+    `pAttachments`), not a differing `colorWriteMask = 0`.
+  - `HostPass` uses `vkCmdUpdateBuffer` (illegal inside a render pass,
+    `VUID-vkCmdUpdateBuffer-renderpass`, and limited to 4-byte-aligned ranges up
+    to 65,536 bytes), and `updateFrameState` runs in `passEnded` after
+    secondaries finish — inject passes post-world-pass, never inline in a client
+    draw.
+  - Spec-compliant GPU-to-host readbacks require a `TRANSFER_WRITE -> HOST_READ`
+    barrier (`TRANSFER_BIT -> HOST_BIT`) followed by a `VkFence` signaled on
+    `vkQueueSubmit` and waited/polled via `vkWaitForFences`/`vkGetFenceStatus`
+    (plus `vkInvalidateMappedMemoryRanges` if the memory lacks
+    `VK_MEMORY_PROPERTY_HOST_COHERENT_BIT`). `vkCmdSetEvent` forbids
+    `VK_PIPELINE_STAGE_HOST_BIT` (`VUID-vkCmdSetEvent-stageMask-01149`), and
+    `vkGetEventStatus` does not establish a host execution or memory dependency;
+    `aurora_capture.inl`'s opt-in event poll is a non-strict diagnostic
+    exception, not a pattern to reuse.
 - **Layer host and hook boundaries:**
   - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
     before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from

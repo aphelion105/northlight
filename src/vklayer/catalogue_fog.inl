@@ -58,7 +58,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     const HostTarget* scatter;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        scatter=hostTarget(dev,frame,"catalogue fog scatter",width/2,height/2,VK_FORMAT_R16G16B16A16_SFLOAT);
+        scatter=hostTarget(dev,frame,"catalogue fog scatter",std::max(1u,width/2),std::max(1u,height/2),VK_FORMAT_R16G16B16A16_SFLOAT);
     }
     if(!scatter)return false;
     HostPass pass;

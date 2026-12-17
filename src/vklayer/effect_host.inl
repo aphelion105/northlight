@@ -188,6 +188,13 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=count;
     const VkPipelineColorBlendAttachmentState blends[3]={p.blend,p.moreBlend[0],p.moreBlend[1]};cbs.pAttachments=blends;
+    if(count>1&&!dev->independentBlend){
+        for(uint32_t i=1;i<count;++i)
+            if(std::memcmp(&blends[i],&blends[0],sizeof blends[0])!=0){
+                logf("EFFECTHOST %s: MRT blend requires independentBlend",p.name);
+                return VK_NULL_HANDLE;
+            }
+    }
     VkDynamicState dyn[4]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,VK_DYNAMIC_STATE_STENCIL_REFERENCE};
     VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=p.stencil.on?4u:2u;ds.pDynamicStates=dyn;
     // The stencil test of a receiver-marks pass: EQUAL against the dynamic reference and compare mask, nothing written, no depth test.
@@ -273,6 +280,12 @@ HostFrame* hostFrame(Device* dev,const HostWorld& world){
          hid(world.key.color),hid(world.key.depthImage),world.key.w,world.key.h,int(world.colorFormat),int(world.colorLayout),
          int(world.depthFormat),int(world.depthLayout),int(r.ok));
     return r.ok?&r:nullptr;
+}
+
+// A named target of the frame, only if it already exists (never creates an uninitialized image). Under hostLock.
+const HostTarget* hostExistingTarget(const HostFrame& f,const char* name,uint32_t w,uint32_t h,VkFormat format){
+    for(const auto& t:f.targets)if(!strcmp(t.first,name))return t.second.view&&t.second.w==w&&t.second.h==h&&t.second.format==format?&t.second:nullptr;
+    return nullptr;
 }
 
 // A named target of the frame, made on first use (name: a string literal, compared by content). Under hostLock.
@@ -616,9 +629,15 @@ void hostDepthBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,bool toR
         b.oldLayout=w.depthLayout;b.newLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         dev->CmdPipelineBarrier(cb,tests,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|tests,0,0,nullptr,0,nullptr,1,&b);
     }else{
-        b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        const bool attachmentOnly=w.depthLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        const bool readOnly=w.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||w.depthLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        b.dstAccessMask=(readOnly?VkAccessFlags(0):VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)|
+                        (attachmentOnly?VkAccessFlags(0):VK_ACCESS_SHADER_READ_BIT);
+        const VkPipelineStageFlags dstStages=(readOnly?VkPipelineStageFlags(0):tests)|
+                                             (attachmentOnly?VkPipelineStageFlags(0):VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
         b.oldLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;b.newLayout=w.depthLayout;
-        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|tests,tests,0,0,nullptr,0,nullptr,1,&b);
+        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|tests,dstStages?dstStages:tests,0,0,nullptr,0,nullptr,1,&b);
     }
 }
 
@@ -861,6 +880,8 @@ void hostDeviceGone(Device* dev){
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
     for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
+    for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);
+    host.lightHistory.retired.clear();
     host.magmaPatterns.reset();
     probeGiFree(dev);
     {
@@ -872,6 +893,7 @@ void hostDeviceGone(Device* dev){
         for(auto view:cubes.cubeViews)if(view)dev->DestroyImageView(vk,view,nullptr);
         if(cubes.depthView)dev->DestroyImageView(vk,cubes.depthView,nullptr);
         if(cubes.alphaView)dev->DestroyImageView(vk,cubes.alphaView,nullptr);
+        if(cubes.alphaUploaded)dev->DestroyEvent(vk,cubes.alphaUploaded,nullptr);
         for(auto image:{cubes.colour,cubes.depth,cubes.alpha})if(image)dev->DestroyImage(vk,image,nullptr);
         for(auto memory:{cubes.colourMemory,cubes.depthMemory,cubes.alphaMemory,cubes.constantsMemory})if(memory)dev->FreeMemory(vk,memory,nullptr);
         if(cubes.constants)dev->DestroyBuffer(vk,cubes.constants,nullptr);
@@ -881,6 +903,7 @@ void hostDeviceGone(Device* dev){
         if(cubes.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.setLayout,nullptr);
         if(cubes.sampler)dev->DestroySampler(vk,cubes.sampler,nullptr);
         if(cubes.pass)dev->DestroyRenderPass(vk,cubes.pass,nullptr);
+        cubes.alphaUploaded=VK_NULL_HANDLE;cubes.alphaResident=false;
         cubes.tried=false;cubes.ok=false;
     }
     host.staticMirror.active.reset();
@@ -901,6 +924,7 @@ void hostDeviceGone(Device* dev){
         dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
         if(entry.second.projected)dev->DestroyPipeline(device,entry.second.projected,nullptr);
     }
+    for(const auto& entry:dev->nameMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.stencilPasses)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);

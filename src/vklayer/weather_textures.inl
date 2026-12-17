@@ -22,6 +22,10 @@ void weatherImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info
     w.width=std::max(1u,info.extent.width>>level);w.height=std::max(1u,info.extent.height>>level);
     images[image]=w;
 }
+void weatherImageGone(Device* dev,VkImage image){
+    std::lock_guard<std::mutex> g(objectLock);
+    dev->weatherLens.textures.images.erase(image);
+}
 
 // CmdCopyBufferToImage hook: hashes the staged bytes of the picked mip. An unreadable upload leaves the image untagged.
 void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions){

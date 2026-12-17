@@ -19,6 +19,9 @@ void auroraFreeDevice(Device* dev){
     }
     for(auto& layout:dev->aurora.layouts)
         if(layout.second.repaired)dev->DestroyPipelineLayout(dev->handle,layout.second.repaired,nullptr);
+    for(VkPipelineLayout layout:dev->aurora.retiredLayouts)
+        if(layout)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
+    dev->aurora.retiredLayouts.clear();
     if(dev->aurora.fragment)dev->DestroyShaderModule(dev->handle,dev->aurora.fragment,nullptr);
     if(dev->aurora.repairedFragment)dev->DestroyShaderModule(dev->handle,dev->aurora.repairedFragment,nullptr);
     auroraFreeMask(dev);

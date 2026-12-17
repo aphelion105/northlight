@@ -59,6 +59,7 @@ struct ProbeGi {
     struct Atlas3 {
         Image channel[Channels],previous,local;
         VkEvent uploaded=VK_NULL_HANDLE;bool uploadPending=false;uint64_t pendingSince=0;
+        std::vector<VkEvent> retiredEvents;
         uint32_t n=0;bool ready=false,hasPrevious=false;
         uint64_t uploadedSerial=0;
         NorthlightProbeActivation activation,coarseActivation;

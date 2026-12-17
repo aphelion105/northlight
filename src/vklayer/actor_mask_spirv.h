@@ -123,6 +123,22 @@ inline bool vertex(const Module& m){
     return m.find(Load,4,[&](const auto* op){return op[2]==value&&op[3]==instance[2];})!=nullptr;
 }
 
+inline unsigned entryPointInterfaceStart(const uint32_t* op){
+    const unsigned n=length(op);
+    unsigned i=3;
+    while(i<n){
+        const uint32_t w=op[i++];
+        if(!(w&0xffu)||!(w&0xff00u)||!(w&0xff0000u)||!(w&0xff000000u))break;
+    }
+    return i;
+}
+
+inline bool entryPointHasInterface(const uint32_t* op,uint32_t id){
+    const unsigned n=length(op);
+    for(unsigned i=entryPointInterfaceStart(op);i<n;++i)if(op[i]==id)return true;
+    return false;
+}
+
 inline std::vector<uint32_t> fragment(const Module& m){
     const auto original=m.entry(4);
     if(!original)return {};
@@ -143,11 +159,14 @@ inline std::vector<uint32_t> fragment(const Module& m){
         code.push_back((uint32_t(args.size()+1)<<16)|op);
         code.insert(code.end(),args);
     };
+    const uint32_t* entryOp=nullptr;
     for(const auto* op:m.instructions){
         const auto kind=opcode(op);
         const unsigned operand=kind==EntryPoint?2:1;
-        if((kind==EntryPoint||kind==ExecutionMode||kind==ExecutionModeId)&&length(op)>operand&&op[operand]==original)
+        if((kind==EntryPoint||kind==ExecutionMode||kind==ExecutionModeId)&&length(op)>operand&&op[operand]==original){
             code[size_t(op-m.code)+operand]=wrapper;
+            if(kind==EntryPoint)entryOp=op;
+        }
     }
 
     // Reuse types and constants already present. New globals belong before the
@@ -171,6 +190,18 @@ inline std::vector<uint32_t> fragment(const Module& m){
         const std::vector<uint32_t> globals(code.begin()+m.words,code.end());
         code.erase(code.begin()+m.words,code.end());
         code.insert(at,globals.begin(),globals.end());
+    }
+    if(entryOp){
+        std::vector<uint32_t> extra;
+        if(!entryPointHasInterface(entryOp,index))extra.push_back(index);
+        if(m.code[1]>=0x00010400&&!entryPointHasInterface(entryOp,records.variable)&&records.variable!=index)
+            extra.push_back(records.variable);
+        if(!extra.empty()){
+            const size_t entryAt=size_t(entryOp-m.code);
+            const unsigned oldLen=length(entryOp);
+            code[entryAt]=((oldLen+uint32_t(extra.size()))<<16)|EntryPoint;
+            code.insert(code.begin()+entryAt+oldLen,extra.begin(),extra.end());
+        }
     }
 
     const uint32_t entry=next++,originalCall=next++,draw=next++,nonzero=next++,read=next++,

@@ -14,9 +14,10 @@ Bound& bind(VkCommandBuffer cb){if(bound.cb!=cb){bound=Bound{};bound.cb=cb;}retu
 
 void pipeline(Device* dev,VkPipeline handle,const VkGraphicsPipelineCreateInfo& c){
     if(!screenWeatherFamilyOn())return;
-    const auto pos=nlvk::positionInput(c.pVertexInputState);
+    const auto pos=nlvk::positionInput(c.pVertexInputState,c.pDynamicState);
     if(pos.offset<0||!pos.stride||pos.binding>=4)return;
-    const bool tri=!c.pInputAssemblyState||c.pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    const bool dynamicTopology=nlvk::hasDynamicState(c.pDynamicState,VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY);
+    const bool tri=!dynamicTopology&&(!c.pInputAssemblyState||c.pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     std::lock_guard<std::mutex> g(dev->weatherLens.menu.geometry.lock);
     dev->weatherLens.menu.geometry.pipes[handle]={pos.offset,pos.stride,pos.binding,pos.format,tri};
 }

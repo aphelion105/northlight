@@ -271,6 +271,8 @@ void probeGiFree(Device* dev){
     for(auto& image:a.channel)free(image);
     free(a.previous);free(a.local);
     if(a.uploaded)dev->DestroyEvent(vk,a.uploaded,nullptr);
+    for(VkEvent ev:a.retiredEvents)if(ev)dev->DestroyEvent(vk,ev,nullptr);
+    a.retiredEvents.clear();
     a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;a.ready=false;a.n=0;
 }
 
@@ -319,11 +321,16 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const nlvk::ProbeGi::Snapshot&
         logf("LOCALPROBEGI atlas n=%u cascades=%u channels=%ux%u previous=%ux%u local=%ux%u",n,GI::Layers,
              a.channel[0].width,a.channel[0].height,a.previous.width,a.previous.height,a.local.width,a.local.height);
     }
+    for(auto it=a.retiredEvents.begin();it!=a.retiredEvents.end();){
+        if(dev->GetEventStatus(dev->handle,*it)==VK_EVENT_SET){dev->DestroyEvent(dev->handle,*it,nullptr);it=a.retiredEvents.erase(it);}
+        else ++it;
+    }
     // A previous copy still reading the staging buffers must finish before they are rewritten.
     if(a.uploadPending){
         if(a.uploaded&&dev->GetEventStatus(dev->handle,a.uploaded)==VK_EVENT_SET){
             dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;
         }else if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(a.pendingSince)>300){
+            if(a.uploaded)a.retiredEvents.push_back(a.uploaded);
             a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;a.ready=false;   // an abandoned recording cannot be a patch base
         }else return a.ready;
     }

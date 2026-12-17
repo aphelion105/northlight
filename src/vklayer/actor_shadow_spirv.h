@@ -43,7 +43,8 @@ inline std::vector<uint32_t> vertex(const actor_spirv::Module& m,bool* guardsPro
             vectorType=vector[1];floatType=scalar[1];indexType=member[1];indexZero=member[2];
         }
     }
-    if(!positionStore||!m.definition(TypeInt,indexType,4))return {};
+    const auto* indexDef=m.definition(TypeInt,indexType,4);
+    if(!positionStore||!indexDef||indexDef[2]!=32)return {};
 
     const auto records=m.drawRecords();
     const auto* rows=m.find(Variable,4,[&](const auto* op){
@@ -177,10 +178,19 @@ inline std::vector<uint32_t> vertex(const actor_spirv::Module& m,bool* guardsPro
                 emit(ConstantComposite,{vectorType,noPosition,outside,outside,outside,one});
             }
         }
-        if(op==entry&&m.code[1]>=0x00010400){
-            code.push_back(((length(op)+1)<<16)|EntryPoint);
+        if(op==entry){
+            std::vector<uint32_t> extra;
+            const auto add=[&](uint32_t var){
+                if(!entryPointHasInterface(op,var)&&std::find(extra.begin(),extra.end(),var)==extra.end())extra.push_back(var);
+            };
+            if(m.code[1]>=0x00010400)add(uniform);
+            if(guard){
+                add(instance[2]);
+                if(m.code[1]>=0x00010400){add(records.variable);add(rows[2]);}
+            }
+            code.push_back(((length(op)+uint32_t(extra.size()))<<16)|EntryPoint);
             code.insert(code.end(),op+1,op+length(op));
-            code.push_back(uniform);
+            code.insert(code.end(),extra.begin(),extra.end());
         }else if(op==positionStore){
             emit(VectorShuffle,{vectorType,input,op[2],op[2],0,1,3,3});
             emit(CompositeInsert,{vectorType,homogeneous,one,input,3});

@@ -17,11 +17,16 @@ bool lightHistoryClear(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Hos
 bool lightHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& frame,uint32_t width,uint32_t height){
     auto& history=dev->host.lightHistory;
     if(history.w==width&&history.h==height&&history.light[0].view)return true;
+    auto retire=[&](HostState::LightHistory& h){
+        for(auto& image:h.light){if(image.image||image.view||image.memory)h.retired.push_back(image);image=HostTarget{};}
+        for(auto& image:h.distance){if(image.image||image.view||image.memory)h.retired.push_back(image);image=HostTarget{};}
+    };
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        for(auto& image:history.light)hostFreeImage(dev,image);
-        for(auto& image:history.distance)hostFreeImage(dev,image);
+        retire(history);
+        auto retired=std::move(history.retired);
         history=HostState::LightHistory{};
+        history.retired=std::move(retired);
         constexpr auto usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
         bool made=true;
         for(auto& image:history.light)made=made&&hostImage(dev,width,height,VK_FORMAT_R16G16B16A16_SFLOAT,image,usage);
@@ -38,9 +43,10 @@ bool lightHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& frame,uint32_t 
     for(auto& image:history.distance)cleared=cleared&&lightHistoryClear(dev,cb,frame,image);
     if(!cleared){
         std::lock_guard<std::mutex> guard(hostLock);
-        for(auto& image:history.light)hostFreeImage(dev,image);
-        for(auto& image:history.distance)hostFreeImage(dev,image);
+        retire(history);
+        auto retired=std::move(history.retired);
         history=HostState::LightHistory{};
+        history.retired=std::move(retired);
         return false;
     }
     return true;

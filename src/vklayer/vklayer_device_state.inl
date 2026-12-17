@@ -275,6 +275,7 @@ struct HostState {
     // Light history (lights-gi step 6): two {light, distance} slots, `next` the pending one; the other is the produced one.
     struct LightHistory {
         HostTarget light[2],distance[2];
+        std::vector<HostTarget> retired;
         unsigned next=0,produced=0;uint32_t w=0,h=0;
         bool valid=false,lighting=false,logged=false;int logKey=-1;
         float view[16]{},camera[3]{};char map[64]{};

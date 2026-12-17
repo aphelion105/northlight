@@ -213,7 +213,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         const HostTarget* old=nullptr;
         if((c==0||farMap)&&fade.slot.fading()){
             std::lock_guard<std::mutex> guard(hostLock);
-            old=hostTarget(dev,frame,c?"static sun history far":"static sun history near",SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+            old=hostExistingTarget(frame,c?"static sun history far":"static sun history near",SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
         }
         output.fading[c]=old!=nullptr;
         if(!old)continue;

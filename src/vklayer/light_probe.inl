@@ -5,6 +5,7 @@
 namespace lightprobe {
 constexpr uint32_t BankRows=61,FirstDraws=3,EveryPresents=600,FirstSkinned=2;
 struct Pipe {
+    Device* dev=nullptr;
     uint64_t vs=0,ps=0;nlvk::DrawClass cls=nlvk::DrawClass::Unknown;
     bool particle=false;int32_t posOffset=-1;uint32_t stride=0,binding=0;
     std::string blend,attrs;
@@ -13,7 +14,7 @@ struct Pipe {
 std::mutex lock;   // taken after objectLock, never before it
 std::unordered_map<VkPipeline,Pipe> pipes;
 std::atomic<unsigned> imagesOptimal{0},imagesLinear{0};
-unsigned particlePipelinesLogged=0;
+std::atomic<unsigned> particlePipelinesLogged{0};
 struct Bound {
     VkCommandBuffer cb=VK_NULL_HANDLE;VkDescriptorSet sets[5]={};
     VkBuffer vertex[4]={};VkDeviceSize vertexOffset[4]={};
@@ -68,18 +69,18 @@ void push(VkCommandBuffer cb,uint32_t offset,uint32_t size,const void* values){
     b.pushBytes=std::max(b.pushBytes,offset+n);
 }
 
-void pipeline(VkPipeline handle,const VkGraphicsPipelineCreateInfo& c,uint64_t vs,uint64_t ps,nlvk::DrawClass cls){
+void pipeline(Device* dev,VkPipeline handle,const VkGraphicsPipelineCreateInfo& c,uint64_t vs,uint64_t ps,nlvk::DrawClass cls){
     using DC=nlvk::DrawClass;
     if(!on())return;
     const bool bank=cls==DC::Wmo||cls==DC::Model,particle=cls==DC::Particle||cls==DC::ParticleUnlit;
     if(!bank&&!particle)return;
-    Pipe p;p.vs=vs;p.ps=ps;p.cls=cls;
+    Pipe p;p.dev=dev;p.vs=vs;p.ps=ps;p.cls=cls;
     const auto* cb=c.pColorBlendState;
     const auto* a=cb&&cb->attachmentCount&&cb->pAttachments?cb->pAttachments:nullptr;
     p.blend=!a||!a->blendEnable?"none":a->dstColorBlendFactor==VK_BLEND_FACTOR_ONE?"additive":
             a->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&a->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA?"alpha":"other";
     const auto* vi=c.pVertexInputState;
-    const auto pos=nlvk::positionInput(vi);
+    const auto pos=nlvk::positionInput(vi,c.pDynamicState);
     const bool oneBinding=pos.oneBinding;
     p.posOffset=pos.offset;p.binding=pos.binding;p.stride=pos.stride;
     for(uint32_t i=0;vi&&i<vi->vertexAttributeDescriptionCount;++i){
@@ -88,11 +89,20 @@ void pipeline(VkPipeline handle,const VkGraphicsPipelineCreateInfo& c,uint64_t v
     }
     if(!vi||!vi->vertexAttributeDescriptionCount)p.attrs="none/dynamic";
     p.particle=particle&&oneBinding&&p.posOffset>=0&&(p.blend=="additive"||p.blend=="alpha");
-    if(particle&&particlePipelinesLogged++<200)
+    if(particle&&particlePipelinesLogged.fetch_add(1,std::memory_order_relaxed)<200)
         emit(fmt("PROBE_PARTICLE pipeline pipe=%llx vs=%016llx ps=%016llx class=%s candidate=%d blend=%s oneBinding=%d binding=%u stride=%u posOffset=%d attrs=%s",
                  hid(handle),(unsigned long long)vs,(unsigned long long)ps,nlvk::drawClassName(cls),p.particle,p.blend.c_str(),oneBinding,p.binding,p.stride,p.posOffset,p.attrs.c_str()));
     std::lock_guard<std::mutex> g(lock);
     pipes[handle]=std::move(p);
+}
+void pipelineGone(Device* dev,VkPipeline handle){
+    std::lock_guard<std::mutex> g(lock);
+    const auto i=pipes.find(handle);
+    if(i!=pipes.end()&&i->second.dev==dev)pipes.erase(i);
+}
+void gone(Device* dev){
+    std::lock_guard<std::mutex> g(lock);
+    for(auto i=pipes.begin();i!=pipes.end();)i=i->second.dev==dev?pipes.erase(i):std::next(i);
 }
 
 void draw(Device* dev,VkCommandBuffer cb,bool indexed,uint32_t count,uint32_t first,int32_t vertexOffset,uint32_t firstInstance){
@@ -165,7 +175,9 @@ void draw(Device* dev,VkCommandBuffer cb,bool indexed,uint32_t count,uint32_t fi
         text+=" index["+(indexed?where(dev,b.index,b.indexOffset,2):std::string("not-indexed"))+fmt(" type=%d]",int(b.indexType));
         const uint32_t n=std::min<uint32_t>(count,32);
         const VkDeviceSize base=indexed?VkDeviceSize(std::max(vertexOffset,0)):first;
-        const auto* v=p.stride&&p.posOffset>=0&&b.vertex[slot]?bufferBytes(dev,b.vertex[slot],b.vertexOffset[slot]+base*p.stride,VkDeviceSize(p.stride)*n):nullptr;
+        const VkDeviceSize tail=p.posOffset>=0?VkDeviceSize(p.posOffset)+12:0;
+        const VkDeviceSize need=n?VkDeviceSize(p.stride)*(n-1)+std::max<VkDeviceSize>(p.stride,tail):0;
+        const auto* v=n&&p.stride&&p.posOffset>=0&&b.vertex[slot]?bufferBytes(dev,b.vertex[slot],b.vertexOffset[slot]+base*p.stride,need):nullptr;
         if(!v)text+=" positions=unreadable";
         else{
             float lo[3]={1e30f,1e30f,1e30f},hi[3]={-1e30f,-1e30f,-1e30f},sum[3]={};float first3[3]={};

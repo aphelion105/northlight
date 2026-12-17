@@ -64,6 +64,10 @@ void overlaySurfaceWindow(VkSurfaceKHR surface,HWND window){
     std::lock_guard<std::mutex> g(overlaySurfaceLock());
     overlaySurfaces()[surface]=window;
 }
+void overlaySurfaceGone(VkSurfaceKHR surface){
+    std::lock_guard<std::mutex> g(overlaySurfaceLock());
+    overlaySurfaces().erase(surface);
+}
 
 void overlayDeviceNew(Device* dev,const std::vector<VkQueueFamilyProperties>& families){
     auto* o=new OverlayDevice;
@@ -108,12 +112,16 @@ bool overlayBuffer(Device* dev,OverlayBuffer& b,VkDeviceSize size,VkBufferUsageF
     return true;
 }
 
-// A command buffer the layer owns: the loader's dispatch pointer is the device's (what the loader sets for the client's).
+// A command buffer the layer owns: initialise its loader dispatch table via VK_LOADER_DATA_CALLBACK when provided.
 bool overlayCommandBuffer(Device* dev,VkCommandPool pool,VkCommandBuffer& cb){
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     ai.commandPool=pool;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ai.commandBufferCount=1;
     if(dev->AllocateCommandBuffers(dev->handle,&ai,&cb)!=VK_SUCCESS){cb=VK_NULL_HANDLE;return false;}
-    *reinterpret_cast<void**>(cb)=key(dev->handle);
+    if(dev->setDeviceLoaderData){
+        if(dev->setDeviceLoaderData(dev->handle,cb)!=VK_SUCCESS){
+            dev->FreeCommandBuffers(dev->handle,pool,1,&cb);cb=VK_NULL_HANDLE;return false;
+        }
+    }else *reinterpret_cast<void**>(cb)=key(dev->handle);
     return true;
 }
 
@@ -138,13 +146,25 @@ bool overlayDeviceReady(Device* dev){
     const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,OverlayPushBytes};
     VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     lc.setLayoutCount=1;lc.pSetLayouts=&o.setLayout;lc.pushConstantRangeCount=1;lc.pPushConstantRanges=&range;
-    if(!objects||dev->CreatePipelineLayout(h,&lc,nullptr,&o.layout)!=VK_SUCCESS){overlayDisable(dev,"descriptor objects failed");return false;}
+    if(!objects||dev->CreatePipelineLayout(h,&lc,nullptr,&o.layout)!=VK_SUCCESS){
+        if(o.layout){dev->DestroyPipelineLayout(h,o.layout,nullptr);o.layout=VK_NULL_HANDLE;}
+        if(o.vertex){dev->DestroyShaderModule(h,o.vertex,nullptr);o.vertex=VK_NULL_HANDLE;}
+        if(o.fragment){dev->DestroyShaderModule(h,o.fragment,nullptr);o.fragment=VK_NULL_HANDLE;}
+        if(o.pool){dev->DestroyDescriptorPool(h,o.pool,nullptr);o.pool=VK_NULL_HANDLE;}
+        if(o.setLayout){dev->DestroyDescriptorSetLayout(h,o.setLayout,nullptr);o.setLayout=VK_NULL_HANDLE;}
+        if(o.sampler){dev->DestroySampler(h,o.sampler,nullptr);o.sampler=VK_NULL_HANDLE;}
+        overlayDisable(dev,"descriptor objects failed");return false;
+    }
     return o.ready=true;
 }
 
 void overlayTargetFree(Device* dev,OverlayTarget& t){
     const VkDevice h=dev->handle;
-    for(auto& s:t.slots)if(s.submitted)dev->WaitForFences(h,1,&s.fence,VK_TRUE,OverlayWaitNs);
+    for(auto& s:t.slots)if(s.submitted){
+        if(dev->WaitForFences(h,1,&s.fence,VK_TRUE,OverlayWaitNs)==VK_TIMEOUT)
+            dev->WaitForFences(h,1,&s.fence,VK_TRUE,UINT64_MAX);
+        s.submitted=false;
+    }
     for(auto& s:t.slots){
         if(s.framebuffer)dev->DestroyFramebuffer(h,s.framebuffer,nullptr);
         if(s.view)dev->DestroyImageView(h,s.view,nullptr);
@@ -303,7 +323,9 @@ void* overlayCreateFont(unsigned width,unsigned height,const void* rgba){
         dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
         if(dev->EndCommandBuffer(cb)!=VK_SUCCESS||dev->QueueSubmit(f.queue,1,&si,fence)!=VK_SUCCESS)break;
-        if(dev->WaitForFences(h,1,&fence,VK_TRUE,OverlayWaitNs)!=VK_SUCCESS)break;
+        const VkResult waited=dev->WaitForFences(h,1,&fence,VK_TRUE,OverlayWaitNs);
+        if(waited==VK_TIMEOUT)dev->WaitForFences(h,1,&fence,VK_TRUE,UINT64_MAX);
+        if(waited!=VK_SUCCESS)break;
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool=o.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&o.setLayout;
         if(dev->AllocateDescriptorSets(h,&ai,&font->set)!=VK_SUCCESS)break;
@@ -533,7 +555,7 @@ VkResult overlayPresent(Device* dev,VkQueue queue,const VkPresentInfoKHR* info,c
         }
         logf("OVERLAY ready: %ux%u format=%d images=%zu",t.extent.width,t.extent.height,int(t.format),images.size());
     }
-    if(o->disabled||!overlayFrameBegin(dev,swap->target,queue,image))return dev->QueuePresentKHR(queue,info);
+    if(o->disabled||family!=swap->target.family||!overlayFrameBegin(dev,swap->target,queue,image))return dev->QueuePresentKHR(queue,info);
     draw(swap->hwnd,swap->extent.width,swap->extent.height);
     const VkCommandBuffer cb=overlayFrameEnd();
     if(!cb)return dev->QueuePresentKHR(queue,info);
@@ -568,7 +590,7 @@ int overlaySelftest(VkDevice device,VkQueue queue,uint32_t family,uint32_t* cove
     void* font=nullptr;
     int bad=1;
     do{
-        if(!overlayDeviceReady(dev))break;
+        if(o.disabled||!overlayDeviceReady(dev))break;
         VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ic.imageType=VK_IMAGE_TYPE_2D;ic.format=VK_FORMAT_B8G8R8A8_UNORM;ic.extent={W,H,1};ic.mipLevels=1;ic.arrayLayers=1;
         ic.samples=VK_SAMPLE_COUNT_1_BIT;ic.tiling=VK_IMAGE_TILING_OPTIMAL;
@@ -632,8 +654,10 @@ int overlaySelftest(VkDevice device,VkQueue queue,uint32_t family,uint32_t* cove
         const VkCommandBuffer commands[3]={prepare,ours,read};
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=3;si.pCommandBuffers=commands;
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        if(dev->CreateFence(h,&fi,nullptr,&fence)!=VK_SUCCESS||dev->QueueSubmit(queue,1,&si,fence)!=VK_SUCCESS||
-           dev->WaitForFences(h,1,&fence,VK_TRUE,OverlayWaitNs)!=VK_SUCCESS)break;
+        if(dev->CreateFence(h,&fi,nullptr,&fence)!=VK_SUCCESS||dev->QueueSubmit(queue,1,&si,fence)!=VK_SUCCESS)break;
+        const VkResult waited=dev->WaitForFences(h,1,&fence,VK_TRUE,OverlayWaitNs);
+        if(waited==VK_TIMEOUT)dev->WaitForFences(h,1,&fence,VK_TRUE,UINT64_MAX);
+        if(waited!=VK_SUCCESS)break;
 
         uint32_t cover=0,outside=0;bad=0;
         for(uint32_t y=0;y<H;++y)for(uint32_t x=0;x<W;++x){

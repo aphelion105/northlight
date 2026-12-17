@@ -119,6 +119,8 @@ void spellConsumerPipeline(Device* dev,VkPipeline original,const VkGraphicsPipel
     const VkSpecializationInfo spec{1,&entry,sizeof blend,&blend};
     stages[fragment].pSpecializationInfo=&spec;
     auto create=info;create.layout=layout->second;create.pStages=stages;
+    create.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
+    create.basePipelineHandle=VK_NULL_HANDLE;create.basePipelineIndex=-1;
     VkPipeline variant=VK_NULL_HANDLE;
     const auto result=dev->createNorthlightPipeline(create,&variant);
     dev->DestroyShaderModule(dev->handle,shader,nullptr);

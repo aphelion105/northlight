@@ -250,7 +250,7 @@ void blobPipelineGone(Device* dev,VkPipeline pipeline){
         auto& s=blobshadow::state();
         s.modulate.erase(pipeline);
         const auto found=s.variants.find(pipeline);
-        if(found==s.variants.end())return;
+        if(found==s.variants.end()||found->second.dev!=dev)return;
         variant=found->second.faint;s.variants.erase(found);
     }
     dev->DestroyPipeline(dev->handle,variant,nullptr);
