@@ -264,11 +264,12 @@ struct HostState {
     struct StencilPassKey {VkFormat color,depth;VkImageLayout colorLayout;VkRenderPass pass;};
     std::vector<StencilPassKey> stencilPasses;
     // Multiple-render-target passes: the formats of attachments 0..count-1, one load op, loaded layout as in PassKey.
-    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;};
+    // skipSlot1: 3-slot subpass with attachment 0 at COLOR0, VK_ATTACHMENT_UNUSED at COLOR1, and attachment 1 at COLOR2.
+    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;bool skipSlot1=false;};
     std::vector<MultiPassKey> multiPasses;
     struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;
                  uint32_t count=1;VkFormat moreFormat[2]={};VkPipelineColorBlendAttachmentState moreBlend[2]={};
-                 bool stencil=false;VkRenderPass pass=VK_NULL_HANDLE;};   // a stencil pipeline is also keyed by its render pass
+                 bool stencil=false;VkRenderPass pass=VK_NULL_HANDLE;bool skipSlot1=false;};   // a stencil pipeline is also keyed by its render pass
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;

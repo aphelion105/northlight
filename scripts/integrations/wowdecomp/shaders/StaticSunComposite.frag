@@ -234,13 +234,12 @@ vec3 receiverPosition(vec2 at, float z) {
 }
 
 #ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
-// Visibility resolved by D3D9's compiled receiver (binding 15, 1 = lit, r sun, g moon; the layer casts the sun
-// only, so the moon stays lit). Only these lines are shadow math taken into GLSL, because D3D9 applies them
-// inline in lighting (world_effects_lighting.hlsl:186-187): the strength curve and the GridInfo lerp.
-// c115.x = ShadowStrength/100, c20.z = GridInfo.z. Actors still use the layer's own actor map until step 9.
+// Visibility resolved by D3D9's compiled receiver (binding 15, 1 = lit, r sun, g moon). Only these lines are
+// shadow math taken into GLSL, because D3D9 applies them inline in lighting (world_effects_lighting.hlsl:186-187):
+// the strength curve and the GridInfo lerp. c115.x = ShadowStrength/100, c20.z = GridInfo.z.
 SunVisibility externalVisibility(bool moon, vec3 relative, vec3 normal) {
-    if (moon) return SunVisibility(0.0, 1.0);
-    float v = textureLod(resolvedShadows, uv, 0.0).r;
+    vec2 vis = textureLod(resolvedShadows, uv, 0.0).rg;
+    float v = moon ? vis.g : vis.r;
     if (regs.c[14].y > 0.5 && v > 0.001) {
         vec3 projected = shadowProject(vec4(relative + regs.c[13].xyz + normal * 0.15, 1.0), 10);
         v = min(v, visibility(m2Map, projected, normal, 10, 0.12 / 4000.0, false, regs.c[14].w > 0.5, false));

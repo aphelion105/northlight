@@ -368,7 +368,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `vklayer_logic` and `tests/vklayer_sky_gpu.py` confirm `SkyCloudCoverage > 0` casts 2D cloud shadows via `SurfaceMoonCloudAtlas`, `SkyCloudCoverage == 0` stays bit-identical, and 3D volumetric clouds remain default with `ClockMoonDisc` ready for 2D fallback.
   - *Satisfies* AC-1, AC-3, AC-4, AC-6, AC-10
   - *Commit* `Wire 2D cloud shadows into Vulkan WorldLighting while keeping 3D sky clouds`
-- [ ] **2.2 Add moon directional shadows, dual-source `WorldLighting`, `shadow_contrast`, and rain/underwater softening** — step 5
+- [x] **2.2 Add moon directional shadows, dual-source `WorldLighting`, `shadow_contrast`, and rain/underwater softening** — step 5
   - *Done when* `vklayer_logic` and `tests/vklayer_sky_gpu.py` confirm night moon shadows darken occluded terrain, `shadow_contrast` deepens shadows, rain/underwater softens shadow contrast, and twilight overlap does not double `baseline`.
   - *Satisfies* AC-1, AC-3, AC-4, AC-8, AC-10
   - *Commit* `Add dual-source sun and moon directional shadows to Vulkan WorldLighting`

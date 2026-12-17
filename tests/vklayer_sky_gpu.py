@@ -107,3 +107,45 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
                              skyclouds=1, skycloudcoverage=50, skycloudvolume=1)
     assert 'SKYCLOUDS volumetric active' in default_vol_log
     print('Sky parity GPU (Step 4): WorldLighting 2D cloud shadows and 3D volumetric sky clouds verified')
+
+    # Step 5: Moon directional shadows, dual-source WorldLighting, shadow_contrast, rain softening, and twilight overlap.
+    def terrain_luma(img):
+        return sum(img[y][x][0] + img[y][x][1] + img[y][x][2]
+                   for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
+
+    # 5a: Nighttime moon shadows (day_fraction=0.05 -> moon active, sun inactive) darken occluded terrain.
+    moon_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
+                     catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0, day_fraction='0.05')
+    moon_unshadowed, moon_unsh_log = run(3, static_shadows=0, **moon_opts)
+    moon_shadowed, moon_sh_log = run(3, static_shadows=125, **moon_opts)
+    assert 'WORLDLIGHTING entry=WorldLightingSoft sun=0 moon=1 sources=1' in moon_sh_log, moon_sh_log[-1200:]
+    assert terrain_luma(moon_shadowed) < terrain_luma(moon_unshadowed) - 1000, (
+        terrain_luma(moon_unshadowed), terrain_luma(moon_shadowed))
+
+    # 5b: Per-zone shadow_contrast deepens directional shadows, and rain softens shadow contrast.
+    # Use settings_root=sky_root so celestial-profiles.ini is read while reusing fixture_dir's static shadow world-cache.
+    day_shadow_opts = dict(directory=fixture_dir, settings_root=sky_root, haze_scene='static-sun',
+                           ao_strength=0, haze=0, worldfog=0, catalogue_lamps=1, probe_gi=0,
+                           celestialeffects=1, celestialstyle=0, day_fraction='0.5', static_shadows=60)
+    profiles_ini.write_text('[default]\nshadow_contrast = 0.0\n', encoding='ascii')
+    low_contrast, _ = run(3, **day_shadow_opts)
+    profiles_ini.write_text('[default]\nshadow_contrast = 1.0\n', encoding='ascii')
+    high_contrast, _ = run(3, **day_shadow_opts)
+    assert terrain_luma(high_contrast) < terrain_luma(low_contrast) - 200, (
+        terrain_luma(low_contrast), terrain_luma(high_contrast))
+    profiles_ini.write_text('[default]\nshadow_contrast = 0.0\n', encoding='ascii')
+    rain_softened, _ = run(3, rain=1, rainfog=2, **day_shadow_opts)
+    assert terrain_luma(rain_softened) > terrain_luma(low_contrast) + 500, (
+        terrain_luma(low_contrast), terrain_luma(rain_softened))
+
+    # 5c: Twilight overlap runs 2 sources (sun + moon) using VK_ATTACHMENT_UNUSED on baseline so baseline is never doubled.
+    twilight_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
+                         catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0,
+                         day_fraction='0.5', static_shadows=125)
+    single_day, _ = run(3, **twilight_opts)
+    twilight_dual, twilight_log = run(3, sky_twilight_overlap=1, **twilight_opts)
+    assert 'WORLDLIGHTING entry=WorldLightingSoft sun=1 moon=1 sources=2' in twilight_log, twilight_log[-1200:]
+    # Composited terrain brightness stays within reasonable bounds (not blown out by a doubled baseline).
+    assert abs(terrain_luma(twilight_dual) - terrain_luma(single_day)) < terrain_luma(single_day) * 0.5, (
+        terrain_luma(single_day), terrain_luma(twilight_dual))
+    print('Sky parity GPU (Step 5): Moon shadows, shadow_contrast, rain softening, and dual-source twilight verified')

@@ -25,6 +25,7 @@
 #undef NORTHLIGHT_CELESTIAL_NO_NATIVE_READER
 #undef NLVK_SKY_STATE_DEFINED_NO_NATIVE_READER
 #endif
+#include "../core/directional_shadow_parameters.h"
 #include "../world/world_math.h"
 #include "vklayer_logic.h"
 #include "frame_state.h"
@@ -228,6 +229,35 @@ inline NorthlightMoonClouds::Field updateLayerMoonClouds(const FrameState& state
     if (s.skyCloudCoverage > 0)
         NorthlightMoonClouds::layer(field.layer, float(s.skyCloudCoverage) * 0.01f, state.map, seconds);
     return field;
+}
+
+// Shadow receiver gain with per-zone shadow_contrast (D3D9 world_frame_constants.inl:142).
+inline float resolveShadowReceiverGain(unsigned staticShadows, const AoSettings& s, const SkyFrame& sky) {
+    const float base = NorthlightDirectionalShadow::receiverGain(staticShadows);
+    if (!s.skyParity || !sky.valid) return base;
+    return std::min(1.f, base * (1.f + sky.appearance[3]));
+}
+
+// Rain & underwater direct shadow softening (D3D9 world_frame_constants.inl:66).
+inline float resolveShadowSoften(const AoSettings& s, float rainShadowSoften, float underwaterScale) {
+    if (!s.skyParity) return 0.f;
+    return std::max(rainShadowSoften, 1.f - underwaterScale);
+}
+
+// Primary directional lighting source index (0 = sun, 1 = moon), matching D3D9 world_screen_lighting.h.
+inline unsigned resolveFirstLightSource(const SkyFrame& sky) {
+    return sky.sourceActive[0] || !sky.sourceActive[1] ? 0u : 1u;
+}
+
+// Side-effect-free admission check for early spell-fog curve (mirrors drawWorldEffects sun shadow admission).
+inline bool skySourceMayCast(const FrameState& state, const AoSettings& s, unsigned source) {
+    if (!s.skyParity) return source == 0u && state.lightDirection[2] > .15f;
+    NorthlightCelestial::Context orbit;
+    if (!NorthlightCelestial::fromWorldClock(state.dayFraction, state.map, orbit))
+        return source == 0u && state.lightDirection[2] > .15f;
+    NorthlightCelestial::resolveRendererSky(orbit, state.direct, s.foreverCelestial, state.map);
+    const float weight = source == 0u ? orbit.sunWeight : orbit.moonWeight;
+    return weight > 0.f;
 }
 
 } // namespace nlvk

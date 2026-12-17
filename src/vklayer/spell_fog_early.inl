@@ -62,7 +62,7 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
     const auto profile=atmosphereProfile(dev,state,true);
     float bank[38][4];
     if(!profile.valid||!fogVolumeBank(profile,state,bank))return reject(6,"current atmosphere profile unavailable");
-    if(settings.godrays&&settings.staticShadows&&dev->staticSunFormat&&state.lightDirection[2]>.15f&&
+    if(settings.godrays&&settings.staticShadows&&dev->staticSunFormat&&nlvk::skySourceMayCast(state,settings,0u)&&
        std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;}))
         return reject(7,"atmosphere may use later static sun shadows");
     const auto terrain=settings.fogTerrain?fogTerrain(dev,state,true):nullptr;

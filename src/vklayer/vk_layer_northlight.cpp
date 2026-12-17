@@ -2807,6 +2807,15 @@ nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,co
     const auto* forever=dev->atmosphereTable.keys.empty()?nullptr:&dev->atmosphereTable;
     auto sky=nlvk::resolveSkyFrame(dev->skyState,state,s,table.get(),areas,storm,double(GetTickCount64())*.001,forever,(s.worldFog||s.haze>0)&&state.fog.on);
     sky.zone=zone;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(sky.valid&&getenv("NORTHLIGHT_TEST_SKY_TWILIGHT_OVERLAP")){
+        sky.sourceWeights[0]=.5f;sky.sourceWeights[1]=.5f;
+        sky.sourceActive[0]=sky.sourceActive[1]=true;
+        for(unsigned i=0;i<3;++i){sky.sourceColors[0][i]=state.direct[i]*.5f;sky.sourceColors[1][i]=state.direct[i]*.5f;}
+        sky.sourceDirections[0][0]=-.6f;sky.sourceDirections[0][1]=0.f;sky.sourceDirections[0][2]=.8f;
+        sky.sourceDirections[1][0]=.6f;sky.sourceDirections[1][1]=0.f;sky.sourceDirections[1][2]=.8f;
+    }
+#endif
     return sky;
 }
 
@@ -2939,22 +2948,23 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
     HostPass pass;
     pass.name="atmosphere volume";pass.code=AtmosphereVolume_frag_spv;pass.bytes=sizeof AtmosphereVolume_frag_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
-    const bool shadowed=s.godrays&&sun.nearMap&&sun.strength>0.f&&
+    const auto& sun0=sun.sources[0];
+    const bool shadowed=s.godrays&&sun0.nearMap&&sun0.strength>0.f&&
         std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;});
     if(shadowed){
-        std::memcpy(rows[20],sun.nearRows,sizeof sun.nearRows);
-        std::copy_n(sun.nearOffset,3,rows[23]);
+        std::memcpy(rows[20],sun0.nearRows,sizeof sun0.nearRows);
+        std::copy_n(sun0.nearOffset,3,rows[23]);
         rows[28][1]=1.f;
-        rows[28][3]=1.f-std::min(sun.strength,1.f);
-        std::copy_n(sun.fade,4,rows[38]);
-        pass.textures[5]={sun.nearMap->view};
-        if(sun.farMap){
-            std::memcpy(rows[34],sun.farRows,sizeof sun.farRows);
-            std::copy_n(sun.farOffset,3,rows[37]);
-            rows[37][3]=.1f*std::sqrt(sun.farRows[2][0]*sun.farRows[2][0]+sun.farRows[2][1]*sun.farRows[2][1]+
-                                     sun.farRows[2][2]*sun.farRows[2][2]);
+        rows[28][3]=1.f-std::min(sun0.strength,1.f);
+        std::copy_n(sun0.fade,4,rows[38]);
+        pass.textures[5]={sun0.nearMap->view};
+        if(sun0.farMap){
+            std::memcpy(rows[34],sun0.farRows,sizeof sun0.farRows);
+            std::copy_n(sun0.farOffset,3,rows[37]);
+            rows[37][3]=.1f*std::sqrt(sun0.farRows[2][0]*sun0.farRows[2][0]+sun0.farRows[2][1]*sun0.farRows[2][1]+
+                                     sun0.farRows[2][2]*sun0.farRows[2][2]);
             rows[39][0]=1.f;
-            pass.textures[7]={sun.farMap->view};
+            pass.textures[7]={sun0.farMap->view};
         }
     }
     const auto terrain=s.fogTerrain?fogTerrain(dev,state):nullptr;
@@ -2986,7 +2996,7 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
     recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);
     if(shadowed){
         if(!dev->fogSunShadowActive.exchange(true))
-            logf("WORLDFOG static sun shadows active map=%s cascades=%d",state.map,sun.farMap?2:1);
+            logf("WORLDFOG static sun shadows active map=%s cascades=%d",state.map,sun0.farMap?2:1);
         record(cb,"NORTHLIGHT_WORLD_FOG_STATIC_SHADOWS");
     }
     if(field&&!dev->fogTerrainActive.exchange(true))
@@ -3316,8 +3326,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool outdoorFog=outdoorSky&&state.hazeInputs;
     bool nativeOwned=true;
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
-    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
-    blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     // D3D9's local-lighting buffer (lights-gi plan step 7): no outdoor or underwater condition, only the input guards of outdoorSky.
     const bool localLighting=s.lights.on&&s.lights.limit&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     // D3D9's screen-lighting frame (lights-gi plan step 5): no outdoor or underwater condition, only the input guards of outdoorSky.
@@ -3347,10 +3355,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
     if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s));
-    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid||(s.skyParity&&worldLighting)?
+    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid||
+        (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
     nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
+    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
+    blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     double cloudSeconds=GetTickCount64()*.001;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE"))
@@ -3453,8 +3465,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }
     StaticSunFrame sunShadows;
+    const float underwaterScale=belowSurface?0.f:1.f;
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
-    const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,sunShadows);
+    const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,skyFrame,sunShadows);
     unsigned actorDraws=0;
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
@@ -3474,15 +3487,15 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
         if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
     };
-    if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,*water,sunShadows,sunWork);
-    else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,*water,*effect,sunShadows))sunApplied();
+    if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,sunShadows,sunWork);
+    else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,sunShadows))sunApplied();
     WorldLightingFrame lighting;
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
                                                                    probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),
-                                                                   skyFrame,climate,moonClouds,lighting)){
+                                                                   skyFrame,climate,underwaterScale,moonClouds,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
-        drawLightHistory(dev,cb,*f,state,s,lighting);
+        drawLightHistory(dev,cb,*f,state,s,skyFrame,lighting);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         // NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW=2: the lighting buffer (the raw target), =3 the light history's output, instead of the
         // local-lighting buffer.
@@ -3491,7 +3504,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
 #endif
         if(localLighting){
-            if((lighting.local=drawLocalLighting(dev,cb,*f,state,localLamps,lighting))){
+            if((lighting.local=drawLocalLighting(dev,cb,*f,state,s,skyFrame,localLamps,lighting))){
                 record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
                 if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,state,s,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -3512,9 +3525,11 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();
     if(NorthlightBenchmark::enabled()){
         const bool shadows=sunResolved||(composited&&lighting.shadowed);
+        const bool anyActors=sunShadows.sources[0].nearActors||sunShadows.sources[0].farActors||sunShadows.sources[0].detailMap||
+                             sunShadows.sources[1].nearActors||sunShadows.sources[1].farActors||sunShadows.sources[1].detailMap;
         NorthlightBenchmark::trace().world(state.map,state.position,
             {s.live&&!s.debug,s.gi.on,s.staticShadows!=0,s.worldFog!=0},
-            {composited&&lighting.probes,shadows,shadows&&(sunShadows.nearActors||sunShadows.farActors||sunShadows.detailMap)});
+            {composited&&lighting.probes,shadows,shadows&&anyActors});
     }
     const HostTarget* bloomScene=composited&&aoShadowed?aoShadowed:preAo;
     const auto matchedGlow=bloomScene&&bloom?sampleContactBloom(dev,cb,*f,*bloomScene,s):BloomSample{};

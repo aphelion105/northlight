@@ -55,7 +55,7 @@ bool lightHistorySlots(Device* dev,VkCommandBuffer cb,HostFrame& frame,uint32_t 
 // Distance, RemovalSmooth and TemporalLight over the lighting buffer drawn this frame; publishes the slot on success and exposes
 // it through `lighting.light` / `lighting.distance`. False (history invalidated) when a target or pass is unavailable.
 bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                      WorldLightingFrame& lighting){
+                      const nlvk::SkyFrame& sky,WorldLightingFrame& lighting){
     using namespace nlvk::worldlighting;
     auto& history=dev->host.lightHistory;
     const uint32_t half_w=lighting.raw->w,half_h=lighting.raw->h;
@@ -68,9 +68,12 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
 #endif
     const bool accepted=nlvk::lightHistoryAccepts(history.valid,history.lighting,true,!std::strcmp(history.map,state.map),
                                                   history.camera,camera,settings.debug);
-    // normalsProduceDistance = lightingNeeded && applyDirectionalShadows && c30.y>0 (world_renderer.h:4632): the sun is drawn at
-    // weight 1, so c30.y is 1 and the condition is "the directional visibility was resolved this frame".
-    const bool distanceFromNormals=lighting.shadowed;
+    const bool skyDual=settings.skyParity&&sky.valid;
+    const float w0=skyDual?std::max(sky.sourceWeights[0],0.f):1.f;
+    const float w1=skyDual?std::max(sky.sourceWeights[1],0.f):0.f;
+    const float drawnSum=w0+w1;
+    // normalsProduceDistance = lightingNeeded && applyDirectionalShadows && c30.y>0 (world_renderer.h:4632).
+    const bool distanceFromNormals=lighting.shadowed&&(!skyDual||drawnSum>.001f);
 
     const auto* ao=worldLightingTexel(dev,cb,frame,"light history ao",{0.f,0.f,0.f,1.f});   // neutral AmbientOcclusion
     if(!ao)return history.valid=false;
@@ -91,8 +94,24 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     std::memcpy(rows,lighting.rows,sizeof rows);
     std::memcpy(rows[53],history.view,sizeof history.view);
     rows[57][0]=nlvk::lightHistoryWeight(accepted);
-    rows[30][1]=1.f;rows[30][2]=1.f;rows[30][3]=.75f*std::fabs(state.projection.px)*float(half_w)*.5f;
-    rows[15][3]=std::max({state.direct[0],state.direct[1],state.direct[2]});
+    if(skyDual){
+        const float drawnWeight=std::max(drawnSum,1e-4f);
+        if(drawnSum>.001f){
+            rows[30][1]=1.f;rows[30][2]=1.f/drawnWeight;rows[30][3]=.75f*std::fabs(state.projection.px)*float(half_w)*.5f;
+        }else{
+            rows[30][1]=rows[30][2]=rows[30][3]=0.f;
+        }
+        float reach=0.f;
+        for(unsigned src=0;src<2;++src){
+            const float w=src==0u?w0:w1;
+            if(w>0.f&&sky.sourceActive[src])
+                reach=std::max(reach,std::max({sky.sourceColors[src][0],sky.sourceColors[src][1],sky.sourceColors[src][2]})*drawnWeight/w);
+        }
+        rows[15][3]=reach;
+    }else{
+        rows[30][1]=1.f;rows[30][2]=1.f;rows[30][3]=.75f*std::fabs(state.projection.px)*float(half_w)*.5f;
+        rows[15][3]=std::max({state.direct[0],state.direct[1],state.direct[2]});
+    }
 
     const auto& pending=history.next;
     const HostTarget& writeLight=history.light[pending];

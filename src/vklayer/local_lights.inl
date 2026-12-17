@@ -25,6 +25,7 @@ int localReflectedLamp(const NorthlightLocalLightSelection::Selection& lamps,con
 // Draws the batches of `lamps` (already without the shadowed lamp of the interim branch). Null when there is nothing to draw or a
 // target or pass is unavailable; the frame then has no local-lighting buffer (D3D9: debug==0&&localDirectCount).
 const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                                    const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
                                     const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting){
     using namespace nlvk::worldlighting::localDirect;
     using Rect=NorthlightLocalLightScissor::Rect;
@@ -53,8 +54,8 @@ const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& fr
     std::copy_n(state.position,3,rows[15]);rows[15][3]=0.f;
     // c52.y: D3D9 scales its night gain by .9 twice (world_renderer.h:4538 lampGain, world_frame_constants.inl:58).
     const float gain=.81f*NorthlightLocalLightSelection::nightGain(NorthlightRegionalFog::nightFactor(state.dayFraction));
-    // The sun is drawn at weight 1 and leaves its visibility in the baseline alpha only when the directional visibility was resolved.
-    const float sunlitCut=NorthlightLocalLightSelection::sunlitCut(1.f,lighting.shadowed);
+    const float sunWeight=(settings.skyParity&&sky.valid)?sky.sourceWeights[0]:1.f;
+    const float sunlitCut=NorthlightLocalLightSelection::sunlitCut(sunWeight,lighting.shadowed);
     const int reflection=localReflectedLamp(lamps,state.position,0.f,gpuBudgetLevel.load(std::memory_order_relaxed));
     const float reflectionGain=0.f;
 

@@ -231,10 +231,10 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
 }
 
 void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
-                   const nlvk::AoSettings& settings,SunDeviceCascades& cascades,const nlvk::SunCascadeState& sunState,
-                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunFrame& output){
+                   const nlvk::AoSettings& settings,unsigned source,SunSourceCascades& cascades,const nlvk::SunCascadeState& sunState,
+                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunSource& output){
     const auto firstRows=[](const nlvk::SunMatrixRows& rows)->const float (&)[3][4]{return reinterpret_cast<const float (&)[3][4]>(rows);};
-    // The detail map (ActorShadowDetail=1): D3D9's 1024 map around the raw pivot, leashed, placed with the kept sun direction.
+    // The detail map (ActorShadowDetail=1): D3D9's 1024 map around the raw pivot, leashed, placed with the kept source direction.
     float mapMatrix[16]{};
     bool detail=false;
     if(settings.shadow.actorDetail&&sunState.rawPivotValid){
@@ -251,19 +251,19 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     ActorProjectionDraws draws;
     // The near cascade skips the casters the detail map draws, as D3D9 does (nearActorSkip).
     actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
-    output.nearActors=drawActorMap(dev,cb,frame,world,state,"actor sun map",matrix,selection,SplitPass::Near,draws);
+    output.nearActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon map":"actor sun map",matrix,selection,SplitPass::Near,draws);
     if(output.nearActors)record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
     if(farRows&&output.farMap){
         actorMapMatrix(state,firstRows(*farRows),(*farRows)[3],true,matrix);
-        output.farActors=drawActorMap(dev,cb,frame,world,state,"actor far map",matrix,selection,SplitPass::Whole,draws);
+        output.farActors=drawActorMap(dev,cb,frame,world,state,source?"actor moon far map":"actor far map",matrix,selection,SplitPass::Whole,draws);
         if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     }
     if(!detail)return;
     float rows[3][4];
     for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
     actorMapMatrix(state,rows,nullptr,false,matrix);
-    output.detailMap=drawActorMap(dev,cb,frame,world,state,"actor detail map",matrix,selection,SplitPass::Detail,draws);
+    output.detailMap=drawActorMap(dev,cb,frame,world,state,source?"actor moon detail map":"actor detail map",matrix,selection,SplitPass::Detail,draws);
     if(!output.detailMap)return;
     record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The compiled actor filter reads the map as D3D9's pixel grid does: rows flipped (v = .5 - y/2) and a half texel added.

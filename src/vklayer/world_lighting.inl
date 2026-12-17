@@ -61,8 +61,8 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
 // then leaves the frame as the shadows apply left it.
 bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                        const StaticSunFrame& sun,const ProbeGiFrame& probes,const nlvk::SkyFrame& sky,
-                       const NorthlightWeatherEffects::Frame& climate,const NorthlightMoonClouds::Field& moonClouds,
-                       WorldLightingFrame& out){
+                       const NorthlightWeatherEffects::Frame& climate,float underwaterScale,
+                       const NorthlightMoonClouds::Field& moonClouds,WorldLightingFrame& out){
     using namespace nlvk::worldlighting::lighting;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h,half_w=std::max(1u,width/2),half_h=std::max(1u,height/2);
     {
@@ -78,9 +78,9 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     out.white=worldLightingTexel(dev,cb,frame,"world lighting white",1.f);
     out.normals=worldLightingNormals(dev,cb,frame,state,settings,sun);
     if(!out.zero||!out.white||!out.normals)return false;
+    const bool skyDual=settings.skyParity&&sky.valid;
     // Entry by what this frame produced, never by the StaticShadows setting: D3D9 decides at runtime too.
-    out.shadowed=sun.mapsReady&&sun.visibility;
-    const auto entry=out.shadowed?nlvk::worldLightingSoft():nlvk::worldLightingUnshadowed();
+    out.shadowed=sun.visibility&&sun.anyReady();
 
     // D3D9's rows (world_frame_constants.inl prepareFrameShaderBank, world_screen_lighting.h bindSource).
     float rows[NorthlightEffectRegisters::Rows][4]{};
@@ -89,22 +89,12 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);rows[6][3]=1.f;
     rows[2][1]=NorthlightShadowCascades::NearRadius;rows[2][3]=1.f/SunMapSize;
-    const float* direction=out.shadowed?sun.sunDirection:state.lightDirection;
-    if(out.shadowed){
-        rows[2][2]=sun.farRadius;
-        std::memcpy(rows[7],sun.nearMatrix,sizeof sun.nearMatrix);
-        if(sun.farMap)std::memcpy(rows[11],sun.farMatrix,sizeof sun.farMatrix);
-        else rows[14][2]=2.f;   // no far map: every point lies beyond the depth range, which the receiver reads as lit
-    }else{
-        rows[10][2]=rows[14][2]=.5f;rows[10][3]=rows[14][3]=1.f;   // D3D9's neutral matrices pass the cover test
-    }
-    std::copy_n(direction,3,rows[16]);std::copy_n(state.direct,3,rows[17]);rows[17][3]=out.shadowed?1.f:0.f;
-    const float* ambient=(settings.skyParity&&sky.valid)?sky.renderAmbient:state.ambient;
+    const float* ambient=skyDual?sky.renderAmbient:state.ambient;
     std::copy_n(ambient,3,rows[18]);
     rows[18][3]=nlvk::resolveTwilightFill(state,settings,sky,climate.ambientLift());
     rows[20][0]=float(NorthlightGI::probeLayout().atlas);
     rows[20][1]=settings.gi.on?.5f*float(settings.gi.strength)/60.f:0.f;
-    rows[20][2]=NorthlightDirectionalShadow::receiverGain(settings.staticShadows);
+    rows[20][2]=nlvk::resolveShadowReceiverGain(settings.staticShadows,settings,sky);
     if(probes.ready){
         rows[19][3]=probes.spacing;rows[20][3]=1.f;   // GridOrigin.w: world probe spacing; GridInfo.w: the atlas is resident
         rows[82][0]=probes.columns;rows[82][1]=1.f/probes.width;rows[82][2]=1.f/probes.height;rows[82][3]=1.f/probes.columns;
@@ -112,15 +102,17 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     rows[23][0]=state.position[0];rows[23][1]=state.position[1];rows[23][2]=state.position[2];
     rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
     rows[24][3]=float(GetTickCount64()%1000000ull)*.001f;
-    rows[27][0]=1.f;rows[27][1]=1.f;rows[27][2]=rows[24][3];
-    std::copy_n(direction,3,rows[28]);std::copy_n(state.direct,3,rows[29]);
+    rows[27][2]=rows[24][3];
+    const float* legacyDir=skyDual?state.lightDirection:(sun.sources[0].mapsReady&&sun.visibility?sun.sources[0].direction:state.lightDirection);
+    std::copy_n(legacyDir,3,rows[28]);std::copy_n(state.direct,3,rows[29]);
     rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
+    rows[59][2]=nlvk::resolveShadowSoften(settings,climate.shadowSoften(),underwaterScale);
     rows[66][0]=settings.gi.prelitMix*.01f;rows[66][1]=settings.gi.brightness*.01f;
     rows[83][3]=1.f;
     NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
                                         settings.staticShadowContactRadius).write(rows[115]);rows[115][3]=1.f;
     HostTexture cloudAtlas;
-    if(settings.skyParity&&sky.valid){
+    if(skyDual){
         if(moonClouds.layer[0]>0.f){
             cloudAtlas=hostMoonCloudAtlas(dev,cb);
             if(cloudAtlas.view)std::copy_n(moonClouds.layer,4,rows[160]);
@@ -130,26 +122,65 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         rows[164][1]=1.f-sky.nativeSkyVisibility[0];
         std::copy_n(moonClouds.sun,4,rows[165]);
     }else{
-        std::copy_n(direction,3,rows[165]);rows[165][3]=1.f;   // sky cloud sun direction and day share; the moon clouds stay zero
+        std::copy_n(legacyDir,3,rows[165]);rows[165][3]=1.f;   // sky cloud sun direction and day share; the moon clouds stay zero
     }
 
-    HostPass pass;
-    pass.name="world lighting";pass.code=entry.code;pass.bytes=entry.bytes;
-    pass.rows=rows;pass.rowCount=165+1;
-    pass.target=out.raw;pass.more[0]=out.baseline;pass.more[1]=out.prelit;
-    // Every declared sampler needs a valid view; the entry reads only what its table names and the constants enable.
-    for(auto& texture:pass.textures)texture={out.zero->view};
-    pass.textures[Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    pass.textures[NormalBuffer]={out.normals->view};
-    pass.textures[ActorVisibility]={out.white->view};
-    pass.textures[DirectionalVisibility]={out.shadowed?sun.visibility->view:out.white->view};
-    if(cloudAtlas.view)pass.textures[SurfaceMoonCloudAtlas]=cloudAtlas;
-    if(probes.ready){
-        pass.textures[ProbeR]={probes.channel[0]};pass.textures[ProbeG]={probes.channel[1]};pass.textures[ProbeB]={probes.channel[2]};
-        pass.textures[ProbeVisibility]={probes.channel[3]};pass.textures[ProbeMetadata]={probes.channel[4]};
-        pass.textures[ProbePrevious]={probes.previous};pass.textures[LocalVisibility]={probes.local};
+    const unsigned firstSource=skyDual?nlvk::resolveFirstLightSource(sky):0u;
+    constexpr VkPipelineColorBlendAttachmentState additiveBlend{
+        VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
+        VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
+    bool first=true;
+    unsigned drawnSources=0;
+    for(unsigned source=0;source<2;++source){
+        if(!skyDual&&source>0)break;
+        if(skyDual&&sky.sourceWeights[source]<=0.f&&source!=firstSource)continue;
+        const auto& srcSun=sun.sources[source];
+        const bool sourceShadowed=sun.visibility&&srcSun.mapsReady;
+        const float* dir=sourceShadowed?srcSun.direction:(skyDual?sky.sourceDirections[source]:state.lightDirection);
+        const float* color=skyDual?sky.sourceColors[source]:state.direct;
+        std::memset(rows[7],0,sizeof(float)*4*8);
+        if(sourceShadowed){
+            rows[2][2]=srcSun.farRadius;
+            std::memcpy(rows[7],srcSun.nearMatrix,sizeof srcSun.nearMatrix);
+            if(srcSun.farMap)std::memcpy(rows[11],srcSun.farMatrix,sizeof srcSun.farMatrix);
+            else rows[14][2]=2.f;   // no far map: every point lies beyond the depth range, which the receiver reads as lit
+        }else{
+            rows[2][2]=NorthlightShadowCascades::FarRadius;
+            rows[10][2]=rows[14][2]=.5f;rows[10][3]=rows[14][3]=1.f;   // D3D9's neutral matrices pass the cover test
+        }
+        std::copy_n(dir,3,rows[16]);rows[16][3]=source==1u?1.f:0.f;
+        std::copy_n(color,3,rows[17]);rows[17][3]=sourceShadowed?1.f:0.f;
+        rows[27][0]=first?(skyDual?(1.f-sky.authoredFill):1.f):0.f;
+        rows[27][1]=skyDual?sky.sourceWeights[source]:1.f;
+
+        const auto entry=sourceShadowed?nlvk::worldLightingSoft():nlvk::worldLightingUnshadowed();
+        HostPass pass;
+        pass.name=source==1u?"world lighting moon":"world lighting";
+        pass.code=entry.code;pass.bytes=entry.bytes;
+        pass.rows=rows;pass.rowCount=165+1;
+        pass.target=out.raw;
+        pass.more[0]=first?out.baseline:nullptr;   // second source unbinds baseline via VK_ATTACHMENT_UNUSED so baseline is never doubled
+        pass.more[1]=out.prelit;
+        if(!first){
+            pass.loadTarget=true;
+            pass.blend=pass.moreBlend[0]=pass.moreBlend[1]=additiveBlend;
+        }
+        // Every declared sampler needs a valid view; the entry reads only what its table names and the constants enable.
+        for(auto& texture:pass.textures)texture={out.zero->view};
+        pass.textures[Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        pass.textures[NormalBuffer]={out.normals->view};
+        pass.textures[ActorVisibility]={out.white->view};
+        pass.textures[DirectionalVisibility]={sourceShadowed?sun.visibility->view:out.white->view};
+        if(cloudAtlas.view)pass.textures[SurfaceMoonCloudAtlas]=cloudAtlas;
+        if(probes.ready){
+            pass.textures[ProbeR]={probes.channel[0]};pass.textures[ProbeG]={probes.channel[1]};pass.textures[ProbeB]={probes.channel[2]};
+            pass.textures[ProbeVisibility]={probes.channel[3]};pass.textures[ProbeMetadata]={probes.channel[4]};
+            pass.textures[ProbePrevious]={probes.previous};pass.textures[LocalVisibility]={probes.local};
+        }
+        if(!hostDraw(dev,cb,frame,pass))return false;
+        first=false;
+        ++drawnSources;
     }
-    if(!hostDraw(dev,cb,frame,pass))return false;
     if(probes.ready){
         // WorldGI (world_screen_lighting.h): a second pass over the same buffers, additive, RGB only; the prelit target takes its own
         // correction. Each entry reads only what its own table names, so the pass reuses this frame's rows and probe views.
@@ -174,7 +205,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     std::memcpy(out.rows,rows,sizeof out.rows);
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     if(!dev->worldLightingLogged.exchange(true)||present%600==0)
-        logf("WORLDLIGHTING entry=%s sun=%d size=%ux%u",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",
-             int(out.shadowed),half_w,half_h);
+        logf("WORLDLIGHTING entry=%s sun=%d moon=%d sources=%u size=%ux%u",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",
+             int(sun.sources[0].mapsReady&&sun.visibility),int(sun.sources[1].mapsReady&&sun.visibility),drawnSources,half_w,half_h);
     return true;
 }

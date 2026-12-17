@@ -1375,6 +1375,33 @@ static void skyFrameState(){
     AoSettings appliedSky;
     applySharedQuality(appliedSky,qSky,SharedWater{},Evidence{1u<<unsigned(Family::Sky)});
     CHECK(appliedSky.skyClouds&&appliedSky.skyCloudVolume&&appliedSky.skyCloudCoverage==50);
+
+    // Step 5: Moon source activation, shadow_contrast clamping, rain/underwater shadow softening, and firstSource selection.
+    CHECK(resolveFirstLightSource(noon)==0u);
+    CHECK(resolveFirstLightSource(midnight)==1u);
+    CHECK(midnight.sourceActive[1]&&!midnight.sourceActive[0]);
+    state.dayFraction=.5f;
+    CHECK(skySourceMayCast(state,skyOn,0u)&&!skySourceMayCast(state,skyOn,1u));
+    state.dayFraction=.05f;
+    CHECK(!skySourceMayCast(state,skyOn,0u)&&skySourceMayCast(state,skyOn,1u));
+    CHECK(skySourceMayCast(state,skyOff,0u)&&!skySourceMayCast(state,skyOff,1u));   // skyParity=false uses state.lightDirection[2]>.15f
+    // shadow_contrast increases receiverGain and clamps at 1.0; ignored when skyParity=false.
+    const float baseGain=NorthlightDirectionalShadow::receiverGain(60);
+    SkyFrame contrastSky=noon;
+    contrastSky.appearance[3]=0.f;
+    CHECK(nearly(resolveShadowReceiverGain(60,skyOn,contrastSky),baseGain,1e-5f));
+    contrastSky.appearance[3]=.35f;
+    const float boostedGain=resolveShadowReceiverGain(60,skyOn,contrastSky);
+    CHECK(boostedGain>baseGain&&nearly(boostedGain,std::min(1.f,baseGain*1.35f),1e-5f));
+    contrastSky.appearance[3]=5.f;
+    CHECK(nearly(resolveShadowReceiverGain(60,skyOn,contrastSky),1.f,1e-5f));
+    CHECK(nearly(resolveShadowReceiverGain(60,skyOff,contrastSky),baseGain,1e-5f));
+    // Rain & underwater shadow softening: max(rainSoften, 1 - underwaterScale), 0 when skyParity=false.
+    CHECK(nearly(resolveShadowSoften(skyOn,0.f,1.f),0.f,1e-6f));
+    CHECK(nearly(resolveShadowSoften(skyOn,.45f,1.f),.45f,1e-5f));
+    CHECK(nearly(resolveShadowSoften(skyOn,.20f,.25f),.75f,1e-5f));
+    CHECK(nearly(resolveShadowSoften(skyOn,0.f,0.f),1.f,1e-5f));
+    CHECK(nearly(resolveShadowSoften(skyOff,.45f,0.f),0.f,1e-6f));
 }
 
 int main(int argc,char** argv){
