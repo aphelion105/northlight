@@ -93,7 +93,7 @@ CelestialBodiesResult drawCelestialBodies(
         rows[9][3] *= edge;
         rows[10][3] = 1.f; // Require clear native depth for the sky glare.
         rows[11][3] = (body == 0) ? 1.f : 0.f;
-        emissionRow(rows[12], body != 0, true, celBody.emission, false);
+        NorthlightCelestialGlow::emissionRow(rows[12], body != 0, true, celBody.emission, false);
         rows[46][2] = NorthlightCelestialDisc::discLod(
             artWidth, disc.tangentRadius * std::fabs(camera.py) * 0.5f * float(height));
         rows[46][3] = 2.f;
@@ -150,7 +150,7 @@ CelestialBodiesResult drawCelestialBodies(
         } else {
             float discRows[58][4];
             std::memcpy(discRows, rows, sizeof rows);
-            emissionRow(discRows[12], body != 0, false, celBody.emission, false);
+            NorthlightCelestialGlow::emissionRow(discRows[12], body != 0, false, celBody.emission, false);
             constants(glareHue, body, 0.f, discRows[47], discRows[48]);
             discRows[9][3] *= weatherGain;
             discRows[46][3] = 0.f;
