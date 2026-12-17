@@ -2,8 +2,7 @@
 // NorthlightAuroraSource::Snapshot for Probe GI (plan slice 5, step 9).
 #include "../sky/aurora_angular_integrate.h"
 
-void auroraFreeAngular(Device* dev){
-    auto& a=dev->aurora.angular;
+static void auroraFreeAngularResources(Device* dev,nlvk::aurora::AngularCapture& a){
     const VkDevice vk=dev->handle;
     if(a.done){
         if(a.pending)dev->WaitForFences(vk,1,&a.done,VK_TRUE,UINT64_MAX);
@@ -23,14 +22,21 @@ void auroraFreeAngular(Device* dev){
     if(a.setLayout)dev->DestroyDescriptorSetLayout(vk,a.setLayout,nullptr);
     if(a.renderPass)dev->DestroyRenderPass(vk,a.renderPass,nullptr);
     a={};
+}
+
+void auroraFreeAngular(Device* dev){
+    auroraFreeAngularResources(dev,dev->aurora.angular);
     dev->aurora.giSource.reset();
 }
 
 // Caller holds dev->aurora.pipelineLock.
 bool auroraAngularInit(Device* dev){
-    auto& a=dev->aurora.angular;
-    if(a.framebuffer)return true;
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        if(dev->aurora.angular.framebuffer)return true;
+    }
     if(!dev->aurora.geometryShader)return false;
+    nlvk::aurora::AngularCapture a{};
     const VkDevice vk=dev->handle;
     constexpr uint32_t N=nlvk::aurora::AngularCapture::Size;
 
@@ -58,7 +64,7 @@ bool auroraAngularInit(Device* dev){
     rpi.attachmentCount=1;rpi.pAttachments=&att;
     rpi.subpassCount=1;rpi.pSubpasses=&subpass;
     rpi.dependencyCount=1;rpi.pDependencies=&dep;
-    if(dev->CreateRenderPass(vk,&rpi,nullptr,&a.renderPass)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateRenderPass(vk,&rpi,nullptr,&a.renderPass)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     const VkDescriptorSetLayoutBinding bindings[2]={
         {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
@@ -66,7 +72,7 @@ bool auroraAngularInit(Device* dev){
     };
     VkDescriptorSetLayoutCreateInfo dsl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     dsl.bindingCount=2;dsl.pBindings=bindings;
-    if(dev->CreateDescriptorSetLayout(vk,&dsl,nullptr,&a.setLayout)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateDescriptorSetLayout(vk,&dsl,nullptr,&a.setLayout)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     const VkDescriptorPoolSize poolSizes[2]={
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1},
@@ -74,16 +80,16 @@ bool auroraAngularInit(Device* dev){
     };
     VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpi.maxSets=1;dpi.poolSizeCount=2;dpi.pPoolSizes=poolSizes;
-    if(dev->CreateDescriptorPool(vk,&dpi,nullptr,&a.pool)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateDescriptorPool(vk,&dpi,nullptr,&a.pool)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     dsai.descriptorPool=a.pool;dsai.descriptorSetCount=1;dsai.pSetLayouts=&a.setLayout;
-    if(dev->AllocateDescriptorSets(vk,&dsai,&a.descriptor)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->AllocateDescriptorSets(vk,&dsai,&a.descriptor)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     constexpr VkDeviceSize cameraBytes=80;
     VkBufferCreateInfo cbi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     cbi.size=cameraBytes;cbi.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-    if(dev->CreateBuffer(vk,&cbi,nullptr,&a.cameraBuffer)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateBuffer(vk,&cbi,nullptr,&a.cameraBuffer)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
     VkMemoryRequirements creq{};
     dev->GetBufferMemoryRequirements(vk,a.cameraBuffer,&creq);
     const uint32_t cmem=deviceMemoryType(dev,creq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -92,7 +98,7 @@ bool auroraAngularInit(Device* dev){
     if(cmem==~0u||dev->AllocateMemory(vk,&cai,nullptr,&a.cameraMemory)!=VK_SUCCESS||
        dev->BindBufferMemory(vk,a.cameraBuffer,a.cameraMemory,0)!=VK_SUCCESS||
        dev->MapMemory(vk,a.cameraMemory,0,cameraBytes,0,&a.cameraMapped)!=VK_SUCCESS){
-        auroraFreeAngular(dev);return false;
+        auroraFreeAngularResources(dev,a);return false;
     }
     const VkDescriptorBufferInfo uboInfo{a.cameraBuffer,0,cameraBytes};
     VkWriteDescriptorSet uboWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -106,29 +112,29 @@ bool auroraAngularInit(Device* dev){
     ii.tiling=VK_IMAGE_TILING_OPTIMAL;
     ii.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     ii.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
-    if(dev->CreateImage(vk,&ii,nullptr,&a.image)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateImage(vk,&ii,nullptr,&a.image)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
     VkMemoryRequirements ireq{};
     dev->GetImageMemoryRequirements(vk,a.image,&ireq);
     const uint32_t imem=deviceMemoryType(dev,ireq.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VkMemoryAllocateInfo iai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     iai.allocationSize=ireq.size;iai.memoryTypeIndex=imem;
     if(imem==~0u||dev->AllocateMemory(vk,&iai,nullptr,&a.memory)!=VK_SUCCESS||
-       dev->BindImageMemory(vk,a.image,a.memory,0)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+       dev->BindImageMemory(vk,a.image,a.memory,0)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image=a.image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D_ARRAY;vi.format=VK_FORMAT_R16G16B16A16_SFLOAT;
     vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,6};
-    if(dev->CreateImageView(vk,&vi,nullptr,&a.view)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateImageView(vk,&vi,nullptr,&a.view)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     VkFramebufferCreateInfo fbi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fbi.renderPass=a.renderPass;fbi.attachmentCount=1;fbi.pAttachments=&a.view;
     fbi.width=N;fbi.height=N;fbi.layers=6;
-    if(dev->CreateFramebuffer(vk,&fbi,nullptr,&a.framebuffer)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateFramebuffer(vk,&fbi,nullptr,&a.framebuffer)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
 
     const VkDeviceSize stagingBytes=VkDeviceSize(N)*N*6u*8u;
     VkBufferCreateInfo sbi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     sbi.size=stagingBytes;sbi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if(dev->CreateBuffer(vk,&sbi,nullptr,&a.staging)!=VK_SUCCESS){auroraFreeAngular(dev);return false;}
+    if(dev->CreateBuffer(vk,&sbi,nullptr,&a.staging)!=VK_SUCCESS){auroraFreeAngularResources(dev,a);return false;}
     VkMemoryRequirements sreq{};
     dev->GetBufferMemoryRequirements(vk,a.staging,&sreq);
     const uint32_t smem=deviceMemoryType(dev,sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -139,14 +145,24 @@ bool auroraAngularInit(Device* dev){
        dev->BindBufferMemory(vk,a.staging,a.stagingMemory,0)!=VK_SUCCESS||
        dev->MapMemory(vk,a.stagingMemory,0,stagingBytes,0,&a.stagingMapped)!=VK_SUCCESS||
        dev->CreateFence(vk,&fci,nullptr,&a.done)!=VK_SUCCESS){
-        auroraFreeAngular(dev);return false;
+        auroraFreeAngularResources(dev,a);return false;
+    }
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        auto& dst=dev->aurora.angular;
+        dst.renderPass=a.renderPass;dst.setLayout=a.setLayout;dst.pool=a.pool;dst.descriptor=a.descriptor;
+        dst.cameraBuffer=a.cameraBuffer;dst.cameraMemory=a.cameraMemory;dst.cameraMapped=a.cameraMapped;
+        dst.image=a.image;dst.memory=a.memory;dst.view=a.view;dst.framebuffer=a.framebuffer;
+        dst.staging=a.staging;dst.stagingMemory=a.stagingMemory;dst.stagingMapped=a.stagingMapped;
+        dst.done=a.done;
     }
     return true;
 }
 
+// Caller holds hostLock and has verified !a.pending && !a.recordedCb.
 void auroraAngularBindMask(Device* dev){
     auto& a=dev->aurora.angular;
-    if(a.maskBound||!a.descriptor||!dev->aurora.mask.view||!dev->aurora.mask.sampler)return;
+    if(a.maskBound||a.pending||a.recordedCb||!a.descriptor||!dev->aurora.mask.view||!dev->aurora.mask.sampler)return;
     const VkDescriptorImageInfo img{dev->aurora.mask.sampler,dev->aurora.mask.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet=a.descriptor;write.dstBinding=0;write.descriptorCount=1;
@@ -189,20 +205,23 @@ static std::uint16_t auroraFixtureFloatToHalf(float value){
 std::shared_ptr<const NorthlightAuroraSource::Snapshot> auroraRadiancePoll(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& s){
     std::lock_guard<std::mutex> g(hostLock);
     auto& a=dev->aurora.angular;
+    const uint64_t nowMs=GetTickCount64();
     const std::string currentMap=state.map;
     if(a.map!=currentMap){
         a.map=currentMap;
         ++a.selection;
         a.nextCaptureMs=0;
+        a.sampledMs=0;
         a.logged=false;
         dev->aurora.giSource.reset();
     }
     if(!s.skyParity||!s.aurora){
         dev->aurora.giSource.reset();
+        a.sampledMs=0;
     }
     if(a.pending&&a.done&&dev->WaitForFences(dev->handle,1,&a.done,VK_TRUE,0)==VK_SUCCESS){
         if(dev->ResetFences(dev->handle,1,&a.done)==VK_SUCCESS)a.pending=false;
-        if(s.skyParity&&s.aurora&&a.stagingMapped&&a.map==currentMap){
+        if(s.skyParity&&s.aurora&&a.stagingMapped&&a.capturedMap==currentMap&&a.capturedSelection==a.selection){
             constexpr uint32_t N=nlvk::aurora::AngularCapture::Size;
             const auto* base=static_cast<const std::uint16_t*>(a.stagingMapped);
             const std::uint16_t* faces[6];
@@ -213,32 +232,45 @@ std::shared_ptr<const NorthlightAuroraSource::Snapshot> auroraRadiancePoll(Devic
                 float peak=0.f;
                 for(const auto& sec:snap->radiance)for(float c:sec)if(c>peak)peak=c;
                 dev->aurora.giSource=std::move(snap);
+                a.sampledMs=nowMs;
                 const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
                 if(!a.logged||(present&&present%600==0)){
                     a.logged=true;
                     logf("AURORAGI snapshot active map=%s peak=%.4f",currentMap.c_str(),peak);
                 }
-            }else dev->aurora.giSource.reset();
+            }else{
+                dev->aurora.giSource.reset();
+                a.sampledMs=0;
+            }
         }
+    }
+    if(dev->aurora.giSource&&nowMs-a.sampledMs>=1500){
+        dev->aurora.giSource.reset();
+        a.sampledMs=0;
     }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(s.skyParity&&s.aurora){
         if(const char* synth=getenv("NORTHLIGHT_TEST_AURORA_GI");synth&&*synth){
             float r=0.f,gr=0.f,b=0.f;
-            if(std::sscanf(synth,"%f,%f,%f",&r,&gr,&b)==3&&(r>0.f||gr>0.f||b>0.f)&&!dev->aurora.giSource){
-                constexpr uint32_t N=4;
-                std::vector<std::uint16_t> cube(6*N*N*4u,0);
-                const std::uint16_t hr=auroraFixtureFloatToHalf(r),hg=auroraFixtureFloatToHalf(gr),hb=auroraFixtureFloatToHalf(b);
-                for(size_t i=0;i<6*N*N;++i){cube[i*4+0]=hr;cube[i*4+1]=hg;cube[i*4+2]=hb;cube[i*4+3]=0x3c00u;}
-                const std::uint16_t* faces[6];
-                for(unsigned f=0;f<6;++f)faces[f]=cube.data()+f*N*N*4u;
-                auto snap=std::make_shared<NorthlightAuroraSource::Snapshot>();
-                if(NorthlightAuroraAngular::integrateFaces(faces,N,N*8u,a.selection,a.revision+1,*snap)){
-                    ++a.revision;
-                    float peak=0.f;
-                    for(const auto& sec:snap->radiance)for(float c:sec)if(c>peak)peak=c;
-                    dev->aurora.giSource=std::move(snap);
-                    if(!a.logged){a.logged=true;logf("AURORAGI snapshot active map=%s peak=%.4f",currentMap.c_str(),peak);}
+            if(std::sscanf(synth,"%f,%f,%f",&r,&gr,&b)==3&&(r>0.f||gr>0.f||b>0.f)){
+                if(dev->aurora.giSource){
+                    a.sampledMs=nowMs;
+                }else{
+                    constexpr uint32_t N=4;
+                    std::vector<std::uint16_t> cube(6*N*N*4u,0);
+                    const std::uint16_t hr=auroraFixtureFloatToHalf(r),hg=auroraFixtureFloatToHalf(gr),hb=auroraFixtureFloatToHalf(b);
+                    for(size_t i=0;i<6*N*N;++i){cube[i*4+0]=hr;cube[i*4+1]=hg;cube[i*4+2]=hb;cube[i*4+3]=0x3c00u;}
+                    const std::uint16_t* faces[6];
+                    for(unsigned f=0;f<6;++f)faces[f]=cube.data()+f*N*N*4u;
+                    auto snap=std::make_shared<NorthlightAuroraSource::Snapshot>();
+                    if(NorthlightAuroraAngular::integrateFaces(faces,N,N*8u,a.selection,a.revision+1,*snap)){
+                        ++a.revision;
+                        float peak=0.f;
+                        for(const auto& sec:snap->radiance)for(float c:sec)if(c>peak)peak=c;
+                        dev->aurora.giSource=std::move(snap);
+                        a.sampledMs=nowMs;
+                        if(!a.logged){a.logged=true;logf("AURORAGI snapshot active map=%s peak=%.4f",currentMap.c_str(),peak);}
+                    }
                 }
             }
         }
@@ -248,7 +280,7 @@ std::shared_ptr<const NorthlightAuroraSource::Snapshot> auroraRadiancePoll(Devic
 }
 
 bool auroraRadianceRecord(Device* dev,VkCommandBuffer cb,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
-    if(!s.skyParity||!s.gi.on||!s.aurora||!dev->aurora.enabled||!dev->aurora.geometryShader||!state.camera||!state.projectionLive)return false;
+    if(!s.skyParity||!s.gi.on||!s.aurora||!dev->aurora.angularEnabled.load(std::memory_order_relaxed)||!dev->aurora.geometryShader||!state.camera||!state.projectionLive)return false;
     const uint64_t nowMs=GetTickCount64();
     {
         std::lock_guard<std::mutex> g(hostLock);
@@ -289,6 +321,8 @@ bool auroraRadianceRecord(Device* dev,VkCommandBuffer cb,const OpenPass& pass,co
         cameraData[18]=state.handedness();
         cameraData[19]=0.f;
         std::memcpy(a.cameraMapped,cameraData,sizeof cameraData);
+        a.capturedMap=state.map;
+        a.capturedSelection=a.selection;
         a.recordedCb=cb;
         a.recordedPool=cbPool;
         a.nextCaptureMs=nowMs+250;

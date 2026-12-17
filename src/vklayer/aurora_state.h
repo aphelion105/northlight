@@ -143,8 +143,8 @@ struct AngularCapture {
     VkCommandBuffer recordedCb{};
     VkCommandPool recordedPool{};
     bool pending=false,maskBound=false,logged=false;
-    uint64_t nextCaptureMs=0,selection=1,revision=0;
-    std::string map;
+    uint64_t nextCaptureMs=0,sampledMs=0,selection=1,revision=0,capturedSelection=0;
+    std::string map,capturedMap;
 };
 struct State {
     std::unordered_map<VkShaderModule,uint64_t> shaders;
@@ -162,6 +162,7 @@ struct State {
     std::unordered_map<VkCommandBuffer,VkCommandPool> commandPools;
     float style[4]{};
     bool enabled=false,readyLogged=false,geometryShader=false;
+    std::atomic<bool> angularEnabled{false};
     unsigned probeDraws=0,probeUploads=0;
     Readback read;
     Mask mask;

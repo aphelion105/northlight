@@ -180,7 +180,6 @@ void auroraPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCrea
             angularVariant.subpass=0;
             dev->createNorthlightPipeline(angularVariant,&result.angularStyled);
             if(auroraMask(dev)&&fragmentModule(dev->aurora.angularRepairedFragment,AuroraAngularRepaired_frag_spv,sizeof AuroraAngularRepaired_frag_spv)){
-                auroraAngularBindMask(dev);
                 angularStages[2].module=dev->aurora.angularRepairedFragment;
                 dev->createNorthlightPipeline(angularVariant,&result.angularRepaired);
             }
@@ -326,6 +325,7 @@ void auroraWorld(Device* dev,const nlvk::FrameState& frame,const nlvk::AoSetting
     const auto emission=NorthlightAuroraSource::emissionScale(style);
     std::lock_guard<std::mutex> lock(objectLock);
     dev->aurora.enabled=style.enabled&&(style.intensity!=1.f||style.gain>0.f);
+    dev->aurora.angularEnabled.store(style.enabled,std::memory_order_relaxed);
     std::copy(emission.begin(),emission.end(),dev->aurora.style);
     dev->aurora.style[3]=style.intensity;
 }
@@ -422,18 +422,21 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
             count,materials,dev->aurora.enabled,hid(current.pushLayout),hid(current.bindlessLayout),hid(layout));
         const auto bound=dev->aurora.layouts.find(current.bindlessLayout);
         const auto expected=dev->aurora.layouts.find(layout);
-        if((!repair&&(!variant->second.styled||!hasPair))||!dev->aurora.enabled||!dev->aurora.layouts.count(current.pushLayout)||
+        const bool angularOn=dev->aurora.angularEnabled.load(std::memory_order_relaxed);
+        const VkPipeline styledPipe=dev->aurora.enabled?(repair?variant->second.repaired:variant->second.styled):VK_NULL_HANDLE;
+        const VkPipeline angularPipe=angularOn?(repair?variant->second.angularRepaired:variant->second.angularStyled):VK_NULL_HANDLE;
+        if((!repair&&!hasPair)||(!styledPipe&&!angularPipe)||!dev->aurora.layouts.count(current.pushLayout)||
            bound==dev->aurora.layouts.end()||expected==dev->aurora.layouts.end()||
            !std::equal(bound->second.sets.begin(),bound->second.sets.begin()+3,expected->second.sets.begin()))return {};
         result.original=variant->second.original;result.originalLayout=layout;
-        result.styled=repair?variant->second.repaired:variant->second.styled;
+        result.styled=styledPipe;
         result.styledLayout=repair?variant->second.repairedLayout:layout;
-        result.angular=repair?variant->second.angularRepaired:variant->second.angularStyled;
+        result.angular=angularPipe;
         result.angularLayout=variant->second.angularLayout;
         if(repair)result.mask=dev->aurora.mask.descriptor;
         result.previous=current.nativePush;
         std::copy_n(dev->aurora.style,4,result.push.style);
-        if(current.witness.call.records&&!repair)current.witness.styled=true;
+        if(current.witness.call.records&&!repair&&result.styled)current.witness.styled=true;
         if(!dev->aurora.readyLogged){
             logf("AURORA material table verified slots=%u day transfer=(%.3f %.3f %.3f %.2f)",
                 count,result.push.style[0],result.push.style[1],result.push.style[2],result.push.style[3]);
@@ -455,13 +458,14 @@ template<class Submit> void auroraSubmit(Device* dev,VkCommandBuffer cb,const nl
 template<class Submit>
 void auroraIndirectCount(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,
                          const nlvk::aurora::Indirect& args,const Submit& original){
-    if(const auto styled=auroraDraw(dev,cb,args);styled.styled){
-        if(styled.angular){
-            if(auto* replay=replayOf(cb)){
-                replay->aurora.angularDraw=styled;replay->aurora.angularCall=args;
-                replay->aurora.angularStateEnd=replay->ops.size();
-            }
+    const auto styled=auroraDraw(dev,cb,args);
+    if(styled.angular){
+        if(auto* replay=replayOf(cb)){
+            replay->aurora.angularDraw=styled;replay->aurora.angularCall=args;
+            replay->aurora.angularStateEnd=replay->ops.size();
         }
+    }
+    if(styled.styled){
         if(styled.mask){
             auto* replay=replayOf(cb);
             replay->aurora.late=styled;replay->aurora.lateCall=args;
