@@ -243,7 +243,7 @@ _run_lock = threading.Lock()
 _run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, _isolated=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, _isolated=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -311,6 +311,12 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_ACTOR_DISTANCE'] = str(actor_distance)
     if sun_direction:
         env['NORTHLIGHT_TEST_SUN_DIRECTION'] = sun_direction
+    if sky_band:
+        env['NORTHLIGHT_TEST_SKY_BAND'] = sky_band
+    if sun_hash:
+        env['NORTHLIGHT_TEST_SUN_HASH'] = sun_hash
+    if extra_frames:
+        env['NORTHLIGHT_TEST_EXTRA_FRAMES'] = str(int(extra_frames))
     if actor_mirror:
         env['NORTHLIGHT_TEST_ACTOR_MIRROR'] = '1'
     if receiver_plane:

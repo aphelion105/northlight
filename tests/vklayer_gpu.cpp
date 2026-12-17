@@ -40,7 +40,8 @@ PFN_vkGetInstanceProcAddr gipa;
     X(CmdClearAttachments) X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(CreateBuffer) X(GetBufferMemoryRequirements) \
     X(BindBufferMemory) X(MapMemory) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle) X(DestroyDevice)     X(CreateShaderModule) X(CreatePipelineLayout) X(CreateGraphicsPipelines) X(CmdBindPipeline) X(CmdPushConstants)     X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw) X(DestroyFramebuffer) X(DestroyImageView) X(DestroyImage) \
     X(DestroyCommandPool) X(ResetCommandPool) X(DestroyBuffer) X(UnmapMemory) X(FreeMemory) X(DestroyRenderPass) \
-    X(DestroyShaderModule) X(DestroyPipelineLayout) X(DestroyPipeline) X(CreateSampler) X(DestroySampler) X(CmdCopyBufferToImage) X(CmdClearColorImage)
+    X(DestroyShaderModule) X(DestroyPipelineLayout) X(DestroyPipeline) X(CreateSampler) X(DestroySampler) X(CmdCopyBufferToImage) X(CmdClearColorImage) \
+    X(CreateQueryPool) X(DestroyQueryPool) X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery)
 #define MODEL_FUNCS(X) X(CreateDescriptorPool) X(DestroyDescriptorPool) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) \
     X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) X(CmdBindIndexBuffer) X(CmdDrawIndexed) \
     X(CmdDrawIndexedIndirectCount) X(CmdDrawIndirect) X(CmdUpdateBuffer) X(CmdBindVertexBuffers)
@@ -317,6 +318,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool spellFogConsumer=spellFog&&!std::strncmp(spellFog,"consumer-",9);
     const char* terrainShader=std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
     const char* blobDecal=std::getenv("NORTHLIGHT_TEST_BLOB_DECAL");
+    const char* skyBand=std::getenv("NORTHLIGHT_TEST_SKY_BAND");
     const char* materialShader=terrainShader?terrainShader:std::getenv("NORTHLIGHT_TEST_WMO_CAVITY");
     if(!materialShader)materialShader=blobDecal;
     const bool indirectActor=indirectActorFixture();
@@ -330,6 +332,17 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     struct Quad {float rect[4],color[4],depth;};
     VkPipelineLayout quadLayout=VK_NULL_HANDLE;VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
     VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE,namePipe=VK_NULL_HANDLE;
+    VkPipeline skyBgPipe=VK_NULL_HANDLE,skyFgPipe=VK_NULL_HANDLE,skyBillPipe=VK_NULL_HANDLE;
+    VkPipelineLayout skyBillLayout=VK_NULL_HANDLE;
+    VkDescriptorSetLayout skyBillSetLayout=VK_NULL_HANDLE;
+    VkDescriptorPool skyBillPool=VK_NULL_HANDLE;
+    VkDescriptorSet skyBillSet=VK_NULL_HANDLE;
+    VkImage skyTexImage=VK_NULL_HANDLE;
+    VkDeviceMemory skyTexMemory=VK_NULL_HANDLE,skyStageMemory=VK_NULL_HANDLE;
+    VkImageView skyTexView=VK_NULL_HANDLE;
+    VkSampler skyTexSampler=VK_NULL_HANDLE;
+    VkBuffer skyStageBuffer=VK_NULL_HANDLE;
+    VkQueryPool skyQueryPool=VK_NULL_HANDLE;
     // NORTHLIGHT_TEST_NAME_MASK: a dark world-name quad at pixels 96..120 x 72..104 replaces the white effect and liquid quads.
     const bool nameMaskFixture=std::getenv("NORTHLIGHT_TEST_NAME_MASK")!=nullptr;
     ModelData model;
@@ -440,6 +453,100 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&namePipe));
             ds.depthWriteEnable=priorWrite;
         }
+        if(skyBand){
+            // Sky-band pipelines: depth test/write disabled, opaque background + alpha foreground + textured billboard.
+            auto skyDs=ds;skyDs.depthTestEnable=VK_FALSE;skyDs.depthWriteEnable=VK_FALSE;
+            auto skyBlend=blend;
+            skyBlend.blendEnable=VK_FALSE;
+            auto skyCb=cbs;skyCb.pAttachments=&skyBlend;
+            auto skyGp=gp;skyGp.pDepthStencilState=&skyDs;skyGp.pColorBlendState=&skyCb;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyBgPipe));
+            skyBlend.blendEnable=VK_TRUE;
+            skyBlend.srcColorBlendFactor=skyBlend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+            skyBlend.dstColorBlendFactor=skyBlend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyFgPipe));
+            if(std::strstr(skyBand,"billboard")||std::strstr(skyBand,"query")){
+                VkDescriptorSetLayoutBinding b{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+                VkDescriptorSetLayoutCreateInfo sli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+                sli.bindingCount=1;sli.pBindings=&b;
+                VKCHECK(vkCreateDescriptorSetLayout(device,&sli,nullptr,&skyBillSetLayout));
+                VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
+                VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                pli.setLayoutCount=1;pli.pSetLayouts=&skyBillSetLayout;pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&pc;
+                VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&skyBillLayout));
+                skyGp.layout=skyBillLayout;
+                VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyBillPipe));
+                VkImageCreateInfo ti{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+                ti.imageType=VK_IMAGE_TYPE_2D;ti.format=VK_FORMAT_B8G8R8A8_UNORM;ti.extent={4,4,1};ti.mipLevels=1;ti.arrayLayers=1;
+                ti.samples=VK_SAMPLE_COUNT_1_BIT;ti.tiling=VK_IMAGE_TILING_OPTIMAL;
+                ti.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+                VKCHECK(vkCreateImage(device,&ti,nullptr,&skyTexImage));
+                VkMemoryRequirements treq{};vkGetImageMemoryRequirements(device,skyTexImage,&treq);
+                VkMemoryAllocateInfo tai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                tai.allocationSize=treq.size;tai.memoryTypeIndex=memoryType(treq.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                VKCHECK(vkAllocateMemory(device,&tai,nullptr,&skyTexMemory));
+                VKCHECK(vkBindImageMemory(device,skyTexImage,skyTexMemory,0));
+                VkImageViewCreateInfo tvi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                tvi.image=skyTexImage;tvi.viewType=VK_IMAGE_VIEW_TYPE_2D;tvi.format=VK_FORMAT_B8G8R8A8_UNORM;
+                tvi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+                VKCHECK(vkCreateImageView(device,&tvi,nullptr,&skyTexView));
+                VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+                VKCHECK(vkCreateSampler(device,&sci,nullptr,&skyTexSampler));
+                VkBufferCreateInfo sbi2{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+                sbi2.size=4*4*4;sbi2.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+                VKCHECK(vkCreateBuffer(device,&sbi2,nullptr,&skyStageBuffer));
+                VkMemoryRequirements sreq{};vkGetBufferMemoryRequirements(device,skyStageBuffer,&sreq);
+                VkMemoryAllocateInfo sai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                sai.allocationSize=sreq.size;sai.memoryTypeIndex=memoryType(sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                VKCHECK(vkAllocateMemory(device,&sai,nullptr,&skyStageMemory));
+                VKCHECK(vkBindBufferMemory(device,skyStageBuffer,skyStageMemory,0));
+                void* smap=nullptr;VKCHECK(vkMapMemory(device,skyStageMemory,0,4*4*4,0,&smap));
+                uint8_t* px=static_cast<uint8_t*>(smap);
+                for(unsigned k=0;k<4*4*4;++k)px[k]=uint8_t(k*13+7);
+                VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1};
+                VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+                dpi.maxSets=1;dpi.poolSizeCount=1;dpi.pPoolSizes=&ps;
+                VKCHECK(vkCreateDescriptorPool(device,&dpi,nullptr,&skyBillPool));
+                VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                dsai.descriptorPool=skyBillPool;dsai.descriptorSetCount=1;dsai.pSetLayouts=&skyBillSetLayout;
+                VKCHECK(vkAllocateDescriptorSets(device,&dsai,&skyBillSet));
+                VkDescriptorImageInfo dii{skyTexSampler,skyTexView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                VkWriteDescriptorSet wds{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                wds.dstSet=skyBillSet;wds.dstBinding=0;wds.descriptorCount=1;
+                wds.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;wds.pImageInfo=&dii;
+                vkUpdateDescriptorSets(device,1,&wds,0,nullptr);
+                // Upload synchronously before recording secondaries so skyUpload hashes skyTexImage before CmdDraw.
+                VkCommandBuffer upCb=VK_NULL_HANDLE;
+                VkCommandBufferAllocateInfo ucai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+                ucai.commandPool=pool;ucai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ucai.commandBufferCount=1;
+                VKCHECK(vkAllocateCommandBuffers(device,&ucai,&upCb));
+                VkCommandBufferBeginInfo ubi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+                ubi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                VKCHECK(vkBeginCommandBuffer(upCb,&ubi));
+                VkImageMemoryBarrier toDst{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                toDst.srcQueueFamilyIndex=toDst.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+                toDst.image=skyTexImage;toDst.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+                toDst.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;toDst.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                toDst.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(upCb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&toDst);
+                VkBufferImageCopy reg{};reg.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};reg.imageExtent={4,4,1};
+                vkCmdCopyBufferToImage(upCb,skyStageBuffer,skyTexImage,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&reg);
+                VkImageMemoryBarrier toShader=toDst;
+                toShader.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;toShader.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                toShader.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;toShader.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(upCb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&toShader);
+                VKCHECK(vkEndCommandBuffer(upCb));
+                VkSubmitInfo usi{VK_STRUCTURE_TYPE_SUBMIT_INFO};usi.commandBufferCount=1;usi.pCommandBuffers=&upCb;
+                VKCHECK(vkQueueSubmit(queue,1,&usi,VK_NULL_HANDLE));
+                VKCHECK(vkQueueWaitIdle(queue));
+                vkUnmapMemory(device,skyStageMemory);
+            }
+            if(std::strstr(skyBand,"query")){
+                VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qpi.queryType=VK_QUERY_TYPE_OCCLUSION;qpi.queryCount=1;
+                VKCHECK(vkCreateQueryPool(device,&qpi,nullptr,&skyQueryPool));
+            }
+        }
         stages[1].module=liquidFs;
         VkShaderModule reflectionWater=VK_NULL_HANDLE;
         if(reflectionScene){
@@ -539,6 +646,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
+    if(skyQueryPool)inherit.occlusionQueryEnable=VK_TRUE;
     VkCommandBufferBeginInfo sbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT|VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;sbi.pInheritanceInfo=&inherit;
     if(terrainShader&&std::getenv("NORTHLIGHT_TEST_TERRAIN_REUSABLE"))sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
@@ -712,6 +820,31 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 }
             }
         }
+        if(skyBand&&i==1){
+            const VkViewport skyVp{0,0,float(W),float(H),1023.f/1024.f,1.f};
+            const VkRect2D skySc{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&skyVp);
+            vkCmdSetScissor(secondaries[i],0,1,&skySc);
+            vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,skyBgPipe);
+            const Quad bg{{-1.f,-1.f,1.f,-.5f},{.15f,.25f,.45f,1.f},.5f};
+            vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof bg,&bg);
+            vkCmdDraw(secondaries[i],4,1,0,0);
+            if(std::strstr(skyBand,"cloud")){
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,skyFgPipe);
+                const Quad cloud{{0.f,-1.f,1.f,-.5f},{.85f,.85f,.85f,.5f},.5f};
+                vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof cloud,&cloud);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+            }
+            if(skyBillPipe){
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,skyBillPipe);
+                vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,skyBillLayout,0,1,&skyBillSet,0,nullptr);
+                const Quad bill{{-.6f,-.95f,-.2f,-.6f},{1.f,1.f,0.f,1.f},.5f};
+                vkCmdPushConstants(secondaries[i],skyBillLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof bill,&bill);
+                if(skyQueryPool)vkCmdBeginQuery(secondaries[i],skyQueryPool,0,0);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+                if(skyQueryPool)vkCmdEndQuery(secondaries[i],skyQueryPool,0);
+            }
+        }
         if(i==5){
             Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
                 :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
@@ -756,6 +889,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_REUSABLE"))bi.flags=0;
     VKCHECK(vkBeginCommandBuffer(cb,&bi));
     if(materialShader)material.upload(cb);
+    if(skyQueryPool)vkCmdResetQueryPool(cb,skyQueryPool,0,1);
     if(spellFogConsumer)fogConsumer.produce(cb);
     if(indirectActor||waterScene){
         const uint32_t count=shadowIndirect?4:waterScene?1:3;
@@ -931,6 +1065,20 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyPipeline(device,overlayPipe,nullptr);
     vkDestroyPipeline(device,magmaPipe,nullptr);
     vkDestroyPipeline(device,opaquePipe,nullptr);
+    vkDestroyPipeline(device,namePipe,nullptr);
+    vkDestroyPipeline(device,skyBgPipe,nullptr);
+    vkDestroyPipeline(device,skyFgPipe,nullptr);
+    vkDestroyPipeline(device,skyBillPipe,nullptr);
+    vkDestroyPipelineLayout(device,skyBillLayout,nullptr);
+    vkDestroyDescriptorSetLayout(device,skyBillSetLayout,nullptr);
+    vkDestroyDescriptorPool(device,skyBillPool,nullptr);
+    vkDestroySampler(device,skyTexSampler,nullptr);
+    vkDestroyImageView(device,skyTexView,nullptr);
+    vkDestroyImage(device,skyTexImage,nullptr);
+    vkFreeMemory(device,skyTexMemory,nullptr);
+    vkDestroyBuffer(device,skyStageBuffer,nullptr);
+    vkFreeMemory(device,skyStageMemory,nullptr);
+    vkDestroyQueryPool(device,skyQueryPool,nullptr);
     vkDestroyPipelineLayout(device,quadLayout,nullptr);
     if(blobDecal)decal.destroy(device);
     if(materialShader)material.destroy(device);

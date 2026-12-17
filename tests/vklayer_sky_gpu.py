@@ -3,13 +3,21 @@ from shutil import copy2
 import struct
 
 
-def _write_forever_atmosphere(path, sun_rgb, ambient_rgb=(0.25, 0.35, 0.70)):
+def _write_forever_atmosphere(path, sun_rgb, ambient_rgb=(0.25, 0.35, 0.70), sky_rgb=None):
     """Write a minimal valid v2 forever-atmosphere.bin covering Kalimdor (map 1)."""
     header = struct.pack('<6I', 0x3141464E, 2, 1, 1, 0, 0)
     light = struct.pack('<2I5f8I', 1, 1, 0.0, 0.0, 0.0, 0.0, 0.0, 1, 0, 0, 0, 0, 0, 0, 0)
     key = struct.pack('<4I6f', 1, 1440, 1, 0, 0.8, 0.75, 0.65, *ambient_rgb) + b'\x00' * (160 * 3)
-    sky = b'\x00' * (6 * 12) + struct.pack('<3f', *sun_rgb) + b'\x00' * 12
+    bands = b''.join(struct.pack('<3f', *sky_rgb) for _ in range(6)) if sky_rgb else b'\x00' * (6 * 12)
+    sky = bands + struct.pack('<3f', *sun_rgb) + b'\x00' * 12
     path.write_bytes(header + light + key + sky)
+
+
+def _fnv1a64(data):
+    h = 14695981039346656037
+    for b in data:
+        h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return h
 
 
 def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
@@ -149,3 +157,60 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert abs(terrain_luma(twilight_dual) - terrain_luma(single_day)) < terrain_luma(single_day) * 0.5, (
         terrain_luma(single_day), terrain_luma(twilight_dual))
     print('Sky parity GPU (Step 5): Moon shadows, shadow_contrast, rain softening, and dual-source twilight verified')
+
+    # Step 6: Sky-band texture classification, 1-frame warm-up billboard suppression, occlusion-query preservation,
+    # Forever sky dome replacement (CelestialSkyPS), and skyLayers cloud transmission capture + readback.
+    profiles_ini.write_text('[default]\n', encoding='ascii')
+    _write_forever_atmosphere(forever_bin, sun_rgb=(1.0, 0.9, 0.7), sky_rgb=(0.10, 0.80, 0.20))
+
+    # 6a: Forever sky dome replacement & skyLayers cloud transmission attenuation.
+    # Left sky (x=40, y=16) has clear background (transmission=1.0 -> replaced by green Forever sky);
+    # Right sky (x=width-40, y=16) has alpha=0.5 foreground cloud (transmission=0.5 -> blended with cloud).
+    dome_opts = dict(directory=sky_layer, haze_scene='level', day_fraction='0.5', ao_strength=0, haze=0,
+                     worldfog=0, celestialeffects=1, sky_band='dome,cloud', extra_frames=1)
+    default_sky, default_log = run(3, celestialstyle=0, **dome_opts)
+    forever_sky, forever_log = run(3, celestialstyle=1, **dome_opts)
+    assert 'SKYDOME forever active' not in default_log
+    assert 'SKYDOME forever active' in forever_log, forever_log[-1200:]
+    # BGRA: green channel is index 1, blue is index 0, red is index 2.
+    left_default = default_sky[16][40]
+    left_forever = forever_sky[16][40]
+    right_forever = forever_sky[16][width - 40]
+    assert left_forever[1] > left_default[1] + 80, (left_default, left_forever)
+    # Cloud-covered right half has lower pure-Forever green dominance and higher red/blue cloud contribution than clear left half.
+    assert right_forever[2] > left_forever[2] + 40, (left_forever, right_forever)
+
+    # 6b: 1-frame warm-up stock billboard suppression vs occlusion-query preservation.
+    # The fixture uploads a 4x4 BGRA texture with bytes (k*13+7)&0xff; tag it as a sun billboard via NORTHLIGHT_TEST_SUN_HASH.
+    sun_hash = f'{_fnv1a64(bytes((k * 13 + 7) & 0xFF for k in range(64))):x}'
+    # Billboard quad sits at x in [-0.6, -0.2] -> pixel x ~ 76, y in [-0.95, -0.6] -> pixel y ~ 20 (bright yellow: B=0, G=255, R=255).
+    bill_x, bill_y = int(width * 0.30), int(height * 0.12)
+    bill_opts = dict(directory=sky_layer, haze_scene='level', day_fraction='0.5', ao_strength=0, haze=0,
+                     worldfog=0, celestialeffects=1, celestialstyle=0, sun_hash=sun_hash)
+    frame1_bill, frame1_log = run(3, sky_band='billboard', **bill_opts)
+    frame2_bill, frame2_log = run(3, sky_band='billboard', extra_frames=1, **bill_opts)
+    frame2_query, query_log = run(3, sky_band='query', extra_frames=1, **bill_opts)
+    # Frame 1 warm-up: billboard is NOT suppressed (bright yellow pixel: high R and G, low B).
+    assert 'SKYLAYERS clock artwork replaced index=0' not in frame1_log
+    assert frame1_bill[bill_y][bill_x][2] > 200 and frame1_bill[bill_y][bill_x][1] > 200, frame1_bill[bill_y][bill_x]
+    # Frame 2 after warm-up: billboard IS suppressed (falls back to blue sky background).
+    assert 'SKYLAYERS clock artwork replaced index=0' in frame2_log, frame2_log[-1200:]
+    assert frame2_bill[bill_y][bill_x][2] < 100, frame2_bill[bill_y][bill_x]
+    # Occlusion-query bracketed draw: NEVER suppressed even on Frame 2!
+    assert 'SKYLAYERS clock artwork replaced index=0' not in query_log
+    assert frame2_query[bill_y][bill_x][2] > 200 and frame2_query[bill_y][bill_x][1] > 200, frame2_query[bill_y][bill_x]
+
+    # 6c: Async nativeSkyVisibility readback (MoonSkyboxTransmissionPS -> staging buffer -> GetEventStatus).
+    import re
+    vis_opts = dict(directory=sky_layer, haze_scene='solar-clear', day_fraction='0.5', ao_strength=0, haze=0,
+                    worldfog=0, celestialeffects=1, celestialstyle=0, extra_frames=1)
+    _, clear_vis_log = run(3, sky_band='dome', **vis_opts)
+    _, cloud_vis_log = run(3, sky_band='dome,cloud', **vis_opts)
+    clear_m = re.search(r'SKYLAYERS vis body=0 sample=([0-9.]+)', clear_vis_log)
+    cloud_m = re.search(r'SKYLAYERS vis body=0 sample=([0-9.]+)', cloud_vis_log)
+    assert clear_m and cloud_m, (clear_vis_log[-800:], cloud_vis_log[-800:])
+    clear_vis, cloud_vis = float(clear_m.group(1)), float(cloud_m.group(1))
+    assert clear_vis >= 0.95 and cloud_vis < clear_vis - 0.10, (clear_vis, cloud_vis)
+
+    forever_bin.unlink(missing_ok=True)
+    print(f'Sky parity GPU (Step 6): Forever sky dome, skyLayers cloud transmission, 1-frame billboard suppression, query preservation, and visibility readback ({clear_vis:.2f} -> {cloud_vis:.2f}) verified')

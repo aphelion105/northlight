@@ -1,0 +1,684 @@
+// Sky-band texture classification, stock billboard suppression, skyLayers capture,
+// Forever sky dome replacement (CelestialSkyPS), and async nativeSkyVisibility readback
+// (plan slice 5, step 6). Included after celestial_veil.inl, before drawWorldEffects.
+#include "celestial_sky.h"
+
+namespace {
+
+// Lazily loads optional sun.fcm / moon.fcm and northlight-emission.bin once per device. Caller holds objectLock.
+void skyEnsureAssetsLocked(Device* dev) {
+    auto& st = dev->skyTextures;
+    if (st.assetsLoaded) return;
+    st.assetsLoaded = true;
+    const auto gameRoot = std::filesystem::path(layerDir).parent_path();
+    const auto celDir = gameRoot / "world-cache" / "celestial";
+    NorthlightCelestialDisc::loadMatch((celDir / "sun.fcm").u8string(), st.sunMatch);
+    NorthlightCelestialDisc::loadMatch((celDir / "moon.fcm").u8string(), st.moonMatch);
+    st.emissionCatalog.read(gameRoot / "northlight-emission.bin");
+}
+
+// Single-attachment R8G8B8A8_UNORM render pass for skyLayers replay (no depth attachment).
+VkRenderPass skyLayersRenderPass(Device* dev) {
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        if (dev->skyTextures.layersPass) return dev->skyTextures.layersPass;
+    }
+    VkAttachmentDescription color{};
+    color.format = VK_FORMAT_R8G8B8A8_UNORM;
+    color.samples = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    color.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription sub{};
+    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    sub.colorAttachmentCount = 1;
+    sub.pColorAttachments = &ref;
+    VkSubpassDependency dep{};
+    dep.srcSubpass = 0;
+    dep.dstSubpass = VK_SUBPASS_EXTERNAL;
+    dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    dep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    dep.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    VkRenderPassCreateInfo ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    ci.attachmentCount = 1;
+    ci.pAttachments = &color;
+    ci.subpassCount = 1;
+    ci.pSubpasses = &sub;
+    ci.dependencyCount = 1;
+    ci.pDependencies = &dep;
+    VkRenderPass rp = VK_NULL_HANDLE;
+    if (dev->CreateRenderPass(dev->handle, &ci, nullptr, &rp) != VK_SUCCESS) return VK_NULL_HANDLE;
+    std::lock_guard<std::mutex> g(objectLock);
+    if (dev->skyTextures.layersPass) {
+        dev->DestroyRenderPass(dev->handle, rp, nullptr);
+        return dev->skyTextures.layersPass;
+    }
+    dev->skyTextures.layersPass = rp;
+    return rp;
+}
+
+bool skyCreateVisReadback(Device* dev, SkyVisReadback& slot) {
+    if (slot.buffer) return true;
+    const VkDevice device = dev->handle;
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = 4;
+    bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (dev->CreateBuffer(device, &bi, nullptr, &slot.buffer) != VK_SUCCESS) return false;
+    VkMemoryRequirements req{};
+    dev->GetBufferMemoryRequirements(device, slot.buffer, &req);
+    const uint32_t memType = deviceMemoryType(
+        dev, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = memType;
+    const VkEventCreateInfo ei{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    if (memType == ~0u ||
+        dev->AllocateMemory(device, &ai, nullptr, &slot.memory) != VK_SUCCESS ||
+        dev->BindBufferMemory(device, slot.buffer, slot.memory, 0) != VK_SUCCESS ||
+        dev->MapMemory(device, slot.memory, 0, VK_WHOLE_SIZE, 0, &slot.mapped) != VK_SUCCESS ||
+        dev->CreateEvent(device, &ei, nullptr, &slot.done) != VK_SUCCESS) {
+        if (slot.mapped) dev->UnmapMemory(device, slot.memory);
+        if (slot.done) dev->DestroyEvent(device, slot.done, nullptr);
+        if (slot.buffer) dev->DestroyBuffer(device, slot.buffer, nullptr);
+        if (slot.memory) dev->FreeMemory(device, slot.memory, nullptr);
+        slot = {};
+        return false;
+    }
+    return true;
+}
+
+void skyFreeVisReadback(Device* dev, SkyVisReadback& slot) {
+    if (slot.mapped) dev->UnmapMemory(dev->handle, slot.memory);
+    if (slot.done) dev->DestroyEvent(dev->handle, slot.done, nullptr);
+    if (slot.buffer) dev->DestroyBuffer(dev->handle, slot.buffer, nullptr);
+    if (slot.memory) dev->FreeMemory(dev->handle, slot.memory, nullptr);
+    slot = {};
+}
+
+// Re-classifies a tracked SkyImage after either target mip uploads. Caller holds objectLock.
+void skyReclassifyLocked(Device* dev, SkyTrackedImage& img) {
+    skyEnsureAssetsLocked(dev);
+    const auto c = nlvk::skytex::classifyUpload(
+        img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight,
+        img.skyBytes.empty() ? nullptr : img.skyBytes.data(), img.skyBytes.size(),
+        &dev->skyTextures.sunMatch, &dev->skyTextures.moonMatch,
+        &dev->skyTextures.emissionCatalog,
+        img.emissionHash, img.emissionFormat, img.emissionWidth, img.emissionHeight, 0u);
+    img.tag = c.tag;
+    img.billboardIdx = c.billboardIndex;
+}
+
+} // namespace
+
+// CreateImage hook: records both target mip levels (skyMip <= 128 and emissionMip <= 32).
+void skyImageCreated(Device* dev, VkImage image, const VkImageCreateInfo& info) {
+    if (!skyFamilyOn()) return;
+    std::lock_guard<std::mutex> g(objectLock);
+    auto& images = dev->skyTextures.images;
+    images.erase(image);
+    unsigned code = 0;
+    bool bgra = true;
+    if (info.imageType != VK_IMAGE_TYPE_2D || info.arrayLayers != 1 || info.samples != VK_SAMPLE_COUNT_1_BIT ||
+        !(info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) || !nlvk::weathertex::formatCode(unsigned(info.format), code, bgra))
+        return;
+    const int skyMip = nlvk::skytex::pickSkyMip(info.extent.width, info.extent.height, info.mipLevels);
+    const int emissionMip = nlvk::skytex::pickEmissionMip(info.extent.width, info.extent.height, info.mipLevels);
+    if (skyMip < 0 && emissionMip < 0) return;
+    SkyTrackedImage t;
+    t.code = code;
+    t.bgra = bgra;
+    t.skyLevel = skyMip;
+    t.emissionLevel = emissionMip;
+    if (skyMip >= 0) {
+        t.skyWidth = std::max(1u, info.extent.width >> skyMip);
+        t.skyHeight = std::max(1u, info.extent.height >> skyMip);
+    }
+    if (emissionMip >= 0) {
+        t.emissionWidth = std::max(1u, info.extent.width >> emissionMip);
+        t.emissionHeight = std::max(1u, info.extent.height >> emissionMip);
+    }
+    images[image] = std::move(t);
+}
+
+void skyImageGone(Device* dev, VkImage image) {
+    std::lock_guard<std::mutex> g(objectLock);
+    dev->skyTextures.images.erase(image);
+}
+
+// CmdCopyBufferToImage hook: hashes staged bytes for both skyMip (<= 128) and emissionMip (<= 32).
+void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, const VkBufferImageCopy* regions) {
+    if (!skyFamilyOn()) return;
+    std::lock_guard<std::mutex> g(objectLock);
+    auto found = dev->skyTextures.images.find(image);
+    if (found == dev->skyTextures.images.end()) return;
+    auto& img = found->second;
+    bool updated = false;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& r = regions[i];
+        if (r.imageSubresource.baseArrayLayer || r.imageOffset.x || r.imageOffset.y || r.imageOffset.z ||
+            r.imageExtent.depth != 1)
+            continue;
+        const int mip = int(r.imageSubresource.mipLevel);
+        if (mip == img.skyLevel && r.imageExtent.width == img.skyWidth && r.imageExtent.height == img.skyHeight) {
+            const size_t need = nlvk::weathertex::levelBytes(img.code, img.skyWidth, img.skyHeight, r.bufferRowLength);
+            const unsigned char* bytes = bufferBytes(dev, source, r.bufferOffset, need);
+            if (bytes) {
+                const size_t pitch = nlvk::weathertex::rowPitch(img.code, r.bufferRowLength);
+                const auto id = NorthlightTextureIdentity::identify(bytes, need, img.code, img.skyWidth, img.skyHeight, img.bgra, pitch);
+                if (id.format) {
+                    img.skyHash = id.hash;
+                    img.skyFormat = id.format;
+                    // Keep packed bytes only for small textures that could match .fcm sun/moon references.
+                    if (need <= 128u * 128u * 4u && r.bufferRowLength == 0)
+                        img.skyBytes.assign(bytes, bytes + need);
+                    else
+                        img.skyBytes.clear();
+                    updated = true;
+                }
+            }
+        }
+        if (mip == img.emissionLevel && r.imageExtent.width == img.emissionWidth && r.imageExtent.height == img.emissionHeight) {
+            const size_t need = nlvk::weathertex::levelBytes(img.code, img.emissionWidth, img.emissionHeight, r.bufferRowLength);
+            const unsigned char* bytes = bufferBytes(dev, source, r.bufferOffset, need);
+            if (bytes) {
+                const size_t pitch = nlvk::weathertex::rowPitch(img.code, r.bufferRowLength);
+                const auto id = NorthlightTextureIdentity::identify(bytes, need, img.code, img.emissionWidth, img.emissionHeight, img.bgra, pitch);
+                if (id.format) {
+                    img.emissionHash = id.hash;
+                    img.emissionFormat = id.format;
+                    updated = true;
+                }
+            }
+        }
+    }
+    if (updated) skyReclassifyLocked(dev, img);
+}
+
+// CreateGraphicsPipelines hook: records blend/writeMask/topology and builds skyLayers replay variants
+// for depth-write-disabled world-pass pipelines.
+void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreateInfo& info) {
+    if (!skyFamilyOn()) return;
+    SkyPipelineInfo pi;
+    if (info.pInputAssemblyState) pi.topology = info.pInputAssemblyState->topology;
+    if (info.pDynamicState) {
+        for (uint32_t i = 0; i < info.pDynamicState->dynamicStateCount; ++i) {
+            const auto ds = info.pDynamicState->pDynamicStates[i];
+            if (ds == VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY) pi.dynamicTopology = true;
+        }
+    }
+    if (info.pColorBlendState && info.pColorBlendState->attachmentCount && info.pColorBlendState->pAttachments) {
+        const auto& a = info.pColorBlendState->pAttachments[0];
+        pi.blendEnable = a.blendEnable != VK_FALSE;
+        pi.colorBlendOp = a.colorBlendOp;
+        pi.srcColor = a.srcColorBlendFactor;
+        pi.dstColor = a.dstColorBlendFactor;
+        pi.colorWriteMask = a.colorWriteMask;
+    }
+
+    bool canClone = false;
+    if (info.renderPass && info.subpass == 0 && !(info.flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) &&
+        info.pMultisampleState && info.pMultisampleState->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT &&
+        info.pColorBlendState && info.pColorBlendState->attachmentCount == 1 && info.pColorBlendState->pAttachments &&
+        !info.pColorBlendState->logicOpEnable && (pi.colorWriteMask & 7u) != 0 &&
+        (!info.pDepthStencilState || !info.pDepthStencilState->depthWriteEnable)) {
+        const VkBlendFactor src = pi.blendEnable ? pi.srcColor : VK_BLEND_FACTOR_ONE;
+        const VkBlendFactor dst = pi.blendEnable ? pi.dstColor : VK_BLEND_FACTOR_ZERO;
+        const VkBlendOp op = pi.blendEnable ? pi.colorBlendOp : VK_BLEND_OP_ADD;
+        const bool blendOk = op == VK_BLEND_OP_ADD &&
+            (src == VK_BLEND_FACTOR_ONE || src == VK_BLEND_FACTOR_SRC_ALPHA) &&
+            (dst == VK_BLEND_FACTOR_ZERO || dst == VK_BLEND_FACTOR_ONE || dst == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+        bool dynOk = true;
+        if (info.pDynamicState) {
+            for (uint32_t i = 0; i < info.pDynamicState->dynamicStateCount; ++i)
+                if (!replayableDynamic(info.pDynamicState->pDynamicStates[i])) dynOk = false;
+        }
+        if (blendOk && dynOk) {
+            std::lock_guard<std::mutex> g(objectLock);
+            const auto shape = dev->passShapes.find(info.renderPass);
+            if (shape != dev->passShapes.end() && shape->second.simple &&
+                shape->second.colors.size() == 1 && shape->second.depth >= 0) {
+                canClone = true;
+            }
+        }
+    }
+
+    if (canClone) {
+        if (const VkRenderPass rp = skyLayersRenderPass(dev)) {
+            const VkBlendFactor src = pi.blendEnable ? pi.srcColor : VK_BLEND_FACTOR_ONE;
+            const VkBlendFactor dst = pi.blendEnable ? pi.dstColor : VK_BLEND_FACTOR_ZERO;
+            const bool opaque = !pi.blendEnable || (src == VK_BLEND_FACTOR_ONE && dst == VK_BLEND_FACTOR_ZERO);
+            auto makeVariant = [&](const VkPipelineColorBlendAttachmentState& att) -> VkPipeline {
+                VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+                blend.attachmentCount = 1;
+                blend.pAttachments = &att;
+                VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+                depth.depthTestEnable = VK_FALSE;
+                depth.depthWriteEnable = VK_FALSE;
+                depth.stencilTestEnable = VK_FALSE;
+                VkGraphicsPipelineCreateInfo v = info;
+                v.pNext = nullptr;
+                v.flags &= ~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
+                v.basePipelineHandle = VK_NULL_HANDLE;
+                v.basePipelineIndex = -1;
+                v.pDepthStencilState = &depth;
+                v.pColorBlendState = &blend;
+                v.renderPass = rp;
+                v.subpass = 0;
+                VkPipeline out = VK_NULL_HANDLE;
+                if (dev->createNorthlightPipeline(v, &out) != VK_SUCCESS) return VK_NULL_HANDLE;
+                return out;
+            };
+            // SkyBackground blend: preserve captured RGB and transmission 1 in alpha (for opaque bg before any fg, keep dst.a).
+            VkPipelineColorBlendAttachmentState bgAtt{};
+            bgAtt.blendEnable = VK_TRUE;
+            bgAtt.colorBlendOp = VK_BLEND_OP_ADD;
+            bgAtt.srcColorBlendFactor = src;
+            bgAtt.dstColorBlendFactor = dst;
+            bgAtt.alphaBlendOp = VK_BLEND_OP_ADD;
+            bgAtt.srcAlphaBlendFactor = opaque ? VK_BLEND_FACTOR_ZERO
+                                               : (dst != VK_BLEND_FACTOR_ONE ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO);
+            bgAtt.dstAlphaBlendFactor = opaque ? VK_BLEND_FACTOR_ONE : dst;
+            bgAtt.colorWriteMask = 0xf;
+            pi.bgPipeline = makeVariant(bgAtt);
+            // SkyForeground blend (non-additive): multiply both RGB and alpha by dst (1 - src.a or 0).
+            if (dst != VK_BLEND_FACTOR_ONE) {
+                VkPipelineColorBlendAttachmentState fgAtt{};
+                fgAtt.blendEnable = VK_TRUE;
+                fgAtt.colorBlendOp = VK_BLEND_OP_ADD;
+                fgAtt.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+                fgAtt.dstColorBlendFactor = dst;
+                fgAtt.alphaBlendOp = VK_BLEND_OP_ADD;
+                fgAtt.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                fgAtt.dstAlphaBlendFactor = dst;
+                fgAtt.colorWriteMask = 0xf;
+                pi.fgPipeline = makeVariant(fgAtt);
+            }
+            pi.replayable = (pi.bgPipeline != VK_NULL_HANDLE);
+        }
+    }
+
+    std::lock_guard<std::mutex> g(objectLock);
+    dev->skyTextures.pipelines[original] = pi;
+}
+
+void skyPipelineGone(Device* dev, VkPipeline pipeline) {
+    VkPipeline bg = VK_NULL_HANDLE, fg = VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        auto it = dev->skyTextures.pipelines.find(pipeline);
+        if (it == dev->skyTextures.pipelines.end()) return;
+        bg = it->second.bgPipeline;
+        fg = it->second.fgPipeline;
+        dev->skyTextures.pipelines.erase(it);
+    }
+    if (bg) dev->DestroyPipeline(dev->handle, bg, nullptr);
+    if (fg) dev->DestroyPipeline(dev->handle, fg, nullptr);
+}
+
+void skyTexturesFree(Device* dev) {
+    std::vector<VkPipeline> toDestroy;
+    VkRenderPass rp = VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        auto& st = dev->skyTextures;
+        for (auto& kv : st.pipelines) {
+            if (kv.second.bgPipeline) toDestroy.push_back(kv.second.bgPipeline);
+            if (kv.second.fgPipeline) toDestroy.push_back(kv.second.fgPipeline);
+        }
+        st.pipelines.clear();
+        st.images.clear();
+        rp = st.layersPass;
+        st.layersPass = VK_NULL_HANDLE;
+    }
+    for (VkPipeline p : toDestroy) dev->DestroyPipeline(dev->handle, p, nullptr);
+    if (rp) dev->DestroyRenderPass(dev->handle, rp, nullptr);
+    for (auto& slot : dev->skyTextures.visReadback) skyFreeVisReadback(dev, slot);
+}
+
+void skyQueryBegin(VkCommandBuffer cb) {
+    if (ReplayList* l = replayListOf(cb)) ++l->activeQueries;
+}
+
+void skyQueryEnd(VkCommandBuffer cb) {
+    if (ReplayList* l = replayListOf(cb)) {
+        if (l->activeQueries > 0) --l->activeQueries;
+    }
+}
+
+void skyTopology(VkCommandBuffer cb, VkPrimitiveTopology topology) {
+    if (ReplayList* l = replayListOf(cb)) l->dynamicTopology = topology;
+}
+
+enum class SkyDrawAction : uint8_t { None, Suppress, RecordBackground, RecordOpaqueBackground, RecordForeground };
+
+// Classifies a sky-band direct draw: returns Suppress for stock billboards after 1-frame warm-up,
+// Record* for skyLayers capture, or None for non-sky / occlusion-query / additive-foreground draws.
+SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint32_t count,
+                            uint32_t instanceCount, uint32_t firstInstance) {
+    if (!skyFamilyOn() || !count || !instanceCount) return SkyDrawAction::None;
+    ReplayList* l = replayOf(cb);
+    if (!l || !nlvk::aurora::skyViewport(l->aurora.viewport) || l->activeQueries > 0) return SkyDrawAction::None;
+    const auto& b = blobshadow::bind();
+    if (b.cb != cb || !b.pipeline) return SkyDrawAction::None;
+
+    bool celestialOn = false;
+    {
+        std::lock_guard<std::mutex> g(aoLock);
+        celestialOn = aoSettings.skyParity && aoSettings.celestialEffects;
+    }
+
+    std::lock_guard<std::mutex> g(objectLock);
+    auto& st = dev->skyTextures;
+    const auto pipeIt = st.pipelines.find(b.pipeline);
+    if (pipeIt == st.pipelines.end()) return SkyDrawAction::None;
+    const auto& pipe = pipeIt->second;
+    // Exclude depth-only / occlusion-query draws (e.g. DNGlare::GetQueryOcclusion).
+    if ((pipe.colorWriteMask & 7u) == 0) return SkyDrawAction::None;
+
+    const VkPrimitiveTopology topo =
+        (pipe.dynamicTopology && l->dynamicTopology != VK_PRIMITIVE_TOPOLOGY_MAX_ENUM)
+            ? l->dynamicTopology
+            : pipe.topology;
+    const unsigned prims = nlvk::skytex::triangleCount(count, unsigned(topo));
+
+    const SkyTrackedImage* hitImg = nullptr;
+    int billboardIdx = -1;
+    NorthlightSkyComposition::Role catalogRole = NorthlightSkyComposition::Role::Unknown;
+
+    const auto inspect = [&](VkImage image) -> bool {
+        const auto it = st.images.find(image);
+        if (it == st.images.end()) return false;
+        const auto& img = it->second;
+        if (img.billboardIdx >= 0) {
+            billboardIdx = img.billboardIdx;
+            hitImg = &img;
+            return true;
+        }
+        if (img.skyHash && img.skyFormat && prims > 0) {
+            const auto r = NorthlightSkyComposition::materialRole(img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight, prims);
+            if (r != NorthlightSkyComposition::Role::Unknown) {
+                catalogRole = r;
+                hitImg = &img;
+                return true;
+            }
+        }
+        if (img.tag != nlvk::skytex::Tag::None) {
+            hitImg = &img;
+            return true;
+        }
+        return false;
+    };
+
+    auto& placed = blobshadow::state().placed;
+    unsigned setIndex = 0;
+    if (!boundSetHit(placed, b.sets, b.pushed, inspect, setIndex))
+        recordHit(dev, placed, b.sets, firstInstance, inspect);
+
+    const uint64_t currentFrame = st.worldPasses.load(std::memory_order_relaxed) + 1;
+    const uint64_t lastCelestial = st.lastCelestialFrame.load(std::memory_order_relaxed);
+    const bool canSuppress = nlvk::skytex::canSuppressBillboard(lastCelestial, currentFrame, celestialOn);
+
+    // 1. Stock sun/moon billboard & glare suppression (with 1-frame warm-up).
+    if (count <= 6 && billboardIdx >= 0 && canSuppress && !l->skyPreserveNative) {
+        if (billboardIdx < 2) l->skySuppressedMask |= (1u << billboardIdx);
+        const uint32_t bit = 1u << unsigned(billboardIdx);
+        if ((st.billboardLogged.fetch_or(bit, std::memory_order_relaxed) & bit) == 0)
+            logf("SKYLAYERS clock artwork replaced index=%d", billboardIdx);
+        return SkyDrawAction::Suppress;
+    }
+
+    // 2. Determine skyLayers role.
+    using Role = NorthlightSkyComposition::Role;
+    Role role = catalogRole;
+    if (role == Role::Unknown && hitImg) {
+        if (hitImg->tag == nlvk::skytex::Tag::SkyNative) role = Role::Native;
+        else if (hitImg->tag == nlvk::skytex::Tag::SkyBackground) role = Role::Background;
+        else if (hitImg->tag == nlvk::skytex::Tag::SkyForeground) role = Role::Foreground;
+        else if (hitImg->tag == nlvk::skytex::Tag::ClockGlare) role = Role::Celestial;
+    }
+    if (role == Role::Native) {
+        l->skyPreserveNative = true;
+        role = Role::Background;
+    } else if (role == Role::Celestial) {
+        if (canSuppress && !l->skyPreserveNative) return SkyDrawAction::Suppress;
+        return SkyDrawAction::None;
+    }
+    if (role == Role::Unknown) {
+        if (nlvk::skytex::isSkyDomeDraw(indexed, count, instanceCount, unsigned(topo))) {
+            l->skyDomeSeen = true;
+            role = Role::Background;
+        } else {
+            role = pipe.blendEnable ? Role::Foreground : Role::Background;
+        }
+    }
+
+    if (!pipe.replayable) return SkyDrawAction::None;
+    // Additive foreground changes neither captured background nor transmission.
+    if (role == Role::Foreground && pipe.blendEnable && pipe.dstColor == VK_BLEND_FACTOR_ONE)
+        return SkyDrawAction::None;
+
+    if (role == Role::Background) {
+        const bool opaque = !pipe.blendEnable ||
+            (pipe.srcColor == VK_BLEND_FACTOR_ONE && pipe.dstColor == VK_BLEND_FACTOR_ZERO);
+        return opaque ? SkyDrawAction::RecordOpaqueBackground : SkyDrawAction::RecordBackground;
+    }
+    return pipe.fgPipeline ? SkyDrawAction::RecordForeground : SkyDrawAction::None;
+}
+
+template <class F>
+void skyRecordLayerDraw(VkCommandBuffer cb, SkyDrawAction action, F&& draw) {
+    if (action == SkyDrawAction::None || action == SkyDrawAction::Suppress) return;
+    ReplayList* l = replayOf(cb);
+    if (!l || l->broken) return;
+    const uint8_t role = (action == SkyDrawAction::RecordForeground) ? 2u : 1u;
+    const bool opaqueBg = (action == SkyDrawAction::RecordOpaqueBackground);
+    if (role == 2u) {
+        l->skyForegroundSeen = true;
+    } else if (opaqueBg && l->skyForegroundSeen) {
+        // Opaque SkyBackground after SkyForeground could overwrite alpha with shader's fragOut.a; fail closed.
+        l->skyPreserveNative = true;
+    }
+    l->ops.push_back({ReplayOp::SceneDraw, VK_NULL_HANDLE, std::forward<F>(draw)});
+    l->ops.back().skyLayerRole = role;
+    l->ops.back().skyOpaqueBg = opaqueBg;
+    ++l->skyLayerDraws;
+}
+
+// Polls async nativeSkyVisibility readbacks and advances per-body smoothers into SkyFrame.
+void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec) {
+    auto& st = dev->skyTextures;
+    for (unsigned body = 0; body < 2; ++body) {
+        auto& slot = st.visReadback[body];
+        bool sampled = false;
+        float sampleValue = 1.f;
+        if (slot.pending && slot.done && dev->GetEventStatus(dev->handle, slot.done) == VK_EVENT_SET) {
+            slot.pending = false;
+            if (slot.mapped) {
+                const uint8_t byte = static_cast<const uint8_t*>(slot.mapped)[0];
+                sampleValue = float(byte) * (1.f / 255.f);
+                st.visSmoother[body].observeSample(sampleValue, nowSec);
+                sampled = true;
+            }
+        }
+        sky.nativeSkyVisibility[body] = st.visSmoother[body].advance(nowSec);
+        if (sampled && !st.visLogged[body].exchange(true))
+            logf("SKYLAYERS vis body=%u sample=%.3f smooth=%.3f", body, sampleValue, sky.nativeSkyVisibility[body]);
+    }
+}
+
+struct SkyLayersFrameResult {
+    const HostTarget* layers = nullptr;
+    bool preserveNative = false;
+    bool foreverReplaced = false;
+};
+
+// Replays skyLayers, replaces Forever sky dome via CelestialSkyPS, and schedules async nativeSkyVisibility readback.
+// Runs in drawWorldEffects BEFORE preAo so AO, WorldComposite, and Bloom preserve the replaced sky.
+SkyLayersFrameResult drawSkyLayersAndForeverDome(
+    Device* dev, VkCommandBuffer cb, HostFrame& f, const OpenPass& pass,
+    const nlvk::FrameState& state, const nlvk::AoSettings& s, nlvk::SkyFrame& sky, bool fullSdr,
+    uint64_t skyPassIndex) {
+    SkyLayersFrameResult res;
+    if (!s.skyParity || !sky.valid || !fullSdr || s.debug) return res;
+
+    bool hasDraws = false;
+    bool preserveNative = false;
+    uint32_t suppressed = 0;
+    {
+        std::lock_guard<std::mutex> g(replayLock);
+        for (VkCommandBuffer sc : pass.secondaries) {
+            const auto it = dev->replayLists.find(sc);
+            if (it == dev->replayLists.end() || !it->second->active || it->second->broken) continue;
+            if (it->second->skyPreserveNative) preserveNative = true;
+            if (it->second->skyLayerDraws > 0) hasDraws = true;
+            suppressed |= it->second->skySuppressedMask;
+        }
+    }
+    res.preserveNative = preserveNative;
+    if (!hasDraws || preserveNative) return res;
+
+    const VkRenderPass rp = skyLayersRenderPass(dev);
+    if (!rp) return res;
+    const uint32_t w = f.world.key.w, h = f.world.key.h;
+    const HostTarget* layers = nullptr;
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        layers = hostTarget(dev, f, "sky layers", w, h, VK_FORMAT_R8G8B8A8_UNORM);
+        if (!layers) return res;
+        fb = hostFramebuffer(dev, f, rp, {layers->view}, w, h);
+        if (!fb) return res;
+    }
+
+    {
+        HostStage timing(dev, cb, "sky layers");
+        VkClearValue clear{};
+        clear.color = {{0.f, 0.f, 0.f, 1.f}};
+        VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        bi.renderPass = rp;
+        bi.framebuffer = fb;
+        bi.renderArea = {{0, 0}, {w, h}};
+        bi.clearValueCount = 1;
+        bi.pClearValues = &clear;
+        dev->CmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+        replayMasks(dev, cb, pass.secondaries, ReplayMask::SkyLayers, w, h);
+        dev->CmdEndRenderPass(cb);
+    }
+    res.layers = layers;
+
+    // Forever sky dome replacement (CelestialSkyPS): post-world-pass over skyLayers, before preAo.
+    if (s.foreverCelestial && sky.foreverSkyActive && sky.environment.skyValid) {
+        if (const HostTarget* sceneCopy = hostSceneCopy(dev, cb, f, "sky scene", "sky scene copy")) {
+            float rows[57][4]{};
+            rows[0][0] = 1.f / float(w);
+            rows[0][1] = 1.f / float(h);
+            rows[0][3] = 1.f / s.depthMax;
+            rows[1][0] = state.projection.px;
+            rows[1][1] = state.projection.py;
+            rows[1][2] = 1.f;
+            std::memcpy(&rows[2], state.inverseView, sizeof state.inverseView);
+            rows[10][3] = 1.f; // DiscPolicy.w = 1: sky-depth guard (rawDepth >= 1 - 1/16777216)
+            for (unsigned i = 0; i < 6; ++i) {
+                rows[51 + i][0] = sky.environment.sky.color[i][0];
+                rows[51 + i][1] = sky.environment.sky.color[i][1];
+                rows[51 + i][2] = sky.environment.sky.color[i][2];
+                rows[51 + i][3] = 1.f;
+            }
+            HostPass p;
+            p.name = "forever sky dome";
+            p.code = celestial_sky_bg_spv;
+            p.bytes = sizeof celestial_sky_bg_spv;
+            p.rows = rows;
+            p.rowCount = 57;
+            p.textures[0] = {f.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+            p.textures[1] = {sceneCopy->view, false};
+            p.textures[6] = {layers->view, false};
+            p.blend = {VK_FALSE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD,
+                       VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
+            if (hostDraw(dev, cb, f, p)) {
+                res.foreverReplaced = true;
+                if (!dev->skyTextures.foreverDomeLogged.exchange(true))
+                    logf("SKYDOME forever active map=%s", state.map);
+            }
+        }
+    }
+
+    // Async 1x1 nativeSkyVisibility readback (MoonSkyboxTransmissionPS) for active sun/moon discs.
+    const uint64_t frameNow = skyPassIndex;
+    const float projection[] = {state.projection.px, state.projection.py, 1.f, 0.f};
+    for (unsigned body = 0; body < 2; ++body) {
+        auto& slot = dev->skyTextures.visReadback[body];
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        const uint64_t minInterval = 1;
+#else
+        const uint64_t minInterval = 3;
+#endif
+        if (slot.pending || (slot.submittedFrame && frameNow - slot.submittedFrame < minInterval)) continue;
+        const auto& celBody = body == 0 ? sky.orbit.sun : sky.orbit.moon;
+        if (celBody.alpha <= 0.f || celBody.direction[2] <= -std::sin(celBody.angularRadius)) continue;
+        NorthlightCelestialDisc::Disc disc;
+        if (!NorthlightCelestialDisc::prepare(celBody.direction, celBody.tint, celBody.alpha, celBody.angularRadius, disc))
+            continue;
+        const bool outsideBillboard = (suppressed & (1u << body)) == 0;
+        const float minVisible = outsideBillboard ? 0.25f : 0.75f;
+        float taps[45][4]{};
+        if (NorthlightCelestialGlow::sourceTaps(disc, state.inverseView, projection, w, h, 1.f, outsideBillboard, taps) < minVisible)
+            continue;
+        const HostTarget* visTarget = nullptr;
+        {
+            std::lock_guard<std::mutex> g(hostLock);
+            visTarget = hostTarget(dev, f, body == 0 ? "sky vis 0" : "sky vis 1", 1, 1,
+                                   VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        }
+        if (!visTarget || !skyCreateVisReadback(dev, slot)) continue;
+        HostPass vp;
+        vp.name = body == 0 ? "sky vis sun" : "sky vis moon";
+        vp.code = moon_skybox_transmission_spv;
+        vp.bytes = sizeof moon_skybox_transmission_spv;
+        vp.target = visTarget;
+        vp.rows = taps;
+        vp.rowCount = 45;
+        vp.textures[6] = {layers->view, true};
+        if (!hostDraw(dev, cb, f, vp)) continue;
+
+        dev->CmdResetEvent(cb, slot.done, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        toSrc.srcQueueFamilyIndex = toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toSrc.image = visTarget->image;
+        toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        toSrc.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        toSrc.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        dev->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, 0, nullptr, 0, nullptr, 1, &toSrc);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {1, 1, 1};
+        dev->CmdCopyImageToBuffer(cb, visTarget->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.buffer, 1, &copy);
+        VkImageMemoryBarrier toRead = toSrc;
+        toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        toRead.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        dev->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                0, 0, nullptr, 0, nullptr, 1, &toRead);
+        VkMemoryBarrier hostReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        hostReady.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        hostReady.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        dev->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                                0, 1, &hostReady, 0, nullptr, 0, nullptr);
+        dev->CmdSetEvent(cb, slot.done, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        slot.pending = true;
+        slot.submittedFrame = frameNow;
+    }
+
+    return res;
+}

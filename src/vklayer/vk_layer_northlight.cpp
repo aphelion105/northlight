@@ -137,6 +137,7 @@
 #include "water_capture_plan.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include "sky_state.h"       // unified per-frame SkyFrame resolver (sky parity slice)
+#include "sky_textures.h"    // pure sky-band texture classification & native sky visibility smoother
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
 #include "../shadows/caster_coverage.h"
@@ -287,7 +288,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(BindBufferMemory2) X(BindBufferMemory2KHR) X(MapMemory2) X(MapMemory2KHR) X(UnmapMemory2) X(UnmapMemory2KHR) X(CmdPushConstants2) X(CmdPushConstants2KHR) \
     X(CmdDrawIndexedIndirectCount) X(CmdDrawIndexedIndirectCountKHR) X(CmdDrawIndirectCount) X(CmdDrawIndirectCountKHR) \
     X(CmdDrawMultiIndexedEXT) X(CmdDrawMultiEXT) X(CreateImageView) X(DestroyPipeline) X(DestroyImageView) X(DestroyImage) X(DestroyFramebuffer)     X(CmdBindVertexBuffers) X(CmdBindVertexBuffers2) X(CmdBindVertexBuffers2EXT) X(CmdBindIndexBuffer) X(CmdBindIndexBuffer2)     X(CmdBindIndexBuffer2KHR) X(CmdSetLineWidth) X(CmdSetDepthBias) X(CmdSetBlendConstants) X(CmdSetDepthBounds)     X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdSetCullMode) X(CmdSetCullModeEXT)     X(CmdSetFrontFace) X(CmdSetFrontFaceEXT) X(CmdSetPrimitiveTopology) X(CmdSetPrimitiveTopologyEXT) \
-    X(CmdBeginQuery) X(CmdBeginQueryIndexedEXT) X(CmdBeginConditionalRenderingEXT) X(CmdBeginTransformFeedbackEXT) \
+    X(CmdBeginQuery) X(CmdBeginQueryIndexedEXT) X(CmdEndQuery) X(CmdEndQueryIndexedEXT) X(CmdBeginConditionalRenderingEXT) X(CmdBeginTransformFeedbackEXT) \
     X(CmdPipelineBarrier2) X(CmdPipelineBarrier2KHR) X(CmdWriteTimestamp) X(CmdWriteTimestamp2) X(CmdWriteTimestamp2KHR) \
     X(CmdSetEvent) X(CmdSetEvent2) X(CmdSetEvent2KHR) X(CmdResetEvent) X(CmdResetEvent2) X(CmdResetEvent2KHR) \
     X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdWaitEvents2KHR) \
@@ -342,6 +343,7 @@ struct Device {
     StockAppearance appearance;
     nlvk::SkyDeviceState skyState;
     LayerZone skyZone;
+    SkyTexturesState skyTextures;
     AoShot aoShot;
     LiveProjection liveProjection;
     LiveFog liveFog;
@@ -722,6 +724,19 @@ void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,cons
 void weatherPipeline(Device* dev,VkPipeline pipeline,const VkGraphicsPipelineCreateInfo& info);
 void weatherPipelineGone(Device* dev,VkPipeline pipeline);
 bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance);
+// Sky-band texture hooks and skyLayers capture (sky_textures.inl, included after celestial_veil.inl).
+void skyImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info);
+void skyImageGone(Device* dev,VkImage image);
+void skyUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions);
+void skyPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info);
+void skyPipelineGone(Device* dev,VkPipeline pipeline);
+void skyTexturesFree(Device* dev);
+void skyQueryBegin(VkCommandBuffer cb);
+void skyQueryEnd(VkCommandBuffer cb);
+void skyTopology(VkCommandBuffer cb,VkPrimitiveTopology topology);
+enum class SkyDrawAction : uint8_t;
+SkyDrawAction skyDrawAction(Device* dev,VkCommandBuffer cb,bool indexed,uint32_t count,uint32_t instanceCount,uint32_t firstInstance);
+template<class F> void skyRecordLayerDraw(VkCommandBuffer cb,SkyDrawAction action,F&& draw);
 void weatherUpdate(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s);
 // Menu backdrop recognition (menu_backdrop.inl, included before passBegun). Wanted: ScreenWeather family, Weather and Effects.
 std::atomic<bool> menuBackdropWanted{false};
@@ -928,7 +943,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);lightprobe::gone(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);skyTexturesFree(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);lightprobe::gone(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -1008,6 +1023,7 @@ bool replayableDynamic(VkDynamicState s);
 extern bool replayEnabled;
 bool shadowsFamilyOn();
 bool screenWeatherFamilyOn();
+bool skyFamilyOn();
 void terrainShadowModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule original,uint64_t hash);
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* alloc,VkShaderModule* out){
     Device* dev=deviceOf(device);
@@ -1189,6 +1205,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         spellConsumerPipeline(dev,out[i],infos[i]);
         blobPipeline(dev,out[i],infos[i]);
         weatherPipeline(dev,out[i],infos[i]);
+        skyPipeline(dev,out[i],infos[i]);
         menugeom::pipeline(dev,out[i],infos[i]);
         if(classes[i]==nlvk::DrawClass::Terrain){
             trackTerrainWeatherPipeline(dev,out[i],infos[i]);
@@ -1329,6 +1346,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     if(r==VK_SUCCESS)auroraImage(dev,*out,*info);
     if(r==VK_SUCCESS)blobImageCreated(*out,*info);
     if(r==VK_SUCCESS)weatherImageCreated(dev,*out,*info);
+    if(r==VK_SUCCESS)skyImageCreated(dev,*out,*info);
     if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
@@ -1883,7 +1901,10 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
     l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
     l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-    l->actorDraws=l->nameDraws=0;
+    l->actorDraws=l->nameDraws=l->skyLayerDraws=0;
+    l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
+    l->skySuppressedMask=0;
+    l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
     l->set3=VK_NULL_HANDLE;l->modelCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
@@ -2358,6 +2379,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
         blobPipelineGone(dev,pipeline);
         lightprobe::pipelineGone(dev,pipeline);
         weatherPipelineGone(dev,pipeline);
+        skyPipelineGone(dev,pipeline);
         menugeom::pipelineGone(dev,pipeline);
         spellConsumerForgetPipeline(dev,pipeline);
         if(dev->actorSun.enabled){
@@ -2417,8 +2439,8 @@ bool skinnedActor(Device* dev,const ReplayOp& op){
     return false;
 }
 
-struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,actor=0,indirectActor=0,name=0;};
-enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected,Name};
+struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,actor=0,indirectActor=0,name=0,skyLayers=0;};
+enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected,Name,SkyLayers};
 // Records the mask draws of these secondaries (in execution order) into cb, inside the mask pass.
 // Name replays only the world-name program's draws whose recorded viewport covers the w x h world (as the stock
 // world does, with an offset below half a pixel).
@@ -2426,13 +2448,14 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
                         uint32_t w=0,uint32_t h=0){
     ReplayStats s;
     const bool name=mask==ReplayMask::Name;
+    const bool skyLayers=mask==ReplayMask::SkyLayers;
     const bool actor=mask==ReplayMask::Actor,projected=mask==ReplayMask::MagmaProjected;
     const bool surface=mask==ReplayMask::Surface||mask==ReplayMask::Magma||projected;
     const auto material=mask==ReplayMask::Magma||projected?nlvk::LiquidSurface::Magma:nlvk::LiquidSurface::Water;
     for(VkCommandBuffer sc:secondaries){
         ReplayList* l=nullptr;
         {std::lock_guard<std::mutex> g(replayLock);auto i=dev->replayLists.find(sc);if(i!=dev->replayLists.end())l=i->second.get();}
-        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(name&&!l->nameDraws))continue;
+        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws))continue;
         if(l->broken){++s.broken;continue;}
         ++s.secondaries;
         VkPipeline current=VK_NULL_HANDLE,bound=VK_NULL_HANDLE;
@@ -2441,6 +2464,21 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
             ++s.ops;
             if(op.kind==ReplayOp::State){op.run(dev,cb);continue;}
             if(op.kind==ReplayOp::Pipeline){current=op.pipeline;looked=false;continue;}
+            if(skyLayers){
+                if(!op.skyLayerRole)continue;
+                VkPipeline variantPipeline=VK_NULL_HANDLE;
+                {
+                    std::lock_guard<std::mutex> g(objectLock);
+                    const auto it=dev->skyTextures.pipelines.find(current);
+                    if(it!=dev->skyTextures.pipelines.end())
+                        variantPipeline=op.skyLayerRole==2u?it->second.fgPipeline:it->second.bgPipeline;
+                }
+                if(!variantPipeline){++s.missing;continue;}
+                if(variantPipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variantPipeline);bound=variantPipeline;}
+                op.run(dev,cb);
+                ++s.skyLayers;
+                continue;
+            }
             if(op.kind==ReplayOp::SceneDraw)continue;
             if(name){
                 if(op.kind!=ReplayOp::Draw||!op.nameDraw)continue;
@@ -2637,6 +2675,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device,VkImage image,const VkAl
     if(image){
         if(const unsigned n=hostForget(dev,VK_NULL_HANDLE,image))logf("EFFECTHOST freed %u frame(s) with image %llx",n,hid(image));
         weatherImageGone(dev,image);
+        skyImageGone(dev,image);
         std::lock_guard<std::mutex> g(objectLock);dev->aurora.images.erase(image);dev->aurora.shapes.erase(image);dev->targetUsage.erase(image);
     }
     dev->DestroyImage(device,image,alloc);
@@ -3041,6 +3080,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 #include "fog_clouds.inl"
 #include "sky_clouds.inl"
 #include "celestial_veil.inl"
+#include "sky_textures.inl"
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
@@ -3360,6 +3400,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
     nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
+    const double skyNowSec=GetTickCount64()*.001;
+    if(s.skyParity&&skyFrame.valid)pollSkyVisibility(dev,skyFrame,skyNowSec);
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
@@ -3387,8 +3429,17 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             if(entry!=dev->replayLists.end()&&entry->second->active&&!entry->second->broken&&entry->second->nameDraws)namesRecorded=true;
         }
     }
-    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
-    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&(bloom||appearanceWanted))){
+    bool skyLayersRecorded=false;
+    if(s.skyParity&&skyFrame.valid&&fullSdr&&!s.debug){
+        std::lock_guard<std::mutex> g(replayLock);
+        for(const auto secondary:pass.secondaries){
+            const auto entry=dev->replayLists.find(secondary);
+            if(entry!=dev->replayLists.end()&&entry->second->active&&!entry->second->broken&&entry->second->skyLayerDraws)skyLayersRecorded=true;
+        }
+    }
+    const bool skyLayersWanted=skyLayersRecorded&&(s.foreverCelestial||s.celestialEffects);
+    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!(namesRecorded&&(bloom||appearanceWanted))){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
         }
@@ -3470,6 +3521,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,skyFrame,sunShadows);
     unsigned actorDraws=0;
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
+    const uint64_t skyPassIndex=dev->skyTextures.worldPasses.fetch_add(1,std::memory_order_relaxed)+1;
+    const SkyLayersFrameResult skyLayersRes=drawSkyLayersAndForeverDome(dev,cb,*f,pass,state,s,skyFrame,fullSdr,skyPassIndex);
+    if(s.skyParity&&s.celestialEffects&&skyFrame.valid&&!skyLayersRes.preserveNative&&(skyLayersRes.layers||celestial))
+        dev->skyTextures.lastCelestialFrame.store(skyPassIndex,std::memory_order_relaxed);
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
     const HostTarget* preAo=fullSdr&&(ao||bloom||worldLighting)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene","pre-ao copy"):nullptr;
@@ -3693,7 +3748,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->set3=VK_NULL_HANDLE;l->modelCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }
@@ -4216,8 +4271,10 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     lightprobe::draw(deviceOf(cb),cb,false,v,fv,0,fi);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
     BlobDraw blob;
+    SkyDrawAction skyAct=SkyDrawAction::None;
     if(keep){menuBackdropDraw(deviceOf(cb),cb,cls,fi);menugeom::draw(deviceOf(cb),cb,cls,false,v,inst,fv,0,fi);}
     if(keep){blob=blobDraw(deviceOf(cb),cb,fi,v);if(weatherMistDraw(deviceOf(cb),cb,fi))blob.skip=true;}
+    if(keep&&!blob.skip){skyAct=skyDrawAction(deviceOf(cb),cb,false,v,inst,fi);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
     if(keep&&!blob.skip){
         auto* dev=deviceOf(cb);
         receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});});
@@ -4225,6 +4282,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
             replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
             replayActorDraw(cb,fi,inst,v/3,ReplayIndirect{},draw);
+            skyRecordLayerDraw(cb,skyAct,draw);
         }
     }
 }
@@ -4240,14 +4298,17 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
     BlobDraw blob;
+    SkyDrawAction skyAct=SkyDrawAction::None;
     if(keep){menuBackdropDraw(dev,cb,cls,finst);menugeom::draw(dev,cb,cls,true,n,inst,fi,vo,finst);}
     if(keep){blob=blobDraw(dev,cb,finst,n);if(weatherMistDraw(dev,cb,finst))blob.skip=true;}
+    if(keep&&!blob.skip){skyAct=skyDrawAction(dev,cb,true,n,inst,finst);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
     if(keep&&!blob.skip){
         receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
             replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
             replayActorDraw(cb,finst,inst,n/3,ReplayIndirect{},draw);
+            skyRecordLayerDraw(cb,skyAct,draw);
         }
     }
 }
@@ -4357,6 +4418,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,Vk
     auroraUpload(dev,cb,s,d,n,r);
     blobUpload(dev,s,d,n,r);
     weatherUpload(dev,s,d,n,r);
+    skyUpload(dev,s,d,n,r);
     dev->CmdCopyBufferToImage(cb,s,d,l,n,r);
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
@@ -4443,8 +4505,24 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
         blockWaterScene(cb,false,false); \
         deviceOf(cb)->name(cb NL_WATER_UNPAREN arguments); \
     }
-NL_WATER_GUARD(CmdBeginQuery,true,true,(,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags),(,pool,query,flags))
-NL_WATER_GUARD(CmdBeginQueryIndexedEXT,true,true,(,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags,uint32_t index),(,pool,query,flags,index))
+VKAPI_ATTR void VKAPI_CALL CmdBeginQuery(VkCommandBuffer cb,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags){
+    skyQueryBegin(cb);
+    blockWaterScene(cb,true,true);
+    deviceOf(cb)->CmdBeginQuery(cb,pool,query,flags);
+}
+VKAPI_ATTR void VKAPI_CALL CmdBeginQueryIndexedEXT(VkCommandBuffer cb,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags,uint32_t index){
+    skyQueryBegin(cb);
+    blockWaterScene(cb,true,true);
+    deviceOf(cb)->CmdBeginQueryIndexedEXT(cb,pool,query,flags,index);
+}
+VKAPI_ATTR void VKAPI_CALL CmdEndQuery(VkCommandBuffer cb,VkQueryPool pool,uint32_t query){
+    skyQueryEnd(cb);
+    deviceOf(cb)->CmdEndQuery(cb,pool,query);
+}
+VKAPI_ATTR void VKAPI_CALL CmdEndQueryIndexedEXT(VkCommandBuffer cb,VkQueryPool pool,uint32_t query,uint32_t index){
+    skyQueryEnd(cb);
+    deviceOf(cb)->CmdEndQueryIndexedEXT(cb,pool,query,index);
+}
 NL_WATER_GUARD(CmdBeginConditionalRenderingEXT,true,true,(,const VkConditionalRenderingBeginInfoEXT* info),(,info))
 NL_WATER_GUARD(CmdBeginTransformFeedbackEXT,true,true,(,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o),(,first,n,b,o))
 NL_WATER_GUARD(CmdPipelineBarrier2,false,true,(,const VkDependencyInfo* info),(,info))
@@ -4536,8 +4614,16 @@ NL_REPLAY_SET(CmdSetCullMode,(,VkCullModeFlags m),(,m))
 NL_REPLAY_SET(CmdSetCullModeEXT,(,VkCullModeFlags m),(,m))
 NL_REPLAY_SET(CmdSetFrontFace,(,VkFrontFace f),(,f))
 NL_REPLAY_SET(CmdSetFrontFaceEXT,(,VkFrontFace f),(,f))
-NL_REPLAY_SET(CmdSetPrimitiveTopology,(,VkPrimitiveTopology p),(,p))
-NL_REPLAY_SET(CmdSetPrimitiveTopologyEXT,(,VkPrimitiveTopology p),(,p))
+VKAPI_ATTR void VKAPI_CALL CmdSetPrimitiveTopology(VkCommandBuffer cb,VkPrimitiveTopology p){
+    skyTopology(cb,p);
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetPrimitiveTopology(c,p);});
+    deviceOf(cb)->CmdSetPrimitiveTopology(cb,p);
+}
+VKAPI_ATTR void VKAPI_CALL CmdSetPrimitiveTopologyEXT(VkCommandBuffer cb,VkPrimitiveTopology p){
+    skyTopology(cb,p);
+    replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdSetPrimitiveTopologyEXT(c,p);});
+    deviceOf(cb)->CmdSetPrimitiveTopologyEXT(cb,p);
+}
 #undef NL_REPLAY_SET
 #undef NL_UNPAREN
 VKAPI_ATTR void VKAPI_CALL CmdSetBlendConstants(VkCommandBuffer cb,const float k[4]){

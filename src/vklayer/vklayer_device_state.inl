@@ -56,11 +56,17 @@ struct ReplayOp {
     VkViewport nameViewport{};
     uint32_t primitives=0;     // triangles per instance of a direct Actor draw; 0 when the range comes from an indirect command
     ReplayIndirect indirect{}; // set for indirect Actor draws
+    uint8_t skyLayerRole=0;    // 0=none, 1=SkyBackground, 2=SkyForeground (ReplayMask::SkyLayers)
+    bool skyOpaqueBg=false;    // true when opaque SkyBackground (for after-foreground fail-closed guard)
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0,nameDraws=0;
+    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0;
+    bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
+    uint32_t skySuppressedMask=0;
+    unsigned activeQueries=0;
+    VkPrimitiveTopology dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     VkDescriptorSet set3{};HazeDraw models[4]{};unsigned modelCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
     nlvk::LiquidOrder liquidOrder=nlvk::LiquidOrder::Unclassified;
     size_t firstLiquid=0;
@@ -283,4 +289,50 @@ struct HostState {
     } lightHistory;
     HostTimer timer;
     uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for
+};
+
+// Sky-band texture tracking, skyLayers replay variants, and async nativeSkyVisibility readback (sky_textures.inl).
+struct SkyTrackedImage {
+    unsigned code=0;
+    bool bgra=true;
+    int skyLevel=-1,emissionLevel=-1;
+    uint32_t skyWidth=0,skyHeight=0,emissionWidth=0,emissionHeight=0;
+    uint64_t skyHash=0,emissionHash=0;
+    unsigned skyFormat=0,emissionFormat=0;
+    std::vector<uint8_t> skyBytes;
+    nlvk::skytex::Tag tag=nlvk::skytex::Tag::None;
+    int billboardIdx=-1;
+};
+struct SkyPipelineInfo {
+    bool blendEnable=false;
+    VkBlendOp colorBlendOp=VK_BLEND_OP_ADD;
+    VkBlendFactor srcColor=VK_BLEND_FACTOR_ONE,dstColor=VK_BLEND_FACTOR_ZERO;
+    VkColorComponentFlags colorWriteMask=0xf;
+    VkPrimitiveTopology topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    bool dynamicTopology=false;
+    bool replayable=false;
+    VkPipeline bgPipeline=VK_NULL_HANDLE,fgPipeline=VK_NULL_HANDLE;
+};
+struct SkyVisReadback {
+    VkBuffer buffer=VK_NULL_HANDLE;
+    VkDeviceMemory memory=VK_NULL_HANDLE;
+    VkEvent done=VK_NULL_HANDLE;
+    void* mapped=nullptr;
+    bool pending=false;
+    uint64_t submittedFrame=0;
+};
+struct SkyTexturesState {
+    bool assetsLoaded=false;
+    std::vector<NorthlightCelestialDisc::MatchMip> sunMatch,moonMatch;
+    NorthlightEmission::Catalog emissionCatalog;
+    std::unordered_map<VkImage,SkyTrackedImage> images;
+    std::unordered_map<VkPipeline,SkyPipelineInfo> pipelines;
+    VkRenderPass layersPass=VK_NULL_HANDLE;
+    SkyVisReadback visReadback[2];
+    nlvk::skytex::NativeSkyVisibilitySmoother visSmoother[2];
+    std::atomic<uint64_t> worldPasses{0};
+    std::atomic<uint64_t> lastCelestialFrame{0};
+    std::atomic<uint32_t> billboardLogged{0};
+    std::atomic<bool> foreverDomeLogged{false};
+    std::atomic<bool> visLogged[2]{{false},{false}};
 };

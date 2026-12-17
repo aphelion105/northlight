@@ -9,6 +9,7 @@
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "sky_state.h"
+#include "sky_textures.h"
 #include "probe_centre.h"
 #include "probe_request.h"
 #include "world_dynamic_probes.h"
@@ -1404,6 +1405,67 @@ static void skyFrameState(){
     CHECK(nearly(resolveShadowSoften(skyOff,.45f,0.f),0.f,1e-6f));
 }
 
+// Sky parity Step 6: pure sky-band texture classification, dual-mip selection, 1-frame warm-up, and visibility smoother.
+static void skyTextures(){
+    using namespace nlvk::skytex;
+    namespace I=NorthlightTextureIdentity;
+    // Dual-mip selection: skyMip <= 128 vs emissionMip <= 32.
+    CHECK(pickSkyMip(512,512,10)==2&&pickEmissionMip(512,512,10)==4);
+    CHECK(pickSkyMip(128,128,8)==0&&pickEmissionMip(128,128,8)==2);
+    CHECK(pickSkyMip(256,256,1)==0);   // single mip falls back to last mip (0)
+    CHECK(pickSkyMip(0,128,1)==-1&&pickSkyMip(128,128,0)==-1);
+
+    // Billboards 0..4 (sun, moon, clock glare).
+    const auto b0=classifyUpload(0xa72208d5a9a4f876ull,861165636u,128,128);
+    CHECK(b0.tag==Tag::SunBillboard&&b0.billboardIndex==0);
+    const auto b1=classifyUpload(0x002e8353b53e83d8ull,861165636u,128,128);
+    CHECK(b1.tag==Tag::MoonBillboard&&b1.billboardIndex==1);
+    const auto b2=classifyUpload(0x9c1bda7f8c872325ull,21u,64,64);
+    CHECK(b2.tag==Tag::ClockGlare&&b2.billboardIndex==2);
+    const auto b3=classifyUpload(0x64ebee2a79819eddull,827611204u,128,128);
+    CHECK(b3.tag==Tag::ClockGlare&&b3.billboardIndex==3);
+    const auto b4=classifyUpload(0x2a0190ec0d6587a8ull,21u,64,64);
+    CHECK(b4.tag==Tag::ClockGlare&&b4.billboardIndex==4);
+
+    // Catalogued materialRole: Background, Foreground, Native.
+    const auto bg=classifyUpload(0xffeae4d955db5822ull,827611204u,4,4,nullptr,0,nullptr,nullptr,nullptr,0,0,0,0,2u);
+    CHECK(bg.tag==Tag::SkyBackground&&bg.role==NorthlightSkyComposition::Role::Background);
+    const auto fg=classifyUpload(0xffeb004645ee7110ull,827611204u,4,4,nullptr,0,nullptr,nullptr,nullptr,0,0,0,0,512u);
+    CHECK(fg.tag==Tag::SkyForeground&&fg.role==NorthlightSkyComposition::Role::Foreground);
+    const auto nat=classifyUpload(0x02481bebbc79b94cull,827611204u,4,4,nullptr,0,nullptr,nullptr,nullptr,0,0,0,0,320u);
+    CHECK(nat.tag==Tag::SkyNative&&nat.role==NorthlightSkyComposition::Role::Native);
+
+    // Zul'Drak sky lightning hashes.
+    CHECK(classifyUpload(0xf4227e1c77fc5837ull,I::DXT1,128,128).tag==Tag::SkyLightning);
+    CHECK(classifyUpload(0x85274eb1582f9328ull,I::DXT1,64,64).tag==Tag::SkyLightning);
+    CHECK(classifyUpload(0xa32ce8387f6b0f1eull,I::DXT1,32,32).tag==Tag::SkyLightning);
+    CHECK(classifyUpload(0xf4227e1c77fc5837ull,I::DXT5,128,128).tag==Tag::None);
+
+    // 1-frame warm-up billboard suppression gate.
+    CHECK(!canSuppressBillboard(0,1,true));   // frame 1 warm-up: never suppress
+    CHECK(canSuppressBillboard(1,2,true));    // frame 2 after frame 1 completed: suppress
+    CHECK(!canSuppressBillboard(1,3,true));   // skipped frame 2: fail-closed
+    CHECK(!canSuppressBillboard(1,2,false));  // CelestialEffects off: never suppress
+
+    // Sky dome detection & triangle counts.
+    CHECK(isSkyDomeDraw(true,300,1,4)&&!isSkyDomeDraw(false,300,1,4)&&!isSkyDomeDraw(true,300,1,3)&&!isSkyDomeDraw(true,6,1,4));
+    CHECK(triangleCount(6,3)==2&&triangleCount(300,4)==298&&triangleCount(4,5)==2&&triangleCount(2,4)==0);
+
+    // Backend-neutral NativeSkyVisibilitySmoother: decays toward observed occlusion and holds/recovers after 1.5s.
+    NativeSkyVisibilitySmoother vis;
+    CHECK(nearly(vis.gain(),1.f,1e-6f)&&!vis.valid());
+    vis.observeSample(0.25f,10.0);
+    const float v1=vis.advance(10.05);
+    CHECK(vis.valid()&&v1<0.95f&&v1>=0.25f);
+    for(int i=1;i<=12;++i)vis.advance(10.05+i*0.05);
+    CHECK(nearly(vis.gain(),0.25f,0.02f));
+    // After 1.5s without new samples, measured expires and visibility smoothly recovers toward 1.0.
+    const float vRecover=vis.advance(12.5);
+    CHECK(!vis.valid()&&vRecover>0.25f);
+    vis.reset();
+    CHECK(nearly(vis.gain(),1.f,1e-6f)&&!vis.valid());
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -1425,7 +1487,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();skyTextures();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

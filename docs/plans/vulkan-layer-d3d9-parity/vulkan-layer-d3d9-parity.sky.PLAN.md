@@ -377,7 +377,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **3.1 Classify sky-band textures, replace the Forever sky dome, and capture `skyLayers`** — step 6
+- [x] **3.1 Classify sky-band textures, replace the Forever sky dome, and capture `skyLayers`** — step 6
   - *Done when* `vklayer_logic` and `tests/vklayer_sky_gpu.py` verify sky texture tagging (dual-mip `<=128` and `<=32`), occlusion-query preservation, 1-frame warm-up billboard suppression, Forever sky dome replacement (`CelestialSkyPS`), and `skyLayers` cloud transmission capture + readback.
   - *Satisfies* AC-1, AC-3, AC-4, AC-7, AC-9, AC-10
   - *Commit* `Intercept sky-band draws for Forever sky dome and skyLayers capture`

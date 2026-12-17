@@ -152,6 +152,7 @@ def compile_shaders(tool, generated):
             compile_menu_weather(tool, generated)
             compile_spell_fog(tool, generated)
             compile_celestial_veil(tool, generated)
+            compile_celestial_sky(tool, generated)
             compile_aurora(tool, generated)
             compile_sky_clouds(tool, generated)
             compile_tideglass(tool, generated)
@@ -296,6 +297,38 @@ float4 applyLayerCelestial(float2 uv) {{
 }}
 '''
         compile_hlsl_fragment(tool, generated, shader, wrapped, 'applyLayerCelestial', 'float4')
+
+
+def compile_celestial_sky(tool, generated):
+    """Compile CelestialSkyPS and MoonSkyboxTransmissionPS from celestial_disc_effects.hlsl."""
+    path = northlight_paths.SHADERS / 'celestial_disc_effects.hlsl'
+    full = path.read_text(encoding='utf-8')
+    before, sep, after = full.partition('\nrow_major float4x4 TerrainMaskMatrix')
+    if not sep:
+        raise SystemExit(f'{path.name}: celestial shader entry layout changed')
+    _, sky_sep, sky_body = after.partition('\nfloat4 CelestialSkyPS(')
+    if not sky_sep:
+        raise SystemExit(f'{path.name}: CelestialSkyPS entry not found')
+    source = before + '\nfloat4 CelestialSkyPS(' + sky_body
+    profile = path.with_name('celestial_glare_profile.hlsli')
+    source = source.replace(f'#include "{profile.name}"', profile.read_text(encoding='utf-8'))
+    register_pattern = r'^((?:row_major )?float4(?:x4)? \w+(?:\[\d+\])?) : register\((c\d+)\);[^\n]*'
+    registers = re.findall(register_pattern, source, flags=re.MULTILINE)
+    if not registers or registers[0] != ('float4 DiscSkyComposition', 'c49'):
+        raise SystemExit(f'{path.name}: celestial sky constant layout changed')
+    source = re.sub(register_pattern, '', source, flags=re.MULTILINE)
+    source = re.sub(r'^sampler2D (\w+) : register\(s(\d+)\);',
+                    r'[[vk::binding(\2, 0)]] sampler2D \1;', source, flags=re.MULTILINE)
+    adapter = '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(
+        f'    {decl} : packoffset({slot});' for decl, slot in registers
+    ) + '\n};\n'
+    shared = adapter + source
+    compile_hlsl_fragment(tool, generated, 'celestial_sky_bg', shared, 'CelestialSkyPS', 'float4')
+    compile_hlsl_fragment(tool, generated, 'moon_skybox_transmission', shared, 'MoonSkyboxTransmissionPS', 'float4')
+    (generated / 'celestial_sky.h').write_text(
+        '#pragma once\n#include "celestial_sky_bg.h"\n#include "moon_skybox_transmission.h"\n',
+        encoding='utf-8',
+    )
 
 
 def compile_ao_variants(tool, generated):
