@@ -2,9 +2,23 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [water update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) keeps translucent effects visible against water and fades reflections as scenery disappears into fog. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`22329db4`](https://github.com/aphelion105/northlight/commit/22329db4fe17fb3e9d0e61af304e643f2f3dfbba). The original release date and Tideglass version are unchanged.
+The [December 17 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) stops solar glare from shining through walls, steadies moving lights and matches water fog to the shore. We built all seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) from [`6068d5b8`](https://github.com/aphelion105/northlight/commit/6068d5b823e4541c862dea93d28d3d8674bf8188).
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Sunlight, moving lights and water fog (2026-12-17)
+
+[All 19 commits since the water update](https://github.com/aphelion105/northlight/compare/22329db4fe17fb3e9d0e61af304e643f2f3dfbba...6068d5b823e4541c862dea93d28d3d8674bf8188) · [Moving lights and fog](https://github.com/aphelion105/northlight/pull/89) · [Solar glare](https://github.com/aphelion105/northlight/pull/90)
+
+* **Solar glare.** A tree trunk or roof now blocks the glare around the sun and the wash of light over nearby objects. D3D9, D3D11 and both Vulkan integrations check 16 points on the sun each frame. Partial cover dims both effects. Full cover removes them.
+* **Moving lights.** Light from equipment and spell particles stays with its source through camera turns, brief gaps and overlapping effects. Short flashes still appear immediately.
+* **Water in the distance.** With game fog enabled, Tideglass uses the zone’s fog curve at the visible water surface. The far end of a lake fades with its banks. Both Vulkan integrations also use the surface depth for haze and fog so objects in front of the water stay clear.
+
+#### Experimental sky lighting on stock x64 Vulkan
+
+* The **Forever** sky preserves the game’s foreground sky layers. Clouds can dim the sun and moon and cast moving shadows on terrain. Sunlight and moonlight can cast separate shadows at twilight.
+* Lightning can briefly light the ground when local and equipment lights are enabled and the game folder contains `northlight-emission.bin`. Probe lighting can pick up moonlight and the colour of the aurora. The layer clears the aurora’s contribution when you change maps or the ribbons disappear.
+* To try these features, set `NORTHLIGHT_VKLAYER_EVIDENCE=Sky,Lights,Gi` before launch. Set the game’s shadow quality to **0** for Northlight directional shadows. Add `,Tideglass` to the list to test water too. [Vulkan setup and feature requirements](x64-vulkan-layer.md)
 
 ### Water and reflections
 
