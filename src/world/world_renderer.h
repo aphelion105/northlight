@@ -919,6 +919,7 @@ private:
     NorthlightTerrainCandidates::ChunkSet liveTerrainChunks;
     UINT width=0,height=0,vertexCount=0;
     struct Replay {
+        std::shared_ptr<const NorthlightLightAttachments::Attachment> attachment;
         IDirect3DVertexShader9* shader=nullptr,*originalShader=nullptr;
         NorthlightReplayBounds::Bounds pointBounds,materialViewBounds;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
@@ -951,6 +952,7 @@ private:
         }
         void dropConstantBank() noexcept{constantBank.reset();constants=emptyConstants.data();constantStamp={};}
         void resetConstantCapture() noexcept{
+            attachment.reset();
             if(constantBank.use_count()!=1)dropConstantBank();
             bools=boolStorage;ints=intStorage;constantStamp={};
         }
@@ -2646,7 +2648,14 @@ public:
         for(unsigned i=0;i<it->second;++i){
             if(!valid[i]){++equipmentCapture.rejected;continue;}
             ++equipmentCapture.decoded;
-            equipmentLights.observe(values[i],now,active->localLights,context.camera,0,0,0,active->localLightIndex.get());
+            const auto* entry=equipmentLights.observe(values[i],now,active->localLights,context.camera,0,0,0,active->localLightIndex.get());
+            if(!entry||!entry->published||entry->nativeId)continue;
+            for(unsigned j=0;j<nativeDirectBindingCount;++j){
+                if(!NorthlightNativeDirect::refreshObserved(nativeDirectBindings[j],*entry,now))continue;
+                nativeDirectBankMemo.reset();passiveModel.reset();
+                nativeExtraOwners.rebuild(nativeDirectBindings,nativeDirectBindingCount);
+                break;
+            }
         }
     }
     const NorthlightNativeLights::Point* nativeDirectSource(const NorthlightLocalLights::Light& selected,const NorthlightNativeLights::Snapshot& scene)const{
@@ -2722,6 +2731,10 @@ public:
         const HRESULT result=submit();if(nativeDiagnosticCapture)nativeDiagnosticCapture->nativeAfter(token,0,result,terrain?"native-terrain-without-proven-point-bank":"native-wmo-without-proven-point-bank");return result;
     }
     void requestNativeExtra(bool value,bool fullModel){nativeExtraRequested=value;nativeFullModel=fullModel;}
+    bool localShadowReceiver(IDirect3DVertexShader9* vs)const{
+        return vs&&pipelineActive&&effects.shadows&&quality.localLights&&quality.localLightLimit&&
+            quality.pointShadows&&quality.pointShadowLimit&&nativePointShaders.count(vs);
+    }
     bool ownsNativeExtra()const{return nativePointSubmit.ownsExtra()&&nativeExtraOwners.active();}
     void nativeExtraRgb(bool terrain,float* bank){
         if(nativePointSubmit.ownsExtra())nativeExtraOwners.apply(terrain,bank,context.inverseView,context.camera);
@@ -2762,9 +2775,17 @@ public:
             if(!NorthlightNativeLights::wellFormed(nativeDirectScene))nativeDirectScene.clear();
             if(quality.pointShadows)for(const auto& candidate:pointTargets.slots()){
                 if(!candidate.cube||!candidate.ready||!candidate.schedule.usable||candidate.map!=active->map)continue;
-                const auto* native=(candidate.selected.sourceId>>52)==0xfec?nativeDirectSource(candidate.selected,nativeDirectScene):nullptr;
+                const bool equipment=(candidate.selected.sourceId>>52)==0xfec;
+                const auto attached=lightAttachments.nativeBindings.find(candidate.selected.sourceId);
+                const bool tracked=attached!=lightAttachments.nativeBindings.end()&&attached->second.present;
+                const auto* native=equipment||tracked?nativeDirectSource(candidate.selected,nativeDirectScene):nullptr;
                 const NorthlightLocalLights::Light* authored=nullptr;
-                if(candidate.selected.kind==2&&!(candidate.selected.flags&NorthlightLocalLights::Flash)&&(candidate.selected.sourceId>>52)!=0xfec){
+                if(tracked){
+                    // The cube belongs to the published pose. The current
+                    // draw must match the same identity at its new position.
+                    if(!native||NorthlightEquipmentLights::distance2(candidate.selected.position,attached->second.light.position)>=.005f*.005f||
+                       !NorthlightNativeDirect::close(candidate.selected.attenuationEnd,attached->second.light.attenuationEnd,.0001f))continue;
+                }else if(candidate.selected.kind==2&&!(candidate.selected.flags&NorthlightLocalLights::Flash)&&!equipment){
                     for(const auto& light:active->localLights)if(light.sourceId==candidate.selected.sourceId){authored=&light;break;}
                     if(authored&&NorthlightEquipmentLights::anyStaticLightNear(authored->position[0],active->localLights,
                         active->localLightIndex.get(),[&](const auto& light){
@@ -2772,7 +2793,7 @@ public:
                         }))authored=nullptr;
                     if(!authored||NorthlightEquipmentLights::distance2(candidate.selected.position,authored->position)>=.005f*.005f||!NorthlightNativeDirect::close(candidate.selected.attenuationEnd,authored->attenuationEnd,.0001f))continue;
                 }
-                if(!authored&&(!native||NorthlightEquipmentLights::distance2(candidate.selected.position,native->position)>=.005f*.005f))continue;
+                if(!tracked&&!authored&&(!native||NorthlightEquipmentLights::distance2(candidate.selected.position,native->position)>=.005f*.005f))continue;
                 NativeDirectBinding* duplicate=nullptr;for(unsigned i=0;native&&i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].native==native){duplicate=&nativeDirectBindings[i];break;}
                 if(duplicate){duplicate->light.cube=nullptr;continue;}
                 auto& binding=nativeDirectBindings[nativeDirectBindingCount++];binding={};binding.native=native;binding.authored=authored;binding.selected=&candidate.selected;binding.cube=&candidate.cube;
@@ -2782,7 +2803,7 @@ public:
             }
             // Last completed selection is available during native submissions.
             // A fresh scene value or proven native bank must agree with it.
-            const uint32_t ownerNow=GetTickCount();
+            const uint32_t ownerNow=visualTime();
             if(screenLighting.raw().texture&&worldNormals.texture()&&composite.standardShader()&&localLighting.directShader()&&localLightMap==active->map)for(unsigned i=0;i<atmosphere.lights.count;++i){
                 const auto& selected=atmosphere.lights.sources[i];const auto* native=nativeDirectSource(selected,nativeDirectScene);
                 NorthlightNativeLights::Point observed;float gain=0;bool drawWitness=false;
@@ -2797,16 +2818,21 @@ public:
                     const auto resolved=nativeDirectEmitter(selected,*native);
                     gain=NorthlightNativeDirect::ownershipGain(selected,*native,resolved.data());
                 }
-                if(!native)for(unsigned j=0;j<equipmentLights.count;++j){const auto& entry=equipmentLights.entries[j];
-                    gain=NorthlightNativeDirect::observedOwnershipGain(selected,entry,ownerNow,nativeDirectScene);if(!(gain>0))continue;
-                    std::copy_n(entry.source.position,3,observed.position);std::copy_n(entry.source.color,3,observed.color);std::copy_n(entry.source.attenuation,3,observed.attenuation);
+                if(!native&&(selected.sourceId>>52)==0xfec)for(unsigned j=0;j<equipmentLights.count;++j){const auto& entry=equipmentLights.entries[j];
+                    if(selected.sourceId!=(0xfec0000000000000ull|entry.id))continue;
+                    gain=NorthlightNativeDirect::observedOwnershipGain(selected,entry,ownerNow,nativeDirectScene);
+                    if(!(gain>0)&&(!entry.published||entry.nativeId))break;
+                    NorthlightNativeDirect::copyObservation(observed,entry.source);
                     native=&observed;drawWitness=true;break;
                 }
-                if(!(gain>0))continue;
+                if(!(gain>0)&&!drawWitness)continue;
                 NativeDirectBinding* binding=nullptr;
                 for(unsigned j=0;j<nativeDirectBindingCount;++j)if(nativeDirectBindings[j].sourceId==selected.sourceId||nativeDirectBindings[j].native==native){binding=&nativeDirectBindings[j];break;}
                 if(!binding){binding=&nativeDirectBindings[nativeDirectBindingCount++];*binding={};binding->sourceId=selected.sourceId;
-                    if(drawWitness){binding->observed=observed;binding->native=&binding->observed;binding->drawWitness=true;}else binding->native=native;}
+                    if(drawWitness){
+                        binding->observed=observed;binding->drawWitness=true;binding->selected=&selected;
+                        if(gain>0)binding->native=&binding->observed;
+                    }else binding->native=native;}
                 binding->ownerGain=gain;
             }
             nativeExtraOwners.rebuild(nativeDirectBindings,nativeDirectBindingCount);
@@ -2939,7 +2965,8 @@ public:
         if(NorthlightDiagnostics::enabled()&&nativeDirectTraces<16){const DWORD now=GetTickCount();++nativeDirectTraces;logf("NATIVE_DIRECT draw rendererFrame=%u supported=%u nativeSlots=%u shadowedSlot=%u shadowedCount=%u otherMatchedKept=%u nativeId=%llu sourceId=%llu cubeAgeMs=%lu visibility=pcf4 cubeUsable=1 rendererDirect=unchanged",rendererFrame,unsigned(corrected!=0),shader->second,corrected?planned.slot:~0u,corrected,matched-corrected,(unsigned long long)(selected->native?selected->native->id:0),(unsigned long long)selected->selected->sourceId,(unsigned long)uint32_t(now-*selected->updated));}
         return result;
     }
-    void observeLightAttachments(const Replay& replay,const CaptureShader& metadata){
+    void observeLightAttachments(Replay& replay,const CaptureShader& metadata){
+        replay.attachment.reset();
         if(!quality.localLights||!quality.localLightLimit||!active||!active->lightAttachments||active->lightAttachments->empty()||!metadata.program||!metadata.program->skinned||
            !(metadata.program->kernel.skin||metadata.program->kernel.commutedSkin()||NorthlightRigidGeometry::oneBoneTemplate(*metadata.program))||metadata.program->paletteBase<0)return;
         lightAttachments.bind(active->lightAttachments);
@@ -2954,7 +2981,9 @@ public:
                 const size_t offset=size_t(index)*stream.stride+e.Offset;
                 if(offset>stream.bytes.size()||12>stream.bytes.size()-offset)return;
                 std::memcpy(witness.data()+3*v,stream.bytes.data()+offset,12);}
-            lightAttachments.observe(witness,replay.constants,unsigned(metadata.program->paletteBase),context.inverseView);return;
+            const auto* attachment=lightAttachments.observe(witness,replay.constants,unsigned(metadata.program->paletteBase),context.inverseView);
+            if(attachment)replay.attachment={active->lightAttachments,attachment};
+            return;
         }
     }
     unsigned spellLayerSetting()const{return quality.spellLayer;} /* task 34: SpellLayer, SpellLayerClasses and SpellTrace are read once at device creation */
@@ -4317,9 +4346,9 @@ public:
 #endif
     }
 
-#ifdef NORTHLIGHT_PROFILE_BUILD
     size_t crowdCaptureCount()const{return replays.size();}
     bool crowdPoseAccepted()const{return !replays.empty()&&replays.back()->materialViewBounds.valid;}
+#ifdef NORTHLIGHT_PROFILE_BUILD
     unsigned takeCrowdSeeded(){const auto n=crowdSeeded;crowdSeeded=0;return n;}
 #ifndef _WIN64
     NorthlightReplayBoundsJob::PoseStats poseStats;
@@ -4339,6 +4368,7 @@ public:
              probe.checked,probe.skin,probe.computed,probe.published,probe.received,probe.same,probe.stamp,probe.accepted);
         poseStats={};probe={};
     }
+#endif
 #endif
     template<class Metadata,class Source,class Identity> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
                             NorthlightReplayBounds::Budget& budget,NorthlightReplayBounds::Bounds& view,
@@ -4397,7 +4427,6 @@ public:
         return envelopes.calculate(*it->second,*mesh,mesh,elements,count,constants,identity,
                                    budget,view)==NorthlightReplayBounds::Status::Valid;
     }
-#endif
     // One directional replay draw in the 0.3.142 order: geometry, pose constants,
     // material, draw. The cascade loop and DiagReplayProbe (world_replay_probe.inl)
     // share it. Split marks the state/own/draw spans on RenderProfile sample frames;

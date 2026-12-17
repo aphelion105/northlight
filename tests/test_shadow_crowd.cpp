@@ -10,6 +10,7 @@ struct CrowdClock {
 #define NORTHLIGHT_REPLAY_BOUNDS_CLOCK CrowdClock
 #include "replay_bounds_job.h"
 #include "crowd_camera_bounds.h"
+#include "camera_fragment_spirv.h"
 #include "model_packet_trial.h"
 #include "crowd_coverage_plan.h"
 #include "crowd_shadow_choice.h"
@@ -181,6 +182,71 @@ static void cameraCoverage(){
         }
         assert(removed==batch.removed);
     }
+}
+
+static void cameraPolicy(){
+    using NorthlightCrowdCamera::Demand;
+    Demand d;
+    const auto dense=[&](unsigned saved,unsigned errors=0){
+        d.seen=Demand::MinDraws;
+        d.finish(10,saved,errors);
+    };
+    d.seen=Demand::MinDraws-1;d.finish(0,0,0);
+    assert(!d.active&&!d.seen);
+    dense(0);assert(d.active&&!d.age);
+    dense(0);assert(d.age==1&&!d.misses);
+    dense(0);dense(10);assert(d.active&&d.misses==2);
+    dense(21);assert(!d.misses);
+    dense(20,1);dense(0);dense(0);
+    assert(!d.active&&d.idle==Demand::Cooldown);
+    for(unsigned i=1;i<Demand::Cooldown;++i){dense(0);assert(!d.active);}
+    dense(0);assert(d.active&&!d.age);
+    for(unsigned i=0;i<Demand::Refresh;++i)dense(21);
+    assert(d.active&&!d.age);
+    d.finish(0,0,0);assert(!d.active);
+    for(unsigned draws:{Demand::MinDraws,3900u,8000u}){
+        Demand window;
+        for(unsigned frame=0;frame<2*Demand::Refresh;++frame){
+            unsigned visits=0;
+            for(unsigned i=0;i<draws;++i)if(window.visit()){
+                assert(window.active);
+                assert((i==window.issueAt&&window.age)||(i>=window.first&&i<window.first+Demand::Window));
+                ++visits;
+            }
+            assert(visits==(frame?Demand::Window+unsigned(window.age!=0):0u));
+            window.finish(4,24,0);
+            assert(window.first+Demand::Window<=draws&&window.issueAt<window.first);
+            if(frame>=2)assert(window.age>=2&&window.first==draws-Demand::Window);
+        }
+    }
+
+    using namespace NorthlightActorDraw;
+    const CameraDepth opaque{true,true,false,false},overlay{true,false,false,false};
+    assert(overlay.early(true)&&!opaque.early(true)&&opaque.early(false));
+    for(const auto hazard:{CameraDepth{},CameraDepth{true,false,true,false},CameraDepth{true,false,false,true}}){
+        assert(!hazard.early(false)&&!hazard.hidden(true,true,true,true));
+    }
+    for(unsigned i=0;i<16;++i)
+        assert(opaque.hidden(i&1,i&2,i&4,i&8)==(i==15));
+
+    // A translated fragment can kill samples. Its instruction stream
+    // below the execution modes must remain byte-identical.
+    std::vector<uint32_t> fs={0x07230203,0x10000,0,4,0,0x5000f,4,2,0x6e69616d,0,
+                              0x30010,2,7,0x100fc};
+    const auto result=earlyFragment(fs.data(),fs.size());
+    assert(result.size()==fs.size()+3&&result[13]==0x30010&&result[14]==2&&result[15]==9&&result.back()==fs.back());
+    assert(earlyFragment(result.data(),result.size()).empty());
+    for(unsigned mode:{9,12,14,15}){
+        fs[12]=mode;assert(earlyFragment(fs.data(),fs.size()).empty());
+    }
+    fs[12]=7;fs[6]=0;assert(earlyFragment(fs.data(),fs.size()).empty());
+    fs[6]=4;fs.back()=0x50000;assert(earlyFragment(fs.data(),fs.size()).empty());
+    fs.back()=0;assert(earlyFragment(fs.data(),fs.size()).empty());
+    fs.pop_back();
+    fs.insert(fs.end(),{0x40048,5,0,24,0x3001e,5,1,0x40020,6,12,5,0x4003b,6,7,12});
+    assert(!earlyFragment(fs.data(),fs.size()).empty());
+    fs[16]=35; // Writable storage, even with no visible color change.
+    assert(earlyFragment(fs.data(),fs.size()).empty());
 }
 
 static void cameraEnclosure(){
@@ -450,6 +516,7 @@ int main(){
         assert(submit.conflicts==3);
     }
     cameraCoverage();
+    cameraPolicy();
     cameraEnclosure();
     entryBounds();
     weightedEntryBounds();

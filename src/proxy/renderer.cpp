@@ -228,8 +228,8 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #include "gpu_budget.h"
 #include "water_renderer.h"
 #include "world_renderer.h"
-#ifdef NORTHLIGHT_PROFILE_BUILD
 #include "early_crowd_probe.h"
+#ifdef NORTHLIGHT_PROFILE_BUILD
 #ifndef _WIN64
 #include "model_packet_trial.h"
 #endif
@@ -540,9 +540,16 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightNativeShadow::Limiter nativeShadowLimiter;
     NorthlightNativeLocalLight::Probe nativeLocalLightProbe;
     bool nativeLocalDomain=false;
+    NorthlightEarlyCrowdProbe earlyCrowd;
+    NorthlightShaderLookup::Table<IDirect3DPixelShader9*,bool> cameraDepthSafe;
+    bool cameraPixelDepthKnown()const{
+        if(!mirrorState.pixelShaderKnown)return false;
+        if(!mirrorState.pixelShader)return true;
+        const auto it=cameraDepthSafe.find(mirrorState.pixelShader);
+        return it!=cameraDepthSafe.end()&&it->second;
+    }
 #ifdef NORTHLIGHT_PROFILE_BUILD
     NorthlightCrowdVisibilityProbe crowdVisibility;
-    NorthlightEarlyCrowdProbe earlyCrowd;
     NorthlightCrowdMovie crowdMovie;
 #endif
     struct VsClass {IDirect3DVertexShader9* vs=nullptr;std::uint32_t gen=~0u;int entry=0;bool wmo=false,world=false,skinned=false,terrain=false,authoredLighting=false;unsigned family=0;const NorthlightNativeShadow::Proof* nativeShadow=nullptr;};
@@ -3343,10 +3350,21 @@ private:
     static void materialMirrorEscape(void* context){auto* device=static_cast<Device*>(context);if(device->autoBump)device->extensionWork("material resource escape",[&]{ExtensionDevice::RawScope raw(*device->ext);device->autoBump->setTextureWriteGuard(false);});if(device->modelNormals)device->extensionWork("model normal resource escape",[&]{ExtensionDevice::RawScope raw(*device->ext);device->modelNormals->setDeferredCapture(false);});}
     void spellConfigure(){
         spellOn=world&&world->spellLayerSetting()!=0;
-        if(!spellOn){logf("SPELLLAYER config on=0");return;}
+        if(!spellOn){
+            if(earlyCrowd.automatic()){
+                NorthlightMirrorWrite::sink={nullptr,&Device::spellQueryHook,this};
+                NorthlightMirrorWrite::queries.store(1,std::memory_order_relaxed);
+            }
+            logf("SPELLLAYER config on=0");return;
+        }
         spellClasses=world->spellLayerClassesSetting();spellTraceLeft=spellTraceSetting=world->spellTraceSetting();
         NorthlightSpellLayer::Config cfg;cfg.on=true;cfg.classMask=spellClasses;cfg.auditDraw=&Device::spellProjectedDraw;cfg.auditContext=this;
         cfg.conflictCopy=selectedBackend!=NorthlightBackend::Kind::Native; /* the copy-out read-back needs DXVK's direct-mapped dynamic buffers */
+        // A dynamic DISCARD must not periodically change the compositing
+        // order of glow sprites. Reuse only proven, pre-write CPU bytes.
+        if(!cfg.conflictCopy)cfg.copyUpload=[](const void* key,uint32_t off,uint32_t size,void* out){
+            return NorthlightReplayCopies::enabled.load(std::memory_order_relaxed)&&NorthlightReplayCopies::copy(key,off,size,out);
+        };
         cfg.readBackLockFlags=NorthlightUpload::readBackLock(); /* fixed before CreateDevice (backend()) */
         cfg.markGuard=&Device::spellMarkGuard;cfg.markCtx=this;cfg.savedPool=&stateBlocks;cfg.fogOn=world->spellFogSetting()!=0;cfg.fog=&world->spellFogFrame();cfg.fogLog=true; /* SpellFog: Northlight's fog folded into the recorded fog constants; the first samples per sub-class are kept for SPELLFOG (a bounded buffer) */
         spellViewInit();cfg.source=&spellView;cfg.synced=&spellSynced;mirrorState.synced=&spellSynced;cfg.dirtyDisableOnMismatch=true; /* fail safe: the first synced-bit mismatch the sampled-frame cross-check finds ends the dirty record for the session */
@@ -3359,7 +3377,7 @@ private:
         logf("SPELLLAYER config on=1 classes=%u conflictCopy=%d backend=%s trace=%u arenaMiB=%u maxEntries=%u",spellClasses,int(cfg.conflictCopy),NorthlightBackend::name(selectedBackend),spellTraceLeft,unsigned(cfg.arenaBytes>>20),cfg.maxEntries);
     }
     void spellTeardown(){ /* before the extension device goes: drop every reference and every hook that points at this Device */
-        if(!spellOn)return;
+        if(!spellOn){detachSpellHooks();return;}
         spell.reset();spell.attach(nullptr);spellSync();spellQueryN=0;spellQueryUnknown=false;
         mirrorState.synced=nullptr; /* the mirror's setters stop clearing bits that are about to go away */
         detachSpellHooks();
@@ -3444,7 +3462,7 @@ private:
             spell.frameCounters().flushes>flushes?"flushed":spell.frameCounters().conflicts>conflicts?"copied":"clear");
     }
     void spellQueryIssue(IDirect3DQuery9* query,DWORD flags){ /* Issue on a raw query (resource proxy), occlusion only */
-        if(!spellOn||!query||query->GetType()!=D3DQUERYTYPE_OCCLUSION)return;
+        if((!spellOn&&!earlyCrowd.automatic())||!query||query->GetType()!=D3DQUERYTYPE_OCCLUSION)return;
         unsigned at=0;while(at<spellQueryN&&spellQuery[at]!=query)++at;
         if(flags&D3DISSUE_BEGIN){
             if(at==spellQueryN){
@@ -3600,7 +3618,8 @@ private:
         f.zEnable=spellZEnable;f.zWrite=zWrite;f.worldDomain=spellDomain;f.family=family;f.skinned=skinned;f.water=water;f.uiTag=uiTag;f.rain=rain;f.claimed=claimed;f.fixedFunction=!vs;f.fadeRun=fade;f.pending=pend;
         f.mrtBound=rainMrtBound;f.occlusionActive=spellQueryN!=0||spellQueryUnknown;
         facts.cw=cw;facts.cwKnown=cwKnown;
-        const Result r=classifyWith(facts,spellClasses); /* the facts are read in the order the decision asks, the rest never */
+        const bool localReceiver=!zWrite&&spellDomain&&nativeLocalDomain&&world->localShadowReceiver(vs);
+        const Result r=classifyWith(facts,spellClasses,localReceiver);
         /* The glow exemption (glowVerdict in spell_layer.h): a screen-space pass that samples the glow copy is let through; a world draw that samples it is a Sample hazard. */
         NorthlightSpellLayer::GlowVerdict glow=NorthlightSpellLayer::GlowVerdict::None;
         const bool orderHazard=r.kind==Kind::Hazard&&r.reason==Reason::Order;
@@ -3762,7 +3781,7 @@ private:
         if (dd.Format!=D3DFMT_D24S8 && dd.Format!=D3DFMT_D24X8 && dd.Format!=(D3DFORMAT)MAKEFOURCC('I','N','T','Z')) {
             logf("DISABLED: unsupported world depth format %u",unsigned(dd.Format));failed=true;drop(ds);return false;
         }
-        if(!sameDepth){drop(worldDepth);worldDepthDescKnown=false;worldDepth=ds;worldDepthDesc=dd;worldDepthDescKnown=true;}
+        if(!sameDepth){earlyCrowd.invalidate();drop(worldDepth);worldDepthDescKnown=false;worldDepth=ds;worldDepthDesc=dd;worldDepthDescKnown=true;}
         return true;
     }
     // Floating names use a stock UI shader, a shader proven by an earlier HDR UI draw,
@@ -4121,7 +4140,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle);if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.forget(static_cast<IDirect3DBaseTexture9*>(*ppCubeTexture)); /* 0.3.198 (rain): address reuse */mirrorResources.wrap(ppCubeTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);{const D3DFORMAT upgraded=D3DFORMAT(NorthlightStream::upgradedDepthFormat(unsigned(Format)));if(upgraded!=Format){Format=upgraded;static bool logged=false;if(!logged){logged=true;logf("NAMEMASK depth upgraded D24X8->D24S8 where=CreateDepthStencilSurface");}}} /* 0.3.212 (task 32): depthUpgrade is set only with NameMask on, as on the StreamDevice path */HRESULT hr=ext->CreateDepthStencilSurface(Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
-    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("UpdateSurface",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT result=ext->UpdateSurface(rawSource,src_rect,rawDestination,dst_point);NorthlightMaterialHeight::copiedSurface(rawSource,src_rect,rawDestination,dst_point,SUCCEEDED(result));if(SUCCEEDED(result)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return result;}
+    HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const POINT *dst_point) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("UpdateSurface",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT result=ext->UpdateSurface(rawSource,src_rect,rawDestination,dst_point);NorthlightMaterialHeight::copiedSurface(rawSource,src_rect,rawDestination,dst_point,SUCCEEDED(result));if(SUCCEEDED(result)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return result;}
     HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DBaseTexture9* rawDestination=mirrorResources.unwrap(pDestinationTexture);if(spellOn)spellTextureWrite(static_cast<void*>(rawDestination));auto* rawSource=mirrorResources.unwrap(pSourceTexture);const HRESULT result=ext->UpdateTexture(rawSource,rawDestination);NorthlightMaterialHeight::copiedTexture(rawSource,rawDestination,SUCCEEDED(result));return result;}
     HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(pRenderTarget);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(pDestSurface);
         // Explicit FP16 captures see the HDR image; ordinary SDR readbacks keep the legacy format.
@@ -4135,14 +4154,19 @@ public:
                 if(FAILED(hr)){drop(resolved);return hr;}rawSource=resolved;
             }
         }}
-        const HRESULT sync=hdrLogicalCopy("GetRenderTargetData",rawSource,rawDestination);if(FAILED(sync)){drop(resolved);return sync;}if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->GetRenderTargetData(rawSource,rawDestination);drop(resolved);return hr;}
+        const HRESULT sync=hdrLogicalCopy("GetRenderTargetData",rawSource,rawDestination);if(FAILED(sync)){drop(resolved);return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->GetRenderTargetData(rawSource,rawDestination);drop(resolved);return hr;}
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) override{Guard mirrorLock(mirrorState.gate);return ext->GetFrontBufferData(iSwapChain, mirrorResources.unwrap(pDestSurface));}
-    HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("StretchRect",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->StretchRect(rawSource, src_rect, rawDestination, dst_rect, filter);if(SUCCEEDED(hr)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hr;}
+    HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9 *src_surface, const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter) override{Guard mirrorLock(mirrorState.gate);if(autoBump)autoBump->beforeDepthChange();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSource=mirrorResources.unwrap(src_surface);IDirect3DSurface9* rawDestination=mirrorResources.unwrap(dst_surface);const bool clearHybridNormals=modelNormals&&modelNormals->nativeSurfaceWrite(rawDestination);const HRESULT sync=hdrLogicalCopy("StretchRect",rawSource,rawDestination);if(FAILED(sync)){return sync;}if(rawDestination&&rawDestination==worldDepth)earlyCrowd.invalidate();if(spellOn)spellCopy(rawSource,rawDestination);const HRESULT hr=ext->StretchRect(rawSource, src_rect, rawDestination, dst_rect, filter);if(SUCCEEDED(hr)){if(clearHybridNormals)modelNormals->clearHybridDepthCopy();effectCoverage.colorWrite(rawDestination);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawDestination));}return hr;}
     HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */IDirect3DSurface9* rawSurface=mirrorResources.unwrap(surface);if(modelNormals)modelNormals->nativeSurfaceWrite(rawSurface);const HRESULT sync=hdrLogicalCopy("ColorFill",nullptr,rawSurface);if(FAILED(sync))return sync;if(spellOn)spellCopy(nullptr,rawSurface);const HRESULT hr=ext->ColorFill(rawSurface, rect, color);if(SUCCEEDED(hr)){effectCoverage.colorWrite(rawSurface);skyLayers.colorWrite(reinterpret_cast<std::uintptr_t>(rawSurface));}return hr;}
     HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
     HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* render target 1 (rain or water mask) never meets a target the game sets */if(autoBump)autoBump->beforeDepthChange();auto* target=mirrorResources.unwrap(pRenderTarget);if(hdr.active&&hdrUiPhase&&RenderTargetIndex==0&&target==hdrLegacyBack)target=hdrPresentBack;const HRESULT hr=ext->SetRenderTarget(RenderTargetIndex,target);if(SUCCEEDED(hr)&&RenderTargetIndex==0)skyLayers.targetSet(reinterpret_cast<std::uintptr_t>(target));return hr;}
     HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget) override{Guard mirrorLock(mirrorState.gate);if(RenderTargetIndex&&!mirrorState.finishDeferredTargets())return E_FAIL;HRESULT hr=ext->GetRenderTarget(RenderTargetIndex, ppRenderTarget);if(SUCCEEDED(hr)&&ppRenderTarget&&*ppRenderTarget){if(hdr.active&&RenderTargetIndex==0&&*ppRenderTarget==hdrPresentBack){(*ppRenderTarget)->Release();*ppRenderTarget=hdrLegacyBack;hdrLegacyBack->AddRef();}mirrorResources.wrap(ppRenderTarget);}return hr;}
-    HRESULT STDMETHODCALLTYPE SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* the masks match the world depth they were bound with */if(autoBump)autoBump->beforeDepthChange();return ext->SetDepthStencilSurface(mirrorResources.unwrap(pNewZStencil));}
+    HRESULT STDMETHODCALLTYPE SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil) override{Guard mirrorLock(mirrorState.gate);rainMrtUnbind(); /* the masks match the world depth they were bound with */
+        auto* surface=mirrorResources.unwrap(pNewZStencil);
+        if(surface!=worldDepth)earlyCrowd.invalidate();
+        if(autoBump)autoBump->beforeDepthChange();
+        return ext->SetDepthStencilSurface(surface);
+    }
     HRESULT STDMETHODCALLTYPE GetDepthStencilSurface(IDirect3DSurface9** ppZStencilSurface) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->GetDepthStencilSurface(ppZStencilSurface);if(SUCCEEDED(hr)){mirrorResources.wrap(ppZStencilSurface);}return hr;}
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->GetTexture(Stage, ppTexture);if(SUCCEEDED(hr)){mirrorResources.wrap(ppTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) override{Guard mirrorLock(mirrorState.gate);return ext->SetTexture(Stage, mirrorResources.unwrap(pTexture));}
@@ -4498,8 +4522,9 @@ public:
         spellTeardown();
         mirrorState.beforeDisable=nullptr;mirrorState.disableContext=nullptr;
         surface.reset();autoBump.reset();modelNormals.reset();gameIndexedPair.reset();gameParticlePair.reset();
+        earlyCrowd.reset();
 #ifdef NORTHLIGHT_PROFILE_BUILD
-        crowdVisibility.reset();earlyCrowd.reset();crowdMovie.reset();
+        crowdVisibility.reset();crowdMovie.reset();
 #endif
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
         skyLayers.reset();skyFlash.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
@@ -4651,8 +4676,9 @@ public:
         resetMark(1);
         flushFrameIntervals("device-reset",enabled,effectKeys.settings);
         frameIntervals.reset();frameCost.reset();stallFrames.reset();mirrorResources.queryProfile={};backDescKnown=false;backSurface=nullptr;
+        earlyCrowd.reset();
 #ifdef NORTHLIGHT_PROFILE_BUILD
-        crowdVisibility.reset();earlyCrowd.reset();crowdMovie.reset();
+        crowdVisibility.reset();crowdMovie.reset();
 #endif
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
         terrainSubmitFrame=~0u;resetMark(2);
@@ -4814,7 +4840,7 @@ public:
         if(hdr.active&&!hdrUiPhase)extensionWork("HDR frame finish",[&]{if(SUCCEEDED(hdrBegin(true)))hdrBoundaryLog("present",finishedFrame,effectsApplied,worldSeen);});
         drawOverlay(implicitChain);
 #ifdef NORTHLIGHT_PROFILE_BUILD
-        if(implicitChain&&(diagnostics()||earlyCrowd.full()))
+        if(implicitChain&&(diagnostics()||(!earlyCrowd.automatic()&&earlyCrowd.full())))
             crowdMovie.record(real,finishedFrame,earlyCrowd.dense(),[](const char* format,auto... args){logf(format,args...);});
 #endif
         if(hdrCapture)extensionWork("HDR diagnostic capture",[&]{
@@ -4996,9 +5022,10 @@ public:
             const auto deltas=intervalReport.csv();
             logf("FRAME interval device=%ld frame=%u tick=%lu enabled=%d samples=%u meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%u shadows=%u fog=%u focus=%d qpcHz=%lld lastPresent=%u lastQpc=%lld deltas=%s",diagnosticId,frame,(unsigned long)GetTickCount(),enabled,intervalReport.count,intervalReport.meanMs,intervalReport.p50Ms,intervalReport.p95Ms,intervalReport.maxMs,1000.0/intervalReport.meanMs,unsigned(frameEffects.gi),unsigned(frameEffects.shadows),unsigned(frameEffects.fog),int(intervalFocus),(long long)intervalReport.frequency,intervalReport.lastFrame,(long long)intervalTick.QuadPart,deltas.data());intervalFocus=true;}
         if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}
+        earlyCrowd.finish(frame,diagnostics()||traceShadowHandoff(),[](const char* format,auto... args){logf(format,args...);});
 #ifdef NORTHLIGHT_PROFILE_BUILD
         if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
-        if(diagnostics()||earlyCrowd.full())
+        if(!earlyCrowd.automatic()&&(diagnostics()||earlyCrowd.full()))
             earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);},world?world->takeCrowdSeeded():0);
 #if !defined(_WIN64)
             modelPackets.report(frame,[](const char* format,auto... args){logf(format,args...);});
@@ -5471,9 +5498,7 @@ public:
         return hr;
     }
     HRESULT STDMETHODCALLTYPE Clear(DWORD n,const D3DRECT* rects,DWORD flags,D3DCOLOR color,float z,DWORD stencil) override { Guard mirrorLock(mirrorState.gate);
-#ifdef NORTHLIGHT_PROFILE_BUILD
         if(flags&D3DCLEAR_ZBUFFER)earlyCrowd.invalidate();
-#endif
         if(autoBump&&(flags&D3DCLEAR_ZBUFFER))autoBump->beforeDepthChange();
         const bool clearHybridNormals=modelNormals&&(flags&(D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER))&&modelNormals->nativeDepthChanged(flags);
         nameMaskRunEnd(); /* 0.3.212 (task 32): a run of names never spans a Clear */
@@ -5553,7 +5578,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out) override { Guard mirrorLock(mirrorState.gate);
         HRESULT hr=ext->CreatePixelShader(code,out);
         if(SUCCEEDED(hr)&&out&&*out)mirrorState.particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;
-        if(SUCCEEDED(hr)&&out&&*out)extensionWork("pixel shader registration",[&]{std::vector<DWORD> words;auto h=shaderHash(*out,words);uiFallbackForget(*out);hdrColor.forget(*out);effectCoverage.forget(*out);psTags[*out]=contains(kUiPS,h)?2:0;psHashes[*out]=h;if(needsShaderReads())shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());psMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFFu?unsigned((words[0]>>8)&0xFFu):0u;if(spellOn)psFogReg[*out]=psMajor[*out]==3?NorthlightLegacyFog::ps3FogColorRegister(reinterpret_cast<const uint32_t*>(words.data()),words.size()):-1;if(autoBump)autoBump->registerPixel(*out,h);if(water)water->registerPixel(*out,h,words.data(),words.size());if(world)world->registerPixelShader(*out);particleCapture.registerPixel(*out,words.data(),words.size());});
+        if(SUCCEEDED(hr)&&out&&*out)extensionWork("pixel shader registration",[&]{std::vector<DWORD> words;auto h=shaderHash(*out,words);uiFallbackForget(*out);hdrColor.forget(*out);effectCoverage.forget(*out);cameraDepthSafe[*out]=NorthlightEarlyCrowdProbe::rasterDepth(words);psTags[*out]=contains(kUiPS,h)?2:0;psHashes[*out]=h;if(needsShaderReads())shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());psMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFFu?unsigned((words[0]>>8)&0xFFu):0u;if(spellOn)psFogReg[*out]=psMajor[*out]==3?NorthlightLegacyFog::ps3FogColorRegister(reinterpret_cast<const uint32_t*>(words.data()),words.size()):-1;if(autoBump)autoBump->registerPixel(*out,h);if(water)water->registerPixel(*out,h,words.data(),words.size());if(world)world->registerPixelShader(*out);particleCapture.registerPixel(*out,words.data(),words.size());});
         if(SUCCEEDED(hr))mirrorResources.wrap(out);return hr;
     }
     NorthlightTreeCanopy::NativeLighting canopyLighting;
@@ -5825,26 +5850,35 @@ public:
         auto draw=[&]{return submitGameDraw(count,nativeSky,&skyCaptured,raw);};
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::primitive(t,start,count);
         return drawHook(t,count,[&](IDirect3DVertexShader9* vs){captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw);},draw,&nativeSky,&skyCaptured,&geometry);}
-    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count) override { Guard mirrorLock(mirrorState.gate);
-#ifdef NORTHLIGHT_PROFILE_BUILD
-        const bool probeCrowd=crowdVisibility.take(frame)&&diagnostics()&&!applied&&!spellQueryN&&!spellQueryUnknown&&
-            mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
-            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE);
-        const unsigned crowdKind=!probeCrowd?0:!drawRenderState(D3DRS_ZWRITEENABLE)||drawRenderState(D3DRS_ALPHABLENDENABLE)?2:
-            drawRenderState(D3DRS_ALPHATESTENABLE)?1:0;
-        NorthlightEarlyCrowdProbe::Sample early;
-        bool hiddenCamera=false;
-        if(earlyCrowd.take(frame)&&(earlyCrowd.full()||diagnostics())&&sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
+    void checkCameraDepthOrder(){
+        if(earlyCrowd.hasQueries()){
+            DWORD write,func;
+            if(!mirrorState.active()||!readDrawRenderState(D3DRS_ZWRITEENABLE,write)||
+               (write&&(!readDrawRenderState(D3DRS_ZFUNC,func)||
+                 (func!=D3DCMP_LESS&&func!=D3DCMP_LESSEQUAL&&func!=D3DCMP_EQUAL&&func!=D3DCMP_NEVER))))
+                earlyCrowd.invalidate();
+        }
+    }
+    struct CameraEntry:NorthlightEarlyCrowdProbe::Sample {
+        bool hidden=false;
+        std::optional<HRESULT> result;
+    };
+    CameraEntry checkCameraDraw(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count){
+        CameraEntry early;
+        if(earlyCrowd.take(frame)&&(earlyCrowd.full()||diagnostics())&&
+           (earlyCrowd.automatic()||(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native))&&
            !applied&&!failed&&enabled&&world&&autoBump&&!hdr.active&&!spellQueryN&&!spellQueryUnknown&&
-           mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
+           mirrorState.active()&&worldDepth&&mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE)==D3DZB_TRUE&&
-           worldDepthBound()&&!earlyCrowd.begin(real,frame,early,[&]{return knownWorldViewport();})){failed=true;return E_FAIL;}
-        if(early.beforeCapture&&t==D3DPT_TRIANGLELIST&&
+           earlyCrowd.eligible()&&!indexedPairGate&&!particlePairGate&&!worldDebug&&!debugMode&&
+           !NorthlightStream::memoryPressure.load(std::memory_order_relaxed)&&
+           worldDepthBound()&&!earlyCrowd.begin(real,frame,early,[&]{return knownWorldViewport();})){failed=true;early.result=E_FAIL;return early;}
+        if(early.beforeCapture&&t==D3DPT_TRIANGLELIST&&cameraPixelDepthKnown()&&
            !(earlyCrowd.full()&&spellOn&&spell.armed()&&!drawRenderState(D3DRS_ZWRITEENABLE))&&
 #ifdef NORTHLIGHT_WATER
            !(cooperativeWater.sceneryPoses&&cooperativeWater.sceneryPoses->waiting)&&
 #endif
-           !worldDebug&&!debugMode&&!indexedPairGate&&!particlePairGate&&autoBump->crowdCameraOnly()&&
+           autoBump->crowdCameraOnly()&&
            !menuScene&&projectionValid&&world->hasContext()&&!rainMrtBound&&!nameRun&&
            !shadowSwapOriginal&&!blobOriginal&&(!water||!water->isMrtBound())&&
            NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth).inWorld){
@@ -5852,8 +5886,8 @@ public:
             NorthlightAutoDisplacement::CaptureSource reuse;
             NorthlightDrawSnapshot::Draw draw{t,base,min,vertices,start,count,true};
             earlyCrowd.observe(real,*world,early,0,vs,autoBump->captureSources(),draw,&reuse,mirrorState);
-            hiddenCamera=earlyCrowd.full()&&earlyCrowd.reject(early,[&](auto key){return drawRenderState(key);});
-            if(hiddenCamera&&earlyCrowd.culling()){
+            early.hidden=earlyCrowd.full()&&earlyCrowd.reject(early,[&](auto key,DWORD& v){return readDrawRenderState(key,v);});
+            if(early.hidden&&earlyCrowd.culling()){
                 // Visibility from the camera says nothing about light-space
                 // casters or equipment emitters. Keep their source draw.
                 ++drawCalls;
@@ -5866,10 +5900,29 @@ public:
                                nullptr,&reuse.mesh,reuse.declaration,&reuse.pose);
                 const bool retained=world->crowdCaptureCount()>before;
                 earlyCrowd.noteSkip(retained,retained&&world->crowdPoseAccepted());
-                return D3D_OK;
+                early.result=D3D_OK;
             }
         }
+        return early;
+    }
+    template<class Capture> void learnCameraBounds(const CameraEntry& early,IDirect3DVertexShader9* vs,
+            const NorthlightDrawSnapshot::Draw& draw,Capture capture){
+        if(!early.active()||early.beforeCapture){capture();return;}
+        const auto prior=world->crowdCaptureCount();
+        capture();
+        earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),draw,
+            static_cast<NorthlightAutoDisplacement::CaptureSource*>(nullptr),mirrorState);
+    }
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count) override { Guard mirrorLock(mirrorState.gate);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        const bool probeCrowd=crowdVisibility.take(frame)&&diagnostics()&&!applied&&!spellQueryN&&!spellQueryUnknown&&
+            mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
+            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE);
+        const unsigned crowdKind=!probeCrowd?0:!drawRenderState(D3DRS_ZWRITEENABLE)||drawRenderState(D3DRS_ALPHABLENDENABLE)?2:
+            drawRenderState(D3DRS_ALPHATESTENABLE)?1:0;
 #endif
+        const auto early=checkCameraDraw(t,base,min,vertices,start,count);
+        if(early.result)return *early.result;
         std::optional<HybridNormalDraw> hybrid;
         if(modelNormals&&modelNormals->hybridRequested()&&t==D3DPT_TRIANGLELIST&&!indexedPairGate&&!particlePairGate&&!worldDebug)
             hybrid.emplace();
@@ -5942,14 +5995,9 @@ public:
         bool spellDeferred=false;
 #endif
         const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){
-#ifdef NORTHLIGHT_PROFILE_BUILD
-            const auto prior=early.active()&&!early.beforeCapture?world->crowdCaptureCount():0;
-#endif
-            captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);
-#ifdef NORTHLIGHT_PROFILE_BUILD
-            if(early.active()&&!early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw,
-                static_cast<NorthlightAutoDisplacement::CaptureSource*>(nullptr),mirrorState);
-#endif
+            learnCameraBounds(early,vs,geometry.draw,[&]{
+                captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);
+            });
         },draw,&nativeSky,&skyCaptured,&geometry
 #ifdef NORTHLIGHT_PROFILE_BUILD
         ,&spellDeferred
@@ -5970,7 +6018,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
         return result;
         };
-        const auto result=hiddenCamera?earlyCrowd.audit(real,early,worldDepthBound(),original):original();
+        const auto result=early.hidden?earlyCrowd.audit(real,early,worldDepthBound(),original):original();
         if(timing)timing->ns+=NorthlightStream::nowNs()-drawStart;
 #endif
         return result;}

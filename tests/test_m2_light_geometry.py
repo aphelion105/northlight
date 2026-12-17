@@ -88,6 +88,18 @@ class PairedLayers(unittest.TestCase):
             light=((0,0,2*scale),self.light[1],scale,8*scale,*self.light[4:])
             self.assertEqual(paired_source_layers(vertices,self.triangles,self.materials,[light],lambda _:True),self.detect())
 
+    def test_animated_overlay_requires_same_bone_and_complete_base_copy(self):
+        self.materials[1]=('lit base',0,False)
+        def detect(source=7,attached=lambda _:True):
+            return paired_source_layers(self.vertices,self.triangles,self.materials,[self.light],
+                                        attached,attached_source=source)
+        self.assertEqual(detect(),dict.fromkeys(range(12,24),7))
+        self.assertFalse(detect(8))
+        self.assertFalse(detect(attached=lambda i:i!=self.triangles[12][0]))
+        self.assertFalse(detect(attached=lambda i:i!=self.triangles[0][0]))
+        self.triangles.pop(12)
+        self.assertFalse(detect())
+
     def test_uv_normal_displacement_and_partial_copies_fail_closed(self):
         for change in ('uv','normal','offset','partial','winding','ambiguous','moving','texture','blend'):
             with self.subTest(change=change):

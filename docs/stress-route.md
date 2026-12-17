@@ -71,6 +71,30 @@ and camera. The check discards samples outside the timed interval, then
 requires all three effects on the last sample within 1.5 seconds of the end.
 An enabled preset alone cannot satisfy it.
 
+### Compare automatic camera culling
+
+Run `crowd128` twice with `--stress-require-recovery`, adding
+`--disable-crowd-culling` to the baseline. Alternate runs with the same
+runtime, graphics profile, clock and resolution. Outside the harness,
+`NORTHLIGHT_CROWD_CULLING=0` disables the optimization at process start.
+Use Present intervals for frame pacing and a separate `--render-profile`
+run for the GPU breakdown. Check caster recovery in both runs.
+
+The x86 and x64 D3D9 paths learn bounds during normal capture. In dense
+scenes they issue groups of up to eight rectangles with a per-frame query
+and pixel budget. Every 120 frames `CROWD_CULL` reports queries, tested
+rectangles, timely results, actual skips and retained caster captures.
+The renderer backs off
+when tests are late or save too few submissions. It never waits for a
+query. Camera visibility cannot remove a light or a shadow caster.
+
+D3D11 and both Vulkan hosts use the GPU's current depth test to reject
+hidden fragments before shading read-only materials. Draws still reach
+the GPU on these hosts. A depth or stencil writer retains its original
+shader so that cutouts cannot leave solid depth behind. Regenerate the
+D3D11 material cache with `scripts/shaders/build_d3d11_materials.py` to
+include the early-test variants. Older caches retain ordinary shading.
+
 ### Measure occlusion in Dalaran
 
 Build with `python scripts/build_renderer.py --profile-symbols`. Stage

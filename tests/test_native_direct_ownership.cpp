@@ -349,6 +349,23 @@ int main(){
                 case 3:changed.diffuse[1]+=.01f;break;case 4:changed.position[0]+=.02f;break;case 5:changed.attenuationEnd+=1;break;case 6:changed.flags|=NorthlightLocalLights::Flash;break;}
             assert(!observedOwnershipGain(changed,witness,1000,scene));
         }
+        NorthlightEquipmentLights::Tracker tracker;
+        auto moving=entry.source;
+        tracker.observe(moving,1000,{});tracker.publish(1000);
+        tracker.observe(moving,1050,{});tracker.publish(1050);
+        for(unsigned step=1;step<=8;++step){
+            assert(tracker.outputCount==1);
+            auto prior=tracker.output[0];
+            const auto time=1050+step*10;
+            moving.position[0]+=step%2?.02f:.002f;
+            const auto* current=tracker.observe(moving,time,{});
+            assert(current&&current->published);
+            const float gain=observedOwnershipGain(prior,*current,time,unavailable);
+            assert(gain>0&&std::fabs(gain-current->gain)<.0001f);
+            prior.position[0]+=.02f;
+            assert(!observedOwnershipGain(prior,*current,time,unavailable));
+            tracker.publish(time);
+        }
         std::puts("NATIVE_OBSERVED_OWNER_PASS missing_scene_inventory exact_selected_draw_source fresh_100ms fade clock_wrap identity_hue_position_falloff_and_expiry_controls no_shadow_flag_added");
     }
     assert(ownershipGain(light,point)==1); // Attached/root classification cannot toggle direct RGB ownership.

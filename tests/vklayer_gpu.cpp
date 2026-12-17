@@ -15,6 +15,7 @@
 #define VK_NO_PROTOTYPES
 #include <windows.h>
 #include <vulkan/vulkan.h>
+#include "../src/core/camera_pipeline_vulkan.h"
 #include "../src/vklayer/spell_fog_admission.h"
 #include "../src/core/hdr_pipeline.h"
 #include "../src/shadows/shadow_blob_model.h"
@@ -354,6 +355,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     BlobDecalData decal;
     if(blobDecal&&decal.create(device,family,material))return 1;
     if(shaderDir&&!hdrReference){
+        VkShaderModule cameraFs=VK_NULL_HANDLE;
         auto module=[&](const char* name,VkShaderModule& m){
             const std::string path=std::string(shaderDir)+"\\"+name;
             FILE* f=std::fopen(path.c_str(),"rb");if(!f)return false;
@@ -361,6 +363,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             while(std::fread(&word,4,1,f)==1)code.push_back(word);
             std::fclose(f);
             VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};mi.codeSize=code.size()*4;mi.pCode=code.data();
+            if(!std::strcmp(name,"actor.frag.spv")||!std::strcmp(name,"indirect.frag.spv"))
+                cameraFs=NorthlightActorDraw::cameraModule(mi,[&](auto* info,auto* dest){
+                    return vkCreateShaderModule(device,info,nullptr,dest);
+                });
             return !code.empty()&&vkCreateShaderModule(device,&mi,nullptr,&m)==VK_SUCCESS;
         };
         VkShaderModule vs,effectFs,liquidFs{};
@@ -619,6 +625,21 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(receiverFixture&&!std::strcmp(receiverFixture,"writer")){   // a client pipeline writing stencil bit 0x10
                 ds.stencilTestEnable=VK_TRUE;
                 ds.front=ds.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,0xFF,0x10,0};
+            }
+            if(actorFs&&NorthlightActorDraw::cameraCulling()){
+                VkPipelineShaderStageCreateInfo early[2];
+                const auto lookup=[&](VkShaderModule shader){return shader==actorFs?cameraFs:VK_NULL_HANDLE;};
+                if(!cameraFs||NorthlightActorDraw::cameraStages(gp,early,lookup))
+                    FAIL("Missing camera shader or early tests on a depth writer");
+                auto read=ds;read.depthWriteEnable=VK_FALSE;read.stencilTestEnable=VK_FALSE;
+                auto camera=gp;camera.pDepthStencilState=&read;
+                if(!NorthlightActorDraw::cameraStages(camera,early,lookup)||early[1].module!=cameraFs||stages[1].module!=actorFs)
+                    FAIL("Read-only camera stage selection");
+                camera.pStages=early;
+                VkPipeline pipeline=VK_NULL_HANDLE;
+                VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&camera,nullptr,&pipeline));
+                vkDestroyPipeline(device,pipeline,nullptr);
+                vkDestroyShaderModule(device,cameraFs,nullptr);
             }
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&model.pipeline));
             ds.stencilTestEnable=VK_FALSE;

@@ -3,6 +3,8 @@
 #include "device_mirror.h"
 #include "mirror_resource_forwarders.h"
 #include "equipment_lights.h"
+#include "native_direct_ownership.h"
+#include "passive_model_lights.h"
 #include "local_light_trace.h"
 #include <cassert>
 #include <chrono>
@@ -32,6 +34,17 @@ struct CaptureWorld {
     MirrorDevice* d;
     struct {const DeviceMirror* mirror;} constantEpochSource;
     NorthlightEquipmentLights::Tracker equipmentLights;
+    struct Binding {
+        NorthlightNativeLights::Point observed{};
+        const NorthlightNativeLights::Point* native=nullptr;
+        const NorthlightLocalLights::Light *selected=nullptr,*authored=nullptr;
+        uint64_t sourceId=0;float ownerGain=0;bool drawWitness=false;
+    };
+    std::array<Binding,1> nativeDirectBindings{};
+    unsigned nativeDirectBindingCount=0;
+    NorthlightNativeDirect::BankMemo nativeDirectBankMemo;
+    NorthlightNativeDirect::PassiveModel passiveModel;
+    NorthlightNativeDirect::ExtraOwners<1> nativeExtraOwners;
     NorthlightEquipmentLights::CaptureBudget equipmentCapture;
     NorthlightLocalLightTrace::InputHash equipmentBankAudit,equipmentDrawAudit;
     std::unordered_map<IDirect3DVertexShader9*,unsigned> equipmentShaders;
@@ -64,6 +77,21 @@ int main(){
     const auto gets=backend.gets;
     for(unsigned i=0;i<500;++i)capture();
     assert(backend.gets==gets&&world.equipmentCapture.cached==500&&world.equipmentLights.bankDuplicates==500);
+    // Terrain has already requested bindings. A delayed model must supply
+    // its fresh position before the bank can be matched, even after a hitch.
+    world.equipmentLights.publish(tick);
+    tick+=50;world.equipmentLights.publish(tick);
+    assert(world.equipmentLights.outputCount==1);
+    auto& owner=world.nativeDirectBindings[0];owner.drawWitness=true;
+    owner.selected=world.equipmentLights.output.data();owner.sourceId=owner.selected->sourceId;
+    world.nativeDirectBindingCount=1;
+    tick+=150;
+    for(float x:{3.025f,3.045f}){
+        bank[16]=x;d.SetVertexShaderConstantF(17,bank,11);capture();
+        assert(owner.native==&owner.observed&&owner.observed.position[0]==x);
+        assert(owner.ownerGain>0&&world.nativeExtraOwners.active());
+    }
+    world.nativeDirectBindingCount=0;
     // Hundreds of changed and repeated earlier banks cannot hide a late lamp.
     // Sources beyond the shared visibility sphere still pass admission but never fill the live pool.
     for(unsigned i=0;i<400;++i){bank[16]=MaxDistance+100.f+i;d.SetVertexShaderConstantF(17,bank,11);capture();}

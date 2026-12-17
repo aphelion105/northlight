@@ -52,17 +52,50 @@ inline float sceneOwnershipGain(const NorthlightLocalLights::Light& selected,con
 }
 // Draw-derived sources already feed the renderer's selected local-light pass.
 // They can hand off RGB without a scene identity; this grants no shadow intent.
-inline float observedOwnershipGain(const NorthlightLocalLights::Light& selected,const NorthlightEquipmentLights::Tracker::Entry& entry,std::uint32_t now,const NorthlightNativeLights::Snapshot& scene){
+inline float observedOwnershipGain(const NorthlightLocalLights::Light& selected,const NorthlightEquipmentLights::Tracker::Entry& entry,std::uint32_t now){
     if((selected.sourceId>>52)!=0xfec||selected.sourceId!=(0xfec0000000000000ull|entry.id)||std::uint32_t(now-entry.seen)>=NorthlightEquipmentLights::FreshMilliseconds)return 0;
+    const float* position=entry.published?entry.publishedPosition.data():entry.source.position;
+    float resolved[3];for(unsigned k=0;k<3;++k)resolved[k]=position[k]+entry.emitterOffset[k];
+    return ownershipGain(selected,entry.source,resolved);
+}
+inline float observedOwnershipGain(const NorthlightLocalLights::Light& selected,const NorthlightEquipmentLights::Tracker::Entry& entry,std::uint32_t now,const NorthlightNativeLights::Snapshot& scene){
     // A current value for THIS identity supersedes a draw observation. An
     // unrelated source in a partial inventory cannot revoke RGB ownership.
     if(entry.nativeId&&scene.valid&&NorthlightNativeLights::wellFormed(scene))
         for(unsigned i=0;i<scene.count;++i)if(scene.lights[i].id==entry.nativeId)return 0;
-    float resolved[3];for(unsigned k=0;k<3;++k)resolved[k]=entry.source.position[k]+entry.emitterOffset[k];
-    return ownershipGain(selected,entry.source,resolved);
+    return observedOwnershipGain(selected,entry,now);
 }
-inline bool same(const NorthlightEquipmentLights::Native& a,const NorthlightNativeLights::Point& b){
+template<class Source> inline bool same(const NorthlightEquipmentLights::Native& a,const Source& b){
     for(unsigned k=0;k<3;++k)if(std::fabs(a.position[k]-b.position[k])>.005f||!close(a.color[k],b.color[k],.0001f)||!close(a.attenuation[k],b.attenuation[k],.0001f))return false;
+    return true;
+}
+inline void copyObservation(NorthlightNativeLights::Point& point,const NorthlightEquipmentLights::Native& source){
+    std::copy_n(source.position,3,point.position);
+    std::copy_n(source.color,3,point.color);
+    std::copy_n(source.attenuation,3,point.attenuation);
+}
+inline const NorthlightEquipmentLights::Tracker::Entry* observedSlot(const NorthlightEquipmentLights::Tracker& tracker,
+                                                                     const NorthlightEquipmentLights::Native& value){
+    const NorthlightEquipmentLights::Tracker::Entry* found=nullptr;
+    for(unsigned i=0;i<tracker.count;++i){
+        const auto& entry=tracker.entries[i];
+        if(!same(value,entry.source))continue;
+        if(found)return nullptr;
+        found=&entry;
+    }
+    return found;
+}
+// The first world draw can be terrain. A later model draw may supply a new
+// pose, or the first fresh observation after a long frame. No stale slot is
+// eligible for matching while the binding waits for this evidence.
+template<class Binding> inline bool refreshObserved(Binding& binding,const NorthlightEquipmentLights::Tracker::Entry& entry,std::uint32_t now){
+    if(!binding.drawWitness||binding.sourceId!=(0xfec0000000000000ull|entry.id)||entry.nativeId||
+       (binding.native&&same(entry.source,binding.observed)))return false;
+    const float gain=observedOwnershipGain(*binding.selected,entry,now);
+    if(!(gain>0)&&!binding.native)return false;
+    copyObservation(binding.observed,entry.source);
+    binding.ownerGain=gain;
+    binding.native=gain>0?&binding.observed:nullptr;
     return true;
 }
 inline bool authoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native& point){

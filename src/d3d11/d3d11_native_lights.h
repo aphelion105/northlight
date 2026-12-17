@@ -41,18 +41,24 @@ struct NativeLighting {
         for (unsigned i=0;i<count;++i) if (valid[i])
             tracker.observe(values[i],now,fixed,world[6],0,NorthlightLocalLights::CastShadow);
     }
+    enum class Source { Tracked, MenuBank };
     template<class Rows> ComPtr<ID3D11Buffer> bind(ID3D11Device1 *d,ID3D11DeviceContext1 *ctx,ID3D11Buffer *native,
             const Rows &rows,unsigned count,const float (*world)[4],const NorthlightLocalLights::Light *lights,unsigned lightCount,
-            UINT constantCount=4096) {
+            UINT constantCount=4096,Source source=Source::Tracked) {
         if (!partial) return {};
         float rgb[4][4]; std::memcpy(rgb,rows.c[17],sizeof rgb);
         bool changed=false;
+        const auto now=GetTickCount();
         for (unsigned slot=0;slot<count;++slot) {
             NorthlightEquipmentLights::Native value;
             if (!NorthlightEquipmentLights::decode(rows.c[17],slot,world[3],world[6],value)) continue;
+            // The menu resolves the same draw's RGB bank without a world tracker.
+            const auto* entry=source==Source::Tracked?NorthlightNativeDirect::observedSlot(tracker,value):nullptr;
+            if (source==Source::Tracked && !entry) continue;
             for (unsigned i=0;i<lightCount;++i) {
                 if ((lights[i].sourceId>>52)!=0xfec) continue;
-                const float gain=NorthlightNativeDirect::ownershipGain(lights[i],value);
+                const float gain=entry?NorthlightNativeDirect::observedOwnershipGain(lights[i],*entry,now):
+                                       NorthlightNativeDirect::ownershipGain(lights[i],value);
                 if (gain>0) {
                     for (unsigned k=0;k<3;++k) rgb[slot][k]*=1-gain;
                     changed=true; break;

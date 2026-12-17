@@ -153,5 +153,17 @@ VkResult createStockSurfacePipeline(Device* dev,VkPipelineCache cache,uint32_t c
             if(!loggedFailure.exchange(true))logf("%s pipeline fallback result=%d",program->effect,int(result));
         }
     }
+    // The client creates one pipeline per key. Keep original modules in
+    // the layer's classification, shadow and mask replay paths.
+    VkPipelineShaderStageCreateInfo stages[2];
+    if(count==1&&NorthlightActorDraw::cameraStages(*infos,stages,[&](VkShaderModule ps){
+        std::lock_guard<std::mutex> guard(objectLock);
+        const auto it=dev->cameraFragments.find(ps);
+        return it==dev->cameraFragments.end()?VkShaderModule{}:it->second;
+    })){
+        auto camera=*infos;camera.pStages=stages;
+        if(dev->CreateGraphicsPipelines(dev->handle,cache,1,&camera,alloc,out)==VK_SUCCESS)return VK_SUCCESS;
+        if(*out)dev->DestroyPipeline(dev->handle,*out,alloc);
+    }
     return dev->CreateGraphicsPipelines(dev->handle,cache,count,infos,alloc,out);
 }

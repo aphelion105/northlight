@@ -1658,7 +1658,17 @@ static void testNativeLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     ctx->CopyResource(staging.Get(),buffer.Get());
     check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Native original constants map");
     check(std::memcmp(mapped.pData,constants,sizeof constants)==0,"Native source constants preserved");
-    ctx->Unmap(staging.Get(),0); ctx->ClearState();
+    ctx->Unmap(staging.Get(),0);
+    auto& tracked=native.tracker.entries[0];
+    tracked.gain=1;
+    native.tracker.publish(tracked.seen);
+    rows.c[21][0]+=.025f;
+    native.observe(rows,1,world,{});
+    check(native.bind(dev,ctx,buffer.Get(),rows,1,world,&light,1,constantCount)==buffer,"Moving emitter retains ownership");
+    ctx->VSSetConstantBuffers1(0,1,buffer.GetAddressOf(),&firstConstant,&constantCount);
+    auto unrelated=light; ++unrelated.sourceId;
+    check(!native.bind(dev,ctx,buffer.Get(),rows,1,world,&unrelated,1,constantCount),"Other identity retains native RGB");
+    ctx->ClearState();
     std::printf("Native light ownership: 50%% transferred, source and unrelated rows preserved\n");
 }
 static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
@@ -2169,7 +2179,7 @@ int wmain(int argc,wchar_t **argv) try {
             continue;
         }
         if (std::wstring_view(argv[i])==L"--materials") {
-            unsigned accepted=0,neutralAccepted=0,normalPixelAccepted=0,normalVertexAccepted=0;
+            unsigned accepted=0,neutralAccepted=0,normalPixelAccepted=0,normalVertexAccepted=0,earlyAccepted=0;
             const auto linksNormal=[](const std::vector<char> &code,bool vertex) {
                 ComPtr<ID3D11ShaderReflection> reflection;D3D11_SHADER_DESC desc{};
                 if (FAILED(D3DReflect(code.data(),code.size(),IID_PPV_ARGS(&reflection))) || FAILED(reflection->GetDesc(&desc))) return false;
@@ -2182,10 +2192,19 @@ int wmain(int argc,wchar_t **argv) try {
                 return false;
             };
             check(++i<argc && readMaterialCache(argv[i],[&](uint64_t,unsigned,MaterialLayout,const std::vector<char> &code,
-                                                          const NeutralTerrainCode &neutral,const std::vector<char> &normal){
+                                                          const NeutralTerrainCode &neutral,const std::vector<char> &normal,
+                                                          const std::vector<char> &early){
                 ComPtr<ID3D11PixelShader> ps;
                 if (FAILED(dev->CreatePixelShader(code.data(),code.size(),nullptr,&ps))) return false;
                 ++accepted;
+                if (!early.empty()) {
+                    ps.Reset();
+                    ComPtr<ID3D11ShaderReflection> reflection;
+                    if (FAILED(D3DReflect(early.data(),early.size(),IID_PPV_ARGS(&reflection))) ||
+                        !(reflection->GetRequiresFlags()&D3D_SHADER_REQUIRES_EARLY_DEPTH_STENCIL) ||
+                        FAILED(dev->CreatePixelShader(early.data(),early.size(),nullptr,&ps))) return false;
+                    ++earlyAccepted;
+                }
                 if (!neutral.material.empty()) {
                     ps.Reset();
                     if (FAILED(dev->CreatePixelShader(neutral.material.data(),neutral.material.size(),nullptr,&ps))) return false;
@@ -2206,6 +2225,7 @@ int wmain(int argc,wchar_t **argv) try {
                 return true;
             }),"Invalid native material cache or unsupported material shader");
             printf("%u native material shaders, %u terrain-shadow derivatives accepted by the hardware driver\n",accepted,neutralAccepted);
+            printf("%u model material shaders with early depth testing\n",earlyAccepted);
             printf("%u receiver vertex shaders and %u receiver pixel shaders accepted by the hardware driver\n",normalVertexAccepted,normalPixelAccepted);
             continue;
         }

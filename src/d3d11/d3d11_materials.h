@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/material_relief_parameters.h"
+#include "../core/actor_draw_policy.h"
 #include "d3d11_material_cache.h"
 #include "d3d11_displacement.h"
 #include "d3d11_canopy.h"
@@ -16,9 +17,9 @@ struct Materials {
     struct Variant {
         unsigned kind=0;
         MaterialLayout layout;
-        std::vector<char> code,receiverCode;
+        std::vector<char> code,receiverCode,earlyCode;
         NeutralTerrainCode neutral;
-        ComPtr<ID3D11PixelShader> shader,neutralShader,neutralStockShader,receiverShader;
+        ComPtr<ID3D11PixelShader> shader,neutralShader,neutralStockShader,receiverShader,earlyShader;
     };
     struct ReceiverVertex {
         std::vector<char> code;
@@ -50,8 +51,8 @@ struct Materials {
     bool reportedTerrainShadow=false,reportedHeightProfile=false;
     uint64_t clock=0;
     bool load(ID3D11Device *d,const std::filesystem::path &file) {
-        if (!readMaterialCache(file,[&](uint64_t key,unsigned kind,MaterialLayout layout,std::vector<char> code,NeutralTerrainCode neutral,std::vector<char> normal){
-            variants.emplace(key,Variant{kind,layout,std::move(code),std::move(normal),std::move(neutral),{},{},{},{}});
+        if (!readMaterialCache(file,[&](uint64_t key,unsigned kind,MaterialLayout layout,std::vector<char> code,NeutralTerrainCode neutral,std::vector<char> normal,std::vector<char> early){
+            variants.emplace(key,Variant{kind,layout,std::move(code),std::move(normal),std::move(early),std::move(neutral),{},{},{},{},{}});
             return true;
         },[&](uint64_t key,std::vector<char> code) {
             receiverVertices.emplace(key,ReceiverVertex{std::move(code),{}});
@@ -192,7 +193,22 @@ struct Materials {
         ctx->PSGetShaderResources(120,layout.layers,oldViews);ctx->PSGetConstantBuffers1(2,1,&oldCB,&first,&count);
         if (layout.blend==5) {ctx->PSGetSamplers(14,1,&oldSampler);ctx->PSSetSamplers(14,1,wrap.GetAddressOf());}
         ctx->UpdateSubresource(constants.Get(),0,nullptr,c,0,0);ctx->PSSetConstantBuffers(2,1,constants.GetAddressOf());
-        ctx->PSSetShaderResources(120,layout.layers,mapsForDraw);ctx->PSSetShader(shader.Get(),nullptr,0);
+        auto *pixel=shader.Get();
+        if (group==3 && !variant.earlyCode.empty() && NorthlightActorDraw::cameraCulling()) {
+            ComPtr<ID3D11DepthStencilState> state;
+            ctx->OMGetDepthStencilState(&state,nullptr);
+            if (state) {
+                D3D11_DEPTH_STENCIL_DESC ds;
+                state->GetDesc(&ds);
+                const NorthlightActorDraw::CameraDepth depth{
+                    ds.DepthEnable && ds.DepthFunc!=D3D11_COMPARISON_ALWAYS,
+                    ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO,
+                    ds.StencilEnable && ds.StencilWriteMask!=0,false};
+                if (depth.early(true) && loadShader(variant.earlyCode,variant.earlyShader))
+                    pixel=variant.earlyShader.Get();
+            }
+        }
+        ctx->PSSetShaderResources(120,layout.layers,mapsForDraw);ctx->PSSetShader(pixel, nullptr,0);
         DrawCall materialDraw=draw;
         materialDraw.materialNormal=available && !variant.receiverCode.empty() && (layout.layers==1 || (layout.blend>=1 && layout.blend<=3));
         if (!materialDraw.materialNormal) materialDraw.normalDraw=nullptr;

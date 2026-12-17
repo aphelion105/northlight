@@ -21,7 +21,8 @@ bool readMaterialCache(const std::filesystem::path &file,Accept accept,AcceptVer
     char magic[8]; uint32_t count=0;
     if (!read(magic) || !read(count) || !count || count>16384) return false;
     bool legacy=!std::memcmp(magic,"NLMAT11",8);
-    const bool depth=!std::memcmp(magic,"NLMAT16",8);
+    const bool camera=!std::memcmp(magic,"NLMAT17",8);
+    const bool depth=camera || !std::memcmp(magic,"NLMAT16",8);
     const bool normals=depth || !std::memcmp(magic,"NLMAT15",8);
     const bool shadows=normals || !std::memcmp(magic,"NLMAT14",8);
     const bool canopy=shadows || !std::memcmp(magic,"NLMAT13",8);
@@ -58,7 +59,9 @@ bool readMaterialCache(const std::filesystem::path &file,Accept accept,AcceptVer
         }
         std::vector<char> normal;
         if (normals && (!read(size) || (size && !readDerivative(size,normal)))) return false;
-        if (!accept(key,kind,layout,std::move(code),std::move(neutral),std::move(normal))) return false;
+        std::vector<char> early;
+        if (camera && (!read(size) || (size && (kind!=7 || !readDerivative(size,early))))) return false;
+        if (!accept(key,kind,layout,std::move(code),std::move(neutral),std::move(normal),std::move(early))) return false;
     }
     if (normals) {
         if (!read(count) || count>16384) return false;

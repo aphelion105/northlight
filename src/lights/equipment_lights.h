@@ -127,7 +127,11 @@ inline NorthlightLocalLights::Light light(const Native& n,std::uint64_t id,float
 struct Tracker {
     // AttachedLightShadows: non-fixture scene emitters (held torches, weapon glows) become cube candidates.
     bool attachedShadows=false;
-    struct Entry {Native source;std::uint64_t id=0;std::uint32_t seen=0;float gain=0;std::uint64_t nativeId=0;std::uint32_t flags=0,fixtureTag=0;std::array<float,3> emitterOffset{};};
+    struct Entry {
+        Native source;std::uint64_t id=0;std::uint32_t seen=0;float gain=0;std::uint64_t nativeId=0;std::uint32_t flags=0,fixtureTag=0;std::array<float,3> emitterOffset{};
+        // Draw capture can advance a held item's pose before the next selection.
+        std::array<float,3> publishedPosition{};bool published=false;
+    };
     std::array<Entry,Capacity> entries{};unsigned count=0,banks=0,backgroundBanks=0,bankDuplicates=0,observed=0,duplicates=0,dropped=0;std::uint64_t serial=0;std::uint32_t updated=0;
     struct Bank {std::array<std::array<float,9>,4> sources{};unsigned count=0;};
     std::array<Bank,MemoBanks> frameBanks{};
@@ -197,12 +201,12 @@ struct Tracker {
         matches|=bit;
         frameFingerprints[slot]=fingerprint;frameBanks[slot]=key;if(!actor)++backgroundBanks;return true;
     }
-    void observe(const Native& n,std::uint32_t now,const std::vector<NorthlightLocalLights::Light>& fixed,const float* camera=nullptr,std::uint64_t nativeId=0,std::uint32_t flags=0,std::uint32_t fixtureTag=0,const StaticLightIndex* fixedIndex=nullptr){
-        ++observed;if(staticDuplicate(n,fixed,fixedIndex)){++duplicates;return;}
+    const Entry* observe(const Native& n,std::uint32_t now,const std::vector<NorthlightLocalLights::Light>& fixed,const float* camera=nullptr,std::uint64_t nativeId=0,std::uint32_t flags=0,std::uint32_t fixtureTag=0,const StaticLightIndex* fixedIndex=nullptr){
+        ++observed;if(staticDuplicate(n,fixed,fixedIndex)){++duplicates;return nullptr;}
         if(!nativeId){Entry* match=nullptr;bool ambiguous=false;
             for(unsigned i=0;i<count;++i)if(entries[i].nativeId&&positionAndAttenuation(n,entries[i].source.position,entries[i].source.attenuation)){
                 if(match){ambiguous=true;break;}match=&entries[i];}
-            if(match&&!ambiguous){match->source=n;match->seen=now;return;}
+            if(match&&!ambiguous){match->source=n;match->seen=now;return match;}
         }
         unsigned at=count;float best=4.f;
         for(unsigned i=0;i<count;++i){
@@ -227,11 +231,12 @@ struct Tracker {
                 const float reach=std::sqrt(d2)+1.f;
                 const bool closer=entries[worst].gain>0?reach*reach<farthest:
                     d2<farthest||(d2==farthest&&std::lexicographical_compare(n.position,n.position+3,entries[worst].source.position,entries[worst].source.position+3));
-                if(!stale&&(!camera||!closer)){++dropped;return;}
-                entries[worst]={n,++serial,now,0,nativeId,flags,fixtureTag};
+                if(!stale&&(!camera||!closer)){++dropped;return nullptr;}
+                at=worst;entries[at]={n,++serial,now,0,nativeId,flags,fixtureTag};
             }else entries[count++]={n,++serial,now,0,nativeId,flags,fixtureTag};
         }
         else{entries[at].source=n;entries[at].seen=now;if(nativeId){entries[at].nativeId=nativeId;entries[at].flags=flags;entries[at].fixtureTag=fixtureTag;}}
+        return &entries[at];
     }
     void observeScene(const NorthlightNativeLights::Snapshot& scene,std::uint32_t now,const std::vector<NorthlightLocalLights::Light>& fixed,const float* camera,const uint64_t* claimed=nullptr,unsigned claimedCount=0,const StaticLightIndex* fixedIndex=nullptr){
         const auto owned=[&](uint64_t id){return claimed&&std::binary_search(claimed,claimed+claimedCount,id);};
@@ -301,7 +306,9 @@ struct Tracker {
             if(fixed&&staticDuplicate(e.source,*fixed,fixedIndex)){suppressed[suppressedCount++]=0xfec0000000000000ull|e.id;++duplicates;entries[i]=entries[--count];continue;}
             const float step=dt/FadeSeconds;e.gain+=std::clamp(target-e.gain,-step,step);
             if(age>=unsigned(LifeSeconds*1000)&&e.gain<=.0001f){suppressed[suppressedCount++]=0xfec0000000000000ull|e.id;entries[i]=entries[--count];continue;}
-            if(e.gain>.0001f){auto l=light(e.source,e.id,e.gain);
+            e.published=e.gain>.0001f;
+            if(e.published){auto l=light(e.source,e.id,e.gain);
+                std::copy_n(e.source.position,3,e.publishedPosition.begin());
                 // A draw-bank-only emitter (no scene identity, e.g. the x64 client without memory reads) is held equipment too.
                 l.flags=e.flags?e.flags:attachedShadows&&!e.nativeId?NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached:0u;for(unsigned k=0;k<3;++k)l.position[k]+=e.emitterOffset[k];output[outputCount++]=l;}++i;}
     }

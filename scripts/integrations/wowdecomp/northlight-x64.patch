@@ -6009,10 +6009,20 @@ index e7baa90..e8308b8 100644
      /**
       * Forgets what Record() believes is bound on the command buffer (pipeline, descriptor sets, vertex buffers, viewport, scissor,
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Build.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Build.cpp
-index 5498b41..5b392f7 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Build.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Build.cpp
-@@ -270,6 +270,7 @@ namespace
+@@ -2,6 +2,10 @@
+ // the pairing checks, the build, the pipeline table.
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp"
+
++#ifdef WOWDECOMP_NORTHLIGHT
++#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp"
++#include "camera_pipeline_vulkan.h"
++#endif
+ #include <cstring>
+
+ namespace
+@@ -270,6 +274,7 @@
      {
          const auto v = static_cast<VertexProgram>(k.vertex);
          const auto f = static_cast<FragmentProgram>(k.fragment);
@@ -6020,7 +6030,7 @@ index 5498b41..5b392f7 100644
          if (TranslatedFamily(v) != TranslatedFamily(f))
          {
              why = "the vertex and fragment programs are of different interfaces";
-@@ -289,7 +290,7 @@ namespace
+@@ -289,7 +294,7 @@
              outputs = r->outputMask;
          }
          uint32_t reads = 0;
@@ -6029,7 +6039,7 @@ index 5498b41..5b392f7 100644
          {
              const manifest::Record* r = manifest::At(k.fragmentRecord);
              if (!r)
-@@ -314,7 +315,7 @@ namespace
+@@ -314,7 +319,7 @@
      {
          if (const manifest::Record* r = manifest::At(record)) return manifest::FirstName(*r);
          static const char* kVertex[]   = { "FixedFunction", "Ui", "FixedFunctionSemantic", "Translated" };
@@ -6038,7 +6048,7 @@ index 5498b41..5b392f7 100644
          if (vertex) return program < kVertexPrograms ? kVertex[program] : "?";
          return program < kFragmentPrograms ? kFragment[program] : "?";
      }
-@@ -345,6 +346,20 @@ namespace
+@@ -345,6 +350,20 @@
              Refuse(k, "the topology, the blend mode, the depth function or the cull mode is outside the tables");
              return false;
          }
@@ -6059,7 +6069,7 @@ index 5498b41..5b392f7 100644
          const char* why = "";
          if (!PairingOk(k, why))
          {
-@@ -370,7 +385,7 @@ namespace
+@@ -370,7 +389,7 @@
              return false;
          }
  
@@ -6068,7 +6078,7 @@ index 5498b41..5b392f7 100644
          stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
          stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
          stages[0].module = vert;
-@@ -379,6 +394,34 @@ namespace
+@@ -379,6 +398,34 @@
          stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
          stages[1].module = frag;
          stages[1].pName  = "main";
@@ -6103,7 +6113,7 @@ index 5498b41..5b392f7 100644
  
          VkVertexInputBindingDescription bindings[kMaxStreams + 1] = {};
          uint32_t bindingCount = 0;
-@@ -406,7 +449,10 @@ namespace
+@@ -406,7 +453,10 @@
  
          VkPipelineInputAssemblyStateCreateInfo assembly = {};
          assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -6115,10 +6125,11 @@ index 5498b41..5b392f7 100644
  
          VkPipelineViewportStateCreateInfo viewport = {};
          viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-@@ -435,24 +481,37 @@ namespace
+@@ -435,24 +485,37 @@
          depth.depthCompareOp   = k.depthTest ? depthOp : VK_COMPARE_OP_ALWAYS;
          depth.minDepthBounds   = 0.0f;
          depth.maxDepthBounds   = 1.0f;
+-
 +        if (k.receiverStencil)
 +        {
 +            depth.stencilTestEnable = VK_TRUE;
@@ -6127,7 +6138,7 @@ index 5498b41..5b392f7 100644
 +            depth.front.writeMask = 0xFF;
 +            depth.back = depth.front;
 +        }
- 
++
 +        VkPipelineColorBlendAttachmentState attachments[] = {blend, {}};
 +        if (k.writeMaterialNormal) attachments[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
 +            VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -6135,10 +6146,11 @@ index 5498b41..5b392f7 100644
          blending.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
 -        blending.attachmentCount = 1;
 -        blending.pAttachments    = &blend;
+-
+-        const VkDynamicState dynamics[4] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_BLEND_CONSTANTS };
 +        blending.attachmentCount = k.materialNormalAttachment ? 2 : 1;
 +        blending.pAttachments    = attachments;
- 
--        const VkDynamicState dynamics[4] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_BLEND_CONSTANTS };
++
 +        const VkDynamicState dynamics[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS,
 +                                            VK_DYNAMIC_STATE_BLEND_CONSTANTS, VK_DYNAMIC_STATE_STENCIL_REFERENCE };
          VkPipelineDynamicStateCreateInfo dynamic = {};
@@ -6158,6 +6170,28 @@ index 5498b41..5b392f7 100644
          info.pViewportState      = &viewport;
          info.pRasterizationState = &raster;
          info.pMultisampleState   = &multisample;
+@@ -463,6 +526,21 @@
+         info.renderPass          = k.pass;
+         info.subpass             = 0;
+
++#ifdef WOWDECOMP_NORTHLIGHT
++        VkPipelineShaderStageCreateInfo early[2];
++        if (NorthlightActorDraw::cameraStages(info, early, gxvk::vk::shaders::CameraFragment))
++        {
++            auto camera = info;
++            camera.pStages = early;
++            if (s.dapi->CreateGraphicsPipelines(s.device, s.cache, 1, &camera, nullptr, &out) == VK_SUCCESS)
++            {
++                ++s.stats.pipelineBuilds;
++                return true;
++            }
++            if (out) s.dapi->DestroyPipeline(s.device, out, nullptr);
++            out = VK_NULL_HANDLE;
++        }
++#endif
+         const VkResult r = s.dapi->CreateGraphicsPipelines(s.device, s.cache, 1, &info, nullptr, &out);
+         if (r != VK_SUCCESS)
+         {
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp
 index d7aa630..e145615 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Internal.hpp
@@ -6377,6 +6411,82 @@ index f987d4c..4f0d200 100644
          return k.fragment < kFragmentPrograms ? s.frag[k.fragment] : VK_NULL_HANDLE;
      }
  }
+diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.cpp
+--- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.cpp
++++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.cpp
+@@ -5,6 +5,9 @@
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Loader.hpp"
+ #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Log.hpp"
+
++#ifdef WOWDECOMP_NORTHLIGHT
++#include "camera_pipeline_vulkan.h"
++#endif
+ #include <cstdio>
+ #include <cstring>
+ #include <new>
+@@ -31,6 +34,9 @@
+
+     struct Entry
+     {
++#ifdef WOWDECOMP_NORTHLIGHT
++        VkShaderModule camera = VK_NULL_HANDLE;
++#endif
+         char           path[kMaxPath + 1] = {};
+         VkShaderModule module             = VK_NULL_HANDLE;   ///< VK_NULL_HANDLE when the load failed
+     };
+@@ -125,7 +131,12 @@
+         if (!s.ready) return;
+         if (s.dapi && s.device && context::Live())
+             for (uint32_t i = 0; i < s.count; ++i)
++            {
++#ifdef WOWDECOMP_NORTHLIGHT
++                if (s.entries[i].camera) s.dapi->DestroyShaderModule(s.device, s.entries[i].camera, nullptr);
++#endif
+                 if (s.entries[i].module != VK_NULL_HANDLE) s.dapi->DestroyShaderModule(s.device, s.entries[i].module, nullptr);
++            }
+         delete[] s.entries;
+         s = State();
+     }
+@@ -183,6 +194,12 @@
+         info.pCode    = words;
+         VkShaderModule module = VK_NULL_HANDLE;
+         const VkResult r = s.dapi->CreateShaderModule(s.device, &info, nullptr, &module);
++#ifdef WOWDECOMP_NORTHLIGHT
++        if (r == VK_SUCCESS && std::strncmp(relative, "pixel/", 6) == 0)
++            e.camera = NorthlightActorDraw::cameraModule(info, [](auto* code, auto* dest) {
++                return s.dapi->CreateShaderModule(s.device, code, nullptr, dest);
++            });
++#endif
+         delete[] words;
+         if (r != VK_SUCCESS)
+         {
+@@ -196,5 +213,13 @@
+         return module;
+     }
+
++#ifdef WOWDECOMP_NORTHLIGHT
++    VkShaderModule CameraFragment(VkShaderModule original)
++    {
++        for (uint32_t i = 0; i < s.count; ++i)
++            if (s.entries[i].module == original) return s.entries[i].camera;
++        return VK_NULL_HANDLE;
++    }
++#endif
+     void GetStats(Stats& out) { out = s.stats; }
+ }
+diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp
+--- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp
++++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Shaders.hpp
+@@ -28,6 +28,9 @@
+      *         once per path), or when the cache is full
+      */
+     VkShaderModule Get(const char* relative);
++#ifdef WOWDECOMP_NORTHLIGHT
++    VkShaderModule CameraFragment(VkShaderModule original);
++#endif
+
+     struct Stats
+     {
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Regs.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Regs.cpp
 index b1b32c7..97f0df6 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines/Regs.cpp

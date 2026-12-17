@@ -1,5 +1,6 @@
 #pragma once
 #include "crowd_camera_bounds.h"
+#include "actor_draw_policy.h"
 #include "crowd_coverage_plan.h"
 #include "job_system.h"
 #include <d3d9.h>
@@ -10,10 +11,8 @@
 #include <optional>
 #include <vector>
 
-// Profile-only look-ahead test. Learn screen bounds, test them individually
-// the next frame and pack the surviving proposals on the third frame.
-// Default and verify modes keep every draw. Only the explicit x86-native
-// benchmark trial can skip a camera draw after a current-frame zero.
+// Automatic mode learns resident geometry once and issues bounded groups.
+// The profiling trial also has an individual discovery and an audit pass.
 class NorthlightEarlyCrowdProbe {
     using Box=NorthlightCrowdCamera::Box;
     static constexpr unsigned Stride=8, Lead=128, Batch=384, Capacity=4608, Group=8;
@@ -56,14 +55,26 @@ class NorthlightEarlyCrowdProbe {
         unsigned source=0;
     } individual,packed;
     unsigned source=0,ordinal=0,epoch=0;
-    enum class Trial {Off,Verify,Cull};
+    using Demand=NorthlightCrowdCamera::Demand;
+    Demand demand;
+    bool discovery()const{return automatic()&&demand.age==1;}
+    bool issued=false;
+    struct Totals {
+        unsigned frames=0,draws=0,queried=0,queries=0,ready=0,skips=0,kept=0,errors=0;
+    } totals;
+    enum class Trial {Off,Verify,Cull,Automatic};
     static Trial trialMode(){
+#ifdef NORTHLIGHT_PROFILE_BUILD
         const auto* value=std::getenv("NORTHLIGHT_CROWD_ENTRY");
         if(sizeof(void*)==4&&value){
             if(!std::strcmp(value,"verify"))return Trial::Verify;
             if(!std::strcmp(value,"cull"))return Trial::Cull;
         }
+        // Profiling controls and the visibility survey keep their original baseline.
         return Trial::Off;
+#else
+        return NorthlightActorDraw::cameraCulling()?Trial::Automatic:Trial::Off;
+#endif
     }
     const Trial trial=trialMode();
     using Coverage=NorthlightCrowdCamera::CoverageBatch<Batch,Group>;
@@ -106,7 +117,11 @@ class NorthlightEarlyCrowdProbe {
     unsigned phase=0,pending=0,expected=0,retained=0,skipped=0;
     std::vector<unsigned> checked;
     unsigned singles=0,weighted=0;
+#ifdef NORTHLIGHT_PROFILE_BUILD
     bool enabled=std::getenv("NORTHLIGHT_CROWD_VISIBILITY")!=nullptr;
+#else
+    static constexpr bool enabled=false;
+#endif
     NorthlightReplayBounds::EnvelopeCache envelopes;
     NorthlightReplayMetadata::Cache<NorthlightReplayBounds::Prepared,IDirect3DVertexShader9,IDirect3DVertexDeclaration9> metadata;
     NorthlightReplayBounds::Budget budget;
@@ -189,6 +204,8 @@ class NorthlightEarlyCrowdProbe {
     }
     bool issue(IDirect3DDevice9* d,unsigned first,Pass& pass){
         auto& slots=pass.slots;auto& stats=pass.stats;
+        const auto step=discovery()?1u:(&pass==&packed?Group:1u);
+        double areaTested=0;
         Timer timer{stats.issueNs};
         const unsigned end=std::min(unsigned(slots.size()),first+Batch/stride);
         while(first<end&&!slots[first].proposal.valid())++first;
@@ -206,13 +223,22 @@ class NorthlightEarlyCrowdProbe {
            FAILED(d->GetStreamSource(0,stream.out(),&offset,&streamStride))||!stream.p||
            FAILED(d->GetVertexDeclaration(decl.out()))||!decl.p||FAILED(d->GetVertexShader(oldVS.out()))||
            !oldVS.p||FAILED(d->GetPixelShader(oldPS.out()))){++missingBatch;return true;}
-        const auto batch=(first-Lead)/Batch;
+        const auto batch=first<Lead?0:(first-Lead)/Batch;
         const auto* plan=planner&&planner->usable&&phase==Packed?&planner->batches[batch]:nullptr;
         unsigned indices[Batch],used=0;
         for(unsigned i=first;i<end;++i){
             const auto& b=slots[i].proposal;
             if(b.valid()&&b.z>viewport.MinZ&&b.z<viewport.MaxZ&&b.left>=viewport.X&&b.top>=viewport.Y&&
-               b.right<=viewport.X+viewport.Width&&b.bottom<=viewport.Y+viewport.Height)indices[used++]=i;
+               b.right<=viewport.X+viewport.Width&&b.bottom<=viewport.Y+viewport.Height){
+                if(automatic()){
+                    if(used>=Demand::MaxQueries*step)break;
+                    const double area=(b.right-b.left)*(b.bottom-b.top);
+                    const double pixels=double(viewport.Width)*viewport.Height;
+                    if(area>pixels/256||areaTested+area>.25*pixels)continue;
+                    areaTested+=area;
+                }
+                indices[used++]=i;
+            }
             else if(phase==Individual&&b.valid()){
                 if(b.z<=viewport.MinZ||b.z>=viewport.MaxZ)++missDepth;else ++missScreen;
             }
@@ -258,7 +284,6 @@ class NorthlightEarlyCrowdProbe {
             return SUCCEEDED(d->SetVertexShader(vsBox))&&SUCCEEDED(d->SetPixelShader(psBox))&&
                 SUCCEEDED(d->SetVertexDeclaration(declBox))&&SUCCEEDED(d->SetStreamSource(0,vertices,0,sizeof(Vertex)));
         };
-        const auto step=&pass==&packed?Group:1u;
         if(prepare())for(unsigned i=0,offsetRect=0;i<used;i+=step){
             const auto n=std::min(step,used-i);
             const auto beginRect=offsetRect;
@@ -268,7 +293,7 @@ class NorthlightEarlyCrowdProbe {
             const auto result=d->DrawPrimitive(D3DPT_TRIANGLELIST,6*beginRect,2*(offsetRect-beginRect));
             const auto finish=q->Issue(D3DISSUE_END);
             if(FAILED(result)||FAILED(finish)){++stats.errors;continue;}
-            ++stats.queries;stats.issued+=n;
+            ++stats.queries;stats.issued+=n;issued=true;
             // Each rectangle in this group is covered by the same zero proof.
             for(unsigned j=i;j<i+n;++j){
                 auto& slot=slots[indices[j]];
@@ -282,7 +307,7 @@ class NorthlightEarlyCrowdProbe {
         for(auto& s:states)if(s.before!=s.value)ok&=SUCCEEDED(d->SetRenderState(s.key,s.before));
         return ok;
     }
-    Pass& active(){return phase==Packed?packed:individual;}
+    Pass& active(){return automatic()||phase==Packed?packed:individual;}
     bool currentZero(Pass& pass,const Slot& slot){
         if(slot.leader>=Capacity||slot.epoch!=epoch)return false;
         auto& leader=pass.slots[slot.leader];
@@ -303,25 +328,61 @@ class NorthlightEarlyCrowdProbe {
                SUCCEEDED(d->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,&slope))&&!(slope&0x7fffffffu);
     }
 public:
+    // Reject even potential oDepth operands. An immediate or a comment
+    // matching the register encoding only costs an optimization.
+    static bool rasterDepth(const std::vector<DWORD>& words){
+        if(words.size()<2||(words.front()>>16)!=0xffff||words.back()!=D3DSIO_END)return false;
+        for(size_t i=1;i<words.size();++i){
+            const auto v=words[i];
+            if((v&0x80000000u)&&(((v>>28)&7)|((v>>8)&24))==D3DSPR_DEPTHOUT)return false;
+        }
+        return true;
+    }
     NorthlightEarlyCrowdProbe(){
-        if(!enabled&&!full())return;
+        if(automatic()||(!enabled&&!full()))return;
         for(auto* pass:{&individual,&packed})pass->slots.resize(full()?Capacity:768);
         if(full()){history.resize(Capacity);checked.reserve(Capacity);}
         if(full()&&std::getenv("NORTHLIGHT_CROWD_PLAN")){
             planner.reset(new(std::nothrow) Planner);
             if(planner&&!planner->jobs.start(4))planner.reset();
-#if !defined(_WIN64)
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
             if(planner)envelopes.enableCameraSupport();
 #endif
         }
     }
     bool full()const{return trial!=Trial::Off;}
-    bool culling()const{return trial==Trial::Cull;}
+    bool automatic()const{return trial==Trial::Automatic;}
+    bool culling()const{return automatic()||trial==Trial::Cull;}
+    bool eligible(){
+        if(!automatic())return true;
+        return demand.visit();
+    }
+    template<class Log> void finish(unsigned frame,bool trace,Log log){
+        issued=false;
+        if(!automatic())return;
+        const bool current=source==frame&&phase==Packed;
+        const auto& s=packed.stats;
+        if(trace){
+            ++totals.frames;totals.draws+=demand.seen;
+            if(current){
+                totals.queried+=s.issued;totals.queries+=s.queries;totals.ready+=s.ready;
+                totals.skips+=skipped;totals.kept+=retained;totals.errors+=s.errors;
+            }
+            if(frame%120==0){
+                if(totals.queries||totals.errors||demand.active)
+                    log("CROWD_CULL frame=%u frames=%u draws=%u queries=%u tested=%u ready=%u skipped=%u retained=%u errors=%u",
+                        frame,totals.frames,totals.draws,totals.queries,totals.queried,totals.ready,totals.skips,totals.kept,totals.errors);
+                totals={};
+            }
+        }
+        demand.finish(current?s.queries:0,current?skipped:0,current?s.errors:0);
+    }
+    bool hasQueries()const{return issued;}
     bool dense()const{return activeCount()>=3000;}
     unsigned activeCount()const{return phase==Packed?packed.stats.eligible:individual.stats.eligible;}
     bool take(unsigned frame)const{return full()||(enabled&&frame%Period>=Plan&&frame%Period<=Packed);}
     void noteSkip(bool captured,bool pose){++skipped;retained+=captured;poseTransfers+=pose;}
-    void invalidate(){++epoch;}
+    void invalidate(){++epoch;issued=false;}
     void reset(){
         if(planner){planner->pending=planner->usable=false;planner->jobs.wait(planner->counter);}
         const auto drop=[](auto*& ptr){if(ptr)ptr->Release();ptr=nullptr;};
@@ -330,7 +391,7 @@ public:
             for(auto& slot:pass->slots)slot.clear();
             pass->stats={};pass->source=0;
         }
-        checked.clear();pending=expected=phase=0;
+        checked.clear();pending=expected=phase=0;issued=false;demand={};totals={};
         for(auto& id:history)id={};
         metadata.clear();envelopes.clear();ordinal=source=epoch=0;
     }
@@ -341,7 +402,11 @@ public:
     };
     template<class InWorld> bool begin(IDirect3DDevice9* d,unsigned frame,Sample& sample,InWorld inWorld){
         if(source!=frame||!phase){
-            phase=full()?(!phase||source+1!=frame||frame%128==0?Plan:phase==Plan?Individual:Packed):frame%Period;
+            if(automatic()&&packed.slots.empty()){
+                history.resize(Demand::Window);
+                packed.slots.resize(Demand::Window);
+            }
+            phase=automatic()?(!phase||source+1!=frame||!demand.age?Plan:Packed):full()?(!phase||source+1!=frame||frame%128==0?Plan:phase==Plan?Individual:Packed):frame%Period;
             if(phase==Plan||source+1!=frame){
                 for(auto* pass:{&individual,&packed}){
                     for(auto& slot:pass->slots)slot.reuse();
@@ -350,7 +415,10 @@ public:
             }else if(full()&&phase==Packed){
                 // Query objects can survive. A zero result never does.
                 for(auto& slot:packed.slots){
-                    const auto prev=slot.proposal;const auto root=slot.root;
+                    // Keep the successful individual proposals together.
+                    // Even these must pass another query in the new frame.
+                    const auto prev=automatic()&&demand.age==2&&!slot.candidate?Box{}:slot.proposal;
+                    const auto root=slot.root;
                     slot.reuse();slot.proposal=prev;slot.root=root;
                 }
             }
@@ -367,20 +435,31 @@ public:
         ++pass.stats.eligible;
         // The first actor-shaped shader can belong to a different depth
         // band. Do not spend the first query batch on that viewport.
-        if(planner&&!ordinal&&!inWorld())return true;
-        const unsigned n=ordinal++;
+        unsigned n;
+        if(automatic()){
+            static_assert(Demand::Window==Batch);
+            if(!inWorld())return true;
+            if(demand.seen-1==demand.issueAt)return phase==Plan||issue(d,0,pass);
+            n=demand.seen-1-demand.first;
+            if(n+1==Demand::Window)issued=false;
+        }else{
+            if(planner&&!ordinal&&!inWorld())return true;
+            n=ordinal++;
+            if(phase!=Plan&&n%Batch==0&&n<pass.slots.size()*stride&&!issue(d,(n+Lead)/stride,pass))return false;
+        }
         if(n>=pass.slots.size()*stride)return true;
-        if(phase!=Plan&&n%Batch==0&&!issue(d,(n+Lead)/stride,pass))return false;
         if(n%stride==(frame/Period)%stride){
             ++pass.stats.sampled;
             if(phase!=Packed||pass.slots[n/stride].leader<Capacity){
                 // Skip even the world/material eligibility walk for a late
                 // or positive query. These calls take the full draw path.
-                if(planner&&phase==Packed){
+                if((planner||automatic())&&phase==Packed){
                     if(!currentZero(pass,pass.slots[n/stride]))return true;
                     sample.zero=true;
                 }
                 sample.index=n/stride;
+                // Learn from the normal capture. Only that path can build cold
+                // envelopes. The packed check can consume ready entries only.
                 sample.beforeCapture=phase==Packed;
             }
         }
@@ -406,11 +485,11 @@ public:
         if(!projection&&FAILED(d->GetVertexShaderConstantF(2,rows,4)))return;
         if(mirror.active()&&mirror.viewportKnown)vp=mirror.viewport;
         else if(FAILED(d->GetViewport(&vp)))return;
-        const auto box=NorthlightCrowdCamera::project(view,projection?projection[0]:rows,vp,bool(planner));
+        const auto box=NorthlightCrowdCamera::project(view,projection?projection[0]:rows,vp,automatic()||bool(planner));
         if(!box.valid())return;
         ++stats.projected;
         const auto expanded=box.predict();
-        const auto proposal=planner?expanded.clipped(vp):expanded;
+        const auto proposal=automatic()||planner?expanded.clipped(vp):expanded;
         const bool atEdge=planner&&proposal.valid()&&!proposal.contains(expanded);
         edgeBoxes+=atEdge;
         if(phase==Plan){
@@ -442,10 +521,17 @@ public:
     }
     template<class State> bool reject(const Sample& sample,State state){
         const auto& s=active().slots[sample.index];
-        if(!s.candidate||s.epoch!=epoch||phase!=Packed)return false;
-        if(state(D3DRS_ZENABLE)!=D3DZB_TRUE||(state(D3DRS_ZFUNC)!=D3DCMP_LESSEQUAL&&state(D3DRS_ZFUNC)!=D3DCMP_LESS)||
-           (state(D3DRS_DEPTHBIAS)&0x7fffffffu)||(state(D3DRS_SLOPESCALEDEPTHBIAS)&0x7fffffffu))return false;
-        if(state(D3DRS_STENCILENABLE)&&(state(D3DRS_TWOSIDEDSTENCILMODE)||state(D3DRS_STENCILFAIL)!=D3DSTENCILOP_KEEP||state(D3DRS_STENCILZFAIL)!=D3DSTENCILOP_KEEP))return false;
+        if(!s.candidate||phase!=Packed)return false;
+        DWORD z,func,bias,slope,stencil,two,fail,zfail,fill;
+        if(!state(D3DRS_FILLMODE,fill)||fill!=D3DFILL_SOLID||
+           !state(D3DRS_ZENABLE,z)||!state(D3DRS_ZFUNC,func)||!state(D3DRS_DEPTHBIAS,bias)||
+           !state(D3DRS_SLOPESCALEDEPTHBIAS,slope)||!state(D3DRS_STENCILENABLE,stencil))return false;
+        const bool sideEffects=stencil&&(!state(D3DRS_TWOSIDEDSTENCILMODE,two)||two||
+            !state(D3DRS_STENCILFAIL,fail)||fail!=D3DSTENCILOP_KEEP||
+            !state(D3DRS_STENCILZFAIL,zfail)||zfail!=D3DSTENCILOP_KEEP);
+        const NorthlightActorDraw::CameraDepth depth{z==D3DZB_TRUE,true,sideEffects,false};
+        if(!depth.hidden(s.epoch==epoch,s.candidate,!((bias|slope)&0x7fffffffu),
+                         func==D3DCMP_LESS||func==D3DCMP_LESSEQUAL))return false;
         ++packed.stats.candidates;
         if(auditing()){pending=source;++expected;}
         return true;

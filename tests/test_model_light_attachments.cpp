@@ -29,7 +29,8 @@ int main(int argc,char** argv){
     Tracker tracker;tracker.bind(std::make_shared<const Records>(loaded));
     float constants[1024]{},inverse[16]{};for(unsigned i=0;i<16;i+=5)inverse[i]=1;
     matrix(constants,0,10,20,30);matrix(constants,1,11,21,32,true);
-    tracker.observe(loaded[0].witness,constants,31,inverse);
+    const auto* owner=tracker.observe(loaded[0].witness,constants,31,inverse);
+    assert(owner&&owner->sourceId==42);
     assert(tracker.positions.size()==1&&tracker.positions.count(42));
     const std::array<float,3> expected={9,22,35};assert(tracker.positions.at(42)==expected);
     const NorthlightLocalLights::Light light{{1,2,3},{.2f,.5f,1},1,12,42,3,NorthlightLocalLights::CastShadow};
@@ -38,10 +39,15 @@ int main(int argc,char** argv){
     assert(std::equal(expected.begin(),expected.end(),moved[0].position));
     assert(!std::memcmp(&moved[0].diffuse,&light.diffuse,sizeof(light)-sizeof(light.position)));
     assert(fixed[0].position[0]==1); // immutable worker publication
-    auto wrong=loaded[0].witness;wrong[1]+=.01f;tracker.observe(wrong,constants,31,inverse);assert(tracker.positions.size()==1);
+    auto wrong=loaded[0].witness;wrong[1]+=.01f;assert(!tracker.observe(wrong,constants,31,inverse));assert(tracker.positions.size()==1);
     // The other copy of the same lamp must be matched by its reference matrix.
     matrix(constants,0,100,20,30);matrix(constants,1,101,21,32,true);
-    tracker.observe(loaded[0].witness,constants,31,inverse);assert(tracker.positions.size()==2&&tracker.positions.count(43));
+    owner=tracker.observe(loaded[0].witness,constants,31,inverse);
+    assert(owner&&owner->sourceId==43);
+    auto ambiguous=loaded;ambiguous[0]=loaded[1];ambiguous[0].sourceId=42;
+    Tracker other;other.bind(std::make_shared<const Records>(ambiguous));
+    assert(!other.observe(loaded[1].witness,constants,31,inverse));
+    assert(tracker.positions.size()==2&&tracker.positions.count(43));
     assert(tracker.positions.at(42)==expected&&tracker.positions.at(43)[0]==99);
     // Camera translation is removed by the same inverse view as model replay.
     inverse[12]=1000;inverse[13]=-100;matrix(constants,0,-990,120,30);matrix(constants,1,-989,121,32,true);

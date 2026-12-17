@@ -53,6 +53,10 @@ struct DrawArgs{
 }
 enum Stage{Scene,Aurora,Planet,Material,Canopy,Paired,QuestMarker};
 struct Model {
+    struct CameraEntry {std::optional<HRESULT> result;};
+    CameraEntry checkCameraDraw(int,int,UINT,UINT,UINT,UINT){return {};}
+    template<class Shader,class Draw,class Capture>
+    void learnCameraBounds(const CameraEntry&,Shader,const Draw&,Capture capture){capture();}
     std::vector<int> trace;std::vector<Stage> stages;
     unsigned flags=0,frame=1,worldDebug=0,debugMode=0,captures=0;
     bool enabled=true,applied=false,failed=false,skyCaptured=false,restoreFailed=false;

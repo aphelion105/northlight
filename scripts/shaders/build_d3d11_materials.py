@@ -185,6 +185,14 @@ def main():
             hlsl.write_text(modified)
             fxc(hlsl,['/I',source.parent,'/I',tmp])
             material = dxbc.read_bytes()
+            early = b''
+            if kind == 7 and 'SV_Coverage' not in modified:
+                # The host can select this only for read-only depth/stencil.
+                # Preserve all of the original alpha kills and MRT outputs.
+                entry = 'PSOut main(PSIn IN) {'
+                hlsl.write_text(modified.replace(entry, '[earlydepthstencil]\n' + entry))
+                fxc(hlsl,['/I',source.parent,'/I',tmp])
+                early = dxbc.read_bytes()
             neutral_material = b''
             neutral_stock = b''
             if neutral:
@@ -200,7 +208,7 @@ def main():
                     hlsl.write_text(neutral_variant[1])
                     fxc(hlsl,['/I',source.parent,'/I',tmp])
                     neutral_material = dxbc.read_bytes()
-            return native,kind,layout,material,neutral_material,neutral_stock,receiver,alpha_only
+            return native,kind,layout,material,neutral_material,neutral_stock,receiver,early,alpha_only
 
         def compile_vertex(item):
             key,(code,terrain) = item
@@ -223,22 +231,23 @@ def main():
         with ThreadPoolExecutor(max_workers=4) as pool:
             for result in pool.map(compile_one,programs.items()):
                 if result:
-                    key,kind,layout,data,neutral,stock,receiver,alpha_only = result
+                    key,kind,layout,data,neutral,stock,receiver,early,alpha_only = result
                     coverage[key] = coverage.get(key, True) and alpha_only
-                    original = records.setdefault(key,(kind,layout,data,neutral,stock,receiver))
+                    original = records.setdefault(key,(kind,layout,data,neutral,stock,receiver,early))
                     if not original[3] and neutral:
-                        records[key]=(kind,layout,data,neutral,stock,receiver)
+                        records[key]=(kind,layout,data,neutral,stock,receiver,early)
             receiver_vertices = dict(result for result in pool.map(compile_vertex,vertices.items()) if result)
         if not records:
             raise ValueError('No supported native materials in the supplied client archives')
         out = Path(tmp)/'materials.bin'
         with out.open('wb') as stream:
-            stream.write(b'NLMAT16\0'+struct.pack('<I',len(records)))
-            for key,(kind,layout,data,neutral,stock,receiver) in sorted(records.items()):
+            stream.write(b'NLMAT17\0'+struct.pack('<I',len(records)))
+            for key,(kind,layout,data,neutral,stock,receiver,early) in sorted(records.items()):
                 stream.write(struct.pack('<QII',key,kind,len(data))+layout)
                 stream.write(data)
                 stream.write(struct.pack('<II',len(neutral),len(stock))+neutral+stock)
                 stream.write(struct.pack('<I',len(receiver))+receiver)
+                stream.write(struct.pack('<I',len(early))+early)
             stream.write(struct.pack('<I',len(receiver_vertices)))
             for key,bytecode in sorted(receiver_vertices.items()):
                 stream.write(struct.pack('<QI',key,len(bytecode))+bytecode)
