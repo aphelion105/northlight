@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`0a8fea9c`](https://github.com/aphelion105/northlight/commit/0a8fea9cd24d5ea368a5e218c1407937976ad2a4). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`dcac9129`](https://github.com/aphelion105/northlight/commit/dcac9129e552c98999fb5f8aaf7114d9a8601647). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,527 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,533 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,527 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,533 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 0a8fea9cd24d5ea368a5e218c1407937976ad2a4
+git diff 6d69aef57f87516dca806f4459b865f21861e611 dcac9129e552c98999fb5f8aaf7114d9a8601647
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`0a8fea9c`](https://github.com/aphelion105/northlight/commit/0a8fea9cd24d5ea368a5e218c1407937976ad2a4) | 1,527 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`dcac9129`](https://github.com/aphelion105/northlight/commit/dcac9129e552c98999fb5f8aaf7114d9a8601647) | 1,533 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,12 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [dcac9129](https://github.com/aphelion105/northlight/commit/dcac9129e552c98999fb5f8aaf7114d9a8601647) Merge pull request #95 from aphelion105/codex/clear-sky-prelit-gi
+- [8a10a1a9](https://github.com/aphelion105/northlight/commit/8a10a1a97bed3f9996e307ec227d5dce339867fe) Share clear-sky fog coverage and baked lighting across D3D9, D3D11 and Vulkan
+- [cfce42f7](https://github.com/aphelion105/northlight/commit/cfce42f7a4a4567b3c3270f6852ac95ce9c9be8a) Keep Dalaran lamp and moon shadows from dropping out in the Vulkan layer
+- [1707fd02](https://github.com/aphelion105/northlight/commit/1707fd02dcb6581b07c1df56ada12f1d9cedd88d) Fixed 2 moons appearing at night using vulkan + forever sky. default moon was only being hidden for one frame
+- [67d99875](https://github.com/aphelion105/northlight/commit/67d9987578a808aa1acb333dd1e610059b8042ae) Merge pull request #94 from aphelion105/codex/water-distance-tiles
+- [7df6b971](https://github.com/aphelion105/northlight/commit/7df6b97164d90f9f1c34d3b1619ac47f23f4693b) Document continuous water and the verified 0.4.1 packages
 - [0a8fea9c](https://github.com/aphelion105/northlight/commit/0a8fea9cd24d5ea368a5e218c1407937976ad2a4) Keep D3D9 water tiles out of foreground restoration so waves and fog survive
 - [78fa3ca3](https://github.com/aphelion105/northlight/commit/78fa3ca34b37b2b12f19faaaab10d52048bade3d) Merge pull request #93 from aphelion105/codex/release-041-x64-installers
 - [1808df55](https://github.com/aphelion105/northlight/commit/1808df553e725963d6460a03e5d2d21cfd29abd1) Document automatic D3D11 and native Vulkan cache rebuilds in 0.4.1
