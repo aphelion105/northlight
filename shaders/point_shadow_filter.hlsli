@@ -1,3 +1,5 @@
+#include "point_shadow_taps.hlsli"
+
 // The host supplies casterCubeDepth(ray, slots). All projections use axial
 // depth and point sampling. cubeInfo holds near, far, inverse size and filter scale.
 float3 localCubeTexelRay(float3 ray,float texelSize) {
@@ -7,7 +9,7 @@ float3 localCubeTexelRay(float3 ray,float texelSize) {
     // and the receiver plane, including at face boundaries.
     float3 center=(floor((direction+1)*(.5/texelSize))+.5)*(2*texelSize)-1;
     center=clamp(center,-1+texelSize,1-texelSize);
-    return (a.x>=a.y&&a.x>=a.z)?float3(direction.x,center.yz):
+    return (a.x>=major)?float3(direction.x,center.yz):
         (a.y>=a.z?float3(center.x,direction.y,center.z):float3(center.xy,direction.z));
 }
 // Interpolate depth comparisons, never depths. Four equally weighted POINT
@@ -25,13 +27,16 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
     // corner the fourth footprint corner is shared by the three real faces.
     float2 outsideWeight=max(0,(abs(uv)-(1-texelSize))*(.5/texelSize));
     float cornerShare=outsideWeight.x*outsideWeight.y/3;
-    float visibility=0,lit=0;
+    float2 high=base+2*texelSize;
+    float visibility=0,lit=0,column=0;
     [loop]for(int i=0;i<4;++i){
-        float2 offset=float2((i==1||i==3)?1:0,i>=2?1:0);
-        float2 center=base+offset*(2*texelSize);
+        float2 weight;
+        float2 center=pointShadowTap(base,high,blend,i,column,weight);
         float3 ray=faceX?float3(face.x,center):faceY?float3(center.x,face.y,center.y):float3(center,face.z);
         float3 magnitude=abs(ray);
-        [branch]if(max(abs(center.x),abs(center.y))>1){
+        // Keep the seam checks independent. Paired comparisons measured
+        // faster than a max reduction for face selection on native SM3.
+        [branch]if(abs(center.x)>1||abs(center.y)>1){
             float3 clamped=clamp(ray,-1+texelSize,1-texelSize);
             ray=(magnitude.x>=magnitude.y&&magnitude.x>=magnitude.z)?float3(ray.x<0?-1:1,clamped.yz):
                 (magnitude.y>=magnitude.z?float3(clamped.x,ray.y<0?-1:1,clamped.z):float3(clamped.xy,ray.z<0?-1:1));
@@ -39,7 +44,6 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
         float deltaDepth=dot(depthPlane,ray);
         float stored=casterCubeDepth(ray,slots);
         float compare=deltaDepth<=0?1:(saturate(depthA-deltaDepth)<=stored+.000002?1:0);
-        float2 weight=lerp(1-blend,blend,offset);
         visibility+=compare*(min(abs(center.x),abs(center.y))>1?0:weight.x*weight.y+cornerShare);lit+=compare;
     }
     return lit==4?1:visibility;

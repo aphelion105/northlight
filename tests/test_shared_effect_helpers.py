@@ -41,6 +41,10 @@ consumers("tagEmitter(material.lampSourceId", "VulkanStaticSun.cpp")
 consumers("excludeEmitter(source", "VulkanPointLights.cpp")
 consumers("cubeDepthScale(", "point_shadow_face_pass.h", "point_shadow_cubes.inl")
 consumers("point_shadow_filter.hlsli", "local_light_effects.hlsl", "d3d11_world.hlsl")
+atlas = (fp.SCRIPTS / "integrations/wowdecomp/shaders/PointShadowFaces.glsl").read_text(encoding="utf-8")
+for source in (atlas, fp.src("point_shadow_filter.hlsli").read_text()):
+    assert '#include "point_shadow_taps.hlsli"' in source and "pointShadowTap(" in source
+assert atlas.index("pointShadowTap(") < atlas.index("continue;")
 consumers("NorthlightPointShadow::receiverRows(", "world_point_rendering.inl", "point_shadow_cubes.inl")
 consumers("roomComposite(", "world_composite.h", "world_composite.inl")
 consumers("NorthlightComposite::distancePasses(", "world_composite.h", "world_composite.inl")
@@ -58,7 +62,8 @@ local = json.loads((fp.SHADERS / "local-light-shader-build.json").read_bytes())
 assert source_hashes(fp.SHADERS / "local_light_effects.hlsl") == local["sources"]
 assert hashlib.sha256((fp.SHADERS / "local_light_effects.hlsl").read_bytes()).hexdigest() == local["source_sha256"]
 embedded = (fp.GENERATED / "local_light_compiled_shaders.h").read_text(encoding="utf-8")
-for entry in ("LocalShadowVS", "LocalShadowPS"):
+for entry in ("LocalShadowVS", "LocalShadowPS", "LocalLighting", "LocalShadowResolve",
+              "LocalLightingPcss", "LocalLightingGlint", "LocalLightingGlintPcss"):
     binary = (fp.COMPILED / (entry + ".bin")).read_bytes()
     assert hashlib.sha256(binary).hexdigest() == local["shaders"][entry]["sha256"], entry
     words = embedded.split(f"k{entry}Shader[] = {{", 1)[1].split("};", 1)[0]

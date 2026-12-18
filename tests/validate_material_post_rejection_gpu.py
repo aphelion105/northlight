@@ -60,6 +60,11 @@ def main():
             data = world_source_at_ref(ROOT, args.baseline_ref, name) if version == 'old' else (ROOT / 'shaders' / name).read_bytes()
             (directory / name).write_bytes(data)
             metadata[version]['sources'][name] = hashlib.sha256(data).hexdigest()
+            if b'point_shadow_taps.hlsli' in data:
+                name = 'point_shadow_taps.hlsli'
+                data = world_source_at_ref(ROOT, args.baseline_ref, name) if version == 'old' else (ROOT / 'shaders' / name).read_bytes()
+                (directory / name).write_bytes(data)
+                metadata[version]['sources'][name] = hashlib.sha256(data).hexdigest()
         (directory / 'helper.hlsl').write_bytes((directory / 'world_effects.hlsl').read_bytes() + HELPER)
         for entry in ENTRIES + UNCHANGED:
             source = directory / ('local_light_effects.hlsl' if entry == 'LocalLighting' else 'helper.hlsl' if entry == 'BumpHelper' else 'world_effects.hlsl')

@@ -8979,7 +8979,7 @@ index adf32cc..08bc8f8 100644
      ap.add_argument('--no-compile', action='store_true', help='emit GLSL only')
      args = ap.parse_args(argv)
  
-@@ -80,6 +306,39 @@ def main(argv):
+@@ -80,6 +306,41 @@ def main(argv):
          print('no glslang.exe found (--glslang PATH or $GLSLANG)', file=sys.stderr)
          return 2
  
@@ -8996,7 +8996,9 @@ index adf32cc..08bc8f8 100644
 +            relief_source = relief_source.replace(transfer, common.read_text(encoding="utf-8"))
 +        native_shader = args.material_relief.with_name("NativePointShadow.glsl")
 +        if native_shader.is_file():
++            shared = args.material_relief.resolve().parents[4] / "shaders"
 +            point_shadow_source = native_shader.with_name("PointShadowFaces.glsl").read_text(encoding="utf-8")
++            point_shadow_source = point_shadow_source.replace('#include "point_shadow_taps.hlsli"', (shared / "point_shadow_taps.hlsli").read_text(encoding="utf-8"))
 +            point_shadow_source += "\n" + native_shader.read_text(encoding="utf-8")
 +        engine = Path(__file__).resolve().parents[3]
 +        spell_source = (engine / "Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl").read_text(encoding="utf-8")
@@ -9019,7 +9021,7 @@ index adf32cc..08bc8f8 100644
      only = set(args.names.split(',')) if args.names else None
      out = args.out
      scratch = None
-@@ -120,7 +379,7 @@ def main(argv):
+@@ -120,7 +381,7 @@ def main(argv):
      for kind in ('vertex', 'pixel'):
          os.makedirs(os.path.join(out, kind), exist_ok=True)
  
@@ -9028,7 +9030,7 @@ index adf32cc..08bc8f8 100644
          """Writes <kind>/<md5>.glsl, compiles it to .spv and keeps the .spvasm; returns (status, log)."""
          kind_dir = os.path.join(out, kind)
          glsl_path = os.path.join(kind_dir, md5 + '.glsl')
-@@ -129,7 +388,8 @@ def main(argv):
+@@ -129,7 +390,8 @@ def main(argv):
              f.write(glsl)
          if args.no_compile:
              return 'emitted', ''
@@ -9038,7 +9040,7 @@ index adf32cc..08bc8f8 100644
          if not ok:
              for p in (glsl_path if not args.print else None, spv_path):
                  if p and os.path.exists(p):
-@@ -142,12 +402,14 @@ def main(argv):
+@@ -142,12 +404,14 @@ def main(argv):
      results = []          # (rec, status, reason, em)
      blocks = []
      index_lines = []
@@ -9054,7 +9056,7 @@ index adf32cc..08bc8f8 100644
          except Refused as e:
              results.append((rec, 'refused', str(e), em))
              continue
-@@ -172,7 +434,99 @@ def main(argv):
+@@ -172,7 +436,99 @@ def main(argv):
              companions[comp_md5][1].extend(n + '@ff' for n in rec.names)
              if companions[comp_md5][2] == 'failed':
                  comp_md5 = None
@@ -10238,7 +10240,7 @@ diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMak
 index e92fb9f..de12bf2 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,174 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,175 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10334,6 +10336,7 @@ index e92fb9f..de12bf2 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMap.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMerge.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunComposite.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/point_shadow_taps.hlsli"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadowFaces.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadow.vert"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointTransmission.frag"

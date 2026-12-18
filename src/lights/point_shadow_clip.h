@@ -124,12 +124,18 @@ class FaceClip {
     // Keep hot cube tests together. Full coefficient and overflow tables
     // are touched only for dense matrices and numerically uncertain boxes.
     struct SparseFace {
-        // Cube side planes depend on two world axes, near/far on one.
-        // Store the support corners in row order to keep the scalar sum exact.
-        struct SparsePlane {
-            unsigned corner[2]={};
-            double weight[2]={},offset=0;
-        } sparse[6];
+        // A cube side has one unit lateral coefficient and one axial
+        // coefficient. Both sides of a pair use the same axial corner.
+        struct Pair {
+            unsigned axis=0;
+            double positive=0,negative=0,plusOffset=0,minusOffset=0;
+            double support(double forward,const float* corners)const{
+                return std::min((positive*forward+corners[axis+3])+plusOffset,
+                                (negative*forward-corners[axis])+minusOffset);
+            }
+        } sides[2];
+        unsigned forward=0;
+        struct Depth {unsigned corner=0;double weight=0,offset=0;} depth[2];
         bool ready=false;
         double marginSlope=0,marginOffset=0;
     } hot[6];
@@ -154,34 +160,47 @@ class FaceClip {
                 }
             }
             finite=true;
-            fast.ready=true;
-            for(unsigned plane=0;plane<6;++plane){
-                auto& out=fast.sparse[plane];
-                out.offset=coefficient[plane][3];
-                unsigned used=0;
-                double slope=0;
-                for(unsigned axis=0;axis<3;++axis){
-                    slope+=magnitude[plane][axis];
-                    const double c=coefficient[plane][axis];
-                    if(c==0)continue;
-                    if(used==2){fast.ready=false;break;}
-                    out.corner[used]=axis+(c>0?3u:0u);
-                    out.weight[used++]=c;
+            unsigned axis=0;
+            while(axis<3&&matrix[4*axis+3]==0)++axis;
+            if(axis==3)return;
+            for(unsigned k=0;k<3;++k)if(k!=axis&&(matrix[k*4+3]!=0||matrix[k*4+2]!=0))return;
+            fast.forward=axis+(matrix[4*axis+3]>0?3u:0u);
+            for(unsigned side=0;side<2;++side){
+                unsigned lateral=3;
+                for(unsigned k=0;k<3;++k)if(k!=axis&&matrix[4*k+side]!=0){
+                    if(lateral!=3||std::fabs(matrix[4*k+side])!=1)return;
+                    lateral=k;
                 }
-                fast.marginSlope=std::max(fast.marginSlope,slope);
-                fast.marginOffset=std::max(fast.marginOffset,magnitude[plane][3]);
+                if(lateral==3)return;
+                const unsigned plus=side*2+(matrix[4*lateral+side]<0),minus=plus^1;
+                const auto a=coefficient[plus][axis],b=coefficient[minus][axis];
+                if((a>0)!=(fast.forward>=3)||(b>0)!=(fast.forward>=3))return;
+                fast.sides[side]={lateral,a,b,coefficient[plus][3],coefficient[minus][3]};
             }
+            for(unsigned z=0;z<2;++z){
+                const auto c=coefficient[4+z][axis];
+                fast.depth[z]={axis+(c>0?3u:0u),c,coefficient[4+z][3]};
+            }
+            for(unsigned plane=0;plane<6;++plane){
+                const auto& m=magnitude[plane];
+                fast.marginSlope=std::max(fast.marginSlope,m[0]+m[1]+m[2]);
+                fast.marginOffset=std::max(fast.marginOffset,m[3]);
+            }
+            fast.ready=true;
         }
         bool rejectSparse(const SparseFace& fast,const float* corners,double maxExtent,const double* extent)const{
             // Twice the largest possible per-plane rounding margin. Only the
             // narrow band around a boundary needs the original plane-specific test.
             const double margin=64.*std::numeric_limits<float>::epsilon()*(fast.marginSlope*maxExtent+fast.marginOffset+1.);
-            for(const auto& p:fast.sparse){
-                const double maximum=p.weight[0]*corners[p.corner[0]]+p.weight[1]*corners[p.corner[1]]+p.offset;
-                if(maximum < -margin)return true;
-                if(maximum < 0)return reject(corners,corners+3,extent,true);
-            }
-            return false;
+            const double forward=corners[fast.forward];
+            const double x=fast.sides[0].support(forward,corners);
+            if(x < -margin)return true;
+            const double y=fast.sides[1].support(forward,corners);
+            if(y < -margin)return true;
+            const auto& a=fast.depth[0];const auto& b=fast.depth[1];
+            const double z=std::min(a.weight*corners[a.corner]+a.offset,b.weight*corners[b.corner]+b.offset);
+            if(z < -margin)return true;
+            return std::min(x,std::min(y,z))<0&&reject(corners,corners+3,extent,true);
         }
         bool reject(const float* lo,const float* hi,const double* extent,bool bounded)const{
             if(!finite)return false;

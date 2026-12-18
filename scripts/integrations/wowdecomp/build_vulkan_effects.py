@@ -799,6 +799,7 @@ void main()""", 1).replace("void main()\n{", """void main()
     sources["WeatherLensVertex"] = (native_shaders / "WeatherLens.vert").read_text(encoding="utf-8")
     sources["StaticSunMapVertex"] = (native_shaders / "StaticSunMap.vert").read_text(encoding="utf-8")
     faces = (native_shaders / "PointShadowFaces.glsl").read_text(encoding="utf-8")
+    faces = faces.replace('#include "point_shadow_taps.hlsli"', (shader_root / "point_shadow_taps.hlsli").read_text(encoding="utf-8"))
     for name, filename in (("PointShadowVertex", "PointShadow.vert"), ("PointLighting", "PointLighting.frag")):
         sources[name] = (native_shaders / filename).read_text(encoding="utf-8").replace('#include "PointShadowFaces.glsl"', faces)
     sources["PointTransmissionVertex"] = sources["PointShadowVertex"].replace("#version 450", "#version 450\n#define POINT_TRANSMISSION 1", 1)

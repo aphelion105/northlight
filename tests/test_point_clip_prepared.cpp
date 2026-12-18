@@ -57,6 +57,42 @@ static void centeredProjections(){
         }
     }
 }
+// Vary one assumption of the paired support test at a time. General
+// projections still use the full scalar predicate, even at signed seams.
+static void atypicalPlanes(){
+    float origin[]={39.25f,-10.5f,207.5f};
+    std::mt19937 rng(17011);
+    std::uniform_real_distribution<float> delta(-24.f,24.f);
+    for(unsigned change=0;change<8;++change){
+        float m[6][16];
+        for(unsigned f=0;f<6;++f){
+            assert(faceMatrix(origin,.1f,32,f,m[f],128));
+            const unsigned forward=f/2,other=(forward+1)%3;
+            switch(change){
+            case 0: break;
+            case 1: m[f][4*other+3]=.25f;break;
+            case 2: m[f][4*other+2]=.125f;break;
+            case 3: m[f][4*forward]=2;break;
+            case 4: m[f][4*forward+3]=0;break;
+            case 5: m[f][4*other]=.85f;break;
+            case 6: for(unsigned k=0;k<4;++k)m[f][4*k+1]*=-1;break;
+            case 7: for(unsigned k=0;k<3;++k)m[f][4*k+1]=0;break;
+            }
+        }
+        const FaceClip clip(m);
+        for(unsigned i=0;i<512;++i){
+            Box b{};
+            for(unsigned k=0;k<3;++k){
+                b.lo[k]=origin[k]+delta(rng);
+                b.hi[k]=b.lo[k]+std::fabs(delta(rng))*.25f;
+            }
+            const auto reference=faceMask(b.lo,b.hi,true,m);
+            const FaceClip::PreparedBounds bounds(b.lo,b.hi,true);
+            assert(clip.mask(bounds)==reference);
+            assert(clip.mask(b.lo,b.hi,true)==reference);
+        }
+    }
+}
 static void blockLists(){
     struct Range{uint32_t first,count;};
     using Vertex=std::array<float,3>;
@@ -124,6 +160,7 @@ int main(int argc,char** argv){
         }
     }
     centeredProjections();
+    atypicalPlanes();
     blockLists();
     std::mt19937 rng(0x30739543);std::uniform_real_distribution<float> unit(-1,1);unsigned checks=0;
     for(unsigned cube=0;cube<320;++cube){float matrices[6][16],p[3];for(float& x:p)x=unit(rng)*20000;

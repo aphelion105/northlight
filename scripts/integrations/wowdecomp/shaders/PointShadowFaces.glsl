@@ -13,6 +13,10 @@ float pointClipDepth(float z, float range) {
     return pointShadowNear * (range - z) / (range - pointShadowNear);
 }
 
+#define NORTHLIGHT_POINT_ATLAS
+#include "point_shadow_taps.hlsli"
+#undef NORTHLIGHT_POINT_ATLAS
+
 float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range, int slot, bool withActors) {
     vec3 extent = abs(ray);
     int face = extent.x >= max(extent.y, extent.z) ? (ray.x >= 0.0 ? 0 : 1) :
@@ -27,11 +31,13 @@ float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range,
     vec2 fraction = fract(pixel);
     float receiverDepth = max(p.z - 0.065, pointShadowNear);
     float expected = pointClipDepth(receiverDepth, range) / receiverDepth;
-    float lit = 0.0;
+    // Clamp the two endpoints once. Duplicate border taps retain both weights.
+    vec2 low = vec2(clamp(first, ivec2(0), ivec2(side - 1)) + atlasOrigin);
+    vec2 high = vec2(clamp(first + 1, ivec2(0), ivec2(side - 1)) + atlasOrigin);
+    float lit = 0.0, column = 0.0;
     for (int i = 0; i < 4; ++i) {
-        ivec2 corner = ivec2(i & 1, i >> 1);
-        ivec2 tap = clamp(first + corner, ivec2(0), ivec2(side - 1)) + atlasOrigin;
-        vec2 w = mix(1.0 - fraction, fraction, vec2(corner));
+        vec2 w;
+        ivec2 tap = ivec2(pointShadowTap(low, high, fraction, i, column, w));
         if (expected < texelFetch(opaque, tap, 0).r) continue;
         if (withActors && receiverDepth / range > texelFetch(actors, tap, 0).r) continue;
         lit += w.x * w.y;
