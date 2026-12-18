@@ -79,7 +79,12 @@ static void atypicalPlanes(){
             case 7: for(unsigned k=0;k<3;++k)m[f][4*k+1]=0;break;
             }
         }
-        const FaceClip clip(m);
+        float input[6][16];
+        std::memcpy(input,m,sizeof m);
+        const FaceClip clip(input);
+        // The scalar fallback must own its projection after the caller
+        // recycles the scratch matrices for the next light.
+        std::memset(input,0,sizeof input);
         for(unsigned i=0;i<512;++i){
             Box b{};
             for(unsigned k=0;k<3;++k){

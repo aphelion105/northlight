@@ -57,8 +57,10 @@ float pointShadowVisibility(int2 slots,float4 cubeInfo,float normalBias,float3 d
     // World-unit normal bias remains independent of cube near/far precision.
     float grazing=1-abs(dot(normal,direction));
     float3 biased=delta+normal*normalBias*(1+grazing*2);
-    float3 axis=abs(direction.z)<.9?float3(0,0,1):float3(0,1,0);
-    float3 tangent=normalize(cross(direction,axis)),bitangent=cross(direction,tangent);
+    // Cross with the Z or Y unit axis without multiplying by zeros.
+    bool useZ=abs(direction.z)<.9;
+    float3 tangent=normalize(float3(useZ?direction.y:-direction.z,useZ?-direction.x:0,useZ?0:direction.x));
+    float3 bitangent=cross(direction,tangent);
     float plane=dot(normal,biased);
     if(plane>=-.0001)return 1; // The normal offset has passed the light's plane.
     float depthA=cubeInfo.y/(cubeInfo.y-cubeInfo.x);
@@ -70,22 +72,30 @@ float pointShadowVisibility(int2 slots,float4 cubeInfo,float normalBias,float3 d
     // A bounded .08-world-unit emitter. Attenuation range is not emitter size.
     // Reconstruct each face's axial depth before measuring its ray distance.
     float cone=0,blockers=0;
-    [loop]for(int y=0;y<4;++y){
+    // Cone contributions are nonnegative and there are at most 16 blockers.
+    // Above 32 * angular even 16 blockers force the upper radius clamp.
+    // Leave one angular unit of rounding slack and finish the current row.
+    [loop]for(int y=0;y<4&&cone<=angular*33;++y){
         float3 row=bitangent*((y-1.5)/3);
         [loop]for(int x=0;x<4;++x){
         float offset=(x-1.5)/3;
         float3 ray=localCubeTexelRay(biased+distance*angular*4*(tangent*offset+row),texelSize);
-        float deltaDepth=dot(depthPlane,ray);
         float stored=casterCubeDepth(ray,slots);
-        [branch]if(deltaDepth>0&&stored<min(depthA-deltaDepth-.000002,.999999)){
-            float rayLength=length(ray),receiverDistance=depthA*cubeInfo.x*rayLength/deltaDepth;
-            float blockerDistance=depthA*cubeInfo.x*rayLength/max(depthA-stored,1e-6);
-            cone+=.08*max(receiverDistance-blockerDistance,0)/max(blockerDistance*receiverDistance,.0001);++blockers;
+        // Empty texels need no receiver-plane or distance calculations.
+        [branch]if(stored<.999999){
+            float deltaDepth=dot(depthPlane,ray);
+            [flatten]if(deltaDepth>0&&stored<depthA-deltaDepth-.000002){
+                float rayLength=length(ray),receiverDistance=depthA*cubeInfo.x*rayLength/deltaDepth;
+                // depthA >= 1 and stored < .999999 already bound the divisor.
+                float blockerDistance=depthA*cubeInfo.x*rayLength/(depthA-stored);
+                cone+=.08*max(receiverDistance-blockerDistance,0)/max(blockerDistance*receiverDistance,.0001);++blockers;
+            }
         }
     }
     }
     // A sparse blocker miss retains the base PCF, including thin casters.
-    float radius=clamp(2*cone/max(blockers,1),angular,angular*4);
+    // The subtraction below also enforces the lower radius bound.
+    float radius=min(2*cone/(blockers==0?1:blockers),angular*4);
     extra=max(radius-angular,0);
     }
     // The base footprint already filters one texel. Expand from zero additional

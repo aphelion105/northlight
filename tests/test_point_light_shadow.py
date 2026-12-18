@@ -55,7 +55,9 @@ class PointReferenceTests(unittest.TestCase):
         # Backfacing geometry gives full visibility even when the bump normal
         # faces the light. The glint and resolved paths still need their inputs.
         src=fp.src('local_light_effects.hlsl').read_text()
-        self.assertIn('if(checkFacing&&dot(normal,delta)>=0)return 1;',fp.src('point_shadow_filter.hlsli').read_text())
+        visibility=fp.src('point_shadow_filter.hlsli').read_text().split('float pointShadowVisibility(')[1]
+        self.assertLess(visibility.index('if(checkFacing&&dot(normal,delta)>=0)return 1;'),
+                        visibility.index('float3 direction='))
         self.assertIn('if(distance<=LocalShadow.x||distance>=LocalShadow.y)return 1;',src)
         correction=src[src.index('float4 localLightingValue('):src.index('float4 LocalLighting(')]
         self.assertLess(correction.index('distance>=LocalColor.w'),correction.index('tex2Dlod(LocalWater'))
@@ -81,6 +83,26 @@ class PointReferenceTests(unittest.TestCase):
                 for visibility in (0,.25,1):self.assertEqual(-min(1.5*facing,.35)*(1-visibility),0)
             else:kept+=1;self.assertGreater(facing,0)
         self.assertGreater(skipped,5000);self.assertGreater(kept,5000)
+    def test_blocker_search_saturation(self):
+        # A late row can dilute a large early blocker. Fill every remaining
+        # tap with a zero contribution to test the worst possible dilution.
+        shader=fp.src('point_shadow_filter.hlsli').read_text()
+        self.assertIn('y<4&&cone<=angular*33',shader)
+        self.assertIn('x<4;++x',shader)
+        for size in (128,256,512):
+            angular=2/size
+            for count in (4,8,12):
+                for cone in (0, 31*angular, 32*angular, 33*angular,
+                             math.nextafter(33*angular,math.inf), 64*angular):
+                    for hits in range(1,count+1):
+                        for late in range(17-count):
+                            full=max(0,min(2*cone/(hits+late),angular*4)-angular)
+                            visited=hits if cone>33*angular else hits+late
+                            bounded=max(0,min(2*cone/visited,angular*4)-angular)
+                            self.assertEqual(full,bounded)
+        # Stopping when the current average reaches the clamp would be wrong.
+        self.assertLess(2*(31*angular)/16,4*angular)
+        self.assertGreater(2*(31*angular)/4,4*angular)
     def test_cube_interior_and_seam_rays(self):
         # Compare the original major-axis selection for every tap against
         # snapping the face once and reselecting only for border taps.

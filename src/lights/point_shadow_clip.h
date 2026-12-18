@@ -121,8 +121,8 @@ inline unsigned faceMask(const float* lo,const float* hi,bool valid,const float 
 // The cube matrices do not change between AABBs in one update. Prepare their
 // double planes and conservative float-cancellation bounds once, without a heap allocation.
 class FaceClip {
-    // Keep hot cube tests together. Full coefficient and overflow tables
-    // are touched only for dense matrices and numerically uncertain boxes.
+    // Retain the original matrices for ambiguous boxes and general transforms.
+    // Regular cube projections only need the paired supports below.
     struct SparseFace {
         // A cube side has one unit lateral coefficient and one axial
         // coefficient. Both sides of a pair use the same axial corner.
@@ -141,30 +141,22 @@ class FaceClip {
     } hot[6];
     struct Face {
         bool finite=false;
-        double absolute[4][4]={},coefficient[6][4]={},magnitude[6][4]={};
+        float projection[16]={};
         void prepare(const float* matrix,double& maximum,SparseFace& fast){
             for(unsigned i=0;i<16;++i)if(!std::isfinite(matrix[i]))return;
-            for(unsigned column=0;column<4;++column)for(unsigned row=0;row<4;++row)
-                absolute[column][row]=std::fabs(double(matrix[row*4+column]));
+            std::copy_n(matrix,16,projection);
             // Independent reductions keep matrix preparation vectorizable.
             float peaks[4]={};
             for(unsigned row=0;row<4;++row)for(unsigned column=0;column<4;++column)
                 peaks[column]=std::max(peaks[column],std::fabs(matrix[row*4+column]));
             maximum=std::max(maximum,double(std::max({peaks[0],peaks[1],peaks[2],peaks[3]})));
-            for(unsigned plane=0;plane<6;++plane){
-                const unsigned column=plane<4?plane/2:2;
-                const double sign=(plane==1||plane==3||plane==5)?-1.:1.;
-                for(unsigned row=0;row<4;++row){
-                    const double a=matrix[row*4+column],w=plane!=4?matrix[row*4+3]:0.;
-                    coefficient[plane][row]=sign*a+w;magnitude[plane][row]=std::fabs(a)+std::fabs(w);
-                }
-            }
             finite=true;
             unsigned axis=0;
             while(axis<3&&matrix[4*axis+3]==0)++axis;
             if(axis==3)return;
             for(unsigned k=0;k<3;++k)if(k!=axis&&(matrix[k*4+3]!=0||matrix[k*4+2]!=0))return;
-            fast.forward=axis+(matrix[4*axis+3]>0?3u:0u);
+            const double w=matrix[4*axis+3],translation=matrix[15];
+            fast.forward=axis+(w>0?3u:0u);
             for(unsigned side=0;side<2;++side){
                 unsigned lateral=3;
                 for(unsigned k=0;k<3;++k)if(k!=axis&&matrix[4*k+side]!=0){
@@ -172,20 +164,21 @@ class FaceClip {
                     lateral=k;
                 }
                 if(lateral==3)return;
-                const unsigned plus=side*2+(matrix[4*lateral+side]<0),minus=plus^1;
-                const auto a=coefficient[plus][axis],b=coefficient[minus][axis];
-                if((a>0)!=(fast.forward>=3)||(b>0)!=(fast.forward>=3))return;
-                fast.sides[side]={lateral,a,b,coefficient[plus][3],coefficient[minus][3]};
+                const double sign=matrix[4*lateral+side]<0?-1.:1.;
+                const double skew=sign*matrix[4*axis+side],offset=sign*matrix[12+side];
+                const double a=w+skew,b=w-skew;
+                if((a>0)!=(w>0)||(b>0)!=(w>0))return;
+                fast.sides[side]={lateral,a,b,translation+offset,translation-offset};
+                fast.marginSlope=std::max(fast.marginSlope,1.+std::fabs(skew));
+                fast.marginOffset=std::max(fast.marginOffset,std::fabs(offset));
             }
-            for(unsigned z=0;z<2;++z){
-                const auto c=coefficient[4+z][axis];
-                fast.depth[z]={axis+(c>0?3u:0u),c,coefficient[4+z][3]};
-            }
-            for(unsigned plane=0;plane<6;++plane){
-                const auto& m=magnitude[plane];
-                fast.marginSlope=std::max(fast.marginSlope,m[0]+m[1]+m[2]);
-                fast.marginOffset=std::max(fast.marginOffset,m[3]);
-            }
+            const double z=matrix[4*axis+2],zOffset=matrix[14];
+            fast.depth[0]={axis+(z>0?3u:0u),z,zOffset};
+            fast.depth[1]={axis+(w>z?3u:0u),w-z,translation-zOffset};
+            // Each pair shares |w|. The w-z bound also covers the z plane,
+            // regardless of which one is the near plane.
+            fast.marginSlope=std::fabs(w)+std::max(fast.marginSlope,std::fabs(z));
+            fast.marginOffset=std::fabs(translation)+std::max(fast.marginOffset,std::fabs(zOffset));
             fast.ready=true;
         }
         bool rejectSparse(const SparseFace& fast,const float* corners,double maxExtent,const double* extent)const{
@@ -193,33 +186,20 @@ class FaceClip {
             // narrow band around a boundary needs the original plane-specific test.
             const double margin=64.*std::numeric_limits<float>::epsilon()*(fast.marginSlope*maxExtent+fast.marginOffset+1.);
             const double forward=corners[fast.forward];
+            const auto& a=fast.depth[0];
+            const double zPlane=a.weight*corners[a.corner]+a.offset;
+            if(zPlane < -margin)return true;
             const double x=fast.sides[0].support(forward,corners);
             if(x < -margin)return true;
             const double y=fast.sides[1].support(forward,corners);
             if(y < -margin)return true;
-            const auto& a=fast.depth[0];const auto& b=fast.depth[1];
-            const double z=std::min(a.weight*corners[a.corner]+a.offset,b.weight*corners[b.corner]+b.offset);
+            const auto& b=fast.depth[1];
+            const double z=std::min(zPlane,b.weight*corners[b.corner]+b.offset);
             if(z < -margin)return true;
-            return std::min(x,std::min(y,z))<0&&reject(corners,corners+3,extent,true);
+            return std::min(x,std::min(y,z))<0&&reject(corners,corners+3,extent);
         }
-        bool reject(const float* lo,const float* hi,const double* extent,bool bounded)const{
-            if(!finite)return false;
-            if(!bounded)for(unsigned column=0;column<4;++column){
-                double bound=absolute[column][3];
-                for(unsigned row=0;row<3;++row)if(absolute[column][row]!=0)bound+=absolute[column][row]*extent[row];
-                if(bound>std::numeric_limits<float>::max()/32.)return false;
-            }
-            for(unsigned plane=0;plane<6;++plane){
-                double maximum=0,total=0;
-                for(unsigned row=0;row<4;++row){
-                    if(magnitude[plane][row]==0)continue;
-                    const double c=coefficient[plane][row],coord=row==3?1.:c>=0?hi[row]:lo[row];
-                    maximum+=c*coord;total+=magnitude[plane][row]*(row==3?1.:extent[row]);
-                }
-                if(!bounded&&total>std::numeric_limits<float>::max()/16.)return false;
-                if(maximum < -32.*std::numeric_limits<float>::epsilon()*(total+1.))return true;
-            }
-            return false;
+        bool reject(const float* lo,const float* hi,const double* extent)const{
+            return finite&&detail::clipRejectBounds(lo,hi,extent,projection);
         }
     };
     Face faces[6];
@@ -250,7 +230,7 @@ class FaceClip {
             const auto& fast=hot[index];
             const bool outside=bounded&&fast.ready
                 ?face.rejectSparse(fast,corners,maxExtent,extent)
-                :face.reject(corners,corners+3,extent,bounded);
+                :face.reject(corners,corners+3,extent);
             if(outside)mask&=~(1u<<index);
         }
         return mask;
