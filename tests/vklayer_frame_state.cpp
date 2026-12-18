@@ -511,11 +511,72 @@ static void testWorldRenderCamera(){
     CHECK(!std::memcmp(camera.view,view,sizeof view));
 }
 
+// While the camera pitches, the read during recording is a frame ahead of the depth; the draw rows pick the read they match.
+static void testDrawCamera(){
+    using namespace nlvk;
+    const Projection p{1.104f,1.9626f,.2f,2478.f};
+    const auto camera=[&](float pitch,float x){
+        FrameState s;s.camera=true;s.source=FrameState::Source::Basis;s.projectionLive=true;s.projection=p;
+        const float c=std::cos(pitch),sn=std::sin(pitch);
+        // Columns side, up, forward: side = +x, forward = (0, c, -sn), up = (0, sn, c).
+        const float view[16]={1,0,0,0, 0,sn,c,0, 0,c,-sn,0, -x,0,0,1};
+        std::memcpy(s.view,view,sizeof view);
+        for(unsigned i=0;i<3;++i)for(unsigned k=0;k<3;++k)s.inverseView[4*i+k]=view[4*k+i];
+        s.inverseView[12]=x;s.inverseView[15]=1;s.position[0]=x;s.position[1]=10;s.position[2]=20;
+        return s;
+    };
+    const auto rowsOf=[&](const FrameState& s,float (&rows)[2][4]){
+        for(unsigned r=0;r<2;++r){const float* v=s.view+4*r;rows[r][0]=v[0]*p.px;rows[r][1]=v[1]*p.py;rows[r][2]=v[2]*1.0001f;rows[r][3]=v[2];}
+    };
+    DrawCameraHold hold;
+    FrameState a=camera(-.30f,5),b=camera(-.32f,6),c=camera(-.34f,7);
+    float rows[2][4];
+    rowsOf(a,rows);
+    FrameState s=a;
+    CHECK(hold.use(s,&rows)==0&&!std::memcmp(s.view,a.view,sizeof a.view));
+    s=b;   // the read is a frame ahead: the rows still hold a's view
+    CHECK(hold.use(s,&rows)==1);
+    CHECK(!std::memcmp(s.view,a.view,sizeof a.view)&&!std::memcmp(s.inverseView,a.inverseView,sizeof a.inverseView));
+    CHECK(close(s.position[0],5)&&s.source==FrameState::Source::Basis);
+    rowsOf(c,rows);
+    s=c;   // the previous raw read is b, not the a used for it
+    CHECK(hold.use(s,&rows)==0&&close(s.position[0],7));
+    rowsOf(camera(-.5f,9),rows);
+    s=c;   // no read matches: keep this frame's
+    CHECK(hold.use(s,&rows)==DrawCameraHold::Unmatched&&close(s.position[0],7));
+    s=b;   // no draw read: keep this frame's, and it is no mismatch
+    CHECK(hold.use(s,nullptr)==DrawCameraHold::NoDraw&&close(s.position[0],6));
+    s=a;s.camera=false;   // no camera read: nothing to pick, and it is not remembered
+    CHECK(hold.use(s,&rows)==DrawCameraHold::NoDraw);
+    s=c;rowsOf(b,rows);
+    CHECK(hold.use(s,&rows)==1&&close(s.position[0],6));
+    // Two frames ahead (the reads were c, b, then c): older than the previous read, a mismatch.
+    s=c;
+    CHECK(hold.use(s,&rows)==DrawCameraHold::Unmatched&&close(s.position[0],7));
+    // A draw outside the world camera (a UI model) holds identity rows: no camera to compare.
+    const float identity[2][4]={{p.px,0,0,0},{0,p.py,0,0}};
+    CHECK(!drawRowsHoldCamera(identity,p));
+    CHECK(drawRowsHoldCamera(rows,p));
+    // Rows that are no rotation (another register layout, terms in the thousands) are no camera either.
+    const float other[2][4]={{.4865f*p.px,.4914f*p.py,1.f,-3726.38f},{-.6445f*p.px,.2019f*p.py,1.f,2673.89f}};
+    CHECK(!drawRowsHoldCamera(other,p));
+    s=c;
+    CHECK(hold.use(s,&identity)==DrawCameraHold::NoDraw&&close(s.position[0],7));
+    // Strafing turns nothing: both reads match the rows. The read is normally a frame ahead of the draws, so the
+    // previous read's position is the one the depth was drawn from.
+    DrawCameraHold strafe;
+    FrameState before=camera(-.34f,7),after=camera(-.34f,8);
+    rowsOf(before,rows);
+    s=before;CHECK(strafe.use(s,&rows)==0);
+    s=after;
+    CHECK(strafe.use(s,&rows)==1&&close(s.position[0],7));
+}
+
 int main(int argc,char** argv){
     if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
     else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
     testTypes();testOffsets();testSkyHold();
-    testFrameState();testWorldRenderCamera();
+    testFrameState();testWorldRenderCamera();testDrawCamera();
     testStockPrecipitation();
     testStockCloudInputs();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}

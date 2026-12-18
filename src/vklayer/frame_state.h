@@ -68,6 +68,61 @@ private:
     bool valid_=false;
 };
 
+// The camera the client's draws of this frame were made with. A memory read during the world pass's recording can already
+// return the next frame's camera: while it moves, the depth then belongs to the previous read. Vertex registers c0 and c1 of a
+// world draw (rows shadowBaseOffset+17 and +18) are the world x and y rows of view x projection: x*px, y*py, z*A, z.
+inline bool viewMatchesDrawRows(const float* view,const float (&rows)[2][4],const Projection& p,float tolerance=.002f){
+    if(!(p.px>0.f&&p.py>0.f))return false;
+    for(unsigned r=0;r<2;++r){
+        const float* v=view+4*r;
+        if(!(std::fabs(rows[r][0]/p.px-v[0])<=tolerance&&std::fabs(rows[r][1]/p.py-v[1])<=tolerance&&std::fabs(rows[r][3]-v[2])<=tolerance))return false;
+    }
+    return true;
+}
+// Only a world draw's rows hold the camera: each row of the view's rotation is a unit vector, and a draw outside the world
+// camera (a UI or portrait model) holds identity rows.
+inline bool drawRowsHoldCamera(const float (&rows)[2][4],const Projection& p){
+    static const float identity[16]={1,0,0,0, 0,1,0,0};
+    if(!(p.px>0.f&&p.py>0.f)||viewMatchesDrawRows(identity,rows,p,1e-4f))return false;
+    for(unsigned r=0;r<2;++r){
+        const float x=rows[r][0]/p.px,y=rows[r][1]/p.py,z=rows[r][3];
+        if(!(std::fabs(x*x+y*y+z*z-1.f)<=.01f))return false;
+    }
+    return true;
+}
+class DrawCameraHold {
+public:
+    static constexpr int Unmatched=-1,NoDraw=-2;
+    // Call once per world read, after the projection: rows are this frame's c0 and c1, or null when no draw was read.
+    // Returns 1 when they match the previous read (its camera then goes into s), else 0 when they match this one, Unmatched when
+    // they match neither (the depth was drawn with a camera no read holds), NoDraw when there is nothing to compare.
+    int use(FrameState& s,const float (*rows)[2][4]){
+        if(!s.camera)return NoDraw;
+        Read now{s.source,{},{},{}};
+        std::memcpy(now.view,s.view,sizeof now.view);std::memcpy(now.inverseView,s.inverseView,sizeof now.inverseView);
+        std::memcpy(now.position,s.position,sizeof now.position);
+        int age=NoDraw;
+        if(rows&&s.projectionLive&&drawRowsHoldCamera(*rows,s.projection)){
+            // The rows hold only the rotation. While the camera moves without turning both reads match; the read is
+            // normally a frame ahead of the draws, so the previous one wins a tie (its position is the drawn one).
+            if(held_&&viewMatchesDrawRows(previous_.view,*rows,s.projection))age=1;
+            else if(viewMatchesDrawRows(s.view,*rows,s.projection))age=0;
+            else age=Unmatched;
+        }
+        if(age==1){
+            s.source=previous_.source;
+            std::memcpy(s.view,previous_.view,sizeof s.view);std::memcpy(s.inverseView,previous_.inverseView,sizeof s.inverseView);
+            std::memcpy(s.position,previous_.position,sizeof s.position);
+        }
+        previous_=now;held_=true;
+        return age;
+    }
+private:
+    struct Read {FrameState::Source source;float view[16],inverseView[16],position[3];};
+    Read previous_{};   // the previous raw read
+    bool held_=false;
+};
+
 enum class WorldRead {Ok,NoClient,NoVulkanDevice,Scene,AttachedCamera,View};
 inline const char* worldReadName(WorldRead r){
     switch(r){

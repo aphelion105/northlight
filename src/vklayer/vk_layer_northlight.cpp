@@ -353,6 +353,7 @@ struct Device {
     LiveFog liveFog;
     FrameStats frameStats;
     nlvk::SkyHold skyHold;
+    nlvk::DrawCameraHold drawCamera;
     nlvk::HazeInputsHold hazeHold;
     std::atomic<bool> hazeActive{false};
     std::atomic<bool> worldFogActive{false};
@@ -1658,8 +1659,9 @@ const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset
 #include "blob_shadow.inl"
 
 // Called once per world pass (under frameLock). Returns the projection read this frame, or the last one read;
-// false until one has been read.
-bool updateLiveProjection(Device* dev,Projection& out){
+// false until one has been read. drawn receives the same draw's view rows c0 and c1 (nlvk::DrawCameraHold); null when not read.
+bool updateLiveProjection(Device* dev,Projection& out,float (&viewRows)[2][4],const float (*&drawn)[2][4]){
+    drawn=nullptr;
     auto& l=dev->liveProjection;
     ++l.frames;
     bool found=false;
@@ -1671,15 +1673,20 @@ bool updateLiveProjection(Device* dev,Projection& out){
         if(si!=dev->sets.end())for(const auto& b:si->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
         why=records&&rows?"no candidate draw holds a projection":"set 3 bindings unknown";
         const uint32_t newest=dev->recentInstanceAt.load(std::memory_order_relaxed);
-        for(uint32_t k=0;k<16&&records&&rows&&!found;++k){
+        for(uint32_t k=0;k<16&&records&&rows&&!drawn;++k){
             const uint32_t instance=dev->recentInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
             if(!instance)continue;
             const unsigned char* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
             if(!record)continue;
             uint32_t block;std::memcpy(&block,record,4);
-            const unsigned char* row=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+ProjectionRow)*16,64);
-            float m[16];
-            if(row){std::memcpy(m,row,64);found=projectionAt(m,l.value);}
+            // Vertex c0, c1 (rows +17, +18: the view rows) and the projection c2..c5 in one read.
+            const unsigned char* row=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+ProjectionRow-2)*16,96);
+            float m[16];Projection candidate;
+            if(!row||(std::memcpy(m,row+32,64),!projectionAt(m,candidate)))continue;
+            if(!found){l.value=candidate;found=true;}
+            // A UI or portrait model's rows say nothing about the world camera: look further back for a world draw.
+            float candidateRows[2][4];std::memcpy(candidateRows,row,sizeof candidateRows);
+            if(nlvk::drawRowsHoldCamera(candidateRows,candidate)){std::memcpy(viewRows,candidateRows,sizeof viewRows);drawn=&viewRows;}
         }
     }
     if(found){++l.hits;l.reportedMiss=false;}
@@ -1797,7 +1804,10 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     // A failed sky read with the camera read keeps the last good sky for a while rather than clearing every sky-gated effect.
     dev->skyHold.use(next,dev->frameState.serial+1);
     if(worldFog)requireDryFogCamera(next);
-    next.projectionLive=updateLiveProjection(dev,next.projection);
+    float viewRows[2][4];const float (*drawn)[2][4];
+    next.projectionLive=updateLiveProjection(dev,next.projection,viewRows,drawn);
+    // A camera read while the client records can already be the next frame's: use the one this frame's draws were made with.
+    const int drawAge=dev->drawCamera.use(next,drawn);
     updateLiveFog(dev,next.fog);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     nlvk::applyGpuFixture(next);
@@ -1812,6 +1822,9 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
+        if(drawAge>=0)++st.drawAge[drawAge];
+        else if(drawAge==nlvk::DrawCameraHold::NoDraw)++st.drawNone;
+        else ++st.drawUnmatched;
         if(next.sky)++st.sky;
     }else if(++st.failed==60||st.failed==600||st.failed==6000)logViewDiagnostics();
     if(!st.logged||r!=st.last||(r==nlvk::WorldRead::Ok&&std::strcmp(next.map,st.map))){
@@ -1833,7 +1846,8 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
         st.logged=true;st.last=r;
     }
     if(next.serial%3600==0)
-        logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu",next.serial,st.stack,st.basis,st.failed,st.sky);
+        logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu unmatched=%llu none=%llu",
+             next.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawUnmatched,st.drawNone);
     dev->frameState=next;
     return next;
 }

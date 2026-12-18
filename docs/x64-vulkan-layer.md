@@ -689,7 +689,7 @@ converts it is about 15 lines of PowerShell.
 | memory and descriptors | Allocate, free, map and unmap (including `*2`/`KHR` aliases); buffer creation, destruction and binding (`BindBufferMemory*`); descriptor writes and update templates |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2, and mode 4 (the world grid, `world_grid.frag`) |
-| frame state | `updateFrameState`, once per frame's world effects: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads are in `frame_state.h` |
+| frame state | `updateFrameState`, once per frame's world effects: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads and `DrawCameraHold` (the drawn camera) are in `frame_state.h` |
 | live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h`. Then the fog: `fogSources`, `noteFogDraw`, `updateLiveFog`; `Fog`, `fogFromRows` and `fogVisibility` live in `vklayer_logic.h` |
 | draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
 | mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
@@ -912,6 +912,27 @@ it read their camera, projection and fog from there.
   builds it from the camera's basis instead (`camera basis` in the log).
   Row vectors: `p_view = (p_world, 1) * view`, D3D view space (x right, y up,
   z forward), the space contact AO reconstructs.
+- **Draw camera.** A read during recording is normally one frame ahead of the
+  camera the client drew the world with. Every effect that turns depth back into
+  world positions (shadows, lamp shadows, fog, AO) then works on surfaces that
+  sit slightly behind themselves, and they shadow themselves. Panning at night
+  gave one-frame dark patches over whole floors; walking past a wall torch gave
+  a black rectangle around it that grew as the camera came closer.
+  `nlvk::DrawCameraHold` (`frame_state.h`) fixes this. It keeps the previous raw
+  read and compares both reads with vertex `c0` and `c1` of a recent world draw
+  (see "Per-draw data"). Those rows hold only the camera's rotation, so:
+  - the previous read wins when it matches, including a tie while the camera
+    moves without turning (its position is the drawn one);
+  - otherwise the current read is used when it matches;
+  - when neither matches (`unmatched`), or no world draw was read (`none`), the
+    current read stays.
+
+  A match allows 0.002 per rotation term. Earlier reads never matched (checked
+  over thousands of frames), so only one is kept. The tie rule is why strafing
+  works: the rotation cannot tell the reads apart, and the logs showed the draws
+  matching the previous read in 1,338 of 1,349 turning frames. Shadows were the
+  visible symptom; shadow settings, cascades and lamp cube refreshes were all
+  ruled out first.
 - **Sky.** Direction towards the light, direct and ambient colours and the
   day fraction, from `decodeSkyLighting`.
 - **Not read.** The weather, the zone, and the camera on a transport
@@ -919,7 +940,8 @@ it read their camera, projection and fog from there.
 - **Log.** `FRAMESTATE map=...` when the read first works and when the map
   changes; `FRAMESTATE not read: <reason>` when it stops; `FRAMESTATE view
   diagnostics` (the device, the stack and the pose) when the view is rejected;
-  and stats every 3600 passes.
+  and stats every 3600 passes. The stats count the reads by source and the draw
+  camera results: `drawCamera current=... previous=... unmatched=... none=...`.
 - **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
   `frameState`. Wrong views make them swim.
 
@@ -1027,10 +1049,15 @@ How the layer reads it (`updateLiveProjection`):
 1. `CmdBindDescriptorSets` remembers the last `set 3` bound. `CmdDrawIndexed`
    records the last 16 `firstInstance` values in a lock-free ring.
 2. During the injected pass, each candidate's record gives `shadowBaseOffset`
-   (4 bytes at `firstInstance × 160 + 152`). The 64 bytes at row
-   `shadowBaseOffset + 19` are tested with `projectionAt`, and the first
-   candidate that passes wins.
-3. The result is at most 16 reads of 68 bytes per frame. On a miss, the last
+   (4 bytes at `firstInstance × 160 + 152`). One read of 96 bytes from row
+   `shadowBaseOffset + 17` takes vertex `c0` to `c5`. The projection (`c2..c5`,
+   rows `+19..+22`) is tested with `projectionAt`, and the first candidate that
+   passes gives it.
+   `c0` and `c1` go to the draw camera (see "World state"), but only from a
+   world draw: `nlvk::drawRowsHoldCamera` rejects identity rows (UI and portrait
+   models) and rows that are no rotation (other register layouts). Those make
+   the scan go on to older candidates.
+3. The result is at most 16 reads of 100 bytes per frame. On a miss, the last
    projection read is kept. Misses run at about 10 in 3,600 frames just after
    entering the world, then none.
 
@@ -1058,6 +1085,10 @@ constants are not D3D9 registers:
     the bone palette `boneBaseOffset + N - 31` above that (`ReadVertexReg`).
     So the projection `c2..c5` is rows `+19..+22`, and the M2 fog ramp `c30`
     is row `+47`.
+  - Vertex `c0` and `c1` (rows `+17`, `+18`) of a world draw are the world x and
+    y rows of view × projection: `(v[0]*px, v[1]*py, v[2]*A, v[2])` and the
+    same from `v[4..6]`, with `px`, `py` and `A` from the projection. They carry
+    the rotation the draw was made with, but no translation.
   - The block at `shadowBaseOffset` is shared by many draws in a frame.
 - `set 2`: a bindless array of 65,536 combined image samplers.
 - `set 1` `Regs { p[16], misc, v[] }` is declared but reads zero in the world.

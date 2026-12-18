@@ -41,7 +41,7 @@ struct LiveProjection {
     bool reportedMiss=false;
 };
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;};
-struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
+struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0,drawAge[2]={},drawUnmatched=0,drawNone=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
 struct HazeDraw {VkDescriptorSet set{};uint32_t instance=0;};
 // An indirect actor draw's command source: the host reads its draws to split them between the near and detail maps.
 struct ReplayIndirect {VkBuffer args=VK_NULL_HANDLE,count=VK_NULL_HANDLE;VkDeviceSize argsOffset=0,countOffset=0;uint32_t max=0,stride=0;bool indexed=false;};
