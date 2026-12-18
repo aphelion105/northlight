@@ -143,16 +143,7 @@ PLAYER_LAUNCHER = (
 def player_runtime():
     # Keep compiler and dependency discovery outside the shipped installer.
     from renderer import build_packages as packages
-    runtime = packages.windows_python_runtime(packages.PINS['python_windows'])
-    packages.check_closure(packages.APP_FILES)
-    for path in packages.APP_FILES:
-        if path not in PLAYER_APP_FILES:
-            runtime[f'app/{path}'] = (northlight_paths.REPO / path).read_bytes()
-    runtime['runtime/StormLib.dll'] = packages.verified_stormlib('windows', northlight_paths.out() / 'vk-stormlib').read_bytes()
-    storm = packages.build_stormlib
-    runtime['LICENSES/StormLib-NOTICES.txt'] = storm.notices(storm.source_root()).encode('utf-8')
-    runtime['LICENSES/AzerothCore-spawns.txt'] = (northlight_paths.REPO / 'licenses/azerothcore-spawns.txt').read_bytes()
-    return runtime
+    return packages.windows_cache_runtime('vk-stormlib', exclude=PLAYER_APP_FILES)
 
 
 def write_player_archive(package, archive):

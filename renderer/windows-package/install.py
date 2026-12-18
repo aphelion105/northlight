@@ -68,7 +68,8 @@ def windows_process_image(pid):
 
 def windows_running(client):
     """Return the game executable names running from this client folder."""
-    names = {'wow.exe': 'wow.exe', 'wowclient64.exe': 'WowClient64.exe'}
+    names = {'wow.exe': 'wow.exe', 'wowclient64.exe': 'WowClient64.exe',
+             'wowclientnorthlight64.exe': 'WowClientNorthlight64.exe'}
     result = subprocess.run(['tasklist.exe', '/FO', 'CSV', '/NH'],
                             capture_output=True, text=True, errors='replace')
     if result.returncode:

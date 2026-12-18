@@ -8,7 +8,7 @@
 
 ### What changes on December 18
 
-* **Full cache rebuild, once.** The D3D9 installers rebuild all four continents, models, lights, fog, sun and moon data, your selected dungeons and raids, and the enabled art layer. Settings and saved looks stay in place. With unchanged game files, the next install reuses the new data.
+* **Full cache rebuild, once.** D3D9, D3D11 and Native Vulkan installers rebuild all four continents, models, lights, fog, sun and moon data, your selected dungeons and raids, and the enabled art layer. Settings and saved looks stay in place. With unchanged game files, the next install reuses the new data.
 * **Steadier light around lanterns.** The swinging glass no longer blocks its own light as it passes through the centre. The frame still casts shadows. Weapon and spell lights also stay steadier when several effects overlap. The original game’s animated halo can still flicker independently of the light on nearby surfaces.
 * **Less work behind scenery.** Northlight can skip hidden objects or covered pixels while retaining shadows that reach visible surfaces. The benefit varies by scene.
 * **First launch.** Northlight rebuilds cached material maps, reflection textures and Vulkan pipelines as needed. This can take extra time the first time you enter an area.
@@ -75,15 +75,13 @@ Match the package to the executable and graphics mode you launch. If you play on
 | Linux · Wine or Proton | [Linux](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Linux.zip) | WoW under Wine or Proton |
 | Apple Silicon · WoWSilicon | [macOS](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-macOS.zip) | WoWSilicon with its DXVK patch |
 
-**Windows D3D9 and Vulkan** — Close WoW, extract the ZIP outside the game folder, run **Install.cmd** and select the folder containing the game executable. The Vulkan installer sets `gxDxgiPresent=0` so effects and the overlay appear on recent clients. [Vulkan setup](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md#dxgi-presentation-on-the-stock-x64-client)
+**Windows D3D9 and Vulkan** — Close WoW, extract the ZIP outside the game folder, run **Install.cmd** and select the folder containing the game executable. The stock Vulkan installer refreshes an existing Northlight world cache and sets `gxDxgiPresent=0` so effects and the overlay appear on recent clients. [Vulkan setup](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md#dxgi-presentation-on-the-stock-x64-client)
 
-**Existing x64 world cache.** The Vulkan installer refreshes it automatically. For D3D11 or Native Vulkan, extract the Vulkan layer ZIP and run `Install.cmd "C:\Games\WoW" --cache-only` from that folder. Substitute your own game path. This updates an existing Northlight cache and leaves the graphics API unchanged. If you generate separate D3D11 material files, rerun the [local build](https://github.com/aphelion105/northlight/blob/main/docs/x64-d3d11.md#build-and-validate) with `--client` and `--engine` for the new material shaders.
-
-**D3D11** — Install ReShade with full add-on support and follow the [D3D11 guide](https://github.com/aphelion105/northlight/blob/main/docs/x64-d3d11.md).
+**D3D11** — Install ReShade with full add-on support. Extract the D3D11 ZIP outside the game folder, run its **Install.cmd** and select the folder with `WowClient64.exe`. The installer updates the add-on and builds the world cache, materials, SpellFog shaders, liquid geometry and water colours from your game files. It includes the tools for these steps. [D3D11 guide](https://github.com/aphelion105/northlight/blob/main/docs/x64-d3d11.md)
 
 **Linux and macOS** — Run `bash install.sh` on Linux or open **Install Northlight.command** on macOS.
 
-**Building your own client?** Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-x64-Native-Vulkan-Build-Kit.zip) with the [source-linked build guide](https://github.com/aphelion105/northlight/blob/main/docs/native-vulkan.md). For embedded water, point `NORTHLIGHT_TIDEGLASS_SHADER_DIR` at the [Tideglass directory for this build](https://github.com/aphelion105/northlight/tree/1c67f78dfcc704f9fb7754fd4f8da0850e76833b/tideglass) so the reflection shaders match. The regular x64 Vulkan client uses the layer in the table.
+**Building your own client?** Use the [Native Vulkan build kit](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-x64-Native-Vulkan-Build-Kit.zip) with the [source-linked build guide](https://github.com/aphelion105/northlight/blob/main/docs/native-vulkan.md). Once you have built and staged the matching `WowClientNorthlight64.exe`, run **Install.cmd** from the kit. It installs the matching assets and rebuilds the Northlight cache automatically. The kit contains no game executable. For embedded water, point `NORTHLIGHT_TIDEGLASS_SHADER_DIR` at the [Tideglass directory for this build](https://github.com/aphelion105/northlight/tree/3bd3ed1f88e39dec1a46ed1409bef1fd111d230b/tideglass) so the reflection shaders match. The regular x64 Vulkan client uses the layer in the table.
 
 ## Under the hood
 
@@ -102,8 +100,8 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...1c67f78dfcc704f9fb7754fd4f8da0850e76833b) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...3bd3ed1f88e39dec1a46ed1409bef1fd111d230b) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives come from [`1c67f78d`](https://github.com/aphelion105/northlight/commit/1c67f78dfcc704f9fb7754fd4f8da0850e76833b). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives come from [`3bd3ed1f`](https://github.com/aphelion105/northlight/commit/3bd3ed1f88e39dec1a46ed1409bef1fd111d230b). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.

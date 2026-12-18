@@ -342,6 +342,19 @@ def windows_python_runtime(pin):
         return {'runtime/' + name: z.read(name) for name in z.namelist() if not name.endswith('/')}
 
 
+def windows_cache_runtime(directory, *, exclude=()):
+    """Shared offline installer for x64 packages which ship their own renderer payload."""
+    runtime = windows_python_runtime(PINS['python_windows'])
+    check_closure(APP_FILES)
+    for path in APP_FILES:
+        if path not in exclude:
+            runtime[f'app/{path}'] = (fp.REPO / path).read_bytes()
+    runtime['runtime/StormLib.dll'] = verified_stormlib('windows', fp.out() / directory).read_bytes()
+    runtime['LICENSES/StormLib-NOTICES.txt'] = build_stormlib.notices(build_stormlib.source_root()).encode('utf-8')
+    runtime['LICENSES/AzerothCore-spawns.txt'] = (fp.REPO / 'licenses/azerothcore-spawns.txt').read_bytes()
+    return runtime
+
+
 def windows_runtime(tree, pin, stormlib):
     for name, data in windows_python_runtime(pin).items():
         tree.add(name, data)

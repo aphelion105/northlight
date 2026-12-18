@@ -12,9 +12,19 @@ from the game directory. The launcher opens the dedicated Northlight Vulkan clie
 `WTF` directory for settings. Use the launcher as supplied with that
 installation so the executable and shader package stay paired.
 
-In game, open **Video Options → Northlight** or press **Ctrl+Shift+F11**.
+In game, open **Video Options в†’ Northlight** or press **Ctrl+Shift+F11**.
 See [Verify the run](#verify-the-run) to confirm the active backend and
 presentation mode.
+
+### Update an existing native installation
+
+Close the client and use the build kit that matches your newly linked executable.
+Extract the kit outside the game folder. Run **Install.cmd** from the kit and
+select the folder with `WowClientNorthlight64.exe`. This installs the paired
+renderer assets and refreshes the world, your selected instances and the
+enabled art layer. Linked game archives stay read-only. In that case the
+installer builds the emission catalogue locally. Existing settings and
+other graphics backends stay in place.
 
 ## Build from source
 
@@ -110,9 +120,8 @@ Use a separate directory for the new runtime. Copy or link the base client's
 3.3.5a `Data` directory into the stage. Include the matching runtime
 dependencies from your x64 client distribution, such as `Battle.net.dll`,
 `DivxDecoder.dll`, `msvcr80.dll`, and `Microsoft.VC80.CRT.manifest`, where
-required by that distribution. If you use Northlight features that read the
-world cache, stage the applicable `world-cache` data and Northlight settings
-too. To use an existing realm, copy its `WTF\Config.wtf` and any realm
+required by that distribution. Keep any existing `world-cache` and settings
+in place for the installer. To use an existing realm, copy its `WTF\Config.wtf` and any realm
 configuration required by that client.
 
 With the stage prepared, run these commands from the Northlight checkout.
@@ -123,8 +132,15 @@ New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $engineBin = Join-Path $engine 'bin/Win'
 Copy-Item -LiteralPath (Join-Path $engineBin 'WowClientNorthlight64.exe') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $engineBin 'XvidDecoder.dll') -Destination $stage
-Copy-Item -LiteralPath (Join-Path $nativeOut 'northlight-assets.bin') -Destination $stage
-Copy-Item -LiteralPath (Join-Path $northlight 'client-config/appearance-presets') -Destination $stage -Recurse
+if (Test-Path (Join-Path $nativeOut 'Install.cmd')) {
+    & (Join-Path $nativeOut 'Install.cmd') $stage
+} else {
+    python scripts/install_x64_backend.py --native $nativeOut $stage
+}
+if ($LASTEXITCODE) { throw 'Northlight installation failed.' }
+if (!(Test-Path (Join-Path $stage 'appearance-presets'))) {
+    Copy-Item -LiteralPath (Join-Path $northlight 'client-config/appearance-presets') -Destination $stage -Recurse
+}
 
 $vulkanShaders = Join-Path $stage 'VulkanShaders'
 python scripts/integrations/wowdecomp/build_vulkan_retail_glow.py `
@@ -159,7 +175,7 @@ and relaunch. The GPU and driver must expose an scRGB swapchain format.
    current run. Use `Logs\gx.log` for additional graphics startup detail.
 2. Enter the world. Open **Northlight** and check the reported adapter
    under **Performance** and the output mode under **Renderer & HDR**.
-3. Preview an effect or change **Renderer & HDR → Draw distance (yards)**.
+3. Preview an effect or change **Renderer & HDR в†’ Draw distance (yards)**.
    Use **Revert** to discard a preview or **Save** to keep it. Controls
    that require a missing shader variant or device feature are disabled.
 

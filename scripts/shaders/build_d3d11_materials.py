@@ -15,6 +15,7 @@ sys.path.insert(0,str(fp.REPO/'scripts'))
 from d3d11_shader_catalog import instruction_hash, instructions
 from extract_signatures import fnv1a64, variants
 from world_scene_builder import Assets
+from d3d11_cache_compiler import compile_shader, prepare_headers
 
 
 TERRAIN_SHADOW_FAMILIES = {'terrain2', 'terrain2_pcf', 'terrain3', 'terrain3_pcf'}
@@ -139,9 +140,9 @@ def main():
                     programs[key] = (code,kind,*layer_layout(name, permutation, kind),neutral)
     finally:
         assets.close()
-    source = fp.SRC/'d3d11/d3d11_material_variant.hlsl'
     args.output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        prepare_headers(tmp)
         parallax = (fp.SHADERS/'auto_parallax.hlsl').read_text()
         (Path(tmp)/'d3d11_parallax.hlsl').write_text(
             parallax.replace('sampler2D heightMap', 'Texture2D heightMap,SamplerState heightSampler')
@@ -160,10 +161,9 @@ def main():
             if not variant:
                 return None
             layout, modified = variant
-            def fxc(source, extra):
-                subprocess.run([args.fxc,'/nologo','/O1','/T','ps_5_0','/E','main','/Fo',dxbc,*extra,source],
-                               check=True,stdout=subprocess.DEVNULL)
-            fxc(hlsl,[])
+            def fxc():
+                compile_shader(args.fxc, args.translator, 'ps', hlsl, dxbc)
+            fxc()
             native = instruction_hash(dxbc.read_bytes())
             alpha_only = False
             if args.actor_coverage and kind == 7:
@@ -171,7 +171,7 @@ def main():
                 if sources:
                     def depth_instructions(program):
                         hlsl.write_text(program)
-                        fxc(hlsl, [])
+                        fxc()
                         return instructions(dxbc.read_bytes())
                     # Compare all instruction bytes before admitting the full
                     # original shader ID. Never match by material family alone.
@@ -180,10 +180,10 @@ def main():
             receiver_source = native_receiver_shader(text)
             if receiver_source:
                 hlsl.write_text(receiver_source)
-                fxc(hlsl,[])
+                fxc()
                 receiver = dxbc.read_bytes()
             hlsl.write_text(modified)
-            fxc(hlsl,['/I',source.parent,'/I',tmp])
+            fxc()
             material = dxbc.read_bytes()
             early = b''
             if kind == 7 and 'SV_Coverage' not in modified:
@@ -191,7 +191,7 @@ def main():
                 # Preserve all of the original alpha kills and MRT outputs.
                 entry = 'PSOut main(PSIn IN) {'
                 hlsl.write_text(modified.replace(entry, '[earlydepthstencil]\n' + entry))
-                fxc(hlsl,['/I',source.parent,'/I',tmp])
+                fxc()
                 early = dxbc.read_bytes()
             neutral_material = b''
             neutral_stock = b''
@@ -203,10 +203,10 @@ def main():
                     neutral_variant = material_shader(hlsl.read_text(),count,blend)
                     if not neutral_variant or neutral_variant[0] != layout:
                         raise ValueError(f'Terrain shadow changed material layout for {key:016x}')
-                    fxc(hlsl,[])
+                    fxc()
                     neutral_stock = dxbc.read_bytes()
                     hlsl.write_text(neutral_variant[1])
-                    fxc(hlsl,['/I',source.parent,'/I',tmp])
+                    fxc()
                     neutral_material = dxbc.read_bytes()
             return native,kind,layout,material,neutral_material,neutral_stock,receiver,early,alpha_only
 
@@ -220,8 +220,7 @@ def main():
                 return None
             patched.check_returncode()
             def compile_hlsl():
-                subprocess.run([args.fxc,'/nologo','/O1','/T','vs_5_0','/E','main','/Fo',dxbc,hlsl],
-                               check=True,stdout=subprocess.DEVNULL)
+                compile_shader(args.fxc, args.translator, 'vs', hlsl, dxbc)
                 return dxbc.read_bytes()
             receiver = compile_hlsl()
             subprocess.run([args.translator,binary,hlsl],check=True)
