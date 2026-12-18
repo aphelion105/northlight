@@ -64,7 +64,9 @@ struct Device {
     }
     HRESULT SetPixelShader(IDirect3DPixelShader9* shader){return record({Pixel,id(shader)});}
     HRESULT SetPixelShaderConstantF(UINT first,const float* rows,UINT count){
-        if(first==1)assert(count==1&&rows[0]==144&&rows[1]==1.f/256&&rows[2]==0&&rows[3]==0);
+        // The 12-yard cube uses a 0.1-yard near plane. The receiver needs
+        // the projection scale in w to reconstruct the caster depth.
+        if(first==1)assert(count==1&&rows[0]==144&&rows[1]==1.f/256&&rows[2]==0&&rows[3]==12.f/(12.f-.1f));
         if(count==2)assert(first==0&&rows[3]==256&&rows[4]==1.f/256&&rows[5]==1.f/256);
         return record({PixelRows,first,count});
     }
