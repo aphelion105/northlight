@@ -2,9 +2,17 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) fixes water tiles, stabilizes local lighting and rebuilds the full Northlight cache once. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`0a8fea9c`](https://github.com/aphelion105/northlight/commit/0a8fea9cd24d5ea368a5e218c1407937976ad2a4).
+The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) restores clouds in clear skies, smooths lighting on snow and fixes missing shadows. It includes the water, lighting and one-time cache updates below. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`dcac9129`](https://github.com/aphelion105/northlight/commit/dcac9129e552c98999fb5f8aaf7114d9a8601647).
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Clear skies, baked lighting and shadow stability (2026-12-18)
+
+* Clouds and distant peaks are visible again in clear weather. The clear-air profile now limits how quickly fog thickens over distance. Local fog banks and storm profiles keep their original settings.
+* Fixed a blue patch overhead at the Gates of Ironforge. Missing terrain heights now affect only layers that follow the ground.
+* Fixed triangular changes in brightness across baked surfaces such as the snowy ramp at Ironforge. D3D9, D3D11 and both Vulkan paths now use the same shader functions for the lighting reference, ambient share and fog coverage. [Rendering changes](https://github.com/aphelion105/northlight/pull/95)
+* With Forever skies enabled, the stock Vulkan layer keeps the original moon hidden across frames. [Moon fix](https://github.com/aphelion105/northlight/commit/1707fd02)
+* D3D9 and the Vulkan layer can retain a lamp's shadow slot for up to three seconds after it leaves the screen. The layer also reuses caster data by lamp and keeps distant sun and moon shadows stable as the client rotates frame buffers. [Dalaran shadow fixes](https://github.com/aphelion105/northlight/commit/cfce42f7)
 
 ### Water tiles and distant fog (2026-12-18)
 
@@ -19,7 +27,7 @@ The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/
 * **Hidden surfaces.** D3D9 can skip work on objects confirmed to be hidden from the camera. D3D11 and Vulkan can reject covered pixels earlier in supported passes. Objects outside the view can still cast visible shadows. Frame rate depends on the scene.
 * **x64 upgrades.** D3D11 and Native Vulkan now include their own `Install.cmd`. Run the installer from your edition to update its files and rebuild the shared cache. D3D11 also regenerates materials, SpellFog, liquid geometry and water colours from your MPQs. Native Vulkan installs assets for your matching source-linked client. The stock Vulkan installer continues to refresh an existing managed cache.
 
-[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...0a8fea9cd24d5ea368a5e218c1407937976ad2a4) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
+[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...dcac9129e552c98999fb5f8aaf7114d9a8601647) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
 
 ### Windows HDR, native Direct3D 9 and Vulkan skies (2026-12-17)
 
