@@ -4,7 +4,8 @@
 #include <deque>
 
 namespace NorthlightQaScene {
-enum class State { Disabled, Recording, Requested, Saved };
+enum class State { Disabled, Recording, Requested, Saved, Sealing, Ready, Failed, Unavailable, Limit };
+inline std::atomic<bool> inGame{false};
 inline std::atomic<State> state{State::Disabled};
 
 inline void requestSave() noexcept{
@@ -19,8 +20,9 @@ class History {
 public:
     void clear(){frames_.clear();}
     bool present(unsigned frame,std::uint64_t tick,bool save,unsigned& first,std::uint64_t& duration){
-        // Keep the frame that was on screen fifteen seconds before the mark.
-        while(frames_.size()>1&&tick-frames_[1].tick>=WindowMs)frames_.pop_front();
+        // Keep only completed Presents in the window, including the exact
+        // lower boundary. A slow frame must not pull older draws back in.
+        while(!frames_.empty()&&tick-frames_.front().tick>WindowMs)frames_.pop_front();
         frames_.push_back({frame,tick});
         if(!save)return false;
         first=frames_.front().frame;

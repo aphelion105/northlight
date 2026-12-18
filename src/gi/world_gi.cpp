@@ -210,20 +210,21 @@ bool cropScene(WorldScene& s,Vec3 low,Vec3 high,std::string& error){
     s=std::move(result);return true;
 }
 
-namespace {
-struct Instance {uint64_t uid=0;uint32_t category=0;Vec3 low,high;float matrix[9];Vec3 translation;bool terrain=false,wmo=false;};
-uint64_t lampIdentity(const std::string& key,const Instance& instance,uint32_t localId){
+uint64_t lampIdentity(const std::string& key,uint64_t uid,uint32_t category,uint32_t localId){
     const bool model=localId>=0x800000u&&localId<0x801040u;
-    if(key.size()!=64||!localId||(model?(instance.category!=1&&instance.category!=3):instance.category!=2))return 0;
+    if(key.size()!=64||!localId||(model?(category!=1&&category!=3):category!=2))return 0;
     unsigned char bytes[48]={};auto digit=[](char c)->int{return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};
     for(unsigned i=0;i<32;++i){const int a=digit(key[2*i]),b=digit(key[2*i+1]);if(a<0||b<0)return 0;bytes[i]=static_cast<unsigned char>((a<<4)|b);}
     const uint32_t index=model?(localId<0x801000u?localId-0x800000u:0x80000000u+localId-0x801000u):0x90000000u+(localId-1);
-    for(unsigned i=0;i<8;++i)bytes[32+i]=static_cast<unsigned char>(instance.uid>>(8*i));
-    for(unsigned i=0;i<4;++i){bytes[40+i]=static_cast<unsigned char>(instance.category>>(8*i));bytes[44+i]=static_cast<unsigned char>(index>>(8*i));}
+    for(unsigned i=0;i<8;++i)bytes[32+i]=static_cast<unsigned char>(uid>>(8*i));
+    for(unsigned i=0;i<4;++i){bytes[40+i]=static_cast<unsigned char>(category>>(8*i));bytes[44+i]=static_cast<unsigned char>(index>>(8*i));}
     NorthlightBackendLoader::Sha256 hash;hash.update(bytes,sizeof bytes);const std::string digest=hash.hex();uint64_t value=0;
     for(unsigned i=0;i<8;++i)value|=uint64_t((digit(digest[2*i])<<4)|digit(digest[2*i+1]))<<(8*i);
     return value;
 }
+
+namespace {
+struct Instance {uint64_t uid=0;uint32_t category=0;Vec3 low,high;float matrix[9];Vec3 translation;bool terrain=false,wmo=false;};
 bool boundsOverlap(Vec3 al,Vec3 ah,Vec3 bl,Vec3 bh){return ah.x>=bl.x&&ah.y>=bl.y&&ah.z>=bl.z&&al.x<=bh.x&&al.y<=bh.y&&al.z<=bh.z;}
 Vec3 transform(const float* m,Vec3 v){return {m[0]*v.x+m[1]*v.y+m[2]*v.z,m[3]*v.x+m[4]*v.y+m[5]*v.z,m[6]*v.x+m[7]*v.y+m[8]*v.z};}
 bool normalMatrix(const float* m,float* n){
@@ -319,7 +320,7 @@ bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Ve
             else{WorldMaterial metadata;metadata.albedo=m.albedo;metadata.roomDiffuse=m.roomDiffuse;metadata.alphaCutoff=m.alphaCutoff;metadata.addressU=m.addressU;metadata.addressV=m.addressV;result.materials.push_back(std::move(metadata));}
             result.materials.back().terrain=instance.terrain;result.materials.back().wmo=instance.wmo;textureBytes+=copyTextures?m.texels().size():0;
             auto& ownerMaterial=result.materials.back();ownerMaterial.pointOnly=m.pointOnly;ownerMaterial.lampLocalId=m.lampLocalId;ownerMaterial.lampSourceId=m.lampSourceId;
-            if(modelKey&&m.lampLocalId)ownerMaterial.lampSourceId=lampIdentity(*modelKey,instance,m.lampLocalId);
+            if(modelKey&&m.lampLocalId)ownerMaterial.lampSourceId=lampIdentity(*modelKey,instance.uid,instance.category,m.lampLocalId);
         }
         if(terrainRuns){try{if(terrainRuns->empty()||terrainRuns->back().x!=chunk.first||terrainRuns->back().y!=chunk.second){if(terrainRuns->size()==terrainRuns->capacity()){const auto capacity=std::min<size_t>(4096,std::max<size_t>(16,terrainRuns->capacity()*2));if(terrainRuns->size()>=4096||(admit&&!admit(capacity*sizeof(TerrainRun))))disableRuns();else terrainRuns->reserve(capacity);}if(terrainRuns){TerrainRun run;run.x=chunk.first;run.y=chunk.second;run.first=uint32_t(result.triangles.size()-triangleBase);terrainRuns->push_back(std::move(run));}}if(terrainRuns){auto& run=terrainRuns->back();++run.count;run.hash.word(sourceOrdinal);}}catch(const std::bad_alloc&){disableRuns();}}
         out.material=materialRemap[t.material];result.triangles.push_back(out);
@@ -1412,7 +1413,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                             dest.sharedTexelBytes=pixels.size();
                         }
                         dest.terrain=instance.terrain;dest.wmo=instance.wmo;
-                        dest.lampSourceId=m.lampLocalId?lampIdentity(group.first,instance,m.lampLocalId):scene.materials[t.material].lampSourceId;
+                        dest.lampSourceId=m.lampLocalId?lampIdentity(group.first,instance.uid,instance.category,m.lampLocalId):scene.materials[t.material].lampSourceId;
                         remap[original]=uint32_t(next.materials.size());texelRemap[original]=identical==UINT32_MAX?remap[original]:identical;
                         next.materials.push_back(std::move(dest));textureBytes+=bytes;
                     }

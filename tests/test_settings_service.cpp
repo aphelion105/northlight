@@ -335,7 +335,7 @@ int main(int argc,char** argv){
             });
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
-                expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&
+                expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&expected.key!="QaSceneCapture"&&
                 expected.key!="SkyClouds"&&expected.key!="SkyCloudCoverage"&&expected.key!="HDRColorSpace";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);
@@ -540,6 +540,7 @@ int main(int argc,char** argv){
      assert(!service.status().restartRequired);
      auto find=[&](const std::shared_ptr<const Snapshot>& s,const char* key){for(const auto& f:s->fields)if(f.key==key)return f;assert(false);return Field{};};
      assert(find(snap,"Weather").apply==ApplyMode::FrameBoundary&&find(snap,"CommandStream").apply==ApplyMode::Restart&&find(snap,"EquipmentLights").apply==ApplyMode::FrameBoundary&&find(snap,"AOMethod").apply==ApplyMode::FrameBoundary);
+     assert(find(snap,"QaSceneCapture").apply==ApplyMode::Restart&&find(snap,"QaSceneCapture").saved=="0");
      // preview: no file writes; "R" and unknown ids are ignored; the latest draft wins
      const auto distance=find(snap,NativeFarClipOverride);
      assert(distance.kind=="slider"&&distance.apply==ApplyMode::FrameBoundary&&distance.saved=="0"&&distance.active=="0"&&distance.available);

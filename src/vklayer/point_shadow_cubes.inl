@@ -236,12 +236,13 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         for(const auto& item:work){
             const auto& light=lamps.sources[picks[item.slot].index];
             const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);
-            const float sphere[4]={light.attenuationEnd*light.attenuationEnd,1.f/PointShadowCubes::Size,inner>0&&inner<light.attenuationEnd?inner*inner:0.f,0.f};
+            const float sphere[4]={light.attenuationEnd*light.attenuationEnd,1.f/PointShadowCubes::Size,
+                inner>0&&inner<light.attenuationEnd?inner*inner:0.f,NorthlightPointShadow::cubeDepthScale(light.attenuationEnd)};
             const float material[4]={1.f,1.f,1.f,-1.f};   // opaque: no alpha test
             for(unsigned face=0;face<PointShadowCubes::Faces;++face){
                 if(!(item.faces&(1u<<face)))continue;
                 float matrix[16];
-                if(!NorthlightPointShadow::faceMatrix(light.position,.1f,light.attenuationEnd,face,matrix,PointShadowCubes::Size))continue;
+                if(!NorthlightPointShadow::faceMatrix(light.position,NorthlightPointShadow::CubeNear,light.attenuationEnd,face,matrix,PointShadowCubes::Size))continue;
                 const VkDeviceSize at=VkDeviceSize(item.slot*PointShadowCubes::Faces+face)*PointCubeRecord;
                 dev->CmdUpdateBuffer(cb,c.constants,at,64,matrix);
                 float pixel[8];std::memcpy(pixel,material,16);std::memcpy(pixel+4,sphere,16);
@@ -304,7 +305,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         rows[7][0]=light.position[0];rows[7][1]=light.position[1];rows[7][2]=light.position[2];
         rows[7][3]=1.f/std::max(light.attenuationEnd-start,.05f);
         rows[8][0]=colour[0];rows[8][1]=colour[1];rows[8][2]=colour[2];rows[8][3]=light.attenuationEnd;
-        rows[9][0]=.1f;rows[9][1]=light.attenuationEnd;rows[9][2]=1.f/PointShadowCubes::Size;rows[9][3]=1.f;
+        rows[9][0]=NorthlightPointShadow::CubeNear;rows[9][1]=light.attenuationEnd;rows[9][2]=1.f/PointShadowCubes::Size;rows[9][3]=1.f;
         rows[10][0]=gain;rows[10][1]=sunlitCut;rows[10][2]=lighting.rows[20][2];rows[10][3]=0.f;
         rows[11][0]=state.lightDirection[0];rows[11][1]=state.lightDirection[1];rows[11][2]=state.lightDirection[2];
         // The cube is drawn about this light's position (no motion of a cached cube): zero offset.

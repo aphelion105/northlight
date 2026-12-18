@@ -5,6 +5,7 @@
 #include "backend_loader.h"
 #include "client_code_observation.h"
 #include "world_context.h"
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -15,6 +16,25 @@ class Session {
     HMODULE module_=nullptr;
     Marker marker_=nullptr;
     NorthlightStream::NativeSnapshotCapture capture_;
+    // Live-only. The producer owns the deque until the outer Present seals
+    // it. The exporter then drives the normal archive writer off-thread.
+    struct Packet {
+        std::vector<unsigned char> bytes;
+        std::uintptr_t device;
+        std::uint64_t frame;
+        std::uint32_t epoch,thread;
+    };
+    struct Window {
+        std::deque<Packet> packets;
+        std::vector<unsigned char> scratch;
+        std::unique_ptr<NorthlightStream::GameSnapshot> decoded;
+        std::size_t bytes=0;
+        std::uint64_t first=0,drawOffset=0;
+        wchar_t* text=nullptr;
+        unsigned length=0;
+        bool sealed=false,failed=false,started=false;
+    };
+    std::unique_ptr<Window> live_;
     using Code=NorthlightStream::ClientCodeObservation::Capture;
     Code code_;
     NorthlightStream::ClientImage::View clientView_;
@@ -62,8 +82,9 @@ class Session {
         const bool ok=size<=MAXDWORD&&WriteFile(file,bytes,DWORD(size),&written,nullptr)&&written==size;
         return CloseHandle(file)!=FALSE&&ok;
     }
-    void saveCodeProof() noexcept {
-        if(!observing_||directory_.empty())return;
+    bool saveCodeProof() noexcept {
+        if(!observing_||directory_.empty())return false;
+        observing_=false;
         try{
             namespace C=NorthlightStream::ClientCodeObservation;
             std::array<unsigned char,C::MaxEncodedBytes> bytes{};std::size_t size=0;C::Error error;
@@ -75,8 +96,8 @@ class Session {
                 ",\"prefix_calls\":0,\"policy\":\"strict-per-read\",\"bytes\":"+std::to_string(complete?size:0)+
                 ",\"sha256\":\""+hash+"\",\"fps_eligible\":false}\n";
             const auto pending=directory_/L"client-code-status.pending",final=directory_/L"client-code-status.json";
-            if(writeNew(pending,status.data(),status.size()))(void)MoveFileW(pending.c_str(),final.c_str());
-        }catch(...){} // Missing/failed final status is refused by the plan compiler.
+            return writeNew(pending,status.data(),status.size())&&MoveFileW(pending.c_str(),final.c_str())&&complete;
+        }catch(...){return false;}
     }
     static bool environment(const wchar_t* name,std::wstring& value){
         wchar_t text[4096];const DWORD n=GetEnvironmentVariableW(name,text,4096);
@@ -105,6 +126,11 @@ class Session {
     static bool forward(void* opaque,const wchar_t* text,unsigned length)noexcept {
         auto* self=static_cast<Session*>(opaque);
         if(!self||!self->marker_||!text||!length||length>=NorthlightStream::NativeSnapshotCapture::MarkerChars||text[length])return false;
+        if(self->live_){
+            auto& w=*self->live_;
+            if(!w.text)return false;
+            std::copy_n(text,length+1,w.text);w.length=length;return true;
+        }
         self->marker_(0x4e4c0001,text);return true; // Forwarding alone does not prove trace recording.
     }
     bool identity(const std::filesystem::path& directory,const std::string& id,HMODULE self,const std::wstring& trace,const std::wstring& downstream){
@@ -129,17 +155,74 @@ public:
     ~Session(){stopObserving();capture_.finish();saveCodeProof();if(clientFile_!=INVALID_HANDLE_VALUE)CloseHandle(clientFile_);if(module_)FreeLibrary(module_);}
     Session()=default;Session(const Session&)=delete;Session& operator=(const Session&)=delete;
     void* sink(){return &capture_;}
-    static std::shared_ptr<Session> fromEnvironment(HMODULE self,const char*& reason){
+    bool rolling()const{return bool(live_);}
+    static void collect(void* owner,const NorthlightStream::GameSnapshot& s,std::uintptr_t device,std::uint64_t frame,std::uint32_t epoch,std::uint32_t thread) noexcept {
+        auto& self=*static_cast<Session*>(owner);
+        auto& w=*self.live_;
+        if(w.sealed||w.failed)return;
+        try{
+            namespace A=NorthlightStream::SnapshotArchive;
+            size_t size=0;A::Error error;
+            if(!A::encode(s,w.scratch.data(),w.scratch.size(),size,error)||
+               w.bytes+size>(128u<<20)||w.packets.size()>=NorthlightStream::SnapshotCaptureSink::MaxRecords){w.failed=true;return;}
+            w.packets.push_back({{w.scratch.begin(),w.scratch.begin()+size},device,frame,epoch,thread});
+            w.bytes+=size;
+            self.marker_(0x4e4c0001,L"NLROLL2");
+        }catch(...){w.failed=true;}
+    }
+    bool advance(unsigned first,bool seal){
+        auto& w=*live_;
+        while(!w.packets.empty()&&w.packets.front().frame<first){
+            w.bytes-=w.packets.front().bytes.size();w.packets.pop_front();
+        }
+        if(seal){w.sealed=true;w.first=first;stopObserving();}
+        return !w.failed;
+    }
+    int exportPacket(unsigned frame,unsigned draw,wchar_t* text){
+        namespace A=NorthlightStream::SnapshotArchive;
+        using Capture=NorthlightStream::NativeSnapshotCapture;
+        auto& w=*live_;
+        if(!w.sealed||w.packets.empty()||!draw||!text)return 0;
+        auto& p=w.packets.front();A::Error error;
+        if(!w.decoded)w.decoded=std::make_unique<NorthlightStream::GameSnapshot>();
+        auto& s=*w.decoded;
+        if(p.frame!=w.first+frame||!A::decode(p.bytes.data(),p.bytes.size(),s,error)||s.triggerDraw<draw)return 0;
+        if(!w.started){w.drawOffset=s.triggerDraw-draw;w.started=true;}
+        if(s.triggerDraw-draw!=w.drawOffset)return 0;
+        s.triggerDraw=draw;
+        // Throttle only the exporter. Never block a Draw or Present on IO.
+        for(;;){
+            const auto stats=capture_.status().sink;
+            if(stats.failures)return 0;
+            if(stats.accepted-stats.retired<NorthlightStream::SnapshotCaptureSink::Slots-1)break;
+            Sleep(1);
+        }
+        w.text=text;w.length=0;
+        Capture::completed(&capture_,s,p.device,frame,p.epoch,p.thread);
+        Capture::observed(&capture_,s,p.device,frame,p.epoch,p.thread);
+        w.text=nullptr;w.packets.pop_front();return int(w.length);
+    }
+    // Called by the outer wrapper on the producer, after Present has returned.
+    // The disabled sink ignores future callbacks. The device retains its lifetime.
+    bool seal() noexcept {
+        stopObserving();
+        const bool drained=capture_.finish();
+        return saveCodeProof()&&drained&&(!live_||live_->packets.empty());
+    }
+    static std::shared_ptr<Session> fromEnvironment(HMODULE self,const char*& reason,HMODULE helper=nullptr,const std::filesystem::path& run={}){
         reason=nullptr;
         // Probe without constructing a string: the normal path remains empty.
-        if(!requested())return {};
+        if(!helper&&!requested())return {};
         reason="invalid-explicit-environment";
         try{
             std::wstring root,trace,downstream;
-            if(!environment(L"NORTHLIGHT_NATIVE_CAPTURE_ROOT",root)||!environment(L"TRACE_FILE",trace)||
-               !environment(L"APITRACE_FORCE_MODULE_PATH",downstream)||!absolute(root)||!absolute(trace)||!absolute(downstream)||
+            if(helper){
+                root=(run/L"snapshots").wstring();trace=(run/L"wow.trace").wstring();downstream=run.parent_path().parent_path().wstring();
+            }else if(!environment(L"NORTHLIGHT_NATIVE_CAPTURE_ROOT",root)||!environment(L"TRACE_FILE",trace)||
+                     !environment(L"APITRACE_FORCE_MODULE_PATH",downstream))return {};
+            if(!absolute(root)||!absolute(trace)||!absolute(downstream)||
                !std::filesystem::is_directory(root)||!std::filesystem::is_directory(downstream))return {};
-            const HMODULE outer=GetModuleHandleW(L"d3d9.dll");
+            const HMODULE outer=helper?helper:GetModuleHandleW(L"d3d9.dll");
             if(!outer||outer==self){reason="outer-tracer-module-required";return {};}
             const auto procedure=GetProcAddress(outer,"D3DPERF_SetMarker");
             if(!procedure){reason="outer-marker-export-required";return {};}
@@ -156,6 +239,10 @@ public:
             NorthlightStream::SnapshotCaptureSink::Limits limits;
             limits.bytes-=3*65536; // Owner metadata, bounded code proof and status share the existing cap.
             if(!session->capture_.open(directory,id,&Session::forward,session.get(),limits)){reason="snapshot-writer-open-failed";return {};}
+            if(helper){
+                session->live_=std::make_unique<Window>();
+                session->live_->scratch.resize(NorthlightStream::SnapshotArchive::MaxBytes);
+            }
             session->directory_=directory;session->id_=id;
             if(!session->identity(directory,id,self,trace,downstream)){reason="capture-identity-write-failed";return {};}
             if(!session->startObserving()){reason="client-code-observer-prefix-or-owner";return {};}

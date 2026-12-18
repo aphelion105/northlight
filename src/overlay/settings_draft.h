@@ -160,6 +160,7 @@ inline std::vector<std::string> dependencies(const Field& f){
         {"RainRivulets",{"Weather","RainLens"}},{"SnowFrost",{"Weather"}},{"SnowFrostStrength",{"Weather","SnowFrost"}},
         {"WeatherWindDirection",{"Weather"}},{"WeatherWindStrength",{"Weather"}},{"WeatherCameraMotion",{"Weather"}},
         {"SandLens",{"Weather"}},{"SandLensStrength",{"Weather","SandLens"}},{"SandLensSize",{"Weather","SandLens"}},
+        {"QaSceneCapture",{"CommandStream"}},
         {"ShadowFateDiagnostics",{"Diagnostics","ActorShadows"}},{"DiagReplayProbe",{"Diagnostics","RenderProfile","ActorShadows"}},
         {"SpellLayerClasses",{"SpellLayer"}},{"SpellTrace",{"SpellLayer","Diagnostics"}},{"SpellFog",{"SpellLayer"}},{"NameMaskDebug",{"NameMask"}},
         {"StreamFramesAhead",{"CommandStream"}},{"StreamFrameSkip",{"CommandStream"}},{"StreamOcclusionLocal",{"CommandStream"}},

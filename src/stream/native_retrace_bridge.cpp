@@ -131,7 +131,7 @@ struct ExposedTexture {std::uint32_t key;unsigned generation;};
 struct Original {const char* name=nullptr;retrace::Callback callback=nullptr;};
 struct State {
     bool active=false,selected=false,installed=false,created=false,released=false,complete=false,markerPending=false;
-    bool factoryStarted=false,lastStatusValid=false;
+    bool factoryStarted=false,lastStatusValid=false,sealed=false;
     bool probeFactoryUsed=false;
     std::uint32_t probeFactory=0;
     unsigned probeIdentity=0;
@@ -370,7 +370,15 @@ void dispatch(trace::Call& c){
     if(!original)reject("callback-identity",&c);
     if(!s.active){original(c);return;}
     const auto createdTexture=s.lastTextureCreated;s.lastTextureCreated=0;
-    if(s.complete||c.thread_id!=s.h32(Header::TraceThread)||(s.owner&&s.owner!=GetCurrentThreadId())||(c.flags&trace::CALL_FLAG_INCOMPLETE)||std::strstr(c.name(),"9Ex"))reject("call-owner-or-domain",&c);
+    if(s.complete||s.sealed||c.thread_id!=s.h32(Header::TraceThread)||(s.owner&&s.owner!=GetCurrentThreadId())||(c.flags&trace::CALL_FLAG_INCOMPLETE)||std::strstr(c.name(),"9Ex"))reject("call-owner-or-domain",&c);
+    // The plan authenticates a balanced, device-free Windows caps query.
+    // No object from that factory survives into the renderer's lifetime.
+    if((s.h32(Header::Flags)&SealedPresent)&&s.h64(Header::FactoryCall)==5&&c.no<5){
+        static const char* const probe[]={"Direct3DCreate9","IDirect3D9::QueryInterface","IDirect3D9::Release",
+                                         "IDirect3D9::GetDeviceCaps","IDirect3D9::Release"};
+        if(std::strcmp(c.name(),probe[c.no]))reject("qa-caps-prefix",&c);
+        return;
+    }
     const char* name=c.name();const bool first=!std::strcmp(name,"Direct3DCreate9");
     const bool create=!std::strcmp(name,"IDirect3D9::CreateDevice");const unsigned draw=drawApi(name);
     const bool present=!std::strcmp(name,"IDirect3DDevice9::Present")||!std::strcmp(name,"IDirect3DSwapChain9::Present");
@@ -414,7 +422,15 @@ void dispatch(trace::Call& c){
     if(first)observeObject(c,c.ret,Kind::Factory,0,true);
     if(create){observeObject(c,output(c,6),Kind::Device,0,true);s.created=true;}
     if(draw){const auto* r=s.record();if(r&&u64(r+Record::Draw)==s.draws){s.markerPending=false;++s.next;}checkStatus(c,s.next?s.next:1);}
-    if(present)++s.presents;
+    if(present){
+        ++s.presents;
+        if((s.h32(Header::Flags)&SealedPresent)&&c.no==s.h64(Header::FinalRelease)){
+            if(std::strcmp(name,"IDirect3DDevice9::Present")||s.markerPending||s.next!=s.count||
+               s.presents!=s.h64(Header::Presents))reject("invalid-qa-boundary",&c);
+            checkStatus(c,s.next);
+            s.sealed=true;
+        }
+    }
     if(reset){++s.resets;for(auto& entry:s.objects)entry.second.issued=false;}
     if(receiver&&!std::strcmp(name,"IDirect3DQuery9::Issue")){
         if(!successful(c)||receiver->kind!=Kind::Query)reject("query-issue",&c);const auto flags=scalar(c,1);
@@ -425,7 +441,7 @@ void dispatch(trace::Call& c){
     if(receiver&&method&&!std::strcmp(method+2,"Release")&&returned(c)==0){
         const auto canonical=retireObject(*receiver);
         if(s.probeFactory&&canonical==s.probeFactory)s.probeFactory=0;
-        if(canonical==s.h64(Header::Device)){if(c.no!=s.h64(Header::FinalRelease))reject("device-release-call",&c);s.released=true;checkStatus(c,s.next);}
+        if(canonical==s.h64(Header::Device)){if((s.h32(Header::Flags)&SealedPresent)||c.no!=s.h64(Header::FinalRelease))reject("device-release-call",&c);s.released=true;checkStatus(c,s.next);}
     }
 }
 }
@@ -440,7 +456,8 @@ bool sourceTrace(const char* source,bool filteredOrRepeated){
     s.plan.reset(new(std::nothrow) unsigned char[std::size_t(s.planBytes)]);if(!s.plan||!readAll(s.planFile,s.plan.get(),std::size_t(s.planBytes)))return refused("plan-read");
     const auto* h=s.plan.get();if(std::memcmp(h,"NLJOIN1\0",8)||u32(h+8)!=Version||u32(h+12)!=HeaderBytes||u64(h+Header::Total)!=s.planBytes)return refused("plan-header");
     const auto flags=u32(h+Header::Flags);
-    if(!(flags&AboveNorthlight)||(flags&~(AboveNorthlight|AliasesRequired|AuthoredTransport|CodeProofRequired)))return refused("capture-layer-or-required-aliases");
+    if(!(flags&AboveNorthlight)||(flags&~(AboveNorthlight|AliasesRequired|AuthoredTransport|CodeProofRequired|SealedPresent)))return refused("capture-layer-or-required-aliases");
+    if((flags&SealedPresent)&&(flags&AuthoredTransport))return refused("authored-qa-boundary");
     if(flags&AuthoredTransport){wchar_t allowed[3]{};if(GetEnvironmentVariableW(L"NORTHLIGHT_RETRACE_ALLOW_AUTHORED",allowed,3)!=1||allowed[0]!=L'1')return refused("authored-not-allowed");}
     else if(!(flags&CodeProofRequired))return refused("client-code-proof-required");
     s.count=u32(h+Header::Records);s.peBytes=u32(h+Header::PeBytes);const auto sessionBytes=u32(h+Header::SessionBytes),dllBytes=u32(h+Header::DllPathBytes),traceBytes=u32(h+Header::TracePathBytes);
@@ -490,7 +507,7 @@ void install(retrace::Retracer& retracer){
 }
 void finish(){
     auto& s=state();if(!s.active)return;
-    if(s.complete||!s.factoryStarted||!s.created||!s.released||!s.lastStatusValid||s.markerPending||s.next!=s.count||s.draws!=s.h64(Header::Draws)||s.presents!=s.h64(Header::Presents)||s.resets!=s.h64(Header::Resets))reject("incomplete-transport");
+    if(s.complete||!s.factoryStarted||!s.created||!(s.h32(Header::Flags)&SealedPresent?s.sealed:s.released)||!s.lastStatusValid||s.markerPending||s.next!=s.count||s.draws!=s.h64(Header::Draws)||s.presents!=s.h64(Header::Presents)||s.resets!=s.h64(Header::Resets))reject("incomplete-transport");
     if(!hashFile(s.traceFile,s.plan.get()+Header::TraceHash)||!hashFile(s.dllFile,s.plan.get()+Header::DllHash))reject("input-drift");
     s.complete=true;std::fprintf(stderr,"NORTHLIGHT_NATIVE_BRIDGE PASS records=%u draws=%llu presents=%llu resets=%llu queryCalls=%llu queryPolls=%llu queryEarlyReady=%llu authored_transport=%u fps_eligible=0 aliases_complete=0 full_scene_ready=0\n",s.next,(unsigned long long)s.draws,(unsigned long long)s.presents,(unsigned long long)s.resets,(unsigned long long)s.queryCalls,(unsigned long long)s.queryPolls,(unsigned long long)s.queryEarlyReady,unsigned(bool(s.h32(Header::Flags)&AuthoredTransport)));
 }

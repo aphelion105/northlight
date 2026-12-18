@@ -187,7 +187,7 @@ class StaticShadows {
 
     unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[7][4],
                     ID3D11PixelShader *alphaShader,ID3D11PixelShader *solidShader,
-                    const std::vector<uint8_t> *masks=nullptr,unsigned face=0) {
+                    const std::vector<uint8_t> *masks=nullptr,unsigned face=0,uint64_t source=0) {
         UINT stride=sizeof(StaticShadow::Vertex),offset=0;
         unsigned submitted=0;
         for (const auto &group:snapshot.placementGroups) {
@@ -205,7 +205,10 @@ class StaticShadows {
                 for (int j=0;j<3;++j) std::memcpy(values[4+j],placement.matrix+3*j,12);
                 values[4][3]=placement.translation.x; values[5][3]=placement.translation.y; values[6][3]=placement.translation.z;
                 ctx->UpdateSubresource(transform.Get(),0,nullptr,values,0,0);
+                const auto owners=source?snapshot.lampOwners.find(index):snapshot.lampOwners.end();
                 for (const auto &batch:model.batches) {
+                    if (owners!=snapshot.lampOwners.end() &&
+                        NorthlightPointShadow::ownEmitter(source,owners->second[batch.material])) continue;
                     const auto &m=mesh.materials[batch.material];
                     if (!m.alpha && m.cutoff>1) continue;
                     if (m.alpha) {
@@ -295,8 +298,8 @@ public:
                     std::memcpy(values,matrices[face],sizeof matrices[face]);
                     ctx->OMSetRenderTargets(0,nullptr,slot.faces[face].Get());
                     ctx->ClearDepthStencilView(slot.faces[face].Get(),D3D11_CLEAR_DEPTH,1,0);
-                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,&pointMasks,face);
-                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,&transmissionMasks,face);
+                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,&pointMasks,face,light.sourceId);
+                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,&transmissionMasks,face,light.sourceId);
                     if (face==5) {
                         slot.valid=true; slot.light=light; slot.revision=snapshot.geometryRevision; slot.transmissionRevision=filterRevision;
                     }

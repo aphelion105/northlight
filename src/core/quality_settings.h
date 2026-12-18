@@ -42,7 +42,7 @@ struct Settings {
     // 0.3.141: shadow fate tracker (diagnostic log only; never changes the image).
     // Diagnostics=0: periodic logs, diagnostic counters and pure measurement off
     // (diagnostics_switch.h); it also forces the fate tracker off.
-    unsigned shadowFateDiagnostics=0,diagnostics=0;
+    unsigned shadowFateDiagnostics=0,diagnostics=0,qaSceneCapture=0;
     // 0.3.149 render-thread instrumentation (render_thread_probe.h), never a rendering decision.
     // RenderProfile=1 (needs Diagnostics=1): profiler sampler, per-frame times, replay loop split,
     // call counts. DiagReplayProbe=1 (needs RenderProfile): the sun near replays issued again into
@@ -168,7 +168,7 @@ struct Settings {
     unsigned autoNormalFilter=1;
     unsigned coldLampBounds=0;
     unsigned modelNormalSampleGrid=0;
-    char origin[138]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
+    char origin[139]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -318,6 +318,7 @@ inline const Key Keys[]={
     {"ShadowRefreshCpuMs",&Settings::shadowRefreshCpuMs,0,20,{3,3,2}},
     {"ColdLampBounds",&Settings::coldLampBounds,0,1,{0,0,0}},
     {"ModelNormalSampleGrid",&Settings::modelNormalSampleGrid,0,1,{0,0,0}},
+    {"QaSceneCapture",&Settings::qaSceneCapture,0,1,{0,0,0}},
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.

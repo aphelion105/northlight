@@ -49,7 +49,8 @@ void prepareUpload(Model& model,const std::vector<NorthlightGI::WorldMaterial>* 
         // bounded upload instead of retaining a second four-byte texel array.
         model.bytes-=material.texelCapacity();std::vector<uint8_t>().swap(material.rgba);material.sharedTexels.reset();material.sharedTexelBytes=0;
         model.bytes+=alpha->capacity();model.uploadAlpha.push_back(std::move(alpha));
-        NorthlightGI::WorldMaterial mat;mat.alphaCutoff=material.alphaCutoff;mat.addressU=material.addressU;mat.addressV=material.addressV;compact->materials.push_back(std::move(mat));
+        NorthlightGI::WorldMaterial mat;mat.alphaCutoff=material.alphaCutoff;mat.addressU=material.addressU;mat.addressV=material.addressV;
+        mat.lampLocalId=material.lampLocalId;compact->materials.push_back(std::move(mat));
     }
     compact->bytes=sizeof(Model)+compact->batches.capacity()*sizeof(Batch)+compact->materials.capacity()*sizeof(NorthlightGI::WorldMaterial);
     model.bytes+=model.uploadAlpha.capacity()*sizeof(model.uploadAlpha[0])+compact->bytes;
@@ -183,6 +184,7 @@ static bool packModelImpl(const NorthlightGI::WorldScene& scene,NorthlightGI::Wo
         else {model.materials.resize(scene.materials.size());for(size_t i=0;i<scene.materials.size();++i){const auto& source=scene.materials[i];auto& m=model.materials[i];
             if(source.width>4096||source.height>4096||uint64_t(source.width)*source.height*4!=source.texels().size()||((source.width==0)!=(source.height==0))||!std::isfinite(source.alphaCutoff)||source.alphaCutoff<0||source.alphaCutoff>1){error="Invalid shared model material";return false;}
             m.albedo=source.albedo;m.width=source.width;m.height=source.height;m.alphaCutoff=source.alphaCutoff;m.addressU=source.addressU;m.addressV=source.addressV;m.terrain=source.terrain;m.wmo=source.wmo;
+            m.lampLocalId=source.lampLocalId;
             bool opaque=true;for(size_t p=3;p<source.texels().size();p+=4)if(source.texels()[p]!=255){opaque=false;break;}if(opaque)m.width=m.height=0;
         }}
         uint64_t revision=hashBytes(HashSeed,model.vertices.data(),model.vertices.size()*sizeof(Vertex));
@@ -191,6 +193,7 @@ static bool packModelImpl(const NorthlightGI::WorldScene& scene,NorthlightGI::Wo
         for(size_t materialIndex=0;materialIndex<model.materials.size();++materialIndex){auto& material=model.materials[materialIndex];const auto& rgba=owned?material.texels():scene.materials[materialIndex].texels();uint64_t h=HashSeed;h=hashBytes(h,&material.width,sizeof(material.width));h=hashBytes(h,&material.height,sizeof(material.height));h=hashBytes(h,&material.alphaCutoff,sizeof(material.alphaCutoff));h=hashBytes(h,&material.addressU,sizeof(material.addressU));h=hashBytes(h,&material.addressV,sizeof(material.addressV));
             // Only alpha participates in a shadow texture's shared identity.
             if(owned||(material.width&&material.height))for(size_t i=3;i<rgba.size();i+=4)h=hashBytes(h,&rgba[i],1);
+            if(material.lampLocalId)revision=hashBytes(revision,&material.lampLocalId,sizeof material.lampLocalId);
             model.materialKeys.push_back(h);revision=hashBytes(revision,&h,sizeof h);model.bytes+=material.texelCapacity();}
         // Material assignments also define content identity, not just triangles.
         for(const auto& b:model.batches){revision=hashBytes(revision,&b.firstIndex,4);revision=hashBytes(revision,&b.indexCount,4);revision=hashBytes(revision,&b.material,4);}
@@ -244,7 +247,9 @@ bool loadCompact(const std::string& path,const std::string& key,size_t cap,Model
     for(auto& material:model.materials)discardOpaqueTexture(material);
     uint64_t revision=hashBytes(HashSeed,model.vertices.data(),model.vertices.size()*sizeof(Vertex));revision=hashBytes(revision,model.indices.data(),model.indices.size()*sizeof(uint32_t));
     model.bytes=model.vertices.capacity()*sizeof(Vertex)+model.indices.capacity()*sizeof(uint32_t)+model.batches.capacity()*sizeof(Batch)+model.materials.capacity()*sizeof(NorthlightGI::WorldMaterial);
-    for(const auto& m:model.materials){uint64_t h=HashSeed;h=hashBytes(h,&m.width,4);h=hashBytes(h,&m.height,4);h=hashBytes(h,&m.alphaCutoff,4);h=hashBytes(h,&m.addressU,4);h=hashBytes(h,&m.addressV,4);for(size_t i=3;i<m.texels().size();i+=4)h=hashBytes(h,&m.texels()[i],1);model.materialKeys.push_back(h);revision=hashBytes(revision,&h,sizeof h);model.bytes+=m.texelCapacity();}
+    for(const auto& m:model.materials){uint64_t h=HashSeed;h=hashBytes(h,&m.width,4);h=hashBytes(h,&m.height,4);h=hashBytes(h,&m.alphaCutoff,4);h=hashBytes(h,&m.addressU,4);h=hashBytes(h,&m.addressV,4);for(size_t i=3;i<m.texels().size();i+=4)h=hashBytes(h,&m.texels()[i],1);
+        if(m.lampLocalId)revision=hashBytes(revision,&m.lampLocalId,sizeof m.lampLocalId);
+        model.materialKeys.push_back(h);revision=hashBytes(revision,&h,sizeof h);model.bytes+=m.texelCapacity();}
     for(const auto& b:model.batches){revision=hashBytes(revision,&b.firstIndex,4);revision=hashBytes(revision,&b.indexCount,4);revision=hashBytes(revision,&b.material,4);}model.contentRevision=revision;prepareUpload(model);return true;
 }
 }
@@ -309,7 +314,17 @@ struct Streamer::State {
         auto next=std::make_shared<Snapshot>();next->mapGeneration=gen;next->revision=++revision;next->map=r.map;
         if(r.recordCoverage)for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i])next->coverage[i]=NorthlightGI::normalized(r.directions[i]);
         for(const auto& p:selectedPlacements){auto found=models.find(p.modelKey);if(found==models.end())continue;next->placements.push_back(p);next->models.emplace(p.modelKey,found->second.model);}
-        for(size_t i=0;i<next->placements.size();++i)next->placementGroups[next->placements[i].modelKey].push_back(i);next->preparedIdentity=next.get();next->retirementBytes=next->placements.capacity()*sizeof(Placement);for(const auto& kv:next->models)next->retirementBytes+=kv.second->bytes;
+        for(size_t i=0;i<next->placements.size();++i){
+            const auto& p=next->placements[i];
+            next->placementGroups[p.modelKey].push_back(i);
+            const auto& materials=next->models.at(p.modelKey)->materials;
+            for(size_t j=0;j<materials.size();++j)if(materials[j].lampLocalId){
+                auto& owners=next->lampOwners[i];
+                if(owners.empty())owners.resize(materials.size());
+                owners[j]=NorthlightGI::lampIdentity(p.modelKey,p.uid,p.category,materials[j].lampLocalId);
+            }
+        }
+        next->preparedIdentity=next.get();next->retirementBytes=next->placements.capacity()*sizeof(Placement);for(const auto& kv:next->models)next->retirementBytes+=kv.second->bytes;
         stats.metadataBytes=metadataSize()+indexSize();stats.metadataPeak=std::max(stats.metadataPeak,stats.metadataBytes);stats.cpuBytes=residentBytes;stats.cpuPeak=std::max(stats.cpuPeak,stats.cpuBytes);stats.tiles=uint32_t(tiles.size());stats.cells=uint32_t(cells.size());stats.placements=uint32_t(next->placements.size());stats.models=uint32_t(next->models.size());stats.complete=complete;stats.latencyMs=ms(start);++stats.publications;next->stats=stats;
         // Only this worker publishes. Readers may clear published on a map
         // change, which also changes generation. Keep their shared mutex out of

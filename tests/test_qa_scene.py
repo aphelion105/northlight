@@ -3,12 +3,15 @@
 """Check the QA scene mark and relocatable archive inputs."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from collections import deque
+import hashlib
+import struct
 from io import BytesIO
 from zipfile import ZipFile
 import northlight_paths as fp
 
 sys.path.insert(0, str(fp.SCRIPTS))
 from run_northrend_baseline import LOG, qa_archive, qa_selection
+from qa_live_scene import cache_inputs, check_window
 from qa_d3d9_replay import dxvk_runtime, trace_window
 from qa_api_replay import present_window
 from qa_vulkan import BLOCK_HEADER, FILE_HEADER, FRAME_MARKER, frame_markers, recent_samples
@@ -44,6 +47,46 @@ with ZipFile(archive) as package:
                                      'validation.json', 'wow.trace', LOG, 'capture-wrapper.dll',
                                      'snapshots/capture-123/capture.journal.jsonl'}
     assert package.testzip() is None
+
+# A long session must export only the last window with local ordinals.
+seal = dict(window_ms=15000, source_first=99000, source_last=100799, duration_ms=14992)
+selected = dict(first_present=0, last_present=1799, duration_ms=14992)
+packets = [dict(frame=0), dict(frame=1799)]
+check_window(seal, selected, packets)
+for bad, interval, rows in (
+        (dict(seal, duration_ms=15001), dict(selected, duration_ms=15001), packets),
+        (dict(seal, source_first=0), selected, packets),
+        (seal, dict(selected, first_present=1), packets),
+        (seal, selected, packets + [dict(frame=1800)])):
+    try:
+        check_window(bad, interval, rows)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Invalid rolling window was accepted')
+
+# A live replay needs the same placed lamps and blockers as the captured map.
+def world_packet(name, version=4):
+    header = bytearray(40)
+    struct.pack_into('<I', header, 8, version)
+    struct.pack_into('<II', header, 24, 2, 13)
+    return bytes(header) + bytes(2 * 16 + 13 + 16) + name.ljust(64, b'\0')
+
+
+model = b'X' * 32
+tile = b'FGS3' + bytes(8) + model + bytes(84)
+inputs = {'lights/Azeroth.fgl': b'lamps', 'Azeroth/32_32.fg3': tile,
+          f'models/{model.hex()}.fgs': b'fixture',
+          'lights/point-transmission/Azeroth/32_32.fg3': tile,
+          f'lights/point-transmission/models/{model.hex()}.fgs': b'glass'}
+for name, data in {**inputs, 'lights/Other.fgl': b'unrelated'}.items():
+    path = client / 'world-cache' / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+packets = [world_packet(b'Azeroth'), world_packet(b'Azeroth'), world_packet(b'Other', 3),
+           world_packet(b'../Other'), world_packet(b'\xff'), world_packet(b'Other')]
+assert cache_inputs(client, [{'trigger': 2}] * 5 + [{'trigger': 1}], packets) == {
+    'world-cache/' + name: hashlib.sha256(data).hexdigest() for name, data in inputs.items()}
 
 lines = [line for frame in range(3) for line in (
     f'{2*frame+10} @1 D3DPERF_SetMarker(col = 0, wszName = L"NLQA1;present={frame}")',

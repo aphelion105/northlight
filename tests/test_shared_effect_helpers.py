@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # northlight-test:
 """Check that effect hosts consume the common calibration and shader inputs."""
+import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -34,6 +36,25 @@ consumers("NorthlightProbeUpload::Layer", *atlas_hosts)
 consumers("NorthlightProbeUpload::needsPatch(", *atlas_hosts)
 consumers("NorthlightProbeTexels::coefficients", "probe_atlas_patch.h", "probe_texture_upload.h")
 consumers("NorthlightCasterTextures::Layout", "VulkanStaticSun.cpp")
+consumers("ownEmitter(", "wmo_lamp_shadow.h", "d3d11_shadows.h", "catalogue_point_shadow.inl", "point_shadow_spans.h")
+consumers("tagEmitter(material.lampSourceId", "VulkanStaticSun.cpp")
+consumers("excludeEmitter(source", "VulkanPointLights.cpp")
+consumers("cubeDepthScale(", "point_shadow_face_pass.h", "point_shadow_cubes.inl")
+consumers("NorthlightPointShadow::CubeNear", "world_point_rendering.inl", "point_shadow_cubes.inl")
+consumers("localCasterZ(o.clip,", "local_light_effects.hlsl")
+consumers("localCasterZ(clipPosition,LocalSphere.w)", "local_light_effects.hlsl")
+
+# The hidden GPU test loads loose SM3 files. Ensure it tests the same bytes
+# the D3D9 proxy actually embeds, including on CI runners without a GPU.
+local = json.loads((fp.SHADERS / "local-light-shader-build.json").read_bytes())
+assert hashlib.sha256((fp.SHADERS / "local_light_effects.hlsl").read_bytes()).hexdigest() == local["source_sha256"]
+embedded = (fp.GENERATED / "local_light_compiled_shaders.h").read_text(encoding="utf-8")
+for entry in ("LocalShadowVS", "LocalShadowPS"):
+    binary = (fp.COMPILED / (entry + ".bin")).read_bytes()
+    assert hashlib.sha256(binary).hexdigest() == local["shaders"][entry]["sha256"], entry
+    words = embedded.split(f"k{entry}Shader[] = {{", 1)[1].split("};", 1)[0]
+    assert b"".join(int(w, 16).to_bytes(4, "little") for w in re.findall(r"0x[0-9a-fA-F]+", words)) == binary, entry
+
 consumers("centeredCube(", "d3d11_shadows.h", "VulkanPointLights.cpp")
 consumers("FaceClip clip(", "d3d11_shadows.h", "VulkanPointLights.cpp", "catalogue_point_shadow.inl")
 consumers("pointBlocks.build(", "VulkanStaticSun.cpp")

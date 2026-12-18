@@ -135,6 +135,10 @@ static bool materialCacheAsyncReadback=false;
 static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false,backendPointCopyClear=false;
 static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
 #include "renderer_log.h"
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#define NORTHLIGHT_LIVE_QA
+#include "live_qa_capture.h"
+#endif
 // CPU wall-time samples include driver calls but never wait on the GPU.
 // 0.3.175 (S3): the clock of the effects buckets (effects_buckets.h), RenderProfile sample frames only.
 static std::int64_t qpcNow(){LARGE_INTEGER t;QueryPerformanceCounter(&t);return t.QuadPart;}
@@ -4087,7 +4091,14 @@ public:
     void startQaScene(HMODULE backendTracer=nullptr)noexcept try{
         wchar_t arm[MAX_PATH];
         const DWORD size=GetEnvironmentVariableW(L"NORTHLIGHT_QA_SCENE_ARM",arm,MAX_PATH);
-        if(!size||size>=MAX_PATH)return;
+#ifdef NORTHLIGHT_LIVE_QA
+        if(NorthlightQaScene::inGame.load())qaSceneArm=(NorthlightLiveQa::run/L"qa-save").wstring();
+        else
+#endif
+        {
+            if(!size||size>=MAX_PATH)return;
+            qaSceneArm.assign(arm,size);
+        }
         if(backendTracer){
             const auto marker=GetProcAddress(backendTracer,"D3DPERF_SetMarker");
             if(!marker)return;
@@ -4095,13 +4106,15 @@ public:
             std::memcpy(&qaSceneMarker,&marker,sizeof marker);
             nativeCaptureDiagnostic=true;
         }
-        qaSceneArm.assign(arm,size);qaScene.emplace();
+        qaScene.emplace();
         NorthlightQaScene::state.store(NorthlightQaScene::State::Recording);
     }catch(...){
         logf("QA_SCENE unavailable reason=initialization");
     }
     void recordQaScene(unsigned frame)noexcept try{
         using QaState=NorthlightQaScene::State;
+        const auto current=NorthlightQaScene::state.load();
+        if(current!=QaState::Recording&&current!=QaState::Requested){qaScene.reset();return;}
         const auto tick=GetTickCount64();
         if(qaSceneMarker){
             wchar_t text[48];
@@ -4112,6 +4125,22 @@ public:
             qaSceneNextPoll=tick+250;
             if(GetFileAttributesW(qaSceneArm.c_str())!=INVALID_FILE_ATTRIBUTES)NorthlightQaScene::requestSave();
         }
+#ifdef NORTHLIGHT_LIVE_QA
+        // The outer Present owns the live time window and final frame IDs.
+        if(NorthlightQaScene::inGame.load()){
+            if(NorthlightQaScene::state.load()==QaState::Requested){
+                IDirect3DSurface9* back=nullptr;
+                D3DSURFACE_DESC desc{};
+                if(SUCCEEDED(ext->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back){
+                    back->GetDesc(&desc);
+                    back->Release();
+                }
+                NorthlightLiveQa::mark(desc);
+                qaScene.reset();
+            }
+            return;
+        }
+#endif
         unsigned first=0;std::uint64_t duration=0;
         if(qaScene->present(frame,tick,NorthlightQaScene::state.load()==QaState::Requested,first,duration)){
             logf("QA_SCENE saved first=%u last=%u durationMs=%llu",first,frame,static_cast<unsigned long long>(duration));
@@ -6160,6 +6189,13 @@ public:
             options.snapshotSink=nativeCapture->sink();
             options.snapshotCompleted=&NorthlightStream::NativeSnapshotCapture::completed;
             options.snapshotObserved=&NorthlightStream::NativeSnapshotCapture::observed;
+#ifdef NORTHLIGHT_LIVE_QA
+            if(nativeCapture->rolling()){
+                options.snapshotSink=nativeCapture.get();
+                options.snapshotCompleted=nullptr;
+                options.snapshotObserved=&NorthlightNativeCapture::Session::collect;
+            }
+#endif
             // Retained through worker teardown and the failure-owner restore.
             options.threadStart=[target,nativeCapture]{target->adoptOwnerThread();};
         }
@@ -6287,7 +6323,15 @@ public:
 #ifdef _WIN64
         const std::shared_ptr<NorthlightNativeCapture::Session> nativeCapture;
 #else
-        auto nativeCapture=SUCCEEDED(hr)&&out&&*out&&stream?NorthlightNativeCapture::Session::fromEnvironment(selfModule,captureReason):std::shared_ptr<NorthlightNativeCapture::Session>{};
+        std::shared_ptr<NorthlightNativeCapture::Session> nativeCapture;
+        if(SUCCEEDED(hr)&&out&&*out&&stream){
+#ifdef NORTHLIGHT_LIVE_QA
+            nativeCapture=NorthlightNativeCapture::Session::fromEnvironment(selfModule,captureReason,NorthlightLiveQa::helper,NorthlightLiveQa::run);
+            if(NorthlightLiveQa::helper)NorthlightLiveQa::session=nativeCapture;
+#else
+            nativeCapture=NorthlightNativeCapture::Session::fromEnvironment(selfModule,captureReason);
+#endif
+        }
 #endif
 #endif
         // Device construction reads the worker budget and may wrap buffers.
@@ -6944,6 +6988,16 @@ bool takeVulkanSettings(NorthlightQuality::Settings& quality,
 #include "renderer_backend_windows.h"
 #define NORTHLIGHT_EXPORT NorthlightBackendLoader::ExportScope exportScope
 extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
+#ifdef NORTHLIGHT_LIVE_QA
+    // Re-enter through the normal export once, beneath the outer capture layer.
+    if(!NorthlightLiveQa::inside){
+        static const auto captureFactory=NorthlightLiveQa::initialize();
+        if(captureFactory){
+            NorthlightLiveQa::Reentry guard;
+            return captureFactory(sdk);
+        }
+    }
+#endif
     NORTHLIGHT_EXPORT;
 #ifdef NORTHLIGHT_REPLAY_STAND
     if(!NorthlightStandApi::beforeApi()){

@@ -35,6 +35,12 @@ WRAPPER_LOADER_SHA256 = '6258d4ecfd2dcae93b1d777a921f91524b155f4bfee36871b3a354d
 WRAPPER_GENERATOR = 'wrappers/d3d9trace.py'
 WRAPPER_GENERATOR_SHA256 = '3f7d5013e504d02642556b0b23fb40ace72e7f69c167abc7ef1002135783ac0b'
 DRAW_PROBE = Path(__file__).with_name('native_draw_probe.h')
+QA_HEADERS = [Path(__file__).with_name(name) for name in
+              ('qa_d3d9_writer.h', 'qa_trace_storage.h', 'qa_trace_events.h', 'qa_d3d9_checkpoint.h')]
+QA_HEADERS.append(Path(__file__).resolve().parents[1] / 'src/core/qa_scene_capture.h')
+WRITER_HEADER = 'lib/trace/trace_writer_local.hpp'
+WRITER_SOURCE = 'lib/trace/trace_writer_local.cpp'
+WRAPPER_EXPORTS = 'wrappers/d3d9.def'
 
 BEFORE_DRAW = '''        draw_probe = interface.name == 'IDirect3DDevice9' and method.name == 'DrawIndexedPrimitive'
         if draw_probe:
@@ -42,6 +48,8 @@ BEFORE_DRAW = '''        draw_probe = interface.name == 'IDirect3DDevice9' and m
 '''
 AFTER_DRAW = '''        if draw_probe:
             print('    _probe.finish(_this, _call, _result);')
+        if interface.name in ('IDirect3DDevice9', 'IDirect3DSwapChain9') and method.name == 'Present':
+            print('    northlightQaPresent();')
 '''
 
 TEXTURE_WITNESS = '''
@@ -52,7 +60,7 @@ TEXTURE_WITNESS = '''
         }.get(method.name)
         if interface.name == 'IDirect3DDevice9' and created_texture:
             output, texture_type = created_texture
-            print('    if (SUCCEEDED(_result) && %s && *%s && getenv("NORTHLIGHT_APITRACE_D3D9_TARGET")) {' % (output, output))
+            print('    if (SUCCEEDED(_result) && %s && *%s && (NorthlightQaWriter::target || getenv("NORTHLIGHT_APITRACE_D3D9_TARGET"))) {' % (output, output))
             print('        const auto exposed = reinterpret_cast<uintptr_t>(*%s);' % output)
             print('        auto* inner = *%s;' % output)
             print('        Wrap%s::_unwrap(__FUNCTION__, &inner);' % texture_type)
@@ -114,6 +122,10 @@ def prepare(args):
         inputs[source / WRAPPER_LOADER] = WRAPPER_LOADER_SHA256
         inputs[source / WRAPPER_GENERATOR] = WRAPPER_GENERATOR_SHA256
         inputs[DRAW_PROBE] = digest(DRAW_PROBE)
+        inputs.update({path: digest(path) for path in QA_HEADERS})
+        inputs[source / WRITER_SOURCE] = 'c813fa9d483a75bb2def6bb9f03cc863ea4730855236fe560b05be4af3d85b3d'
+        inputs[source / WRITER_HEADER] = '1ae838af4ccaad5d3f8f12df754c5e6dc4f33d6df6f27612fba8d6330b0e1ae5'
+        inputs[source / WRAPPER_EXPORTS] = 'a6f5e6d1c71ab8e7337c2ec4da62dce9709be3ba5a8435e8d2ead56c2a0aa0dc'
     for path, expected in inputs.items():
         if digest(path) != expected:
             raise ValueError(f'Pinned upstream source differs: {path}')
@@ -159,10 +171,39 @@ def prepare(args):
                          '    install (TARGETS d3dretrace RUNTIME DESTINATION bin)')
     shutil.copytree(source, target, ignore=shutil.ignore_patterns('.git', '__pycache__'))
     if private_wrapper:
+        header = (source / WRITER_HEADER).read_text(encoding='utf-8')
+        header = replace_once(header, '        LocalWriter();', '        LocalWriter();\n'
+                              '        bool northlightOpen(const char* path);\n        void northlightPresent();')
+        header = replace_once(header, '        int acquired;', '        int acquired;\n'
+                              '        unsigned northlightDepth = 0;\n        void (*northlightChunk)() = nullptr;')
+        (target / WRITER_HEADER).write_text(header, encoding='utf-8', newline='\n')
+        impl = (source / WRITER_SOURCE).read_text(encoding='utf-8')
+        impl = replace_once(impl, '    unsigned call_no = Writer::beginEnter(sig, thread_id);',
+                            '    if (northlightChunk) ++northlightDepth;\n'
+                            '    unsigned call_no = Writer::beginEnter(sig, thread_id);')
+        impl = replace_once(impl, '    Writer::endLeave();',
+                            '    Writer::endLeave();\n    if (northlightChunk && !--northlightDepth) northlightChunk();')
+        (target / WRITER_SOURCE).write_text(impl, encoding='utf-8', newline='\n')
+        exports = (source / WRAPPER_EXPORTS).read_text(encoding='utf-8')
+        (target / WRAPPER_EXPORTS).write_text(exports + '\n        NorthlightQaStart2\n', encoding='utf-8', newline='\n')
+        for path in QA_HEADERS:
+            shutil.copyfile(path, target / 'wrappers' / path.name)
+        with (target / 'wrappers/CMakeLists.txt').open('a', encoding='utf-8', newline='\n') as project:
+            project.write("""
+if (TARGET d3d9trace)
+    target_link_libraries(d3d9trace Snappy::snappy)
+    if (MSVC)
+        target_compile_options(d3d9trace PRIVATE /EHsc)
+    else()
+        target_compile_options(d3d9trace PRIVATE -fexceptions)
+    endif()
+endif()
+""")
         loader = (source / WRAPPER_LOADER).read_text(encoding='utf-8')
         loader = replace_once(loader, '    getProcAddress(LPCSTR lpProcName)\n    {\n        if (!m_hModule) {\n',
             '    getProcAddress(LPCSTR lpProcName)\n    {\n'
             '        if (!m_hModule && !strcmp(m_szName, "d3d9")) {\n'
+            '            if (NorthlightQaWriter::target) return GetProcAddress(NorthlightQaWriter::target, lpProcName);\n'
             '            const char* target = getenv("NORTHLIGHT_APITRACE_D3D9_TARGET");\n'
             '            if (target && *target) {\n'
             '                m_hModule = LoadLibraryA(target);\n'
@@ -176,7 +217,7 @@ def prepare(args):
                                  BEFORE_DRAW + '        DllTracer.implementWrapperInterfaceMethodBody(self, interface, base, method)\n'
                                  + AFTER_DRAW + TEXTURE_WITNESS)
         generator = replace_once(generator, '    print(\'#include "d3d9imports.hpp"\')\n',
-                                 '    print(\'#include "d3d9imports.hpp"\')\n    print(\'#include "native_draw_probe.h"\')\n')
+                                 '    print(\'#include "d3d9imports.hpp"\')\n    print(\'#include "native_draw_probe.h"\')\n    print(\'#include "qa_d3d9_writer.h"\')\n')
         (target / WRAPPER_GENERATOR).write_text(generator, encoding='utf-8', newline='\n')
         wrapper_probe = target / 'wrappers' / DRAW_PROBE.name
         shutil.copyfile(DRAW_PROBE, wrapper_probe)
@@ -221,6 +262,7 @@ def prepare(args):
         manifest['private_wrapper_loader_sha256'] = digest(target / WRAPPER_LOADER)
         manifest['private_wrapper_generator_sha256'] = digest(target / WRAPPER_GENERATOR)
         manifest['private_wrapper_draw_probe_sha256'] = inputs[DRAW_PROBE]
+        manifest['private_wrapper_qa_writer_sha256'] = {p.name: inputs[p] for p in QA_HEADERS}
         manifest['planned_build'].append('d3d9trace')
     (target / 'northlight-host-preparation.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     return manifest

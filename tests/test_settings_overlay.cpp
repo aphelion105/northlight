@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "overlay_input.h"
+#include "qa_scene_capture.h"
 #include "settings_index_catalog.h"
 #include "settings_draft.h"
 
@@ -401,7 +402,34 @@ static void disableOriginalTerrainShadows(){
     }
 }
 int main(){
+    {using namespace NorthlightQaScene;
+     History history;unsigned first=0;std::uint64_t duration=0;
+     requestSave();CHECK(state.load()==State::Disabled);
+     state.store(State::Recording);
+     for(unsigned i=0;i<2000;++i)CHECK(!history.present(i,10ull*i,false,first,duration));
+     requestSave();requestSave();
+     CHECK(history.present(2000,20000,state.load()==State::Requested,first,duration));
+     CHECK(first==500&&duration==15000);
+     CHECK(history.present(2001,20001,true,first,duration)&&first==501&&duration==14991);
+     history.clear();
+     for(unsigned i=0;i<100000;++i){
+         CHECK(history.present(i,i*5ull,true,first,duration));
+         CHECK(first==(i>3000?i-3000:0)&&duration<=15000);
+     }
+     CHECK(history.present(100000,600000,true,first,duration)&&first==100000&&duration==0);
+     for(auto terminal:{State::Sealing,State::Ready,State::Limit,State::Failed,State::Unavailable}){
+         state.store(terminal);requestSave();CHECK(state.load()==terminal);
+     }
+     state.store(State::Disabled);}
     {using namespace NorthlightSettings;const auto docs=factoryDocuments();const auto fields=schema(docs,docs,configOf(docs,""),"");D::Draft draft;draft.bind(&fields);std::string missing;
+     const auto* qa=draft.quality("QaSceneCapture");
+#if defined(_WIN64) || defined(NORTHLIGHT_REPLAY_STAND)
+     CHECK(qa&&D::blocked(draft,*qa,missing)==D::Block::Unavailable);
+#else
+     CHECK(qa&&D::blocked(draft,*qa,missing)==D::Block::None);
+     draft.set(*draft.quality("CommandStream"),"0");
+     CHECK(qa&&D::blocked(draft,*qa,missing)==D::Block::NeedsKey&&missing=="CommandStream");
+#endif
      draft.set(*draft.field(D::Renderer,"Renderer","ExperimentalHDR"),"0");
      for(const char* key:{"NativeLightStay","NativeMoreLights","NativeModelLightLimit","NativeTerrainLightLimit"}){
          const auto* field=draft.field(D::Renderer,"Renderer",key);CHECK(field&&D::blocked(draft,*field,missing)==D::Block::None);}}

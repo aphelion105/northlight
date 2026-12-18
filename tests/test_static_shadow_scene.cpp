@@ -30,6 +30,11 @@ int main(int argc,char**argv){
     assert(selected(r,{100,-20,0},{1900,20,30}));
     auto source=triangle();source.materials[0].addressU=3;source.materials[0].addressV=2;Model m;std::string error;assert(packModel(std::move(source),"test",m,error));assert(m.index16&&m.vertices.size()==3&&m.indexCount()==3&&m.indices.empty()&&m.uploadIndices16==std::vector<uint16_t>({0,1,2}));assert(m.materials[0].alphaCutoff==.37f&&m.materials[0].addressU==3&&m.materials[0].addressV==2);assert(m.alphaAt(0,0)==0&&m.alphaAt(0,1)==255&&m.materials[0].rgba.capacity()==0);
     auto changed=triangle();changed.materials[0].addressU=3;changed.materials[0].addressV=2;changed.vertices[1].position.x=2;Model m2;assert(packModel(std::move(changed),"test",m2,error));assert(m.contentRevision!=m2.contentRevision);assert(m.materialKeys==m2.materialKeys);
+    auto lamp=triangle();lamp.materials[0].lampLocalId=0x800000;
+    Model tagged;assert(packModel(std::move(lamp),key(1),tagged,error));
+    assert(tagged.drawModel->materials[0].lampLocalId==0x800000);
+    const auto owner=NorthlightGI::lampIdentity(key(1),10,1,0x800000);
+    assert(owner&&owner!=NorthlightGI::lampIdentity(key(1),11,1,0x800000));
     auto opaqueScene=triangle();opaqueScene.materials[0].rgba[3]=255;Model opaque;
     assert(packModel(std::move(opaqueScene),"opaque",opaque,error));
     assert(opaque.materials[0].rgba.empty()&&opaque.materials[0].rgba.capacity()==0&&opaque.materials[0].width==0&&opaque.materials[0].height==0);

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <vector>
 #include "point_transmission_filter.h"
+#include "point_shadow_clip.h"
 
 namespace NorthlightPointShadow {
 
@@ -83,6 +84,7 @@ public:
         sphere_[0]=range*range;
         sphere_[1]=1.f/viewport_.Width;
         sphere_[2]=inner>0&&inner<range?inner*inner:0.f;
+        sphere_[3]=cubeDepthScale(range);
         seeded_=false;
         materialKnown_=false;
         return true;

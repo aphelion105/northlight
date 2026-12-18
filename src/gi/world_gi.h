@@ -99,6 +99,8 @@ struct WorldMaterial {
     uint64_t lampSourceId = 0; // Exact FGL source for this FGS3 instance, or zero when unknown.
     std::shared_ptr<const ProbeMaterialCombiner> probeCombiner; // Dynamic actors only.
 };
+// FGL identity for a tagged material in an FGS3 placement. Zero is unknown.
+uint64_t lampIdentity(const std::string& key,uint64_t uid,uint32_t category,uint32_t localId);
 inline void decodeLampMaterial(WorldMaterial& m){
     // Positive exact tags encoded as negative cutoffs: WMO fixtures below
     // 0x800000; then 4096 native M2 and 64 renderer-owned M2 source indices.
