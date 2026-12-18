@@ -143,6 +143,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `PuddleDrySeconds` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference). |
 | `PuddleFillSeconds` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference). |
 | `Puddles` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference); water.ini key from `WaterSettings::Embedded`. |
+| `QaSceneCapture` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | not built | Pending | The rolling QA recorder requires the private x86 D3D9 helper. Vulkan capture uses a separate workflow. |
 | `RainDropSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives menu rain precipitation size through `applySharedQuality` (changes nothing on any stock backdrop, the reference included, because every catalogued climate is snow; covered by the GPU fixture). Reference: `x64-d3d11`. |
 | `RainFog` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `RainLens` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
@@ -422,7 +423,6 @@ Engine and backend internals of the source-linked or D3D9 client. The layer hide
 | `NativeModelLightLimit` | northlight-renderer.ini [Renderer] | Northlight catalogue lights instead of a larger native model-light limit. |
 | `NativeMoreLights` | northlight-renderer.ini [Renderer] | Northlight catalogue lights (`LocalLights`, `LocalLightLimit`) instead of more native lights. |
 | `NativeTerrainLightLimit` | northlight-renderer.ini [Renderer] | Northlight catalogue lights instead of a larger native terrain-light limit. |
-| `QaSceneCapture` | northlight-quality.ini [Quality] | The rolling QA recorder requires the private x86 D3D9 helper. Vulkan capture uses a separate workflow. |
 | `ReplayJobs` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
 | `ShadowFateDiagnostics` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
 | `StreamFrameSkip` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
