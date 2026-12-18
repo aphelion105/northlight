@@ -2,9 +2,15 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) restores clouds in clear skies, smooths lighting on snow and fixes missing shadows. It includes the water, lighting and one-time cache updates below. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`dcac9129`](https://github.com/aphelion105/northlight/commit/dcac9129e552c98999fb5f8aaf7114d9a8601647).
+The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) fixes flickering lamp light during camera movement and repeated effects on the Vulkan layer. It also includes the sky, snow, water, shadow and one-time cache updates below. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`95b45033`](https://github.com/aphelion105/northlight/commit/95b45033d639e6e463a226440f79939ac07cb8ee).
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Steady lamps, Vulkan effects and QA recording (2026-12-18)
+
+- **Local light and shadows.** Turning the camera in Stormwind could make a stationary lamp cast a shadow across its own light. Small rounding differences in the glass position caused the renderer to lose track of which lamp owned it. D3D9, D3D11, the Vulkan layer and Native Vulkan now check all three vertices together. Nearby lamps and opaque housings still cast shadows. [Fix and regression tests](https://github.com/aphelion105/northlight/pull/97)
+- **Stock x64 Vulkan.** The layer now applies world effects once per frame before the UI. Previously it could apply them up to three times and affect the interface. The layer also excludes the skybox from the water and effect masks. This fixes a missing moon above Dalaran. [Vulkan change](https://github.com/aphelion105/northlight/commit/95b45033d639e6e463a226440f79939ac07cb8ee)
+- **Optional x86 D3D9 QA recording.** With the separate private helper and **Command stream** enabled, turn on **Record QA scene (15 seconds)** in **Diagnostics** and restart. Press **Ctrl+Alt+F12** once per launch to save the preceding 15 seconds and keep playing. A worker recycles expired frame data and keeps the resource state needed for replay. If the queue fills, recording stops to avoid blocking gameplay. Recording defaults to off. [Capture guide](northrend-baseline.md#qa-scene-capture)
 
 ### Clear skies, baked lighting and shadow stability (2026-12-18)
 
@@ -27,7 +33,7 @@ The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/
 * **Hidden surfaces.** D3D9 can skip work on objects confirmed to be hidden from the camera. D3D11 and Vulkan can reject covered pixels earlier in supported passes. Objects outside the view can still cast visible shadows. Frame rate depends on the scene.
 * **x64 upgrades.** D3D11 and Native Vulkan now include their own `Install.cmd`. Run the installer from your edition to update its files and rebuild the shared cache. D3D11 also regenerates materials, SpellFog, liquid geometry and water colours from your MPQs. Native Vulkan installs assets for your matching source-linked client. The stock Vulkan installer continues to refresh an existing managed cache.
 
-[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...dcac9129e552c98999fb5f8aaf7114d9a8601647) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
+[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...95b45033d639e6e463a226440f79939ac07cb8ee) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
 
 ### Windows HDR, native Direct3D 9 and Vulkan skies (2026-12-17)
 

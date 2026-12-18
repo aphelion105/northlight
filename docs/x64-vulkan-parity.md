@@ -422,6 +422,7 @@ Engine and backend internals of the source-linked or D3D9 client. The layer hide
 | `NativeModelLightLimit` | northlight-renderer.ini [Renderer] | Northlight catalogue lights instead of a larger native model-light limit. |
 | `NativeMoreLights` | northlight-renderer.ini [Renderer] | Northlight catalogue lights (`LocalLights`, `LocalLightLimit`) instead of more native lights. |
 | `NativeTerrainLightLimit` | northlight-renderer.ini [Renderer] | Northlight catalogue lights instead of a larger native terrain-light limit. |
+| `QaSceneCapture` | northlight-quality.ini [Quality] | The rolling QA recorder requires the private x86 D3D9 helper. Vulkan capture uses a separate workflow. |
 | `ReplayJobs` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
 | `ShadowFateDiagnostics` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
 | `StreamFrameSkip` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
