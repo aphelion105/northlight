@@ -36,7 +36,9 @@ static void globalMediumOracle(IDirect3DDevice9* d){
     unsigned cases=0;float maximum=0;
     for(unsigned variant=0;variant<8;++variant)for(unsigned mode=0;mode<2;++mode)for(unsigned profile=0;profile<3;++profile){
         std::vector<float> baseline;
-        for(unsigned fieldCase=0;fieldCase<(profile==0?5u:2u);++fieldCase){
+        for(unsigned fieldCase=0;fieldCase<5;++fieldCase){
+            if(profile&&fieldCase==2)continue; // Split roof is checked on the flat profile.
+            const bool missingGround=fieldCase==3&&profile==2;
             Image im{64,64,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(64*64*16)};
             for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x){
                 const float v[]={fieldCase==1||(fieldCase==2&&x>=32)?64.f:0.f,0,0,fieldCase==3?0.f:1.25f};
@@ -71,17 +73,17 @@ static void globalMediumOracle(IDirect3DDevice9* d){
                     const size_t i=(size_t(y)*ow+x)*4;
                     float rx=(2.f*x/w*2-1)/2,rz=(1-2.f*y/h*2)/100,rayZ=rz/std::sqrt(1+rx*rx+rz*rz);
                     double optical=0;for(unsigned j=0;j<512;++j){float t=100.f*(j+.5f)/512;optical+=NorthlightForever::sigma(frame,t,8+rayZ*t,fieldCase==1?64.f:0.f)*(100./512);}
-                    const float expected=fieldCase==3?1.f:float(std::exp(-optical)),error=std::abs(values[i+3]-expected);maximum=std::max(maximum,error);
+                    const float expected=missingGround?1.f:float(std::exp(-optical)),error=std::abs(values[i+3]-expected);maximum=std::max(maximum,error);
                     if(error>.006f){std::fprintf(stderr,"MEDIUM_FAIL variant=%u atlas=%u profile=%u field=%u blocked=%u xy=%u,%u T=%g expected=%g\n",variant,mode,profile,fieldCase,blocked,x,y,values[i+3],expected);std::abort();}
                     for(unsigned k=0;k<4;++k)assert(std::isfinite(values[i+k]));
                     // Light changes may alter RGB, never extinction. An absolute
                     // profile must also ignore a raised/split roof envelope.
                     if(blocked){assert(values[i+3]==lit[i+3]);energy+=values[i];litEnergy+=lit[i];}
-                    if((fieldCase==1||fieldCase==2)&&profile!=2&&values[i+3]!=baseline[i+3]){
+                    if(fieldCase&&profile!=2&&values[i+3]!=baseline[i+3]){
                         std::fprintf(stderr,"MEDIUM_FIELD variant=%u atlas=%u profile=%u field=%u blocked=%u xy=%u,%u T=%.9g baseline=%.9g\n",variant,mode,profile,fieldCase,blocked,x,y,values[i+3],baseline[i+3]);std::abort();
                     }
                 }
-                if(!blocked)lit=values;else if(fieldCase!=3)assert(energy>0&&energy<litEnergy*.9);
+                if(!blocked)lit=values;else if(!missingGround)assert(energy>0&&energy<litEnergy*.9);
                 if(!fieldCase&&!blocked)baseline=values;
                 ++cases;
             }

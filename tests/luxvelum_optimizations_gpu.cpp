@@ -74,6 +74,10 @@ int main(int argc,char** argv){
             NorthlightForever::Frame f;f.valid=true;
             for(unsigned layer=0;layer<3;++layer){auto& l=f.layer[layer];l.flag[3]=shape==8||((shape==6)&&layer==0)?0.f:1.f;l.flag[0]=shape==12?0.f:shape==13?float(layer)*.35f:1.f;l.flag[2]=noisy?1.f:0.f;l.p[0]=shape==0||shape>=9?0.f:shape==7?150.f:float(shape*12+layer*4);l.p[1]=shape==14?0.f:1+float(layer)*.25f;l.p[9]=1;l.p[10]=.3f;l.p[20]=l.p[21]=.1f;l.p[22]=.6f;l.p[23]=.4f;
                 for(unsigned k=0;k<3;++k){l.color[0][k]=.6f;l.color[1][k]=.25f;l.color[2][k]=.1f;l.color[3][k]=.2f;l.p[11+k]=.01f*float(k+1);}}
+            // Missing cell (10) is absolute. Check relative fallback outside
+            // the field (15) and mixed layers at partial coverage (19).
+            if(shape==15)for(auto& l:f.layer)l.flag[1]=1;
+            if(shape==19){f.layer[1].flag[1]=.5f;f.layer[2].flag[1]=1;}
             if(noisy&&shape>=20)for(unsigned layer=0;layer<3;++layer)
                 f.layer[layer].flag[2]=shape<28?float(((shape-20)>>layer)&1):shape==28?.35f:shape==29?(layer==1?.7f:0.f):shape==30?float(layer)*.5f:1.f;
             float bank[38][4];NorthlightForever::constants(f,bank,128,1);ok(d->SetPixelShaderConstantF(116,bank[0],38));

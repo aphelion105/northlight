@@ -27,15 +27,15 @@ float4 foreverFogReference(float2 uv,bool actorIntegration) {
         if(actorIntegration&&FogActorInfo.x>0&&visible>0)visible=fogCombineActor(visible,fogActorShadow(affinePoint(Camera.xyz+ray*a,FogActorMatrix),(ray.x*FogActorMatrix[0].xyz+ray.y*FogActorMatrix[1].xyz+ray.z*FogActorMatrix[2].xyz)*(b-a)));
         float3 p=Camera.xyz+ray*t;float coverage;
         float4 field=regionalFogAt((p.xy-RegionalFogInfo.xy)*RegionalFogInfo.z+.5/64,coverage);
-        // Outside the local terrain cache absolute-height atmosphere continues;
-        // covered indoor/underground samples are excluded by the authored field.
+        // An absolute layer never needs the terrain cache. Relative layers
+        // use local coverage inside it and the fallback height outside.
         float inside=all(p.xy>=RegionalFogInfo.xy)&&all(p.xy<=RegionalFogInfo.xy+63.0/(64*max(RegionalFogInfo.z,1e-8)));
-        float valid=inside?coverage:1;
+        float missing=inside?1-coverage:0;
         float ground=coverage>0?field.x:Forever[0].w;
         float3 height=p.z-ground*Forever[10].xyz;
         float3 shape=exp(min(0,(Forever[2].xyz-height)*Forever[3].xyz)+min(0,(height-Forever[4].xyz)*Forever[5].xyz));
         float3 curve=1+Forever[7].xyz*pow(max(saturate((t-Forever[1].xyz)*.001),1e-8),Forever[8].xyz);
-        float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*valid;
+        float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*(1-missing*Forever[10].xyz);
         float3 noise=foreverNoiseReference(p);density*=noise;
         float sigma=dot(density,1),absorb=1-exp(-sigma*(b-a));
         float3 lit=lerp(1,visible,Forever[9].xyz)*direct;

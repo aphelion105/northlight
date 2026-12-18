@@ -88,6 +88,18 @@ consumers("world_effects_transfer.hlsl", "d3d11_glare.hlsl", "d3d11_planets.hlsl
 # GLSL shaders either include the shared transfer directly or are appended
 # to a translated program by build_vulkan_effects.py.
 native_dir = fp.SCRIPTS / "integrations/wowdecomp"
+# All renderer paths must call the same reference functions. The two
+# Vulkan paths both compile the GLSL units from the native integration.
+reference = "world_effects_reference.hlsl"
+consumers(reference, "world_effects.hlsl")
+consumers("world_effects.hlsl", "d3d11_world.hlsl", "fog_volume.hlsl")
+consumers("foreverCoverage(", "world_effects_fog_atmosphere.hlsl", "fog_volume.hlsl")
+for helper in ("bakedLightingReference(", "ambientLightingShare("):
+    consumers(helper, "world_effects_composite.hlsl", "d3d11_world.hlsl")
+for unit, helpers in (("AtmosphereVolume.frag", ("foreverCoverage(",)),
+                      ("OpaqueSurface.glsl", ("bakedLightingReference(", "ambientLightingShare("))):
+    source = (native_dir / "shaders" / unit).read_text(encoding="utf-8")
+    assert reference in source and all(helper in source for helper in helpers), unit
 for directory in (native_dir / "shaders", fp.SRC / "vklayer"):
     for path in directory.iterdir():
         if path.suffix not in (".frag", ".glsl", ".hlsli"):

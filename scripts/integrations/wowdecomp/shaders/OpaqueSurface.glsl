@@ -1,5 +1,6 @@
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
+#include "world_effects_reference.hlsl"
 
 float viewDepth(vec2 at) {
     float d = clamp((textureLod(depth, at, 0.0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
@@ -34,11 +35,6 @@ vec3 boundedLightingAlbedo(vec3 transported, vec3 lighting, float transmission) 
     return albedo * (transmission / max(brightest, max(transmission, 0.00001)));
 }
 
-float ambientLightingShare(vec3 ambient, vec3 baseline) {
-    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-    return clamp(dot(ambient, luma) / dot(baseline, luma), 0.0, 1.0);
-}
-
 vec3 outdoorLightingChange(vec3 encoded, float z, vec3 ambient, vec3 incidentSun, vec3 correction, bool hasProbe) {
     float transmission = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
     vec3 transported = transportedSurface(encoded, regs.c[24].rgb, transmission);
@@ -63,16 +59,17 @@ struct AuthoredSurface {
     float occlusionShare;
 };
 
-AuthoredSurface authoredSurface(uint receiver, float z, vec3 encoded, vec3 ambient, vec3 incidentSun) {
+AuthoredSurface authoredSurface(uint receiver, float z, vec3 encoded, vec3 ambient) {
     uint material = receiverMaterial(receiver);
     vec3 fog = regs.c[24].rgb;
+    vec3 baseline = bakedLightingReference(ambient, regs.c[17].rgb, regs.c[16].z);
     vec3 materialLight = ambient;
     float occlusionShare = 1.0;
     float transmission = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
     if (material >= 4u) {
         uint grade = material - 4u;
         occlusionShare = regs.c[26u + grade / 4u][grade % 4u];
-        if (occlusionShare >= 0.5 && grade != 5u) materialLight += incidentSun;
+        if (occlusionShare >= 0.5 && grade != 5u) materialLight = baseline;
         uint bank = receiver >> 4u;
         if (bank == 0u) {
             transmission = 1.0;
@@ -94,7 +91,7 @@ AuthoredSurface authoredSurface(uint receiver, float z, vec3 encoded, vec3 ambie
     vec3 albedo = boundedLightingAlbedo(transported, materialLight, transmission);
     // Probe visibility can remove only the ambient fraction of the native
     // baked lighting. The room grade further limits that fraction.
-    float ambientShare = ambientLightingShare(ambient, max(ambient + incidentSun, 0.15));
+    float ambientShare = ambientLightingShare(ambient, baseline);
     return AuthoredSurface(transported, albedo, occlusionShare * ambientShare);
 }
 #endif

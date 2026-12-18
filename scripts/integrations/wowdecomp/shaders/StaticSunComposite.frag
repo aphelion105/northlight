@@ -426,14 +426,11 @@ void main() {
     vec3 linear = hdrDecode(native.rgb);
 #ifdef AUTHORED_RECEIVERS
     if (authored) {
-        AuthoredSurface surface = authoredSurface(receiver, z, native.rgb, ambient, incidentSun);
+        AuthoredSurface surface = authoredSurface(receiver, z, native.rgb, ambient);
         vec3 daylight = surface.albedo * (resolvedSources ? authoredDirect : incidentSun * shadow.authoredLight);
         vec3 indirect = vec3(0.0);
 #ifdef COMBINE_PROBES
-        if (hasProbe) {
-            AuthoredSurface probeSurface = authoredSurface(receiver, z, native.rgb, ambient, probe.incidentSun);
-            indirect = authoredProbeLight(probe, probeSurface);
-        }
+        if (hasProbe) indirect = authoredProbeLight(probe, surface);
 #endif
         colour = vec4(hdrEncode(linear + indirect + daylight + response), native.a);
         return;

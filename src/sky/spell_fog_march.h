@@ -68,7 +68,7 @@ inline float importedOpticalDepth(const NorthlightRegionalFog::Field& field,cons
         const auto sample=inside?fieldAt(field,x,y):FieldSample{};
         const float coverage=inside?sample.coverage:1.f;
         // The field's top surface can be a WMO roof. The authored layers place the medium below it.
-        if(coverage>0)depth+=NorthlightForever::sigma(medium,t,z,sample.coverage>0?sample.ground:fallbackGround)*coverage*(b-a);
+        depth+=NorthlightForever::sigma(medium,t,z,sample.coverage>0?sample.ground:fallbackGround,coverage)*(b-a);
     }
     return depth;
 }

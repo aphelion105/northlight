@@ -205,15 +205,14 @@ float4 foreverFog(float2 uv,bool actorIntegration,bool samplesNoise=true,bool sk
 #endif
         // The regional height is the top WMO/terrain envelope, not a solid
         // column: a roof must not erase global fog in the air below it.
-        // Coverage still excludes masked regions; authored profiles own Z.
         float valid=inside?coverage:1;
-        [branch]if(!earlyCull||valid>0){
+        [branch]if(!earlyCull||valid>0||any(Forever[10].xyz<1)){
         float ground=coverage>0?fieldGround:Forever[0].w;
         if(earlyCull)visible=foreverVisibility(ray,a,b,t,actorIntegration,true,skipEmpty);
         float3 height=p.z-ground*Forever[10].xyz;
         float3 shape=exp(min(0,(Forever[2].xyz-height)*Forever[3].xyz)+min(0,(height-Forever[4].xyz)*Forever[5].xyz));
         float3 curve=1+Forever[7].xyz*pow(max(saturate((t-Forever[1].xyz)*.001),1e-8),Forever[8].xyz);
-        float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*valid;
+        float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*foreverCoverage(valid,Forever[10].xyz);
         float3 noise=1;
         // No layer can scatter when its pre-noise density is exactly zero.
         // Keep the actor path within SM3's register limit by gating only noise.

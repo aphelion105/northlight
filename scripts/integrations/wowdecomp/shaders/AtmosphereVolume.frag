@@ -1,7 +1,7 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 #extension GL_GOOGLE_include_directive : require
-#endif
+#define NORTHLIGHT_GLSL
+#include "world_effects_reference.hlsl"
 #ifdef ATMOSPHERE_FROXEL
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 17, rgba16f) uniform writeonly image2D froxels;
@@ -94,7 +94,6 @@ vec4 importedCoefficients(vec3 ray, vec3 viewRay, vec3 eye, float t, ImportedLig
     float coverage;
     bool inside;
     vec4 field = regionalField(p, coverage, inside);
-    if (inside && coverage <= 0.0) return vec4(0.0);
     float ground = coverage > 0.0 ? field.x : regs.c[40].w;
 #ifdef WATER_FOG_DEPTH
     if ((regs.c[7].y > 0.5 && !inside) || p.z < ground) return vec4(0.0);
@@ -104,7 +103,8 @@ vec4 importedCoefficients(vec3 ray, vec3 viewRay, vec3 eye, float t, ImportedLig
     vec3 shape = exp(min(vec3(0.0), (regs.c[42].xyz - height) * regs.c[43].xyz) +
                      min(vec3(0.0), (height - regs.c[44].xyz) * regs.c[45].xyz));
     vec3 curve = 1.0 + regs.c[47].xyz * pow(max(clamp((t - regs.c[41].xyz) * 0.001, 0.0, 1.0), 1e-8), regs.c[48].xyz);
-    vec3 density = regs.c[40].xyz * shape * curve * step(regs.c[41].xyz, vec3(t)) * (inside ? coverage : 1.0);
+    vec3 valid = foreverCoverage(inside ? coverage : 1.0, regs.c[50].xyz);
+    vec3 density = regs.c[40].xyz * shape * curve * step(regs.c[41].xyz, vec3(t)) * valid;
     if (dot(density, vec3(1.0)) < 1e-8) return vec4(0.0);
 #if defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) && !defined(NORTHLIGHT_VKLAYER_NOISE)
     vec3 noise = vec3(1.0);

@@ -50,7 +50,7 @@ void main() {
     if (hasProbe) {
 #ifdef AUTHORED_RECEIVERS
         if (material != 0u) {
-            AuthoredSurface surface = authoredSurface(receiver, z, native.rgb, ambient, probe.incidentSun);
+            AuthoredSurface surface = authoredSurface(receiver, z, native.rgb, ambient);
             change += authoredProbeLight(probe, surface);
         } else
 #endif
