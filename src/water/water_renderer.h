@@ -263,6 +263,9 @@ public:
     void setMrtCaps(bool ok){mrtCaps=ok;}
     bool mrtEnabled()const{return mrtVariants&&mrtCaps&&!mrtFailed&&usable();}
     bool isMrtBound()const{return mrtBound;}
+    // The target stays bound across draws. Only the shader substitution
+    // between beginMrt and endMrt identifies a water draw.
+    bool isMrtDraw()const{return mrtActive;}
     void unbindMrt(){if(coverageBound){d->SetRenderTarget(2,nullptr);coverageBound=false;}if(mrtBound){d->SetRenderTarget(1,nullptr);mrtBound=false;}}
     enum class Plan {Skip,Redraw,Mrt};
     // captureWater's verdict for a draw it recognised as water (main depth and full viewport already verified): Skip = no mask for this draw (what capture() does silently),

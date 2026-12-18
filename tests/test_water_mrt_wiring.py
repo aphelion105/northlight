@@ -48,6 +48,10 @@ checks['captureWater: any water draw not planned as MRT (every early return) unb
 checks['captureWater: the twin must match the depth buffer multisampling, else the second-draw pass']='worldDepthDesc.MultiSampleType==desc.MultiSampleType&&worldDepthDesc.MultiSampleQuality==desc.MultiSampleQuality' in cw
 checks['captureWater: Skip returns before anything is drawn']=cw.index('Plan::Skip)return;')<cw.index('waterPending={')
 mrtDraw=between(r,'    template<class Raw,class Chain> HRESULT waterMrtDraw(','    // 0.3.193 BlobShadowStrength')
+foreground=between(r,'    template<class Draw> HRESULT effectCoverageDraw(', '        const bool nativeOverlay=')
+checks['MRT water cannot overwrite the replacement as foreground, even after the first tile']=(
+    'waterSurface=(entry&kWaterTag)||(!replay&&water&&water->isMrtDraw())' in foreground
+    and 'waterOverlay=tideglassWaterDrawn&&!zWrite&&!hdrRainDraw&&!waterSurface&&' in foreground)
 checks['waterMrtDraw: begin, the one chain draw, end - all in extensionWork; a refusal makes the second draw first, with render target 1 unbound']=(
     mrtDraw.count('extensionWork("water mask"')==3 and 'water->beginMrt(' in mrtDraw and mrtDraw.count('chain()')==3 and mrtDraw.count('water->endMrt(SUCCEEDED(hr))')==1
     and mrtDraw.index('beginMrt(')<mrtDraw.index('water->capture(')<mrtDraw.index('if(!masked)return chain();')<mrtDraw.index('const HRESULT hr=chain();')<mrtDraw.index('endMrt(')

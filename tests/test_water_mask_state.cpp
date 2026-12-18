@@ -415,8 +415,9 @@ static void mrtPath(){
         const auto initial=m.run.b.events.size();
         assert(!m.begin(D3DMULTISAMPLE_NONMASKABLE));
         assert(!m.begin(D3DMULTISAMPLE_4_SAMPLES));
-        assert(m.run.b.events.size()==initial&&!m.water.isMrtBound());
-        assert(m.begin(D3DMULTISAMPLE_NONE));m.water.endMrt(true);
+        assert(m.run.b.events.size()==initial&&!m.water.isMrtBound()&&!m.water.isMrtDraw());
+        assert(m.begin(D3DMULTISAMPLE_NONE)&&m.water.isMrtDraw());m.water.endMrt(true);
+        assert(!m.water.isMrtDraw());
     }
     {
         MrtRun m;m.game();
@@ -456,8 +457,10 @@ static void mrtPath(){
     trace.clear();m.water.endMrt(true);
     assert((trace==std::vector<std::string>{"SetPixelShader","SetVertexShader","SetRenderState(190)"}));
     assert(m.run.b.s.vs==m.run.vs[0]&&m.run.b.s.ps==m.run.ps[0]&&m.water.isMrtBound()&&m.water.frameMrtDraws()==1);
-    // Second and third consecutive water draws: the binding stays, nothing else is switched.
-    for(unsigned k=0;k<2;++k){trace.clear();assert(m.begin());assert((trace==std::vector<std::string>{"SetRenderState(190)","SetVertexShader","SetPixelShader"}));
+    // The mask stays bound between tiles. Only the substituted draws are
+    // water, so a real foreground effect in the gap still gets captured.
+    for(unsigned k=0;k<2;++k){trace.clear();assert(!m.water.isMrtDraw()&&m.water.isMrtBound());
+        assert(m.begin()&&m.water.isMrtDraw());assert((trace==std::vector<std::string>{"SetRenderState(190)","SetVertexShader","SetPixelShader"}));
         assert(m.run.b.id(m.run.b.s.vs)==variantVs&&m.run.b.id(m.run.b.s.ps)==variantPs&&m.run.b.s.rt[1]==twin);assert(SUCCEEDED(drawKind(m.run.ext,k)));trace.clear();m.water.endMrt(true);}
     assert(m.water.frameMrtDraws()==3&&m.water.frameCaptures()==0&&m.events(6)==1&&m.events(5)==0);   // one clear, no second draw, no Clear call
     m.run.b.trace=nullptr;

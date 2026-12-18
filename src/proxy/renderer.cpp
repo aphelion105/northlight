@@ -1039,7 +1039,11 @@ private:
         // must survive the later surface replacement just like particles.
         bool waterOverlay=false;
 #ifdef NORTHLIGHT_WATER
-        waterOverlay=tideglassWaterDrawn&&!zWrite&&!hdrRainDraw&&!(entry&kWaterTag)&&
+        // The MRT vertex shader is a private variant without a game shader tag.
+        // Saving it as foreground paints the stock water back over every tile
+        // after the first. Replayed effects use their own restored bindings.
+        const bool waterSurface=(entry&kWaterTag)||(!replay&&water&&water->isMrtDraw());
+        waterOverlay=tideglassWaterDrawn&&!zWrite&&!hdrRainDraw&&!waterSurface&&
             (blend||family==unsigned(NorthlightSpellLayer::Family::Ripples)||
              family==unsigned(NorthlightSpellLayer::Family::Model));
 #endif
