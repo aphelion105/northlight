@@ -51,20 +51,22 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
 float pointShadowVisibility(int2 slots,float4 cubeInfo,float normalBias,float3 delta,float3 normal,
                             float distance,bool soft,bool checkFacing) {
     float texelSize=cubeInfo.z;
+    // The correction-only path already tested this geometric normal before bump mapping.
+    if(checkFacing&&dot(normal,delta)>=0)return 1;
     float3 direction=delta/max(distance,.00001);
     // World-unit normal bias remains independent of cube near/far precision.
     float grazing=1-abs(dot(normal,direction));
     float3 biased=delta+normal*normalBias*(1+grazing*2);
+    // Cross with the Z or Y unit axis without multiplying by zeros.
+    bool useZ=abs(direction.z)<.9;
+    float3 tangent=normalize(float3(useZ?direction.y:-direction.z,useZ?-direction.x:0,useZ?0:direction.x));
+    float3 bitangent=cross(direction,tangent);
     float plane=dot(normal,biased);
-    // Both rejections return full visibility. The correction-only path has
-    // already checked the geometric normal before bump mapping.
-    if(plane>=-.0001||(checkFacing&&dot(normal,delta)>=0))return 1;
+    if(plane>=-.0001)return 1; // The normal offset has passed the light's plane.
     float depthA=cubeInfo.y/(cubeInfo.y-cubeInfo.x);
     float3 depthPlane=normal*(depthA*cubeInfo.x/plane);
     float angular=2*texelSize*cubeInfo.w;
     if(!soft)return localCubePcf(slots,texelSize,biased,depthPlane,depthA);
-    float3 axis=abs(direction.z)<.9?float3(0,0,1):float3(0,1,0);
-    float3 tangent=normalize(cross(direction,axis)),bitangent=cross(direction,tangent);
     float extra=0;
     if(soft){
     // A bounded .08-world-unit emitter. Attenuation range is not emitter size.
@@ -82,7 +84,7 @@ float pointShadowVisibility(int2 slots,float4 cubeInfo,float normalBias,float3 d
         // Empty texels need no receiver-plane or distance calculations.
         [branch]if(stored<.999999){
             float deltaDepth=dot(depthPlane,ray);
-            [branch]if(deltaDepth>0&&stored<depthA-deltaDepth-.000002){
+            [flatten]if(deltaDepth>0&&stored<depthA-deltaDepth-.000002){
                 float rayLength=length(ray),receiverDistance=depthA*cubeInfo.x*rayLength/deltaDepth;
                 // depthA >= 1 and stored < .999999 already bound the divisor.
                 float blockerDistance=depthA*cubeInfo.x*rayLength/(depthA-stored);

@@ -56,8 +56,8 @@ class PointReferenceTests(unittest.TestCase):
         # faces the light. The glint and resolved paths still need their inputs.
         src=fp.src('local_light_effects.hlsl').read_text()
         visibility=fp.src('point_shadow_filter.hlsli').read_text().split('float pointShadowVisibility(')[1]
-        self.assertLess(visibility.index('if(plane>=-.0001||(checkFacing&&dot(normal,delta)>=0))return 1;'),
-                        visibility.index('localCubePcf('))
+        self.assertLess(visibility.index('if(checkFacing&&dot(normal,delta)>=0)return 1;'),
+                        visibility.index('float3 direction='))
         self.assertIn('if(distance<=LocalShadow.x||distance>=LocalShadow.y)return 1;',src)
         correction=src[src.index('float4 localLightingValue('):src.index('float4 LocalLighting(')]
         self.assertLess(correction.index('distance>=LocalColor.w'),correction.index('tex2Dlod(LocalWater'))
