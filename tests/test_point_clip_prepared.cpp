@@ -1,6 +1,8 @@
 // Scalar-reference equivalence for prepared point-shadow clip planes; optional ABBA microbenchmark.
 #include "point_light_shadow.h"
 #include "point_shadow_spans.h"
+#include "point_shadow_tags.h"
+#include "composite_distance.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -102,6 +104,25 @@ static void blockLists(){
     assert(!blocks.select(count,clip,0,runs,used)&&!used);
 }
 int main(int argc,char** argv){
+    {
+        RecentSlots<3> memo;
+        assert(memo.insert(5,1)==0&&memo.insert(5,1)==1&&memo.insert(7,1)==2);
+        unsigned comparisons=0;
+        assert(memo.find(6,2,[&](size_t){++comparisons;return true;})==3&&comparisons==0);
+        assert(memo.find(5,2,[&](size_t i){++comparisons;return i==1;})==1&&comparisons==2);
+        assert(memo.find(5,2,[](size_t i){return i==0;})==0);
+        assert(memo.insert(8,3)==2);
+        assert(memo.insert(9,3)==0); // Full hot set still makes bounded progress.
+        memo.clear();
+        assert(memo.find(9,4,[](size_t){return true;})==3);
+        using namespace NorthlightComposite;
+        for(unsigned bits=0;bits<64;++bits)for(Fog fog:{Fog::Missing,Fog::InComposite,Fog::Separate}){
+            const auto passes=distancePasses(bits&1,bits&2,bits&4,bits&8,bits&16,fog,bits&32);
+            const bool usable=(bits&7)==1;
+            assert(passes.main==(usable&&(bits&8)));
+            assert(passes.room==(usable&&(bits&16)&&(fog==Fog::Separate||(fog==Fog::InComposite&&(bits&32)))));
+        }
+    }
     centeredProjections();
     blockLists();
     std::mt19937 rng(0x30739543);std::uniform_real_distribution<float> unit(-1,1);unsigned checks=0;

@@ -143,6 +143,50 @@ struct PointTerrainCoverageTest{
     assert(!w.pointOwnShell(replay,foreign,remaining,&frame));
     assert(w.pointCold.placedWorldBuilds==builds+1&&w.pointCold.placedWorldHits==reused+1);
   }
+  {
+    // Match a full shell and an unrelated triangle in the same batch. Compare
+    // the real worker path with serial matching at every caster position.
+    assert(w.replayJobs_.start(6));
+    WorldRenderer::PointWorldTriangles frame;
+    constexpr size_t N=12;
+    const size_t base=w.replays.size();
+    frame.prepare(base+N);
+    frame.parallel=true;
+    WorldRenderer::PointLampSplits splits,expectedSplits;
+    std::vector<size_t> expected;
+    for(auto& face:w.pointReplayCandidates)face.clear();
+    w.clearPlacedLampMemos();
+    for(size_t i=base;i<base+N;++i){
+      replayProof(w,shell,i%3==1,i%2==1);
+      auto& packet=*w.replays.back();
+      if(i%3==2)replayFixtureFloats(packet)[31*4+3]+=20.f;
+      WorldRenderer::PointReplayRuns serial;
+      const bool match=w.pointOwnShell(packet,merged.placed,serial);
+      if(!match||!serial.empty())expected.push_back(i);
+      if(match&&!serial.empty())expectedSplits.emplace(i,serial);
+      packet.shared=std::make_shared<const NorthlightDrawSnapshot::Mesh>(std::move(packet.snapshot));
+      WorldRenderer::PointReplayRuns provisional;
+      assert(!w.pointOwnShell(packet,merged.placed,provisional,&frame,i));
+      for(auto& face:w.pointReplayCandidates)face.push_back(i);
+    }
+    assert(frame.builds.size()==N&&!expectedSplits.empty()&&expected.size()<N);
+    const unsigned parallel=w.pointCold.placedParallel;
+    w.pointFinishShellBuilds(frame,merged.placed,splits);
+    assert(frame.builds.empty()&&splits==expectedSplits&&w.pointCold.placedParallel==parallel+N);
+    for(const auto& face:w.pointReplayCandidates)assert(face==expected);
+    const unsigned warmHits=w.pointCold.placedShellHits;
+    for(size_t i=base;i<base+N;++i){
+      assert(frame.entries[i].built&&frame.entries[i].valid);
+      WorldRenderer::PointReplayRuns warm;
+      const bool match=w.pointOwnShell(*w.replays[i],merged.placed,warm);
+      const bool removed=std::find(expected.begin(),expected.end(),i)==expected.end();
+      assert(match==(removed||expectedSplits.count(i)));
+      if(expectedSplits.count(i))assert(warm==expectedSplits.at(i));
+      else assert(warm.empty());
+    }
+    assert(w.pointCold.placedShellHits==warmHits+N);
+    std::printf("PLACED_LAMP_JOBS_PASS packets=%zu faces=6 order=exact runs=exact warm=exact\n",N);
+  }
   const auto timedShell=[&](bool cached){
     w.memoryPressure=!cached;
     const auto start=std::chrono::steady_clock::now();

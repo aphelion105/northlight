@@ -99,7 +99,7 @@
         unsigned facesWithoutCache=0,facesResized=0,facesMoved=0,facesMeshInvalidated=0;
         unsigned nativeShellChecks=0,placedShellChecks=0,placedCacheable=0,placedShellHits=0,mergeShellBuilds=0,mergeShellHits=0;
         unsigned placedBoxRejects=0,placedViewResets=0,placedPaletteMisses=0;
-        unsigned placedWorldBuilds=0,placedWorldHits=0;
+        unsigned placedWorldBuilds=0,placedWorldHits=0,placedParallel=0,placedOnWorkers=0;
         size_t contentRecords=0,staticEmptyCandidates=0;
         int64_t ticks=0,order=0,prepare=0,boundsWait=0,candidates=0,submit=0,nativeShell=0,placedShell=0,mergeShell=0,placedWorld=0;} pointCold;
     NorthlightPointShadow::BaseCopyProfile pointBaseCopies;
@@ -516,12 +516,16 @@
                 const auto counts=pointReplayCasters.classify(clip,faces,[&](size_t i,unsigned mask){
                     if(pointKeepLampReplay(i,light,lamp,lampSplits,world))pointAppendCandidates(pointReplayCandidates,i,mask,faces);
                 });
+                if(world&&!world->builds.empty())pointFinishShellBuilds(*world,lamp.placed,lampSplits);
                 pointCulled+=counts.culled;
                 pointWork.unboundedSkinned+=counts.unboundedSkinned;
                 pointWork.unboundedRigid+=counts.unboundedRigid;
             }
             if(pointTimed)pointCold.candidates+=QpcClock::now()-candidatesStart;
-        }catch(...){return pointCheck(E_OUTOFMEMORY,"cube candidate allocation");}
+        }catch(...){
+            if(world)world->builds.clear();
+            return pointCheck(E_OUTOFMEMORY,"cube candidate allocation");
+        }
         const int64_t submitStart=pointTimed?QpcClock::now():0;
         if(pointTimed)pointCold.prepare+=submitStart-prepareStart;
         NorthlightShadowReplay::Pass replayPass(d);
@@ -779,6 +783,7 @@
                 recycled.swapCube(pointSlot());
             }}
         PointWorldTriangles world;
+        world.parallel=withReplays&&jobsOn()&&!memoryPressure;
         // The point passes own MRTs until this selection ends. A nested bake restores them.
         unsigned emptyAuxiliaryTargets=0;
         // A newly visible cube can replay the crowd on all six faces.
@@ -842,11 +847,11 @@
         if(coldTimed&&captureFrequency.QuadPart>0){const double scale=1000.0/double(captureFrequency.QuadPart),cpuMs=double(QpcClock::now()-coldStarted)*scale;
             if(cpuMs>=8||profileSampled()){
                 logf("POINT_PHASE rendererFrame=%u prepareMs=%.3f boundsWaitMs=%.3f candidatesMs=%.3f submitMs=%.3f prepareIncludesBoundsAndCandidates=1 terrainMemoHits=%u terrainMemoMisses=%u terrainListSize=%zu totalBatches=%zu contentPasses=%u contentRecords=%zu spatialIndex=%u facesWithoutCache=%u facesResized=%u facesMoved=%u facesMeshInvalidated=%u staticEmptyCandidates=%zu preparedMeshBounds=%zu",rendererFrame,double(pointCold.prepare)*scale,double(pointCold.boundsWait)*scale,double(pointCold.candidates)*scale,double(pointCold.submit)*scale,pointCold.terrainMemoHits,pointCold.terrainMemoMisses,terrainBatchList.size(),batches.size(),pointCold.contentPasses,pointCold.contentRecords,unsigned(bool(pointTree)),pointCold.facesWithoutCache,pointCold.facesResized,pointCold.facesMoved,pointCold.facesMeshInvalidated,pointCold.staticEmptyCandidates,pointMeshBounds.size());
-                logf("POINT_SHELL rendererFrame=%u nativeMs=%.3f placedMs=%.3f mergeMs=%.3f nativeChecks=%u placedChecks=%u placedCacheable=%u placedHits=%u mergeBuilds=%u mergeHits=%u worldMs=%.3f worldBuilds=%u worldHits=%u insideCandidates=1 boxRejects=%u viewResets=%u paletteMisses=%u",
+                logf("POINT_SHELL rendererFrame=%u nativeMs=%.3f placedMs=%.3f mergeMs=%.3f nativeChecks=%u placedChecks=%u placedCacheable=%u placedHits=%u mergeBuilds=%u mergeHits=%u worldMs=%.3f worldBuilds=%u worldHits=%u insideCandidates=1 boxRejects=%u viewResets=%u paletteMisses=%u parallelBuilds=%u workerBuilds=%u",
                     rendererFrame,double(pointCold.nativeShell)*scale,double(pointCold.placedShell)*scale,double(pointCold.mergeShell)*scale,
                     pointCold.nativeShellChecks,pointCold.placedShellChecks,pointCold.placedCacheable,pointCold.placedShellHits,pointCold.mergeShellBuilds,pointCold.mergeShellHits,
                     double(pointCold.placedWorld)*scale,pointCold.placedWorldBuilds,pointCold.placedWorldHits,
-                    pointCold.placedBoxRejects,pointCold.placedViewResets,pointCold.placedPaletteMisses);
+                    pointCold.placedBoxRejects,pointCold.placedViewResets,pointCold.placedPaletteMisses,pointCold.placedParallel,pointCold.placedOnWorkers);
                 logf("POINT_BASE_COPY rendererFrame=%u attempts=%u failures=%u cpuMs=%.3f",rendererFrame,
                     pointBaseCopies.attempts,pointBaseCopies.failures,
                     std::chrono::duration<double,std::milli>(pointBaseCopies.elapsed).count());

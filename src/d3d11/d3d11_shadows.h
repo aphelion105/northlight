@@ -5,6 +5,8 @@
 #include "shadow_transition_math.h"
 #include "ProjectCaster.h"
 #include "point_light_shadow.h"
+#include "parallel_ranges.h"
+#include "../stream/stream_hooks.h"
 #include "PointProject.h"
 #include "PointCutout.h"
 #include "StaticCasterPS.h"
@@ -49,6 +51,7 @@ class StaticShadows {
     using Meshes=std::map<std::string,Mesh>;
     Meshes meshes,transmissionMeshes;
     std::vector<uint8_t> pointMasks,transmissionMasks;
+    NorthlightJobs::System pointJobs;
     const std::string transmissionRoot;
     std::unique_ptr<StaticShadow::Streamer> transmission;
     bool checkedTransmission=false;
@@ -174,15 +177,24 @@ class StaticShadows {
 
     // Per update, never retained as a visibility decision across lights or
     // scene revisions. Transmission geometry owns a separate placement list.
-    static void classifyPoints(const StaticShadow::Snapshot &scene,const NorthlightPointShadow::FaceClip &clip,
+    void classifyPoints(const StaticShadow::Snapshot &scene,const NorthlightPointShadow::FaceClip &clip,
                                std::vector<uint8_t> &masks) {
         try { masks.resize(scene.placements.size()); }
         catch (const std::bad_alloc &) { masks.clear(); return; }
-        for (size_t i=0;i<scene.placements.size();++i) {
-            const auto &p=scene.placements[i];
-            const float lo[]={p.low.x,p.low.y,p.low.z},hi[]={p.high.x,p.high.y,p.high.z};
-            masks[i]=uint8_t(clip.mask(lo,hi,true));
+        // The context and all six ordered draws stay on the owner. Only a
+        // large dirty cube warrants starting up to two CPU workers.
+        constexpr size_t grain=1024;
+        if (masks.size()>=2*grain && !pointJobs.started()) {
+            const auto cores=NorthlightStream::cores();
+            if (cores>=4) pointJobs.start(4);
         }
+        NorthlightJobs::parallelRanges(pointJobs,masks.size(),grain,[&](size_t first,size_t end) {
+            for (size_t i=first;i<end;++i) {
+                const auto &p=scene.placements[i];
+                const float lo[]={p.low.x,p.low.y,p.low.z},hi[]={p.high.x,p.high.y,p.high.z};
+                masks[i]=uint8_t(clip.mask(lo,hi,true));
+            }
+        });
     }
 
     unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[7][4],

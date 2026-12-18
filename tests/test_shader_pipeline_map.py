@@ -112,9 +112,12 @@ def main():
     assert 'shaders/world_view.hlsl' in report['variants']['WorldNormals']['sources']
     assert 'shaders/world_effects_composite.hlsl' in report['variants']['WorldCompositeHdr']['sources']
     assert report['resources']['current-distance']['writers'] == ['world-normals', 'fog-distance', 'temporal-light']
-    for entry in ['WorldCompositeDistance', 'WorldRidgeCompositeDistance']:
+    for entry in ['WorldCompositeDistance', 'WorldRidgeCompositeDistance', 'WorldPrelitCompositeDistance']:
         registers = {b['register']: b['resource'] for b in report['variants'][entry]['bindings']}
         assert registers['s15'] == 'current-distance' and registers['s1'] == 'scene-depth'
+        if entry == 'WorldPrelitCompositeDistance':
+            assert registers['s14'] == 'prelit-daylight' and 's11' not in registers
+            assert registers['s3'] == 'local-light' and registers['s9'] == 'fog-color'
     assert not report['resources']['previous-distance']['writers']
     for obj in ('M2 section', 'ADT'):
         route = pipeline.query(report, obj)

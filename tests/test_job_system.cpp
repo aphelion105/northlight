@@ -1,5 +1,6 @@
 // 0.3.200 (jobs): native test of job_system.h (built by test_job_system.py at -O2, ASan+UBSan and TSan).
 #include "job_system.h"
+#include "parallel_ranges.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -20,6 +21,33 @@ using NorthlightJobs::System;using NorthlightJobs::Counter;
 struct Add {std::atomic<long>* sum;long value;void operator()(){sum->fetch_add(value,std::memory_order_relaxed);}};
 
 int main(){
+    {
+        System pool;
+        std::vector<unsigned> seen(2051);
+        auto mark=[&](size_t first,size_t end){
+            assert(first<end&&end<=seen.size());
+            for(size_t i=first;i<end;++i)++seen[i];
+        };
+        assert(!NorthlightJobs::parallelRanges(pool,0,3,mark).parallel);
+        assert(!NorthlightJobs::parallelRanges(pool,seen.size(),3,mark).parallel);
+        assert(pool.start(6));
+        assert(!NorthlightJobs::parallelRanges(pool,5,3,mark).parallel);
+        const auto batch=NorthlightJobs::parallelRanges(pool,seen.size(),1024,mark);
+        assert(batch.parallel&&batch.onWorkers<=seen.size());
+        for(size_t i=0;i<seen.size();++i)assert(seen[i]==2u+unsigned(i<5));
+        // A failed range must be retried after the join, never an adjacent one.
+        bool fail=true;
+        const auto owner=std::this_thread::get_id();
+        NorthlightJobs::parallelRanges(pool,seen.size(),3,[&](size_t first,size_t end){
+            if(first==0){
+                if(fail){fail=false;throw std::runtime_error("range retry");}
+                assert(std::this_thread::get_id()==owner);
+            }
+            mark(first,end);
+        });
+        assert(!fail);
+        for(size_t i=0;i<seen.size();++i)assert(seen[i]==3u+unsigned(i<5));
+    }
     // worker count: clamp(hw-3,1,4); 0 (unknown) -> 1
     // worker count from the cores left after the replay thread (hardware-1 with the stream): clamp(cores-2,1,4) = clamp(hw-3,1,4); 0 (unknown) -> 1
     assert(NorthlightJobs::workerCount(0)==1&&NorthlightJobs::workerCount(1)==1&&NorthlightJobs::workerCount(3)==1&&NorthlightJobs::workerCount(4)==2

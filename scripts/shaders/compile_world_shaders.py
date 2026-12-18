@@ -21,7 +21,7 @@ ENTRIES = (("WorldAOCompositeHdr", "ps_3_0"), ("FogCloudsAmbient", "ps_3_0"), ("
            ("WorldComposite", "ps_3_0"), ("WorldProbeLamps", "ps_3_0"), ("WorldUnlitComposite", "ps_3_0"), ("MaterialComposite", "ps_3_0"),
            ("WorldCompositeHdr", "ps_3_0"), ("WorldBaseCompositeHdr", "ps_3_0"), ("WorldUnlitCompositeHdr", "ps_3_0"), ("MaterialCompositeHdr", "ps_3_0"),
            ("MaterialSolarComposite", "ps_3_0"), ("MaterialSolarCompositeHdr", "ps_3_0"),
-           ("WorldMaterialCompositeHdr", "ps_3_0"), ("WorldPrelitComposite", "ps_3_0"), ("WorldPrelitCompositeHdr", "ps_3_0"),
+           ("WorldMaterialCompositeHdr", "ps_3_0"), ("WorldPrelitComposite", "ps_3_0"), ("WorldPrelitCompositeDistance", "ps_3_0"), ("WorldPrelitCompositeHdr", "ps_3_0"),
            ("MaterialAudit", "ps_3_0"), ("ShadowVS", "vs_3_0"), ("ShadowCacheVS", "vs_3_0"),
            ("ShadowPS", "ps_3_0"), ("ShadowReplayPS", "ps_3_0"), ("ShadowUnion", "ps_3_0"),
            ("ActorTilesWide", "ps_3_0"), ("WorldFogActorTiled", "ps_3_0"), ("FogCloudsActorTiled", "ps_3_0"), ("MoonFloorFog", "ps_3_0"), ("MoonFloorFogActor", "ps_3_0"), ("MoonFloorFogActorTiled", "ps_3_0"),

@@ -149,6 +149,8 @@
 #include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
+#include "parallel_ranges.h"
+#include "point_shadow_tags.h"
 #include "crowd_shadow_choice.h"
 #include "sun_hue.h"
 #include "replay_constant_ranges.h"
@@ -5078,7 +5080,8 @@ public:
             materialDetail,worldNormals.texture(),screenLighting.prelit().texture,textures[3],textures[7],profile,materialProfile,
             localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,
             {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps,frameConstants.ridge,
-            reuseCompositeDistance&&requirements.distance&&!hdrMode&&!diagnosticCapture?history.produced().distance.texture:nullptr
+            requirements.distance&&!hdrMode&&!diagnosticCapture?history.produced().distance.texture:nullptr,
+            reuseCompositeDistance,waterMask==nullptr
         };
         const auto composition=composite.draw(d,compositeInputs,
              [&](HRESULT hr,const char* name){return check(hr,name);},[&]{
@@ -5175,7 +5178,7 @@ public:
         if(frames==1||frames%600==0){if(frames==1||NorthlightDiagnostics::enabled())logf("SHADOW reuse nearInterval=%u farInterval=%u nearReuses=%u farReuses=%u captureSkippedFrames=%u captureDeferrals=%u captureSkip=%u",
             quality.nearShadowInterval,quality.farShadowInterval,nearReuses,farReuses,captureSkippedFrames,captureDeferrals,unsigned(NorthlightQuality::captureSkipPossible(quality,NorthlightQuality::actorShadowWork(quality,applyDirectionalShadows))));
             nearReuses=farReuses=captureSkippedFrames=captureDeferrals=0;}
-        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores));
+        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u roomDistance=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores),unsigned(composition.roomDistance));
         if(lightingClock){
             const bool imported=atmosphere.imported.valid;
             const unsigned rays=spellWanted?NorthlightSpellFog::kSamples:0;

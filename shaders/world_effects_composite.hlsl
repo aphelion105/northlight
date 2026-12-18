@@ -103,7 +103,17 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     float2 centerUV=depthUV(uv);
     float rawDepth=tex2D(Depth,centerUV).r;
     float d=saturate((rawDepth-Projection.w)*DepthParams.x);
-    float liquid=waterDistance(centerUV,d);float viewZ=liquid>0?liquid:viewDistance(d);
+    // Only the dry SDR room variant uses prelit lighting with grid distances.
+    const bool dryLitRoom=prelit&&!depthFromScene;
+#ifdef NORTHLIGHT_SEPARATE_ROOM_FOG
+    // Vulkan runs fog later and may not have a local-light buffer.
+    const float2 work=float2(1,CompositeWork.y);
+#else
+    // The fused room variant requires both fog and local light.
+    const float2 work=dryLitRoom?float2(0,0):CompositeWork.xy;
+#endif
+    const float waterEnabled=dryLitRoom?0:WaterInfo.x;
+    float liquid=dryLitRoom?0:waterDistance(centerUV,d);float viewZ=liquid>0?liquid:viewDistance(d);
     // Original Terrain VS uses SIGNED view Z, including right-handed cameras.
     // Unknown fog uploads the safe identity (0,1,1,0), giving T=1 exactly.
     float legacyT=mad(LegacyFog.w,saturate(pow(max(mad(viewZ*Projection.z,LegacyFog.x,LegacyFog.y),0),LegacyFog.z))-1,1);
@@ -127,7 +137,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         float centreLuma=dot(original.rgb,float3(.299,.587,.114)),depthBits=1.4427/max(.15,center*.01);
         float fogDepthScale=1/max(.2,viewZ*.02);
         [branch]if(relight||!baseLighting){
-        const bool searchSky=!prelit&&!baseLighting&&d>=.99999&&liquid<=0&&CompositeWork.x<.5;
+        const bool searchSky=!prelit&&!baseLighting&&d>=.99999&&liquid<=0&&work.x<.5;
         [loop]for(int tap=0;tap<(searchSky&&fogTotal<=.00001?12:4);++tap){
             const bool outer=!prelit&&!baseLighting&&tap>=4;
             float row=floor(tap*.5),ring=(!prelit&&!baseLighting)?floor(tap*.25):0;
@@ -140,7 +150,10 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             float sampleZ=depthFromScene?viewDistance(normalizedDepth(tapUV)):tex2Dlod(CurrentDistance,float4(q,0,0)).r;
             float2 blend=1-abs(fraction-bit);
             float tentWeight=outer?0:blend.x*blend.y;
-            if(relight){
+            // The room stencil covers geometry. Gather all taps without a depth
+            // branch, then apply AO and lighting only on relight as before.
+            // Keep the select so FXC preserves the other variants' bytecode.
+            if(dryLitRoom?true:relight){
             float delta=abs(sampleZ-center);
             float tapLuma=dot(tex2Dlod(Scene,float4(tapUV,0,0)).rgb,float3(.299,.587,.114));
             float guide=abs(centreLuma-tapLuma)*rcp(mad(centreLuma+tapLuma,.0625,.00125)),bits=delta*depthBits;
@@ -153,19 +166,19 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             float occlusion=tex2Dlod(AmbientOcclusion,float4(q,0,0)).a;
             if(prelit)light=tex2Dlod(PrelitDaylight,float4(q,0,0));
             bounce=mad(light.rgb,weight,bounce);
-            [branch]if(!baseLighting&&CompositeWork.y<.5)local=mad(tex2Dlod(CurrentLocalLighting,float4(q,0,0)).rgb,weight,local);
+            [branch]if(!baseLighting&&work.y<.5)local=mad(tex2Dlod(CurrentLocalLighting,float4(q,0,0)).rgb,weight,local);
             shadow=mad(light.a,weight,shadow);baseline=mad(lit,weight,baseline);ao=mad(occlusion,weight,ao);total+=weight;
             if(score<closest){closest=score;fallbackUV=q;}
             }
             if(!baseLighting){
             float receiverZ=sampleZ;
-            if(WaterInfo.x>=.5){
+            if(waterEnabled>=.5){
                 float2 water=tex2Dlod(WaterMask,float4(tapUV,0,0)).rg;
                 if(water.x>ImageClip.z&&water.x<=sampleZ+max(.012,water.x*.0007)&&water.y>.003)receiverZ=water.x;
             }
             float fogDelta=abs(receiverZ-viewZ);
             float4 fogSample=float4(0,0,0,1);
-            [branch]if(!baseLighting&&CompositeWork.x<.5)fogSample=tex2Dlod(fogInput,float4(q,0,0));
+            [branch]if(!baseLighting&&work.x<.5)fogSample=tex2Dlod(fogInput,float4(q,0,0));
             float fogWeight=tentWeight*exp(-fogDelta*fogDepthScale);
             fogSum=mad(fogSample,fogWeight,fogSum);fogTotal+=fogWeight;
             if(fogDelta<fogClosest){fogClosest=fogDelta;fogFallbackUV=q;}
@@ -174,7 +187,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         }
     // Retain only fallback coordinates across the loop; fetch colours only on fallback.
     float4 fogFallback=float4(0,0,0,1);
-    [branch]if(fogTotal<=.00001&&!baseLighting&&CompositeWork.x<.5)fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
+    [branch]if(fogTotal<=.00001&&!baseLighting&&work.x<.5)fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
     float4 fog=baseLighting?float4(0,0,0,1):fogTotal>.00001?fogSum*(1/fogTotal):fogFallback;
     float4 fallbackLight=0;float3 fallbackBase=0;float fallbackAO=1;
     [branch]if(relight&&total<.02&&closest<1e20){
@@ -219,7 +232,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     if(relight){
         // Thin receivers whose depth matches none of the four texels keep the
         // nearest-depth texel instead of losing their shadow and GI entirely.
-        if(total<.02){bounce=fallbackLight.rgb;[branch]if(!baseLighting&&CompositeWork.y<.5)local=tex2Dlod(CurrentLocalLighting,float4(fallbackUV,0,0)).rgb;shadow=fallbackLight.a;baseline=fallbackBase;total=1;}
+        if(total<.02){bounce=fallbackLight.rgb;[branch]if(!baseLighting&&work.y<.5)local=tex2Dlod(CurrentLocalLighting,float4(fallbackUV,0,0)).rgb;shadow=fallbackLight.a;baseline=fallbackBase;total=1;}
         float inverseWeight=1/total; // The fallback above sets total to one when it is below .02.
         bounce*=inverseWeight*(prelit?PrelitDaylightInfo.x:1);shadow*=inverseWeight;
 
@@ -347,6 +360,10 @@ float4 WorldBaseCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {floa
 float4 WorldAOCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {float3 effect;return worldComposite(uv,pixel,true,true,FogBuffer,effect,false,true,true,true);}
 float4 WorldUnlitCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {float3 effect;return worldComposite(uv,pixel,false,true,FogBuffer,effect);}
 float4 WorldPrelitComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {float3 effect;return worldComposite(uv,pixel,true,false,FogBuffer,effect,true);}
+float4 WorldPrelitCompositeDistance(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect;
+    return worldComposite(uv,pixel,true,false,FogBuffer,effect,true,false,false);
+}
 float4 WorldPrelitCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {float3 effect;return worldComposite(uv,pixel,true,true,FogBuffer,effect,true);}
 
 // c116..153 are owned by imported Forever fog.

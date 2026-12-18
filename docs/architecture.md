@@ -960,6 +960,29 @@ charges retained float storage against its byte limit and releases it under
 pressure. [Constant capture](../src/replay/replay_capture_constants.h) ·
 [Replay owner](../src/world/world_renderer.h)
 
+D3D9 point shadows reuse exact placed-lamp matches across frames. A compact
+mesh and shell tag filters lookups. A hit still requires live identities,
+the same program, vertex layout, topology, relevant constants and camera
+basis. Replacement prefers entries unused for two frames. With ReplayJobs
+enabled, groups of six or more uncached world-space meshes for one lamp
+can share the replay pool. Each job reads frozen inputs and writes a
+distinct geometry slot. The owner joins before matching triangles, updating
+the cache and submitting the six ordered face lists. Attached meshes and
+memory pressure retain the serial path. In the render profile, compare
+POINT_PHASE candidatesMs across modes because the deferred transforms
+are timed separately from placedMs.
+[Placed lamp matching](../src/world/world_point_lamp_shells.inl)
+
+The [range helper](../src/core/parallel_ranges.h) joins all lanes and
+retries only failed ranges on the caller. D3D9 uses its existing replay
+pool. D3D11 shares the helper when classifying at least 2,048 static or
+transmission placements for a dirty point cube. Its shadow owner lazily
+starts up to two CPU workers on machines with at least four logical cores.
+Mask destinations are disjoint, and the graphics context stays on the owner.
+The Vulkan layer already prepares static casters asynchronously per lamp.
+Its upload library uses the same [tag lookup](../src/lights/point_shadow_tags.h)
+as D3D9 with a light ID filter and an exact map, source and pose check.
+
 Image parity can use a fixed 60 Hz visual clock tied to the renderer Present
 ordinal. The device advances it once per frame. Local light and probe fades,
 cloud drift, atmosphere transitions, the directional cascade anchor and
@@ -1343,6 +1366,19 @@ The material shader reads the corresponding intermediate texel with point
 sampling so that no neighboring masked color leaks into an edge. Lighting
 captures keep the full intermediate image.
 
+On dry SDR frames with fog and local lighting, the room shader can read
+the four neighboring view distances from this frame's half-resolution R32F
+grid on s15. Receiver depth and the color guide stay at full resolution.
+HDR, water masks, diagnostic captures, missing inputs and shader or texture
+setup failures keep the regular room shader. The GPU profile reports
+`roomDistance=1` when the room draw uses the grid.
+
+The Vulkan layer also uses the [distance selection helper](../src/world/composite_distance.h).
+It binds the current light history distance to the main and marked-room
+composites. The room SPIR-V variant keeps the local light gate and skips
+fog reads because the layer draws fog separately. D3D11 and the source-linked
+client have different lighting pipelines and use no D3D9 sampler slots.
+
 For native-versus-Northlight work ownership, current pass dependencies and
 measured optimization priorities, see the [2026-11-14 pipeline audit](pipeline-audit-20261114.md).
 For the next gameplay log, zero-weight lighting-filter optimization and separate
@@ -1434,6 +1470,11 @@ corners. Cases close to a clip boundary use the full floating-point margin.
 optional group bounds after the pose worker joins. Each lamp reuses those boxes
 with its own sphere and face matrices. Unknown bounds keep their original
 fail-open behaviour and the face lists retain the chosen draw order.
+D3D9, D3D11, the Vulkan layer and the source-linked Vulkan caster blocks
+all use the same compact plane data. The six common sparse tests share a
+contiguous array. Prepared bounds store the low and high corners in the
+order those tests read, while dense projections, near-boundary boxes and
+overflow cases retain the full per-plane checks.
 
 The experimental `NORTHLIGHT_POINT_BOUNDS_OPERATIONS=1` applies the existing
 crowd operation allowance when the same map had at least one selected lamp.
