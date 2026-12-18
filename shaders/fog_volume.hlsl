@@ -38,7 +38,7 @@ float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool nois
     float3 height=p.z-ground*Forever[10].xyz;
     float3 shape=exp(min(0,(Forever[2].xyz-height)*Forever[3].xyz)+min(0,(height-Forever[4].xyz)*Forever[5].xyz));
     float3 curve=1+Forever[7].xyz*pow(max(saturate((t-Forever[1].xyz)*.001),1e-8),Forever[8].xyz);
-    float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*valid;
+    float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*foreverCoverage(valid,Forever[10].xyz);
     float3 noise=1;
     [branch]if(noisy&&dot(density,1)>0)noise=foreverNoise(p);
     density*=noise;

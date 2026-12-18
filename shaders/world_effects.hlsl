@@ -4,6 +4,7 @@
 #include "world_effects_actor_shadows.hlsl"
 #include "world_effects_local_lighting.hlsl"
 #include "world_effects_temporal.hlsl"
+#include "world_effects_reference.hlsl"
 #include "world_effects_fog_atmosphere.hlsl"
 #include "world_effects_fog_filter.hlsl"
 #define NORTHLIGHT_FUSED_WORLD

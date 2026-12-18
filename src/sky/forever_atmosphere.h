@@ -39,6 +39,17 @@ inline void add(Frame& out,const Frame& in,float w){
         a.flag[3]=total;
     }
 }
+// Imported clear-air keys can amplify extinction tens of times before
+// the far clip. The client already fogs the terrain. Bound the additional
+// distance ramp in clear air, retaining the near density, height profile,
+// local banks and full storm endpoint. Apply once before spatial blending.
+inline void clearAirDistance(Frame& frame){
+    for(auto& layer:frame.layer){
+        const float ramp=layer.p[18];
+        if(layer.flag[0]>0&&layer.flag[2]==0&&ramp>0)
+            layer.p[18]=ramp/(1.f+ramp);
+    }
+}
 class Table {
 public:
     std::vector<SkyKey> skies;
@@ -70,7 +81,9 @@ public:
         for(const auto pair:{std::make_pair(&*prev,1-w),std::make_pair(&*next,w)}){Frame v;v.valid=true;std::copy_n(pair.first->direct,3,v.direct);std::copy_n(pair.first->ambient,3,v.ambient);std::copy_n(pair.first->layer,3,v.layer);if(!skies.empty()){v.sky=skies[size_t(pair.first-keys.data())];v.skyValid=true;}add(out,v,pair.second);}return out;
     }
     Frame condition(const Light& l,float time,float storm)const{
-        auto clear=at(l.params[0],time);auto wet=l.params[2]?at(l.params[2],time):clear;if(!wet.valid)wet=clear;
+        auto clear=at(l.params[0],time);
+        clearAirDistance(clear);
+        auto wet=l.params[2]?at(l.params[2],time):clear;if(!wet.valid)wet=clear;
         Frame out;add(out,clear,1-storm);add(out,wet,storm);return out;
     }
     bool contains(const Zone& z,const float* p)const{
@@ -126,7 +139,13 @@ inline float sigma(const Layer& l,float distance,float z,float ground){
     float curve=1+std::max(l.p[18],0.f)*std::pow(std::clamp((distance-l.p[0])/1000.f,0.f,1.f),std::max(l.p[19],.001f));
     return std::max(l.p[1],0.f)*.01f*std::exp(upper+lower)*curve;
 }
-inline float sigma(const Frame& f,float distance,float z,float ground){float result=0;for(const auto& l:f.layer)result+=sigma(l,distance,z,ground);return result;}
+// Missing terrain metadata cannot cut a hole through absolute-height air.
+// Relative layers alone need the coverage of the ground reference.
+inline float sigma(const Frame& f,float distance,float z,float ground,float coverage=1.f){
+    float result=0;
+    for(const auto& l:f.layer)result+=sigma(l,distance,z,ground)*(1.f+(coverage-1.f)*l.flag[1]);
+    return result;
+}
 inline float fogAnisotropy(float value,bool clockSun=false){
     // The standalone clock has no measured solar glare. Keep its
     // atmospheric forward peak in range while retaining directional fog.

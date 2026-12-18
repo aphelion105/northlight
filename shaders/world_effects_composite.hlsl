@@ -225,7 +225,8 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
 
         // The framebuffer already contains atmospheric fog. Relight only the
         // transported surface term: do not infer material albedo from fog RGB.
-        float3 oldLight=max(baseline*inverseWeight,.15);
+        float3 oldLight=prelit?bakedLightingReference(AmbientLight.rgb,LegacyDirect.rgb,LegacyDirection.z):
+            max(baseline*inverseWeight,.15);
         if(probeLamps){
             // The baseline describes outdoor light. Inside a WMO its RGB is
             // unsuitable for white-balancing the captured surface.
@@ -257,8 +258,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         // ambient. Preserve it: probe occlusion cannot identify its components.
         // Baked receivers can blend measured occlusion; current shadowed lamps
         // and incoming daylight remain independent of that ambient correction.
-        float3 luma=float3(.2126,.7152,.0722);
-        float ambientShare=saturate(dot(AmbientLight.rgb,luma)/dot(oldLight,luma));
+        float ambientShare=ambientLightingShare(AmbientLight.rgb,oldLight);
         if(prelit){
             // The probe measures ambient occlusion. The native baked surface
             // also contains directional lighting; remove only its ambient share.

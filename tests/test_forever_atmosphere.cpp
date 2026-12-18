@@ -21,6 +21,27 @@ int main(int argc,char** argv){
         assert(displayEncode(-1.f)==0.f);
         for(float v:{.1f,.47f,.9f}){constants(green,bank,128,0);green.layer[0].color[1][0]=v;green.layer[1].flag[3]=0;constants(green,bank,128,0);assert(std::fabs(displayEncode(bank[15][0])-v)<1e-4f);}
     }
+    // Clear air at the Ironforge gate has a raw +27 distance ramp. Keep
+    // the near density and weather endpoint, without erasing the horizon.
+    {
+        Table weather;Key key;key.param=1;key.time=1200;
+        auto& air=key.layer[0];air.flag[0]=air.flag[3]=1;
+        air.p[1]=.1f;air.p[18]=27;air.p[19]=1;
+        key.layer[1]=air;key.layer[1].flag[2]=1;
+        weather.keys.push_back(key);key.param=2;weather.keys.push_back(key);
+        Light region;region.params[0]=1;region.params[2]=2;
+        const auto clear=weather.condition(region,1200,0);
+        const auto rain=weather.condition(region,1200,1);
+        const auto blend=weather.condition(region,1200,.5f);
+        assert(clear.layer[1].p[18]==27&&rain.layer[0].p[18]==27);
+        assert(sigma(clear.layer[0],0,0,0)==sigma(rain.layer[0],0,0,0));
+        const float farClear=sigma(clear.layer[0],1000,0,0);
+        assert(farClear>.001f&&farClear<.002f);
+        assert(std::fabs(sigma(blend.layer[0],1000,0,0)-.5f*(farClear+.028f))<1e-6f);
+        Frame mixed=clear;mixed.layer[1].flag[1]=1;
+        for(float coverage:{0.f,.5f,1.f})
+            assert(std::fabs(sigma(mixed,0,0,0,coverage)-.001f*(1+coverage))<1e-7f);
+    }
     // Absent and zero-density layers cannot shorten the shared empty prefix.
     Frame prefix;float packed[38][4];constants(prefix,packed,128,1);assert(packed[34][3]==128);
     prefix.layer[0].flag[3]=1;prefix.layer[0].p[0]=12;

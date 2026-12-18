@@ -157,6 +157,21 @@ int main(int argc,char** argv){
       const float reference=half(results[1][0][i])-half(results[0][0][i]);assert(std::fabs(delta-reference)<.001f);}
     }
    }
+   if(prelitReceiver){
+    // Identical baked snow and probes on two facets with very different
+    // reconstructed diffuse terms must give identical SDR and HDR results.
+    solid(3,{0,0,0,0});solid(14,{.02f,.03f,.025f,.95f});
+    c[28][2]=.53f;c[29][0]=c[29][1]=c[29][2]=.8f;
+    auto facet=[&](float baseline){
+     solid(12,{baseline,baseline,baseline,1});
+     ok(d->SetPixelShaderConstantF(0,c[0],128));ok(d->BeginScene());quad();ok(d->EndScene());
+     return image(light);
+    };
+    const auto shaded=facet(.15f);
+    assert(shaded==facet(.57f));
+    c[28][2]=c[29][0]=c[29][1]=c[29][2]=0;
+    solid(12,{.4f,.3f,.2f,1});
+   }
    ps->Release();
   }
   printf("PRELIT_COMPOSITE_PASS cases=%u midpoint=1 skyUnlitOrdinaryExact=1 hdrDirectLampIndependent=1\n",consumerCases);

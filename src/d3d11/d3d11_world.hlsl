@@ -189,12 +189,11 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
             }
         }
         float3 ambient=max(AmbientLight.rgb,0);
-        float3 baseline=max(.15,ambient+DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz)));
+        float3 baseline=bakedLightingReference(ambient,DirectLight.rgb,SunDirection.z);
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
         float3 transported=worldHdrDecode(max(color.rgb-(1-fog)*LegacyFogColor.rgb,0));
         float3 material=boundedAlbedo(transported,rigid?max(.15,ambient):baseline,fog);
-        float3 luma=float3(.2126,.7152,.0722);
-        float ambientShare=saturate(dot(ambient,luma)/dot(baseline,luma));
+        float ambientShare=ambientLightingShare(ambient,baseline);
         lit=mad(material,response.rgb,lit);
         if (!rigid) lit-=.8*saturate(response.a)*ambientShare*transported;
     }
