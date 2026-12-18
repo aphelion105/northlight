@@ -365,6 +365,9 @@ void skyTopology(VkCommandBuffer cb, VkPrimitiveTopology topology) {
 
 enum class SkyDrawAction : uint8_t { None, Suppress, RecordBackground, RecordOpaqueBackground, RecordForeground, RecordFlash };
 
+// Only direct draws (CmdDraw, CmdDrawIndexed) reach this. Skybox models drawn indirect (Dalaran's clouds and stars, most
+// of a skybox) are never classified here: they go through replayDraw as models, stay out of the sky-layer capture, and
+// are kept out of the effect mask only by nlvk::maskDraw's sky-band rule.
 // Classifies a sky-band direct draw: returns Suppress for stock billboards after 1-frame warm-up,
 // Record* for skyLayers capture, or None for non-sky / occlusion-query / additive-foreground draws.
 SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint32_t count,
@@ -628,7 +631,9 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         }
     }
 
-    // Async 1x1 nativeSkyVisibility readback (MoonSkyboxTransmissionPS) for active sun/moon discs.
+    // Async 1x1 nativeSkyVisibility readback (MoonSkyboxTransmissionPS) for active sun/moon discs. It averages taps over
+    // the body in the sky-layer target only: a value of 1 does not mean the glare shader drew anything (the effect and
+    // water masks and the depth gate decide that per pixel; see drawCelestialBodies).
     const uint64_t frameNow = skyPassIndex;
     const float projection[] = {state.projection.px, state.projection.py, 1.f, 0.f};
     for (unsigned body = 0; body < 2; ++body) {

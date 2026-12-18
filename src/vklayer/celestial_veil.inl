@@ -80,28 +80,54 @@ CelestialBodiesResult drawCelestialBodies(
     const auto& camera = state.projection;
     const float projection[] = {camera.px, camera.py, 1.f, 0.f};
 
+    // Diagnostic: why each body was (not) drawn, logged when the outcome changes (first 200 changes per body). Kept apart
+    // for passes with and without sky layers: the client draws both kinds each present.
+    static const char* lastOutcome[2][2] = {};
+    static unsigned outcomeChanges[2] = {};
+    const auto note = [&](unsigned body, const char* outcome) {
+        const char*& last = lastOutcome[body][skyLayers ? 1 : 0];
+        if (outcome == last) return;
+        last = outcome;
+        if (++outcomeChanges[body] <= 200)
+            logf("CELESTIAL body=%s outcome=%s skyLayers=%d foreverReplaced=%d suppressed=%u", body ? "moon" : "sun", outcome,
+                 int(skyLayers != nullptr), int(foreverSkyReplaced), suppressedMask);
+    };
+
     for (unsigned body = 0; body < 2; ++body) {
         const auto& celBody = body == 0 ? sky.orbit.sun : sky.orbit.moon;
-        if (celBody.alpha <= 0.f || celBody.direction[2] <= -std::sin(celBody.angularRadius)) continue;
+        if (celBody.alpha <= 0.f || celBody.direction[2] <= -std::sin(celBody.angularRadius)) {
+            note(body, "inactive or below horizon");
+            continue;
+        }
 
         NorthlightCelestialDisc::Disc disc;
         if (!NorthlightCelestialDisc::prepare(celBody.direction, celBody.tint, celBody.alpha,
-                                              celBody.angularRadius, disc))
+                                              celBody.angularRadius, disc)) {
+            note(body, "disc prepare failed");
             continue;
+        }
 
         const float edge = edgeFade(centreOutside(disc, state.inverseView, projection, width, height));
-        if (edge <= 0.f) continue;
+        if (edge <= 0.f) {
+            note(body, "centre off screen (edge fade 0)");
+            continue;
+        }
 
         auto halo = disc;
         halo.tangentRadius *= supportRadius(body != 0);
         std::array<int, 4> bounds;
         if (!NorthlightCelestialDisc::screenBounds(halo, state.inverseView, camera.px, camera.py,
-                                                   1.f, width, height, bounds.data()))
+                                                   1.f, width, height, bounds.data())) {
+            note(body, "halo screen bounds empty");
             continue;
+        }
 
         unsigned artWidth = 0;
         const auto artwork = loadCelestialArt(dev, cb, body, artWidth);
-        if (!artwork.view || !artWidth) continue;
+        if (!artwork.view || !artWidth) {
+            note(body, "artwork not loaded");
+            continue;
+        }
 
         float rows[58][4]{};
         rows[0][0] = 1.f / float(width);
@@ -137,6 +163,12 @@ CelestialBodiesResult drawCelestialBodies(
         for (unsigned i = 0; i < bounds.size(); ++i)
             rows[57][i] = float(bounds[i]) * rows[0][i % 2];
 
+        // The glare shader (CelestialDiscPS behind applyLayerCelestial, scripts/build_vulkan_layer.py) outputs nothing at
+        // a pixel when any of these hold: outside the halo bounds (rows[57]); the water mask's r or any effect-mask channel
+        // is set (protectedCelestialPixel: discard); the raw depth is below 1 - 2^-24 (rows[10].w, strict sky depth:
+        // returns 0); terrain coverage (DiscTerrain, when rows[46].x); and over sky layers, the layers' alpha
+        // (transmission). hostDraw succeeding, the CELESTIAL "drawn" outcome and LUNARGLARE recorded say only that the
+        // draw was recorded. A moon that is drawn but not seen: read the masks back at its pixel first.
         if (skyLayers) {
             rows[49][0] = 1.f;
             rows[49][1] = celBody.emission;
@@ -165,7 +197,9 @@ CelestialBodiesResult drawCelestialBodies(
             pass.bytes = sizeof celestial_glare_spv;
             pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                           VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            if (hostDraw(dev, cb, frame, pass)) {
+            const bool drawn = hostDraw(dev, cb, frame, pass);
+            note(body, drawn ? "drawn over sky layers" : "sky layers draw failed");
+            if (drawn) {
                 res.anyDrawn = true;
                 res.drawnBodiesMask |= (1u << body);
                 if (body == 0) {
@@ -206,7 +240,9 @@ CelestialBodiesResult drawCelestialBodies(
             glarePass.name = body ? "lunar glare" : "solar glare";
             glarePass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                                VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            if (hostDraw(dev, cb, frame, glarePass) || discOk) {
+            const bool glareOk = hostDraw(dev, cb, frame, glarePass);
+            note(body, discOk || glareOk ? "drawn as disc" : "disc and glare draws failed");
+            if (glareOk || discOk) {
                 res.anyDrawn = true;
                 res.drawnBodiesMask |= (1u << body);
                 if (body == 0) {

@@ -269,6 +269,8 @@ def compile_celestial_veil(tool, generated):
     source = re.sub(register_pattern, '', source, flags=re.MULTILINE)
     source = re.sub(r'^sampler2D (\w+) : register\(s(\d+)\);',
                     r'[[vk::binding(\2, 0)]] sampler2D \1;', source, flags=re.MULTILINE)
+    # The celestial passes discard every pixel the effect or water mask marks (any effect channel, water r). A draw that
+    # lands in the effect mask by mistake therefore hides the sun or moon there with no log line: see nlvk::maskDraw.
     mask_adapter = '''
 [[vk::binding(8, 0)]] sampler2D LayerWater;
 [[vk::binding(9, 0)]] sampler2D LayerEffect;

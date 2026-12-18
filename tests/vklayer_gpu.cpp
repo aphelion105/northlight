@@ -976,7 +976,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VKCHECK(vkCreateFramebuffer(device,&fbi,nullptr,&earlier.framebuffer));
         }else FAIL("unknown world reuse mode: %s",reuse);
         const bool destroyEarlier=!std::strcmp(reuse,"destroyed-framebuffer");
-        const bool submitEarlier=destroyEarlier||!std::strcmp(reuse,"submitted");
+        // The layer's effects go in once per primary's frame, after its last world pass: a priming pass that must get
+        // effects of its own (its own host frame) is a frame of its own, submitted first.
+        const bool submitEarlier=destroyEarlier||!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"layouts")||!std::strcmp(reuse,"area");
         VkCommandBuffer primeCb=cb;
         if(submitEarlier){
             VkCommandBufferAllocateInfo primary=cai;primary.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;primary.commandBufferCount=1;
@@ -1024,7 +1026,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const Quad mark{{-.9f,-.9f,-.5f,-.5f},{0.f,1.f,0.f,1.f},.5f};
         vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
         vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
-        vkCmdEndRenderPass(cb);   // the layer injects its passes here
+        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the overlay's Begin
         VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=overlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
         vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdDraw(cb,4,1,0,0);
@@ -1039,7 +1041,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* worldSecondaries=std::getenv("NORTHLIGHT_TEST_WORLD_SECONDARIES");
     const unsigned executed=worldSecondaries?(std::atoi(worldSecondaries)>0&&unsigned(std::atoi(worldSecondaries))<secondaryCount?unsigned(std::atoi(worldSecondaries)):1u):stale?5:secondaryCount;
     vkCmdExecuteCommands(cb,executed,secondaries);
-    vkCmdEndRenderPass(cb);   // the layer injects its pass here
+    vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
     }
     if(hdrReference)hdr.record(cb);
 

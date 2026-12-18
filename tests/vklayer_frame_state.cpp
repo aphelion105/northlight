@@ -426,9 +426,9 @@ static void testSkyHold(){
     CHECK(held.sky&&held.outdoorFog&&close(held.lightDirection[2],1)&&close(held.dayFraction,.5f)&&close(held.fogGround,20)&&close(held.storm,.25f));
     CHECK(close(held.direct[0],1)&&close(held.ambient[2],96/255.f));
     nlvk::FrameState last;
-    CHECK(read(bad,last)&&hold.use(last,1+nlvk::SkyHold::HoldPasses)&&last.sky);          // the last pass of the hold
+    CHECK(read(bad,last)&&hold.use(last,1+nlvk::SkyHold::HoldFrames)&&last.sky);          // the last pass of the hold
     nlvk::FrameState late;
-    CHECK(read(bad,late)&&!hold.use(late,2+nlvk::SkyHold::HoldPasses)&&!late.sky&&!late.outdoorFog);
+    CHECK(read(bad,late)&&!hold.use(late,2+nlvk::SkyHold::HoldFrames)&&!late.sky&&!late.outdoorFog);
     CHECK(read(good,s)&&!hold.use(s,5000)&&s.sky);                                          // a good read restarts the hold
     nlvk::FrameState restarted;
     CHECK(read(bad,restarted)&&hold.use(restarted,5001)&&restarted.sky);

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "../core/effect_registers.h"
 #include "../core/name_blend.h"
@@ -148,6 +149,15 @@ inline bool parseDrawClasses(const char* text,uint32_t& mask){
 constexpr uint32_t WaterMaskClasses=(1u<<unsigned(DrawClass::Liquid));
 constexpr uint32_t EffectMaskClasses=(1u<<unsigned(DrawClass::Particle))|(1u<<unsigned(DrawClass::ParticleUnlit))|
     (1u<<unsigned(DrawClass::Ripples))|(1u<<unsigned(DrawClass::Projected))|(1u<<unsigned(DrawClass::Weather))|(1u<<unsigned(DrawClass::FixedFunction));
+
+// Whether a draw is replayed into the water and effect masks: its class, or a model drawn as an overlay
+// (modelEffect). Not in the sky band (skyBand: viewport depth 1..1, the skybox models' clouds and stars): those lie
+// behind the whole world and cover no world pixel. The celestial passes discard every effect-marked pixel, so their
+// marks hid the moon wherever a skybox cloud crossed it (Dalaran at night). Most skybox draws are indirect, so the
+// sky-layer capture (skyDrawAction, direct draws only) never sees them: this rule is what keeps them out.
+inline bool maskDraw(DrawClass c,bool modelEffect,bool skyBand){
+    return !skyBand&&(((WaterMaskClasses|EffectMaskClasses)&drawClassBit(c))!=0||(c==DrawClass::Model&&modelEffect));
+}
 
 // VkBlendFactor and VkBlendOp values, mirrored so this header stays free of Vulkan (the layer checks them).
 namespace blend {
@@ -409,12 +419,12 @@ inline float fogVisibility(const Fog& f,float z){
 
 // The projection, fog and projection rows read from one opaque model draw.
 struct HazeInputs {Projection projection;Fog fog;float rows[16]={};};
-// A world pass that draws no usable model (nothing in view, or only draws whose rows are rejected) reads no
+// A frame whose world passes draw no usable model (nothing in view, or only draws whose rows are rejected) reads no
 // haze inputs, and that would turn off every effect gated on them. This holds the last reading for a bounded
-// number of passes (3600: about 15 s at 240 passes/s) while the map is unchanged and the camera and sky are read.
+// number of frames (1800: about 15 s at 120 frames/s) while the map is unchanged and the camera and sky are read.
 class HazeInputsHold {
 public:
-    static constexpr unsigned long long HoldPasses=3600;
+    static constexpr unsigned long long HoldFrames=1800;
     // candidate: this pass's reading or null. world: the camera and sky were read this pass. Returns the inputs to
     // use for this pass (valid until the next call), or null.
     const HazeInputs* use(const HazeInputs* candidate,bool world,const char* map,unsigned long long serial){
@@ -423,7 +433,7 @@ public:
         if(candidate){
             held_=*candidate;seen_=serial;valid_=true;
             std::strncpy(map_,map,sizeof map_-1);map_[sizeof map_-1]=0;
-        }else if(valid_&&serial-seen_>HoldPasses)valid_=false;
+        }else if(valid_&&serial-seen_>HoldFrames)valid_=false;
         return valid_?&held_:nullptr;
     }
 private:
@@ -441,24 +451,91 @@ private:
 inline bool worldFramebuffer(const std::vector<std::uintptr_t>& world,std::uintptr_t framebuffer){
     return framebuffer&&std::find(world.begin(),world.end(),framebuffer)!=world.end();
 }
-// When the client draws the models inline in the pass that clears the world framebuffer (no worker secondaries), the
-// effects go in at the end of that pass: its depth and its draws' data are this frame's there. The client spreads those
-// frames over its primaries in no fixed order, so the world pass that follows is not paired with its pre-pass: each
-// injecting pre-pass claims the next world pass without secondaries, which is then skipped. A world pass with
-// secondaries drops the claims (the layout changed); at most Limit are held, so a lost world pass cannot skip on.
+// A pass on the world framebuffer that is not a learned world pair counts as world when it drew the models inline (no
+// worker secondaries); one that drew only terrain and WMOs leaves them to the world passes after it.
+// Draws that make an inline pass on the world framebuffer part of the world (its inline tail) rather than an overlay
+// (the client's glow composite and UI draw only post-process and fixed-function quads).
+inline bool sceneDrawClass(DrawClass c){
+    return c==DrawClass::Terrain||c==DrawClass::Wmo||c==DrawClass::Model||c==DrawClass::Particle||
+           c==DrawClass::ParticleUnlit||c==DrawClass::Liquid;
+}
 inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){return !executes&&(models||actors);}
-class PrepassClaims {
+
+// Where the layer's effects go in: once per frame, after the frame's last world pass. Every pass of a frame on the world
+// framebuffer is recorded in one primary (log 2026-12-18): a clearing pass (inline), the world passes that execute worker
+// secondaries, which pass holds the models and the sky depending on the camera angle, often a world tail drawn inline
+// (models, particles, sometimes the sky), then the client's scene copy, glow passes and the glow composite + UI pass. So
+// the world passes of a primary are held (Defer) and their effects run at the first command that cannot be world (Flush):
+//  - the Begin of a pass on another framebuffer;
+//  - a barrier or copy that takes a world image out of its pass layout (transfer: the scene copy);
+//  - the end of the primary (finish);
+//  - the Begin of an inline pass on the world framebuffer, when the last such pass begun with passes held drew no scene
+//    (an overlay: the UI when the client draws no glow). One that drew scene draws (the inline tail) is held too.
+// That prediction is wrong only when the layout changes: a held inline pass that draws no scene gets the effects at its
+// end (this frame only), and after a flush an inline pass that drew the sky gets them again at its end (Reinject).
+// Handles are passed as integers so this stays free of Vulkan.
+class FrameWorldPasses {
 public:
-    static constexpr unsigned Limit=3;   // the client's frames in flight
-    void claim(){if(held_<Limit)++held_;}
-    bool skip(unsigned executes){
-        if(executes){held_=0;return false;}
-        if(!held_)return false;
-        --held_;return true;
+    enum class Action {None,Flush,Defer,Reinject};
+    // A render pass begins in primary. worldFramebuffer: on the world framebuffer. inlineContents: begun inline.
+    Action begin(std::uintptr_t primary,bool worldFramebuffer,bool inlineContents){
+        const auto p=primaries_.find(primary);
+        if(p==primaries_.end()||!p->second.pending)return Action::None;
+        if(!worldFramebuffer)return flush(p->second);
+        if(!inlineContents)return Action::None;
+        p->second.probe=true;
+        if(inlineTail_){p->second.heldInline=true;return Action::None;}
+        return flush(p->second);
     }
+    // A render pass ended. world: the layer classes it as a world pass (learned pair, pre-pass or proven).
+    // sceneDraws, skyDraws: the scene (sceneDrawClass) and sky-layer draws an inline pass recorded.
+    Action end(std::uintptr_t primary,bool worldFramebuffer,bool world,bool inlineContents,unsigned sceneDraws,unsigned skyDraws){
+        if(!worldFramebuffer)return Action::None;
+        auto& p=primaries_[primary];
+        if(p.probe){
+            p.probe=false;
+            inlineTail_=sceneDraws!=0;
+            if(p.heldInline){
+                p.heldInline=false;
+                if(!sceneDraws)return flush(p);
+                p.pending=true;
+                return Action::Defer;
+            }
+            return skyDraws?Action::Reinject:Action::None;
+        }
+        if(p.flushed&&inlineContents)return skyDraws?Action::Reinject:Action::None;
+        if(!world)return Action::None;
+        p.pending=true;
+        return Action::Defer;
+    }
+    // A barrier or copy takes a world image out of its pass layout.
+    Action transfer(std::uintptr_t primary){
+        const auto p=primaries_.find(primary);
+        return p!=primaries_.end()&&p->second.pending?flush(p->second):Action::None;
+    }
+    // The primary ends: nothing can follow its world passes.
+    Action finish(std::uintptr_t primary){
+        const auto p=primaries_.find(primary);
+        if(p==primaries_.end())return Action::None;
+        const bool pending=p->second.pending;
+        primaries_.erase(p);
+        return pending?Action::Flush:Action::None;
+    }
+    // The primary is begun again, reset or freed.
+    void forget(std::uintptr_t primary){primaries_.erase(primary);}
 private:
-    unsigned held_=0;
+    // probe: an inline pass on the world framebuffer begun with passes held; heldInline: it was held, not flushed.
+    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;};
+    static Action flush(Primary& p){p.pending=false;p.flushed=true;return Action::Flush;}
+    std::unordered_map<std::uintptr_t,Primary> primaries_;
+    bool inlineTail_=false;   // the last probe drew scene: the next one is held (all primaries draw the same frames)
 };
+// Whether a barrier to newLayout takes a world attachment out of its pass layout: the client moves the world colour to
+// COLOR_ATTACHMENT_OPTIMAL (2) and back to its final layout before every Begin on the world framebuffer, also between two
+// world passes, which must not flush; DEPTH_STENCIL_ATTACHMENT_OPTIMAL (3) likewise for the depth. Layouts as integers.
+inline bool leavesWorldLayout(std::uint32_t newLayout,std::uint32_t finalLayout){
+    return newLayout!=finalLayout&&newLayout!=2&&newLayout!=3;
+}
 
 // The static mirror (the near sun casters, built over a 160-unit crop): past Rebuild units from where it was built the camera needs a
 // new one, but until that one is ready the old one keeps serving out to Serve units instead of the sun shadows going out.

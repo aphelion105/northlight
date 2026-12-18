@@ -196,7 +196,7 @@ Working:
   weather) on top of the AO, as the D3D9 proxy does. The masks
   come from replaying the world pass's mask-class draws (see "Masks" below).
   They pass the GPU test and were checked in game.
-- **World state.** Once per world pass the layer reads the camera, view,
+- **World state.** Once per frame's world effects the layer reads the camera, view,
   map, sun direction, sky colours and day fraction from client memory (see
   "World state" below). In game the world grid (mode 4) stays fixed to the
   ground while the camera turns and moves.
@@ -689,7 +689,7 @@ converts it is about 15 lines of PowerShell.
 | memory and descriptors | Allocate, free, map and unmap (including `*2`/`KHR` aliases); buffer creation, destruction and binding (`BindBufferMemory*`); descriptor writes and update templates |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2, and mode 4 (the world grid, `world_grid.frag`) |
-| frame state | `updateFrameState`, once per world pass: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads are in `frame_state.h` |
+| frame state | `updateFrameState`, once per frame's world effects: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads are in `frame_state.h` |
 | live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h`. Then the fog: `fogSources`, `noteFogDraw`, `updateLiveFog`; `Fog`, `fogFromRows` and `fogVisibility` live in `vklayer_logic.h` |
 | draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
 | mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
@@ -746,6 +746,17 @@ Shaders:
    primary, starting with the state the primary bound before it; the layer's
    passes run only with a complete journal, and that state is bound again after
    them for the commands that follow.
+   The effects run once per frame, not per world pass (`nlvk::FrameWorldPasses`).
+   `passEnded` holds each world pass of a primary and merges their lists;
+   `flushWorld` injects them once, after the last world pass and before the
+   overlay and UI: at the next Begin that cannot be world (a), at
+   `vkEndCommandBuffer` (b), or at a barrier, copy or blit that moves a world
+   image out of its pass layout (c), such as the client's scene copy for its
+   glow. An inline world-framebuffer pass that turns out to draw only overlays
+   is predicted from the previous frame, so its Begin does not flush; a held
+   inline pass that drew no scene flushes right after itself. Injecting per
+   pass ran the effects two to three times a frame, over the UI, and the
+   world-state hold expired early (it counts frames: `HoldFrames`).
 3. The mode's pass looks up the pass shape and framebuffer views. That yields the
    colour view and image (B8G8R8A8, final layout 5 =
    `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D24S8, final layout
@@ -799,7 +810,8 @@ it.
   back, so the frame shows no AO when the copy works.
 - **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
   replay), in four slots read back without waiting. The averages are logged
-  every 3600 world passes and when the device is destroyed:
+  every 3600 effect runs (one per frame; the log still says world passes) and
+  when the device is destroyed:
   `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
   Timing is off when a queue family the client uses has no timestamps.
 
@@ -813,7 +825,11 @@ would give hard-edged quads for soft particles.
   push constants and push descriptors, vertex and index buffers, dynamic
   state), pipeline binds and the draws whose class is in a mask set. Water:
   `liquid`, `ripples`. Effects: `particle`, `particleunlit`, `projected`,
-  `weather`, `fixedfunction`.
+  `weather`, `fixedfunction`, and models drawn as overlays. Draws in the sky
+  band (viewport depth 1..1) are left out (`nlvk::maskDraw`): the skybox
+  models' clouds and stars lie behind the whole world, and their marks hid the
+  moon wherever a skybox cloud crossed it (Dalaran at night; most of those
+  draws are indirect, so the sky-layer capture never sees them).
 - **Variants.** When a mask-class pipeline is created for a single-sample
   pass with one colour attachment and depth, the layer also creates a
   variant for its own mask pass. It has attachment 0 effect (RGBA8), 1 water
@@ -874,7 +890,7 @@ Checked in game on 30 November 2026 at a lakeside camp, with `debug=6`:
 ## World state
 
 Groundwork G1 of [the migration plan](plans/x64-vulkan-layer-migration.md).
-`updateFrameState` fills `frameState` once per world pass; the passes after
+`updateFrameState` fills `frameState` once per frame's world effects; the passes after
 it read their camera, projection and fog from there.
 
 - **Readers.** `src/world/world_context_x64_image.h` holds the client checks
@@ -964,7 +980,12 @@ create separate present, dedicated transfer (`gxVkTransferQueue`) and compute
 2. Shadow maps at 2048×2048 (R32F colour and D24S8 depth; 1024×1024 at the
    low shadow settings).
 3. World render pass on the main target: `vkCmdExecuteCommands` over the
-   worker-thread secondaries. **Our passes go here, after this pass ends.**
+   worker-thread secondaries. The updated client often splits the world over
+   two to four passes on the world framebuffer (inline or with secondaries),
+   draws part of it inline in the cleared pass, and ends with an inline pass on
+   the same framebuffer that holds only overlays (name plates, the glow
+   composite, UI). **Our passes go in once, after the last world pass and
+   before that overlay** (see "How an injected pass works").
 4. Blit, then bloom at 640×360.
 5. UI in a classic render pass. The client never uses dynamic rendering
    ([client reference](x64-client-renderer-reference.md) 3.1); the dynamic
@@ -1178,6 +1199,45 @@ family that gets no class.
     `vkGetEventStatus` does not establish a host execution or memory dependency;
     `aurora_capture.inl`'s opt-in event poll is a non-strict diagnostic
     exception, not a pattern to reuse.
+- **A sun or moon that is drawn but not seen.** `CELESTIAL ... outcome=drawn`,
+  `LUNARGLARE recorded` and a successful `hostDraw` say only that the glare
+  pass was recorded. The glare shader (`applyLayerCelestial` around
+  `CelestialDiscPS`) still outputs nothing at a pixel that is outside its halo
+  bounds, that the effect mask marks in any channel or the water mask in red
+  (`protectedCelestialPixel`, discard), whose raw depth is below 1 - 2^-24
+  (strict sky depth, returns 0), or, over sky layers, whose layer alpha
+  (transmission) is 0. Dead ends that cost a day in December 2026:
+  - `masks=0` in `debug.ini` does not isolate the masks: it turns every outdoor
+    sky effect off, the celestial bodies included.
+  - The `SKYLAYERS vis` readback averages taps in the sky-layer target only. It
+    read 1.0 while the moon drew nothing.
+  - Turning the depth gate off drew the moon over towers, not over the sky:
+    the gate was right, and a mask was not.
+  - A moon seen only in captures from before December 2026 came from a second
+    injection after the UI pass, whose mask replay held no sky draws.
+
+  What found it in one run: read the pixel back. At the body's centre pixel,
+  after each stage of `drawWorldEffects`, copy the world colour (and the
+  effect mask, water mask and sky-layer target) into an RGBA8 host target
+  with `TRANSFER_SRC` (`effect_copy`), copy that one pixel to a host-visible
+  buffer and poll it like `visReadback` in `sky_textures.inl` (an event poll:
+  fine for a temporary diagnostic, not spec-strict, never shipped). The stage where
+  the colour stops changing, or the mask channel that is set, names the cause.
+  Here it was the effect mask: Dalaran's skybox models (alpha and additive,
+  viewport depth 1..1, mostly `vkCmdDrawIndexedIndirectCount`) were replayed
+  into it as model overlays. `nlvk::maskDraw` now leaves sky-band draws out.
+  Skybox draws that are indirect never reach `skyDrawAction`, so they are not
+  in the sky-layer capture either.
+- **Effects per pass, not per frame.** Injecting at every world pass's end ran
+  the effects two to three times a frame, once over the UI (it changed
+  brightness with the camera angle), and made the world-state hold, which
+  counted passes, expire early. The effects now run once per frame
+  (`nlvk::FrameWorldPasses`); a pass on the world framebuffer that draws only
+  overlays must not get them. To see which passes a frame draws on the world
+  framebuffer, log one token per pass in `passEnded` (render pass, primary,
+  inline or secondaries, executes, the world decision, scene and sky draws)
+  and one per `flushWorld`, and count the shapes per second: the client mixes
+  several layouts from one camera angle to the next.
 - **Layer host and hook boundaries:**
   - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
     before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from

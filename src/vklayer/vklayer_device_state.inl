@@ -63,7 +63,7 @@ struct ReplayOp {
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0;
+    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
     uint32_t skySuppressedMask=0;
     unsigned activeQueries=0;

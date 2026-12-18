@@ -35,6 +35,12 @@ Vulkan, loader, and SPIR-V rules for `src/vklayer/`.
 - **Fence timeouts**: never destroy in-flight resources after a finite `vkWaitForFences` returns `VK_TIMEOUT`; wait with `UINT64_MAX` first.
 - **Host readbacks**: synchronize via a `VkFence` on `vkQueueSubmit` (plus `vkInvalidateMappedMemoryRanges` unless `HOST_COHERENT`). `vkCmdSetEvent` forbids `VK_PIPELINE_STAGE_HOST_BIT` (`VUID-vkCmdSetEvent-stageMask-01149`) and gives no host memory dependency.
 
+## Masks and effect injection
+
+- **Mask membership**: decide it in `nlvk::maskDraw` only. A draw in the effect or water mask silently hides the sun and moon at its pixels (the celestial passes discard there) and keeps fog and haze off them; sky-band draws (viewport depth 1..1) stay out.
+- **Once per frame**: world effects go in once per frame through `nlvk::FrameWorldPasses` and `flushWorld`, never at a pass's end; a pass that draws only overlays (UI, glow composite, name plates) must not get them.
+- **Drawn but not seen**: "drawn" logs mean recorded. Read the pixel back per stage before changing gates (docs/x64-vulkan-layer.md, "A sun or moon that is drawn but not seen"); `masks=0` turns celestial off and isolates nothing.
+
 ## Object tracking and teardown
 
 - **Track on success**: insert created/bound handles into maps only when `r == VK_SUCCESS`.

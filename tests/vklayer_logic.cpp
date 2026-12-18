@@ -193,23 +193,7 @@ using nlvk::DrawClass;
 // when the client does not split the work across worker secondaries, the models (player, signs) too; then the learned
 // world pass, after which the effects run. The first pass's journal must reach that injection (log 2026-12-14: 220 of
 // 400 frames had their models only in the clearing pass, and every layer shadow went out).
-static void prepassClaims(){
-    // When the client draws the models inline in the pass that clears the world framebuffer, the effects go in at the end
-    // of that pass, and the world pass after it (no secondaries) is skipped. The client spreads frames over its primaries
-    // in no fixed order (log 2026-12-14), so this is a count, not a pairing.
-    nlvk::PrepassClaims claims;
-    CHECK(!claims.skip(0));                                 // no pre-pass took the effects: the world pass gets them
-    claims.claim();
-    CHECK(claims.skip(0));                                  // the world pass after an injecting pre-pass is skipped
-    CHECK(!claims.skip(0));                                 // once per claim
-    claims.claim();claims.claim();
-    CHECK(claims.skip(0));CHECK(claims.skip(0));CHECK(!claims.skip(0));
-    claims.claim();
-    CHECK(!claims.skip(2));                                 // a world pass with secondaries has the models: it injects
-    CHECK(!claims.skip(0));                                 // and the layout changed, so the claims are dropped
-    for(int i=0;i<10;++i)claims.claim();
-    unsigned skipped=0;while(claims.skip(0))++skipped;
-    CHECK(skipped==nlvk::PrepassClaims::Limit);             // bounded: a lost world pass cannot skip later frames forever
+static void prepassInjects(){
     CHECK(nlvk::prepassInjects(0,3,0)&&nlvk::prepassInjects(0,0,2));  // models or actors drawn inline
     CHECK(!nlvk::prepassInjects(0,0,0));                    // terrain and WMOs only: the world pass follows with the models
     CHECK(!nlvk::prepassInjects(2,3,1));                    // a pass that executed secondaries is not a pre-pass
@@ -218,6 +202,137 @@ static void prepassClaims(){
     CHECK(nlvk::worldFramebuffer(world,0xf0));
     CHECK(!nlvk::worldFramebuffer(world,0xa0));
     CHECK(!nlvk::worldFramebuffer({},0xf0));
+}
+// The world framebuffer gets several render passes a frame, all in one primary (log 2026-12-18): a clearing pass, world
+// passes that execute worker secondaries, often a world tail drawn inline (models, particles, sometimes the sky), then the
+// client's scene copy, glow passes and the UI pass. The layer's effects go in once per frame, after the last world pass,
+// at the first command that cannot be world: a Begin on another framebuffer, a barrier or copy taking a world image out
+// of its pass layout, the end of the primary, or an inline Begin on the world framebuffer that the last such pass showed
+// to be an overlay (it drew no scene). end(primary,worldFb,world,inline,sceneDraws,skyDraws).
+static void frameWorldPasses(){
+    using A=nlvk::FrameWorldPasses::Action;
+    const std::uintptr_t cb=0x8d0;
+    // Captures 2-4 (layout A): 750 inline (terrain) > 2d0 secondaries > 2d0 secondaries (models, sky) > 2d0 inline world
+    // tail (models, particles) > barrier to transfer + blit > glow passes on other framebuffers > 2d0 inline (glow
+    // composite + UI) > the swapchain pass. Returns the effects runs (Flush, Reinject) of one frame.
+    const auto layoutA=[&](nlvk::FrameWorldPasses& f,unsigned& runs){
+        runs=0;
+        const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
+        count(f.begin(cb,true,true));count(f.end(cb,true,true,true,3,0));
+        count(f.begin(cb,true,false));count(f.end(cb,true,true,false,0,0));
+        count(f.begin(cb,true,false));count(f.end(cb,true,true,false,0,2));
+        const A tailBegin=count(f.begin(cb,true,true));
+        const A tailEnd=count(f.end(cb,true,false,true,90,0));
+        count(f.transfer(cb));
+        count(f.begin(cb,false,true));count(f.end(cb,false,false,true,0,0));
+        count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));     // the UI pass: after the flush
+        count(f.begin(cb,false,true));count(f.end(cb,false,false,true,0,0));
+        count(f.finish(cb));
+        return std::make_pair(tailBegin,tailEnd);
+    };
+    {
+        nlvk::FrameWorldPasses f;
+        unsigned runs;
+        auto tail=layoutA(f,runs);
+        CHECK(tail.first==A::Flush);CHECK(tail.second==A::None);CHECK(runs==1);   // first frame: the tail is not known yet
+        tail=layoutA(f,runs);
+        CHECK(tail.first==A::None);CHECK(tail.second==A::Defer);CHECK(runs==1);   // then held: the flush is at the barrier
+        layoutA(f,runs);CHECK(runs==1);
+    }
+    {   // Layout B: 750 inline (not world) > 2d0 secondaries > the world tail inline with models and sky > barrier > UI.
+        // The first frame flushes before the tail and runs the effects again at its end; then the tail is held.
+        nlvk::FrameWorldPasses f;
+        for(int frame=0;frame<3;++frame){
+            unsigned runs=0;
+            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
+            count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
+            count(f.begin(cb,true,false));CHECK(f.end(cb,true,true,false,0,0)==A::Defer);
+            const A b=count(f.begin(cb,true,true));
+            const A e=count(f.end(cb,true,false,true,40,2));
+            count(f.transfer(cb));
+            count(f.begin(cb,true,true));count(f.end(cb,true,false,true,0,0));
+            count(f.finish(cb));
+            if(!frame){CHECK(b==A::Flush);CHECK(e==A::Reinject);CHECK(runs==2);}
+            else{CHECK(b==A::None);CHECK(e==A::Defer);CHECK(runs==1);}
+        }
+    }
+    {   // Without the client's glow (no scene copy): the inline pass after the world passes is the UI, which draws no
+        // scene. It is flushed before, every frame.
+        nlvk::FrameWorldPasses f;
+        for(int frame=0;frame<3;++frame){
+            f.begin(cb,true,false);f.end(cb,true,true,false,0,2);
+            CHECK(f.begin(cb,true,true)==A::Flush);
+            CHECK(f.end(cb,true,false,true,0,0)==A::None);
+            CHECK(f.begin(cb,false,true)==A::None);
+            CHECK(f.finish(cb)==A::None);
+        }
+    }
+    {   // A held inline pass that turns out to draw no scene (the layout changed): the effects go in after it, this frame
+        // only; the next frame flushes before it again.
+        nlvk::FrameWorldPasses f;
+        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
+        f.begin(cb,true,true);f.end(cb,true,false,true,50,0);f.finish(cb);       // learns the inline tail
+        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
+        CHECK(f.begin(cb,true,true)==A::None);
+        CHECK(f.end(cb,true,false,true,0,0)==A::Flush);
+        CHECK(f.finish(cb)==A::None);
+        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
+        CHECK(f.begin(cb,true,true)==A::Flush);
+    }
+    {   // Layout C: 750 inline with models and sky > barrier to transfer + blit > small passes on other framebuffers >
+        // 2d0 inline on the world framebuffer (glow composite + UI) > the swapchain pass.
+        nlvk::FrameWorldPasses f;
+        CHECK(f.begin(cb,true,true)==A::None);CHECK(f.end(cb,true,true,true,80,2)==A::Defer);
+        CHECK(f.transfer(cb)==A::Flush);
+        CHECK(f.transfer(cb)==A::None);                             // the blit after it: nothing pending
+        CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
+        CHECK(f.begin(cb,true,true)==A::None);
+        CHECK(f.end(cb,true,true,true,0,0)==A::None);               // a learned pair, but inline after the flush: not world
+        CHECK(f.begin(cb,false,true)==A::None);CHECK(f.end(cb,false,false,true,0,0)==A::None);
+        CHECK(f.finish(cb)==A::None);
+    }
+    {   // Without that barrier, the next pass on another framebuffer flushes.
+        nlvk::FrameWorldPasses f;
+        f.begin(cb,true,true);f.end(cb,true,true,true,80,2);
+        CHECK(f.begin(cb,false,true)==A::Flush);
+    }
+    {   // A frame without an overlay flushes at the end of its primary, once.
+        nlvk::FrameWorldPasses f;
+        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
+        CHECK(f.finish(cb)==A::Flush);CHECK(f.finish(cb)==A::None);
+    }
+    {   // Primaries are independent, and a primary recorded again starts clean.
+        nlvk::FrameWorldPasses f;
+        f.begin(1,true,false);f.end(1,true,true,false,0,0);
+        CHECK(f.begin(2,false,true)==A::None);                      // another primary's pass does not flush the first
+        CHECK(f.transfer(2)==A::None);
+        f.forget(1);CHECK(f.finish(1)==A::None);                    // reset or begun again: its pending passes are gone
+        f.begin(cb,true,false);f.end(cb,true,true,false,0,0);CHECK(f.begin(cb,true,true)==A::Flush);
+        f.forget(cb);
+        CHECK(f.begin(cb,true,true)==A::None);
+        CHECK(f.end(cb,true,true,true,80,2)==A::Defer);             // the next frame's clearing pass is world again
+    }
+    // The scene classes: what makes an inline pass on the world framebuffer part of the world rather than an overlay.
+    CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Model));CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Wmo));
+    CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Terrain));CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Particle));
+    CHECK(nlvk::sceneDrawClass(nlvk::DrawClass::Liquid));
+    CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::PostFx));CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::UI));
+    CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::FixedFunction));CHECK(!nlvk::sceneDrawClass(nlvk::DrawClass::Unknown));
+    // The client moves the world colour 5->2 and back before every Begin on the world framebuffer, also between two
+    // world passes: that must not flush. Moving it to a transfer layout (its scene copy) does.
+    CHECK(!nlvk::leavesWorldLayout(2,5));CHECK(!nlvk::leavesWorldLayout(5,5));CHECK(!nlvk::leavesWorldLayout(3,3));
+    CHECK(nlvk::leavesWorldLayout(6,5));CHECK(nlvk::leavesWorldLayout(7,5));CHECK(nlvk::leavesWorldLayout(1,5));
+}
+// Which draws the effect and water masks replay. The skybox models (clouds and stars, alpha and additive, drawn in
+// the sky band: viewport depth 1..1) lie behind the whole world: marking them hid the moon wherever a skybox cloud
+// crossed it (Dalaran at night).
+static void maskDraws(){
+    using C=nlvk::DrawClass;
+    CHECK(nlvk::maskDraw(C::Particle,false,false));CHECK(nlvk::maskDraw(C::Liquid,false,false));
+    CHECK(nlvk::maskDraw(C::FixedFunction,false,false));CHECK(nlvk::maskDraw(C::Model,true,false));
+    CHECK(!nlvk::maskDraw(C::Model,false,false));CHECK(!nlvk::maskDraw(C::Terrain,false,false));
+    CHECK(!nlvk::maskDraw(C::Model,true,true));CHECK(!nlvk::maskDraw(C::Particle,false,true));
+    CHECK(!nlvk::maskDraw(C::FixedFunction,false,true));CHECK(!nlvk::maskDraw(C::Weather,false,true));
 }
 // The static sun mirror: past the rebuild distance the camera needs a new one, but the old one keeps serving (the sun shadows stay on)
 // out to the serve distance while it builds.
@@ -236,7 +351,7 @@ static void hazeHold(){
     nlvk::HazeInputs a,b;
     a.fog.on=true;a.fog.y=1.28f;a.fog.r=.3f;a.projection.nearZ=.2f;a.rows[3]=1.f;
     b.fog.on=true;b.fog.y=1.5f;b.fog.r=.1f;b.projection.nearZ=.3f;b.rows[3]=2.f;
-    const auto Hold=nlvk::HazeInputsHold::HoldPasses;
+    const auto Hold=nlvk::HazeInputsHold::HoldFrames;
     {   // A pass with no candidate keeps the last reading (a camera angle that draws no usable model).
         nlvk::HazeInputsHold hold;
         const auto* got=hold.use(&a,true,"Azeroth",1);
@@ -1659,7 +1774,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
