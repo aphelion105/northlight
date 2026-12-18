@@ -2,6 +2,7 @@
 // Data-only transport for recorded self reads. Address fields are lookup keys,
 // never pointers to dereference in the importing process. No file I/O or live
 // capture is enabled here; the existing runtime fallback remains unchanged.
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -25,8 +26,17 @@ inline std::uint64_t u64(const unsigned char* p){return u32(p)|(std::uint64_t(u3
 inline void put32(unsigned char* p,std::uint32_t x){for(unsigned i=0;i<4;++i)p[i]=static_cast<unsigned char>(x>>(8*i));}
 inline void put64(unsigned char* p,std::uint64_t x){put32(p,std::uint32_t(x));put32(p+4,std::uint32_t(x>>32));}
 inline std::uint32_t checksum(const unsigned char* p,std::size_t size){
+    static constexpr auto table=[]{
+        std::array<std::uint32_t,256> entries{};
+        for(unsigned i=0;i<256;++i){
+            auto v=std::uint32_t(i);
+            for(unsigned bit=0;bit<8;++bit)v=(v>>1)^(0xedb88320u&(0u-(v&1u)));
+            entries[i]=v;
+        }
+        return entries;
+    }();
     std::uint32_t value=0xffffffffu;
-    for(std::size_t i=0;i<size;++i){value^=p[i];for(unsigned bit=0;bit<8;++bit)value=(value>>1)^(0xedb88320u&(0u-(value&1u)));}
+    for(std::size_t i=0;i<size;++i)value=(value>>8)^table[(value^p[i])&255];
     return ~value;
 }
 inline bool encode(const GameSnapshot& snapshot,unsigned char* output,std::size_t capacity,std::size_t& written,Error& error){

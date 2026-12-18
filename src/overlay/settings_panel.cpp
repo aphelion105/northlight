@@ -235,6 +235,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"SpellFog",{"Applies Northlight distance fog to supported spell shaders so effects blend with the scene. Coverage depends on the spell shader. Off leaves their native fog behavior."}},
     {"NameMask",{"Protects floating unit names from Northlight world lighting and fog. Does not control HUD brightness. Leave enabled to keep names readable while scene effects are active."}},
     {"DepthFuncAware",{"Respects draw depth-test behavior when deciding which draws receive scene effects. Helps preserve overlays and effects that intentionally ignore depth. Leave enabled unless troubleshooting draw classification."}},
+    {"QaSceneCapture",{"Restart to keep the last 15 seconds of D3D9 calls and game snapshots. Ctrl+Alt+F12 saves one replay per session in the background. Requires the x86 QA helper and Command stream. Uses temporary memory and disk space."}},
     {"Diagnostics",{"Writes periodic renderer diagnostics to the log for troubleshooting. Adds logging overhead; normally leave off unless collecting a report."}},
     {"RenderProfile",{"Collects per-pass CPU and GPU timings for the diagnostic log. Requires Diagnostic logging and adds measurement overhead. Enable while investigating performance, then turn off."}},
     {"DiagReplayProbe",{"Repeats nearby character shadow draws on a hidden target to measure their cost. Does not change the scene, but adds GPU work. Use only for a requested diagnostic run."}},
@@ -1195,7 +1196,13 @@ struct SettingsPanel::State : Index::PanelUI {
         if(ImGui::Button("Save last 15 seconds"))NorthlightQaScene::requestSave();
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Ctrl+Alt+F12");
         ImGui::EndDisabled();
-        if(qa==QaState::Saved)ImGui::TextUnformatted("Scene marked. The QA launcher will close the game and finish the package.");
+        if(qa==QaState::Recording)ImGui::TextWrapped("Recording the last 15 seconds of D3D9. Press Ctrl+Alt+F12 after the issue. Replay also includes the required resource state.");
+        if(qa==QaState::Saved)ImGui::TextUnformatted("Scene marked. The QA launcher will finish the package.");
+        if(qa==QaState::Requested||qa==QaState::Sealing)ImGui::TextUnformatted("Finishing QA trace...");
+        if(qa==QaState::Ready)ImGui::TextWrapped("QA trace saved in northlight-diagnostics. Restart to record another session.");
+        if(qa==QaState::Unavailable)ImGui::TextWrapped("QA capture needs northlight-qa-d3d9.dll and Command stream. Check northlight-renderer.log.");
+        if(qa==QaState::Failed)ImGui::TextWrapped("QA capture failed. Check northlight-renderer.log.");
+        if(qa==QaState::Limit)ImGui::TextWrapped("QA recording stopped at its storage limit. Restart to begin another recording.");
     }
     void frameGraph(bool compact){
         const auto& t=timing;const float font=ImGui::GetFontSize(),height=(compact?76.f:112.f)*scale;

@@ -9,6 +9,11 @@
 #endif
 
 namespace NorthlightPointShadow {
+// Exclude tagged glass only from the cube of its owning emitter. The same
+// triangle still blocks sunlight and other lamps. Zero never proves ownership.
+inline bool ownEmitter(uint64_t source,uint64_t materialSource){
+    return source!=0&&source==materialSource;
+}
 // True only when an entire world AABB is outside one homogeneous D3D clip
 // plane. Perspective w is retained; no corner division or positive-w guess.
 // Unknown/invalid inputs fail open. Double CPU arithmetic plus a conservative
@@ -61,6 +66,10 @@ inline bool bounds(const float* lo,const float* hi,double (&extent)[3]){
 inline bool clipReject(const float* lo,const float* hi,const float* matrix){
     double extent[3];return detail::bounds(lo,hi,extent)&&detail::clipRejectBounds(lo,hi,extent,matrix);
 }
+// Perspective cubes consumed by LocalShadowPS. Keep the receiver and caster
+// on the same near plane, including replays from a moving view.
+inline constexpr float CubeNear=.1f;
+inline float cubeDepthScale(float range){return range/(range-CubeNear);}
 inline bool faceMatrix(const float* p,float nearZ,float farZ,unsigned face,float* out,unsigned resolution=256) {
     if(!p||!out||face>=6||resolution<2||!std::isfinite(nearZ)||!std::isfinite(farZ)||nearZ<=0||farZ<=nearZ)return false;
     for(int i=0;i<3;++i)if(!std::isfinite(p[i]))return false;

@@ -150,10 +150,21 @@ def qa_selection(lines):
     return {'first_present': first, 'last_present': last, 'duration_ms': duration}
 
 
+def qa_previews(lines, records):
+    selection = qa_selection(lines)
+    world_frames = [row['frame'] for row in records if selection and row['trigger'] == 2 and
+                    selection['first_present'] <= row['frame'] <= selection['last_present']]
+    if len(world_frames) < 2:
+        raise ValueError('The marked interval needs at least two World snapshots')
+    selection['preview_presents'] = sorted({world_frames[0], world_frames[len(world_frames)//2], world_frames[-1]})
+    return selection
+
+
 def qa_archive(run, root, client, sidecar=None):
     # The game, backend and world caches are supplied by the replay operator.
     for path in (root / 'baseline.json', root / 'northlight-renderer.ini', client / 'northlight-quality.ini'):
-        shutil.copyfile(path, run / path.name)
+        if path != run / path.name:
+            shutil.copyfile(path, run / path.name)
     archive = run.with_name(run.name + '.zip')
     pending = archive.with_suffix('.zip.pending')
     with ZipFile(pending, 'x') as output:
@@ -205,6 +216,10 @@ def copies(source, world=SCENE, game='Wow.exe', tiles=None, *, data=None, point_
                 if p.is_file() and p.suffix.lower() == '.mpq')
     if world is None:
         return
+    yield from world_cache_files(source, world, tiles, point_transmission)
+
+
+def world_cache_files(source, world, tiles=None, point_transmission=False):
     cache = source / 'world-cache'
     # Include only meshes referenced by the staged tile records. The runtime
     # can select new neighboring tiles along the same test route.
@@ -1725,13 +1740,7 @@ def run_client(args):
                         report['world_clock'] = world_clock(records, packets, selected, manifest['fixed_world_minute'])
                     report['complete_snapshot_records'] = len(records)
                     if qa:
-                        selection = qa_selection(lines)
-                        world_frames = [row['frame'] for row in records if selection and row['trigger'] == 2 and
-                                        selection['first_present'] <= row['frame'] <= selection['last_present']]
-                        if len(world_frames) < 2:
-                            raise ValueError('The marked interval needs at least two World snapshots')
-                        selection['preview_presents'] = sorted({world_frames[0], world_frames[len(world_frames)//2], world_frames[-1]})
-                        report['qa_scene'] = selection
+                        report['qa_scene'] = qa_previews(lines, records)
                 except (ValueError, OSError) as error:
                     report['sidecar_error'] = str(error)
         if frame_parity and 'checkpoint' in report:

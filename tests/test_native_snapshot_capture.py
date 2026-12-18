@@ -82,7 +82,7 @@ def main():
             session, record, device, frame, epoch, thread, trigger, draw, size, crc = match.groups()
             record, size, crc = int(record), int(size), int(crc, 16)
             assert session == 'capture-oracle' and int(device, 16) == 0x123400
-            assert int(frame) == 7 + record and int(epoch) == 3 and int(thread) == 42 and int(trigger) == 2 and int(draw) == 123
+            assert int(frame) == 7 + record and int(epoch) == 3 and int(thread) == 42 and int(trigger) == (2, 4)[record] and int(draw) == 123
             raw = (output / 'roundtrip' / f'{record:06d}.nlsnap').read_bytes()
             assert len(raw) == size and raw[:8] == b'NLSNAP1\0' and struct.unpack_from('<I', raw, 12)[0] == size
             assert struct.unpack_from('<Q', raw, 32)[0] == int(draw) and struct.unpack_from('<I', raw, 16)[0] == int(trigger)

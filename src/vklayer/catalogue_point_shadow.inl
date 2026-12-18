@@ -62,7 +62,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,geometry,reference]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,geometry,reference,source=wanted.source]{
                 nlvk::CataloguePointCasters::Build built;
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
                 const auto low=here.eye-extent,high=here.eye+extent;
@@ -89,6 +89,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                     CubeLists lists;
                     for(uint32_t i=0;i<built.triangles;++i){
                         const auto& t=scene.triangles[i];
+                        if(NorthlightPointShadow::ownEmitter(source,scene.materials[t.material].lampSourceId))continue;
                         const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
                         const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
                         const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};

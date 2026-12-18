@@ -132,8 +132,9 @@
         // Placed geometry is stored in bind pose. Only an exact palette and
         // triangle witness for this instance can match it before skinning.
         const bool attached=p.attachment&&p.attachment->sourceId==shell.lampSourceId;
+        constexpr float pad=NorthlightWmoLampShadow::MaxRoundTripTolerance;
         if(!attached&&p.pointBounds.valid){const auto& b=p.pointBounds;const float lo[]={shell.boundsLow.x,shell.boundsLow.y,shell.boundsLow.z},hi[]={shell.boundsHigh.x,shell.boundsHigh.y,shell.boundsHigh.z};
-            for(unsigned k=0;k<3;++k)if(b.high[k]<lo[k]-.003f||b.low[k]>hi[k]+.003f)return false;}
+            for(unsigned k=0;k<3;++k)if(b.high[k]<lo[k]-pad||b.low[k]>hi[k]+pad)return false;}
         ++pointCold.placedShellChecks;
         CpuScope work(NorthlightQuality::renderProfile(quality)?&pointCold.placedShell:nullptr);
         const auto outsideShell=[&](const PointWorldTriangles::Entry& geometry){
@@ -141,9 +142,9 @@
             const auto& shellLo=shell.boundsLow;const auto& shellHi=shell.boundsHigh;
             // Reject only if the exact CPU positions cannot match the shell.
             // Keep the same pad as the conservative replay bounds above.
-            return hi.x<shellLo.x-.003f||lo.x>shellHi.x+.003f||
-                hi.y<shellLo.y-.003f||lo.y>shellHi.y+.003f||
-                hi.z<shellLo.z-.003f||lo.z>shellHi.z+.003f;
+            return hi.x<shellLo.x-pad||lo.x>shellHi.x+pad||
+                hi.y<shellLo.y-pad||lo.y>shellHi.y+pad||
+                hi.z<shellLo.z-pad||lo.z>shellHi.z+pad;
         };
         auto* cached=!attached&&world&&index<world->entries.size()?&world->entries[index]:nullptr;
         if(cached&&cached->valid&&outsideShell(*cached)){++pointCold.placedBoxRejects;return false;}
@@ -212,7 +213,7 @@
         if(outsideShell(geometry)){
             ++pointCold.placedBoxRejects;
         }else{
-            const auto excluded=NorthlightWmoLampShadow::matching(*shell.lampTriangles,geometry.triangles);
+            const auto excluded=NorthlightWmoLampShadow::matching(*shell.lampTriangles,geometry.triangles,!attached);
             matched=std::any_of(excluded.begin(),excluded.end(),[](bool hit){return hit;});
             if(matched){
                 remaining.clear();

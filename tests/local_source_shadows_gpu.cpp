@@ -7,7 +7,78 @@
 #pragma clang diagnostic pop
 #include "point_light_shadow.h"
 #include "point_transmission_filter.h"
+#include "point_shadow_face_pass.h"
+#include "world_math.h"
 #include <array>
+
+// Stormwind vault, captures 7 and 8. The same wall can be in the world
+// cache, a view-space replay, or both. Its depth must not follow the camera.
+static bool stormwindShadowDepth(IDirect3DDevice9* d,IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps){
+    constexpr unsigned size=256;
+    constexpr float lamp[]={-8465.96973f,364.236938f,135.157745f},nearZ=.1f,range=26.8514996f;
+    constexpr float wall=12,blocker=wall-.125f,bias=.025f;
+    const auto project=[](double w){return range/(double(range)-nearZ)*(1-nearZ/w);};
+    IDirect3DSurface9 *target=nullptr,*depth=nullptr,*readback=nullptr,*previous=nullptr;
+    ok(d->GetRenderTarget(0,&previous));
+    ok(d->CreateRenderTarget(size,size,D3DFMT_R32F,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));
+    ok(d->CreateDepthStencilSurface(size,size,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,TRUE,&depth,nullptr));
+    ok(d->CreateOffscreenPlainSurface(size,size,D3DFMT_R32F,D3DPOOL_SYSTEMMEM,&readback,nullptr));
+    ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_TEX1));ok(d->SetVertexShader(vs));
+    ok(d->SetRenderState(D3DRS_ZENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));
+    ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
+    const auto check=[](HRESULT result,const char*){ok(result);return true;};
+    NorthlightPointShadow::FacePass pass(d,check,size,depth,ps);
+    unsigned falseShadows=0,leaks=0,invalid=0,checks=0;
+    double worst=0;
+    for(unsigned face=0;face<6;++face){
+        float matrix[16];assert(NorthlightPointShadow::faceMatrix(lamp,nearZ,range,face,matrix,size));
+        // First the static mesh, then two captured translations and a yaw sweep.
+        for(int frame=-1;frame<34;++frame){
+            const float t=frame<2?float(frame):float(frame-2)/31;
+            const float yaw=frame<2?0.f:t*4-2,cs=std::cos(yaw),sn=std::sin(yaw);
+            const float viewToWorld[]={cs,sn,0,0,-sn,cs,0,0,0,0,1,0,
+                -8478.48340f+t*.130859375f,381.121094f-t*.18847656f,121.485596f+t*.27294922f,1};
+            float replay[16],projection[16];
+            NorthlightWorldMath::replayProjection(viewToWorld,matrix,replay);
+            for(unsigned k=0;k<16;++k)projection[k]=frame<0?matrix[k]:replay[4*(k%4)+k/4];
+            bool paired=false;
+            assert(pass.beginFace(target,range)&&pass.beginStatic(target,false,paired)&&pass.material(nullptr,-1));
+            ok(d->SetVertexShaderConstantF(0,projection,4));
+            const auto draw=[&](float distance,float halfWidth){
+                struct Vertex {float p[3],uv[2];} vertices[4]{};
+                for(unsigned i=0;i<4;++i){
+                    const unsigned axis=face/2;
+                    float world[]={lamp[0],lamp[1],lamp[2]};
+                    world[axis]+=face%2?-distance:distance;
+                    world[(axis+1)%3]+=(i&1)?halfWidth:-halfWidth;
+                    world[(axis+2)%3]+=(i&2)?halfWidth:-halfWidth;
+                    if(frame<0)std::memcpy(vertices[i].p,world,sizeof world);
+                    else for(unsigned k=0;k<3;++k)for(unsigned j=0;j<3;++j)
+                        vertices[i].p[k]+=(world[j]-viewToWorld[12+j])*viewToWorld[4*k+j];
+                }
+                ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex)));
+            };
+            ok(d->BeginScene());draw(wall,6);draw(blocker,1);ok(d->EndScene());
+            assert(pass.finishStatic());ok(d->GetRenderTargetData(target,readback));
+            D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+            for(int y=-4;y<4;++y)for(int x=-40;x<40;++x){
+                if(std::abs(x)>5&&std::abs(x)<16)continue;
+                const bool blocked=std::abs(x)<=5;
+                const auto row=static_cast<const char*>(lock.pBits)+(int(size/2)+y)*lock.Pitch;
+                const float stored=reinterpret_cast<const float*>(row)[int(size/2)+x];
+                const bool lit=project(wall-bias)<=stored+.000002;
+                falseShadows+=!blocked&&!lit;leaks+=blocked&&lit;
+                const double error=std::abs(stored-project(blocked?blocker:wall));
+                invalid+=!std::isfinite(stored)||error>2e-6;worst=std::max(worst,error);++checks;
+            }
+            ok(readback->UnlockRect());
+        }
+    }
+    ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,previous));
+    previous->Release();target->Release();depth->Release();readback->Release();
+    std::printf("Stormwind cube checks=%u falseShadows=%u leaks=%u invalidDepth=%u worstError=%.9g\n",checks,falseShadows,leaks,invalid,worst);
+    return !falseShadows&&!leaks&&!invalid;
+}
 
 static void transmissionCoverage(IDirect3DDevice9* d,IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps){
     constexpr unsigned size=128,texels=8;
@@ -72,6 +143,7 @@ int main(int argc,char** argv){
     code=read((dir+"/LocalShadowPS.bin").c_str());ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&casterPS));
     code=read((dir+"/LocalShadowVS.bin").c_str());ok(d->CreateVertexShader(reinterpret_cast<const DWORD*>(code.data()),&casterVS));
     transmissionCoverage(d,casterVS,casterPS);
+    if(!stormwindShadowDepth(d,casterVS,casterPS))return 1;
     constexpr unsigned maximumLights=NorthlightPointShadow::MaxLights;IDirect3DCubeTexture9* cubes[maximumLights]{};IDirect3DSurface9* depth=nullptr;ok(d->CreateDepthStencilSurface(cubeSize,cubeSize,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,TRUE,&depth,nullptr));
     float positions[maximumLights][3]={};const float basePositions[4][3]={{-2,0,5},{2,0,5},{0,-3,5},{0,3,5}};
     float colors[maximumLights][3]={};const float baseColors[4][3]={{1,.2f,.1f},{.1f,.4f,1},{.2f,1,.1f},{.7f,.2f,1}};
@@ -85,7 +157,7 @@ int main(int argc,char** argv){
             ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff,1,0));ok(d->SetRenderState(D3DRS_ZENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
             ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_TEX1));ok(d->SetVertexShader(casterVS));ok(d->SetPixelShader(casterPS));
             float matrix[16];assert(NorthlightPointShadow::faceMatrix(positions[light],.1f,16,face,matrix,cubeSize));ok(d->SetVertexShaderConstantF(0,matrix,4));
-            const float material[]={0,0,0,-1},sphere[]={256,1.f/cubeSize,0,0};ok(d->SetPixelShaderConstantF(0,material,1));ok(d->SetPixelShaderConstantF(1,sphere,1));
+            const float material[]={0,0,0,-1},sphere[]={256,1.f/cubeSize,0,NorthlightPointShadow::cubeDepthScale(16)};ok(d->SetPixelShaderConstantF(0,material,1));ok(d->SetPixelShaderConstantF(1,sphere,1));
             ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,blocker,sizeof(Caster)));ok(d->EndScene());surface->Release();
         }
     }

@@ -185,6 +185,9 @@ int main(){
     s=parse("[Quality]\nPreset=Performance\nActorShadowBudgetMiB=0\n",legacy);assert(s.actorShadowBudgetMiB==0&&s.minSkinnedTriangles==180&&s.origin[2]=='f');
     /* 0.3.141 diagnostics keys (0.3.169: Diagnostics defaults to 0 in every preset): default off/off, Diagnostics=0 forces the fate tracker off, invalid values kept. */
     assert(d.diagnostics==0&&d.shadowFateDiagnostics==0&&!shadowFate(d));
+    assert(!d.qaSceneCapture&&!parse("[Quality]\nPreset=Balanced\n").qaSceneCapture&&
+           !parse("[Quality]\nPreset=Performance\n").qaSceneCapture);
+    assert(parse("[Quality]\nQaSceneCapture=1\nDiagnostics=0\n").qaSceneCapture==1);
     s=parse("[Quality]\nShadowFateDiagnostics=1\n");assert(!shadowFate(s)&&describe(s).find("shadowFateEffective=0")!=std::string::npos);
     s=parse("[Quality]\nShadowFateDiagnostics=1\nDiagnostics=1\n");assert(shadowFate(s)&&describe(s).find("shadowFateEffective=1")!=std::string::npos);
     s=parse("[Quality]\nShadowFateDiagnostics=1\nDiagnostics=0\n");assert(s.diagnostics==0&&!shadowFate(s)&&describe(s).find("Diagnostics=0(file)")!=std::string::npos&&describe(s).find("shadowFateEffective=0")!=std::string::npos);

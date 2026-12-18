@@ -294,7 +294,31 @@ def snapshot_inputs(root):
     return session, journal[1:-1], packets, hashes, identities
 
 
-def join(rows, session, journal, present_frames=(), checkpoint_frames=()):
+def live_rows(rows):
+    # The stock Windows client may query caps on a short-lived first factory
+    # before it creates the rendering factory. It never creates a device on it.
+    from itertools import islice
+    rows = iter(rows)
+    prefix = list(islice(rows, 6))
+    if (len(prefix) == 6 and [row['name'] for row in prefix] == [
+            'Direct3DCreate9', 'IDirect3D9::QueryInterface', 'IDirect3D9::Release',
+            'IDirect3D9::GetDeviceCaps', 'IDirect3D9::Release', 'Direct3DCreate9']):
+        identity = re.fullmatch(r'SDKVersion = 32\) = (0x[0-9a-fA-F]+)', prefix[0]['text'])
+        if (not identity or not 0 < int(identity[1], 16) <= 0xffffffff or
+                any(row['call'] != index or row['thread'] != prefix[5]['thread'] for index, row in enumerate(prefix)) or
+                any(pointer(row['text'], 'this') != int(identity[1], 16) for row in prefix[1:5]) or
+                pointer(prefix[1]['text'], 'ppvObj') != int(identity[1], 16) or
+                ', riid = IID_IUnknown, ' not in prefix[1]['text'] or not prefix[1]['text'].endswith(') = S_OK') or
+                not prefix[2]['text'].endswith(') = 1') or not prefix[3]['text'].endswith(') = D3D_OK') or
+                not prefix[4]['text'].endswith(') = 0')):
+            raise ValueError('Unbalanced initial QA capability probe')
+        prefix = prefix[5:]
+    yield from prefix
+    yield from rows
+
+
+def join(rows, session, journal, present_frames=(), checkpoint_frames=(), *, sealed_present=None, rolling=False):
+    terminal_present = None
     factory = device = None
     factory_call = create_call = final_release = None
     trace_thread = os_thread = None
@@ -314,8 +338,9 @@ def join(rows, session, journal, present_frames=(), checkpoint_frames=()):
     probe_used = False
     probe_identity = 0
     last_texture = texture_witnesses = 0
-    for row in rows:
+    for row in (live_rows(rows) if sealed_present is not None else rows):
         name, text, call, thread = row['name'], row['text'], row['call'], row['thread']
+        terminal_present = None
         previous_texture, last_texture = last_texture, 0
         if 'Ex::' in name or name in ('Direct3DCreate9Ex', 'IDirect3DDevice9::CreateAdditionalSwapChain'):
             raise ValueError('Ex/multiple swap chains are outside the validated import protocol')
@@ -423,6 +448,7 @@ def join(rows, session, journal, present_frames=(), checkpoint_frames=()):
                     present_calls[presents] = call
                 if presents in requested_checkpoints:
                     checkpoints[presents] = dict(trace_call=call, epoch=resets, epoch_first_present=epoch_first_present)
+                terminal_present = call
                 presents += 1
             elif method == 'Reset':
                 result(text)
@@ -442,6 +468,14 @@ def join(rows, session, journal, present_frames=(), checkpoint_frames=()):
                     used += 1; pending = None
                 elif not used:
                     raise ValueError('Capture did not begin before the first Draw')
+    if sealed_present is not None:
+        # The game still owns its device. Never admit a truncated normal trace.
+        # Legacy marks can lag by three streamed frames. Rolling exports use
+        # the outer Present itself and cannot contain any additional frames.
+        if (type(sealed_present) is not int or final_release is not None or terminal_present is None or
+                not 0 <= sealed_present < presents <= sealed_present + (1 if rolling else 4)):
+            raise ValueError('Live QA needs a complete terminal Present at the marked boundary')
+        final_release = terminal_present
     if pending or probe_factory is not None or used != len(journal) or not used or final_release is None or not presents:
         raise ValueError('Trace/session is not complete through final device release')
     summary = {'factory_call': factory_call, 'create_call': create_call, 'factory': factory, 'device': device,
@@ -486,6 +520,7 @@ def compile_plan(args):
             raise ValueError('Private wrapper must use the dedicated real-game D3D9 target override')
         inputs[str(wrapper)] = digest(wrapper)
     expected_wrapper = wrapper or Path(tools['root']) / 'lib/wrappers/d3d9.dll'
+    sealed_present = None
     portable_report = getattr(args, 'qa_capture_report', None)
     if portable_report is not None:
         portable_report = portable_report.resolve()
@@ -499,6 +534,10 @@ def compile_plan(args):
                 receipt.get('runtime_inputs', {}).get('d3d9.dll') != host.get('renderer_sha256') or
                 receipt.get('runtime_inputs', {}).get('Wow.exe') != host.get('client_sha256')):
             raise ValueError('Relocated QA inputs differ from the closed capture receipt')
+        if receipt.get('qa_boundary') == 'sealed-present':
+            sealed_present = receipt['qa_scene']['last_present']
+            if type(sealed_present) is not int:
+                raise ValueError('Invalid QA seal')
     if (host.get('wrapper_sha256') != digest(expected_wrapper) or
             (portable_report is None and Path(host.get('trace_path', '')).resolve() != trace)):
         raise ValueError('Capture must identify the exact outer wrapper and trace')
@@ -546,7 +585,8 @@ def compile_plan(args):
         if code or (output / 'dump.stderr').read_bytes().strip():
             raise ValueError('Official parser failed or emitted a warning; evidence preserved')
         summary, records = join(calls(output / 'trace.dump'), session, journal, getattr(args, 'present_frame', ()),
-                                getattr(args, 'checkpoint_frame', ()))
+                                getattr(args, 'checkpoint_frame', ()), sealed_present=sealed_present,
+                                rolling=sealed_present is not None and receipt.get('rolling_window_ms') == 15000)
         paths = (str(dll).encode('utf-8'), str(trace).encode('utf-8'))
         if any(not 0 < len(p) <= 4096 for p in paths):
             raise ValueError('Import path length exceeds protocol')
@@ -557,7 +597,7 @@ def compile_plan(args):
             offset += size
         payload = session.encode('ascii') + b''.join(paths) + client.read_bytes() + table + b''.join(packets) + code_proof
         header = bytearray(HEADER_BYTES); header[:8] = b'NLJOIN1\0'
-        flags = 1 | (2 if aliases_required else 0) | (4 if authored else 0) | (8 if code_proof else 0)
+        flags = 1 | (2 if aliases_required else 0) | (4 if authored else 0) | (8 if code_proof else 0) | (16 if sealed_present is not None else 0)
         struct.pack_into('<IIQ6IQ8Q2I', header, 8, 1, HEADER_BYTES, HEADER_BYTES + len(payload), len(records), flags,
                          len(session), len(paths[0]), len(paths[1]), client.stat().st_size, offset,
                          summary['factory_call'], summary['create_call'], summary['factory'], summary['device'],

@@ -29,7 +29,7 @@ inline std::string migrateHdr(const std::filesystem::path& root){
     }catch(const std::exception& error){return std::string("HDR migration failed: ")+error.what();}
 }
 inline bool liveQuality(const std::string& key){
-    static const std::set<std::string> restart={"CommandStream","StreamFramesAhead","StreamFrameSkip","StreamOcclusionLocal","GIThreads","GIFastBVH","GIRays","GIDistance","GIChunkRadius","NameMask","SpellLayer"};
+    static const std::set<std::string> restart={"QaSceneCapture","CommandStream","StreamFramesAhead","StreamFrameSkip","StreamOcclusionLocal","GIThreads","GIFastBVH","GIRays","GIDistance","GIChunkRadius","NameMask","SpellLayer"};
     return restart.count(key)==0;
 }
 inline NorthlightQuality::Settings liveQualityUpdate(NorthlightQuality::Settings current,const NorthlightQuality::Settings& next){for(const auto& k:NorthlightQuality::Keys)if(liveQuality(k.name))k.set(current,k.get(next));current.preset=next.preset;return NorthlightQuality::effective(current);}
@@ -206,6 +206,12 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         if(f.key=="AOMethod"){const char* names[]={"SSAO","HDAO","HBAOPlus","GTAO","ASSAO"};f.kind="enum";f.saved=names[saved.quality.aoMethod];f.active=names[active.quality.aoMethod];f.factory=f.inherited="SSAO";f.options="SSAO,HDAO,HBAOPlus,GTAO,ASSAO";}
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
         if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=f.inherited="High";f.options="High,Medium,Low";}
+        if(f.key=="QaSceneCapture"){
+            f.available=!embeddedRenderer;
+#if defined(_WIN64) || defined(NORTHLIGHT_REPLAY_STAND)
+            f.available=false;
+#endif
+        }
         add(f);out.back().origin=std::string(1,saved.quality.origin[index++]);}
     if(embeddedRenderer)
         for(auto& field:out)if(field.key=="ModelNormalSampleGrid")field.available=false;

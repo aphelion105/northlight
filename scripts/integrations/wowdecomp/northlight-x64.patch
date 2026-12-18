@@ -23668,10 +23668,10 @@ index 0000000..4b803ee
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
 new file mode 100644
-index 0000000..0511ab9
+index 0000000..f7fa842
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
-@@ -0,0 +1,1062 @@
+@@ -0,0 +1,1069 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanPointLights.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
@@ -23898,7 +23898,7 @@ index 0000000..0511ab9
 +enum class ClearFace { Keep, Whole, Tile };
 +
 +bool DrawPointFace(GxEffects::Device& device, GxEffects::Texture* image, const NorthlightVulkan::StaticCasters& casters,
-+                   const PointShadow::CubePose& lamp, unsigned bank, unsigned face, ClearFace clear,
++                   const PointShadow::CubePose& lamp, uint64_t source, unsigned bank, unsigned face, ClearFace clear,
 +                   const PointShadowPrograms& programs, const TransmissionView& transmission) {
 +    const float constants[2][4] = {
 +        {lamp.position[0] - casters.origin[0], lamp.position[1] - casters.origin[1],
@@ -23924,6 +23924,13 @@ index 0000000..0511ab9
 +        const PointShadow::FaceClip clip(matrices, 1u << face);
 +        if (casters.pointBlocks->select(casters.count, clip, face, runs, pass.triangleRunCount))
 +            pass.triangleRuns = runs.data();
++    }
++    std::vector<GxEffects::TriangleRun> filtered;
++    GxEffects::TriangleRun empty{};
++    if (casters.pointBlocks && casters.pointBlocks->excludeEmitter(source, casters.count,
++            pass.triangleRuns, pass.triangleRunCount, filtered)) {
++        pass.triangleRuns = filtered.empty() ? &empty : filtered.data();
++        pass.triangleRunCount = static_cast<uint32_t>(filtered.size());
 +    }
 +    pass.textures[14].texture = casters.indices;
 +    pass.textures[15].texture = casters.vertices;
@@ -23999,7 +24006,7 @@ index 0000000..0511ab9
 +    while (budget && atlas.face < 6 * atlas.count) {
 +        const unsigned face = atlas.face % 6, bank = atlas.face / 6;
 +        const auto& lamp = resident.lights.sources[atlas.banks[bank]];
-+        if (!DrawPointFace(device, atlas.image, casters, Pose(lamp), bank, face,
++        if (!DrawPointFace(device, atlas.image, casters, Pose(lamp), lamp.sourceId, bank, face,
 +            atlas.face == 0 ? ClearFace::Whole : ClearFace::Keep, programs, transmission)) break;
 +        ++atlas.face;
 +        --budget;
@@ -24257,7 +24264,7 @@ index 0000000..0511ab9
 +        auto& cube = slot.cube;
 +        if (!cube.prepare(request.id, request.pose, transmission.revision)) continue;
 +        const unsigned bank = request.bank * 2 + unsigned(cube.back());
-+        while (budget && DrawPointFace(device, moving.texture, casters, cube.staging, bank, cube.nextFace,
++        while (budget && DrawPointFace(device, moving.texture, casters, cube.staging, request.id, bank, cube.nextFace,
 +                                      ClearFace::Tile, programs, transmission)) {
 +            --budget;
 +            if (!cube.completeFace()) continue;
@@ -26619,10 +26626,10 @@ index 0000000..3af1305
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
 new file mode 100644
-index 0000000..6db2da9
+index 0000000..cece3e1
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
-@@ -0,0 +1,903 @@
+@@ -0,0 +1,906 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
 +
@@ -27002,6 +27009,9 @@ index 0000000..6db2da9
 +        const auto& triangle = *it;
 +        const auto& material = scene.materials[triangle.material];
 +        if (material.alphaCutoff > 0.0f || material.pointOnly) continue;
++        if (material.lampSourceId)
++            result.pointBlocks.tagEmitter(material.lampSourceId,
++                static_cast<uint32_t>(indexed ? result.indices.size() : result.vertices.size()));
 +        if (!indexed && result.vertices.size() + 3 > config.maxVertices) {
 +            std::vector<Texel>().swap(result.vertices);
 +            result.status = "caster geometry exceeds upload limit";

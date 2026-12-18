@@ -53,7 +53,7 @@ inline const std::map<std::string,const char*> Labels={
     {"FarShadowInterval","Distant shadow interval (frames)"},{"NearShadowInterval","Near environment shadow interval (frames)"},{"StaticCacheSlices","Static cache update slices"},{"ShadowDirectionSteps","Shadow direction precision"},{"ShadowPivotCorrection","Correct shadow pivot"},
     {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
     {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types (mask)"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
-    {"Diagnostics","Diagnostic logging"},{"RenderProfile","Render profiling"},{"DiagReplayProbe","Shadow replay probe"},{"ShadowFateDiagnostics","Shadow lifetime diagnostics"},{"SpellTrace","Spell trace frames"},{"NameMaskDebug","Show name protection mask"},{"MemMap","Address space diagnostics"},
+    {"QaSceneCapture","Record QA scene (15 seconds)"},{"Diagnostics","Diagnostic logging"},{"RenderProfile","Render profiling"},{"DiagReplayProbe","Shadow replay probe"},{"ShadowFateDiagnostics","Shadow lifetime diagnostics"},{"SpellTrace","Spell trace frames"},{"NameMaskDebug","Show name protection mask"},{"MemMap","Address space diagnostics"},
     {"local_surface_specular","Lamplight highlights"},
 };
 
@@ -90,7 +90,7 @@ inline const std::vector<Section> QualitySections={
     {"rendering",{
         {"execution","Frame scheduling",nullptr,"CommandStream GpuBudgetMs","StreamFramesAhead ReplayJobs FrameDrawGates StreamFrameSkip StreamOcclusionLocal ColdLampBounds ModelNormalSampleGrid"}}},
     {"diagnostics",{
-        {"logging","Logging and debug views",nullptr,"Diagnostics RenderProfile NameMaskDebug","SpellTrace MemMap DiagReplayProbe ShadowFateDiagnostics"}}},
+        {"logging","Logging and debug views",nullptr,"QaSceneCapture Diagnostics RenderProfile NameMaskDebug","SpellTrace MemMap DiagReplayProbe ShadowFateDiagnostics"}}},
 };
 inline const std::vector<Group> RendererGroups={
     {"display","Renderer",nullptr,"Backend NativeGraphicsApi NativeFarClipOverride","NativeLightStay NativeMoreLights NativeModelLightLimit NativeTerrainLightLimit"},

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import sys
 
@@ -78,9 +79,13 @@ def main():
     host.write_bytes(image)
     if b'NORTHLIGHT_APITRACE_D3D9_TARGET\0' not in wrapper.read_bytes():
         raise ValueError('Private wrapper was built without the unique target route')
-    builds = {str(artifact): digest(artifact) for artifact in (host, wrapper, zig, cmake, ninja)}
+    if b'NorthlightQaStart2\0' not in wrapper.read_bytes():
+        raise ValueError('Private wrapper has no live save export')
+    helper = out / 'northlight-qa-d3d9.dll'
+    shutil.copyfile(wrapper, helper)
+    builds = {str(artifact): digest(artifact) for artifact in (host, wrapper, helper, zig, cmake, ninja)}
     result = {'format': 1, 'source': report, 'artifacts_sha256': builds, 'laa': True,
-              'host': str(host), 'capture_wrapper': str(wrapper), 'commands': [[str(x) for x in cmd] for cmd in commands]}
+              'host': str(host), 'capture_wrapper': str(wrapper), 'qa_helper': str(helper), 'commands': [[str(x) for x in cmd] for cmd in commands]}
     (out / 'validation.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(result, indent=2))
 

@@ -74,6 +74,8 @@ struct Snapshot {
     // Index-based groups survive vector relocation. The identity marker rejects
     // copied snapshots whose placements may have been edited by a caller.
     std::map<std::string,std::vector<size_t>> placementGroups;
+    // Sparse, populated by the geometry worker for tagged placements only.
+    std::map<size_t,std::vector<uint64_t>> lampOwners;
     const Snapshot* preparedIdentity=nullptr;
     uint64_t geometryRevision=0;
     Vec3 coverage[Request::MaxDirections]{};

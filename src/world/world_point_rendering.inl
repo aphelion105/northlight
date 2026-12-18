@@ -292,7 +292,7 @@
         auto& memo=pointSlot().contentMemo;
         if(!memo.valid||memo.records!=records||memo.generation!=meshGeneration||memo.source!=light.sourceId||memo.range!=light.attenuationEnd||std::memcmp(memo.position,light.position,sizeof memo.position)){
             float matrices[6][16];memo.valid=false;
-            for(unsigned face=0;face<6;++face)if(!NorthlightPointShadow::faceMatrix(light.position,.1f,light.attenuationEnd,face,matrices[face],PointResolution))return nullptr;
+            for(unsigned face=0;face<6;++face)if(!NorthlightPointShadow::faceMatrix(light.position,NorthlightPointShadow::CubeNear,light.attenuationEnd,face,matrices[face],PointResolution))return nullptr;
             ++pointCold.contentPasses;pointCold.contentRecords+=records->size();
             NorthlightPointShadow::faceContent(*records,light,matrices,memo.faces);
             // Shell ownership can depend on parts from several faces. A new
@@ -464,7 +464,7 @@
         const unsigned faces=choice.faces;
         float faceMatrices[6][16];
         for(unsigned face=0;face<6;++face)
-            if((faces&(1u<<face))&&!NorthlightPointShadow::faceMatrix(pointSlot().selected.position,.1f,pointSlot().selected.attenuationEnd,face,faceMatrices[face],PointResolution))return pointCheck(E_FAIL,"cube projection");
+            if((faces&(1u<<face))&&!NorthlightPointShadow::faceMatrix(pointSlot().selected.position,NorthlightPointShadow::CubeNear,pointSlot().selected.attenuationEnd,face,faceMatrices[face],PointResolution))return pointCheck(E_FAIL,"cube projection");
         const NorthlightPointShadow::FaceClip clip(faceMatrices,pointSlot().selected,faces);
         const bool pointTimed=NorthlightQuality::renderProfile(quality);
         const int64_t prepareStart=pointTimed?QpcClock::now():0;
@@ -871,7 +871,7 @@
         constants[2][0]=1.f/(maxZ-minZ);constants[2][1]=waterMask?1.f:0.f;constants[2][2]=pointSlot().selectionGain;constants[2][3]=.025f;
         std::memcpy(constants[3],context.inverseView,64);std::memcpy(constants[7],pointSlot().selected.position,12);constants[7][3]=1.f/std::max(pointSlot().selected.attenuationEnd-std::min(pointSlot().selected.attenuationStart,pointSlot().selected.attenuationEnd*.9f),.05f);
         std::memcpy(constants[8],pointSlot().selected.diffuse,12);constants[8][3]=pointSlot().selected.attenuationEnd;
-        constants[9][0]=.1f;constants[9][1]=pointSlot().selected.attenuationEnd;constants[9][2]=1.f/PointResolution;constants[9][3]=1;
+        constants[9][0]=NorthlightPointShadow::CubeNear;constants[9][1]=pointSlot().selected.attenuationEnd;constants[9][2]=1.f/PointResolution;constants[9][3]=1;
         constants[10][0]=strength;constants[10][1]=sunlitCut;constants[10][2]=shadowStrength;constants[10][3]=sunEnergy;
         constants[11][0]=sourceDirections[0].x;constants[11][1]=sourceDirections[0].y;constants[11][2]=sourceDirections[0].z;
         const auto* origin=pointSlot().cubeOrigin();

@@ -121,6 +121,49 @@ whose caller was outside the supported WMO and ADT paths.
 
 ## QA scene capture
 
+### In-game save on Windows x86 D3D9
+
+Build the [private capture tools](#capture-from-launch) and copy
+`<tool-build>/northlight-qa-d3d9.dll` next to the game's Northlight
+`d3d9.dll`. Preserve the proxy. Enable **Record QA scene (15 seconds)** in
+**Ctrl+Shift+F11 → Diagnostics**, apply and restart the game. The switch
+defaults to off in every preset and requires **Command stream**. It works
+independently of periodic diagnostic logging.
+
+After reproducing the issue, press **Ctrl+Alt+F12** with the game focused or
+click **Save last 15 seconds**. Wait for **QA trace saved** in Diagnostics.
+The game continues. Each launch supports one save. Disable the switch and
+restart after testing to remove the tracing overhead.
+
+The saved folder under `northlight-diagnostics/qa-<pid>-<tick>` contains the
+last 15 seconds of completed D3D9 frames and game snapshots, settings and a
+receipt with the source frame range. The first exported Present is frame zero.
+The worker recycles compressed memory blocks and folds older calls into a
+resource checkpoint. Replay still needs the device, active resources and their
+state. The checkpoint contains no earlier draws, Presents or game snapshots.
+
+Recording costs CPU and memory. The x86 helper maps up to 32 MiB of compressed
+storage at once, with up to 4 GiB of system commit for the reusable pool and
+128 MiB for snapshot packets. A full input queue or insufficient memory stops
+the recording to protect the game. Wait for the save to finish before exiting.
+Review captures for private UI content before sharing. Rebuild the private
+helper with the matching proxy. Older helpers cannot record this format.
+
+Prepare the saved scene while the client is running or after it exits. Use the
+original game folder before changing its binaries. The replay uses the local
+x86 DXVK backend. Add `--archive` to the first command for a portable ZIP.
+
+```powershell
+python scripts/qa_live_scene.py --capture <saved-folder> --qa-backend <DXVK-x86.dll>
+python scripts/run_northrend_baseline.py replay --capture <saved-folder> --qa-client <game-folder> --qa-backend <DXVK-x86.dll> --tool-root <apitrace-win32> --host <tool-build>/build/northlight-native-retrace.exe --output <new-replay-folder>
+```
+
+The native host validates the final successful Present, snapshot markers and
+draw counts before accepting a live save. Ordinary captures still require
+a final device release.
+
+### Launcher capture
+
 Stage the x86 D3D9 client with the SDR QA profile. Use the private wrapper and
 retrace host built for [native capture](#capture-from-launch).
 

@@ -25,16 +25,28 @@ row_major float4x4 LocalFaceMatrix : register(c0);
 // Shadow PS uses c0: xyz unused,w alpha cutoff (<0 disables alpha test).
 float4 LocalMaterial : register(c0);
 // Shadow PS c1 (0.3.151): x squared attenuation end, y the face matrix's half-texel skew,
-// z squared inner radius (attached lights: casters this close, e.g. the holder's hand, are skipped; 0 keeps all).
+// z squared inner radius (attached lights: skip the holder's hand), w cube depth scale far/(far-near).
 // Nothing beyond the light's range is stored: the correction there is exactly zero
 // for every receiver, and a cached static face then depends only on in-range casters.
 float4 LocalSphere : register(c1);
 sampler2D LocalAlpha : register(s0);
 struct LocalCaster {float4 position:POSITION0;float2 uv:TEXCOORD0;float4 clip:TEXCOORD7;};
+// Clip Z loses the near-plane term when the large world-space translations
+// of the view and light cancel. W already holds axial light-space distance.
+// Non-perspective passes supply explicit depth and zero scale.
+float localCasterZ(float4 clipPosition,float scale) {
+    return scale>0?(clipPosition.w-.1)*scale:clipPosition.z;
+}
 LocalCaster LocalShadowVS(float3 position:POSITION0,float2 uv:TEXCOORD0) {
     LocalCaster o;
     o.position=position.x*LocalFaceMatrix[0]+position.y*LocalFaceMatrix[1]+position.z*LocalFaceMatrix[2]+LocalFaceMatrix[3];
-    o.clip=o.position;o.uv=uv;return o;
+    o.clip=o.position;o.uv=uv;
+    // Match hardware depth ordering to the R32F map, including overlapping
+    // lamp parts. The Z axis is the unit forward axis times far/(far-near).
+    float3 forward=float3(LocalFaceMatrix[0].w,LocalFaceMatrix[1].w,LocalFaceMatrix[2].w);
+    float3 depthAxis=float3(LocalFaceMatrix[0].z,LocalFaceMatrix[1].z,LocalFaceMatrix[2].z);
+    o.position.z=localCasterZ(o.clip,dot(forward,depthAxis));
+    return o;
 }
 // Opaque six-op single-influence replays share a bounded palette across instances.
 // Original per-vertex bone indices and DP4 order are preserved; no CPU deformation.
@@ -49,7 +61,9 @@ LocalCaster LocalPaletteShadowVS(float3 position:POSITION0,float4 bone:BLENDINDI
 }
 struct LocalShadowOutput {float4 native:COLOR0;float4 depth:COLOR1;};
 LocalShadowOutput LocalShadowPS(float2 uv:TEXCOORD0,float4 clipPosition:TEXCOORD7,float4 diffuse:COLOR0) {
-    LocalShadowOutput output;output.depth=saturate(clipPosition.z/clipPosition.w);output.native=output.depth.xxxx;
+    // Rebuild after interpolation for both static and patched game vertices.
+    float z=localCasterZ(clipPosition,LocalSphere.w);
+    LocalShadowOutput output;output.depth=saturate(z/clipPosition.w);output.native=output.depth.xxxx;
     // Light-space offset from the face clip position (faceMatrix: right=x+h*w, up=y-h*w, forward=w).
     float3 offset=float3(clipPosition.x+LocalSphere.y*clipPosition.w,clipPosition.y-LocalSphere.y*clipPosition.w,clipPosition.w);
     float squared=dot(offset,offset);clip(LocalSphere.x-squared);clip(squared-LocalSphere.z);

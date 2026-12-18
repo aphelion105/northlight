@@ -113,6 +113,25 @@ def main():
     world_journal = [dict(journal[0], trigger=2)]
     world_rows = rows[:2] + [dict(rows[2], text=rows[2]['text'].replace('trigger=1', 'trigger=2'))] + rows[3:]
     assert plan.join(world_rows, 'fixture', world_journal, [0])[0]['selected_presents'] == {0: 4}
+    live = world_rows[:-1]
+    sealed = plan.join(live, 'fixture', world_journal, [0], sealed_present=0)[0]
+    assert sealed['presents'] == 1 and sealed['final_release'] == 4
+    extra = live + [dict(live[-1], call=5)]
+    assert plan.join(extra, 'fixture', world_journal, sealed_present=0)[0]['presents'] == 2
+    check('rolling-refuses-extra-present',
+          lambda: plan.join(extra, 'fixture', world_journal, sealed_present=0, rolling=True), True)
+    probe = [rows[0], row(1, 'IDirect3D9::QueryInterface', 'this = 0x10000, riid = IID_IUnknown, ppvObj = &0x10000) = S_OK'),
+             row(2, 'IDirect3D9::Release', 'this = 0x10000) = 1'),
+             row(3, 'IDirect3D9::GetDeviceCaps', 'this = 0x10000) = D3D_OK'),
+             row(4, 'IDirect3D9::Release', 'this = 0x10000) = 0')]
+    probed = probe + [dict(item, call=item['call'] + 5) for item in live]
+    assert plan.join(probed, 'fixture', world_journal, [0], sealed_present=0)[0]['factory_call'] == 5
+    probed[4] = dict(probed[4], text='this = 0x10000) = 1')
+    check('live-refuses-unbalanced-probe', lambda: plan.join(probed, 'fixture', world_journal, sealed_present=0), True)
+    check('normal-trace-still-needs-release', lambda: plan.join(live, 'fixture', world_journal), True)
+    check('live-needs-terminal-present', lambda: plan.join(live[:-1], 'fixture', world_journal, sealed_present=0), True)
+    check('live-mismatched-mark', lambda: plan.join(live, 'fixture', world_journal, sealed_present=1), True)
+    check('live-rejects-release', lambda: plan.join(world_rows, 'fixture', world_journal, sealed_present=0), True)
     check('parity-present-missing-world-marker', lambda: plan.join(rows, 'fixture', journal, [0]), True)
     check('parity-present-outside-trace', lambda: plan.join(world_rows, 'fixture', world_journal, [1]), True)
     reset = row(5, 'IDirect3DDevice9::Reset', 'this = 0x20000) = D3D_OK')

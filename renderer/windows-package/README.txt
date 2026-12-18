@@ -216,6 +216,7 @@ Individual settings (Quality / Balanced / Performance):
   Diagnostics           0 / 0 / 0      periodic statistics and timings in the log (0 = only startup, settings and errors; the image does not change)
   RenderProfile         0 / 0 / 0      measurement: render thread timings in the log (needs Diagnostics=1; the image does not change)
   DiagReplayProbe       0 / 0 / 0      measurement: the near-shadow character draws a second time, hidden, in 10 s periods, and the timing in the log (needs RenderProfile=1; the image does not change)
+  QaSceneCapture        0 / 0 / 0      x86 D3D9 QA trace (requires QA helper and CommandStream, restart to apply). Ctrl+Alt+F12 saves the last 15 seconds and the required resource state in the background.
   MemMap                0 / 0 / 0      memory diagnostics: address-space snapshots (MEMMAP lines) in the log (1 = on; the image does not change)
   FrameDrawGates        1 / 1 / 1      per-frame draw checks (0 = check every draw as before 0.3.187, for comparisons; the image does not change)
   ShadowPivotCorrection 1 / 1 / 1      near shadow detail follows camera zoom and collisions (0 = the distance of the sharp shadow area is only estimated while orbiting, as before 0.3.190, for comparisons)

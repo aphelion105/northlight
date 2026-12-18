@@ -2,6 +2,7 @@
 #include "point_shadow_clip.h"
 #include <array>
 #include <new>
+#include <map>
 #include <vector>
 
 namespace NorthlightPointShadow {
@@ -11,7 +12,43 @@ namespace NorthlightPointShadow {
 class CasterBlocks {
     std::vector<FaceClip::PreparedBounds> boxes;
     uint32_t count=0;
+    struct Range {uint32_t first,count;};
+    std::map<uint64_t,std::vector<Range>> emitters;
 public:
+    // Called in packed triangle order, independently of the optional face bounds.
+    void tagEmitter(uint64_t owner,uint32_t first){
+        if(!owner)return;
+        auto& ranges=emitters[owner];
+        if(!ranges.empty()&&ranges.back().first+ranges.back().count==first)ranges.back().count+=3;
+        else ranges.push_back({first,3});
+    }
+
+    // Subtract after culling so the bounded span merger cannot fill the holes.
+    // A null input denotes the whole bank. Zero output runs mean clear only.
+    template<class Span>
+    bool excludeEmitter(uint64_t source,uint32_t vertices,const Span* input,uint32_t used,
+                        std::vector<Span>& output)const{
+        auto entry=emitters.find(source);
+        if(entry==emitters.end()||!ownEmitter(source,entry->first))return false;
+        output.clear();
+        const Span full{0,vertices};
+        if(!input){input=&full;used=1;}
+        const auto& ranges=entry->second;
+        output.reserve(used+ranges.size());
+        auto r=ranges.begin();
+        for(uint32_t i=0;i<used;++i){
+            auto first=input[i].first;
+            const auto end=first+input[i].count;
+            while(r!=ranges.end()&&r->first<end){
+                if(r->first>first)output.push_back({first,r->first-first});
+                first=std::max(first,r->first+r->count);
+                if(first>=end)break;
+                ++r;
+            }
+            if(first<end)output.push_back({first,end-first});
+        }
+        return true;
+    }
     static constexpr uint32_t BlockVertices=64*3;
     template<class Position>
     void build(uint32_t vertices,Position position){

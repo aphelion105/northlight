@@ -1,4 +1,6 @@
 #include "point_light_shadow.h"
+#include "point_shadow_spans.h"
+#include "wmo_lamp_shadow.h"
 #include "local_light_selection.h"
 #include "quality_settings.h"
 #include "settings_schema.h"
@@ -6,7 +8,55 @@
 #include <set>
 #include <cassert>
 #include <iostream>
+// Stormwind Keep, x86 D3D9. The stored glass and the submitted draw disagree
+// by up to four float steps on X while the camera turns past a static lamp.
+static void placedLampCameraTurn(){
+    using NorthlightWmoLampShadow::matching;
+    using Triangles=std::vector<std::array<NorthlightGI::Vec3,3>>;
+    const float x=-8486.756f,y=390.369f,z=126.805f;
+    const Triangles shell={{{{x,y,z},{x,y+1,z},{x,y,z+1}}}};
+    for(int steps:{0,-3,1,-4,2,4,0}){
+        auto replay=shell;
+        for(auto& p:replay[0]){p.x+=float(steps)/1024.f;p.y+=.0004f;}
+        std::swap(replay[0][1],replay[0][2]);
+        auto frame=replay[0];
+        for(auto& p:frame)p.y+=.004f; // A nearby caster on the precise axis.
+        replay.push_back(frame);
+        assert((matching(shell,replay,true)==std::vector<bool>{true,false}));
+        if(std::abs(steps)>2)assert(!matching(shell,replay,false).at(0)); // Bind pose.
+        replay.push_back(replay[0]);
+        assert(matching(shell,replay,true).empty()); // Ambiguous ownership.
+    }
+    auto moved=shell;
+    moved[0][1].x+=4.f/1024.f; // Deformed, not common round-off.
+    assert(!matching(shell,moved,true).at(0));
+    for(auto& p:moved[0])p.x=x+.01f;
+    assert(!matching(shell,moved,true).at(0));
+}
+static void packedLampShadow(){
+    using namespace NorthlightPointShadow;
+    struct Span {uint32_t first,count;};
+    CasterBlocks blocks;
+    blocks.tagEmitter(42,0);
+    blocks.tagEmitter(42,3);
+    blocks.tagEmitter(71,6);
+    blocks.tagEmitter(42,12);
+    std::vector<Span> result;
+    const Span* all=nullptr;
+    assert(!blocks.excludeEmitter(0,18,all,0,result));
+    assert(!blocks.excludeEmitter(99,18,all,0,result));
+    assert(blocks.excludeEmitter(42,18,all,0,result));
+    assert(result.size()==2&&result[0].first==6&&result[0].count==6&&result[1].first==15);
+    Span face[]={{0,3},{6,3},{12,6}};
+    assert(blocks.excludeEmitter(42,18,face,3,result));
+    assert(result.size()==2&&result[0].first==6&&result[0].count==3&&result[1].first==15);
+    assert(blocks.excludeEmitter(42,18,face,1,result)&&result.empty());
+    assert(blocks.excludeEmitter(71,18,face,3,result)&&result.size()==2&&result.back().count==6);
+}
+
 int main(){
+    packedLampShadow();
+    placedLampCameraTurn();
     using namespace NorthlightLocalLights;
     std::array<Light,7> lights{};float camera[3]={};
     for(unsigned i=0;i<lights.size();++i){auto& l=lights[i];l={{float(i),0,2},{1,.4f,.1f},1,12,100+i,3,CastShadow};assert(valid(l));}

@@ -335,7 +335,7 @@
         replayPass.beginFace(pointReplayStateReuse());
         ++pointCold.replayFaces;
         float rows[16];NorthlightWorldMath::replayProjection(context.inverseView,matrix,rows);
-        // LocalShadowPS reads patched TEXCOORD7 and writes perspective z/w;
+        // LocalShadowPS rebuilds perspective depth from patched TEXCOORD7.w;
         // the directional replay PS assumes orthographic w=1 and is invalid here.
 #ifdef NORTHLIGHT_REPLAY_STAND
         if(pointShadowAuditEnabled()&&profileSampled())auditPointReplayFace(candidates,rendererFrame,face,replayPass.skipping());

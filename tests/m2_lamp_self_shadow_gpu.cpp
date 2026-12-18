@@ -121,6 +121,15 @@ struct PointTerrainCoverageTest{
   assert(!w.pointOwnShell(replay,merged.placed,remaining)&&w.pointCold.placedShellHits==hits+1);
   w.context.inverseView[12]-=2.f;
   assert(cube(w,l,true)==after);
+  // Reproduce the common X residual of a static fixture during the Stormwind
+  // camera turn. At this placement a float step is 1/1024 world units.
+  // Force a real refresh and compare every texel on all six faces each time.
+  for(int steps:{0,-3,1,-4,2,4,0}){
+    w.context.inverseView[12]=float(steps)/1024.f;
+    assert(w.pointOwnShell(replay,merged.placed,remaining)&&remaining.empty());
+    assert(cube(w,l,true)==after);
+  }
+  std::printf("PLACED_LAMP_CAMERA_PASS samples=7 stableFaces=6\n");
   {
     auto foreign=merged.placed;
     auto triangles=std::make_shared<WorldRenderer::Batch::LampTriangles>(*foreign.lampTriangles);
