@@ -23,9 +23,12 @@
         bool matched=false,attached=false;
         PointReplayRuns runs;
     };
-    std::array<PlacedShellMemo,128> placedShellMemo;
+    // A single room can have 128 live lamp/mesh pairs. Leave room for
+    // changing poses so a single new pair cannot evict each next lookup.
+    static constexpr unsigned PlacedShellCapacity=160;
+    std::array<PlacedShellMemo,PlacedShellCapacity> placedShellMemo;
+    NorthlightPointShadow::RecentSlots<PlacedShellCapacity> placedShellSlots;
     std::array<float,16> placedShellView{};
-    unsigned placedShellCount=0,placedShellNext=0;
     struct PointWorldTriangles {
         struct Entry {
             Batch::LampTriangles triangles;
@@ -33,6 +36,24 @@
             bool built=false,valid=false;
         };
         // Replay indices only identify the same frozen inputs within this pass.
+        struct Key {
+            std::shared_ptr<const NorthlightActorDeformation::Program> program;
+            size_t offset,length;
+            std::uintptr_t tag;
+            bool cache,attached;
+        };
+        // Gather only actual misses. The declaration cache may evict an
+        // earlier layout during classification, so copy its active elements.
+        struct Build {
+            size_t index;
+            const Replay* replay;
+            Key key;
+            UINT count;
+            D3DVERTEXELEMENT9 layout[MAXD3DDECLLENGTH+1];
+        };
+        static constexpr size_t MaxBatch=64;
+        std::vector<Build> builds;
+        bool parallel=false;
         std::vector<Entry> entries;
         std::vector<NorthlightActorDeformation::Position> positions;
         size_t trianglesLeft=16*1024*1024/sizeof(Batch::LampTriangles::value_type);
@@ -46,7 +67,7 @@
     void clearPlacedLampMemos(){
         for(auto& memo:placedLampMemo)memo=PlacedLampMemo{};
         for(auto& memo:placedShellMemo)memo=PlacedShellMemo{};
-        placedLampNext=placedShellCount=placedShellNext=0;
+        placedLampNext=0;placedShellSlots.clear();
     }
     struct NativeShellMemo {
         std::weak_ptr<const NorthlightDrawSnapshot::Mesh> mesh;
@@ -126,6 +147,25 @@
         std::copy_n(p.constants,1024,memo->constants.begin());std::copy_n(context.inverseView,16,memo->inverse.begin());std::copy_n(entry->source.position,3,memo->point.begin());
         return matched;
     }
+    static bool outsideShell(const PointWorldTriangles::Entry& geometry,const Batch& shell){
+        constexpr float pad=NorthlightWmoLampShadow::MaxRoundTripTolerance;
+        const auto& lo=geometry.low;const auto& hi=geometry.high;
+        const auto& shellLo=shell.boundsLow;const auto& shellHi=shell.boundsHigh;
+        // Reject only if the exact CPU positions cannot match the shell.
+        // Keep the same pad as the conservative replay bounds above.
+        return hi.x<shellLo.x-pad||lo.x>shellHi.x+pad||
+            hi.y<shellLo.y-pad||lo.y>shellHi.y+pad||
+            hi.z<shellLo.z-pad||lo.z>shellHi.z+pad;
+    }
+    static void pointBuildWorld(PointWorldTriangles::Entry& out,const Replay& p,
+            const NorthlightActorDeformation::Program& program,const D3DVERTEXELEMENT9* elements,UINT count,
+            const float* inverse,PointPositions& positions,bool attached){
+        out.valid=(attached?pointBindPositions(p,elements,count,positions):
+            NorthlightActorDeformation::worldPositions(program,p.mesh(),elements,count,p.constants,inverse,positions))&&
+            StaticM2Dedup::boundsOf(positions,out.low,out.high)&&
+            StaticShadowDedup::makeTriangles(positions,p.mesh().indices,p.mesh().indexed,p.count,p.type==D3DPT_TRIANGLESTRIP,out.triangles,4096);
+        out.built=true;
+    }
     bool pointOwnShell(const Replay& p,const Batch& shell,PointReplayRuns& remaining,PointWorldTriangles* world=nullptr,size_t index=0){
         if(!shell.lampTriangles||shell.count!=shell.lampTriangles->size()||(p.cutoff>=0&&p.cutoff!=.5f)||!p.count||p.count>4096||
            p.mesh().vertexCount>12288||p.count!=p.mesh().primitiveCount||(p.type!=D3DPT_TRIANGLELIST&&p.type!=D3DPT_TRIANGLESTRIP))return false;
@@ -137,17 +177,8 @@
             for(unsigned k=0;k<3;++k)if(b.high[k]<lo[k]-pad||b.low[k]>hi[k]+pad)return false;}
         ++pointCold.placedShellChecks;
         CpuScope work(NorthlightQuality::renderProfile(quality)?&pointCold.placedShell:nullptr);
-        const auto outsideShell=[&](const PointWorldTriangles::Entry& geometry){
-            const auto& lo=geometry.low;const auto& hi=geometry.high;
-            const auto& shellLo=shell.boundsLow;const auto& shellHi=shell.boundsHigh;
-            // Reject only if the exact CPU positions cannot match the shell.
-            // Keep the same pad as the conservative replay bounds above.
-            return hi.x<shellLo.x-pad||lo.x>shellHi.x+pad||
-                hi.y<shellLo.y-pad||lo.y>shellHi.y+pad||
-                hi.z<shellLo.z-pad||lo.z>shellHi.z+pad;
-        };
         auto* cached=!attached&&world&&index<world->entries.size()?&world->entries[index]:nullptr;
-        if(cached&&cached->valid&&outsideShell(*cached)){++pointCold.placedBoxRejects;return false;}
+        if(cached&&cached->valid&&outsideShell(*cached,shell)){++pointCold.placedBoxRejects;return false;}
         const auto program=actorPrograms.find(p.originalShader);const D3DVERTEXELEMENT9* elements=nullptr;UINT count=0;
         if(program==actorPrograms.end()||!program->second||!declarationCache.get(p.decl,elements,count))return false;
         const bool cache=!memoryPressure&&p.shared&&count<=MAXD3DDECLLENGTH+1;
@@ -174,46 +205,67 @@
         // requires the exact current layout, palette and camera basis.
         if(cache&&!attached&&std::memcmp(placedShellView.data(),context.inverseView,sizeof context.inverseView)){
             std::copy_n(context.inverseView,placedShellView.size(),placedShellView.begin());
-            placedShellCount=placedShellNext=0;
+            placedShellSlots.clear();
             ++pointCold.placedViewResets;
         }
-        if(cache)for(unsigned i=0;i<placedShellCount;++i){
-            const auto& memo=placedShellMemo[i];
-            if(memo.attached!=attached||memo.declarationCount!=count||memo.topology!=p.type||
-               memo.mesh.lock()!=p.shared||memo.shell.lock()!=shell.lampTriangles||
-               memo.program.lock()!=program->second||
-               std::memcmp(memo.declaration.data(),elements,count*sizeof(*elements)))continue;
-            if(memo.constants.size()!=constantCount||
-               (constantCount&&std::memcmp(memo.constants.data(),p.constants+constantOffset,constantCount*sizeof(float)))){
-                ++pointCold.placedPaletteMisses;
-                continue;
+        // A compact prefilter keeps unrelated weak references and large
+        // declarations cold. Collisions and reused addresses still go through
+        // every lifetime, layout, program and constant check below.
+        const auto tag=reinterpret_cast<std::uintptr_t>(p.shared.get())^
+                       (reinterpret_cast<std::uintptr_t>(shell.lampTriangles.get())<<3);
+        if(cache){
+            const auto slot=placedShellSlots.find(tag,frames,[&](size_t i){
+                const auto& memo=placedShellMemo[i];
+                if(memo.attached!=attached||memo.declarationCount!=count||memo.topology!=p.type||
+                   memo.mesh.lock()!=p.shared||memo.shell.lock()!=shell.lampTriangles||
+                   memo.program.lock()!=program->second||
+                   std::memcmp(memo.declaration.data(),elements,count*sizeof(*elements)))return false;
+                if(memo.constants.size()!=constantCount||
+                   (constantCount&&std::memcmp(memo.constants.data(),p.constants+constantOffset,constantCount*sizeof(float)))){
+                    ++pointCold.placedPaletteMisses;
+                    return false;
+                }
+                return true;
+            });
+            if(slot!=PlacedShellCapacity){
+                const auto& memo=placedShellMemo[slot];
+                ++pointCold.placedShellHits;
+                if(memo.matched)remaining=memo.runs;
+                return memo.matched;
             }
-            ++pointCold.placedShellHits;
-            if(memo.matched)remaining=memo.runs;
-            return memo.matched;
         }
         PointWorldTriangles::Entry transient;
         if(cached&&!cached->built&&p.count>world->trianglesLeft)cached=nullptr;
         auto& geometry=cached?*cached:transient;
+        const PointWorldTriangles::Key key{program->second,constantOffset,constantCount,tag,cache,attached};
         if(geometry.built)++pointCold.placedWorldHits;
         else{
             ++pointCold.placedWorldBuilds;
-            CpuScope transform(NorthlightQuality::renderProfile(quality)?&pointCold.placedWorld:nullptr);
-            std::vector<NorthlightActorDeformation::Position> transientPositions;
-            auto& positions=world?world->positions:transientPositions;
-            geometry.valid=(attached?pointBindPositions(p,elements,count,positions):
-                NorthlightActorDeformation::worldPositions(*program->second,p.mesh(),elements,count,p.constants,context.inverseView,positions))&&
-                StaticM2Dedup::boundsOf(positions,geometry.low,geometry.high)&&
-                StaticShadowDedup::makeTriangles(positions,p.mesh().indices,p.mesh().indexed,p.count,p.type==D3DPT_TRIANGLESTRIP,geometry.triangles,4096);
-            geometry.built=true;
             if(cached)world->trianglesLeft-=p.count;
+            if(cached&&world->parallel&&count<=MAXD3DDECLLENGTH+1&&world->builds.size()<PointWorldTriangles::MaxBatch){
+                try{
+                    world->builds.emplace_back();
+                    auto& task=world->builds.back();
+                    task.index=index;task.replay=&p;task.key=key;task.count=count;
+                    std::copy_n(elements,count,task.layout);
+                    return false; // Provisional caster until pointFinishShellBuilds.
+                }catch(const std::bad_alloc&){} // Use the ordinary path.
+            }
+            CpuScope transform(NorthlightQuality::renderProfile(quality)?&pointCold.placedWorld:nullptr);
+            PointPositions transientPositions;
+            pointBuildWorld(geometry,p,*program->second,elements,count,context.inverseView,world?world->positions:transientPositions,attached);
         }
+        return pointMatchShell(p,shell,remaining,geometry,key,elements,count);
+    }
+    bool pointMatchShell(const Replay& p,const Batch& shell,PointReplayRuns& remaining,
+            const PointWorldTriangles::Entry& geometry,const PointWorldTriangles::Key& key,
+            const D3DVERTEXELEMENT9* elements,UINT count){
         if(!geometry.valid)return false;
         bool matched=false;
-        if(outsideShell(geometry)){
+        if(outsideShell(geometry,shell)){
             ++pointCold.placedBoxRejects;
         }else{
-            const auto excluded=NorthlightWmoLampShadow::matching(*shell.lampTriangles,geometry.triangles,!attached);
+            const auto excluded=NorthlightWmoLampShadow::matching(*shell.lampTriangles,geometry.triangles,!key.attached);
             matched=std::any_of(excluded.begin(),excluded.end(),[](bool hit){return hit;});
             if(matched){
                 remaining.clear();
@@ -222,19 +274,52 @@
                     remaining.push_back({first,end-first});first=end;}
             }
         }
-        if(cache)try {
+        if(key.cache)try {
             auto runs=matched?remaining:PointReplayRuns{};
-            std::vector<float> constants(p.constants+constantOffset,p.constants+constantOffset+constantCount);
-            auto& memo=placedShellMemo[placedShellNext];
-            memo.mesh=p.shared;memo.shell=shell.lampTriangles;memo.program=program->second;
-            memo.topology=p.type;memo.declarationCount=count;memo.matched=matched;memo.attached=attached;
+            std::vector<float> constants(p.constants+key.offset,p.constants+key.offset+key.length);
+            const auto slot=placedShellSlots.insert(key.tag,frames);
+            auto& memo=placedShellMemo[slot];
+            memo.mesh=p.shared;memo.shell=shell.lampTriangles;memo.program=key.program;
+            memo.topology=p.type;memo.declarationCount=count;memo.matched=matched;memo.attached=key.attached;
             std::copy_n(elements,count,memo.declaration.begin());
             memo.constants=std::move(constants);
             memo.runs=std::move(runs);
-            placedShellNext=(placedShellNext+1)%placedShellMemo.size();
-            placedShellCount=std::min(placedShellCount+1,unsigned(placedShellMemo.size()));
         }catch(const std::bad_alloc&){} // Matching already succeeded without the cache.
         return matched;
+    }
+    void pointFinishShellBuilds(PointWorldTriangles& world,const Batch& shell,PointLampSplits& splits){
+        const auto& tasks=world.builds;
+        if(tasks.empty())return;
+        // Each replay is classified once per lamp. Its immutable mesh and
+        // constants stay alive through the join. Only the owner touches D3D,
+        // the match cache and the ordered face lists.
+        {
+            CpuScope transform(NorthlightQuality::renderProfile(quality)?&pointCold.placedWorld:nullptr);
+            const auto result=NorthlightJobs::parallelRanges(replayJobs_,tasks.size(),3,[&](size_t first,size_t end){
+                PointPositions scratch;
+                for(size_t n=first;n<end;++n){
+                    const auto& t=tasks[n];
+                    auto& entry=world.entries[t.index];
+                    if(!entry.built)pointBuildWorld(entry,*t.replay,*t.key.program,t.layout,t.count,context.inverseView,scratch,false);
+                }
+            });
+            if(result.parallel)pointCold.placedParallel+=unsigned(tasks.size());
+            pointCold.placedOnWorkers+=unsigned(result.onWorkers);
+        }
+        CpuScope finish(NorthlightQuality::renderProfile(quality)?&pointCold.placedShell:nullptr);
+        std::array<size_t,PointWorldTriangles::MaxBatch> removed;
+        auto end=removed.begin();
+        for(const auto& t:tasks){
+            PointReplayRuns remaining;
+            if(!pointMatchShell(*t.replay,shell,remaining,world.entries[t.index],t.key,t.layout,t.count))continue;
+            if(remaining.empty())*end++=t.index;
+            else splits.emplace(t.index,std::move(remaining));
+        }
+        if(end!=removed.begin())for(auto& face:pointReplayCandidates)
+            face.erase(std::remove_if(face.begin(),face.end(),[&](size_t i){
+                return std::find(removed.begin(),end,i)!=end;
+            }),face.end());
+        world.builds.clear();
     }
     PointLampReplay pointLampReplay(const NorthlightLocalLights::Light& light,const std::vector<size_t>& owned){
         PointLampReplay lamp;

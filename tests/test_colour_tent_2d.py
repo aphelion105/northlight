@@ -230,9 +230,13 @@ checks={};report={}
 comp=hlsl.split('float4 worldCompositeInputs(',1)[1].split('float4 worldComposite(',1)[0]
 checks['WorldComposite: lighting/baseline/AO taps weighted by the colour term, fog tent untouched, no contactPull left']=(
     'float tapLuma=dot(tex2Dlod(Scene,float4(tapUV,0,0)).rgb,float3(.299,.587,.114));' in comp
-    and 'float guide=16*abs(centreLuma-tapLuma)/(centreLuma+tapLuma+.02),bits=delta*depthBits;' in comp
-    and 'float weight=blend.x*blend.y*exp2(-bits-guide);' in comp and 'float score=mad(bits,.25,guide);' in comp and 'if(score<closest){closest=score;' in comp
-    and 'depthBits=1.4427/max(.15,center*.01)' in comp and 'blend.x*blend.y*exp(-fogDelta/max(.2,viewZ*.02))' in comp
+    # Divide the denominator by 16 before the reciprocal. The reference below
+    # still evaluates the original 16 * delta / (sum + .02) expression.
+    and 'float guide=abs(centreLuma-tapLuma)*rcp(mad(centreLuma+tapLuma,.0625,.00125)),bits=delta*depthBits;' in comp
+    and 'float tentWeight=outer?0:blend.x*blend.y;' in comp
+    and 'float weight=tentWeight*exp2(-bits-guide);' in comp and 'float score=mad(bits,.25,guide);' in comp and 'if(score<closest){closest=score;' in comp
+    and 'depthBits=1.4427/max(.15,center*.01)' in comp and 'float fogDepthScale=1/max(.2,viewZ*.02);' in comp
+    and 'float fogWeight=tentWeight*exp(-fogDelta*fogDepthScale);' in comp
     and 'contactPull' not in hlsl and 'if(total<.02){bounce=fallbackLight.rgb;' in comp)
 man=json.loads(fp.src('world-shader-build.json').read_text())['shaders']
 # Microsoft d3dcompiler_47 counts; Wine's builtin compiler gave WorldNormals 483, WorldComposite 512, RemovalSmooth 269.
@@ -246,13 +250,17 @@ checks['WorldNormals: a confidence-0 pixel picks its one-sided side by scene col
     and '(abs(gap)>.05?gap<0:abs(b1.z-p.z)<abs(a1.z-p.z))?db:da' in nrm)
 smooth=hlsl.split('float3 smoothRemoval(',1)[1].split('return result;',1)[0]
 checks['smoothRemoval is the original: a confidence-0 centre skips the normal test']=('*(centreNormal.w>.5?agree:1);' in smooth)
-vulkan=(Path(__file__).resolve().parents[1]/'scripts/integrations/wowdecomp/shaders/OpaqueProbeLighting.glsl').read_text()
+glsl=Path(__file__).resolve().parents[1]/'scripts/integrations/wowdecomp/shaders'
+vulkan=(glsl/'OpaqueProbeLighting.glsl').read_text()
+weight_helper=(glsl/'OpaqueSurface.glsl').read_text().split('float opaqueLightingWeight(',1)[1].split('}',1)[0]
 checks['Vulkan probe resolve uses the same color guide and silhouette fallback']=(
     'ivec2 tap = 2 * cell + 1;' in vulkan and 'vec3(0.299, 0.587, 0.114)' in vulkan
-    and '16.0 * abs(centerLuma - tapLuma) / (centerLuma + tapLuma + 0.02)' in vulkan
+    and 'float weight = opaqueLightingWeight(weights, depthScore, centerLuma, tapLuma, score);' in vulkan
+    and '16.0 * abs(centerLuma - tapLuma) / (centerLuma + tapLuma + 0.02)' in weight_helper
     and '1.4427 / max(0.15, z * 0.01)' in vulkan
-    and 'weights.x * weights.y * exp2(-depthScore - guide)' in vulkan
-    and '0.25 * depthScore + guide' in vulkan
+    and 'return weights.x * weights.y * exp2(-depthScore - guide);' in weight_helper
+    and 'score = 0.25 * depthScore + guide;' in weight_helper
+    and 'if (score < closest)' in vulkan and 'fallback = cell;' in vulkan
     and 'total < 0.02 && closest < 1e20' in vulkan
     and 'texelFetch(indirectLight, fallback + plane, 0)' in vulkan)
 SC=((100.,82.,3.),(100.,85.,12.),(25.,78.,3.),(300.,82.,12.))

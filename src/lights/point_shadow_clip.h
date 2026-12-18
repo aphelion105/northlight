@@ -121,18 +121,22 @@ inline unsigned faceMask(const float* lo,const float* hi,bool valid,const float 
 // The cube matrices do not change between AABBs in one update. Prepare their
 // double planes and conservative float-cancellation bounds once, without a heap allocation.
 class FaceClip {
-    struct Face {
+    // Keep hot cube tests together. Full coefficient and overflow tables
+    // are touched only for dense matrices and numerically uncertain boxes.
+    struct SparseFace {
         // Cube side planes depend on two world axes, near/far on one.
         // Store the support corners in row order to keep the scalar sum exact.
         struct SparsePlane {
             unsigned corner[2]={};
             double weight[2]={},offset=0;
         } sparse[6];
-        bool sparseReady=false;
+        bool ready=false;
         double marginSlope=0,marginOffset=0;
+    } hot[6];
+    struct Face {
         bool finite=false;
         double absolute[4][4]={},coefficient[6][4]={},magnitude[6][4]={};
-        void prepare(const float* matrix,double& maximum){
+        void prepare(const float* matrix,double& maximum,SparseFace& fast){
             for(unsigned i=0;i<16;++i)if(!std::isfinite(matrix[i]))return;
             for(unsigned column=0;column<4;++column)for(unsigned row=0;row<4;++row)
                 absolute[column][row]=std::fabs(double(matrix[row*4+column]));
@@ -150,9 +154,9 @@ class FaceClip {
                 }
             }
             finite=true;
-            sparseReady=true;
+            fast.ready=true;
             for(unsigned plane=0;plane<6;++plane){
-                auto& out=sparse[plane];
+                auto& out=fast.sparse[plane];
                 out.offset=coefficient[plane][3];
                 unsigned used=0;
                 double slope=0;
@@ -160,22 +164,22 @@ class FaceClip {
                     slope+=magnitude[plane][axis];
                     const double c=coefficient[plane][axis];
                     if(c==0)continue;
-                    if(used==2){sparseReady=false;break;}
-                    out.corner[used]=2*axis+unsigned(c>0);
+                    if(used==2){fast.ready=false;break;}
+                    out.corner[used]=axis+(c>0?3u:0u);
                     out.weight[used++]=c;
                 }
-                marginSlope=std::max(marginSlope,slope);
-                marginOffset=std::max(marginOffset,magnitude[plane][3]);
+                fast.marginSlope=std::max(fast.marginSlope,slope);
+                fast.marginOffset=std::max(fast.marginOffset,magnitude[plane][3]);
             }
         }
-        bool rejectSparse(const float* corners,double maxExtent,const float* lo,const float* hi,const double* extent)const{
+        bool rejectSparse(const SparseFace& fast,const float* corners,double maxExtent,const double* extent)const{
             // Twice the largest possible per-plane rounding margin. Only the
             // narrow band around a boundary needs the original plane-specific test.
-            const double margin=64.*std::numeric_limits<float>::epsilon()*(marginSlope*maxExtent+marginOffset+1.);
-            for(const auto& p:sparse){
+            const double margin=64.*std::numeric_limits<float>::epsilon()*(fast.marginSlope*maxExtent+fast.marginOffset+1.);
+            for(const auto& p:fast.sparse){
                 const double maximum=p.weight[0]*corners[p.corner[0]]+p.weight[1]*corners[p.corner[1]]+p.offset;
                 if(maximum < -margin)return true;
-                if(maximum < 0)return reject(lo,hi,extent,true);
+                if(maximum < 0)return reject(corners,corners+3,extent,true);
             }
             return false;
         }
@@ -210,12 +214,11 @@ class FaceClip {
         }
         return distance>sphere[3];
     }
-    unsigned planeMask(const float* lo,const float* hi,const double* extent,double maxExtent,unsigned requested)const{
+    unsigned planeMask(const float* corners,const double* extent,double maxExtent,unsigned requested)const{
         // One upper bound proves every component/plane is below its overflow
         // guard. The factor-two slack covers rounding; extreme inputs keep the
         // original individual guards and their fail-open masks.
         const bool bounded=safetyScale*maxExtent<=std::numeric_limits<float>::max()/64.;
-        const float corners[]={lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]};
         unsigned mask=requested;
         for(unsigned remaining=requested;remaining;remaining&=remaining-1){
 #ifdef _MSC_VER
@@ -225,9 +228,10 @@ class FaceClip {
             const unsigned index=unsigned(__builtin_ctz(remaining));
 #endif
             const auto& face=faces[index];
-            const bool outside=bounded&&face.sparseReady
-                ?face.rejectSparse(corners,maxExtent,lo,hi,extent)
-                :face.reject(lo,hi,extent,bounded);
+            const auto& fast=hot[index];
+            const bool outside=bounded&&fast.ready
+                ?face.rejectSparse(fast,corners,maxExtent,extent)
+                :face.reject(corners,corners+3,extent,bounded);
             if(outside)mask&=~(1u<<index);
         }
         return mask;
@@ -236,20 +240,20 @@ public:
     // A world-space box stays fixed across all light projections in a frame.
     class PreparedBounds {
         friend class FaceClip;
-        float low_[3]={},high_[3]={};
+        float corners_[6]={}; // low xyz followed by high xyz, ready for every light
         double extent_[3]={},maxExtent_=1.;
         bool valid_=false;
     public:
         PreparedBounds(const float* lo,const float* hi,bool known){
             valid_=known&&detail::bounds(lo,hi,extent_);
             if(!valid_)return;
-            std::copy_n(lo,3,low_);
-            std::copy_n(hi,3,high_);
+            std::copy_n(lo,3,corners_);
+            std::copy_n(hi,3,corners_+3);
             maxExtent_=std::max({1.,extent_[0],extent_[1],extent_[2]});
         }
     };
     explicit FaceClip(const float (&matrices)[6][16],unsigned requested=63){
-        for(unsigned face=0;face<6;++face)if(requested&(1u<<face))faces[face].prepare(matrices[face],safetyScale);
+        for(unsigned face=0;face<6;++face)if(requested&(1u<<face))faces[face].prepare(matrices[face],safetyScale,hot[face]);
         safetyScale*=8; // Four coordinates; each clip-plane term combines at most two matrix coefficients.
     }
     FaceClip(const float (&matrices)[6][16],const NorthlightLocalLights::Light& light,unsigned requested=63):FaceClip(matrices,requested){
@@ -260,8 +264,8 @@ public:
     unsigned mask(const PreparedBounds& bounds,unsigned requested=63)const{
         requested&=63;
         if(!requested||!bounds.valid_)return requested;
-        if(sphereValid&&outsideSphere(bounds.low_,bounds.high_))return 0;
-        return planeMask(bounds.low_,bounds.high_,bounds.extent_,bounds.maxExtent_,requested);
+        if(sphereValid&&outsideSphere(bounds.corners_,bounds.corners_+3))return 0;
+        return planeMask(bounds.corners_,bounds.extent_,bounds.maxExtent_,requested);
     }
     unsigned mask(const float* lo,const float* hi,bool valid,unsigned requested=63)const{
         requested&=63;if(!requested)return 0;
@@ -274,7 +278,8 @@ public:
             for(unsigned axis=0;axis<3;++axis)extent[axis]=std::max(std::fabs(double(lo[axis])),std::fabs(double(hi[axis])));
         }else if(!detail::bounds(lo,hi,extent))return requested;
         const double maxExtent=std::max({1.,extent[0],extent[1],extent[2]});
-        return planeMask(lo,hi,extent,maxExtent,requested);
+        const float corners[]={lo[0],lo[1],lo[2],hi[0],hi[1],hi[2]};
+        return planeMask(corners,extent,maxExtent,requested);
     }
 };
 }

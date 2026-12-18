@@ -4,6 +4,7 @@
 #include "world_compiled_shaders.h"
 #include "name_stencil.h"
 #include "unlit_receiver.h"
+#include "composite_distance.h"
 #include "legacy_fog.h"
 #include "horizon_haze.h"
 #include "material_profile.h"
@@ -60,8 +61,9 @@ public:
         bool probeLamps=false;
         NorthlightHorizonHaze::Ridge ridge{};
         IDirect3DTexture9* currentDistance=nullptr;
+        bool mainDistance=true,dryRoom=false;
     };
-    struct Result {bool ok,base,aoBase,nativeSurfaceShared;};
+    struct Result {bool ok,base,aoBase,nativeSurfaceShared,roomDistance=false;};
 
     void permitBase(bool enabled){baseAllowed_=enabled;}
     void permitEarlyRoomMask(bool enabled){earlyRoomMask_=enabled;}
@@ -187,6 +189,7 @@ public:
         drop(hdrBasePS_);drop(hdrAOBasePS_);drop(hdrPrelitPS_);
         for(unsigned i=0;i<3;++i){drop(ridgePS_[i]);ridgeTried_[i]=false;}
         for(unsigned i=0;i<2;++i){drop(distancePS_[i]);distanceTried_[i]=false;}
+        drop(roomDistancePS_);roomDistanceTried_=false;
         for(auto*& shader:solarMaterialPS_)drop(shader);
         solarMaterialRefused_[0]=solarMaterialRefused_[1]=false;
         baseTried_=aoBaseTried_=combineTried_=unlitShaderRefused_=prelitShaderRefused_=false;
@@ -243,13 +246,18 @@ public:
         // Fog blur leaves s15 point-clamped even on a neutral fog frame.
         // A missing producer, failed bind or unsupported shader retains the
         // regular four full-resolution depth lookups, including ridge lighting.
-        if(in.currentDistance&&!in.hdr&&!in.probeLamps){
+        const auto distance=NorthlightComposite::distancePasses(in.currentDistance!=nullptr,in.hdr,in.probeLamps,
+            in.mainDistance,in.dryRoom,in.fog?NorthlightComposite::Fog::InComposite:NorthlightComposite::Fog::Missing,
+            in.localLighting);
+        bool distanceBound=false,roomDistance=false;
+        if(distance.main){
             const unsigned variant=unsigned(ridgeShader!=nullptr);
             if(!distanceTried_[variant]){
                 distanceTried_[variant]=true;
                 d->CreatePixelShader(variant?kWorldRidgeCompositeDistanceShader:kWorldCompositeDistanceShader,&distancePS_[variant]);
             }
-            if(distancePS_[variant]&&SUCCEEDED(d->SetTexture(15,in.currentDistance)))mainShader=distancePS_[variant];
+            distanceBound=distancePS_[variant]&&SUCCEEDED(d->SetTexture(15,in.currentDistance));
+            if(distanceBound)mainShader=distancePS_[variant];
         }
         d->SetPixelShader(mainShader);
         NorthlightEffectCoverage::Capture::bind(d,in.effectCoverage,in.effectEmission);
@@ -288,7 +296,18 @@ public:
                 d->SetTexture(14,in.prelitDaylightCurrent?in.prelitDaylight:in.neutralZero);
                 d->SetSamplerState(14,D3DSAMP_MINFILTER,D3DTEXF_POINT);
                 d->SetSamplerState(14,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
-                d->SetPixelShader(in.hdr?hdrPrelitPS_:prelitPS_);
+                auto* roomShader=in.hdr?hdrPrelitPS_:prelitPS_;
+                // The specialized loop reads the same four grid cells and
+                // assumes both light inputs are live and no water can intervene.
+                if(distance.room){
+                    if(!roomDistanceTried_){
+                        roomDistanceTried_=true;
+                        d->CreatePixelShader(kWorldPrelitCompositeDistanceShader,&roomDistancePS_);
+                    }
+                    roomDistance=roomDistancePS_&&(distanceBound||SUCCEEDED(d->SetTexture(15,in.currentDistance)));
+                    if(roomDistance)roomShader=roomDistancePS_;
+                }
+                d->SetPixelShader(roomShader);
                 for(unsigned level=0;level<NorthlightUnlitReceiver::RoomLevelCount&&ok;++level)if(roomPasses&(1u<<level)){
                     float daylightInfo[4];
                     const auto ref=NorthlightUnlitReceiver::roomComposite(level,in.prelitDaylightCurrent,daylightInfo);
@@ -345,7 +364,7 @@ public:
         d->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
         d->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
         d->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-        return {ok,baseComposite,aoBaseComposite,nativeSurfaceShared};
+        return {ok,baseComposite,aoBaseComposite,nativeSurfaceShared,roomDistance};
     }
 
 private:
@@ -360,6 +379,8 @@ private:
     bool ridgeTried_[3]={};
     IDirect3DPixelShader9* distancePS_[2]={};
     bool distanceTried_[2]={};
+    IDirect3DPixelShader9* roomDistancePS_=nullptr;
+    bool roomDistanceTried_=false;
     IDirect3DPixelShader9* solarMaterialPS_[2]={};
     bool solarMaterialRefused_[2]={};
     bool earlyRoomMask_=false;

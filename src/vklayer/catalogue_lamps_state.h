@@ -59,7 +59,8 @@ struct CataloguePointCasters {
         std::string map;
         uint64_t source=0;
         std::array<float,4> pose{};
-        bool operator==(const Key& other)const{return map==other.map&&source==other.source&&pose==other.pose;}
+        friend uint64_t casterTag(const Key& key){return key.source;}
+        bool operator==(const Key& other)const{return source==other.source&&pose==other.pose&&map==other.map;}
     };
     struct Build {static_mirror::Arena arena;std::string rejection;uint32_t triangles=0;};
     Key pendingKey,residentKey,rejectedKey;

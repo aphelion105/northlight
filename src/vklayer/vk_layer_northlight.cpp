@@ -147,6 +147,7 @@
 #include "../shadows/caster_coverage.h"
 #include "catalogue_lamps_state.h"
 #include "point_shadow_cubes_state.h"
+#include "../world/composite_distance.h"
 #include "receiver_marks_state.h"
 #include "probe_gi_state.h"
 #include "native_shadow_state.h"

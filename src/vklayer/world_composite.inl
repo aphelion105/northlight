@@ -28,7 +28,14 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     std::fill_n(rows[81],4,0.f);
 
     HostPass pass;
-    pass.name="world composite";pass.code=nlvk::worldComposite().code;pass.bytes=nlvk::worldComposite().bytes;
+    // light_history publishes the current R32F MRT only after its draw.
+    // The full-resolution center depth still comes from the current DSV.
+    const bool grid=lighting.distance->view&&lighting.distance->w==lighting.light->w&&
+        lighting.distance->h==lighting.light->h;
+    const auto distance=NorthlightComposite::distancePasses(grid,false,false,true,true,
+        NorthlightComposite::Fog::Separate,lighting.local!=nullptr);
+    const auto main=distance.main?nlvk::worldCompositeDistance():nlvk::worldComposite();
+    pass.name="world composite";pass.code=main.code;pass.bytes=main.bytes;
     pass.rows=rows;pass.rowCount=166;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
@@ -56,7 +63,8 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
         pass.stencil={true,maskBits,uint32_t(receiver::Bit)};
         ok=hostDraw(dev,cb,frame,pass);
     }
-    pass.name="world prelit composite";pass.code=nlvk::worldPrelitComposite().code;pass.bytes=nlvk::worldPrelitComposite().bytes;
+    const auto room=distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
+    pass.name="world prelit composite";pass.code=room.code;pass.bytes=room.bytes;
     for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
         pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81]))};
         ok=hostDraw(dev,cb,frame,pass);

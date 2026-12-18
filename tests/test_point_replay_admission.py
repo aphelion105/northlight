@@ -32,7 +32,8 @@ struct Fixture{
     std::vector<size_t> pointReplayOrder;bool pointReplayOrderReady=false;
     size_t excludedLampReplay=SIZE_MAX;
     struct Lamp {struct {bool lampTriangles=true;} placed;};
-    struct WorldTriangles {unsigned initialized=0;void prepare(size_t){++initialized;}};
+    struct WorldTriangles {std::vector<unsigned> builds;unsigned initialized=0;void prepare(size_t){++initialized;}};
+    template<class Placed> void pointFinishShellBuilds(WorldTriangles&,const Placed&,int&){assert(false);}
     Lamp pointLampReplay(int,const std::vector<size_t>&){return {};}
     bool pointKeepLampReplay(size_t index,int,const Lamp&,int&,WorldTriangles* world){
         assert(world&&world->initialized==1);return index!=excludedLampReplay;

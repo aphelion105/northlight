@@ -7,7 +7,7 @@
     "world_effects.hlsl": "644577e2509365740b31e2b9f75c482187e8357c4b73c4850b206e3ce54e7000",
     "world_effects_fog_entries.hlsl": "ed63de557fd32398b4a16c008190469bdb411c9517d3a02eaa979cb680ad3a9b",
     "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
-    "world_effects_composite.hlsl": "a20892b05b01a1e6eb29ed09ee557f165dc999926d5bbd112125ca1939e1c535",
+    "world_effects_composite.hlsl": "83ec7896de6b7dd2cb55d168c4f198e38a28fa4dfa95622694c97d8dde839504",
     "world_effects_haze.hlsl": "af41980be48c82153781b257c8a76ed6922a0837583c1dbdb4b1e4d518a0ba52",
     "world_effects_transfer.hlsl": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
     "world_effects_fog_filter.hlsl": "7787c9d3cc1cd5e7650eae0bd04a3a77e3dc5c0cc9c41e4280508d97570b26c6",
@@ -23,7 +23,7 @@
     "world_view.hlsl": "bbcbc95ee157a8b196befc2ec01ff9d890b6ed349447c5aba582ac7aed919ce8"
   },
   "bump_include_sha256": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
-  "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638",
+  "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -67,7 +67,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FogCloudsAmbient": {
       "target": "ps_3_0",
@@ -104,7 +104,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ForeverFogNoNoise": {
       "target": "ps_3_0",
@@ -142,7 +142,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ForeverFogActorNoNoise": {
       "target": "ps_3_0",
@@ -182,7 +182,7 @@
         "log": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ForeverFogActorTiled": {
       "target": "ps_3_0",
@@ -224,7 +224,7 @@
         "endrep": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ForeverFogActorTiledNoNoise": {
       "target": "ps_3_0",
@@ -266,7 +266,7 @@
         "log": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldDistance": {
       "target": "ps_3_0",
@@ -290,7 +290,7 @@
         "cmp": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ForeverFog": {
       "target": "ps_3_0",
@@ -329,7 +329,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ForeverFogActor": {
       "target": "ps_3_0",
@@ -369,7 +369,7 @@
         "log": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "DirectionalShadow": {
       "target": "ps_3_0",
@@ -406,7 +406,7 @@
         "break": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldLightingSoft": {
       "target": "ps_3_0",
@@ -443,7 +443,7 @@
         "exp": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ActorShadowUniform": {
       "target": "ps_3_0",
@@ -479,7 +479,7 @@
         "endrep": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldNormals": {
       "target": "ps_3_0",
@@ -607,7 +607,7 @@
         "break": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldLightingUnshadowed": {
       "target": "ps_3_0",
@@ -642,7 +642,7 @@
         "exp": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldLightingUnshadowedGI": {
       "target": "ps_3_0",
@@ -685,7 +685,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ActorShadow": {
       "target": "ps_3_0",
@@ -721,7 +721,7 @@
         "endrep": 5
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ActorTiles": {
       "target": "ps_3_0",
@@ -742,7 +742,7 @@
         "min": 16
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldGI": {
       "target": "ps_3_0",
@@ -785,7 +785,7 @@
         "dp4": 6
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldFog": {
       "target": "ps_3_0",
@@ -825,7 +825,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldFogAmbient": {
       "target": "ps_3_0",
@@ -862,7 +862,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldFogActor": {
       "target": "ps_3_0",
@@ -903,7 +903,7 @@
         "endrep": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FogBlur": {
       "target": "ps_3_0",
@@ -933,7 +933,7 @@
         "exp": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FogClouds": {
       "target": "ps_3_0",
@@ -972,7 +972,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FogCloudsActor": {
       "target": "ps_3_0",
@@ -1012,7 +1012,7 @@
         "endrep": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FogTemporal": {
       "target": "ps_3_0",
@@ -1044,7 +1044,7 @@
         "endif": 9
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalDirect": {
       "target": "ps_3_0",
@@ -1077,7 +1077,7 @@
         "dp2add": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalDirect1": {
       "target": "ps_3_0",
@@ -1110,7 +1110,7 @@
         "dp2add": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalDirect16": {
       "target": "ps_3_0",
@@ -1143,7 +1143,7 @@
         "dp2add": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalDirectGlint": {
       "target": "ps_3_0",
@@ -1179,7 +1179,7 @@
         "abs": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalDirect1Glint": {
       "target": "ps_3_0",
@@ -1215,7 +1215,7 @@
         "abs": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalDirect16Glint": {
       "target": "ps_3_0",
@@ -1251,7 +1251,7 @@
         "abs": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalFlash": {
       "target": "ps_3_0",
@@ -1284,7 +1284,7 @@
         "dp2add": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FlashShadow": {
       "target": "ps_3_0",
@@ -1321,7 +1321,7 @@
         "endrep": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "RemovalSmooth": {
       "target": "ps_3_0",
@@ -1359,7 +1359,7 @@
         "endif": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "TemporalLight": {
       "target": "ps_3_0",
@@ -1397,7 +1397,7 @@
         "min": 7
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "TemporalLightMerged": {
       "target": "ps_3_0",
@@ -1441,7 +1441,7 @@
         "dp4": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "TemporalLightMergedZeroWeight": {
       "target": "ps_3_0",
@@ -1485,7 +1485,7 @@
         "dp4": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalFog": {
       "target": "ps_3_0",
@@ -1515,7 +1515,7 @@
         "rsq": 9
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "LocalFogCombine": {
       "target": "ps_3_0",
@@ -1535,7 +1535,7 @@
         "mov": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "SourceVisibilityPS": {
       "target": "ps_3_0",
@@ -1561,7 +1561,7 @@
         "endif": 2
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldRidgeComposite": {
       "target": "ps_3_0",
@@ -1609,7 +1609,7 @@
         "rsq": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldRidgeCompositeHdr": {
       "target": "ps_3_0",
@@ -1657,7 +1657,7 @@
         "rsq": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldRidgeMaterialCompositeHdr": {
       "target": "ps_3_0",
@@ -1709,7 +1709,7 @@
         "rsq": 5
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldCompositeDistance": {
       "target": "ps_3_0",
@@ -1757,7 +1757,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldRidgeCompositeDistance": {
       "target": "ps_3_0",
@@ -1806,7 +1806,7 @@
         "rsq": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "TemporalLightMergedNative": {
       "target": "ps_3_0",
@@ -1850,7 +1850,7 @@
         "dp4": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldComposite": {
       "target": "ps_3_0",
@@ -1897,7 +1897,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldProbeLamps": {
       "target": "ps_3_0",
@@ -1944,7 +1944,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldUnlitComposite": {
       "target": "ps_3_0",
@@ -1988,7 +1988,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MaterialComposite": {
       "target": "ps_3_0",
@@ -2036,7 +2036,7 @@
         "nrm": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldCompositeHdr": {
       "target": "ps_3_0",
@@ -2083,7 +2083,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldBaseCompositeHdr": {
       "target": "ps_3_0",
@@ -2126,7 +2126,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldUnlitCompositeHdr": {
       "target": "ps_3_0",
@@ -2169,7 +2169,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MaterialCompositeHdr": {
       "target": "ps_3_0",
@@ -2217,7 +2217,7 @@
         "nrm": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MaterialSolarComposite": {
       "target": "ps_3_0",
@@ -2266,7 +2266,7 @@
         "abs": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MaterialSolarCompositeHdr": {
       "target": "ps_3_0",
@@ -2315,7 +2315,7 @@
         "abs": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldMaterialCompositeHdr": {
       "target": "ps_3_0",
@@ -2366,7 +2366,7 @@
         "dp2add": 8
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldPrelitComposite": {
       "target": "ps_3_0",
@@ -2411,7 +2411,52 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
+    },
+    "WorldPrelitCompositeDistance": {
+      "target": "ps_3_0",
+      "bytes": 7500,
+      "sha256": "9e20246afbbdb1dc539e635cc51a9f8e8f283017d93a066089bd22af00a9db10",
+      "static_instruction_slots": 427,
+      "temporary_registers": 18,
+      "samplers": [
+        0,
+        1,
+        2,
+        3,
+        7,
+        9,
+        10,
+        14,
+        15
+      ],
+      "instructions": {
+        "mul": 80,
+        "frc": 3,
+        "add": 69,
+        "max": 24,
+        "mov": 39,
+        "min": 10,
+        "texld": 4,
+        "rcp": 26,
+        "cmp": 27,
+        "mad": 26,
+        "pow": 2,
+        "dp3": 5,
+        "rep": 1,
+        "texldl": 11,
+        "abs": 1,
+        "exp": 16,
+        "endrep": 1,
+        "if": 9,
+        "else": 5,
+        "endif": 9,
+        "log": 12,
+        "rsq": 3,
+        "dp2add": 4
+      },
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldPrelitCompositeHdr": {
       "target": "ps_3_0",
@@ -2456,7 +2501,7 @@
         "dp2add": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MaterialAudit": {
       "target": "ps_3_0",
@@ -2491,7 +2536,7 @@
         "mad": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ShadowVS": {
       "target": "vs_3_0",
@@ -2506,7 +2551,7 @@
         "mov": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ShadowCacheVS": {
       "target": "vs_3_0",
@@ -2521,7 +2566,7 @@
         "mov": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ShadowPS": {
       "target": "ps_3_0",
@@ -2539,7 +2584,7 @@
         "mov": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ShadowReplayPS": {
       "target": "ps_3_0",
@@ -2563,7 +2608,7 @@
         "endif": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ShadowUnion": {
       "target": "ps_3_0",
@@ -2590,7 +2635,7 @@
         "min": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "ActorTilesWide": {
       "target": "ps_3_0",
@@ -2611,7 +2656,7 @@
         "min": 64
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldFogActorTiled": {
       "target": "ps_3_0",
@@ -2653,7 +2698,7 @@
         "endrep": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "FogCloudsActorTiled": {
       "target": "ps_3_0",
@@ -2694,7 +2739,7 @@
         "endrep": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MoonFloorFog": {
       "target": "ps_3_0",
@@ -2735,7 +2780,7 @@
         "endrep": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MoonFloorFogActor": {
       "target": "ps_3_0",
@@ -2777,7 +2822,7 @@
         "endrep": 3
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "MoonFloorFogActorTiled": {
       "target": "ps_3_0",
@@ -2820,7 +2865,7 @@
         "endrep": 4
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "UnifiedDirectionalShadow": {
       "target": "ps_3_0",
@@ -2859,7 +2904,7 @@
         "rsq": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldLightingShared": {
       "target": "ps_3_0",
@@ -2895,7 +2940,7 @@
         "exp": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldMoonCloudSky": {
       "target": "ps_3_0",
@@ -2931,7 +2976,7 @@
         "lrp": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     },
     "WorldLightingMoonCloud": {
       "target": "ps_3_0",
@@ -2972,7 +3017,7 @@
         "exp": 1
       },
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "source_sha256": "f9b742a5a1208dc0d8ad660d80b160a29688a68403aad48ec7edc36932f3c638"
+      "source_sha256": "bce904a942d27b1c32fe0c608c7ad63550ae4052b0eb86bb334def9e7d6ac9c1"
     }
   }
 }

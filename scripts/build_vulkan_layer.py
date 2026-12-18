@@ -769,7 +769,8 @@ WORLD_LIGHTING_ENTRIES = (
         'LocalDirect', 'LocalDirect1', 'LocalDirectGlint', 'LocalDirect1Glint', 'LocalFlash')),
     *((name, name, 'LocalDirect', WIDE) for name in ('LocalDirect16', 'LocalDirect16Glint')),
     *((name, name, 'Composite', VPOS) for name in (
-        'WorldComposite', 'WorldPrelitComposite', 'WorldUnlitComposite', 'WorldProbeLamps')),
+        'WorldComposite', 'WorldCompositeDistance', 'WorldPrelitComposite', 'WorldPrelitCompositeDistance',
+        'WorldUnlitComposite', 'WorldProbeLamps')),
 )
 LOCAL_LIGHTING_ENTRIES = ('LocalLighting', 'LocalLightingSoft', 'LocalLightingPcss', 'LocalLightingGlint',
                           'LocalLightingGlintPcss')
@@ -834,7 +835,10 @@ def compile_world_lighting(tool, generated):
 
     for name, entry, table, wrapper in WORLD_LIGHTING_ENTRIES:
         extra = wide_rows if wrapper is WIDE else []
-        build(name, rebind_source(world, tables[table], extra) + wrapper.replace('{entry}', entry), 'frag', table)
+        source = rebind_source(world, tables[table], extra)
+        if entry == 'WorldPrelitCompositeDistance':
+            source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
+        build(name, source + wrapper.replace('{entry}', entry), 'frag', table)
     for entry in LOCAL_LIGHTING_ENTRIES:
         build(entry, rebind_source(local, tables['LocalLighting'], keep=LOCAL_LIGHTING_CONSTANTS)
               + UV_ONLY.replace('{entry}', entry), 'frag', 'LocalLighting')
