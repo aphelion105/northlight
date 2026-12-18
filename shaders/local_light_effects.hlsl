@@ -103,95 +103,12 @@ float3 localNormal(float2 uv,float3 p) {
     float3 n=cross(tx,ty);n*=rsqrt(max(dot(n,n),1e-12));n=dot(n,-p)<0?-n:n;
     return n.x*LocalInverseView[0].xyz+n.y*LocalInverseView[1].xyz+n.z*LocalInverseView[2].xyz;
 }
-float3 localCubeTexelRay(float3 ray) {
-    float3 a=abs(ray);float major=max(a.x,max(a.y,a.z));float3 direction=ray/major;
-    // POINT cube lookup returns the nearest texel's depth, not the depth on
-    // the original continuous ray. Use that texel's centre for both the lookup
-    // and the receiver plane, including at face boundaries.
-    float3 center=(floor((direction+1)*(.5/LocalShadow.z))+.5)*(2*LocalShadow.z)-1;
-    center=clamp(center,-1+LocalShadow.z,1-LocalShadow.z);
-    return (a.x>=a.y&&a.x>=a.z)?float3(direction.x,center.yz):
-        (a.y>=a.z?float3(center.x,direction.y,center.z):float3(center.xy,direction.z));
+float casterCubeDepth(float3 ray,int2 slots) {
+    return texCUBElod(LocalCube,float4(ray,0)).r;
 }
-// Interpolate depth comparisons, never depths. Four equally weighted POINT
-// samples quantized contact shadows into quarter-visibility steps on walls.
-float localCubePcf(float3 position,float3 depthPlane,float depthA) {
-    float3 major=abs(position);bool faceX=major.x>=major.y&&major.x>=major.z;bool faceY=!faceX&&major.y>=major.z;
-    float3 face=position/max(major.x,max(major.y,major.z));
-    float2 uv=faceX?face.yz:faceY?face.xz:face.xy;
-    float2 texel=(uv+1)*(.5/LocalShadow.z)-.5;
-    float2 blend=frac(texel),base=(floor(texel)+.5)*(2*LocalShadow.z)-1;
-    // Across an edge, sample the neighbouring face's border texel. At a cube
-    // corner the fourth footprint corner is shared by the three real faces.
-    float2 outsideWeight=max(0,(abs(uv)-(1-LocalShadow.z))*(.5/LocalShadow.z));
-    float cornerShare=outsideWeight.x*outsideWeight.y/3;
-    float visibility=0,lit=0;
-    [loop]for(int i=0;i<4;++i){
-        float2 offset=float2((i==1||i==3)?1:0,i>=2?1:0);
-        float2 center=base+offset*(2*LocalShadow.z);
-        float3 ray=faceX?float3(face.x,center):faceY?float3(center.x,face.y,center.y):float3(center,face.z);
-        float3 magnitude=abs(ray),clamped=clamp(ray,-1+LocalShadow.z,1-LocalShadow.z);
-        ray=(magnitude.x>=magnitude.y&&magnitude.x>=magnitude.z)?float3(ray.x<0?-1:1,clamped.yz):
-            (magnitude.y>=magnitude.z?float3(clamped.x,ray.y<0?-1:1,clamped.z):float3(clamped.xy,ray.z<0?-1:1));
-        float deltaDepth=dot(depthPlane,ray);
-        float stored=texCUBElod(LocalCube,float4(ray,0)).r;
-        float compare=(deltaDepth<=0||saturate(depthA-deltaDepth)<=stored+.000002)?1:0;
-        float2 weight=lerp(1-blend,blend,offset);
-        visibility+=compare*(min(abs(center.x),abs(center.y))>1?0:weight.x*weight.y+cornerShare);lit+=compare;
-    }
-    return lit==4?1:visibility;
-}
-float localVisibilityInRange(float3 delta,float3 normal,float distance,bool soft) {
-    // Task 43: dot(normal,delta)>=0 is a face turned from the lamp (facing 0, estimate 0): the correction is 0 whatever
-    // the visibility, so the 4-tap cube PCF is skipped.
-    if(dot(normal,delta)>=0)return 1;
-    float3 direction=delta/max(distance,.00001);
-    // World-unit normal bias remains independent of cube near/far precision.
-    float grazing=1-abs(dot(normal,direction));
-    float3 biased=delta+normal*LocalDepthInfo.w*(1+grazing*2);
-    float3 axis=abs(direction.z)<.9?float3(0,0,1):float3(0,1,0);
-    float3 tangent=normalize(cross(direction,axis)),bitangent=cross(direction,tangent);
-    float plane=dot(normal,biased);
-    if(plane>=-.0001)return 1; // The normal offset has passed the light's plane.
-    float depthA=LocalShadow.y/(LocalShadow.y-LocalShadow.x);
-    float3 depthPlane=normal*(depthA*LocalShadow.x/plane);
-    float angular=2*LocalShadow.z*LocalShadow.w;
-    if(!soft)return localCubePcf(biased,depthPlane,depthA);
-    float extra=0;
-    if(soft){
-    // A bounded .08-world-unit emitter. Attenuation range is not emitter size.
-    // Reconstruct each face's axial depth before measuring its ray distance.
-    float cone=0,blockers=0;
-    [loop]for(int y=0;y<4;++y){
-        float3 row=bitangent*((y-1.5)/3);
-        [loop]for(int x=0;x<4;++x){
-        float offset=(x-1.5)/3;
-        float3 ray=localCubeTexelRay(biased+distance*angular*4*(tangent*offset+row));
-        float deltaDepth=dot(depthPlane,ray);
-        float stored=texCUBElod(LocalCube,float4(ray,0)).r;
-        if(deltaDepth>0&&stored<min(depthA-deltaDepth-.000002,.999999)){
-            float rayLength=length(ray),receiverDistance=depthA*LocalShadow.x*rayLength/deltaDepth;
-            float blockerDistance=depthA*LocalShadow.x*rayLength/max(depthA-stored,1e-6);
-            cone+=.08*max(receiverDistance-blockerDistance,0)/max(blockerDistance*receiverDistance,.0001);++blockers;
-        }
-    }
-    }
-    // A sparse blocker miss retains the base PCF, including thin casters.
-    float radius=clamp(2*cone/max(blockers,1),angular,angular*4);
-    extra=max(radius-angular,0);
-    }
-    // The base footprint already filters one texel. Expand from zero additional
-    // support so PCSS converges to exactly that footprint at contact. Each of
-    // the nine samples interpolates comparisons, including at cube seams.
-    float visibility=0;int rows=extra>0?3:1;
-    [loop]for(int fy=0;fy<rows;++fy){
-        float3 row=bitangent*((fy-1)*.5);
-        [loop]for(int fx=0;fx<rows;++fx){
-        float offset=(fx-1)*.5;
-        visibility+=localCubePcf(biased+distance*extra*(tangent*offset+row),depthPlane,depthA);
-    }
-    }
-    return visibility/(rows*rows);
+#include "point_shadow_filter.hlsli"
+float localVisibilityInRange(float3 delta,float3 normal,float distance,bool soft,bool checkFacing=true) {
+    return pointShadowVisibility(int2(0,0),LocalShadow,LocalDepthInfo.w,delta,normal,distance,soft,checkFacing);
 }
 float localVisibilityFiltered(float3 delta,float3 normal,bool soft){
     float distance=length(delta);if(distance<=LocalShadow.x||distance>=LocalShadow.y)return 1;
@@ -212,14 +129,18 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     float2 screen=uv;
     uv=localDepthUV(uv);float depth=localDepth(uv);
     if(depth>=.99999)return 0;
-    if(LocalDepthInfo.y>.5){float2 w=tex2Dlod(LocalWater,float4(uv,0,0)).rg;
-        if(w.x>LocalImage.z&&w.x<=localDistance(depth)+max(.012,w.x*.0007)&&w.y>.003)return 0;}
     float3 v=localView(uv,depth),p=localWorld(v);
     float3 delta=p-LocalPosition.xyz;
     float distance=length(delta);if(distance>=LocalColor.w||distance<=(filter==1?.0001:LocalShadow.x))return 0;
+    if(LocalDepthInfo.y>.5){float2 w=tex2Dlod(LocalWater,float4(uv,0,0)).rg;
+        if(w.x>LocalImage.z&&w.x<=localDistance(depth)+max(.012,w.x*.0007)&&w.y>.003)return 0;}
     // Rejected receivers need neither material decoding nor lamp shading inputs.
     float3 n=tex2Dlod(LocalNormals,float4(screen,0,0)).xyz;
-    float3 geometricNormal=n;n=autoBumpNormal(uv,p,n,localDistance(depth),LocalInverseView[0].xyz,LocalInverseView[1].xyz,LocalInverseView[2].xyz);
+    float3 geometricNormal=n;
+    // A fully visible receiver subtracts zero. Reflections can still contribute,
+    // and the resolved path must use the visibility from its input texture.
+    if(!glint&&filter!=1&&dot(n,delta-LocalShadowOffset.xyz)>=0)return 0;
+    n=autoBumpNormal(uv,p,n,localDistance(depth),LocalInverseView[0].xyz,LocalInverseView[1].xyz,LocalInverseView[2].xyz);
     [branch]if(dot(n,-delta)<=0)return 0;
     float sunlit=saturate((tex2Dlod(LocalBaseline,float4(screen,0,0)).a-(1-LocalGain.z))/max(LocalGain.z,.001));
     float inv=rsqrt(max(dot(delta,delta),.0025));
@@ -235,7 +156,7 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     if(filter==1)visibility=tex2Dlod(LocalResolved,float4(screen,0,0)).r;
     else {
         float3 ray=delta-LocalShadowOffset.xyz;
-        visibility=localVisibilityInRange(ray,geometricNormal,length(ray),filter==2);
+        visibility=localVisibilityInRange(ray,geometricNormal,length(ray),filter==2,glint);
     }
     float occlusion=1-visibility;
     float3 corrected=-contribution*(occlusion*relevance*LocalDepthInfo.z);

@@ -1228,7 +1228,16 @@ scissor after the draw. Successive corrections may share their screen-input
 bindings. A failed PCSS allocation is held until Reset and uses hard shadows.
 [Point correction](../src/world/world_point_lighting.h)
 
-`NorthlightPointShadow::MixedFaceCache` owns up to 32 R32F images for the
+The correction shader checks range before looking up water. It tests the
+geometric normal against the cube origin before decoding material detail
+unless the pass also computes a reflection or uses resolved visibility.
+Each PCF footprint snaps the major axis once. Interior taps already land
+at texel centers, while taps beyond the face still select the neighboring
+face and share corner weights. The PCSS blocker search retains all 16
+samples and evaluates the penumbra contribution only for blockers.
+[Local shadow filter](../shaders/point_shadow_filter.hlsli)
+
+`NorthlightPointShadow::MixedFaceCache` owns up to 64 R32F images for the
 proven rigid opaque contribution of mixed cube faces. Its proof compares
 source geometry, readable pose rows, projection and the static base.
 `FacePass` copies a hit and blends the remaining draw into the cube face
@@ -1325,6 +1334,14 @@ geometry or the shadow pass is unavailable. `WorldRenderer` supplies the resolve
 and lighting textures and owns the enclosing device state. Changes to the
 scratch allocation invalidate that owner's cached state blocks.
 [World composite owner](../src/world/world_composite.h)
+
+With native D3D9 or DXVK on x86 or x64, a separate SDR material draw and a full-size
+single-sample room stencil, the main world draw can skip the pixels that
+the material draw will reject. The same stencil stays bound across both
+targets. Room and self-lit shaders write directly to the destination.
+The material shader reads the corresponding intermediate texel with point
+sampling so that no neighboring masked color leaks into an edge. Lighting
+captures keep the full intermediate image.
 
 For native-versus-Northlight work ownership, current pass dependencies and
 measured optimization priorities, see the [2026-11-14 pipeline audit](pipeline-audit-20261114.md).
@@ -1426,8 +1443,8 @@ Each point cube omits its source's tagged luminous surface from static mesh
 submission. A live copy must match those world triangles, or match a native
 fixture catalog and put its authored anchor at the observed source with one
 rigid transform. The other triangles still cast. An excluded static range
-blocks index-gap coalescing. Faces with filtered replay ranges use explicit
-draw ranges and bypass the full-packet image caches.
+blocks index-gap coalescing. Filtered packets always draw their current
+triangle ranges. They cannot enter the opaque subset of a mixed face.
 
 `PointShadowAdaptiveRefresh=1` alternates due updates for lamps whose projected
 influence covers at most a quarter of the viewport. It keeps the complete
@@ -1456,17 +1473,36 @@ stand reports these merges in `POINT_EFFECTIVE_POSE`. Use
 `--point-effective-pose` and `--no-point-effective-pose` for the paired replay.
 [Point rigid pose rows](../src/shadows/point_rigid_pose_rows.h)
 
-Completed-face reuse is opt-in. Set `NORTHLIGHT_POINT_OPAQUE_REUSE=1` before
-launching the game or `NORTHLIGHT_RETRACE_POINT_OPAQUE_REUSE=1` in the replay
-environment. The proof checks both projections,
-the light and static-face identity, the ordered immutable caster ranges and
-every float register read by the patched rigid shader. Direct faces and
-faces copied from an unchanged static map with MIN blending can reuse the
-proof. Cube replacement, release and a failed draw invalidate its token.
-The memory-pressure trim clears the saved proofs.
-The bound of 32 saved faces is shared across lights. `POINT_OPAQUE_REUSE`
-reports the faces, logical packets, triangles and physical draws it saved.
+The x86 and x64 D3D9 proxies reuse stationary point-shadow work by default
+on both native D3D9 and DXVK. The [admission policy](../src/lights/point_shadow_reuse.h)
+limits work before the proxy checks individual faces.
+The proxy bypasses reuse when the camera or light moves, memory is under pressure,
+or the frame has at least 256 replay packets. Both projections, the light
+and its inner exclusion radius, the static image, the ordered immutable
+caster ranges and every float register read by the patched rigid shader
+must match. Cube replacement, release and failed draws invalidate the token.
+
+An unchanged opaque face can stay in its cube. A mixed face with a static
+base and MIN blending can cache the rigid opaque casters with that base.
+The remaining casters still draw on every scheduled refresh. The proxy
+builds at most one extra image per frame. Up to 64 mixed images share a
+16 MiB limit across lights. The pressure trim releases images and proofs.
+`POINT_OPAQUE_REUSE` and `POINT_MIXED_BAKE` report the saved work.
+Set `NORTHLIGHT_POINT_OPAQUE_REUSE` or `NORTHLIGHT_POINT_MIXED_REUSE` to
+`0` to disable either path or `1` to enable it.
+The replay equivalents are `NORTHLIGHT_RETRACE_POINT_OPAQUE_REUSE` and
+`NORTHLIGHT_RETRACE_POINT_MIXED_SUBSET`.
 [Completed-face proof](../src/shadows/point_opaque_face_cache.h)
+· [Mixed faces](../src/shadows/point_mixed_face_cache.h)
+
+D3D9, the stock Vulkan layer and D3D11 share the
+[point filter](../shaders/point_shadow_filter.hlsli). Each host supplies its
+depth lookup. Interior PCF taps reuse the face axis and only border taps
+select a neighboring face. D3D9 and Vulkan share receiver constants and
+room stencil references. D3D11 reserves matching static cubes before
+allocating misses, so changing the order of lights alone costs no redraws.
+A change to the light, geometry or transmission revision still triggers
+the ordinary update budget. Posed casters keep their own bindings.
 
 Adjacent opaque casters with the same captured pose, vertex streams and
 coverage can share a draw across disjoint index ranges. Point, directional

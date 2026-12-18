@@ -207,7 +207,15 @@ checks['draw: unmark states around the game draw; a name draws with the run set 
     and 'if(!kind)return rainBlendDraw(rain,claimed,draw);' in md and 'if(claimed||!nameMask.armed())return rainBlendDraw(rain,claimed,draw);' in md)
 hook=r[r.index('template<class Capture,class Draw> HRESULT drawHook('):];hook=hook[:hook.index('\n    }\n')+7]
 checks['drawHook: both preparation paths reach one nameMaskDraw with the original native chain']=hook.count('nameMaskDraw(rainBlend,claimed||mist,nativeDraw)')==1 and hook.count('prepareDrawImpl(capture,count);')==2 and hook.rindex('prepareDrawImpl(capture,count);')<hook.index('nameMaskDraw(rainBlend,claimed||mist,nativeDraw)') and 'auto nativeDraw=[&]{' in hook and hook.count('return aoActorNativeDraw(draw);')==1 and 'rainBlendDraw' not in hook
-checks['draw lambdas retain all four device entry points']=len(re.findall(r'drawHook\(t,count,\[&\]\(IDirect3DVertexShader9\* vs\)\{[^}]*\},draw,&nativeSky,&skyCaptured(?:,&geometry)?\);',r))==4 and all(x in r for x in ('ext->DrawPrimitive(','ext->DrawIndexedPrimitive(','ext->DrawPrimitiveUP(','ext->DrawIndexedPrimitiveUP('))
+# The indexed capture wraps its draw in learnCameraBounds and has an
+# additional profiling argument. Match each lambda within its own entry point.
+entries=('DrawPrimitive','DrawIndexedPrimitive','DrawPrimitiveUP','DrawIndexedPrimitiveUP')
+capture=r'drawHook\(t,count,\[&\]\(IDirect3DVertexShader9\* vs\)\{'
+tail=r'\},draw,&nativeSky,&skyCaptured,&geometry\s*(?:#ifdef NORTHLIGHT_PROFILE_BUILD\s*,&spellDeferred\s*#endif\s*)?\);'
+def hooked_draw(name):
+    entry=r.split('HRESULT STDMETHODCALLTYPE '+name+'(',1)[-1].split('HRESULT STDMETHODCALLTYPE ',1)[0]
+    return 'ext->'+name+'(' in entry and re.search(capture+r'.*?captureGameDraw<.*?'+tail,entry,re.S)
+checks['draw lambdas retain all four device entry points']=all(hooked_draw(name) for name in entries)
 clr=r[r.index('HRESULT STDMETHODCALLTYPE Clear('):];clr=clr[:clr.index('\n    }')+6]
 checks['Clear hook: the stencil flag joins the game\'s full Clear(Z) of the world depth (no rects, scissor off) while the frame has no marks; with marks it is dropped; the mask bit in the game\'s value disables']=(
     'boundDepthIs(maskDsId)' in clr and 'n==0&&SUCCEEDED(ext->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor))&&!scissor&&SUCCEEDED(ext->GetViewport(&viewport))&&nameMaskFullViewport(viewport)' in clr and 'flags|=D3DCLEAR_STENCIL;stencil=0;' in clr and 'flags&=~DWORD(D3DCLEAR_STENCIL)' in clr
@@ -231,6 +239,11 @@ checks['WorldComposite: the pointer consumed, the quad inside the bind scope']=(
     'nameMaskDepth_=unlitMaskDepth_=prelitMaskDepth_=authoredMaskDepth_=nullptr;' in composite
     and submit.index('clearMasks();')<submit.index('NameMaskCompositeBind mask(d,separateMaterial?nullptr:maskDepth,maskBits);ok=check(quad(),"world composite");')
     and 'composite.setNameMask(depthStencil);' in w and 'nameMaskQpc' not in w)
+checks['early room mask covers both quads and resets the stencil reference for ordinary receivers']=(
+    submit.index('NameMaskCompositeBind sharedMask(d,maskScratch?maskDepth:nullptr,maskBits);')
+    <submit.index('ok=check(quad(),"world composite");')<submit.index('d->SetRenderState(D3DRS_STENCILREF,0);')
+    <submit.index('const HRESULT materialResult=quad();')
+    and submit.count('NameMaskCompositeBind mask(d,sharedMask.bound?nullptr:maskDepth,maskBits);')==2)
 checks['debug view: the last effect pass before applied=true when the frame has marks, stencil EQUAL on the bit, ZENABLE off, nothing written']=(
     'if(maskOn&&nameMask.debug)nameMaskDebugView(outputTarget);' in r and r.index('nameMaskDebugView(outputTarget);')<r.index('applied = true; ++appliedFrames;')
     and 'IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];' in r

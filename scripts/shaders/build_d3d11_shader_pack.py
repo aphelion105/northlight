@@ -71,7 +71,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.output) as work:
         root = Path(work)
-        materialize(fp.SHADERS.glob('*.hlsl'), root / 'northlight')
+        materialize(fp.SHADERS.glob('*.hlsl*'), root / 'northlight')
         materialize((fp.REPO / 'tideglass/shaders').glob('*.hlsl*'), root / 'tideglass')
 
         def compile_one(program):

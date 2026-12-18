@@ -38,6 +38,26 @@ not evidence that an effect ran. The layer captures its verification image
 after the timed route. The runner keeps game screenshot requests out of
 the measured trip.
 
+## Stormwind Keep
+
+Use `--case x86-native --desktop private --scene throne --resolution 3840x2160
+--effects 1 --present-intervals --capture-frame` with the same client, graphics
+file and offscreen runtime inputs as the route. The stationary camera faces
+the throne. The other fixture players stay outside the hall. The separate
+`stormwind` scene still uses the Trade District.
+
+Compare `x86-native/throne/present-frame-times.csv` across alternating builds.
+The client saves the screenshot after timing. Use a separate pair with
+`--render-profile` to compare `PointShadow`, `POINT workload`, `POINT_OPAQUE_REUSE`
+and `POINT_MIXED_BAKE` over the same measured Present ranges. Compare
+`WorldCompositeMain` and `WorldCompositeRooms` to isolate the room stencil.
+
+To measure CPU and GPU overlap, make a second copy of the input graphics
+file with `SET gxFixLag "0"` and supply it with `--graphics`. Keep the
+command stream enabled, two frames ahead and frame skipping off. Check
+`CLIENT latency` and `CSTREAM active` in the renderer log. This mode can
+increase input latency. Compare both builds at each setting separately.
+
 ## Dalaran crowd
 
 A native x86 run requires **both** the ten-stop trip and a stationary Dalaran

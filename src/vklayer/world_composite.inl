@@ -49,7 +49,7 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     if(marked)pass.stencil={true,0x70,0};   // (stencil & 0x70) == 0: unmarked pixels
     if(!hostDraw(dev,cb,frame,pass))return false;
     if(!marked)return true;
-    const uint32_t maskBits=uint32_t(receiver::roomStencilMask(rooms)|(unlit?receiver::Bit:0));
+    const uint32_t maskBits=uint32_t(receiver::roomStencilMask(rooms,unlit));
     bool ok=true;
     if(unlit){
         pass.name="world unlit composite";pass.code=nlvk::worldUnlitComposite().code;pass.bytes=nlvk::worldUnlitComposite().bytes;
@@ -58,9 +58,7 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     }
     pass.name="world prelit composite";pass.code=nlvk::worldPrelitComposite().code;pass.bytes=nlvk::worldPrelitComposite().bytes;
     for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
-        const float share=receiver::RoomAmbientShare[level];
-        rows[81][0]=1.f;rows[81][1]=1.f-share;rows[81][2]=share<.5f||level==receiver::RoomSharedTint?1.f:0.f;rows[81][3]=0.f;   // c81 as D3D9's room loop
-        pass.stencil={true,maskBits,uint32_t(receiver::RoomRef[level])};
+        pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81]))};
         ok=hostDraw(dev,cb,frame,pass);
     }
     if(!dev->marks.passLogged.exchange(true))logf("RECEIVERMARK composite rooms=%x unlit=%d ok=%d",rooms,int(unlit),int(ok));

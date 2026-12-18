@@ -1,0 +1,99 @@
+// The host supplies casterCubeDepth(ray, slots). All projections use axial
+// depth and point sampling. cubeInfo holds near, far, inverse size and filter scale.
+float3 localCubeTexelRay(float3 ray,float texelSize) {
+    float3 a=abs(ray);float major=max(a.x,max(a.y,a.z));float3 direction=ray/major;
+    // POINT cube lookup returns the nearest texel's depth, not the depth on
+    // the original continuous ray. Use that texel's centre for both the lookup
+    // and the receiver plane, including at face boundaries.
+    float3 center=(floor((direction+1)*(.5/texelSize))+.5)*(2*texelSize)-1;
+    center=clamp(center,-1+texelSize,1-texelSize);
+    return (a.x>=a.y&&a.x>=a.z)?float3(direction.x,center.yz):
+        (a.y>=a.z?float3(center.x,direction.y,center.z):float3(center.xy,direction.z));
+}
+// Interpolate depth comparisons, never depths. Four equally weighted POINT
+// samples quantized contact shadows into quarter-visibility steps on walls.
+float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,float depthA) {
+    float3 major=abs(position);bool faceX=major.x>=max(major.y,major.z);bool faceY=major.y>=major.z;
+    float3 face=position/max(major.x,max(major.y,major.z));
+    float2 uv=faceX?face.yz:faceY?face.xz:face.xy;
+    // Inside this face the two texel centres already lie in [-1+1/N,1-1/N].
+    // Snap the major axis once. Only taps crossing a seam need a new major axis.
+    face=face<0?-1:1;
+    float2 texel=(uv+1)*(.5/texelSize)-.5;
+    float2 blend=frac(texel),base=(floor(texel)+.5)*(2*texelSize)-1;
+    // Across an edge, sample the neighbouring face's border texel. At a cube
+    // corner the fourth footprint corner is shared by the three real faces.
+    float2 outsideWeight=max(0,(abs(uv)-(1-texelSize))*(.5/texelSize));
+    float cornerShare=outsideWeight.x*outsideWeight.y/3;
+    float visibility=0,lit=0;
+    [loop]for(int i=0;i<4;++i){
+        float2 offset=float2((i==1||i==3)?1:0,i>=2?1:0);
+        float2 center=base+offset*(2*texelSize);
+        float3 ray=faceX?float3(face.x,center):faceY?float3(center.x,face.y,center.y):float3(center,face.z);
+        float3 magnitude=abs(ray);
+        [branch]if(max(abs(center.x),abs(center.y))>1){
+            float3 clamped=clamp(ray,-1+texelSize,1-texelSize);
+            ray=(magnitude.x>=magnitude.y&&magnitude.x>=magnitude.z)?float3(ray.x<0?-1:1,clamped.yz):
+                (magnitude.y>=magnitude.z?float3(clamped.x,ray.y<0?-1:1,clamped.z):float3(clamped.xy,ray.z<0?-1:1));
+        }
+        float deltaDepth=dot(depthPlane,ray);
+        float stored=casterCubeDepth(ray,slots);
+        float compare=deltaDepth<=0?1:(saturate(depthA-deltaDepth)<=stored+.000002?1:0);
+        float2 weight=lerp(1-blend,blend,offset);
+        visibility+=compare*(min(abs(center.x),abs(center.y))>1?0:weight.x*weight.y+cornerShare);lit+=compare;
+    }
+    return lit==4?1:visibility;
+}
+float pointShadowVisibility(int2 slots,float4 cubeInfo,float normalBias,float3 delta,float3 normal,
+                            float distance,bool soft,bool checkFacing) {
+    float texelSize=cubeInfo.z;
+    // The correction-only path already tested this geometric normal before bump mapping.
+    if(checkFacing&&dot(normal,delta)>=0)return 1;
+    float3 direction=delta/max(distance,.00001);
+    // World-unit normal bias remains independent of cube near/far precision.
+    float grazing=1-abs(dot(normal,direction));
+    float3 biased=delta+normal*normalBias*(1+grazing*2);
+    float3 axis=abs(direction.z)<.9?float3(0,0,1):float3(0,1,0);
+    float3 tangent=normalize(cross(direction,axis)),bitangent=cross(direction,tangent);
+    float plane=dot(normal,biased);
+    if(plane>=-.0001)return 1; // The normal offset has passed the light's plane.
+    float depthA=cubeInfo.y/(cubeInfo.y-cubeInfo.x);
+    float3 depthPlane=normal*(depthA*cubeInfo.x/plane);
+    float angular=2*texelSize*cubeInfo.w;
+    if(!soft)return localCubePcf(slots,texelSize,biased,depthPlane,depthA);
+    float extra=0;
+    if(soft){
+    // A bounded .08-world-unit emitter. Attenuation range is not emitter size.
+    // Reconstruct each face's axial depth before measuring its ray distance.
+    float cone=0,blockers=0;
+    [loop]for(int y=0;y<4;++y){
+        float3 row=bitangent*((y-1.5)/3);
+        [loop]for(int x=0;x<4;++x){
+        float offset=(x-1.5)/3;
+        float3 ray=localCubeTexelRay(biased+distance*angular*4*(tangent*offset+row),texelSize);
+        float deltaDepth=dot(depthPlane,ray);
+        float stored=casterCubeDepth(ray,slots);
+        [branch]if(deltaDepth>0&&stored<min(depthA-deltaDepth-.000002,.999999)){
+            float rayLength=length(ray),receiverDistance=depthA*cubeInfo.x*rayLength/deltaDepth;
+            float blockerDistance=depthA*cubeInfo.x*rayLength/max(depthA-stored,1e-6);
+            cone+=.08*max(receiverDistance-blockerDistance,0)/max(blockerDistance*receiverDistance,.0001);++blockers;
+        }
+    }
+    }
+    // A sparse blocker miss retains the base PCF, including thin casters.
+    float radius=clamp(2*cone/max(blockers,1),angular,angular*4);
+    extra=max(radius-angular,0);
+    }
+    // The base footprint already filters one texel. Expand from zero additional
+    // support so PCSS converges to exactly that footprint at contact. Each of
+    // the nine samples interpolates comparisons, including at cube seams.
+    float visibility=0;int rows=extra>0?3:1;
+    [loop]for(int fy=0;fy<rows;++fy){
+        float3 row=bitangent*((fy-1)*.5);
+        [loop]for(int fx=0;fx<rows;++fx){
+        float offset=(fx-1)*.5;
+        visibility+=localCubePcf(slots,texelSize,biased+distance*extra*(tangent*offset+row),depthPlane,depthA);
+    }
+    }
+    return visibility/(rows*rows);
+}

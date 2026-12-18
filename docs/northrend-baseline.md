@@ -728,8 +728,9 @@ normal and color products. The game setting is `NORTHLIGHT_NORMAL_PALETTE=2`.
 See [development](development.md) for backend defaults.
 
 Use `--point-mixed-reuse` and `--no-point-mixed-reuse` to compare reuse of
-the opaque portion of mixed point shadow faces. In the game, enable it
-with the environment variable `NORTHLIGHT_POINT_MIXED_REUSE=1`. The profile row
+the opaque portion of mixed point shadow faces. The live x86 and x64 proxies
+enable it on native D3D9 and DXVK. In the game, set `NORTHLIGHT_POINT_MIXED_REUSE` to
+`0` or `1` to override the backend default. The profile row
 `POINT_MIXED_BAKE` counts reused faces, packets and triangles, and extra
 draws used to populate the cache. Add `bakeDraws` to physical replay draws
 when comparing submission counts. Compare the original triangle and packet

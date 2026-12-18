@@ -13,8 +13,9 @@ from shader_compiler import Compiler
 
 windows_gpu_guard.processes(allow_game=True)  # Images only; no timing claims.
 out = fp.output_dir()
-body = (fp.SHADERS/'local_light_effects.hlsl').read_text().replace(
-    '"auto_bump_normal.hlsl"', '"'+(fp.SHADERS/'auto_bump_normal.hlsl').as_posix()+'"')
+from shader_sources import copy_sources
+copy_sources(fp.SHADERS/'local_light_effects.hlsl', out)
+body = (out/'local_light_effects.hlsl').read_text()
 old = (fp.TESTS/'fixtures/reference/local-shadow-filter-12b96df9.hlsl').read_text()
 query = '''
 float4 Direction:register(c80);float4 Along:register(c81);

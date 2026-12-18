@@ -25,8 +25,10 @@ if not args.run_only:
     finally:assets.close()
     sys.path.insert(0,str(fp.SCRIPTS/'shaders'))
     from shader_compiler import Compiler
+    from shader_sources import copy_sources
+    copy_sources(fp.SHADERS/'local_light_effects.hlsl',out)
     source=out/'probes.hlsl'
-    source.write_text((fp.SHADERS/'local_light_effects.hlsl').read_text().replace('#include "auto_bump_normal.hlsl"',(fp.SHADERS/'auto_bump_normal.hlsl').read_text())+'''
+    source.write_text((out/'local_light_effects.hlsl').read_text()+'''
 float4 ProbeView(float3 view:TEXCOORD1):COLOR0{return float4(view,1);}
 float4 ProbeNormal(float3 view:TEXCOORD1):COLOR0{float3 p,n;nativeLocalReceiver(view,p,n);return float4(n,1);}
 ''')

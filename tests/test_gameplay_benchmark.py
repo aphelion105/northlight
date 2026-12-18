@@ -196,6 +196,16 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertEqual(result['sweeps']['right']['frames'], 500)
                     self.assertEqual(result['sweeps']['left']['frames'], 500)
 
+    def test_throne_faces_the_dais_with_the_roster_outside_the_keep(self):
+        scene, count = bench.SCENES['throne']
+        self.assertEqual(fixture.map_for(scene), (0, 1519, 'Azeroth'))
+        x, y, z, angle = fixture.spawn_for(scene)
+        self.assertEqual((x, y, z, angle), (-8455.0, 349.5, 124.0, 5.32))
+        self.assertEqual(f'{int(32 - y / (1600 / 3))}_{int(32 - x / (1600 / 3))}', fixture.THRONE_TILE)
+        self.assertNotIn('throne', bench.ROTATING_SCENES)
+        for _, (px, py, _, _), _, _ in fixture.scene_roster(scene, count).values():
+            self.assertGreater(math.hypot(px - x, py - y), 400)
+
     def test_valgarde_uses_northrend_and_two_equipped_rings(self):
         scene, count = bench.SCENES['valgarde']
         self.assertEqual(fixture.map_for(scene), (571, 495, 'Northrend'))

@@ -2395,6 +2395,8 @@ public:
     }
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
     void setPointCopyClearEnabled(bool enabled){pointCopyClear=enabled;}
+    void setPointReplayReuse(bool enabled){pointReplayReuse=enabled;}
+    void setEarlyRoomMask(bool enabled){composite.permitEarlyRoomMask(enabled);}
     void setNativeTemporalRemoval(){history.permitNativeRemoval();}
     void setStaggerColdCaptures(bool enabled){staggerColdCaptures=enabled;}
     bool modelNormalsSampleGrid=false;

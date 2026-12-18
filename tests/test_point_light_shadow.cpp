@@ -1,10 +1,48 @@
 #include "point_light_shadow.h"
+#include "point_shadow_reuse.h"
 #include "local_light_scissor.h"
 #include <cassert>
 #include <iostream>
 using NorthlightLocalLights::Light;
 static void transform(const float* matrix,const float* p,float* clip){for(int j=0;j<4;++j){clip[j]=matrix[12+j];for(int i=0;i<3;++i)clip[j]+=p[i]*matrix[i*4+j];}}
+static void testReuse(){
+    using namespace NorthlightPointShadow;
+    ReplayAdmission admission;
+    float view[16]{};
+    admission.begin(view);
+    assert(!admission.allowed(false,0));
+    admission.begin(view);
+    assert(admission.allowed(false,255)&&!admission.allowed(false,256)&&!admission.allowed(true,1));
+    for(unsigned i=0;i<64;++i){assert(admission.canSplit());admission.recordSplit();}
+    assert(!admission.canSplit()&&admission.tryBake()&&!admission.tryBake());
+    view[15]=1;
+    admission.begin(view);
+    assert(admission.canSplit()&&admission.tryBake()&&!admission.allowed(false,1));
+
+    Light light{};
+    light.attenuationEnd=10;
+    light.attenuationStart=11;
+    light.position[2]=5;
+    const float colour[]={.75f,.5f,.25f};
+    float rows[14][4]{};
+    receiverRows(rows,light,colour,256);
+    assert(rows[7][2]==5&&rows[7][3]==1&&rows[8][0]==.75f&&rows[8][3]==10);
+    assert(rows[9][0]==CubeNear&&rows[9][1]==10&&rows[9][2]==1.f/256&&rows[9][3]==1);
+
+    // Reordering a full selection costs no face draws. A new light ranked
+    // first must preserve later matches, even beyond the current pick count.
+    unsigned wanted[]={3,2,1,0};
+    auto match=[&](unsigned pick,unsigned slot){return wanted[pick]==slot;};
+    auto plan=bindCubes(4,4,match);
+    for(unsigned i=0;i<4;++i)assert(plan.hit[i]&&plan.slot[i]==wanted[i]);
+    wanted[0]=4;wanted[1]=0;wanted[2]=3;
+    plan=bindCubes(3,4,match);
+    assert(!plan.hit[0]&&plan.slot[0]==1&&plan.hit[1]&&plan.slot[1]==0&&plan.hit[2]&&plan.slot[2]==3);
+    plan=bindCubes(MaxLights,MaxLights,[](unsigned,unsigned){return false;});
+    for(unsigned i=0;i<MaxLights;++i)assert(!plan.hit[i]&&plan.slot[i]==i);
+}
 int main(){
+    testReuse();
     const float source[3]={123,-41,7};
     const float axis[6][3]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     unsigned samples=0;
@@ -37,7 +75,10 @@ int main(){
         float nearLo[3],nearHi[3];for(int j=0;j<3;++j){nearLo[j]=source[j]+axis[face][j]*.1f-.03f;nearHi[j]=nearLo[j]+.06f;}
         assert(!NorthlightPointShadow::clipReject(nearLo,nearHi,matrix));++faceBounds;
     }
-    Light a={{0,0,0},{1,1,1},1,10,100,1,1},b=a;b.position[0]=2;b.sourceId=200;
+    Light a={{0,0,0},{1,1,1},1,10,100,1,NorthlightLocalLights::Baked};
+    assert(!NorthlightPointShadow::eligible(a));
+    a.flags|=NorthlightLocalLights::CastShadow;
+    Light b=a;b.position[0]=2;b.sourceId=200;
     std::vector<Light> lights={a,b};float camera[3]={1.02f,0,0};
     assert(NorthlightPointShadow::select(lights,camera)==1);assert(NorthlightPointShadow::select(lights,camera,100)==0);
     Light authored=a;authored.kind=3;authored.flags=0;authored.diffuse[0]=100;

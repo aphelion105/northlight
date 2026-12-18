@@ -52,16 +52,23 @@ class PointReferenceTests(unittest.TestCase):
                                 self.assertGreaterEqual(correction,-contribution);self.assertLessEqual(correction,0)
                                 if distance>=10 or visibility==1:self.assertEqual(correction,0)
     def test_backfacing_skips_pcf(self):
-        # Task 43: localVisibility returns 1 (no cube taps) where dot(normal,delta)>=0. There facing=saturate(dot(n,-delta/d)) is 0,
-        # so estimate and the correction are 0 whatever the visibility; every face toward the lamp still runs the PCF.
+        # Backfacing geometry gives full visibility even when the bump normal
+        # faces the light. The glint and resolved paths still need their inputs.
         src=fp.src('local_light_effects.hlsl').read_text()
-        self.assertEqual(src.count('if(dot(normal,delta)>=0)return 1;'),1)
+        self.assertIn('if(checkFacing&&dot(normal,delta)>=0)return 1;',fp.src('point_shadow_filter.hlsli').read_text())
         self.assertIn('if(distance<=LocalShadow.x||distance>=LocalShadow.y)return 1;',src)
-        self.assertIn('else visibility=localVisibilityInRange(delta,geometricNormal,distance,filter==2);',src)
+        correction=src[src.index('float4 localLightingValue('):src.index('float4 LocalLighting(')]
+        self.assertLess(correction.index('distance>=LocalColor.w'),correction.index('tex2Dlod(LocalWater'))
+        self.assertLess(correction.index('if(!glint&&filter!=1&&dot(n,delta-LocalShadowOffset.xyz)>=0)return 0;'),
+                        correction.index('n=autoBumpNormal('))
+        self.assertIn('float3 ray=delta-LocalShadowOffset.xyz;',correction)
+        self.assertIn('visibility=localVisibilityInRange(ray,geometricNormal,length(ray),filter==2,glint);',correction)
         self.assertIn('if(filter==1)visibility=tex2Dlod(LocalResolved,float4(screen,0,0)).r;',src)
         self.assertIn('float occlusion=1-visibility;',src)
         self.assertIn('float3 contribution=LocalColor.rgb*(atten*atten*facing*LocalGain.x*(1-LocalGain.y*sunlit));',src)
-        self.assertIn('return float4(-contribution*(occlusion*relevance*LocalDepthInfo.z),0);',src)
+        self.assertIn('float3 corrected=-contribution*(occlusion*relevance*LocalDepthInfo.z);',correction)
+        self.assertLess(correction.index('if(glint)'),correction.index('corrected+='))
+        self.assertIn('return float4(corrected,0);',correction)
         import random
         rng=random.Random(43);skipped=kept=0
         for _ in range(20000):
@@ -74,13 +81,38 @@ class PointReferenceTests(unittest.TestCase):
                 for visibility in (0,.25,1):self.assertEqual(-min(1.5*facing,.35)*(1-visibility),0)
             else:kept+=1;self.assertGreater(facing,0)
         self.assertGreater(skipped,5000);self.assertGreater(kept,5000)
+    def test_cube_interior_and_seam_rays(self):
+        # Compare the original major-axis selection for every tap against
+        # snapping the face once and reselecting only for border taps.
+        for size in (128,256,512):
+            limit=1-1/size
+            centers=[(2*i+1)/size-1 for i in (-1,0,1,size//2,size-2,size-1,size)]
+            def remap(ray):
+                major=max(range(3),key=lambda i:abs(ray[i]))
+                return [math.copysign(1,v) if i==major else min(limit,max(-limit,v)) for i,v in enumerate(ray)]
+            for axis in range(3):
+                for sign in (-1,1):
+                    for x in centers:
+                        for y in centers:
+                            ray=[x,y]
+                            ray.insert(axis,sign*(1-2**-23))
+                            expected=remap(ray)
+                            ray[axis]=sign
+                            self.assertEqual(remap(ray) if max(abs(x),abs(y))>1 else ray,expected)
     def test_compiled_artifacts(self):
         manifest=json.loads(fp.src('local-light-shader-build.json').read_text())
         self.assertEqual(manifest['source_sha256'],hashlib.sha256(fp.src('local_light_effects.hlsl').read_bytes()).hexdigest())
         self.assertFalse(manifest['game_launched']);self.assertFalse(manifest['device_created'])
         for entry,info in manifest['shaders'].items():
             data=fp.src(entry+'.bin').read_bytes()
-            self.assertEqual(info['sha256'],hashlib.sha256(data).hexdigest());self.assertLessEqual(info['static_instruction_slots'],512)
+            self.assertEqual(info['sha256'],hashlib.sha256(data).hexdigest())
+            limit=512
+            if entry=='LocalLightingGlintPcss':
+                # This optional variant already requires an explicit device cap check.
+                self.assertIn('caps.MaxPixelShader30InstructionSlots>=kLocalLightingGlintPcssShaderSlots',
+                              fp.src('world_point_lighting.h').read_text())
+                limit=768
+            self.assertLessEqual(info['static_instruction_slots'],limit)
             self.assertLessEqual(info['temporary_registers'],32)
         self.assertEqual(manifest['shaders']['LocalLighting']['cube_instruction_extra_slots'],3)
 
@@ -92,5 +124,5 @@ if __name__=='__main__':
         subprocess.run(['c++','-std=c++17','-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer',*fp.test_include_flags(),str(HERE/'test_point_light_shadow.cpp'),'-o',binary],check=True)
         native=subprocess.check_output([binary],text=True).strip();print(native)
     report={'status':'pass','python_tests':result.testsRun,'native_sanitizers':['address','undefined'],'native_result':native,'gpu_test':False,
-            'source_sha256':{name:hashlib.sha256(fp.tracked(name).read_bytes()).hexdigest() for name in ['point_light_shadow.h','point_shadow_clip.h','local_light_effects.hlsl','local_light_compiled_shaders.h','compile_local_light_shaders.py','test_point_light_shadow.cpp','test_point_light_shadow.py']}}
+            'source_sha256':{name:hashlib.sha256(fp.tracked(name).read_bytes()).hexdigest() for name in ['point_light_shadow.h','point_shadow_clip.h','point_shadow_reuse.h','point_shadow_filter.hlsli','local_light_effects.hlsl','local_light_compiled_shaders.h','compile_local_light_shaders.py','test_point_light_shadow.cpp','test_point_light_shadow.py']}}
     (fp.output_dir()/'point-light-shadow-validation.json').write_text(json.dumps(report,indent=2)+'\n')

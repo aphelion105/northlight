@@ -1,6 +1,6 @@
 #include "point_shadow_face_pass.h"
 #include "point_cube_cache.h"
-#include "point_opaque_face_cache.h"
+#include "point_mixed_face_cache.h"
 #include "point_rigid_pose_rows.h"
 #include "shadow_pass_device.h"
 #include <algorithm>
@@ -276,6 +276,22 @@ static void opaqueFaceProof(){
     key.staticFace=nullptr;
     assert(!match());
     key.staticFace=handle<IDirect3DTexture9>(8);
+    key.inner=.25f;
+    assert(!match());
+    key.inner=0;
+    // The shell filter can move between otherwise reusable packets.
+    // Remaining draws retain their original order and current triangle ranges.
+    MixedFaceCache mixed;
+    size_t filtered=1;
+    const auto split=[&]{return mixed.split(order,at,rows,[&](size_t i){return i==filtered;});};
+    assert(split()&&mixed.opaque()==std::vector<size_t>{0}&&mixed.remaining()==std::vector<size_t>{1});
+    filtered=0;
+    assert(split()&&mixed.opaque()==std::vector<size_t>{1}&&mixed.remaining()==std::vector<size_t>{0});
+    packets[1].alphaMode=1;
+    assert(!split()&&mixed.opaque().empty()&&mixed.remaining().size()==2);
+    packets[1].alphaMode=0;
+    filtered=2;
+    assert(!split()&&mixed.remaining().empty());
     packets[0].constants[8]=9;
     packets[0].constants[28]=9;
     assert(match());
@@ -307,7 +323,7 @@ static void opaqueFaceProof(){
     slot.releaseCube();
     assert(!match());
     token=record();
-    for(unsigned i=0;i<64;++i)assert(record());
+    for(unsigned i=0;i<OpaqueFaceCache::FaceLimit;++i)assert(record());
     assert(!match());
     token=record();
     cache.clear();

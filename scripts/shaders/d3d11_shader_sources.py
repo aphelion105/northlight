@@ -82,19 +82,7 @@ def materialize(inputs, output):
         dest = output / path.name
         if not dest.is_file() or dest.read_bytes() != data:
             dest.write_bytes(data)
-        # The D3D9 screen passes bind one lamp or one cascade pair per draw.
-        # D3D11 batches them in arrays. Keep the receiver-plane, blocker search
-        # and comparison filters verbatim while passing each draw's texture data.
-        if path.name == 'local_light_effects.hlsl':
-            point = source[source.index('float3 localCubeTexelRay('):source.index('float localVisibilityFiltered(')]
-            point = point.replace('LocalDepthInfo.w', '.025').replace('LocalShadow.x', '.1')
-            point = point.replace('LocalShadow.y', 'farZ').replace('LocalShadow.z', '(1.0/256)').replace('LocalShadow.w', '1')
-            point = point.replace('localCubePcf(float3 position,', 'localCubePcf(int2 slots,float3 position,')
-            point = point.replace('localCubePcf(biased', 'localCubePcf(slots,biased')
-            point = point.replace('localVisibilityInRange(float3 delta,', 'localVisibilityInRange(int2 slots,float farZ,float3 delta,')
-            point = point.replace('texCUBElod(LocalCube,float4(ray,0)).r', 'casterCubeDepth(ray,slots)')
-            (output / 'd3d11_cube_filter.hlsli').write_text(point, encoding='utf-8')
-        elif path.name == 'world_effects_shadow_sampling.hlsl':
+        if path.name == 'world_effects_shadow_sampling.hlsl':
             cascade = source[source.index('float shadowMapFiltered('):source.index('float shadowMap(')]
             cascade = cascade.replace('shadowMapFiltered(float3 lp,', 'surfaceFilter(Texture2D<float> caster,float3 lp,')
             cascade = cascade.replace('shadowDepth(tapUV,useNear)', 'caster.SampleLevel(ShadowPoint,tapUV,0)')

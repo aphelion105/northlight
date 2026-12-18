@@ -112,6 +112,14 @@ int main(){
  assert(roomAmbientLevel(brighterDirect)==0);
  assert(roomStencilMask(1u<<RoomAmbientQuarter)==(AuthoredBit|PrelitBit|Bit));
  assert(roomStencilMask(1u<<RoomSharedTint)==(PrelitBit|Bit));
+ assert(roomStencilMask(1,true)==(AuthoredBit|Bit));
+ for(unsigned level=0;level<RoomLevelCount;++level){
+     float row[4];
+     assert(roomComposite(level,true,row)==RoomRef[level]);
+     assert(row[0]==1&&row[1]==1-RoomAmbientShare[level]&&row[3]==0);
+     assert(row[2]==float(level!=2&&level!=3));
+     assert(roomComposite(level,false,row)==RoomRef[level]&&row[0]==0);
+ }
  for(const auto& s:receiverMark(5+RoomAmbientQuarter))if(s.state==StencilRef)assert(s.value==RoomRef[RoomAmbientQuarter]);
  for(const auto& s:receiverMark(5+RoomSharedTint))if(s.state==StencilRef)assert(s.value==RoomRef[RoomSharedTint]);
  assert(stencilFormat(75,123)&&stencilFormat(81,123)&&stencilFormat(123,123));

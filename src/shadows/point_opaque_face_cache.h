@@ -5,6 +5,7 @@
 #include <new>
 #include <vector>
 #include "source_identity.h"
+#include "point_shadow_reuse.h"
 
 namespace NorthlightPointShadow {
 
@@ -12,7 +13,7 @@ namespace NorthlightPointShadow {
 // only while that exact surface still contains the completed draw.
 class OpaqueFaceCache {
 public:
-    static constexpr size_t FaceLimit=32,PacketLimit=256;
+    static constexpr size_t FaceLimit=ReplayAdmission::FaceLimit,PacketLimit=ReplayAdmission::PacketLimit;
     struct Work {unsigned draws=0,packets=0;uint64_t triangles=0;};
     struct Key {
         uint64_t source,meshGeneration;
@@ -21,6 +22,7 @@ public:
         const IDirect3DTexture9* staticFace;
         const float* matrix;
         const float* replayRows;
+        float inner=0;
     };
 
 private:
@@ -32,7 +34,7 @@ private:
     struct Face {
         uint64_t token=0,source=0,meshGeneration=0;
         unsigned shaderGeneration=0;
-        float range=0;
+        float range=0,inner=0;
         const IDirect3DTexture9* staticFace=nullptr;
         Work work;
         std::array<float,32> projection;
@@ -69,7 +71,7 @@ public:
         const auto& face=faces_[token%FaceLimit];
         if(face.token!=token||face.source!=key.source||face.meshGeneration!=key.meshGeneration||
            face.shaderGeneration!=key.shaderGeneration||face.range!=key.range||face.packets.size()!=candidates.size()||
-           face.staticFace!=key.staticFace||
+           face.staticFace!=key.staticFace||face.inner!=key.inner||
            std::memcmp(face.projection.data(),key.matrix,16*sizeof(float))||
            std::memcmp(face.projection.data()+16,key.replayRows,16*sizeof(float)))return nullptr;
         size_t cursor=0;
@@ -115,6 +117,7 @@ public:
         face.meshGeneration=key.meshGeneration;
         face.shaderGeneration=key.shaderGeneration;
         face.range=key.range;
+        face.inner=key.inner;
         face.staticFace=key.staticFace;
         face.work=work;
         std::memcpy(face.projection.data(),key.matrix,16*sizeof(float));
