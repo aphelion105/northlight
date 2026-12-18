@@ -1452,6 +1452,17 @@ static void skyTextures(){
     CHECK(!canSuppressBillboard(1,3,true));   // skipped frame 2: fail-closed
     CHECK(!canSuppressBillboard(1,2,false));  // CelestialEffects off: never suppress
 
+    // A draw's sky image: the first tagged image wins, but a stock sun/moon billboard outranks every other image the draw
+    // sees (a star or cloud texture left in an earlier-bound set must not hide the moon in its per-draw record).
+    {
+        SkyImagePick pick;
+        CHECK(!pick.offer(false,false)&&!pick.billboard());
+        CHECK(pick.offer(false,true)&&!pick.billboard());   // first tagged sky image
+        CHECK(!pick.offer(false,true));                      // later sky images keep the first one
+        CHECK(pick.offer(true,true)&&pick.billboard());      // the billboard found afterwards still wins
+        CHECK(!pick.offer(false,true)&&!pick.offer(true,true)&&pick.billboard());
+    }
+
     // Sky dome detection & triangle counts.
     CHECK(isSkyDomeDraw(true,300,1,4)&&!isSkyDomeDraw(false,300,1,4)&&!isSkyDomeDraw(true,300,1,3)&&!isSkyDomeDraw(true,6,1,4));
     CHECK(triangleCount(6,3)==2&&triangleCount(300,4)==298&&triangleCount(4,5)==2&&triangleCount(2,4)==0);

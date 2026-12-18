@@ -148,6 +148,21 @@ inline Classification classifyUpload(
     return out;
 }
 
+// A sky draw sees every tracked image in its bound sets (including sets left bound by earlier draws) and in its
+// per-draw record. The first tagged image classifies the draw, but a stock sun/moon billboard outranks every other
+// image, so a stale star or cloud texture cannot hide the moon the draw samples.
+struct SkyImagePick {
+    int rank = 0;
+    // Offers one image; true when it becomes the draw's image.
+    bool offer(bool billboardImage, bool tagged) {
+        const int r = billboardImage ? 2 : tagged ? 1 : 0;
+        if (r <= rank) return false;
+        rank = r;
+        return true;
+    }
+    bool billboard() const { return rank == 2; }
+};
+
 // 1-frame warm-up gate: suppress stock billboards only after a verified celestial pass completed on the previous frame.
 inline bool canSuppressBillboard(std::uint64_t lastCelestialFrame, std::uint64_t currentFrame, bool celestialEffects) {
     return celestialEffects && lastCelestialFrame > 0 && lastCelestialFrame + 1 == currentFrame;

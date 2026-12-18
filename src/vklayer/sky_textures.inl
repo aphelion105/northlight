@@ -399,28 +399,23 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint3
     int billboardIdx = -1;
     NorthlightSkyComposition::Role catalogRole = NorthlightSkyComposition::Role::Unknown;
 
+    // Every image is offered: sets left bound by earlier sky draws can hold star or cloud textures, and the stock
+    // billboard the draw samples may sit later in its sets or only in its per-draw record.
+    nlvk::skytex::SkyImagePick pick;
     const auto inspect = [&](VkImage image) -> bool {
         const auto it = st.images.find(image);
         if (it == st.images.end()) return false;
         const auto& img = it->second;
-        if (img.billboardIdx >= 0) {
+        auto role = NorthlightSkyComposition::Role::Unknown;
+        if (img.billboardIdx < 0 && img.skyHash && img.skyFormat && prims > 0)
+            role = NorthlightSkyComposition::materialRole(img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight, prims);
+        const bool tagged = role != NorthlightSkyComposition::Role::Unknown || img.tag != nlvk::skytex::Tag::None;
+        if (pick.offer(img.billboardIdx >= 0, tagged)) {
             billboardIdx = img.billboardIdx;
+            catalogRole = role;
             hitImg = &img;
-            return true;
         }
-        if (img.skyHash && img.skyFormat && prims > 0) {
-            const auto r = NorthlightSkyComposition::materialRole(img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight, prims);
-            if (r != NorthlightSkyComposition::Role::Unknown) {
-                catalogRole = r;
-                hitImg = &img;
-                return true;
-            }
-        }
-        if (img.tag != nlvk::skytex::Tag::None) {
-            hitImg = &img;
-            return true;
-        }
-        return false;
+        return pick.billboard();
     };
 
     auto& placed = blobshadow::state().placed;
