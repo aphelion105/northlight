@@ -91,6 +91,8 @@ try:
     if regional_fog_gpu:includes+=['-DNORTHLIGHT_REGIONAL_FOG_GPU_TEST=1']
     screen_input='composite.prepareScreenInput(' in selected_text
     if screen_input:includes+=['-DNORTHLIGHT_WORLD_SCREEN_INPUT_TEST=1']
+    early_room_mask='void setEarlyRoomMask(' in selected_text
+    if early_room_mask:includes+=['-DNORTHLIGHT_EARLY_ROOM_MASK_TEST=1']
     resource_owner='composite.prepareScratch(d,' in selected_text
     if resource_owner:includes+=['-DNORTHLIGHT_WORLD_RENDER_TARGET_OWNER_TEST=1']
     material_owner='pendingMesh->materialUpload.texture()' in selected_text
@@ -172,6 +174,7 @@ try:
             assert 'WORLD_LOCAL_SURFACE_PASS ' in log
         if screen_input:
             assert 'WORLD_SCREEN_INPUT_PASS ' in log
+        if early_room_mask:assert 'WORLD_EARLY_ROOM_MASK_PASS ' in log
         if shared_frame:
             assert 'WORLD_SHARED_FRAME_PASS ' in log
         if frame_setup:

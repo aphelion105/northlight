@@ -1139,6 +1139,9 @@ struct WorldScreenEffectsTest {
         w.vertices=nullptr;w.indices=nullptr;w.uploaded.reset();w.uploadedMap.clear();w.active.reset();w.releaseGeometryTargets();w.effects.shadows=w.effects.gi=true;
     }
     static bool composed(const WorldRenderer& w){return w.composited&&!w.shadowsComposited&&!w.shadowFrameReady;}
+#ifdef NORTHLIGHT_EARLY_ROOM_MASK_TEST
+    static IDirect3DSurface9* materialScratch(WorldRenderer& w){return w.composite.scratchSurface();}
+#endif
     template<class W> static void scratch(const W& w,bool expected){
         if constexpr(HasComposite<W>::value)
             assert(bool(w.composite.scratchTexture())==expected&&bool(w.composite.scratchSurface())==expected);
@@ -2275,6 +2278,33 @@ int main(int argc,char** argv){
                 unlitPixels[mode][channel]=screenHalf(unlitValue);
                 if(mode<2)assert(std::abs(unlitPixels[mode][channel]-.4f)<.003f);
             }
+#ifdef NORTHLIGHT_EARLY_ROOM_MASK_TEST
+            if(mode==1){
+                // Poison the intermediate image, including the texels next to
+                // the ordinary receiver. No masked texel may affect the result.
+                std::vector<unsigned char> expected(W*H*8);
+                for(unsigned y=0;y<H;++y)std::memcpy(expected.data()+y*W*8,static_cast<char*>(lock.pBits)+y*lock.Pitch,W*8);
+                screenOk(readback->UnlockRect());
+                auto* scratch=WorldScreenEffectsTest::materialScratch(*world);
+                screenOk(d->ColorFill(scratch,nullptr,0xffff00ff));
+                screenOk(d->ColorFill(out,nullptr,0xff00ff00));
+                world->setEarlyRoomMask(true);
+                world->setNameMask(receiverDepth);world->setUnlitMask(receiverDepth);world->setPrelitMask(receiverDepth);
+                assert(renderChecked(*world,d,out,depth,W,H,D3DFMT_A16B16G16R16F,1,1000,0,1,0,nullptr,nullptr,scene,ao));
+                assert(meter.creates==targets);
+                if(msaa)screenOk(d->StretchRect(out,nullptr,resolved,nullptr,D3DTEXF_NONE));
+                screenOk(d->GetRenderTargetData(msaa?resolved:out,readback));
+                screenOk(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+                for(unsigned y=0;y<H;++y)assert(!std::memcmp(expected.data()+y*W*8,static_cast<char*>(lock.pBits)+y*lock.Pitch,W*8));
+                screenOk(readback->UnlockRect());
+                screenOk(d->GetRenderTargetData(scratch,readback));
+                screenOk(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+                const auto* row=static_cast<unsigned short*>(lock.pBits);
+                const auto untouched=[&](unsigned x){return row[x*4]==0x3c00&&row[x*4+1]==0&&row[x*4+2]==0x3c00;};
+                assert(untouched(W*3/4-1)==!msaa&&!untouched(W*3/4));
+                std::printf("WORLD_EARLY_ROOM_MASK_PASS exact=1 msaa=%u\n",msaa);
+            }
+#endif
             screenOk(readback->UnlockRect());
         }
         float fogDelta=0;

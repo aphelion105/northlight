@@ -26,7 +26,10 @@ float casterCubeDepth(float3 ray,int2 slots) {
     if (slots.y>0) depth=min(depth,ActorLampShadow.SampleLevel(ShadowPoint,float4(ray,slots.y-1),0));
     return depth;
 }
-#include "d3d11_cube_filter.hlsli"
+#include "point_shadow_filter.hlsli"
+float localVisibilityInRange(int2 slots,float farZ,float3 delta,float3 normal,float distance,bool soft) {
+    return pointShadowVisibility(slots,float4(.1,farZ,1.0/256,1),.025,delta,normal,distance,soft,true);
+}
 #include "d3d11_cascade_filter.hlsli"
 #include "d3d11_dual_surface.hlsl"
 

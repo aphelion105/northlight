@@ -273,24 +273,30 @@ public:
         const auto &snapshot=*lastScene;
         const auto filters=transmissionScene(d,request);
         const uint64_t filterRevision=filters && !filters->placements.empty()?filters->geometryRevision:0;
-        D3D11_VIEWPORT vp{0,0,float(CubeSize),float(CubeSize),0,1};
-        ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&vp);
-        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ctx->IASetInputLayout(layout.Get()); ctx->VSSetShader(pointVS.Get(),nullptr,0);
-        ctx->VSSetConstantBuffers(0,1,transform.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,material.GetAddressOf());
+        const auto bindings=NorthlightPointShadow::bindCubes(picks.count,unsigned(slots.size()),[&](unsigned pick,unsigned index){
+            const auto &slot=slots[index];
+            return slot.valid && slot.revision==snapshot.geometryRevision && slot.transmissionRevision==filterRevision &&
+                   NorthlightPointShadow::sameCube(slot.light,lights[picks.index[pick]]);
+        });
         unsigned ready=0,updates=0;
         for (unsigned i=0;i<picks.count;++i) {
             const unsigned index=picks.index[i];
             const auto &light=lights[index];
-            auto &slot=slots[i];
-            if (!slot.valid || slot.revision!=snapshot.geometryRevision || slot.transmissionRevision!=filterRevision ||
-                !NorthlightPointShadow::sameCube(slot.light,light)) {
+            auto &slot=slots[bindings.slot[i]];
+            if (!bindings.hit[i]) {
                 if (updates>=2) continue;
                 float values[7][4]{};
                 slot.valid=false;
                 float matrices[6][16];
                 if (!NorthlightPointShadow::centeredCube(light.position,.1f,light.attenuationEnd,CubeSize,
                         NorthlightPointShadow::CenteredProjection::Forward,matrices)) continue;
+                if (!updates) {
+                    D3D11_VIEWPORT vp{0,0,float(CubeSize),float(CubeSize),0,1};
+                    ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&vp);
+                    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    ctx->IASetInputLayout(layout.Get()); ctx->VSSetShader(pointVS.Get(),nullptr,0);
+                    ctx->VSSetConstantBuffers(0,1,transform.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,material.GetAddressOf());
+                }
                 const NorthlightPointShadow::FaceClip clip(matrices);
                 classifyPoints(snapshot,clip,pointMasks);
                 if (filterRevision) classifyPoints(*filters,clip,transmissionMasks);
@@ -306,7 +312,7 @@ public:
                 }
                 ++updates;
             }
-            if (slot.valid) { binding[index]=i+1; ++ready; }
+            if (slot.valid) { binding[index]=bindings.slot[i]+1; ++ready; }
         }
         return ready;
     }

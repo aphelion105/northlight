@@ -301,11 +301,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         const auto& light=lamps.sources[pick.index];
         const auto& colour=lamps.color[pick.index];
         rows[2][1]=0.f;rows[2][2]=pick.gain;rows[2][3]=.025f;
-        const float start=std::min(light.attenuationStart,light.attenuationEnd*.9f);
-        rows[7][0]=light.position[0];rows[7][1]=light.position[1];rows[7][2]=light.position[2];
-        rows[7][3]=1.f/std::max(light.attenuationEnd-start,.05f);
-        rows[8][0]=colour[0];rows[8][1]=colour[1];rows[8][2]=colour[2];rows[8][3]=light.attenuationEnd;
-        rows[9][0]=NorthlightPointShadow::CubeNear;rows[9][1]=light.attenuationEnd;rows[9][2]=1.f/PointShadowCubes::Size;rows[9][3]=1.f;
+        NorthlightPointShadow::receiverRows(rows,light,colour.data(),PointShadowCubes::Size);
         rows[10][0]=gain;rows[10][1]=sunlitCut;rows[10][2]=lighting.rows[20][2];rows[10][3]=0.f;
         rows[11][0]=state.lightDirection[0];rows[11][1]=state.lightDirection[1];rows[11][2]=state.lightDirection[2];
         // The cube is drawn about this light's position (no motion of a cached cube): zero offset.

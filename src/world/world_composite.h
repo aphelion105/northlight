@@ -64,6 +64,7 @@ public:
     struct Result {bool ok,base,aoBase,nativeSurfaceShared;};
 
     void permitBase(bool enabled){baseAllowed_=enabled;}
+    void permitEarlyRoomMask(bool enabled){earlyRoomMask_=enabled;}
     void setNameMask(IDirect3DSurface9* depth){nameMaskDepth_=depth;}
     void setUnlitMask(IDirect3DSurface9* depth){unlitMaskDepth_=depth;}
     void setPrelitMask(IDirect3DSurface9* depth){prelitMaskDepth_=depth;}
@@ -257,9 +258,17 @@ public:
         const auto& layers=in.layers;
         auto* maskDepth=layers.authored?authoredMaskDepth_:layers.prelit?prelitMaskDepth_:layers.unlit?unlitMaskDepth_:nameMaskDepth_;
         const unsigned roomPasses=(layers.prelit?8u:0u)|(layers.authored?authoredRoomLevels_:0u);
-        const DWORD maskBits=(nameMaskDepth_?NorthlightNameStencil::kBit:0)|(layers.unlit?NorthlightUnlitReceiver::Bit:0)|
-                             NorthlightUnlitReceiver::roomStencilMask(roomPasses);
+        const DWORD maskBits=(nameMaskDepth_?NorthlightNameStencil::kBit:0)|
+                             NorthlightUnlitReceiver::roomStencilMask(roomPasses,layers.unlit);
         clearMasks();
+        // The separate material pass reads exactly one full-resolution scratch
+        // texel at each surviving pixel. Keep the same stencil attached across
+        // both targets so a rejected room pixel can never consume old color.
+        D3DSURFACE_DESC depthDesc{};
+        const bool maskScratch=earlyRoomMask_&&separateMaterial&&roomPasses&&maskDepth&&
+            !in.hdr&&!in.lightingCapture&&SUCCEEDED(maskDepth->GetDesc(&depthDesc))&&
+            depthDesc.MultiSampleType==D3DMULTISAMPLE_NONE&&depthDesc.Width==in.width&&depthDesc.Height==in.height;
+        NameMaskCompositeBind sharedMask(d,maskScratch?maskDepth:nullptr,maskBits);
         bool ok;
         {NameMaskCompositeBind mask(d,separateMaterial?nullptr:maskDepth,maskBits);ok=check(quad(),"world composite");}
         if(in.profile&&(layers.unlit||roomPasses))in.profile->mark("WorldCompositeMain");
@@ -268,10 +277,10 @@ public:
         if(ok&&(layers.unlit||roomPasses)){
             if(in.material.combined)bindFog(d,in.fogColor);
             if(separateMaterial)d->SetRenderTarget(0,in.target);
-            NameMaskCompositeBind mask(d,maskDepth,maskBits);
+            NameMaskCompositeBind mask(d,sharedMask.bound?nullptr:maskDepth,maskBits);
             if(layers.unlit){
                 d->SetPixelShader(in.hdr?hdrUnlitPS_:unlitPS_);
-                if(mask.bound)d->SetRenderState(D3DRS_STENCILREF,NorthlightUnlitReceiver::Bit);
+                if(mask.bound||sharedMask.bound)d->SetRenderState(D3DRS_STENCILREF,NorthlightUnlitReceiver::Bit);
                 ok=check(quad(),"unlit atmosphere composite");
             }
             if(in.profile&&layers.unlit&&roomPasses)in.profile->mark("WorldCompositeUnlit");
@@ -281,11 +290,10 @@ public:
                 d->SetSamplerState(14,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
                 d->SetPixelShader(in.hdr?hdrPrelitPS_:prelitPS_);
                 for(unsigned level=0;level<NorthlightUnlitReceiver::RoomLevelCount&&ok;++level)if(roomPasses&(1u<<level)){
-                    const float occlusionShare=NorthlightUnlitReceiver::RoomAmbientShare[level];
-                    const bool roomAlbedo=occlusionShare<.5f||level==NorthlightUnlitReceiver::RoomSharedTint;
-                    const float daylightInfo[]={in.prelitDaylightCurrent?1.f:0.f,1.f-occlusionShare,roomAlbedo?1.f:0.f,0};
+                    float daylightInfo[4];
+                    const auto ref=NorthlightUnlitReceiver::roomComposite(level,in.prelitDaylightCurrent,daylightInfo);
                     d->SetPixelShaderConstantF(81,daylightInfo,1);
-                    if(mask.bound)d->SetRenderState(D3DRS_STENCILREF,NorthlightUnlitReceiver::RoomRef[level]);
+                    if(mask.bound||sharedMask.bound)d->SetRenderState(D3DRS_STENCILREF,ref);
                     ok=check(quad(),"prelit WMO composite");
                 }
             }
@@ -305,8 +313,17 @@ public:
             d->SetPixelShader(in.material.solar?solarMaterialPS_[in.hdr]:in.hdr?hdrMaterialPS_:materialPS_);
             constexpr unsigned materialInputs=(1u<<0)|(1u<<1)|(1u<<4)|(1u<<5)|(1u<<6)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11)|(1u<<12)|(1u<<14);
             if(in.lightingCapture)in.lightingCapture->inputs(3,materialInputs,in.directInputs|(1u<<7));
-            NameMaskCompositeBind mask(d,maskDepth,maskBits);
+            NameMaskCompositeBind mask(d,sharedMask.bound?nullptr:maskDepth,maskBits);
+            if(sharedMask.bound){
+                d->SetRenderState(D3DRS_STENCILREF,0);
+                d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+                d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+            }
             const HRESULT materialResult=quad();
+            if(sharedMask.bound){
+                d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+                d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+            }
             ok=check(materialResult,"full-resolution material light");
             if(in.lightingCapture)in.lightingCapture->pass(
                 in.material.solar?(in.hdr?"MaterialSolarCompositeHdr":"MaterialSolarComposite"):"MaterialComposite",
@@ -345,6 +362,7 @@ private:
     bool distanceTried_[2]={};
     IDirect3DPixelShader9* solarMaterialPS_[2]={};
     bool solarMaterialRefused_[2]={};
+    bool earlyRoomMask_=false;
     bool baseAllowed_=false,baseTried_=false,aoBaseTried_=false,combineTried_=false;
     bool unlitShaderRefused_=false,prelitShaderRefused_=false;
     IDirect3DSurface9 *nameMaskDepth_=nullptr,*unlitMaskDepth_=nullptr,*prelitMaskDepth_=nullptr,*authoredMaskDepth_=nullptr;

@@ -67,10 +67,19 @@ inline constexpr bool modelRoomProbeOcclusion(bool menuScene,unsigned family,boo
 inline constexpr unsigned receiverMaskKind(bool prelit,bool authored,unsigned roomLevel){
     return prelit||(authored&&roomLevel==3)?4u:authored?5u+roomLevel:3u;
 }
-inline unsigned long roomStencilMask(unsigned levels){
-    unsigned long mask=0;
+inline unsigned long roomStencilMask(unsigned levels,bool unlit=false){
+    unsigned long mask=unlit?Bit:0;
     for(unsigned level=0;level<RoomLevelCount;++level)if(levels&(1u<<level))mask|=RoomRef[level];
     return mask;
+}
+// WorldPrelitComposite c81 must use the same level as the stencil reference.
+inline unsigned long roomComposite(unsigned level,bool daylight,float (&row)[4]){
+    const float share=RoomAmbientShare[level];
+    row[0]=daylight?1.f:0.f;
+    row[1]=1.f-share;
+    row[2]=share<.5f||level==RoomSharedTint?1.f:0.f;
+    row[3]=0.f;
+    return RoomRef[level];
 }
 inline unsigned roomAmbientLevel(const float* bank){
     const float ambient=bank[4]+bank[5]+bank[6];

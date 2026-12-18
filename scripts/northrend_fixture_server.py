@@ -77,6 +77,10 @@ STORMWIND = 'stormwind-moon-floor'
 # Lower Trade District street. The surrounding stock WMO roofs supply the higher fog-field samples.
 STORMWIND_SPAWN = (-8867.96, 673.57, 97.9, 1.15)
 STORMWIND_TILE = '30_48'
+THRONE = 'stormwind-throne'
+# Stormwind Keep, facing the throne from the end of the carpet.
+THRONE_SPAWN = (-8455.0, 349.5, 124.0, 5.32)
+THRONE_TILE = '31_47'
 RATCHET_CROWD_SIZE = 32
 RATCHET_PHASES = ('idle', 'left', 'right', 'done')
 # Valgarde (AreaTable 3981), beside the inn facing the cliffs across Daggercap Bay.
@@ -99,7 +103,7 @@ CLIENT_KEY = bytes.fromhex('c2b3723cc6aed9b5343c53ee2f4367ce')
 QUEST = 'quest'
 QUEST_STATUS = {2: 8, 3: 5}  # Available and incomplete quests use distinct native marker models.
 SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE, QUEST,
-          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, GRIZZLY_TRANSMISSION)
+          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, THRONE, GRIZZLY_TRANSMISSION)
 RAIN_STATE = 5  # Heavy rain in the 3.3.5 SMSG_WEATHER state table.
 SNOW_STATE = 8
 SAND_STATE = 42
@@ -153,6 +157,9 @@ def crowd_roster(count=DEFAULT_CROWD_SIZE, *, stress=False):
 
 
 def scene_roster(scene, crowd_size=DEFAULT_CROWD_SIZE):
+    if scene == THRONE:
+        # Keep the benchmark's name queries, with the other players outside the hall.
+        return scene_roster(STORMWIND, crowd_size)
     if scene == QUEST:
         crowd = crowd_roster(SMALL_BENCHMARK_CROWD)
         return {guid: crowd[source] for guid, source in zip(QUEST_STATUS, (7, 8))}
@@ -313,7 +320,8 @@ def spawn_for(scene):
             'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, SUBMERGED: SUBMERGED_SPAWN,
             HARBOUR: HARBOUR_SPAWN, MAGMA: MAGMA_SPAWN, VALGARDE: VALGARDE_SPAWN,
             AURORA: AURORA_SPAWN, SEWERS: SEWERS_SPAWN, CANOPY: CANOPY_SPAWN, FELWOOD: FELWOOD_SPAWN,
-            STORMWIND: STORMWIND_SPAWN, GRIZZLY_TRANSMISSION: GRIZZLY_TRANSMISSION_SPAWN}.get(scene, SPAWN)
+            STORMWIND: STORMWIND_SPAWN, THRONE: THRONE_SPAWN,
+            GRIZZLY_TRANSMISSION: GRIZZLY_TRANSMISSION_SPAWN}.get(scene, SPAWN)
 
 
 def map_for(scene):
@@ -329,7 +337,7 @@ def map_for(scene):
         return (MAP, 210, 'Northrend')
     if scene == CANOPY:
         return (0, 12, 'Azeroth')
-    if scene == STORMWIND:
+    if scene in (STORMWIND, THRONE):
         return (0, 1519, 'Azeroth')
     if scene == FELWOOD:
         return (1, 2077, 'Kalimdor')

@@ -262,7 +262,7 @@ def main(argv=None):
     for name, metadata in volume_manifest['shaders'].items():
         if hashlib.sha256((northlight_paths.COMPILED/(name+'.bin')).read_bytes()).hexdigest() != metadata['sha256']:
             raise SystemExit(f'{name} differs from the validated volume fog build.')
-    if hashlib.sha256((SHADERS/'local_light_effects.hlsl').read_bytes()).hexdigest() != local_manifest['source_sha256']:
+    if source_hashes(SHADERS/'local_light_effects.hlsl') != local_manifest.get('sources'):
         raise SystemExit('Local light shader source differs from offline build.')
     if hashlib.sha256((ROOT/'shaders/compile_local_light_shaders.py').read_bytes()).hexdigest() != local_manifest.get('derivative_hoist_sha256'):
         raise SystemExit('Local light shader transform differs from offline build; run scripts/shaders/compile_local_light_shaders.py.')

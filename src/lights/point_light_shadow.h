@@ -8,6 +8,15 @@
 #include <array>
 #include <limits>
 namespace NorthlightPointShadow {
+// LocalLighting c7-c9. The host supplies the colour used by its direct pass.
+inline void receiverRows(float (*rows)[4],const NorthlightLocalLights::Light& light,
+                         const float* colour,unsigned resolution){
+    const float range=light.attenuationEnd;
+    const float start=std::min(light.attenuationStart,range*.9f);
+    std::copy_n(light.position,3,rows[7]);rows[7][3]=1.f/std::max(range-start,.05f);
+    std::copy_n(colour,3,rows[8]);rows[8][3]=range;
+    rows[9][0]=CubeNear;rows[9][1]=range;rows[9][2]=1.f/resolution;rows[9][3]=1.f;
+}
 // The only temporal quality tradeoff: in a crowd, reuse a *complete* world-space
 // cube until 33 ms has elapsed. Never mix faces from different update times,
 // except by the explicit PointShadowFacesPerFrame<6 opt-in (FaceCycle below).
@@ -178,6 +187,33 @@ inline bool intersectsSphereAABB(const NorthlightLocalLights::Light& l,const flo
 }
 inline constexpr unsigned MaxLights=128;
 struct Picks {std::array<int,MaxLights> index{};unsigned count=0;};
+// Reserve all matching cubes before assigning misses. A newly selected light
+// must never evict a valid cube needed by a lower-ranked pick this frame.
+struct CubeBindings {
+    unsigned slot[MaxLights]{};
+    bool hit[MaxLights]{};
+};
+template<class Matches>
+inline CubeBindings bindCubes(unsigned picks,unsigned capacity,Matches matches){
+    CubeBindings result;
+    bool used[MaxLights]{};
+    // Both counts come from Picks. Storage can outlive a reduction in picks.
+    for(unsigned i=0;i<picks;++i){
+        unsigned slot=i;
+        if(used[i]||!matches(i,i)){
+            for(slot=0;slot<capacity;++slot)if(!used[slot]&&slot!=i&&matches(i,slot))break;
+            if(slot==capacity)continue;
+        }
+        result.slot[i]=slot;
+        result.hit[i]=used[slot]=true;
+    }
+    unsigned next=0;
+    for(unsigned i=0;i<picks;++i)if(!result.hit[i]){
+        while(used[next])++next;
+        result.slot[i]=next++;
+    }
+    return result;
+}
 inline bool eligible(const NorthlightLocalLights::Light& l){
     // Keep explicit exclusions, but do not discard a nearby torch merely
     // because its influence is smaller than five yards. Cubes use a .1 near plane.

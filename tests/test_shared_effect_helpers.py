@@ -40,6 +40,9 @@ consumers("ownEmitter(", "wmo_lamp_shadow.h", "d3d11_shadows.h", "catalogue_poin
 consumers("tagEmitter(material.lampSourceId", "VulkanStaticSun.cpp")
 consumers("excludeEmitter(source", "VulkanPointLights.cpp")
 consumers("cubeDepthScale(", "point_shadow_face_pass.h", "point_shadow_cubes.inl")
+consumers("point_shadow_filter.hlsli", "local_light_effects.hlsl", "d3d11_world.hlsl")
+consumers("NorthlightPointShadow::receiverRows(", "world_point_rendering.inl", "point_shadow_cubes.inl")
+consumers("roomComposite(", "world_composite.h", "world_composite.inl")
 consumers("NorthlightPointShadow::CubeNear", "world_point_rendering.inl", "point_shadow_cubes.inl")
 consumers("localCasterZ(o.clip,", "local_light_effects.hlsl")
 consumers("localCasterZ(clipPosition,LocalSphere.w)", "local_light_effects.hlsl")
@@ -47,6 +50,7 @@ consumers("localCasterZ(clipPosition,LocalSphere.w)", "local_light_effects.hlsl"
 # The hidden GPU test loads loose SM3 files. Ensure it tests the same bytes
 # the D3D9 proxy actually embeds, including on CI runners without a GPU.
 local = json.loads((fp.SHADERS / "local-light-shader-build.json").read_bytes())
+assert source_hashes(fp.SHADERS / "local_light_effects.hlsl") == local["sources"]
 assert hashlib.sha256((fp.SHADERS / "local_light_effects.hlsl").read_bytes()).hexdigest() == local["source_sha256"]
 embedded = (fp.GENERATED / "local_light_compiled_shaders.h").read_text(encoding="utf-8")
 for entry in ("LocalShadowVS", "LocalShadowPS"):

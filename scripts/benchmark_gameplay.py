@@ -40,6 +40,7 @@ SCENES = {
     'felwood': (fixture.FELWOOD, fixture.SMALL_BENCHMARK_CROWD),
     'quest': (fixture.QUEST, len(fixture.QUEST_STATUS)),
     'stormwind': (fixture.STORMWIND, fixture.SMALL_BENCHMARK_CROWD),
+    'throne': (fixture.THRONE, fixture.SMALL_BENCHMARK_CROWD),
     'grizzly': (fixture.GRIZZLY_TRANSMISSION, fixture.SMALL_BENCHMARK_CROWD),
     stress_route.SCENE: (fixture.RATCHET_PAN, stress_route.COUNT),
 }
@@ -66,7 +67,7 @@ PROXY_CASES = NATIVE_PROXY_CASES | {'x86-dxvk', 'x64-dxvk'}
 NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
 PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
 PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
-GAME_SCREENSHOT_CASES = frozenset({'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
+GAME_SCREENSHOT_CASES = frozenset({'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
@@ -602,7 +603,8 @@ def stage(args, scene, client, report):
         tiles = {f'{x}_{y}' for x in range(30,37) for y in range(43,50)}
     anchors = {fixture.VALGARDE: fixture.VALGARDE_TILE, fixture.AURORA: fixture.AURORA_TILE,
                fixture.SEWERS: fixture.SEWERS_TILE, fixture.CANOPY: fixture.CANOPY_TILE, fixture.FELWOOD: fixture.FELWOOD_TILE,
-               fixture.STORMWIND: fixture.STORMWIND_TILE, fixture.GRIZZLY_TRANSMISSION: fixture.GRIZZLY_TRANSMISSION_TILE}
+               fixture.STORMWIND: fixture.STORMWIND_TILE, fixture.THRONE: fixture.THRONE_TILE,
+               fixture.GRIZZLY_TRANSMISSION: fixture.GRIZZLY_TRANSMISSION_TILE}
     anchor = anchors.get(scene_id)
     if anchor:
         # Three neighboring tiles in each direction cover the preset's far clip.
@@ -2359,7 +2361,7 @@ def main():
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--scene', choices=SCENES, nargs='+', default=tuple(
         name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'aurora', 'canopy', 'felwood',
-                                               'quest', 'stormwind', 'grizzly', stress_route.SCENE)))
+                                               'quest', 'stormwind', 'throne', 'grizzly', stress_route.SCENE)))
     parser.add_argument('--client', type=Path, default=live.fp.client_root(required=False))
     parser.add_argument('--data', type=Path, help='Use MPQs from this Data directory instead of the installed client Data')
     parser.add_argument('--point-transmission-cache', type=Path, help='Use this point-transmission directory for the staged caster tiles and models')
@@ -2439,7 +2441,7 @@ def main():
     parser.add_argument('--mesh-travel', action='store_true',
                         help='Verify fast D3D11 GI cache publications at two 96-yard fixture moves after timing')
     parser.add_argument('--capture-frame', action=argparse.BooleanOptionalAction, default=None,
-                        help='Check D3D11 frames or an in-game SDR Vulkan screenshot with HUD. '
+                        help='Check D3D11 frames or a screenshot with HUD on x86-native, x64-dxvk or SDR Vulkan. '
                              'Enabled by default for x64-d3d11 and x64-vklayer')
     parser.add_argument('--msaa', type=int, choices=(1, 2, 4, 8), default=1)
     weather_fixture = parser.add_mutually_exclusive_group()
@@ -2636,7 +2638,7 @@ def main():
     if args.d3d11_fog_tiles and (args.case != 'x64-d3d11' or args.effects == 0):
         parser.error('--d3d11-fog-tiles requires x64-d3d11 with enabled effects')
     if args.capture_frame and args.case not in (*GAME_SCREENSHOT_CASES, 'x64-d3d11'):
-        parser.error('--capture-frame requires the x64-d3d11 add-on, x64-dxvk or an SDR Vulkan case')
+        parser.error('--capture-frame requires the x64-d3d11 add-on, x86-native, x64-dxvk or an SDR Vulkan case')
     if args.m2_material_runs and args.case!='x64-dxvk':
         parser.error('--m2-material-runs requires --case x64-dxvk')
     if args.m2_sampler_deltas and args.case!='x64-dxvk':

@@ -477,6 +477,29 @@ struct PointTerrainCoverageTest {
                 w.pointSlot().mixedTokens.fill(0);
                 calls.resetMixedFault();
             };
+            // Exercise the live proxy policy, including incremental fills and
+            // the fallback when the camera moves. Compare all six R32F faces.
+            reset();
+            w.setPointReplayReuse(true);
+            float camera[16]={1};
+            w.pointAdmission.begin(camera);
+            w.pointCold={};
+            assert(render(false)&&!w.pointCold.mixedBakedDraws&&!w.pointCold.mixedFaces&&image()==baseline);
+            for(unsigned frame=0;frame<7;++frame){
+                w.pointCold={};
+                w.pointAdmission.begin(camera);
+                const auto targets=calls.mixedTargets.size();
+                assert(render(false)&&image()==baseline);
+                assert(calls.mixedTargets.size()<=targets+1);
+            }
+            assert(w.pointCold.mixedFaces&&!w.pointCold.mixedBakedDraws&&w.pointDraws<before);
+            camera[12]=1;
+            w.pointAdmission.begin(camera);
+            w.pointCold={};
+            assert(render(false)&&!w.pointCold.mixedFaces&&image()==baseline);
+            w.setPointReplayReuse(false);
+            w.pointSlot().invalidateReplayFaces();
+            std::puts("POINT_NATIVE_REUSE_GPU_PASS exactDepth=1 incrementalFill=1 movingViewFallback=1");
             reset();
             w.pointCold={};assert(render(false)&&w.pointCold.mixedBakedDraws&&image()==baseline);
             w.pointCold={};assert(render(false)&&w.pointCold.mixedFaces&&w.pointDraws<before&&image()==baseline);

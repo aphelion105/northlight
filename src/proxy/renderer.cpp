@@ -4400,6 +4400,10 @@ public:
 #endif
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
         world->setPointCopyClearEnabled(backendPointCopyClear);
+#ifndef NORTHLIGHT_REPLAY_STAND
+        world->setPointReplayReuse(true);
+        world->setEarlyRoomMask(true);
+#endif
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
         bool reuseNormalReplayBindings=sizeof(void*)==8&&presentation.dxvk&&presentation.stream;
 #if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)

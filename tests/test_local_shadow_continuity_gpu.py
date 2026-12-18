@@ -10,11 +10,18 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
 import northlight_paths as fp
 import windows_gpu_guard
 from shader_compiler import Compiler
+from shader_sources import copy_sources
 
 windows_gpu_guard.processes(allow_game=True)  # Images only; no timing claims.
 out = fp.output_dir()
-body = (fp.SHADERS/'local_light_effects.hlsl').read_text().replace(
-    '"auto_bump_normal.hlsl"', '"'+(fp.SHADERS/'auto_bump_normal.hlsl').as_posix()+'"')
+copy_sources(fp.SHADERS/'local_light_effects.hlsl', out)
+body = (out/'local_light_effects.hlsl').read_text()
+# Keep the archived control's single-argument call and its original texel size.
+body += '''
+float3 localCubeTexelRay(float3 ray) {
+    return localCubeTexelRay(ray,LocalShadow.z);
+}
+'''
 old = (fp.TESTS/'fixtures/reference/local-shadow-filter-12b96df9.hlsl').read_text()
 query = '''
 float4 Direction:register(c80);float4 Along:register(c81);

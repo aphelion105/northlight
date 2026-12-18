@@ -18,7 +18,9 @@ try:
         processes=guard.processes()
         if any(p['name'].lower().startswith('wow') and p['name'].lower().endswith('.exe') for p in processes) and os.environ.get('NORTHLIGHT_TEST_ALLOW_RUNNING_GAME')!='1':raise RuntimeError('Game process exists; defer GPU tests')
     check_game();out=fp.output_dir()/f'local-shadow-receiver-{time.time_ns()}';out.mkdir(parents=True,exist_ok=False)
-    source=out/'receiver.hlsl';source.write_text((fp.SHADERS/'local_light_effects.hlsl').read_text().replace('#include "auto_bump_normal.hlsl"',(fp.SHADERS/'auto_bump_normal.hlsl').read_text())+'''
+    from shader_sources import copy_sources
+    copy_sources(fp.SHADERS/'local_light_effects.hlsl',out)
+    source=out/'receiver.hlsl';source.write_text((out/'local_light_effects.hlsl').read_text()+'''
 float4 Origin:register(c80);float4 AxisU:register(c81);float4 AxisV:register(c82);float4 SurfaceNormal:register(c83);
 float4 Receiver(float2 uv:TEXCOORD0):COLOR0{float3 p=Origin.xyz+(uv.x-.5)*AxisU.xyz+(uv.y-.5)*AxisV.xyz;return localVisibility(p-LocalPosition.xyz,SurfaceNormal.xyz).xxxx;}
 '''.replace('localVisibility(p-LocalPosition.xyz,SurfaceNormal.xyz)', 'nativeLocalVisibility(p-LocalPosition.xyz,SurfaceNormal.xyz,LocalShadow.y,0,1)' if args.native else 'localVisibilityFiltered(p-LocalPosition.xyz,SurfaceNormal.xyz,true)' if args.soft else 'localVisibilityFiltered(p-LocalPosition.xyz,SurfaceNormal.xyz,false)'))

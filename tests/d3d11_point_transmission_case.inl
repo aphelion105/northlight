@@ -91,6 +91,29 @@ static void testPointTransmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) 
     check(point==2048 && directional==0,"Cutout splits lamp face while the directional map excludes transmission");
     unsigned repeated=99;check(shadows.renderPoints(dev,ctx,&lamp,picks,bindings,request,repeated)==1 && !repeated,"Reuse completed transmission cube");
     ctx->ClearState();
+    NorthlightLocalLights::Light pair[]={lamp,lamp};
+    pair[1].position[0]=4;
+    picks.count=2;picks.index[1]=1;
+    check(shadows.renderPoints(dev,ctx,pair,picks,bindings,request,submissions)==2 && submissions,
+          "Populate two distinct physical cubes");
+    ctx->ClearState();
+    const auto second=read(shadows.points(),11);
+    check(read(shadows.points(),5)==point && second!=point,"Distinguishable lamp depth images");
+    std::swap(picks.index[0],picks.index[1]);
+    bindings[0]=bindings[1]=0;
+    check(shadows.renderPoints(dev,ctx,pair,picks,bindings,request,repeated)==2 && !repeated &&
+          bindings[0]==1 && bindings[1]==2,"Lamp reorder keeps physical indices without replay");
+    ctx->ClearState();
+    check(read(shadows.points(),5)==point && read(shadows.points(),11)==second,"Reordered lamp depths preserved");
+    printf("Point cube reorder: %u initial transmission submissions, %u after reordering\n",submissions,repeated);
+    picks.count=1;
+    check(shadows.renderPoints(dev,ctx,pair,picks,bindings,request,repeated)==1 && !repeated &&
+          bindings[1]==2,"Retain a high cube slot after shrinking the selection");
+    pair[1].position[0]=0;
+    pair[1].position[2]=3;
+    check(shadows.renderPoints(dev,ctx,pair,picks,bindings,request,repeated)==1 && repeated,
+          "Moving a lamp invalidates its cube");
+    ctx->ClearState();
     float oldMatrix[16],oldDirection[4]{},toPrevious[16];
     auto *previousNear=shadows.view(0),*previousFar=shadows.view(1);
     const auto choose=[&](float x,uint32_t now) {

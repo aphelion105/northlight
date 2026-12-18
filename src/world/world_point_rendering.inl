@@ -23,27 +23,30 @@
     }
     NorthlightPointShadow::OpaqueFaceCache pointOpaqueFaces;
     NorthlightPointShadow::MixedFaceCache pointMixedFaces;
-    static bool pointMixedReuseEnabled(){
-        static const bool enabled=[]{
+    // Live proxies use bounded admission. Stand overrides can isolate either path.
+    bool pointReplayReuse=false;
+    NorthlightPointShadow::ReplayAdmission pointAdmission;
+    bool pointMixedReuseEnabled()const{
+        static const int enabled=[]{
 #ifdef NORTHLIGHT_REPLAY_STAND
             const char* value=std::getenv("NORTHLIGHT_RETRACE_POINT_MIXED_SUBSET");
 #else
             const char* value=std::getenv("NORTHLIGHT_POINT_MIXED_REUSE");
 #endif
-            return value&&std::strcmp(value,"1")==0;
+            return value?int(std::strcmp(value,"1")==0):-1;
         }();
-        return enabled;
+        return enabled<0?pointReplayReuse:enabled!=0;
     }
-    static bool pointOpaqueReuseEnabled(){
-        static const bool enabled=[]{
+    bool pointOpaqueReuseEnabled()const{
+        static const int enabled=[]{
 #ifdef NORTHLIGHT_REPLAY_STAND
             const char* value=std::getenv("NORTHLIGHT_RETRACE_POINT_OPAQUE_REUSE");
 #else
             const char* value=std::getenv("NORTHLIGHT_POINT_OPAQUE_REUSE");
 #endif
-            return value&&value[0]=='1'&&value[1]=='\0';
+            return value?int(std::strcmp(value,"1")==0):-1;
         }();
-        return enabled;
+        return enabled<0?pointReplayReuse:enabled!=0;
     }
 #ifdef NORTHLIGHT_REPLAY_STAND
     static bool pointShadowAuditEnabled(){
@@ -527,8 +530,11 @@
             PointResolution,pointTargets.depth(),pointTargets.casterPixel(),emptyAuxiliaryTargets,
             pointTimed?&pointBaseCopies:nullptr,pointCopyClear);
         using MeshPass=decltype(facePass)::MeshPass;
-        const bool opaqueEnabled=pointOpaqueReuseEnabled()&&!memoryPressure&&lampSplits.empty();
-        const bool mixedEnabled=pointMixedReuseEnabled()&&!memoryPressure&&lampSplits.empty();
+        // Moving views change the replay projection. Avoid building throwaway
+        // proofs or images during pans and in crowded, budgeted refreshes.
+        const bool tryReuse=!memoryPressure&&(!pointReplayReuse||pointAdmission.allowed(lightChanged,pointReplayCount));
+        const bool opaqueEnabled=tryReuse&&lampSplits.empty()&&pointOpaqueReuseEnabled();
+        const bool mixedEnabled=tryReuse&&pointMixedReuseEnabled();
         for(unsigned face=0;face<6;++face){
             if(!(faces&(1u<<face)))continue; /* a later frame of this face cycle */
             const unsigned bit=1u<<face;
@@ -549,7 +555,8 @@
             };
             float opaqueRows[16];
             const NorthlightPointShadow::OpaqueFaceCache::Key opaqueKey{
-                light.sourceId,meshGeneration,worldShaderGen,light.attenuationEnd,staticFace,faceMatrices[face],opaqueRows};
+                light.sourceId,meshGeneration,worldShaderGen,light.attenuationEnd,staticFace,faceMatrices[face],opaqueRows,
+                pointAttachedInner(light)};
             if(proveOpaque){
                 ++pointCold.opaqueTested;
                 NorthlightWorldMath::replayProjection(context.inverseView,faceMatrices[face],opaqueRows);
@@ -568,10 +575,13 @@
             // faces use D24 overwrite order when two fragments tie.
             const bool split=mixedEnabled&&withReplays&&pointMinBlend&&!(rebuildMask&bit)&&
                 (mixedToken||pointMixedFaces.canStore())&&
-                staticFace&&pointSlot().cacheSurface[face]&&pointMixedFaces.split(candidates,replayAt,shaderRows);
+                staticFace&&pointSlot().cacheSurface[face]&&
+                (!pointReplayReuse||pointAdmission.canSplit())&&
+                pointMixedFaces.split(candidates,replayAt,shaderRows,[&](size_t index){return lampSplits.count(index)!=0;});
             NorthlightPointShadow::MixedFaceCache::Match mixed;
             if(split){
-                NorthlightWorldMath::replayProjection(context.inverseView,faceMatrices[face],opaqueRows);
+                pointAdmission.recordSplit();
+                if(!proveOpaque)NorthlightWorldMath::replayProjection(context.inverseView,faceMatrices[face],opaqueRows);
                 mixed=pointMixedFaces.match(mixedToken,opaqueKey,replayAt,shaderRows);
             }
             if(!mixed)mixedToken=0;
@@ -673,13 +683,15 @@
                     {draws,draws+pointBatchesMerged-faceMerged,pointWork.triangles-faceTriangles});
                 pointCold.opaqueStored+=opaqueToken!=0;
             }
+            // Live proxies populate at most one extra target per frame.
             if(mixed){
                 ++pointCold.mixedFaces;
                 pointCold.mixedSaved.packets+=mixed.work->packets;
                 pointCold.mixedSaved.triangles+=mixed.work->triangles;
-            }else if(split&&pointMixedFaces.canStore()&&pointMinBlend){
+            }else if(split&&pointMixedFaces.canStore()&&pointMinBlend&&(!pointReplayReuse||pointAdmission.tryBake())){
                 bool stateRestored=true;
                 mixedToken=pointMixedFaces.store(d,PointResolution,opaqueKey,replayAt,shaderRows,
+                    [&]{return admitsGrowth("point shadow subset",NorthlightPointShadow::CubeFaceBytes);},
                     [&](IDirect3DSurface9* target){
                         return bakePointSubset(target,pointSlot().cacheSurface[face],matrix,rendererFrame,face,stateRestored);
                     });
@@ -728,6 +740,7 @@
         const auto hitsBefore=shadowReplayIndices.hits,buildsBefore=shadowReplayIndices.builds;
         const auto uploadsBefore=shadowReplayIndices.uploaded();
         if(!active)return;
+        if(pointReplayReuse)pointAdmission.begin(context.inverseView);
         NorthlightShadowRefreshBudget refreshBudget(quality.shadowRefreshCpuMs,directionalTime);
         unsigned held=0,movingHeld=0,coldCubes=0;
         const bool coldTimed=NorthlightQuality::renderProfile(quality);const int64_t coldStarted=coldTimed?QpcClock::now():0;
@@ -821,7 +834,9 @@
             rendererFrame,unsigned(pointReplayStateReuse()),pointCold.replayFaces,pointCold.geometryCalls,pointCold.constantCalls,(unsigned long long)pointCold.constantBytes,pointCold.weightedConstantDraws);
         if(pointReportedLimit!=NorthlightQuality::localShadowLimit(quality)||(frames%600==0&&NorthlightDiagnostics::enabled())){
             unsigned ready=0,resident=0,kept=0,staticFaces=0;for(const auto& p:pointTargets.slots()){ready+=p.ready;resident+=p.cube!=nullptr;for(auto* t:p.cacheFace)staticFaces+=t!=nullptr;}for(const auto& k:pointTargets.keeps()){kept+=k.slot.cacheValid;for(auto* t:k.slot.cacheFace)staticFaces+=t!=nullptr;}
-            logf("POINT pool limit=%u selected=%u ready=%u cubeSlots=%u estimatedMiB=%.1f staticKeeps=%u staticFaces=%u",NorthlightQuality::localShadowLimit(quality),selected,ready,resident,resident*1.5+staticFaces*.25+(pointTargets.scratch()?.25:0)+(pointTargets.depth()?.25:0),kept,staticFaces);
+            unsigned mixedFaces=0;
+            pointMixedFaces.visitTextures([&](auto*){++mixedFaces;});
+            logf("POINT pool limit=%u selected=%u ready=%u cubeSlots=%u estimatedMiB=%.1f staticKeeps=%u staticFaces=%u mixedFaces=%u",NorthlightQuality::localShadowLimit(quality),selected,ready,resident,resident*1.5+(staticFaces+mixedFaces)*.25+(pointTargets.scratch()?.25:0)+(pointTargets.depth()?.25:0),kept,staticFaces,mixedFaces);
             pointReportedLimit=NorthlightQuality::localShadowLimit(quality);
         }
         if(coldTimed&&captureFrequency.QuadPart>0){const double scale=1000.0/double(captureFrequency.QuadPart),cpuMs=double(QpcClock::now()-coldStarted)*scale;
@@ -869,9 +884,8 @@
         constants[0][0]=1.f/w;constants[0][1]=1.f/h;constants[0][2]=nearZ;constants[0][3]=farZ;
         constants[1][0]=projection[0];constants[1][1]=projection[1];constants[1][2]=projection[2];constants[1][3]=minZ;
         constants[2][0]=1.f/(maxZ-minZ);constants[2][1]=waterMask?1.f:0.f;constants[2][2]=pointSlot().selectionGain;constants[2][3]=.025f;
-        std::memcpy(constants[3],context.inverseView,64);std::memcpy(constants[7],pointSlot().selected.position,12);constants[7][3]=1.f/std::max(pointSlot().selected.attenuationEnd-std::min(pointSlot().selected.attenuationStart,pointSlot().selected.attenuationEnd*.9f),.05f);
-        std::memcpy(constants[8],pointSlot().selected.diffuse,12);constants[8][3]=pointSlot().selected.attenuationEnd;
-        constants[9][0]=NorthlightPointShadow::CubeNear;constants[9][1]=pointSlot().selected.attenuationEnd;constants[9][2]=1.f/PointResolution;constants[9][3]=1;
+        std::memcpy(constants[3],context.inverseView,64);
+        NorthlightPointShadow::receiverRows(constants,pointSlot().selected,pointSlot().selected.diffuse,PointResolution);
         constants[10][0]=strength;constants[10][1]=sunlitCut;constants[10][2]=shadowStrength;constants[10][3]=sunEnergy;
         constants[11][0]=sourceDirections[0].x;constants[11][1]=sourceDirections[0].y;constants[11][2]=sourceDirections[0].z;
         const auto* origin=pointSlot().cubeOrigin();
