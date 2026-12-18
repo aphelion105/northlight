@@ -2,9 +2,14 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) stabilizes local lighting and rebuilds the full Northlight cache once. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`3bd3ed1f`](https://github.com/aphelion105/northlight/commit/3bd3ed1f88e39dec1a46ed1409bef1fd111d230b).
+The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) fixes water tiles, stabilizes local lighting and rebuilds the full Northlight cache once. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`0a8fea9c`](https://github.com/aphelion105/northlight/commit/0a8fea9cd24d5ea368a5e218c1407937976ad2a4).
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Water tiles and distant fog (2026-12-18)
+
+* Fixed rectangular patches of stock water that covered Tideglass waves, reflections and fog on D3D9. The renderer now recognises each water draw while its distance mask shader is active. It still restores translucent objects and effects in front of the water.
+* Verified three views of Lordamere Lake and one of the sea at Southshore in the original x86 D3D9 client. The dark steps along the horizon are gone.
 
 ### Local lights and a full cache refresh (2026-12-18)
 
@@ -14,7 +19,7 @@ The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/
 * **Hidden surfaces.** D3D9 can skip work on objects confirmed to be hidden from the camera. D3D11 and Vulkan can reject covered pixels earlier in supported passes. Objects outside the view can still cast visible shadows. Frame rate depends on the scene.
 * **x64 upgrades.** D3D11 and Native Vulkan now include their own `Install.cmd`. Run the installer from your edition to update its files and rebuild the shared cache. D3D11 also regenerates materials, SpellFog, liquid geometry and water colours from your MPQs. Native Vulkan installs assets for your matching source-linked client. The stock Vulkan installer continues to refresh an existing managed cache.
 
-[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...3bd3ed1f88e39dec1a46ed1409bef1fd111d230b) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
+[Changes since December 17](https://github.com/aphelion105/northlight/compare/cb84482fe67b36b383ec222569cce64cc8dba308...0a8fea9cd24d5ea368a5e218c1407937976ad2a4) · [Local lights and camera culling](https://github.com/aphelion105/northlight/pull/91)
 
 ### Windows HDR, native Direct3D 9 and Vulkan skies (2026-12-17)
 
