@@ -5,7 +5,7 @@ The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on
 ## December 18 highlights
 
 * **Local lighting and shadows.** The new build keeps lantern frames casting shadows while reducing self-shadowing through glass. It also stabilizes moving weapon and spell lights and skips some work hidden by scenery. [Rendering changes](https://github.com/aphelion105/northlight/pull/91)
-* **Cache upgrade.** Run the new installer for a one-time rebuild, including your selected dungeons and raids. The Vulkan archive includes a cache-only mode for other x64 renderers. [Upgrade instructions](release-0.4.1.md#choose-your-download)
+* **Cache upgrade.** Run the new installer for a one-time rebuild, including your selected dungeons and raids. D3D11 and Native Vulkan each include an installer that refreshes the cache as part of the update. [Upgrade instructions](release-0.4.1.md#choose-your-download)
 
 ## December 17 highlights
 
@@ -103,11 +103,11 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,520 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,520 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,523 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,523 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |
-| aphelion105 0.4.1, all seven archives including the Vulkan installer | [`1c67f78d`](https://github.com/aphelion105/northlight/commit/1c67f78dfcc704f9fb7754fd4f8da0850e76833b), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
+| aphelion105 0.4.1, all seven archives including the Vulkan installer | [`3bd3ed1f`](https://github.com/aphelion105/northlight/commit/3bd3ed1f88e39dec1a46ed1409bef1fd111d230b), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
 | lepola 0.3.218 + Tideglass 0.2.0 beta, Windows, Linux and macOS | [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611), the [published release tag](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) |
 
 The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag matches all seven package revisions, including the stock Vulkan installer. Photo Mode and the benchmark server are internal development tools.
