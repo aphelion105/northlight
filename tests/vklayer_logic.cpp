@@ -22,6 +22,7 @@
 #include "../src/core/key_edge.h"
 #include "../src/lights/local_light_selection.h"
 #include "../src/lights/local_light_batches.h"
+#include "point_caster_library.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -1035,6 +1036,31 @@ static std::vector<uint8_t> blobBc1(const std::vector<uint8_t>& rgba){
     }
     return out;
 }
+// Point-light caster uploads are kept per lamp: a lamp that leaves the screen and returns, in any cube slot,
+// reuses its upload, and only uploads no slot still holds are evicted over the byte budget.
+static void pointCasterLibrary(){
+    struct Arena {int id;};
+    nlvk::PointCasterLibrary<int,Arena> library{130};
+    auto a=std::make_shared<const Arena>(Arena{1});
+    library.keep(1,a,60);
+    CHECK(library.find(1)==a);
+    CHECK(!library.find(2));
+    auto b=std::make_shared<const Arena>(Arena{2});
+    library.keep(2,b,30);
+    auto c=std::make_shared<const Arena>(Arena{3});
+    library.keep(3,c,60);   // over budget, but every upload is still held by a slot
+    CHECK(library.find(1)==a&&library.find(2)==b&&library.find(3)==c);
+    a.reset();b.reset();
+    library.find(2);        // 1 is now the least recently used unheld upload
+    auto d=std::make_shared<const Arena>(Arena{4});
+    library.keep(4,d,30);
+    CHECK(!library.find(1));
+    CHECK(library.find(2)&&library.find(3)==c&&library.find(4)==d);
+    library.keep(4,d,30);   // keeping the same lamp again does not count it twice
+    CHECK(library.find(2));
+    library.clear();
+    CHECK(!library.find(2)&&!library.find(3));
+}
 static void catalogueLamps(){
     using namespace NorthlightLocalLights;
     for(unsigned level=0;level<4;++level){
@@ -1633,7 +1659,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

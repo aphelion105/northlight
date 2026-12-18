@@ -4,9 +4,9 @@
 
 // One layer map -> D3D9 form (1 - depth, rows flipped, +.5 texel offset absorbed; see static_sun_convert.frag).
 const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& map,const char* targetName,const char* passName,
-                                const HostTarget* actors=nullptr){
-    const HostTarget* converted;
-    {
+                                const HostTarget* actors=nullptr,const HostTarget* into=nullptr){
+    const HostTarget* converted=into;
+    if(!converted){
         std::lock_guard<std::mutex> guard(hostLock);
         converted=hostTarget(dev,frame,targetName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
     }

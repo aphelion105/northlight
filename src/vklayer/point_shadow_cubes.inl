@@ -171,6 +171,8 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     if(c.trackerMap!=state.map){
         c.tracker.reset();c.trackerMap=state.map;
         for(auto& slot:c.perSlot){slot.bound=false;slot.schedule.invalidate();slot.cycle.reset();slot.casters.resident.reset();slot.casters.pending={};}
+        std::lock_guard<std::mutex> guard(hostLock);
+        c.library.clear();
     }
     const auto picks=c.tracker.update(lamps.sources.data(),lamps.count,state.position,std::min(config.shadowLimit,c.slots),now,&view,
                                       float(config.shadowDistance));
@@ -190,7 +192,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         }
         // The static casters, cropped to this light's range around it.
         nlvk::CataloguePointCasters::Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
-        const auto casters=cataloguePointCasters(dev,slot.casters,c.geometry,key);
+        const auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,key);
         const bool ready=casters&&casters->faceCount;
         const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;
         if(!ready){slot.schedule.invalidate();continue;}

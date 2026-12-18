@@ -149,17 +149,27 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         const char* histFarName=src?"static moon history far":"static sun history far";
         const char* histNearPass=src?"static moon history near convert":"static sun history near convert";
         const char* histFarPass=src?"static moon history far convert":"static sun history far convert";
-        const HostTarget *nearMap=nullptr,*farMap=nullptr;
+        const HostTarget *nearMap=nullptr,*farMap=nullptr,*farHistory=nullptr;
+        bool farCreated=false;
         {
             std::lock_guard<std::mutex> guard(hostLock);
             nearMap=hostTarget(dev,frame,nearName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
-            if(farCasters||terrainCasters)farMap=hostTarget(dev,frame,farName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+            if(farCasters||terrainCasters){
+                // The device's far map keeps FarShadowInterval reuse across the client's rotating command buffers.
+                if(dev->host.worldQueues.shared()){
+                    farMap=hostDeviceTarget(dev,dev->host.sunFar[src],SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT,&farCreated);
+                    farHistory=farMap?hostDeviceTarget(dev,dev->host.sunFarHistory[src],SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT):nullptr;
+                    if(!farHistory)farMap=nullptr;
+                }
+                if(!farMap)farMap=hostTarget(dev,frame,farName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+            }
         }
         if(!nearMap)continue;
 
         const float* dirPtr=skyDual?sky.sourceDirections[src]:state.lightDirection;
         const Vec3 dir(dirPtr[0],dirPtr[1],dirPtr[2]);
         auto& cascades=deviceCascades->sources[src];
+        if(farCreated)cascades.targets[1]=nullptr;   // a new device image holds no kept map, even at a remembered address
         auto& sunState=cascades.state;
         const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,now,state.map);
         ++sunState.passes;
@@ -200,7 +210,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             const auto& farPlan=farStep.plan;
             if(logCascades)logf("STATICSUN cascade far action=%c reason=%s interval=%u source=%u",farPlan.action,farPlan.reason?farPlan.reason:"none",farPlan.interval,src);
             std::memcpy(farRows,farPlan.rows,sizeof farRows);
-            if(farStep.preserve)history[1]=convertSunMap(dev,cb,frame,*farMap,histFarName,histFarPass);
+            if(farStep.preserve)history[1]=convertSunMap(dev,cb,frame,*farMap,histFarName,histFarPass,nullptr,farHistory);
             // Models first (clearing the map), then the terrain arena added to it; either may be absent.
             bool farDrawn=true;
             if(farPlan.render){
@@ -246,7 +256,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
             const HostTarget* old=nullptr;
             if((c==0||farMap)&&fade.slot.fading()){
                 std::lock_guard<std::mutex> guard(hostLock);
-                old=hostExistingTarget(frame,c?histFarName:histNearName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+                old=c&&farHistory?farHistory:hostExistingTarget(frame,c?histFarName:histNearName,SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
             }
             outSrc.fading[c]=old!=nullptr;
             if(!old)continue;

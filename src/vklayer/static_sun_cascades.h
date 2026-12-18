@@ -132,6 +132,18 @@ inline SunCascadePlan planSunCascade(SunCascadeState& s,const SunCascadeInput& i
     c.valid=true;c.direction=plan.direction;c.frame=frame;
     return plan;
 }
+// The queue world passes reach. A device image every world pass shares is ordered only by one queue's
+// submission order, so it is used once world work is seen on a queue and never after it reaches a second.
+struct WorldQueueWatch {
+    const void* queue=nullptr;bool split=false;
+    bool shared()const{return queue&&!split;}
+    // True when the queue is new to world work (the first, or the one that ends sharing): the caller logs it.
+    bool observe(const void* next){
+        if(split||next==queue)return false;
+        if(queue)split=true;else queue=next;
+        return true;
+    }
+};
 // A render that failed leaves no usable map behind.
 inline void sunCascadeFailed(SunCascadeState& s,unsigned cascade){s.cascade[cascade&1]=SunCascade();s.fade[cascade&1].slot.cancel();}
 

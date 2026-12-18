@@ -3,6 +3,7 @@
 #include "../lights/point_light_shadow.h"
 #include "../lights/point_shadow_schedule.h"
 #include "catalogue_lamps_state.h"
+#include "point_caster_library.h"
 #include "../gi/scene_source_cache.h"
 #include <array>
 #include <memory>
@@ -52,6 +53,8 @@ struct PointShadowCubes {
     NorthlightPointShadow::SelectionTracker tracker;
     std::string trackerMap;
     std::shared_ptr<PointCasterGeometry> geometry;
+    // Every slot's uploads by lamp (under hostLock), so a lamp rebound to any slot skips its rebuild.
+    PointCasterLibrary<CataloguePointCasters::Key,static_mirror::DeviceArena> library{64ull*1024*1024};
     std::atomic<int> logged{-1};   // the last logged refresh kind (0 full, 1 partial): a change of kind is logged
     uint32_t frame=0;
 };

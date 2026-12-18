@@ -289,6 +289,10 @@ struct HostState {
         bool valid=false,lighting=false,logged=false;int logKey=-1;
         float view[16]{},camera[3]{};char map[64]{};
     } lightHistory;
+    // The far sun/moon maps and their fade history, one per source for the device (static_sun.inl): per-frame images
+    // change with the client's rotating command buffers, so FarShadowInterval could never reuse them.
+    HostTarget sunFar[2],sunFarHistory[2];
+    nlvk::WorldQueueWatch worldQueues;   // under hostLock
     HostTimer timer;
     uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for
 };

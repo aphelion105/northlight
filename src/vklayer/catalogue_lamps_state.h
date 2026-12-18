@@ -65,7 +65,6 @@ struct CataloguePointCasters {
     Key pendingKey,residentKey,rejectedKey;
     std::future<Build> pending;
     std::shared_ptr<const static_mirror::DeviceArena> resident;
-    std::weak_ptr<const static_mirror::DeviceArena> retiring;
     uint64_t retryAt=0;
     std::atomic<bool> drew{false};
     std::atomic<bool> noEligible{false};

@@ -233,7 +233,9 @@ inline Picks selectMany(const NorthlightLocalLights::Light* lights,size_t count,
 // The configured limit remains a hard bound, including during transitions.
 struct SelectionTracker {
     static constexpr float FadeMs=200.f;
-    struct Entry {uint64_t id=0;float gain=0;bool occupied=false;};
+    // An off-screen source keeps its slot (and so its drawn cube) this long: turning the camera back is not a cold start.
+    static constexpr uint32_t HoldMs=3000;
+    struct Entry {uint64_t id=0;float gain=0;bool occupied=false;bool hidden=false;uint32_t hiddenAt=0;};
     struct Slot {int index=-1;float gain=0;};
     std::array<Entry,MaxLights> entries{};
     uint32_t updatedAt=0;bool initialized=false;
@@ -255,7 +257,14 @@ struct SelectionTracker {
             int index=-1;
             for(size_t i=0;lights&&i<count;++i)if(lights[i].sourceId==e.id){index=int(i);break;}
             // Never subtract stale light from a source absent from LocalDirect.
-            if(index<0||!NorthlightLocalLights::valid(lights[index])||!eligible(lights[index])||!visible(lights[index],view)){e={};continue;}
+            if(index<0||!NorthlightLocalLights::valid(lights[index])||!eligible(lights[index])){e={};continue;}
+            // Off screen: its subtraction is scissored away, so hold the slot and gain unchanged until HoldMs or a shortage.
+            if(!visible(lights[index],view)){
+                if(!e.hidden){e.hidden=true;e.hiddenAt=now;}
+                if(now-e.hiddenAt>HoldMs){e={};continue;}
+                out[slot]={index,e.gain};++resident;continue;
+            }
+            e.hidden=false;
             if(picks.count>8)wanted[slot]=std::binary_search(desired.begin(),desired.begin()+picks.count,e.id);
             else for(unsigned i=0;i<picks.count;++i)if(lights[picks.index[i]].sourceId==e.id){wanted[slot]=true;break;}
             e.gain=wanted[slot]?std::min(1.f,e.gain+step):std::max(0.f,e.gain-step);
@@ -265,9 +274,16 @@ struct SelectionTracker {
         // A live limit reduction takes effect immediately; retain desired sources first.
         for(unsigned slot=MaxLights;resident>limit&&slot;){--slot;if(entries[slot].occupied&&!wanted[slot]){
             entries[slot]={};out[slot]={};--resident;}}
-        for(unsigned i=0;i<picks.count&&resident<limit;++i){const int index=picks.index[i];
+        for(unsigned i=0;i<picks.count;++i){const int index=picks.index[i];
             bool retained=false;for(const auto& e:entries)if(e.occupied&&e.id==lights[index].sourceId){retained=true;break;}
             if(retained)continue;
+            if(resident>=limit){   // a visible pick outranks the longest-hidden held source
+                unsigned oldest=MaxLights;
+                for(unsigned slot=0;slot<MaxLights;++slot)if(entries[slot].occupied&&entries[slot].hidden&&
+                    (oldest==MaxLights||now-entries[slot].hiddenAt>now-entries[oldest].hiddenAt))oldest=slot;
+                if(oldest==MaxLights)break;
+                entries[oldest]={};out[oldest]={};--resident;
+            }
             unsigned slot=0;while(entries[slot].occupied)++slot;
             entries[slot]={lights[index].sourceId,step,true};out[slot]={index,step};++resident;
         }

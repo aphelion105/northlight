@@ -4915,6 +4915,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
             if(submits[i].pCommandBuffers[k]==owner)return true;
         return false;
     };
+    hostObserveWorldQueue(dev,queue,hasCommand);
     const auto submit=[&]{
         std::vector<TerrainWeatherAutoState::Reference> activated;
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
@@ -4941,6 +4942,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
             if(submits[i].pCommandBufferInfos[k].commandBuffer==owner)return true;
         return false;
     };
+    hostObserveWorldQueue(dev,queue,hasCommand);
     const auto submit=[&]{
         std::vector<TerrainWeatherAutoState::Reference> activated;
         if(terrainWeatherAuto.load(std::memory_order_relaxed))

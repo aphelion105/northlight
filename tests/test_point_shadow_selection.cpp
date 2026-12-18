@@ -90,6 +90,27 @@ int main(){
         for(unsigned now=356;now<=548;now+=16)slots=tracker.update(&distant,1,camera,16,now,&view,8);
         for(const auto& slot:slots)assert(slot.index<0);
     }
+    {   // Turning the camera away keeps an off-screen lamp's slot, cube and gain for a while: turning back needs no
+        // cold redraw or fade-in, so its shadow does not vanish. A long absence or a slot shortage still frees it.
+        SelectionTracker tracker;Light front=lamp(7,10),behind=lamp(7,-10);
+        std::array<SelectionTracker::Slot,MaxLights> slots{};
+        for(uint32_t now=100;now<=400;now+=16)slots=tracker.update(&front,1,camera,4,now,&view);
+        assert(slots[0].index==0&&slots[0].gain==1);
+        for(uint32_t now=416;now<=1400;now+=16){
+            slots=tracker.update(&behind,1,camera,4,now,&view);
+            assert(slots[0].index==0&&slots[0].gain==1&&tracker.entries[0].id==7);
+        }
+        slots=tracker.update(&front,1,camera,4,1416,&view);
+        assert(slots[0].index==0&&slots[0].gain==1);
+        for(uint32_t now=1432;now<=1432+SelectionTracker::HoldMs;now+=16)slots=tracker.update(&behind,1,camera,4,now,&view);
+        slots=tracker.update(&behind,1,camera,4,1448+SelectionTracker::HoldMs,&view);
+        assert(slots[0].index<0&&!tracker.entries[0].occupied);
+        SelectionTracker full;Light pair[]={lamp(8,10),lamp(9,10)};
+        for(uint32_t now=100;now<=400;now+=16)full.update(pair,1,camera,1,now,&view);
+        pair[0]=lamp(8,-10);
+        slots=full.update(pair,2,camera,1,416,&view);
+        assert(full.entries[0].id==9&&slots[0].index==1);
+    }
     unsigned transitions=0;
     for(unsigned limit:{4u,16u,30u,64u,128u}){
         SelectionTracker tracker;std::vector<Light> lights;

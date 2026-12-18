@@ -98,6 +98,28 @@ int main(){
         nlvk::SunCascadeState unusable;frame(unusable,a,1000);frame(unusable,b,1100,false);
         CHECK(!unusable.fade[0].slot.fading());
     }
+    {   // the client rotates world command buffers, each with its own frame images: a far map image per frame changes every pass
+        // and is never reused, the device's one image is drawn once per FarShadowInterval
+        const int frames[4]={},device=0;
+        auto renders=[&](bool shared){
+            nlvk::SunCascadeState s;const void* kept=nullptr;int count=0;
+            for(unsigned pass=1;pass<=8;++pass){
+                const void* target=shared?static_cast<const void*>(&device):&frames[pass%4];
+                s.passes=pass;auto in=input(1,sun,1,4);in.mapUsable=kept==target;
+                count+=nlvk::beginSunCascade(s,in,pass*16).plan.render;kept=target;
+            }
+            return count;
+        };
+        CHECK(renders(false)==8);
+        CHECK(renders(true)==2);
+        // sharing needs world work seen on exactly one queue: unknown or split queues keep per-frame images
+        nlvk::WorldQueueWatch watch;int a=0,b=0;
+        CHECK(!watch.shared());
+        CHECK(watch.observe(&a)&&watch.shared());
+        CHECK(!watch.observe(&a)&&watch.shared());
+        CHECK(watch.observe(&b)&&!watch.shared());
+        CHECK(!watch.observe(&a)&&!watch.observe(&b)&&!watch.shared());
+    }
     {   // terrain_radius by zone: a zone with 2048 yields that reach, an unknown zone the default, flight reach widens, a refusal drops to base
         NorthlightRegionalShadow::Table table;std::string error;
         std::istringstream ini("[Kalimdor:1519]\nterrain_radius = 2048\n");

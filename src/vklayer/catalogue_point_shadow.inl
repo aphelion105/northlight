@@ -1,7 +1,8 @@
 
-// The static caster mirror of one light, cropped to its range, built on a worker and uploaded when ready (step 13: one cache per cube slot,
-// all over the same `geometry`).
+// The static caster mirror of one light, cropped to its range, built on a worker and uploaded when ready (step 13: one worker per cube slot,
+// all over the same `geometry`). Uploads are kept by lamp in `library`, so a lamp returning in any slot reuses its upload.
 std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::CataloguePointCasters& cache,
+                                                         nlvk::PointCasterLibrary<nlvk::CataloguePointCasters::Key,DeviceArena>& library,
                                                          const std::shared_ptr<nlvk::PointCasterGeometry>& geometry,
                                                          const nlvk::CataloguePointCasters::Key& wanted){
     constexpr uint32_t FaceLimit=16384;
@@ -17,25 +18,33 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
 #endif
     std::lock_guard<std::mutex> guard(hostLock);
     if(cache.resident&&cache.residentKey==wanted)return cache.resident;
+    auto adopt=[&]{
+        auto kept=library.find(wanted);
+        if(kept){cache.residentKey=wanted;cache.resident=std::move(kept);}
+        return cache.resident&&cache.residentKey==wanted;
+    };
+    if(adopt())return cache.resident;
     const uint64_t now=GetTickCount64();
     auto poll=[&]{
         if(!cache.pending.valid()||cache.pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
         std::string reason="cache build failed";
         try {
             auto built=cache.pending.get();
-            if(!(cache.pendingKey==wanted))return;
+            const auto key=cache.pendingKey;
             reason=std::move(built.rejection);
-            if(cache.retiring.expired()&&!built.arena.words.empty()){
+            // A finished build is kept even when this slot moved on: its lamp may come back.
+            if(!built.arena.words.empty()){
                 if(auto uploaded=uploadStaticMirror(dev,built.arena)){
-                    cache.residentKey=wanted;
-                    cache.retiring=cache.resident;
-                    cache.resident=std::move(uploaded);
-                    logf("CATALOGUEPOINTSHADOW caster cache ready map=%s id=%llu triangles=%u bytes=%llu faceRefs=%u",wanted.map.c_str(),
-                         (unsigned long long)wanted.source,built.triangles,(unsigned long long)cache.resident->bytes,cache.resident->faceCount);
+                    logf("CATALOGUEPOINTSHADOW caster cache ready map=%s id=%llu triangles=%u bytes=%llu faceRefs=%u",key.map.c_str(),
+                         (unsigned long long)key.source,built.triangles,(unsigned long long)uploaded->bytes,uploaded->faceCount);
+                    const uint64_t bytes=uploaded->bytes;
+                    library.keep(key,std::move(uploaded),bytes);
+                    adopt();
                     return;
                 }
                 reason="caster upload failed";
             }
+            if(!(key==wanted))return;
         }catch(const std::exception&){}
         if(!(cache.rejectedKey==wanted))
             logf("CATALOGUEPOINTSHADOW caster cache rejected map=%s id=%llu reason=%s",wanted.map.c_str(),
@@ -45,7 +54,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
     };
     poll();
     if(cache.resident&&cache.residentKey==wanted)return cache.resident;
-    if(!cache.pending.valid()&&cache.retiring.expired()&&(!(cache.rejectedKey==wanted)||now>=cache.retryAt)){
+    if(!cache.pending.valid()&&(!(cache.rejectedKey==wanted)||now>=cache.retryAt)){
         try {
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
             const Location here{wanted.map,{wanted.pose[0],wanted.pose[1],wanted.pose[2]}};

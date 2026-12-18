@@ -316,6 +316,14 @@ const HostTarget* hostTarget(Device* dev,HostFrame& f,const char* name,uint32_t 
     return &t;
 }
 
+// A target of the device rather than one frame, made on first use; null when it cannot be made. Under hostLock.
+// `created`: the image is new and holds nothing yet.
+const HostTarget* hostDeviceTarget(Device* dev,HostTarget& t,uint32_t w,uint32_t h,VkFormat format,bool* created=nullptr){
+    if(t.view)return t.w==w&&t.h==h&&t.format==format?&t:nullptr;
+    if(hostImage(dev,w,h,format,t)){if(created)*created=true;return &t;}
+    hostFreeImage(dev,t);return nullptr;
+}
+
 // A framebuffer of the frame over views, made on first use. Under hostLock.
 VkFramebuffer hostFramebuffer(Device* dev,HostFrame& f,VkRenderPass pass,std::initializer_list<VkImageView> views,uint32_t w,uint32_t h){
     for(const auto& e:f.framebuffers)if(e.pass==pass&&e.views.size()==views.size()&&std::equal(views.begin(),views.end(),e.views.begin()))return e.fb;
@@ -843,6 +851,22 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.depthStencil)dev->DestroyImageView(dev->handle,f.depthStencil,nullptr);
     f=HostFrame{};
 }
+// At submit: the queue of any world pass in it. The first queue enables the shared far sun maps, a second ends them.
+template<class HasCommand> void hostObserveWorldQueue(Device* dev,VkQueue queue,const HasCommand& hasCommand){
+    std::lock_guard<std::mutex> g(hostLock);
+    auto& watch=dev->host.worldQueues;
+    if(watch.split||watch.queue==queue)return;
+    for(const auto& [key,frame]:dev->host.frames){
+        if(!key.owner||!hasCommand(key.owner))continue;
+        const auto first=watch.queue;
+        if(watch.observe(queue)){
+            if(first)logf("EFFECTHOST world passes reached a second queue=%llx (first %llx): far sun maps are per frame from now",hid(queue),hid(first));
+            else logf("EFFECTHOST world passes submitted on queue=%llx: far sun maps shared",hid(queue));
+        }
+        return;
+    }
+}
+
 // Frees the frames made over one application resource.
 unsigned hostForget(Device* dev,VkImageView view,VkImage image,VkCommandBuffer owner=VK_NULL_HANDLE){
     std::lock_guard<std::mutex> g(hostLock);
@@ -900,6 +924,8 @@ void hostDeviceGone(Device* dev){
     hostLogTiming(dev,"device destroyed");
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
     for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
+    for(auto& image:host.sunFar)hostFreeImage(dev,image);
+    for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);
     host.lightHistory.retired.clear();
@@ -907,7 +933,8 @@ void hostDeviceGone(Device* dev){
     probeGiFree(dev);
     {
         auto& cubes=dev->pointCubes;
-        for(auto& slot:cubes.perSlot){slot.casters.pending={};slot.casters.resident.reset();slot.casters.retiring.reset();}
+        for(auto& slot:cubes.perSlot){slot.casters.pending={};slot.casters.resident.reset();}
+        cubes.library.clear();
         const VkDevice vk=dev->handle;
         for(auto framebuffer:cubes.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
         for(auto view:cubes.faceViews)if(view)dev->DestroyImageView(vk,view,nullptr);
