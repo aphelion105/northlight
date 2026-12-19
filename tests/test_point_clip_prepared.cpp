@@ -26,6 +26,21 @@ static bool shaderInside(const float* p,unsigned f,float range){
     const float depth=.1f*(range-z)/(range-.1f);
     return depth>=0&&depth<=z&&std::abs(p[(f/2+1)%3])<=z&&std::abs(p[(f/2+2)%3])<=z;
 }
+// Independent dense reference for the cube bases, depth and texel offset.
+static void denseProjection(const float* p,float nearZ,float farZ,unsigned face,float* out,unsigned resolution){
+    static const float forward[6][3]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    static const float right[6][3]={{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}};
+    static const float up[6][3]={{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}};
+    const float a=farZ/(farZ-nearZ),b=-nearZ*a,h=1.f/resolution;
+    for(int i=0;i<16;++i)out[i]=0;
+    for(int i=0;i<3;++i){
+        out[i*4]=right[face][i]-h*forward[face][i];
+        out[i*4+1]=up[face][i]+h*forward[face][i];
+        out[i*4+2]=a*forward[face][i];out[i*4+3]=forward[face][i];
+        for(int j=0;j<4;++j)out[12+j]-=p[i]*out[i*4+j];
+    }
+    out[14]+=b;
+}
 static void centeredProjections(){
     std::mt19937 rng(37503);
     std::uniform_real_distribution<float> unit(-1.f,1.f);
@@ -33,13 +48,18 @@ static void centeredProjections(){
     assert(!centeredCube(nullptr,.1f,32,128,CenteredProjection::Forward,forward));
     for(unsigned n=0;n<128;++n){
         float p[3]={90.f*unit(rng),90.f*unit(rng),90.f*unit(rng)};
+        if(n<8)for(unsigned k=0;k<3;++k)p[k]=(n&(1u<<k))?-0.f:0.f;
         const float range=.2f+56.f*std::abs(unit(rng));
         assert(centeredCube(p,.1f,range,256,CenteredProjection::Forward,forward));
         assert(centeredCube(p,.1f,range,128,CenteredProjection::InvertedYReverseZ,reverse));
         FaceClip prepared(forward),linked(reverse);
         for(unsigned f=0;f<6;++f){
-            float old[16];
-            assert(faceMatrix(p,.1f,range,f,old,256));
+            float old[16],actual[16];
+            for(unsigned size:{127u,128u,256u}){
+                denseProjection(p,.1f,range,f,old,size);
+                assert(faceMatrix(p,.1f,range,f,actual,size));
+                assert(!std::memcmp(old,actual,sizeof old));
+            }
             for(unsigned r=0;r<4;++r){old[4*r]+=old[4*r+3]/256;old[4*r+1]-=old[4*r+3]/256;}
             assert(!std::memcmp(old,forward[f],sizeof old));
         }
@@ -144,7 +164,31 @@ static void blockLists(){
     blocks.build(2,[&](uint32_t i){return vertices[i];});
     assert(!blocks.select(count,clip,0,runs,used)&&!used);
 }
+template<class Tag> static void tagSearch(){
+    // Exercise every tail and both dword halves of each unaligned block.
+    // Recycled identities can reject an early candidate with the same tag.
+    const Tag wanted=Tag(0xf0123456abcd4321ULL);
+    for(size_t n=0;n<=161;++n){
+        std::vector<Tag> tags(n+1,wanted);
+        for(size_t i=0;i<n;++i){
+            if(i%3==0)tags[i+1]^=1;
+            if(i%3==1)tags[i+1]^=Tag(1)<<(sizeof(Tag)*8-1);
+        }
+        for(size_t minimum=0;minimum<=n;++minimum){
+            size_t next=0;
+            const auto advance=[&]{while(next<n&&tags[next+1]!=wanted)++next;};
+            advance();
+            const auto result=findTagged(tags.data()+1,n,wanted,[&](size_t i){
+                assert(i==next);
+                if(i>=minimum)return true;
+                ++next;advance();return false;
+            });
+            assert(result==next);
+        }
+    }
+}
 int main(int argc,char** argv){
+    tagSearch<std::uint32_t>();tagSearch<std::uint64_t>();
     {
         RecentSlots<3> memo;
         assert(memo.insert(5,1)==0&&memo.insert(5,1)==1&&memo.insert(7,1)==2);

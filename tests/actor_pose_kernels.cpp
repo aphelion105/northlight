@@ -30,6 +30,29 @@ template<bool Strict>static void compare(const Program& p,const Old::Program& ol
     if(alias){Four inA[16],inB[16];std::memcpy(inA,input,sizeof inA);std::memcpy(inB,input,sizeof inB);
         const bool left=Old::evaluateFast<Strict>(old,inA,bank,inA[0]),right=evaluateFast<Strict>(p,inB,bank,inB[0]);assert(left==right&&!std::memcmp(inA,inB,sizeof inA));++aliasChecks;}
 }
+static void cachedPositionRows(Program p){
+    assert(p.kernel.singleSkin());
+    NorthlightDrawSnapshot::Mesh mesh;mesh.vertexCount=3;
+    auto& stream=mesh.streams[0];stream.stride=20;stream.bytes.resize(60);
+    D3DVERTEXELEMENT9 elements[]={{0,0,D3DDECLTYPE_FLOAT3,0,0,0},{0,16,D3DDECLTYPE_UBYTE4,0,2,0},D3DDECL_END()};
+    float bank[1024]={};bank[0]=3;bank[1]=1;
+    auto check=[&](unsigned first,unsigned end){
+        const auto rows=worldPositionRows(p,mesh,elements,std::size(elements),bank);
+        assert(rows.first==first&&rows.end==end);
+    };
+    p.definitions={{0,{3,1,0,0}}};
+    check(31,34);
+    stream.bytes[16]=4;stream.bytes[36]=1;stream.bytes[56]=7;stream.bytes[57]=255;
+    check(34,55); // Last vertex is included, second lane is not.
+    stream.bytes[56]=74;check(34,256);
+    stream.bytes[56]=75;check(0,256);
+    stream.bytes[56]=7;
+    p.definitions.clear();check(0,55);
+    bank[0]=2;check(0,256);bank[0]=3;
+    elements[1].Type=D3DDECLTYPE_UBYTE4N;check(0,256);
+    elements[1].Type=D3DDECLTYPE_UBYTE4;
+    stream.bytes.pop_back();check(0,256);
+}
 static void batchBounds(const Program& p){
     if(!p.kernel.singleSkin())return;const auto old=legacy(p);
     for(unsigned type=0;type<=16;++type)for(unsigned indices=0;indices<=16;++indices)for(unsigned phase=0;phase<2;++phase){
@@ -91,6 +114,7 @@ int main(int argc,char** argv){
     assert(argc>=2);const bool bench=argc>2;std::vector<std::pair<const char*,Program>> targets;
     auto fixture=[&](const auto& words,const char* name,bool expected){Program p;assert(compile(words,std::size(words),p));assert(bool(p.kernel.singleSkin()||p.kernel.commutedSkin())==expected);sample(p,4096);batchBounds(p);if(expected)mutations(p);targets.push_back({name,std::move(p)});};
     fixture(ClientShaders::OneBoneVs3,"single-sm3-w-first",true);fixture(ClientShaders::OneBoneVs3WLast,"single-sm3-w-last",true);fixture(ClientShaders::OneBoneVs3WMid,"single-sm3-w-mid",true);fixture(ClientShaders::OneBoneVs2,"single-sm2",true);fixture(ClientShaders::NoBoneVs3,"rigid-control",false);
+    cachedPositionRows(targets.front().second);
     // VS1 retains its distinct floor addressing. Current-pose definitions may override any palette row.
     for(unsigned w=0;w<4;++w){
         Program rigid;rigid.major=w<2?2:3;rigid.inputs.push_back({0,0,0});rigid.definitions.push_back({0,{1,2,0,0}});

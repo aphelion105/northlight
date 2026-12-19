@@ -75,17 +75,27 @@ inline bool faceMatrix(const float* p,float nearZ,float farZ,unsigned face,float
     for(int i=0;i<3;++i)if(!std::isfinite(p[i]))return false;
     // D3DCUBEMAP_FACE_POSITIVE_X,...,NEGATIVE_Z. World can be Z up;
     // the cube convention is independent of the world's up direction.
-    static const float forward[6][3]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
-    static const float right[6][3]={{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}};
-    static const float up[6][3]={{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}};
+    // Two signed lateral axes and a single perspective row. Only the
+    // forward coordinate contributes to the depth and half-texel shift.
+    struct Basis {unsigned right,up;float rightSign,upSign;};
+    static constexpr Basis axes[6]={{2,1,-1,1},{2,1,1,1},{0,2,1,-1},{0,2,1,1},{0,1,1,1},{0,1,-1,1}};
+    const auto& basis=axes[face];
+    const unsigned axis=face/2;
+    const float sign=(face&1)?-1.f:1.f;
     const float a=farZ/(farZ-nearZ),b=-nearZ*a,h=1.f/resolution;
-    for(int i=0;i<16;++i)out[i]=0;
-    for(int i=0;i<3;++i){
-        out[i*4]=right[face][i]-h*forward[face][i];
-        out[i*4+1]=up[face][i]+h*forward[face][i];
-        out[i*4+2]=a*forward[face][i];out[i*4+3]=forward[face][i];
-        for(int j=0;j<4;++j)out[12+j]-=p[i]*out[i*4+j];
-    }
+    std::fill_n(out,16,0.f);
+    out[4*basis.right]=basis.rightSign;
+    out[4*basis.up+1]=basis.upSign;
+    out[4*axis]=-h*sign;
+    out[4*axis+1]=h*sign;
+    out[4*axis+2]=a*sign;
+    out[4*axis+3]=sign;
+    // Subtract from +0 as in the dense translation, including signed zeros.
+    const float t=p[axis]*sign;
+    out[12]=(0.f-p[basis.right]*basis.rightSign)+t*h;
+    out[13]=(0.f-p[basis.up]*basis.upSign)-t*h;
+    out[14]=0.f-t*a;
+    out[15]=0.f-t;
     out[14]+=b;return true;
 }
 // Centred cube renderers share the face bases. Undo the D3D9 texel
