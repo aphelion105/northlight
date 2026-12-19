@@ -4,6 +4,11 @@
 #define float2 vec2
 #define float4 vec4
 #endif
+// Clamp integer texel indices before converting to cube directions or
+// adding an atlas origin. Both endpoints may land on the same border texel.
+float4 pointShadowClamp(float4 pixel,float last) {
+    return clamp(pixel,0.0,last);
+}
 float4 pointShadowWeights(float2 blend,float cornerShare) {
     float4 w=float4(1.0-blend,blend);
     return w.xzxz*w.yyww+cornerShare;
