@@ -282,9 +282,15 @@ public:
     }
     unsigned mask(const float* lo,const float* hi,bool valid,unsigned requested=63)const{
         requested&=63;if(!requested)return 0;
-        double extent[3];
-        if(!valid||!detail::bounds(lo,hi,extent))return requested;
-        if(sphereValid&&outsideSphere(lo,hi))return 0;
+        double extent[3];if(!valid)return requested;
+        // For direct sphere queries, reject distant casters before computing extents.
+        if(sphereValid){if(!lo||!hi)return requested;double distance=0;
+            for(unsigned axis=0;axis<3;++axis){
+                if(!std::isfinite(lo[axis])||!std::isfinite(hi[axis])||lo[axis]>hi[axis])return requested;
+                const double delta=std::max({double(lo[axis])-sphere[axis],sphere[axis]-hi[axis],0.});distance+=delta*delta;}
+            if(distance>sphere[3])return 0;
+            for(unsigned axis=0;axis<3;++axis)extent[axis]=std::max(std::fabs(double(lo[axis])),std::fabs(double(hi[axis])));
+        }else if(!detail::bounds(lo,hi,extent))return requested;
         const double maxExtent=std::max({1.,extent[0],extent[1],extent[2]});
         const float corners[]={lo[0],lo[1],lo[2],hi[0],hi[1],hi[2]};
         return planeMask(corners,extent,maxExtent,requested);
