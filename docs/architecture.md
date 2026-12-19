@@ -960,6 +960,20 @@ charges retained float storage against its byte limit and releases it under
 pressure. [Constant capture](../src/replay/replay_capture_constants.h) ·
 [Replay owner](../src/world/world_renderer.h)
 
+[Emitter ownership](../src/lights/point_shadow_ownership.h) indexes nonzero
+source IDs for D3D9 batches, D3D11 placement and material pairs, and Vulkan
+layer materials. Only the owner can omit its own tagged geometry. D3D9 replay
+and source-linked Vulkan use the same interval subtraction for triangle or
+vertex ranges. Culling and GPU submission stay with the host.
+
+For live models, [native fixture matching](../src/lights/native_fixture_shadow.h)
+indexes triangles by minimum local X before testing vertex permutations and
+the current rigid transform. Shared immutable meshes have separate caches
+for prepared matches and rejected geometry. A rejected mesh retains only
+weak identities and layout metadata. A pose failure never becomes a local
+geometry rejection. Compare `nativeChecks`, `nativeRejectedHits` and
+`nativeMs` on the same view in `POINT_SHELL`.
+
 D3D9 point shadows reuse exact placed-lamp matches across frames. A compact
 mesh and shell tag filters lookups. A hit still requires live identities,
 the same program, vertex layout, topology, relevant constants and camera

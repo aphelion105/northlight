@@ -3,6 +3,7 @@
     struct PointLampReplay {
         Batch placed;
         const NorthlightEquipmentLights::Tracker::Entry* native=nullptr;
+        std::unique_ptr<NorthlightNativeFixtureShadow::ShellIndex> nativeIndex;
     };
     NorthlightWmoLampShadow::SourceIndex pointLampSources;
     struct PlacedLampMemo {
@@ -70,18 +71,17 @@
         placedLampNext=0;placedShellSlots.clear();
     }
     struct NativeShellMemo {
-        std::weak_ptr<const NorthlightDrawSnapshot::Mesh> mesh;
-        std::weak_ptr<const NorthlightNativeFixtures::Catalog> catalog;
-        std::shared_ptr<const NorthlightActorDeformation::Program> program;
         std::array<float,1024> constants{};std::array<float,16> inverse{};
-        std::array<float,3> point{};std::uint64_t declaration=0;unsigned tag=0,source=0;
+        std::array<float,3> point{};
         NorthlightNativeFixtureShadow::Prepared prepared;
         NorthlightDrawSnapshot::Mesh ownedMesh;
         Batch::LampTriangles local,worldTriangles;
         std::vector<NorthlightActorDeformation::Position> world;
         bool matched=false;PointReplayRuns runs;
     };
-    std::array<NativeShellMemo,32> nativeShellMemo;unsigned nativeShellNext=0;
+    using NativeShellCache=NorthlightNativeFixtureShadow::Cache<NorthlightDrawSnapshot::Mesh,
+        NorthlightNativeFixtures::Catalog,NorthlightActorDeformation::Program,NativeShellMemo>;
+    NativeShellCache nativeShells;
     using PointPositions=std::vector<NorthlightActorDeformation::Position>;
     static bool pointLocalPositions(const Replay& p,const D3DVERTEXELEMENT9* elements,UINT elementCount,PointPositions& raw){
         const D3DVERTEXELEMENT9* position=nullptr;
@@ -104,8 +104,9 @@
         }
         return true;
     }
-    bool pointOwnNativeShell(const Replay& p,const NorthlightLocalLights::Light& light,PointReplayRuns& remaining,const NorthlightEquipmentLights::Tracker::Entry* entry){
-        if(!entry||!nativeFixtures||entry->fixtureTag>nativeFixtures->records.size()||(p.cutoff>=0&&p.cutoff!=.5f)||!p.count||p.count>4096||
+    bool pointOwnNativeShell(const Replay& p,const NorthlightLocalLights::Light& light,PointReplayRuns& remaining,PointLampReplay& lamp){
+        const auto* entry=lamp.native;
+        if(!entry||!nativeFixtures||!entry->fixtureTag||entry->fixtureTag>nativeFixtures->records.size()||(p.cutoff>=0&&p.cutoff!=.5f)||p.count<4||p.count>4096||
            p.mesh().vertexCount>12288||p.count!=p.mesh().primitiveCount||(p.type!=D3DPT_TRIANGLELIST&&p.type!=D3DPT_TRIANGLESTRIP))return false;
         if(!p.pointBounds.valid||!nativeFixtures->records[entry->fixtureTag-1].shellCount)return false;
         for(unsigned k=0;k<3;++k)
@@ -117,26 +118,31 @@
         if(program==actorPrograms.end()||!program->second||!declarationCache.get(p.decl,elements,elementCount))return false;
         const auto declaration=NorthlightNativeFixtures::hash(elements,elementCount*sizeof(*elements));
         const auto source=unsigned((entry->nativeId-1)&63);
-        NativeShellMemo transient,*memo=nullptr;
-        if(p.shared)for(auto& cached:nativeShellMemo)if(cached.catalog.lock()==nativeFixtures&&cached.tag==entry->fixtureTag&&cached.source==source&&cached.program==program->second&&cached.declaration==declaration&&cached.mesh.lock()==p.shared){memo=&cached;break;}
-        if(memo){if(!memo->prepared.valid())return false;
+        const NativeShellCache::Input input{p.shared,nativeFixtures,program->second,declaration,entry->fixtureTag,source,p.type==D3DPT_TRIANGLESTRIP};
+        const auto cached=nativeShells.find(input);
+        if(cached.rejected){++pointCold.nativeRejectedHits;return false;}
+        auto* memo=cached.data;
+        NativeShellMemo transient;
+        if(memo){
             if(!std::memcmp(memo->constants.data(),p.constants,sizeof memo->constants)&&!std::memcmp(memo->inverse.data(),context.inverseView,sizeof memo->inverse)&&!std::memcmp(memo->point.data(),entry->source.position,sizeof memo->point)){
                 remaining=memo->runs;return memo->matched;}}
         else{
-        memo=p.shared?&nativeShellMemo[nativeShellNext++%nativeShellMemo.size()]:&transient;*memo=NativeShellMemo{};
-        memo->mesh=p.shared;memo->catalog=nativeFixtures;memo->program=program->second;memo->declaration=declaration;memo->tag=entry->fixtureTag;memo->source=source;
-        const auto& record=nativeFixtures->records[entry->fixtureTag-1];
-        const NorthlightNativeFixtures::ShellView shell{nativeFixtures->shells.data()+record.shellFirst,record.shellCount};
-        std::vector<NorthlightActorDeformation::Position> raw;
-        if(!pointLocalPositions(p,elements,elementCount,raw))return false;
-        if(!StaticShadowDedup::makeTriangles(raw,p.mesh().indices,p.mesh().indexed,p.count,p.type==D3DPT_TRIANGLESTRIP,memo->local,4096))return false;
-        memo->prepared=NorthlightNativeFixtureShadow::prepare(shell,source,memo->local);if(!memo->prepared.valid())return false;
-        const auto& excluded=memo->prepared.excluded;
-        for(UINT first=0;first<excluded.size();){if(excluded[first]){++first;continue;}UINT end=first+1;while(end<excluded.size()&&!excluded[end])++end;memo->runs.push_back({first,end-first});first=end;}
-        NorthlightActorDeformation::Binding bindings[16];std::size_t bindingCount=0;unsigned provided=0,streams=0;
-        if(!NorthlightActorDeformation::transientBindings(*program->second,p.mesh(),elements,elementCount,bindings,bindingCount,provided)){memo->prepared={};return false;}
-        for(std::size_t i=0;i<bindingCount;++i)streams|=1u<<bindings[i].element.Stream;
-        if(!NorthlightNativeFixtureShadow::compact(p.mesh(),p.type==D3DPT_TRIANGLESTRIP,streams,memo->prepared,memo->local,memo->ownedMesh)){memo->prepared={};return false;}
+            memo=&transient;
+            const auto reject=[&](){nativeShells.reject(input);return false;};
+            const auto& record=nativeFixtures->records[entry->fixtureTag-1];
+            const NorthlightNativeFixtures::ShellView shell{nativeFixtures->shells.data()+record.shellFirst,record.shellCount};
+            if(!lamp.nativeIndex)lamp.nativeIndex=std::make_unique<NorthlightNativeFixtureShadow::ShellIndex>(NorthlightNativeFixtureShadow::indexShells(shell,source));
+            std::vector<NorthlightActorDeformation::Position> raw;
+            if(!pointLocalPositions(p,elements,elementCount,raw))return false;
+            if(!lamp.nativeIndex->possible(raw))return reject();
+            if(!StaticShadowDedup::makeTriangles(raw,p.mesh().indices,p.mesh().indexed,p.count,input.strip,memo->local,4096))return false;
+            memo->prepared=NorthlightNativeFixtureShadow::prepare(shell,*lamp.nativeIndex,memo->local);if(!memo->prepared.valid())return reject();
+            NorthlightPointShadow::casterRuns(memo->prepared.excluded,memo->runs);
+            NorthlightActorDeformation::Binding bindings[16];std::size_t bindingCount=0;unsigned provided=0,streams=0;
+            if(!NorthlightActorDeformation::transientBindings(*program->second,p.mesh(),elements,elementCount,bindings,bindingCount,provided))return false;
+            for(std::size_t i=0;i<bindingCount;++i)streams|=1u<<bindings[i].element.Stream;
+            if(!NorthlightNativeFixtureShadow::compact(p.mesh(),input.strip,streams,memo->prepared,memo->local,memo->ownedMesh))return false;
+            memo=nativeShells.publish(input,transient);
         }
         // Membership survives camera/pose changes. Only the current rigid fit,
         // source anchor and all owned vertices are checked again, in linear work.
@@ -248,12 +254,7 @@
         }else{
             const auto excluded=NorthlightWmoLampShadow::matching(*shell.lampTriangles,geometry.triangles,!key.attached);
             matched=std::any_of(excluded.begin(),excluded.end(),[](bool hit){return hit;});
-            if(matched){
-                remaining.clear();
-                for(UINT first=0;first<excluded.size();){if(excluded[first]){++first;continue;}
-                    UINT end=first+1;while(end<excluded.size()&&!excluded[end])++end;
-                    remaining.push_back({first,end-first});first=end;}
-            }
+            if(matched)NorthlightPointShadow::casterRuns(excluded,remaining);
         }
         if(key.cache)try {
             auto runs=matched?remaining:PointReplayRuns{};
@@ -338,10 +339,10 @@
         }catch(const std::bad_alloc&){} // The merged shell remains valid for this refresh.
         return lamp;
     }
-    bool pointKeepLampReplay(size_t index,const NorthlightLocalLights::Light& light,const PointLampReplay& lamp,PointLampSplits& splits,PointWorldTriangles* world){
+    bool pointKeepLampReplay(size_t index,const NorthlightLocalLights::Light& light,PointLampReplay& lamp,PointLampSplits& splits,PointWorldTriangles* world){
         PointReplayRuns remaining;
         if(!(lamp.placed.lampTriangles&&pointOwnShell(*replays[index],lamp.placed,remaining,world,index))&&
-           !(lamp.native&&pointOwnNativeShell(*replays[index],light,remaining,lamp.native)))return true;
+           !(lamp.native&&pointOwnNativeShell(*replays[index],light,remaining,lamp)))return true;
         if(remaining.empty())return false;
         splits.emplace(index,std::move(remaining));
         return true;

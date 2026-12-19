@@ -37,15 +37,13 @@ public:
         output.reserve(used+ranges.size());
         auto r=ranges.begin();
         for(uint32_t i=0;i<used;++i){
-            auto first=input[i].first;
-            const auto end=first+input[i].count;
-            while(r!=ranges.end()&&r->first<end){
-                if(r->first>first)output.push_back({first,r->first-first});
-                first=std::max(first,r->first+r->count);
-                if(first>=end)break;
+            CasterRun run{input[i].first,input[i].first+input[i].count};
+            while(r!=ranges.end()&&r->first<run.end){
+                run.exclude(r->first,r->first+r->count,output);
+                if(run.first>=run.end)break;
                 ++r;
             }
-            if(first<end)output.push_back({first,end-first});
+            run.finish(output);
         }
         return true;
     }

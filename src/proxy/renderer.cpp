@@ -29,6 +29,8 @@
 #include "native_local_light_probe.h"
 #include "async_memory_diagnostics.h"
 #include "geometry_memory.h"
+#include "capture_readback_budget.h"
+#include "process_memory_windows.h"
 #include "mirror_guarded_device.h"
 #include "mirror_resources.h"
 #include "tracked_buffers.h"
@@ -1387,7 +1389,11 @@ private:
     }
     void captureEffectDiagnostics(){
         using namespace NorthlightDiagnosticCapture;
-        const unsigned scopes=take(EffectScopes);const bool fallback=world&&world->needsDiagnosticFallback();
+        unsigned scopes=take(EffectScopes);const bool fallback=world&&world->needsDiagnosticFallback();
+        if((scopes&World)&&world&&world->captureLimitedDiagnostic(frame,width,height,diagnosticWorld)){
+            gpuDiagnosticFrame=true;
+            scopes&=~World;
+        }
         if(!scopes&&!fallback)return;
         ExtensionDevice::RawScope raw(*ext);
         UINT w=std::max(1u,width),h=std::max(1u,height);
@@ -5120,9 +5126,11 @@ public:
         if(k12&&!key12){
             if(alt){
                 const char* reason=worldDebug?"debug-view":!world?"renderer-unavailable":nullptr;
-                const bool accepted=!reason&&world->requestNormalGpuDiagnosticCapture();
+                const bool limited=!reason&&world->captureLimitedDiagnostic(frame,width,height,diagnosticWorld);
+                if(limited)gpuDiagnosticFrame=true;
+                const bool accepted=!reason&&!limited&&world->requestNormalGpuDiagnosticCapture();
                 if(accepted)NorthlightDiagnosticCapture::request(NorthlightDiagnosticCapture::Weather);
-                logf("WORLD normal GPU capture request rendererFrame=%u accepted=%u reason=%s",frame,unsigned(accepted),reason?reason:accepted?"queued":"budget-or-pending");
+                logf("WORLD normal GPU capture request rendererFrame=%u accepted=%u reason=%s",frame,unsigned(accepted),reason?reason:limited?"address-space":accepted?"queued":"budget-or-pending");
             }else{
                 worldDebug=NorthlightEffectSwitches::nextWorldView(worldDebug);
                 logf("World debug %d (%s) tick=%lu",worldDebug,NorthlightEffectSwitches::worldViewName(worldDebug),(unsigned long)GetTickCount());
@@ -6140,6 +6148,13 @@ public:
             options.packetGate=target->nativeGate();
 #ifndef _WIN64
         options.quadUploads=options.creatorLifecycle&&!useWineVirtualMemoryBias();
+        if(NorthlightBackend::isPackagedDxvk(selectedBackend))options.allowSurfaceLock=[](std::uint64_t bytes){
+            if(NorthlightMemoryAdmission::canReserve(NorthlightReadbackBudget::surfaceLockBytes(bytes)))return true;
+            static std::atomic<unsigned> warnings{0};
+            if(warnings.fetch_add(1,std::memory_order_relaxed)<4)
+                logf("CSTREAM surface lock refused bytes=%llu reason=fragmented-address-space",(unsigned long long)bytes);
+            return false;
+        };
         // This is a one-time spare allocation, never a probe in the draw loop.
         // Leave the x86 process reserve plus space for driver-side staging.
         options.canReserveVertex=[](UINT bytes){

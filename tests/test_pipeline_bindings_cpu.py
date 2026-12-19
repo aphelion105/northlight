@@ -15,6 +15,7 @@ checks=types.ModuleType('command_stream_generators');checks.__file__=str(source)
 exec(compile(tree,str(source),'exec'),checks.__dict__)
 (out/'d3d9_stub.h').write_text('#ifndef FALSE\n#define FALSE 0\n#endif\n'+checks.stub(),encoding='utf-8')
 (out/'cs_generated.inc').write_text(checks.generated_cpp(),encoding='utf-8')
+checks.write_native_shadow_stub(out)
 # A frozen source tree can use the identical harness and compiler for an A/B run.
 baseline=os.environ.get('NORTHLIGHT_PIPELINE_BASELINE')
 roots=[('current',fp.REPO)]+([('baseline',Path(baseline))] if baseline else [])

@@ -12,6 +12,7 @@
 #include <queue>
 #include <functional>
 #include <memory>
+#include "utf8_path.h" // The Windows filesystem path still has a wide c_str().
 #undef _WIN32
 #endif
 #define main commandStreamChecks

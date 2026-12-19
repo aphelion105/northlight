@@ -28,7 +28,7 @@ int main(int argc,char** argv){
     const auto blobs=root/"compact"/NorthlightDiagnosticFiles::BlobDirectory;
     assert(std::distance(std::filesystem::directory_iterator(blobs),std::filesystem::directory_iterator{})==5);
     // A failed write cannot publish a reference to a truncated or absent blob.
-    const unsigned char value=42;NorthlightBackendLoader::Sha256 hash;hash.update(&value,1);
+    const unsigned char value=42;NorthlightDigest::Sha256 hash;hash.update(&value,1);
     const auto digest=hash.hex();const auto bad=blobs/digest;std::ofstream(bad,std::ios::binary).put('a').put('b');
     assert(!NorthlightDiagnosticFiles::bytes(NorthlightFiles::pathUtf8(root/"compact"/"corrupt.bin"),&value,1));
     assert(!std::filesystem::exists(root/"compact"/"corrupt.bin"));std::filesystem::remove(bad);

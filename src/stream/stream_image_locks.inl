@@ -310,7 +310,18 @@ inline HRESULT lockImage(ProxyBase& self,ProxyBase& root,SubRes& sub,UINT route,
     countPass(self,why);
     if(tm)core.texDiag.passSync(hit);
     HRESULT hr=D3DERR_INVALIDCALL;
-    const bool ran=runTask(*self.core,[&](StreamCore&){if(self.inner&&!self.dead.load())hr=callLock(route,self.inner,level,face,lr,lb,rect,box,flags);},Cmd::SyncLock);
+    const bool ran=runTask(*self.core,[&](StreamCore& stream){
+        if(!self.inner||self.dead.load())return;
+        // DXVK can map the entire surface even for a subrectangle. Check on
+        // the replay thread after earlier commands (including captures) drain.
+        if(route==RouteSurface&&fi.ok&&stream.allowSurfaceLock){
+            const auto bytes=((std::uint64_t(lw)+fi.bw-1)/fi.bw)*((lh+fi.bh-1)/fi.bh)*fi.bytes;
+            if(bytes>kMaxStagedImage&&!stream.allowSurfaceLock(bytes)){
+                *lr={};hr=E_OUTOFMEMORY;return;
+            }
+        }
+        hr=callLock(route,self.inner,level,face,lr,lb,rect,box,flags);
+    },Cmd::SyncLock);
     if(!ran)return D3DERR_INVALIDCALL;
     if(SUCCEEDED(hr)){sub.mode=SubRes::Pass;sub.flags=flags;}
     return hr;

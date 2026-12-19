@@ -11,6 +11,7 @@ clear=r[r.index('    void clearFrame()'):r.index('    void captureEffectDiagnost
 assert 'diagnosticAoRaw=diagnosticAo=diagnosticWorld=false;' in clear
 capture=r[r.index('    void captureEffectDiagnostics()'):r.index('    void releaseResources(')]
 assert capture.index('if(!scopes&&!fallback)return;')<capture.index('ExtensionDevice::RawScope')
+assert capture.index('captureLimitedDiagnostic(')<capture.index('scopes&=~World;')<capture.index('ExtensionDevice::RawScope')
 assert 'renderEffects(' not in capture and 'finishCaptures(' not in capture
 assert 'diagnosticAoRaw' in capture and 'diagnosticAo' in capture and 'capturedThisFrame()' in capture
 scene=capture[capture.index('if(scopes&(World|Materials|Fog))'):capture.index('if((scopes&Fog)')]
@@ -23,6 +24,7 @@ assert 'if(!diagnosticFrame&&frameIntervalsEnabled()' in finish
 assert 'focus&&!diagnosticFrame,sample' in finish
 hotkey=r[r.index('bool k12='):r.index('key12=k12;')]
 assert 'effects-off' not in hotkey and 'requestNormalGpuDiagnosticCapture()' in hotkey
+assert hotkey.index('captureLimitedDiagnostic(')<hotkey.index('!limited&&world->requestNormalGpuDiagnosticCapture()')<hotkey.index('if(accepted)NorthlightDiagnosticCapture::request')
 products=w[w.index('    void captureProducts('):w.index('    bool captureSkippedDiagnostic(')]
 assert 'current&&composited&&lastRenderDebug==0' in products
 assert 'shadowCurrent' in products and 'ready&&effects.fog&&(menuDomain||regionalFog.field())' in products

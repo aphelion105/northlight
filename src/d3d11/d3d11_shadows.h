@@ -201,6 +201,7 @@ class StaticShadows {
                     ID3D11PixelShader *alphaShader,ID3D11PixelShader *solidShader,
                     const std::vector<uint8_t> *masks=nullptr,unsigned face=0,uint64_t source=0) {
         UINT stride=sizeof(StaticShadow::Vertex),offset=0;
+        const auto owners=snapshot.lampOwners.find(source);
         unsigned submitted=0;
         for (const auto &group:snapshot.placementGroups) {
             const auto &model=*snapshot.models.at(group.first);
@@ -217,10 +218,8 @@ class StaticShadows {
                 for (int j=0;j<3;++j) std::memcpy(values[4+j],placement.matrix+3*j,12);
                 values[4][3]=placement.translation.x; values[5][3]=placement.translation.y; values[6][3]=placement.translation.z;
                 ctx->UpdateSubresource(transform.Get(),0,nullptr,values,0,0);
-                const auto owners=source?snapshot.lampOwners.find(index):snapshot.lampOwners.end();
                 for (const auto &batch:model.batches) {
-                    if (owners!=snapshot.lampOwners.end() &&
-                        NorthlightPointShadow::ownEmitter(source,owners->second[batch.material])) continue;
+                    if (owners.contains({index,batch.material})) continue;
                     const auto &m=mesh.materials[batch.material];
                     if (!m.alpha && m.cutoff>1) continue;
                     if (m.alpha) {

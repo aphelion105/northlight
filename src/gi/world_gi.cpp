@@ -5,7 +5,7 @@
 #include "probe_moment_pack.h"
 #include "gi_trig.h"
 #include "mesh_page_key.h"
-#include "backend_loader.h" // shared SHA-256 implementation for FGL source identity
+#include "../core/sha256_digest.h" // shared SHA-256 implementation for FGL source identity
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -218,7 +218,7 @@ uint64_t lampIdentity(const std::string& key,uint64_t uid,uint32_t category,uint
     const uint32_t index=model?(localId<0x801000u?localId-0x800000u:0x80000000u+localId-0x801000u):0x90000000u+(localId-1);
     for(unsigned i=0;i<8;++i)bytes[32+i]=static_cast<unsigned char>(uid>>(8*i));
     for(unsigned i=0;i<4;++i){bytes[40+i]=static_cast<unsigned char>(category>>(8*i));bytes[44+i]=static_cast<unsigned char>(index>>(8*i));}
-    NorthlightBackendLoader::Sha256 hash;hash.update(bytes,sizeof bytes);const std::string digest=hash.hex();uint64_t value=0;
+    NorthlightDigest::Sha256 hash;hash.update(bytes,sizeof bytes);const std::string digest=hash.hex();uint64_t value=0;
     for(unsigned i=0;i<8;++i)value|=uint64_t((digit(digest[2*i])<<4)|digit(digest[2*i+1]))<<(8*i);
     return value;
 }

@@ -26,7 +26,7 @@ pe_header = backend.read_bytes()[:4096]
 machine = struct.unpack_from('<H', pe_header, struct.unpack_from('<I', pe_header, 0x3c)[0] + 4)[0]
 assert machine in (0x14c, 0x8664), hex(machine)
 inputs = [fp.REPO / name for name in (
-    'src/world/world_lighting_capture.h', 'src/world/diagnostic_readback.h', 'src/core/diagnostic_files.h', 'src/proxy/backend_loader.h',
+    'src/world/world_lighting_capture.h', 'src/world/diagnostic_readback.h', 'src/core/diagnostic_files.h', 'src/core/sha256_digest.h',
     'scripts/capture_files.py', 'src/lights/local_light_selection.h',
     'src/lights/world_local_lights.h', 'src/lights/local_light_scissor.h',
     'src/generated/forwarders.h', 'tests/world_lighting_capture_gpu.cpp',
@@ -78,6 +78,12 @@ if compact:
     print(f'COMPACT_CAPTURE_PASS logical={logical} blobs={len(blob_files)} references={len(refs)}')
 
 native_journals=list(folder.glob('capture-*-native-inputs.jsonl'));assert len(native_journals)==1
+if compact:
+    prefix = native_journals[0].name.removesuffix('native-inputs.jsonl')
+    assert (folder / (prefix + 'native-trace.refs')).is_file()
+    assert not (folder / (prefix + 'native-trace-1-vs.bin')).exists()
+    for suffix in ('vs.bin', 'vs-constants.f32', 'ps.bin', 'ps-constants.f32', 'declaration.bin'):
+        assert read_bytes(folder / (prefix + 'native-trace-1-' + suffix)) == read_bytes(folder / (prefix + 'native-draw-1-' + suffix))
 native_events=[json.loads(line) for line in native_journals[0].read_text().splitlines()]
 assert sum(e['event']=='native-draw' for e in native_events)==128
 assert sum(e['event']=='native-image-roi' for e in native_events)==16

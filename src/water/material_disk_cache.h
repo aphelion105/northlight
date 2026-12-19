@@ -14,7 +14,7 @@
 #include <mutex>
 #include <thread>
 #include <vector>
-#include "backend_loader.h"
+#include "../core/sha256_digest.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -35,7 +35,7 @@ struct Key {
 // Reuse the backend identity implementation. Domain prefixes and payloads are
 // hashed on the worker; resource addresses and installation paths are excluded.
 inline Key hash(const void* data,size_t size,Key prefix={}){
-    NorthlightBackendLoader::Sha256 digest;digest.update(prefix.bytes.data(),prefix.bytes.size());digest.update(data,size);
+    NorthlightDigest::Sha256 digest;digest.update(prefix.bytes.data(),prefix.bytes.size());digest.update(data,size);
     const auto hex=digest.hex();Key key;auto nibble=[](char c){return unsigned(c<='9'?c-'0':c-'a'+10);};
     for(unsigned i=0;i<32;++i)key.bytes[i]=std::uint8_t(nibble(hex[i*2])*16+nibble(hex[i*2+1]));return key;
 }

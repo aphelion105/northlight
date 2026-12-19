@@ -175,7 +175,11 @@ static void stateKnownUnknown(){
 }
 
 static void locksPreserveBytes(){
-    gTrace.clear();Rig rig(true);auto& s=rig.core().q.stats;
+    gTrace.clear();StreamDevice::Options options;
+    static unsigned attempts;
+    attempts=0;
+    options.allowSurfaceLock=[](std::uint64_t bytes){CHECK(bytes==3840u*2160u*4);return ++attempts>1;};
+    Rig rig(true,options);auto& s=rig.core().q.stats;
     IDirect3DVertexBuffer9* vb=nullptr;CHECK(rig.dev->CreateVertexBuffer(1024,D3::kUsageDynamic,0,(D3DPOOL)1,&vb,nullptr)==D3D_OK);
     auto lockWrite=[&](UINT off,UINT size,DWORD flags,unsigned char fill){void* p=nullptr;CHECK(vb->Lock(off,size,&p,flags)==D3D_OK);std::memset(p,fill,size?size:1024-off);CHECK(vb->Unlock()==D3D_OK);};
     auto readAll=[&](std::vector<unsigned char>& out){void* p=nullptr;CHECK(vb->Lock(0,0,&p,D3::kLockReadOnly)==D3D_OK);out.assign((unsigned char*)p,(unsigned char*)p+1024);CHECK(vb->Unlock()==D3D_OK);};
@@ -226,6 +230,15 @@ static void locksPreserveBytes(){
     dxt->Release();
     IDirect3DTexture9* unk=nullptr;CHECK(rig.dev->CreateTexture(8,8,1,0,(D3DFORMAT)999,(D3DPOOL)1,&unk,nullptr)==D3D_OK);   // unknown format: pass-through, counted
     CHECK(unk->LockRect(0,&lr,nullptr,0)==D3D_OK&&get(s.passThrough[unsigned(PassReason::Format)])==1);CHECK(unk->UnlockRect(0)==D3D_OK);unk->Release();
+    // The failed lock never reaches the driver, including a subrect lock
+    // requiring the whole 4K backing. A later retry can succeed normally.
+    IDirect3DSurface9* screen=nullptr;
+    CHECK(rig.dev->CreateOffscreenPlainSurface(3840,2160,(D3DFORMAT)22,(D3DPOOL)2,&screen,nullptr)==D3D_OK);
+    RECT crop{0,0,64,32};
+    CHECK(screen->LockRect(&lr,&crop,D3::kLockReadOnly)==E_OUTOFMEMORY&&!lr.pBits&&!lr.Pitch);
+    CHECK(screen->UnlockRect()==D3DERR_INVALIDCALL);
+    CHECK(screen->LockRect(&lr,nullptr,D3::kLockReadOnly)==D3D_OK&&lr.pBits&&attempts==2);
+    CHECK(screen->UnlockRect()==D3D_OK);screen->Release();
     rig.finish();checkClean();
 }
 

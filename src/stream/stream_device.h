@@ -129,6 +129,7 @@ public:
         const CursorApi* cursorApi=nullptr;                             // null: the real Win32 calls
         bool filterRedundant=true;                                      // see redundant(); off: every Set is recorded
         DWORD (*readBackLock)()=nullptr;                                // NorthlightUpload::readBackLock in the DLL: READONLY, plus NOOVERWRITE on DXVK >= 3
+        bool (*allowSurfaceLock)(std::uint64_t)=nullptr;
         bool (*diagnostics)()=nullptr;                                  // NorthlightDiagnostics::enabled in the DLL
         bool (*idleProfiling)()=nullptr;                                // RenderProfile, latched before start
         const char* (*callerModule)(void* address)=nullptr;             // 0.3.204 (task 21): "module+0xoffset" of a TestCooperativeLevel caller's return address (Windows only); null = no caller line. 0.3.206 (task 31): also names a texture lock's caller in the TEXREADBACK lines
@@ -972,6 +973,7 @@ private:
     StreamDevice(IDirect3DDevice9* target,IDirect3D9* par,const D3DPRESENT_PARAMETERS* p,Options opt)
         :coreOwner(new StreamCore(opt.budget)),core(*coreOwner),replayer(core,SnapshotPool::capFor(clampFramesAhead(opt.framesAhead))),parent(par),framesAhead_(clampFramesAhead(opt.framesAhead)),capture(opt.capture),snapshotCompleted(opt.snapshotCompleted),snapshotSink(opt.snapshotSink),snapshotObserved(opt.snapshotObserved){
         core.target=target;core.game=this;core.framesAhead=framesAhead_;core.logLine=nullptr;core.callerModule=opt.callerModule;core.queryCaller=opt.queryCaller;core.occlusionLocal=opt.occlusionLocal;callerLog=opt.log;callerDiag=opt.diagnostics;core.readBackLock=opt.readBackLock;st.core=&core;
+        core.allowSurfaceLock=opt.allowSurfaceLock;
         if(opt.cursorApi)cursor=*opt.cursorApi;
 #ifdef NORTHLIGHT_WATER
         captureWaterFrame = std::move(opt.captureWater);

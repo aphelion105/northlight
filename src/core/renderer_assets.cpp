@@ -1,6 +1,6 @@
 #include "renderer_assets.h"
 #include "renderer_asset_manifest.h"
-#include "backend_loader.h"
+#include "sha256_digest.h"
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -27,7 +27,7 @@ bool decode(const unsigned char* bytes,std::size_t size,const char* sha256,std::
     const std::uint32_t declared=std::uint32_t(bytes[4])|(std::uint32_t(bytes[5])<<8)|
         (std::uint32_t(bytes[6])<<16)|(std::uint32_t(bytes[7])<<24);
     if(declared!=rawSize){error="Resource size differs from DLL";return false;}
-    NorthlightBackendLoader::Sha256 hash;hash.update(bytes,size);
+    NorthlightDigest::Sha256 hash;hash.update(bytes,size);
     if(hash.hex()!=sha256){error="Resource SHA-256 differs from DLL";return false;}
     std::vector<std::uint32_t> decoded(rawSize/4);
     tinfl_decompressor state;tinfl_init(&state);

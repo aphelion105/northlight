@@ -113,6 +113,7 @@ KEEP={
  'PARTICLE_ROUTE ':'indirect: logDrawGate runs on render-profile sample frames',
  'MATERIAL_VIEW_SYNC ':'indirect: logDrawGate runs on render-profile sample frames',
  'CSTREAM EVENT wait=':'start-up: bounded wait policy configuration',
+ 'CSTREAM surface lock refused':'bounded warning: first four failed large x86 DXVK surface reservations',
  'POINT pipeline prewarm state/scene restoration failed':'error: startup prewarm failed to restore state',
  'NATIVE_DIRECT cold ':'capped: native local-light factory emits at most 128 cold pair traces',
  'WORLD base HDR compositor unavailable':'one-off per resource lifetime: optional shader failure is latched',
