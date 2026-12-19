@@ -17,6 +17,7 @@
         std::weak_ptr<const Batch::LampTriangles> shell;
         std::weak_ptr<const NorthlightActorDeformation::Program> program;
         std::array<D3DVERTEXELEMENT9,MAXD3DDECLLENGTH+1> declaration;
+        unsigned firstRow=0;
         std::vector<float> constants;
         D3DPRIMITIVETYPE topology{};
         UINT declarationCount=0;
@@ -38,7 +39,6 @@
         // Replay indices only identify the same frozen inputs within this pass.
         struct Key {
             std::shared_ptr<const NorthlightActorDeformation::Program> program;
-            size_t offset,length;
             std::uintptr_t tag;
             bool cache,attached;
         };
@@ -183,24 +183,6 @@
         if(program==actorPrograms.end()||!program->second||!declarationCache.get(p.decl,elements,count))return false;
         const bool cache=!memoryPressure&&p.shared&&count<=MAXD3DDECLLENGTH+1;
         pointCold.placedCacheable+=cache;
-        unsigned first=0,last=0;
-        if(cache&&!attached){
-            const auto& kernel=program->second->kernel;
-            bool wholeBank=!kernel.valid||kernel.ops.size()!=program->second->operations.size()||
-                kernel.evaluator!=NorthlightActorDeformation::Kernel::Generic;
-            if(!wholeBank){
-                first=256;
-                for(const auto& op:kernel.ops)for(int i=0;i<op.operands;++i){
-                    const auto& source=op.source[i];
-                    if(source.kind!=2||source.definition>=0)continue;
-                    if(source.relative||source.index>=256){wholeBank=true;continue;}
-                    first=std::min(first,unsigned(source.index));last=std::max(last,unsigned(source.index)+1);
-                }
-            }
-            if(wholeBank){first=0;last=256;}
-            else if(first>last)first=last;
-        }
-        const size_t constantOffset=first*4,constantCount=(last-first)*4;
         // Identity proves immutable geometry and shader contents. Reuse also
         // requires the exact current layout, palette and camera basis.
         if(cache&&!attached&&std::memcmp(placedShellView.data(),context.inverseView,sizeof context.inverseView)){
@@ -220,8 +202,7 @@
                    memo.mesh.lock()!=p.shared||memo.shell.lock()!=shell.lampTriangles||
                    memo.program.lock()!=program->second||
                    std::memcmp(memo.declaration.data(),elements,count*sizeof(*elements)))return false;
-                if(memo.constants.size()!=constantCount||
-                   (constantCount&&std::memcmp(memo.constants.data(),p.constants+constantOffset,constantCount*sizeof(float)))){
+                if(!memo.constants.empty()&&std::memcmp(memo.constants.data(),p.constants+4*memo.firstRow,memo.constants.size()*sizeof(float))){
                     ++pointCold.placedPaletteMisses;
                     return false;
                 }
@@ -237,7 +218,7 @@
         PointWorldTriangles::Entry transient;
         if(cached&&!cached->built&&p.count>world->trianglesLeft)cached=nullptr;
         auto& geometry=cached?*cached:transient;
-        const PointWorldTriangles::Key key{program->second,constantOffset,constantCount,tag,cache,attached};
+        const PointWorldTriangles::Key key{program->second,tag,cache,attached};
         if(geometry.built)++pointCold.placedWorldHits;
         else{
             ++pointCold.placedWorldBuilds;
@@ -276,13 +257,15 @@
         }
         if(key.cache)try {
             auto runs=matched?remaining:PointReplayRuns{};
-            std::vector<float> constants(p.constants+key.offset,p.constants+key.offset+key.length);
+            const auto rows=key.attached?NorthlightActorDeformation::PositionRows{0,0}:
+                NorthlightActorDeformation::worldPositionRows(*key.program,p.mesh(),elements,count,p.constants);
+            std::vector<float> constants(p.constants+4*rows.first,p.constants+4*rows.end);
             const auto slot=placedShellSlots.insert(key.tag,frames);
             auto& memo=placedShellMemo[slot];
             memo.mesh=p.shared;memo.shell=shell.lampTriangles;memo.program=key.program;
             memo.topology=p.type;memo.declarationCount=count;memo.matched=matched;memo.attached=key.attached;
             std::copy_n(elements,count,memo.declaration.begin());
-            memo.constants=std::move(constants);
+            memo.firstRow=rows.first;memo.constants=std::move(constants);
             memo.runs=std::move(runs);
         }catch(const std::bad_alloc&){} // Matching already succeeded without the cache.
         return matched;

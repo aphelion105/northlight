@@ -3,6 +3,7 @@
 #include "patch_shadow_shader.h"
 #include "finite_floats.h"
 #include "palette_root.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -561,6 +562,44 @@ inline bool transientBindings(const Program& program,const NorthlightDrawSnapsho
         if(found||e.Stream>=4||e.Method!=D3DDECLMETHOD_DEFAULT)return false;const auto& s=mesh.streams[e.Stream];const unsigned bytes=NorthlightDrawSnapshot::declarationBytes(e.Type);
         if(!bytes||UINT(e.Offset)+bytes>s.stride||std::uint64_t(mesh.vertexCount)*s.stride>s.bytes.size())return false;bindings[size++]={input,e};provided|=1u<<input.reg;found=true;}if(!found)return false;}
     return true;
+}
+// A cache of worldPositions may reuse this interval only for the same
+// immutable mesh, declaration and program. Compute it once on insertion.
+struct PositionRows {unsigned first=0,end=256;};
+inline PositionRows worldPositionRows(const Program& program,const NorthlightDrawSnapshot::Mesh& mesh,
+        const D3DVERTEXELEMENT9* elements,size_t count,const float* constants){
+    const auto& kernel=program.kernel;
+    if(!kernel.valid||kernel.ops.size()!=program.operations.size())return {};
+    if(kernel.evaluator==Kernel::Generic){
+        unsigned first=256,end=0;
+        for(const auto& op:kernel.ops)for(int i=0;i<op.operands;++i){
+            const auto& source=op.source[i];
+            if(source.kind!=2||source.definition>=0)continue;
+            if(source.relative||source.index>=256)return {};
+            first=std::min(first,unsigned(source.index));
+            end=std::max(end,unsigned(source.index)+1);
+        }
+        return {std::min(first,end),end};
+    }
+    // evaluateSingleSkin reads c0 and three rows per first UBYTE4 lane.
+    // The address is exact for a multiplier of three. A literal c0 is part
+    // of the program, otherwise the cached interval must include c0 itself.
+    if(!kernel.singleSkin()||kernel.rigidMove||!constants||!mesh.vertexCount||
+       singleSkinControl(program,constants)[0]!=3.f)return {};
+    Binding bindings[16];size_t size=0;unsigned provided=0;
+    if(!transientBindings(program,mesh,elements,count,bindings,size,provided)||size!=2||provided!=3)return {};
+    const auto& index=bindings[bindings[0].input.reg==1?0:1].element;
+    if(index.Type!=D3DDECLTYPE_UBYTE4)return {};
+    const auto& stream=mesh.streams[index.Stream];
+    unsigned low=255,high=0;
+    // Include even unindexed vertices. worldPositions transforms them too.
+    for(size_t v=0;v<mesh.vertexCount;++v){
+        const unsigned bone=stream.bytes[v*stream.stride+index.Offset];
+        low=std::min(low,bone);high=std::max(high,bone);
+    }
+    if(high>=75)return {};
+    const bool literal=std::any_of(program.definitions.begin(),program.definitions.end(),[](const Definition& d){return d.reg==0;});
+    return {literal?31+3*low:0,31+3*(high+1)};
 }
 inline bool worldPositions(const Program& program,const NorthlightDrawSnapshot::Mesh& mesh,const D3DVERTEXELEMENT9* elements,std::size_t elementCount,const float* constants,const float* inverseView,std::vector<Position>& output){
     output.clear();if(!constants||!inverseView)return false;

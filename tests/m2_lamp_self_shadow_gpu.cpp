@@ -117,8 +117,19 @@ struct PointTerrainCoverageTest{
   assert(w.pointOwnShell(replay,merged.placed,remaining)&&remaining.empty());
   const unsigned hits=w.pointCold.placedShellHits;
   assert(w.pointOwnShell(replay,merged.placed,remaining)&&remaining.empty()&&w.pointCold.placedShellHits==hits+1);
+  // This real single-bone replay uses c31..33. Unrelated palette writes
+  // must hit, while even one changed translation must rebuild the witness.
+  {
+    auto* bank=replayFixtureFloats(replay);
+    const float unused=bank[34*4],used=bank[31*4+3];
+    bank[34*4]=17.f;
+    assert(w.pointOwnShell(replay,merged.placed,remaining)&&remaining.empty()&&w.pointCold.placedShellHits==hits+2);
+    bank[31*4+3]=used+12.f;
+    assert(!w.pointOwnShell(replay,merged.placed,remaining)&&w.pointCold.placedShellHits==hits+2);
+    bank[34*4]=unused;bank[31*4+3]=used;
+  }
   w.context.inverseView[12]+=2.f;
-  assert(!w.pointOwnShell(replay,merged.placed,remaining)&&w.pointCold.placedShellHits==hits+1);
+  assert(!w.pointOwnShell(replay,merged.placed,remaining)&&w.pointCold.placedShellHits==hits+2);
   w.context.inverseView[12]-=2.f;
   assert(cube(w,l,true)==after);
   // Reproduce the common X residual of a static fixture during the Stormwind
