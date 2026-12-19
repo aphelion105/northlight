@@ -46,6 +46,9 @@ void main() {
         }
     }
     scatter = total > 1e-5 ? scatter / total : fallback;
+#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
+    scatter *= effectFogWeight;
+#endif
     if (max(scatter.r, max(scatter.g, scatter.b)) < 1e-6) discard;
     if (regs.c[32].x > 0.5) {
         colour = vec4(scatter, 0.0);

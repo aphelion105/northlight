@@ -766,8 +766,9 @@ for x,y in ((221,130),(204,148),(270,139)):
     assert pixels[y][x]==clear_water[y][x], (x,y,pixels[y][x],clear_water[y][x])
 volume_water, log = run(3, worldfog=1, **water_options)
 assert volume_water[165][242][:3]!=wet[:3] and volume_water[165][242][3]==wet[3], (wet,volume_water[165][242],log[-1200:])
-assert volume_water[139][270]==pixels[139][270]
-print('Distant water reaches native fog colour and receives the world volume behind protected overlays')
+# The transparent overlay (alpha .45) is fogged by the share it does not cover (the opaque quad pixels stay unfogged above).
+assert volume_water[139][270][:3]!=pixels[139][270][:3] and volume_water[139][270][3]==pixels[139][270][3], (volume_water[139][270], pixels[139][270], log[-1500:])
+print('Distant water reaches native fog colour and receives the world volume, fading under partly covering overlays')
 
 # Use the same render pass for magma, ordinary water and blended effects.
 magma_layer = out/'tideglass-magma'/'layer'
@@ -1216,7 +1217,7 @@ soft = dict(test_env={'NORTHLIGHT_TEST_EFFECT_ALPHA': '0.25'})
 soft_fog, _ = fog_frame(quads=True, **soft)
 soft_clear, _ = fog_frame(enabled=0, quads=True, **soft)
 fog_shift = lambda fog, clear, x: sum(abs(a - b) for a, b in zip(fog[H - 10][x][:3], clear[H - 10][x][:3]))
-assert 0 < fog_shift(soft_fog, soft_clear, W // 8) < fog_shift(fogged, unfogged, W // 8), 'a partly covered effect pixel got no fog or all of it'
+assert 0 < fog_shift(soft_fog, soft_clear, W // 8) < fog_shift(fogged, unfogged, W // 8), ('a partly covered effect pixel got no fog or all of it', fog_shift(soft_fog, soft_clear, W // 8), fog_shift(fogged, unfogged, W // 8), soft_fog[H - 10][W // 8], soft_clear[H - 10][W // 8], fogged[H - 10][W // 8], unfogged[H - 10][W // 8])
 assert soft_fog[H - 10][7 * W // 8] == soft_clear[H - 10][7 * W // 8], 'the water side changed'
 for unavailable in ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows'):
     assert fog_frame(unavailable)[0] == unfogged, f'volume used invalid frame inputs: {unavailable}'

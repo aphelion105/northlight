@@ -16,7 +16,7 @@ using namespace NorthlightX64World;
 
 // Check the same resolver used at startup on a client mapped as a read-only
 // resource. Its imports and entry point are never executed.
-static bool checkClient(const char* path,bool verifyWeather=false){
+static bool checkClient(const char* path,bool verifyWeather=false,bool verifyFrame=false){
     HMODULE module=LoadLibraryExA(path,nullptr,LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if(!module){std::printf("Cannot map client image (%lu)\n",GetLastError());return false;}
     const auto mapped=reinterpret_cast<uintptr_t>(module)&~uintptr_t(3);
@@ -61,6 +61,20 @@ static bool checkClient(const char* path,bool verifyWeather=false){
             CHECK(!verifyStockSkyClouds(corruptCloud,base,found.text,found.data,layout));
             std::printf("Stock precipitation: verified weather, update clock, native renderer open and serial proofs\n");
             std::printf("Stock sky clouds: verified three authored bands and density in the stock executable\n");
+        }
+    }
+    if(verifyFrame){
+        // The spell fog consumer needs this proof: without it no translucent draw folds fog.
+        const auto frame=verifyStockRendererFrame(get,base,found.text,found.data);
+        CHECK(frame.base==base);
+        if(frame.base){
+            const auto corrupt=[&](uintptr_t a,void* out,size_t n){
+                if(!get(a,out,n))return false;
+                if(a==base+StockRendererFrameProofs[0].rva)static_cast<unsigned char*>(out)[0]^=1;
+                return true;
+            };
+            CHECK(!verifyStockRendererFrame(corrupt,base,found.text,found.data).base);
+            std::printf("Stock renderer frame: verified open flag and serial proofs\n");
         }
     }
     FreeLibrary(module);
@@ -574,6 +588,7 @@ static void testDrawCamera(){
 
 int main(int argc,char** argv){
     if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
+    else if(argc==3&&!std::strcmp(argv[1],"--stock-frame"))CHECK(checkClient(argv[2],false,true));
     else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
     testTypes();testOffsets();testSkyHold();
     testFrameState();testWorldRenderCamera();testDrawCamera();

@@ -94,7 +94,7 @@ void main() {
     float z = viewDepth(raw);
     bool ridge = regs.c[12].w > 0.0 && regs.c[32].x <= 0.5;
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    ridge = ridge && !water;
+    ridge = ridge && !water && effectFogWeight >= 1.0;
 #else
     ridge = ridge && regs.c[111].y < 0.5;
 #endif
@@ -123,6 +123,9 @@ void main() {
     }
     if (nearest >= 1e20) discard;
     fog = total > 0.00001 ? fog / total : texelFetch(volume, nearestCell, 0);
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    fog *= effectFogWeight;
+#endif
     if (!ridge && fog.a <= 0.0 && all(equal(fog.rgb, vec3(0.0)))) discard;
     if (regs.c[32].x > 0.5) {
         colour = vec4(fog.rgb, clamp(fog.a, 0.0, 1.0));

@@ -764,8 +764,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(quads&&(i==1||i==2)&&!waterScene&&!nameMaskFixture){
             // Below the sky (NDC y from -.5), in front of everything (depth .5); 1: effect, left half; 2: water, right half.
             const bool coverSky=hazePose&&!std::strcmp(hazePose,"sky-clouds-covered");
+            // NORTHLIGHT_TEST_EFFECT_ALPHA: the effect quad's alpha (default 1), for a partly covered effect pixel.
+            const char* effectAlpha=std::getenv("NORTHLIGHT_TEST_EFFECT_ALPHA");
+            const float alpha=i==1&&effectAlpha?float(std::atof(effectAlpha)):1.f;
             const Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
-                Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,1.f},.5f};
+                Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,alpha},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
             // The layer uses primitive count for intensity. Keep the heavy
             // weather draw off the visible scene so frost has an isolated witness.
