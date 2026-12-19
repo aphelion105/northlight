@@ -34,13 +34,14 @@ float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range,
     // Clamp the two endpoints once. Duplicate border taps retain both weights.
     vec2 low = vec2(clamp(first, ivec2(0), ivec2(side - 1)) + atlasOrigin);
     vec2 high = vec2(clamp(first + 1, ivec2(0), ivec2(side - 1)) + atlasOrigin);
+    vec4 weights = pointShadowWeights(fraction, 0.0);
     float lit = 0.0, column = 0.0;
     for (int i = 0; i < 4; ++i) {
-        vec2 w;
-        ivec2 tap = ivec2(pointShadowTap(low, high, fraction, i, column, w));
+        float weight;
+        ivec2 tap = ivec2(pointShadowTap(low, high, i, column, weights, weight));
         if (expected < texelFetch(opaque, tap, 0).r) continue;
         if (withActors && receiverDepth / range > texelFetch(actors, tap, 0).r) continue;
-        lit += w.x * w.y;
+        lit += weight;
     }
     return lit;
 }
