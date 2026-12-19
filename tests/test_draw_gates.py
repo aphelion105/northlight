@@ -120,8 +120,13 @@ particle_start=gates_block.find('    NorthlightParticleCapture::Capture particle
 if particle_start>=0:
     particle_end=gates_block.index('    template<class Capture,class Draw> HRESULT drawHook(',particle_start)
     gates_block=gates_block[:particle_start]+"    bool particleOn=false;bool mayPrepareParticleDraw(D3DPRIMITIVETYPE,UINT,bool)const{return particleOn;}NorthlightParticleCapture::Prepared prepareParticleDraw(bool){return {};}void submitParticleDraw(const NorthlightParticleCapture::Prepared&,bool,bool){}\n"+gates_block[particle_end:]
+# Early-crowd probing and camera-depth classification are not part of draw admission;
+# keep them out of the model device, which has no pixel-shader mirror; the
+# draw submission only needs the depth-order check as a no-op.
+renderer_slice=renderer[renderer.index('    std::unordered_map<IDirect3DVertexShader9*,NorthlightNativeShadow::Proof> nativeShadowProofs;'):renderer.index('    NorthlightShaderLookup::Table<IDirect3DPixelShader9*, uint64_t> psHashes;')]
+renderer_slice=re.sub(r'    NorthlightEarlyCrowdProbe earlyCrowd;.*?\n    bool cameraPixelDepthKnown\(\)const\{.*?\n    \}\r?\n','    void checkCameraDepthOrder(){}\n',renderer_slice,flags=re.S)
 new_members='\n'.join([member(renderer,'template<class Work> bool extensionWork('),
-    renderer[renderer.index('    std::unordered_map<IDirect3DVertexShader9*,NorthlightNativeShadow::Proof> nativeShadowProofs;'):renderer.index('    NorthlightShaderLookup::Table<IDirect3DPixelShader9*, uint64_t> psHashes;')],
+    renderer_slice,
     member(renderer,'void planTerrainShadowSwap('),member(renderer,'void dropTerrainShadowSwap('),member(renderer,'template<class Draw> HRESULT terrainShadowDraw('),
     (member(renderer,'template<class Draw> HRESULT materialNativeDraw(') if 'template<class Draw> HRESULT materialNativeDraw(' in renderer else ''),
     member(renderer,'template<class Draw> HRESULT submitGameDraw('),
