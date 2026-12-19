@@ -1,8 +1,36 @@
 // The D3D9, D3D11 and Vulkan world passes share these reference values.
 // Pass the host's register values explicitly. Layouts differ between APIs.
 #ifdef NORTHLIGHT_GLSL
+#define float2 vec2
 #define float3 vec3
+#define float4 vec4
 #endif
+
+// Four half-resolution neighbours in raster order. Clamp the two endpoints
+// independently so a clipped edge repeats its texel with both original weights.
+struct WorldTent {
+    float2 columns;
+    float4 rows;
+    float4 weights;
+};
+WorldTent worldTent(float2 origin, float2 dimensions, float2 fraction) {
+    float4 corners = clamp(float4(origin, origin + 1.0), float4(0.0, 0.0, 0.0, 0.0), dimensions.xyxy - 1.0);
+    float4 axes = float4(1.0 - fraction, fraction);
+    WorldTent tent;
+    tent.columns = corners.xz;
+    tent.rows = corners.yyww;
+    tent.weights = axes.xzxz * axes.yyww;
+    return tent;
+}
+// Advance before any depth rejection. Strict closest-depth ties keep the first tap.
+float2 nextWorldTap(inout WorldTent tent, out float weight) {
+    float2 cell = float2(tent.columns.x, tent.rows.x);
+    weight = tent.weights.x;
+    tent.columns = tent.columns.yx;
+    tent.rows = tent.rows.yzwx;
+    tent.weights = tent.weights.yzwx;
+    return cell;
+}
 
 // Only layers measured from terrain lose coverage over missing ground data.
 // Absolute air continues above gaps in the height field, including city roofs.
@@ -23,5 +51,7 @@ float ambientLightingShare(float3 ambient, float3 baseline) {
 }
 
 #ifdef NORTHLIGHT_GLSL
+#undef float2
 #undef float3
+#undef float4
 #endif

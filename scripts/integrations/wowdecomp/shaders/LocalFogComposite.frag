@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
+#include "world_effects_reference.hlsl"
 #ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
 layout(set = 0, binding = 3) uniform sampler2D waterMask;
 layout(set = 0, binding = 5) uniform sampler2D effectMask;
@@ -25,16 +26,14 @@ void main() {
     float z = viewDepth(uv);
     ivec2 size = textureSize(fog, 0);
     vec2 pixel = uv * vec2(size) - 0.5;
-    ivec2 base = ivec2(floor(pixel));
-    vec2 fraction = fract(pixel);
+    WorldTent tent = worldTent(floor(pixel), vec2(size), fract(pixel));
     vec3 scatter = vec3(0.0), fallback = vec3(0.0);
     float total = 0.0, closest = 1e20;
     for (int i = 0; i < 4; ++i) {
-        ivec2 corner = ivec2(i & 1, i >> 1);
-        ivec2 tap = clamp(base + corner, ivec2(0), size - 1);
-        vec2 w = mix(1.0 - fraction, fraction, vec2(corner));
+        float tentWeight;
+        ivec2 tap = ivec2(nextWorldTap(tent, tentWeight));
         float delta = abs(viewDepth(halfResolutionDepthUV(tap)) - z);
-        float weight = w.x * w.y * exp(-delta / max(0.2, z * 0.02));
+        float weight = tentWeight * exp(-delta / max(0.2, z * 0.02));
         vec3 light = texelFetch(fog, tap, 0).rgb;
         // Apply the shared cap once, after all batches, and before filtering.
         float cap = regs.c[7].y;

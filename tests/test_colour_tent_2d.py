@@ -234,6 +234,8 @@ checks['WorldComposite: lighting/baseline/AO taps weighted by the colour term, f
     # still evaluates the original 16 * delta / (sum + .02) expression.
     and 'float guide=abs(centreLuma-tapLuma)*rcp(mad(centreLuma+tapLuma,.0625,.00125)),bits=delta*depthBits;' in comp
     and 'float tentWeight=outer?0:blend.x*blend.y;' in comp
+    and 'if(dryLitRoom)cell=nextWorldTap(roomTent,roomWeight);' in comp
+    and 'if(dryLitRoom)tentWeight=roomWeight;' in comp
     and 'float weight=tentWeight*exp2(-bits-guide);' in comp and 'float score=mad(bits,.25,guide);' in comp and 'if(score<closest){closest=score;' in comp
     and 'depthBits=1.4427/max(.15,center*.01)' in comp and 'float fogDepthScale=1/max(.2,viewZ*.02);' in comp
     and 'float fogWeight=tentWeight*exp(-fogDelta*fogDepthScale);' in comp
@@ -255,10 +257,11 @@ vulkan=(glsl/'OpaqueProbeLighting.glsl').read_text()
 weight_helper=(glsl/'OpaqueSurface.glsl').read_text().split('float opaqueLightingWeight(',1)[1].split('}',1)[0]
 checks['Vulkan probe resolve uses the same color guide and silhouette fallback']=(
     'ivec2 tap = 2 * cell + 1;' in vulkan and 'vec3(0.299, 0.587, 0.114)' in vulkan
-    and 'float weight = opaqueLightingWeight(weights, depthScore, centerLuma, tapLuma, score);' in vulkan
+    and 'ivec2 cell = ivec2(nextWorldTap(tent, tentWeight));' in vulkan
+    and 'float weight = opaqueLightingWeight(tentWeight, depthScore, centerLuma, tapLuma, score);' in vulkan
     and '16.0 * abs(centerLuma - tapLuma) / (centerLuma + tapLuma + 0.02)' in weight_helper
     and '1.4427 / max(0.15, z * 0.01)' in vulkan
-    and 'return weights.x * weights.y * exp2(-depthScore - guide);' in weight_helper
+    and 'return tentWeight * exp2(-depthScore - guide);' in weight_helper
     and 'score = 0.25 * depthScore + guide;' in weight_helper
     and 'if (score < closest)' in vulkan and 'fallback = cell;' in vulkan
     and 'total < 0.02 && closest < 1e20' in vulkan

@@ -8,9 +8,8 @@ bool readProbeLighting(vec2 uv, float z, vec3 encoded, vec3 ambient, vec3 sun, b
     if (z >= regs.c[0].w * 0.99) return false;
     vec2 halfPixel = uv * regs.c[33].zw - 0.5;
     ivec2 origin = ivec2(floor(halfPixel));
-    vec2 f = fract(halfPixel);
-    ivec2 limit = ivec2(regs.c[33].zw) - 1;
-    int halfHeight = limit.y + 1;
+    WorldTent tent = worldTent(vec2(origin), regs.c[33].zw, fract(halfPixel));
+    int halfHeight = int(regs.c[33].w);
     bool coefficientAtlas = textureSize(indirectLight, 0).y == 2 * halfHeight;
     ivec2 plane = ivec2(0, coefficientAtlas && !outdoor ? halfHeight : 0);
     vec4 gi = vec4(0.0);
@@ -22,16 +21,15 @@ bool readProbeLighting(vec2 uv, float z, vec3 encoded, vec3 ambient, vec3 sun, b
     float closest = 1e20;
     ivec2 fallback = origin;
     for (int k = 0; k < 4; ++k) {
-        ivec2 corner = ivec2(k & 1, k >> 1);
-        ivec2 cell = clamp(origin + corner, ivec2(0), limit);
+        float tentWeight;
+        ivec2 cell = ivec2(nextWorldTap(tent, tentWeight));
         ivec2 tap = 2 * cell + 1;
         float tapDepth = viewDepth((vec2(tap) + 0.5) * regs.c[0].xy);
         if (tapDepth >= regs.c[0].w * 0.99) continue;
-        vec2 weights = mix(1.0 - f, f, vec2(corner));
         float tapLuma = dot(max(texelFetch(scene, tap, 0).rgb, vec3(0.0)), guideLuma);
         float depthScore = abs(z - tapDepth) * depthBits;
         float score;
-        float weight = opaqueLightingWeight(weights, depthScore, centerLuma, tapLuma, score);
+        float weight = opaqueLightingWeight(tentWeight, depthScore, centerLuma, tapLuma, score);
         if (score < closest) {
             closest = score;
             fallback = cell;

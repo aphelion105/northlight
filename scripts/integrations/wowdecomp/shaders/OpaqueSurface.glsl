@@ -8,10 +8,10 @@ float viewDepth(vec2 at) {
     return clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
 }
 
-float opaqueLightingWeight(vec2 weights, float depthScore, float centerLuma, float tapLuma, out float score) {
+float opaqueLightingWeight(float tentWeight, float depthScore, float centerLuma, float tapLuma, out float score) {
     float guide = 16.0 * abs(centerLuma - tapLuma) / (centerLuma + tapLuma + 0.02);
     score = 0.25 * depthScore + guide;
-    return weights.x * weights.y * exp2(-depthScore - guide);
+    return tentWeight * exp2(-depthScore - guide);
 }
 
 float fogTransmission(float linearTransmission, float exponent) {

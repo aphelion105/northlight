@@ -129,6 +129,15 @@ native_dir = fp.SCRIPTS / "integrations/wowdecomp"
 reference = "world_effects_reference.hlsl"
 consumers(reference, "world_effects.hlsl")
 consumers("world_effects.hlsl", "d3d11_world.hlsl", "fog_volume.hlsl")
+for helper in ("worldTent(", "nextWorldTap("):
+    consumers(helper, reference, "world_effects_composite.hlsl", "d3d11_world.hlsl")
+for unit in ("OpaqueProbeLighting.glsl", "StaticSunComposite.frag", "LocalFogComposite.frag", "AtmosphereComposite.frag"):
+    source = (native_dir / "shaders" / unit).read_text(encoding="utf-8")
+    setup = source.index("worldTent(")
+    tap = source.index("nextWorldTap(", setup)
+    assert setup < source.index("for (int ", setup) < tap, unit
+    # Rejected samples must still advance both the cell and its weight.
+    assert "continue;" not in source[setup:tap], unit
 consumers("foreverCoverage(", "world_effects_fog_atmosphere.hlsl", "fog_volume.hlsl")
 for helper in ("bakedLightingReference(", "ambientLightingShare("):
     consumers(helper, "world_effects_composite.hlsl", "d3d11_world.hlsl")
