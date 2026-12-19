@@ -16,12 +16,18 @@ def main():
  compiler=Compiler(allow_compatible_binary=True);original=json.loads((fp.SHADERS/'shader-build.json').read_text())
  names=['AO','HBAOPlusContactBloom','GTAOContactBloom','HBAOActorContactBloom','GTAOActorContactBloom','HBAOActorOnly','GTAOActorOnly','AOActorPrepare','AOBlur'];actor={n for n in names if 'Actor' in n}
  effects=(fp.SHADERS/'effects.hlsl').read_text();replacement=(fp.TESTS/'fixtures/gtao_isolated_horizon.hlsl').read_text()
- start=effects.index('float NewAO(');end=effects.index('{',start)+1;depth=1
- while depth:depth+=(effects[end]=='{')-(effects[end]=='}');end+=1
+ # High now shares the quality kernel. Swap only the GTAO call under test
+ # so the archived fixture cannot replace current HDAO and HBAO+ paths.
+ start=effects.index('float4 GTAOContactBloom(')
+ call='NewAOQuality(uv, 3, 0)'
+ assert effects.count(call)==1
+ # The old one-argument rotation used the High angular period.
+ replacement=replacement.replace('AORotation(uv)', 'AORotation(uv, .78539816339)')
+ isolated=effects[:start]+replacement+'\n'+effects[start:].replace(call,'NewAO(uv, 3)')
  reports=[]
  for mode in ['legacy','isolated']:
   root=output/mode;compiled=root/'compiled';compiled.mkdir(parents=True,exist_ok=True)
-  source=effects if mode=='legacy' else effects[:start]+replacement+effects[end:]
+  source=effects if mode=='legacy' else isolated
   (root/'effects.hlsl').write_text(source,newline='\n');(root/'ao_actor.hlsl').write_bytes((fp.SHADERS/'ao_actor.hlsl').read_bytes());manifest={'source_sha256':hashlib.sha256((root/'effects.hlsl').read_bytes()).hexdigest(),'actor_source_sha256':hashlib.sha256((root/'effects.hlsl').read_bytes()+b'\n'+(root/'ao_actor.hlsl').read_bytes()).hexdigest(),'compatibility_mode':mode,**compiler.provenance,'shaders':{}}
   for entry in names:
    dst=compiled/(entry+'.bin');compiler.compile(root/('ao_actor.hlsl' if entry in actor else 'effects.hlsl'),entry,'ps_3_0',dst)

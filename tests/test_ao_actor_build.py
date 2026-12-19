@@ -33,4 +33,4 @@ for name, symbol in actors.items():
     assert array, symbol
     words = [int(word, 16) for word in re.findall(r'0x[0-9a-fA-F]+', array.group(1))]
     assert struct.pack('<' + 'I' * len(words), *words) == data, name + ' embedded payload differs'
-print('PASS 10 approved effect payloads; 5 actor dependency/SM3/embedded-payload gates')
+print(f'PASS {len(legacy)} approved effect payloads and {len(actors)} actor dependency/SM3/embedded-payload gates')

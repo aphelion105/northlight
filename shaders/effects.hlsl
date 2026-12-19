@@ -245,142 +245,46 @@ float AOAcos(float x)
     return x < 0 ? 3.14159265359 - angle : angle;
 }
 
-float4 AOSample(float2 uv)
+bool AOInside(float2 uv)
 {
-    bool inside = min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y)) > 0;
-    uv = (floor(uv / ImageAndClip.xy) + .5) * ImageAndClip.xy;
+    return min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y)) > 0;
+}
+
+float4 AOAtTexel(float2 uv, bool inside)
+{
     float d = ReadDepth(uv);
     float valid = inside && d < SKY_DEPTH ? 1 : 0;
     return float4(Position(uv, d), valid);
 }
 
-// High sample counts are fixed; approved bytecode is pinned by the AO tests.
-float NewAO(float2 uv, int method)
+// Test the original projection before snapping to the native depth grid.
+float4 AOSampleInside(float2 uv)
 {
-    uv = DepthTexelUV(uv, 1 / ImageAndClip.xy);
-    float d = ReadDepth(uv);
-    if (d >= SKY_DEPTH || IsWater(uv, d) || Lighting.z <= 0) return 1;
-    float3 p = Position(uv, d), normal = SurfaceNormal(uv, p);
-    float radius = Options.y; // AORadius is validated to 0.1..10 yards.
-    // Cap the screen radius with one common factor: clamping x and y separately would bend the
-    // sample direction away from the view-space direction GTAO builds its slice plane from.
-    float2 uvRadius = .5 * radius * Lighting.xy / p.z;
-    uvRadius *= min(1, .25 / max(uvRadius.x, uvRadius.y));
-    // SurfaceNormal forces n.z <= 0, which is wrong for visible faces pointing forward in view Z
-    // (camera pitched up, terrain sloping away). Orient toward the eye (receiver-to-eye vector).
-    normal *= dot(normal, p) > 0 ? -1 : 1;
-    float2 rotation = AORotation(uv, .78539816339);
-    float obscurance = 0;
+    return AOAtTexel((floor(uv / ImageAndClip.xy) + .5) * ImageAndClip.xy, true);
+}
 
-    if (method == 1)
-    {
-        // Paired samples detect concave valleys. Opposite coplanar directions
-        // have dot=-1, so a flat/sloping plane contributes no valley occlusion.
-        float centerDistance = length(p);
-        [loop] for (int ring = 0; ring < 4; ++ring)
-        [loop] for (int sector = 0; sector < 4; ++sector)
-        {
-            float angle = sector * .78539816339;
-            float2 v = float2(cos(angle), sin(angle));
-            float2 direction = float2(v.x * rotation.x - v.y * rotation.y, v.x * rotation.y + v.y * rotation.x);
-            float2 offset = direction * uvRadius * ((ring + 1) * .2);
-            float4 a = AOSample(uv + offset), b = AOSample(uv - offset);
-            float2 delta = centerDistance - float2(length(a.xyz), length(b.xyz));
-            float2 accept = saturate((radius - delta) / (radius * .8));
-            accept *= float2(delta.x > radius * .01, delta.y > radius * .01);
-            [branch] if (a.w * b.w * accept.x * accept.y > 0) {
-            float3 va = a.xyz - p, vb = b.xyz - p;
-            float angleWeight = saturate(dot(va, vb) * rsqrt(max(dot(va, va) * dot(vb, vb), 1e-12)) + .9) * 1.2;
-            obscurance += accept.x * accept.y * angleWeight * angleWeight * angleWeight * a.w * b.w;
-            }
-        }
-        return saturate(1 - Lighting.z * obscurance * (1.0 / 16.0));
-    }
-    if (method == 2)
-    {
-        // HBAO+ coarse-kernel adaptation: eight directions, four radial steps,
-        // normal bias and squared-distance falloff. No DX11 deinterleaving.
-        [loop] for (int directionIndex = 0; directionIndex < 8; ++directionIndex)
-        {
-            float angle = directionIndex * .78539816339;
-            float2 v = float2(cos(angle), sin(angle));
-            float2 direction = float2(v.x * rotation.x - v.y * rotation.y, v.x * rotation.y + v.y * rotation.x);
-            [loop] for (int step = 0; step < 4; ++step) {
-            float4 q = AOSample(uv + direction * uvRadius * ((step + 1) * .2));
-            float3 delta = q.xyz - p;
-            [branch] if (q.w > 0 && any(delta != 0) && dot(delta,delta) < radius*radius) {
-            float distance2 = max(dot(delta, delta), 1e-12);
-            float elevation = saturate(dot(normal, delta) * rsqrt(distance2) - .1);
-            obscurance += elevation * saturate(1 - distance2 / (radius * radius)) * q.w;
-            }
-            }
-        }
-        return saturate(1 - Lighting.z * obscurance * (2.0 / (32.0 * .9)));
-    }
+float4 AOSample(float2 uv)
+{
+    [branch] if (!AOInside(uv)) return 0;
+    return AOSampleInside(uv);
+}
 
-    float3 view = -p * rsqrt(max(dot(p, p), 1e-12));
-    float openVisibility = 0;
-    [loop] for (int slice = 0; slice < 4; ++slice)
-    {
-        float angle = slice * .78539816339;
-        float2 v = float2(cos(angle), sin(angle));
-        float2 direction = float2(v.x * rotation.x - v.y * rotation.y, v.x * rotation.y + v.y * rotation.x);
-        float3 sliceDirection = float3(direction.x, -direction.y, 0);
-        float3 tangent = sliceDirection - view * dot(sliceDirection, view);
-        float3 axis = cross(tangent, view);
-        axis *= rsqrt(max(dot(axis, axis), 1e-12));
-        float3 projected = normal - axis * dot(normal, axis);
-        float inverseProjectedLength = rsqrt(max(dot(projected, projected), 1e-12));
-        float projectedLength = 1/inverseProjectedLength;
-        float cosine = saturate(dot(projected, view) * inverseProjectedLength);
-        float sine = (dot(tangent, projected) >= 0 ? 1 : -1) * sqrt(max(1 - cosine * cosine, 0));
-        float2 low = float2(-sine, sine);
-        float2 horizon = low, solidHorizon = low, coverage = 0;
-        [loop] for (int step = 0; step < 4; ++step)
-        {
-            float sampleRadius = (step + 1) * .2;
-            float2 offset = direction * uvRadius * sampleRadius * sampleRadius;
-            // Sub-texel offsets had zero weight: skip their depth reads and horizon work.
-            [branch] if (any(abs(offset) > .51 * ImageAndClip.xy))
-            {
-            float4 a = AOSample(uv + offset), b = AOSample(uv - offset);
-            float3 da = a.xyz - p, db = b.xyz - p;
-            float2 inverseDistance = rsqrt(max(float2(dot(da, da), dot(db, db)), 1e-12));
-            float2 distance = 1/inverseDistance;
-            float2 solidFalloff = saturate((radius - distance) / (radius * .5));
-            // A single depth layer overstates thin foreground silhouettes.
-            // Stronger depth-separation falloff handles isolated hits; multiple
-            // occluder samples retain the original solid-surface horizon.
-            float2 thinDistance = sqrt(float2(dot(da, da), dot(db, db)) + 3 * float2(da.z * da.z, db.z * db.z));
-            float2 thinFalloff = saturate((radius - thinDistance) / (radius * .5));
-            float2 weight = float2(a.w, b.w);
-            weight *= float2(distance.x > .00001, distance.y > .00001);
-            // Match the SSAO coplanar tolerance for grazing D24 derivatives.
-            weight *= float2(dot(normal, da) > .08 * distance.x, dot(normal, db) > .08 * distance.y);
-            float2 candidate = float2(dot(da, view), dot(db, view)) * inverseDistance;
-            float2 solidCandidate = lerp(low, candidate, weight * solidFalloff);
-            coverage += float2(solidCandidate.x > low.x + .00001, solidCandidate.y > low.y + .00001);
-            solidHorizon = max(solidHorizon, solidCandidate);
-            horizon = max(horizon, lerp(low, candidate, weight * thinFalloff));
-            }
-        }
-        horizon = lerp(horizon, solidHorizon, saturate(coverage - 1));
-        float open = projectedLength * (cosine + AOAcos(cosine) * abs(sine));
-        [branch] if (max(horizon.x-low.x,horizon.y-low.y)>.00001)
-        {
-        float2 ch = clamp(horizon.yx, -1, 1);
-        float2 h = float2(-AOAcos(ch.x), AOAcos(ch.y));
-        float2 sh = float2(-1, 1) * sqrt(max(1 - ch * ch, 0));
-        // cos(2*h-n) from the already known horizon cosine and normal sine.
-        float2 arc = (cosine + 2 * h * sine - ((2 * ch * ch - 1) * cosine + 2 * sh * ch * sine)) * .25;
-        // Normalize against this slice's open hemisphere, so perspective and
-        // tilted receiver normals do not turn a flat plane into an occluder.
-        float loss = max(0, open - projectedLength * (arc.x + arc.y));
-        obscurance += loss;
-        }
-        openVisibility += open;
-    }
-    return saturate(1 - Lighting.z * obscurance / max(openVisibility, .00001));
+// A valley requires two valid foreground hits. Probe the upper end first
+// (often farther away over a floor). Swapping the pair preserves its weight.
+float HDAOValley(float2 uv, float2 offset, float3 p, float centerDistance, float radius)
+{
+    [branch] if (any(uv + abs(offset) >= 1) || any(uv - abs(offset) <= 0)) return 0;
+    offset = offset.y > 0 ? -offset : offset;
+    float4 a = AOSampleInside(uv + offset);
+    float front = centerDistance - length(a.xyz);
+    [branch] if (a.w == 0 || front <= radius * .01 || front >= radius) return 0;
+    float4 b = AOSampleInside(uv - offset);
+    float2 delta = float2(front, centerDistance - length(b.xyz));
+    [branch] if (b.w == 0 || delta.y <= radius * .01 || delta.y >= radius) return 0;
+    float2 accept = saturate((radius - delta) / (radius * .8));
+    float3 va = a.xyz - p, vb = b.xyz - p;
+    float angleWeight = saturate(dot(va, vb) * rsqrt(max(dot(va, va) * dot(vb, vb), 1e-12)) + .9) * 1.2;
+    return accept.x * accept.y * angleWeight * angleWeight * angleWeight;
 }
 
 float NewAOQuality(float2 uv, int method, int quality)
@@ -415,18 +319,8 @@ float NewAOQuality(float2 uv, int method, int quality)
                 sector * 1.57079632679 + frac(ring * .5) * 1.57079632679;
             float2 v = float2(cos(angle), sin(angle));
             float2 direction = float2(v.x * rotation.x - v.y * rotation.y, v.x * rotation.y + v.y * rotation.x);
-            // Two directions per ring retain all four radial bands.
             float sampleRadius = (ring + 1) * .2;
-            float2 offset = direction * uvRadius * sampleRadius;
-            float4 a = AOSample(uv + offset), b = AOSample(uv - offset);
-            float2 delta = centerDistance - float2(length(a.xyz), length(b.xyz));
-            float2 accept = saturate((radius - delta) / (radius * .8));
-            accept *= float2(delta.x > radius * .01, delta.y > radius * .01);
-            [branch] if (a.w * b.w * accept.x * accept.y > 0) {
-            float3 va = a.xyz - p, vb = b.xyz - p;
-            float angleWeight = saturate(dot(va, vb) * rsqrt(max(dot(va, va) * dot(vb, vb), 1e-12)) + .9) * 1.2;
-            obscurance += accept.x * accept.y * angleWeight * angleWeight * angleWeight * a.w * b.w;
-            }
+            obscurance += HDAOValley(uv, direction * uvRadius * sampleRadius, p, centerDistance, radius);
         }
         return saturate(1 - Lighting.z * obscurance * (1.0 / pairs));
     }
@@ -442,14 +336,18 @@ float NewAOQuality(float2 uv, int method, int quality)
             float angle = directionIndex * (quality == 0 ? .78539816339 : 6.28318530718 / directions);
             float2 v = float2(cos(angle), sin(angle));
             float2 direction = float2(v.x * rotation.x - v.y * rotation.y, v.x * rotation.y + v.y * rotation.x);
-            [loop] for (int step = 0; step < steps; ++step) {
-            float4 q = AOSample(uv + direction * uvRadius * ((step + 1) * (quality == 1 ? .25 : .2)));
-            float3 delta = q.xyz - p;
-            [branch] if (q.w > 0 && any(delta != 0) && dot(delta,delta) < radius*radius) {
-            float distance2 = max(dot(delta, delta), 1e-12);
-            float elevation = saturate(dot(normal, delta) * rsqrt(distance2) - .1);
-            obscurance += elevation * saturate(1 - distance2 / (radius * radius)) * q.w;
-            }
+            [loop] for (int step = 0; step < steps; ++step)
+            {
+                float2 tapUV = uv + direction * uvRadius * ((step + 1) * (quality == 1 ? .25 : .2));
+                // All subsequent steps on this ray lie outside the viewport too.
+                [branch] if (!AOInside(tapUV)) break;
+                float4 q = AOSampleInside(tapUV);
+                float3 delta = q.xyz - p;
+                [branch] if (q.w > 0 && any(delta != 0) && dot(delta,delta) < radius*radius) {
+                    float distance2 = max(dot(delta, delta), 1e-12);
+                    float elevation = saturate(dot(normal, delta) * rsqrt(distance2) - .1);
+                    obscurance += elevation * saturate(1 - distance2 / (radius * radius)) * q.w;
+                }
             }
         }
         return saturate(1 - Lighting.z * obscurance * (2.0 / (taps * .9)));
@@ -478,26 +376,26 @@ float NewAOQuality(float2 uv, int method, int quality)
         {
             float sampleRadius = (step + 1) * .2;
             float2 offset = direction * uvRadius * sampleRadius * sampleRadius;
-            [branch] if (any(abs(offset) > .51 * ImageAndClip.xy)) {
-            float4 a = AOSample(uv + offset), b = AOSample(uv - offset);
-            float3 da = a.xyz - p, db = b.xyz - p;
-            float2 inverseDistance = rsqrt(max(float2(dot(da, da), dot(db, db)), 1e-12));
-            float2 distance = 1/inverseDistance;
-            float2 solidFalloff = saturate((radius - distance) / (radius * .5));
-            float2 thinDistance = sqrt(float2(dot(da, da), dot(db, db)) + 3 * float2(da.z * da.z, db.z * db.z));
-            float2 thinFalloff = saturate((radius - thinDistance) / (radius * .5));
-            float2 weight = float2(a.w, b.w);
-            weight *= float2(distance.x > .00001, distance.y > .00001);
-            // Both inner taps can resolve to the receiver texel at distance.
-            // Reject by footprint, not a nearly-zero reconstructed 3D delta.
-            weight *= any(abs(offset) > .51 * ImageAndClip.xy) ? 1 : 0;
-            // Match the SSAO coplanar tolerance for grazing D24 derivatives.
-            weight *= float2(dot(normal, da) > .08 * distance.x, dot(normal, db) > .08 * distance.y);
-            float2 candidate = float2(dot(da, view), dot(db, view)) * inverseDistance;
-            float2 solidCandidate = lerp(low, candidate, weight * solidFalloff);
-            coverage += float2(solidCandidate.x > low.x + .00001, solidCandidate.y > low.y + .00001);
-            solidHorizon = max(solidHorizon, solidCandidate);
-            horizon = max(horizon, lerp(low, candidate, weight * thinFalloff));
+            // Reject sub-texel pairs, then clip each horizon independently.
+            [branch] if (any(abs(offset) > .51 * ImageAndClip.xy))
+            {
+                float4 a = AOSample(uv + offset), b = AOSample(uv - offset);
+                float3 da = a.xyz - p, db = b.xyz - p;
+                float2 inverseDistance = rsqrt(max(float2(dot(da, da), dot(db, db)), 1e-12));
+                float2 distance = 1/inverseDistance;
+                float2 solidFalloff = saturate((radius - distance) / (radius * .5));
+                // Isolated foreground hits use stronger depth-separation falloff.
+                float2 thinDistance = sqrt(float2(dot(da, da), dot(db, db)) + 3 * float2(da.z * da.z, db.z * db.z));
+                float2 thinFalloff = saturate((radius - thinDistance) / (radius * .5));
+                float2 weight = float2(a.w, b.w);
+                weight *= float2(distance.x > .00001, distance.y > .00001);
+                // Match the SSAO coplanar tolerance for grazing D24 derivatives.
+                weight *= float2(dot(normal, da) > .08 * distance.x, dot(normal, db) > .08 * distance.y);
+                float2 candidate = float2(dot(da, view), dot(db, view)) * inverseDistance;
+                float2 solidCandidate = lerp(low, candidate, weight * solidFalloff);
+                coverage += float2(solidCandidate.x > low.x + .00001, solidCandidate.y > low.y + .00001);
+                solidHorizon = max(solidHorizon, solidCandidate);
+                horizon = max(horizon, lerp(low, candidate, weight * thinFalloff));
             }
         }
         horizon = lerp(horizon, solidHorizon, saturate(coverage - 1));
@@ -519,9 +417,9 @@ float NewAOQuality(float2 uv, int method, int quality)
     return saturate(1 - Lighting.z * obscurance / max(openVisibility, .00001));
 }
 
-float4 HDAOContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAO(uv, 1)); }
-float4 HBAOPlusContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAO(uv, 2)); }
-float4 GTAOContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAO(uv, 3)); }
+float4 HDAOContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAOQuality(uv, 1, 0)); }
+float4 HBAOPlusContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAOQuality(uv, 2, 0)); }
+float4 GTAOContactBloom(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAOQuality(uv, 3, 0)); }
 float4 HDAOContactBloomMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAOQuality(uv, 1, 1)); }
 float4 HBAOPlusContactBloomMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAOQuality(uv, 2, 1)); }
 float4 GTAOContactBloomMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(ContactBloomRgb(uv), NewAOQuality(uv, 3, 1)); }
@@ -532,9 +430,9 @@ float4 GTAOContactBloomLow(float2 uv : TEXCOORD0) : COLOR0 { return float4(Conta
 // HDR builds bloom from linear radiance after world composition. Its AO input
 // consumes alpha only, including the fallback without a ready world scene.
 float4 AOOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,AOImpl(uv,false).a); }
-float4 HDAOOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAO(uv,1)); }
-float4 HBAOPlusOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAO(uv,2)); }
-float4 GTAOOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAO(uv,3)); }
+float4 HDAOOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAOQuality(uv,1,0)); }
+float4 HBAOPlusOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAOQuality(uv,2,0)); }
+float4 GTAOOnly(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAOQuality(uv,3,0)); }
 float4 HDAOOnlyMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAOQuality(uv,1,1)); }
 float4 HBAOPlusOnlyMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAOQuality(uv,2,1)); }
 float4 GTAOOnlyMedium(float2 uv : TEXCOORD0) : COLOR0 { return float4(0,0,0,NewAOQuality(uv,3,1)); }
@@ -750,6 +648,21 @@ static const float3 AssaoPattern[12] = {
     float3(-.04031125,.02413622,.60), float3(.16201244,-.52851415,.79)
 };
 
+// High visits the complete set from near to far for depth cache locality.
+// Medium and Low retain the original progressive prefixes.
+static const float3 AssaoHighPattern[12] = {
+    AssaoPattern[10], AssaoPattern[2], AssaoPattern[5], AssaoPattern[9],
+    AssaoPattern[1], AssaoPattern[7], AssaoPattern[11], AssaoPattern[4],
+    AssaoPattern[3], AssaoPattern[8], AssaoPattern[6], AssaoPattern[0]
+};
+
+float4 AssaoSample(float2 pixel)
+{
+    // Off-screen depth still contributes to the normalization weight.
+    float2 uv = pixel * ImageAndClip.xy;
+    return AOAtTexel(uv, AOInside(uv));
+}
+
 float AssaoObscurance(float3 normal,float3 delta,float inverseRadiusSquared)
 {
     float distanceSquared=dot(delta,delta);
@@ -764,8 +677,8 @@ float ASSAOImpl(float2 uv,int quality)
     if(depth>=SKY_DEPTH||IsWater(uv,depth)||Lighting.z<=0)return 1;
     float3 p=Position(uv,depth);
     float2 dx=float2(ImageAndClip.x,0),dy=float2(0,ImageAndClip.y);
-    float4 left=AOSample(uv-dx),right=AOSample(uv+dx);
-    float4 top=AOSample(uv-dy),bottom=AOSample(uv+dy);
+    float4 left=AOSampleInside(uv-dx),right=AOSampleInside(uv+dx);
+    float4 top=AOSampleInside(uv-dy),bottom=AOSampleInside(uv+dy);
     float3 tx=abs(right.z-p.z)<abs(p.z-left.z)?right.xyz-p:p-left.xyz;
     float3 ty=abs(bottom.z-p.z)<abs(p.z-top.z)?bottom.xyz-p:p-top.xyz;
     float3 normal=SafeNormal(cross(tx,ty));normal*=dot(normal,p)>0?-1:1;
@@ -789,28 +702,27 @@ float ASSAOImpl(float2 uv,int quality)
             AssaoObscurance(normal,bottom.xyz-p,4*inverseRadiusSquared));
         obscurance=.5*dot(detail,edges);
     }
+    // DepthTexelUV centers the receiver one texel inside the viewport.
+    // Keep integer offsets in pixels to avoid snapping each sample again.
+    float2 pixel=floor(uv/ImageAndClip.xy)+.5;
     const int pairs=quality==0?12:quality==1?5:3;
     [loop]for(int tap=0;tap<pairs;++tap){
-        float3 pattern=AssaoPattern[tap];
+        float3 pattern=quality==0?AssaoHighPattern[tap]:AssaoPattern[tap];
         float2 direction=float2(pattern.x*rotation.x-pattern.y*rotation.y,
             pattern.x*rotation.y+pattern.y*rotation.x);
-        // Snap symmetric offsets to native depth texels. No FP16 depth copy,
-        // depth mips or deinterleaved array is needed by this D3D9 adaptation.
-        float2 offset=round(direction*uvRadius/ImageAndClip.xy)*ImageAndClip.xy;
-        [branch]if(quality==2 && !any(offset!=0)){weightSum+=pattern.z+pattern.z;}else{
-        float4 a=AOSample(uv+offset),b=AOSample(uv-offset);
+        float2 offset=round(direction*uvRadius/ImageAndClip.xy);
+        // The receiver contributes zero obscurance and full weight on both sides.
+        [branch]if(!any(offset!=0)){
+            weightSum+=pattern.z+pattern.z;
+            continue;
+        }
+        float4 a=AssaoSample(pixel+offset),b=AssaoSample(pixel-offset);
         float3 da=a.xyz-p,db=b.xyz-p;
         float2 weight=pattern.z;
         if(quality<2)weight*=.4+.6*saturate(2-max(0,-float2(da.z,db.z))/Options.y);
-        // Missing/sky samples leave an open hemisphere, rather than amplifying
-        // the remaining occluders at the viewport border.
-        // A zero offset samples the receiver itself. Reconstructing it through
-        // a second UV expression can leave a tiny delta under fused arithmetic;
-        // normalizing that delta creates false shadows on distant flat ground.
         obscurance+=dot(float2(AssaoObscurance(normal,da,inverseRadiusSquared),
-            AssaoObscurance(normal,db,inverseRadiusSquared))*float2(a.w,b.w),weight)*(any(offset!=0)?1:0);
+            AssaoObscurance(normal,db,inverseRadiusSquared))*float2(a.w,b.w),weight);
         weightSum+=weight.x+weight.y;
-        }
     }
     float fade=1;
     if(quality<2)fade=saturate(1-saturate((1-edges.x-edges.y)*.35)-saturate((1-edges.z-edges.w)*.35));

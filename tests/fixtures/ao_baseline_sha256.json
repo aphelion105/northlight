@@ -3,7 +3,8 @@
   "AOContactBloom": "b6cf948c5c3de5414b5e9b82373f304cb705d11e4424ec22ddee2968484c97ce",
   "AOBlur": "c0cae5b18871b0954ec21064bb9da38e622b02e52504d521396d79fdbbd5ee7a",
   "Composite": "57e60ce1eaa1148d5a40fea377062125a5daf46c495692604466e723a56a8ec9",
-  "HDAOContactBloom": "9d32266381ac9274b1fd0010a0bd1cebc13f7ed1864cd35ef554513029b7af3d",
-  "HBAOPlusContactBloom": "8faeea570bf753da39b2f56a72f3424068585ce1acb1e0cfd0d9e0e498c1cffe",
-  "GTAOContactBloom": "5fd5f2073887535767ac23439556b17225be37f4c165fcc37b4c929748d9db88"
+  "HDAOContactBloom": "135ae005ed0e273a4781b22a47f4cbd68d06115963fd1764260d9ea11adc74aa",
+  "HBAOPlusContactBloom": "1093b9068beec59d2eca7183913a95a4cda0798ab884970e1ffc5ae511f6380b",
+  "GTAOContactBloom": "9f10f7c8b74cce1d3abb0961491e846efac1aaff8cf296faf8884d29abf198ad",
+  "ASSAOContactBloom": "6264ef3adc100ea049ed3092381ba7a5621a0648cad381541091331228affa77"
 }
