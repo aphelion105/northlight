@@ -18,6 +18,9 @@
 #include "probe_request.h"
 #include "world_dynamic_probes.h"
 #include "terrain_shadow_spirv.h"
+#include "spell_fog_spirv.h"
+#include "SpellFogDonor_frag.h"
+#include "SpellFoldFixture_frag.h"
 #include "blob_shadow.h"
 #include "weather_textures.h"
 #include "../src/world/water_liquid_tiles.h"
@@ -1918,6 +1921,108 @@ static void auroraAngularAndProbeGi(){
     CHECK(!next.deferAnimatedAuroraAfter(base,true,32.f));
 }
 
+// The spell-fog fold (src/vklayer/spell_fog_spirv.h) on a stock-shaped fixture and the real donor module.
+static std::vector<uint32_t> spellFixture(){return std::vector<uint32_t>(std::begin(SpellFoldFixture_frag_spv),std::end(SpellFoldFixture_frag_spv));}
+static std::vector<uint32_t> spellDonor(){return std::vector<uint32_t>(std::begin(SpellFogDonor_frag_spv),std::end(SpellFogDonor_frag_spv));}
+static bool foldFixture(const std::vector<uint32_t>& stock,unsigned blend,std::vector<uint32_t>& out){
+    const auto donor=spellDonor();
+    return nlvk::foldSpellFog(stock.data(),stock.size(),donor.data(),donor.size(),blend,out);
+}
+static void spellFogFold(){
+    namespace S=nlvk::spell_fog_spirv;
+    const auto stock=spellFixture();
+    for(unsigned blend=2;blend<=5;++blend){
+        std::vector<uint32_t> out;
+        CHECK(foldFixture(stock,blend,out));
+        std::vector<S::Inst> insts;
+        CHECK(S::parse(out.data(),out.size(),insts));
+        size_t entries=0,calls=0;
+        std::set<uint32_t> results;
+        std::map<uint32_t,uint32_t> stored,constants;
+        std::vector<uint8_t> ids;
+        int result;
+        bool fragCoordListed=false,idsInRange=true,unique=true;
+        std::set<uint32_t> fragCoords;
+        for(const auto& i:insts){
+            const uint32_t* w=out.data()+i.at;
+            if(i.op==S::OpDecorate&&i.len>=4&&w[2]==S::DecorationBuiltIn&&w[3]==S::FragCoord)fragCoords.insert(w[1]);
+            if(i.op==S::Constant&&i.len==4)constants[w[2]]=w[3];
+            if(i.op==S::OpStore)stored[w[1]]=w[2];
+            if(i.op==S::OpFunctionCall&&i.len==6){
+                ++calls;
+                float v=0;
+                const auto c=constants.find(stored[w[5]]);
+                if(c!=constants.end())std::memcpy(&v,&c->second,4);
+                CHECK(c!=constants.end()&&v==float(blend));
+            }
+            if(!S::describe(w,i.op,i.len,ids,result))continue;
+            if(result>=0){if(!results.insert(w[result]).second){std::printf("DUP op %u id %u\n",i.op,w[result]);unique=false;}}
+            for(uint32_t k=1;k<i.len;++k)if(ids[k]&&w[k]>=out[3]){std::printf("RANGE op %u word %u\n",i.op,k);idsInRange=false;}
+        }
+        for(const auto& i:insts)if(i.op==S::OpEntryPoint){
+            ++entries;
+            const uint32_t* w=out.data()+i.at;
+            for(uint32_t k=1;k<i.len;++k)fragCoordListed|=fragCoords.count(w[k])!=0&&k>4;
+        }
+        CHECK(entries==1);
+        CHECK(calls==1);          // the one fold call: nlFogSpell(rgb, blend)
+        CHECK(idsInRange&&unique);
+        CHECK(fragCoordListed);   // the imported FragCoord input is in the interface
+        CHECK(out[3]>stock[3]);
+    }
+    // SPIR-V 1.4 interfaces list every global: the Private shadow and the SpellMedium buffer join FragCoord.
+    {
+        const auto interfaceWords=[](const std::vector<uint32_t>& code){
+            std::vector<S::Inst> insts;
+            S::parse(code.data(),code.size(),insts);
+            for(const auto& i:insts)if(i.op==S::OpEntryPoint)return i.len;
+            return uint32_t(0);
+        };
+        auto newer=stock;
+        newer[1]=0x00010400;
+        std::vector<uint32_t> old,now;
+        CHECK(foldFixture(stock,3,old)&&foldFixture(newer,3,now));
+        CHECK(interfaceWords(now)==interfaceWords(old)+2);
+    }
+    std::vector<uint32_t> out;
+    CHECK(!foldFixture(stock,1,out)&&!foldFixture(stock,6,out));
+    // A second Location 0 output cannot be redirected to one shadow.
+    {
+        auto bad=stock;
+        size_t decorate=0,variable=0;
+        const uint32_t* base=bad.data();
+        std::vector<S::Inst> insts;
+        S::parse(base,bad.size(),insts);
+        uint32_t id=bad[3];
+        for(const auto& i:insts){
+            if(i.op==S::OpDecorate&&i.len==4&&bad[i.at+2]==S::DecorationLocation&&bad[i.at+3]==0&&!decorate)decorate=i.at+i.len;
+            if(i.op==S::OpVariable&&bad[i.at+3]==S::Output&&!variable)variable=i.at+i.len;
+        }
+        CHECK(decorate&&variable&&variable>decorate);
+        if(decorate&&variable){
+            const uint32_t outType=bad[variable-4+1];
+            bad.insert(bad.begin()+variable,{(4u<<16)|S::OpVariable,outType,id,uint32_t(S::Output)});
+            bad.insert(bad.begin()+decorate,{(4u<<16)|S::OpDecorate,id,uint32_t(S::DecorationLocation),0u});
+            bad[3]=id+1;
+            CHECK(!foldFixture(bad,3,out));
+        }
+    }
+    // No return to fold before.
+    {
+        auto bad=stock;
+        std::vector<S::Inst> insts;
+        S::parse(bad.data(),bad.size(),insts);
+        for(const auto& i:insts)if(i.op==253)bad[i.at]=0x00010000u; // OpNop
+        CHECK(!foldFixture(bad,3,out));
+    }
+    // A stock module older than the donor cannot take its functions.
+    {
+        auto newer=spellDonor();
+        newer[1]=0x00010500;
+        CHECK(!nlvk::foldSpellFog(stock.data(),stock.size(),newer.data(),newer.size(),3,out));
+    }
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -1938,6 +2043,7 @@ int main(int argc,char** argv){
     probeAheadHandedness();
     dynamicProbeRoots();
     terrainShadow();
+    spellFogFold();
     panelLogic();
     projection();fallback();mapped();aoLines();gpuBudgetFogSteps();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}

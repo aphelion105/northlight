@@ -539,7 +539,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1 (and Group 2's `NORTHLIGHT_VKLAYER_SHAFTS` define, which 4.3 leaves out of the early curve)
 
-- [ ] **4.1 Write the spell-fog SPIR-V rewriter and its donor module** — step 10
+- [x] **4.1 Write the spell-fog SPIR-V rewriter and its donor module** — step 10
   - *Done when* `build_vulkan_layer.py` emits `SpellFogDonor_frag.h` (target env recorded in DECISIONS); `test_vklayer_logic.py` compiles the fixture and donor and the `foldSpellFog` tests pass for blends 2–5 and refuse the two bad modules
   - *Satisfies* AC-1, AC-10, AC-11
   - *Commit* `Add a SPIR-V rewriter that folds spell fog into translucent shaders`

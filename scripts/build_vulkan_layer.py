@@ -242,7 +242,7 @@ def compile_atmosphere_froxels(tool, generated):
     submit('AtmosphereFroxelResolve_frag', derived, 'frag', ['-I' + str(shaders)])
 
 
-def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
+def compile_spell_fog(tool, generated, *, fixture=False, consumer=False, donor=False):
     """Build the verified stock translucent route using the Native SpellFog shader."""
     patch = Path(__file__).resolve().parent / 'integrations/wowdecomp/northlight-x64.patch'
     path = 'Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl'
@@ -255,6 +255,24 @@ def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
     medium = 'vec4 medium = textureLod(nlSpellFog, vec2(log2(1.0 + z) / 12.0, 0.5), 0.0);'
     if shared.count(binding) != 1 or shared.count(medium) != 1:
         raise SystemExit('SpellFog.glsl: native medium binding changed')
+    # A recorded secondary can safely bind a host-cleared buffer before the
+    # owning primary publishes its FP16 image. Match the linear clamp sampler.
+    packed = '''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {
+    uvec2 texels[64];
+} nlSpellMedium;
+vec4 nlSpellTexel(int i) {
+    uvec2 texel = nlSpellMedium.texels[i];
+    return vec4(unpackHalf2x16(texel.x), unpackHalf2x16(texel.y));
+}
+vec4 nlSpellCurve(float u) {
+    float pixel = clamp(u * 64.0 - 0.5, 0.0, 63.0);
+    int lo = int(floor(pixel));
+    return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
+}'''
+    packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
+    if donor:
+        compile_spell_fog_donor(tool, generated, packed_kernel)
+        return
     if fixture:
         # A synthetic homogeneous volume with exactly 75% opacity at clip W=1.
         kernel = shared.replace(binding, '').replace(medium, 'vec4 medium = vec4(0.0, 0.0, 0.0, 1.0 - exp(-1.38629436 * z));')
@@ -271,23 +289,9 @@ def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
         raise SystemExit(f'{template.name}: native shader marker changed')
     versions = [(name, output, kernel, header)]
     if not fixture and not consumer:
-        # A recorded secondary can safely bind a host-cleared buffer before the
-        # owning primary publishes its FP16 image. Match the linear clamp sampler.
-        packed = '''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {
-    uvec2 texels[64];
-} nlSpellMedium;
-vec4 nlSpellTexel(int i) {
-    uvec2 texel = nlSpellMedium.texels[i];
-    return vec4(unpackHalf2x16(texel.x), unpackHalf2x16(texel.y));
-}
-vec4 nlSpellCurve(float u) {
-    float pixel = clamp(u * 64.0 - 0.5, 0.0, 63.0);
-    int lo = int(floor(pixel));
-    return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
-}'''
-        packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
         versions.append(('StockSpellAdditivePacked', 'StockSpellAdditivePacked_frag.h', packed_kernel,
                          ['--vn', 'StockSpellAdditivePacked_frag_spv']))
+        compile_spell_fog_donor(tool, generated, packed_kernel)
     if consumer:
         versions = [('SpellFogConsumer', 'SpellFogConsumer.spv', kernel, []),
                     ('SpellFogStockFallback', 'SpellFogStockFallback.spv',
@@ -301,6 +305,30 @@ vec4 nlSpellCurve(float u) {
              '-o', str(generated / output), str(path)],
             name,
         )
+
+
+def compile_spell_fog_donor(tool, generated, packed_kernel):
+    """The donor module nlvk::foldSpellFog imports nlFogSpell from (src/vklayer/spell_fog_spirv.h).
+
+    Target vulkan1.0 (SPIR-V 1.0), the environment of Native Vulkan's stock shaders (build_vulkan_effects.py compiles
+    with --target-env vulkan1.0), so the rewriter never meets a stock module older than the donor. No -Os: the optimizer
+    would inline nlFogSpell, and the rewriter imports it as a function."""
+    template = northlight_paths.SRC / 'vklayer/spell_fog_donor.glsl'
+    marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
+    source = template.read_text(encoding='utf-8')
+    if source.count(marker) != 1:
+        raise SystemExit(f'{template.name}: native shader marker changed')
+    path = generated / 'SpellFogDonor.frag'
+    path.write_text(source.replace(marker, packed_kernel), encoding='utf-8')
+    output = generated / 'SpellFogDonor_frag.h'
+
+    def build():
+        _run_glslang([str(tool), '-V', '--target-env', 'vulkan1.0', '--spirv-val', '--vn', 'SpellFogDonor_frag_spv',
+                      '-o', str(output), str(path)], 'SpellFogDonor')
+        words = [int(w, 16) for w in re.findall(r'0x[0-9a-fA-F]{8}', output.read_text(encoding='ascii'))]
+        if b'nlFogSpell(vf3;f1;\0' not in struct.pack(f'<{len(words)}I', *words):
+            raise SystemExit('SpellFogDonor: nlFogSpell was inlined or its OpName is missing')
+    _submit_shader(build)
 
 
 def compile_celestial_veil(tool, generated):
