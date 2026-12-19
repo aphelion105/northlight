@@ -36,6 +36,7 @@ def main():
     getter = method('src/world/world_renderer.h', 'const NorthlightLegacyFog::Constants& legacyFogConstants(')
     harness = harness.replace('__MODEL__', test['MODEL'] + '\n' + getter)
     harness = (harness.replace('__MENU__', test['MENU']).replace('__BEFORE__', test['BEFORE'])
+               .replace('__ORDINARY__', test['ORDINARY']).replace('__MATERIAL__', test['MATERIAL'])
                .replace('__PROJECTION__', test['PROJECTION']).replace('__TERRAIN_DEPTH__', test['TERRAIN_DEPTH']))
     # Model-context reads are injected as in the existing production-gate test.
     # Only the already-valid terrain/WMO prefix is under test here.

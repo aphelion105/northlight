@@ -94,6 +94,22 @@ float3 SurfaceNormal(float2 uv, float3 p)
     return SafeNormal(cross(tx, ty));
 }
 
+// Rotate one component of an eight-tap ring backwards by 4, 2 and 1
+// positions. Fixed swizzles avoid dynamic indexing on Shader Model 3.
+void OrderContactTaps(inout float4 first, inout float4 second,
+                      bool halfTurn, bool quarterTurn, bool eighthTurn)
+{
+    float4 saved = first;
+    first = halfTurn ? second : first;
+    second = halfTurn ? saved : second;
+    saved = first;
+    first = quarterTurn ? float4(second.zw, first.xy) : first;
+    second = quarterTurn ? float4(saved.zw, second.xy) : second;
+    saved = first;
+    first = eighthTurn ? float4(second.w, first.xyz) : first;
+    second = eighthTurn ? float4(saved.w, second.xyz) : second;
+}
+
 float4 AOImpl(float2 uv, bool colorBounce)
 {
     // 0.3.190: the centre, its normal neighbours and the noise rotation use one explicit depth texel;
@@ -126,22 +142,29 @@ float4 AOImpl(float2 uv, bool colorBounce)
     rot *= rsqrt(max(dot(rot, rot), 1e-4));
     float2 axisX = rot * uvRadius, axisY = float2(-rot.y, rot.x) * uvRadius;
 
-    static const float2 kernel[8] = {
-        float2( 0.3234,  0.1339), float2(-0.2488,  0.6005),
-        float2(-0.8315, -0.3444), float2( 0.3827, -0.9239),
-        float2( 0.8315, -0.3444), float2( 0.2488,  0.6005),
-        float2(-0.3234,  0.1339), float2(-0.3827, -0.9239)
-    };
+    // The eight offsets in angular order, starting 22.5 degrees from +U.
+    // The rotation octant only chooses the first tap. Neighbouring pixels then
+    // sample the same sector together without quantizing the rotation.
+    float4 x0 = float4(0.3234, 0.2488, -0.2488, -0.3234);
+    float4 x1 = float4(-0.8315, -0.3827, 0.3827, 0.8315);
+    float4 y0 = float4(0.1339, 0.6005, 0.6005, 0.1339);
+    float4 y1 = float4(-0.3444, -0.9239, -0.9239, -0.3444);
+    bool halfTurn = rot.y < 0;
+    bool quarterTurn = (rot.x < 0) != halfTurn;
+    bool eighthTurn = (abs(rot.y) > abs(rot.x)) != quarterTurn;
+    OrderContactTaps(x0, x1, halfTurn, quarterTurn, eighthTurn);
+    OrderContactTaps(y0, y1, halfTurn, quarterTurn, eighthTurn);
+
     float obscurance = 0.0;
     float3 bounce = 0.0;
-
-    // Four fixed pairs retain accumulation order and avoid SM3's
-    // eight-way constant-array selection at every tap.
-    [loop] for (int band = 0; band < (colorBounce ? 4 : 8); ++band)
-    [unroll] for (int tap = 0; tap < (colorBounce ? 2 : 1); ++tap)
+    [loop] for (int tap = 0; tap < 8; ++tap)
     {
-        float2 k = colorBounce ? (band == 0 ? kernel[tap] : band == 1 ? kernel[tap + 2] : band == 2 ? kernel[tap + 4] : kernel[tap + 6]) : kernel[band];
+        float2 k = float2(x0.x, y0.x);
+        x0 = float4(x0.yzw, x1.x); x1 = x1.yzwx;
+        y0 = float4(y0.yzw, y1.x); y1 = y1.yzwx;
         float2 suv = uv + k.x * axisX + k.y * axisY;
+        // Advance the ring before skipping a zero-weight off-screen sample.
+        [branch] if (any(suv <= 0) || any(suv >= 1)) continue;
         float sd = ReadDepth(suv);
         float3 q = Position(suv, sd);
         float3 v = q - p;
@@ -153,8 +176,7 @@ float4 AOImpl(float2 uv, bool colorBounce)
         // Quadratic falloff: an occluder near the radius edge contributes
         // little, so a raised hand does not darken a full tap's worth.
         float range = saturate(1.0 - dist / radius); range *= range;
-        float valid = (sd < SKY_DEPTH && dist2 > 1e-10 &&
-                       suv.x > 0 && suv.y > 0 && suv.x < 1 && suv.y < 1) ? 1.0 : 0.0;
+        float valid = (sd < SKY_DEPTH && dist2 > 1e-10) ? 1.0 : 0.0;
         float weight = horizon * range * valid;
         obscurance += weight;
         // Only visible neighbouring surfaces contribute; missing off-screen
