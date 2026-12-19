@@ -152,6 +152,23 @@ class PointReferenceTests(unittest.TestCase):
         # Stopping when the current average reaches the clamp would be wrong.
         self.assertLess(2*(31*angular)/16,4*angular)
         self.assertGreater(2*(31*angular)/4,4*angular)
+    def test_blocker_texel_centers(self):
+        # The blocker search clamps the integer index before reconstructing
+        # its direction. Compare both orders at and around all face edges.
+        def f32(x):return struct.unpack('f',struct.pack('f',x))[0]
+        for side in (128,256,512):
+            texel=1/side
+            for i in range(-1,side+2):
+                for offset in (-2**-23,-2**-25,0,2**-25,2**-23):
+                    ray=f32(2*i/side-1+offset)
+                    old=math.floor(f32(ray+1)*(.5/texel))
+                    expected=max(-1+texel,min(1-texel,(old+.5)*(2*texel)-1))
+                    index=math.floor(f32(ray*(.5/texel)+.5/texel))
+                    actual=max(0,min(side-1,index))*(2*texel)+(texel-1)
+                    self.assertEqual(actual,expected)
+                    # The PCF footprint must still cross the face boundary.
+                    first=math.floor(f32(f32(ray+1)*(.5/texel)-.5))
+                    self.assertEqual(first*(2*texel)+(texel-1),(first+.5)*(2*texel)-1)
     def test_cube_interior_and_seam_rays(self):
         # Compare the original major-axis selection for every tap against
         # snapping the face once and reselecting only for border taps.
@@ -186,6 +203,10 @@ class PointReferenceTests(unittest.TestCase):
             self.assertLessEqual(info['static_instruction_slots'],limit)
             self.assertLessEqual(info['temporary_registers'],32)
         self.assertEqual(manifest['shaders']['LocalLighting']['cube_instruction_extra_slots'],3)
+        for entry in ('LocalLighting','LocalLightingSoft','LocalLightingGlint',
+                      'LocalLightingPcss','LocalLightingGlintPcss','LocalShadowResolve'):
+            asm=fp.src(entry+'.bin.asm').read_text()
+            self.assertEqual('texkill ' in asm,entry.endswith('Pcss'),entry)
 
 if __name__=='__main__':
     result=unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(PointReferenceTests))

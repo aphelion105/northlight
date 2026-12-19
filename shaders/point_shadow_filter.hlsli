@@ -7,8 +7,10 @@ float3 localCubeTexelRay(float3 ray,float texelSize) {
     // POINT cube lookup returns the nearest texel's depth, not the depth on
     // the original continuous ray. Use that texel's centre for both the lookup
     // and the receiver plane, including at face boundaries.
-    float3 center=(floor((direction+1)*(.5/texelSize))+.5)*(2*texelSize)-1;
-    center=clamp(center,-1+texelSize,1-texelSize);
+    float halfSide=.5/texelSize;
+    float3 pixel=direction*halfSide+halfSide;
+    float3 index=pointShadowClamp(float4(floor(pixel),0),1/texelSize-1).xyz;
+    float3 center=mad(index,2*texelSize,texelSize-1);
     return (a.x>=major)?float3(direction.x,center.yz):
         (a.y>=a.z?float3(center.x,direction.y,center.z):float3(center.xy,direction.z));
 }
@@ -22,7 +24,8 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
     // Snap the major axis once. Only taps crossing a seam need a new major axis.
     face=face<0?-1:1;
     float2 texel=(uv+1)*(.5/texelSize)-.5;
-    float2 blend=frac(texel),base=(floor(texel)+.5)*(2*texelSize)-1;
+    // Leave the PCF endpoints unclamped so seam taps still change faces.
+    float2 blend=frac(texel),base=mad(floor(texel),2*texelSize,texelSize-1);
     // Across an edge, sample the neighbouring face's border texel. At a cube
     // corner the fourth footprint corner is shared by the three real faces.
     float2 outsideWeight=max(0,(abs(uv)-(1-texelSize))*(.5/texelSize));

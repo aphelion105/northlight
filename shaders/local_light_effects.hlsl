@@ -143,7 +143,12 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     float atten=saturate((LocalColor.w-1/inv)*LocalPosition.w);
     float distance=length(delta);
     [branch]if(distance>=LocalColor.w||distance<=(filter==1?.0001:LocalShadow.x)||
-               pointCorrectionBelowThreshold(atten))return 0;
+               pointCorrectionBelowThreshold(atten)){
+        // The fused passes add to a loaded target. A zero correction can
+        // discard the fragment without touching the blend destination.
+        if(filter==2)clip(-1);
+        return 0;
+    }
     if(LocalDepthInfo.y>.5){float2 w=tex2Dlod(LocalWater,float4(uv,0,0)).rg;
         if(w.x>LocalImage.z&&w.x<=localDistance(depth)+max(.012,w.x*.0007)&&w.y>.003)return 0;}
     // Rejected receivers need neither material decoding nor lamp shading inputs.

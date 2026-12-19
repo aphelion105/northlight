@@ -27,15 +27,14 @@ float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range,
     const int lampsPerRow = 4;
     ivec2 atlasOrigin = ivec2((slot % lampsPerRow) * 6 + face, slot / lampsPerRow) * side;
     vec2 pixel = (p.xy / p.z * 0.5 + 0.5) * float(side) - 0.5;
-    ivec2 first = ivec2(floor(pixel));
+    vec2 first = floor(pixel);
     vec2 fraction = fract(pixel);
     float receiverDepth = max(p.z - 0.065, pointShadowNear);
     float expected = pointClipDepth(receiverDepth, range) / receiverDepth;
     // Clamp the two endpoints once. Duplicate border taps retain both weights.
-    vec2 low = vec2(clamp(first, ivec2(0), ivec2(side - 1)) + atlasOrigin);
-    vec2 high = vec2(clamp(first + 1, ivec2(0), ivec2(side - 1)) + atlasOrigin);
+    vec4 endpoints = pointShadowClamp(vec4(first, first + 1.0), float(side - 1));
+    endpoints += vec2(atlasOrigin).xyxy;
     vec4 weights = pointShadowWeights(fraction, 0.0);
-    vec4 endpoints = vec4(low, high);
     float lit = 0.0;
     for (int i = 0; i < 4; ++i) {
         float weight;

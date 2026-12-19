@@ -49,6 +49,7 @@ assert "world_effects_shadow_kernel.hlsl" in source_hashes(fp.SHADERS / "world_e
 atlas = (fp.SCRIPTS / "integrations/wowdecomp/shaders/PointShadowFaces.glsl").read_text(encoding="utf-8")
 for source in (atlas, fp.src("point_shadow_filter.hlsli").read_text()):
     assert '#include "point_shadow_taps.hlsli"' in source and "pointShadowTap(" in source
+    assert "pointShadowClamp(" in source
     assert source.index("pointShadowWeights(") < source.index("pointShadowTap(")
 assert atlas.index("pointShadowTap(") < atlas.index("continue;")
 consumers("NorthlightPointShadow::receiverRows(", "world_point_rendering.inl", "point_shadow_cubes.inl")

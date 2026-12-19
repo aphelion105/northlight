@@ -1,11 +1,11 @@
 {
   "derivative_hoist_sha256": "f74120300cf7cb612493e48b2ada15fb6f06483b9bf74c5338cdb3f0c3433081",
   "bump_include_sha256": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
-  "source_sha256": "9b659d300cb7769ddd0f82eaff48ea8ebf861316494b0304fec972d03fb86143",
+  "source_sha256": "da3118bdaf22330b9f7d5ef15ba6b8f05b80ed51ec98090b998130bf890722dc",
   "sources": {
-    "local_light_effects.hlsl": "9b659d300cb7769ddd0f82eaff48ea8ebf861316494b0304fec972d03fb86143",
-    "point_shadow_filter.hlsli": "da6d22f3553cbc366769a7eb9aaf697cfcb2fb1515261044c3c11ac03211c85b",
-    "point_shadow_taps.hlsli": "97cc11ca1d04b4ed399a794eb7a740f6918355a37ea4fa1ba66b8db08dc983bf",
+    "local_light_effects.hlsl": "da3118bdaf22330b9f7d5ef15ba6b8f05b80ed51ec98090b998130bf890722dc",
+    "point_shadow_filter.hlsli": "df0b187bb65c01efbeb473cfb8167aab406b0e056d3c1e65391ad2de545d279e",
+    "point_shadow_taps.hlsli": "dc3ba623d9692d0763a5ecab2113f8c2639d4c8bdc05dd148e743d68417c7ac5",
     "auto_bump_normal.hlsl": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0"
   },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
@@ -74,9 +74,9 @@
     },
     "LocalLighting": {
       "target": "ps_3_0",
-      "bytes": 5996,
-      "sha256": "a69727e9e0014f9941e496b51c00f4786fddeb5ce63b93b9eb32bc921e0b274e",
-      "static_instruction_slots": 378,
+      "bytes": 5968,
+      "sha256": "a16a7b7f1ea05b2b78ee2435f94c22976d17c5379cb2a29a1aa37f25b42a70a2",
+      "static_instruction_slots": 376,
       "temporary_registers": 17,
       "samplers": [
         0,
@@ -88,9 +88,9 @@
       ],
       "instructions": {
         "rcp": 17,
-        "add": 81,
+        "add": 79,
         "frc": 3,
-        "mul": 76,
+        "mul": 75,
         "max": 11,
         "min": 4,
         "mov": 40,
@@ -102,6 +102,7 @@
         "rsq": 6,
         "endif": 13,
         "dp2add": 2,
+        "mad": 1,
         "rep": 1,
         "endrep": 1
       },
@@ -109,9 +110,9 @@
     },
     "LocalShadowResolve": {
       "target": "ps_3_0",
-      "bytes": 5292,
-      "sha256": "64650579999f7bbe5161b1570bce086c79a73c1b5780676cb13c304807897ec3",
-      "static_instruction_slots": 357,
+      "bytes": 5264,
+      "sha256": "9b4a9b8d9d46d2352a1c5c85b006a5c20477c0cbe967e85cf2dbadb48c12b8d2",
+      "static_instruction_slots": 355,
       "temporary_registers": 21,
       "samplers": [
         0,
@@ -121,12 +122,12 @@
       ],
       "instructions": {
         "rcp": 14,
-        "add": 79,
+        "add": 76,
         "frc": 4,
-        "mul": 63,
+        "mul": 61,
         "max": 11,
         "min": 5,
-        "mov": 47,
+        "mov": 48,
         "texldl": 5,
         "if": 8,
         "else": 6,
@@ -137,6 +138,7 @@
         "nrm": 1,
         "rep": 5,
         "break": 3,
+        "mad": 2,
         "endrep": 5
       },
       "cube_instruction_extra_slots": 6
@@ -176,8 +178,8 @@
     },
     "LocalLightingPcss": {
       "target": "ps_3_0",
-      "bytes": 7668,
-      "sha256": "166de022c94871f5c5f74a0a7487bf2d43b50347ae84fcbe03b412153fbf5fab",
+      "bytes": 7648,
+      "sha256": "9c644f28d870886feebc7d34d21c4eeb39150173a4660331f8ee27c9a89d771f",
       "static_instruction_slots": 511,
       "temporary_registers": 22,
       "samplers": [
@@ -190,32 +192,34 @@
       ],
       "instructions": {
         "rcp": 20,
-        "add": 107,
+        "add": 104,
         "frc": 4,
-        "mul": 102,
+        "mul": 100,
         "max": 15,
         "min": 6,
-        "mov": 54,
+        "mov": 55,
         "texldl": 7,
         "if": 14,
         "else": 12,
         "cmp": 51,
         "dp3": 16,
         "rsq": 7,
+        "texkill": 1,
         "endif": 14,
         "dp2add": 2,
         "nrm": 1,
         "rep": 5,
         "break": 3,
+        "mad": 2,
         "endrep": 5
       },
       "cube_instruction_extra_slots": 6
     },
     "LocalLightingGlint": {
       "target": "ps_3_0",
-      "bytes": 6852,
-      "sha256": "68647867eff833d3f19ee2bea639ab654bceda480ff193dfe50b30cf72b0195e",
-      "static_instruction_slots": 438,
+      "bytes": 6824,
+      "sha256": "c3a21b6931193b6b25abf55073c2c26d3df0f31509629a0f4e279de123a93f8a",
+      "static_instruction_slots": 436,
       "temporary_registers": 18,
       "samplers": [
         0,
@@ -227,9 +231,9 @@
       ],
       "instructions": {
         "rcp": 17,
-        "add": 94,
+        "add": 92,
         "frc": 3,
-        "mul": 91,
+        "mul": 90,
         "max": 12,
         "min": 4,
         "mov": 43,
@@ -243,6 +247,7 @@
         "dp2add": 2,
         "nrm": 2,
         "pow": 1,
+        "mad": 1,
         "rep": 1,
         "endrep": 1
       },
@@ -250,9 +255,9 @@
     },
     "LocalLightingGlintPcss": {
       "target": "ps_3_0",
-      "bytes": 8520,
-      "sha256": "bf160970ff0063c3b614b74c5d4434cf144d4da5222596d29759843ba8ecbd5b",
-      "static_instruction_slots": 573,
+      "bytes": 8488,
+      "sha256": "b9c0ba89505fcbb03779cedca4d05f45f9e9dbd0aded1190d5e1dc0d1f431e27",
+      "static_instruction_slots": 572,
       "temporary_registers": 23,
       "samplers": [
         0,
@@ -264,9 +269,9 @@
       ],
       "instructions": {
         "rcp": 20,
-        "add": 121,
+        "add": 118,
         "frc": 4,
-        "mul": 117,
+        "mul": 115,
         "max": 16,
         "min": 6,
         "mov": 59,
@@ -276,12 +281,14 @@
         "cmp": 60,
         "dp3": 18,
         "rsq": 7,
+        "texkill": 1,
         "endif": 15,
         "dp2add": 2,
         "nrm": 3,
         "pow": 1,
         "rep": 5,
         "break": 3,
+        "mad": 2,
         "endrep": 5
       },
       "cube_instruction_extra_slots": 6
