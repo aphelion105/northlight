@@ -124,6 +124,14 @@ float4 LocalShadowResolve(float2 uv:TEXCOORD0):COLOR0 {
     float v=localVisibilityFiltered(p-LocalPosition.xyz,normal,true);
     return float4(v,v,v,1);
 }
+// All correction variants, including glints, have the same relevance gate.
+// Facing is saturated and the host's sunlit cut only dims the lamp. Leave
+// rounding slack below the start of the fade for the reordered products.
+static const float PointRelevanceStart=.002;
+bool pointCorrectionBelowThreshold(float atten) {
+    float3 peak=LocalColor.rgb*(LocalGain.x*atten*atten);
+    return max(peak.r,max(peak.g,peak.b))<PointRelevanceStart*.975;
+}
 // 0: PCF; 1: legacy resolved capture; 2: fused PCSS.
 float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     float2 screen=uv;
@@ -131,7 +139,11 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     if(depth>=.99999)return 0;
     float3 v=localView(uv,depth),p=localWorld(v);
     float3 delta=p-LocalPosition.xyz;
-    float distance=length(delta);if(distance>=LocalColor.w||distance<=(filter==1?.0001:LocalShadow.x))return 0;
+    float inv=rsqrt(max(dot(delta,delta),.0025));
+    float atten=saturate((LocalColor.w-1/inv)*LocalPosition.w);
+    float distance=length(delta);
+    [branch]if(distance>=LocalColor.w||distance<=(filter==1?.0001:LocalShadow.x)||
+               pointCorrectionBelowThreshold(atten))return 0;
     if(LocalDepthInfo.y>.5){float2 w=tex2Dlod(LocalWater,float4(uv,0,0)).rg;
         if(w.x>LocalImage.z&&w.x<=localDistance(depth)+max(.012,w.x*.0007)&&w.y>.003)return 0;}
     // Rejected receivers need neither material decoding nor lamp shading inputs.
@@ -143,14 +155,12 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     n=autoBumpNormal(uv,p,n,localDistance(depth),LocalInverseView[0].xyz,LocalInverseView[1].xyz,LocalInverseView[2].xyz);
     [branch]if(dot(n,-delta)<=0)return 0;
     float sunlit=saturate((tex2Dlod(LocalBaseline,float4(screen,0,0)).a-(1-LocalGain.z))/max(LocalGain.z,.001));
-    float inv=rsqrt(max(dot(delta,delta),.0025));
     float facing=saturate(dot(n,-delta)*inv);
-    float atten=saturate((LocalColor.w-1/inv)*LocalPosition.w);
     float3 contribution=LocalColor.rgb*(atten*atten*facing*LocalGain.x*(1-LocalGain.y*sunlit));
     float energy=max(contribution.r,max(contribution.g,contribution.b));
     // LocalDirect already applies the same daytime dimming. Occlusion removes
     // that contribution even when sunlight is stronger than this lamp.
-    float relevance=smoothstep(.002,.01,energy);
+    float relevance=smoothstep(PointRelevanceStart,.01,energy);
     if(relevance<=0)return 0;
     float visibility;
     if(filter==1)visibility=tex2Dlod(LocalResolved,float4(screen,0,0)).r;

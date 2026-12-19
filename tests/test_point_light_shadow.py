@@ -51,6 +51,38 @@ class PointReferenceTests(unittest.TestCase):
                                 self.assertTrue(math.isfinite(correction))
                                 self.assertGreaterEqual(correction,-contribution);self.assertLessEqual(correction,0)
                                 if distance>=10 or visibility==1:self.assertEqual(correction,0)
+    def test_point_correction_energy_bound(self):
+        src=fp.src('local_light_effects.hlsl').read_text()
+        self.assertLess(src.index('pointCorrectionBelowThreshold(atten)'),src.index('n=autoBumpNormal('))
+        self.assertIn('smoothstep(PointRelevanceStart,.01,energy)',src)
+        # Compare float32 products around both the early cutoff and the
+        # original fade. Every rejected sample must already have zero weight.
+        def f(x):return struct.unpack('f',struct.pack('f',x))[0]
+        for color in (.001,.02,1,1.15,10,10000):
+            for gain in (0,.05,.81,1,4):
+                for energy in (.0019,.001949999,.00195,.001950001,.00199,.002,.0020001,.01):
+                    a=f(min(1,math.sqrt(energy/max(1e-10,color*gain))))
+                    peak=f(f(color)*f(f(f(gain)*a)*a))
+                    for facing in (0,.9,1):
+                        for cut in (0,.7):
+                            actual=f(f(color)*f(f(f(f(a*a)*f(facing))*f(gain))*f(1-cut)))
+                            if peak<f(.002*.975):self.assertLessEqual(actual,f(.002))
+                            self.assertLessEqual(actual,peak*(1+1e-6))
+    def test_point_tap_order_and_edges(self):
+        # Include clamped atlas endpoints, exact boundaries and cube corners.
+        for x in (-1.125,-1,-.875,0,.875,1):
+            for y in (-1.125,-1,-.875,0,.875,1):
+                for dx,dy in ((.25,.25),(0,.25),(.25,0),(0,0)):
+                    endpoints=(x,y,x+dx,y+dy)
+                    horizontal=(x,x+dx,x,x+dx)
+                    vertical=(y,y,y+dy,y+dy)
+                    for i in range(4):
+                        u,v=endpoints[0],endpoints[3 if i>=2 else 1]
+                        self.assertEqual((u,v),(x+(i%2)*dx,y+(i//2)*dy))
+                        a,b=abs(horizontal[i]),abs(vertical[i])
+                        self.assertEqual(max(a,b)>1,abs(u)>1 or abs(v)>1)
+                        self.assertEqual(min(a,b)>1,abs(u)>1 and abs(v)>1)
+                        endpoints=(endpoints[2],endpoints[1],endpoints[0],endpoints[3])
     def test_backfacing_skips_pcf(self):
         # Backfacing geometry gives full visibility even when the bump normal
         # faces the light. The glint and resolved paths still need their inputs.

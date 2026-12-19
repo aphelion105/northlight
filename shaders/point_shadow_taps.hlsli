@@ -8,13 +8,14 @@ float4 pointShadowWeights(float2 blend,float cornerShare) {
     float4 w=float4(1.0-blend,blend);
     return w.xzxz*w.yyww+cornerShare;
 }
-float2 pointShadowTap(float2 low,float2 high,int tap,inout float column,inout float4 weights,out float weight) {
-    bool right=column>=0.5;
-    bool bottom=tap>=2;
-    column=1.0-column;
+// Endpoints start as (low.x, low.y, high.x, high.y). Swap only x
+// after each tap so the row change never depends on a previous fetch.
+float2 pointShadowTap(inout float4 endpoints,int tap,inout float4 weights,out float weight) {
+    float2 center=float2(endpoints.x,tap>=2?endpoints.w:endpoints.y);
+    endpoints=endpoints.zyxw;
     weight=weights.x;
     weights=weights.yzwx;
-    return float2(right?high.x:low.x,bottom?high.y:low.y);
+    return center;
 }
 #ifdef NORTHLIGHT_POINT_ATLAS
 #undef float2
