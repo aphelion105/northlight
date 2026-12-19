@@ -265,26 +265,35 @@ float4 AOSampleInside(float2 uv)
 
 float4 AOSample(float2 uv)
 {
-    [branch] if (!AOInside(uv)) return 0;
-    return AOSampleInside(uv);
+    float4 result = 0;
+    [branch] if (AOInside(uv)) result = AOSampleInside(uv);
+    return result;
 }
 
 // A valley requires two valid foreground hits. Probe the upper end first
 // (often farther away over a floor). Swapping the pair preserves its weight.
 float HDAOValley(float2 uv, float2 offset, float3 p, float centerDistance, float radius)
 {
-    [branch] if (any(uv + abs(offset) >= 1) || any(uv - abs(offset) <= 0)) return 0;
-    offset = offset.y > 0 ? -offset : offset;
-    float4 a = AOSampleInside(uv + offset);
-    float front = centerDistance - length(a.xyz);
-    [branch] if (a.w == 0 || front <= radius * .01 || front >= radius) return 0;
-    float4 b = AOSampleInside(uv - offset);
-    float2 delta = float2(front, centerDistance - length(b.xyz));
-    [branch] if (b.w == 0 || delta.y <= radius * .01 || delta.y >= radius) return 0;
-    float2 accept = saturate((radius - delta) / (radius * .8));
-    float3 va = a.xyz - p, vb = b.xyz - p;
-    float angleWeight = saturate(dot(va, vb) * rsqrt(max(dot(va, va) * dot(vb, vb), 1e-12)) + .9) * 1.2;
-    return accept.x * accept.y * angleWeight * angleWeight * angleWeight;
+    float valley = 0;
+    [branch] if (all(uv + abs(offset) < 1) && all(uv - abs(offset) > 0))
+    {
+        offset = offset.y > 0 ? -offset : offset;
+        float4 a = AOSampleInside(uv + offset);
+        float front = centerDistance - length(a.xyz);
+        [branch] if (a.w != 0 && front > radius * .01 && front < radius)
+        {
+            float4 b = AOSampleInside(uv - offset);
+            float2 delta = float2(front, centerDistance - length(b.xyz));
+            [branch] if (b.w != 0 && delta.y > radius * .01 && delta.y < radius)
+            {
+                float2 accept = saturate((radius - delta) / (radius * .8));
+                float3 va = a.xyz - p, vb = b.xyz - p;
+                float angleWeight = saturate(dot(va, vb) * rsqrt(max(dot(va, va) * dot(vb, vb), 1e-12)) + .9) * 1.2;
+                valley = accept.x * accept.y * angleWeight * angleWeight * angleWeight;
+            }
+        }
+    }
+    return valley;
 }
 
 float NewAOQuality(float2 uv, int method, int quality)
