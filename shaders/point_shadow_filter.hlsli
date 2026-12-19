@@ -28,10 +28,11 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
     float2 outsideWeight=max(0,(abs(uv)-(1-texelSize))*(.5/texelSize));
     float cornerShare=outsideWeight.x*outsideWeight.y/3;
     float2 high=base+2*texelSize;
+    float4 weights=pointShadowWeights(blend,cornerShare);
     float visibility=0,lit=0,column=0;
     [loop]for(int i=0;i<4;++i){
-        float2 weight;
-        float2 center=pointShadowTap(base,high,blend,i,column,weight);
+        float weight;
+        float2 center=pointShadowTap(base,high,i,column,weights,weight);
         float3 ray=faceX?float3(face.x,center):faceY?float3(center.x,face.y,center.y):float3(center,face.z);
         float3 magnitude=abs(ray);
         // Keep the seam checks independent. Paired comparisons measured
@@ -44,7 +45,7 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
         float deltaDepth=dot(depthPlane,ray);
         float stored=casterCubeDepth(ray,slots);
         float compare=deltaDepth<=0?1:(saturate(depthA-deltaDepth)<=stored+.000002?1:0);
-        visibility+=compare*(min(abs(center.x),abs(center.y))>1?0:weight.x*weight.y+cornerShare);lit+=compare;
+        visibility+=compare*(min(abs(center.x),abs(center.y))>1?0:weight);lit+=compare;
     }
     return lit==4?1:visibility;
 }
@@ -85,10 +86,11 @@ float pointShadowVisibility(int2 slots,float4 cubeInfo,float normalBias,float3 d
         [branch]if(stored<.999999){
             float deltaDepth=dot(depthPlane,ray);
             [flatten]if(deltaDepth>0&&stored<depthA-deltaDepth-.000002){
-                float rayLength=length(ray),receiverDistance=depthA*cubeInfo.x*rayLength/deltaDepth;
-                // depthA >= 1 and stored < .999999 already bound the divisor.
-                float blockerDistance=depthA*cubeInfo.x*rayLength/(depthA-stored);
-                cone+=.08*max(receiverDistance-blockerDistance,0)/max(blockerDistance*receiverDistance,.0001);++blockers;
+                // (receiver-blocker)/(blocker*receiver) = 1/blocker - 1/receiver.
+                // Both distances are at least the .1 near plane here. Their
+                // common numerator is depthA * near * length(ray).
+                cone+=(depthA-stored-deltaDepth)*rsqrt(dot(ray,ray))*(.08/(depthA*cubeInfo.x));
+                ++blockers;
             }
         }
     }

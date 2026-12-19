@@ -83,6 +83,23 @@ class PointReferenceTests(unittest.TestCase):
                 for visibility in (0,.25,1):self.assertEqual(-min(1.5*facing,.35)*(1-visibility),0)
             else:kept+=1;self.assertGreater(facing,0)
         self.assertGreater(skipped,5000);self.assertGreater(kept,5000)
+    def test_blocker_inverse_distances(self):
+        # The shader compares axial depth. In a cube corner the corresponding
+        # ray is sqrt(3) times longer than along the centre of the face.
+        near=.1
+        for far in (.12,1,8,26.8515,48,128,1000):
+            a=far/(far-near)
+            for ray_length in (1,math.sqrt(2),math.sqrt(3)):
+                for stored in (0,.25,.5,.9,.99,.99999):
+                    for fraction in (1e-8,.01,.5,.95,.9999999):
+                        delta_depth=(a-stored)*fraction
+                        if stored>=a-delta_depth-.000002:continue
+                        receiver=a*near*ray_length/delta_depth
+                        blocker=a*near*ray_length/(a-stored)
+                        self.assertGreater(blocker*receiver,.0001)
+                        reference=.08*(receiver-blocker)/(blocker*receiver)
+                        cone=(a-stored-delta_depth)/ray_length*(.08/(a*near))
+                        self.assertAlmostEqual(cone,reference,places=14)
     def test_blocker_search_saturation(self):
         # A late row can dilute a large early blocker. Fill every remaining
         # tap with a zero contribution to test the worst possible dilution.
