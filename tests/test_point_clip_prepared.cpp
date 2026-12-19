@@ -208,6 +208,17 @@ int main(int argc,char** argv){
             assert(passes.room==(usable&&(bits&16)&&(fog==Fog::Separate||(fog==Fog::InComposite&&(bits&32)))));
         }
     }
+    for(unsigned axis=0;axis<3;++axis){
+        Box box{{-2.f,1.f,-4.f},{-1.f,3.f,2.f}};
+        double extent[3];
+        assert(detail::bounds(box.lo,box.hi,extent));
+        assert(extent[0]==2&&extent[1]==3&&extent[2]==4);
+        for(float invalid:{NAN,INFINITY,-INFINITY}){
+            auto a=box,b=box;
+            a.lo[axis]=invalid;b.hi[axis]=invalid;
+            assert(!detail::bounds(a.lo,a.hi,extent)&&!detail::bounds(b.lo,b.hi,extent));
+        }
+    }
     centeredProjections();
     atypicalPlanes();
     blockLists();

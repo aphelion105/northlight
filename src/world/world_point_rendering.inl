@@ -93,7 +93,7 @@
 #endif
         unsigned opaqueTested=0,opaqueReused=0,opaqueStored=0;
         NorthlightPointShadow::OpaqueFaceCache::Work opaqueSaved;
-        unsigned mixedFaces=0,mixedBakedDraws=0,mixedFailures=0;
+        unsigned mixedFaces=0,mixedBakedDraws=0,mixedFailures=0,completedFaces=0;
         NorthlightPointShadow::OpaqueFaceCache::Work mixedSaved;
         uint64_t constantBytes=0;
         unsigned facesWithoutCache=0,facesResized=0,facesMoved=0,facesMeshInvalidated=0;
@@ -589,6 +589,22 @@
                 mixed=pointMixedFaces.match(mixedToken,opaqueKey,replayAt,shaderRows);
             }
             if(!mixed)mixedToken=0;
+            // The token names the cached base and is invalidated on cube
+            // replacement. Terrain and live draws are absent from its proof.
+            const bool canComplete=mixed&&pointOpaqueReuseEnabled()&&pointReplayOrderReady&&
+                pointTerrainCandidates[face].empty()&&(!liveTerrainIndexCount||pointLiveCandidates[face].empty());
+            const auto pose=[&](size_t index,NorthlightPointShadow::SingleBoneFace::Packet& out){
+                return pointSingleBonePacket(replayAt(index),index,lampSplits,out);
+            };
+            if(mixed){
+                auto& completed=mixed.image->completed;
+                if(canComplete&&completed.matches(pointMixedFaces.remaining(),pose)){
+                    ++pointFacesReused;++pointCold.completedFaces;
+                    continue;
+                }
+                // A failed copy or draw may already have modified the face.
+                completed.invalidate();
+            }
             if(!(rebuildMask&bit)){
                 if(pointSlot().faceKnown[face]&&pointSlot().faceSerial[face]!=meshGeneration){pointSlot().faceSerial[face]=meshGeneration;++pointFacesKept;}
                 if(staticOnly&&(pointSlot().staticOnlyFaces&bit)){
@@ -689,6 +705,7 @@
             }
             // Live proxies populate at most one extra target per frame.
             if(mixed){
+                if(canComplete)mixed.image->completed.record(pointMixedFaces.remaining(),pose);
                 ++pointCold.mixedFaces;
                 pointCold.mixedSaved.packets+=mixed.work->packets;
                 pointCold.mixedSaved.triangles+=mixed.work->triangles;
@@ -823,9 +840,9 @@
         const bool logMixed=pointMixedReuseEnabled();
         const bool logOpaque=pointOpaqueReuseEnabled();
 #endif
-        if(logMixed&&profileSampled())logf("POINT_MIXED_BAKE rendererFrame=%u enabled=%u faces=%u packets=%u triangles=%llu bakeDraws=%u failures=%u",
+        if(logMixed&&profileSampled())logf("POINT_MIXED_BAKE rendererFrame=%u enabled=%u faces=%u packets=%u triangles=%llu bakeDraws=%u failures=%u completed=%u",
             rendererFrame,unsigned(pointMixedReuseEnabled()),pointCold.mixedFaces,pointCold.mixedSaved.packets,
-            (unsigned long long)pointCold.mixedSaved.triangles,pointCold.mixedBakedDraws,pointCold.mixedFailures);
+            (unsigned long long)pointCold.mixedSaved.triangles,pointCold.mixedBakedDraws,pointCold.mixedFailures,pointCold.completedFaces);
         if(logOpaque&&profileSampled())logf("POINT_OPAQUE_REUSE rendererFrame=%u enabled=%u tested=%u stored=%u reused=%u savedDraws=%u savedPackets=%u savedTriangles=%llu",
             rendererFrame,unsigned(pointOpaqueReuseEnabled()),pointCold.opaqueTested,pointCold.opaqueStored,pointCold.opaqueReused,
             pointCold.opaqueSaved.draws,pointCold.opaqueSaved.packets,(unsigned long long)pointCold.opaqueSaved.triangles);

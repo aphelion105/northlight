@@ -37,6 +37,8 @@ for index,backend in enumerate(a.backend):
     repeat_rows=[dict(re.findall(r'(\w+)=([\d.]+)',line)) for line in r.stdout.decode().splitlines() if line.startswith('POINT_REPEAT_POSE_TIMING ')]
     assert r.stdout.count(b'POINT_REPEAT_POSE_GPU_PASS')==2 and (not a.timing or len(repeat_rows)==16)
     assert b'POINT_ORDER_GPU_PASS' in r.stdout
+    if b'POINT_MIXED_CACHE_GPU_PASS' in r.stdout:
+        assert b'POINT_COMPLETED_FACE_PASS exactDepth=1 movedPose=1 unusedRow=1 reset=1' in r.stdout
     if 'dxvk' in backend.name.lower():
         assert b'POINT_MIXED_CACHE_GPU_PASS' in r.stdout
     results.append(dict(repeat_pose_timing=repeat_rows,order_timing=order_rows,backend=str(backend.resolve()),sha256=sha(backend),concurrent_games=games,log=log.name,timing=rows))

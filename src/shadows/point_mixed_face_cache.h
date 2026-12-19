@@ -10,9 +10,10 @@ public:
         IDirect3DTexture9* texture=nullptr;
         IDirect3DSurface9* surface=nullptr;
         uint64_t token=0;
+        SingleBoneFace completed;
     };
     struct Match {
-        const Image* image=nullptr;
+        Image* image=nullptr;
         const OpaqueFaceCache::Work* work=nullptr;
         explicit operator bool()const{return image&&work;}
     };
@@ -48,9 +49,9 @@ public:
     }
 
     template<class At,class Rows>
-    Match match(uint64_t token,const OpaqueFaceCache::Key& key,const At& at,const Rows& rows)const{
+    Match match(uint64_t token,const OpaqueFaceCache::Key& key,const At& at,const Rows& rows){
         if(!token)return {};
-        const auto& image=images_[token%images_.size()];
+        auto& image=images_[token%images_.size()];
         if(image.token!=token)return {};
         const auto* work=proof_.match(token,key,opaque_,at,rows);
         return work?Match{&image,work}:Match{};
@@ -65,6 +66,7 @@ public:
         if(!token)return 0;
         auto& image=images_[token%images_.size()];
         image.token=0;
+        image.completed.invalidate();
         if(!image.surface){
             if(!admit()||FAILED(d->CreateTexture(size,size,1,D3DUSAGE_RENDERTARGET,D3DFMT_R32F,D3DPOOL_DEFAULT,&image.texture,nullptr))||
                !image.texture||FAILED(image.texture->GetSurfaceLevel(0,&image.surface))||!image.surface){

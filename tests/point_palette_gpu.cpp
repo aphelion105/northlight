@@ -516,6 +516,54 @@ struct PointTerrainCoverageTest {
             assert(render(false));seedStatic();
             assert(render(false)&&image()==baseline);
             reset();
+            // A real one-bone mesh over the mixed base. Compare every texel
+            // against a fresh draw before and after the bone moves.
+            {
+                auto single=std::make_shared<NorthlightDrawSnapshot::Mesh>();
+                single->vertexCount=source->vertexCount;single->indexed=true;
+                single->indices=source->indices;single->primitiveCount=source->primitiveCount;
+                single->streams[0].stride=sizeof(Vertex);
+                auto& bytes=single->streams[0].bytes;
+                bytes=source->streams[0].bytes;
+                for(size_t v=0;v<vertices.size();++v)bytes[v*sizeof(Vertex)+16]=0;
+                NorthlightDrawSnapshot::Ref<IDirect3DVertexBuffer9> buffer;
+                must(d->CreateVertexBuffer(UINT(bytes.size()),0,0,D3DPOOL_MANAGED,buffer.out(),nullptr));
+                must(buffer.p->Lock(0,0,&data,0));std::memcpy(data,bytes.data(),bytes.size());must(buffer.p->Unlock());
+                decltype(w.replays) saved;
+                saved.swap(w.replays);
+                for(unsigned i=0;i<rigidCount;++i)w.replays.push_back(std::move(saved[i]));
+                auto& packet=*w.replays.emplace_back(std::make_unique<WorldRenderer::Replay>());
+                packet.originalShader=original;original->AddRef();packet.shader=shader;shader->AddRef();
+                packet.decl=decl;decl->AddRef();packet.stream[0]=buffer.p;buffer.p->AddRef();
+                packet.stride[0]=sizeof(Vertex);packet.index=ib;ib->AddRef();
+                packet.type=D3DPT_TRIANGLELIST;packet.indexed=true;packet.count=single->primitiveCount;
+                packet.vertices=single->vertexCount;packet.start=7;packet.projectionKind=2;packet.constantUsage=oldUsage;
+                packet.shared=single;packet.program=program.get();packet.constantGroup=900;
+                packet.gpuCached=packet.shadowSkinned=packet.pointBounds.valid=true;
+                packet.boundsWork.paletteSpan=1;
+                for(unsigned k=0;k<3;++k){packet.pointBounds.low[k]=-8;packet.pointBounds.high[k]=8;}
+                auto& singleShader=w.captureShaders[original];
+                singleShader.program=program;singleShader.replacement=shader;
+                auto* rows=packet.writableConstants()+4*31;
+                rows[0]=rows[5]=rows[10]=1;rows[3]=2;rows[11]=4.6f;
+                assert(w.pointPaletteSpan(packet)==1);
+                w.setPointReplayReuse(true);
+                w.pointAdmission.begin(camera);w.pointAdmission.begin(camera);
+                const auto refresh=[&]{w.pointCold={};w.pointAdmission.begin(camera);assert(render(true));return image();};
+                const auto originalFace=refresh();
+                for(unsigned i=0;i<8;++i)assert(refresh()==originalFace);
+                assert(w.pointCold.completedFaces);
+                rows[12]=29.f;assert(refresh()==originalFace&&w.pointCold.completedFaces);
+                rows[11]+=.5f;const auto moved=refresh();
+                assert(moved!=originalFace&&!w.pointCold.completedFaces);
+                assert(refresh()==moved&&w.pointCold.completedFaces);
+                reset();assert(refresh()==moved&&!w.pointCold.completedFaces);
+                reset();w.setPointReplayReuse(false);w.pointSlot().invalidateReplayFaces();
+                w.captureShaders.erase(original);
+                for(unsigned i=0;i<rigidCount;++i)saved[i]=std::move(w.replays[i]);
+                w.replays.swap(saved);
+                std::puts("POINT_COMPLETED_FACE_PASS exactDepth=1 movedPose=1 unusedRow=1 reset=1");
+            }
             for(unsigned i=0;i<rigidCount;++i){
                 auto& p=*w.replays[i];
                 p.originalShader=original;p.shader=shader;p.constantUsage=oldUsage;p.gpuCached=false;
