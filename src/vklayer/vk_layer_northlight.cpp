@@ -3366,21 +3366,9 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
                      const FogReceivers& receivers,const HostTarget& effect,NorthlightSpellFog::March* lampMedium,
                      const nlvk::FogFrame* fog=nullptr,const FogShaftInputs* shafts=nullptr){
     const uint32_t w=f.world.key.w,h=f.world.key.h;
-    const auto& p=state.projection;
     float rows[112][4]{};
-    NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
-    std::copy_n(state.position,3,rows[6]);
-    rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
-    std::copy_n(state.ambient,3,rows[18]);
-    const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
-    rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;rows[31][3]=night;
     const bool medium=fog&&fog->valid;
-    const auto air=medium?fog->medium:NorthlightImportedFog::Medium{1.f,1.f,1.f};
-    rows[59][3]=NorthlightAtmosphere::air(night,air.airDensity,air.heightScale,rows[32],rows[111][0],
-                                          climate.airExtinction()*(medium?fog->denseDamp:1.f));
-    rows[111][2]=air.fogStrength; // RegionalField.glsl scales the ground term by it
-    const auto height=NorthlightRegionalFog::globalHeightBounds(terrain);
-    rows[65][0]=height[0]-.25f;rows[65][1]=height[1]+std::max(height[2],rows[32][2])+.25f;
+    const auto air=regionalFogRows(w,h,state,s,terrain,climate,fog,rows);
     const HostTarget* volume;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -3401,6 +3389,8 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         std::fill_n(rows[29],3,1.f);
     }else fogShadowPlaceholders(f,pass);
     if(!hostDraw(dev,cb,f,pass))return false;
+    // fogParity: the spell-fog curve follows the same medium and rows when no imported profile drew one.
+    if(s.fogParity)recordSpellFogCurve(dev,cb,f,pass,true,false,state,false,true);
     // fogParity: accumulate the raw volume before the composite (no blur here); the composite reads the result and the volume's own alpha.
     const HostTarget* accumulated=medium?drawFogTemporal(dev,cb,f,FogHistoryKind::Regional,state,s,*volume,false):nullptr;
     pass.textures[7]={};pass.textures[9]={};pass.textures[10]={};

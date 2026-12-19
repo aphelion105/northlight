@@ -122,6 +122,12 @@ def compile_shaders(tool, generated):
             ('TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
         )
     )
+    # The regional curve keeps its shafts except in the early variant, which has no descriptor for world depth or the
+    # later light/shadow maps.
+    variants.extend(
+        (regional_fog[0], prefix, ['-DSPELL_FOG_CURVE=1', *extra])
+        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', ['-DNORTHLIGHT_VKLAYER_EARLY_SPELL_FOG=1']))
+    )
     with ThreadPoolExecutor(max_workers=min(32, (os.cpu_count() or 4) * 2)) as pool:
         _shader_pool, _shader_futures = pool, []
         try:
@@ -139,9 +145,10 @@ def compile_shaders(tool, generated):
                 # volume and the fog clouds.
                 if source == atmosphere[0] and not suffix.startswith('EarlySpellCurve'):
                     defines.append('-DNORTHLIGHT_VKLAYER_ALTERNATE=1')
-                if (source == atmosphere[0] and suffix == 'Clouds') or source == regional_fog[0]:
+                regional_shafts = source == regional_fog[0] and not suffix.startswith('EarlySpellCurve')
+                if (source == atmosphere[0] and suffix == 'Clouds') or regional_shafts:
                     defines.append('-DNORTHLIGHT_VKLAYER_SHAFTS=1')
-                if source == regional_fog[0]:
+                if regional_shafts:
                     defines.append('-DNORTHLIGHT_VKLAYER_ALTERNATE=1')
                 if source in local_fog:
                     defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')

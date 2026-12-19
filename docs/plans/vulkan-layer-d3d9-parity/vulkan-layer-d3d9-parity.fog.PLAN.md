@@ -530,7 +530,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `hostDispatch` and storage targets exist and are freed in `hostDeviceGone`; `src/sky/atmosphere_froxels.h` is used by `fog_froxels.inl` and the Native patch (`git apply --check` result, or "not checked", in DECISIONS); `admit`/`reprojectRows` unit tests pass; the budget-level-3 rule is in DECISIONS; `test_shared_effect_helpers.py` and `--suite vklayer --strict` pass
   - *Satisfies* AC-1, AC-5, AC-8, AC-11, AC-12, AC-13
   - *Commit* `Add compute dispatch and a froxel fog atlas with history to the layer`
-- [ ] **3.2 Add screen-space fog temporal from D3D9's FogTemporal** — step 8
+- [x] **3.2 Add screen-space fog temporal from D3D9's FogTemporal** — step 8
   - *Done when* `build_vulkan_layer.py` builds `FogTemporal` and `FogTemporalKeepAlpha` with `shaders/world_effects_fog_filter.hlsl` unchanged; the pass runs before the depth blur under `fogParity` only; `check_gates_off` stays golden; `--suite vklayer --strict` and `--suite gpu --strict` pass
   - *Satisfies* AC-1, AC-5, AC-8, AC-11, AC-13
   - *Commit* `Accumulate regional and raymarched fog with D3D9 FogTemporal`
@@ -547,7 +547,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the AC-19 `git grep` returns 0 hits; the ported consumer and stock-pixel lease tests pass in `tests/vklayer_fog_gpu.py`; `vklayer_gpu.cpp` checks use `spellFogBlendState` plus the class check; `--suite vklayer --strict` and `--suite gpu --strict` pass
   - *Satisfies* AC-1, AC-3, AC-5, AC-10, AC-13, AC-19
   - *Commit* `Fold spell fog for all SpellLayerClasses through the SPIR-V rewriter`
-- [ ] **4.3 Draw the spell-fog curve from regional fog** — step 12
+- [x] **4.3 Draw the spell-fog curve from regional fog** — step 12
   - *Done when* `RegionalFogSpellCurve` and `RegionalFogEarlySpellCurve` build (early without `SHAFTS`); `regionalFogRows` is shared by the volume pass and the curve; `--suite vklayer --strict` passes
   - *Satisfies* AC-1, AC-3, AC-5, AC-10
   - *Commit* `Use the regional fog curve for spell fog without an imported profile`
