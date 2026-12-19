@@ -802,6 +802,36 @@ class GameplayBenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'staged Effects=0'):
                 bench.backend_evidence(args, root, 'crowd8')
 
+    def test_vklayer_regional_fog_follows_the_accepted_families(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=root / 'shaders', effects=1)
+            (root / 'vulkan.log').write_text(
+                'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
+            log = root / 'northlight-vklayer.log'
+
+            def write(gate, regional):
+                log.write_text('LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
+                               f'MANIFEST {args.vulkan_shaders} records=2 spirvFilesHashed=2\n'
+                               'EFFECTHOST frame over colour view 1 depth image 2 1280x720 ok=1\n'
+                               f'{gate}\n'
+                               'CONTACTAO first injection after world pass\nCONTACTBLOOM active\n'
+                               f'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog={regional} hide=none strength=0.600\n'
+                               'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\n'
+                               'TIDEGLASS settings: tideglassunderwater=1\nSHOT wrote 1280x720 world target\n', encoding='utf-8')
+
+            # Fog is read from the accepted family names (they hold commas themselves), not only from the evidence tokens.
+            accepted = 'AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Local lights'
+            write(f'GATE evidence=Shadows accepted={accepted}', 1)
+            self.assertTrue(bench.backend_evidence(args, root)['contact_ao'])
+            write(f'GATE evidence=Shadows accepted={accepted}', 0)
+            with self.assertRaisesRegex(ValueError, 'staged Effects=1'):
+                bench.backend_evidence(args, root)
+            write('GATE evidence=Shadows accepted=AO and bloom, Sky, haze, celestial and colour', 0)
+            self.assertTrue(bench.backend_evidence(args, root)['contact_ao'])
+            write('GATE evidence=Fog accepted=none', 1)
+            self.assertTrue(bench.backend_evidence(args, root)['contact_ao'])
+
     def test_vklayer_evidence_requires_the_player_layer_and_a_completed_world_snapshot(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
             root = Path(temporary)

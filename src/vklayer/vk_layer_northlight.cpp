@@ -1836,6 +1836,10 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     nlvk::applyGpuFixture(next);
 #endif
     next.serial=dev->frameState.serial+1;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Test knob: from the fourth recording the camera sits this many yards along x, so the fog histories see a jump.
+    if(const char* jump=getenv("NORTHLIGHT_TEST_FOG_HISTORY_JUMP");jump&&next.serial>=4)next.position[0]+=float(std::atof(jump));
+#endif
     // A pass that draws no usable model (a camera angle onto sky or empty ground) reads nothing; hold the last reading
     // rather than switch off every effect gated on it.
     nlvk::HazeInputs found;

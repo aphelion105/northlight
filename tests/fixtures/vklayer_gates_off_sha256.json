@@ -1,13 +1,9 @@
 {
- "about": "sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights, Gi and Fog gates off.",
+ "about": "sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights and Gi gates off. Fog is accepted, so it has no golden scenes.",
  "frames": {
   "static-sun": "ffa8c884048af7064ab12d553021b5ec54e27a47fddc421172b053be62b65f17",
   "ao-groove": "1a7773a0531e185b72157cd64134fba153da4c2e23836a047a77611172e5e6cd",
   "bloom-ao": "3e5b2089b663deaa09f5da0892f28dba34cbc1a2d15aba92ed4dc90d282dd257",
-  "actor-shadows": "8c2cb2af9c5e5c3f45ac2c1629c56937ed8ec76c0ebfe459f672162f78d91d0c",
-  "fog-imported": "2e742bc9e24b0f1d59f13403149a7c6d65ba7fff20621ec306da6413e63ceba6",
-  "fog-godrays": "05e03cc1875e8caf326f389123ee9ec143d14bc623b24975a25b789d59d00f5c",
-  "fog-clouds": "d87a12e2f315e5592953990e973b83c83b2441e9c32aa9802bfda5dfcb1b4727",
-  "rain-fog": "d957bd7ce6a5ff4fc3fd622be7f66ec8941f41c78c006bc9630a8628673ef959"
+  "actor-shadows": "8c2cb2af9c5e5c3f45ac2c1629c56937ed8ec76c0ebfe459f672162f78d91d0c"
  }
 }

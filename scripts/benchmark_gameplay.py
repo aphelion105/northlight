@@ -1294,9 +1294,11 @@ def backend_evidence(args, output, scene=None):
             if effects is not None:
                 settings = [line for line in layer if re.search(r'CONTACTAO settings:', line)]
                 # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
-                # Regional fog belongs to the Fog family, so an evidence list without Fog keeps it off.
-                gate = next((m.group(1).split(',') for line in layer if (m := re.search(r'GATE evidence=(\S+)', line))), ['1'])
-                regional = effects if effects == 0 or 'Fog' in gate or gate == ['1'] else 0
+                # Regional fog belongs to the Fog family: it is on when the evidence list or the accepted list (family names,
+                # not tokens) holds Fog; with neither it stays off.
+                gate, accepted = next(((m.group(1).split(','), m.group(2) or '') for line in layer
+                                       if (m := re.search(r'GATE evidence=(\S+)(?: accepted=(.*))?$', line))), (['1'], ''))
+                regional = effects if effects == 0 or 'Fog' in gate or gate == ['1'] or 'Fog and atmosphere' in accepted else 0
                 expected = {'debug=0', f'bloom={effects}', f'worldfog={effects}', f'regionalfog={regional}', 'hide=none'}
                 if effects == 0:
                     expected |= {'strength=0.000', 'haze=0', 'nightbrightness=0', 'rainlens=0', 'snowlens=0', 'snowfrost=0', 'sandlens=0'}

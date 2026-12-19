@@ -208,7 +208,11 @@ void spellConsumerBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     const bool exists=variant!=s.variants.end();
     // SpellLayerClasses applies live: a variant of a switched-off class is never bound.
     const bool match=exists&&(spellFogClasses.load(std::memory_order_relaxed)&variant->second.bit);
-    if(exists&&nlvk::spellTraceActive(spellTraceFrames.load(std::memory_order_relaxed),s.traceFirst,worldFrame()))
+    uint64_t traceStart=300;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* text=getenv("NORTHLIGHT_TEST_SPELL_TRACE_START"))traceStart=strtoull(text,nullptr,10);   // the fixture renders a few frames
+#endif
+    if(exists&&nlvk::spellTraceActive(spellTraceFrames.load(std::memory_order_relaxed),s.traceFirst,worldFrame(),traceStart))
         logf("SPELLTRACE frame=%llu class=%s blend=%u folded=%d",worldFrame(),nlvk::drawClassName(variant->second.cls),
              variant->second.blend,int(match));
     if(it!=s.recordings.end())it->second.bound=match?pipeline:VK_NULL_HANDLE;

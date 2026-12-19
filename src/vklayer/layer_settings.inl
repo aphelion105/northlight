@@ -184,8 +184,8 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_FOG_NOISE", s.fogNoise);
     flag("NORTHLIGHT_TEST_STATIC_SHADOW_FAR", s.staticShadowFar);
     flag("NORTHLIGHT_TEST_SKYCLOUD_VOLUME", s.skyCloudVolume);
-    // The mapping gates haze on WorldFog; haze-only fixture cases pin it without the rest of the fog.
-    if (const char* v = getenv("NORTHLIGHT_TEST_HAZE")) s.haze = unsigned(std::max(0, atoi(v)));
+    // The mapping gates haze on WorldFog; haze-only fixture cases pin it without the rest of the fog, and keep the conventional (pre-fogParity) haze.
+    if (const char* v = getenv("NORTHLIGHT_TEST_HAZE")) { s.haze = unsigned(std::max(0, atoi(v))); if (s.haze) s.fogParity = false; }
     flag("NORTHLIGHT_TEST_FOG_CLOUDS", s.fogClouds);
     flag("NORTHLIGHT_TEST_GODRAYS", s.godrays);
     // Per-pass isolation: the shared keys cannot switch one gated pass off while a sibling stays on.

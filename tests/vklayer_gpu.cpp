@@ -942,6 +942,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(hazePose&&!std::strcmp(hazePose,"haze-ramp"))clears[1].depthStencil.depth=.93938f;
     if(hazePose&&(!std::strcmp(hazePose,"static-sun")||!std::strcmp(hazePose,"static-sun-fog")))clears[1].depthStencil.depth=.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-far"))clears[1].depthStencil.depth=.9388f;
+    // NORTHLIGHT_TEST_FOG_DEPTH_STEP=<depth> moves the distant plane from recording NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM (default 4), so the fog histories see a depth change.
+    static unsigned recordings=0;
+    ++recordings;
+    if(const char* step=std::getenv("NORTHLIGHT_TEST_FOG_DEPTH_STEP")){
+        const char* from=std::getenv("NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM");
+        if(recordings>=(from?unsigned(std::atoi(from)):4u))clears[1].depthStencil.depth=float(std::atof(step));
+    }
     if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=hazePose&&!std::strcmp(hazePose,"static-sun-actor-far")?.9388f:.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9364f;
     if(hazePose&&!std::strncmp(hazePose,"catalogue-",10)){

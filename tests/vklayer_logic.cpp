@@ -711,9 +711,9 @@ static void sharedQuality(){
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
     CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
-    CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&!settings.regionalFog);
-    CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
-    CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
+    CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&settings.regionalFog==(quality.worldFog!=0));
+    CHECK(settings.actorShadows&&!settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
+    CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog==bool(quality.spellLayer&&quality.spellFog)&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
     quality.weather=1;quality.rainDropSize=250;quality.snowFlakeSize=175;
@@ -771,14 +771,14 @@ static void sharedQuality(){
     // Family gate
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
-    CHECK(!nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
-    // Fog gate: fogParity follows Fog evidence; SpellLayerClasses and SpellTrace reach the layer only under it
+    CHECK(nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
+    // Fog is accepted: fogParity, SpellLayerClasses and SpellTrace apply without evidence; Effects=0 still turns them off
     {
         auto fq=quality;fq.effects=1;fq.spellLayerClasses=5;fq.spellTrace=3;
         const nlvk::Evidence fogOnly{1u<<unsigned(nlvk::Family::Fog)};
         nlvk::AoSettings f;
         nlvk::applySharedQuality(f,fq,water,nlvk::Evidence{});
-        CHECK(!f.fogParity&&f.spellClasses==15&&f.spellTrace==0);
+        CHECK(f.fogParity&&f.spellClasses==5&&f.spellTrace==3);
         nlvk::applySharedQuality(f,fq,water,fogOnly);
         CHECK(f.fogParity&&f.spellClasses==5&&f.spellTrace==3);
         nlvk::applySharedQuality(f,fq,water,nlvk::Evidence::all());
@@ -804,13 +804,13 @@ static void lightsGiSettings(){
     s.lights.on=true;s.lights.limit=9;s.gi.on=true;s.gi.rays=9;
     nlvk::applySharedQuality(s,q,w,Evidence{});
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.shadowLimit==64&&s.lights.pointShadows&&s.lights.equipment);   // accepted: on without evidence
-    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&!s.catalogueFog&&!s.equipmentFog);
+    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));
     // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
     CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
     CHECK(s.gi.on&&s.gi.rays==64);
-    CHECK(!s.catalogueFog&&!s.equipmentFog);   // lamp fog also needs the Fog family
+    CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));   // Fog is accepted: lamp fog follows WorldFog
     const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};
     nlvk::applySharedQuality(s,q,w,lightsFog);
     CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));
@@ -829,7 +829,7 @@ static void lightsGiSettings(){
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
     CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Sky)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&!nlvk::familyAccepted[unsigned(Family::Fog)]);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Sky)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&nlvk::familyAccepted[unsigned(Family::Fog)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
@@ -952,11 +952,11 @@ static void evidenceFamilies(){
     const nlvk::SharedWater w;
     nlvk::AoSettings s;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&!s.regionalFog);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.regionalFog==(q.worldFog!=0));
     nlvk::applySharedQuality(s,q,w,Evidence::all());
     CHECK(s.nameMask&&s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
-    CHECK(s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.aurora==q.auroraStrength&&s.celestialEffects==(q.celestialEffects!=0)&&!s.regionalFog);
+    CHECK(s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.aurora==q.auroraStrength&&s.celestialEffects==(q.celestialEffects!=0)&&s.regionalFog==(q.worldFog!=0));
     q.nameMaskDebug=0;
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(s.nameMask&&!s.nameMaskDebug);
@@ -2050,6 +2050,8 @@ static void spellFogClasses(){
     CHECK(!nlvk::spellTraceActive(0,first,400)&&!nlvk::spellTraceActive(3,first,299)&&!first);
     CHECK(nlvk::spellTraceActive(3,first,300)&&first==300);
     CHECK(nlvk::spellTraceActive(3,first,302)&&!nlvk::spellTraceActive(3,first,303));
+    uint64_t moved=0;   // the GPU fixture starts earlier than frame 300
+    CHECK(!nlvk::spellTraceActive(2,moved,1,2)&&nlvk::spellTraceActive(2,moved,2,2)&&moved==2&&nlvk::spellTraceActive(2,moved,3,2)&&!nlvk::spellTraceActive(2,moved,4,2));
 }
 
 int main(int argc,char** argv){

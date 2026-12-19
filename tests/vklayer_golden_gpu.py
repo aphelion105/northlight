@@ -1,4 +1,4 @@
-"""Lights-gi AC-6 and Fog AC-5 on the GPU fixture: with the Lights, Gi and Fog gates off the layer's output equals the build from before the
+"""Lights-gi AC-6 on the GPU fixture: with the Lights and Gi gates off the layer's output equals the build from before the
 Lights/Gi split (commit b022a169, the parent of 6075cad0), with Directional shadows, AO and bloom as accepted.
 
 The reference is a digest of the raw frame per scene (tests/fixtures/vklayer_gates_off_sha256.json), taken from that commit's fixture
@@ -32,16 +32,6 @@ def check_gates_off(run, write_world_geometry, fixture_dir):
         'actor-shadows': (ACTOR_QUAD, dict(sun, haze_scene='static-sun-actor', static_shadows=125, static_shadow_far=0,
                                            actor_shadows=1)),
     }
-    # Fog family: the running keys (WorldFog, Godrays, FogClouds, RainFog) keep their output until the family is accepted.
-    # Regional, lamp and equipment fog cannot run without evidence, so they are not golden scenes.
-    fog = dict(directory=fixture_dir, ao_strength=0, haze=0)
-    scenes.update({
-        'fog-imported': (None, dict(fog, haze_scene='noise-terrain', worldfog=1)),
-        'fog-godrays': (SUN_QUAD, dict(sun, haze_scene='static-sun-fog', static_shadows=125, worldfog=1, fogterrain=0, fognoise=0,
-                                       static_shadow_far=0, godrays=1)),
-        'fog-clouds': (None, dict(fog, haze_scene='rain-clouds', worldfog=0, fogclouds=1, fogclouddensity=200, rainfog=2)),
-        'rain-fog': (None, dict(fog, haze_scene='rain-clouds', worldfog=1, rainfog=2)),
-    })
     reference = os.environ.get('NORTHLIGHT_GATES_OFF_REFERENCE_LAYER')
     if reference:   # a sibling of the fixture layer, so the old DLL reads the same world cache and settings
         sibling = fixture_dir.parent / 'reference-layer'
@@ -68,7 +58,7 @@ def check_gates_off(run, write_world_geometry, fixture_dir):
     if reference:
         with open(DIGESTS, 'w', newline='\n', encoding='ascii') as f:
             json.dump({'about': 'sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the '
-                                'Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights, Gi and Fog gates off.', 'frames': written}, f, indent=1)
+                                'Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights and Gi gates off. Fog is accepted, so it has no golden scenes.', 'frames': written}, f, indent=1)
             f.write('\n')
     else:
         print(f'gates off: {len(scenes)} scenes equal the pre-split build')

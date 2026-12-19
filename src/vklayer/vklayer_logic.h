@@ -128,9 +128,10 @@ inline unsigned spellFogClassBit(DrawClass cls,unsigned blend){
     if(blend<2||blend>5||(!particle&&cls!=DrawClass::Model)||(cls==DrawClass::Model&&blend>3))return 0;
     return blend==3?1u:blend==2?2u:4u;
 }
-// SpellTrace: the layer logs `frames` world frames from the first one at or after frame 300 (`first` remembers it, 0 until then).
-inline bool spellTraceActive(unsigned frames,uint64_t& first,uint64_t frame){
-    if(!frames||frame<300)return false;
+// SpellTrace: the layer logs `frames` world frames from the first one at or after frame `start` (300; the GPU fixture moves it;
+// `first` remembers it, 0 until then).
+inline bool spellTraceActive(unsigned frames,uint64_t& first,uint64_t frame,uint64_t start=300){
+    if(!frames||frame<start)return false;
     if(!first)first=frame;
     return frame-first<frames;
 }
@@ -261,7 +262,7 @@ inline bool nameBlend(const Blend& n){
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,false,true,true,true,false,true};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true};
 inline const char* familyName(Family f){
     static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
         "Directional shadows","Local lights","GI","Materials and surface weather","Screen weather","Tideglass",

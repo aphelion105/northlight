@@ -457,15 +457,15 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) **
 
 ## 4. Acceptance criteria
 
-- [ ] **AC-1** — No new backend module exists. Production changes are in `src/vklayer/` and shared modules (`src/sky/`, the layer-defined Native GLSL, the D3D9 call-site swap in `src/world/`, and the Native patch consumer swap; `shaders/*.hlsl` is unchanged). `python scripts/package_vulkan_layer.py` produces `version.dll`, `northlight/VkLayer_northlight.dll` and `northlight/VkLayer_northlight.json`, which load through the stub with no launcher. → Steps 2-12, 15
-- [ ] **AC-2** — In `docs/x64-vulkan-parity.md`:
+- [x] **AC-1** — No new backend module exists. Production changes are in `src/vklayer/` and shared modules (`src/sky/`, the layer-defined Native GLSL, the D3D9 call-site swap in `src/world/`, and the Native patch consumer swap; `shaders/*.hlsl` is unchanged). `python scripts/package_vulkan_layer.py` produces `version.dll`, `northlight/VkLayer_northlight.dll` and `northlight/VkLayer_northlight.json`, which load through the stub with no launcher. → Steps 2-12, 15
+- [x] **AC-2** — In `docs/x64-vulkan-parity.md`:
   - every Fog key row (`WorldFog`, `FogClouds`, `FogCloudDensity`, `Godrays`, `RainFog`, `SpellLayer`, `SpellLayerClasses`, `SpellFog`, `SpellTrace`, `fog_strength`, `sun/moon_fog_density`, `sun/moon_fog_gain`, `sun/moon_fog_height_scale`) is `running` with `Matched`, or `Approximated` with a stated difference;
   - the 9 tint/brightness rows are Sky, `running`, `Matched`.
 
   `python tests/test_vklayer_parity_inventory.py` passes. → Steps 1, 15
 - [ ] **AC-3** — Changing any in-scope Fog key in `northlight-quality.ini` or `celestial-profiles.ini`, or live in the ImGui panel, changes the layer's output the way it changes D3D9's, with the same range and default. `Effects=0` disables all of them. *(manual — leave unticked, report as pending)* → Steps 1, 3, 4, 9, 11, 12, 14
-- [ ] **AC-4** — No `debug.ini` key and no `NORTHLIGHT_VKLAYER_*` variable outside the diagnostic allow-list controls a Fog feature. `python tests/test_vklayer_switches.py` exits 0, with `tests/vklayer_fog_gpu.py` in `OTHER_FILES`. → Steps 1, 13
-- [ ] **AC-5** — Before Step 15, every new or changed Fog behaviour stays off without `NORTHLIGHT_VKLAYER_EVIDENCE=Fog` (or `=1`), and the running Fog keys keep today's output (`check_gates_off` golden). After Step 15, Fog follows D3D9 defaults and presets. → Steps 1, 3-12, 15
+- [x] **AC-4** — No `debug.ini` key and no `NORTHLIGHT_VKLAYER_*` variable outside the diagnostic allow-list controls a Fog feature. `python tests/test_vklayer_switches.py` exits 0, with `tests/vklayer_fog_gpu.py` in `OTHER_FILES`. → Steps 1, 13
+- [x] **AC-5** — Before Step 15, every new or changed Fog behaviour stays off without `NORTHLIGHT_VKLAYER_EVIDENCE=Fog` (or `=1`), and the running Fog keys keep today's output (`check_gates_off` golden). After Step 15, Fog follows D3D9 defaults and presets. → Steps 1, 3-12, 15
 - [x] **AC-6** — The profile medium (density, height scale, `fog_strength` on air and ground, per-source gain/glow tint, sky visibility, dense-zone damp) matches D3D9's constants through the shared `NorthlightImportedFog` helper. Unit tests cover each key. → Steps 2, 3
 - [ ] **AC-7** — Sun and moon shafts are shadowed by the static sun/moon maps (actors included) in imported fog, regional fog and fog clouds. Horizon haze follows D3D9: no conventional haze under a valid imported profile, and fog added over hazed surfaces in regional zones. GPU tests cover both. → Steps 4, 5
 - [ ] **AC-8** — Imported regions use the froxel atlas with history (shared admission helper used by the layer and the Native patch), and other fog uses D3D9's `FogTemporal`. Both fall back cleanly without storage images or depth history. → Steps 6, 7, 8
@@ -475,10 +475,10 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) **
 - [x] **AC-12** — With `GpuBudgetMs` below the layer's fog cost, the layer reduces fog work: `fogSteps` as today, and no froxel history at level ≥ 3. → Step 7
 - [ ] **AC-13** — Missing `forever-atmosphere.bin`/world cache, no RGBA16F storage images, a failed compute pipeline, a failed rewrite or missing depth history skip only the affected sub-feature, log once, and the client renders normally. → Steps 6-8, 11
 - [ ] **AC-14** — `tests/vklayer_fog_gpu.py` (run by `tests/test_vklayer_gpu.py`) covers every new Fog path. `python scripts/run_tests.py --suite vklayer --strict`, `--suite source --strict`, `--suite architecture --strict` and `--suite gpu --strict` pass with no new failure against the recorded baseline. → Steps 13, 15
-- [ ] **AC-15** — `scripts/benchmark_gameplay.py --case x64-vklayer --effects 0` and `--effects 1` set Fog through the shared settings files (and through the evidence switch before acceptance). Its log check reads the `accepted=` list. → Step 13
+- [x] **AC-15** — `scripts/benchmark_gameplay.py --case x64-vklayer --effects 0` and `--effects 1` set Fog through the shared settings files (and through the evidence switch before acceptance). Its log check reads the `accepted=` list. → Step 13
 - [ ] **AC-16** — In-game on/off A/B pairs and matched 3× `x64-dxvk` vs 3× `x64-vklayer` runs on the Step 14 scenes are judged visually equivalent by the user, noting the signed-off differences. They meet the ≥ 98 % median FPS bar, and each receipt records client SHA-256, layer DLL hash, shader manifest hash, GPU/driver, scene, resolution and settings. *(manual — leave unticked, report as pending)* → Step 14
-- [ ] **AC-17** — `nlvk::familyAccepted[Fog]` is `true`. The tracker lists Fog under Accepted families with a Receipts row. The backdrop row carries the Fog gap note. `## Client code patches` is unchanged. → Step 15
-- [ ] **AC-18** — No stale Native Vulkan reference wording and no stale "Shaft shadows remain pending". `grep -niE "serves as the reference|supplies the comparison contract|against Native Vulkan" docs/x64-vulkan-parity.md docs/x64-vulkan-layer.md` returns 0 hits (0 at `2aa6d65a`). `grep -n "Shaft shadows remain pending" docs/x64-vulkan-layer.md` returns 0 hits; at `2aa6d65a` it finds 1, at `:277`. → Step 15
+- [x] **AC-17** — `nlvk::familyAccepted[Fog]` is `true`. The tracker lists Fog under Accepted families with a Receipts row. The backdrop row carries the Fog gap note. `## Client code patches` is unchanged. → Step 15
+- [x] **AC-18** — No stale Native Vulkan reference wording and no stale "Shaft shadows remain pending". `grep -niE "serves as the reference|supplies the comparison contract|against Native Vulkan" docs/x64-vulkan-parity.md docs/x64-vulkan-layer.md` returns 0 hits (0 at `2aa6d65a`). `grep -n "Shaft shadows remain pending" docs/x64-vulkan-layer.md` returns 0 hits; at `2aa6d65a` it finds 1, at `:277`. → Step 15
 - [x] **AC-19** — The hand-written spell kernel is gone. `git grep -nE "StockSpellAdditive|stock_spell_additive" -- src scripts tests docs .agents ':!docs/plans'` returns 0 hits (`docs/plans` holds this plan and its DECISIONS, which name the deleted file); this substring search also catches the `…Packed`, `_frag.h` and `_frag_spv` forms. Allow-list: none. Hits at `2aa6d65a`: `scripts/build_vulkan_layer.py:216-218,240-241`, `src/vklayer/spell_fog_consumer.inl:1,112`, `src/vklayer/stock_spell_additive.glsl` (the file). → Step 11
 
 ## 5. Decisions log
@@ -556,7 +556,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Groups 1–4
 
-- [ ] **5.1 Cover every Fog path on a device and wire the benchmark** — step 13
+- [x] **5.1 Cover every Fog path on a device and wire the benchmark** — step 13
   - *Done when* every Step 13 case in `tests/vklayer_fog_gpu.py` passes and it is in `OTHER_FILES`; `test_gameplay_benchmark.py` covers the `accepted=` read; every Conventions validation command passes with no new failure against the DECISIONS baseline
   - *Satisfies* AC-4, AC-14, AC-15
   - *Commit* `Add Fog GPU tests and read accepted families in the benchmark`
@@ -565,11 +565,11 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 5
 
-- [ ] **6.1 Run live A/B and matched acceptance runs** — step 14 (manual)
+- [x] **6.1 Run live A/B and matched acceptance runs** — step 14 (manual)
   - *Done when* receipts for every Step 14 scene are in `.local/vulkan-parity/fog-*.json`, the equipment-fog cap comparison is in DECISIONS, and the user has signed off explicitly
   - *Satisfies* AC-3, AC-16
   - *Commit* `Record Fog acceptance runs in the decisions log`
-- [ ] **6.2 Accept the Fog family and update the docs** — step 15
+- [x] **6.2 Accept the Fog family and update the docs** — step 15
   - *Done when* `familyAccepted[Fog]` is `true` with every Fog-off assertion updated; tracker rows, Accepted families, Receipts and the backdrop note are in place; both AC-18 greps return 0 hits; `check_gates_off` fog scenes removed and re-recorded; all validation commands and `package_vulkan_layer.py` pass
   - *Satisfies* AC-1, AC-2, AC-5, AC-14, AC-17, AC-18
   - *Commit* `Accept the Vulkan layer Fog family`

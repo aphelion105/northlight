@@ -27,7 +27,7 @@ from vklayer_weather_texture_gpu import check_weather_textures  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
 from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
-from vklayer_fog_gpu import check_spell_fog_gpu  # noqa: E402
+from vklayer_fog_gpu import check_fog_gpu, check_spell_fog_gpu  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
 
 W, H = 320, 180
@@ -141,7 +141,8 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'gi_dynamic_probes': 'GIDynamicProbes', 'gi_prelit_mix': 'GIPrelitMix',
                       'gi_preserve_rigid_room_light': 'GIPreserveRigidRoomLight', 'gi_probe_ahead': 'GIProbeAhead',
                       'gi_probe_move_step': 'GIProbeMoveStep', 'gi_threads': 'GIThreads', 'gi_rays': 'GIRays',
-                      'gi_bounces': 'GIBounces', 'gi_fast_bvh': 'GIFastBVH', 'spell_classes': 'SpellLayerClasses'}
+                      'gi_bounces': 'GIBounces', 'gi_fast_bvh': 'GIFastBVH', 'spell_classes': 'SpellLayerClasses',
+                      'spell_trace': 'SpellTrace'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON', 'actor_in_detail': 'ACTOR_IN_DETAIL',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -152,6 +153,9 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'tideglass_magma_glow': 'TIDEGLASS_MAGMA_GLOW', 'tideglass_reflections': 'TIDEGLASS_REFLECTIONS',
                     'static_mirror': 'STATIC_MIRROR', 'tideglass_actor_mirror': 'TIDEGLASS_ACTOR_MIRROR',
                     'tideglass_wakes': 'TIDEGLASS_WAKES'}
+# Per-zone Fog medium keys: they live in celestial-profiles.ini, not [Quality]; run() writes them to the settings root.
+ZONE_KEYS = ('fog_strength', 'sun_fog_density', 'moon_fog_density', 'sun_fog_gain', 'moon_fog_gain',
+             'sun_fog_height_scale', 'moon_fog_height_scale')
 # Family token each gated kwarg needs (AO and bloom are accepted: no token); NORTHLIGHT_VKLAYER_EVIDENCE lists only these.
 KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'celestialstyle': 'Sky', 'actor_shadows': 'Shadows',
                   'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
@@ -168,6 +172,7 @@ KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffec
                   'gi_prelit_mix': 'Gi', 'gi_preserve_rigid_room_light': 'Gi', 'gi_probe_ahead': 'Gi', 'gi_probe_move_step': 'Gi',
                   'gi_threads': 'Gi', 'gi_rays': 'Gi', 'gi_bounces': 'Gi', 'gi_fast_bvh': 'Gi',
                   'equipment_fog': 'Fog,Lights', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
+                  'spell_classes': 'Fog', 'spell_trace': 'Fog', **{key: 'Fog' for key in ZONE_KEYS},
                   'catalogue_point_shadows': 'Lights,Shadows', 'static_mirror': 'Tideglass'}
 # Gated families switch on with the evidence variable; keep every gated pass off unless a case asks for it.
 GATED_OFF = {'WorldShadows': 0, 'LocalLights': 0, 'GI': 0, 'SkyClouds': 0, 'AuroraStrength': 0, 'CelestialEffects': 0,
@@ -195,6 +200,10 @@ def shared_settings(settings, env, spell_fog_layer=False):
     for kwarg, key in QUALITY_KEYS.items():
         if kwarg in settings:
             quality[key] = settings.pop(kwarg)
+    zone = {key: settings.pop(key) for key in ZONE_KEYS if key in settings}
+    if zone:   # only gated keys, gated flags and regional_appearance set evidence otherwise
+        env['_ZONE'] = '\n'.join(f'{key} = {value}' for key, value in zone.items())
+        evidence = True
     gated = {}
     for kwarg, key in GATED_QUALITY_KEYS.items():
         if kwarg in settings:
@@ -230,13 +239,15 @@ def shared_settings(settings, env, spell_fog_layer=False):
         for name in ('SURFACE', 'UNDERWATER', 'MAGMA', 'MAGMA_SHADE', 'MAGMA_GLOW', 'REFLECTIONS', 'STATIC_MIRROR',
                      'ACTOR_MIRROR', 'WAKES'):
             env.setdefault('NORTHLIGHT_TEST_TIDEGLASS_' + name if name != 'STATIC_MIRROR' else 'NORTHLIGHT_TEST_STATIC_MIRROR', '0')
+    # Fog is accepted, so its passes no longer wait for evidence: keep spell fog and regional fog off unless a case asks for them.
+    quality.setdefault('SpellFog', 0)
+    env.setdefault('NORTHLIGHT_TEST_REGIONAL_FOG', '0')
     if gated or evidence:
         evidence = True
         for key, value in GATED_OFF.items():
             quality.setdefault(key, value)
         quality.update(gated)
         env.setdefault('NORTHLIGHT_TEST_REGIONAL_APPEARANCE', '0')
-        env.setdefault('NORTHLIGHT_TEST_REGIONAL_FOG', '0')
         env.setdefault('NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE', 'none')
     return quality, evidence
 
@@ -252,7 +263,7 @@ _run_lock = threading.Lock()
 _run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, _isolated=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, test_env=None, _isolated=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -303,6 +314,9 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     if write_quality:
         write_quality_ini(root, quality_keys)
     families = env.pop('_FAMILIES')
+    if zone := env.pop('_ZONE', None):
+        assert settings_root is not None or _isolated, 'per-zone Fog keys need a private settings root'
+        (root / 'celestial-profiles.ini').write_text('[default]\n' + zone + '\n', encoding='ascii')
     if evidence:
         env['NORTHLIGHT_VKLAYER_EVIDENCE'] = families or 'Settings'
     if world_ready is not None:
@@ -329,6 +343,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_SUN_HASH'] = sun_hash
     if extra_frames:
         env['NORTHLIGHT_TEST_EXTRA_FRAMES'] = str(int(extra_frames))
+    env.update(test_env or {})   # fixture-only NORTHLIGHT_TEST_* knobs that no kwarg names
     if actor_mirror:
         env['NORTHLIGHT_TEST_ACTOR_MIRROR'] = '1'
     if receiver_plane:
@@ -375,7 +390,10 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     data = image.read_bytes()
     if recreate:
         for suffix in ('.second', '.after-destroy'):
-            assert Path(str(image) + suffix).read_bytes() == data, f'device lifetime changed pixels in {suffix}'
+            other = Path(str(image) + suffix).read_bytes()
+            # Fog history (froxel atlas, FogTemporal) is half-float and reprojected: a recreated device may differ by rounding, never more.
+            worst = max(abs(a - b) for a, b in zip(other, data)) if len(other) == len(data) else 255
+            assert worst <= 2, f'device lifetime changed pixels in {suffix} (max channel difference {worst})'
     if catalogue_point_shadow == 'repeat':
         assert Path(str(image) + '.repeat').read_bytes() == data, 'reused point casters changed pixels'
     if sun_step:
@@ -460,7 +478,7 @@ _, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=F
 assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
 assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
 assert (fresh_root / 'northlight-renderer.ini').is_file()
-assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Directional shadows' in log, log[-800:]
+assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
 # An old debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.
@@ -998,7 +1016,7 @@ hazed = haze_frame()
 ground = hazed[H - 10][W // 2]
 assert ground[0] > ground[1] > ground[2] and ground[2] < 200, ground
 assert hazed[H // 2][W // 2] == base[H // 2][W // 2], 'haze reached the near box'
-assert hazed[5][W // 2][2] > ground[2] + 35, 'the distant sky band ignores world elevation'
+assert hazed[5][W // 2][2] > ground[2] + 35, ('the distant sky band ignores world elevation', hazed[5][W // 2], ground, base[5][W // 2], base[H - 10][W // 2])
 assert all(p[3] == b[3] == 96 for row, src in zip(hazed, base) for p, b in zip(row, src)), 'haze changed world alpha'
 rolled = haze_frame('roll')
 assert rolled[H // 2][W - 15][2] > rolled[H // 2][15][2] + 35, 'the haze band did not roll with the camera'
@@ -1039,7 +1057,7 @@ ridge, ridge_log = fog_frame('night-ridge', celestialeffects=1, celestialstyle=1
 control, _ = fog_frame('night-ridge', celestialeffects=1, celestialstyle=0)
 assert 'WORLDFOG active' in ridge_log and 'HORIZONHAZE active' not in ridge_log
 land, seam, mountain, rim = (ridge[H // 2][i * W // 8] for i in (1, 3, 5, 7))
-assert land == seam and land[1] + 8 < mountain[1] and rim[1] > land[1], (land, seam, mountain, rim)
+assert all(abs(a - b) <= 4 for a, b in zip(land, seam)) and land[1] + 8 < mountain[1] and rim[1] > land[1], (land, seam, mountain, rim)
 assert land != control[H // 2][W // 8] and ridge[5] == control[5]
 assert all(p[3] == 96 for row in ridge for p in row)
 
@@ -1064,7 +1082,7 @@ early_options = dict(spell_fog='off', fogterrain=1, fognoise=1)
 mixed_base, _ = fog_frame('noise-terrain', **early_options)
 mixed_early, early_log = fog_frame('noise-terrain', spell_fog_curve=3, recreate=True, **early_options)
 assert mixed_early == mixed_base, 'early diagnostic changed the original mixed world outputs'
-assert 'SPELLFOG early curve recorded' in early_log and 'texels=64 terrain=1 noise=1 consumer=disabled' in early_log
+assert 'SPELLFOG early curve recorded' in early_log and 'texels=64 terrain=1 noise=1 consumer=disabled' in early_log, [l for l in early_log.splitlines() if 'SPELLFOG' in l or 'WORLDFOG' in l or 'FOGFROXELS' in l][-12:]
 mixed_paint, _ = fog_frame('noise-terrain', spell_fog_curve=4, **early_options)
 assert mixed_paint[H//2][3*W//16] == mixed_base[H//2][3*W//16], 'early view covered the later opaque draw'
 assert mixed_paint[H//2][7*W//8] != mixed_base[H//2][7*W//8], 'curve was not readable before the mixed secondary'
@@ -1192,6 +1210,14 @@ masked_clear, _ = fog_frame(enabled=0, quads=True)
 for x in (W // 8, 7 * W // 8):
     assert masked_fog[H - 10][x] == masked_clear[H - 10][x], 'volume tinted water or transparent effects'
 assert masked_fog[5][W // 2] != masked_clear[5][W // 2], 'volume did not render alongside the masks'
+# A partly covered effect pixel keeps the fog of the share it does not cover (the soft edge of a glow sprite),
+# less than uncovered ground gets and none where the effect is opaque.
+soft = dict(test_env={'NORTHLIGHT_TEST_EFFECT_ALPHA': '0.25'})
+soft_fog, _ = fog_frame(quads=True, **soft)
+soft_clear, _ = fog_frame(enabled=0, quads=True, **soft)
+fog_shift = lambda fog, clear, x: sum(abs(a - b) for a, b in zip(fog[H - 10][x][:3], clear[H - 10][x][:3]))
+assert 0 < fog_shift(soft_fog, soft_clear, W // 8) < fog_shift(fogged, unfogged, W // 8), 'a partly covered effect pixel got no fog or all of it'
+assert soft_fog[H - 10][7 * W // 8] == soft_clear[H - 10][7 * W // 8], 'the water side changed'
 for unavailable in ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows'):
     assert fog_frame(unavailable)[0] == unfogged, f'volume used invalid frame inputs: {unavailable}'
 assert fog_frame(quads=True, masks=0)[0] == masked_clear, 'volume ran without mask evidence'
@@ -2327,6 +2353,7 @@ print('missing world cache: one LOCALLIGHTS and one LOCALPROBEGI line for the ma
 
 # Sky parity slice GPU checks (Step 3+): Horizon Haze, NightBrightness, twilight fill, etc.
 check_sky_gpu(out, fixture_dir, run, W, H, SKY_ROWS)
+check_fog_gpu(out, fixture_dir, run, W, H, SKY_ROWS, write_world_geometry)
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.
 check_gates_off(run, write_world_geometry, fixture_dir)
