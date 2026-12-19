@@ -132,6 +132,8 @@ def compile_shaders(tool, generated):
                     defines.append('-DNORTHLIGHT_LAYER_RAIN=1')
                 if source in atmosphere or source in regional_fog:
                     defines.append('-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1')
+                    # RegionalField.glsl multiplies the ground term by the profile's fog_strength (row 111.z).
+                    defines.append('-DNORTHLIGHT_VKLAYER_FOG_STRENGTH=1')
                 if source in local_fog:
                     defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
                 defines.extend(variant)

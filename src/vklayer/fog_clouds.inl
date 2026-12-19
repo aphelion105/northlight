@@ -1,26 +1,43 @@
-bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                   const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
-                   const FogReceivers& receivers,const HostTarget& effect){
+// The camera's smoothed dense/lush zone and the cloud wind. D3D9 smooths these every frame
+// (world_atmosphere_frame.inl:91-100); under fogParity the frame calls this once, otherwise
+// drawFogClouds does, so there is one smoother either way.
+struct FogCloudZone{
+    bool valid=false;
+    float dense=0.f,lush=0.f;
+    NorthlightFogClouds::Wind wind;
+};
+FogCloudZone fogCloudZone(Device* dev,const nlvk::FrameState& state,const NorthlightRegionalFog::Field& terrain,
+                          const NorthlightWeatherEffects::Frame& climate){
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
+    FogCloudZone out;
     const auto zone=cloudZone(&terrain,state.position,0.f);
-    if(!zone.valid)return false;
+    if(!zone.valid)return out;
     const float denseTarget=zone.dense,lushTarget=zone.lush;
-    float dense,lush;
-    Wind wind;
-    {
-        std::lock_guard<std::mutex> guard(frameLock);
-        const auto now=GetTickCount64();
-        if(!dev->fogCloudTick||now-dev->fogCloudTick>2000||dev->fogCloudMap!=state.map){
-            dev->fogCloudTick=now;dev->fogCloudMap=state.map;
-            dev->fogCloudDense=denseTarget;dev->fogCloudLush=lushTarget;
-        }
-        const float dt=float(now-dev->fogCloudTick)*.001f;
-        dev->fogCloudTick=now;
-        smoothDensePair(dev->fogCloudDense,denseTarget,dev->fogCloudLush,lushTarget,dt);
-        dev->fogCloudWind.advance(dt,climate.fog);
-        dense=dev->fogCloudDense;lush=dev->fogCloudLush;wind=dev->fogCloudWind;
+    std::lock_guard<std::mutex> guard(frameLock);
+    const auto now=GetTickCount64();
+    if(!dev->fogCloudTick||now-dev->fogCloudTick>2000||dev->fogCloudMap!=state.map){
+        dev->fogCloudTick=now;dev->fogCloudMap=state.map;
+        dev->fogCloudDense=denseTarget;dev->fogCloudLush=lushTarget;
     }
+    const float dt=float(now-dev->fogCloudTick)*.001f;
+    dev->fogCloudTick=now;
+    smoothDensePair(dev->fogCloudDense,denseTarget,dev->fogCloudLush,lushTarget,dt);
+    dev->fogCloudWind.advance(dt,climate.fog);
+    out.valid=true;out.dense=dev->fogCloudDense;out.lush=dev->fogCloudLush;out.wind=dev->fogCloudWind;
+    return out;
+}
+
+bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                   const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
+                   const FogReceivers& receivers,const HostTarget& effect,
+                   const FogCloudZone* smoothed=nullptr,const nlvk::FogFrame* fogFrame=nullptr){
+    using namespace NorthlightRegionalFog;
+    using namespace NorthlightFogClouds;
+    const auto zone=smoothed?*smoothed:fogCloudZone(dev,state,terrain,climate);
+    if(!zone.valid)return false;
+    const float dense=zone.dense,lush=zone.lush;
+    Wind wind=zone.wind;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE")){
         if(!std::strcmp(pose,"rain-clouds-later"))for(int step=0;step<120;++step)wind.advance(.1f,climate.fog);
@@ -53,7 +70,9 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
     rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=Spacing;rows[31][3]=night;
     shaderConstants(cloud,&rows[59]);
     float forest;
-    rows[59][3]=NorthlightAtmosphere::air(night,1,1,rows[32],forest,climate.airExtinction()*damping);
+    const auto& medium=fogFrame?fogFrame->medium:NorthlightImportedFog::Medium{1.f,1.f,1.f};
+    rows[59][3]=NorthlightAtmosphere::air(night,medium.airDensity,medium.heightScale,rows[32],forest,climate.airExtinction()*damping);
+    rows[111][2]=medium.fogStrength; // RegionalField.glsl scales the cloud ground fog by it
     const auto heights=globalHeightBounds(terrain);
     rows[19][0]=heights[0]-.25f;rows[19][1]=heights[1]+rows[62][0]+.25f;rows[19][2]=.38f;
     HostPass pass;

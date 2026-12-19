@@ -466,7 +466,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) **
 - [ ] **AC-3** — Changing any in-scope Fog key in `northlight-quality.ini` or `celestial-profiles.ini`, or live in the ImGui panel, changes the layer's output the way it changes D3D9's, with the same range and default. `Effects=0` disables all of them. *(manual — leave unticked, report as pending)* → Steps 1, 3, 4, 9, 11, 12, 14
 - [ ] **AC-4** — No `debug.ini` key and no `NORTHLIGHT_VKLAYER_*` variable outside the diagnostic allow-list controls a Fog feature. `python tests/test_vklayer_switches.py` exits 0, with `tests/vklayer_fog_gpu.py` in `OTHER_FILES`. → Steps 1, 13
 - [ ] **AC-5** — Before Step 15, every new or changed Fog behaviour stays off without `NORTHLIGHT_VKLAYER_EVIDENCE=Fog` (or `=1`), and the running Fog keys keep today's output (`check_gates_off` golden). After Step 15, Fog follows D3D9 defaults and presets. → Steps 1, 3-12, 15
-- [ ] **AC-6** — The profile medium (density, height scale, `fog_strength` on air and ground, per-source gain/glow tint, sky visibility, dense-zone damp) matches D3D9's constants through the shared `NorthlightImportedFog` helper. Unit tests cover each key. → Steps 2, 3
+- [x] **AC-6** — The profile medium (density, height scale, `fog_strength` on air and ground, per-source gain/glow tint, sky visibility, dense-zone damp) matches D3D9's constants through the shared `NorthlightImportedFog` helper. Unit tests cover each key. → Steps 2, 3
 - [ ] **AC-7** — Sun and moon shafts are shadowed by the static sun/moon maps (actors included) in imported fog, regional fog and fog clouds. Horizon haze follows D3D9: no conventional haze under a valid imported profile, and fog added over hazed surfaces in regional zones. GPU tests cover both. → Steps 4, 5
 - [ ] **AC-8** — Imported regions use the froxel atlas with history (shared admission helper used by the layer and the Native patch), and other fog uses D3D9's `FogTemporal`. Both fall back cleanly without storage images or depth history. → Steps 6, 7, 8
 - [ ] **AC-9** — Lamp fog takes up to `LocalLightLimit` lamps under Fog. → Step 9
@@ -500,7 +500,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `src/sky/imported_fog_bank.h` exists with a `consumers(...)` line; `--suite source --strict` passes with only the moved anchors; `test_fog_strength_wiring.py`, `test_solar_volume.py`, `test_weather_effects_wiring.py` pass when run directly; `--suite gpu --strict` passes unchanged
   - *Satisfies* AC-1, AC-6, AC-11
   - *Commit* `Share the D3D9 imported fog bank through NorthlightImportedFog`
-- [ ] **1.3 Feed the profile medium into the layer's fog passes through FogFrame** — step 3
+- [x] **1.3 Feed the profile medium into the layer's fog passes through FogFrame** — step 3
   - *Done when* the `FogFrame` unit tests in `vklayer_logic.cpp` pass; `build_vulkan_layer.py` builds with `NORTHLIGHT_VKLAYER_FOG_STRENGTH`; `check_gates_off` stays golden; the evidence-on GPU cases still pass or each changed expectation has a DECISIONS line
   - *Satisfies* AC-1, AC-3, AC-5, AC-6, AC-11
   - *Commit* `Drive layer fog from the profile medium under fogParity`

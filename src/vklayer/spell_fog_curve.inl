@@ -30,6 +30,16 @@ bool fogVolumeBank(const NorthlightForever::Frame& profile,const nlvk::FrameStat
     return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
 }
 
+// fogParity: the imported-fog bank of the profile medium for the sun (D3D9 world_atmospheric_fog.inl:159-185).
+// `cloud` is the camera estimate of the sky-cloud shadow on the sun, which the layer's GLSL cannot sample per point.
+bool fogVolumeBankMedium(const NorthlightForever::Frame& scaled,const nlvk::FogFrame& fog,const nlvk::SkyFrame& sky,
+                         const nlvk::FrameState& state,const nlvk::AoSettings& s,const NorthlightWeatherEffects::Frame& climate,
+                         float underwaterScale,float cloud,float (&bank)[38][4]){
+    nlvk::fogImportedBank(fog,sky,scaled,0,state.projection.farZ,climate.rain,state.fogGround,
+                          s.godrays?1.f-climate.shadowSoften():0.f,s.fogNoise,s.godrays,underwaterScale,cloud,bank);
+    return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
+}
+
 void fogVolumeCamera(const HostFrame& frame,const nlvk::FrameState& state,float depthMax,float (&rows)[112][4]){
     const auto& p=state.projection;
     NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,depthMax},
@@ -37,6 +47,7 @@ void fogVolumeCamera(const HostFrame& frame,const nlvk::FrameState& state,float 
     std::copy_n(state.position,3,rows[6]);
     rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
     std::copy_n(state.lightDirection,3,rows[16]);
+    rows[111][2]=1.f; // FogStrength on the ground term; drawWorldFog overrides it under fogParity
 }
 
 void fogVolumeTerrain(const NorthlightRegionalFog::Field& terrain,const nlvk::FrameState& state,

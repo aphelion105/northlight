@@ -9,6 +9,7 @@
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "sky_state.h"
+#include "fog_state.h"
 #include "sky_textures.h"
 #include "../src/sky/native_sky_flash_sample.h"
 #include "../src/sky/aurora_angular_integrate.h"
@@ -1362,6 +1363,60 @@ static void receiverKinds(){
     CHECK(R::roomStencilMask(1u|(1u<<3))==(R::AuthoredBit|R::PrelitBit)&&R::RoomLevelCount==6);
 }
 
+static void fogFrameMedium(){
+    using namespace nlvk;
+    const auto bankFor=[](const SkyFrame& sky,const FogFrame& fog,const NorthlightForever::Frame& profile,unsigned source,float cloud,float (&bank)[38][4]){
+        const auto scaled=scaledFogProfile(profile,fog);
+        fogImportedBank(fog,sky,scaled,source,1000.f,0.f,0.f,1.f,true,true,1.f,cloud,bank);
+    };
+    NorthlightForever::Frame profile;
+    profile.valid=true;
+    for(auto& layer:profile.layer){layer.p[1]=2.f;layer.p[3]=4.f;layer.p[6]=8.f;layer.p[9]=1.f;layer.flag[3]=1.f;layer.flag[0]=1.f;}
+    FrameState state;state.dayFraction=.5f;
+    SkyFrame sky;sky.valid=true;sky.sourceWeights[0]=1.f;sky.sourceActive[0]=true;
+    CHECK(!resolveFogFrame(SkyFrame{},state,0.f).valid);
+    const auto base=resolveFogFrame(sky,state,0.f);
+    CHECK(base.valid&&nearly(base.medium.airDensity,1.f,1e-5f)&&nearly(base.denseDamp,1.f,1e-5f));
+    CHECK(nearly(base.transmission[0],1.f,1e-6f));
+    // fog_strength doubles the profile air density and ground multiplier.
+    sky.profile.fogStrength=2.f;
+    const auto strong=resolveFogFrame(sky,state,0.f);
+    CHECK(nearly(strong.medium.airDensity,2.f,1e-5f)&&nearly(strong.medium.fogStrength,2.f,1e-6f));
+    sky.profile.fogStrength=1.f;
+    // sun_fog_height_scale divides the layer heights (p[3], p[6]).
+    sky.profile.fogHeightScale[0]=2.f;
+    const auto tall=resolveFogFrame(sky,state,0.f);
+    const auto scaled=scaledFogProfile(profile,tall);
+    CHECK(nearly(scaled.layer[0].p[3],2.f,1e-5f)&&nearly(scaled.layer[0].p[6],4.f,1e-5f)&&nearly(profile.layer[0].p[3],4.f,1e-6f));
+    sky.profile.fogHeightScale[0]=1.f;
+    // moon_fog_gain scales only the moon's direct glow.
+    sky.profile.fogGain[1]=3.f;sky.sourceWeights[1]=1.f;sky.sourceActive[1]=true;
+    const auto both=resolveFogFrame(sky,state,0.f);
+    float sunBank[38][4],moonBank[38][4];
+    bankFor(sky,both,profile,0,1.f,sunBank);bankFor(sky,both,profile,1,1.f,moonBank);
+    CHECK(nearly(moonBank[11][3],sunBank[11][3]*3.f,1e-5f));
+    // A clock-only moon is drawn at .06 of the imported lobe.
+    sky.orbit.clockOnly=true;
+    const auto clock=resolveFogFrame(sky,state,0.f);
+    CHECK(clock.clockOnly);
+    float clockBank[38][4];
+    bankFor(sky,clock,profile,1,1.f,clockBank);
+    CHECK(nearly(clockBank[11][3],moonBank[11][3]*.06f,1e-5f));
+    sky.orbit.clockOnly=false;
+    // nativeSkyVisibility halves the direct glow and the shadow weight.
+    sky.nativeSkyVisibility[0]=.5f;
+    const auto dim=resolveFogFrame(sky,state,0.f);
+    float dimBank[38][4];
+    bankFor(sky,dim,profile,0,1.f,dimBank);
+    CHECK(nearly(dimBank[11][3],sunBank[11][3]*.5f,1e-5f)&&nearly(dimBank[9][0],sunBank[9][0]*.5f,1e-5f));
+    // The camera cloud factor multiplies the same rows.
+    float cloudBank[38][4];
+    bankFor(sky,base,profile,0,.25f,cloudBank);
+    CHECK(nearly(cloudBank[11][3],sunBank[11][3]*.25f,1e-5f));
+    // Dense zones damp the regional air.
+    CHECK(resolveFogFrame(sky,state,1.f).denseDamp<1.f);
+}
+
 static void skyFrameState(){
     using namespace nlvk;
     // applySharedQuality enables skyParity on accepted Family::Sky and gates it on Effects!=0.
@@ -1789,7 +1844,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
