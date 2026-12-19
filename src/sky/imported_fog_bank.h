@@ -1,0 +1,65 @@
+#pragma once
+// The imported-fog medium and per-source constant bank, shared by every backend
+// that draws the Forever atmosphere. The profile scales the authored layers, then
+// each light source overwrites its own rows. D3D9 and the Vulkan layer both call
+// these so the two images agree.
+#include "forever_atmosphere.h"
+#include "celestial_profiles.h"
+#include <algorithm>
+#include <cstring>
+
+namespace NorthlightImportedFog {
+struct Medium {float airDensity=0,heightScale=1,fogStrength=1;};
+
+// Profile density at this time of day, multiplied by the profile's fog strength.
+inline Medium medium(const NorthlightCelestialProfiles::Profile& profile,float night){
+    Medium m;
+    m.airDensity=NorthlightCelestialProfiles::fogDensity(profile,night)*profile.fogStrength;
+    m.heightScale=NorthlightCelestialProfiles::fogHeightScale(profile,night);
+    m.fogStrength=profile.fogStrength;
+    return m;
+}
+
+inline void scaleLayers(NorthlightForever::Frame& frame,const Medium& m){
+    if(!frame.valid)return;
+    for(auto& layer:frame.layer){
+        layer.p[1]*=m.airDensity;
+        layer.p[3]/=m.heightScale;
+        layer.p[6]/=m.heightScale;
+        if(layer.flag[1]>0){layer.p[5]*=m.heightScale;layer.p[7]*=m.heightScale;}
+    }
+}
+
+// The source-independent rows. `ground` is the regional fog field's ground level
+// at the camera, or 0 without a field. `shadowGain` is 0 when shafts are off.
+inline void base(const NorthlightForever::Frame& frame,float farZ,float sourceWeight,float rain,float ground,float shadowGain,bool noise,float (&bank)[38][4]){
+    NorthlightForever::constants(frame,bank,std::clamp(farZ,128.f,4000.f),sourceWeight);
+    NorthlightForever::rainAmbient(bank,rain);
+    bank[0][3]=ground;
+    for(unsigned layer=0;layer<3;++layer)bank[9][layer]*=shadowGain;
+    if(!noise)std::fill_n(bank[34],3,0.f);
+}
+
+// One light source's rows over a copy of the base bank. `transmission` is the
+// caller's product of every factor that dims this source before it reaches the fog.
+inline void source(const NorthlightForever::Frame& frame,const NorthlightCelestialProfiles::Profile& palette,unsigned source,bool clockOnly,bool godrays,float sourceWeight,float underwaterScale,float transmission,float (&bank)[38][4]){
+    for(unsigned i=0;i<3;++i)
+        bank[6][i]=NorthlightForever::fogAnisotropy(frame.layer[i].p[10],clockOnly&&source==0);
+    bank[11][3]=godrays?sourceWeight*underwaterScale*palette.fogGain[source]*palette.glowStrength[source]:0.f;
+    // Keep each authored layer's luminance when applying the regional glow tint.
+    const float* hue=palette.glow[source];
+    const auto luminance=[](const float* rgb){return rgb[0]*.2126f+rgb[1]*.7152f+rgb[2]*.0722f;};
+    const float mix=palette.glowMix[source];
+    if(mix>0)for(unsigned layer=0;layer<3;++layer){
+        float* color=bank[12+layer];
+        const float scale=luminance(color)/std::max(luminance(hue),.001f);
+        for(unsigned channel=0;channel<3;++channel)
+            color[channel]+=(hue[channel]*scale-color[channel])*mix;
+    }
+    // The imported direct lobe is calibrated against the sun. The clock-only
+    // moon has no native glow measurement and uses a subdued lunar lobe.
+    if(source==1&&clockOnly)bank[11][3]*=.06f;
+    bank[11][3]*=transmission;
+    for(unsigned layer=0;layer<3;++layer)bank[9][layer]*=transmission;
+}
+}

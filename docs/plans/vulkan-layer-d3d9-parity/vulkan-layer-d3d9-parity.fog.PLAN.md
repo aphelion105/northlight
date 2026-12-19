@@ -496,7 +496,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the four suites' baseline is recorded in `vulkan-layer-d3d9-parity.fog.DECISIONS.md` before any edit; the fog-on no-evidence scenes are recorded in `check_gates_off` against the pre-change layer; `check_layout.py`, `test_vklayer_switches.py`, `test_vklayer_parity_inventory.py` and `--suite vklayer --strict` pass with the new settings-field and `fogParity` tests
   - *Satisfies* AC-2, AC-3, AC-4, AC-5
   - *Commit* `Gate the Fog per-zone keys behind fogParity and move fog tint keys to Sky`
-- [ ] **1.2 Extract the D3D9 imported-fog bank into a shared helper** — step 2
+- [x] **1.2 Extract the D3D9 imported-fog bank into a shared helper** — step 2
   - *Done when* `src/sky/imported_fog_bank.h` exists with a `consumers(...)` line; `--suite source --strict` passes with only the moved anchors; `test_fog_strength_wiring.py`, `test_solar_volume.py`, `test_weather_effects_wiring.py` pass when run directly; `--suite gpu --strict` passes unchanged
   - *Satisfies* AC-1, AC-6, AC-11
   - *Commit* `Share the D3D9 imported fog bank through NorthlightImportedFog`

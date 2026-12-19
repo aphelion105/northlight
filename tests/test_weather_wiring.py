@@ -171,12 +171,15 @@ checks['rain mask MRT: logical HDR mapping stays on the Device, depth changes in
 pdi_=r[r.index('template<class Capture> void prepareDrawImpl('):r.index('    // Terrain draws run with the game')]
 checks['rain mask: no scrub left in prepareDrawImpl or the hook']=('rainScrubDraw' not in pdi_ and 'rainScrubDraw' not in hook)
 imported_fog=fp.src('world_atmospheric_fog.inl').read_text()
+imported_bank=fp.src('imported_fog_bank.h').read_text()
 checks['imported fog softens storm shadows and keeps cloud shading in sync with direct light']=(
     '1.f-in.weather.shadowSoften()' in imported_fog
-    and 'importedBase[9][layer]*=shadowGain' in imported_fog
+    and 'NorthlightImportedFog::base(in.imported,farZ,0.f,in.weather.rain,ground,shadowGain,importedNoise,importedBase);' in imported_fog
+    and 'bank[9][layer]*=shadowGain' in imported_bank
     and 'volumeHash(&in.weather.fog,sizeof in.weather.fog)' in imported_fog
-    and 'importedConstants[11][3]*=transmission' in imported_fog
-    and 'importedConstants[9][layer]*=transmission' in imported_fog)
+    and 'NorthlightImportedFog::source(' in imported_fog and 'transmission,importedConstants);' in imported_fog
+    and 'bank[11][3]*=transmission' in imported_bank
+    and 'bank[9][layer]*=transmission' in imported_bank)
 compositor=fp.src('world_composite.h').read_text()
 checks['rain mask: WEATHER line carries the counters and the world composite leaves s13 free']=(
     'rainMask=%u rainMrtRuns=%u rainMaskSkips=%u' in r and 'rainMaskScrub' not in r

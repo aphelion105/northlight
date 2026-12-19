@@ -14,7 +14,7 @@ frameconst=fp.src('world_frame_constants.inl').read_text()
 geometry=(fp.SHADERS/'world_effects_geometry.hlsl').read_text()
 ground='max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;'
 checks={
-    'air density includes fogStrength':'fogDensity(volumePalette,c[31][3])*volumePalette.fogStrength;' in atmosphere,
+    'air density includes fogStrength':'NorthlightImportedFog::medium(volumePalette,c[31][3]);' in atmosphere and 'fogDensity(profile,night)*profile.fogStrength;' in fp.src('imported_fog_bank.h').read_text(),
     'rain air is not scaled':'const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);' in atmosphere,
     'c29.w written from the profile':'c[29][3]=volumePalette.fogStrength;' in atmosphere,
     'FogStrength is c29.w':'#define FogStrength LegacyDirect.w' in geometry and 'LegacyDirect : register(c29)' in geometry,
