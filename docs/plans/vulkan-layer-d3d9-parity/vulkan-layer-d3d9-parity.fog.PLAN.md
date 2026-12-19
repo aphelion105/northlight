@@ -469,7 +469,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) **
 - [x] **AC-6** — The profile medium (density, height scale, `fog_strength` on air and ground, per-source gain/glow tint, sky visibility, dense-zone damp) matches D3D9's constants through the shared `NorthlightImportedFog` helper. Unit tests cover each key. → Steps 2, 3
 - [ ] **AC-7** — Sun and moon shafts are shadowed by the static sun/moon maps (actors included) in imported fog, regional fog and fog clouds. Horizon haze follows D3D9: no conventional haze under a valid imported profile, and fog added over hazed surfaces in regional zones. GPU tests cover both. → Steps 4, 5
 - [ ] **AC-8** — Imported regions use the froxel atlas with history (shared admission helper used by the layer and the Native patch), and other fog uses D3D9's `FogTemporal`. Both fall back cleanly without storage images or depth history. → Steps 6, 7, 8
-- [ ] **AC-9** — Lamp fog takes up to `LocalLightLimit` lamps under Fog. → Step 9
+- [x] **AC-9** — Lamp fog takes up to `LocalLightLimit` lamps under Fog. → Step 9
 - [ ] **AC-10** — Spell fog folds into particle, unlit particle and projected draws for every blend class `SpellLayerClasses` selects, and into blended model draws for the alpha and additive classes, in imported and regional zones. `SpellTrace` logs `SPELLTRACE` lines. A refused rewrite keeps the stock pipeline. → Steps 10, 11, 12
 - [ ] **AC-11** — No layer file copies logic or shader source that exists elsewhere. `tests/test_shared_effect_helpers.py` checks `NorthlightImportedFog::` (D3D9 and layer) and `NorthlightAtmosphereFroxels::` (Native patch and layer). The spell fold is imported from the donor module compiled from the shared `SpellFog.glsl`, and layer-only `FogTemporal` text is derived from D3D9's source at build time. → Steps 2, 3, 7, 8, 10
 - [ ] **AC-12** — With `GpuBudgetMs` below the layer's fog cost, the layer reduces fog work: `fogSteps` as today, and no froxel history at level ≥ 3. → Step 7
@@ -517,7 +517,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `drawHorizonHaze` passes `fogOn = s.worldFog && !atmosphere.valid` only under `fogParity`; `check_gates_off` stays golden; `--suite vklayer --strict` passes
   - *Satisfies* AC-1, AC-5, AC-7
   - *Commit* `Match D3D9 horizon haze under imported fog`
-- [ ] **2.3 Lift the lamp fog cap to LocalLightLimit** — step 9
+- [x] **2.3 Lift the lamp fog cap to LocalLightLimit** — step 9
   - *Done when* `drawCatalogueFog` draws chunks of 64 up to `LocalLightLimit`; the probe GI path keeps the `Capacity` clamp; `--suite vklayer --strict` passes
   - *Satisfies* AC-1, AC-3, AC-5, AC-9
   - *Commit* `Draw lamp fog for every selected lamp up to LocalLightLimit`

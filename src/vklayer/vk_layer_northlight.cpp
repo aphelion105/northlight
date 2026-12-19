@@ -3637,8 +3637,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                        skyFlashSample?&*skyFlashSample:nullptr):
         NorthlightLocalLightSelection::Selection{};
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
-    // The lamp fog path still takes at most Capacity lamps (the Fog family lifts this when it is accepted).
-    selectedLamps.count=std::min(selectedLamps.count,nlvk::CatalogueLamps::Capacity);
+    // Lamp fog (Fog family only) takes the whole selection; drawCatalogueFog draws it in chunks of CatalogueLamps::Capacity.
     NorthlightCelestial::Context orbit;
     if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))

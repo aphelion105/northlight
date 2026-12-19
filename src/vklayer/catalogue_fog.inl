@@ -26,9 +26,35 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     const float gain=.9f*NorthlightLocalLightSelection::nightGain(medium.night)*climate.lampFogGain();
     const auto view=Scissor::view(inverseView,rows[1],rows[0][2],medium.nearStart,width,height);
     const auto now=uint32_t(GetTickCount64());
-    unsigned count=0;
+    unsigned count=0,drawn=0;
     bool equipmentContributed=false;
-    Scissor::Bounds bounds;
+    Scissor::Bounds all,chunk;
+    const HostTarget* scatter=nullptr;
+    HostPass pass;
+    pass.name="catalogue fog scatter";pass.code=LocalFog_frag_spv;pass.bytes=sizeof LocalFog_frag_spv;
+    // Every chunk adds its scatter into one target; the composite applies the shared cap once after all of them.
+    pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
+    pass.rows=rows;
+    pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    rows[7][1]=NorthlightAtmosphere::LampAbsorption*gain;
+    const auto flush=[&]()->bool{
+        if(!count)return true;
+        const auto rect=Scissor::rect(view,chunk);
+        if(rect.area()){
+            if(!scatter){
+                std::lock_guard<std::mutex> guard(hostLock);
+                scatter=hostTarget(dev,frame,"catalogue fog scatter",std::max(1u,frame.world.key.w/2),std::max(1u,frame.world.key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+                if(!scatter)return false;
+            }
+            rows[7][0]=float(count);
+            pass.target=scatter;pass.clearTarget=!drawn;pass.loadTarget=drawn>0;pass.rowCount=192+count;
+            pass.viewport={{int32_t(rect.left),int32_t(rect.top)},{uint32_t(rect.right-rect.left),uint32_t(rect.bottom-rect.top)}};
+            if(!hostDraw(dev,cb,frame,pass))return false;
+            ++drawn;
+        }
+        count=0;chunk=Scissor::Bounds{};
+        return true;
+    };
     for(unsigned i=0;i<selected.count;++i){
         const auto& position=selected.position[i];
         NorthlightSpellFog::FieldSample sample;
@@ -42,32 +68,16 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         Scissor::Bounds lamp;
         Scissor::add(view,position.data(),lamp);
         if(!Scissor::rect(view,lamp).area())continue;
-        Scissor::merge(bounds,lamp);
+        Scissor::merge(chunk,lamp);Scissor::merge(all,lamp);
         std::copy_n(position.data(),4,rows[128+count]);
         const float pulse=sigma*NorthlightAtmosphere::LampScatter*gain*NorthlightLocalLights::pulseGain(selected.sources[i],now);
         for(unsigned c=0;c<3;++c)rows[192+count][c]=selected.color[i][c]*pulse;
         equipmentContributed|=nlvk::equipment_fog::isEquipmentLight(selected.sources[i]);
-        ++count;
+        if(++count==nlvk::CatalogueLamps::Capacity&&!flush())return false;
     }
-    if(!count)return false;
-    const auto rect=Scissor::rect(view,bounds);
+    if(!flush()||!drawn)return false;
+    const auto rect=Scissor::rect(view,all);
     if(!rect.area())return false;
-    rows[7][0]=float(count);
-    rows[7][1]=NorthlightAtmosphere::LampAbsorption*gain;
-
-    const HostTarget* scatter;
-    {
-        std::lock_guard<std::mutex> guard(hostLock);
-        scatter=hostTarget(dev,frame,"catalogue fog scatter",std::max(1u,width/2),std::max(1u,height/2),VK_FORMAT_R16G16B16A16_SFLOAT);
-    }
-    if(!scatter)return false;
-    HostPass pass;
-    pass.name="catalogue fog scatter";pass.code=LocalFog_frag_spv;pass.bytes=sizeof LocalFog_frag_spv;
-    pass.target=scatter;pass.clearTarget=true;pass.rows=rows;pass.rowCount=192+count;
-    pass.viewport={{int32_t(rect.left),int32_t(rect.top)},
-                   {uint32_t(rect.right-rect.left),uint32_t(rect.bottom-rect.top)}};
-    pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    if(!hostDraw(dev,cb,frame,pass))return false;
 
     const auto* scene=hostSceneCopy(dev,cb,frame);
     if(!scene)return false;
@@ -75,7 +85,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     const long left=std::max(0L,2*rect.left-2),top=std::max(0L,2*rect.top-2);
     const long right=std::min(long(width),2*rect.right+3),bottom=std::min(long(height),2*rect.bottom+3);
     pass.name="catalogue fog composite";pass.code=LocalFogComposite_frag_spv;pass.bytes=sizeof LocalFogComposite_frag_spv;
-    pass.target=nullptr;pass.clearTarget=false;pass.rowCount=33;
+    pass.target=nullptr;pass.clearTarget=false;pass.loadTarget=false;pass.blend=HostPass{}.blend;pass.rowCount=33;
     pass.viewport={{int32_t(left),int32_t(top)},{uint32_t(right-left),uint32_t(bottom-top)}};
     pass.textures[0]={scene->view};receivers.bind(pass);pass.textures[4]={scatter->view};pass.textures[5]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
