@@ -2,21 +2,21 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
+The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`95b45033`](https://github.com/aphelion105/northlight/commit/95b45033d639e6e463a226440f79939ac07cb8ee). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use the same revision. The manifest records its full SHA. The last rendering change is included in [`bf22931b`](https://github.com/aphelion105/northlight/commit/bf22931bc4d7b7145c00386f26ff8ee4938459d9). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,539 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,559 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,539 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,559 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 95b45033d639e6e463a226440f79939ac07cb8ee
+git diff 6d69aef57f87516dca806f4459b865f21861e611 v0.4.1
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`95b45033`](https://github.com/aphelion105/northlight/commit/95b45033d639e6e463a226440f79939ac07cb8ee) | 1,539 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,559 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,26 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Refresh 0.4.1 for faster local shadows and the Vulkan camera fix
+- [bf22931b](https://github.com/aphelion105/northlight/commit/bf22931bc4d7b7145c00386f26ff8ee4938459d9) Merge pull request #104 from aphelion105/codex/shared-point-shadow-work
+- [4f6e75bb](https://github.com/aphelion105/northlight/commit/4f6e75bb298a785af33b490cf986f5a849fdbd08) Keep early sphere rejection for direct cube queries
+- [cebb2a37](https://github.com/aphelion105/northlight/commit/cebb2a37c924ca6437f0cd7e600b1b6895690ab9) Reuse completed point-shadow faces with exact single-bone poses and simplify shared bounds checks
+- [58d6bf1b](https://github.com/aphelion105/northlight/commit/58d6bf1b8e7f9cbdc519d72a266df54c1b28e901) Merge pull request #103 from aphelion105/codex/shared-shadow-cache
+- [38052208](https://github.com/aphelion105/northlight/commit/38052208377f49df65e9343625723eead13acb45) Skip unrelated lamp palette updates and accelerate shared cube projections and tag probes
+- [399a7763](https://github.com/aphelion105/northlight/commit/399a7763796e6b3e83c8a0e7dfcdffaeb2824aae) Merge pull request #102 from aphelion105/codex/shared-shadow-sampling
+- [d6042e03](https://github.com/aphelion105/northlight/commit/d6042e031cf5613b24480f4b7b3033aabb475438) Preserve the early facing test and exact glint output in shared PCSS
+- [6b8b98d0](https://github.com/aphelion105/northlight/commit/6b8b98d0e7cf0669deaa2c988816103c058bf072) Bound shared PCSS blocker work and compact point shadow clip preparation
+- [d9d508a4](https://github.com/aphelion105/northlight/commit/d9d508a4e3f46be10854c5c370c11ce17e1e6b0b) Merge pull request #101 from aphelion105/codex/shared-point-shadow-kernels
+- [af77e3af](https://github.com/aphelion105/northlight/commit/af77e3af653197ccc5280ae198e4d7a44f879703) Share point-shadow filter taps and pair cube clipping planes
+- [e944a985](https://github.com/aphelion105/northlight/commit/e944a985c50ad7dfc769700bc6aba80610934300) Merge pull request #100 from aphelion105/codex/shared-shadow-preparation
+- [561a8828](https://github.com/aphelion105/northlight/commit/561a88282540acfeac6c1799e63b96eb475a6f98) Share shadow preparation and reuse composite distances across renderers
+- [2aa6d65a](https://github.com/aphelion105/northlight/commit/2aa6d65a1a61a56617103ced56c84f09ba335f9b) Shade Vulkan layer depth effects with the camera the client drew with
+- [bfdcb2b7](https://github.com/aphelion105/northlight/commit/bfdcb2b7b7c2b01d65b6ca736da69c2d6256afae) Merge pull request #99 from aphelion105/codex/shared-lighting-reuse
+- [e836e113](https://github.com/aphelion105/northlight/commit/e836e1131c0d80c83332fe18bf61e9b38788a69f) Adapt the archived seam test to the shared texel size parameter
+- [0153b1bd](https://github.com/aphelion105/northlight/commit/0153b1bda987167da528d203604cc2dd5b993d80) Share point shadow filtering and reuse across renderers
+- [a65c2eb9](https://github.com/aphelion105/northlight/commit/a65c2eb900f2e4fc8c04e95f98d36e24ef1dc13d) Merge pull request #98 from aphelion105/codex/release-041-stormwind
+- [6510d9b0](https://github.com/aphelion105/northlight/commit/6510d9b030ae2a05d5534aec5efdb7a62f2fc3e7) Track the QA recorder as an unavailable Vulkan setting in the shared key table
+- [264bb47c](https://github.com/aphelion105/northlight/commit/264bb47c5a07cbc939d8156c462208092de17e5d) Refresh 0.4.1 release notes for steady lamp lighting, rolling QA and Vulkan effects
 - [95b45033](https://github.com/aphelion105/northlight/commit/95b45033d639e6e463a226440f79939ac07cb8ee) Run the Vulkan layer's world effects once per frame and keep skybox draws out of the masks" -m "The layer held each world pass of a primary and injected the effects per pass, up to three times a frame and over the UI.
 - [ba0b39fa](https://github.com/aphelion105/northlight/commit/ba0b39faa7921725df4ce29a0ad713fd3d25f007) Merge pull request #97 from aphelion105/codex/rolling-qa-stable-lamps
 - [c4bb8ff7](https://github.com/aphelion105/northlight/commit/c4bb8ff77ae22eb217024136bc1467fcf1122075) Assert the cube projection scale in the D3D9 face-pass device test
