@@ -15,6 +15,7 @@ struct LayerSettings {
     int instances = 0;
 };
 LayerSettings layerSettings;
+bool fogFamilyOn() { return nlvk::familyOn(nlvk::Family::Fog, layerSettings.evidence); }
 bool skyFamilyOn() { return nlvk::familyOn(nlvk::Family::Sky, layerSettings.evidence); }
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
 bool screenWeatherFamilyOn() { return nlvk::familyOn(nlvk::Family::ScreenWeather, layerSettings.evidence); }

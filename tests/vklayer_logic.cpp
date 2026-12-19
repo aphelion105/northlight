@@ -709,6 +709,21 @@ static void sharedQuality(){
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
     CHECK(!nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
+    // Fog gate: fogParity follows Fog evidence; SpellLayerClasses and SpellTrace reach the layer only under it
+    {
+        auto fq=quality;fq.effects=1;fq.spellLayerClasses=5;fq.spellTrace=3;
+        const nlvk::Evidence fogOnly{1u<<unsigned(nlvk::Family::Fog)};
+        nlvk::AoSettings f;
+        nlvk::applySharedQuality(f,fq,water,nlvk::Evidence{});
+        CHECK(!f.fogParity&&f.spellClasses==15&&f.spellTrace==0);
+        nlvk::applySharedQuality(f,fq,water,fogOnly);
+        CHECK(f.fogParity&&f.spellClasses==5&&f.spellTrace==3);
+        nlvk::applySharedQuality(f,fq,water,nlvk::Evidence::all());
+        CHECK(f.fogParity);
+        fq.effects=0;
+        nlvk::applySharedQuality(f,fq,water,nlvk::Evidence::all());
+        CHECK(!f.fogParity&&f.spellClasses==15&&f.spellTrace==0);
+    }
     evidenceFamilies();
     shadowSettings();lightsGiSettings();equipmentLights();
 }

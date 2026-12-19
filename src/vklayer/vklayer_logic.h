@@ -330,6 +330,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool skyClouds=false,skyCloudVolume=false,foreverCelestial=false;
     bool celestialEffects=false;
     bool skyParity=false;
+    bool fogParity=false;
+    unsigned spellClasses=15,spellTrace=0;
     unsigned skyCloudCoverage=32;
     bool wideBloom=false;
     float bloomStrength=1.f;

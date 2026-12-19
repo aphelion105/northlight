@@ -42,11 +42,26 @@ int main() {
         CHECK(nlvk::availableLayerSetting(f, skyEvidence));
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
     }
-    for (const char* key : {"day_fog_tint", "sun_fog_density", "sun_terrain_snow"}) {
+    for (const char* key : {"day_fog_tint", "dusk_fog_tint_strength", "night_fog_brightness"}) {   // the 9 tint/brightness keys are Sky keys
         auto f = field(2, key);
-        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, skyEvidence));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
+    }
+    const nlvk::Evidence fogEvidence{1u << unsigned(nlvk::Family::Fog)};
+    for (const char* key : {"fog_strength", "sun_fog_density", "moon_fog_density", "sun_fog_gain", "moon_fog_gain", "sun_fog_height_scale", "moon_fog_height_scale"}) {
+        auto f = field(2, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // Fog is not accepted yet
         CHECK(!nlvk::availableLayerSetting(f, skyEvidence));
-        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
+        CHECK(nlvk::availableLayerSetting(f, fogEvidence));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence::all()));
+    }
+    auto snow = field(2, "sun_terrain_snow");   // Materials keys stay unavailable
+    CHECK(!nlvk::availableLayerSetting(snow, nlvk::Evidence::all()));
+    for (const char* key : {"SpellLayerClasses", "SpellTrace"}) {
+        auto f = field(0, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, fogEvidence));
     }
     const nlvk::Evidence shadows{1u << unsigned(nlvk::Family::Shadows)};
     for (const char* key : {"ShadowProvider", "SoftShadows", "ShadowDirectionSteps", "StaticCacheSlices", "FarShadowInterval", "NearShadowInterval",

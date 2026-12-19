@@ -492,7 +492,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 - *Depends on* nothing
 - *Try it* `python scripts/build_vulkan_layer.py`, then run the client on `x64-vklayer` with `NORTHLIGHT_VKLAYER_EVIDENCE=Fog` (e.g. `scripts/benchmark_gameplay.py --case x64-vklayer --evidence-family Fog --scene felwood`) and change `fog_strength` / `sun_fog_gain` live in the ImGui panel: imported and regional fog thicken and thin. Without evidence the image is unchanged, and the 9 tint/brightness keys now show under Sky.
 
-- [ ] **1.1 Add the Fog gate flag, gate the Fog keys and move the tint keys to Sky** — step 1
+- [x] **1.1 Add the Fog gate flag, gate the Fog keys and move the tint keys to Sky** — step 1
   - *Done when* the four suites' baseline is recorded in `vulkan-layer-d3d9-parity.fog.DECISIONS.md` before any edit; the fog-on no-evidence scenes are recorded in `check_gates_off` against the pre-change layer; `check_layout.py`, `test_vklayer_switches.py`, `test_vklayer_parity_inventory.py` and `--suite vklayer --strict` pass with the new settings-field and `fogParity` tests
   - *Satisfies* AC-2, AC-3, AC-4, AC-5
   - *Commit* `Gate the Fog per-zone keys behind fogParity and move fog tint keys to Sky`

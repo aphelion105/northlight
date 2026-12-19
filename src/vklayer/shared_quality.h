@@ -75,7 +75,10 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.snowFlakeSize=screenWeather?q.snowFlakeSize*.01f:1.f;
     s.menuWeatherPerformance=q.preset==NorthlightQuality::Preset::Performance;
     // Gated: Fog
-    s.regionalFog=on(Family::Fog)&&q.worldFog;
+    s.fogParity=on(Family::Fog);
+    s.regionalFog=s.fogParity&&q.worldFog;
+    s.spellClasses=s.fogParity?q.spellLayerClasses:15;
+    s.spellTrace=s.fogParity?q.spellTrace:0;
     // Gated: Sky
     s.skyParity=on(Family::Sky);
     s.skyClouds=on(Family::Sky)&&q.skyClouds;
