@@ -8,6 +8,10 @@ layout(set = 0, binding = 14) uniform sampler2D normals;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
+#define NORTHLIGHT_DIRECTIONAL_GLSL
+#include "world_effects_shadow_kernel.hlsl"
+#undef NORTHLIGHT_DIRECTIONAL_GLSL
+
 float shadowDepth(int band, vec2 coord) {
     if (band == 0) return textureLod(shadowNear, coord, 0.0).r;
     if (band == 1) return textureLod(shadowMiddle, coord, 0.0).r;
@@ -24,9 +28,10 @@ float visibility(int band, vec3 projected, vec2 depthGradient) {
         float gap = 0.0;
         float blockers = 0.0;
         for (int y = 0; y < 4; ++y) {
+            float dy = shadowBlockerOffset(float(y)) * texel;
             for (int x = 0; x < 4; ++x) {
-                vec2 offset = (vec2(x, y) - 1.5) * (4.25 / 1.5) * texel;
-                float distanceToBlocker = receiver + dot(depthGradient, offset) - shadowDepth(band, coord + offset);
+                vec2 offset = vec2(shadowBlockerOffset(float(x)) * texel, dy);
+                float distanceToBlocker = receiver + dot(depthGradient, offset) - shadowDepth(0, coord + offset);
                 gap += max(distanceToBlocker, 0.0);
                 blockers += float(distanceToBlocker > 0.0);
             }
@@ -42,13 +47,13 @@ float visibility(int band, vec3 projected, vec2 depthGradient) {
     vec2 first = floor(pixel - radius) + 1.0;
     int span = int(ceil(2.0 * radius));
     for (int y = 0; y < span; ++y) {
+        vec2 row = shadowTentAxis(first.y + float(y), pixel.y, radius, texel);
         for (int x = 0; x < span; ++x) {
-            vec2 tap = first + vec2(x, y);
-            vec2 weight = max(vec2(radius) - abs(tap - pixel), vec2(0.0));
-            vec2 tapUv = (tap + 0.5) * texel;
+            vec2 col = shadowTentAxis(first.x + float(x), pixel.x, radius, texel);
+            vec2 tapUv = vec2(col.x, row.x);
             float expected = receiver + dot(depthGradient, tapUv - coord);
-            sum += float(expected <= shadowDepth(band, tapUv)) * weight.x * weight.y;
-            total += weight.x * weight.y;
+            sum += float(expected <= shadowDepth(band, tapUv)) * col.y * row.y;
+            total += col.y * row.y;
         }
     }
     return sum / max(total, 1e-6);

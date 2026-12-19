@@ -10336,7 +10336,7 @@ index e92fb9f..de12bf2 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMap.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunMerge.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/StaticSunComposite.frag"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/point_shadow_taps.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/point_shadow_taps.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_shadow_kernel.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadowFaces.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointShadow.vert"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/PointTransmission.frag"

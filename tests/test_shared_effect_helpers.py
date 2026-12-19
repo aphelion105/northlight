@@ -41,6 +41,11 @@ consumers("tagEmitter(material.lampSourceId", "VulkanStaticSun.cpp")
 consumers("excludeEmitter(source", "VulkanPointLights.cpp")
 consumers("cubeDepthScale(", "point_shadow_face_pass.h", "point_shadow_cubes.inl")
 consumers("point_shadow_filter.hlsli", "local_light_effects.hlsl", "d3d11_world.hlsl")
+directional = (fp.SCRIPTS / "integrations/wowdecomp/shaders/DirectionalVisibility.frag").read_text(encoding="utf-8")
+for source in (directional, fp.src("world_effects_shadow_sampling.hlsl").read_text()):
+    assert "shadowBlockerOffset(" in source and "shadowTentAxis(" in source
+assert '#include "world_effects_shadow_kernel.hlsl"' in directional
+assert "world_effects_shadow_kernel.hlsl" in source_hashes(fp.SHADERS / "world_effects.hlsl")
 atlas = (fp.SCRIPTS / "integrations/wowdecomp/shaders/PointShadowFaces.glsl").read_text(encoding="utf-8")
 for source in (atlas, fp.src("point_shadow_filter.hlsli").read_text()):
     assert '#include "point_shadow_taps.hlsli"' in source and "pointShadowTap(" in source

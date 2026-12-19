@@ -17,7 +17,8 @@ struct ShadowTarget {
     ~ShadowTarget(){surface->Release();texture->Release();}
 };
 int main(int argc,char** argv){
-    assert(argc==3);const std::string folder=argv[2];
+    const bool imagesOnly=argc==4&&std::string(argv[3])=="--images-only";
+    assert(argc==3||imagesOnly);const std::string folder=argv[2];
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"NorthlightSharedDirectional";wc.hInstance=GetModuleHandleW(nullptr);assert(RegisterClassW(&wc));
     HWND window=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,wc.hInstance,nullptr);assert(window);
     HMODULE module=LoadLibraryA(argv[1]);assert(module);
@@ -94,7 +95,7 @@ int main(int argc,char** argv){
         // The high-precision reference retains both original filter algorithms.
         // The production reference differs by at most its removed UNORM8 step.
         assert(maxError<=1./2048&&mean<.00002&&oldError<=1./255+1./2048);++cases;
-        if(benchmark){NorthlightGpuFrameTimer timer(d);constexpr unsigned iterations=256;
+        if(benchmark&&!imagesOnly){NorthlightGpuFrameTimer timer(d);constexpr unsigned iterations=256;
             for(unsigned block=0;block<16;++block){const bool unified=block%4==1||block%4==2;wait(event);ok(d->BeginScene());const bool timed=timer.begin(block);const auto started=std::chrono::steady_clock::now();
                 for(unsigned iteration=0;iteration<iterations;++iteration)render(unified,false);
                 const double cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()/iterations;timer.end();ok(d->EndScene());wait(event);double gpu=-1;if(timed)timer.poll(gpu);

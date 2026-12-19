@@ -83,9 +83,16 @@ def materialize(inputs, output):
         if not dest.is_file() or dest.read_bytes() != data:
             dest.write_bytes(data)
         if path.name == 'world_effects_shadow_sampling.hlsl':
-            cascade = source[source.index('float shadowMapFiltered('):source.index('float shadowMap(')]
+            # The surface pass supplies one texture per call, including history.
+            # Bind both the contact search and the widened row to that texture.
+            cascade = source[source.index('void addNearShadowTap('):source.index('float shadowMap(')]
+            cascade = cascade.replace('void addNearShadowTap(', 'void addSurfaceShadowTap(Texture2D<float> caster,')
+            cascade = cascade.replace('addNearShadowTap(', 'addSurfaceShadowTap(caster,')
             cascade = cascade.replace('shadowMapFiltered(float3 lp,', 'surfaceFilter(Texture2D<float> caster,float3 lp,')
-            cascade = cascade.replace('shadowDepth(tapUV,useNear)', 'caster.SampleLevel(ShadowPoint,tapUV,0)')
+            for selector in ('useNear', 'true'):
+                cascade = cascade.replace(f'shadowDepth(tapUV,{selector})', 'caster.SampleLevel(ShadowPoint,tapUV,0)')
+            if 'shadowDepth(' in cascade:
+                raise ValueError('Surface filter still references the main directional maps')
             (output / 'd3d11_cascade_filter.hlsli').write_text(cascade, encoding='utf-8')
 
 

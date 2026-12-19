@@ -111,10 +111,11 @@ float4 ActorShadow(float2 uv:TEXCOORD0,uniform row_major float4x4 ActorMatrix:re
 float4 ActorShadowUniform(float2 uv:TEXCOORD0,uniform row_major float4x4 ActorMatrix:register(c68),uniform float4 ActorInfo:register(c72)):COLOR0 {return actorShadowValue(uv,ActorMatrix,ActorInfo,false);}
 // Resolve both caster domains directly into the FP16 directional visibility.
 // Actor depth/tile tests and world PCSS retain their own projections and filters.
-// A fully occluded actor receiver cannot be made brighter by the world maps.
+// A zero world visibility is already the minimum, even under a moving caster.
 float4 UnifiedDirectionalShadow(float2 uv:TEXCOORD0,uniform row_major float4x4 ActorMatrix:register(c68),uniform float4 ActorInfo:register(c72)):COLOR0 {
-    float actor=actorShadowValue(uv,ActorMatrix,ActorInfo,true).r;
-    if(actor<=0)return float4(0,0,0,1);
-    float visibility=min(actor,DirectionalShadow(uv).r);
+    float visibility=directionalVisibilityValue(uv,true);
+    [branch]if(visibility>0){
+        visibility=min(visibility,actorShadowValue(uv,ActorMatrix,ActorInfo,true).r);
+    }
     return float4(visibility,visibility,visibility,1);
 }

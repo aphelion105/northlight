@@ -41,7 +41,15 @@ float shadowDepth(float2 uv,bool useNear) {
     if(useNear)return tex2Dlod(ShadowNear,float4(uv,0,0)).r;
     return tex2Dlod(ShadowFar,float4(uv,0,0)).r;
 }
-float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool soft) {
+void addNearShadowTap(float2 col,float2 row,float2 uv,float2 gradient,float receiver,
+                      inout float visibility,inout float total) {
+    float2 tapUV=float2(col.x,row.x);
+    float w=col.y*row.y;
+    float expected=receiver+dot(gradient,tapUV-uv);
+    visibility+=(expected<=shadowDepth(tapUV,true)?1:0)*w;
+    total+=w;
+}
+float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool soft,bool expandRow=false) {
     // Raster NDC maps to integer D3D9 pixel centers. Sampling the resulting
     // texture requires +.5 texel; this also aligns receiver-plane PCF offsets.
     float2 uv=float2(lp.x*.5+.5,.5-lp.y*.5)+.5*DepthParams.w;
@@ -89,11 +97,16 @@ float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool
         // Keep every contact tap above, then search the wider support. The
         // separation uses the receiver plane, so slopes do not create softness.
         const float widest=4.25;
-        [loop]for(int by=0;by<4;++by)[loop]for(int bx=0;bx<4;++bx){
-            float2 tap=floor(pixel+(float2(bx,by)-1.5)*(widest/1.5)+.5);
-            float2 tapUV=(tap+.5)*DepthParams.w;
-            float expected=receiver+dot(gradient,tapUV-uv),stored=shadowDepth(tapUV,useNear);
-            if(stored<expected){gaps+=expected-stored;++blockers;}
+        // This branch only runs on the near cascade. Keep both searches
+        // bound to that map instead of selecting a sampler at every tap.
+        [loop]for(int by=0;by<4;++by){
+            float row=floor(pixel.y+shadowBlockerOffset(by)+.5);
+            [loop]for(int bx=0;bx<4;++bx){
+                float column=floor(pixel.x+shadowBlockerOffset(bx)+.5);
+                float2 tapUV=(float2(column,row)+.5)*DepthParams.w;
+                float expected=receiver+dot(gradient,tapUV-uv),stored=shadowDepth(tapUV,true);
+                if(stored<expected){gaps+=expected-stored;++blockers;}
+            }
         }
         float texelWorld=2*radius*DepthParams.w;
         float softReach=clamp(.04*shadowParameters().y*gaps/max(blockers,1)/max(ShadowRange.x*texelWorld,1e-8),reach,widest);
@@ -103,14 +116,20 @@ float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool
             float2 first=floor(pixel-softReach)+1;
             float extent=floor(2*softReach)+1;visibility=0;total=0;
             [loop]for(int sy=0;sy<9&&sy<extent;++sy){
-            float rowTap=first.y+sy,rowUV=(rowTap+.5)*DepthParams.w;
-            float rowWeight=max(softReach-abs(rowTap-pixel.y),0);
-            [loop]for(int sx=0;sx<9&&sx<extent;++sx){
-                float2 tap=float2(first.x+sx,rowTap),tapUV=float2((tap.x+.5)*DepthParams.w,rowUV);
-                float w=max(softReach-abs(tap.x-pixel.x),0)*rowWeight;
-                float expected=receiver+dot(gradient,tapUV-uv);
-                visibility+=(expected<=shadowDepth(tapUV,useNear)?1:0)*w;total+=w;
-            }
+                float2 row=shadowTentAxis(first.y+sy,pixel.y,softReach,DepthParams.w);
+                // Only the unified resolve has room for a full row in SM3.
+                // Keep the tap order and exact extent in both variants.
+                if(expandRow){
+                    [unroll]for(int sx=0;sx<9;++sx)if(sx<extent){
+                        float2 col=shadowTentAxis(first.x+sx,pixel.x,softReach,DepthParams.w);
+                        addNearShadowTap(col,row,uv,gradient,receiver,visibility,total);
+                    }
+                }else{
+                    [loop]for(int sx=0;sx<9&&sx<extent;++sx){
+                        float2 col=shadowTentAxis(first.x+sx,pixel.x,softReach,DepthParams.w);
+                        addNearShadowTap(col,row,uv,gradient,receiver,visibility,total);
+                    }
+                }
             }
         }
     }
@@ -119,8 +138,12 @@ float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool
 }
 float shadowMap(float3 lp,bool useNear,float radius,float2 gradient){return shadowMapFiltered(lp,useNear,radius,gradient,false);}
 float shadowNearBlend(float3 q){return q.z<=0||q.z>=1?1:saturate((max(abs(q.x),abs(q.y))-.72)/.18);}
-float directionalShadowFiltered(float3 p,float3 normal,float confidence,bool soft,float receiverScale=1) {
+float directionalShadowFiltered(float3 p,float3 normal,float confidence,bool soft,float receiverScale=1,bool expandRow=false) {
     float facing=dot(normal,SunDirection.xyz);
+    // Equivalent zero-visibility tests at different points keep SM3 projection
+    // rounding stable. The compact and expanded kernels allocate registers
+    // differently at single-texel boundaries. Hard shadows keep their old path.
+    [branch]if(soft && !expandRow && shadowReceiverFacing(facing,confidence)==0)return 0;
     // Normal-offset per cascade: at grazing incidence (low sun on flat sand)
     // one far texel (.375 u) spans over a unit of light depth, so any error
     // in the receiver plane exceeds the .1 u constant bias and the far
@@ -141,20 +164,23 @@ float directionalShadowFiltered(float3 p,float3 normal,float confidence,bool sof
     [loop]for(int cascade=0;cascade<2;++cascade) {
         bool useNear=cascade==0;float radius=useNear?DepthParams.y:DepthParams.z;
         float weight=useNear?1-blend:blend;
-        if(weight>0){
-            float visibility=shadowMapFiltered(useNear?q:farQ,useNear,radius,plane*radius,soft);
+        if(weight>0 && (!expandRow || shadowReceiverFacing(facing,confidence)>0)){
+            float visibility=shadowMapFiltered(useNear?q:farQ,useNear,radius,plane*radius,soft,expandRow);
             result+=visibility*weight;
         }
     }
     return result*shadowReceiverFacing(facing,confidence);
 }
 float directionalShadow(float3 p,float3 normal,float confidence){return directionalShadowFiltered(p,normal,confidence,false);}
-float4 DirectionalShadow(float2 uv:TEXCOORD0):COLOR0 {
+float directionalVisibilityValue(float2 uv,bool expandRow) {
     float2 screen=uv;uv=halfDepthUV(uv);float depth=normalizedDepth(uv);
     if(depth>=.99999||waterDistance(uv,depth)>0)return 1;
     float4 normal=shadowReceiver(screen,depth,tex2Dlod(NormalBuffer,float4(screen,0,0)));
     float3 p=worldPosition(uv,depth)+normal.xyz*(.08*saturate(normal.w));
-    float v=directionalShadowFiltered(p,normal.xyz,saturate(normal.w),true,normal.w);
+    return directionalShadowFiltered(p,normal.xyz,saturate(normal.w),true,normal.w,expandRow);
+}
+float4 DirectionalShadow(float2 uv:TEXCOORD0):COLOR0 {
+    float v=directionalVisibilityValue(uv,false);
     return float4(v,v,v,1);
 }
 float fogShadowCoverage(float3 q) {

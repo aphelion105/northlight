@@ -1,4 +1,5 @@
 #include "world_effects_geometry.hlsl"
+#include "world_effects_shadow_kernel.hlsl"
 #include "world_effects_shadow_sampling.hlsl"
 #include "world_effects_lighting.hlsl"
 #include "world_effects_actor_shadows.hlsl"
