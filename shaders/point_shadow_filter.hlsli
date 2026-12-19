@@ -29,23 +29,29 @@ float localCubePcf(int2 slots,float texelSize,float3 position,float3 depthPlane,
     float cornerShare=outsideWeight.x*outsideWeight.y/3;
     float2 high=base+2*texelSize;
     float4 weights=pointShadowWeights(blend,cornerShare);
-    float visibility=0,lit=0,column=0;
+    // Pair endpoint magnitudes in the same raster order as the weights.
+    // Two crossings mark the missing fourth face at a cube corner. Its
+    // weight is already shared, but keep the depth test for the lit count.
+    float4 endpoints=float4(base,high);
+    float4 ends=abs(endpoints);
+    float4 crossings=max(ends.xzxz,ends.yyww);
+    weights=min(ends.xzxz,ends.yyww)>1?0:weights;
+    float visibility=0,lit=0;
     [loop]for(int i=0;i<4;++i){
         float weight;
-        float2 center=pointShadowTap(base,high,i,column,weights,weight);
+        float2 center=pointShadowTap(endpoints,i,weights,weight);
         float3 ray=faceX?float3(face.x,center):faceY?float3(center.x,face.y,center.y):float3(center,face.z);
         float3 magnitude=abs(ray);
-        // Keep the seam checks independent. Paired comparisons measured
-        // faster than a max reduction for face selection on native SM3.
-        [branch]if(abs(center.x)>1||abs(center.y)>1){
+        [branch]if(crossings.x>1){
             float3 clamped=clamp(ray,-1+texelSize,1-texelSize);
             ray=(magnitude.x>=magnitude.y&&magnitude.x>=magnitude.z)?float3(ray.x<0?-1:1,clamped.yz):
                 (magnitude.y>=magnitude.z?float3(clamped.x,ray.y<0?-1:1,clamped.z):float3(clamped.xy,ray.z<0?-1:1));
         }
+        crossings=crossings.yzwx;
         float deltaDepth=dot(depthPlane,ray);
         float stored=casterCubeDepth(ray,slots);
         float compare=deltaDepth<=0?1:(saturate(depthA-deltaDepth)<=stored+.000002?1:0);
-        visibility+=compare*(min(abs(center.x),abs(center.y))>1?0:weight);lit+=compare;
+        visibility+=compare*weight;lit+=compare;
     }
     return lit==4?1:visibility;
 }
