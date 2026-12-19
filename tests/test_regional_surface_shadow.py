@@ -12,16 +12,35 @@ ROOT = Path(__file__).resolve().parent
 shader = world_source_text(fp.src('world_effects.hlsl'))
 assert 'float3 sun=DirectLight.rgb*saturate(dot(detailNormal,LegacyDirection.xyz))*sunVisibility;' in shader and 'float visibility=lerp(1,shadow,GridInfo.z);' in shader # 0.3.198 (rain): sunVisibility = visibility unless c59.z softens it
 assert 'lerp(sun,moon,SunDirection.w)' in shader
-assert 'if(shadows&&dot(DirectLight.rgb,1)>0){' in shader and 'else shadow=directionalShadow' in shader and 'shadow=min(shadow,SunDirection.w>.5?actor.g:actor.r);}' in shader # Soft and ordinary directional shadows both retain actor visibility.
-# 0.3.170: near cascade 5x5 tent (radius 2.5), far cascade unchanged 4x4 (radius 2).
+# Soft visibility can already contain actors. Separate masks still compose by minimum.
+assert 'if(shadows&&DirectLight.w>.5&&dot(DirectLight.rgb,1)>0){' in shader
+assert 'if(soft){float2 v=tex2Dlod(DirectionalVisibility' in shader
+assert 'else {float4 receiver=shadowReceiver(' in shader and 'shadow=directionalShadowFiltered(' in shader
+assert 'if(separateActors){float2 actor=tex2Dlod(ActorVisibility' in shader
+assert 'shadow=min(shadow,SunDirection.w>.5?actor.g:actor.r);}' in shader
+unified = shader[shader.index('float4 UnifiedDirectionalShadow('):].split('\n}', 1)[0]
+assert unified.index('directionalVisibilityValue(uv,true)') < unified.index('if(visibility>0)') < unified.index('min(visibility,actorShadowValue(')
+# The expanded variant tests facing after projection. The compact variant
+# needs the early test to retain its original SM3 boundary rounding.
+directional = shader[shader.index('float directionalShadowFiltered('):shader.index('float directionalShadow(')]
+projection = directional.index('shadowNearBlend(q)')
+assert directional.index('soft && !expandRow && shadowReceiverFacing(') < projection
+assert projection < directional.index('!expandRow || shadowReceiverFacing(') < directional.index('shadowMapFiltered(')
 shadow_filter = shader[shader.index('float shadowMapFiltered('):shader.index('float shadowMap(')]
 assert '[loop]for(int y=0;y<6&&y<size;++y)' in shadow_filter and '[loop]for(int x=0;x<6&&x<size;++x)' in shadow_filter and 'break;' not in shadow_filter
 assert 'float size=ceil(2*reach),start=0;' in shader and 'float reach=shadowParameters().z;' in shader
-assert 'float2 base=floor(pixel-reach)+1,fraction=pixel-base;' in shader
+assert 'float2 base=floor(pixel-reach)+1;' in shadow_filter
+assert 'float2 fraction=reach<=.5?0:pixel-base;' in shadow_filter
 assert 'float rowOffset=y+start,rowUV=(base.y+rowOffset+.5)*DepthParams.w;' in shader
 assert 'float rowWeight=max(reach-abs(rowOffset-fraction.y),0);' in shader
 assert 'float w=max(reach-abs(offset-fraction.x),0)*rowWeight;' in shader
 assert 'dot(gradient,tapUV-uv)' in shader
+
+# A partial last row or column must not turn a zero-weight edge into a
+# blocker. Both SM3 variants visit every tap in the same raster order.
+assert '[unroll]for(int sx=0;sx<9;++sx)if(sx<extent)' in shadow_filter
+assert '[loop]for(int sx=0;sx<9&&sx<extent;++sx)' in shadow_filter
+assert shadow_filter.count('addNearShadowTap(col,row,uv,gradient,receiver,visibility,total)') == 2
 
 def filter_edge(x, size):
     base = math.floor(x + .5) if size == 3 else math.floor(x)

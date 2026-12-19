@@ -23,6 +23,7 @@ from validate_native_scene_trace import processes
 
 def main():
     p = argparse.ArgumentParser(__doc__)
+    p.add_argument('--images-only', action='store_true', help='Compare all images without the repeated GPU timing draws')
     p.add_argument('--shader-source', type=Path, default=fp.SHADERS/'world_effects.hlsl')
     p.add_argument('--backend', type=Path, action='append')
     p.add_argument('--output', type=Path, default=fp.output_dir()/'shared-directional')
@@ -38,7 +39,7 @@ def main():
     source.write_bytes(world_source_bytes(a.shader_source) + b'\nsampler2D ReferenceActor:register(s8);\nsampler2D ReferenceWorld:register(s9);\nfloat4 CombineReference(float2 uv:TEXCOORD0):COLOR0 {float v=min(tex2Dlod(ReferenceActor,float4(uv,0,0)).r,tex2Dlod(ReferenceWorld,float4(uv,0,0)).r);return float4(v,v,v,1);}\n')
     (out/'auto_bump_normal.hlsl').write_bytes((fp.SHADERS/'auto_bump_normal.hlsl').read_bytes())
     compiler = Compiler(allow_compatible_binary=True)
-    report = {'scope':'Authored 1920x1080 resolve workload; no gameplay FPS claim. Baseline timing excludes the comparison-only combine draw.',
+    report = {'images_only': a.images_only, 'scope':'Authored 1920x1080 resolve workload; no gameplay FPS claim. Baseline timing excludes the comparison-only combine draw.',
               'source_sha256':before[str(a.shader_source.resolve())], 'inputs':before,
               'game_running':any(p['name'].lower() in ('wow.exe','wow64.exe') for p in running),
               'compiler':compiler.provenance, 'shaders':{}, 'cases':[]}
@@ -52,10 +53,17 @@ def main():
     for i,backend in enumerate(a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
         run=out/str(i);run.mkdir();(run/'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.enableStateCache = False\n')
         env=os.environ.copy();env.update(DXVK_CONFIG_FILE=str(run/'dxvk.conf'),DXVK_LOG_PATH=str(run),DISABLE_VULKAN_OBS_CAPTURE='1')
-        result=subprocess.run([str(exe),str(backend.resolve()),str(out)+os.sep],env=env,cwd=run,capture_output=True,text=True,timeout=240,creationflags=subprocess.CREATE_NO_WINDOW)
+        cmd=[str(exe),str(backend.resolve()),str(out)+os.sep]
+        if a.images_only:
+            cmd.append('--images-only')
+        result=subprocess.run(cmd,env=env,cwd=run,capture_output=True,text=True,timeout=240,creationflags=subprocess.CREATE_NO_WINDOW)
         text=result.stdout+result.stderr;(run/'gpu.log').write_text(text)
         print(text[-1800:],flush=True)
-        assert result.returncode==0 and 'SHARED_DIRECTIONAL_PASS ' in text, result.returncode
+        assert result.returncode==0 and 'SHARED_DIRECTIONAL_PASS cases=48 ' in text, result.returncode
+        if a.images_only:
+            assert 'TIMING ' not in text
+            report['cases'].append({'backend':str(backend),'log':str(run/'gpu.log')})
+            continue
         rows=[dict(re.findall(r'(\w+)=([^ ]+)',line)) for line in text.splitlines() if line.startswith('TIMING ') and 'warm=0 ' in line]
         observed=[]
         for shape in (0,1,2,4,7):

@@ -72,8 +72,8 @@
           def c22, 999.999939, 0.00150000001, -0.0250000004, -9.99999975e-005
           def c23, 0.25, 0.00999999978, -0.0500000007, 4
           def c25, 3, 0.0799999982, 2, 0.0009765625
-          def c26, -0.720000029, 5.55555534, 0.996999979, 57.2999992
-          def c31, 0, 8.33333397, 32, 0
+          def c26, 0, 8.33333397, 32, 0
+          def c31, -0.720000029, 5.55555534, 0.996999979, 57.2999992
           def c32, -0.999989986, 0.5, -9.99999975e-006, 100000
           def c34, 2, -2, -1, 1
           defi i0, 4, 0, 0, 0
@@ -362,8 +362,8 @@
  287:         cmp r1.w, -r8.w, c15_abs.x, c15_abs.y
  288:         add r0.w, r0.w, r1.w
  289:         max r1.w, r8_abs.x, r8_abs.y
- 290:         add r1.w, r1.w, c26.x
- 291:         mul_sat r1.w, r1.w, c26.y
+ 290:         add r1.w, r1.w, c31.x
+ 291:         mul_sat r1.w, r1.w, c31.y
  292:         cmp r0.w, -r0.w, r1.w, -c15.x
  293:         add r1.w, r2.y, -c115.w
  294:         cmp r1.w, r1.w, -r0.x, c115.z
@@ -388,7 +388,7 @@
  317:             cmp r13.xy, r13, c15_abs.y, c15_abs.x
  318:             dp2add r7.w, r13, r13, c15.y
  320:             cmp r7.w, -r7.w, c15_abs.y, c15_abs.x
- 321:             add r13.xy, -r11.wzzw, c26.z
+ 321:             add r13.xy, -r11.wzzw, c31.z
  322:             cmp r13.xy, r13, c15_abs.y, c15_abs.x
  323:             dp2add r8.z, r13, r13, c15.y
  325:             cmp r8.z, -r8.z, c15_abs.y, c15_abs.x
@@ -405,7 +405,7 @@
  338:             else
  339:               cmp r8.z, -r11.y, c2.y, c2.z
  340:               mul r13.xy, r1, r8.z
- 341:               mul r8.z, r8.z, c26.w
+ 341:               mul r8.z, r8.z, c31.w
  342:               mul r8.z, r8.z, c35.x
  343:               max r14.xy, r13, -r8.z
  344:               min r13.xy, r8.z, r14
@@ -468,7 +468,7 @@
  414:               rcp r9.z, r14.y
  415:               mul r9.z, r9.z, r14.x
  416:               add r8.z, -r8.z, -c15.x
- 417:               mul_sat r8.z, r8.z, c31.y
+ 417:               mul_sat r8.z, r8.z, c26.y
  418:               add r9.z, r9.z, c15.x
  419:               mul r8.z, r8.z, r9.z
  420:               add r7.w, r8.z, -c15.x
@@ -479,7 +479,7 @@
  425:           add r11.y, r11.y, -c15.x
  426:         endrep
  428:         texldl r3, r5, s12
- 428:         mul r0.w, r1.z, c31.z
+ 428:         mul r0.w, r1.z, c26.z
  429:         mul r0.y, r0.y, r0.w
  430:         add_sat r0.y, r0.y, -c15.x
  431:         mul r0.y, r0.y, r11.x
