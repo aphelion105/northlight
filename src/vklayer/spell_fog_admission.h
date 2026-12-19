@@ -5,26 +5,10 @@
 #include <vulkan/vulkan.h>
 
 namespace nlvk {
-// Stock CDiffuse_T1 and Combiners_Mod:0/4. These exact builds provide the same
-// colour, texture coordinate, fog and flat draw-index inputs to the fragment.
-constexpr uint64_t SpellAdditiveVertex = 0x320cdaac2ab7b205ull;
-constexpr uint64_t SpellAdditiveFragment = 0xc9cc426dc6d7b5ebull;
-
-inline bool spellFogAdditiveVertex(uint64_t hash){
-    switch(hash){
-    case SpellAdditiveVertex:       // CDiffuse_T1:1
-    case 0x703673aee3f06971ull:     // CDiffuse_T1:0 (+11 aliases)
-    case 0x2475f8f9dd981449ull:     // CDiffuse_T1:5
-    case 0x717f4402fec52333ull:     // CDiffuse_T1:7
-    case 0x387c90592db8ed81ull:     // CDiffuse_T1:9
-        return true;
-    }
-    return false;
-}
-
-inline unsigned spellFogBlend(const VkGraphicsPipelineCreateInfo& pipeline,uint64_t vertex,uint64_t fragment) {
-    if (!spellFogAdditiveVertex(vertex) || fragment != SpellAdditiveFragment ||
-        pipeline.pNext || !pipeline.renderPass || pipeline.subpass != 0 ||
+// The blend (2 alpha, 3 additive, 4 modulate, 5 mod2x) of a pipeline the layer may fold spell fog into, or 0. This is
+// the pipeline-state half of admission; the draw class (nlvk::spellFogClassBit) and the fragment module decide the rest.
+inline unsigned spellFogBlendState(const VkGraphicsPipelineCreateInfo& pipeline) {
+    if (pipeline.pNext || !pipeline.renderPass || pipeline.subpass != 0 ||
         pipeline.stageCount != 2 || !pipeline.pStages ||
         (pipeline.flags & (VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_DERIVATIVE_BIT)) ||
         !pipeline.pMultisampleState || pipeline.pMultisampleState->rasterizationSamples != VK_SAMPLE_COUNT_1_BIT)

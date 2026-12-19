@@ -479,7 +479,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) **
 - [ ] **AC-16** — In-game on/off A/B pairs and matched 3× `x64-dxvk` vs 3× `x64-vklayer` runs on the Step 14 scenes are judged visually equivalent by the user, noting the signed-off differences. They meet the ≥ 98 % median FPS bar, and each receipt records client SHA-256, layer DLL hash, shader manifest hash, GPU/driver, scene, resolution and settings. *(manual — leave unticked, report as pending)* → Step 14
 - [ ] **AC-17** — `nlvk::familyAccepted[Fog]` is `true`. The tracker lists Fog under Accepted families with a Receipts row. The backdrop row carries the Fog gap note. `## Client code patches` is unchanged. → Step 15
 - [ ] **AC-18** — No stale Native Vulkan reference wording and no stale "Shaft shadows remain pending". `grep -niE "serves as the reference|supplies the comparison contract|against Native Vulkan" docs/x64-vulkan-parity.md docs/x64-vulkan-layer.md` returns 0 hits (0 at `2aa6d65a`). `grep -n "Shaft shadows remain pending" docs/x64-vulkan-layer.md` returns 0 hits; at `2aa6d65a` it finds 1, at `:277`. → Step 15
-- [ ] **AC-19** — The hand-written spell kernel is gone. `git grep -nE "StockSpellAdditive|stock_spell_additive" -- src scripts tests docs .agents ':!docs/plans'` returns 0 hits (`docs/plans` holds this plan and its DECISIONS, which name the deleted file); this substring search also catches the `…Packed`, `_frag.h` and `_frag_spv` forms. Allow-list: none. Hits at `2aa6d65a`: `scripts/build_vulkan_layer.py:216-218,240-241`, `src/vklayer/spell_fog_consumer.inl:1,112`, `src/vklayer/stock_spell_additive.glsl` (the file). → Step 11
+- [x] **AC-19** — The hand-written spell kernel is gone. `git grep -nE "StockSpellAdditive|stock_spell_additive" -- src scripts tests docs .agents ':!docs/plans'` returns 0 hits (`docs/plans` holds this plan and its DECISIONS, which name the deleted file); this substring search also catches the `…Packed`, `_frag.h` and `_frag_spv` forms. Allow-list: none. Hits at `2aa6d65a`: `scripts/build_vulkan_layer.py:216-218,240-241`, `src/vklayer/spell_fog_consumer.inl:1,112`, `src/vklayer/stock_spell_additive.glsl` (the file). → Step 11
 
 ## 5. Decisions log
 
@@ -543,7 +543,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `build_vulkan_layer.py` emits `SpellFogDonor_frag.h` (target env recorded in DECISIONS); `test_vklayer_logic.py` compiles the fixture and donor and the `foldSpellFog` tests pass for blends 2–5 and refuse the two bad modules
   - *Satisfies* AC-1, AC-10, AC-11
   - *Commit* `Add a SPIR-V rewriter that folds spell fog into translucent shaders`
-- [ ] **4.2 Fold spell fog into every admitted class and retire the hand-written kernel** — step 11
+- [x] **4.2 Fold spell fog into every admitted class and retire the hand-written kernel** — step 11
   - *Done when* the AC-19 `git grep` returns 0 hits; the ported consumer and stock-pixel lease tests pass in `tests/vklayer_fog_gpu.py`; `vklayer_gpu.cpp` checks use `spellFogBlendState` plus the class check; `--suite vklayer --strict` and `--suite gpu --strict` pass
   - *Satisfies* AC-1, AC-3, AC-5, AC-10, AC-13, AC-19
   - *Commit* `Fold spell fog for all SpellLayerClasses through the SPIR-V rewriter`

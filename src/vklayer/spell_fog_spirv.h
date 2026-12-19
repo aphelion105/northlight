@@ -83,6 +83,17 @@ inline bool sameName(const uint32_t* w,uint32_t len,uint32_t first,const char* n
     const size_t bytes=size_t(len-first)*4,n=std::strlen(name);
     return n<bytes&&std::memcmp(w+first,name,n+1)==0;
 }
+// True when the module's first entry point is a fragment shader. The layer keeps the words of such modules only.
+inline bool fragmentModule(const uint32_t* code,size_t words){
+    if(words<5||code[0]!=0x07230203u)return false;
+    for(size_t at=5;at<words;){
+        const uint32_t len=code[at]>>16;
+        if(!len||at+len>words)return false;
+        if((code[at]&0xffffu)==OpEntryPoint)return len>=5&&code[at+1]==Fragment;
+        at+=len;
+    }
+    return false;
+}
 }
 
 // code/words: the stock fragment module. donor/donorWords: SpellFogDonor. blend: 2..5.

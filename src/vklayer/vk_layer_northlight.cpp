@@ -64,6 +64,7 @@
 #include "equipment_fog.h"
 #include "tideglass_actor_mirror_matrix.h"
 #include "spell_fog_admission.h"
+#include "spell_fog_spirv.h"
 #include "aurora_state.h"
 #include "AuroraStock_frag.h"
 #include "AuroraRepaired_frag.h"
@@ -186,6 +187,7 @@ std::mutex logLock;
 FILE* logFile=nullptr;
 std::wstring layerDir;
 std::atomic<bool> gatedSpellFog{false},gatedRegionalAppearance{false}; // gated extras of the shared settings
+std::atomic<unsigned> spellFogClasses{15},spellTraceFrames{0}; // SpellLayerClasses, and SpellTrace frames (0 unless Diagnostics and RenderProfile)
 void layerSettingsCreateService();
 void layerSettingsReleaseService();
 
@@ -715,6 +717,7 @@ namespace receivermarks{void pipeline(Device*,VkPipeline,const VkGraphicsPipelin
 void terrainAutoFree(Device* dev);
 void terrainShadowFree(Device* dev);
 void spellConsumerFree(Device* dev);
+bool spellFogConsumerEnabled();
 // The settings overlay (settings_overlay.inl).
 void overlayDeviceNew(Device* dev,const std::vector<VkQueueFamilyProperties>& families);
 void overlayDeviceGone(Device* dev);
@@ -1080,6 +1083,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
             const auto c=spirvClasses.find(h);
             ModuleClass cls=c!=spirvClasses.end()?c->second:ModuleClass{};
             cls.hash=h;
+            if(spellFogConsumerEnabled()&&nlvk::spellFogClassBit(cls.value,3)&&info->codeSize%4==0&&
+               nlvk::spell_fog_spirv::fragmentModule(info->pCode,info->codeSize/4))
+                cls.words=std::make_shared<const std::vector<uint32_t>>(info->pCode,info->pCode+info->codeSize/4);
             dev->moduleClasses[*out]=cls;
             auroraShader(dev,*out,h);
             actorCandidate=replayEnabled&&cls.value==nlvk::DrawClass::Model;
@@ -1239,7 +1245,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
             dev->waterReplayPipelines.insert(out[i]);
         const VkPipelineColorBlendAttachmentState* a0=cb&&cb->attachmentCount&&cb->pAttachments?cb->pAttachments:nullptr;
         if(capturing.load(std::memory_order_relaxed)&&dev->aurora.layouts.count(c.layout)&&
-           nlvk::spellFogBlend(c,vertex.hash,pixel.hash)==3){
+           nlvk::spellFogBlendState(c)==3&&nlvk::spellFogClassBit(cls,3)){
             const auto pass=dev->passShapes.find(c.renderPass);
             if(pass!=dev->passShapes.end()&&pass->second.simple&&pass->second.colors.size()==1&&pass->second.depth>=0){
                 const auto colour=pass->second.colors[0].attachment;

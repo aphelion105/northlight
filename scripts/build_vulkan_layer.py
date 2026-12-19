@@ -242,8 +242,8 @@ def compile_atmosphere_froxels(tool, generated):
     submit('AtmosphereFroxelResolve_frag', derived, 'frag', ['-I' + str(shaders)])
 
 
-def compile_spell_fog(tool, generated, *, fixture=False, consumer=False, donor=False):
-    """Build the verified stock translucent route using the Native SpellFog shader."""
+def compile_spell_fog(tool, generated, *, fixture=False):
+    """Build the donor module the layer folds spell fog from (the Native SpellFog shader), or the GPU fixture."""
     patch = Path(__file__).resolve().parent / 'integrations/wowdecomp/northlight-x64.patch'
     path = 'Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl'
     body = patch.read_text(encoding='utf-8').split(f'+++ b/{path}\n', 1)[1]
@@ -270,41 +270,23 @@ vec4 nlSpellCurve(float u) {
     return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
 }'''
     packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
-    if donor:
+    if not fixture:
         compile_spell_fog_donor(tool, generated, packed_kernel)
         return
-    if fixture:
-        # A synthetic homogeneous volume with exactly 75% opacity at clip W=1.
-        kernel = shared.replace(binding, '').replace(medium, 'vec4 medium = vec4(0.0, 0.0, 0.0, 1.0 - exp(-1.38629436 * z));')
-        template = northlight_paths.TESTS / 'vklayer_spell_fog_fixture.glsl'
-        name, output, header = 'SpellFogFixture', 'SpellFogFixture.spv', []
-    else:
-        kernel = shared.replace(binding, binding.replace('0, binding = 15', '4, binding = 0'))
-        template = northlight_paths.SRC / 'vklayer/stock_spell_additive.glsl'
-        name, output = 'StockSpellAdditive', 'StockSpellAdditive_frag.h'
-        header = ['--vn', 'StockSpellAdditive_frag_spv']
+    # A synthetic homogeneous volume with exactly 75% opacity at clip W=1.
+    kernel = shared.replace(binding, '').replace(medium, 'vec4 medium = vec4(0.0, 0.0, 0.0, 1.0 - exp(-1.38629436 * z));')
+    template = northlight_paths.TESTS / 'vklayer_spell_fog_fixture.glsl'
     source = template.read_text(encoding='utf-8')
     marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
     if source.count(marker) != 1:
         raise SystemExit(f'{template.name}: native shader marker changed')
-    versions = [(name, output, kernel, header)]
-    if not fixture and not consumer:
-        versions.append(('StockSpellAdditivePacked', 'StockSpellAdditivePacked_frag.h', packed_kernel,
-                         ['--vn', 'StockSpellAdditivePacked_frag_spv']))
-        compile_spell_fog_donor(tool, generated, packed_kernel)
-    if consumer:
-        versions = [('SpellFogConsumer', 'SpellFogConsumer.spv', kernel, []),
-                    ('SpellFogStockFallback', 'SpellFogStockFallback.spv',
-                     'vec3 nlFogSpell(vec3 rgb, float blend) { return rgb; }', [])]
-    for name, output, body, header in versions:
-        path = generated / f'{name}.frag'
-        path.write_text(source.replace(marker, body), encoding='utf-8')
-        _submit_shader(
-            _run_glslang,
-            [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *header,
-             '-o', str(generated / output), str(path)],
-            name,
-        )
+    path = generated / 'SpellFogFixture.frag'
+    path.write_text(source.replace(marker, kernel), encoding='utf-8')
+    _submit_shader(
+        _run_glslang,
+        [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-o', str(generated / 'SpellFogFixture.spv'), str(path)],
+        'SpellFogFixture',
+    )
 
 
 def compile_spell_fog_donor(tool, generated, packed_kernel):

@@ -14,7 +14,7 @@ def include_flags():
     generated = fp.output_dir() / 'vklayer-spell-fold'
     generated.mkdir(parents=True, exist_ok=True)
     tool = layer.glslang(None)
-    layer.compile_spell_fog(tool, generated, donor=True)
+    layer.compile_spell_fog(tool, generated)
     # SPIR-V 1.0, like the client's stock shaders (VulkanShaders/*.spv).
     subprocess.run([str(tool), '-V', '-S', 'frag', '--target-env', 'vulkan1.0', '--spirv-val', '--vn', 'SpellFoldFixture_frag_spv',
                     '-o', str(generated / 'SpellFoldFixture_frag.h'), str(fp.TESTS / 'vklayer_spell_fold_fixture.glsl')],

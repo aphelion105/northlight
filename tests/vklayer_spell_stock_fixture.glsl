@@ -1,14 +1,13 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 
-// Combiners_Mod:0/4 (94998988...) with the admitted stock CDiffuse_T1 variants.
-// Apply the Native medium after the decoded stock combiner and alpha test.
+// A stock-shaped Combiners_Mod pixel shader for the SpellFog layer cases: the decoded combiner and alpha test with the
+// legacy fog and bindless texture lookup the client's shader has. The layer folds the spell fog into a copy of it.
 layout(location = 0) in vec4 color0;
 layout(location = 2) in vec4 texcoord0;
 layout(location = 10) in float fog0;
 layout(location = 11) flat in uint vDrawIndex;
 layout(location = 0) out vec4 colour;
-layout(constant_id = 0) const float stockSpellBlend = 3.0;
 
 layout(set = 0, binding = 0) uniform sampler2D s0;
 layout(std140, set = 1, binding = 0) uniform Regs {
@@ -45,13 +44,11 @@ vec4 material() {
     return texture(s0, texcoord0.xy);
 }
 
-// NORTHLIGHT_NATIVE_SPELL_FOG
-
 void main() {
     vec4 shaded = material() * color0;
     float alphaRef = pixelRow(16u).x;
     if (alphaRef > 0.0 && shaded.a < alphaRef) discard;
     vec3 legacyFog = pixelRow(2u).rgb;
     vec3 stockRgb = fog0 * (shaded.rgb - legacyFog) + legacyFog;
-    colour = vec4(nlFogSpell(stockRgb, stockSpellBlend), shaded.a);
+    colour = vec4(stockRgb, shaded.a);
 }

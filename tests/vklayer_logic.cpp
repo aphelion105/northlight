@@ -2015,12 +2015,41 @@ static void spellFogFold(){
         for(const auto& i:insts)if(i.op==253)bad[i.at]=0x00010000u; // OpNop
         CHECK(!foldFixture(bad,3,out));
     }
+    // The layer keeps the words of fragment modules only.
+    CHECK(S::fragmentModule(stock.data(),stock.size()));
+    CHECK(!S::fragmentModule(stock.data(),4));
+    {
+        auto vertex=stock;
+        std::vector<S::Inst> insts;
+        S::parse(vertex.data(),vertex.size(),insts);
+        for(const auto& i:insts)if(i.op==S::OpEntryPoint)vertex[i.at+1]=0;   // Vertex execution model
+        CHECK(!S::fragmentModule(vertex.data(),vertex.size()));
+    }
     // A stock module older than the donor cannot take its functions.
     {
         auto newer=spellDonor();
         newer[1]=0x00010500;
         CHECK(!nlvk::foldSpellFog(stock.data(),stock.size(),newer.data(),newer.size(),3,out));
     }
+}
+
+// SpellFog admission by draw class and blend, and the SpellTrace window.
+static void spellFogClasses(){
+    using nlvk::DrawClass;
+    for(const auto cls:{DrawClass::Particle,DrawClass::ParticleUnlit,DrawClass::Projected}){
+        CHECK(nlvk::spellFogClassBit(cls,3)==1&&nlvk::spellFogClassBit(cls,2)==2);
+        CHECK(nlvk::spellFogClassBit(cls,4)==4&&nlvk::spellFogClassBit(cls,5)==4);
+    }
+    CHECK(nlvk::spellFogClassBit(DrawClass::Model,3)==1&&nlvk::spellFogClassBit(DrawClass::Model,2)==2);
+    CHECK(!nlvk::spellFogClassBit(DrawClass::Model,4)&&!nlvk::spellFogClassBit(DrawClass::Model,5));
+    for(const auto cls:{DrawClass::Unknown,DrawClass::Terrain,DrawClass::Wmo,DrawClass::Liquid,DrawClass::Weather,
+                        DrawClass::UI,DrawClass::FixedFunction})
+        CHECK(!nlvk::spellFogClassBit(cls,3));
+    CHECK(!nlvk::spellFogClassBit(DrawClass::Particle,1)&&!nlvk::spellFogClassBit(DrawClass::Particle,6));
+    uint64_t first=0;
+    CHECK(!nlvk::spellTraceActive(0,first,400)&&!nlvk::spellTraceActive(3,first,299)&&!first);
+    CHECK(nlvk::spellTraceActive(3,first,300)&&first==300);
+    CHECK(nlvk::spellTraceActive(3,first,302)&&!nlvk::spellTraceActive(3,first,303));
 }
 
 int main(int argc,char** argv){
@@ -2044,6 +2073,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     spellFogFold();
+    spellFogClasses();
     panelLogic();
     projection();fallback();mapped();aoLines();gpuBudgetFogSteps();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}

@@ -120,6 +120,20 @@ inline DrawClass pipelineClass(DrawClass vertex,bool vertexListed,DrawClass pixe
     if(pixel!=DrawClass::Unknown)return pixel;
     return !vertexListed&&!pixelListed?DrawClass::FixedFunction:DrawClass::Unknown;
 }
+// SpellFog: the SpellLayerClasses bit a folded draw belongs to (1 additive, 2 alpha, 4 modulate and mod2x) from the
+// pipeline's class and its blend (2 alpha, 3 additive, 4 modulate, 5 mod2x); 0 when the layer never folds it. A blended
+// model takes only alpha and additive: its modulate blends get no effect mask, so the world composites would fog them again.
+inline unsigned spellFogClassBit(DrawClass cls,unsigned blend){
+    const bool particle=cls==DrawClass::Particle||cls==DrawClass::ParticleUnlit||cls==DrawClass::Projected;
+    if(blend<2||blend>5||(!particle&&cls!=DrawClass::Model)||(cls==DrawClass::Model&&blend>3))return 0;
+    return blend==3?1u:blend==2?2u:4u;
+}
+// SpellTrace: the layer logs `frames` world frames from the first one at or after frame 300 (`first` remembers it, 0 until then).
+inline bool spellTraceActive(unsigned frames,uint64_t& first,uint64_t frame){
+    if(!frames||frame<300)return false;
+    if(!first)first=frame;
+    return frame-first<frames;
+}
 // "liquid, particle" -> a bit mask of classes; "none" or nothing -> 0. False on an unknown name.
 inline bool parseDrawClasses(const char* text,uint32_t& mask){
     uint32_t m=0;std::string word;

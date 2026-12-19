@@ -413,15 +413,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
             ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
             using namespace nlvk;
-            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment)!=3||
-               spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment^1u))
-                FAIL("SpellFog admitted the wrong shader identity");
+            if(spellFogBlendState(gp)!=3)FAIL("SpellFog refused the stock additive pipeline state");
             ds.depthWriteEnable=VK_TRUE;
-            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment))
+            if(spellFogBlendState(gp))
                 FAIL("SpellFog admitted a depth-writing draw");
             ds.depthWriteEnable=VK_FALSE;
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment))
+            if(spellFogBlendState(gp))
                 FAIL("SpellFog admitted mismatched blend factors");
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
             if(const char* override=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND")){
@@ -431,10 +429,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
                     blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=mode==4?VK_BLEND_FACTOR_ZERO:VK_BLEND_FACTOR_SRC_COLOR;
                 }
-                if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment)!=mode)FAIL("wrong SpellFog blend");
+                if(spellFogBlendState(gp)!=mode)FAIL("wrong SpellFog blend");
             }
         }
-        if(spellFogConsumer&&fogConsumer.create(device,cb,secondaries[0],spellFog,gp,module))return 1;
+        if(spellFogConsumer&&fogConsumer.create(device,gp,module))return 1;
         if(materialShader){
             const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
             blend.blendEnable=blended;

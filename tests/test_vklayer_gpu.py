@@ -27,6 +27,7 @@ from vklayer_weather_texture_gpu import check_weather_textures  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
 from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
+from vklayer_fog_gpu import check_spell_fog_gpu  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
 
 W, H = 320, 180
@@ -102,6 +103,14 @@ with ThreadPoolExecutor(max_workers=min(len(_setup_commands), os.cpu_count() or 
                                       'record 112233445566778899aabbccddeeff01 vertex vs_3_0 actor-shadow.vert.spv\n'
                                       'name Diffuse_T1:2\n'
                                       'record 2233445566778899aabbccddeeff0011 pixel ps_3_0 indirect.frag.spv\n'
+                                      'name Combiners_Mod:0\n'
+                                      # The SpellFog layer cases: a stock particle vertex shader and the stock-shaped pixel shaders
+                                      # (files written by check_spell_fog_gpu; a record whose file is missing is skipped).
+                                      'record 445566778899aabbccddeeff00112233 vertex vs_3_0 spell_fog_consumer.vert.spv\n'
+                                      'name CDiffuse_T1:0\n'
+                                      'record 5566778899aabbccddeeff0011223344 pixel ps_3_0 SpellFogStockFallback.spv\n'
+                                      'name Combiners_Mod:0\n'
+                                      'record 66778899aabbccddeeff001122334455 pixel ps_3_0 SpellFogInstalledStock.spv\n'
                                       'name Combiners_Mod:0\n', encoding='ascii')
 
 # Feature kwargs of run() become shared D3D9 keys in northlight-quality.ini (or fixture-only NORTHLIGHT_TEST_* knobs where
@@ -132,7 +141,7 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'gi_dynamic_probes': 'GIDynamicProbes', 'gi_prelit_mix': 'GIPrelitMix',
                       'gi_preserve_rigid_room_light': 'GIPreserveRigidRoomLight', 'gi_probe_ahead': 'GIProbeAhead',
                       'gi_probe_move_step': 'GIProbeMoveStep', 'gi_threads': 'GIThreads', 'gi_rays': 'GIRays',
-                      'gi_bounces': 'GIBounces', 'gi_fast_bvh': 'GIFastBVH'}
+                      'gi_bounces': 'GIBounces', 'gi_fast_bvh': 'GIFastBVH', 'spell_classes': 'SpellLayerClasses'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON', 'actor_in_detail': 'ACTOR_IN_DETAIL',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -243,7 +252,7 @@ _run_lock = threading.Lock()
 _run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, _isolated=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, _isolated=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -334,8 +343,6 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_UNDERWATER'] = underwater_medium
     if spell_fog:
         env['NORTHLIGHT_TEST_SPELL_FOG'] = spell_fog
-    if spell_fog_hashes:
-        env['NORTHLIGHT_TEST_SPELL_FOG_VERTEX_HASH'], env['NORTHLIGHT_TEST_SPELL_FOG_PIXEL_HASH'] = spell_fog_hashes
     if hdr_presentation:
         env['NORTHLIGHT_TEST_HDR_PRESENTATION'] = hdr_presentation
     if catalogue_point_shadow:
@@ -420,39 +427,6 @@ assert spell_clear[render_y][W*3//4][2] > spell_fogged[render_y][W*3//4][2] + 20
 assert spell_clear[render_y][W//2] == spell_fogged[render_y][W//2], 'fogged draw crossed opaque depth'
 assert spell_clear[render_y][W*3//16] == spell_fogged[render_y][W*3//16], 'fogged draw crossed the later opaque receiver'
 assert all(a[3] == b[3] for row, control in zip(spell_fogged, spell_clear) for a, b in zip(row, control))
-
-# Record real material sets in a mixed secondary before the primary writes a
-# frame-owned set-4 medium. A stale or missing medium keeps the stock pipeline.
-layer.compile_spell_fog(layer.glslang(None), shaders, consumer=True)
-subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-o',
-                str(shaders / 'spell_fog_consumer.vert.spv'), str(fp.TESTS / 'vklayer_spell_fog_consumer.vert')],
-               check=True, capture_output=True)
-consumer_stock, _ = run(0, spell_fog='consumer-stock')
-_controls = ('missing', 'stale', 'stale-frame', 'foreign-owner', 'neutral')
-for control, (frame, _) in zip(_controls, run_parallel([(0, dict(spell_fog=f'consumer-{c}')) for c in _controls])):
-    assert frame == consumer_stock, f'{control} medium changed the stock combiner result'
-consumer_fog, _ = run(0, spell_fog='consumer-current', recreate=True)
-for x in (W//4, 3*W//4):
-    assert consumer_stock[H*3//4][x][2] > consumer_fog[H*3//4][x][2] + 8, 'stock material did not sample set 4'
-assert consumer_stock[H//2][W//2] == consumer_fog[H//2][W//2], 'consumer crossed earlier opaque depth'
-assert consumer_stock[H//2][3*W//16] == consumer_fog[H//2][3*W//16], 'consumer crossed later opaque colour'
-assert consumer_stock[H//4][W//4] == consumer_fog[H//4][W//4] == (64, 64, 64, 96), 'stock alpha test changed'
-assert all(a[3] == b[3] for row, control in zip(consumer_fog, consumer_stock) for a, b in zip(row, control))
-def spell_fixture_hash(code):
-    checksum = 14695981039346656037
-    for byte in code:
-        checksum = ((checksum ^ byte) * 1099511628211) & 0xffffffffffffffff
-    return checksum
-
-
-if original_fragment := os.environ.get('NORTHLIGHT_TEST_STOCK_SPELL_FRAGMENT'):
-    stock_code = Path(original_fragment).read_bytes()
-    stock_hash = spell_fixture_hash(stock_code)
-    assert stock_hash == 0xc9cc426dc6d7b5eb, f'unverified stock spell fragment {stock_hash:016x}'
-    (shaders / 'SpellFogInstalledStock.spv').write_bytes(stock_code)
-    installed, _ = run(0, spell_fog='consumer-installed')
-    assert installed == consumer_stock, 'fallback differs from the original stock shader'
-print('SpellFog consumer: material sets, current medium, original fallback, draw order and alpha verified')
 
 # Stock-client installs can share the Native Vulkan quality profile beside the executable.
 profile_root = out / 'shared-quality'
@@ -1115,48 +1089,7 @@ for idx, (pose, options, reason) in enumerate(_early_skip_cases):
     fallback, log = _early_skip_res[idx * 2 + 1]
     assert fallback == baseline and f'SPELLFOG early curve skipped: {reason}' in log, log[-2400:]
 
-# Exercise the opt-in layer on the real mixed fixture secondary. The next
-# recording reuses the lease without a compatible resume and must read zeros.
-consumer_vertex = (shaders / 'spell_fog_consumer.vert.spv').read_bytes()
-consumer_pixel = (shaders / ('SpellFogInstalledStock.spv' if original_fragment else 'SpellFogStockFallback.spv')).read_bytes()
-consumer_hashes = tuple(f'{spell_fixture_hash(code):016x}' for code in (consumer_vertex, consumer_pixel))
-consumer_options = dict(fogterrain=0, fognoise=0, spell_fog_hashes=consumer_hashes)
-before_lease, _ = fog_frame('level', spell_fog='consumer-layer', **consumer_options)
-before_lease_bytes = (out / 'frame-mode3.bgra').read_bytes()
-leased, lease_log = fog_frame('level', spell_fog='consumer-layer-reuse', spell_fog_layer=True, **consumer_options)
-assert 'SPELLFOG fixture additive lease bound slot=0' in lease_log
-assert 'SPELLFOG medium published' in lease_log and 'no compatible LOAD render pass' in lease_log, lease_log[-2800:]
-# The second recording reprojects the fog atlas history (half-float rounding), so the neutral frame may differ by one level.
-
-def near(a, b):
-    # The fog atlas reprojects its history on a second recording; half-float rounding moves a level by at most one.
-    return len(a) == len(b) and all(abs(x - y) <= 1 for x, y in zip(a, b))
-
-
-def frames_near(a, b):
-    return all(near(p, q) for row, control in zip(a, b) for p, q in zip(row, control))
-
-
-assert near((out / 'frame-mode3.bgra.neutral').read_bytes(), before_lease_bytes), 'a reused lease kept the prior medium'
-assert leased[H*3//4][W//4][2] < before_lease[H*3//4][W//4][2], 'the emitted stock draw did not sample its current lease'
-assert near(leased[H//2][W//2], before_lease[H//2][W//2])
-assert near(leased[H//2][3*W//16], before_lease[H//2][3*W//16])
-assert all(a[3] == b[3] for row, control in zip(leased, before_lease) for a, b in zip(row, control))
-simultaneous, log = fog_frame('level', spell_fog='consumer-layer-simultaneous', spell_fog_layer=True, **consumer_options)
-assert frames_near(simultaneous, before_lease) and 'SPELLFOG fixture additive lease bound' not in log
-assert 'SPELLFOG early curve recorded' not in log
-print('SpellFog layer: owning primary published a lease; reused and simultaneous recording controls preserved stock output')
-for blend in (2, 4, 5):
-    controls = dict(consumer_options, spell_fog_blend=blend)
-    unshaded, _ = fog_frame('level', spell_fog='consumer-layer', **controls)
-    stock_bytes = (out / 'frame-mode3.bgra').read_bytes()
-    shaded, log = fog_frame('level', spell_fog='consumer-layer-reuse', spell_fog_layer=True, **controls)
-    assert f'SPELLFOG stock draw leased blend={blend}' in log and 'SPELLFOG medium published' in log, log[-2400:]
-    assert near((out / 'frame-mode3.bgra.neutral').read_bytes(), stock_bytes), blend
-    assert shaded[H*3//4][W//4][:3] != unshaded[H*3//4][W//4][:3], blend
-    assert near(shaded[H//2][W//2], unshaded[H//2][W//2]) and near(shaded[H//2][3*W//16], unshaded[H//2][3*W//16]), blend
-    assert all(a[3] == b[3] for row, control in zip(shaded, unshaded) for a, b in zip(row, control)), blend
-print('SpellFog layer: alpha, modulate and double modulate preserve alpha, depth and stock fallback')
+check_spell_fog_gpu(out, shaders, fog_frame, W, H)
 
 # Use the Native shader and parser with authored, distinct map and ADT grades.
 appearance_layer = out / 'regional-appearance' / 'northlight'

@@ -172,6 +172,8 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     s.wideBloom = NorthlightBloom::useWide(s.bloomStrength, L.hdr[NorthlightHdrSettingsContract::WideBloom]);
     const auto extras = nlvk::gatedExtras(quality, L.evidence);
     gatedSpellFog.store(extras.spellFog, std::memory_order_relaxed);
+    spellFogClasses.store(s.spellClasses, std::memory_order_relaxed);
+    spellTraceFrames.store(quality.diagnostics != 0 && NorthlightQuality::renderProfile(quality) ? s.spellTrace : 0, std::memory_order_relaxed);
     gatedRegionalAppearance.store(extras.regionalAppearance, std::memory_order_relaxed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     auto flag = [](const char* name, bool& value) { if (const char* v = getenv(name)) value = atoi(v) != 0; };

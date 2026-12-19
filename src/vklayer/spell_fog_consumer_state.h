@@ -2,7 +2,7 @@
 
 struct SpellFogConsumerState {
     static constexpr uint32_t Capacity=128,NoSlot=UINT32_MAX,Texels=64,SlotBytes=Texels*8;
-    struct Variant {VkPipeline pipeline;VkPipelineLayout layout;unsigned blend;};
+    struct Variant {VkPipeline pipeline;VkPipelineLayout layout;unsigned blend,bit;nlvk::DrawClass cls;};
     struct Recording {
         VkCommandPool pool=VK_NULL_HANDLE;
         VkCommandBufferLevel level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -23,6 +23,7 @@ struct SpellFogConsumerState {
     unsigned char* neutral=nullptr;
     bool tried=false,usable=false,logged=false,loggedBind=false;
     unsigned tracedFallbacks=0,loggedVariants=0,loggedDraws=0;
+    uint64_t loggedRefusals=0,traceFirst=0;
     uint32_t slots=0,freeCount=0;
     std::array<uint32_t,Capacity> freeSlots{};
     std::unordered_map<VkPipelineLayout,VkPipelineLayout> layouts;
