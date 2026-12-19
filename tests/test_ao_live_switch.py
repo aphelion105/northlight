@@ -92,6 +92,7 @@ struct Renderer : NorthlightDeviceEffectTargets {
     Shader *aoActorPS=nullptr,*aoActorAlphaPS=nullptr;
     bool error(int hr,const char*){if(hr<0)failed=true;return hr<0;}
     void rainMrtUnbind(){}
+    void releaseRainColor(){} // This device only owns the rain mask and depth.
     template<class...T>void logf(const char*,T...){}
     __SELECT__
     __DEPTH_USAGE__

@@ -238,9 +238,37 @@ def check_stripes():
     return report
 
 
+def check_tap_order(impl):
+    """Check each octant against the original SSAO kernel, including strict screen edges."""
+    def offsets(name):
+        values = re.search(r'float4 ' + name + r' = float4\(([^)]+)\)', impl)
+        return tuple(map(float, values[1].split(',')))
+
+    ring = list(zip(offsets('x0') + offsets('x1'), offsets('y0') + offsets('y1')))
+    assert sorted(ring) == sorted(KERNEL)
+    assert impl.index('any(suv <= 0) || any(suv >= 1)') < impl.index('ReadDepth(suv)')
+    for octant in range(8):
+        angle = (octant + .5) * math.pi / 4
+        x, y = math.cos(angle), math.sin(angle)
+        half = y < 0
+        quarter = (x < 0) != half
+        eighth = (abs(y) > abs(x)) != quarter
+        ordered = ring[:]
+        for turn, count in ((half, 4), (quarter, 2), (eighth, 1)):
+            if turn:
+                ordered = ordered[-count:] + ordered[:-count]
+        assert ordered == ring[-octant:] + ring[:-octant]
+        for u, v in ((.5, .5), (0, 0), (1, 1), (.01, .98), (.99, .03)):
+            def visible(kernel):
+                taps = [(u + .05*(a*x - b*y), v + .05*(a*y + b*x)) for a, b in kernel]
+                return sorted((a, b) for a, b in taps if 0 < a < 1 and 0 < b < 1)
+            assert visible(ordered) == visible(KERNEL)
+
+
 def audit_source():
     text = fp.src('effects.hlsl').read_text()
     impl = text[text.index('float4 AOImpl('):text.index('float4 AO(float2 uv')]
+    check_tap_order(impl)
     assert '0.03355528, 0.002918575' in impl and '0.06711056' not in impl, 'AOImpl must hash the AO texel index'
     build = json.loads(fp.src('shader-build.json').read_text())
     digest = hashlib.sha256(fp.src('effects.hlsl').read_bytes()).hexdigest()
