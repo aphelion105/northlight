@@ -55,6 +55,34 @@ inline View view(const float* inverseView,const float* projection,float nearZ,fl
     v.minForward=.5*std::min(double(nearZ),double(fogNear)/longest);
     v.valid=v.halfW&&v.halfH;return v;
 }
+// Half-res pixel rect (right/bottom exclusive). Empty means no pixel of the
+// batch can be non-zero; full is the whole target.
+inline Rect rect(const View& v,const Bounds& b){
+    // Unknown geometry never clips: an invalid view is the whole target.
+    Rect r;const Rect all{0,0,long(v.halfW),long(v.halfH)};
+    if(b.full||!v.valid)return all;
+    if(b.empty())return r;
+    if((v.halfW>=2&&(b.x0>4||b.x1<-4))||(v.halfH>=2&&(b.y0>4||b.y1<-4)))return r;
+    // Pixel px samples full-res ix=floor((px+.5)*w/W2), i.e.
+    // px in [ix*W2/w-.5, (ix+1)*W2/w-.5]; ndc.x=2ix/w-1, ndc.y=1-2iy/h.
+    const auto clampNdc=[](double x){return std::max(-4.,std::min(4.,x));};
+    const double ix0=(clampNdc(b.x0)+1)*.5*v.fullW,ix1=(clampNdc(b.x1)+1)*.5*v.fullW;
+    const double iy0=(1-clampNdc(b.y1))*.5*v.fullH,iy1=(1-clampNdc(b.y0))*.5*v.fullH;
+    const double sx=v.fullW&&!(v.fullW&1)&&v.halfW==v.fullW/2?.5:double(v.halfW)/v.fullW;
+    const double sy=v.fullH&&!(v.fullH&1)&&v.halfH==v.fullH/2?.5:double(v.halfH)/v.fullH;
+    r.left=std::max(0L,long(std::floor(ix0*sx-.5))-Margin);
+    r.right=std::min(long(v.halfW),long(std::ceil((ix1+1)*sx-.5))+1+Margin);
+    r.top=std::max(0L,long(std::floor(iy0*sy-.5))-Margin);
+    r.bottom=std::min(long(v.halfH),long(std::ceil((iy1+1)*sy-.5))+1+Margin);
+    if(r.left>=r.right||r.top>=r.bottom)return Rect{};
+    return r;
+}
+inline void merge(Bounds& target,const Bounds& lamp){
+    if(target.full||lamp.empty())return;
+    if(lamp.full){target.full=true;return;}
+    target.x0=std::min(target.x0,lamp.x0);target.y0=std::min(target.y0,lamp.y0);
+    target.x1=std::max(target.x1,lamp.x1);target.y1=std::max(target.y1,lamp.y1);
+}
 // light: xyz world position, w attenuation end (the shader's hard cutoff).
 inline void add(const View& v,const float* light,Bounds& b){
     if(b.full)return;
@@ -93,51 +121,35 @@ inline void add(const View& v,const float* light,Bounds& b){
     }
     const double x0=v.projX*lo[0],x1=v.projX*hi[0],y0=v.projY*lo[1],y1=v.projY*hi[1];
     if(!std::isfinite(x0)||!std::isfinite(x1)||!std::isfinite(y0)||!std::isfinite(y1)){b.full=true;return;}
-    b.x0=std::min(b.x0,std::min(x0,x1));b.x1=std::max(b.x1,std::max(x0,x1));
-    b.y0=std::min(b.y0,std::min(y0,y1));b.y1=std::max(b.y1,std::max(y0,y1));
-}
-// Half-res pixel rect (right/bottom exclusive). Empty means no pixel of the
-// batch can be non-zero; full is the whole target.
-inline Rect rect(const View& v,const Bounds& b){
-    // Unknown geometry never clips: an invalid view is the whole target.
-    Rect r;const Rect all{0,0,long(v.halfW),long(v.halfH)};
-    if(b.full||!v.valid)return all;
-    if(b.empty())return r;
-    if((v.halfW>=2&&(b.x0>4||b.x1<-4))||(v.halfH>=2&&(b.y0>4||b.y1<-4)))return r;
-    // Pixel px samples full-res ix=floor((px+.5)*w/W2), i.e.
-    // px in [ix*W2/w-.5, (ix+1)*W2/w-.5]; ndc.x=2ix/w-1, ndc.y=1-2iy/h.
-    const auto clampNdc=[](double x){return std::max(-4.,std::min(4.,x));};
-    const double ix0=(clampNdc(b.x0)+1)*.5*v.fullW,ix1=(clampNdc(b.x1)+1)*.5*v.fullW;
-    const double iy0=(1-clampNdc(b.y1))*.5*v.fullH,iy1=(1-clampNdc(b.y0))*.5*v.fullH;
-    const double sx=v.fullW&&!(v.fullW&1)&&v.halfW==v.fullW/2?.5:double(v.halfW)/v.fullW;
-    const double sy=v.fullH&&!(v.fullH&1)&&v.halfH==v.fullH/2?.5:double(v.halfH)/v.fullH;
-    r.left=std::max(0L,long(std::floor(ix0*sx-.5))-Margin);
-    r.right=std::min(long(v.halfW),long(std::ceil((ix1+1)*sx-.5))+1+Margin);
-    r.top=std::max(0L,long(std::floor(iy0*sy-.5))-Margin);
-    r.bottom=std::min(long(v.halfH),long(std::ceil((iy1+1)*sy-.5))+1+Margin);
-    if(r.left>=r.right||r.top>=r.bottom)return Rect{};
-    return r;
+    const Bounds lamp{std::min(x0,x1),std::min(y0,y1),std::max(x0,x1),std::max(y0,y1)};
+    // Discard only after the same pixel padding as the draw. Two invisible
+    // spheres on opposite sides must not span the screen when combined.
+    if((lamp.x0>1||lamp.x1<-1||lamp.y0>1||lamp.y1<-1)&&!rect(v,lamp).area())return;
+    merge(b,lamp);
 }
 template<std::size_t N> Rect batchRect(const View& v,const std::array<std::array<float,4>,N>& position,unsigned count){
     Bounds b;for(unsigned i=0;i<count&&i<N&&!b.full;++i)add(v,position[i].data(),b);
     return rect(v,b);
 }
-// Direct batches contain two consecutive fog batches. Project each sphere once,
-// then merge in NDC before rounding, preserving batchRect's exact rectangles.
+// A direct batch spans two fog batches. Project once per lamp. Zero
+// extinction excludes a sphere from the glow only, never from direct light.
 template<unsigned Small,std::size_t N>
-void pairedBatchRects(const View& v,const std::array<std::array<float,4>,N>& position,unsigned count,Rect* small,Rect* large){
+void pairedBatchRects(const View& v,const std::array<std::array<float,4>,N>& position,unsigned count,Rect* small,Rect* large,
+                      const std::array<std::array<float,4>,N>* fog=nullptr){
     count=std::min<unsigned>(count,N);
     for(unsigned first=0;first<count;first+=2*Small){
         Bounds pair;
         for(unsigned half=0;half<2&&first+half*Small<count;++half){
-            Bounds b;
-            for(unsigned i=first+half*Small;i<count&&i<first+(half+1)*Small&&!b.full;++i)add(v,position[i].data(),b);
-            small[first/Small+half]=rect(v,b);
-            if(b.full)pair.full=true;
-            else if(!pair.full&&!b.empty()){
-                pair.x0=std::min(pair.x0,b.x0);pair.y0=std::min(pair.y0,b.y0);
-                pair.x1=std::max(pair.x1,b.x1);pair.y1=std::max(pair.y1,b.y1);
+            Bounds glow;
+            for(unsigned i=first+half*Small;i<count&&i<first+(half+1)*Small;++i){
+                const bool scatters=!fog||(*fog)[i][0]!=0;
+                if(pair.full&&(!scatters||glow.full))continue;
+                Bounds lamp;
+                add(v,position[i].data(),lamp);
+                merge(pair,lamp);
+                if(scatters)merge(glow,lamp);
             }
+            small[first/Small+half]=rect(v,glow);
         }
         large[first/(2*Small)]=rect(v,pair);
     }

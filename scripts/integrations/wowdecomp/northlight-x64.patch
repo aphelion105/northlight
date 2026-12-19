@@ -17088,10 +17088,10 @@ index 0000000..d1d83a4
 +        for (unsigned i = 0; i < batch; ++i) {
 +            const auto& lamp = lamps[first + i];
 +            S::add(view, lamp.position.data(), bounds);
-+            S::add(view, lamp.position.data(), all);
 +            std::memcpy(constants[8 + i], lamp.position.data(), sizeof(constants[0]));
 +            std::memcpy(constants[12 + i], lamp.colour.data(), sizeof(constants[0]));
 +        }
++        S::merge(all, bounds);
 +        const auto rect = S::rect(view, bounds);
 +        if (!rect.area()) continue;
 +        constants[7][0] = float(batch);
