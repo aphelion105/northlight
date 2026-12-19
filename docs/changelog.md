@@ -2,9 +2,19 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 18 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) fixes flickering lamp light during camera movement and repeated effects on the Vulkan layer. It also includes the sky, snow, water, shadow and one-time cache updates below. All seven [downloads](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) come from [`95b45033`](https://github.com/aphelion105/northlight/commit/95b45033d639e6e463a226440f79939ac07cb8ee).
+The [December 19 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) speeds up shadows in rooms with many lights and fixes dark flashes during movement on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Faster local shadows and a Vulkan camera fix (2026-12-19)
+
+* **Rooms with many lights.** D3D9, D3D11, the Vulkan layer and Native Vulkan share faster checks for which objects can cast shadows into each face of a light’s shadow map. Soft shadows keep the same sample pattern, resolution and light limits. [Light and shadow reuse](https://github.com/aphelion105/northlight/pull/99) · [Filter samples and projection tests](https://github.com/aphelion105/northlight/pull/101) · [Soft shadows](https://github.com/aphelion105/northlight/pull/102)
+* **CPU and GPU work.** Independent batches of shadow calculations can run on worker threads while draw calls stay in order. D3D9 and the Vulkan layer can reuse distances already calculated for the scene. D3D11 keeps cached shadows when lights change order. [Shadow preparation](https://github.com/aphelion105/northlight/pull/100) · [Light and pose checks](https://github.com/aphelion105/northlight/pull/103)
+* **D3D9 on x86 and x64.** Northlight can reuse a finished shadow map face when the light, view, geometry and relevant bone transforms match. If an object moves or its pose cannot be verified, the renderer draws the face again. In the Stormwind throne room, this cut copies from 55 to 5 and shadow replay draws from 140 to 23 per frame. [Results and image checks](https://github.com/aphelion105/northlight/pull/104)
+* **Stock x64 Vulkan.** The layer now matches the camera used to draw the world before it reconstructs positions from depth. This fixes dark flashes on Dalaran floors when panning and a black rectangle that could grow as you approached a wall torch. [Camera fix](https://github.com/aphelion105/northlight/commit/2aa6d65a1a61a56617103ced56c84f09ba335f9b)
+* **Diagnostics.** The shared settings list identifies the optional x86 D3D9 scene recorder as unavailable on the Vulkan layer. [Recorder settings and previous release notes](https://github.com/aphelion105/northlight/pull/98)
+
+[Changes since the December 18 build](https://github.com/aphelion105/northlight/compare/95b45033d639e6e463a226440f79939ac07cb8ee...v0.4.1)
 
 ### Steady lamps, Vulkan effects and QA recording (2026-12-18)
 
