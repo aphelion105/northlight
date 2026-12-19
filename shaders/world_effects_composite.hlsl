@@ -138,6 +138,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         float fogDepthScale=1/max(.2,viewZ*.02);
         [branch]if(relight||!baseLighting){
         const bool searchSky=!prelit&&!baseLighting&&d>=.99999&&liquid<=0&&work.x<.5;
+        WorldTent roomTent=worldTent(base,dimensions,fraction);
         [loop]for(int tap=0;tap<(searchSky&&fogTotal<=.00001?12:4);++tap){
             const bool outer=!prelit&&!baseLighting&&tap>=4;
             float row=floor(tap*.5),ring=(!prelit&&!baseLighting)?floor(tap*.25):0;
@@ -145,11 +146,16 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             // Two rings let narrow sky holes find a far-depth fog sample
             // even when branches occupy all four cells of the bilinear tent.
             float2 cell=clamp(base+bit*(1+ring*2)-ring,0,dimensions-1);
+            // The dry stencil pass only uses the four inner cells. Its shader
+            // discards the ring arithmetic and shares one tent with fog.
+            float roomWeight=0;
+            if(dryLitRoom)cell=nextWorldTap(roomTent,roomWeight);
             float2 q=(cell+.5)/dimensions,tapUV=halfDepthTexelUV(cell);
             // Same canonical depth expression as WorldNormals/TemporalLight; AO needs no lighting history.
             float sampleZ=depthFromScene?viewDistance(normalizedDepth(tapUV)):tex2Dlod(CurrentDistance,float4(q,0,0)).r;
             float2 blend=1-abs(fraction-bit);
             float tentWeight=outer?0:blend.x*blend.y;
+            if(dryLitRoom)tentWeight=roomWeight;
             // The room stencil covers geometry. Gather all taps without a depth
             // branch, then apply AO and lighting only on relight as before.
             // Keep the select so FXC preserves the other variants' bytecode.

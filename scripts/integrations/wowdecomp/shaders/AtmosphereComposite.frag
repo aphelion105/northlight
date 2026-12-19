@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define NORTHLIGHT_GLSL
 #include "world_effects_transfer.hlsl"
+#include "world_effects_reference.hlsl"
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 layout(set = 0, binding = 3) uniform sampler2D waterMask;
 layout(set = 0, binding = 5) uniform sampler2D effectMask;
@@ -100,21 +101,19 @@ void main() {
     if (z < 0.0) discard;
     ivec2 size = textureSize(volume, 0);
     vec2 p = uv * vec2(size) - 0.5;
-    ivec2 first = ivec2(floor(p));
-    vec2 f = fract(p);
+    WorldTent tent = worldTent(floor(p), vec2(size), fract(p));
     vec4 fog = vec4(0.0);
     float total = 0.0;
     float nearest = 1e20;
     ivec2 nearestCell = ivec2(0);
     float tolerance = max(0.2, z * 0.02);
     for (int i = 0; i < 4; ++i) {
-        ivec2 corner = ivec2(i & 1, i >> 1);
-        ivec2 sampleAt = clamp(first + corner, ivec2(0), size - 1);
+        float tentWeight;
+        ivec2 sampleAt = ivec2(nextWorldTap(tent, tentWeight));
         float sampleDepth = halfDepth(sampleAt);
         if (sampleDepth < 0.0) continue;
         float delta = abs(sampleDepth - z);
-        vec2 axes = mix(1.0 - f, f, vec2(corner));
-        float weight = axes.x * axes.y * exp(-delta / tolerance);
+        float weight = tentWeight * exp(-delta / tolerance);
         fog += texelFetch(volume, sampleAt, 0) * weight;
         total += weight;
         if (delta < nearest) {

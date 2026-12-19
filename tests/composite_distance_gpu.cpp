@@ -97,6 +97,10 @@ int main(int argc,char** argv){
     for(unsigned block=0;block<24;++block){const unsigned mode=(block/2)%2?1-block%2:block%2;
         // This fixture has no replacement sky palette. Keep the WDL tint off.
         const float work[]={mode&&bool(neutralMask&1)?1.f:0.f,mode&&bool(neutralMask&2)?1.f:0.f,0.f,mode&&nativeSurfaceShared?1.f:0.f};ok(dev->SetPixelShaderConstantF(80,work,1));
+        // Compare the linear reference with the room pass's centre reads.
+        // Leave the interpolated bloom sampler unchanged in both modes.
+        if(prelit)for(unsigned slot:{0u,9u})for(auto filter:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})
+            ok(dev->SetSamplerState(slot,filter,mode?D3DTEXF_POINT:D3DTEXF_LINEAR));
         ok(dev->SetPixelShader(shaders[mode]));draw(16);wait(event);ok(disjoint->Issue(D3DISSUE_BEGIN));ok(start->Issue(D3DISSUE_END));draw(64);ok(end->Issue(D3DISSUE_END));ok(freq->Issue(D3DISSUE_END));ok(disjoint->Issue(D3DISSUE_END));wait(event);UINT64 a=0,b=0,f=0;BOOL bad=FALSE;assert(start->GetData(&a,sizeof a,0)==S_OK&&end->GetData(&b,sizeof b,0)==S_OK&&freq->GetData(&f,sizeof f,0)==S_OK&&disjoint->GetData(&bad,sizeof bad,0)==S_OK&&!bad&&b>=a&&f);if(block>=8)timing[mode].push_back(double(b-a)/double(f)*1000/64);
         if(block<2){ok(dev->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));output[mode].resize(std::size_t(W)*H*8);for(unsigned y=0;y<H;++y)std::memcpy(output[mode].data()+std::size_t(y)*W*8,(char*)lock.pBits+y*lock.Pitch,W*8);ok(staging->UnlockRect());}
     }

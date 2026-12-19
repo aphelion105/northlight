@@ -307,6 +307,7 @@ public:
                     roomDistance=roomDistancePS_&&(distanceBound||SUCCEEDED(d->SetTexture(15,in.currentDistance)));
                     if(roomDistance)roomShader=roomDistancePS_;
                 }
+                if(roomDistance)roomTexelFilter(d,D3DTEXF_POINT);
                 d->SetPixelShader(roomShader);
                 for(unsigned level=0;level<NorthlightUnlitReceiver::RoomLevelCount&&ok;++level)if(roomPasses&(1u<<level)){
                     float daylightInfo[4];
@@ -315,6 +316,7 @@ public:
                     if(mask.bound||sharedMask.bound)d->SetRenderState(D3DRS_STENCILREF,ref);
                     ok=check(quad(),"prelit WMO composite");
                 }
+                if(roomDistance)roomTexelFilter(d,D3DTEXF_LINEAR);
             }
         }
         if(in.profile){
@@ -391,6 +393,14 @@ private:
 
     template<class T> static void drop(T*& pointer){if(pointer){pointer->Release();pointer=nullptr;}}
     void releaseScratch(){drop(colorSurface_);drop(color_);}
+    // The dry room shader reads Scene at pixel centres and FogBuffer at
+    // half-grid centres, including the fallback. Bloom on s10 still interpolates.
+    static void roomTexelFilter(IDirect3DDevice9* d,D3DTEXTUREFILTERTYPE filter){
+        for(unsigned slot:{0u,9u}){
+            d->SetSamplerState(slot,D3DSAMP_MINFILTER,filter);
+            d->SetSamplerState(slot,D3DSAMP_MAGFILTER,filter);
+        }
+    }
     static void bindFog(IDirect3DDevice9* d,IDirect3DTexture9* fog){
         d->SetTexture(9,fog);
         d->SetSamplerState(9,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);

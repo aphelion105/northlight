@@ -254,8 +254,7 @@ SunVisibility externalVisibility(bool moon, vec3 relative, vec3 normal) {
 bool readShadowVisibility(float z, vec3 encoded, out vec4 resolved) {
     vec2 halfPixel = uv * regs.c[33].zw - 0.5;
     ivec2 origin = ivec2(floor(halfPixel));
-    ivec2 limit = ivec2(regs.c[33].zw) - 1;
-    vec2 fraction = fract(halfPixel);
+    WorldTent tent = worldTent(vec2(origin), regs.c[33].zw, fract(halfPixel));
     const vec3 luma = vec3(0.299, 0.587, 0.114);
     float centerLuma = dot(max(encoded, vec3(0.0)), luma);
     float depthBits = 1.4427 / max(0.15, z * 0.01);
@@ -263,15 +262,14 @@ bool readShadowVisibility(float z, vec3 encoded, out vec4 resolved) {
     vec4 sum = vec4(0.0);
     ivec2 fallback = origin;
     for (int k = 0; k < 4; ++k) {
-        ivec2 corner = ivec2(k & 1, k >> 1);
-        ivec2 cell = clamp(origin + corner, ivec2(0), limit);
+        float tentWeight;
+        ivec2 cell = ivec2(nextWorldTap(tent, tentWeight));
         ivec2 tap = 2 * cell + 1;
         float tapZ = viewDepth((vec2(tap) + 0.5) * regs.c[0].xy);
         if (tapZ >= regs.c[0].w * 0.99) continue;
         float tapLuma = dot(max(texelFetch(scene, tap, 0).rgb, vec3(0.0)), luma);
         float score;
-        float weight = opaqueLightingWeight(mix(1.0 - fraction, fraction, vec2(corner)),
-                                            abs(z - tapZ) * depthBits, centerLuma, tapLuma, score);
+        float weight = opaqueLightingWeight(tentWeight, abs(z - tapZ) * depthBits, centerLuma, tapLuma, score);
         if (score < closest) {
             closest = score;
             fallback = cell;

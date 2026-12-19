@@ -115,8 +115,8 @@ float menuGIConfidence(float2 uv,float distance) {
 
 float4 fogAtReceiver(float2 uv,float distance,bool sky) {
     float2 grid=uv*ScreenSize.zw-.5;
-    int2 base=int2(floor(grid)),limit=int2(ScreenSize.zw)-1;
-    float2 fraction=frac(grid);
+    float2 origin=floor(grid);
+    WorldTent tent=worldTent(origin,ScreenSize.zw,frac(grid));
     float invTolerance=rcp(max(.2,distance*.02));
     float4 sum=0;
     float total=0,closest=1e20;
@@ -125,14 +125,19 @@ float4 fogAtReceiver(float2 uv,float distance,bool sky) {
     // The D3D9 world composite then chooses the closest depth in two wider rings.
     [loop] for (int i=0;i<4 || (sky && total<=.00001 && i<12);++i) {
         int ring=i/4;
-        int2 bit=int2(i&1,(i>>1)&1);
-        int2 cell=clamp(base+bit*(1+2*ring)-ring,0,limit);
+        float tentWeight=0;
+        int2 cell;
+        if (!ring) {
+            cell=int2(nextWorldTap(tent,tentWeight));
+        } else {
+            int2 bit=int2(i&1,(i>>1)&1);
+            cell=clamp(int2(origin)+bit*(1+2*ring)-ring,0,int2(ScreenSize.zw)-1);
+        }
         float sampleZ=viewDistance(normalizedDepth(halfDepthTexelUV(cell)));
         float delta=abs(sampleZ-distance);
         if (delta<closest) {closest=delta;fallback=cell;}
         if (!ring) {
-            float2 blend=lerp(1-fraction,fraction,bit);
-            float weight=blend.x*blend.y*exp(-delta*invTolerance);
+            float weight=tentWeight*exp(-delta*invTolerance);
             sum+=FogResult.Load(int3(cell,0))*weight;
             total+=weight;
         }
