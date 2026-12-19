@@ -852,6 +852,38 @@ void selectWorldLights(Device &s,bool includeSky) {
     }
     frame.world[52][0]=float(picked.count); frame.world[52][1]=.9f*NorthlightLocalLightSelection::nightGain(night);
 }
+// The D3D11 world and fog shaders loop over one dense bank. Filter only
+// their upload, after assigning shadow cubes. Water and subsequent draws
+// still use the original selection, even for lamps outside this view.
+struct ScreenLamps {
+    LampConstants lamps;
+    float rows[256][4];
+    bool filter(const Frame &frame) {
+        namespace R=NorthlightEffectRegisters;
+        const auto &c=frame.world;
+        const unsigned count=unsigned(c[52][0]);
+        if (!count) return false;
+        const auto view=NorthlightLocalLightScissor::view(c[R::InverseView],c[R::Lighting],
+            c[R::ImageAndClip][2],NorthlightAtmosphere::LampNear,UINT(c[R::TargetSize][0]),UINT(c[R::TargetSize][1]));
+        if (!view.valid) return false;
+        unsigned written=0,reflection=0;
+        for (unsigned i=0;i<count;++i) {
+            if (!NorthlightPointShadow::visible(frame.pointLights[i],&view)) continue;
+            std::copy_n(frame.lamps.position[i],4,lamps.position[written]);
+            std::copy_n(frame.lamps.colour[i],4,lamps.colour[written]);
+            lamps.cube[written]=frame.lamps.cube[i];
+            lamps.actorCube[written]=frame.lamps.actorCube[i];
+            lamps.fogExtinction[written]=frame.lamps.fogExtinction[i];
+            if (float(i+1)==c[204][0]) reflection=written+1;
+            ++written;
+        }
+        if (written==count) return false;
+        std::memcpy(rows,c,sizeof rows);
+        rows[52][0]=float(written);
+        rows[204][0]=float(reflection);
+        return true;
+    }
+};
 void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field) {
     using namespace NorthlightSpellFog;
     auto &c=frame.world;
@@ -1502,6 +1534,10 @@ void apply(Device &s) {
     }
     frame.world[196][0]=actorLighting.receiverNormals?float(s.receiverNormals.dims.SampleDesc.Count):0.f;
     frame.world[196][2]=s.materials && s.materials->deviceDepth?1.f:0.f;
+    ScreenLamps screen;
+    const bool filtered=screen.filter(frame);
+    const auto &world=filtered?screen.rows:frame.world;
+    const auto &lamps=filtered?screen.lamps:frame.lamps;
     auto *fogSample=s.fogProfile?s.fogProfile->begin(s.context.Get(),
         [](const FogGpuProfile::Sample &sample,double marchMs,double lampMs,LONGLONG hz) {
             char msg[224];
@@ -1511,10 +1547,10 @@ void apply(Device &s) {
             log::message(log::level::info,msg);
         }):nullptr;
     auto *colorSample=s.colorChainTimer?s.colorChainTimer->begin(s.context.Get()):nullptr;
-    const bool colorRendered=s.contact.render(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get(),s.frame.rows,s.frame.world,
+    const bool colorRendered=s.contact.render(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get(),s.frame.rows,world,
                          s.frame.graded?s.appearance->volumes:nullptr,s.frame.gradeWeights,
                          nearMap,shadow?s.shadows->view(1):nullptr,probes,
-                         frame.fogField.Get(),frame.world[52][0]>0?&frame.lamps:nullptr,
+                         frame.fogField.Get(),world[52][0]>0?&lamps:nullptr,
                          pointCount?s.shadows->points():nullptr,(pointCount || actorLighting.cubes)?s.shadows->pointSampler():nullptr,
                          clouds,fogNoise,&actorLighting,prelit,rigid,&frame.fogLighting,
                          frame.hasScene && frame.camera && !s.settings.debug?frame.scene.map:nullptr,

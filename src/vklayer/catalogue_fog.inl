@@ -42,7 +42,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         Scissor::Bounds lamp;
         Scissor::add(view,position.data(),lamp);
         if(!Scissor::rect(view,lamp).area())continue;
-        Scissor::add(view,position.data(),bounds);
+        Scissor::merge(bounds,lamp);
         std::copy_n(position.data(),4,rows[128+count]);
         const float pulse=sigma*NorthlightAtmosphere::LampScatter*gain*NorthlightLocalLights::pulseGain(selected.sources[i],now);
         for(unsigned c=0;c<3;++c)rows[192+count][c]=selected.color[i][c]*pulse;
