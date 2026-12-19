@@ -331,6 +331,34 @@ static void opaqueFaceProof(){
     std::puts("POINT_OPAQUE_FACE_PASS exact geometry, pose and order, fixed projection, transparent fallback, cube transfer, release and eviction");
 }
 
+static void completedFaceProof(){
+    using NorthlightPointShadow::SingleBoneFace;
+    SingleBoneFace face;
+    auto mesh=std::make_shared<int>(1),program=std::make_shared<int>(2);
+    unsigned first=12;
+    float translation=0;
+    bool allowed=true;
+    const auto read=[&](size_t index,SingleBoneFace::Packet& packet){
+        packet.mesh=mesh;packet.geometry=mesh.get();packet.program=program;
+        packet.draw[0]=unsigned(index);packet.transform[3]=translation;
+        packet.ranges[0]={first,8};packet.ranges[1]={first+12,3};packet.rangeCount=2;
+        return allowed;
+    };
+    std::vector<size_t> order{5,2};
+    assert(!face.matches(order,read));
+    face.record(order,read);assert(face.matches(order,read));
+    ++first;assert(!face.matches(order,read));--first;
+    translation=-0.f;assert(!face.matches(order,read));translation=0;
+    std::swap(order[0],order[1]);assert(!face.matches(order,read));
+    std::swap(order[0],order[1]);assert(face.matches(order,read));
+    allowed=false;assert(!face.matches(order,read));face.record(order,read);
+    allowed=true;assert(!face.matches(order,read));
+    face.record(order,read);
+    program=std::make_shared<int>(2);assert(!face.matches(order,read));
+    face.record(order,read);face.invalidate();assert(!face.matches(order,read));
+    order.resize(17);face.record(order,read);assert(!face.matches(order,read));
+}
+
 int main(){
     reuseEmptyAuxiliaryTargets();
     pairedAndNextFace();
@@ -351,5 +379,6 @@ int main(){
         liveRanges(failure);
     }
     opaqueFaceProof();
+    completedFaceProof();
     std::puts("POINT_FACE_PASS ordered static/terrain/live binds, ring fence, draw/union, allocation and state failures, fresh bindings after reset");
 }

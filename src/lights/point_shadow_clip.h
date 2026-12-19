@@ -58,9 +58,13 @@ bool clipRejectBounds(const float* lo,const float* hi,const double* extent,const
 }
 inline bool bounds(const float* lo,const float* hi,double (&extent)[3]){
     if(!lo||!hi)return false;
-    for(unsigned i=0;i<3;++i){if(!std::isfinite(lo[i])||!std::isfinite(hi[i])||lo[i]>hi[i])return false;
-        extent[i]=std::max(std::fabs(double(lo[i])),std::fabs(double(hi[i])));}
-    return true;
+    // Ordered endpoints rule out NaNs. The larger of -low and high is
+    // the absolute extent and carries either infinity into the final test.
+    for(unsigned i=0;i<3;++i){
+        if(!(lo[i]<=hi[i]))return false;
+        extent[i]=std::max(-double(lo[i]),double(hi[i]));
+    }
+    return std::isfinite(std::max({extent[0],extent[1],extent[2]}));
 }
 }
 inline bool clipReject(const float* lo,const float* hi,const float* matrix){
@@ -279,6 +283,7 @@ public:
     unsigned mask(const float* lo,const float* hi,bool valid,unsigned requested=63)const{
         requested&=63;if(!requested)return 0;
         double extent[3];if(!valid)return requested;
+        // For direct sphere queries, reject distant casters before computing extents.
         if(sphereValid){if(!lo||!hi)return requested;double distance=0;
             for(unsigned axis=0;axis<3;++axis){
                 if(!std::isfinite(lo[axis])||!std::isfinite(hi[axis])||lo[axis]>hi[axis])return requested;

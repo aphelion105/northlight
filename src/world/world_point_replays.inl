@@ -20,6 +20,27 @@
         const auto control=NorthlightActorDeformation::singleSkinControl(*p.program,p.constants);
         return control[0]==3&&control[1]==1?span:0;
     }
+    bool pointSingleBonePacket(const Replay& p,size_t index,const PointLampSplits& lampSplits,
+            NorthlightPointShadow::SingleBoneFace::Packet& out)const{
+        // The order builder verified the typed single-influence layout,
+        // c0 control, palette coverage and absence of literal overrides.
+        if(index>=pointReplayPalette.size()||pointReplayPalette[index].span!=1||!p.shadowSkinned||!p.gpuCached||!p.shared||
+           !p.shader||!(p.cutoff<=-1.f)||p.alphaMode)return false;
+        const auto shader=captureShaders.find(p.originalShader);
+        if(shader==captureShaders.end()||shader->second.replacement!=p.shader||
+           !p.program||shader->second.program.get()!=p.program)return false;
+        out.mesh=p.shared;out.geometry=p.shared.get();
+        out.program=shader->second.program;out.shader=p.shader;
+        out.draw={unsigned(p.base),p.min,p.vertices,p.start,p.count,p.offset[0],p.stride[0],
+                  p.boundsWork.paletteFirst,unsigned(lampSplits.empty())};
+        std::copy_n(p.constants+4*(31+3*p.boundsWork.paletteFirst),12,out.transform.begin());
+        const auto split=lampSplits.find(index);
+        if(split!=lampSplits.end()){
+            if(split->second.empty()||split->second.size()>out.ranges.size())return false;
+            for(const auto& part:split->second)out.ranges[out.rangeCount++]={part.first,part.second};
+        }
+        return true;
+    }
     // Both packets have independently passed pointPaletteSpan. The palette draw
     // binds its own shader, declaration and instance stream. Only indexed
     // primitive addresses and the palette window survive from the native draw.
