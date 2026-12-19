@@ -1415,6 +1415,32 @@ static void fogFrameMedium(){
     CHECK(nearly(cloudBank[11][3],sunBank[11][3]*.25f,1e-5f));
     // Dense zones damp the regional air.
     CHECK(resolveFogFrame(sky,state,1.f).denseDamp<1.f);
+    // Shaft sources: the sun leads while active; the moon is the alternate only with both active and Godrays on.
+    auto sources=resolveFogSources(both,true);
+    CHECK(sources.primary==0&&sources.alternate);
+    CHECK(!resolveFogSources(both,false).alternate);
+    FogFrame night=both;night.sourceActive[0]=false;
+    sources=resolveFogSources(night,true);
+    CHECK(sources.primary==1&&!sources.alternate);
+    FogFrame idle=both;idle.sourceActive[1]=false;
+    CHECK(resolveFogSources(idle,true).primary==0&&!resolveFogSources(idle,true).alternate);
+    idle.sourceActive[0]=false;
+    CHECK(resolveFogSources(idle,true).primary==0);
+    FogFrame faded=both;faded.sourceWeights[1]=0.f;
+    CHECK(!resolveFogSources(faded,true).alternate);
+    // Shaft colour: glow x visibility x cloud x profile gain x weather gain, per source, zero without Godrays.
+    sky.sourceGlowColors[1][0]=.2f;sky.sourceGlowColors[1][1]=.4f;sky.sourceGlowColors[1][2]=.8f;
+    sky.profile.fogGain[1]=3.f;
+    float moon[3],moonDim[3],moonOff[3];
+    const auto lit=resolveFogFrame(sky,state,0.f);
+    fogShaftColour(sky,lit,1,true,1.f,1.f,.5f,moon);
+    CHECK(nearly(moon[0],.2f*3.f*.5f,1e-5f)&&nearly(moon[2],.8f*3.f*.5f,1e-5f));
+    fogShaftColour(sky,lit,1,true,1.f,.5f,.5f,moonDim);
+    CHECK(nearly(moonDim[1],moon[1]*.5f,1e-5f));
+    fogShaftColour(sky,lit,1,true,0.f,1.f,.5f,moonOff);
+    CHECK(moonOff[0]==0.f&&moonOff[1]==0.f&&moonOff[2]==0.f);
+    fogShaftColour(sky,lit,1,false,1.f,1.f,.5f,moonOff);
+    CHECK(moonOff[0]==0.f&&moonOff[1]==0.f&&moonOff[2]==0.f);
 }
 
 static void skyFrameState(){

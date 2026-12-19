@@ -55,4 +55,30 @@ inline void fogImportedBank(const FogFrame& fog, const SkyFrame& sky, const Nort
                                   underwaterScale, fog.transmission[source] * cloudTransmission, bank);
 }
 
+// Which sources light the shafts. The primary is D3D9's `firstSource` (the sun while it is active, else the moon);
+// the moon is the alternate only when both are active and Godrays is on.
+struct FogSources {
+    unsigned primary = 0;
+    bool alternate = false;
+};
+inline FogSources resolveFogSources(const FogFrame& fog, bool godrays) {
+    FogSources out;
+    out.primary = fog.sourceActive[0] || !fog.sourceActive[1] ? 0u : 1u;
+    out.alternate = godrays && out.primary == 0 && fog.sourceActive[1] && fog.sourceWeights[1] > 0.f;
+    return out;
+}
+
+// D3D9's fog direct colour for one source before the pass's own shader gain (world_renderer.h
+// sourceRGB + fogGainFor): glow colour x sky visibility x underwater x camera cloud transmission,
+// the sun's glow hue, then the profile fog gain and the weather's shaft gain. Zero without Godrays.
+inline void fogShaftColour(const SkyFrame& sky, const FogFrame& fog, unsigned source, bool godrays,
+                           float underwaterScale, float cloudTransmission, float weatherShaftGain, float (&out)[3]) {
+    const float keep = godrays ? underwaterScale * fog.transmission[source] * cloudTransmission : 0.f;
+    float rgb[3];
+    for (unsigned i = 0; i < 3; ++i) rgb[i] = sky.sourceGlowColors[source][i] * keep;
+    if (source == 0) NorthlightSunHue::fogDirect(rgb, sky.glowHue, rgb);
+    const float gain = godrays ? sky.profile.fogGain[source] * weatherShaftGain : 0.f;
+    for (unsigned i = 0; i < 3; ++i) out[i] = rgb[i] * gain;
+}
+
 } // namespace nlvk

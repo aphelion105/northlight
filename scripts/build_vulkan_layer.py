@@ -134,6 +134,15 @@ def compile_shaders(tool, generated):
                     defines.append('-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1')
                     # RegionalField.glsl multiplies the ground term by the profile's fog_strength (row 111.z).
                     defines.append('-DNORTHLIGHT_VKLAYER_FOG_STRENGTH=1')
+                # Shadowed shafts: the moon's static cascades on samplers 9/10 in every volume variant that has
+                # the shadow samplers (the early spell curve has none), and the sun's cascades in the regional
+                # volume and the fog clouds.
+                if source == atmosphere[0] and not suffix.startswith('EarlySpellCurve'):
+                    defines.append('-DNORTHLIGHT_VKLAYER_ALTERNATE=1')
+                if (source == atmosphere[0] and suffix == 'Clouds') or source == regional_fog[0]:
+                    defines.append('-DNORTHLIGHT_VKLAYER_SHAFTS=1')
+                if source == regional_fog[0]:
+                    defines.append('-DNORTHLIGHT_VKLAYER_ALTERNATE=1')
                 if source in local_fog:
                     defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
                 defines.extend(variant)

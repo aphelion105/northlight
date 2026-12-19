@@ -509,7 +509,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **2.1 Add moon, regional and fog-cloud shadowed shafts** — step 4
+- [x] **2.1 Add moon, regional and fog-cloud shadowed shafts** — step 4
   - *Done when* `build_vulkan_layer.py` builds with `NORTHLIGHT_VKLAYER_ALTERNATE` and `NORTHLIGHT_VKLAYER_SHAFTS`; the moon row map and primary-slot packing are in DECISIONS; `check_gates_off` stays golden; `--suite vklayer --strict` passes
   - *Satisfies* AC-1, AC-3, AC-5, AC-7
   - *Commit* `Shadow moon, regional and fog cloud shafts under fogParity`

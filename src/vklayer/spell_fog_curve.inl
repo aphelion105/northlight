@@ -30,12 +30,12 @@ bool fogVolumeBank(const NorthlightForever::Frame& profile,const nlvk::FrameStat
     return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
 }
 
-// fogParity: the imported-fog bank of the profile medium for the sun (D3D9 world_atmospheric_fog.inl:159-185).
-// `cloud` is the camera estimate of the sky-cloud shadow on the sun, which the layer's GLSL cannot sample per point.
+// fogParity: the imported-fog bank of the profile medium for one light source (D3D9 world_atmospheric_fog.inl:159-185).
+// `cloud` is the camera estimate of the sky-cloud shadow on that source, which the layer's GLSL cannot sample per point.
 bool fogVolumeBankMedium(const NorthlightForever::Frame& scaled,const nlvk::FogFrame& fog,const nlvk::SkyFrame& sky,
                          const nlvk::FrameState& state,const nlvk::AoSettings& s,const NorthlightWeatherEffects::Frame& climate,
-                         float underwaterScale,float cloud,float (&bank)[38][4]){
-    nlvk::fogImportedBank(fog,sky,scaled,0,state.projection.farZ,climate.rain,state.fogGround,
+                         unsigned source,float underwaterScale,float cloud,float (&bank)[38][4]){
+    nlvk::fogImportedBank(fog,sky,scaled,source,state.projection.farZ,climate.rain,state.fogGround,
                           s.godrays?1.f-climate.shadowSoften():0.f,s.fogNoise,s.godrays,underwaterScale,cloud,bank);
     return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
 }
@@ -97,10 +97,7 @@ const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame
     const auto shader=programs[early][unsigned(terrain)+2u*unsigned(noise)];
     pass.name=early?"early spell fog curve":"spell fog curve";
     pass.code=shader.code;pass.bytes=shader.bytes;
-    if(!early){
-        if(!pass.textures[5].view)pass.textures[5]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        if(!pass.textures[7].view)pass.textures[7]=pass.textures[5];
-    }
+    if(!early)fogShadowPlaceholders(frame,pass);
     if (!hostDraw(dev, cb, frame, pass)) return nullptr;
     if (!dev->spellFogCurveRecorded.exchange(true))
         logf("SPELLFOG %scurve recorded map=%s frame=%llu texels=64 terrain=%d noise=%d consumer=%s",

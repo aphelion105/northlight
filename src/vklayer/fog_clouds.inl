@@ -31,7 +31,7 @@ FogCloudZone fogCloudZone(Device* dev,const nlvk::FrameState& state,const Northl
 bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                    const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
                    const FogReceivers& receivers,const HostTarget& effect,
-                   const FogCloudZone* smoothed=nullptr,const nlvk::FogFrame* fogFrame=nullptr){
+                   const FogCloudZone* smoothed=nullptr,const nlvk::FogFrame* fogFrame=nullptr,const FogShaftInputs* shafts=nullptr){
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
     const auto zone=smoothed?*smoothed:fogCloudZone(dev,state,terrain,climate);
@@ -79,6 +79,12 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
     pass.name="fog clouds";pass.code=AtmosphereVolumeClouds_frag_spv;pass.bytes=sizeof AtmosphereVolumeClouds_frag_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[13]={field};pass.textures[14]=noise;
+    if(fogFrame&&shafts){
+        // D3D9 lights the clouds with the first source only (bindSource(firstSource)): its direction, colour and shadow
+        // maps. With Godrays off c16.w is 0 and the clouds keep their ambient term alone.
+        const auto binding=bindFogShadowSources(f,pass,rows,*shafts,*fogFrame,s,false);
+        fogShaftLight(rows,*shafts,*fogFrame,s,binding,climate,NorthlightAtmosphere::ShaftGain);
+    }
     if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
     if(!dev->fogCloudsActive.exchange(true))logf("FOGCLOUDS active map=%s coverage=%.3f density=%u",state.map,cloud.coverage,s.fogCloudDensity);
     return true;

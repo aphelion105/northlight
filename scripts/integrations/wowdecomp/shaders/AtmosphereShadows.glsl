@@ -74,3 +74,34 @@ float alternateVisibility(vec3 relative) {
     return mix(lit, 1.0, regs.c[28].w);
 }
 #endif
+#ifdef NORTHLIGHT_VKLAYER_SHAFTS
+// Layer shafts: the static sun cascades only (engine, model and regional maps are Native's).
+float sunVisibility(vec3 relative, vec3 viewPoint) {
+    return regs.c[28].y > 0.5 ? mix(atmosphereStaticVisibility(relative), 1.0, regs.c[28].w) : 1.0;
+}
+#endif
+#ifdef NORTHLIGHT_VKLAYER_ALTERNATE
+// The moon's static cascades, packed like the sun's inside c85..c103 (the host owns the map):
+//   c85..c87 near rows, c97.xyz near offset, c101.xy near fade, c88..c90 far rows, c98.xyz far offset,
+//   c98.w far bias, c101.zw far fade, c102.x far present, c102.w 1 - strength, c103.z map present.
+layout(set = 0, binding = 9) uniform sampler2D alternateNear;
+layout(set = 0, binding = 10) uniform sampler2D alternateFar;
+
+float alternateVisibility(vec3 relative) {
+    if (regs.c[103].z < 0.5) return 1.0;
+    float lit = 1.0;
+    vec3 nearLocal = relative + regs.c[97].xyz;
+    vec3 nearProjected = shadowProject(vec4(nearLocal, 1.0), 85);
+    float nearWeight = cascadeCoverage(nearLocal, nearProjected, regs.c[101].xy, true);
+    if (nearWeight < 1.0 && regs.c[102].x > 0.5) {
+        vec3 farLocal = relative + regs.c[98].xyz;
+        vec3 farProjected = shadowProject(vec4(farLocal, 1.0), 88);
+        float farWeight = cascadeCoverage(farLocal, farProjected, regs.c[101].zw, false);
+        if (farWeight > 0.0)
+            lit = mix(lit, atmosphereShadow(alternateFar, farProjected, regs.c[98].w, true), farWeight);
+    }
+    if (nearWeight > 0.0)
+        lit = mix(lit, atmosphereShadow(alternateNear, nearProjected, 0.10 * length(regs.c[87].xyz), true), nearWeight);
+    return mix(lit, 1.0, regs.c[102].w);
+}
+#endif
