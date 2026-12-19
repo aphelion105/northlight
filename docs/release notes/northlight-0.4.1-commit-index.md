@@ -4,14 +4,14 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use the same revision. The manifest records its full SHA. The last rendering change is included in [`bf22931b`](https://github.com/aphelion105/northlight/commit/bf22931bc4d7b7145c00386f26ff8ee4938459d9). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use the same revision. The manifest records its full SHA. The last rendering change is included in [`01524b55`](https://github.com/aphelion105/northlight/commit/01524b55d4cf34832e9b93bec003c24965d41fb2). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,559 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,577 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,559 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,577 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,559 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,577 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,7 +70,25 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Refresh 0.4.1 for faster local shadows and the Vulkan camera fix
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Refresh 0.4.1 for faster ambient occlusion, lighting and shadows
+- [01524b55](https://github.com/aphelion105/northlight/commit/01524b55d4cf34832e9b93bec003c24965d41fb2) Merge pull request #113 from aphelion105/codex/shared-point-filter-loops
+- [dc62502d](https://github.com/aphelion105/northlight/commit/dc62502da5e55252fb44fe02a636e032ef9cf98f) Share point shadow texel bounds and skip empty PCSS blend writes
+- [cb7b2f45](https://github.com/aphelion105/northlight/commit/cb7b2f457397c69b4ff5e359ad7fb4e033a14bba) Merge pull request #112 from aphelion105/codex/shared-shadow-filter
+- [a798924e](https://github.com/aphelion105/northlight/commit/a798924ed3d14628b6bec56e19db0148b82faa03) Skip redundant directional shadow work and share PCSS row sampling
+- [a04df2b6](https://github.com/aphelion105/northlight/commit/a04df2b6e3bfd4465e8ee5f73f8b301459d9f5b5) Merge pull request #111 from aphelion105/codex/shared-ao-methods
+- [3d913ca3](https://github.com/aphelion105/northlight/commit/3d913ca3d27570b487a122adcdedc0ca9d48b803) Initialize rejected AO samples and simplify SM5 branches
+- [1cdbf724](https://github.com/aphelion105/northlight/commit/1cdbf724d8a863cb3ede53dff8bbd9a832136dc6) Skip redundant depth work in shared HDAO, HBAO+, GTAO and ASSAO kernels
+- [9b649660](https://github.com/aphelion105/northlight/commit/9b649660a13e17b2e15f8085b72ce5f2f711a059) Merge pull request #110 from aphelion105/codex/shared-ambient-occlusion
+- [b4dfe879](https://github.com/aphelion105/northlight/commit/b4dfe879f9ee0a211058ba599a3ba09d51be266a) Group shared SSAO depth reads by angle and skip off-screen taps
+- [ce8b731f](https://github.com/aphelion105/northlight/commit/ce8b731f09a35bfaeebde1142809493c1ee48096) Merge pull request #109 from aphelion105/codex/shared-point-light
+- [a985cb69](https://github.com/aphelion105/northlight/commit/a985cb6916e78db4ac2a987a3e381bfff6753915) Share point shadow tap traversal and skip zero-weight light corrections
+- [862a4915](https://github.com/aphelion105/northlight/commit/862a4915f175e54068a747384487d10052abab91) Merge pull request #108 from aphelion105/codex/shared-room-composite
+- [f942c2ad](https://github.com/aphelion105/northlight/commit/f942c2adb9c92a820dfd2f67e7c0b9388375c3b4) Share half-resolution room filter taps and read exact scene and fog texels
+- [9cfa09ad](https://github.com/aphelion105/northlight/commit/9cfa09add1ba126f0296f548825983982b9a40c8) Merge pull request #107 from aphelion105/codex/shared-point-light-receivers
+- [61175420](https://github.com/aphelion105/northlight/commit/61175420884227acdff48c8ce1df39b0bd6468d1) Simplify PCSS blocker distances and share bilinear point shadow weights
+- [b35d70a8](https://github.com/aphelion105/northlight/commit/b35d70a84f2542a7725e6e50e29ffa474453a772) Merge pull request #106 from aphelion105/codex/shared-local-light-fog
+- [0e335af2](https://github.com/aphelion105/northlight/commit/0e335af25bb8bdf3d8b887b134098356d98b32ce) Cull empty local light projections before merging direct and fog bounds
+- [39da75db](https://github.com/aphelion105/northlight/commit/39da75db993d87b9370bbd7b8f5226c37b85fd5e) Refresh 0.4.1 for faster local shadows and the Vulkan camera fix
 - [bf22931b](https://github.com/aphelion105/northlight/commit/bf22931bc4d7b7145c00386f26ff8ee4938459d9) Merge pull request #104 from aphelion105/codex/shared-point-shadow-work
 - [4f6e75bb](https://github.com/aphelion105/northlight/commit/4f6e75bb298a785af33b490cf986f5a849fdbd08) Keep early sphere rejection for direct cube queries
 - [cebb2a37](https://github.com/aphelion105/northlight/commit/cebb2a37c924ca6437f0cd7e600b1b6895690ab9) Reuse completed point-shadow faces with exact single-bone poses and simplify shared bounds checks

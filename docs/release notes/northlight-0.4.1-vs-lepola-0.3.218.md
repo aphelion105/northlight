@@ -4,6 +4,7 @@ The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on
 
 ## December 19 highlights
 
+* **Ambient occlusion and indoor lighting.** The five AO methods avoid redundant depth work. Lamps outside the view cost less to process, and the renderer reuses samples when combining indoor lighting with fog. Directional shadows keep the same filter radius and resolution. [Lighting and shadow changes](../changelog.md#ambient-occlusion-indoor-lighting-and-soft-shadows-2026-12-19)
 * **Local shadows.** All four rendering paths share faster shadow filtering and visibility tests. Both D3D9 clients can skip copying and drawing unchanged parts of a lamp’s shadow map. D3D11 keeps shadows when lamps change order. [Changes and measurements](../changelog.md#faster-local-shadows-and-a-vulkan-camera-fix-2026-12-19)
 * **Stock Vulkan.** Matching the camera that drew the scene prevents dark flashes on floors and black patches near wall torches during movement. [Camera fix](https://github.com/aphelion105/northlight/commit/2aa6d65a1a61a56617103ced56c84f09ba335f9b)
 
@@ -115,7 +116,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,559 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,559 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,577 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,577 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |

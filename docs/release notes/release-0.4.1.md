@@ -1,4 +1,4 @@
-## Faster shadows in busy rooms and steadier lighting on Vulkan
+## Faster ambient occlusion and shadows in busy rooms
 
 **Northlight 0.4.1 + Tideglass 0.2.0** · December 19 update
 
@@ -8,6 +8,9 @@
 
 ### What changes on December 19
 
+* **Ambient occlusion.** All five methods do less work when sampling depth. Keep your preferred SSAO, HDAO, HBAO+, GTAO or ASSAO settings.
+* **Indoor lighting and fog.** Lamps outside the view cost less to process. Rooms with overlapping lights reuse more of the work that combines light, shadows and fog.
+* **Sun and moon shadows.** The filter skips calculations on surfaces that already receive no direct light. In the Stormwind throne room at 4K on D3D9 x86, the [shadow filter](https://github.com/aphelion105/northlight/pull/112) took about 40% less GPU time. The effect on total FPS was small.
 * **Faster shadows around lamps.** Northlight spends less time finding objects that cast shadows and filtering soft edges. The update keeps the same shadow resolution, light limits and quality settings. It applies to D3D9, D3D11, the Vulkan layer and Native Vulkan.
 * **Original and x64 D3D9 clients.** When the view, light and objects stay the same, Northlight can reuse more of the finished shadow map. Moving a character or changing its pose still updates its shadow. D3D11 also keeps shadows when lamps change order.
 * **Stock x64 Vulkan.** Turning the camera in Dalaran at night could make dark patches flash across the floor. Approaching a wall torch could show a growing black rectangle. Effects that use depth now follow the camera that actually drew the scene. [Camera fix](https://github.com/aphelion105/northlight/commit/2aa6d65a1a61a56617103ced56c84f09ba335f9b)
@@ -122,8 +125,8 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the December 18 build](https://github.com/aphelion105/northlight/compare/95b45033d639e6e463a226440f79939ac07cb8ee...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/39da75db993d87b9370bbd7b8f5226c37b85fd5e...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source, including the rendering changes through [`bf22931b`](https://github.com/aphelion105/northlight/commit/bf22931bc4d7b7145c00386f26ff8ee4938459d9). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source, including the rendering changes through [`01524b55`](https://github.com/aphelion105/northlight/commit/01524b55d4cf34832e9b93bec003c24965d41fb2). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.

@@ -2,9 +2,18 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 19 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) speeds up shadows in rooms with many lights and fixes dark flashes during movement on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 19 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) reduces GPU work for ambient occlusion, indoor lighting, fog and shadows. It also fixes dark flashes while moving on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Ambient occlusion, indoor lighting and soft shadows (2026-12-19)
+
+* **Ambient occlusion.** SSAO groups depth reads by angle and skips samples outside the screen. HDAO, HBAO+, GTAO and ASSAO avoid repeated depth calculations and handle rejected samples consistently. You can keep your current AO method and preset. [SSAO](https://github.com/aphelion105/northlight/pull/110) · [Other AO methods](https://github.com/aphelion105/northlight/pull/111)
+* **Rooms and fog.** Lights outside the view no longer expand the area shaded for nearby lamps and fog. The indoor lighting pass reuses filter samples and reads the scene and fog at the correct texel centers. [Light and fog bounds](https://github.com/aphelion105/northlight/pull/106) · [Indoor lighting](https://github.com/aphelion105/northlight/pull/108)
+* **Lamp shadows.** The renderer shares filter weights across shadow samples, simplifies distance calculations and skips writing empty corrections. Soft shadows retain their sampling pattern and the same treatment of edges between shadow map faces. [Blocker distances](https://github.com/aphelion105/northlight/pull/107) · [Filter samples](https://github.com/aphelion105/northlight/pull/109) · [Point lighting](https://github.com/aphelion105/northlight/pull/113)
+* **Sun and moon shadows.** The filter reuses weights along each row and skips work where the surface already receives no direct light. In the Stormwind throne room at 4K on D3D9 x86, median GPU time for this pass fell from 0.168 to 0.100 ms. That measurement covers the shadow filter alone. [Shadow filter measurements](https://github.com/aphelion105/northlight/pull/112)
+
+[Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/39da75db993d87b9370bbd7b8f5226c37b85fd5e...v0.4.1)
 
 ### Faster local shadows and a Vulkan camera fix (2026-12-19)
 
@@ -14,7 +23,7 @@ The [December 19 update](https://github.com/aphelion105/northlight/releases/tag/
 * **Stock x64 Vulkan.** The layer now matches the camera used to draw the world before it reconstructs positions from depth. This fixes dark flashes on Dalaran floors when panning and a black rectangle that could grow as you approached a wall torch. [Camera fix](https://github.com/aphelion105/northlight/commit/2aa6d65a1a61a56617103ced56c84f09ba335f9b)
 * **Diagnostics.** The shared settings list identifies the optional x86 D3D9 scene recorder as unavailable on the Vulkan layer. [Recorder settings and previous release notes](https://github.com/aphelion105/northlight/pull/98)
 
-[Changes since the December 18 build](https://github.com/aphelion105/northlight/compare/95b45033d639e6e463a226440f79939ac07cb8ee...v0.4.1)
+[Changes since the December 18 build](https://github.com/aphelion105/northlight/compare/95b45033d639e6e463a226440f79939ac07cb8ee...39da75db993d87b9370bbd7b8f5226c37b85fd5e)
 
 ### Steady lamps, Vulkan effects and QA recording (2026-12-18)
 
