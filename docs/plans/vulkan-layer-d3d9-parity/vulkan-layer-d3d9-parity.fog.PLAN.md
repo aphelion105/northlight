@@ -472,7 +472,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) **
 - [x] **AC-9** — Lamp fog takes up to `LocalLightLimit` lamps under Fog. → Step 9
 - [ ] **AC-10** — Spell fog folds into particle, unlit particle and projected draws for every blend class `SpellLayerClasses` selects, and into blended model draws for the alpha and additive classes, in imported and regional zones. `SpellTrace` logs `SPELLTRACE` lines. A refused rewrite keeps the stock pipeline. → Steps 10, 11, 12
 - [ ] **AC-11** — No layer file copies logic or shader source that exists elsewhere. `tests/test_shared_effect_helpers.py` checks `NorthlightImportedFog::` (D3D9 and layer) and `NorthlightAtmosphereFroxels::` (Native patch and layer). The spell fold is imported from the donor module compiled from the shared `SpellFog.glsl`, and layer-only `FogTemporal` text is derived from D3D9's source at build time. → Steps 2, 3, 7, 8, 10
-- [ ] **AC-12** — With `GpuBudgetMs` below the layer's fog cost, the layer reduces fog work: `fogSteps` as today, and no froxel history at level ≥ 3. → Step 7
+- [x] **AC-12** — With `GpuBudgetMs` below the layer's fog cost, the layer reduces fog work: `fogSteps` as today, and no froxel history at level ≥ 3. → Step 7
 - [ ] **AC-13** — Missing `forever-atmosphere.bin`/world cache, no RGBA16F storage images, a failed compute pipeline, a failed rewrite or missing depth history skip only the affected sub-feature, log once, and the client renders normally. → Steps 6-8, 11
 - [ ] **AC-14** — `tests/vklayer_fog_gpu.py` (run by `tests/test_vklayer_gpu.py`) covers every new Fog path. `python scripts/run_tests.py --suite vklayer --strict`, `--suite source --strict`, `--suite architecture --strict` and `--suite gpu --strict` pass with no new failure against the recorded baseline. → Steps 13, 15
 - [ ] **AC-15** — `scripts/benchmark_gameplay.py --case x64-vklayer --effects 0` and `--effects 1` set Fog through the shared settings files (and through the evidence switch before acceptance). Its log check reads the `accepted=` list. → Step 13
@@ -526,7 +526,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Groups 1 and 2
 
-- [ ] **3.1 Add compute dispatch to the effect host and the imported-fog froxel atlas** — steps 6–7
+- [x] **3.1 Add compute dispatch to the effect host and the imported-fog froxel atlas** — steps 6–7
   - *Done when* `hostDispatch` and storage targets exist and are freed in `hostDeviceGone`; `src/sky/atmosphere_froxels.h` is used by `fog_froxels.inl` and the Native patch (`git apply --check` result, or "not checked", in DECISIONS); `admit`/`reprojectRows` unit tests pass; the budget-level-3 rule is in DECISIONS; `test_shared_effect_helpers.py` and `--suite vklayer --strict` pass
   - *Satisfies* AC-1, AC-5, AC-8, AC-11, AC-12, AC-13
   - *Commit* `Add compute dispatch and a froxel fog atlas with history to the layer`

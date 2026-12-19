@@ -82,6 +82,17 @@
 #include "AtmosphereVolumeClouds_frag.h"
 #include "AtmosphereComposite_frag.h"
 #include "AtmosphereCompositeDepthBlur_frag.h"
+#include "AtmosphereFroxelCompute_comp.h"
+#include "AtmosphereFroxelComputeTerrain_comp.h"
+#include "AtmosphereFroxelComputeNoise_comp.h"
+#include "AtmosphereFroxelComputeTerrainNoise_comp.h"
+#include "AtmosphereFroxelInjectCompute_comp.h"
+#include "AtmosphereFroxelInjectComputeTerrain_comp.h"
+#include "AtmosphereFroxelInjectComputeNoise_comp.h"
+#include "AtmosphereFroxelInjectComputeTerrainNoise_comp.h"
+#include "AtmosphereFroxelReprojectCompute_comp.h"
+#include "AtmosphereFroxelPrefixCompute_comp.h"
+#include "AtmosphereFroxelResolve_frag.h"
 #include "RegionalFog_frag.h"
 #include "RegionalFogComposite_frag.h"
 #include "night_floor_frag.h"
@@ -104,6 +115,7 @@
 #include "../sky/horizon_haze.h"
 #include "../sky/apparent_horizon.h"
 #include "../sky/forever_atmosphere.h"
+#include "../sky/atmosphere_froxels.h"
 #include "../sky/fog_clouds.h"
 #include "../sky/atmosphere_parameters.h"
 #include "../core/directional_shadow_parameters.h"
@@ -303,7 +315,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(QueueSubmit) X(QueueSubmit2) X(QueueSubmit2KHR) X(QueuePresentKHR)
 
 // Functions the layer calls for its own passes but does not intercept.
-#define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
+#define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(CreateComputePipelines) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
     X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore) \
@@ -947,6 +959,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             p.limits.maxBoundDescriptorSets>=5&&timeline&&
             GetFileAttributesW((layerDir+L"\\aurora-mask.blp").c_str())!=INVALID_FILE_ATTRIBUTES;
         formats(physical,VK_FORMAT_R16G16B16A16_SFLOAT,&format);
+        constexpr VkFormatFeatureFlags froxelFlags=VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
+                                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        dev->host.compute.storageImages=(format.optimalTilingFeatures&froxelFlags)==froxelFlags;
         dev->host.magmaGlowSupported=(format.optimalTilingFeatures&bakeMips)==bakeMips;
         dev->host.magmaGraphicsQueues=graphicsQueues;
         dev->host.magmaPatternsSupported=graphicsFamilies==1&&(graphicsQueues==1||timeline)&&mipSupport&&
@@ -3052,7 +3067,11 @@ void fogShadowPlaceholders(const HostFrame& f,HostPass& pass){
     if(!pass.textures[10].view)pass.textures[10]=pass.textures[9];
 }
 
-bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const FogReceivers& receivers,const HostTarget& effect){
+#include "fog_froxels.inl"
+
+// froxels: the imported-fog volume comes from the froxel atlas (fog_froxels.inl); null, or when it cannot, it is raymarched.
+bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const FogReceivers& receivers,const HostTarget& effect,
+                        const FroxelFog* froxels=nullptr){
     const auto& key=f.world.key;
     const HostTarget* volume;
     {
@@ -3064,7 +3083,8 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
     pass.target=volume;
     pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     fogShadowPlaceholders(f,pass);
-    if(!hostDraw(dev,cb,f,pass))return false;
+    const bool froxelVolume=froxels&&drawFroxelVolume(dev,cb,f,pass,*volume,*froxels,dev->skyTextures.worldPasses.load(std::memory_order_relaxed));
+    if(!froxelVolume&&!hostDraw(dev,cb,f,pass))return false;
     filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1]);
     pass.name="atmosphere composite";pass.code=AtmosphereComposite_frag_spv;pass.bytes=sizeof AtmosphereComposite_frag_spv;
     pass.target=nullptr;pass.textures[0]={scene->view};
@@ -3259,7 +3279,16 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
             NorthlightRegionalFog::nightFactor(state.dayFraction),climate.fog,1.f,
             orbit.sun.direction,orbit.sunWeight,orbit.moon.direction,orbit.moonWeight);
     }
-    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
+    FroxelFog froxels;
+    if(medium){
+        froxels.variant=(field?1u:0u)|(noise.view?2u:0u);
+        froxels.region=field?reinterpret_cast<uintptr_t>(terrain.get()):0;
+        froxels.map=int32_t(std::hash<std::string_view>{}(state.map)&0x7fffffff);
+        froxels.lightingMode=(rows[16][3]>0.5f?1u:0u)|(shadowed?2u:0u);
+        froxels.allowHistory=nlvk::fogFroxelHistory(gpuBudgetLevel.load(std::memory_order_relaxed));
+        froxels.mapName=state.map;
+    }
+    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect,medium?&froxels:nullptr))return false;
     ridgeApplied=rows[12][3]>0.f;
     if(field&&lampField)*lampField=terrain;
     recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);

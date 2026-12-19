@@ -161,6 +161,7 @@ def compile_shaders(tool, generated):
             compile_directional_shadow(tool, generated)
             compile_world_lighting(tool, generated)
             compile_menu_weather(tool, generated)
+            compile_atmosphere_froxels(tool, generated)
             compile_spell_fog(tool, generated)
             compile_celestial_veil(tool, generated)
             compile_celestial_sky(tool, generated)
@@ -202,6 +203,43 @@ def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, s
         entry,
         input=wrapper,
     )
+
+
+def compile_atmosphere_froxels(tool, generated):
+    """The imported-fog froxel atlas, compiled from the Native sources exactly as build_vulkan_effects.py derives them:
+    AtmosphereVolume.frag as a compute shader that builds the prefix atlas (Compute) or only injects coefficients
+    (InjectCompute), in the layer's plain, Terrain, Noise and TerrainNoise variants; the history reprojection and prefix
+    passes (AtmosphereFroxelHistory.comp); and the resolve into the half-resolution volume."""
+    shaders = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders'
+    common = ['-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1', '-DNORTHLIGHT_VKLAYER_FOG_STRENGTH=1', '-I' + str(northlight_paths.SHADERS)]
+
+    def submit(name, source, stage, defines):
+        _submit_shader(
+            _run_glslang,
+            [str(tool), '-V', '--target-env', 'vulkan1.2', '-S', stage, *common, *defines, '--vn', name + '_spv',
+             '-o', str(generated / (name + '.h')), str(source)],
+            source.name,
+        )
+
+    for prefix, stage_defines in (('AtmosphereFroxelCompute', ['-DATMOSPHERE_FROXEL=1']),
+                                  ('AtmosphereFroxelInjectCompute', ['-DATMOSPHERE_FROXEL=1', '-DATMOSPHERE_COEFFICIENTS=1'])):
+        for suffix, variant in (('', []), ('Terrain', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1']),
+                                ('Noise', ['-DNORTHLIGHT_VKLAYER_NOISE=1']),
+                                ('TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1'])):
+            submit(prefix + suffix + '_comp', shaders / 'AtmosphereVolume.frag', 'comp',
+                   ['-DNORTHLIGHT_VKLAYER_ALTERNATE=1', *stage_defines, *variant])
+    history = shaders / 'AtmosphereFroxelHistory.comp'
+    submit('AtmosphereFroxelReprojectCompute_comp', history, 'comp', [])
+    submit('AtmosphereFroxelPrefixCompute_comp', history, 'comp', ['-DATMOSPHERE_PREFIX=1'])
+    # The Native resolve has no include extension line: Native Vulkan inlines FogReceiverDepth.glsl by text, the layer
+    # lets glslang find it next to the Native sources.
+    resolve = (shaders / 'AtmosphereFroxelResolve.frag').read_text(encoding='utf-8')
+    if resolve.count('#version 450') != 1 or resolve.count('#include "FogReceiverDepth.glsl"') != 1:
+        raise SystemExit('AtmosphereFroxelResolve.frag: native shader header changed')
+    derived = generated / 'AtmosphereFroxelResolveSource.frag'
+    derived.write_text(resolve.replace('#version 450', '#version 450\n#extension GL_GOOGLE_include_directive : require'),
+                       encoding='utf-8')
+    submit('AtmosphereFroxelResolve_frag', derived, 'frag', ['-I' + str(shaders)])
 
 
 def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):

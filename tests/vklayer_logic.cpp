@@ -12,6 +12,7 @@
 #include "fog_state.h"
 #include "sky_textures.h"
 #include "../src/sky/native_sky_flash_sample.h"
+#include "../src/sky/atmosphere_froxels.h"
 #include "../src/sky/aurora_angular_integrate.h"
 #include "probe_centre.h"
 #include "probe_request.h"
@@ -621,6 +622,64 @@ static void gpuBudgetFogSteps(){
     for(unsigned level=0;level<=2;++level)CHECK(nlvk::fogStepsRegister(level)==48.f);
     CHECK(nlvk::fogStepsRegister(3)==40.f);
     CHECK(nlvk::fogStepsRegister(NorthlightGpuBudget::MaxLevel)==40.f);
+    // The froxel atlas keeps its history until the budget reaches the level that cuts fog steps.
+    for(unsigned level=0;level<=2;++level)CHECK(nlvk::fogFroxelHistory(level));
+    CHECK(!nlvk::fogFroxelHistory(3)&&!nlvk::fogFroxelHistory(NorthlightGpuBudget::MaxLevel));
+}
+
+// The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
+static void froxelHistory(){
+    namespace F=NorthlightAtmosphereFroxels;
+    CHECK(F::columns(1920)==120&&F::rows(1080)==68&&F::atlasWidth(1920)==960&&F::atlasHeight(1080)==544);
+    CHECK(F::columns(1)==1&&F::columns(16)==1&&F::columns(17)==2);
+    float camera[42][4]={};
+    const auto place=[&](float x,float y,float z){camera[6][0]=x;camera[6][1]=y;camera[6][2]=z;};
+    camera[3][0]=1.f;camera[4][1]=1.f;camera[5][2]=1.f;   // the camera basis
+    camera[1][0]=1.5f;camera[1][1]=2.5f;camera[41][3]=1000.f;
+    place(100.f,200.f,300.f);
+    F::History h;
+    float move[3];
+    CHECK(!F::admit(h,camera,1,7,0x10,3,move));   // nothing recorded yet
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(h.valid);
+    // The next frame moved (3, 4, 0): admitted, and the move is reported.
+    float next[42][4];std::memcpy(next,camera,sizeof next);
+    next[6][0]=103.f;next[6][1]=204.f;
+    CHECK(F::admit(h,next,11,7,0x10,3,move)&&move[0]==3.f&&move[1]==4.f&&move[2]==0.f);
+    CHECK(!h.valid);   // admission consumes the history even when it succeeds
+    // A rejection leaves nothing to admit until record() runs again.
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,12,7,0x10,3,move));            // a gap frame
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,10,7,0x10,3,move));            // the same frame again
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,11,8,0x10,3,move));            // another map
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,11,7,0x20,3,move));            // another region
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,11,7,0x10,1,move));            // another lighting mode
+    float distant[42][4];std::memcpy(distant,camera,sizeof distant);
+    distant[6][0]=141.f;                                         // 41 yards: over the limit
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,distant,11,7,0x10,3,move)&&move[0]==41.f);
+    distant[6][0]=140.f;                                         // exactly 40 yards is still admitted
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(F::admit(h,distant,11,7,0x10,3,move));
+    // The reprojection rows: this frame's basis with projection and range in w, the move with last frame's range,
+    // then last frame's basis with its projection.
+    F::History old;
+    float before[42][4]={};
+    before[3][1]=1.f;before[4][2]=1.f;before[5][0]=1.f;before[1][0]=.5f;before[1][1]=.75f;before[41][3]=800.f;
+    before[6][0]=100.f;before[6][1]=200.f;before[6][2]=300.f;
+    F::record(old,before,10,7,0x10,3);
+    camera[41][3]=1200.f;
+    const float shift[3]={3.f,4.f,0.f};
+    float rows[7][4];
+    F::reprojectRows(old,camera,shift,rows);
+    CHECK(rows[0][0]==1.f&&rows[0][3]==1.5f&&rows[1][1]==1.f&&rows[1][3]==2.5f&&rows[2][2]==1.f&&rows[2][3]==1200.f);
+    CHECK(rows[3][0]==3.f&&rows[3][1]==4.f&&rows[3][2]==0.f&&rows[3][3]==800.f);
+    CHECK(rows[4][1]==1.f&&rows[4][3]==.5f&&rows[5][2]==1.f&&rows[5][3]==.75f&&rows[6][0]==1.f&&rows[6][3]==0.f);
+    CHECK(old.range==800.f&&old.camera[3][0]==100.f&&old.projection[1]==.75f);
 }
 
 static void evidenceFamilies();
@@ -1870,7 +1929,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

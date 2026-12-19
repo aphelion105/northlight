@@ -51,9 +51,11 @@ bool hostInit(Device* dev){
     bindings[HostTextures+1]={WeatherArtBinding,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+2;dl.pBindings=bindings;
     constexpr uint32_t MaxSets=256;
-    VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxSets}};
+    // The compute sets (hostComputeSet) draw their combined image samplers, Regs buffer and storage image from this pool too.
+    VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxSets},
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,MaxSets}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
+    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=4;pc.pPoolSizes=sizes;
     if(dev->CreateSampler(h,&sc,nullptr,&s.nearest)!=VK_SUCCESS||dev->CreateSampler(h,&lc,nullptr,&s.linear)!=VK_SUCCESS||
        dev->CreateDescriptorSetLayout(h,&dl,nullptr,&s.setLayout)!=VK_SUCCESS||dev->CreateDescriptorPool(h,&pc,nullptr,&s.pool)!=VK_SUCCESS){
         logf("EFFECTHOST descriptor objects failed");return false;}
@@ -167,6 +169,16 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
     return out;
 }
 
+// The shader module of a SPIR-V array, made on first use and kept by its pointer. Null (and logged) when it cannot be made. Under hostLock.
+VkShaderModule hostShaderModule(Device* dev,const uint32_t* code,size_t bytes,const char* name){
+    auto& shader=dev->host.modules[code];
+    if(!shader){
+        VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes;ci.pCode=code;
+        if(dev->CreateShaderModule(dev->handle,&ci,nullptr,&shader)!=VK_SUCCESS){shader=VK_NULL_HANDLE;logf("EFFECTHOST %s: shader module failed",name);}
+    }
+    return shader;
+}
+
 // Under hostLock.
 VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat format){
     // Host color passes use one single-sample subpass and differ only in
@@ -183,14 +195,7 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
         if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend)&&
            e.stencil==p.stencil.on&&(!e.stencil||e.pass==pass)&&e.count==count&&e.skipSlot1==skipSlot1&&
            std::equal(moreFormat,moreFormat+2,e.moreFormat)&&!std::memcmp(e.moreBlend,p.moreBlend,sizeof p.moreBlend))return e.pipeline;
-    auto module=[&](const uint32_t* code,size_t bytes){
-        auto& shader=dev->host.modules[code];
-        if(!shader){
-            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes;ci.pCode=code;
-            if(dev->CreateShaderModule(dev->handle,&ci,nullptr,&shader)!=VK_SUCCESS){shader=VK_NULL_HANDLE;logf("EFFECTHOST %s: shader module failed",p.name);}
-        }
-        return shader;
-    };
+    auto module=[&](const uint32_t* code,size_t bytes){return hostShaderModule(dev,code,bytes,p.name);};
     VkShaderModule vs=p.vertexCode?module(p.vertexCode,p.vertexBytes):dev->host.vertex, fs=module(p.code,p.bytes);
     if(!vs||!fs)return VK_NULL_HANDLE;
     VkPipelineShaderStageCreateInfo stages[2]={
@@ -730,7 +735,7 @@ void hostRecordRows(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
         }
         // Earlier passes' reads finish before the rows change; the new rows are visible to this pass.
         VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
-        constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         dev->CmdPipelineBarrier(cb,readers,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
         dev->CmdUpdateBuffer(cb,regs,0,VkDeviceSize(count)*16,p.rows);
         VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
@@ -787,6 +792,139 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
     return true;
 }
 
+// ---- compute ----
+// A dispatch writes one storage image: sampled textures 0-15 and the Regs buffer as in a HostPass, the image at binding 17.
+// Storage images are RGBA16F with STORAGE|SAMPLED usage. A dispatch overwrites everything it later reads, so it moves the
+// image in from UNDEFINED, and leaves it in SHADER_READ_ONLY for the passes that sample it.
+
+// The compute descriptor layout and pipeline layout, made on first use. Under hostLock.
+bool hostComputeInit(Device* dev){
+    auto& compute=dev->host.compute;
+    if(compute.tried)return compute.layout!=VK_NULL_HANDLE;
+    compute.tried=true;
+    VkDescriptorSetLayoutBinding bindings[HostTextures+2];
+    for(uint32_t i=0;i<HostTextures;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+    bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+    bindings[HostTextures+1]={StorageImageBinding,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+2;dl.pBindings=bindings;
+    VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=1;plc.pSetLayouts=&compute.setLayout;
+    if(dev->CreateDescriptorSetLayout(dev->handle,&dl,nullptr,&compute.setLayout)!=VK_SUCCESS||
+       dev->CreatePipelineLayout(dev->handle,&plc,nullptr,&compute.layout)!=VK_SUCCESS){
+        logf("EFFECTHOST compute layout failed");
+        dev->DestroyDescriptorSetLayout(dev->handle,compute.setLayout,nullptr);compute.setLayout=VK_NULL_HANDLE;compute.layout=VK_NULL_HANDLE;
+        return false;
+    }
+    return true;
+}
+
+// Under hostLock. A pipeline that failed is remembered as null, so it is logged and tried once.
+VkPipeline hostComputePipeline(Device* dev,const HostCompute& c){
+    auto& compute=dev->host.compute;
+    for(const auto& e:compute.pipelines)if(e.code==c.code)return e.pipeline;
+    VkPipeline out=VK_NULL_HANDLE;
+    if(const VkShaderModule module=hostShaderModule(dev,c.code,c.bytes,c.name)){
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_COMPUTE_BIT,module,"main",nullptr};
+        ci.layout=compute.layout;ci.basePipelineIndex=-1;
+        const VkResult r=dev->CreateComputePipelines(dev->handle,dev->northlightPipelineCache,1,&ci,nullptr,&out);
+        if(r!=VK_SUCCESS){logf("EFFECTHOST %s: compute pipeline failed r=%d",c.name,int(r));out=VK_NULL_HANDLE;}
+    }
+    compute.pipelines.push_back({c.code,out});
+    return out;
+}
+
+// A compute descriptor set of the frame, made on first use. Under hostLock.
+VkDescriptorSet hostComputeSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],VkImageView storage){
+    for(const auto& e:f.computeSets)if(e.storage==storage&&std::equal(t,t+HostTextures,e.t))return e.set;
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=dev->host.pool;ai.descriptorSetCount=1;
+    ai.pSetLayouts=&dev->host.compute.setLayout;
+    VkDescriptorSet set=VK_NULL_HANDLE;
+    if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)!=VK_SUCCESS){logf("EFFECTHOST compute descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
+    VkDescriptorImageInfo ii[HostTextures+1];VkWriteDescriptorSet w[HostTextures+2];uint32_t n=0;
+    for(uint32_t i=0;i<HostTextures;++i){
+        if(!t[i].view)continue;
+        const VkSampler sampler=t[i].sampler?t[i].sampler:t[i].linear?dev->host.linear:dev->host.nearest;
+        ii[n]={sampler,t[i].view,t[i].layout};
+        w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[n].dstSet=set;w[n].dstBinding=i;w[n].descriptorCount=1;w[n].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;w[n].pImageInfo=&ii[n];
+        ++n;
+    }
+    const VkDescriptorBufferInfo regs{f.regs?f.regs:dev->host.regs,0,RegsBytes};
+    w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w[n].dstSet=set;w[n].dstBinding=RegsBinding;w[n].descriptorCount=1;w[n].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;w[n].pBufferInfo=&regs;
+    ++n;
+    ii[HostTextures]={VK_NULL_HANDLE,storage,VK_IMAGE_LAYOUT_GENERAL};
+    w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w[n].dstSet=set;w[n].dstBinding=StorageImageBinding;w[n].descriptorCount=1;w[n].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;w[n].pImageInfo=&ii[HostTextures];
+    ++n;
+    dev->UpdateDescriptorSets(dev->handle,n,w,0,nullptr);
+    f.computeSets.push_back({});
+    std::copy(t,t+HostTextures,f.computeSets.back().t);f.computeSets.back().storage=storage;f.computeSets.back().set=set;
+    return set;
+}
+
+// A storage image at this size with its written-event; false (nothing kept) when it cannot be made. Under hostLock.
+bool hostCreateStorage(Device* dev,HostStorage& s,uint32_t w,uint32_t h){
+    VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    if(hostImage(dev,w,h,VK_FORMAT_R16G16B16A16_SFLOAT,s.target,VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT)&&
+       dev->CreateEvent(dev->handle,&event,nullptr,&s.written)==VK_SUCCESS)return true;
+    if(s.written)dev->DestroyEvent(dev->handle,s.written,nullptr);
+    hostFreeImage(dev,s.target);
+    s=HostStorage{};
+    return false;
+}
+void hostFreeStorage(Device* dev,HostStorage& s){
+    if(s.written)dev->DestroyEvent(dev->handle,s.written,nullptr);
+    hostFreeImage(dev,s.target);
+    s=HostStorage{};
+}
+// True once the GPU has run a command buffer that wrote the image. A recording may then read what an earlier frame wrote
+// (it is in SHADER_READ_ONLY); before that, a discarded recording could have left it UNDEFINED. Under hostLock.
+bool hostStorageConfirmed(Device* dev,HostStorage& s){
+    if(!s.confirmed&&s.written&&dev->GetEventStatus(dev->handle,s.written)==VK_EVENT_SET)s.confirmed=true;
+    return s.confirmed;
+}
+
+// Records one dispatch. Outside a render pass; false (nothing recorded) when storage images, the pipeline or a set are unavailable.
+bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute& c){
+    VkPipeline pipeline=VK_NULL_HANDLE;VkDescriptorSet set=VK_NULL_HANDLE;
+    int q=-1;bool signal=false;
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        auto& compute=dev->host.compute;
+        if(!compute.storageImages){
+            if(!compute.unavailableLogged){compute.unavailableLogged=true;logf("FOGFROXELS storage images unavailable");}
+            return false;
+        }
+        if(!c.image||!c.image->target.view||!hostInit(dev)||!hostComputeInit(dev))return false;
+        pipeline=hostComputePipeline(dev,c);
+        if(pipeline)set=hostComputeSet(dev,f,c.textures,c.image->target.view);
+        if(!set)return false;
+        signal=!hostStorageConfirmed(dev,*c.image);
+        q=hostStageBegin(dev,cb,c.name);
+    }
+    HostPass rows;rows.rows=c.rows;rows.rowCount=c.rowCount;
+    hostRecordRows(dev,cb,f,rows);
+    constexpr VkPipelineStageFlags computeStage=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        sampled=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    image.srcQueueFamilyIndex=image.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    image.image=c.image->target.image;image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    // Earlier readers and writers of the image finish first; its old contents are not needed.
+    image.srcAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+    image.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;image.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+    dev->CmdPipelineBarrier(cb,sampled,computeStage,0,0,nullptr,0,nullptr,1,&image);
+    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+    dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,dev->host.compute.layout,0,1,&set,0,nullptr);
+    dev->CmdDispatch(cb,c.groups[0],c.groups[1],c.groups[2]);
+    image.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    image.oldLayout=VK_IMAGE_LAYOUT_GENERAL;image.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    dev->CmdPipelineBarrier(cb,computeStage,sampled,0,0,nullptr,0,nullptr,1,&image);
+    if(signal)dev->CmdSetEvent(cb,c.image->written,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    hostStageEnd(dev,cb,q);
+    return true;
+}
+
 void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkImageLayout readLayout,bool toRead){
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=w.colorImage;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
@@ -836,6 +974,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.actorSunSet)dev->FreeDescriptorSets(dev->handle,dev->actorSun.pool,1,&f.actorSunSet);
     std::vector<VkDescriptorSet> sets;
     for(const auto& s:f.sets)if(s.set)sets.push_back(s.set);
+    for(const auto& s:f.computeSets)if(s.set)sets.push_back(s.set);
     if(!sets.empty())dev->FreeDescriptorSets(dev->handle,dev->host.pool,uint32_t(sets.size()),sets.data());
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
     if(f.magmaGlowMips)dev->DestroyImageView(dev->handle,f.magmaGlowMips,nullptr);
@@ -929,6 +1068,9 @@ void hostDeviceGone(Device* dev){
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);
     host.lightHistory.retired.clear();
+    for(auto* storage:{&host.froxels.prefix,&host.froxels.injected,&host.froxels.history})hostFreeStorage(dev,*storage);
+    for(auto& storage:host.froxels.retired)hostFreeStorage(dev,storage);
+    host.froxels.retired.clear();
     host.magmaPatterns.reset();
     probeGiFree(dev);
     {
@@ -967,6 +1109,9 @@ void hostDeviceGone(Device* dev){
     hostFreeImmutable(dev,host.menuRoofArt);
     hostFreeImmutable(dev,host.menuZeroMask);
     for(const auto& entry:host.pipelines)dev->DestroyPipeline(device,entry.pipeline,nullptr);
+    for(const auto& entry:host.compute.pipelines)dev->DestroyPipeline(device,entry.pipeline,nullptr);
+    dev->DestroyPipelineLayout(device,host.compute.layout,nullptr);
+    dev->DestroyDescriptorSetLayout(device,host.compute.setLayout,nullptr);
     for(const auto& entry:dev->maskVariants)dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
     for(const auto& entry:dev->surfaceMaskVariants){
         dev->DestroyPipeline(device,entry.second.pipeline,nullptr);

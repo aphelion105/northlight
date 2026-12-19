@@ -94,6 +94,7 @@ struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuf
                void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;bool rgba=false;};
 
 constexpr uint32_t HostTextures=16,RegsBinding=16,WeatherArtBinding=17;
+constexpr uint32_t StorageImageBinding=17;   // the compute layout's storage image (WeatherArtBinding is the graphics layout's)
 constexpr VkDeviceSize RegsBytes=VkDeviceSize(NorthlightEffectRegisters::Rows)*16;
 
 struct HostTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;
@@ -102,6 +103,9 @@ struct HostTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HA
 struct HostTexture {VkImageView view=VK_NULL_HANDLE;bool linear=false;VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     VkSampler sampler=VK_NULL_HANDLE;
                     bool operator==(const HostTexture& o)const{return view==o.view&&linear==o.linear&&layout==o.layout&&sampler==o.sampler;}};
+// A device-level storage image (compute output, then sampled). `written` is signalled by the GPU after the first
+// command buffer that wrote it ran: until `confirmed`, a recording cannot assume the image holds anything.
+struct HostStorage {HostTarget target;VkEvent written=VK_NULL_HANDLE;bool confirmed=false;};
 struct HostImmutableTexture {
     bool tried=false,usable=false,resident=false;
     HostTarget image;
@@ -157,6 +161,8 @@ struct HostFrame {
     std::vector<Fb> framebuffers;
     struct Set {HostTexture t[HostTextures];VkDescriptorSet set;bool weatherArt;};
     std::vector<Set> sets;
+    struct ComputeSet {HostTexture t[HostTextures];VkImageView storage;VkDescriptorSet set;};
+    std::vector<ComputeSet> computeSets;
     std::vector<std::shared_ptr<const nlvk::static_mirror::DeviceArena>> staticMirrorPins;
     std::shared_ptr<MagmaBakeRecording> magmaBake;
     bool usesMagmaPatterns=false;
@@ -191,6 +197,17 @@ struct HostPass {
     VkPipelineColorBlendAttachmentState moreBlend[2]{
         {VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf},
         {VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf}};
+};
+
+// One compute dispatch (hostDispatch): a shader that writes `image` (a storage image at binding 17) and reads the
+// sampled textures and Regs rows like a HostPass does.
+struct HostCompute {
+    const char* name="compute";                      // the timing stage (and the log)
+    const uint32_t* code=nullptr;size_t bytes=0;     // compute SPIR-V
+    HostStorage* image=nullptr;
+    HostTexture textures[HostTextures]{};
+    const float (*rows)[4]=nullptr;uint32_t rowCount=0;
+    uint32_t groups[3]={1,1,1};
 };
 
 // blend: src.rgb + dst.rgb * src.a, alpha kept (contact AO's composite: the AO factor in alpha, kept light in rgb).
@@ -280,6 +297,25 @@ struct HostState {
                  bool stencil=false;VkRenderPass pass=VK_NULL_HANDLE;bool skipSlot1=false;};   // a stencil pipeline is also keyed by its render pass
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
+    // Compute (hostDispatch): its own descriptor layout, and pipelines by code pointer (null: the pipeline failed once).
+    struct Compute {
+        bool storageImages=false;   // CreateDevice: RGBA16F can be a storage image and sampled
+        bool tried=false,unavailableLogged=false;
+        VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
+        VkPipelineLayout layout=VK_NULL_HANDLE;
+        struct Pipe {const uint32_t* code;VkPipeline pipeline;};
+        std::vector<Pipe> pipelines;
+    } compute;
+    // The imported-fog froxel atlas (fog_froxels.inl). Three images swap roles every frame, so the atlas lives on
+    // the device rather than in a HostFrame.
+    struct Froxels {
+        HostStorage prefix,injected,history;
+        std::vector<HostStorage> retired;
+        uint32_t w=0,h=0;
+        NorthlightAtmosphereFroxels::History admission;
+        bool historyUnavailable=false;
+        int logKey=-1;
+    } froxels;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;
     // Light history (lights-gi step 6): two {light, distance} slots, `next` the pending one; the other is the produced one.
     struct LightHistory {
