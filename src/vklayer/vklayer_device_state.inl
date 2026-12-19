@@ -324,7 +324,17 @@ struct HostState {
         unsigned next=0,produced=0;uint32_t w=0,h=0;
         bool valid=false,lighting=false,logged=false;int logKey=-1;
         float view[16]{},camera[3]{};char map[64]{};
+        uint64_t distanceFrame[2]{};   // the world pass index each distance slot was written in (0: never)
     } lightHistory;
+    // Screen-space fog temporal (fog_history.inl): per fog kind, two RGBA16F slots at the half-resolution fog volume's size;
+    // `next` is the slot the next pass writes and the other holds the previous result.
+    struct FogHistory {
+        HostTarget slot[2];
+        std::vector<HostTarget> retired;
+        unsigned next=0;uint32_t w=0,h=0;
+        bool valid=false;uint64_t frame=0;unsigned budget=0;
+        float view[16]{};char map[64]{};
+    } fogHistory[2];   // 0: regional fog, 1: imported fog
     // The far sun/moon maps and their fade history, one per source for the device (static_sun.inl): per-frame images
     // change with the client's rotating command buffers, so FarShadowInterval could never reuse them.
     HostTarget sunFar[2],sunFarHistory[2];

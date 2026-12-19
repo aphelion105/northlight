@@ -561,6 +561,15 @@ inline bool lightHistoryAccepts(bool valid,bool historyLighting,bool lighting,bo
     return valid&&historyLighting==lighting&&sameMap&&!(dx*dx+dy*dy+dz*dz>40.f*40.f)&&debug==0;
 }
 inline float lightHistoryWeight(bool accepted){return accepted?.75f:0.f;}
+// D3D9's fog temporal rule (world_fog_screen.h resolveHistory): the previous result is used only when it was written by the
+// pass just before this one, at this size, on this map and GPU budget level, with the froxel atlas not drawn (it has its own
+// history) and the previous frame's distance present. FogTemporalInfo.y is .85 then and 0 (pass-through) otherwise; D3D9's .5
+// is for fog clouds that share the history, which the layer does not accumulate.
+inline bool fogHistoryAccepts(bool valid,uint64_t previousFrame,uint64_t frame,bool sameSize,bool sameMap,bool sameBudget,
+                              bool atlasDrawn,bool previousDistance){
+    return valid&&previousFrame+1==frame&&sameSize&&sameMap&&sameBudget&&!atlasDrawn&&previousDistance;
+}
+inline float fogHistoryWeight(bool accepted){return accepted?.85f:0.f;}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;

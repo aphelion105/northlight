@@ -736,6 +736,7 @@ WORLD_LIGHTING_TABLES = {
     'TemporalLight': _table('Depth', 'WaterMask', 'LightingBuffer', 'BaselineLighting', 'Scene', 'AmbientOcclusion',
                             'NormalBuffer', 'CurrentDistance', 'SmoothedLighting', 'DepthHistory', 'LightHistory'),
     'Distance': _table('Depth'),
+    'FogTemporal': _table('Depth', 'FogBuffer', 'FogHistory', 'DepthHistory'),
     'LocalDirect': _table('Depth', 'BumpMaterial', 'WaterMask', 'NormalBuffer', 'BaselineLighting'),
     'LocalLighting': {'LocalDepth': 0, 'LocalCube': 1, 'LocalResolved': 1, 'LocalWater': 2, 'LocalNormals': 3,
                       'LocalBaseline': 4, 'BumpMaterial': 5},
@@ -814,6 +815,8 @@ WORLD_LIGHTING_ENTRIES = (
     ('RemovalSmooth', 'RemovalSmooth', 'RemovalSmooth', UV_ONLY),
     ('TemporalLight', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light', 'depth'))),
     ('WorldDistance', 'WorldDistance', 'Distance', UV_ONLY),
+    ('FogTemporal', 'FogTemporal', 'FogTemporal', UV_ONLY),
+    ('FogTemporalKeepAlpha', 'FogTemporalKeepAlpha', 'FogTemporal', UV_ONLY),
     *((name, name, 'LocalDirect', UV_ONLY) for name in (
         'LocalDirect', 'LocalDirect1', 'LocalDirectGlint', 'LocalDirect1Glint', 'LocalFlash')),
     *((name, name, 'LocalDirect', WIDE) for name in ('LocalDirect16', 'LocalDirect16Glint')),
@@ -823,6 +826,26 @@ WORLD_LIGHTING_ENTRIES = (
 )
 LOCAL_LIGHTING_ENTRIES = ('LocalLighting', 'LocalLightingSoft', 'LocalLightingPcss', 'LocalLightingGlint',
                           'LocalLightingGlintPcss')
+
+
+FOG_TEMPORAL_ANCHOR = 'float4 FogTemporal(float2 uv:TEXCOORD0):COLOR0 {'
+
+
+def fog_temporal_keep_alpha(source):
+    """D3D9's FogTemporal with the current fog's alpha kept: regional fog stores the view distance there and
+    the composite needs this frame's value, not the accumulated one. Derived from the HLSL text so that
+    shaders/world_effects_fog_filter.hlsl (whose hash D3D9 pins) stays untouched."""
+    if source.count(FOG_TEMPORAL_ANCHOR) != 1:
+        raise SystemExit('FogTemporalKeepAlpha: FogTemporal changed in shaders/world_effects_fog_filter.hlsl')
+    source = source.replace(FOG_TEMPORAL_ANCHOR, 'float4 FogTemporalAccumulated(float2 uv:TEXCOORD0):COLOR0 {')
+    return source + '''
+float4 FogTemporalKeepAlpha(float2 uv:TEXCOORD0):COLOR0 {
+    float4 accumulated=FogTemporalAccumulated(uv);
+    float2 size=ScreenSize.zw;
+    float4 current=tex2Dlod(FogBuffer,float4((floor(uv*size)+.5)/size,0,0));
+    return float4(accumulated.rgb,current.a);
+}
+'''
 
 
 def pass_bindings(spirv):
@@ -887,6 +910,8 @@ def compile_world_lighting(tool, generated):
         source = rebind_source(world, tables[table], extra)
         if entry == 'WorldPrelitCompositeDistance':
             source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
+        if entry == 'FogTemporalKeepAlpha':
+            source = fog_temporal_keep_alpha(source)
         build(name, source + wrapper.replace('{entry}', entry), 'frag', table)
     for entry in LOCAL_LIGHTING_ENTRIES:
         build(entry, rebind_source(local, tables['LocalLighting'], keep=LOCAL_LIGHTING_CONSTANTS)

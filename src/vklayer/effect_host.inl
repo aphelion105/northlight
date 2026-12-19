@@ -1068,6 +1068,11 @@ void hostDeviceGone(Device* dev){
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);
     host.lightHistory.retired.clear();
+    for(auto& history:host.fogHistory){
+        for(auto& image:history.slot)hostFreeImage(dev,image);
+        for(auto& image:history.retired)hostFreeImage(dev,image);
+        history.retired.clear();
+    }
     for(auto* storage:{&host.froxels.prefix,&host.froxels.injected,&host.froxels.history})hostFreeStorage(dev,*storage);
     for(auto& storage:host.froxels.retired)hostFreeStorage(dev,storage);
     host.froxels.retired.clear();

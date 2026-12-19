@@ -51,6 +51,8 @@ const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,V
         add("world distance",lighting(nlvk::worldDistance()),VK_FORMAT_R32_SFLOAT);
         add("removal smooth",lighting(nlvk::removalSmooth()),fp16);
         add("temporal light",lighting(nlvk::temporalLight()),fp16);
+        add("fog temporal",lighting(nlvk::fogTemporal()),fp16);
+        add("fog temporal keep alpha",lighting(nlvk::fogTemporalKeepAlpha()),fp16);
         add("world composite",lighting(nlvk::worldComposite()),format,rgb);
     }else if(dev->startupCompleted<jobs.size()){
         std::lock_guard<std::mutex> guard(hostLock);

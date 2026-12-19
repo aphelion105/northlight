@@ -973,6 +973,16 @@ static void evidenceFamilies(){
     CHECK(!nlvk::lightHistoryAccepts(true,true,true,false,origin,origin,0));
     CHECK(!nlvk::lightHistoryAccepts(true,true,true,true,origin,origin,2));
     CHECK(nlvk::lightHistoryWeight(true)==.75f&&nlvk::lightHistoryWeight(false)==0.f);
+    // Fog temporal (fog step 8): accepted only for the consecutive frame, size, map, budget, no atlas and a previous distance.
+    CHECK(nlvk::fogHistoryAccepts(true,6,7,true,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(false,6,7,true,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,5,7,true,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,false,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,false,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,true,false,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,true,true,true,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,true,true,false,false));
+    CHECK(nlvk::fogHistoryWeight(true)==.85f&&nlvk::fogHistoryWeight(false)==0.f);
 }
 
 // Panel session rules: the Ctrl+Shift+F12 debug-view cycle (polled with or without the panel), when the panel exists, polled hotkeys.

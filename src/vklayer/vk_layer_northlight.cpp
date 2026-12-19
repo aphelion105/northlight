@@ -3030,7 +3030,7 @@ std::shared_ptr<const NorthlightRegionalFog::Field> fogTerrain(Device* dev,const
 }
 
 void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostTarget& volume,
-                           const float (*camera)[4],HostTexture depth){
+                           const float (*camera)[4],HostTexture depth,const HostTarget* source=nullptr){
     const HostTarget* scratch;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -3047,7 +3047,8 @@ void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const Hos
     filter.bytes=sizeof AtmosphereCompositeDepthBlur_frag_spv;
     filter.rows=rows;filter.rowCount=std::size(rows);
     filter.target=scratch;
-    filter.textures[1]=depth;filter.textures[4]={volume.view};
+    // `source`: the temporally accumulated fog the blur starts from (fog_history.inl); the blurred result lands in `volume`.
+    filter.textures[1]=depth;filter.textures[4]={(source?source:&volume)->view};
     if(!hostDraw(dev,cb,f,filter))return;
     rows[2][1]=0.f;
     rows[2][2]=2.f;
@@ -3068,10 +3069,18 @@ void fogShadowPlaceholders(const HostFrame& f,HostPass& pass){
 }
 
 #include "fog_froxels.inl"
+#include "fog_history.inl"
+
+// What the imported fog's temporal pass needs (fog_history.inl); only the imported call under fogParity passes it.
+struct FogTemporalInput {
+    const nlvk::FrameState* state;
+    const nlvk::AoSettings* settings;
+};
 
 // froxels: the imported-fog volume comes from the froxel atlas (fog_froxels.inl); null, or when it cannot, it is raymarched.
+// temporal: accumulate the raw volume over frames before the blur (fog_history.inl); not for the froxel atlas, which has its own history.
 bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const FogReceivers& receivers,const HostTarget& effect,
-                        const FroxelFog* froxels=nullptr){
+                        const FroxelFog* froxels=nullptr,const FogTemporalInput* temporal=nullptr){
     const auto& key=f.world.key;
     const HostTarget* volume;
     {
@@ -3085,7 +3094,9 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
     fogShadowPlaceholders(f,pass);
     const bool froxelVolume=froxels&&drawFroxelVolume(dev,cb,f,pass,*volume,*froxels,dev->skyTextures.worldPasses.load(std::memory_order_relaxed));
     if(!froxelVolume&&!hostDraw(dev,cb,f,pass))return false;
-    filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1]);
+    const HostTarget* accumulated=temporal?drawFogTemporal(dev,cb,f,FogHistoryKind::Imported,*temporal->state,*temporal->settings,
+                                                           *volume,froxelVolume):nullptr;
+    filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1],accumulated);
     pass.name="atmosphere composite";pass.code=AtmosphereComposite_frag_spv;pass.bytes=sizeof AtmosphereComposite_frag_spv;
     pass.target=nullptr;pass.textures[0]={scene->view};
     pass.textures[13]={};pass.textures[14]={};
@@ -3288,7 +3299,8 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
         froxels.allowHistory=nlvk::fogFroxelHistory(gpuBudgetLevel.load(std::memory_order_relaxed));
         froxels.mapName=state.map;
     }
-    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect,medium?&froxels:nullptr))return false;
+    const FogTemporalInput temporal{&state,&s};
+    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect,medium?&froxels:nullptr,medium?&temporal:nullptr))return false;
     ridgeApplied=rows[12][3]>0.f;
     if(field&&lampField)*lampField=terrain;
     recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);
@@ -3383,10 +3395,12 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         std::fill_n(rows[29],3,1.f);
     }else fogShadowPlaceholders(f,pass);
     if(!hostDraw(dev,cb,f,pass))return false;
+    // fogParity: accumulate the raw volume before the composite (no blur here); the composite reads the result and the volume's own alpha.
+    const HostTarget* accumulated=medium?drawFogTemporal(dev,cb,f,FogHistoryKind::Regional,state,s,*volume,false):nullptr;
     pass.textures[7]={};pass.textures[9]={};pass.textures[10]={};
     pass.name="regional fog composite";pass.code=RegionalFogComposite_frag_spv;pass.bytes=sizeof RegionalFogComposite_frag_spv;
     pass.target=nullptr;pass.textures[0]={scene->view};
-    receivers.bind(pass);pass.textures[4]={volume->view};pass.textures[5]={effect.view};pass.textures[13]={};
+    receivers.bind(pass);pass.textures[4]={(accumulated?accumulated:volume)->view};pass.textures[5]={effect.view};pass.textures[13]={};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,f,pass))return false;
     if(lampMedium)*lampMedium=NorthlightSpellFog::mediumFromRows(rows,rows[111][0],rows[59][3],air.fogStrength);
