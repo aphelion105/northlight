@@ -274,60 +274,63 @@
  240:           mul r7.z, r7.y, c13.x
  241:           mul r7.zw, r5, r7.z
  242:           add r7.zw, r2.xyxy, r7
- 243:           mul r8.xy, r0, r7.zwzw
- 244:           frc r8.zw, r8.xyxy
- 245:           add r8.xy, -r8.zwzw, r8
- 246:           add r8.xy, r8, c14.w
- 247:           mul r6.xy, r8, c0
- 248:           texldl r8, r6, s1
- 248:           add r8.x, r8.x, -c3.x
- 249:           mul_sat r8.x, r8.x, c3.y
- 250:           mul r8.y, r1.w, r8.x
- 251:           add r8.y, -r8.y, c0.w
- 252:           rcp r8.z, r8.y
- 253:           add r8.y, r8.y, c8.x
- 254:           cmp r8.y, r8.y, r8.z, c8.y
- 255:           mul r9.z, r0.w, r8.y
- 256:           mul r6.xy, r6, c9.y
- 257:           add r6.x, r6.x, -c7.w
- 258:           mul r6.x, r9.z, r6.x
- 259:           mul r9.x, r2.w, r6.x
- 260:           add r6.x, -r6.y, c7.w
- 261:           mul r6.x, r9.z, r6.x
- 262:           mul r9.y, r3.x, r6.x
- 263:           add r8.yzw, -r4.xxyz, r9.xxyz
- 264:           min r6.x, r7.w, r7.z
- 265:           add r7.zw, -r7, c7.w
- 266:           min r6.y, r7.w, r7.z
- 267:           min r7.z, r6.y, r6.x
- 268:           dp3 r6.x, r8.yzww, r8.yzww
- 269:           add r6.y, -r0.z, r6.x
- 270:           cmp r6.y, r6.y, c14.z, c14.y
- 271:           add r7.w, r8.x, c14.x
- 272:           cmp r9.xyz, -r8_abs.yzww, c14.z, c14.y
- 273:           dp3 r8.x, r9, r9
- 274:           cmp r6.y, -r8.x, c6.y, r6.y
- 275:           cmp r6.y, r7.w, c6.y, r6.y
- 276:           cmp r6.y, -r7.z, c6.y, r6.y
- 277:           if_ne r6.y, -r6.y
- 280:             dp3 r6.y, r1, r8.yzww
- 281:             max r7.z, r6.x, c13.y
- 282:             mul r6.x, r2.z, r7.z
- 283:             rsq r7.z, r7.z
- 284:             mul r6.y, r6.y, r7.z
- 285:             add_sat r6.y, r6.y, c13.z
- 286:             add_sat r6.x, -r6.x, c7.w
- 287:             mul r6.x, r6.x, r6.y
- 288:             add r7.x, r6.x, r7.x
- 289:           endif
- 290:         endrep
- 292:         mov r3.w, r7.x
- 293:         add r4.w, r4.w, c7.w
- 294:       endrep
- 296:       mul r0.x, r3.w, c1.z
- 297:       mul r0.x, r0.x, c13.w
- 298:       add_sat oC0.w, -r0.x, c7.w
- 299:     endif
+ 243:           min r8.x, r7.w, r7.z
+ 244:           add r8.yz, -r7.xzww, c7.w
+ 245:           min r9.x, r8.z, r8.y
+ 246:           min r10.x, r9.x, r8.x
+ 247:           if_lt -r10.x, c6.y
+ 250:           else
+ 251:             break_ne c7.w, -c7.w
+ 254:           endif
+ 255:           mul r7.zw, r0.xyxy, r7
+ 256:           frc r8.xy, r7.zwzw
+ 257:           add r7.zw, r7, -r8.xyxy
+ 258:           add r7.zw, r7, c14.w
+ 259:           mul r6.xy, r7.zwzw, c0
+ 260:           texldl r8, r6, s1
+ 260:           add r7.z, r8.x, -c3.x
+ 261:           mul_sat r7.z, r7.z, c3.y
+ 262:           mul r7.w, r1.w, r7.z
+ 263:           add r7.w, -r7.w, c0.w
+ 264:           rcp r8.x, r7.w
+ 265:           add r7.w, r7.w, c8.x
+ 266:           cmp r7.w, r7.w, r8.x, c8.y
+ 267:           mul r8.z, r0.w, r7.w
+ 268:           mul r6.xy, r6, c9.y
+ 269:           add r6.x, r6.x, -c7.w
+ 270:           mul r6.x, r8.z, r6.x
+ 271:           mul r8.x, r2.w, r6.x
+ 272:           add r6.x, -r6.y, c7.w
+ 273:           mul r6.x, r8.z, r6.x
+ 274:           mul r8.y, r3.x, r6.x
+ 275:           add r8.xyz, -r4, r8
+ 276:           dp3 r6.x, r8, r8
+ 277:           add r6.y, -r0.z, r6.x
+ 278:           cmp r6.y, r6.y, c14.z, c14.y
+ 279:           add r7.z, r7.z, c14.x
+ 280:           cmp r9.xyz, -r8_abs, c14.z, c14.y
+ 281:           dp3 r7.w, r9, r9
+ 282:           cmp r6.y, -r7.w, c6.y, r6.y
+ 283:           cmp r6.y, r7.z, c6.y, r6.y
+ 284:           if_ne r6.y, -r6.y
+ 287:             dp3 r6.y, r1, r8
+ 288:             max r7.z, r6.x, c13.y
+ 289:             mul r6.x, r2.z, r7.z
+ 290:             rsq r7.z, r7.z
+ 291:             mul r6.y, r6.y, r7.z
+ 292:             add_sat r6.y, r6.y, c13.z
+ 293:             add_sat r6.x, -r6.x, c7.w
+ 294:             mul r6.x, r6.x, r6.y
+ 295:             add r7.x, r6.x, r7.x
+ 296:           endif
+ 297:         endrep
+ 299:         mov r3.w, r7.x
+ 300:         add r4.w, r4.w, c7.w
+ 301:       endrep
+ 303:       mul r0.x, r3.w, c1.z
+ 304:       mul r0.x, r0.x, c13.w
+ 305:       add_sat oC0.w, -r0.x, c7.w
+ 306:     endif
 
-// approximately 319 instruction slots used (19 texture, 300 arithmetic)
+// approximately 326 instruction slots used (19 texture, 307 arithmetic)
  

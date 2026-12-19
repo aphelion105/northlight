@@ -30,9 +30,9 @@ bool ActorContact(float2 uv,float3 p,float3 n) {
         }
         if(q.z<=ImageAndClip.z)continue;
         float2 probe=q.xy*Lighting.xy/q.z*float2(.5,-.5)+.5;
-        if(min(min(probe.x,probe.y),min(1-probe.x,1-probe.y))<=0)continue;
+        if(!AOInside(probe))continue;
         [branch]if(ActorAt(probe)>254.5/255.){
-            float4 a=AOSample(probe);float3 delta=a.xyz-p;
+            float4 a=AOSampleInside(probe);float3 delta=a.xyz-p;
             if(a.w>0 && dot(delta,n)>0 && max(dot(delta,delta)-dot(delta,n)*dot(delta,n),0)<=.25*.25)return true;
         }
     }
@@ -92,25 +92,28 @@ float ActorGTAO(float2 uv) {
                 float sr=(step+1)*.2;
                 float2 offset=sign*direction*uvRadius*sr*sr;
                 float2 tapUV=uv+offset;
-                float4 q=AOSample(tapUV);float3 delta=q.xyz-p;
-                float id=rsqrt(max(dot(delta,delta),1e-12)),distance=1/id;
-                float weight=saturate((Options.y-distance)/(Options.y*.5))*q.w;
-                weight*=distance>.00001 && any(abs(offset)>.51*ImageAndClip.xy) && dot(n,delta)>.08*distance?1:0;
-                float h=lerp(low,dot(delta,view)*id,weight);
-                bool actor=false;
-                [branch]if(!protectedReceiver && weight>0)actor=ActorAt(tapUV)>254.5/255.;
-                if(actor){if(h>front){front=h;chosenUV=tapUV;chosenQ=q.xyz;chosenWeight=weight;}}
-                else {
+                [branch]if(!AOInside(tapUV))break;
+                [branch]if(any(abs(offset)>.51*ImageAndClip.xy)){
+                    float4 q=AOSampleInside(tapUV);float3 delta=q.xyz-p;
+                    float id=rsqrt(max(dot(delta,delta),1e-12)),distance=1/id;
+                    float weight=saturate((Options.y-distance)/(Options.y*.5))*q.w;
+                    weight*=distance>.00001 && dot(n,delta)>.08*distance?1:0;
+                    float h=lerp(low,dot(delta,view)*id,weight);
+                    bool actor=false;
+                    [branch]if(!protectedReceiver && weight>0)actor=ActorAt(tapUV)>254.5/255.;
+                    if(actor){if(h>front){front=h;chosenUV=tapUV;chosenQ=q.xyz;chosenWeight=weight;}}
+                    else {
 #if NORTHLIGHT_GTAO_ISOLATED_HORIZON
-                    float thinDistance=sqrt(dot(delta,delta)+3*delta.z*delta.z);
-                    float thinWeight=saturate((Options.y-thinDistance)/(Options.y*.5))*q.w;
-                    thinWeight*=distance>.00001 && any(abs(offset)>.51*ImageAndClip.xy) && dot(n,delta)>.08*distance?1:0;
-                    solidEnvironment=max(solidEnvironment,h);
-                    environmentCoverage+=h>low+.00001?1:0;
-                    environment=max(environment,lerp(low,dot(delta,view)*id,thinWeight));
+                        float thinDistance=sqrt(dot(delta,delta)+3*delta.z*delta.z);
+                        float thinWeight=saturate((Options.y-thinDistance)/(Options.y*.5))*q.w;
+                        thinWeight*=distance>.00001 && dot(n,delta)>.08*distance?1:0;
+                        solidEnvironment=max(solidEnvironment,h);
+                        environmentCoverage+=h>low+.00001?1:0;
+                        environment=max(environment,lerp(low,dot(delta,view)*id,thinWeight));
 #else
-                    environment=max(environment,h);
+                        environment=max(environment,h);
 #endif
+                    }
                 }
             }
 #if NORTHLIGHT_GTAO_ISOLATED_HORIZON
@@ -176,7 +179,8 @@ float ActorHBAO(float2 uv) {
     [loop]for(int directionIndex=0;directionIndex<8;++directionIndex){
         [loop]for(int step=0;step<4;++step){
             float2 tapUV=uv+direction*uvRadius*((step+1)*.2);
-            float4 q=AOSample(tapUV);float3 delta=q.xyz-p;
+            [branch]if(!AOInside(tapUV))break;
+            float4 q=AOSampleInside(tapUV);float3 delta=q.xyz-p;
             float d2=max(dot(delta,delta),1e-12);
             float id=rsqrt(d2);
             float weight=saturate(dot(n,delta)*id-.1)*saturate(1-d2/(Options.y*Options.y))*q.w;

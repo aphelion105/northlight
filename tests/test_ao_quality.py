@@ -33,6 +33,12 @@ def main():
             constants = dict(re.findall(r'\bdefi\s+(i\d+),\s*(\d+),', assembly))
             actual = [int(constants[register]) for register in re.findall(r'\brep\s+(i\d+)\b', assembly)]
             assert actual == trips, (method, quality, actual, trips)
+    # High reorders the complete progressive pattern for locality. Counts
+    # alone cannot catch a duplicated pair replacing a different direction.
+    source = (fp.SHADERS / 'effects.hlsl').read_text()
+    high = source.split('AssaoHighPattern[12] = {', 1)[1].split('};', 1)[0]
+    indices = [int(index) for index in re.findall(r'AssaoPattern\[(\d+)\]', high)]
+    assert sorted(indices) == list(range(12)), indices
     executables = {}
     for stand in ('ao_methods_gpu', 'gtao_grazing_gpu', 'ao_grid_gpu'):
         exe = output / (stand + '.exe')

@@ -221,6 +221,17 @@ def check_float32():
                 expected = (snap_texel(u, n)+.5)/n
                 assert abs(snapped-expected)*n < .02, (n, out, i, snapped*n, expected*n)
 
+                if out == n // 2:
+                    # ASSAO pairs use integer offsets from this same receiver.
+                    # Compare the original per-tap snap and viewport mask even
+                    # when the depth sampler will clamp the address at an edge.
+                    pixel = math.floor(f32(snapped * size)) + .5
+                    for offset in (-n//4, -2, -1, 0, 1, 2, n//4):
+                        tap = f32(snapped + f32(offset * inv))
+                        old = f32((math.floor(f32(tap * size)) + .5) * inv)
+                        new = f32((pixel + offset) * inv)
+                        assert old == new and (0 < tap < 1) == (0 < new < 1), (n, i, offset)
+
 
 def check_composite(dimensions):
     """Legacy Composite: its ambient tap (ambient texel centre + a quarter full-res texel) and the
