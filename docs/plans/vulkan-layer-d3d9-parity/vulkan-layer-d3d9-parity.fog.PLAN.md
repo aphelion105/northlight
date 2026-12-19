@@ -513,7 +513,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `build_vulkan_layer.py` builds with `NORTHLIGHT_VKLAYER_ALTERNATE` and `NORTHLIGHT_VKLAYER_SHAFTS`; the moon row map and primary-slot packing are in DECISIONS; `check_gates_off` stays golden; `--suite vklayer --strict` passes
   - *Satisfies* AC-1, AC-3, AC-5, AC-7
   - *Commit* `Shadow moon, regional and fog cloud shafts under fogParity`
-- [ ] **2.2 Drop conventional horizon haze under a valid imported profile** — step 5
+- [x] **2.2 Drop conventional horizon haze under a valid imported profile** — step 5
   - *Done when* `drawHorizonHaze` passes `fogOn = s.worldFog && !atmosphere.valid` only under `fogParity`; `check_gates_off` stays golden; `--suite vklayer --strict` passes
   - *Satisfies* AC-1, AC-5, AC-7
   - *Commit* `Match D3D9 horizon haze under imported fog`

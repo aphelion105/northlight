@@ -3366,7 +3366,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
 
 bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightWeatherEffects::Frame& climate,const FogReceivers& receivers,const HostTarget& effect,
-                     nlvk::SkyFrame& skyFrame,float underwaterScale){
+                     nlvk::SkyFrame& skyFrame,float underwaterScale,bool fogOn){
     const auto& p=state.projection;
     const auto& fog=state.fog;
     const float parameters[]={fog.x,fog.y,fog.power,1.f},rgb[]={fog.r,fog.g,fog.b};
@@ -3414,7 +3414,7 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         if(terrain)horizonSine=dev->horizonEdge.update(edge,uint32_t(now));
         dev->horizon.update(state.map,parameters,rgb,1.f,double(now)*.001);
         const NorthlightHorizonHaze::Settings settings{s.haze,s.hazeStart,s.hazeBand,unsigned(s.hazeTerrain)};
-        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,zoneScale,true,weight>0.f,sun,weight,liftColour,climate.hazeTauScale());
+        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,zoneScale,fogOn,weight>0.f,sun,weight,liftColour,climate.hazeTauScale());
         if(skyParity)NorthlightHorizonHaze::applyAppearance(haze,skyFrame.appearance);
     }
     if(skyParity){
@@ -3906,7 +3906,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f)){
+    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f,
+                                                                !s.fogParity||(s.worldFog&&!atmosphere.valid))){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");
