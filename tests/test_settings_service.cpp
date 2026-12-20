@@ -188,6 +188,18 @@ int main(int argc,char** argv){
     store.commit(before,after);assert(store.read()==after);fails([&]{store.commit(before,after);});
     auto docs=documents(after);Config active=configOf(docs,"");auto fields=schema(docs,docs,active,"");unsigned q=0,c=0;for(auto& f:fields){q+=f.file==0;c+=f.file==2;}
     assert(q==std::size(NorthlightQuality::Keys)+1&&c>=22*28);fails([&]{applyChanges(docs,fields,"Q\tQuality\tWeather\t2\n");});fails([&]{applyChanges(docs,fields,"Q\tQuality\t../path\t1\n");});
+#if defined(_WIN32) && defined(__i386__)
+    {const auto findMode=[](const std::vector<Field>& list)->Field{for(const auto& f:list)if(f.key=="EngineMode")return f;assert(false);return {};};
+     const auto m=findMode(fields);
+     assert(m.saved=="standard"&&m.active=="standard"&&m.apply==ApplyMode::Restart);
+     for(const char* setting:{"off","accelerated"}){
+         const auto next=applyChanges(docs,fields,m.id()+"\t"+setting+"\n");
+         const auto pending=findMode(schema(next,docs,active,""));
+         assert(pending.saved==setting&&pending.active=="standard");
+         assert(findMode(schema(next,next,configOf(next,""),"")).active==setting);
+     }
+     fails([&]{applyChanges(docs,fields,m.id()+"\tinvalid\n");});}
+#endif
     {const auto findStay=[](const std::vector<Field>& list)->Field{for(const auto& f:list)if(f.key=="NativeLightStay")return f;assert(false);return {};};
      const auto initial=findStay(fields);assert(initial.saved=="1"&&initial.active=="1"&&initial.factory=="1"&&initial.apply==ApplyMode::Restart);
      const auto disabled=applyChanges(docs,fields,initial.id()+"\t0\n");
@@ -321,7 +333,10 @@ int main(int argc,char** argv){
             assert(!f.available);
             return true;
         });
-        assert(regional>0&&snap->fields.size()==proxyFields.size()+4);
+        const auto engineMode=[](const Field& f){return f.key=="EngineMode";};
+        const auto proxyOnly=std::count_if(proxyFields.begin(),proxyFields.end(),engineMode);
+        assert(std::none_of(snap->fields.begin(),snap->fields.end(),engineMode));
+        assert(regional>0&&snap->fields.size()+proxyOnly==proxyFields.size()+4);
         std::set<std::string> ids;
         for(const auto& f:snap->fields)assert(ids.insert(f.id()).second);
         const auto grid=std::find_if(snap->fields.begin(),snap->fields.end(),[](const Field& f){return f.key=="ModelNormalSampleGrid";});
@@ -330,6 +345,7 @@ int main(int argc,char** argv){
         waitIdle("unsupported proxy-only save");
         assert(service.status().state==Status::State::Error&&!service.after(startup));
         for(const auto& expected:proxyFields){
+            if(engineMode(expected))continue;
             const auto found=std::find_if(snap->fields.begin(),snap->fields.end(),[&](const Field& f){
                 return expected.key=="Backend"?f.key=="NativeGraphicsApi":f.id()==expected.id();
             });
@@ -489,7 +505,7 @@ int main(int argc,char** argv){
         fails([&]{applyChanges(docs,fields,child.id()+"\t1.25\n");});
     }
     // HDR mode and grading both participate in live preview and Revert.
-    {unsigned hdrFields=0;for(const auto& f:fields)if(f.file==1&&f.section=="Renderer"&&f.key!="Backend"&&f.key.rfind("Native",0)!=0){++hdrFields;assert(f.available&&f.apply==ApplyMode::FrameBoundary);auto edited=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(edited,"").hdr.size()==NorthlightHdrSettingsContract::Count);}assert(hdrFields==NorthlightHdrSettingsContract::Count);
+    {unsigned hdrFields=0;for(const auto& f:fields)if(f.file==1&&f.section=="Renderer"&&(f.key=="ExperimentalHDR"||f.key.rfind("HDR",0)==0)){++hdrFields;assert(f.available&&f.apply==ApplyMode::FrameBoundary);auto edited=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(edited,"").hdr.size()==NorthlightHdrSettingsContract::Count);}assert(hdrFields==NorthlightHdrSettingsContract::Count);
      auto unavailable=fields;for(auto& f:unavailable)if(f.key=="HDRMaxNits")f.available=false;fails([&]{applyChanges(docs,unavailable,"R\tRenderer\tHDRMaxNits\t600\n");});
      Document hdrDoc("[Renderer]\nHDRContrast=1.35\nHDRExposure=-1.25\nHDRPaperWhite=240\n");auto g=configOf({Document(""),hdrDoc,Document(""),Document("")},"");assert(g.hdr[4]==1.35f&&g.hdr[5]==-1.25f&&g.hdr[1]==240);}
     // Wide bloom is opt-in, persisted globally while HDR is off, and live.

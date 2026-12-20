@@ -15,6 +15,11 @@
 #include "native_shadow_control_windows.h"
 #include "native_view_distance.h"
 #include "m2_draw_12340.h"
+#if defined(_WIN32) && defined(__i386__)
+#include "particle_head_mode.h"
+#include "particle_group_mode.h"
+#include "m2_light_mode.h"
+#endif
 #include "world_batch_12340.h"
 #include "replay_constants.h"
 
@@ -122,6 +127,7 @@ public:
         bool indexedRanges=false;
         bool quadUploads=false;
         MirrorGate* packetGate=nullptr;
+        const bool* groupModels=nullptr;
         void (*queryCaller)(std::uint64_t,void*,void*)=nullptr;
         // Direct replay: the ExtensionDevice (same real device and mirror as the Device) and the resolver of a Device-level object to the backend
         // object the Device would unwrap it to (null: not provably a pure unwrap). Both null / directReplay off: everything goes through the Device.
@@ -129,6 +135,7 @@ public:
         const CursorApi* cursorApi=nullptr;                             // null: the real Win32 calls
         bool filterRedundant=true;                                      // see redundant(); off: every Set is recorded
         DWORD (*readBackLock)()=nullptr;                                // NorthlightUpload::readBackLock in the DLL: READONLY, plus NOOVERWRITE on DXVK >= 3
+        bool (*allowSurfaceLock)(std::uint64_t)=nullptr;
         bool (*diagnostics)()=nullptr;                                  // NorthlightDiagnostics::enabled in the DLL
         bool (*idleProfiling)()=nullptr;                                // RenderProfile, latched before start
         const char* (*callerModule)(void* address)=nullptr;             // 0.3.204 (task 21): "module+0xoffset" of a TestCooperativeLevel caller's return address (Windows only); null = no caller line. 0.3.206 (task 31): also names a texture lock's caller in the TEXREADBACK lines
@@ -362,6 +369,16 @@ public:
     void observe(CmdTag<Cmd::Device_SetFVF>,DWORD f){if(recording)return;st.fvf.set(f);st.declKnown=false;st.declSet=false;}   // the Target builds an implicit declaration: a Get of it syncs
     void observe(CmdTag<Cmd::Device_SetVertexShader>,IDirect3DVertexShader9* s){if(recording)return;StreamState::bind(st.vs,ProxyBase::of(s));st.vsKnown=true;st.vsSet=true;}
     void observe(CmdTag<Cmd::Device_SetPixelShader>,IDirect3DPixelShader9* s){if(recording)return;StreamState::bind(st.ps,ProxyBase::of(s));st.psKnown=true;st.psSet=true;}
+    void queueVertexConstants(UINT reg,const float* data,UINT count,float* mirror){
+        if(packetFlags&&!recording&&!core.timing&&M2Batch::upload(streamQueue(),packetFlags,reg,data,count,mirror)){
+            ++joinedUploads;
+            return;
+        }
+        // A failed extension writes neither destination. Keep the mirror
+        // current even if the ordinary record path has to flush the queue.
+        if(mirror)NorthlightShaderRows::copy(mirror,data,count);
+        record_Device_SetVertexShaderConstantF(streamQueue(),reg,data,count);
+    }
     HRESULT recordVertexConstants(UINT reg,const float* data,UINT count){
         const UINT limit=caps.MaxVertexShaderConst;
         const bool validRange=reg<StreamState::FloatBank::kRegs&&count<=StreamState::FloatBank::kRegs-reg&&
@@ -383,10 +400,8 @@ public:
                     if(gap.count){
                         const unsigned tail=gap.first+gap.count;
                         if(core.timing)own(core.q.stats.vertexConstantBytesSaved,16ull*gap.count);
-                        std::memcpy(st.vsF.at(reg),data,16*gap.first);
-                        std::memcpy(st.vsF.at(reg+tail),data+4*tail,16*(count-tail));
-                        record_Device_SetVertexShaderConstantF(streamQueue(),reg,data,gap.first);
-                        record_Device_SetVertexShaderConstantF(streamQueue(),reg+tail,data+4*tail,count-tail);
+                        queueVertexConstants(reg,data,gap.first,st.vsF.at(reg));
+                        queueVertexConstants(reg+tail,data+4*tail,count-tail,st.vsF.at(reg+tail));
                         return D3D_OK;
                     }
                 }
@@ -395,9 +410,12 @@ public:
                 filtered();return D3D_OK;
             }
         }
-        if(validRange)constF(st.vsF,reg,data,count);
-        else if(!recording&&data&&count)st.vsF.forget();
-        record_Device_SetVertexShaderConstantF(streamQueue(),reg,data,count);
+        float* mirror=nullptr;
+        if(!recording&&data&&count){
+            if(validRange){mirror=st.vsF.at(reg);st.vsF.setKnown(reg,count);}
+            else st.vsF.forget();
+        }
+        queueVertexConstants(reg,data,count,mirror);
         return D3D_OK;
     }
     void observe(CmdTag<Cmd::Device_SetPixelShaderConstantF>,UINT r,const float* d,UINT n){constF(st.psF,r,d,n);}
@@ -413,6 +431,17 @@ public:
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT primitives) override {
         [[maybe_unused]] auto timing=callScope((std::uint16_t)Cmd::Device_DrawIndexedPrimitive);
         onDraw(primitives);
+        if(batchActive&&!recording&&!core.timing&&type==D3DPT_TRIANGLELIST&&NorthlightM2Draw::drawBatch(__builtin_frame_address(0))){
+            const auto& alpha=st.rs[D3DRS_ALPHATESTENABLE];
+            const auto& blend=st.rs[D3DRS_ALPHABLENDENABLE];
+            const auto& depth=st.rs[D3DRS_ZWRITEENABLE];
+            const bool writer=alpha.known&&blend.known&&!blend.v&&depth.known&&depth.v;
+            packetFlags=kFlagM2Run;
+            if(writer&&alpha.v)packetFlags|=kFlagBatchAlpha;
+            ++batchDraws;
+            if(M2Batch::record(streamQueue(),{type,base,minimum,vertices,start,primitives},packetFlags))++joinedDraws;
+            return D3D_OK;
+        }
         NorthlightM2Draw::Section section;
         const NorthlightM2Draw::Section* matched=nullptr;
         NorthlightAdtBounds::Evidence terrain;
@@ -587,6 +616,40 @@ public:
     HRESULT STDMETHODCALLTYPE Present(const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty) override{return presentCommon(nullptr,src,dst,window,dirty,0);}
     HRESULT presentCommon(StreamSwapChain* swap,const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty,DWORD flags){
         Queue& q=streamQueue();
+        const auto presentNumber=core.frameNo+1;
+#if defined(_WIN32) && defined(__i386__)
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        if(core.geometry==NorthlightGeometry::Mode::Rotate||core.geometry==NorthlightGeometry::Mode::Audit){
+            const auto elapsed=frameEnd?nowNs()-frameEnd:0;
+            const auto waits=get(q.stats.syncNs)+get(q.stats.backpressureNs)-waitsAtFrameEnd;
+            NorthlightGeometry::present(core.geometry,presentNumber,true,callerLog,elapsed,waits);
+        }
+#endif
+        if(NorthlightParticleGroups::measuring()){
+            const auto elapsed=frameEnd?nowNs()-frameEnd:0;
+            const auto waits=get(q.stats.syncNs)+get(q.stats.backpressureNs)-waitsAtFrameEnd;
+            LARGE_INTEGER hz;
+            QueryPerformanceFrequency(&hz);
+            NorthlightParticleGroups::present(presentNumber,callerLog,elapsed,waits,hz.QuadPart);
+        }else if(NorthlightParticleHeads::mode==NorthlightParticleHeads::Mode::Rotate){
+            const auto elapsed=frameEnd?nowNs()-frameEnd:0;
+            const auto waits=get(q.stats.syncNs)+get(q.stats.backpressureNs)-waitsAtFrameEnd;
+            NorthlightParticleHeads::present(presentNumber,callerLog,elapsed,waits);
+        }else if(NorthlightM2LightMode::mode==NorthlightM2LightMode::Mode::Rotate){
+            const auto elapsed=frameEnd?nowNs()-frameEnd:0;
+            const auto waits=get(q.stats.syncNs)+get(q.stats.backpressureNs)-waitsAtFrameEnd;
+            LARGE_INTEGER hz;
+            QueryPerformanceFrequency(&hz);
+            NorthlightM2LightMode::present(presentNumber,callerLog,elapsed,waits,hz.QuadPart);
+        }
+#endif
+        if(callerLog&&(rotateBatches?presentNumber%16==8:batchActive&&presentNumber%120==0)){
+            char msg[196];
+            std::snprintf(msg,sizeof msg,"DRAW_BATCH frame=%llu mode=%u ordinary=%u packets=%u joined=%u uploads=%u",
+                (unsigned long long)presentNumber,unsigned(batchActive),batchDraws,batchDraws-joinedDraws,joinedDraws,joinedUploads);
+            callerLog(msg);
+        }
+        batchDraws=joinedDraws=joinedUploads=packetFlags=0;
         const bool timingWas=core.timing;
         core.timing=replayer.diagnostics&&replayer.diagnostics();   // 0.3.204 (task 21): the split timers follow Diagnostics, asked once per frame on the game thread
         if(core.timing!=timingWas)core.clearQueryWait();
@@ -669,6 +732,7 @@ public:
         if(core.timing){const std::uint64_t e=frameEnd-nowAtPresent,w=gameWaitsNs(q.stats)-waits0;own(q.stats.presentBookNs,e>w?e-w:0);}   // 0.3.204 (task 21): Present bookkeeping, waits excluded (no extra clock reads)
         waitsAtFrameEnd=get(q.stats.syncNs)+get(q.stats.backpressureNs);
         ++core.frameNo;
+        if(rotateBatches)batchActive=((core.frameNo+1)&16)!=0;
         // Section provenance is sampled for the diagnostic report. A same-draw
         // constant handoff is independently certified by the device mirror.
         nativeM2Requested=core.timing&&callerLog&&core.frameNo%127==0&&NorthlightM2Draw::verifiedClient&&NorthlightM2Draw::requested.load(std::memory_order_relaxed);
@@ -972,6 +1036,7 @@ private:
     StreamDevice(IDirect3DDevice9* target,IDirect3D9* par,const D3DPRESENT_PARAMETERS* p,Options opt)
         :coreOwner(new StreamCore(opt.budget)),core(*coreOwner),replayer(core,SnapshotPool::capFor(clampFramesAhead(opt.framesAhead))),parent(par),framesAhead_(clampFramesAhead(opt.framesAhead)),capture(opt.capture),snapshotCompleted(opt.snapshotCompleted),snapshotSink(opt.snapshotSink),snapshotObserved(opt.snapshotObserved){
         core.target=target;core.game=this;core.framesAhead=framesAhead_;core.logLine=nullptr;core.callerModule=opt.callerModule;core.queryCaller=opt.queryCaller;core.occlusionLocal=opt.occlusionLocal;callerLog=opt.log;callerDiag=opt.diagnostics;core.readBackLock=opt.readBackLock;st.core=&core;
+        core.allowSurfaceLock=opt.allowSurfaceLock;
         if(opt.cursorApi)cursor=*opt.cursorApi;
 #ifdef NORTHLIGHT_WATER
         captureWaterFrame = std::move(opt.captureWater);
@@ -993,8 +1058,20 @@ private:
         replayer.indexedPairAllowed=opt.indexedPairAllowed;
         replayer.particlePair=std::move(opt.particlePair);
         replayer.indexedRanges=opt.indexedRanges;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_PROFILE_BUILD)
+        if(NorthlightM2Draw::verifiedClient&&replayer.indexedPair&&opt.indexedPairAllowed&&!replayer.particlePair){
+            const auto* mode=std::getenv("NORTHLIGHT_M2_DRAW_BATCH");
+            batchActive=mode&&!std::strcmp(mode,"1");
+            rotateBatches=mode&&!std::strcmp(mode,"rotate");
+        }
+#endif
+#if defined(NORTHLIGHT_GEOMETRY_HANDOFF) && defined(_WIN32) && defined(__i386__)
+        if(NorthlightM2Draw::verifiedClient&&opt.directReplay&&!opt.creatorLifecycle)
+            core.geometry=NorthlightGeometry::parse(std::getenv("NORTHLIGHT_GEOMETRY_HANDOFF"));
+#endif
         replayer.quadUploads=opt.quadUploads;
         replayer.packetGate=opt.packetGate;
+        replayer.groupModels=opt.groupModels;
         if(kDirectReplay&&opt.directReplay&&opt.extension&&opt.rawOf){core.ext=opt.extension;auto f=opt.rawOf;core.reg.rawOf=[f](IUnknown* e,Kind k){return f(e,unsigned(k));};}
         if(p)pp=*p;
         sc0=new StreamSwapChain(&core);sc0->baseline=1;sc0->pp=pp;
@@ -1049,6 +1126,9 @@ private:
         delete this;
         if(p)p->Release();
     }
+    bool batchActive=false,rotateBatches=false;
+    unsigned batchDraws=0,joinedDraws=0,joinedUploads=0;
+    std::uint16_t packetFlags=0;
     NorthlightM2Draw::ProducerStats m2Sections;
     NorthlightM2Draw::GroupedStats m2Grouped;
     NorthlightWorldBatch12340::Stats worldBatches;
@@ -1112,7 +1192,7 @@ private:
         default:break;
         }
     }
-    void constF(StreamState::FloatBank& b,UINT r,const float* d,UINT n){if(recording||!d||r>=StreamState::FloatBank::kRegs)return;if(n>StreamState::FloatBank::kRegs-r)n=StreamState::FloatBank::kRegs-r;std::memcpy(b.at(r),d,std::size_t(n)*16);b.setKnown(r,n);}   // 0.3.204 (task 21): one copy and word-wise bits (a range past the end is clamped, as before)
+    void constF(StreamState::FloatBank& b,UINT r,const float* d,UINT n){if(recording||!d||r>=StreamState::FloatBank::kRegs)return;if(n>StreamState::FloatBank::kRegs-r)n=StreamState::FloatBank::kRegs-r;NorthlightShaderRows::copy(b.at(r),d,n);b.setKnown(r,n);}   // 0.3.204 (task 21): one copy and word-wise bits (a range past the end is clamped, as before)
     void constI(StreamState::VsI* regs,UINT r,const int* d,UINT n){if(recording||!d)return;for(UINT i=0;i<n&&r+i<16;++i){regs[r+i].known=true;std::memcpy(regs[r+i].v,d+4*i,16);}}
     void constB(Slot<BOOL>* regs,UINT r,const WINBOOL* d,UINT n){if(recording||!d)return;for(UINT i=0;i<n&&r+i<16;++i)regs[r+i].set(d[i]);}
     bool getF(const StreamState::FloatBank& b,UINT r,float* d,UINT n,HRESULT& hr){

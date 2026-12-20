@@ -1,4 +1,5 @@
 #pragma once
+#include "material_byte_ops.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -92,17 +93,14 @@ template<Format F> __attribute__((noinline)) inline void decode16(const std::uin
         for(;x<width;++x){std::uint16_t p;std::memcpy(&p,bytes+size_t(y)*pitch+x*2,2);const auto c=F==Format::RGB565?rgb565(p):F==Format::ARGB4444?argb4444(p):argb1555(p,F==Format::ARGB1555);std::memcpy(rgba+(size_t(y)*width+x)*4,c.data(),4);}
     }
 }
-template<Format F> __attribute__((noinline)) inline void decodeWide(const std::uint8_t* bytes,unsigned width,unsigned height,std::size_t pitch,std::uint8_t* rgba){
-    if(pitch==size_t(width)*4){width*=height;height=1;}
-    const auto keep=_mm_set1_epi32(F==Format::BGRA8?int(0xff00ff00u):0x0000ff00),red=_mm_set1_epi32(0x00ff0000),blue=_mm_set1_epi32(0x000000ff),alpha=_mm_set1_epi32(int(0xff000000u));
-    for(unsigned y=0;y<height;++y){unsigned x=0;
-        for(;width-x>=4;x+=4){const auto pixels=_mm_loadu_si128(reinterpret_cast<const __m128i*>(bytes+size_t(y)*pitch+x*4));
-            auto converted=_mm_or_si128(_mm_and_si128(pixels,keep),_mm_or_si128(_mm_srli_epi32(_mm_and_si128(pixels,red),16),_mm_slli_epi32(_mm_and_si128(pixels,blue),16)));
-            if constexpr(F==Format::BGRX8)converted=_mm_or_si128(converted,alpha);
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(rgba+(size_t(y)*width+x)*4),converted);}
-        for(;x<width;++x){const auto* src=bytes+size_t(y)*pitch+x*4;auto* dst=rgba+(size_t(y)*width+x)*4;dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=F==Format::BGRA8?src[3]:255;}}
-}
 #endif
+template<bool Opaque>
+inline void decodeWide(const std::uint8_t* src,unsigned width,unsigned height,std::size_t pitch,std::uint8_t* dst){
+    const std::size_t row=std::size_t(width)*4;
+    if(pitch==row)return NorthlightMaterialBytes::swapRedBlue<Opaque>(src,dst,row*height);
+    for(unsigned y=0;y<height;++y)
+        NorthlightMaterialBytes::swapRedBlue<Opaque>(src+y*pitch,dst+y*row,row);
+}
 inline bool decode(const void* source,std::size_t sourceBytes,unsigned width,unsigned height,std::size_t pitch,Format format,std::vector<std::uint8_t>& output){
     if(!readable(source,sourceBytes,width,height,pitch,format)){output.clear();return false;}
     std::vector<std::uint8_t> rgba;
@@ -113,8 +111,12 @@ inline bool decode(const void* source,std::size_t sourceBytes,unsigned width,uns
     if(!alias)rgba.swap(output);
     output.clear();rgba.resize(std::size_t(width)*height*4);
     auto* bytes=static_cast<const std::uint8_t*>(source);
+    if(format==Format::BGRA8||format==Format::BGRX8){
+        if(format==Format::BGRA8)decodeWide<false>(bytes,width,height,pitch,rgba.data());
+        else decodeWide<true>(bytes,width,height,pitch,rgba.data());
+        output=std::move(rgba);return true;
+    }
 #if defined(__SSE2__)
-    if(width>=4&&(format==Format::BGRA8||format==Format::BGRX8)){if(format==Format::BGRA8)decodeWide<Format::BGRA8>(bytes,width,height,pitch,rgba.data());else decodeWide<Format::BGRX8>(bytes,width,height,pitch,rgba.data());output=std::move(rgba);return true;}
     if(width>=8&&!compressed(format)){
         switch(format){case Format::RGB565:decode16<Format::RGB565>(bytes,width,height,pitch,rgba.data());break;case Format::ARGB4444:decode16<Format::ARGB4444>(bytes,width,height,pitch,rgba.data());break;case Format::ARGB1555:decode16<Format::ARGB1555>(bytes,width,height,pitch,rgba.data());break;default:decode16<Format::XRGB1555>(bytes,width,height,pitch,rgba.data());break;}
         output=std::move(rgba);return true;
@@ -122,10 +124,11 @@ inline bool decode(const void* source,std::size_t sourceBytes,unsigned width,uns
 #endif
     if(!compressed(format)){
         auto decodeColor=[&](auto tag){constexpr Format f=decltype(tag)::value;for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){auto* dst=rgba.data()+(y*width+x)*4;
-            if constexpr(f!=Format::BGRA8&&f!=Format::BGRX8){std::uint16_t v;std::memcpy(&v,bytes+y*pitch+x*2,2);
-                auto c=f==Format::RGB565?rgb565(v):f==Format::ARGB4444?argb4444(v):argb1555(v,f==Format::ARGB1555);std::memcpy(dst,c.data(),4);}
-            else{auto* src=bytes+y*pitch+x*4;dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=f==Format::BGRA8?src[3]:255;}}};
-        switch(format){case Format::BGRA8:decodeColor(std::integral_constant<Format,Format::BGRA8>{});break;case Format::BGRX8:decodeColor(std::integral_constant<Format,Format::BGRX8>{});break;
+            std::uint16_t v;std::memcpy(&v,bytes+y*pitch+x*2,2);
+            const auto c=f==Format::RGB565?rgb565(v):f==Format::ARGB4444?argb4444(v):argb1555(v,f==Format::ARGB1555);
+            std::memcpy(dst,c.data(),4);
+        }};
+        switch(format){
         case Format::RGB565:decodeColor(std::integral_constant<Format,Format::RGB565>{});break;case Format::ARGB4444:decodeColor(std::integral_constant<Format,Format::ARGB4444>{});break;
         case Format::ARGB1555:decodeColor(std::integral_constant<Format,Format::ARGB1555>{});break;default:decodeColor(std::integral_constant<Format,Format::XRGB1555>{});break;}
     }else{auto write=[&](unsigned x,unsigned y,const std::array<std::uint8_t,4>& value){std::memcpy(rgba.data()+(size_t(y)*width+x)*4,value.data(),4);};

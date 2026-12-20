@@ -26,6 +26,11 @@ class Stop:
     weather: str
     intensity: float
     targets: tuple[str, ...]
+    crowded: bool = True
+
+    @property
+    def actor_count(self):
+        return COUNT if self.crowded else 0
 
 
 STOPS = (
@@ -34,13 +39,15 @@ STOPS = (
     Stop('ratchet-rain', fixture.HARBOUR, 16 * 60, 'rain', 1,
          ('GI', 'shadows', 'fog', 'rain', 'rain lens', 'water', 'reflections', 'spell fog')),
     Stop('ratchet-dive', fixture.SUBMERGED, 16 * 60, 'rain', .85,
-         ('underwater', 'water absorption', 'fog')),
+         ('GI', 'shadows', 'underwater', 'water absorption', 'fog')),
     Stop('felwood-haze', fixture.FELWOOD, 5 * 60 + 30, 'clear', 0,
          ('GI', 'shadows', 'fog', 'regional fog', 'water', 'materials')),
     Stop('elwynn-dawn', fixture.CANOPY, 6 * 60 + 30, 'clear', 0,
          ('GI', 'shadows', 'fog', 'fog shafts', 'canopy', 'fog clouds', 'grass')),
     Stop('stormwind-night', fixture.STORMWIND, DARK, 'rain', .75,
          ('GI', 'shadows', 'fog', 'lamps', 'point shadows', 'moon', 'rain lens', 'name mask')),
+    Stop('stormwind-throne', fixture.THRONE, 12 * 60, 'clear', 0,
+         ('GI', 'shadows', 'lamps', 'point shadows', 'AO'), crowded=False),
     Stop('searing-gorge-dust', fixture.MAGMA, 14 * 60, 'sand', 1,
          ('GI', 'shadows', 'fog', 'sand lens', 'magma', 'materials')),
     Stop('valgarde-storm', fixture.VALGARDE, 18 * 60, 'rain', 1,
@@ -193,6 +200,8 @@ def load_catalog(path):
 
 
 def crowd(stop, visit, assets):
+    if not stop.crowded:
+        return {}
     x, y, z, heading = fixture.spawn_for(stop.scene)
     surface = fixture.scene_roster(stop.scene) if stop.scene in (fixture.RATCHET_PAN, fixture.VALGARDE) else None
     levels = [pos[2] for _, pos, _, _ in surface.values()] if surface else None
@@ -339,15 +348,15 @@ def phase_markers(events, laps, assets, *, partial=False):
     result = []
     for visit, stop in enumerate(visits):
         expected = sha256(b''.join(packets(crowd(stop, visit, assets)))).hexdigest()
-        if events.count(f'STRESS_CROWD visit={visit} count={COUNT} sha256={expected}') != 1:
-            raise ValueError(f'Checkpoint {stop.name} did not receive the expected {COUNT}-actor roster')
+        if events.count(f'STRESS_CROWD visit={visit} count={stop.actor_count} sha256={expected}') != 1:
+            raise ValueError(f'Checkpoint {stop.name} did not receive the expected {stop.actor_count}-actor roster')
         phases = {phase: (int(ns), int(win)) for row, phase, ns, win in rows if int(row) == visit}
         if (phases['left'][0] - phases['ready'][0] < 1_000_000_000 or
                 phases['right'][0] - phases['left'][0] < 3_900_000_000 or
                 phases['depart'][0] - phases['right'][0] < 3_900_000_000):
             raise ValueError(f'Checkpoint {stop.name} did not complete its two camera sweeps')
         named = [int(line.rsplit('=', 1)[1]) for line in events if line.startswith(f'STRESS_NAMES visit={visit} count=')]
-        if len(named) != 1 or not 0 <= named[0] <= COUNT:
+        if len(named) != 1 or not 0 <= named[0] <= stop.actor_count:
             raise ValueError(f'Checkpoint {stop.name} is missing the client NPC query count')
         result.append((stop, phases, expected, named[0]))
     return result
@@ -466,6 +475,25 @@ def active_intervals(samples, key):
             'longest_sampled_loss_ms': max(losses, default=0), 'absent_at_end': loss is not None}
 
 
+def unlit_shadow(row):
+    return (row.get('shadowGeometry') == '1' and row.get('shadowOwner') == '1'
+            and row.get('shadowLight') == '0')
+
+
+def sustained_absence(samples, key):
+    """Measure consecutive negative witnesses, ignoring gaps to a positive sample."""
+    first = None
+    longest = 0
+    for ns, row in samples:
+        if int(row[key]) > 0 or (key == 'shadows' and unlit_shadow(row)):
+            first = None
+        else:
+            if first is None:
+                first = ns
+            longest = max(longest, ns - first)
+    return milliseconds(longest)
+
+
 def water_diagnostics(lines):
     """Keep host failures separate from the renderer's water mask witness."""
     unavailable = set()
@@ -488,7 +516,8 @@ def water_diagnostics(lines):
     return result
 
 
-def report(lines, markers, *, foreground, max_frame=None, require_recovery=False, partial=False, common_witnesses=False):
+def report(lines, markers, *, foreground, max_frame=None, require_recovery=False, partial=False,
+           common_witnesses=False, check_water=False):
     begin = markers[0][1]['ready'][0]
     end = markers[-1][1]['depart'][0]
     raw = present_rows(lines, begin, end, foreground, partial=partial)
@@ -557,15 +586,21 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
         effects = {label: active_intervals(samples, key) for label, key in effect_keys}
         for effect in effects.values():
             if 'first_ns' in effect:
-                effect['first_after_arrival_ms'] = milliseconds(effect.pop('first_ns') - start)
+                first = effect.pop('first_ns')
+                effect['first_after_arrival_ms'] = milliseconds(first - start)
+                effect['first_after_world_ms'] = milliseconds(first - samples[0][0])
         tail_ms = milliseconds(finish-samples[-1][0]) if samples else None
-        latest = samples[-1][1] if samples else {}
-        shadows_unlit = (tail_ms is not None and tail_ms <= 1500 and latest.get('shadowGeometry') == '1'
-                         and latest.get('shadowOwner') == '1' and latest.get('shadowLight') == '0')
+        ready_at = marks['ready'][0]
+        playing_samples = [(ns, row) for ns, row in samples if ns >= ready_at]
+        shadows_unlit = tail_ms is not None and tail_ms <= 1500 and unlit_shadow(samples[-1][1])
         if shadows_unlit:
             effects['shadows']['unlit_at_departure'] = True
-        for label in ('GI', 'shadows'):
+        for label, key in (('GI', 'gi'), ('shadows', 'shadows')):
             effect = effects[label]
+            absence = sustained_absence(playing_samples, key) if playing_samples else None
+            effect['longest_gameplay_absence_ms'] = absence
+            if label in stop.targets and absence is not None and absence > 1000:
+                recovery_issues.append(f'Visit {visit} {stop.name}: {label} absent for {absence:g} ms during gameplay')
             if label == 'shadows' and shadows_unlit:
                 continue
             if label in stop.targets and (effect['state'] != 'observed' or effect['absent_at_end'] or tail_ms > 1500):
@@ -585,8 +620,6 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
                 failures.append(f'{stop.name}: no Present intervals in {phase}')
             elif max_frame is not None and phases[phase]['worst_ms'] > max_frame:
                 failures.append(f'{stop.name}: {phase} exceeded {max_frame:g} ms')
-        ready_at = marks['ready'][0]
-        playing_samples = [(ns, row) for ns, row in samples if ns >= ready_at]
         ready = [row for _, row in playing_samples]
         gameplay_effects = {}
         if ready:
@@ -602,10 +635,21 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
             counts = [int(row[field]) for row in ready if field in row]
             if len(counts) >= 2 and len(counts) == len(ready) and all(a <= b for a, b in zip(counts, counts[1:])):
                 replay[name] = counts[-1] - counts[0]
+        # A composite can still be active after losing individual casters.
+        # A denied growth alone can be recovered by reusing existing buffers.
+        if replay.get('dropped_packets', 0):
+            recovery_issues.append(f"Visit {visit} {stop.name}: dropped {replay['dropped_packets']} shadow replay packets during gameplay")
         water = [row['tideglass'] for row in ready if 'tideglass' in row]
         coverage = {'world_samples': len(ready), 'water_samples': len(water)}
         if water:
             coverage.update({key: sum(row.get(key, 0) for row in water) for key in set().union(*water)})
+        if check_water and stop.scene in (fixture.HARBOUR, fixture.SUBMERGED):
+            # The mask and the final post-process can both succeed while
+            # pressure has suspended the water host for the whole visit.
+            draw = 'underwater' if stop.scene == fixture.SUBMERGED else 'shaded'
+            if not any(row.get('drawStatus') and row.get(draw) for row in water):
+                label = 'underwater draw' if draw == 'underwater' else 'shaded water draw'
+                recovery_issues.append(f'Visit {visit} {stop.name}: no confirmed {label} during gameplay')
         lens = [row['lens'] for row in ready if 'lens' in row]
         lens_counts = {'world_samples': len(ready), 'lens_samples': len(lens)}
         if lens:
@@ -616,7 +660,7 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
                        'gameplay_tideglass': coverage,
                        'gameplay_weather_lens': lens_counts,
                        'weather': stop.weather, 'intensity': stop.intensity, 'intended_effects': stop.targets,
-                       'roster_sha256': roster_hash, 'actors': COUNT, 'client_npc_queries': named,
+                       'roster_sha256': roster_hash, 'actors': stop.actor_count, 'client_npc_queries': named,
                        'scene_samples': len(samples), 'last_scene_witness_before_departure_ms': tail_ms,
                        'transfer_ms': milliseconds(start - prior) if prior is not None else None,
                        'sampled_effects': effects, 'phases': phases, 'gameplay': frame_stats(playing),

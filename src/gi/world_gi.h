@@ -357,8 +357,11 @@ private:
         return (scene_.vertices[t.v0].position+scene_.vertices[t.v1].position+scene_.vertices[t.v2].position)/3.f;
     }
     BuildBox bounds(uint32_t start, uint32_t count,const TriangleBox* cached) const;
-    uint32_t sahSplit(uint32_t start, uint32_t count, const BuildBox& box, BuildBox (&child)[2],const TriangleBox* cached);
-    uint32_t makeSah(uint32_t start, uint32_t count, const BuildBox& box,const TriangleBox* cached);
+    struct SahBatch;
+    static Pair branch(const BuildBox (&child)[2],uint32_t left,uint32_t right);
+    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth);
+    template<class Output> uint32_t makeSah(uint32_t start,uint32_t count,const BuildBox&,const TriangleBox*,uint32_t depth,Output&);
+    bool parallelSah(const BuildBox&,const TriangleBox*,const AllocationAdmission&);
     uint32_t makeNode(uint32_t start, uint32_t count);
     uint32_t makePair(uint32_t start, uint32_t count, Vec3& low, Vec3& high);
 };

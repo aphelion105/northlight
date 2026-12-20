@@ -247,7 +247,7 @@
     "src/world/owned_world_region.h": "af599c53f7cb846b541dd374c64d8d950b29c43a3ac7b7c2b885cab7e933a49c",
     "src/world/owned_world_streaming.h": "5b55c2fae127671ed9cdf691af45cfd122dface92a5765202450aa8719dbc7af",
     "src/world/water_surface.h": "1bd8dc6e2002d6677ca594667b35967e7e16539c99d817cdd3ce8e8bb148d7ce",
-    "src/world/world_adt.cpp": "76a309e186d424bde2b9a69db2d9a4a8cc68ea257a8af763765bc9a25d8cdaa7",
+    "src/world/world_adt.cpp": "79bc61f4d9e4a01c0ad79226b53362feaefba6945e96fa0606dd200775bc1f25",
     "src/world/world_adt.h": "966f36442c97eff8a02a6345c0a43fc9b81f6f6a73f408fee0685445e54b5cde",
     "src/world/world_archive.cpp": "138b3f1feab89d91fc067d9c6c86cd895a63b29e9f328cfe6146dcdde959044d",
     "src/world/world_archive.h": "5b0cac6138ddbcf407de7f01e820ad4fb7a3318efa0accd8a0fcf689f9afc055",
@@ -295,7 +295,8 @@
     "Filter rain packets in groups of four on Win32 while preserving landing order, per-drop age and map extent.",
     "Classify missing textures during streaming with the existing material checks. Keep terrain mandatory and reject the entire optional model or building when its material is unavailable.",
     "Fade premultiplied mirror coverage over the full reflected path so distant fog cannot leave a silhouette against the sky.",
-    "Use the native fog exponent at rasterized liquid depth, including water lamp highlights."
+    "Use the native fog exponent at rasterized liquid depth, including water lamp highlights.",
+    "Read patched ADT cells with a stale MCSH flag only when both the shadow offset and size are zero."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {

@@ -76,7 +76,14 @@ int main(){
             const float fx=(px-field.originX)/NorthlightRegionalFog::Spacing,fy=(py-field.originY)/NorthlightRegionalFog::Spacing;
             const bool inside=fx>=0&&fx<=NorthlightRegionalFog::N-1&&fy>=0&&fy<=NorthlightRegionalFog::N-1;
             const float coverage=inside?fs.coverage:1.f;
-            if(coverage>0)expected+=NorthlightForever::sigma(imported,t,pz,fs.coverage>0?fs.ground:ground)*coverage*(bb-aa);
+            // foreverCoverage masks each layer before the shader sums density.
+            const float floor=inside&&fs.coverage>0?fs.ground:ground;
+            float density=0;
+            for(const auto& layer:imported.layer){
+                const float weight=1.f+(coverage-1.f)*layer.flag[1];
+                density+=NorthlightForever::sigma(layer,t,pz,floor)*weight;
+            }
+            expected+=density*(bb-aa);
         }
         const float actual=importedOpticalDepth(field,imported,eye,to,reach);
         assert(!std::memcmp(&expected,&actual,sizeof actual));
@@ -88,4 +95,6 @@ int main(){
     assert(importedOpticalDepth(field,imported,outsideEye,outsideEnd,20)>0);
     field.texels.fill({});
     assert(importedOpticalDepth(field,imported,roomEye,roomEnd,20)==0);
+    imported.layer[0].flag[1]=0;
+    assert(importedOpticalDepth(field,imported,roomEye,roomEnd,20)>0);
 }

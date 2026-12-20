@@ -33,6 +33,45 @@ static void placedLampCameraTurn(){
     for(auto& p:moved[0])p.x=x+.01f;
     assert(!matching(shell,moved,true).at(0));
 }
+static void sharedLampOwnership(){
+    using namespace NorthlightPointShadow;
+    using Part=std::pair<size_t,size_t>;
+    EmitterIndex<Part> placements;
+    placements.add(42,{7,2});placements.add(0,{7,1});placements.add(99,{7,3});
+    placements.add(42,{6,2});placements.add(42,{7,4});placements.seal();
+    const auto lamp=placements.find(42);
+    assert(lamp.contains({6,2})&&lamp.contains({7,2})&&lamp.contains({7,4}));
+    assert(!lamp.contains({7,3})&&!lamp.contains({8,2})&&!placements.find(0).contains({7,1}));
+    assert(placements.find(99).contains({7,3})&&!placements.find(100).contains({7,3}));
+    // Compare replay triangle runs and packed vertex runs with an independent
+    // per-triangle oracle, including consecutive and split emitter ranges.
+    struct Span{uint32_t first,count;};
+    std::vector<Span> replay,packed;
+    for(unsigned mask=0;mask<256;++mask){
+        EmitterIndex<size_t> materials;
+        CasterBlocks blocks;
+        for(unsigned i=0;i<8;++i){
+            const auto owner=mask&(1u<<i)?42:99;
+            materials.add(owner,i);blocks.tagEmitter(owner,i*3);
+        }
+        materials.seal();
+        const auto owned=materials.find(42);
+        std::array<bool,8> excluded{};
+        for(unsigned i=0;i<8;++i)excluded[i]=owned.contains(i);
+        casterRuns(excluded,replay);
+        const bool subtracted=blocks.excludeEmitter(42,24,static_cast<const Span*>(nullptr),0,packed);
+        assert(subtracted==bool(mask));
+        if(!subtracted)packed={{0,24}};
+        assert(packed.size()==replay.size());
+        unsigned kept=0;
+        for(size_t i=0;i<replay.size();++i){
+            const auto r=replay[i];
+            assert(3*r.first==packed[i].first&&3*r.count==packed[i].count&&r.count&&r.first+r.count<=8);
+            for(unsigned n=r.first;n<r.first+r.count;++n)kept|=1u<<n;
+        }
+        assert(kept==(mask^255));
+    }
+}
 static void packedLampShadow(){
     using namespace NorthlightPointShadow;
     struct Span {uint32_t first,count;};
@@ -55,6 +94,7 @@ static void packedLampShadow(){
 }
 
 int main(){
+    sharedLampOwnership();
     packedLampShadow();
     placedLampCameraTurn();
     using namespace NorthlightLocalLights;

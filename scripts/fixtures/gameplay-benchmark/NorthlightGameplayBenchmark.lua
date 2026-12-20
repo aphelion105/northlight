@@ -57,7 +57,7 @@ benchmark:SetScript("OnEvent", function(self, event, message)
             send("right")
             turned = #samples
         end
-        if elapsed < 10000 then return end
+        if elapsed < (NorthlightReplayWindowMs or 10000) then return end
         if rotate then MoveViewRightStop() end
         send("done")
         if NorthlightBenchmarkVulkan then

@@ -115,7 +115,8 @@
 #include "terrain_reach_fallback.h"
 #include "mesh_pool_trim.h"
 #include "mesh_buffer_store.h"
-#include "memory_admission_probe.h"
+#include "process_memory_windows.h"
+#include "capture_readback_budget.h"
 #include <chrono>
 #include "world_probe_cache.h"
 #include "world_probe_progress.h"
@@ -1250,18 +1251,7 @@ private:
         sample.valid=sample.largest>0;return sample;
     }
     static NorthlightGeometryMemory::Sample geometryAdmissionFor(NorthlightMemoryAdmission::Probe& probe,NorthlightGeometryMemory::Budget budget,bool* exact=nullptr){
-        // Remember only candidate addresses. Every admission gets current
-        // aggregate availability and a fresh query of the candidate free block.
-        // A stale/small witness falls back to the complete address-space walk.
-        const auto result=probe.sample(budget,
-            [](uint64_t& available){MEMORYSTATUSEX info={};info.dwLength=sizeof info;
-                if(!GlobalMemoryStatusEx(&info))return false;available=NorthlightGeometryMemory::corrected(info.ullAvailVirtual);return true;},
-            [](uint64_t address,NorthlightMemoryAdmission::Region& output){MEMORY_BASIC_INFORMATION region={};
-                if(VirtualQuery(reinterpret_cast<const void*>(uintptr_t(address)),&region,sizeof region)!=sizeof region)return false;
-                output.base=uint64_t(reinterpret_cast<uintptr_t>(region.BaseAddress));output.size=uint64_t(region.RegionSize);output.free=region.State==MEM_FREE;return true;},
-            uint64_t(std::numeric_limits<uintptr_t>::max()));
-        if(exact)*exact=result.fullScan;
-        return result.memory;
+        return NorthlightMemoryAdmission::processSample(probe,budget,exact);
     }
     // Issue #40: true when world-cache/<map>/ holds at least one .fg3 tile. The cache
     // covers only the continents; instance maps have no folder at all. Only a missing folder or
@@ -2277,6 +2267,35 @@ public:
     // Explicit diagnostics only; normal-view capture never changes a quality
     // setting, debug mode, shadow refresh or temporal-history decision.
     bool requestNormalGpuDiagnosticCapture(){if(gpuDiagnosticCaptures==~0u||gpuNormalDiagnosticRequested)return false;gpuNormalDiagnosticRequested=true;return true;}
+    // At 4K the native draw journal alone can require thousands of synchronous
+    // writes. Decide before arming any producer, including the weather pass.
+    bool captureLimitedDiagnostic(unsigned rendererFrame,UINT w,UINT h,bool current){
+        using namespace NorthlightReadbackBudget;
+        const auto result=NorthlightReadbackBudget::check(imageBytes(w,h,4),[&](auto budget,bool* exact){return geometryAdmission(budget,exact);});
+        if(result.allowed)return false;
+        const auto& sample=result.memory;
+        Summary summary{rendererFrame,w,h};
+        if(current&&composited&&lastRenderDebug==0){
+            summary.worldFrame=frames;summary.shadows=effects.shadows;
+            summary.camera=context.camera;summary.view=context.view;
+            if(pointReady){
+                summary.pointReady=true;summary.lights=pointWork.selected;summary.draws=pointWork.replay;
+                summary.checks=pointCold.nativeShellChecks;summary.triangles=pointWork.triangles;
+            }
+        }
+        std::string directory;
+        bool saved=false;
+        try{
+            directory=NorthlightWorldDiagnostics::directory(root);
+            if(!directory.empty())if(FILE* f=NorthlightFiles::open((directory+"/capture-1-summary.json").c_str(),"wb")){
+                saved=writeSummary(f,result,summary);
+                saved=std::fclose(f)==0&&saved;
+            }
+        }catch(...){/* A failed summary must not fall through to full readback. */}
+        logf("WORLD GPU skipped rendererFrame=%u reason=address-space summarySaved=%u directory=%s availableMiB=%llu largestLowerMiB=%llu diagnostic=1 fpsEligible=0",
+            rendererFrame,unsigned(saved),directory.c_str(),(unsigned long long)(sample.available>>20),(unsigned long long)(sample.largest>>20));
+        return true;
+    }
     bool diagnosticCaptureInLastRender()const{return gpuDiagnosticFrame;}
     bool emptyDiagnosticView(IDirect3DSurface9* target,UINT w,UINT h,int debug){
         SavedState saved(d,&stateBlocks);if(!saved.ok)return false;
@@ -2393,6 +2412,11 @@ public:
         terrainBoundsCache.enableBoundsReuse();
         liveTerrainGPU.useNativeManaged();
         liveTerrainIndices.useNativeDiscard();
+        configureBoundedWorldUploads();
+    }
+    void configureBoundedWorldUploads(){
+        // Immutable shadow pages can use static DEFAULT buffers on both
+        // paths. Keep terrain lock flags and managed uploads backend specific.
         gpuScene->meshPages.useStaticDefaultPages();
         retainSceneTargets=true;
     }
@@ -2638,6 +2662,9 @@ public:
         if(!cached&&FAILED(d->GetVertexShaderConstantF(2,readProjection,4))){++equipmentCapture.domainRejected;return;}
         for(unsigned i=0;i<16;++i)if(!std::isfinite(q[i])){++equipmentCapture.domainRejected;return;}
         if(std::fabs(q[0]-projection[0])>.005f||std::fabs(q[5]-projection[1])>.005f||std::fabs(q[14]-projection[2])>.005f||std::fabs(q[15])>.001f){++equipmentCapture.domainRejected;return;}
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(cached&&mirror->m2Receiver)mirror->m2Receiver->camera(*mirror,q,projection);
+#endif
         const float* bank=cached?mirror->vsFloat[17]:readBank;
         if((!cached&&FAILED(d->GetVertexShaderConstantF(17,readBank,11)))||!equipmentLights.admit(bank,it->second,actor))return;
         const auto now=visualTime();
@@ -2862,8 +2889,13 @@ public:
         if(!mainDepth||(cached?mirror->depth!=mainDepth:FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=mainDepth))return submit();
         float projectionBank[16],lightBank[44];const float* q=cached?mirror->vsFloat[terrainReceiver?4:2]:projectionBank;
         if(!cached&&FAILED(d->GetVertexShaderConstantF(terrainReceiver?4:2,projectionBank,4)))return submit();
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(terrainReceiver||!cached||!mirror->m2Receiver||!mirror->m2Receiver->sameCamera(*mirror,q,projection))
+#endif
+        {
         for(unsigned i=0;i<16;++i)if(!std::isfinite(q[i]))return submit();
         if(std::fabs(q[0]-projection[0])>.005f||std::fabs(q[5]-projection[1])>.005f||std::fabs(q[terrainReceiver?11:14]-projection[2])>.005f||std::fabs(q[15])>.001f)return submit();
+        }
         float terrainOriginal[36],terrainOwned[36],terrainView[16];
         const float* bank=cached&&!terrainReceiver?mirror->vsFloat[17]:lightBank;
         if(terrainReceiver){
@@ -4029,7 +4061,12 @@ public:
         // 0.3.215 (task 47): a faded actor (stealth, ghosts) draws a depth-only pre-pass (no RGB) before its blended colour pass.
         // It looks opaque, so reject it here, before the admission, the budget and the near reserve (its weapons and parts too).
         const D3DRENDERSTATETYPE captureRasterKeys[]={D3DRS_COLORWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE};DWORD captureRaster[3];
-        const bool rasterKnown=captureRasterReader&&captureRasterReader(captureRasterContext,captureRasterKeys,3,captureRaster);
+        const bool rasterKnown=
+#ifdef NORTHLIGHT_M2_RECEIVER
+            (constantEpochSource.mirror&&constantEpochSource.mirror->m2Receiver&&
+             constantEpochSource.mirror->m2Receiver->shadow(*constantEpochSource.mirror,current,captureRaster))||
+#endif
+            (captureRasterReader&&captureRasterReader(captureRasterContext,captureRasterKeys,3,captureRaster));
         auto readRaster=[&](unsigned slot,DWORD& value){if(rasterKnown){value=captureRaster[slot];return true;}return SUCCEEDED(d->GetRenderState(captureRasterKeys[slot],&value));};
         fate.reason=NorthlightShadowFate::Fade;
         {DWORD colorWrite=15;if(readRaster(0,colorWrite)&&(colorWrite&7)==0){if(sample&&priority)++skinnedFadeRejected;if(sample&&!priority)++otherFadeRejected;return;}}

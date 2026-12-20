@@ -1,4 +1,5 @@
 #pragma once
+#include "native_engine_mode.h"
 #ifdef _WIN32
 #include "blp_mip_guard.h"
 #endif
@@ -40,6 +41,9 @@ struct Client {
     uintptr_t current,cvar,limits;
 };
 inline const Client* verifiedClient(){
+#if defined(__i386__) && !defined(NORTHLIGHT_NATIVE_GX)
+    if(!NorthlightEngine::enabled())return nullptr;
+#endif
     static const Client* const verified=[]()->const Client*{
         static constexpr Client clients[]={
 #ifdef _WIN64

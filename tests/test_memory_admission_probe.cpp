@@ -1,4 +1,5 @@
 #include "memory_admission_probe.h"
+#include "capture_readback_budget.h"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -42,6 +43,26 @@ void parity(Space& space,Probe& probe,Budget budget){
 std::uint64_t randomState=0x4096a64fffull;
 unsigned randomWord(){randomState=randomState*6364136223846793005ull+1;return unsigned(randomState>>32);}
 int main(){
+    namespace Readback=NorthlightReadbackBudget;
+    const auto bytes=Readback::imageBytes(3840,2160,4);
+    const auto surface=Readback::surfaceLockBytes(bytes);
+    assert(surface>=33177664&&surface%65536==0&&Readback::surfaceLockBytes(32*MiB)==32*MiB+65536);
+    assert(!Readback::imageBytes(UINT32_MAX,UINT32_MAX,4));
+    assert(!Readback::surfaceLockBytes(UINT64_MAX-64)&&!Readback::surfaceLockBytes(0));
+    unsigned samples=0;
+    Sample state{176*MiB,16*MiB,true};
+    auto current=[&](Budget request,bool* exact){
+        assert(request.valid&&request.largest==surface+ContiguousMargin&&request.available==surface+ProcessReserve);
+        ++samples;*exact=true;return state;
+    };
+    assert(!Readback::check(0,current).allowed&&!Readback::check(UINT64_MAX,current).allowed&&!samples);
+    assert(!Readback::check(bytes,current).allowed);
+    state.available=512*MiB;assert(!Readback::check(bytes,current).allowed);
+    state={176*MiB,128*MiB,true};assert(!Readback::check(bytes,current).allowed);
+    state.available=512*MiB;
+    const auto allowed=Readback::check(bytes,current);
+    assert(allowed.allowed&&allowed.exact&&samples==4);
+    state.valid=false;assert(!Readback::check(bytes,current).allowed);
     Probe probe;Space space;space.set(32,2048,true);const auto budget=dynamicBudget(64*MiB);
     auto cold=space.sample(probe,budget);assert(cold.fullScan&&!cold.witnessOnly&&cold.regionQueries==3&&cold.memory.largest==2016*MiB&&admits(cold.memory,budget));
     auto warm=space.sample(probe,budget);assert(warm.witnessOnly&&!warm.fullScan&&warm.regionQueries==1&&warm.memory.largest==cold.memory.largest);
@@ -50,6 +71,15 @@ int main(){
     space.set(32,36,false);auto tail=space.sample(probe,budget);
     assert(tail.witnessOnly&&tail.regionQueries==2&&tail.memory.largest==budget.largest&&admits(tail.memory,budget));
     assert(tail.memory.largest<space.original().largest);
+    {
+        auto shifted=space;auto suffix=probe;
+        shifted.set(2047,2048,false);
+        const auto adjacent=shifted.sample(suffix,budget);
+        assert(adjacent.witnessOnly&&adjacent.regionQueries==2&&adjacent.memory.largest==287*MiB);
+        shifted.set(36,2047,false);
+        auto gone=shifted.sample(suffix,budget);
+        assert(gone.fullScan&&!admits(gone.memory,budget));
+    }
     // A later larger transaction asks farther back from the remembered end.
     // The previous lower bound cannot authorize it; a fresh region must do so.
     const auto larger=dynamicBudget(128*MiB);assert(!admits(tail.memory,larger));

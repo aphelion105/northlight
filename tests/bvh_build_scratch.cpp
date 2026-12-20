@@ -34,7 +34,7 @@ static WorldScene real(const char* client){WorldScene s;std::string error;std::v
     assert(loadInstancedScenes(tiles,std::string(client)+"/world-cache/models",center-Vec3(288,288,320),center+Vec3(288,288,320),s,error));return s;}
 int main(int argc,char** argv){assert(argc>=3);const unsigned kind=unsigned(std::strtoul(argv[1],nullptr,10));const std::string mode=argv[2];WorldScene s=kind==5?real(argv[3]):synthetic(kind);
     const size_t triangles=s.triangles.size();unsigned refused=0;const auto scratchBytes=triangles*24;
-    AllocationAdmission admit=[&](uint64_t n){if(mode=="deny"&&n==scratchBytes){++refused;return false;}return true;};
+    AllocationAdmission admit=[&](uint64_t n){if((mode=="deny"&&n==scratchBytes)||(mode=="serial"&&n!=scratchBytes)){++refused;return false;}return true;};
     if(mode=="oom")failBytes=scratchBytes;
     if(mode=="paged"){s.vertices.chunks(nullptr);s.triangles.chunks(nullptr);}
     BVH b;std::string error;const auto start=std::chrono::steady_clock::now();assert(b.build(std::move(s),error,mode!="median",admit));

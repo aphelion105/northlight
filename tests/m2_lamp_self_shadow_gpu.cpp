@@ -5,6 +5,7 @@
 #include "../src/proxy/renderer.cpp"
 #include "fixtures/replay_float_bank.h"
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include "lamp_fixture_metadata.h"
@@ -218,6 +219,49 @@ struct PointTerrainCoverageTest{
   std::printf("LAMP_GPU_PASS %s opened=%u housingBlocked=%u foreignExact=1 liveShellExact=1 mixedIndexedAndUP=1 triangleListsAndStrips=1 actorOffNoReplayReads=1\n",root.c_str(),opened,blocked);std::fflush(stdout);
  }
 
+ template<class W,class=void> struct HasNativeRejections : std::false_type {};
+ template<class W> struct HasNativeRejections<W,std::void_t<decltype(std::declval<W&>().pointCold.nativeRejectedHits)>> : std::true_type {};
+ template<class W> static void nativeShellReuse(W& w,const NorthlightLocalLights::Light& light){
+  if constexpr(HasNativeRejections<W>::value){
+  auto& replay=*w.replays.back();
+  const auto original=replay.shared;
+  const auto lamp=w.pointLampReplay(light,{});
+  assert(lamp.native&&lamp.native->fixtureTag);
+  if(!w.nativeFixtures->records[lamp.native->fixtureTag-1].shellCount)return;
+  // Keep the conservative bounds. Change only local Y so the foreign
+  // meshes reach the exact triangle test even with an identical X index.
+  std::vector<decltype(replay.shared)> candidates{original};
+  for(unsigned i=1;i<52;++i){
+    auto other=std::make_shared<NorthlightDrawSnapshot::Mesh>(*original);
+    auto& stream=other->streams[0];
+    for(unsigned j=0;j<other->vertexCount;++j){
+      auto* y=stream.bytes.data()+j*stream.stride+4;
+      float value;std::memcpy(&value,y,4);value+=100.f+i;std::memcpy(y,&value,4);
+    }
+    candidates.push_back(std::move(other));
+  }
+  WorldRenderer::PointReplayRuns first;
+  bool matched=false;
+  for(unsigned pass=0;pass<2;++pass){
+    const auto hits=w.pointCold.nativeRejectedHits,checks=w.pointCold.nativeShellChecks;
+    const auto begin=std::chrono::steady_clock::now();
+    auto current=w.pointLampReplay(light,{});
+    for(const auto& mesh:candidates){
+      replay.shared=mesh;WorldRenderer::PointReplayRuns runs;
+      const bool owns=w.pointOwnNativeShell(replay,light,runs,current);
+      if(mesh!=original)assert(!owns&&runs.empty());
+      else if(!pass){first=runs;matched=owns;}
+      else assert(matched==owns&&first==runs);
+    }
+    const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+    const auto reused=w.pointCold.nativeRejectedHits-hits;
+    assert(w.pointCold.nativeShellChecks-checks==52);
+    assert(pass?(reused>=51&&!current.nativeIndex):(!reused&&current.nativeIndex));
+    std::printf("NATIVE_SHELL_REUSE pass=%u checks=52 rejectedHits=%u matched=%u cpuMs=%.4f\n",pass,reused,unsigned(matched),elapsed);
+  }
+  replay.shared=original;
+  }
+ }
  static void character(IDirect3DDevice9* d,const std::string& root,const std::string& output,bool soft=false,bool benchmark=false,bool blockedFloor=false,bool partialFloor=false,unsigned daylight=0){
   std::vector<NorthlightLocalLights::Light> sources;assert(NorthlightLocalLights::readFile(root+"/sources.fgl",sources)&&sources.size()==1);const auto l=sources[0];WorldRenderer w(d);load(w,root,false,{l.position[0],l.position[1],l.position[2]});w.quality.softShadows=soft;
   // A corrected emitter position must not move the receiver or its controls.
@@ -234,6 +278,7 @@ struct PointTerrainCoverageTest{
     for(unsigned frame=0;frame<30;++frame){const unsigned now=1000+frame*20;w.equipmentLights.observeScene(scene,now,{},w.context.camera);w.equipmentLights.publish(now);}assert(w.equipmentLights.outputCount==1&&w.equipmentLights.fixture(l.sourceId));
     const auto bytes=readBytes(root+"/native-lamp.bin");unsigned count=0;assert(bytes.size()>=8&&!std::memcmp(bytes.data(),"NLL1",4));std::memcpy(&count,bytes.data()+4,4);assert(count>4&&count<=4096&&bytes.size()==8+count*36);
     LampFixtureMetadata::Triangles shell(count);std::memcpy(shell.data(),bytes.data()+8,count*36);w.batches.clear();replayProof(w,shell,false,false,false,&l);
+    if(!benchmark)nativeShellReuse(w,l);
   }
   const unsigned nativeReplays=unsigned(w.replays.size());const auto lampOnly=cube(w,l,nativeReplays!=0);
   Fgr cubeImage;cubeImage.w=256;cubeImage.h=256*6;cubeImage.format=D3DFMT_R32F;cubeImage.stride=4;cubeImage.bytes.resize(lampOnly.size()*4);std::memcpy(cubeImage.bytes.data(),lampOnly.data(),cubeImage.bytes.size());save(cubeImage,output+"/"+std::filesystem::path(root).filename().string()+"-lamp-cube.fgr");

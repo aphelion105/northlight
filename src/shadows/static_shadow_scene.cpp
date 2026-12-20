@@ -319,11 +319,11 @@ struct Streamer::State {
             next->placementGroups[p.modelKey].push_back(i);
             const auto& materials=next->models.at(p.modelKey)->materials;
             for(size_t j=0;j<materials.size();++j)if(materials[j].lampLocalId){
-                auto& owners=next->lampOwners[i];
-                if(owners.empty())owners.resize(materials.size());
-                owners[j]=NorthlightGI::lampIdentity(p.modelKey,p.uid,p.category,materials[j].lampLocalId);
+                const auto source=NorthlightGI::lampIdentity(p.modelKey,p.uid,p.category,materials[j].lampLocalId);
+                next->lampOwners.add(source,{i,j});
             }
         }
+        next->lampOwners.seal();
         next->preparedIdentity=next.get();next->retirementBytes=next->placements.capacity()*sizeof(Placement);for(const auto& kv:next->models)next->retirementBytes+=kv.second->bytes;
         stats.metadataBytes=metadataSize()+indexSize();stats.metadataPeak=std::max(stats.metadataPeak,stats.metadataBytes);stats.cpuBytes=residentBytes;stats.cpuPeak=std::max(stats.cpuPeak,stats.cpuBytes);stats.tiles=uint32_t(tiles.size());stats.cells=uint32_t(cells.size());stats.placements=uint32_t(next->placements.size());stats.models=uint32_t(next->models.size());stats.complete=complete;stats.latencyMs=ms(start);++stats.publications;next->stats=stats;
         // Only this worker publishes. Readers may clear published on a map

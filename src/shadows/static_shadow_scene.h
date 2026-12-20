@@ -1,5 +1,6 @@
 #pragma once
 #include "world_gi.h"
+#include "point_shadow_ownership.h"
 #include "shadow_cascades.h"
 #include <cstdint>
 #include <map>
@@ -75,7 +76,7 @@ struct Snapshot {
     // copied snapshots whose placements may have been edited by a caller.
     std::map<std::string,std::vector<size_t>> placementGroups;
     // Sparse, populated by the geometry worker for tagged placements only.
-    std::map<size_t,std::vector<uint64_t>> lampOwners;
+    NorthlightPointShadow::EmitterIndex<std::pair<size_t,size_t>> lampOwners;
     const Snapshot* preparedIdentity=nullptr;
     uint64_t geometryRevision=0;
     Vec3 coverage[Request::MaxDirections]{};

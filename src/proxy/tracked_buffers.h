@@ -422,7 +422,13 @@ public:
         const HRESULT hr=this->real->Lock(offset,size,data,driverFlags);
         // 0.3.192 (CS): the write the stream replays (or a pass-through lock the game writes through) is mirrored into the CPU copy at Unlock.
         if(record.copy.attached&&!(flags&D3DLOCK_READONLY)&&NorthlightReplayCopies::enabled.load(std::memory_order_relaxed)){
-            if(FAILED(hr))NorthlightReplayCopies::invalidate(record.copy);else NorthlightReplayCopies::writeLocked(record.copy,pendingWrite,lockedBefore,offset,size,data?*data:nullptr,flags);
+            if(FAILED(hr))NorthlightReplayCopies::invalidate(record.copy);
+            else{
+                NorthlightReplayCopies::writeLocked(record.copy,pendingWrite,lockedBefore,offset,size,data?*data:nullptr,flags);
+#ifdef NORTHLIGHT_REPLAY_UPLOAD
+                NorthlightReplayCopies::offerUpload(record.copy,pendingWrite,data?*data:nullptr);
+#endif
+            }
         }
         if(FAILED(hr)){
             previousWriteRevision=pendingWriteRevision=0;
@@ -444,6 +450,9 @@ public:
         const bool same=copies&&NorthlightReplayCopies::beforeUnlock(record.copy,pendingWrite,record.locks.load(std::memory_order_relaxed),compare); // pointer still mapped; compare uses the stream's cached source when available
         if(!copies)
             pendingWrite=NorthlightReplayCopies::PendingWrite{}; // copies turned off since Lock
+#ifdef NORTHLIGHT_REPLAY_UPLOAD
+        NorthlightReplayCopies::finishUpload(record.exposed);
+#endif
         HRESULT hr=this->real->Unlock();
         if(particleWrite.active){
             const auto source=NorthlightReplayCopies::unlockSource;

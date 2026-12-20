@@ -13,9 +13,10 @@
         bool auxiliary=false,scissorEnabled=false,multisampled=false;
     };
     FusedM2Draw fusedM2;
-    std::unordered_map<IDirect3DPixelShader9*,NativeCapture> fusedM2Pixels[2][3];
+    NorthlightShaderLookup::MaterialTable<IDirect3DPixelShader9*,NativeCapture> fusedM2Pixels[2][3];
     bool allowFusedM2=false,fusedM2Warmup=false,checkedFusedM2Caps=false,fusedM2Caps=false;
     bool retainFusedM2Target=false,allowMaterialRuns=false,allowSamplerDeltas=false;
+    MaterialRunState::Mode materialMode=MaterialRunState::Mode::Off;
     unsigned materialClaims19=0,materialClaims29=0;
     unsigned fusedM2Draws=0,fusedM2Fallbacks=0,fusedM2Candidates=0;
     unsigned fusedM2SkippedViewports=0;
@@ -284,9 +285,85 @@ private:
         return state&&constants;
     }
 
+#ifdef NORTHLIGHT_M2_RECEIVER
+    // Fast continuation of an already installed opaque packet. The mirror
+    // lends the two game programs and the logical restore values. The pose,
+    // lights, native receiver selection and current normal remain per draw.
+    template<class Expand> bool heldFusedM2(NorthlightM2Receiver::Plan& plan,
+            const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,
+            NorthlightM2Receiver::Output& output){
+        const auto& m=fusedM2;
+        if(!plan.batch||plan.audit||!plan.select||plan.shader!=m.originalVertex||m.multisampled||
+           allowMaterialRuns||!retainFusedM2Target||!m.normal.get()||
+           !drawStateSource->heldModelState(m.color.p,m.depth.p,m.viewport,m.zfunc,m.scissorEnabled,m.bank))return false;
+        const auto& mirror=*drawStateSource->constantMirror();
+        const auto& packet=mirror.materialRun.values;
+        // Only parkModelBatch installs batchNormal. Its slot order and six
+        // fixed sampler values are invariant. U and V are the two inputs.
+        if(packet.newSampler[3]!=m.addressU||packet.newSampler[4]!=m.addressV)return false;
+        auto* pixel=mirror.pixelShader;
+        auto* vertex=mirror.vertexShader;
+        if(!pixel||!vertex||pixel!=mirror.normalPair.pixel||vertex!=mirror.normalPair.vertex||
+           (pixel!=m.replay->source&&(!coverage||!coverage->matches(pixel)||coverage->source!=m.replay->source)))return false;
+        // A missing variant goes through the normal creation and warmup path.
+        const auto& table=fusedM2Pixels[0][2];
+        const auto found=table.find(pixel);
+        if(found==table.end()||!found->second.shader||found->second.readyAfter!=ShaderClock::time_point{}||
+           found->second.constant!=packet.base)return false;
+        const auto serial=mirror.mutations;
+        if(m.scissorEnabled){
+            RECT scissor{};
+            if(FAILED(d->GetScissorRect(&scissor))||std::memcmp(&scissor,&m.scissor,sizeof scissor)||
+               mirror.mutations!=serial)return false;
+        }
+        auto* material=vertex==m.originalVertex?m.vertex:expandedMaterial(m.originalVertex,vertex);
+        return material&&mirror.mutations==serial&&
+            plan.select(plan.owner,{m.originalVertex,material,found->second.shader,m.color.p,m.depth.p,m.viewport,m.zfunc},output)&&
+            mirror.mutations==serial;
+    }
+    template<class Draw> HRESULT submitContinuedM2(Draw draw,NorthlightM2Receiver::Plan& plan,
+            const MaterialRunState::Bindings& packet,bool sameTexture){
+        auto& stats=*plan.stats;
+        if(plan.verify){
+            if(drawStateSource->verifyModelBatch(packet,fusedM2.normal.get()))++stats.checked;
+            else ++stats.failures;
+        }
+        ++stats.continued;++stats.draws;
+        const auto length=drawStateSource->constantMirror()->materialRun.length;
+        if(length>stats.longest)stats.longest=length;
+        // Two bank writes, both sampler passes and at least one texture setter.
+        stats.avoided+=3u+unsigned(sameTexture)+2u*unsigned(__builtin_popcount(packet.mask));
+        plan.resident=true;
+        const HRESULT hr=draw();
+        plan.resident=false;plan.submitted=true;
+        if(SUCCEEDED(hr))countFusedM2(true);else ++stats.failures;
+        endNativeMaterialDraw();
+        return hr;
+    }
+#endif
     template<class Draw,class Expand,class Fused> HRESULT submitFusedM2(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,Fused fused){
         if(!fusedM2.normal)return draw();
         auto& m=fusedM2;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        auto* plan=drawStateSource?drawStateSource->constantMirror()->m2Receiver:nullptr;
+        NorthlightM2Receiver::Output output;
+        if(plan&&plan->direct&&heldFusedM2(*plan,coverage,expandedMaterial,output)){
+            const auto& mirror=*drawStateSource->constantMirror();
+            const auto& run=mirror.materialRun;
+            const bool sameTexture=run.batchNormal==m.normal.get();
+            const auto result=drawStateSource->continueModelBatch(mirror.vertexShader,mirror.pixelShader,
+                output.vertex,output.pixel,output.target,target,m.normal.get(),run.values);
+            if(result==ExtensionDevice::ModelBatch::Failed){
+                ++plan->stats->failures;endNativeMaterialDraw();return E_FAIL;
+            }
+            if(result==ExtensionDevice::ModelBatch::Ready){
+                auto& stats=*plan->stats;
+                ++stats.candidates;++stats.ready;++stats.eligible;++stats.direct;
+                if(plan->verify){plan->expected=output;plan->materialTarget=target;}
+                return submitContinuedM2(draw,*plan,run.values,sameTexture);
+            }
+        }
+#endif
         auto fallback=[&](unsigned reason){
             ++fusedM2Rejections[reason];
 #ifdef NORTHLIGHT_PROFILE_BUILD
@@ -363,11 +440,72 @@ private:
                !drawStateSource->hasDrawViewport(viewport))set(d->SetViewport(&viewport));
             else ++fusedM2SkippedViewports;
         };
+#ifdef NORTHLIGHT_M2_RECEIVER
+        bool combined=false;
+        if(plan&&plan->select&&plan->shader==m.originalVertex&&slot==3&&!m.multisampled&&
+           !allowMaterialRuns&&retainFusedM2Target){
+            ++plan->stats->candidates;
+            // Resolve after light expansion and ownership checks. Reuse this
+            // material admission for the identical depth, viewport and masks.
+            if(plan->select(plan->owner,{m.originalVertex,materialVertex,shader->shader,m.color.p,m.depth.p,viewport,m.zfunc},output)){
+                ++plan->stats->ready;
+                if(plan->audit||plan->verify){plan->expected=output;plan->materialTarget=attachment;}
+                combined=!plan->audit;
+            }
+        }
+        // Batch only opaque draws that independently passed the full combined
+        // material and normal selection. Do not retain game-owned textures.
+        const bool batch=combined&&plan->batch&&mask==15&&!texture.p&&m.normal.get();
+        MaterialRunState::Bindings packet;
+        if(batch){
+            auto& stats=*plan->stats;
+            ++stats.eligible;
+            packet.base=base;
+            std::memcpy(packet.original.data(),constants,sizeof constants);
+            std::memcpy(packet.material.data(),m.bank,sizeof constants);
+            for(unsigned i=0;i<8;++i){
+                packet.keys[i]=ReplayState::samplerKeys[i];
+                packet.oldSampler[i]=samplers[i];
+                packet.newSampler[i]=m2Sampler(i,m.addressU,m.addressV);
+                if(packet.newSampler[i]!=samplers[i])packet.mask|=1u<<i;
+            }
+            const auto& run=drawStateSource->constantMirror()->materialRun;
+            const bool sameTexture=run.batchNormal==m.normal.get();
+            const auto result=drawStateSource->continueModelBatch(vertex.p,pixel.p,output.vertex,output.pixel,
+                output.target,attachment,m.normal.get(),packet);
+            if(result==ExtensionDevice::ModelBatch::Failed){
+                ++stats.failures;endNativeMaterialDraw();return E_FAIL;
+            }
+            if(result==ExtensionDevice::ModelBatch::Ready)return submitContinuedM2(draw,*plan,packet,sameTexture);
+        }
+        if(drawStateSource&&!drawStateSource->endModelBatch()){
+            if(plan)++plan->stats->failures;
+            endNativeMaterialDraw();return E_FAIL;
+        }
+#endif
         set(d->SetRenderTarget(slot,attachment));
         ensureViewport();
         if(mask!=15)set(d->SetRenderState(maskKey,15));
-        set(d->SetVertexShader(materialVertex));
-        set(d->SetPixelShader(shader->shader));
+#ifdef NORTHLIGHT_M2_RECEIVER
+        bool normalBound=false;
+        if(combined){
+            normalBound=SUCCEEDED(d->SetRenderTarget(1,output.target));
+            ok=ok&&normalBound;
+            ensureViewport();
+            // The mirror exposes the game pair to observers. Reclaim only
+            // an exact four-pointer match under the exclusive device gate.
+            if(ok&&drawStateSource->transitionNormalPair(false,vertex.p,pixel.p,output.vertex,output.pixel)){
+                ++plan->stats->claimed;
+            }else{
+                set(d->SetVertexShader(output.vertex));
+                set(d->SetPixelShader(output.pixel));
+            }
+        }else
+#endif
+        {
+            set(d->SetVertexShader(materialVertex));
+            set(d->SetPixelShader(shader->shader));
+        }
         set(d->SetTexture(14,m.normal.get()));
         const float captureAlpha=m.bank[3];
         if(m.multisampled&&fusedM2DepthBase)m.bank[3]=float(fusedM2DepthBase);
@@ -408,22 +546,55 @@ private:
         m.bank[3]=captureAlpha;
         const bool bound=ok;
         HRESULT hr=E_FAIL;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(combined){
+            if(bound){
+                hr=draw();
+                plan->submitted=true;
+                ++plan->stats->draws;
+            }
+        }else
+#endif
         if(bound)hr=m.multisampled?draw():fused(m.originalVertex,materialVertex,shader->shader);
         ok=true;
-        set(d->SetVertexShader(vertex.p));
-        set(d->SetPixelShader(pixel.p));
-        set(d->SetTexture(14,texture.p));
-        if(!(bindings&&ok&&bound&&SUCCEEDED(hr)&&drawStateSource->parkMaterialRun(*bindings,runLength))){
-            const unsigned restoreMask=bound?changed:rollbackMask;
-            if(materialReady){
-                for(unsigned i=0;i<8;++i)if(restoreMask&(1u<<i))set(d->SetSamplerState(14,ReplayState::samplerKeys[i],samplers[i]));
-                set(d->SetPixelShaderConstantF(base,constants,9));
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(normalBound){
+            set(bound&&SUCCEEDED(hr)?drawStateSource->releaseAuxiliaryTarget(1,output.target,true):d->SetRenderTarget(1,nullptr));
+            ensureViewport();
+        }
+        bool parkedBatch=false;
+        if(combined&&ok&&bound&&SUCCEEDED(hr)&&
+           drawStateSource->transitionNormalPair(true,vertex.p,pixel.p,output.vertex,output.pixel)){
+            ++plan->stats->parked;
+            if(batch&&drawStateSource->parkModelBatch(packet,m.normal.get())){
+                parkedBatch=true;++plan->stats->started;
+            }
+        }else
+#endif
+        {
+            set(d->SetVertexShader(vertex.p));
+            set(d->SetPixelShader(pixel.p));
+        }
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(!parkedBatch)
+#endif
+        {
+            set(d->SetTexture(14,texture.p));
+            if(!(bindings&&ok&&bound&&SUCCEEDED(hr)&&drawStateSource->parkMaterialRun(*bindings,runLength))){
+                const unsigned restoreMask=bound?changed:rollbackMask;
+                if(materialReady){
+                    for(unsigned i=0;i<8;++i)if(restoreMask&(1u<<i))set(d->SetSamplerState(14,ReplayState::samplerKeys[i],samplers[i]));
+                    set(d->SetPixelShaderConstantF(base,constants,9));
+                }
             }
         }
         const bool retain=retainFusedM2Target&&drawStateSource&&!m.multisampled&&bound&&SUCCEEDED(hr)&&ok;
         set(retain?drawStateSource->releaseAuxiliaryTarget(slot,attachment,false):d->SetRenderTarget(slot,nullptr));
         if(mask!=15)set(d->SetRenderState(maskKey,mask));
         ensureViewport();
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(combined&&(!ok||!bound||FAILED(hr)))++plan->stats->failures;
+#endif
         if(ok&&!bound&&materialReady)return fallback(4);
         if(SUCCEEDED(hr)&&ok)countFusedM2(true);
 #ifdef NORTHLIGHT_PROFILE_BUILD

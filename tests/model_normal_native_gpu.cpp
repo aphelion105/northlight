@@ -9,6 +9,9 @@
 #include "native_material_capture_patch.h"
 #if defined(NORTHLIGHT_TEST_CROWD_MRT) || defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP)
 #include "effect_coverage.h"
+#ifdef NORTHLIGHT_TEST_CROWD_MRT
+#include "game_indexed_pair.h"
+#endif
 #endif
 
 struct ModelNormalPacketTestAccess {
@@ -35,6 +38,13 @@ struct ModelNormalPacketTestAccess {
     static unsigned stat(const NorthlightModelNormals& n,const char* name){const auto text=stats(n);const std::string key=std::string(name)+"=";const auto at=text.find(key);assert(at!=std::string::npos);return unsigned(std::strtoul(text.c_str()+at+key.size(),nullptr,10));}
 };
 struct NativeCalls:CaptureCalls {
+#ifdef NORTHLIGHT_TEST_CROWD_MRT
+    unsigned submissions=0;
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT min,UINT n,UINT first,UINT count)override{
+        ++submissions;
+        return real->DrawIndexedPrimitive(type,base,min,n,first,count);
+    }
+#endif
     unsigned vsSets=0,psSets=0,failVS=0,failPS=0,fillSuccess=0,fillFailure=0;bool after=false,denyFill=false,denyFormat=false;
     using CaptureCalls::CaptureCalls;
     HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9* shader)override{if(++vsSets==failVS){if(after)ok(real->SetVertexShader(shader));return E_FAIL;}return real->SetVertexShader(shader);}
@@ -72,7 +82,7 @@ int main(int argc,char** argv){
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* raw=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&raw));
     NativeCalls calls(raw);DeviceMirror mirror;ExtensionDevice extension(&calls,&mirror);
-#if defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP) || defined(NORTHLIGHT_TEST_NORMAL_HYBRID)
+#if defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP) || defined(NORTHLIGHT_TEST_NORMAL_HYBRID) || defined(NORTHLIGHT_TEST_CROWD_MRT)
     assert(mirror.gate.setExclusive(true));
 #endif
     MirrorGuard held(mirror.gate);d=&extension;
@@ -102,8 +112,8 @@ int main(int argc,char** argv){
     if(timing||captureSource||testHybrid){ok(d->CreateVertexBuffer(nv*Stride,0,0,D3DPOOL_MANAGED,&vb,nullptr));ok(d->CreateIndexBuffer(ni*4,0,D3DFMT_INDEX32,D3DPOOL_MANAGED,&ib,nullptr));void* p=nullptr;
         ok(vb->Lock(0,0,&p,0));std::memcpy(p,vertices,nv*Stride);ok(vb->Unlock());ok(ib->Lock(0,0,&p,0));std::memcpy(p,indices,ni*4);ok(ib->Unlock());
         if(timing||captureSource){m->sourceIdentity=NorthlightSourceIdentity::make({0x6d7274u,1});m->sharedCapture=true;}}
-    bool retainedRun=false;
-    auto nativeGeometry=[&]{return timing||captureSource||retainedRun?d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,nv,0,ni/3):draw();};
+    bool retainedRun=false,testBatch=false;
+    auto nativeGeometry=[&]{return timing||captureSource||retainedRun||testBatch?d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,nv,0,ni/3):draw();};
 
     auto state=[&](Target& color){for(unsigned i=1;i<4;++i)ok(d->SetRenderTarget(i,nullptr));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,color.s));ok(d->SetDepthStencilSurface(depth));viewport(color);
         for(auto key:{D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_FOGENABLE})ok(d->SetRenderState(key,FALSE));
@@ -212,8 +222,13 @@ int main(int argc,char** argv){
         bool evictSource=false,downstreamRead=false;double captureUs=0;
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
         std::chrono::milliseconds hybridWarmup{};
-        unsigned retainedDraws=0;
+        unsigned retainedDraws=0,preparedDraws=0;
+#ifdef NORTHLIGHT_M2_BATCH
+        MaterialRunState::Bindings modelPacket;
+        unsigned batchDraws=0;bool testDirect=false;
 #endif
+#endif
+        bool testPrepared=false;
         auto frame=[&](bool mrt,unsigned scenario=0,unsigned fault=0,bool hybrid=false,bool sparse=false){
             const bool fused=scenario==39||scenario==40;
             ModelNormalPacketTestAccess::drawState(*n,extension,mrt,0);
@@ -257,11 +272,12 @@ int main(int argc,char** argv){
                 auto* receiver=scenario==11&&i==1?alternateSource:source;
                 const bool drawAlpha=alpha||(scenario==37&&i==1)||scenario==41||scenario==42;
                 n->beginNativeDraw();
-                if(scenario!=43||i==0){ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));}
+                const bool reclaim=testPrepared&&i>1;
+                if((scenario!=43||i==0)&&!reclaim){ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));}
                 ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,drawAlpha));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,128));pose(i==2?49.f:i?20.f:2.f,i==2?.5f:0);
                 if(scenario==42)ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));
                 if(timing)pose(10.f+(i%7)*.1f,(int(i%17)-8)*.025f);
-                if(timing||captureSource||(retainedRun&&i==0)){ok(d->SetStreamSource(0,vb,0,Stride));ok(d->SetIndices(ib));}
+                if(timing||captureSource||((retainedRun||testBatch)&&i==0)){ok(d->SetStreamSource(0,vb,0,Stride));ok(d->SetIndices(ib));}
                 std::shared_ptr<const NorthlightDrawSnapshot::Mesh> published;IDirect3DVertexDeclaration9* publishedDecl=nullptr;
                 if(evictSource)sourcePool.clearSnapshotCache();
                 const auto start=evictSource?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
@@ -286,12 +302,25 @@ int main(int argc,char** argv){
                     assert(admitted==published);publishedDecl->Release();}
                 IDirect3DSurface9* occupied[3]={};
                 if((scenario==1||scenario==40)&&i==1)for(unsigned slot=1;slot<(fused?3u:4u);++slot){ok(d->CreateRenderTarget(W,H,color.format,D3DMULTISAMPLE_NONE,0,FALSE,occupied+slot-1,nullptr));ok(d->SetRenderTarget(slot,occupied[slot-1]));}
-                if(fused){
+                if(fused&&!(testBatch&&reclaim)){
                     ok(d->SetRenderTarget(3,materialTarget.s));viewport(color);
                     ok(d->SetRenderState(D3DRS_COLORWRITEENABLE3,15));
+#if defined(NORTHLIGHT_M2_BATCH) && defined(NORTHLIGHT_TEST_NORMAL_HYBRID)
+                    if(testBatch&&i==1){
+                        modelPacket.base=materialControl;
+                        ok(d->GetPixelShaderConstantF(materialControl,modelPacket.original.data(),9));
+                        std::memcpy(modelPacket.material.data(),materialBank,sizeof materialBank);
+                        for(unsigned k=0;k<8;++k){
+                            const auto key=D3DSAMPLERSTATETYPE(k+1);
+                            modelPacket.keys[k]=key;
+                            ok(d->GetSamplerState(14,key,&modelPacket.oldSampler[k]));
+                        }
+                        modelPacket.newSampler=modelPacket.oldSampler;
+                    }
+#endif
                     ok(d->SetTexture(14,checker));
                     ok(d->SetPixelShaderConstantF(materialControl,materialBank[0],9));
-                    ok(d->SetVertexShader(fusedVS.p));ok(d->SetPixelShader(fusedPS.p));
+                    if(!testPrepared||!i){ok(d->SetVertexShader(fusedVS.p));ok(d->SetPixelShader(fusedPS.p));}
                 }
                 if(privateVS)ok(d->SetVertexShader(privateVS));if(privatePS)ok(d->SetPixelShader(privatePS));
                 if(i==1){if(scenario==8)ok(d->SetRenderTarget(0,alternateColor));if(scenario==9){D3DVIEWPORT9 vp={0,0,W/2,H,0,1};ok(d->SetViewport(&vp));}if(scenario==10)ok(d->SetDepthStencilSurface(alternateDepth));}
@@ -318,6 +347,67 @@ int main(int argc,char** argv){
                 const auto fusedProof=[&](auto* original,auto* vertex,auto* pixel)->unsigned{
                     return original==receiver&&vertex==fusedVS.p&&pixel==fusedPS.p?NorthlightNativeModelNormals::PairValid:0u;
                 };
+                if(testPrepared&&fused&&deferred&&i>0){
+                    D3DVIEWPORT9 vp{};ok(d->GetViewport(&vp));
+                    NorthlightM2Receiver::Input in{receiver,fusedVS.p,fusedPS.p,color.s,depth,vp,D3DCMP_LESSEQUAL};
+                    NorthlightM2Receiver::Output pair;
+                    auto wrong=in;wrong.depth=alternateDepth;
+                    assert(!n->preparedMaterial(wrong,pair));
+                    wrong.depth=depth;wrong.zfunc=D3DCMP_EQUAL;
+                    assert(!n->preparedMaterial(wrong,pair));
+                    wrong.zfunc=in.zfunc;wrong.color=alternateColor;
+                    assert(!n->preparedMaterial(wrong,pair));
+                    assert(n->preparedMaterial(in,pair));
+#ifdef NORTHLIGHT_M2_BATCH
+                    if(testBatch&&reclaim){
+                        ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));
+                        if(testDirect){
+                            // Populate the logical state as the scene capture does. Render
+                            // the new pose using the retained packet and compare all MRTs.
+                            NorthlightDrawSnapshot::Ref<IDirect3DSurface9> scene,sceneDepth;
+                            ok(d->GetRenderTarget(0,scene.out()));ok(d->GetDepthStencilSurface(sceneDepth.out()));
+                            DWORD value=0;
+                            for(auto key:{D3DRS_COLORWRITEENABLE3,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,
+                                          D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_ZFUNC,D3DRS_ZENABLE,
+                                          D3DRS_ZWRITEENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE})
+                                ok(d->GetRenderState(key,&value));
+                            assert(!extension.heldModelState(color.s,alternateDepth,vp,in.zfunc,false,materialBank[0]));
+                            assert(extension.heldModelState(color.s,depth,vp,in.zfunc,false,materialBank[0]));
+                        }
+                        assert(extension.continueModelBatch(receiver,nativePS,pair.vertex,pair.pixel,pair.target,materialTarget.s,
+                            checker,testDirect?mirror.materialRun.values:modelPacket)==ExtensionDevice::ModelBatch::Ready);
+                        assert(extension.verifyModelBatch(modelPacket,checker));
+                        ++nativeDraws;++batchDraws;
+                        const auto hr=extension.retainedNormalDraw(D3DPT_TRIANGLELIST,0,0,nv,0,ni/3);
+                        written=SUCCEEDED(hr);n->finishRetainedModel(hr);
+                        ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,7));
+                        return hr;
+                    }
+#endif
+                    ok(d->SetRenderTarget(1,pair.target));viewport(color);
+                    DWORD previousMask=0;ok(d->GetRenderState(D3DRS_COLORWRITEENABLE1,&previousMask));
+                    ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));
+                    if(i==1){
+                        ok(d->SetVertexShader(pair.vertex));ok(d->SetPixelShader(pair.pixel));
+                    }else{
+                        assert(!extension.transitionNormalPair(false,fusedVS.p,fusedPS.p,pair.vertex,pair.pixel));
+                        assert(extension.transitionNormalPair(false,receiver,nativePS,pair.vertex,pair.pixel));
+                    }
+                    const auto hr=drawGeometry();written=SUCCEEDED(hr);
+                    n->finishRetainedModel(hr);++preparedDraws;
+                    ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,previousMask));
+                    if(i+1<N)ok(extension.releaseAuxiliaryTarget(1,pair.target,true));
+                    else ok(d->SetRenderTarget(1,nullptr));
+                    viewport(color);
+                    assert(extension.transitionNormalPair(true,receiver,nativePS,pair.vertex,pair.pixel));
+#ifdef NORTHLIGHT_M2_BATCH
+                    if(testBatch)assert(extension.parkModelBatch(modelPacket,checker));
+#endif
+                    IDirect3DVertexShader9* actualVS=nullptr;IDirect3DPixelShader9* actualPS=nullptr;
+                    ok(raw->GetVertexShader(&actualVS));ok(raw->GetPixelShader(&actualPS));
+                    assert(actualVS==pair.vertex&&actualPS==pair.pixel);actualVS->Release();actualPS->Release();
+                    return hr;
+                }
                 const auto hr=fused&&deferred?n->hybridDraw(drawGeometry,receiver,fusedProof,written):
                     deferred?n->hybridDraw(drawGeometry,receiver,proof,written):n->nativeDraw(drawGeometry,true,proof);
 #else
@@ -330,17 +420,23 @@ int main(int argc,char** argv){
                     NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> activeVS;
                     NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> activePS;
                     NorthlightDrawSnapshot::Ref<IDirect3DSurface9> activeTarget,activeDepth;
-                    ok(raw->GetVertexShader(activeVS.out()));ok(raw->GetPixelShader(activePS.out()));
+                    auto* view=testPrepared?d:raw;
+                    ok(view->GetVertexShader(activeVS.out()));ok(view->GetPixelShader(activePS.out()));
                     ok(raw->GetRenderTarget(3,activeTarget.out()));ok(raw->GetDepthStencilSurface(activeDepth.out()));
-                    assert(activeVS.p==fusedVS.p&&activePS.p==fusedPS.p&&activeTarget.p==materialTarget.s&&activeDepth.p==depth);
-                    ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));ok(d->SetTexture(14,nullptr));
-                    ok(d->SetRenderTarget(3,nullptr));viewport(color);
+                    assert(activeTarget.p==materialTarget.s&&activeDepth.p==depth);
+                    if(testPrepared&&i)assert(activeVS.p==receiver&&activePS.p==nativePS);
+                    else assert(activeVS.p==fusedVS.p&&activePS.p==fusedPS.p);
+                    if(!testPrepared||!i||i+1==N){ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));}
+                    if(!testBatch||!i||i+1==N)ok(d->SetTexture(14,nullptr));
+                    if(testPrepared&&i&&i+1<N)ok(extension.releaseAuxiliaryTarget(3,materialTarget.s,false));
+                    else ok(d->SetRenderTarget(3,nullptr));
+                    viewport(color);
                 }
                 if(i==1){if(scenario==8)ok(d->SetRenderTarget(0,color.s));if(scenario==9)viewport(color);if(scenario==10)ok(d->SetDepthStencilSurface(depth));}
                 if(privateVS)ok(d->SetVertexShader(source));if(privatePS)ok(d->SetPixelShader(nativePS));
                 for(unsigned slot=1;slot<4;++slot)if(occupied[slot-1]){ok(d->SetRenderTarget(slot,nullptr));occupied[slot-1]->Release();}
                 if(deferred&&!written)capture();
-                auto* observer=scenario==43?d:raw;
+                auto* observer=scenario==43||testPrepared?d:raw;
                 IDirect3DVertexShader9* currentVS=nullptr;IDirect3DPixelShader9* currentPS=nullptr;ok(observer->GetVertexShader(&currentVS));ok(observer->GetPixelShader(&currentPS));assert(currentVS==receiver&&currentPS==nativePS);currentVS->Release();currentPS->Release();
                 DWORD mask=0;ok(raw->GetRenderState(D3DRS_COLORWRITEENABLE1,&mask));assert(mask==(timing||scenario==43?15u:7u));
                 if(scenario==4&&i==0){n->nativeDepthChanged();ok(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,1,0));}
@@ -482,6 +578,25 @@ int main(int argc,char** argv){
                 unsigned committed=0;
                 for(unsigned i=0;i<4;++i)committed=frame(true,scenario,0,true);
                 assert(committed==(scenario==39?N:N-1)&&ModelNormalPacketTestAccess::queued(*n)+committed==N);
+                if(scenario==39){
+                    testPrepared=true;
+                    assert(frame(true,scenario,0,true)==N);
+                    assert(preparedDraws==N-1&&!mirror.normalPair.backend);
+#ifdef NORTHLIGHT_M2_BATCH
+                    testBatch=true;
+                    assert(frame(true,scenario,0,true)==N);
+                    assert(batchDraws==N-2&&!mirror.materialRun.backend&&!mirror.normalPair.backend&&!mirror.deferredTargetMask);
+                    testDirect=true;batchDraws=0;
+                    assert(frame(true,scenario,0,true)==N);
+                    assert(batchDraws==N-2&&!mirror.materialRun.backend&&!mirror.normalPair.backend&&!mirror.deferredTargetMask);
+                    std::printf("MODEL_DIRECT_PASS continued=%u color=exact material=exact normals=exact\n",batchDraws);
+                    testDirect=false;
+                    testBatch=false;
+                    std::printf("MODEL_BATCH_PASS continued=%u color=exact material=exact normals=exact\n",batchDraws);
+#endif
+                    testPrepared=false;
+                    std::printf("MODEL_NORMAL_PREPARED_PASS draws=%u color=exact material=exact normals=exact\n",preparedDraws);
+                }
             }
             dispose(materialTarget);
             std::printf("MODEL_NORMAL_MATERIAL_HYBRID_PASS color=exact material=exact normals=exact fallback=occupied-target\n");

@@ -104,6 +104,47 @@ struct Blob{
 static bool peekBound(void* c,DWORD stage,IDirect3DBaseTexture9*& out){auto* t=*static_cast<IDirect3DTexture9**>(c);if(stage||!t)return false;out=t;return true;}
 int main(){
     {
+        NorthlightShaderLookup::MaterialRegistry<IDirect3DVertexShader9*,unsigned> table;
+        std::vector<IDirect3DVertexShader9> programs(5000);
+        unsigned probes=0,hits=0;
+        assert(table.empty());
+        table.emplace(&programs[0],13u);
+        assert(!table.empty()&&table[&programs[0]]==13u);
+        table.enableIndex(true,probes,hits);
+        assert(table.find(&programs[0])->second==13);
+        for(unsigned i=1;i<programs.size();++i){
+            if(i%2)table.emplace(&programs[i],i);
+            else{assert(table[&programs[i]]==0);table[&programs[i]]=i;}
+        }
+        const auto& read=table;
+        for(unsigned i=1;i<programs.size();++i)assert(read.find(&programs[i])->second==i);
+        assert(table.find(nullptr)==table.end());
+        table.enableIndex(false,probes,hits);
+        assert(probes==5000&&hits>1&&hits<probes);
+        for(unsigned i=0;i<programs.size();i+=2)table.erase(table.find(&programs[i]));
+        table.enableIndex(true,probes,hits);
+        for(unsigned i=0;i<programs.size();i+=2){
+            auto* p=&programs[i];assert(table.find(p)==table.end());
+            table.try_emplace(p).first->second=i+1;
+            assert(table.find(p)->second==i+1);
+            table.erase(p);assert(table.find(p)==table.end());
+        }
+        unsigned live=0;
+        for(const auto& item:table){++live;assert(item.second%2==1);}
+        assert(live==2500&&table.size()==live);
+        auto* missing=&programs[2];
+        table.enableIndex(true,probes,hits);
+        probes=hits=0;
+        assert(read.find(missing)==read.end()&&table.find(missing)==table.end());
+        table.enableIndex(false,probes,hits);
+        assert(probes==2&&hits==1);
+        table.emplace(missing,765u);
+        table.enableIndex(true,probes,hits);
+        assert(read.find(missing)->second==765);
+        table.erase(missing);
+        assert(read.find(missing)==read.end());
+    }
+    {
         NorthlightShaderLookup::Indexed<IDirect3DVertexShader9*,unsigned> shaders;
         std::vector<IDirect3DVertexShader9> keys(5000);
         auto* first=&keys[0];
@@ -241,6 +282,7 @@ struct Ext{
 };
 struct Dev{
     Ext extObj;Ext* ext=&extObj;unsigned viewportRejects=0,viewportReports=0,depthRejects=0;bool failed=false;
+    struct {unsigned invalidations=0;void invalidate(){++invalidations;}} earlyCrowd;
     IDirect3DSurface9* worldDepth=nullptr;D3DSURFACE_DESC worldDepthDesc;bool worldDepthDescKnown=false;
     void logf(const char*,...){}
 @VP@
@@ -266,7 +308,7 @@ int main(){
         d.ext->depth=&a;assert(d.bindWorldDepth(want)&&d.worldDepth==&a&&a.refs==2&&a.getDescCalls==1&&d.ext->getDepth==1&&d.worldDepthDescKnown);   // first: Get + GetDesc, the frame holds a reference
         assert(d.bindWorldDepth(want)&&a.refs==2&&a.getDescCalls==1&&d.ext->getDepth==1);                              // (d) same surface, known desc: no Get/GetDesc, refcount unchanged
         d.ext->depth=&b;assert(d.bindWorldDepth(want)&&d.worldDepth==&b&&a.refs==1&&b.refs==2&&b.getDescCalls==1&&d.ext->getDepth==2);   // (e) other surface: old path, replaced, counts right
-        assert(d.worldDepthDesc.Format==D3DFMT_D24X8);
+        assert(d.worldDepthDesc.Format==D3DFMT_D24X8&&d.earlyCrowd.invalidations==2);
         d.clearFrame();assert(!d.worldDepth&&b.refs==1&&!d.worldDepthDescKnown);
         assert(d.bindWorldDepth(want)&&b.getDescCalls==2&&d.ext->getDepth==3&&b.refs==2);                              // (f) after clearFrame the cached desc is not reused
         d.ext->peekDepth=false;assert(d.bindWorldDepth(want)&&d.ext->getDepth==4&&b.refs==2&&b.getDescCalls==3);       // peek fails: old path, still one held reference
@@ -305,7 +347,7 @@ checks={
  'fullViewport: back buffer desc reused only when the render target is the back buffer itself; cleared in Reset':
     'rt==backSurface' in fv and 'backSurface=back;drop(back);' in fv and 'backDescKnown=false;backSurface=nullptr;' in r,
  'beforeDraw: cached world depth desc reused only for the held surface; invalidated when it is dropped':
-    'worldDepth&&worldDepthDescKnown&&ext->peekDepthStencilSurface(ds)&&ds==worldDepth' in bw and 'if(!sameDepth){drop(worldDepth);worldDepthDescKnown=false;worldDepth=ds;worldDepthDesc=dd;worldDepthDescKnown=true;}' in bw and 'if(!depthChecked){depthChecked=true;depthAccepted=bindWorldDepth(desc);}' in bd and 'return depthAccepted;' in bd and 'if(!admitDepth())return;' in bd
+    'worldDepth&&worldDepthDescKnown&&ext->peekDepthStencilSurface(ds)&&ds==worldDepth' in bw and 'if(!sameDepth){earlyCrowd.invalidate();drop(worldDepth);worldDepthDescKnown=false;worldDepth=ds;worldDepthDesc=dd;worldDepthDescKnown=true;}' in bw and 'if(!depthChecked){depthChecked=true;depthAccepted=bindWorldDepth(desc);}' in bd and 'return depthAccepted;' in bd and 'if(!admitDepth())return;' in bd
     and 'drop(worldDepth);worldDepthDescKnown=false;' in r and r.count('drop(worldDepth)')==2,
  'blob filter: borrowed peek, AddRef only for a Faint verdict, per-draw level desc guard kept':
     'peekTexture(peekContext,0,bound)' in claim and 'if(borrowed)bound->AddRef();guard.p=nullptr;' in claim and 'GetLevelDesc(0,&desc)' in claim and 'shadowBlobs->setTexturePeek(' in r,

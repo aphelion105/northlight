@@ -18,6 +18,7 @@
 #include <cstring>
 #include <functional>
 #include "replay_mapped_read.h"
+#include "geometry_handoff.h"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -94,6 +95,9 @@ struct Task {void (*fn)(void*,StreamCore&);void* arg;Cmd diagnosticLabel=Cmd::Qu
 struct SliceMem {
     struct Header {
         unsigned char* allocation;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        NorthlightGeometry::Loan loan{};
+#endif
         Header* next=nullptr;
         std::uint64_t seq=0;
         std::size_t bytes=0;
@@ -103,6 +107,9 @@ struct SliceMem {
         void operator()(Header* node)const noexcept{
             while(node){
                 Header* next=node->next;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+                node->loan.release();
+#endif
                 delete[] node->allocation;
                 node=next;
             }
@@ -312,6 +319,9 @@ struct LockScratch {
 // Everything the game thread and the replay thread share. One per stream.
 struct StreamCore {
     Queue q;Registry reg;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    NorthlightGeometry::Mode geometry=NorthlightGeometry::Mode::Off;
+#endif
     IDirect3DDevice9* target=nullptr;   // the Device (Target): replay thread only after the handoff
     IDirect3DDevice9* game=nullptr;     // the StreamDevice, for GetDevice
     IDirect3DDevice9* ext=nullptr;      // the ExtensionDevice (same real device, same mirror): direct replay calls it with raw pointers; null = through the Device
@@ -402,6 +412,7 @@ struct StreamCore {
     std::uint64_t clockNs=0;   // the cost of one nowNs() as the scopes see it (measured once at the first timed Present), subtracted from every timed span
     std::uint64_t frameNo=0;         // game thread: Presents so far (the idle clock of buffer shadows)
     DWORD (*readBackLock)()=nullptr;             // flags of the stream's own READONLY read-backs of buffers (NorthlightUpload::readBackLock in the DLL); null = READONLY
+    bool (*allowSurfaceLock)(std::uint64_t)=nullptr;
     void (*logLine)(const char*)=nullptr;        // diagnostics sink (renderer.cpp's logf); may be null
     void (*queryCaller)(std::uint64_t,void*,void*)=nullptr; // first EVENT/FLUSH per query, game thread, diagnostics only
     static constexpr std::size_t slicesFor(unsigned framesAhead){return std::size_t(clampFramesAhead(framesAhead))+2;}   // 0.3.204 (task 21): the least slices a buffer may own in all (current + ring)

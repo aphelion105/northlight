@@ -139,44 +139,11 @@ static void logProxyPlacement(Win32BackendSys& sys,const std::wstring& root,cons
     if(loaded&&gameSha!=backendAttempt.info.sha256)
         logf("GAME WARNING: the game-folder d3d9.dll differs from the backend copy (launcher update or backend switch?). The renderer keeps using %ls.",backendAttempt.path.c_str());
 }
-static HMODULE backend() {
-    static HMODULE cached=[]() -> HMODULE {
-    ensureRootPath();
-#ifdef NORTHLIGHT_REPLAY_STAND
-    if(!rootPath[0])return nullptr; // Never consult the original game folder or current directory.
-#endif
-    wchar_t config[MAX_PATH]={},value[64]={},custom[MAX_PATH]={};
-    swprintf(config,MAX_PATH,L"%lsnorthlight-renderer.ini",rootPath);
-    DWORD attrs=GetFileAttributesW(config),configError=GetLastError();
-    bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
-    GetPrivateProfileStringW(L"Renderer",L"Backend",L"",value,64,config);
-    GetPrivateProfileStringW(L"Renderer",L"BackendPath",L"",custom,MAX_PATH,config);
-#ifdef _WIN64
-    selectedBackend=value[0]?NorthlightBackend::parse(value,exists):NorthlightBackend::Kind::Native;
-#else
-    selectedBackend=NorthlightBackend::parse(value,exists);
-#endif
-    if(!exists&&configError!=ERROR_FILE_NOT_FOUND&&configError!=ERROR_PATH_NOT_FOUND)
-        selectedBackend=NorthlightBackend::Kind::Invalid;
-    const auto configured=selectedBackend;
-#if defined(_WIN64)
-    logf("NORTHLIGHT X64 D3D9: live 12340 memory and hooks disabled");
-    // The client can release its adapter-probe reference before reopening
-    // this DLL for rendering. Keep the proxy resident with its backend.
-    HMODULE pinned=nullptr;
-    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
-                          reinterpret_cast<LPCWSTR>(selfModule),&pinned)){
-        logf("X64 D3D9 proxy lifetime initialization failed error=%lu",GetLastError());
-        return nullptr;
-    }
-#elif !defined(NORTHLIGHT_REPLAY_STAND)
-    const auto artInputs=NorthlightArtInputs::check(rootPath);
-    logf("ART INPUTS status=%s path=%ls",artInputs.status,artInputs.path.c_str());
-    if(artInputs.blocked){
-        const auto text=NorthlightArtInputs::message(artInputs);
-        MessageBoxW(nullptr,text.c_str(),L"Northlight - rebuild required",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
-        ExitProcess(ERROR_BAD_ENVIRONMENT);
-    }
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+static void configureClientEngine(const wchar_t* config){
+    const auto* mode=NorthlightEngine::configure(config);
+    logf("ENGINE mode=%s restart-required=1",mode);
+    if(!NorthlightEngine::enabled())return;
     // The Win32 producer can read M2 batch arguments only for this Gx ABI.
 #if defined(__i386__)
     if(GetModuleHandleW(nullptr)==reinterpret_cast<HMODULE>(0x400000)){
@@ -186,7 +153,7 @@ static HMODULE backend() {
         };
         NorthlightM2Draw::verifiedClient=
             matches(0x6a3620,0xb8,"c293ff9e4d0288696e1f8fe025cc4277d48b9d1ad72dd6a216567a8210d4c953")&&
-            matches(0x8203b0,0x266,"490ca58b8f6fd5811d957dea517e69477308067e06b77c84e63d8dee23299658")&&
+            matches(NorthlightM2Palette::Entry,NorthlightM2Palette::Size,NorthlightM2Palette::Signature)&&
             matches(0x823a5a,0x30,"24ff37d906e2f5cdef5f90fa35c123ce1ac42f7c2e6a8120e160fb0712eba277");
         NorthlightM2Draw::verifiedGroupedClient=NorthlightM2Draw::verifiedClient&&
             matches(0x820ae0,0x453,"6cd94ee64da063a67271a38a55dca3b40003886cbff9bbad0cbc20ff1ebf4ccb")&&
@@ -225,7 +192,80 @@ static HMODULE backend() {
     logf("NATIVE light stay status=%s requested=%u runtime-only=1 files-written=0 restart-required=1",NorthlightNativeLightStay::install(lightStay),unsigned(lightStay));
     const bool moreLights=GetPrivateProfileIntW(L"Renderer",L"NativeMoreLights",1,config)!=0;
     logf("NATIVE more lights status=%s requested=%u max=8 runtime-only=1 files-written=0 shader-path=1",NorthlightNativeMoreLights::install(moreLights),unsigned(moreLights));
-    logf("GLUE lighting selection status=%s scene-source-priority=1 receivers=background+character+pet slots=4+4 deduplicated=1 runtime-only=1",NorthlightGlueLighting::install());
+#if defined(__i386__) || defined(_M_IX86)
+    NorthlightParticleQuads::report=[](const char* text){logf("%s",text);};
+    NorthlightParticleQuads::fullTracks=NorthlightEngine::accelerated()&&NorthlightParticleQuads::verifiedTracks();
+    logf("M2 particle quads status=%s runtime-only=1 files-written=0 fullTracks=%u",NorthlightParticleQuads::install(),
+         unsigned(NorthlightParticleQuads::fullTracks));
+    const auto* particleStep=NorthlightParticleStep::install();
+    logf("M2 particle step status=%s runtime-only=1 files-written=0",particleStep);
+    if(!std::strcmp(particleStep,"active")&&NorthlightEmitterMotion::supported())
+        NorthlightM2Workers::finish=&NorthlightEmitterMotion::finish;
+    logf("M2 palette status=%s runtime-only=1 files-written=0",NorthlightM2Palette::install());
+    NorthlightM2Workers::report=[](const char* text){logf("%s",text);};
+    const auto* workers=NorthlightM2Workers::install();
+    logf("M2 workers status=%s lanes=%u runtime-only=1 files-written=0",workers,NorthlightM2Workers::lanes);
+    logf("M2 emitter groups status=%s motion=%u runtime-only=1 files-written=0",NorthlightParticleGroups::install(),
+        unsigned(NorthlightM2Workers::finish&&NorthlightM2Workers::lanes));
+    NorthlightM2Sort::report=[](const char* text){logf("%s",text);};
+    logf("M2 sort status=%s runtime-only=1 files-written=0",NorthlightM2Sort::install());
+    NorthlightCrowdLights::report=[](const char* text){logf("%s",text);};
+#endif
+    const auto* glueStatus=NorthlightGlueLighting::install();
+    logf("GLUE lighting selection status=%s scene-source-priority=1 receivers=background+character+pet slots=4+4 deduplicated=1 runtime-only=1",glueStatus);
+#if defined(__i386__) || defined(_M_IX86)
+    logf("CROWD lighting packedGrid=%u nativeRanking=1",unsigned(NorthlightCrowdLights::extra&&
+        (!std::strcmp(glueStatus,"active")||!std::strcmp(glueStatus,"already-active"))));
+#endif
+#if defined(__i386__)
+    if(NorthlightEngine::accelerated()){
+        logf("ENGINE math constants=%s",NorthlightRenderMath::constants());
+    }
+#endif
+}
+#endif
+
+static HMODULE backend() {
+    static HMODULE cached=[]() -> HMODULE {
+    ensureRootPath();
+#ifdef NORTHLIGHT_REPLAY_STAND
+    if(!rootPath[0])return nullptr; // Never consult the original game folder or current directory.
+#endif
+    wchar_t config[MAX_PATH]={},value[64]={},custom[MAX_PATH]={};
+    swprintf(config,MAX_PATH,L"%lsnorthlight-renderer.ini",rootPath);
+    DWORD attrs=GetFileAttributesW(config),configError=GetLastError();
+    bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
+    GetPrivateProfileStringW(L"Renderer",L"Backend",L"",value,64,config);
+    GetPrivateProfileStringW(L"Renderer",L"BackendPath",L"",custom,MAX_PATH,config);
+#ifdef _WIN64
+    selectedBackend=value[0]?NorthlightBackend::parse(value,exists):NorthlightBackend::Kind::Native;
+#else
+    selectedBackend=NorthlightBackend::parse(value,exists);
+#endif
+    if(!exists&&configError!=ERROR_FILE_NOT_FOUND&&configError!=ERROR_PATH_NOT_FOUND)
+        selectedBackend=NorthlightBackend::Kind::Invalid;
+    const auto configured=selectedBackend;
+    const auto simd=NorthlightSimd::support();
+    logf("CPU SIMD available=%s selected=%s",NorthlightSimd::name(simd.available),NorthlightSimd::name(simd.selected));
+#if defined(_WIN64)
+    logf("NORTHLIGHT X64 D3D9: live 12340 memory and hooks disabled");
+    // The client can release its adapter-probe reference before reopening
+    // this DLL for rendering. Keep the proxy resident with its backend.
+    HMODULE pinned=nullptr;
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
+                          reinterpret_cast<LPCWSTR>(selfModule),&pinned)){
+        logf("X64 D3D9 proxy lifetime initialization failed error=%lu",GetLastError());
+        return nullptr;
+    }
+#elif !defined(NORTHLIGHT_REPLAY_STAND)
+    const auto artInputs=NorthlightArtInputs::check(rootPath);
+    logf("ART INPUTS status=%s path=%ls",artInputs.status,artInputs.path.c_str());
+    if(artInputs.blocked){
+        const auto text=NorthlightArtInputs::message(artInputs);
+        MessageBoxW(nullptr,text.c_str(),L"Northlight - rebuild required",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
+        ExitProcess(ERROR_BAD_ENVIRONMENT);
+    }
+    configureClientEngine(config);
 #else
     logf("BLP mip guard status=disabled-imported-replay runtime-only=1 files-written=0");
 #endif

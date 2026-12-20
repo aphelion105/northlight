@@ -86,10 +86,16 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                         }
                     }
                     const NorthlightPointShadow::FaceClip clip(matrices);
+                    // Resolve the sparse owner tags once per cube, outside the triangle loop.
+                    NorthlightPointShadow::EmitterIndex<size_t> owners;
+                    if(source)for(size_t m=0;m<scene.materials.size();++m)
+                        if(NorthlightPointShadow::ownEmitter(source,scene.materials[m].lampSourceId))owners.add(source,m);
+                    owners.seal();
+                    const auto owned=owners.find(source);
                     CubeLists lists;
                     for(uint32_t i=0;i<built.triangles;++i){
                         const auto& t=scene.triangles[i];
-                        if(NorthlightPointShadow::ownEmitter(source,scene.materials[t.material].lampSourceId))continue;
+                        if(owned.contains(t.material))continue;
                         const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
                         const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
                         const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};

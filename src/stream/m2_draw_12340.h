@@ -8,6 +8,27 @@ namespace NorthlightM2Draw {
 using NorthlightGx12340::indexPoolRange;
 inline bool verifiedClient=false;
 inline bool verifiedGroupedClient=false;
+
+// Intercept the shader DrawBatch at its outgoing D3D9 call. Match all
+// three return sites of the verified Gx -> DrawBatch -> Draw path. Never
+// retain a client or stack pointer on the command stream.
+template<class Read> inline bool drawBatchFrame(std::uintptr_t frame,std::uintptr_t top,Read word){
+    const auto valid=[&](std::uintptr_t p){return p<top&&top-p>=8&&!(p&3);};
+    if(!valid(frame)||word(frame+4)!=0x6a36d1)return false;
+    const auto gx=word(frame);
+    if(gx<=frame||!valid(gx)||word(gx+4)!=0x820610)return false;
+    const auto batch=word(gx);
+    return batch>gx&&valid(batch)&&word(batch+4)==0x823a88;
+}
+inline bool drawBatch(const void* frame){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+    return verifiedClient&&drawBatchFrame(reinterpret_cast<std::uintptr_t>(frame),
+        NorthlightGx12340::LiveMemory::stackTop(),NorthlightGx12340::LiveMemory::word);
+#else
+    (void)frame;return false;
+#endif
+}
+
 inline std::atomic<bool> requested{false};
 struct ProducerStats {
     unsigned candidates=0,ordinary=0,matched=0,mismatch=0,paletteChecks=0,paletteMismatch=0;

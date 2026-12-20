@@ -11,6 +11,9 @@
 #endif
 #include "lock_meter.h"
 #include "unlock_source.h"
+#if defined(NORTHLIGHT_REPLAY_UPLOAD) && defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include "../stream/buffer_range_shadow.h"
 #include "../core/intrusive_lru.h"
 /* 0.3.192 (CS): REPLAY-side CPU copies of game buffers. With the command stream active, geometry capture (draw_snapshot.h,
@@ -85,6 +88,16 @@ struct Slot {
     std::vector<unsigned char> data;
     bool gpuWritten=false,evicted=false,large=false,dropAtUnpin=false,complete=false;unsigned strikes=0,frames=0,pins=0,listAt=0;std::uint64_t used=0,lastFrame=0,evictedFrame=0,parkUntil=0;   // frames: distinct recent frames with a capture read
     bool captureUploads=false,nativeDynamic=false,vertex=false,wantUploads=false;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    NorthlightGeometry::Loan* loan=nullptr;
+    const unsigned char* source=nullptr;
+    UINT begin=0,end=0;
+    // Completed runs before [begin,end). Gaps can hold valid earlier
+    // writes, alignment padding or future data. Never borrow those bytes.
+    struct Run {UINT first,limit;};
+    std::vector<Run> prior;
+    bool audit=false;
+#endif
     NorthlightIntrusiveLRU::Links<Slot> lru;
     std::unique_ptr<NorthlightStream::BufferRangeShadow> uploads;
     UINT requestedSpan=0; // Partial regular fill demand, capped at one quarter of the buffer.
@@ -137,6 +150,80 @@ inline void configureNativeReads(bool on){
 inline void pinRef(Slot& c){++c.pins;if(c.owner)c.ref(c.owner,true);}   // a pin holds the wrapper alive (see LIFETIME); store mutex held
 namespace detail {
 namespace M=NorthlightLockMeter;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+// Store mutex held throughout. No Reader ever returns a pointer to a game
+// slice. Direct copies finish under the mutex. A pin first makes the mirror
+// independent, so even a concurrent producer relock cannot move its bytes.
+inline void finishLoan(Slot& c,bool keep){
+    auto* link=c.loan;
+    if(!link)return;
+    auto transfer=[&](UINT first,UINT limit){
+        const auto n=limit-first;
+        auto* dst=c.data.data()+first;
+        if(c.audit){
+            NorthlightGeometry::current.checked+=n;
+            if(std::memcmp(dst,c.source+first,n))++NorthlightGeometry::errors;
+        }else if(keep)std::memcpy(dst,c.source+first,n);
+        if(keep)NorthlightGeometry::current.restored+=n;
+    };
+    if(keep||c.audit){
+        for(const auto r:c.prior)transfer(r.first,r.limit);
+        transfer(c.begin,c.end);
+    }
+    if(keep)++NorthlightGeometry::current.flushes;
+    c.prior.clear();
+    c.loan=nullptr;c.source=nullptr;
+    link->owner=nullptr;
+    link->revoke.store(nullptr,std::memory_order_release);
+}
+inline void revokeLoan(NorthlightGeometry::Loan& loan){
+    std::lock_guard<std::mutex> lock(store().m);
+    if(auto* slot=static_cast<Slot*>(loan.owner))finishLoan(*slot,true);
+}
+inline bool borrow(Slot& c,const PendingWrite& p,const UnlockSource& u){
+    if(!u.loan||u.target!=c.exposed||!u.bytes||u.off!=p.off||u.size!=p.end-p.off||
+       c.captureUploads||c.pins||c.complete||c.gpuWritten)return false;
+    if(c.loan&&(c.loan!=u.loan||c.end>p.off||c.audit!=u.audit||
+                c.source+p.off!=u.bytes))finishLoan(c,true);
+    if(c.loan&&c.end<p.off){
+        if(c.prior.size()>=1024)finishLoan(c,true);
+        else{
+            try{c.prior.push_back({c.begin,c.end});c.begin=p.off;}
+            catch(const std::bad_alloc&){finishLoan(c,true);}
+        }
+    }
+    if(!c.loan){
+        if(u.loan->owner)return false;
+        c.loan=u.loan;c.source=u.bytes-p.off;c.begin=p.off;c.audit=u.audit;
+        c.loan->owner=&c;
+    }
+    c.end=p.end;
+    if(c.audit)std::memcpy(c.data.data()+p.off,u.bytes,u.size);
+    c.loan->revoke.store(&revokeLoan,std::memory_order_release);
+    ++NorthlightGeometry::current.loans;NorthlightGeometry::current.shared+=u.size;
+    return true;
+}
+#else
+inline void finishLoan(Slot&,bool){}
+#endif
+inline const unsigned char* range(Slot& c,UINT off,UINT n,bool pinned){
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    if(c.loan&&off<c.end&&off+n>(c.prior.empty()?c.begin:c.prior.front().first)){
+        ++NorthlightGeometry::current.reads;NorthlightGeometry::current.demand+=n;
+        bool covered=off>=c.begin&&off+n<=c.end;
+        if(!pinned&&!covered){
+            for(const auto r:c.prior)if(off>=r.first&&off+n<=r.limit){covered=true;break;}
+        }
+        if(!pinned&&covered){
+            if(!c.audit)return c.source+off;
+            if(std::memcmp(c.source+off,c.data.data()+off,n))++NorthlightGeometry::errors;
+        }else finishLoan(c,true);
+    }
+#else
+    (void)n;(void)pinned;
+#endif
+    return c.data.data()+off;
+}
 inline void clearUploads(Store& s,Slot& c){
     if(c.uploads){s.uploadsFor(c).remove(c);s.uploadBytes-=c.uploads->capacity();c.uploads.reset();}
 }
@@ -145,6 +232,7 @@ enum class Why{Invalidate,Evict,Silent};
 // Takes the slot out of the byte budget and the list; the bytes are freed unless a Reader still pins them (unpin frees then).
 inline void drop(Store& s,Slot& c,Why why){
     if(c.state.load()==Slot::None)return;
+    finishLoan(c,false);
     const std::uint64_t n=c.size;Slot* last=s.list.back();s.list[c.listAt]=last;last->listAt=c.listAt;s.list.pop_back();
     if(c.large){s.largeUsed-=n;M::state().copyLargeDrops.fetch_add(1,std::memory_order_relaxed);c.large=false;}else s.used-=n;
     c.dropAtUnpin=false;c.state.store(Slot::None);
@@ -211,6 +299,39 @@ inline void invalidate(Slot& c,bool gpuWrite=false){
     if(gpuWrite)c.gpuWritten=true;   // never copied again
     detail::drop(s,c,detail::Why::Invalidate);
 }
+#ifdef NORTHLIGHT_REPLAY_UPLOAD
+// A stream payload and the two disjoint destinations can all be unaligned.
+// Keep each cache line in registers for both stores. Never read the mapped buffer.
+inline void copyUpload(unsigned char* mapped,unsigned char* mirror,const unsigned char* src,UINT n){
+#if defined(__SSE2__)
+    auto copy16=[&](UINT i){
+        const auto v=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+i));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(mapped+i),v);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(mirror+i),v);
+    };
+    for(;n>=64;n-=64,src+=64,mapped+=64,mirror+=64){
+        copy16(0);copy16(16);copy16(32);copy16(48);
+    }
+    for(;n>=16;n-=16,src+=16,mapped+=16,mirror+=16)copy16(0);
+#endif
+    for(UINT i=0;i<n;++i)mapped[i]=mirror[i]=src[i];
+}
+inline void offerUpload(const Slot& c,const PendingWrite& w,void* mapped){
+    auto& u=unlockSource;
+    if(uploadWork.active&&w.active&&!w.drop&&u.target&&u.target==c.exposed&&
+       u.bytes&&u.size>=64&&w.off==u.off&&w.end-w.off==u.size&&w.ptr==mapped)
+        u.offered=mapped;
+}
+// Even when mirroring was disabled, the slot was evicted, or the comparison
+// matched, a real successful driver lock must receive every requested byte.
+inline void finishUpload(const void* target){
+    auto& u=unlockSource;
+    if(u.deferred&&u.target==target){
+        std::memcpy(u.deferred,u.bytes,u.size);
+        u.deferred=nullptr;
+    }
+}
+#endif
 // Before the wrapper forwards Unlock (the pointer is still mapped): copy the written range into the copy. before = locks outstanding (this one included). ONE mutex acquisition;
 // the slot may have been evicted or invalidated since the Lock (evictOne, setPressure, a failed nested Lock): then only the record is cleared.
 inline bool beforeUnlock(Slot& c,PendingWrite& w,unsigned before,bool compare=false){
@@ -222,12 +343,28 @@ inline bool beforeUnlock(Slot& c,PendingWrite& w,unsigned before,bool compare=fa
     if(p.drop||before>1){detail::drop(s,c,detail::Why::Invalidate);return false;}   // which lock does this Unlock close? unknown: drop
     // A partial DISCARD can replace bytes outside the write. Those retained
     // bytes may still serve undefined reads, but cannot prove a future upload equal.
-    if(p.discard&&(p.off||p.end!=c.size))c.complete=false;
+    if(p.discard){
+        // DISCARD invalidates the entire prior generation. An inaccessible
+        // old tail must never justify skipping a driver upload.
+        detail::finishLoan(c,false);
+        if(p.off||p.end!=c.size)c.complete=false;
+    }
     if(p.end>p.off){   // the stream's own replayed write names its source bytes (cached memory, see unlock_source.h); a pass-through lock is read back from the mapped pointer
         const UnlockSource& u=unlockSource;
         const unsigned char* from=u.bytes&&(!u.target||u.target==c.exposed)&&u.off==p.off&&u.size==p.end-p.off?u.bytes:p.ptr;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        if((p.off||p.end!=c.size)&&detail::borrow(c,p,u))return false;
+        if(c.loan&&p.off<c.end&&p.end>(c.prior.empty()?c.begin:c.prior.front().first))detail::finishLoan(c,true);
+#endif
         if(compare&&c.complete&&!std::memcmp(c.data.data()+p.off,from,p.end-p.off))return true;
-        std::memcpy(c.data.data()+p.off,from,p.end-p.off);
+#ifdef NORTHLIGHT_REPLAY_UPLOAD
+        if(u.deferred&&u.deferred==p.ptr&&u.target==c.exposed&&u.off==p.off&&u.size==p.end-p.off){
+            copyUpload(static_cast<unsigned char*>(u.deferred),c.data.data()+p.off,from,u.size);
+            unlockSource.deferred=nullptr;
+            ++uploadWork.copies;uploadWork.bytes+=u.size;
+        }else
+#endif
+            std::memcpy(c.data.data()+p.off,from,p.end-p.off);
         if(!p.off&&p.end==c.size)c.complete=true;}
     return false;
 }
@@ -256,7 +393,7 @@ inline const unsigned char* read(const void* key,UINT off,UINT size,Slot*& slot,
     auto it=s.registry.find(key);if(it==s.registry.end())return nullptr;
     Slot& c=*it->second;slot=&c;detail::touch(s,c);
     if(!detail::readable(c,off,size,requireComplete))return nullptr;
-    pinRef(c);c.used=++s.clock;return c.data.data()+off;
+    pinRef(c);c.used=++s.clock;return detail::range(c,off,size,true);
 }
 
 // Small draw-time reads can finish under the store mutex without a COM pin.
@@ -267,7 +404,7 @@ inline bool copy(const void* key,UINT off,UINT size,void* output,bool* hasBuffer
     if(it==s.registry.end())return false;
     Slot& c=*it->second;detail::touch(s,c);
     if(detail::readable(c,off,size,false)){
-        std::memcpy(output,c.data.data()+off,size);c.used=++s.clock;return true;
+        std::memcpy(output,detail::range(c,off,size,false),size);c.used=++s.clock;return true;
     }
     // Native D3D9 can retain an exact upload range without a whole-buffer copy.
     // Particle probes may consume those bytes, but must never trigger a readback.
@@ -385,7 +522,7 @@ inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,S
     slot=nullptr;fill=false;Store& s=store();std::lock_guard<std::mutex> g(s.m);
     auto it=s.registry.find(key);if(it==s.registry.end())return nullptr;
     Slot& c=*it->second;slot=&c;detail::touch(s,c);
-    if(c.state.load()==Slot::Valid&&!(c.locks&&c.locks->load())&&size&&std::uint64_t(off)+size<=c.size){pinRef(c);c.used=++s.clock;return c.data.data()+off;}
+    if(c.state.load()==Slot::Valid&&!(c.locks&&c.locks->load())&&size&&std::uint64_t(off)+size<=c.size){pinRef(c);c.used=++s.clock;return detail::range(c,off,size,true);}
     if(uploaded&&c.captureUploads&&s.uploadLimit()&&!c.gpuWritten&&size&&std::uint64_t(off)+size<=c.size&&
        !(c.locks&&c.locks->load())){
         c.wantUploads=true;

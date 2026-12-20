@@ -15,7 +15,7 @@ OUT.mkdir(exist_ok=True)
 report = {
     'scope': 'Actual production memory admission address-witness helper; simulated fresh Win32 status/region calls; no game, Wine or graphics execution.',
     'virtual_query_contract': 'https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualquery',
-    'source_sha256': {name: hashlib.sha256(fp.tracked(name).read_bytes()).hexdigest() for name in ['memory_admission_probe.h', 'geometry_memory.h', 'test_memory_admission_probe.cpp', Path(__file__).name]},
+    'source_sha256': {name: hashlib.sha256(fp.tracked(name).read_bytes()).hexdigest() for name in ['memory_admission_probe.h', 'capture_readback_budget.h', 'geometry_memory.h', 'test_memory_admission_probe.cpp', Path(__file__).name]},
     'runs': [],
 }
 with tempfile.TemporaryDirectory(prefix='memory-admission-probe-') as temp:

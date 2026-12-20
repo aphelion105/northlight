@@ -3,6 +3,7 @@
 // Modes: no argument = everything; "threads" = only the threaded cases (the TSan build).
 // 0.3.196 (task 12): count waitReplayed() targets that were not recorded with kFlagWaitTarget (Queue::unflaggedWaits)
 #define NORTHLIGHT_STREAM_CHECK_WAIT 1
+#define NORTHLIGHT_TEST_REPLAY_UPLOAD 1
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -523,6 +524,22 @@ static void nestedSync(){
 }
 
 static void nativeDrawPackets(){
+    {
+        // Only the ordinary DrawBatch shader path may carry the marker.
+        std::array<unsigned,32> stack{};
+        const auto read=[&](std::uintptr_t p){CHECK(p>=0x1000&&p<0x1080&&!(p&3));return stack[(p-0x1000)/4];};
+        const auto matches=[&]{return NorthlightM2Draw::drawBatchFrame(0x1000,0x1080,read);};
+        stack[0]=0x1020;stack[1]=0x6a36d1;
+        stack[8]=0x1040;stack[9]=0x820610;stack[17]=0x823a88;
+        CHECK(matches());
+        for(unsigned i:{1u,9u,17u}){
+            ++stack[i];CHECK(!matches());--stack[i];
+        }
+        for(unsigned bad:{0u,0x1000u,0x1020u,0x103fu,0x107cu,0xfffffffcu}){
+            stack[8]=bad;CHECK(!matches());
+        }
+        stack[8]=0x1040;stack[9]=0x820d50;CHECK(!matches());
+    }
     using NorthlightM2Draw::Range;
     Queue queue;TestTr tr;std::vector<NorthlightM2Draw::Section> sections;tr.nativeSections=&sections;
     std::vector<NorthlightAdtBounds::Evidence> bounds;tr.terrainBounds=&bounds;
@@ -580,8 +597,20 @@ static void nativeParticleUploadRange(){
 
 namespace NorthlightStream {
 struct ReplayUploadTestAccess {
+    static void batch(Replayer& r,const CommandHeader* h,bool skip=false){
+        CHECK(!r.canGroup(h));
+        r.skipping_=skip;
+        r.replayM2(h);
+        r.skipping_=false;
+    }
     static void group(Replayer& r,const CommandHeader* h,std::uint16_t& last){
-        CHECK(r.canGroup(h));r.replayGroup(h,last);
+        CHECK(r.canGroup(h)&&!r.indexedLookahead());r.replayGroup(h,last);
+    }
+    static void modelGroup(Replayer& r,const CommandHeader* h,std::uint16_t& last){
+        CHECK(r.canGroup(h)&&r.indexedLookahead());r.replayGroup<true>(h,last);
+    }
+    static bool lookahead(const Replayer& r){
+        return r.indexedLookahead();
     }
     static void inlineUpload(Replayer& r,const CommandHeader* h){r.unlockBuffer(h);}
     static void upload(Replayer& r,ProxyBase* p,unsigned char value){
@@ -595,12 +624,118 @@ struct ReplayUploadTestAccess {
 };
 }
 
+static void nativeM2Runs(){
+    struct Backend:TargetDevice {
+        std::vector<unsigned> calls;
+        HRESULT SetVertexShaderConstantF(UINT first,const float* data,UINT count) override{
+            CHECK(count==2&&data[0]==3.f&&data[7]==-9.f);
+            calls.push_back(first);
+            return D3D_OK;
+        }
+        HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT min,UINT n,UINT start,UINT count) override{
+            CHECK(type==D3DPT_TRIANGLELIST&&base==-4&&min==4&&n==8&&count==2);
+            calls.push_back(start);
+            return D3D_OK;
+        }
+    } backend;
+    StreamCore core;core.target=core.ext=&backend;
+    Replayer replay(core);
+    auto& q=core.q;
+    constexpr auto alpha=kFlagM2Run|kFlagBatchAlpha;
+    M2Batch::Draw draw{D3DPT_TRIANGLELIST,-4,4,8,7,2};
+    float data[]={3,4,5,6,0,0,0,-9};
+    float mirror[8]={};
+    CHECK(!M2Batch::upload(q,alpha,31,data,2,mirror));
+    CHECK(mirror[0]==0&&mirror[7]==0);
+    CHECK(!M2Batch::record(q,draw,alpha));
+    CHECK(!M2Batch::upload(q,alpha,31,nullptr,2));
+    CHECK(!M2Batch::upload(q,alpha,255,data,2));
+    CHECK(!M2Batch::upload(q,alpha,31,data,0));
+    CHECK(M2Batch::upload(q,alpha,31,data,2,mirror));
+    CHECK(!std::memcmp(data,mirror,sizeof data));
+    CHECK(M2Batch::record(q,draw,alpha));
+    CHECK(M2Batch::upload(q,alpha,254,data,2));
+    CHECK(q.recordedSeq()==1&&get(q.stats.commands)==1);
+    q.publish();
+    CHECK(!M2Batch::upload(q,alpha,31,data,2));
+    auto* head=q.next(false);
+    const unsigned size=head->size;
+    CHECK(size==get(q.stats.bytes));
+    CHECK(!M2Batch::record(q,draw,alpha));
+    CHECK(head->size==size);
+    unsigned windows=0;
+    replay.indexedPair=[&](bool open,bool mixed,bool ranges){
+        CHECK(!ranges&&!mixed);
+        if(open)++windows;
+        return false;
+    };
+    data[0]=0.f;
+    ReplayUploadTestAccess::batch(replay,head);
+    CHECK(windows==1&&backend.calls==std::vector<unsigned>({7,31,7,254}));
+    q.retire(head);
+    draw.startIndex=11;
+    CHECK(M2Batch::record(q,draw,alpha));
+    CHECK(!M2Batch::record(q,draw,kFlagM2Run));
+    record_Device_EndScene(q);
+    CHECK(!M2Batch::record(q,draw,kFlagM2Run));
+    data[0]=3.f;
+    CHECK(M2Batch::upload(q,kFlagM2Run,0,data,2));
+    q.publish();
+    while((head=q.next(false))){
+        if(head->flags&kFlagM2Run)ReplayUploadTestAccess::batch(replay,head,q.replayedSeq()==4);
+        q.retire(head);
+    }
+    CHECK(backend.calls==std::vector<unsigned>({7,31,7,254,7,11,11,0}));
+    CHECK(windows==1&&get(q.stats.skippedCommands)==1&&q.depth()==0);
+    CHECK(!M2Batch::record(q,draw,kFlagM2Run));
+    float bank[1024]={};
+    for(unsigned i=0;i<3;++i)CHECK(M2Batch::upload(q,kFlagM2Run,0,bank,256));
+    CHECK(!M2Batch::upload(q,kFlagM2Run,0,bank,256));
+    q.publish();q.retire(q.next(false));
+    q.reserve(M2Batch::Id,8,kFlagWaitTarget);q.commit();
+    CHECK(!q.extendInline(M2Batch::Id,kFlagWaitTarget,64,8,[](void*){CHECK(false);}));
+    q.publish();q.retire(q.next(false));
+    CHECK(q.depth()==0);
+    // Lookahead remains inside the replay gate until the last matching
+    // draw, even when the ordinary 24-command limit falls in the run.
+    MirrorGate gate;CHECK(gate.setExclusive(true));
+    replay.packetGate=&gate;
+    for(bool accept:{true,false}){
+        unsigned opens=0,closes=0;
+        backend.calls.clear();
+        replay.indexedPair=[&](bool open,bool mixed,bool ranges){
+            CHECK(MirrorGuard::heldByThisThread(gate)&&!ranges);
+            if(open){CHECK(mixed&&backend.calls.empty());++opens;return accept;}
+            CHECK(backend.calls.size()==27);++closes;return true;
+        };
+        for(unsigned j=0;j<14;++j){
+            if(j)record_Device_SetVertexShaderConstantF(q,10,data,2);
+            record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,-4,4,8,7,2);
+        }
+        record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,-4,4,8,11,2);
+        record_Device_EndScene(q);q.publish();
+        std::uint16_t last=0;
+        ReplayUploadTestAccess::modelGroup(replay,q.next(false),last);
+        CHECK(opens==1&&closes==unsigned(accept)&&!MirrorGuard::heldByThisThread(gate));
+        CHECK(backend.calls.size()==(accept?27u:24u));
+        while((head=q.next(false))){
+            if(head->id==unsigned(Cmd::Device_EndScene)){q.retire(head);break;}
+            replay.indexedPair=[](bool,bool,bool){return false;};
+            ReplayUploadTestAccess::modelGroup(replay,head,last);
+        }
+        CHECK(backend.calls.size()==28&&backend.calls.back()==11&&q.depth()==0);
+        for(unsigned j=0;j<27;++j)CHECK(backend.calls[j]==(j%2?10u:7u));
+    }
+}
+
 static void nativeReplayGroups(){
     struct Backend:TargetDevice {
         MirrorGate gate;
         unsigned writes=0;
+        bool allowPair=false;
         HRESULT SetRenderState(D3DRENDERSTATETYPE s,DWORD v) override{
             CHECK(MirrorGuard::heldByThisThread(gate)&&v==++writes);
+            if(writes==4)allowPair=true;
             return TargetDevice::SetRenderState(s,v);
         }
     } backend;
@@ -608,7 +743,7 @@ static void nativeReplayGroups(){
     Replayer replay(core);replay.packetGate=&backend.gate;
     CHECK(backend.gate.setExclusive(true));
     auto& q=core.q;
-    for(unsigned i=1;i<=27;++i)record_Device_SetRenderState(q,(D3DRENDERSTATETYPE)7,i);
+    for(unsigned i=1;i<=29;++i)record_Device_SetRenderState(q,(D3DRENDERSTATETYPE)7,i);
     record_Device_EndScene(q);
     q.publish();
     struct Work {Backend* target;std::atomic<bool> posted{false};} work{&backend};
@@ -620,11 +755,20 @@ static void nativeReplayGroups(){
     });
     while(!work.posted.load())std::this_thread::yield();
     std::uint16_t last=kExpressIdle;
-    for(unsigned count:{2u,26u,27u}){
+    for(unsigned count:{2u,4u,28u,29u}){
         ReplayUploadTestAccess::group(replay,q.next(false),last);
         CHECK(!MirrorGuard::heldByThisThread(backend.gate)&&backend.writes==count);
         CHECK(q.replayedSeq()==count&&last==unsigned(Cmd::Device_SetRenderState));
-        if(count==2){CHECK(q.expressDue());q.serveExpress(last);poster.join();}
+        if(count==2){
+            CHECK(q.expressDue());q.serveExpress(last);poster.join();
+            replay.indexedPair=[](bool,bool,bool){return false;};
+            CHECK(ReplayUploadTestAccess::lookahead(replay));
+            replay.indexedPairAllowed=&backend.allowPair;
+        }
+        if(count==4){
+            CHECK(ReplayUploadTestAccess::lookahead(replay));
+            backend.allowPair=false;
+        }
     }
     const auto* barrier=q.next(false);
     CHECK(barrier&&barrier->id==unsigned(Cmd::Device_EndScene));q.retire(barrier);
@@ -747,7 +891,7 @@ static void nativeVertexBackingReuse(){
 int main(int argc,char** argv){
     nativeDrawPackets();
     nativeParticleUploadRange();
-    if(argc==1||std::string(argv[1])=="coalesceduploads"){nativeQuadUploads();nativeReplayGroups();}
+    if(argc==1||std::string(argv[1])=="coalesceduploads"){nativeQuadUploads();nativeReplayGroups();nativeM2Runs();}
     if(argc==1||std::string(argv[1])=="vertexpool")nativeVertexBackingReuse();
     if(argc>1&&std::string(argv[1])=="vertexpool")return 0;
     if(argc==1||std::string(argv[1])=="particlewindows")orderedParticleWindows();

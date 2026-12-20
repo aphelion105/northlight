@@ -219,6 +219,18 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     if(embeddedRenderer){b.key="NativeGraphicsApi";b.saved=nativeGraphicsApi(savedValues[1]);b.active=nativeGraphicsApi(initialValues[1]);b.factory=b.inherited="auto";b.options=NativeGraphicsApis;}
     else{b.key="Backend";b.saved=lower(explicitValue(savedValues[1],b.section,b.key));if(b.saved=="~")b.saved="legacy";b.active=lower(explicitValue(initialValues[1],b.section,b.key));if(b.active=="~")b.active="legacy";b.factory=factoryBackend;b.inherited="legacy";b.options=backendOptions;}
     add(b);
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    if(!embeddedRenderer){
+        Field mode;mode.file=1;mode.section="Renderer";mode.key="EngineMode";mode.kind="enum";
+        mode.options="off,standard,accelerated";mode.factory=mode.inherited="standard";
+        const auto readMode=[&](const auto& values){
+            const auto v=lower(explicitValue(values[1],mode.section,mode.key));
+            return v=="~"||v=="standard"?"standard":v=="accelerated"?"accelerated":"off";
+        };
+        mode.saved=readMode(savedValues);mode.active=readMode(initialValues);
+        mode.apply=ApplyMode::Restart;add(mode);
+    }
+#endif
     Field distance;distance.file=1;distance.section="Renderer";distance.key=NativeFarClipOverride;
     distance.high=std::to_string(MaxDrawDistance);distance.step=std::to_string(DrawDistanceStep);distance.factory=distance.inherited="0";distance.apply=ApplyMode::FrameBoundary;
     distance.saved=std::to_string(saved.drawDistanceYards);distance.active=std::to_string(active.drawDistanceYards);add(distance);

@@ -23,6 +23,7 @@ GATES=('NorthlightDiagnostics::enabled()','diagnostics()','sampled()','captureSa
 GATES+=('if(sampledDrawTimers()&&','if(session.diagnostics&&','if(session.profile&&')
 # Ungated lines that stay with Diagnostics=0: format prefix -> label.
 KEEP={
+ 'CPU SIMD available=':'startup CPU dispatch selection',
  'STRESS_SHADOW_REQUEST frame=':'explicit stress route, replacement changed',
  'STRESS_SHADOW_OWNER frame=':'explicit stress route, native owner changed',
  'STRESS_SHADOW_READY frame=':'only called from the replacement transition',
@@ -49,6 +50,7 @@ KEEP={
  'SHADER_WARMUP completed=':'shader warmup completed',
  'HDR_PRESENT_CAPTURE frame=':'explicit HDR capture request',
  'MEMORY native view-distance pressure=':'native view distance limit changed',
+ 'MEMORY surfaces suspended=':'warning on water and weather suspension or recovery after a low address-space sample',
  'X64 D3D9 passthrough: required effect':'missing device capabilities',
  'DXVK x86 GPU priority previous=':'device startup priority verdict',
  'X64 camera layout %s':'device startup layout verdict',
@@ -76,6 +78,11 @@ KEEP={
  'X64 Direct3DCreate9 factory=created':'device factory startup',
  'WORLD shadow projection unavailable frame=':'diagnostic capture write error',
  'CELESTIAL clock artwork replaced index=':'once per clock texture identity',
+ 'M2_INSTANCES frame=':'explicit NORTHLIGHT_REPLAY_WORK instances comparison, physical submissions and failures',
+ 'M2_INSTANCE_BREAK frame=':'explicit instances comparison, sampled barriers that ended a single draw',
+ 'REPLAY_WORK frame=':'explicit NORTHLIGHT_REPLAY_WORK replay thread comparison',
+ 'M2_RECEIVER frame=':'explicit NORTHLIGHT_M2_RECEIVER comparison and draw-time binding audit',
+ 'DRAW_BATCH_REPLAY frame=':'explicit NORTHLIGHT_M2_DRAW_BATCH benchmark, sampled replay counts and failures',
  'NATIVE_M2 client12340=':'start-up: one build signature verdict',
  'NATIVE_ADT_COVERAGE ':'sampled native ADT metadata carried by the draw command',
  'NATIVE_ADT_EXTENTS ':'sampled native ADT metadata mismatch',
@@ -113,6 +120,7 @@ KEEP={
  'PARTICLE_ROUTE ':'indirect: logDrawGate runs on render-profile sample frames',
  'MATERIAL_VIEW_SYNC ':'indirect: logDrawGate runs on render-profile sample frames',
  'CSTREAM EVENT wait=':'start-up: bounded wait policy configuration',
+ 'CSTREAM surface lock refused':'bounded warning: first four failed large x86 DXVK surface reservations',
  'POINT pipeline prewarm state/scene restoration failed':'error: startup prewarm failed to restore state',
  'NATIVE_DIRECT cold ':'capped: native local-light factory emits at most 128 cold pair traces',
  'WORLD base HDR compositor unavailable':'one-off per resource lifetime: optional shader failure is latched',
@@ -441,7 +449,7 @@ checks={
  'normal GPU diagnostics consume explicit requests and automatic shadow captures stop at four':'gpuDiagnosticCaptures==~0u||gpuNormalDiagnosticRequested' in w and 'normalDiagnosticCapture=debug==0&&gpuNormalDiagnosticRequested;' in w and 'if(normalDiagnosticCapture)gpuNormalDiagnosticRequested=false;' in w and 'debug==1&&gpuDiagnosticArmed&&gpuDiagnosticCaptures<4' in w and 'if(world->diagnosticCaptureInLastRender()){' in r,
  'capture activation is creation-only':r.count('logf("NATIVE capture active=')==1 and 'if(captureReason){\n            target->setNativeCaptureDiagnostic(true);' in r,
  'canonical source membership is established at construction, with no silent private fallback':
-   'world=std::make_unique<WorldRenderer>(ext,gpuScene,sizeof(void*)==4&&native);' in constructor and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in constructor
+   'world=std::make_unique<WorldRenderer>(ext,gpuScene,(sizeof(void*)==4&&native)||dxvkX86);' in constructor and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in constructor
    and w.count('gpuScene->attach(replaySnapshots)')==1 and 'throw std::runtime_error("Cannot join world capture sources")' in w
    and fp.src('auto_bump_renderer.h').read_text().count('gpuScene->attach(deferredSnapshots)')==1
    and 'throw std::runtime_error("Cannot join material capture sources")' in fp.src('auto_bump_renderer.h').read_text(),

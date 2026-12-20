@@ -1,11 +1,15 @@
 # Multi-map stress route
 
 The gameplay benchmark runs the route in one private, loopback-only game
-session. It carries a 128-NPC crowd through rapid teleports across Kalimdor,
-the Eastern Kingdoms and Northrend. It measures each transfer separately from
+session. Each lap visits eleven checkpoints across Kalimdor, the Eastern
+Kingdoms and Northrend. The daytime throne room is an empty control between
+two crowded stops. The other ten checkpoints each spawn 128 NPCs.
+The benchmark measures each transfer separately from
 the stationary, left-turn and right-turn windows. The return to Ratchet
 revisits the initial camera, time and weather. Two laps keep the game process,
 GPU caches and Northlight workers alive until the second return.
+The first return also starts the next lap, giving
+21 timed visits across two laps.
 
 ## Compare Northlight renderers
 
@@ -43,7 +47,9 @@ the measured trip.
 Use `--case x86-native --desktop private --scene throne --resolution 3840x2160
 --effects 1 --present-intervals --capture-frame` with the same client, graphics
 file and offscreen runtime inputs as the route. The stationary camera faces
-the throne. The other fixture players stay outside the hall. The separate
+the throne. The other fixture players stay outside the hall. The route
+uses the same camera for the stationary phase of
+`stormwind-throne` before the two turns. The separate
 `stormwind` scene still uses the Trade District.
 
 Compare `x86-native/throne/present-frame-times.csv` across alternating builds.
@@ -60,7 +66,7 @@ increase input latency. Compare both builds at each setting separately.
 
 ## Dalaran crowd
 
-A native x86 run requires **both** the ten-stop trip and a stationary Dalaran
+A native x86 run requires **both** the eleven-stop trip and a stationary Dalaran
 measurement. The runner starts a fresh client for the second scene, so the city
 has the full 32-bit address space available. It uses the regular `crowd128`
 formation of 128 equipped player models facing the camera. The two workloads
@@ -90,6 +96,23 @@ sample counts and percentages. Each sample has to match the Dalaran map
 and camera. The check discards samples outside the timed interval, then
 requires all three effects on the last sample within 1.5 seconds of the end.
 An enabled preset alone cannot satisfy it.
+
+### Measure the DXVK crowd in HDR
+
+Use `--case x86-dxvk --scene crowd128 crowd512 --desktop private` with
+`--effects 1 --resolution 3840x2160 --present-intervals --timeout 330`.
+Add `--dxvk-hdr` for HDR on either DXVK proxy. The check requires the
+renderer to activate HDR and the final DXVK swapchain to use FP16 scRGB.
+The default DXVK check still requires SDR. Allow the 512-character roster
+to finish loading before timing. Use `--scene crowd128 --stress-require-recovery`
+for a separate check of late shadow casters, directional shadows and GI.
+
+Keep `gxFixLag` and `--render-profile` fixed when comparing DLLs. The
+client's event wait can prevent the game thread from starting the next
+frame while draw commands are pending. With `gxFixLag=0`, compare the
+renderer Present intervals and check that frame skipping remains off.
+Run profiling separately to inspect `CSTREAM QUERYFRAME` and
+`CSTREAM IDLE_GAP`. Both can overlap other work in the same frame.
 
 ### Compare automatic camera culling
 
@@ -315,6 +338,468 @@ the measured game frame rate.
 ffmpeg -f rawvideo -video_size 1920x1080 -framerate 30 -pixel_format bgra -i crowd-1920x1080.bgra -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart dalaran.mp4
 ```
 
+### Checking parallel x86 model animation
+
+The x86 proxy logs `M2 workers status` and the lane limit at startup.
+On a verified build 12340, when the client has enabled threaded animation,
+the caller and up to seven pool threads claim pairs of root models from
+a shared queue. Each root invokes the original animation routine for its
+entire attachment tree. Pool threads inherit the client property context
+and floating-point controls for the job. The game thread joins them before
+single-threaded animation, simulation and light selection. Scenes outside
+128 through 8,192 roots and machines with limited CPU affinity keep the
+client's original split. The single-threaded branch is unchanged.
+
+For a direct launch, `NORTHLIGHT_M2_PARALLEL=0` disables the queue and
+parallel geometry work. Use `NORTHLIGHT_M2_PARALLEL=audit` to alternate the
+two animation paths on successive eligible scenes. Compare `meanMs` at
+similar cumulative root counts and check `stale=0`. This checks the
+animation frame stamp of each loaded root after the join. It cannot
+establish pixel equivalence. The release path does not collect timings.
+
+### Checking x86 M2 ordering
+
+Build 12340 sorts opaque geometry, transparent elements and additive
+particle groups. The x86 proxy logs `M2 sort status` on startup. When
+both lists are large enough, the opaque and transparent sorts use separate
+scratch buffers on two threads. The caller publishes both lists before
+the client forms additive groups. It keeps the original heap's tie decisions. Opaque order
+can be reused when the inputs to the earlier comparisons still match
+and the native comparator confirms the remaining decisions. It stores
+positions and numeric sort keys. It reads model data from the current
+list each time and never follows an address saved from an earlier frame.
+
+For a direct client launch, `NORTHLIGHT_M2_SORT=0` leaves the native calls
+in place. With `NORTHLIGHT_M2_SORT=audit` the proxy runs both paths on the
+same input, compares the full index arrays and submits the native result.
+A mismatch disables the optimized path for the rest of the process.
+Check `M2 sort pairs` and `M2 sort pass` for `mismatches=0`. Element counts
+are cumulative. For per-pass timing use the serial path with
+`NORTHLIGHT_M2_PARALLEL=0`. The candidate runs first, so the native
+sort can benefit from warm data. Use ordinary runs for frame timings.
+The benchmark launcher clears inherited Northlight environment overrides.
+
+Run `python tests/test_glue_lighting_selection.py` for the CPU comparison
+against the local x86 client, including repeated lists and changed keys.
+
+### Comparing M2 material state on x86 DXVK
+
+Material reuse is off by default. In three paired 512-NPC runs the
+high reuse rate did not translate into a consistent frame time gain.
+Use `--m2-material-mode dense` or `NORTHLIGHT_M2_MATERIAL_RUNS=dense`
+to try the threshold on the packaged x86 DXVK Windows command stream.
+Each frame enables reuse for the next one if it has at least 1,024
+fused M2 draws. For compatible draws the
+backend can retain nine pixel constant rows and matching stage 14
+sampler values. The original bindings stay visible to the client. A different
+constant bank, a state observer or an ordinary draw requires restoration.
+Changing a sampler can update just the relevant slots. Meshes, poses,
+textures and draw order remain independent.
+
+Use `--m2-material-mode rotate` with a private `x86-dxvk` crowd case
+and `--effects 1`. The renderer alternates 16 ordinary frames with 16
+using retention. The `m2_material_comparison` field reports complete
+pairs, dropping the first three Present intervals after each switch.
+The reuse counts cover only the interval between the first and last
+timed `MATERIAL_RUN` samples. Compare `control_ms` with `retained_ms`.
+A high reuse count alone does not establish a frame time improvement.
+
+Use `--m2-material-mode off` for a full control run. A direct launch
+accepts `NORTHLIGHT_M2_MATERIAL_RUNS=0` for the same control. Existing
+x64 experiments use `--m2-material-runs` and `--m2-sampler-deltas`.
+
+### Checking bone constants and equipment shadows
+
+On x86 build 12340, look for `M2 palette status=active`. The client
+selects the bone indices, locks its vertex constant bank and unlocks it
+after the proxy has packed the current matrices into c31 onward.
+`NORTHLIGHT_M2_PACK=0` keeps the original gather loop for a direct launch.
+`python tests/test_glue_lighting_selection.py` compares the complete
+bank to the client's loop, including guard bytes, unaligned buffers,
+special float values and both denormal modes. The warm 72-bone ratio
+measures only the loop, with the same input already in cache.
+
+When no shadow quota needs ranking, the radius test determines the
+decision for each body before equipment is attached. The spatial index
+still considers all body samples when finding an owner. For neighbours,
+the selector checks every player-group link and needs only one neighbour
+outside the radius to veto an ordinary attachment. The complete search
+remains available in diagnostics and when ranking is required.
+`tests/test_actor_shadow_radius.cpp` compares both paths on the same
+moving crowd through radius changes, missing draws and quota transitions.
+
+For whole-frame comparisons, check `crowd_workload_samples` in
+`result.json` when available. It lists `MATERIAL_M2_FUSION` samples in
+the Present window with the last logged shadow radius and normal map
+budget. The radius updates have no frame number. Missing budgets are
+null. Identical roster hashes can yield different material workloads
+across fresh launches.
+
+### Comparing native x86 engine work in Dalaran
+
+Use the same x86 DXVK proxy DLL, graphics profile, renderer settings and
+roster for each run. Pass `--desktop private --effects 1` with
+`--case x86-dxvk` and `--scene crowd512` or `--scene crowd128`.
+The benchmark records Present intervals and checks the startup markers
+of all six engine paths. Use a fresh output directory for each mode.
+
+| `--m2-engine-mode` | Engine paths |
+|---|---|
+| `original` | Client lighting selection, animation workers, sort, palette packing, particle simulation and particle vertices. The proxy still renders all effects. |
+| `step-off` | Only particle simulation stays on the client implementation. |
+| `optimized` | All six accelerators are installed. Individual unsupported inputs still use client code. |
+| `step-audit` | Replay the live particle loop on a copy after each eligible emission and check the results. Exclude these timings from FPS comparisons. |
+| `heads-audit` | Compare live particle geometry with the client and time both head expansion loops on scratch buffers. Exclude these timings from FPS comparisons. |
+| `heads-rotate` | Alternate the existing scalar list and paired head expansion every 16 producer frames. |
+
+The default x86 path computes two head ages and key phases together
+when a supported list has at least four particles, a valid lifetime,
+two key segments and no trail. Atlas coordinates with no cell change
+are computed once per segment. Other lists, odd last particles and the
+remainder after an exceptional age use the previous code. The client
+still owns particle lifetime, draw order and submission. For a direct
+comparison set `NORTHLIGHT_PARTICLE_QUADS=scalar` to retain the previous
+list expansion. The existing `0` setting restores the original client
+implementation.
+
+Use the same release renderer settings in both arms. With
+`--m2-engine-mode heads-rotate`, `head_comparison` reports complete
+32-frame Present pairs and excludes three transition intervals per arm.
+The producer records elapsed time between the end of one Present and
+the start of the next. The `work_ms` estimate subtracts the stream's
+synchronous and backpressure waits and includes any OS preemption.
+It overlaps the replay thread. Compare the estimate, the recorded
+particle counts and the Present intervals separately.
+
+For a CPU profile of the unmodified client, use `--case stock-x86`
+with `--backend` pointing to the same 32-bit DXVK DLL. Omit the proxy
+runtime, effects and Present flags. The fixture checks that DXVK ran
+directly and Northlight was off. Without a backend this case uses system
+D3D9. Only proxy runs can supply Northlight Present timings.
+
+### Preparing M2 material and normal shaders on x86 DXVK
+
+Use the release proxy on the private crowd route, with effects on and
+`--m2-engine-mode optimized` constant. Run `--m2-receiver audit` first.
+It checks the predicted vertex shader, pixel shader and render targets
+1 and 3 against the ordinary device bindings immediately before drawing.
+Then run `--m2-receiver verify` for the same check on combined draws.
+Both modes read back device state and are unsuitable for timing.
+
+Use `--m2-receiver rotate` for timing. Each pair alternates 16 ordinary
+frames with 16 combined frames. The report drops the first three
+intervals in each half and incomplete pairs. Use `--m2-receiver combined`
+for a continuous run. The corresponding `NORTHLIGHT_M2_RECEIVER` values
+are `audit`, `verify`, `rotate` and `1`. The experiment is off by default. Keep
+DrawBatch packing, material runs and RenderProfile off.
+
+Each indexed draw can share validated opaque raster state with actor
+shadow capture and camera checks between light consumers until a state
+write. Once lighting and coverage are known, the material pass can bind
+the final warm normal shader pair directly. Cold shaders, occupied
+normal outputs, pending normal replay and unsupported states continue
+through the existing path. Geometry, pose, light lists, shadow casters
+and draw order remain per submission.
+
+In `receiver_comparison`, `shadows` and `reused` count shared checks.
+`combined` counts physical draws that avoided the intermediate material
+shader bindings. It does not count removed draws. The mirror can keep
+the physical pair installed after a successful draw (`parked`) and use
+it again for identical game and output shaders (`claimed`). The next
+shader write or incompatible draw restores the game pair. Compare times
+on the same camera, roster and fixed actor shadow radius. Rows with
+binding failures or an incomplete audit fail the benchmark.
+
+### Comparing replay thread work on x86 DXVK
+
+Use a private release run of crowd128 or crowd512 with effects enabled.
+Keep the engine and receiver settings fixed across runs. For example, use
+`--m2-engine-mode optimized --m2-receiver combined --replay-work rotate`.
+The replay thread alternates 16 control frames with 16 enabled frames.
+Use `--replay-seconds 60` or `--replay-seconds 120` for more complete pairs
+on the stationary camera. The default window remains ten seconds.
+`replay_comparison` discards the first three intervals per half, excludes
+incomplete pairs and checks both mode samples in every retained pair.
+`--replay-work on` enables continuous operation. The corresponding
+`NORTHLIGHT_REPLAY_WORK` values are `rotate` and `1`. The default is off.
+
+`uploads` and `bytes` count exact stream ranges copied from a single
+source into the driver mapping and the replay mirror together. Both
+destinations still receive all written bytes. A lost mirror or an
+unchanged range still requires the mapped driver write after a real
+Lock. `hits` counts recent meshes that passed the ordinary source
+identity check, and `probes` counts lookup attempts. Cache collisions
+fall back to the full table. Neither counter represents a skipped draw.
+
+Use `--replay-work shader-rotate` for the separate material shader lookup
+comparison. Use `--replay-work shaders` for continuous operation. The
+environment variable accepts the same two strings. Here `hits` counts
+vertex or pixel shader pointer matches in the registration index and
+`probes` counts queries. Both upload counters must stay at zero. Cache
+misses use the original shader table. Shader lookup and the buffer
+experiment never run together.
+
+### Batching opaque model state on x86 DXVK
+
+Use a private release crowd run with effects on and a fixed shadow
+radius. Keep `--m2-engine-mode optimized` constant. First use
+`--replay-work batch --m2-receiver verify`. This checks the actual
+shader and target bindings for every combined draw. For continuations
+it also compares the normal texture, eight sampler states and all nine
+pixel constant rows against the material selected for this draw.
+
+For timing use `--replay-work batch-rotate --replay-seconds 120` with
+`--m2-receiver combined`. The control and enabled frames both use the
+combined receiver. The harness selects it automatically when omitted.
+For continuous use choose `--replay-work batch`. Direct process settings
+are `NORTHLIGHT_M2_RECEIVER=1` and `NORTHLIGHT_REPLAY_WORK=batch` or
+`batch-rotate`. Batch retention is off by default. This comparison
+excludes queue packing, shader indexing and single-read uploads.
+
+The renderer still submits each indexed range in its original order.
+A batch keeps the two auxiliary targets, final shader pair, texture
+stage 14 and pixel constants installed while each model supplies its
+own geometry, pose, light inputs and stencil state. A different normal
+texture alone needs one physical texture write. Incompatible materials,
+state observation barriers and unrelated draws restore ordinary state.
+
+In `replay_comparison`, `probes` counts eligible draws, `starts` counts
+successful batch starts and `hits` counts actual continuations.
+`longest` includes the first draw. `savedSets` estimates redundant bank,
+sampler and texture setters avoided relative to per-draw setup and
+restoration. It does not count skipped draws. `checked` must equal
+`hits` during verification and zero during timing.
+
+### Reusing the prepared material packet on x86 DXVK
+
+Use a private English `crowd512` run with effects on, a stationary camera,
+`--m2-engine-mode optimized` and `--present-intervals`. This trial requires
+the combined receiver and opaque state batching. Keep both enabled
+when isolating the cost of packet reuse.
+
+1. Run `--replay-work direct --m2-receiver verify`. Check that
+   `REPLAY_WORK direct` is positive in the timed window, `checked` equals
+   `hits`, and `M2_RECEIVER failures` stays zero. This reads the actual
+   shaders, both auxiliary targets, normal texture, nine pixel constant
+   rows and eight sampler values. Exclude verification frames from timing.
+2. Run `--replay-work direct-rotate --m2-receiver combined --replay-seconds 60`
+   twice. Compare complete 32-frame pairs in `replay_comparison`. The
+   first half rebuilds the material packet. The second can borrow it from
+   the current batch. Drop the first three intervals of each half. The
+   `direct` counter is a subset of continued draws (`hits`). Check both
+   halves for comparable material, shadow and receiver counts.
+3. To measure all three options together, pair `--replay-work direct-rotate`
+   with `--m2-receiver rotate` instead. This compares ordinary submissions to
+   the combined receiver, batching and packet reuse together. The harness
+   rejects misaligned samples. Keep this result separate from the direct
+   packet comparison. The receiver counters are inactive on control frames.
+
+For a separate process use `NORTHLIGHT_M2_RECEIVER=1` and
+`NORTHLIGHT_REPLAY_WORK=direct`. Leave these unset for normal play.
+In accelerated mode the direct path also indexes material shaders. The
+index compares the complete shader pointer. Registering a shader at a
+previously missing address updates the index even while it is disabled.
+Erasing a shader removes the borrowed iterator. Rehashing rebuilds the index.
+The shortcut requires known raster state, a matching viewport and targets,
+the same pixel constants and matching logical samplers. A write to the
+retained constant range drains the batch. A changed unmodified sampler
+also prevents reuse. The shader selection, light and pose updates, stencil
+writes and indexed draw still execute for each model. Unknown or incompatible
+state uses ordinary submission. No new client executable patch is needed.
+
+### Instancing opaque models on x86 DXVK
+
+Use the release DXVK scene above with `--m2-engine-mode optimized`,
+effects on, fixed actor shadows and `--present-intervals`. For validation,
+use `--replay-work instances --m2-receiver verify`. For paired timing,
+use `--replay-work instances-rotate --m2-receiver combined --replay-seconds 120`.
+Both halves use opaque state batches. Only physical instancing rotates.
+Keep the separate DrawBatch packet, material retention and alpha-tested
+palette experiments off. For a continuous opt-in launch set
+`NORTHLIGHT_M2_RECEIVER=1` and `NORTHLIGHT_REPLAY_WORK=instances`.
+
+The replay thread considers identical consecutive indexed ranges with
+only vertex float updates between them. The final material and normal
+shader must support palette relocation. A checked mesh, exact source
+identity, matching stencil and an unused second stream are required.
+Each instance carries its referenced bones and varying vertex constants,
+including lights. Shared constants must match bit for bit. A different
+texture, material, shader or output requires a boundary. Unsupported draws
+use scalar submission. All logical draws still go through caster capture,
+lighting and material selection.
+
+Read `instances` in each `replay_comparison.samples` row. Of `queued`
+logical draws, `drained` reached the backend separately. The others cost
+`batches` real calls and avoided `saved` calls. Require
+`queued == drained + batches + saved` and zero failures. Verification
+reads the installed vertex program, declaration, stream frequencies and
+packed constant bank. The `poses` and `lights` counts compare each
+subsequent instance with the first in its batch. The latter covers all
+lifted vertex rows. Use the GPU test with `--crowd-mrt` to compare four
+color outputs and depth probes. Live binding checks alone do not prove
+scene pixel identity.
+
+### Comparing DrawBatch on x86 DXVK
+
+Use a release proxy with the private crowd settings above. Keep
+`--m2-engine-mode optimized` constant and add `--m2-draw-batch rotate`.
+The game thread alternates 16 ordinary frames with 16 packed frames.
+The report uses complete 32-frame pairs, dropping the first three
+intervals of each block. Separate launches can use `original` or
+`packed`. Direct launches opt in with `NORTHLIGHT_M2_DRAW_BATCH=1`.
+The default is off.
+
+Only build 12340's verified shader path can start a packet. Adjacent
+draws and vertex constants stay in submission order. A state or
+resource command, a published queue prefix or the size cap ends the
+packet. The renderer still sees every logical draw for materials,
+shadows and lighting. Only identical alpha-tested depth writers can
+request instancing from this path. The replay thread independently
+checks the device state, mesh, shader, stencil and palette.
+
+In `draw_batch_comparison`, producer `joined` counts removed queue
+entries for draws and `uploads` counts inline constant updates. Replay
+`saved` counts actual indexed submissions avoided by the palette path.
+These numbers measure different work. Check Present intervals for FPS
+and compare the material workload and actor shadow radius across runs.
+Profiling builds, state-block recording and incompatible backends keep
+the ordinary stream.
+
+### Checking shared geometry uploads on x86 DXVK
+
+Use a private English crowd scene with effects enabled, `--m2-engine-mode
+optimized --m2-receiver combined --replay-work batch`. Keep the camera,
+frame settings, assets and backend fixed across runs.
+
+* `--geometry-handoff audit` keeps the conventional CPU mirror alongside
+  the borrowed spans. Each span is compared at release. Check both lanes
+  in `GEOMETRY_SHARE` for `errors=0` and the replay lane for nonzero
+  `checked` bytes. A span can be released in a later frame.
+* `--geometry-handoff rotate --replay-seconds 60` compares the original
+  route with the handoff in alternating 16-frame blocks. The harness
+  matches producer and replay counters by Present ordinal. It discards
+  partial pairs and three transition frames per block. Use the paired
+  Present intervals for throughput and thread counters for CPU costs.
+* For a direct launch, `NORTHLIGHT_GEOMETRY_HANDOFF=1` enables the handoff.
+  Leave the variable unset for the existing behavior.
+
+The producer can reference a dynamic default-pool vertex or index buffer
+slice for DISCARD and NOOVERWRITE writes of at least 128 bytes.
+`inlineSaved` counts small referenced payloads below the usual 4096-byte
+threshold. Some adjacent writes could already share a queue record.
+`shared` counts bytes that replace an eager copy into an incomplete replay
+mirror. `restored` on both threads counts bytes materialized later.
+Driver writes, draw order, resource revisions and draw calls stay in place.
+These counters describe CPU work and do not measure memory bus traffic.
+
+### Checking parallel M2 lighting on x86 DXVK
+
+On build 12340, use the private `crowd512` fixture with `--effects 1`,
+`--m2-receiver combined` and `--replay-work batch`. Keep the camera, game
+settings, DXVK and assets fixed. Run two separate comparisons.
+
+* `--m2-engine-mode lights-audit` submits every point in each checked
+  cell to the native selector. It reuses the same extra bank to check
+  the worker shortlist, then restores the full result. Check
+  `M2_LIGHT_AUDIT` for both bank counts, order and distance equivalence
+  (`mismatches=0`). Counts include warmup and end at the last report.
+  Do not use this run for FPS.
+* `--m2-engine-mode lights-rotate --replay-seconds 60` alternates the
+  existing serial filter and parallel preparation in 16-frame blocks.
+  The first three frames per block are excluded. The report requires
+  complete pairs with real worker participation. `light_ms` covers the
+  selection calls, including job preparation, joining and native ranking.
+  `work_ms` excludes recorded stream waits. Use Present intervals for FPS.
+
+With the variable unset, automatic preparation requires all eight
+animation lanes, 256 packed quads in the current grid and at least
+one million point comparisons across 64 or more eligible roots.
+`M2 light workers automatic=1` records the first automatic dispatch
+that sent work to another thread. For a direct launch, use
+`NORTHLIGHT_CROWD_LIGHTS=serial` to retain the serial filter or
+`NORTHLIGHT_CROWD_LIGHTS=parallel` for the lower experimental thresholds
+used by the audit and comparison (three lanes and 100,000 comparisons).
+The producer snapshots coordinates and cells after animation. Workers
+only read the packed data. The producer uses the original receiver and
+light order, including the first four insertions whose x87 rounding
+differs from later evictions. Unsupported clients, small groups, changed
+positions and dense ties keep their existing handling. Run
+`python tests/test_glue_lighting_selection.py` for native comparisons.
+
+### Checking x86 particle simulation
+
+On build 12340, `M2 particle step status=active` indicates that the
+client calls the new age and movement loop. The engine retains the
+original time steps, allocation, emission and random sequence. Each
+expired ID moves to the free list and the loop immediately processes
+the last live ID in its place. The proxy pairs the horizontal axes using
+SSE2 double operations. The vertical axis preserves the original
+gravity and drag rounding. Models, nested emitters, radial termination
+and unsupported floating-point modes stay on the client implementation.
+
+For a direct launch set `NORTHLIGHT_PARTICLE_STEP=0` to disable the
+optimization or `NORTHLIGHT_PARTICLE_STEP=audit` to compare against the
+client. `PARTICLE_STEP` reports cumulative checked lists, particles,
+expirations and mismatches, including warmup. The audit compares the
+particle pool and the active portions of both ID lists. It alternates
+timing order and restores client data on a mismatch. Empty lists and
+lists beyond the audit scratch limit are excluded from the comparison.
+The per-particle times include timer overhead and exclude emission,
+snapshot capture and validation. Run `python tests/test_particle_quads.py`
+for both the simulation and geometry comparisons.
+
+### Checking particle emitter groups on x86 DXVK
+
+Use the private 512 NPC route with a stationary view, effects on,
+`--present-intervals --m2-receiver combined --replay-work batch` and
+the same release DLL throughout.
+
+* `--m2-engine-mode groups-audit` checks the parallel result against the
+  existing serial path on the same live input. The serial path supplies
+  the vertex stream. Motion is compared on separate particle and live-list
+  snapshots. Require both hooks, nonzero worker participation
+  and zero errors. Counts exclude transition frames.
+* `--m2-engine-mode groups-rotate --replay-seconds 60` compares the existing
+  paired SIMD path and group preparation in 16-frame blocks. The harness
+  discards three intervals per half and incomplete pairs. Repeat the run.
+  Inspect `group_comparison` for geometry, producer work and Present times.
+* `NORTHLIGHT_PARTICLE_GROUPS=1` selects the worker path in a direct launch.
+  Leave it unset for normal serial expansion.
+
+`PARTICLE_GROUPS` counts supported particle inputs in `eligible`, accepted
+inputs in `prepared` and the subset prepared outside the submitting thread
+in `offloaded`. `geometryNs` measures wall time inside supported vertex
+callbacks including dispatch, joining, checks, publication and serial
+fallback. It excludes simulation, client setup, unsupported native lists
+and draw submission. `animationNs` measures the entire root AnimateST loop,
+including the motion join. It also covers lights, ribbons, camera updates and
+attachments. `motionWorkers` is the subset of grouped particle steps
+(`motion`) processed outside the producer. Only compare timings with audit
+disabled.
+
+### Checking x86 particle vertices
+
+Build 12340 can expand simple particle lists in the proxy. The game still
+owns the live list, depth queue, bounds transform and draw
+submission. The optimized loop reads live IDs in order and prefetches up
+to six particles ahead. It requires matching code, vertex layout and
+floating-point mode. Depth-sorted lists stay in the native loop.
+
+With `EngineMode=accelerated`, `fullTracks=1` in the particle startup
+log indicates support for head-only lists with independent scale tracks.
+The client still interpolates the keys and computes random variations.
+Northlight applies the two scales separately during vertex expansion.
+Full-track emitters with tails, special projections, model particles or
+an unrecognized interpolation routine stay on the original path.
+
+For a direct launch set `NORTHLIGHT_PARTICLE_QUADS=0` to disable the path
+or `NORTHLIGHT_PARTICLE_QUADS=audit` to build a second stream in scratch
+memory. Audit leaves the original output on screen. Check `M2 particles`
+for coverage (`supported` versus `calls`) and `mismatches=0`. The counters
+cover completed reporting intervals. Sampled times include instrumentation
+and the native call runs second. Compare regular Present intervals for FPS.
+Use `python tests/test_particle_quads.py` for the x86 differential tests.
+
 ## Run
 
 Build the production x86 renderer with `python scripts/build_renderer.py` and
@@ -343,14 +828,27 @@ On native Windows D3D9, a 32-bit process with low or fragmented address
 space temporarily caps the effective native draw distance at 800 yards. The
 client's saved distance is preserved and restored after sustained recovery.
 The renderer logs transitions of this cap as `MEMORY native view-distance`.
-Add `--stress-laps 2 --timeout 340` for repeated streaming and memory pressure.
+Add `--stress-laps 2 --timeout 420` for repeated streaming and memory pressure.
 Use `--stress-texture-cache-mib 0` to test the client default. Run a separate trial
 with `--render-profile` for a deeper pass breakdown. For a hardware-specific
 gate, pass `--stress-max-frame-ms` with the maximum permitted interval and
 `--stress-require-recovery` to require a late positive GI and directional
 shadow witness wherever the route expects both. If the destination has no
 active directional light, the gate requires the destination's complete shadow
-geometry and Northlight ownership instead.
+geometry and Northlight ownership instead. All eleven stops require both
+checks, including the dive. A late recovery also fails if consecutive negative
+samples span more than one second of timed gameplay. The report records
+the duration in `longest_gameplay_absence_ms` and the initial delay from the
+first matching world sample in `first_after_world_ms`. Gaps up to the next
+positive observation do not extend a measured absence.
+
+The x86 SDR D3D9 runs on Windows and DXVK also require a confirmed water
+surface draw in Ratchet harbour and an underwater draw on each dive. The
+water host must report the draw in the same frame as the world sample.
+Cache reductions can outlast a transfer. The renderer suspends water and
+lens effects below 192 MiB of free address space or a 30 MiB largest gap.
+They can resume with at least 256 MiB available and a 40 MiB gap even while
+cache limits remain reduced.
 
 For x86 or x64 Windows DXVK runs with `--render-profile`, add
 `--dxvk-instancing` to test ordered alpha-tested GameScene and model-normal
@@ -371,14 +869,15 @@ draws in `GAME_INDEXED_PAIR`. Both counters cover sampled frames.
 | Felwood river | 05:30 | Clear | Regional fog and haze, local lighting, river style and GI |
 | Elwynn canopy | 06:30 | Clear | Dawn, foliage transmission, tree shadows, fog shafts and grass |
 | Stormwind street | 23:00 | Rain | Night lighting, enclosed WMO fog, lamps, point shadows and protected names |
+| Stormwind Keep | 12:00 | Clear | Throne room, no crowd or spell bursts, GI, shadows and lamps |
 | Searing Gorge | 14:00 | Sandstorm | Magma shading, dust and sand lens |
 | Valgarde | 18:00 | Heavy rain | Cliff silhouettes, fog, coast, translucent effects and reflections |
 | Icecrown | 23:00 | Heavy snow | Aurora, moonlight, fog banks, snowfall and lens frost |
 | Ratchet return | 12:00 | Clear | Reappearance of the original scene after map changes |
 
 A checkpoint waits briefly after arrival, then holds for 1.5 seconds and
-turns the camera left and right for four seconds each. Each turn starts a
-burst of native spell visuals and animations on a distributed subset of the
+turns the camera left and right for four seconds each. At crowded stops
+each turn starts a burst of native spell visuals and animations on a distributed subset of the
 crowd. Nearby hops exercise the in-world streaming path. Long hops and map
 changes use the world-port loading path and wait for the client's acknowledgement
 before publishing the new roster, clock and weather. Cold and warm visits use the same local game assets.
@@ -437,11 +936,13 @@ unique NPC names the client requested.
   long the first positive observation took and stays null if none appeared.
   An empty object means there were no matching samples. These counters
   describe pass activity. They cannot establish pixel coverage or visibility
-  between samples. A late recovery can still pass the recovery gate.
+  between samples. Short gaps can still pass the recovery gate.
 - `gameplay_replay` reports the increase in dropped shadow packets and
   denied buffer growth requests between the first and last sampled world
   frames of each gameplay window. A retry can succeed after a denial.
-  Check `dropped_packets` even when shadows recover. The counters exclude
+  With `--stress-require-recovery`, a positive `dropped_packets` count fails
+  the visit even when the shadow composite stays active. A denied buffer
+  growth can recover through reuse without a drop. The counters exclude
   unsampled window edges. Missing, reset or single-sample counters leave
   the corresponding field absent.
 - In SDR, `gameplay_tideglass` matches water samples to world composites by

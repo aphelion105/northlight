@@ -899,6 +899,37 @@ Small buffers and full regular-buffer requests qualify immediately. The
 separate large-buffer allowance keeps its existing backoff and pressure
 checks. [Replay copies](../src/proxy/replay_copies.h)
 
+The optional [emitter group path](../src/proxy/particle_emitter_groups.h)
+scopes scratch buffers to one verified 12340 M2 draw pass. The producer
+advances the sorted element list in bounded waves. Workers read stable
+particle lists and compute camera transforms, tracks, corners, texture
+coordinates and bounds into disjoint regions. They never submit commands
+or update emitter state. Every wave joins before the client resumes.
+The producer rechecks particle IDs and bytes, emitter parameters, keys,
+projection, normal and color format before publishing a result in draw
+order. A changed input falls back to serial expansion.
+
+The optional [motion queue](../src/proxy/particle_motion_groups.h) covers the
+root AnimateST loop on the threaded client path. The owner performs allocation
+and emission in order. Only independent single-step sprites with no child
+emitters, model particles, inherited velocity update or destruction callback
+can defer motion and expiration. A job owns an emitter and its particle, free
+and live lists. The queue drains on reuse, capacity and before lighting. The
+owner keeps depth queues, burst substeps and all fallback processing.
+[Validation and timing](stress-route.md#checking-particle-emitter-groups-on-x86-dxvk)
+
+The optional x86 DXVK [geometry handoff](../src/stream/geometry_handoff.h)
+keeps dynamic VB/IB data in the producer's CPU slice. The usual queue
+fence protects unretired ranges. After replay, a partial mirror can still
+borrow disjoint spans already submitted from that slice. The replay store
+mutex protects the link, its covered intervals and each direct read.
+Gaps always use the mirror. A pinned read, conflicting rewrite, staged
+patch or slice release materializes the outstanding bytes before they
+can change. DISCARD and invalidation can drop obsolete spans. No caller
+retains a pointer into game memory. The driver receives the original
+uploads in order. Complete mirrors retain their existing equality proof.
+[Benchmark and verification](stress-route.md#checking-shared-geometry-uploads-on-x86-dxvk)
+
 On the native x86 D3D9 stream, the replay owner can bind the original
 vertex and index buffers for a shadow draw. The snapshot retains immutable
 CPU data and two lookup keys. Under the device gate the registry rechecks
@@ -959,6 +990,20 @@ writing. Boolean and integer rows stay in each packet. The idle packet pool
 charges retained float storage against its byte limit and releases it under
 pressure. [Constant capture](../src/replay/replay_capture_constants.h) ·
 [Replay owner](../src/world/world_renderer.h)
+
+[Emitter ownership](../src/lights/point_shadow_ownership.h) indexes nonzero
+source IDs for D3D9 batches, D3D11 placement and material pairs, and Vulkan
+layer materials. Only the owner can omit its own tagged geometry. D3D9 replay
+and source-linked Vulkan use the same interval subtraction for triangle or
+vertex ranges. Culling and GPU submission stay with the host.
+
+For live models, [native fixture matching](../src/lights/native_fixture_shadow.h)
+indexes triangles by minimum local X before testing vertex permutations and
+the current rigid transform. Shared immutable meshes have separate caches
+for prepared matches and rejected geometry. A rejected mesh retains only
+weak identities and layout metadata. A pose failure never becomes a local
+geometry rejection. Compare `nativeChecks`, `nativeRejectedHits` and
+`nativeMs` on the same view in `POINT_SHELL`.
 
 D3D9 point shadows reuse exact placed-lamp matches across frames. A compact
 mesh and shell tag filters lookups. A hit still requires live identities,

@@ -11,6 +11,8 @@
 #define VK_NO_PROTOTYPES
 #include <windows.h>
 #include "effect_row_reuse.h"
+#include "capture_readback_budget.h"
+#include "process_memory_windows.h"
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
 #include "vulkan_effect_cache.h"
@@ -2817,8 +2819,25 @@ void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
     const auto image=world.colorImage;
     const auto layout=world.colorLayout;
     const auto w=world.key.w,h=world.key.h;
-    const VkDeviceSize size=VkDeviceSize(w)*h*4;
+    const VkDeviceSize size=NorthlightReadbackBudget::imageBytes(w,h,4);
+    if(!size||size>UINT32_MAX-sizeof(BITMAPFILEHEADER)-sizeof(BITMAPINFOHEADER)){
+        logf("SHOT invalid bitmap extent %ux%u",w,h);t.requested=false;return;
+    }
     if(t.size!=size){
+        NorthlightMemoryAdmission::Probe probe;
+        const auto result=NorthlightReadbackBudget::check(size,[&](auto budget,bool* exact){
+            return NorthlightMemoryAdmission::processSample(probe,budget,exact);
+        });
+        if(!result.allowed){
+            t.requested=false;
+            bool saved=false;
+            if(FILE* f=_wfopen((layerDir+L"\\shot-summary.json").c_str(),L"wb")){
+                saved=NorthlightReadbackBudget::writeSummary(f,result,{presents.load(),w,h});
+                saved=std::fclose(f)==0&&saved;
+            }
+            logf("SHOT skipped reason=address-space summarySaved=%u",unsigned(saved));
+            return;
+        }
         freeShot(dev);
         t.requested=true;
         VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=size;bc.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;

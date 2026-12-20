@@ -1,8 +1,9 @@
 // Build 12340 SetupLighting: ESI=model, ECX=scene, [ESP+4]=lighting.
-// Standalone native thunk: no DLL calls or allocations. Publishes only identity.
+// The optional world selector lives in the same pinned module as the observer.
 .intel_syntax noprefix
 .text
 .globl _selection
+.globl _world_entry
 .globl _extra_entry
 .globl _observer_entry
 .globl _observer_clear
@@ -16,10 +17,23 @@ _selection:
     mov [ebp-8], ecx
     mov edi, [ebp+8]
     push edi
+    .byte 0xb8
+_world_entry:
+    .long 0
+    test eax, eax
+    jz native_query
+    cmp ecx, [0xcd754c]
+    jne native_query
+    // Fastcall receives the SetupLighting caller to distinguish the ordered
+    // post-animation walk from recursive, UI and ad hoc model updates.
+    mov edx, [ebp]
+    mov edx, [edx+4]
+    call eax
+    jmp world_scene
+native_query:
     mov eax, 0x81e400
     call eax
 
-    // World models keep the original selection, including the eight-light ring.
     mov edx, [ebp-8]
     cmp edx, [0xcd754c]
     je world_scene

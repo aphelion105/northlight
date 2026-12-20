@@ -106,6 +106,7 @@ test_contact_normal_endpoints.py
 test_cpu_capture_stages.py
 test_cpu_gpu_optimizations.py
 test_cpu_optimizations.py
+test_cpu_simd.py
 test_crystal_overlay_gpu.py
 test_custom_pack_inputs.py
 test_cutout_cache_detail.py
@@ -410,6 +411,7 @@ test_particle_light_proof.py
 test_particle_light_proof_client.py
 test_particle_lighting_gpu.py
 test_particle_lights.py
+test_particle_quads.py
 test_particle_texture_stats.py
 test_pcss_filters_gpu.py
 test_pending_release_wiring.py
@@ -664,6 +666,7 @@ test_terrain_tracked_cache.py
 test_test_arch.py
 test_texture_identity.py
 test_texture_reset_gpu.py
+test_tideglass_adt_shadows.py
 test_tideglass_native_shaders.py
 test_tideglass_wmo_openings.py
 test_tideglass_x64_inputs.py

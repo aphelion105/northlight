@@ -14,6 +14,14 @@ namespace
 uint32_t U32(Bytes b, std::size_t at) { uint32_t v=0; b.U32(at,v); return v; }
 uint16_t U16(Bytes b, std::size_t at) { uint16_t v=0; b.U16(at,v); return v; }
 bool Float(Bytes b, std::size_t at, float& v) { return b.F32(at,v) && std::isfinite(v); }
+// Some patched Wrath tiles retain the shadow bit in cells with no MCSH
+// payload. Treat only a zero offset AND zero size as absent. An incomplete
+// descriptor must still pass the normal subchunk validation.
+uint32_t CellFlags(Bytes cell)
+{
+    const auto flags=U32(cell,0);
+    return U32(cell,44)==0 && U32(cell,48)==0 ? flags&~1u : flags;
+}
 bool Subchunk(Bytes b, unsigned field, const char* tag, std::size_t expected, Bytes& out)
 {
     const auto at=U32(b,field);
@@ -174,7 +182,7 @@ AdtError DecodeAdt(world::Bytes input, AdtAlphaFormat alpha, std::size_t limit, 
     const unsigned encoded=alpha==AdtAlphaFormat::Packed4 ? 2048 : 4096;
     // Validate every referenced payload and admit the entire tile before heap allocation.
     for (const auto raw : v.cells) {
-        const auto layers=U32(raw,12), flags=U32(raw,0), holes=U32(raw,60);
+        const auto layers=U32(raw,12), flags=CellFlags(raw), holes=U32(raw,60);
         if (layers>4 || holes>0xffff) return AdtError::Layout;
         Bytes heights,normals,layerData,alphaData,shadow,colours;
         if (((flags&0x40) || U32(raw,116)) && !Subchunk(raw,116,"VCCM",580,colours)) return AdtError::Layout;
@@ -258,7 +266,7 @@ AdtError DecodeAdt(world::Bytes input, AdtAlphaFormat alpha, std::size_t limit, 
     constexpr float spacing=1600.f/3/128;
     for (unsigned i=0;i<256;++i) {
         const auto raw=v.cells[i]; auto& cell=candidate.cells[i];
-        cell.x=U32(raw,4); cell.y=U32(raw,8); cell.flags=U32(raw,0); cell.holes=static_cast<uint16_t>(U32(raw,60));
+        cell.x=U32(raw,4); cell.y=U32(raw,8); cell.flags=CellFlags(raw); cell.holes=static_cast<uint16_t>(U32(raw,60));
         float origin[3];
         for (unsigned axis=0;axis<3;++axis) if (!Float(raw,104+axis*4,origin[axis])) return AdtError::Geometry;
         const auto heights=U32(raw,20), normals=U32(raw,24);

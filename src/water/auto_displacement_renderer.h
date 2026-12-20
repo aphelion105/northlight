@@ -7,6 +7,7 @@
 #include "render_thread_probe.h"
 #include "draw_snapshot.h"
 #include "device_mirror.h"
+#include "shader_lookup_table.h"
 #include "displacement_geometry.h"
 #include "displacement_shader_patch.h"
 #include "actor_texture.h"
@@ -109,8 +110,8 @@ class NorthlightAutoDisplacement {
         }
         return readConstantBank(first,count,skinned,constants,constantStamp,constantFirst,constantCount);
     }
-    std::unordered_map<IDirect3DVertexShader9*,Shader> shaders;
-    std::unordered_map<IDirect3DVertexShader9*,Material> materials;
+    NorthlightShaderLookup::MaterialTable<IDirect3DVertexShader9*,Shader> shaders;
+    NorthlightShaderLookup::MaterialTable<IDirect3DVertexShader9*,Material> materials;
     std::vector<Texture>& textures=geometry.textures;
     std::unordered_map<const Mesh*,Bounds> bounds;
     NorthlightIntrusiveLRU::List<Bounds> boundsLRU;
@@ -563,6 +564,11 @@ class NorthlightAutoDisplacement {
         const float a=range*range,b=a*.5625f;controls[3][0]=strength;controls[3][1]=-1/(a-b);controls[3][2]=a/(a-b);controls[3][3]=0;return true;
     }
 public:
+#ifdef NORTHLIGHT_M2_RECEIVER
+    void indexReplayShaders(bool active,unsigned& probes,unsigned& hits){
+        shaders.enableIndex(active,probes,hits);materials.enableIndex(active,probes,hits);
+    }
+#endif
     void setProfiler(NorthlightMaterialProfile* p){profile=p;}
     struct Args {NorthlightDrawSnapshot::Draw draw;const void* indices=nullptr;D3DFORMAT format=D3DFMT_UNKNOWN;const void* vertices=nullptr;UINT stride=0;};
     // One capture() invocation owns this handoff; it cannot survive into the

@@ -15,27 +15,23 @@ namespace NorthlightWmoLampShadow {
 // Mesh metadata is immutable within a generation. Index only tagged fixtures;
 // validation below still proves ownership against the current light and mesh.
 class SourceIndex {
-    using Entry=std::pair<uint64_t,size_t>;
-    std::vector<Entry> entries;
+    NorthlightPointShadow::EmitterIndex<size_t> index;
     const void* data=nullptr;size_t count=0;uint64_t generation=0;bool valid=false;
 public:
-    using Range=std::pair<std::vector<Entry>::const_iterator,std::vector<Entry>::const_iterator>;
-    void clear(){std::vector<Entry>().swap(entries);data=nullptr;count=0;valid=false;}
+    using Range=NorthlightPointShadow::EmitterIndex<size_t>::Range;
+    void clear(){index.clear();data=nullptr;count=0;valid=false;}
     template<class Batches> bool prepare(const Batches& batches,uint64_t revision){
         if(valid&&data==batches.data()&&count==batches.size()&&generation==revision)return true;
         valid=false;
         try {
-            entries.clear();
+            index.clear();
             for(size_t i=0;i<batches.size();++i)if(!batches[i].terrain&&batches[i].lampSourceId)
-                entries.emplace_back(batches[i].lampSourceId,i);
-            std::sort(entries.begin(),entries.end());
+                index.add(batches[i].lampSourceId,i);
+            index.seal();
             data=batches.data();count=batches.size();generation=revision;valid=true;return true;
         }catch(...){clear();return false;} // Allocation failure retains the linear ownership proof.
     }
-    Range find(uint64_t source)const{
-        return {std::lower_bound(entries.begin(),entries.end(),Entry{source,0}),
-                std::upper_bound(entries.begin(),entries.end(),Entry{source,size_t(-1)})};
-    }
+    Range find(uint64_t source)const{return index.find(source);}
 };
 inline bool matches(const NorthlightLocalLights::Light& light,uint64_t sourceId,unsigned triangles,
                     NorthlightGI::Vec3 low,NorthlightGI::Vec3 high){

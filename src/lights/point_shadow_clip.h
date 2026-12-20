@@ -1,5 +1,6 @@
 #pragma once
 #include "world_local_lights.h"
+#include "point_shadow_ownership.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -9,11 +10,6 @@
 #endif
 
 namespace NorthlightPointShadow {
-// Exclude tagged glass only from the cube of its owning emitter. The same
-// triangle still blocks sunlight and other lamps. Zero never proves ownership.
-inline bool ownEmitter(uint64_t source,uint64_t materialSource){
-    return source!=0&&source==materialSource;
-}
 // True only when an entire world AABB is outside one homogeneous D3D clip
 // plane. Perspective w is retained; no corner division or positive-w guess.
 // Unknown/invalid inputs fail open. Double CPU arithmetic plus a conservative

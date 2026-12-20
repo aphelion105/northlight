@@ -33,6 +33,7 @@ class Capture {
     const std::string* directory_=nullptr;
     const char* journalName_="lighting-inputs";
     FILE* journal_=nullptr;
+    NorthlightDiagnosticFiles::TraceReferences traceReferences_;
     unsigned capture_=0,frame_=0,rendererFrame_=0,passes_=0;
     uint32_t pointInputTick_=0;
     bool complete_=true,finished_=false;
@@ -61,7 +62,8 @@ class Capture {
     }
     bool bytes(const char* name,const char* extension,const void* data,size_t size)noexcept{
         char output[2048];bool ok=false;
-        if(path(name,extension,output))ok=NorthlightDiagnosticFiles::bytes(output,data,size);
+        auto* refs=traceReferences_.forRecord(name);
+        if(path(name,extension,output))ok=NorthlightDiagnosticFiles::bytes(output,data,size,refs);
         if(journal_)std::fprintf(journal_,"{\"event\":\"file\",\"name\":\"%s.%s\",\"bytes\":%zu,\"saved\":%s}\n",name,extension,size,ok?"true":"false");
         if(!ok)complete_=false;return ok;
     }
@@ -188,6 +190,7 @@ public:
         char drawImages[2]{};
         traceImages_=GetEnvironmentVariableA("NORTHLIGHT_CAPTURE_DRAW_IMAGES",drawImages,sizeof drawImages)==1&&drawImages[0]=='1';
         char output[2048];if(device_&&!directory.empty()&&path(journalName_,"jsonl.tmp",output))journal_=NorthlightFiles::open(output,"wb");
+        if(journal_&&std::strcmp(journalName_,"native-inputs")==0)traceReferences_.begin(directory,capture_);
         logf("WORLD LIGHT_CAPTURE begin capture=%u worldFrame=%u rendererFrame=%u rendererFrameKnown=%u normalView=1 diagnostic=1 fpsEligible=0 saved=%u",capture_,frame_,rendererFrame_,unsigned(rendererFrame_!=0),unsigned(journal_!=nullptr));
         const bool parity=std::strcmp(journalName_,"frame-parity")==0,weather=std::strcmp(journalName_,"weather-inputs")==0;
         const bool directional=std::strcmp(journalName_,"frame-parity-directional")==0;
@@ -594,6 +597,7 @@ public:
     }
     bool finish(bool renderCompleted)noexcept{
         if(!active())return false;finished_=true;complete_=complete_&&renderCompleted&&std::ferror(journal_)==0;
+        if(!traceReferences_.finish())complete_=false;
         if(traceDraws_||traceSkipped_)std::fprintf(journal_,"{\"event\":\"native-trace-summary\",\"draws\":%u,\"skipped\":%u,\"limit\":2048,\"whole_scene_replay\":false,\"thumbnail_filter\":\"point\"}\n",traceDraws_,traceSkipped_);
         if(std::strcmp(journalName_,"native-inputs")==0)std::fprintf(journal_,"{\"event\":\"native-summary\",\"recorded_draws\":%u,\"image_pairs\":%u,\"skipped_draws\":%u,\"record_limit\":128,\"nonfocus_limit\":32,\"image_pair_limit\":8,\"whole_scene_replay\":false}\n",nativeDraws_,nativeImages_,nativeSkipped_);
         std::fprintf(journal_,"{\"event\":\"end\",\"render_completed\":%s,\"export_complete\":%s,\"passes\":%u,\"authentic_source_replay\":false,\"whole_scene_replay\":false,\"fps_eligible\":false}\n",renderCompleted?"true":"false",complete_?"true":"false",passes_);

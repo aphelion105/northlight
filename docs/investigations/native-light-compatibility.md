@@ -27,6 +27,39 @@ equipment fills the remaining slots. MoreLights installs first so the selector
 can use its validated native ring getter without callbacks into the DLL.
 The checked assembly source is `scripts/glue_lighting_selection.S`.
 
+### Crowded world models on x86
+
+The same verified selector has a separate world path for build 12340.
+It requires the offscreen-light retention branch, the validated native
+eight-light getter and a known post-animation loop. The selector calls
+`crowd_light_selection.h` in the already pinned proxy. The game executable
+on disk is unchanged. Check `CROWD lighting packedGrid=1` at startup.
+
+The game completes animation before walking the root models to set up
+lighting. Within that walk the producer packs each visited grid cell in
+linked-list order. Reuse requires the predicted next root to have already
+completed animation for that scene stamp. A different root, scene, grid or
+stamp breaks the run. Unknown callbacks, recursive calls, cell boundaries,
+unsupported lights and storage limits retain the original query.
+
+Groups of four points are tested against the farthest distance in a full
+eight-light selection. Only a strictly more distant point outside the
+rounding margin can be rejected. Native AddLight still processes every
+possible winner in the original order, including ties. Ambient and
+directional light handling, animation, particles and shader limits are
+unchanged.
+
+For a diagnostic launch set `NORTHLIGHT_CROWD_LIGHTS=audit` to recheck the
+live list, identities, visibility and positions on every cache hit. The
+`CROWD_LIGHTS` report counts candidates and calls forwarded from packed
+cells. Any invalid hit returns to the native query. This check is expensive.
+Use `NORTHLIGHT_CROWD_LIGHTS=0` to disable the optimization for comparison.
+The gameplay benchmark clears inherited Northlight environment overrides.
+For timing, compare matched release builds with identical graphics and
+profiling settings. `tests/test_glue_lighting_selection.py` compares the
+selected light identities and distance bits in both banks with exhaustive
+native insertion in the x86 host.
+
 The log reports `NATIVE light stay status=active`, `already-active`, `disabled`
 or the precise validation/publication failure. This fixes the native draw-stamp
 gate; it does not remove the native four-light limit, add shadows or prove that

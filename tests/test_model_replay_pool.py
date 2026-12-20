@@ -40,6 +40,7 @@ text=fixture+r'''
 #include "replay_capture_constants.h" /* Replay::constantStamp, releaseResources() (0.3.136) */
 #include "world_gi.h"
 using V=NorthlightGI::Vec3;
+namespace NorthlightLightAttachments {struct Attachment;}
 namespace NorthlightReplayBounds {struct Bounds {float low[3]={},high[3]={};bool valid=false;};struct WorkInfo {};struct Prepared {};}
 namespace NorthlightLightAttachments {struct Attachment {};} /* the Replay's light attachment */
 namespace NorthlightActorDeformation {struct Program {};} /* 0.3.177: the Replay's program */

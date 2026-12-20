@@ -13,8 +13,10 @@ import northlight_paths as fp
 
 source = source_text(fp.src('renderer.cpp'), encoding='utf-8')
 weather = source[source.index('    void surfaceWeather()'):source.index('    void renderEffects()')]
-predicates = re.findall(r'!?memoryGuard\.(?:pressure|capsHalved)\(\)', weather)
-assert predicates == ['memoryGuard.capsHalved()'], 'Review the supplemental weather memory gate'
+predicates = re.findall(r'!?memoryGuard\.(?:pressure|capsHalved|surfacesSuspended)\(\)', weather)
+assert predicates == ['memoryGuard.surfacesSuspended()'], 'Review the supplemental weather memory gate'
+assert 'debugMode||worldDebug||memoryGuard.surfacesSuspended()' in fp.src('device_tideglass.inl').read_text()
+assert 'trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.surfacesSuspended()&&' in source
 allowed = ['!(' + p + ')' for p in predicates]
 harness = r'''
 #include "memory_guard.h"
@@ -29,10 +31,16 @@ int main(){
     auto entry=memoryGuard.update(751*MiB,557*MiB,1000,768*MiB);
     assert(entry.entered&&entry.demand&&entry.trim&&memoryGuard.pressure()&&!memoryGuard.capsHalved());check(true);
     for(unsigned tick=2000;tick<120000;tick+=1000){memoryGuard.update(734*MiB,557*MiB,tick,768*MiB);check(true);}
-    // Critical address space still blocks effects, including during hysteresis.
-    memoryGuard.update(300*MiB,100*MiB,120000,768*MiB);assert(memoryGuard.capsHalved());check(false);
-    memoryGuard.update(500*MiB,200*MiB,121000,0);check(false);
-    memoryGuard.update(900*MiB,557*MiB,122000,0);check(false);
+    // Cache pressure can span multiple maps. Keep the passes on until the
+    // process approaches its reserve, then resume before full cache growth.
+    memoryGuard.update(300*MiB,100*MiB,120000,768*MiB);assert(memoryGuard.capsHalved());check(true);
+    memoryGuard.update(191*MiB,200*MiB,120100,0);check(false);
+    memoryGuard.update(255*MiB,200*MiB,120200,0);check(false);
+    memoryGuard.update(256*MiB,40*MiB,120300,0);check(true);
+    memoryGuard.update(500*MiB,29*MiB,120400,0);check(false);
+    memoryGuard.update(500*MiB,39*MiB,120500,0);check(false);
+    memoryGuard.update(500*MiB,200*MiB,121000,0);assert(memoryGuard.capsHalved());check(true);
+    memoryGuard.update(900*MiB,557*MiB,122000,0);check(true);
     memoryGuard.update(900*MiB,557*MiB,132000,0);assert(!memoryGuard.pressure());check(true);
     std::cout<<"Precipitation admission: production gate; sustained geometry demand, actual low memory and recovery passed\n";
 }

@@ -2,6 +2,7 @@
 #include "model_light_attachments.h"
 #include "particle_lights.h"
 #include "point_light_shadow.h"
+#include "native_fixture_shadow.h"
 #include <cstdlib>
 #include <new>
 
@@ -36,7 +37,51 @@ static void translatedProof(){
     point.id++;tracker.releaseScene();tracker.observeScene(scene,fixed,1000);assert(tracker.apply(fixed,output).empty());point.id--;
     auto duplicate=proof;duplicate.sourceId=43;records->push_back(duplicate);auto second=reference;second.sourceId=43;fixed.push_back(second);tracker.reset();tracker.bind(records);tracker.observeScene(scene,fixed,1000);assert(tracker.apply(fixed,output).empty());
 }
+static void nativeCacheLifetime(){
+    using Cache=NorthlightNativeFixtureShadow::Cache<int,int,int,int>;
+    Cache cache;
+    auto mesh=std::make_shared<const int>(0),catalog=std::make_shared<const int>(1),program=std::make_shared<const int>(2);
+    Cache::Input in{mesh,catalog,program,23,12,4,false};
+    cache.reject(in);assert(cache.find(in).rejected);
+    in.strip=true;assert(!cache.find(in).rejected);in.strip=false;
+    in.source=5;assert(!cache.find(in).rejected);in.source=4;
+    in.declaration=24;assert(!cache.find(in).rejected);in.declaration=23;
+    catalog=std::make_shared<const int>(1);assert(!cache.find(in).rejected);
+    int payload=42;cache.publish(in,payload);assert(*cache.find(in).data==42);
+    program=std::make_shared<const int>(2);assert(!cache.find(in).data);
+    cache.reject(in);cache.clear();assert(!cache.find(in).rejected);
+    mesh.reset();cache.reject(in);assert(!cache.find(in).rejected&&cache.publish(in,payload)==&payload);
+}
+static void nativeShellOwnership(){
+    namespace Shadow=NorthlightNativeFixtureShadow;
+    struct Vertex{float x,y,z;};
+    using Triangle=std::array<Vertex,3>;
+    std::vector<NorthlightNativeFixtures::Shell> shells;
+    std::vector<Triangle> local;
+    for(float x:{-4.f,-.125f,0.f,.125f,4.f}){
+        NorthlightNativeFixtures::Shell shell;
+        shell.triangle={x,0,0,x+1,0,0,x,1,0};shells.push_back(shell);
+        // Reverse winding, with minima just across bucket boundaries.
+        local.push_back({Vertex{x,1,0},Vertex{x+1,0,0},Vertex{x-.000009f,0,0}});
+    }
+    shells[2].source=1;
+    const auto index=Shadow::indexShells(shells,0);
+    assert(index.possible(local.front())&&!index.possible(std::array<Vertex,1>{{{25,0,0}}}));
+    auto match=Shadow::prepare(shells,index,local);
+    assert(match.valid()&&match.indices==std::vector<std::size_t>({0,1,3,4}));
+    float origin[3]={};assert(Shadow::verify(match,local,local,origin));
+    local.push_back(local.front());
+    assert(!Shadow::prepare(shells,index,local).valid());
+    shells.push_back(shells.front());
+    assert(Shadow::prepare(shells,Shadow::indexShells(shells,0),local).indices.size()==5);
+    local.pop_back();local[1][2].x-=.00001f;
+    assert(!Shadow::prepare(shells,index,local).valid());
+    shells[1].point[0]=1;
+    assert(!Shadow::indexShells(shells,0).count);
+}
 int main(int argc,char** argv){
+    nativeCacheLifetime();
+    nativeShellOwnership();
     if(argc==3&&!std::strcmp(argv[1],"--invalid-catalog")){assert(!NorthlightNativeFixtures::load(argv[2]));return 0;}
     translatedProof();
     assert(argc==6);const Bytes blob=readBytes(argv[1]);const bool dalaran=std::strstr(argv[1],"dalaran")!=nullptr,noPlacement=!std::strcmp(argv[3],"-");

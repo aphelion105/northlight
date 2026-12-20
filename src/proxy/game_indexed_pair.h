@@ -180,6 +180,8 @@ private:
     }
 
 public:
+    unsigned changedPoses=0,changedLights=0,verifiedInstances=0;
+    bool verifyInstances=false;
     unsigned queuedDraws=0,batches=0,drained=0,sourceMisses=0,proofMisses=0,failures=0;
     unsigned saved=0,receiverSaved=0,peak=0,mixedSaved=0,constantBarriers=0,alphaSaved=0;
     unsigned stateMisses=0,shaderMisses=0,rangeMisses=0,setupMisses=0;
@@ -193,6 +195,7 @@ public:
         :d(device),mirror(reader),state(reader?static_cast<IDirect3DDevice9*>(reader):device),palette(device),joinedIndices(device),indexMetadata(metadata){}
     void reset(){clearSource();firstSource.reset();pending=rangeCount=0;palette.reset();joinedIndices.reset();declarations.clear();}
     void clearCounters(){
+        changedPoses=changedLights=verifiedInstances=0;
         queuedDraws=batches=drained=sourceMisses=proofMisses=failures=saved=receiverSaved=peak=mixedSaved=constantBarriers=0;
         stateMisses=shaderMisses=rangeMisses=setupMisses=mirroredFloatReads=backendFloatReads=alphaSaved=0;
         deferredStencils=materializedStencils=skippedStencilSets=0;
@@ -210,6 +213,7 @@ public:
     void setMixedConstants(bool enabled){mixedConstants=enabled;}
     void setCoveragePainter(void* context,Paint paint){paintContext=context;paintCoverage=paint;}
     bool pendingCoverage()const{return pending&&covered;}
+    bool hasPending()const{return pending!=0;}
     void setJoinRanges(bool enabled){joinRanges=enabled&&indexMetadata;}
     bool joiningRanges()const{return joinRanges;}
     bool rejectsShader(IDirect3DVertexShader9* shader)const{
@@ -276,9 +280,27 @@ private:
                 SUCCEEDED(d->SetVertexShaderConstantF(Base,poses,instances*packed))&&SUCCEEDED(d->SetStreamSource(1,instanceIds,offset,stride))&&
                 SUCCEEDED(d->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1))&&SUCCEEDED(d->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|instances));
             if(issued){
+                if(verifyInstances){
+                    float bank[(256-Base)*4];
+                    Ref<IDirect3DVertexShader9> vs;
+                    Ref<IDirect3DVertexDeclaration9> decl;
+                    UINT a=0,b=0;
+                    if(SUCCEEDED(d->GetVertexShader(vs.out()))&&vs.p==program->instanced.p&&
+                       SUCCEEDED(d->GetVertexDeclaration(decl.out()))&&decl.p==instancedLayout&&
+                       SUCCEEDED(d->GetStreamSourceFreq(0,&a))&&a==(D3DSTREAMSOURCE_INDEXEDDATA|instances)&&
+                       SUCCEEDED(d->GetStreamSourceFreq(1,&b))&&b==(D3DSTREAMSOURCE_INSTANCEDATA|1)&&
+                       SUCCEEDED(d->GetVertexShaderConstantF(Base,bank,instances*packed))&&
+                       !std::memcmp(bank,poses,instances*packed*16))verifiedInstances+=instances;
+                    else ++failures;
+                }
                 hr=draw(first);
                 if(SUCCEEDED(hr)){
                     ++batches;saved+=instances-1;
+                    if(verifyInstances)for(unsigned j=1;j<instances;++j){
+                        const auto* next=poses+j*packed*4;
+                        changedPoses+=std::memcmp(poses+shared*4,next+shared*4,rows*16)!=0;
+                        changedLights+=shared&&std::memcmp(poses,next,shared*16)!=0;
+                    }
                     if(stencilKind>=3)receiverSaved+=instances-1;
                     if(mixedConstants)mixedSaved+=instances-1;
                     if(alphaTested)alphaSaved+=instances-1;
@@ -311,7 +333,11 @@ private:
         return restored?hr:E_FAIL;
     }
 public:
-    template<class Submit> HRESULT submit(const Draw& a,unsigned kind,Submit serial,bool useCoverage=false){
+    // For opaque M2 the logical game shader is hidden behind the final
+    // material + normal shader. Relocate the actual program, including
+    // every live lighting row. Pixel state stays fixed across the run.
+    template<class Submit> HRESULT submit(const Draw& a,unsigned kind,Submit serial,bool useCoverage=false,
+                                          IDirect3DVertexShader9* resident=nullptr){
         if(joinRanges)return submitRange(a,kind,serial);
         if(useCoverage&&!paintCoverage)return serial();
         if(pending){
@@ -338,10 +364,11 @@ public:
             if(!knownSource()||source->primitiveCount!=a.primitives){++sourceMisses;return serial();}
             Ref<IDirect3DVertexShader9> vertex;Ref<IDirect3DVertexDeclaration9> decl;Ref<IDirect3DVertexBuffer9> stream;
             DWORD blend=TRUE,alpha=TRUE,zwrite=FALSE;UINT off=0,stride=0,freq0=0,freq1=0;
-            if(FAILED(state->GetVertexShader(vertex.out()))||vertex.p!=sourceShader||FAILED(state->GetVertexDeclaration(decl.out()))||decl.p!=sourceLayout){
+            if((resident?resident!=sourceShader:FAILED(state->GetVertexShader(vertex.out()))||vertex.p!=sourceShader)||
+               FAILED(state->GetVertexDeclaration(decl.out()))||decl.p!=sourceLayout){
                 ++proofMisses;++stateMisses;return serial();
             }
-            program=palette.program(vertex.p,nullptr,mixedConstants);
+            program=palette.program(sourceShader,nullptr,mixedConstants);
             if(!program){++proofMisses;++shaderMisses;return serial();}
             if(FAILED(state->GetStreamSource(1,stream.out(),&off,&stride))||stream.p||
                FAILED(state->GetStreamSourceFreq(0,&freq0))||FAILED(state->GetStreamSourceFreq(1,&freq1))||freq0!=1||freq1!=1||

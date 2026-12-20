@@ -71,5 +71,37 @@ with tempfile.TemporaryDirectory(dir=fp.output_dir()) as folder:
         archive.writestr('file.bin', b'one')
         archive.writestr('FILE.bin', b'two')
     rejects(lambda: CaptureInput(duplicate))
+    # Native trace references share one list, even inside a zipped session.
+    trace = root / 'trace'
+    (trace / BLOBS).mkdir(parents=True)
+    digest = hashlib.sha256(image).hexdigest()
+    (trace / BLOBS / digest).write_bytes(image)
+    index = trace / 'capture-7-native-trace.refs'
+    filenames = ['capture-7-native-trace-1-vs.bin', 'capture-7-native-trace-2-vs-constants.f32']
+    rows = [f'{name} {digest} {len(image)}\n'.encode() for name in filenames]
+    contents = b'NLCTRACE1\n' + b''.join(rows) + b'END 2\n'
+    index.write_bytes(contents)
+    assert all(read_bytes(trace / name) == image for name in filenames)
+    with zipfile.ZipFile(root / 'trace.zip', 'w') as archive:
+        for path in (index, trace / BLOBS / digest):
+            archive.write(path, 'session/' + path.relative_to(trace).as_posix())
+    pack(trace, root / 'trace-repacked.zip')
+    for i, src in enumerate((trace, root / 'trace.zip', root / 'trace-repacked.zip')):
+        restored = root / f'trace-out-{i}'
+        unpack(src, restored)
+        if i == 1:
+            restored /= 'session'
+        assert {p.name: p.read_bytes() for p in restored.iterdir()} == dict.fromkeys(filenames, image)
+    (trace / filenames[0]).write_bytes(image)
+    rejects(lambda: CaptureInput(trace))
+    (trace / filenames[0]).unlink()
+    for invalid in (contents[:-1], contents.replace(b'END 2', b'END 1'), contents.replace(rows[1], rows[0]),
+                    contents.replace(b'capture-7-', b'../'), contents.replace(b'capture-7-', b'capture-9-'),
+                    contents.replace(digest.encode(), b'bad')):
+        index.write_bytes(invalid)
+        rejects(lambda: CaptureInput(trace))
+    index.write_bytes(contents)
+    (trace / BLOBS / digest).write_bytes(image[::-1])
+    rejects(lambda: unpack(trace, root / 'corrupt-trace'))
     (fp.output_dir() / 'capture-files.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
 print('CAPTURE_FILES_PASS legacy compact zip folder roundtrip corruption traversal immutable_input')

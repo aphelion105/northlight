@@ -84,7 +84,8 @@ def stats(frames, elapsed_ms):
             'worst_ms': slowest[0]}
 
 
-def read_timing(events, scene):
+def read_timing(events, scene, seconds=10):
+    duration_ms = seconds * 1000
     fixture_scene, count = SCENES[scene]
     roster = fixture.scene_roster(fixture_scene, count)
     quest_givers = fixture.QUEST_STATUS if fixture_scene == fixture.QUEST else ()
@@ -105,7 +106,7 @@ def read_timing(events, scene):
             raise ValueError(f'Missing or reordered phase: {phase}')
         ticks[phase] = int(marker[1])
     if len(ticks) != len(phases) or sorted(set(ticks.values())) != list(ticks.values()):
-        raise ValueError('Invalid timing markers for the ten-second window')
+        raise ValueError('Invalid timing markers for the requested window')
     payload = evidence[len(phases):]
     header = re.fullmatch(r'BENCH_PAYLOAD header:(\d+):(\d+):(\d+\.\d+)', payload[0]) if payload else None
     if not header or payload[-1] != 'BENCH_PAYLOAD complete':
@@ -118,11 +119,11 @@ def read_timing(events, scene):
         if not batch or int(batch[1]) != len(frames) + 1:
             raise ValueError('Missing, invalid or reordered game-frame batch')
         frames.extend(float(value) for value in batch[2].split(','))
-    if (not frames or len(frames) != expected or min(frames) <= 0 or elapsed < 9999 or
-            elapsed - frames[-1] > 10000.001 or abs(elapsed - sum(frames)) > 5):
+    if (not frames or len(frames) != expected or min(frames) <= 0 or elapsed < duration_ms - 1 or
+            elapsed - frames[-1] > duration_ms + .001 or abs(elapsed - sum(frames)) > 5):
         raise ValueError('Frame count or elapsed time differs from the timing payload')
     if abs((ticks['done'] - ticks['start']) / 1e6 - elapsed) > 600:
-        raise ValueError('Invalid timing markers for the ten-second window')
+        raise ValueError('Invalid timing markers for the requested window')
     report = {'roster_sha256': spawn.rsplit('=', 1)[1], 'actors_queried': count,
               'phase_tick_ns': ticks, 'timing': stats(frames, elapsed)}
     if rotating:
@@ -182,6 +183,36 @@ def crowd_video_report(lines, output):
     return {'file': video.name, 'format': 'bgra', 'width': 1920, 'height': 1080, 'frames': 310,
             'peak_transient_samples': peak, 'samples_per_frame': 240 * 135,
             'first_frame': first, 'last_frame': last, 'fps_eligible': False}
+
+
+def crowd_workload_samples(lines, timing):
+    """Attach the last logged budgets to each in-window material sample."""
+    radius = normal_mib = None
+    samples = []
+    for line in lines:
+        if not line.startswith(('SHADOW experiment ', 'CPUBUDGET level ', 'AUTONORMAL_BUDGET ',
+                                'MATERIAL_M2_FUSION ')):
+            continue
+        row = dict(part.split('=', 1) for part in line.split() if '=' in part)
+
+        def number(key):
+            value = row.get(key, '')
+            return int(value) if value.isascii() and value.isdecimal() and len(value) <= 10 else None
+
+        if line.startswith('SHADOW experiment '):
+            radius = number('actorShadowRadius')
+        elif line.startswith('CPUBUDGET level '):
+            # Changes have no Present ID. Only report the preceding log value.
+            radius = number('radius')
+        elif line.startswith('AUTONORMAL_BUDGET '):
+            normal_mib = number('newMiB')
+        else:
+            frame, fused, candidates = number('frame'), number('fused'), number('candidates')
+            if (frame is not None and timing['first_present'] <= frame <= timing['last_present']
+                    and fused is not None and candidates is not None and fused <= candidates):
+                samples.append(dict(frame=frame, fused=fused, candidates=candidates,
+                                    last_shadow_radius_yards=radius, last_normal_budget_mib=normal_mib))
+    return samples
 
 
 def crowd_entry_report(lines, timing, mode):
@@ -275,6 +306,412 @@ def m2_admission_pairs(intervals, candidate='skip'):
     return {'pairs': len(pairs), 'intervals_per_arm': len(pairs) * 13,
             'control_ms': mean(a for a, _ in pairs), candidate + '_ms': mean(b for _, b in pairs),
             candidate + '_wins': sum(b < a for a, b in pairs)}
+
+
+ENGINE_SWITCHES = {
+    'M2 particle step': 'NORTHLIGHT_PARTICLE_STEP',
+    'M2 particle quads': 'NORTHLIGHT_PARTICLE_QUADS',
+    'M2 palette': 'NORTHLIGHT_M2_PACK',
+    'M2 workers': 'NORTHLIGHT_M2_PARALLEL',
+    'M2 sort': 'NORTHLIGHT_M2_SORT',
+    'CROWD lighting': 'NORTHLIGHT_CROWD_LIGHTS',
+}
+
+
+def engine_overrides(mode):
+    if mode == 'original':
+        return dict.fromkeys(ENGINE_SWITCHES.values(), '0')
+    if mode in ('groups-audit', 'groups-rotate'):
+        return {'NORTHLIGHT_PARTICLE_GROUPS': mode.split('-')[1]}
+    if mode in ('heads-audit', 'heads-rotate'):
+        return {'NORTHLIGHT_PARTICLE_QUADS': mode.split('-')[1]}
+    if mode in ('lights-audit', 'lights-rotate'):
+        return {'NORTHLIGHT_CROWD_LIGHTS': 'parallel-audit' if mode == 'lights-audit' else 'rotate'}
+    if mode == 'step-off':
+        return {'NORTHLIGHT_PARTICLE_STEP': '0'}
+    if mode == 'step-audit':
+        return {'NORTHLIGHT_PARTICLE_STEP': 'audit'}
+    return {}
+
+
+X86_SIMD_LEVELS = ('sse2', 'ssse3', 'sse4.1', 'avx', 'avx2')
+
+
+def simd_evidence(lines, requested):
+    """Check the effective process ceiling even when a guest masks host features."""
+    choices = set()
+    for line in lines:
+        if line.startswith('CPU SIMD available='):
+            match = re.fullmatch(r'CPU SIMD available=(\S+) selected=(\S+)', line.strip())
+            if not match:
+                raise ValueError('Malformed CPU SIMD report')
+            choices.add(match.groups())
+    if len(choices) != 1:
+        raise ValueError('Missing or inconsistent CPU SIMD reports')
+    available, selected = choices.pop()
+    maximum = X86_SIMD_LEVELS.index(available)
+    cap = {'auto': available, 'baseline': 'sse2'}.get(requested, requested)
+    expected = X86_SIMD_LEVELS[min(maximum, X86_SIMD_LEVELS.index(cap))]
+    if selected != expected:
+        raise ValueError(f'Expected CPU SIMD {expected}, got {selected}')
+    return dict(requested=requested, available=available, selected=selected)
+
+
+def engine_evidence(lines, mode):
+    """Reject silent fallbacks and old DLLs in controlled engine comparisons."""
+    switches = engine_overrides(mode)
+    states = {}
+    for name, flag in ENGINE_SWITCHES.items():
+        enabled = switches.get(flag) != '0'
+        marker = 'packedGrid=' + str(int(enabled)) if name == 'CROWD lighting' else (
+            'status=active' if enabled else 'status=disabled')
+        if not any(line.startswith(name + ' ' + marker + ' ') for line in lines):
+            raise ValueError(f'Expected {name} {marker} in engine mode {mode}')
+        states[name] = enabled
+    evidence = {'mode': mode, 'active': states}
+    if mode in ('groups-audit', 'groups-rotate'):
+        if not any(line.startswith('M2 emitter groups status=active motion=1 ') for line in lines):
+            raise ValueError('Missing emitter group hook')
+        samples = [dict(token.split('=', 1) for token in line.split() if '=' in token)
+                   for line in lines if line.startswith('PARTICLE_GROUPS ')]
+        if (not samples or any(r.get('errors') != '0' or int(r.get('audit', -1)) != int(mode == 'groups-audit')
+                               for r in samples)):
+            raise ValueError('Missing or divergent emitter group results')
+        if mode == 'groups-audit':
+            if any(int(r.get('verified', -1)) != int(r.get('prepared', -2)) for r in samples):
+                raise ValueError('Missing geometry comparisons')
+            evidence['verified'] = sum(int(r['verified']) for r in samples)
+            evidence['offloaded'] = sum(int(r['offloaded']) for r in samples)
+            if not 0 < evidence['offloaded'] <= evidence['verified']:
+                raise ValueError('No verified worker geometry')
+            if any(int(r.get('motionVerified', -1)) != int(r.get('motion', -2)) for r in samples):
+                raise ValueError('Missing motion comparisons')
+            evidence['motion_verified'] = sum(int(r['motionVerified']) for r in samples)
+            evidence['motion_workers'] = sum(int(r['motionWorkers']) for r in samples)
+            if not 0 < evidence['motion_workers'] <= evidence['motion_verified']:
+                raise ValueError('No verified worker motion')
+    if mode == 'step-audit':
+        rows = [dict(token.split('=', 1) for token in line.split() if '=' in token)
+                for line in lines if line.startswith('PARTICLE_STEP ')]
+        if (not rows or any(int(r.get('mismatches', -1)) != 0 for r in rows)
+                or min(int(rows[-1].get(k, 0)) for k in ('particles', 'expired', 'pairs')) <= 0):
+            raise ValueError('Missing or divergent native particle step comparisons')
+        evidence['cumulative'] = rows[-1]
+    if mode == 'heads-audit':
+        rows = [dict(token.split('=', 1) for token in line.split() if '=' in token)
+                for line in lines if line.startswith('M2 particles calls=')]
+        if (not rows or any(int(r.get('mismatches', -1)) != 0 for r in rows)
+                or not 0 < int(rows[-1].get('paired', 0)) <= int(rows[-1].get('headCalls', 0))
+                or any(not 0 < float(rows[-1].get(k, 0)) < math.inf for k in ('scalarNs', 'pairedNs'))):
+            raise ValueError('Missing or divergent native particle vertex comparisons')
+        evidence['cumulative'] = rows[-1]
+    if mode == 'lights-audit':
+        rows = [dict(token.split('=', 1) for token in line.split() if '=' in token)
+                for line in lines if line.startswith('M2_LIGHT_AUDIT ')]
+        if (not rows or any(line.startswith('M2_LIGHT_AUDIT_FAILED') for line in lines)
+                or any(int(r.get('mismatches', -1)) != 0 for r in rows)
+                or min(int(rows[-1].get(k, 0)) for k in ('checks', 'offloaded')) <= 0
+                or not 0 < int(rows[-1].get('forwarded', 0)) < int(rows[-1].get('candidates', 0))):
+            raise ValueError('Missing or divergent parallel light comparisons')
+        evidence['cumulative'] = rows[-1]
+    return evidence
+
+
+def particle_head_comparison(lines, timing, intervals):
+    return producer_comparison(lines, timing, intervals, lights=False)
+
+
+def producer_comparison(lines, timing, intervals, *, lights, groups=False):
+    """Match producer work and queue waits to the same complete Present pairs."""
+    prefix, arm, done, total = (('M2_LIGHT_WORK ', 'parallel', 'prepared', 'roots') if lights else
+                                ('PARTICLE_HEADS ', 'paired', 'particles', 'eligible'))
+    if groups:
+        prefix, arm, done, total = 'PARTICLE_GROUPS ', 'parallel', 'prepared', 'eligible'
+    samples = {}
+    for line in lines:
+        if not line.startswith(prefix):
+            continue
+        row = {k: int(v) for k, v in (token.split('=', 1) for token in line.split() if '=' in token)}
+        frame = row.get('frame', -1)
+        if frame < 0 or frame % 16 != 15 or row.get(arm) != int(bool(frame & 16)):
+            raise ValueError('Invalid producer comparison mode')
+        if not timing['first_present'] <= frame <= timing['last_present']:
+            continue
+        if (frame in samples or row.get('frames') != 13
+                or not 0 <= row.get(done, -1) <= row.get(total, -1)
+                or bool(row[done]) != bool(frame & 16) or not row[total]
+                or not 0 <= row.get('waitNs', -1) <= row.get('elapsedNs', -1) or not row['elapsedNs']):
+            raise ValueError('Missing or inconsistent producer work')
+        row['work_ms'] = (row['elapsedNs'] - row['waitNs']) / 13e6
+        if groups:
+            if (not 0 < row.get('geometryNs', 0) <= row['elapsedNs'] or row.get('errors') != 0
+                    or row.get('audit') != 0 or row.get('verified') != 0
+                    or any(not 0 <= row.get(k, -1) <= row[done] or bool(row[k]) != bool(row[arm])
+                           for k in ('offloaded', 'emitters', 'waves'))):
+                raise ValueError('Missing emitter group work or invalid timing')
+            if (not 0 < row.get('animationNs', 0) <= row['elapsedNs'] or row.get('motionVerified') != 0
+                    or not 0 <= row.get('motionWorkers', -1) <= row.get('motion', -1)
+                    or any(bool(row[k]) != bool(row[arm]) for k in ('motion', 'motionWorkers'))):
+                raise ValueError('Missing emitter motion work or invalid timing')
+            row['geometry_ms'] = row['geometryNs'] / 13e6
+            row['animation_ms'] = row['animationNs'] / 13e6
+        if lights:
+            if (not 0 < row.get('lightNs', 0) <= row['elapsedNs'] or row.get('offloaded', -1) < 0
+                    or bool(row['offloaded']) != bool(row[arm]) or row['offloaded'] > row[total]):
+                raise ValueError('Missing parallel lighting work or invalid timing')
+            row['light_ms'] = row['lightNs'] / 13e6
+        samples[frame] = row
+    result = m2_admission_pairs(intervals, arm)
+    first = (min(i for i, _ in intervals) + 31) // 32 * 32
+    required = [first + 16 * i + 15 for i in range(2 * result['pairs'])]
+    if not all(i in samples for i in required):
+        raise ValueError('Incomplete producer comparison')
+    result['samples'] = [samples[i] for i in required]
+    ordinary = [samples[i]['work_ms'] for i in required[::2]]
+    paired = [samples[i]['work_ms'] for i in required[1::2]]
+    result[arm + '_work_ms'] = mean(paired)
+    result.update(control_work_ms=mean(ordinary),
+                  work_wins=sum(b < a for a, b in zip(ordinary, paired)))
+    return result
+
+
+def geometry_comparison(lines, timing, intervals, mode):
+    """Match both ends of a buffer handoff at the same stream ordinal."""
+    arms = {}
+    audit = mode == 'audit'
+    for line in lines:
+        if not line.startswith('GEOMETRY_SHARE '):
+            continue
+        row = {k: int(v) for k, v in (token.split('=', 1) for token in line.split() if '=' in token)}
+        frame, lane = row.get('frame', -1), row.get('producer')
+        expected = audit or bool(frame & 16)
+        if (row.get('errors') != 0 or row.get('audit') != int(audit) or row.get('active') != int(expected)
+                or lane not in (0, 1) or frame < 0 or frame % 16 != 15):
+            raise ValueError('Invalid geometry handoff or different replay bytes')
+        if not timing['first_present'] <= frame <= timing['last_present']:
+            continue
+        if (frame, lane) in arms:
+            raise ValueError('Duplicate geometry handoff sample')
+        arms[frame, lane] = row
+    if not arms:
+        raise ValueError('No geometry handoff samples')
+    stride = 16 if audit else 32
+    first = (min(i for i, _ in intervals) + stride - 1) // stride * stride
+    count = (max(i for i, _ in intervals) + 1 - first) // stride
+    if count < 1:
+        raise ValueError('No complete geometry blocks')
+    result = {} if audit else m2_admission_pairs(intervals, 'shared')
+    samples = []
+    for frame in range(first + 15, first + count * stride, 16):
+        game, replay = arms.get((frame, 1)), arms.get((frame, 0))
+        if not game or not replay:
+            raise ValueError('Incomplete geometry handoff comparison')
+        if (not 0 <= game.get('waitNs', -1) <= game.get('elapsedNs', -1) or not game['elapsedNs']
+                or not 0 <= game.get('inlineSaved', -1) <= game.get('bytes', -1)
+                or not 0 <= replay.get('shared', -1) <= game['bytes']
+                or not 0 <= replay.get('loans', -1) <= game.get('refs', -1)
+                or any(bool(value) != bool(game['active']) for value in
+                       (game['inlineSaved'], replay['shared'], replay['loans']))
+                or (audit and replay.get('checked', 0) <= 0)):
+            raise ValueError('Missing or inconsistent geometry work')
+        samples.append(dict(frame=frame, active=game['active'], bytes=game['bytes'],
+                            inline_saved=game['inlineSaved'], shared=replay['shared'], loans=replay['loans'],
+                            restored=game['restored'] + replay['restored'], demand=replay['demand'],
+                            checked=game['checked'] + replay['checked'], wait_ms=game['waitNs'] / 13e6,
+                            work_ms=(game['elapsedNs'] - game['waitNs']) / 13e6))
+    result.update(mode=mode, samples=samples)
+    return result
+
+
+def replay_comparison(lines, timing, intervals, mode, verify=False):
+    """Require actual replay work in the selected experiment."""
+    shaders = mode in ('shaders', 'shader-rotate')
+    batch = mode in ('batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate')
+    direct = mode in ('direct', 'direct-rotate')
+    physical = mode in ('instances', 'instances-rotate')
+    rotate = mode in ('rotate', 'shader-rotate', 'batch-rotate', 'instances-rotate', 'direct-rotate')
+    samples = {}
+    for line in lines:
+        if not line.startswith('REPLAY_WORK '):
+            continue
+        try:
+            row = {key: int(value) for key, value in
+                   (field.split('=', 1) for field in line.split()[1:] if '=' in field)}
+            frame = row['frame']
+            active = int(not rotate or bool(frame & 16))
+            if (frame % 16 != 8 or row['active'] != active or row.get('shaders', 0) != int(shaders)
+                    or row.get('batch', 0) != int(batch) or ((shaders or batch) and row['uploads'])
+                    or not 0 <= row['hits'] <= row['probes'] or row['uploads'] < 0
+                    or row['bytes'] < 64 * row['uploads'] or (row['bytes'] and not row['uploads'])
+                    or (not active and not (physical or direct) and (row['probes'] or row['uploads']))):
+                raise ValueError('Inconsistent replay work counters')
+            if batch and (not 0 <= row['starts'] <= row['probes'] - row['hits']
+                          or row['checked'] != (row['hits'] if verify else 0)
+                          or not 3 * row['hits'] <= row['savedSets'] <= 20 * row['hits']
+                          or (not row['hits'] and row['longest'])
+                          or (row['hits'] and row['longest'] < 2)):
+                raise ValueError('Inconsistent model batch counters')
+            if direct:
+                if not 0 <= row['direct'] <= (row['hits'] if active else 0):
+                    raise ValueError('Inconsistent direct M2 submissions')
+            elif row.get('direct', 0):
+                raise ValueError('Unexpected direct M2 submissions')
+        except KeyError as error:
+            raise ValueError('Incomplete replay work counters') from error
+        if timing['first_present'] <= frame <= timing['last_present']:
+            if frame in samples:
+                raise ValueError('Duplicate replay work sample')
+            samples[frame] = row
+    if not any(row['hits'] and (batch or shaders or row['uploads']) for row in samples.values()):
+        raise ValueError('No confirmed replay work in the timed window')
+    if direct and not any(row['direct'] for row in samples.values()):
+        raise ValueError('No confirmed direct M2 submissions')
+    if physical:
+        # Both halves keep the opaque state batch. Only physical instancing rotates.
+        instances = {}
+        for line in lines:
+            if not line.startswith('M2_INSTANCES '):
+                continue
+            try:
+                entry = {k: int(v) for k, v in (s.split('=', 1) for s in line.split()[1:] if '=' in s)}
+                frame = entry['frame']
+                saved, issued, drained = entry['saved'], entry['batches'], entry['drained']
+                if (entry['failures'] or min(entry.values()) < 0 or saved < issued or bool(saved) != bool(issued)
+                        or entry['queued'] != saved + issued + drained or entry['queued'] > entry['candidates']
+                        or (issued and not 2 <= entry['peak'] <= saved + 1)
+                        or (not issued and entry['peak'])
+                        or entry['verified'] != (saved + issued if verify else 0)
+                        or max(entry['poses'], entry['lights']) > (saved if verify else 0)):
+                    raise ValueError('Inconsistent physical M2 submissions')
+                if timing['first_present'] <= frame <= timing['last_present']:
+                    if (frame in instances or frame not in samples or samples[frame]['active'] != entry['active']
+                            or entry['candidates'] > samples[frame]['hits'] or (not entry['active'] and entry['candidates'])):
+                        raise ValueError('Unmatched M2 instancing sample')
+                    instances[frame] = entry
+            except KeyError as error:
+                raise ValueError('Incomplete physical M2 submissions') from error
+        if instances.keys() != samples.keys() or not any(e['saved'] for e in instances.values()):
+            raise ValueError('No confirmed reduction in physical M2 submissions')
+        for frame, entry in instances.items():
+            samples[frame]['instances'] = entry
+    result = {'mode': mode, 'samples': list(samples.values())}
+    if rotate:
+        result.update(m2_admission_pairs(intervals, 'fast'))
+        for start in range((intervals[0][0] + 31) // 32 * 32, intervals[-1][0] - 30, 32):
+            if start + 8 not in samples or start + 24 not in samples:
+                raise ValueError('Missing replay work sample in timing pair')
+    return result
+
+
+def check_model_batches(receiver_comparison, replay_comparison):
+    receivers = {row['frame']: row for row in receiver_comparison['samples']}
+    together = receiver_comparison['mode'] == 'rotate'
+    if together and (replay_comparison['mode'] != 'direct-rotate' or
+                     receivers.keys() != {r['frame'] for r in replay_comparison['samples']}):
+        raise ValueError('The full opaque model comparison requires matching rotation samples')
+    for row in replay_comparison['samples']:
+        receiver = receivers.get(row['frame'])
+        if (not receiver or row['probes'] > receiver['combined'] or row['starts'] > receiver['parked']
+                or (together and row['active'] != receiver['active'])):
+            raise ValueError('Model batches require matching physical receiver draws')
+
+
+def receiver_comparison(lines, timing, intervals, mode):
+    """Reject missing or inconsistent plans and unsuccessful binding checks."""
+    samples = {}
+    for line in lines:
+        if not line.startswith('M2_RECEIVER '):
+            continue
+        try:
+            row = {key: int(value) for key, value in
+                   (field.split('=', 1) for field in line.split()[1:] if '=' in field)}
+            frame = row['frame']
+            active = int(mode != 'rotate' or bool(frame & 16))
+            if row['active'] != active or row['audit'] != int(mode == 'audit'):
+                raise ValueError('Unexpected M2 receiver mode')
+            if (row['failures'] or not 0 <= row['shadows'] <= row['materials']
+                    or not 0 <= row['ready'] <= row['candidates']
+                    or row['combined'] != (0 if mode == 'audit' else row['ready'])
+                    or not 0 <= row['reused'] <= row['camera']
+                    or not 0 <= row['claimed'] <= row['combined']
+                    or not 0 <= row['parked'] <= row['combined']
+                    or row['verified'] != (row['ready'] if mode in ('audit', 'verify') else 0)
+                    or (not active and (row['materials'] or row['candidates']))):
+                raise ValueError('M2 receiver binding or submission mismatch')
+        except KeyError as error:
+            raise ValueError('Incomplete M2 receiver counters') from error
+        if timing['first_present'] <= frame <= timing['last_present']:
+            if frame in samples:
+                raise ValueError('Duplicate M2 receiver sample')
+            samples[frame] = row
+    if not any(row['ready'] for row in samples.values()):
+        raise ValueError('No eligible M2 receiver in the timed window')
+    result = {'mode': mode, 'samples': list(samples.values())}
+    if mode == 'rotate':
+        if not any(not row['active'] for row in samples.values()):
+            raise ValueError('Missing M2 receiver control frames')
+        result.update(m2_admission_pairs(intervals, 'combined'))
+    return result
+
+
+def draw_batch_comparison(lines, timing, intervals, mode):
+    """Separate producer packet counts from certified backend savings."""
+    first, last = timing['first_present'], timing['last_present']
+    producer, replay = {}, {}
+    for line in lines:
+        if not line.startswith(('DRAW_BATCH ', 'DRAW_BATCH_REPLAY ')):
+            continue
+        try:
+            row = {key: int(value) for key, value in
+                   (field.split('=', 1) for field in line.split()[1:] if '=' in field)}
+            frame = row['frame']
+            if line.startswith('DRAW_BATCH_REPLAY '):
+                if row['failures'] or not 0 <= row['alpha'] <= row['saved'] <= row['queued']:
+                    raise ValueError('Unsafe DrawBatch replay')
+                target = replay
+            else:
+                active = mode == 'packed' or (mode == 'rotate' and bool(frame & 16))
+                if (row['mode'] != int(active) or row['packets'] + row['joined'] != row['ordinary']
+                        or min(row[k] for k in ('packets', 'joined', 'ordinary', 'uploads')) < 0
+                        or (not active and (row['ordinary'] or row['uploads']))):
+                    raise ValueError('Inconsistent DrawBatch producer counters')
+                target = producer
+        except KeyError as error:
+            raise ValueError('Incomplete DrawBatch counters') from error
+        if first <= frame <= last:
+            if frame in target:
+                raise ValueError('Duplicate DrawBatch sample')
+            target[frame] = row
+    if not replay:
+        raise ValueError('Missing timed DrawBatch replay samples')
+    evidence = {'mode': mode, 'producer': list(producer.values()), 'replay': list(replay.values())}
+    if mode == 'rotate':
+        if {s['mode'] for s in producer.values()} != {0, 1}:
+            raise ValueError('Missing DrawBatch control or candidate')
+        evidence.update(m2_admission_pairs(intervals, 'packed'))
+    if mode != 'original' and not any(s['joined'] > 0 for s in producer.values()):
+        raise ValueError('No DrawBatch packets joined in the timing window')
+    return evidence
+
+
+def material_run_comparison(lines, timing, intervals):
+    """Require evidence that the benchmark DLL retained material state."""
+    rows = []
+    for line in lines:
+        if not line.startswith('MATERIAL_RUN '):
+            continue
+        row = dict(part.split('=', 1) for part in line.split() if '=' in part)
+        if int(row.get('failures', -1)) != 0:
+            raise ValueError('M2 material state restoration failed')
+        if timing['first_present'] <= int(row['frame']) <= timing['last_present']:
+            rows.append((int(row['parked']), int(row['reused']), int(row['samplerReuses'])))
+    if len(rows) < 2:
+        raise ValueError('Missing timed M2 material samples')
+    parked, reused, samplers = (last - first for first, last in zip(rows[0], rows[-1]))
+    if not 0 < reused <= parked + 1 or samplers < 0:
+        raise ValueError('Missing M2 material reuse in the timing window')
+    return dict(m2_admission_pairs(intervals, 'retained'), parked=parked, reused=reused,
+                sampler_reuses=samplers, restore_failures=0)
 
 
 def m2_pose_report(lines, timing, mode):
@@ -700,6 +1137,10 @@ def stage(args, scene, client, report):
                 files[path] = source
     if dxvk:
         files[Path('backend_d3d9.dll')] = args.backend
+    elif args.case == 'stock-x86' and getattr(args, 'backend', None):
+        # The legacy system adapter may be unavailable on an inactive desktop.
+        # Load the same DXVK runtime as the proxy runs without loading Northlight.
+        files[Path('d3d9.dll')] = args.backend
     if private_adapter := getattr(args, 'private_adapter_probe', None):
         files[Path('d3d9.dll')] = private_adapter
         report['private_adapter_probe'] = private_adapter.name
@@ -748,7 +1189,11 @@ def stage(args, scene, client, report):
 
     if not stock:
         config = '[Renderer]\nHDRPipelineVersion=2\nSettingsOverlay=0\n'
-        config += f'ExperimentalHDR={int(args.case.endswith("-hdr"))}\n'
+        if mode := getattr(args, 'engine_mode', None):
+            config += f'EngineMode={mode}\n'
+            report['engine_mode'] = mode
+        hdr = args.case.endswith('-hdr') or (dxvk and getattr(args, 'dxvk_hdr', False))
+        config += f'ExperimentalHDR={int(hdr)}\n'
         if args.case in NATIVE_PROXY_CASES:
             config += 'Backend=native\nNativeHDROn12=0\nHDRColorSpace=1\n'
         if dxvk:
@@ -807,6 +1252,9 @@ def stage(args, scene, client, report):
                             f'NorthlightBenchmarkRotate = {str(scene in ROTATING_SCENES).lower()}\n'
                             f'NorthlightBenchmarkVulkan = {str(native and launch_flag == "-vulkan").lower()}\n'
                             f'NorthlightBenchmarkScreenshot = {str(screenshot).lower()}\n', encoding='ascii')
+    if getattr(args, 'replay_seconds', 10) != 10:
+        with scene_config.open('a', encoding='ascii') as config:
+            config.write(f'NorthlightReplayWindowMs = {args.replay_seconds * 1000}\n')
     inputs[scene_config.name] = live.digest(scene_config)
 
 
@@ -978,6 +1426,16 @@ def d3d11_fog_profile(lines, ticks, *, require_tiles=False):
 
 def backend_evidence(args, output, scene=None):
     lines = live.log_lines(output / live.LOG)
+    if mode := getattr(args, 'engine_mode', None):
+        if f'ENGINE mode={mode} restart-required=1' not in lines:
+            raise ValueError(f'The x86 proxy did not confirm EngineMode={mode}')
+        installed = [line for line in lines if line.startswith('ENGINE math ')]
+        if mode == 'accelerated':
+            if installed != ['ENGINE math constants=active']:
+                raise ValueError('The optimized engine math did not initialize')
+        elif installed or (mode == 'off' and any(line.startswith((
+                'NATIVE_M2 ', 'M2 workers status=', 'BLP mip guard status=', 'GLUE lighting selection status=')) for line in lines)):
+            raise ValueError('Unexpected engine modifications for the selected mode')
     if args.case in ('stock-d3d11', 'x64-d3d11'):
         device = next((line for line in live.log_lines(output / 'd3d11.log') if line.startswith('device created:')), None)
         if not device or lines:
@@ -1174,10 +1632,21 @@ def backend_evidence(args, output, scene=None):
         backend = [line for line in lines if line.startswith('BACKEND selected=') and f' rules={rule} ' in line
                    and line.endswith(' fallback=0') and (not v2 or ' runtime=v2.' in line)]
         stream = any(line.startswith('CSTREAM active ') and ' frameSkip=0 ' in line for line in lines)
-        if not (backend and stream and active) or hdr:
-            raise ValueError('Expected active DXVK SDR effects and CommandStream with frame skipping off')
+        expect_hdr = getattr(args, 'dxvk_hdr', False)
+        if not (backend and stream and active) or hdr != expect_hdr:
+            mode = 'HDR' if expect_hdr else 'SDR'
+            raise ValueError(f'Expected active DXVK {mode} effects and CommandStream with frame skipping off')
         log = next((output / name for name in LOGS[-2:] if (output / name).is_file()), output / LOGS[-2])
-        return {'renderer_active': active, 'adapter': live.dxvk_adapter(log, args.dxvk_adapter), 'backend': backend[-1]}
+        evidence = {'renderer_active': active, 'adapter': live.dxvk_adapter(log, args.dxvk_adapter), 'backend': backend[-1]}
+        if expect_hdr:
+            # A device reset can replace the initial HDR surface with an SDR one.
+            _, marker, swapchain = '\n'.join(live.log_lines(log)).rpartition('Presenter: Actual swapchain properties:')
+            surface = (r'(?m)^info:\s+Format:\s+VK_FORMAT_R16G16B16A16_SFLOAT[ \t]*\n'
+                       r'info:\s+Color space:\s+VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT[ \t]*$')
+            if not marker or not re.search(surface, swapchain):
+                raise ValueError('Expected the final DXVK swapchain to use FP16 scRGB')
+            evidence['hdr_output'] = 'FP16 scRGB'
+        return evidence
     if CASES[args.case][1] == '-vulkan':
         haze_strength = getattr(args, 'horizon_haze', None)
         vk_lines = vulkan_log(output)
@@ -1614,7 +2083,9 @@ def collect_stress(args, output, report, lines, markers, *, partial=False):
     result, intervals = stress_route.report(lines, markers, foreground=args.desktop == 'foreground',
                                              max_frame=args.stress_max_frame_ms,
                                              require_recovery=args.stress_require_recovery, partial=partial,
-                                             common_witnesses=args.case in PRESENT_TRACE_CASES)
+                                             common_witnesses=args.case in PRESENT_TRACE_CASES,
+                                             check_water=args.case in ('x86-dxvk', 'x86-native')
+                                             and not getattr(args, 'dxvk_hdr', False))
     result['complete'] = not partial
     report.update(stress_route=result, timing=result['timing'], timing_scope='CPU Present intervals')
     with (output / 'present-frame-times.csv').open('x', encoding='ascii', newline='') as file:
@@ -1665,6 +2136,8 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    if getattr(args, 'cpu_simd', None):
+        env['NORTHLIGHT_CPU_SIMD'] = args.cpu_simd
     if getattr(args, 'disable_crowd_culling', False):
         env['NORTHLIGHT_CROWD_CULLING'] = '0'
     if getattr(args, 'profile_crowd_entry', None):
@@ -1712,6 +2185,23 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '2' if getattr(args, 'm2_sampler_deltas', False) else '1'
         report['m2_material_runs'] = True
         report['m2_sampler_deltas'] = env['NORTHLIGHT_M2_MATERIAL_RUNS'] == '2'
+    if getattr(args, 'm2_engine_mode', None):
+        env.update(engine_overrides(args.m2_engine_mode))
+    if getattr(args, 'geometry_handoff', None):
+        env['NORTHLIGHT_GEOMETRY_HANDOFF'] = args.geometry_handoff
+    if getattr(args, 'm2_receiver', None):
+        env['NORTHLIGHT_M2_RECEIVER'] = {'combined': '1', 'rotate': 'rotate', 'audit': 'audit', 'verify': 'verify'}[args.m2_receiver]
+        report['m2_receiver'] = args.m2_receiver
+    if getattr(args, 'replay_work', None):
+        env['NORTHLIGHT_REPLAY_WORK'] = '1' if args.replay_work == 'on' else args.replay_work
+        report['replay_work'] = args.replay_work
+        report['replay_seconds'] = getattr(args, 'replay_seconds', 10)
+    if getattr(args, 'm2_draw_batch', None):
+        env['NORTHLIGHT_M2_DRAW_BATCH'] = {'original': '0', 'packed': '1', 'rotate': 'rotate'}[args.m2_draw_batch]
+        report['m2_draw_batch'] = args.m2_draw_batch
+    if getattr(args, 'm2_material_mode', None):
+        env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '0' if args.m2_material_mode == 'off' else args.m2_material_mode
+        report['m2_material_mode'] = args.m2_material_mode
     if getattr(args, 'm2_early_normal_refusal', False):
         env['NORTHLIGHT_M2_EARLY_NORMAL_REFUSAL'] = '1'
         report['m2_early_normal_refusal'] = True
@@ -1972,7 +2462,7 @@ def measure(args, scene, output, client, report):
             if args.case == 'x64-vklayer':
                 layer_snapshot(client, process)
             return
-        timing, frames = read_timing(events, scene)
+        timing, frames = read_timing(events, scene, getattr(args, 'replay_seconds', 10))
         ticks = timing['phase_tick_ns']
         observed = [(focused, size) for tick, focused, size in focus if ticks['start'] <= tick <= ticks['done']]
         check_window(report, observed, expected_size, foreground=foreground)
@@ -1998,6 +2488,8 @@ def measure(args, scene, output, client, report):
             report['d3d11_color_chain'] = d3d11_color_chain(live.log_lines(client / 'ReShade.log'), ticks, frames)
         if args.case in NORTHLIGHT_D3D9_CASES or (args.case in PRESENT_TRACE_CASES and (args.present_intervals or menu_race)):
             renderer_lines = present_log(client, args.case)
+            if getattr(args, 'cpu_simd', None):
+                report['cpu_simd'] = simd_evidence(renderer_lines, args.cpu_simd)
             if menu_race and menu_start_ns is not None and menu_end_ns is not None:
                 menu_presents = present_timing(renderer_lines, {'start': menu_start_ns, 'done': menu_end_ns}, foreground=foreground)
                 if menu_presents:
@@ -2019,6 +2511,48 @@ def measure(args, scene, output, client, report):
                 raise ValueError('Complete Present timing was unavailable in the renderer log')
             if presents:
                 report['present_timing'], intervals = presents
+                if getattr(args, 'm2_engine_mode', None):
+                    report['engine_comparison'] = engine_evidence(renderer_lines, args.m2_engine_mode)
+                    if args.m2_engine_mode == 'groups-rotate':
+                        report['group_comparison'] = producer_comparison(
+                            renderer_lines, report['present_timing'], intervals, lights=False, groups=True)
+                    if args.m2_engine_mode == 'lights-rotate':
+                        report['light_comparison'] = producer_comparison(
+                            renderer_lines, report['present_timing'], intervals, lights=True)
+                    if args.m2_engine_mode == 'heads-rotate':
+                        report['head_comparison'] = particle_head_comparison(
+                            renderer_lines, report['present_timing'], intervals)
+                if getattr(args, 'geometry_handoff', None):
+                    report['geometry_comparison'] = geometry_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.geometry_handoff)
+                if getattr(args, 'm2_receiver', None):
+                    report['receiver_comparison'] = receiver_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.m2_receiver)
+                if getattr(args, 'replay_work', None):
+                    report['replay_comparison'] = replay_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.replay_work,
+                        verify=getattr(args, 'm2_receiver', None) == 'verify')
+                    if args.replay_work in ('batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate'):
+                        check_model_batches(report['receiver_comparison'], report['replay_comparison'])
+                # Check the shipped startup path with no diagnostic overrides.
+                if (getattr(args, 'engine_mode', None) == 'accelerated'
+                        and args.case == 'x86-dxvk' and scene == 'crowd512' and args.effects == 1
+                        and not args.render_profile and not args.dxvk2 and not args.m2_receiver and not args.replay_work):
+                    report['receiver_comparison'] = receiver_comparison(
+                        renderer_lines, report['present_timing'], intervals, 'combined')
+                    report['replay_comparison'] = replay_comparison(
+                        renderer_lines, report['present_timing'], intervals, 'direct')
+                    check_model_batches(report['receiver_comparison'], report['replay_comparison'])
+                if getattr(args, 'm2_draw_batch', None):
+                    report['draw_batch_comparison'] = draw_batch_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.m2_draw_batch)
+                if getattr(args, 'm2_material_mode', None) == 'rotate':
+                    report['m2_material_comparison'] = material_run_comparison(
+                        renderer_lines, report['present_timing'], intervals)
+                if scene in ('crowd128', 'crowd512'):
+                    workload = crowd_workload_samples(renderer_lines, report['present_timing'])
+                    if workload:
+                        report['crowd_workload_samples'] = workload
                 with (output / 'present-frame-times.csv').open('x', encoding='ascii', newline='') as file:
                     rows = csv.writer(file)
                     rows.writerow(('present', 'interval_ms'))
@@ -2189,6 +2723,7 @@ def attempt(args, scene):
               'camera_route': 'multi-map left-right' if scene == stress_route.SCENE else
                               'left-right' if scene in ROTATING_SCENES else 'stationary',
               'msaa': args.msaa, 'locale': args.locale, 'desktop': args.desktop, 'render_profile_requested': args.render_profile,
+              'dxvk_hdr_requested': getattr(args, 'dxvk_hdr', False),
               'effects_requested': args.effects,
               'horizon_haze_requested': getattr(args, 'horizon_haze', None),
               'spell_visual_kit': getattr(args, 'spell_visual_kit', None),
@@ -2329,6 +2864,9 @@ def attempt(args, scene):
         except (OSError, ValueError) as error:
             report['error'] = str(error)
     write_runtime(output, report)
+    if (args.case == 'stock-x86' and getattr(args, 'backend', None) and report['status'] == 'PASS'
+            and (report['runtime']['northlight'] != 'off' or report['runtime']['dxvk'] != 'active')):
+        report.update(status='FAIL', error='Expected direct DXVK without Northlight for stock-x86')
     live.write_json(output / 'result.json', report)
     details = [report['error']] if 'error' in report else []
     if args.case.endswith('-dxvk'):
@@ -2369,7 +2907,8 @@ def main():
     parser.add_argument('--point-transmission-cache', type=Path, help='Use this point-transmission directory for the staged caster tiles and models')
     parser.add_argument('--locale', help='Client locale, such as enUS, when Data holds several (default: the only one)')
     parser.add_argument('--runtime', type=Path, help='Unpacked Northlight runtime or player package')
-    parser.add_argument('--backend', type=Path, help='DXVK d3d9.dll with the same bitness as the proxy')
+    parser.add_argument('--backend', type=Path, help='DXVK d3d9.dll matching the client bitness, loaded directly for stock-x86')
+    parser.add_argument('--dxvk-hdr', action='store_true', help='Request HDR and require an FP16 scRGB DXVK swapchain')
     parser.add_argument('--dxvk2', action='store_true', help='Use the DXVK 2 backend rules and verify a 2.x runtime')
     parser.add_argument('--private-adapter-probe', type=Path,
                         help='DXVK d3d9.dll for the stock client legacy adapter probe on an inactive desktop')
@@ -2382,7 +2921,7 @@ def main():
                         help='Maximized when it equals the primary display, otherwise windowed')
     parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'), default='private',
                         help='Inactive desktop, interactive background, or interactive foreground timing')
-    parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
+    parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default 180s, one stress lap 240s, two laps 420s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     m2 = parser.add_mutually_exclusive_group()
     parser.add_argument('--profile-m2-packet', choices=('verify', 'rotate', 'submit'),
@@ -2427,6 +2966,24 @@ def main():
                         help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
     parser.add_argument('--m2-sampler-deltas', action='store_true',
                         help='Keep the M2 pixel constant bank through compatible sampler changes on x64 DXVK')
+    parser.add_argument('--cpu-simd', choices=('auto', 'baseline', *X86_SIMD_LEVELS),
+                        help='Limit the x86/x64 D3D9 proxy CPU instruction set and verify the startup report')
+    parser.add_argument('--engine-mode', choices=('off', 'standard', 'accelerated'),
+                        help='Select the startup policy for the 12340 x86 D3D9 proxy')
+    parser.add_argument('--m2-engine-mode', choices=('original', 'step-off', 'step-audit', 'heads-audit', 'heads-rotate', 'groups-audit', 'groups-rotate', 'lights-audit', 'lights-rotate', 'optimized'),
+                        help='Control x86 engine optimizations or compare particle and lighting work')
+    parser.add_argument('--geometry-handoff', choices=('audit', 'rotate'),
+                        help='Check or compare dynamic geometry sharing on x86 DXVK with --replay-work batch')
+    parser.add_argument('--replay-seconds', choices=(10, 60, 120), default=10, type=int,
+                        help='Measure a longer stationary crowd window with --replay-work')
+    parser.add_argument('--replay-work', choices=('on', 'rotate', 'shaders', 'shader-rotate', 'batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate'),
+                        help='Compare buffer uploads, shader lookup, opaque M2 batches, direct state reuse or physical instances on x86 DXVK')
+    parser.add_argument('--m2-receiver', choices=('combined', 'rotate', 'audit', 'verify'),
+                        help='Prepare the final opaque model shader pair or check it against ordinary submissions')
+    parser.add_argument('--m2-draw-batch', choices=('original', 'packed', 'rotate'),
+                        help='Compare ordinary M2 commands with ordered packets and verified alpha-tested instancing')
+    parser.add_argument('--m2-material-mode', choices=('off', 'dense', 'rotate'),
+                        help='Test M2 material reuse on x86 DXVK with a control, a draw threshold or alternating blocks')
     parser.add_argument('--m2-early-normal-refusal', action='store_true',
                         help='Skip independent normal-map refusals before range capture on x86 DXVK')
     parser.add_argument('--render-profile', action='store_true',
@@ -2504,12 +3061,14 @@ def main():
     parser.add_argument('--stress-texture-cache-mib', type=int, choices=range(4097), metavar='0..4096',
                         help='Game texture cache size for the route (x86 default: 128; 0 uses the game default)')
     parser.add_argument('--stress-require-recovery', action='store_true',
-                        help='Require late GI and shadows on the route and GI, shadows and actor casters in crowd128')
+                        help='Require GI and shadow recovery, Ratchet water draws on x86 SDR D3D9, and actor casters in crowd128')
     args = parser.parse_args()
+    if args.dxvk_hdr and not args.case.endswith('-dxvk'):
+        parser.error('--dxvk-hdr requires x86-dxvk or x64-dxvk')
     if args.dxvk2 and not args.case.endswith('-dxvk'):
         parser.error('--dxvk2 requires x86-dxvk or x64-dxvk')
     if args.timeout is None:
-        args.timeout = 340 if stress_route.SCENE in args.scene and args.stress_laps == 2 else 180
+        args.timeout = (420 if args.stress_laps == 2 else 240) if stress_route.SCENE in args.scene else 180
     if stress_route.SCENE in args.scene:
         if args.scene != [stress_route.SCENE] or args.case not in PRESENT_CASES:
             parser.error('Stress route requires its own run with a Northlight renderer')
@@ -2531,6 +3090,8 @@ def main():
         parser.error('Stress flags require --scene stress-route')
     if args.stress_max_frame_ms is not None and (not math.isfinite(args.stress_max_frame_ms) or args.stress_max_frame_ms <= 0):
         parser.error('--stress-max-frame-ms requires a positive finite budget')
+    if args.engine_mode and args.case not in ('x86-dxvk', 'x86-native'):
+        parser.error('--engine-mode requires the x86 D3D9 proxy')
     if args.private_adapter_probe and (args.case not in ('x64-vklayer', 'x64-d3d11') or args.desktop != 'private'):
         parser.error('--private-adapter-probe requires x64-vklayer or x64-d3d11 on an inactive desktop')
     if args.stock_spell_fog is not None and args.case != 'x64-vklayer':
@@ -2641,6 +3202,43 @@ def main():
         parser.error('--d3d11-fog-tiles requires x64-d3d11 with enabled effects')
     if args.capture_frame and args.case not in (*GAME_SCREENSHOT_CASES, 'x64-d3d11'):
         parser.error('--capture-frame requires the x64-d3d11 add-on, x86-native, x64-dxvk or an SDR Vulkan case')
+    if args.cpu_simd and args.case not in PROXY_CASES:
+        parser.error('--cpu-simd requires a Northlight D3D9 proxy')
+    if args.m2_engine_mode in ('heads-audit', 'heads-rotate') and (
+            args.m2_receiver not in (None, 'combined') or args.m2_draw_batch or args.m2_material_mode or args.render_profile):
+        parser.error('Use a fixed release renderer path when comparing particle geometry')
+    if args.m2_receiver and (args.m2_draw_batch or args.m2_material_mode or args.render_profile):
+        parser.error('Measure M2 receiver preparation separately in the release build')
+    if args.replay_seconds != 10 and not args.replay_work:
+        parser.error('An extended window requires --replay-work')
+    allowed_receivers = (None, 'combined')
+    if args.replay_work in ('batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate'):
+        allowed_receivers = ('combined',)
+        if args.replay_work in ('batch', 'instances', 'direct'):
+            allowed_receivers += ('verify',)
+        elif args.replay_work == 'direct-rotate':
+            # Toggle the entire opaque model path in the same 16-frame
+            # halves. Use combined to measure only the last optimization.
+            allowed_receivers += ('rotate',)
+        if not args.m2_receiver:
+            args.m2_receiver = 'combined'
+    if args.geometry_handoff and (args.m2_engine_mode != 'optimized' or args.replay_work != 'batch'
+                                  or args.m2_receiver != 'combined'):
+        parser.error('Use --geometry-handoff with --m2-engine-mode optimized --replay-work batch and the combined receiver')
+    group_trial = args.m2_engine_mode in ('groups-audit', 'groups-rotate')
+    if group_trial and (args.replay_work != 'batch' or args.m2_receiver != 'combined'):
+        parser.error('Emitter groups require --replay-work batch and the combined receiver')
+    light_trial = args.m2_engine_mode in ('lights-audit', 'lights-rotate')
+    if light_trial and (args.replay_work != 'batch' or args.m2_receiver != 'combined'):
+        parser.error('Parallel lights require --replay-work batch and the combined receiver')
+    if args.replay_work and ((not group_trial and not light_trial and args.m2_engine_mode not in (None, 'optimized')) or args.m2_receiver not in allowed_receivers
+                              or args.m2_draw_batch or args.m2_material_mode or args.render_profile):
+        parser.error('Replay work requires a fixed release renderer and engine mode')
+    if args.m2_material_mode or args.m2_engine_mode or args.m2_draw_batch or args.m2_receiver or args.replay_work:
+        if (args.case != 'x86-dxvk' or args.desktop != 'private' or args.effects != 1
+                or not args.scene or any(name not in ('crowd128', 'crowd512') for name in args.scene)):
+            parser.error('M2 comparisons require private x86 DXVK crowd scenes with --effects 1')
+        args.present_intervals = True
     if args.m2_material_runs and args.case!='x64-dxvk':
         parser.error('--m2-material-runs requires --case x64-dxvk')
     if args.m2_sampler_deltas and args.case!='x64-dxvk':
@@ -2659,6 +3257,8 @@ def main():
         parser.error('Set NORTHLIGHT_CLIENT or pass --client with a 3.3.5a client directory')
     if not args.case.startswith('stock-') and (not args.runtime or not args.runtime.is_dir()):
         parser.error('Northlight cases require --runtime')
+    if args.case == 'stock-x86' and args.backend and not args.backend.is_file():
+        parser.error('Direct DXVK requires a 32-bit d3d9.dll file')
     if args.case.endswith('-dxvk') and (not args.backend or not args.backend.is_file()):
         parser.error('DXVK cases require --backend')
     if CASES[args.case][1] == '-vulkan':

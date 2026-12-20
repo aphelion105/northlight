@@ -5,6 +5,12 @@ once in `.capture-blobs/<sha256>`. The ordinary `.fgr`, `.bin`, `.f32` and atlas
 `.bc` names contain short `NLCREF1` references. Journals and metadata remain plain
 text. ZIP the **whole session folder**, including `.capture-blobs`.
 
+For native draw traces, `capture-<number>-native-trace.refs` groups the shader,
+declaration, transform and constant references in one file. Use the current
+`scripts/capture_files.py` to restore the individual files. It also reads older
+sessions with individual references. Focused native draws and images keep their
+individual filenames.
+
 This is lossless deduplication. Image dimensions, formats, float precision,
 shader bytes, constant banks, draw order and before/after evidence are unchanged.
 The FGR header participates in the hash; identical pixels with different formats
@@ -20,9 +26,26 @@ retain the old raw-file output, including independent legacy fixtures.
 
 ## Existing captures and analysis tools
 
-Manual captures can be repeated throughout a session; only automatic shadow
-debug captures retain the four-capture limit. Each manual capture still exports
+Manual captures can be repeated throughout a session. Automatic shadow
+debug captures retain the four-capture limit. Full world captures export
 the effect inputs, outputs, shaders, constants and native draw order.
+
+Both D3D9 proxies check free address space before starting a manual world
+capture from the menu or Ctrl+Shift+Alt+F12. If a full capture would consume
+the process reserve or a large enough contiguous block is unavailable, the
+proxy saves `capture-1-summary.json` without GPU readback. The summary includes
+memory and frame information, plus the camera and point shadow workload when
+available. The renderer log reports `reason=address-space` and the session
+directory. A later request checks memory again. The x86 DXVK proxy also
+checks that the driver can reserve a contiguous range before passing a large
+surface lock to the driver. A refused lock returns `E_OUTOFMEMORY` and can be
+retried.
+
+The stock Vulkan layer uses the same [readback budget](../src/core/capture_readback_budget.h)
+when a screenshot needs a new staging buffer. On refusal it writes
+`shot-summary.json` beside the layer instead of issuing a GPU copy. An existing
+buffer of the requested size can be reused without allocating another one.
+The command trace and the D3D9 native draw journal have different formats.
 
 Per-draw before/after thumbnails are disabled by default. They require a full
 MSAA resolve and synchronous GPU readback twice per draw, even though the saved
