@@ -303,6 +303,7 @@ Working:
   curve's transmission (and scales the in-scatter to match) because the distance-only curve lacks the world fog's
   height, rolling and cloud terms; the exponent is in `compile_spell_fog`. Alpha effects are protected from the
   lighting composite by the effect mask (see below). `SpellTrace` logs fold decisions (`SPELLTRACE`).
+  The early curve admits only a published terrain field and never starts its build, so `SPELLFOG early curve skipped: current terrain field unavailable` logs once per device, on the first frames after a map load, teleport or move beyond twice the refresh distance, until the worker finishes (about 60 ms in a Kalimdor load). Each skip reason logs once.
 - **Fog gaps.** Backdrop fog (character and menu) has no layer path. The layer differs from D3D9 in the ways the
   Notes column of the [parity tracker](x64-vulkan-parity.md) states.
 - **NightBrightness.** The selected native or Forever solar orbit ramps in the
