@@ -318,6 +318,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool actorScene=std::getenv("NORTHLIGHT_TEST_ACTOR_SCENE")!=nullptr;
     const char* spellFog=std::getenv("NORTHLIGHT_TEST_SPELL_FOG");
     const bool spellFogConsumer=spellFog&&!std::strncmp(spellFog,"consumer-",9);
+    // consumer-layer-inline: the stock translucent draw is recorded straight into the primary's world pass, as the updated
+    // client records some world draws, instead of into a secondary.
+    const bool spellFogInline=spellFogConsumer&&!std::strcmp(spellFog,"consumer-layer-inline");
     const char* terrainShader=std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
     const char* blobDecal=std::getenv("NORTHLIGHT_TEST_BLOB_DECAL");
     const char* skyBand=std::getenv("NORTHLIGHT_TEST_SKY_BAND");
@@ -736,7 +739,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             emitter.rect.offset.x=208;
             vkCmdClearAttachments(secondaries[i],1,&light,1,&emitter);
         }
-        if(spellFog&&i==1){
+        if(spellFog&&i==1&&!spellFogInline){
             const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
@@ -1039,6 +1042,24 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdDraw(cb,4,1,0,0);
         vkCmdEndRenderPass(cb);
+    }else if(spellFogInline){
+        // A pass with secondaries first, so the layer learns the world pair as it does in game; the translucent draw is then
+        // recorded inline in a second pass on the same framebuffer.
+        vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+        vkCmdExecuteCommands(cb,secondaryCount,secondaries);
+        vkCmdEndRenderPass(cb);
+        VkAttachmentDescription loaded[2]={att[0],att[1]};
+        for(auto& attachment:loaded){attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;attachment.initialLayout=attachment.finalLayout;}
+        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        auto loadInfo=rpi;loadInfo.pAttachments=loaded;
+        VkRenderPass loadPass;VKCHECK(vkCreateRenderPass(device,&loadInfo,nullptr,&loadPass));
+        VkRenderPassBeginInfo inlineBegin=rbi;inlineBegin.renderPass=loadPass;inlineBegin.clearValueCount=0;inlineBegin.pClearValues=nullptr;
+        const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+        vkCmdBeginRenderPass(cb,&inlineBegin,VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdSetViewport(cb,0,1,&viewport);
+        vkCmdSetScissor(cb,0,1,&scissor);
+        fogConsumer.draw(cb);
+        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
     }else{
     vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
     // The stale control records the model and valid rows but never executes its command buffer.

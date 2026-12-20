@@ -21,24 +21,15 @@ uint64_t spellFogOpenFrame(bool beginning,bool secondary){
     return serial;
 }
 
-bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count){
-    if(!spellFogEarlyWanted()||!pass.legacySecondary||pass.waterBlocked||count<4||pass.executes!=count)return false;
-    auto reject=[&](unsigned bit,const char* reason){
-        if(!(dev->spellFogEarlyRejected.fetch_or(1u<<bit)&(1u<<bit)))logf("SPELLFOG early curve skipped: %s",reason);
-        return false;
-    };
-    if(!pass.earlySpellStamp||spellFogOpenFrame(false)!=pass.earlySpellStamp)return reject(0,"owning stock frame unavailable");
-    if(spellFogCurveMode()<3&&!spellConsumerCopies(dev,cb,pass))return false;
-    {
-        std::lock_guard<std::mutex> guard(replayLock);
-        for(const auto cb2:pass.secondaries){
-            const auto* journal=waterSecondary(dev,pass,cb2);
-            if(!journal||!journal->waterJournal||journal->waterUnsupported)return reject(1,"incompatible first world secondary batch");
-            if(journal->earlySpellStamp!=pass.earlySpellStamp)return reject(12,"secondary belongs to another stock frame");
-        }
-    }
-    const auto resume=waterResumePass(dev,pass.rp);
-    if(!resume)return reject(2,"no compatible LOAD render pass");
+bool rejectEarlySpellFog(Device* dev,unsigned bit,const char* reason){
+    if(!(dev->spellFogEarlyRejected.fetch_or(1u<<bit)&(1u<<bit)))logf("SPELLFOG early curve skipped: %s",reason);
+    return false;
+}
+
+// Records the spell-fog curve for a world pass and publishes it to the consumer leases. With a resume pass it splits the
+// open pass (ends it, records, resumes it with LOAD); with none it records before the pass begins. False: nothing recorded.
+bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPass resume){
+    auto reject=[&](unsigned bit,const char* reason){return rejectEarlySpellFog(dev,bit,reason);};
     nlvk::AoSettings settings;
     {std::lock_guard<std::mutex> guard(aoLock);settings=aoSettings;}
     // fogParity: a regional field without an imported profile also draws the curve.
@@ -59,7 +50,19 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
     nlvk::applyGpuFixture(state);
 #endif
     if(state.camera&&state.sky&&state.outdoorFog)readHazeInputs(dev,pass,state);
-    if(!state.hazeInputs)return reject(5,"current camera or opaque register evidence unavailable");
+    if(!state.hazeInputs&&!resume){
+        // Before an inline pass nothing is journaled yet: take the previous frame's reading of this map.
+        std::lock_guard<std::mutex> guard(frameLock);
+        const auto& last=dev->frameState;
+        if(state.camera&&state.sky&&state.outdoorFog&&last.hazeInputs&&!std::strcmp(last.map,state.map)){
+            nlvk::HazeInputs held;
+            held.projection=last.projection;held.fog=last.fog;
+            std::memcpy(held.rows,last.projectionRows,sizeof held.rows);
+            useHazeInputs(state,held);
+        }
+    }
+    if(!state.hazeInputs)return reject(resume?5:15,resume?"current camera or opaque register evidence unavailable":
+                                                         "inline world pass: no previous-frame camera or opaque register evidence");
     state.serial=pass.earlySpellStamp;
     const auto profile=settings.worldFog?atmosphereProfile(dev,state,true):NorthlightForever::Frame{};
     float bank[38][4]{};
@@ -88,7 +91,7 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
         frame=hostFrame(dev,world);
     }
     if(!frame||!frame->regs)return reject(10,"frame-owned host resources unavailable");
-    dev->CmdEndRenderPass(cb);
+    if(resume)dev->CmdEndRenderPass(cb);
     {
         std::lock_guard<std::mutex> guard(hostLock);
         hostBeginFrame(dev,cb);
@@ -114,8 +117,48 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
             spellConsumerPublish(dev,cb,pass,*completed);
     }else reject(11,"curve input allocation failed");
 
-    VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    info.renderPass=resume;info.framebuffer=pass.fb;info.renderArea=pass.area;
-    dev->CmdBeginRenderPass(cb,&info,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    if(resume){
+        VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        info.renderPass=resume;info.framebuffer=pass.fb;info.renderArea=pass.area;
+        dev->CmdBeginRenderPass(cb,&info,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    }
     return true;
+}
+
+bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count){
+    if(!spellFogEarlyWanted()||!pass.legacySecondary||pass.waterBlocked||count<4||pass.executes!=count)return false;
+    if(!pass.earlySpellStamp||spellFogOpenFrame(false)!=pass.earlySpellStamp)return rejectEarlySpellFog(dev,0,"owning stock frame unavailable");
+    if(spellFogCurveMode()<3&&!spellConsumerCopies(dev,cb,pass))return false;
+    {
+        std::lock_guard<std::mutex> guard(replayLock);
+        for(const auto cb2:pass.secondaries){
+            const auto* journal=waterSecondary(dev,pass,cb2);
+            if(!journal||!journal->waterJournal||journal->waterUnsupported)return rejectEarlySpellFog(dev,1,"incompatible first world secondary batch");
+            if(journal->earlySpellStamp!=pass.earlySpellStamp)return rejectEarlySpellFog(dev,12,"secondary belongs to another stock frame");
+        }
+    }
+    const auto resume=waterResumePass(dev,pass.rp);
+    if(!resume)return rejectEarlySpellFog(dev,2,"no compatible LOAD render pass");
+    return recordEarlySpellFog(dev,cb,pass,resume);
+}
+
+// An inline world pass draws straight from its primary, so the primary leases its own slot and the curve is recorded
+// before the pass begins, ahead of every draw. False: the primary's draws keep the stock pipelines.
+bool inlineEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    if(pass.waterBlocked||!pass.earlySpellStamp||spellFogOpenFrame(false)!=pass.earlySpellStamp)
+        return rejectEarlySpellFog(dev,13,"inline world pass without an open stock frame");
+    // The client binds state before an inline pass begins; recording the curve here replaces it, so it is rebound afterwards.
+    RestoreState restoreState{dev,cb,{}};
+    {
+        std::lock_guard<std::mutex> guard(replayLock);
+        const auto l=replayEnabled?dev->replayLists.find(cb):dev->replayLists.end();
+        if(l==dev->replayLists.end()||!l->second->primaryJournal||l->second->primaryBroken)
+            return rejectEarlySpellFog(dev,17,"inline world pass: the primary's state before the pass is unknown");
+        for(const auto& op:l->second->primaryState)
+            if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)restoreState.ops.push_back(op);
+    }
+    if(!spellConsumerInlineBegin(dev,cb,pass))return rejectEarlySpellFog(dev,14,"inline world pass: primary cannot lease a slot");
+    if(recordEarlySpellFog(dev,cb,pass,VK_NULL_HANDLE))return true;
+    spellConsumerInlineEnd(dev,cb);
+    return false;
 }

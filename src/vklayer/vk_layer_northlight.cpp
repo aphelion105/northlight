@@ -367,6 +367,7 @@ struct Device {
     LayerZone skyZone;
     SkyTexturesState skyTextures;
     AoShot aoShot;
+    AoShot aoStages[ShotStageCount];   // the same target between the layer's passes (ShotStages); shot.request writes them all
     LiveProjection liveProjection;
     LiveFog liveFog;
     FrameStats frameStats;
@@ -1278,6 +1279,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         receivermarks::pipeline(dev,out[i],infos[i],classes[i]);
         createMaskVariant(dev,infos[i],out[i],classes[i]);
         createNameMaskVariant(dev,infos[i],out[i],classes[i]);
+        spellConsumerAudit(dev,out[i],infos[i],classes[i]);
         if(classes[i]==nlvk::DrawClass::Model){
             auroraPipeline(dev,out[i],infos[i]);
             actorShadowPipeline(dev,out[i],infos[i]);
@@ -2330,6 +2332,19 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
             dev->maskVariants[original]=MaskVariant{VK_NULL_HANDLE,MaskKind::Inert,false};
             return;
         }
+        uint64_t fragment=0;
+        if(cls==nlvk::DrawClass::FixedFunction){
+            std::lock_guard<std::mutex> g(objectLock);
+            for(uint32_t i=0;i<c.stageCount;++i){
+                const auto module=dev->moduleClasses.find(c.pStages[i].module);
+                if(c.pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&module!=dev->moduleClasses.end())fragment=module->second.hash;
+            }
+        }
+        if(nlvk::worldAlphaUnfolded(cls,fragment,in,ds&&ds->depthTestEnable,depthWrite,ds&&ds->stencilTestEnable)&&cbs->attachmentCount==1){
+            std::unique_lock<std::shared_mutex> w(classLock);
+            dev->maskVariants[original]=MaskVariant{VK_NULL_HANDLE,MaskKind::Inert,false};   // see worldAlphaUnfolded
+            return;
+        }
         if(!nlvk::effectBlend(in,nlvk::effectSurface(cls,in,depthWrite),out))why="blend leaves no effect mark";
         att[0]={VkBool32(out.enable),VkBlendFactor(out.srcColor),VkBlendFactor(out.dstColor),VkBlendOp(out.colorOp),
                 VkBlendFactor(out.srcAlpha),VkBlendFactor(out.dstAlpha),VkBlendOp(out.alphaOp),VkColorComponentFlags(out.writeMask)};
@@ -2746,7 +2761,7 @@ void readAoFile(Device* dev){
     if(now-last>=500){
         last=now;
         const std::wstring request=layerDir+L"\\shot.request";
-        if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str()))dev->aoShot.requested=true;
+        if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str())){dev->aoShot.requested=true;for(auto& stage:dev->aoStages)stage.requested=true;}
         const std::wstring path=layerDir+L"\\debug.ini";
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)&&CompareFileTime(&a.ftLastWriteTime,&stamp)!=0&&
@@ -2801,16 +2816,16 @@ VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device,VkFramebuffer fb,c
     dev->DestroyFramebuffer(device,fb,alloc);
 }
 
-void freeShot(Device* dev){
-    auto& shot=dev->aoShot;
+void freeShotBuffer(Device* dev,AoShot& shot){
     if(shot.mapped)dev->UnmapMemory(dev->handle,shot.memory);
     if(shot.buffer)dev->DestroyBuffer(dev->handle,shot.buffer,nullptr);
     if(shot.memory)dev->FreeMemory(dev->handle,shot.memory,nullptr);
     shot=AoShot{};
 }
 
-void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
-    auto& t=dev->aoShot;
+void freeShot(Device* dev){freeShotBuffer(dev,dev->aoShot);for(auto& stage:dev->aoStages)freeShotBuffer(dev,stage);}
+
+void recordShot(VkCommandBuffer cb,Device* dev,AoShot& t,const HostWorld& world){
     if(!world.transferColor||(world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)){
         logf("SHOT unsupported world target format=%d transferSource=%d",int(world.colorFormat),int(world.transferColor));
         t.requested=false;
@@ -2838,7 +2853,7 @@ void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
             logf("SHOT skipped reason=address-space summarySaved=%u",unsigned(saved));
             return;
         }
-        freeShot(dev);
+        freeShotBuffer(dev,t);
         t.requested=true;
         VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=size;bc.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         if(dev->CreateBuffer(dev->handle,&bc,nullptr,&t.buffer)!=VK_SUCCESS)return;
@@ -2850,7 +2865,7 @@ void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
         VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=type;
         if(type==~0u||dev->AllocateMemory(dev->handle,&mi,nullptr,&t.memory)!=VK_SUCCESS||
            dev->BindBufferMemory(dev->handle,t.buffer,t.memory,0)!=VK_SUCCESS||
-           dev->MapMemory(dev->handle,t.memory,0,VK_WHOLE_SIZE,0,&t.mapped)!=VK_SUCCESS){logf("SHOT buffer failed");freeShot(dev);return;}
+           dev->MapMemory(dev->handle,t.memory,0,VK_WHOLE_SIZE,0,&t.mapped)!=VK_SUCCESS){logf("SHOT buffer failed");freeShotBuffer(dev,t);return;}
         t.size=size;
     }
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -2867,13 +2882,9 @@ void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
     t.recorded=true;t.at=presents.load();t.w=w;t.h=h;t.rgba=world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM;
 }
 
-// Called after a present: two presents after the copy was recorded, wait for the GPU and write shot.bmp.
-void dumpShot(Device* dev){
-    std::lock_guard<std::mutex> g(aoLock);
-    auto& t=dev->aoShot;
-    if(!t.recorded||presents.load()<t.at+2)return;
-    dev->DeviceWaitIdle(dev->handle);
-    const std::wstring path=layerDir+L"\\shot.bmp";
+void writeShot(AoShot& t,const wchar_t* file,const char* what){
+    if(!t.recorded)return;
+    const std::wstring path=layerDir+file;
     if(FILE* f=_wfopen(path.c_str(),L"wb")){
         BITMAPFILEHEADER fh{};BITMAPINFOHEADER ih{};
         ih.biSize=sizeof ih;ih.biWidth=LONG(t.w);ih.biHeight=-LONG(t.h);ih.biPlanes=1;ih.biBitCount=32;ih.biCompression=BI_RGB;
@@ -2889,9 +2900,24 @@ void dumpShot(Device* dev){
             fwrite(row.data(),1,row.size(),f);
         }
         fclose(f);
-        logf("SHOT wrote %ux%u world target",t.w,t.h);
+        logf("SHOT wrote %ux%u %s",t.w,t.h,what);
     }
     t.recorded=false;t.requested=false;
+}
+
+// Called after a present: two presents after the copy was recorded, wait for the GPU and write shot.bmp (after the layer's
+// passes) and one file per ShotStages entry (the target between them; shot-pre.bmp holds what the client's own draws left).
+void dumpShot(Device* dev){
+    std::lock_guard<std::mutex> g(aoLock);
+    auto& t=dev->aoShot;
+    if(!t.recorded||presents.load()<t.at+2)return;
+    dev->DeviceWaitIdle(dev->handle);
+    for(unsigned i=0;i<ShotStageCount;++i){
+        // A stage this frame never reached must not leave an older frame's file looking current.
+        if(!dev->aoStages[i].recorded)DeleteFileW((layerDir+ShotStages[i].file).c_str());
+        writeShot(dev->aoStages[i],ShotStages[i].file,ShotStages[i].what);
+    }
+    writeShot(t,L"\\shot.bmp","world target");
 }
 
 #include "ao_bloom_matched.inl"   // the D3D9-matched AO and bloom
@@ -3616,6 +3642,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const ActorCpuTimer cpuTimer(dev,s.actorShadows?s.shadow.actorCpuMs:0u);
     HostWorld world;
     if(!hostWorld(dev,pass,world))return;
+    const auto shotStage=[&](unsigned stage){
+        std::lock_guard<std::mutex> g(aoLock);
+        auto& t=dev->aoStages[stage];
+        if(t.requested&&!t.recorded)recordShot(cb,dev,t,world);
+    };
+    shotStage(0);
     const uint32_t w=world.key.w,h=world.key.h;
     const bool ao=s.strength>0.f||s.debug;
     LensWeather weather;
@@ -3738,7 +3770,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool night=std::any_of(nightAmbient,nightAmbient+3,[](float light){return light>0.f;});
     auto capture=[&]{
         std::lock_guard<std::mutex> g(aoLock);
-        if(dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world);
+        if(dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,dev->aoShot,world);
     };
     // AoBloom name mask: does this world pass hold draws of the world-name program?
     bool namesRecorded=false;
@@ -3908,7 +3940,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }
     bool composited=false;
-    if(lighting.light&&preAo&&!localView&&(s.lights.on||s.gi.on)&&drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks)){
+    if(lighting.light&&preAo&&!localView&&(s.lights.on||s.gi.on)&&drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks,effect)){
         composited=true;
         if(!dev->worldCompositeActive.exchange(true))
             logf("WORLDCOMPOSITE active map=%s local=%d shadowed=%d gi=%d",state.map,int(lighting.local!=nullptr),int(lighting.shadowed),int(s.gi.on));
@@ -3916,6 +3948,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         // AO and bloom read the composite's result, never the pre-AO copy; always taken, whether or not they run.
         aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
     }
+    shotStage(1);
     if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();
     if(NorthlightBenchmark::enabled()){
         const bool shadows=sunResolved||(composited&&lighting.shadowed);
@@ -3944,6 +3977,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
+    shotStage(2);
     const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.lights.limit&&!underwater&&submerged.depth<=0.f;
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;
     NorthlightSpellFog::March lampMedium;
@@ -3967,6 +4001,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
+    shotStage(3);
     if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f,
                                                                 !s.fogParity||(s.worldFog&&!atmosphere.valid))){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
@@ -3992,17 +4027,22 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
+    shotStage(4);
     if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
         if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
             s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
         record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
     }
+    shotStage(5);
     if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,state,s,submerged,*effect);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }
+    shotStage(6);
     if(matchedGlow.texture)compositeContactBloom(dev,cb,*f,matchedGlow,s);
+    shotStage(7);
     if(appearanceWanted)drawStockRegionalAppearance(dev,cb,pass,world,state,s,skyFrame,fullSdr,f,false);
+    shotStage(8);
     // After every world effect and before the screen weather: names keep the game's colour (D3D9 skips relight, shadows,
     // AO, fog and bloom on its name stencil and draws screen weather over names).
     if(nameMask&&preEffects){
@@ -4017,6 +4057,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_NAME_RESTORE_PASS");
         }else if(!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
     }
+    shotStage(9);
     using NorthlightWeather::Kind;
     if(!state.camera&&dev->weatherLens.menu.proven.load(std::memory_order_relaxed)){
         drawMenuWeatherFrame(dev,cb,*f,s,false);
@@ -4065,6 +4106,7 @@ constexpr unsigned MaxInlineCopies=3;
 VkCommandBuffer inlineCopyKey(VkCommandBuffer primary,unsigned slot){return reinterpret_cast<VkCommandBuffer>(std::uintptr_t(primary)|slot);}
 bool isInlineCopyKey(VkCommandBuffer list){return (std::uintptr_t(list)&MaxInlineCopies)!=0;}
 void flushWorld(Device* dev,VkCommandBuffer cb,bool restore);
+bool inlineEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass);
 #include "weather_textures.inl"
 #include "menu_geometry.inl"
 #include "menu_backdrop.inl"
@@ -4094,6 +4136,13 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
     {
         std::lock_guard<std::mutex> g(passLock);
         dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
+    }
+    // An inline world pass draws from its primary: record the spell-fog curve ahead of those draws.
+    if(contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&spellFogEarlyWanted()){
+        if(journalWorldPass(dev,b->renderPass,b->framebuffer))
+            inlineEarlySpellFog(dev,cb,OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},false,false,blocked,spellFogOpenFrame(true)});
+        else if(!(dev->spellFogEarlyRejected.fetch_or(1u<<16)&(1u<<16)))   // logged once: UI or copy pass, or the pair is not learned yet
+            logf("SPELLFOG inline pass skipped: not on a learned world framebuffer");
     }
     if(replayEnabled&&journalWorldPass(dev,b->renderPass,b->framebuffer)){
         // Journal this primary's inline draws for the mask replay; passEnded switches it off again. The journal starts
@@ -4136,6 +4185,19 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
     for(const auto& [pass,shape]:dev->passShapes)if(compatible(shape))return pass;
     return VK_NULL_HANDLE;
 }
+
+// Rebinds the primary's journaled state when it goes out of scope (after the layer recorded its own commands in it).
+struct RestoreState {
+    Device* dev;VkCommandBuffer cb;std::vector<ReplayOp> ops;
+    ~RestoreState(){
+        VkPipeline pipeline=VK_NULL_HANDLE;
+        for(const auto& op:ops){
+            if(op.kind==ReplayOp::State)op.run(dev,cb);
+            else if(op.kind==ReplayOp::Pipeline)pipeline=op.pipeline;
+        }
+        if(pipeline)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    }
+};
 
 #include "water_scene_split.inl"
 #include "spell_fog_early.inl"
@@ -4203,17 +4265,6 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
 }
 
 // Rebinds the primary's state after the layer's passes: the client's next commands may rely on what it bound before.
-struct RestoreState {
-    Device* dev;VkCommandBuffer cb;std::vector<ReplayOp> ops;
-    ~RestoreState(){
-        VkPipeline pipeline=VK_NULL_HANDLE;
-        for(const auto& op:ops){
-            if(op.kind==ReplayOp::State)op.run(dev,cb);
-            else if(op.kind==ReplayOp::Pipeline)pipeline=op.pipeline;
-        }
-        if(pipeline)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-    }
-};
 
 // Copies the journal of the inline pass just ended in primary cb under its own key (the original is cleared when the
 // pass's InlineJournal goes), with an inherited pass: the actor shadow paths take only journals with one. Null when the
@@ -4312,6 +4363,7 @@ void forgetWorldPool(Device* dev,VkCommandPool pool){
 // Called after the app's vkCmdEndRenderPass has been forwarded.
 void passEnded(Device* dev,VkCommandBuffer cb){
     if(!markerEnabled)return;
+    spellConsumerInlineEnd(dev,cb);
     OpenPass pass;
     {
         std::lock_guard<std::mutex> g(passLock);
@@ -4791,7 +4843,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     if(keep&&!blob.skip){skyAct=skyDrawAction(deviceOf(cb),cb,false,v,inst,fi);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
     if(keep&&!blob.skip){
         auto* dev=deviceOf(cb);
-        receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});});
+        receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});},"draw",v);});
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
             if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
@@ -4817,7 +4869,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(keep){blob=blobDraw(dev,cb,finst,n);if(weatherMistDraw(dev,cb,finst))blob.skip=true;}
     if(keep&&!blob.skip){skyAct=skyDrawAction(dev,cb,true,n,inst,finst);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
     if(keep&&!blob.skip){
-        receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});});
+        receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});},"indexed",n);});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
             if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);

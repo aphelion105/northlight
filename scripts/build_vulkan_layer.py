@@ -276,7 +276,14 @@ vec4 nlSpellCurve(float u) {
     int lo = int(floor(pixel));
     return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
 }'''
-    packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
+    # The curve is one ray's distance-only medium; the world fog also has height, rolling and cloud terms, so a web folded with
+    # it alone stays far clearer than terrain at the same depth. Scale the optical depth (transmission^gain) and the in-scatter
+    # with it. Layer-only: the Native shader the fixture and D3D9 share is untouched.
+    gain = ('vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);\n'
+            '    float nlT = 1.0 - clamp(medium.a, 0.0, 1.0);\n'
+            '    float nlT2 = pow(max(nlT, 1e-4), 2.0);\n'
+            '    medium = vec4(medium.rgb * (nlT < 0.99999 ? (1.0 - nlT2) / max(1.0 - nlT, 1e-5) : 1.0), 1.0 - nlT2);')
+    packed_kernel = shared.replace(binding, packed).replace(medium, gain)
     if not fixture:
         compile_spell_fog_donor(tool, generated, packed_kernel)
         return
@@ -927,6 +934,12 @@ def compile_world_lighting(tool, generated):
         source = rebind_source(world, tables[table], extra)
         if entry == 'WorldPrelitCompositeDistance':
             source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
+        if table == 'Composite':
+            # The layer's effect mask keeps coverage in .a (rgb is additive light); D3D9's composite reads coverage from .r.
+            old = 'coverageTransmission=1-saturate(effect.r);'
+            if source.count(old) != 1:
+                raise SystemExit('world composite: effect coverage read changed')
+            source = source.replace(old, 'coverageTransmission=1-saturate(effect.a);')
         if entry == 'FogTemporalKeepAlpha':
             source = fog_temporal_keep_alpha(source)
         build(name, source + wrapper.replace('{entry}', entry), 'frag', table)

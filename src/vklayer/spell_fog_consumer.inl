@@ -144,6 +144,37 @@ void spellConsumerPipeline(Device* dev,VkPipeline original,const VkGraphicsPipel
     }
 }
 
+// Diagnostic: an effect-marked pipeline (the fog composite skips its pixels) that got no spell-fog variant keeps its
+// authored colour, unfogged. Name each such pipeline once, at creation, with the state that decided it.
+void spellConsumerAudit(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info,nlvk::DrawClass cls){
+    if(!spellFogConsumerEnabled()||!dev->waterSceneDevice)return;
+    {
+        std::shared_lock<std::shared_mutex> g(classLock);
+        const auto mask=dev->maskVariants.find(original);
+        if(mask==dev->maskVariants.end()||mask->second.kind!=MaskKind::Effect||!mask->second.pipeline)return;
+    }
+    std::string label;
+    if(info.pStages){
+        std::lock_guard<std::mutex> g(objectLock);
+        for(uint32_t i=0;i<info.stageCount;++i)label+=(i?" ":"")+moduleLabel(dev,info.pStages[i].module);
+    }
+    auto& s=dev->spellConsumer;
+    std::lock_guard<std::mutex> guard(s.lock);
+    if(s.variants.count(original))return;
+    const unsigned mode=nlvk::spellFogBlendState(info);
+    const unsigned reason=!mode?0:!nlvk::spellFogClassBit(cls,mode)?1:2;
+    const auto* ds=info.pDepthStencilState;
+    const auto* cb=info.pColorBlendState;
+    const auto* a=cb&&cb->attachmentCount&&cb->pAttachments?cb->pAttachments:nullptr;
+    logf("SPELLFOG effect-marked pipeline not folded pipeline=%llx [%s] class=%s reason=%s depthTest=%d depthWrite=%d op=%d stencil=%d "
+         "attachments=%u blend=%d src=%d dst=%d op=%d mask=%x pNext=%d subpass=%u flags=%x dynamic=%u",
+         hid(original),label.c_str(),nlvk::drawClassName(cls),reason==0?"pipeline state":reason==1?"class does not take this blend":"variant not built",
+         ds?int(ds->depthTestEnable):-1,ds?int(ds->depthWriteEnable):-1,ds?int(ds->depthCompareOp):-1,ds?int(ds->stencilTestEnable):-1,
+         cb?cb->attachmentCount:0,a?int(a->blendEnable):-1,a?int(a->srcColorBlendFactor):-1,a?int(a->dstColorBlendFactor):-1,
+         a?int(a->colorBlendOp):-1,a?unsigned(a->colorWriteMask):0u,info.pNext!=nullptr,info.subpass,unsigned(info.flags),
+         info.pDynamicState?info.pDynamicState->dynamicStateCount:0u);
+}
+
 void spellConsumerForgetPipeline(Device* dev,VkPipeline original){
     if(!spellFogConsumerEnabled())return;
     auto& s=dev->spellConsumer;
@@ -199,6 +230,15 @@ void spellConsumerForgetCommands(Device* dev,VkCommandPool pool,uint32_t count,c
     }
 }
 
+// True for the SpellTrace frame window; the caller holds s.lock (it records the window's first frame).
+bool spellTraceWindow(SpellState& s){
+    uint64_t start=1800;   // about 30 s in: after login and loading, when the world pass is learned
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* text=getenv("NORTHLIGHT_TEST_SPELL_TRACE_START"))start=strtoull(text,nullptr,10);   // the fixture renders a few frames
+#endif
+    return nlvk::spellTraceActive(spellTraceFrames.load(std::memory_order_relaxed),s.traceFirst,worldFrame(),start);
+}
+
 void spellConsumerBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     if(!spellFogConsumerEnabled())return;
     auto& s=dev->spellConsumer;
@@ -208,11 +248,7 @@ void spellConsumerBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     const bool exists=variant!=s.variants.end();
     // SpellLayerClasses applies live: a variant of a switched-off class is never bound.
     const bool match=exists&&(spellFogClasses.load(std::memory_order_relaxed)&variant->second.bit);
-    uint64_t traceStart=300;
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(const char* text=getenv("NORTHLIGHT_TEST_SPELL_TRACE_START"))traceStart=strtoull(text,nullptr,10);   // the fixture renders a few frames
-#endif
-    if(exists&&nlvk::spellTraceActive(spellTraceFrames.load(std::memory_order_relaxed),s.traceFirst,worldFrame(),traceStart))
+    if(exists&&spellTraceWindow(s))
         logf("SPELLTRACE frame=%llu class=%s blend=%u folded=%d",worldFrame(),nlvk::drawClassName(variant->second.cls),
              variant->second.blend,int(match));
     if(it!=s.recordings.end())it->second.bound=match?pipeline:VK_NULL_HANDLE;
@@ -230,7 +266,17 @@ void spellConsumerBindSets(Device* dev,VkCommandBuffer cb,uint32_t first,uint32_
     if(it!=s.recordings.end())it->second.extendedSets=true;
 }
 
-VkPipeline spellConsumerDraw(Device* dev,VkCommandBuffer cb){
+// Gives the recording a neutral slot if it has none; false when all are leased. The caller holds s.lock.
+bool spellConsumerLease(SpellState& s,SpellState::Recording& r){
+    if(r.slot!=SpellState::NoSlot)return true;
+    if(s.freeCount)r.slot=s.freeSlots[--s.freeCount];
+    else if(s.slots<SpellState::Capacity)r.slot=s.slots++;
+    if(r.slot==SpellState::NoSlot)return false;
+    std::memset(s.neutral+s.alignment*r.slot,0,SpellState::SlotBytes);
+    return true;
+}
+
+VkPipeline spellConsumerDraw(Device* dev,VkCommandBuffer cb,const char* kind,uint32_t count){
     if(!spellFogConsumerEnabled())return VK_NULL_HANDLE;
     auto& s=dev->spellConsumer;
     std::lock_guard<std::mutex> guard(s.lock);
@@ -245,19 +291,21 @@ VkPipeline spellConsumerDraw(Device* dev,VkCommandBuffer cb){
                  text,int(r.level==VK_COMMAND_BUFFER_LEVEL_SECONDARY),int(r.once),hid(r.pass),hid(r.framebuffer),
                  (unsigned long long)r.frame);
         }
+        // Inside the SpellTrace window every fallback is named, with its pipeline, so a draw that stays unfogged can be found.
+        if(const auto v=s.variants.find(r.bound);v!=s.variants.end()&&spellTraceWindow(s))
+            logf("SPELLTRACE frame=%llu class=%s blend=%u retained stock reason=%s pipeline=%llx secondary=%d",worldFrame(),
+                 nlvk::drawClassName(v->second.cls),v->second.blend,text,hid(r.bound),int(r.level==VK_COMMAND_BUFFER_LEVEL_SECONDARY));
         return VK_NULL_HANDLE;
     };
     if(!r.frame)return rejected(0,"missing-frame");
     if(r.extendedSets)return rejected(1,"app-extended-sets");
     const auto variant=s.variants.find(r.bound);
     if(variant==s.variants.end()||spellFogOpenFrame(false)!=r.frame)return rejected(2,"stale-frame");
-    if(r.slot==SpellState::NoSlot){
-        if(s.freeCount)r.slot=s.freeSlots[--s.freeCount];
-        else if(s.slots<SpellState::Capacity)r.slot=s.slots++;
-        if(r.slot==SpellState::NoSlot)return rejected(3,"lease-capacity");
-        std::memset(s.neutral+s.alignment*r.slot,0,SpellState::SlotBytes);
-    }
+    if(!spellConsumerLease(s,r))return rejected(3,"lease-capacity");
     const uint32_t offset=uint32_t(s.alignment*r.slot);
+    if(spellTraceWindow(s))
+        logf("SPELLTRACE frame=%llu class=%s blend=%u leased slot=%u pipeline=%llx secondary=%d draw=%s count=%u",worldFrame(),nlvk::drawClassName(variant->second.cls),
+             variant->second.blend,r.slot,hid(r.bound),int(r.level==VK_COMMAND_BUFFER_LEVEL_SECONDARY),kind,count);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant->second.pipeline);
     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant->second.layout,4,1,&s.set,1,&offset);
     const unsigned mode=variant->second.blend;
@@ -273,8 +321,29 @@ VkPipeline spellConsumerDraw(Device* dev,VkCommandBuffer cb){
     return r.bound;
 }
 
-template<class Draw> void drawWithSpellFog(Device* dev,VkCommandBuffer cb,const Draw& draw){
-    const auto restore=spellConsumerDraw(dev,cb);
+// A one-time primary about to begin an inline world pass stamps itself and leases a slot, so its own draws fold like a
+// secondary's. False: it stays stock.
+bool spellConsumerInlineBegin(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    if(!spellFogConsumerEnabled()||!pass.earlySpellStamp)return false;
+    auto& s=dev->spellConsumer;
+    std::lock_guard<std::mutex> guard(s.lock);
+    const auto it=s.recordings.find(cb);
+    if(it==s.recordings.end()||it->second.level!=VK_COMMAND_BUFFER_LEVEL_PRIMARY||!it->second.once||!spellConsumerLease(s,it->second))return false;
+    it->second.pass=pass.rp;it->second.framebuffer=pass.fb;it->second.frame=pass.earlySpellStamp;
+    return true;
+}
+
+// The inline world pass ended, or its curve could not be recorded: later draws of the primary are stock again.
+void spellConsumerInlineEnd(Device* dev,VkCommandBuffer cb){
+    if(!spellFogConsumerEnabled())return;
+    auto& s=dev->spellConsumer;
+    std::lock_guard<std::mutex> guard(s.lock);
+    const auto it=s.recordings.find(cb);
+    if(it!=s.recordings.end()&&it->second.level==VK_COMMAND_BUFFER_LEVEL_PRIMARY)it->second.frame=0;
+}
+
+template<class Draw> void drawWithSpellFog(Device* dev,VkCommandBuffer cb,const Draw& draw,const char* kind="indirect",uint32_t count=0){
+    const auto restore=spellConsumerDraw(dev,cb,kind,count);
     draw();
     if(restore)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,restore);
 }
@@ -289,21 +358,31 @@ unsigned spellConsumerCopies(Device* dev,VkCommandBuffer primary,const OpenPass&
     if(owner==s.recordings.end()||!owner->second.once||owner->second.level!=VK_COMMAND_BUFFER_LEVEL_PRIMARY)return 0;
     std::array<bool,SpellState::Capacity> leased{};
     unsigned count=0;
-    for(const auto cb:pass.secondaries){
-        const auto it=s.recordings.find(cb);
-        if(it==s.recordings.end())continue;
-        const auto& r=it->second;
-        if(r.slot==SpellState::NoSlot||r.frame!=pass.earlySpellStamp||r.pass!=pass.rp||r.framebuffer!=pass.fb)continue;
-        if(r.slot>=leased.size()||leased[r.slot]||count==SpellState::Capacity)return 0;
+    // Slots are unique to one-time, non-simultaneous recordings: the pass's secondaries and the primary's own inline draws.
+    // A primary displaced by relinking a secondary cannot execute this copy.
+    const auto add=[&](const SpellState::Recording& r){
+        if(r.slot==SpellState::NoSlot||r.frame!=pass.earlySpellStamp||r.pass!=pass.rp||r.framebuffer!=pass.fb){
+            // A leased recording the curve is not copied into stays at zero fog: name why, inside the SpellTrace window.
+            if(r.slot!=SpellState::NoSlot&&copies&&spellTraceWindow(s))
+                logf("SPELLTRACE frame=%llu slot=%u not published: stamp %llu vs %llu, pass %llx vs %llx, fb %llx vs %llx secondary=%d",worldFrame(),
+                     r.slot,(unsigned long long)r.frame,(unsigned long long)pass.earlySpellStamp,hid(r.pass),hid(pass.rp),hid(r.framebuffer),hid(pass.fb),
+                     int(r.level==VK_COMMAND_BUFFER_LEVEL_SECONDARY));
+            return true;
+        }
+        if(r.slot>=leased.size()||leased[r.slot]||count==SpellState::Capacity)return false;
         leased[r.slot]=true;
-        // Slots are unique to one-time, non-simultaneous secondary recordings.
-        // A primary displaced by relinking that secondary cannot execute this copy.
         if(copies){
             auto& copy=(*copies)[count];
             copy.bufferOffset=s.alignment*r.slot;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
             copy.imageExtent={SpellState::Texels,1,1};
         }
         ++count;
+        return true;
+    };
+    if(!add(owner->second))return 0;
+    for(const auto cb:pass.secondaries){
+        const auto it=s.recordings.find(cb);
+        if(it!=s.recordings.end()&&!add(it->second))return 0;
     }
     return count;
 }
@@ -314,6 +393,7 @@ void spellConsumerPublish(Device* dev,VkCommandBuffer primary,const OpenPass& pa
     if(!count)return;
     auto& s=dev->spellConsumer;
     const std::lock_guard<std::mutex> guard(s.lock);
+    if(spellTraceWindow(s))logf("SPELLTRACE frame=%llu medium published leases=%u",worldFrame(),count);
     VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,
         VK_ACCESS_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,curve.image,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};

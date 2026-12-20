@@ -66,6 +66,15 @@ def check_spell_fog_gpu(out, shaders, fog_frame, width, height):
     print('SpellFog layer: the rewritten stock module sampled the published lease; reuse, simultaneous recording and '
           'a disabled class kept the stock output')
 
+    # The updated client records some world draws straight into the primary's world pass. Such a draw has no secondary
+    # recording to stamp or lease, so the layer must still give it a frame and a lease (cobweb investigation, 2026-12-19).
+    inline_stock, _ = fog_frame('level', spell_fog='consumer-layer-inline', extra_frames=1, **options)
+    inline, inline_log = fog_frame('level', spell_fog='consumer-layer-inline', spell_fog_layer=True, extra_frames=1, **options)
+    assert 'SPELLFOG stock additive pipeline matched' in inline_log, inline_log[-2400:]
+    assert 'SPELLFOG stock additive draw leased' in inline_log, ('a draw recorded in the primary kept the stock pipeline', inline_log[-2400:])
+    assert inline[H*3//4][W//4][2] < inline_stock[H*3//4][W//4][2], ('a draw recorded in the primary got no fog', inline_log[-2400:])
+    print('SpellFog layer: a draw recorded in the primary command buffer sampled the published lease')
+
     for blend in (2, 4, 5):
         controls = dict(options, spell_fog_blend=blend)
         unshaded, _ = fog_frame('level', spell_fog='consumer-layer', **controls)

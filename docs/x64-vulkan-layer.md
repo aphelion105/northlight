@@ -299,8 +299,10 @@ Working:
   no deferral. A SPIR-V rewriter edits each admitted stock fragment shader (particle, projected and blended model
   draws of the four admitted blend pairs) to call a donor module compiled from the shared `SpellFog.glsl`. A
   rewrite that fails validation keeps the stock pipeline and logs once. Class 8 ("other") is never folded.
-  Without an imported profile the regional fog curve drives the fold. `SpellTrace` logs fold decisions
-  (`SPELLTRACE`).
+  Without an imported profile the regional fog curve drives the fold. The layer's copy of the donor squares the
+  curve's transmission (and scales the in-scatter to match) because the distance-only curve lacks the world fog's
+  height, rolling and cloud terms; the exponent is in `compile_spell_fog`. Alpha effects are protected from the
+  lighting composite by the effect mask (see below). `SpellTrace` logs fold decisions (`SPELLTRACE`).
 - **Fog gaps.** Backdrop fog (character and menu) has no layer path. The layer differs from D3D9 in the ways the
   Notes column of the [parity tracker](x64-vulkan-parity.md) states.
 - **NightBrightness.** The selected native or Forever solar orbit ramps in the
@@ -676,7 +678,7 @@ files beside the DLL, in `out/vklayer/`:
 | --- | --- |
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
 | `debug.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `hide` (class names, comma-separated; `none` shows everything), `equipmentfogtrace` and `tideglassmagmabracket`. It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
-| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
+| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-worldfog.bmp` (after world fog) `shot-fogs.bmp` (after haze, regional fog, clouds and lamp fog), `shot-sky.bmp`, `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after sky clouds, solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
 `debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
@@ -1302,7 +1304,11 @@ family that gets no class.
     registers in `blobTracked`.
   - Check `world_composite.inl`'s neutral stubs (`LegacyFog`, `WaterMask`,
     `EffectCoverage`) before folding a pass into `WorldComposite`; stubbed
-    inputs skip masking and attenuation.
+    inputs skip masking and attenuation. The composite is given the effect mask
+    (`EffectCoverageInfo.x`) and reads coverage from `.a`: the layer's mask keeps
+    alpha coverage in `.a` and additive light in rgb, unlike D3D9's `.r`, and
+    `build_vulkan_layer.py` rewrites the read for the layer only. Without it a
+    translucent model (cobweb) is relit as terrain and comes out black.
   - Size world targets and bounds from `frame.world.key.w`/`h`, never swapchain
     extent (`gxWorldRenderScale < 100` shrinks the world target).
   - Sky-viewport hooks (`[1023/1024, 1.0]`) see `GetQueryOcclusion()`
