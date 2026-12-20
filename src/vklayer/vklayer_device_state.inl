@@ -47,10 +47,40 @@ struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0,drawAge[2]=
 struct HazeDraw {VkDescriptorSet set{};uint32_t instance=0;};
 // An indirect actor draw's command source: the host reads its draws to split them between the near and detail maps.
 struct ReplayIndirect {VkBuffer args=VK_NULL_HANDLE,count=VK_NULL_HANDLE;VkDeviceSize argsOffset=0,countOffset=0;uint32_t max=0,stride=0;bool indexed=false;};
+// A journaled command. Descriptor-set binds and push constants, which every command buffer journals, are kept inline
+// (no heap); anything larger or rarer goes through the callable.
+struct ReplayRun {
+    static constexpr uint32_t MaxSets=8,MaxOffsets=8,MaxPushBytes=128;   // 128 = the Vulkan minimum maxPushConstantsSize
+    struct Sets {VkPipelineBindPoint point;VkPipelineLayout layout;uint32_t first,setCount,offsetCount;
+                 VkDescriptorSet sets[MaxSets];uint32_t offsets[MaxOffsets];};
+    struct Push {VkPipelineLayout layout;VkShaderStageFlags stages;uint32_t offset,size;unsigned char bytes[MaxPushBytes];};
+    enum class Tag:uint8_t {Call,Sets,Push} tag=Tag::Call;
+    std::function<void(Device*,VkCommandBuffer)> call;
+    union {Sets sets;Push push;};
+    ReplayRun() {}
+    template<class F,class=std::enable_if_t<!std::is_same_v<std::decay_t<F>,ReplayRun>>> ReplayRun(F&& f):call(std::forward<F>(f)) {}
+    // False when the arguments do not fit inline; the caller then journals a callable instead.
+    static bool bindSets(ReplayRun& r,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t setCount,const VkDescriptorSet* sets,
+                         uint32_t offsetCount,const uint32_t* offsets){
+        if(setCount>MaxSets||offsetCount>MaxOffsets)return false;
+        r.tag=Tag::Sets;r.sets={point,layout,first,setCount,offsetCount,{},{}};
+        if(setCount)std::memcpy(r.sets.sets,sets,setCount*sizeof(VkDescriptorSet));
+        if(offsetCount)std::memcpy(r.sets.offsets,offsets,offsetCount*sizeof(uint32_t));
+        return true;
+    }
+    static bool pushConstants(ReplayRun& r,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
+        if(size>MaxPushBytes)return false;
+        r.tag=Tag::Push;r.push={layout,stages,offset,size,{}};
+        if(size)std::memcpy(r.push.bytes,values,size);
+        return true;
+    }
+    explicit operator bool() const {return tag!=Tag::Call||bool(call);}
+    void operator()(Device* d,VkCommandBuffer c) const;   // defined after Device
+};
 struct ReplayOp {
     enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw} kind;
     VkPipeline pipeline;
-    std::function<void(Device*,VkCommandBuffer)> run;
+    ReplayRun run;
     HazeDraw actor{};
     uint32_t instances=0;
     bool equipmentBank=false;

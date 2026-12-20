@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import ExitStack
+from datetime import datetime
 import csv
 import ctypes
 from ctypes import wintypes
@@ -21,6 +22,7 @@ import time
 import run_northrend_baseline as live
 import northrend_fixture_server as fixture
 import gameplay_runtime
+import vk_validation
 import stress_route
 import client_archives
 from package_vulkan_layer import PACKAGE_FILES as VKLAYER_FILES
@@ -64,6 +66,8 @@ CASES = {
 }
 NATIVE_PROXY_CASES = frozenset({'x86-native', 'x86-native-hdr', 'x64-native'})
 PROXY_CASES = NATIVE_PROXY_CASES | {'x86-dxvk', 'x64-dxvk'}
+VALIDATION_LOG = 'vulkan-validation.log'
+LAYER_TIMING_PERIOD = 30   # world passes between the layer's per-pass GPU timing lines; several fall inside the timed window
 NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
 PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
 PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
@@ -1375,6 +1379,35 @@ def vulkan_effect_profile(lines, ticks):
             'gpu_samples': gpu_samples, 'total': summarize([frame['total'] for frame in frames]), 'passes': passes}
 
 
+def vklayer_pass_gpu(lines, start_ns, done_ns):
+    """Mean GPU ms per injected pass from the layer's periodic `EFFECTS gpu ms per pass` lines logged inside the
+    timing window; start_ns and done_ns are wall-clock (time.time_ns) endpoints, the log carries local time of day."""
+    day_ms = 86_400_000
+
+    def time_of_day(ns):
+        moment = datetime.fromtimestamp(ns / 1e9)
+        return round(((moment.hour * 60 + moment.minute) * 60 + moment.second) * 1000 + moment.microsecond / 1000)
+
+    start, span = time_of_day(start_ns), time_of_day(done_ns) - time_of_day(start_ns)
+    totals, passes_seen, samples = {}, 0, 0
+    for line in lines:
+        head = re.match(r'(\d+):(\d+):(\d+)\.(\d+) \[\s*\d+\] EFFECTS gpu ms per pass \(periodic, (\d+) world passes\): (.*)$', line)
+        if not head:
+            continue
+        hour, minute, second, milli, passes, items = head.groups()
+        if (((int(hour) * 60 + int(minute)) * 60 + int(second)) * 1000 + int(milli) - start) % day_ms > span % day_ms:
+            continue
+        samples += 1
+        passes_seen += int(passes)
+        for name, ms in re.findall(r'(?:^|, )(.+?) (-?\d+(?:\.\d+)?)(?=, |$)', items):
+            totals.setdefault(name, []).append((float(ms), int(passes)))
+    if not samples:
+        raise ValueError('Expected periodic EFFECTS gpu ms per pass lines in the layer log during the timing window')
+    return {'scope': 'Mean GPU ms per pass per periodic layer log line inside the timing window, weighted by world passes',
+            'samples': samples, 'world_passes': passes_seen,
+            'passes': {name: sum(ms * n for ms, n in values) / sum(n for _, n in values) for name, values in sorted(totals.items())}}
+
+
 def d3d11_percentiles(values):
     samples = sorted(values)
     return {'p50_ms': median(samples), 'p95_ms': samples[math.ceil(.95 * len(samples)) - 1]}
@@ -2061,6 +2094,17 @@ def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout)
     return stops
 
 
+def validation_report(args, output, report):
+    """Fold the validation log into the report. A run counts only if the log proves the layer loaded."""
+    if not args.validation:
+        return
+    log = output / VALIDATION_LOG
+    found = vk_validation.summary(log.read_text(encoding='utf-8', errors='replace') if log.is_file() else '')
+    report['vulkan_validation'].update(found)
+    if not found['loaded']:
+        raise ValueError(f'{VALIDATION_LOG} does not show the Khronos validation layer loaded')
+
+
 def layer_snapshot(client, process):
     # The readback waits for the GPU. Request it after timing has completed.
     layer_dir = client / 'northlight'
@@ -2230,6 +2274,12 @@ def measure(args, scene, output, client, report):
         if getattr(args, 'water_snapshot', False):
             env['NORTHLIGHT_VKLAYER_WATER_SNAPSHOT'] = '1'
         if args.case == 'x64-vklayer':
+            if args.render_profile:
+                env['NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD'] = str(LAYER_TIMING_PERIOD)
+            if args.validation:
+                env['VK_LOADER_LAYERS_ENABLE'] = vk_validation.NORTHLIGHT_LAYER
+                vk_validation.enable(env, output / VALIDATION_LOG)
+                report['vulkan_validation'] = {'log': VALIDATION_LOG}
             if getattr(args, 'stock_spell_fog', None) is not None:
                 if getattr(args, 'spell_visual_kit', None) is not None:
                     env['NORTHLIGHT_VKLAYER_SPELL_FOG_TRACE'] = str(args.stock_spell_fog)
@@ -2461,6 +2511,7 @@ def measure(args, scene, output, client, report):
             collect_stress(args, output, report, lines, markers)
             if args.case == 'x64-vklayer':
                 layer_snapshot(client, process)
+                validation_report(args, output, report)
             return
         timing, frames = read_timing(events, scene, getattr(args, 'replay_seconds', 10))
         ticks = timing['phase_tick_ns']
@@ -2477,12 +2528,17 @@ def measure(args, scene, output, client, report):
                                                     client / 'ReShade.log', args.timeout)
         if args.case == 'x64-vklayer':
             layer_snapshot(client, process)
+            validation_report(args, output, report)
         if screenshot:
             # Fixture phase ticks use QPC. Compare the file's wall timestamp to the same endpoint.
             done_ns = time.time_ns() - (fixture.benchmark_clock_ns() - ticks['done'])
             report['frame_images'] = {'game_screenshot': game_screenshot(
                 client / 'Screenshots', output / 'game-screenshot.png', args.resolution, done_ns)}
-        if launch_flag == '-vulkan' and args.render_profile:
+        if args.case == 'x64-vklayer' and args.render_profile:
+            wall_ns = time.time_ns() - fixture.benchmark_clock_ns()
+            report['vklayer_pass_gpu'] = vklayer_pass_gpu(live.log_lines(client / 'northlight' / 'northlight.vulkan.log'),
+                                                          wall_ns + ticks['start'], wall_ns + ticks['done'])
+        elif launch_flag == '-vulkan' and args.render_profile:
             report['vulkan_effect_profile'] = vulkan_effect_profile(live.log_lines(client / live.LOG), ticks)
         if args.profile_d3d11_color_chain:
             report['d3d11_color_chain'] = d3d11_color_chain(live.log_lines(client / 'ReShade.log'), ticks, frames)
@@ -2986,6 +3042,9 @@ def main():
                         help='Test M2 material reuse on x86 DXVK with a control, a draw threshold or alternating blocks')
     parser.add_argument('--m2-early-normal-refusal', action='store_true',
                         help='Skip independent normal-map refusals before range capture on x86 DXVK')
+    parser.add_argument('--validation', action='store_true',
+                        help='Run x64-vklayer with the Khronos validation layer and synchronization validation; '
+                             'the log is kept in the output folder')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--d3d11-direct-composite', action=argparse.BooleanOptionalAction, default=None,
@@ -3245,7 +3304,9 @@ def main():
         parser.error('--m2-sampler-deltas requires --case x64-dxvk')
     if args.m2_early_normal_refusal and args.case!='x86-dxvk':
         parser.error('--m2-early-normal-refusal requires --case x86-dxvk')
-    if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr'):
+    if args.validation and args.case != 'x64-vklayer':
+        parser.error('--validation requires the x64-vklayer case')
+    if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr', 'x64-vklayer'):
         parser.error('--render-profile requires a Northlight case')
     if args.effects is not None and args.case not in (*NORTHLIGHT_D3D9_CASES, 'x64-d3d11', 'x64-vklayer'):
         parser.error('--effects requires a Northlight D3D9, D3D11 or x64-vklayer case')

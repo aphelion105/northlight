@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 sys.path.insert(0, str(fp.REPO / 'scripts'))
 import build_vulkan_layer as layer  # noqa: E402
+import vk_validation  # noqa: E402
 from vklayer_hdr_fixture import check_hdr_fixture, compile_hdr_fixture  # noqa: E402
 from vklayer_terrain_weather_gpu import check_terrain_weather  # noqa: E402
 from vklayer_blob_gpu import check_blob_decal  # noqa: E402
@@ -271,6 +272,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     env.update(VK_ADD_LAYER_PATH=str(directory), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
+    vk_validation.from_knob(env)
     if _isolated:
         with _run_lock:
             global _run_seq

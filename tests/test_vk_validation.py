@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# northlight-test:
+"""Khronos validation with synchronization checks is switched on for the layer runs through the loader's own
+variables only: the Northlight layer stays first, VK_LAYER_PATH is never set and the log goes to a file."""
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import vk_validation as validation
+
+
+class ValidationTests(unittest.TestCase):
+    def test_enable_adds_the_layer_after_northlight_and_keeps_existing_paths(self):
+        with TemporaryDirectory() as folder:
+            bin_dir = Path(folder)
+            (bin_dir / 'VkLayer_khronos_validation.json').write_text('{}')
+            env = {'VK_ADD_LAYER_PATH': 'C:\\runtime', 'VK_LOADER_LAYERS_ENABLE': 'VK_LAYER_NORTHLIGHT'}
+            validation.enable(env, Path(folder) / 'validation.log', bin_dir)
+        self.assertEqual(env['VK_LOADER_LAYERS_ENABLE'], 'VK_LAYER_NORTHLIGHT,VK_LAYER_KHRONOS_validation')
+        self.assertEqual(env['VK_ADD_LAYER_PATH'].split(';')[0], 'C:\\runtime')
+        self.assertIn(str(bin_dir), env['VK_ADD_LAYER_PATH'])
+        self.assertNotIn('VK_LAYER_PATH', env)
+        self.assertEqual(env['VK_KHRONOS_VALIDATION_VALIDATE_SYNC'], 'true')
+        self.assertTrue(env['VK_KHRONOS_VALIDATION_LOG_FILENAME'].endswith('validation.log'))
+
+    def test_enable_is_idempotent(self):
+        with TemporaryDirectory() as folder:
+            bin_dir = Path(folder)
+            (bin_dir / 'VkLayer_khronos_validation.json').write_text('{}')
+            env = {}
+            validation.enable(env, bin_dir / 'a.log', bin_dir)
+            validation.enable(env, bin_dir / 'a.log', bin_dir)
+        self.assertEqual(env['VK_LOADER_LAYERS_ENABLE'], 'VK_LAYER_KHRONOS_validation')
+        self.assertEqual(env['VK_ADD_LAYER_PATH'].count(';'), 0)
+
+    def test_gpu_knob_validates_only_when_set(self):
+        with TemporaryDirectory() as folder:
+            bin_dir = Path(folder) / 'Bin'
+            bin_dir.mkdir()
+            (bin_dir / 'VkLayer_khronos_validation.json').write_text('{}')
+            plain = validation.from_knob({'VK_LOADER_LAYERS_ENABLE': 'VK_LAYER_NORTHLIGHT'}, {})
+            self.assertEqual(plain, {'VK_LOADER_LAYERS_ENABLE': 'VK_LAYER_NORTHLIGHT'})
+            env = validation.from_knob({'VK_LOADER_LAYERS_ENABLE': 'VK_LAYER_NORTHLIGHT'},
+                                       {validation.KNOB: str(Path(folder) / 'logs'), 'VULKAN_SDK': str(bin_dir.parent)})
+            self.assertTrue(env['VK_KHRONOS_VALIDATION_LOG_FILENAME'].startswith(str(Path(folder) / 'logs')))
+            self.assertTrue((Path(folder) / 'logs').is_dir())
+
+    def test_missing_sdk_is_an_error(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(FileNotFoundError, 'validation layer'):
+                validation.sdk_bin({'VULKAN_SDK': folder}, Path(folder) / 'none')
+
+    def test_summary_counts_hazards_and_requires_the_layer_banner(self):
+        text = ('Validation Information: [ CURRENT-VALIDATION-ENABLED ] | MessageID = 0x1\nvkCreateInstance(): Current Validation Enabled:\n'
+                '  - Core Checks\n  - Synchronization\n'
+                'Validation Error: [ SYNC-HAZARD-WRITE-AFTER-READ ] Object 0: x\n'
+                'Validation Error: [ VUID-vkCmdDraw-None-02699 ] Object 0: y\n'
+                'Validation Warning: [ BestPractices ] z\n')
+        found = validation.summary(text)
+        self.assertEqual(found, {'loaded': True, 'sync_hazards': {'SYNC-HAZARD-WRITE-AFTER-READ': 1}, 'errors': 2, 'warnings': 1})
+        self.assertFalse(validation.summary('')['loaded'])
+        self.assertFalse(validation.summary('Validation Information: [ CURRENT-VALIDATION-ENABLED ]\n  - Core Checks\n')['loaded'])
+
+
+if __name__ == '__main__':
+    unittest.main()

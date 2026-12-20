@@ -117,7 +117,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `MARKER`, `CAPTURE_AT`, `NEAR`, `FAR`, `FOV`, `DEPTH_MAX`, `AO_DEBUG`, `MASKS`,
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
-  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM` and `EVIDENCE`.
+  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM`, `EFFECT_TIMING_PERIOD` and `EVIDENCE`.
   `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
   build-time macros, not environment variables. `MAGMA_RECEIVER_VIEW` and
   `SKYCLOUD_VOLUME_UNAVAILABLE` are read only in GPU-fixture builds, as are the
@@ -494,6 +494,8 @@ before you relaunch the client.
 
   Mode 3 uses the fallback projection, because the test has no per-draw
   data. Only the game tests the live projection read.
+  `VKLAYER_GPU_VALIDATION=<folder>` runs every GPU-test device with Khronos validation and
+  synchronization checks, one log per run in that folder.
 
 - `test_vklayer_frame_state.py` builds `tests/vklayer_frame_state.cpp`
   against `frame_state.h` and the backend-neutral readers in `src/world`. It
@@ -835,7 +837,7 @@ it.
   back, so the frame shows no AO when the copy works.
 - **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
   replay), in four slots read back without waiting. The averages are logged
-  every 3600 effect runs (one per frame; the log still says world passes) and
+  every 3600 effect runs (one per frame; the log still says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) and
   when the device is destroyed:
   `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
   Timing is off when a queue family the client uses has no timestamps.

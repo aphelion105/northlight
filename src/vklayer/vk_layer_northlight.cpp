@@ -475,13 +475,34 @@ struct Device {
     VkShaderModule maskWaterModule=VK_NULL_HANDLE;
 };
 
+void ReplayRun::operator()(Device* d,VkCommandBuffer c) const {
+    switch(tag){
+    case Tag::Sets:d->CmdBindDescriptorSets(c,sets.point,sets.layout,sets.first,sets.setCount,sets.sets,sets.offsetCount,sets.offsets);break;
+    case Tag::Push:d->CmdPushConstants(c,push.layout,push.stages,push.offset,push.size,push.bytes);break;
+    case Tag::Call:call(d,c);break;
+    }
+}
+
 std::atomic<uint64_t> deviceEpoch{1};  // invalidate worker-thread replay pointers on device teardown
 std::mutex dispatchLock;
 std::unordered_map<void*,Instance*> instances;
 std::unordered_map<void*,Device*> devices;
 
 Instance* instanceOf(const void* h){if(!h)return nullptr;std::lock_guard<std::mutex> g(dispatchLock);auto i=instances.find(key(h));return i==instances.end()?nullptr:i->second;}
-Device* deviceOf(const void* h){if(!h)return nullptr;std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(h));return i==devices.end()?nullptr:i->second;}
+// Per-thread one-entry cache; deviceEpoch moves on every device create/destroy, which drops stale entries.
+Device* deviceOf(const void* h){
+    if(!h)return nullptr;
+    struct Cached{void* dispatch;uint64_t epoch;Device* dev;};
+    thread_local Cached cached{nullptr,0,nullptr};
+    void* const k=key(h);
+    const uint64_t epoch=deviceEpoch.load(std::memory_order_acquire);
+    if(cached.dev&&cached.dispatch==k&&cached.epoch==epoch)return cached.dev;
+    std::lock_guard<std::mutex> g(dispatchLock);
+    auto i=devices.find(k);
+    Device* dev=i==devices.end()?nullptr:i->second;
+    if(dev)cached={k,epoch,dev};
+    return dev;
+}
 
 // ---- tracked objects ------------------------------------------------------------------------------
 
@@ -579,6 +600,8 @@ std::atomic<unsigned long long> presents{0};
 unsigned long long captureStart=0,captureAt=0;
 std::mutex captureLock;
 const char ReadMarker='\x01';
+// Formats the capture line only while capturing; hot hooks must not build the string otherwise.
+#define NL_RECORD(cb,...) do{if(capturing.load(std::memory_order_relaxed))record(cb,fmt(__VA_ARGS__));}while(0)
 
 void record(VkCommandBuffer cb,std::string line,const std::vector<PendingRead>& reads={}){
     if(!capturing.load(std::memory_order_relaxed))return;
@@ -900,6 +923,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
 #undef NL_LOAD
     inst->GetPhysicalDeviceMemoryProperties(physical,&dev->memory);
     {std::lock_guard<std::mutex> g(dispatchLock);devices[key(*out)]=dev;}
+    deviceEpoch.fetch_add(1,std::memory_order_release);
     VkPhysicalDeviceProperties p{};inst->GetPhysicalDeviceProperties(physical,&p);
     openNorthlightPipelineCache(dev,p);
     const VkDeviceSize terrainAlign=std::max<VkDeviceSize>(16,p.limits.minUniformBufferOffsetAlignment);
@@ -2078,6 +2102,13 @@ void replayKeep(VkCommandBuffer cb,ReplayOp&& op){
 template<class F> void replayState(VkCommandBuffer cb,F&& f){
     if(!replayEnabled)return;
     replayKeep(cb,{ReplayOp::State,VK_NULL_HANDLE,std::forward<F>(f)});
+}
+void replayPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
+    if(!replayEnabled)return;
+    ReplayRun run;
+    if(ReplayRun::pushConstants(run,layout,stages,offset,size,values)){replayState(cb,std::move(run));return;}
+    replayState(cb,[layout,stages,offset,bytes=std::vector<unsigned char>(static_cast<const unsigned char*>(values),static_cast<const unsigned char*>(values)+size)]
+                   (Device* d,VkCommandBuffer c){d->CmdPushConstants(c,layout,stages,offset,uint32_t(bytes.size()),bytes.data());});
 }
 void replayPipeline(VkCommandBuffer cb,VkPipeline p){
     if(!replayEnabled)return;
@@ -3601,7 +3632,7 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
     dev->CmdEndRenderPass(cb);
     if(replay.indirectActor){
         if(!dev->indirectActorLogged.exchange(true))logf("AOACTOR indirect replay batches=%u",replay.indirectActor);
-        record(cb,fmt("NORTHLIGHT_ACTOR_INDIRECT_MASK batches=%u",replay.indirectActor));
+        NL_RECORD(cb,"NORTHLIGHT_ACTOR_INDIRECT_MASK batches=%u",replay.indirectActor);
     }
     const auto accepted=kind==ReplayMask::Name?replay.name:kind==ReplayMask::Actor?replay.actor:replay.water;
     if(inspection||(!replay.broken&&!replay.missing&&(accepted||emptyAllowed))){
@@ -4763,10 +4794,13 @@ VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBi
             if(r!=dev->recordings.end())r->second.set3=list[3-first];
         }
     }
-    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)
-        replayState(cb,[point,layout,first,sets=std::vector<VkDescriptorSet>(list,list+count),
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){
+        ReplayRun run;
+        if(ReplayRun::bindSets(run,point,layout,first,count,list,dynamicCount,dynamicOffsets))replayState(cb,std::move(run));
+        else replayState(cb,[point,layout,first,sets=std::vector<VkDescriptorSet>(list,list+count),
                         offsets=std::vector<uint32_t>(dynamicOffsets,dynamicOffsets+dynamicCount)](Device* d,VkCommandBuffer c){
             d->CmdBindDescriptorSets(c,point,layout,first,uint32_t(sets.size()),sets.data(),uint32_t(offsets.size()),offsets.data());});
+    }
     dev->CmdBindDescriptorSets(cb,point,layout,first,count,list,dynamicCount,dynamicOffsets);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
@@ -4778,13 +4812,12 @@ VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout 
         for(uint32_t i=0;i<size/4&&i<32;++i)s+=fmt(" %.4g",f[i]);
         record(cb,std::move(s));
     }
-    replayState(cb,[layout,stages,offset,bytes=std::vector<unsigned char>(static_cast<const unsigned char*>(values),static_cast<const unsigned char*>(values)+size)]
-                   (Device* d,VkCommandBuffer c){d->CmdPushConstants(c,layout,stages,offset,uint32_t(bytes.size()),bytes.data());});
+    replayPushConstants(cb,layout,stages,offset,size,values);
     deviceOf(cb)->CmdPushConstants(cb,layout,stages,offset,size,values);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t set,uint32_t count,const VkWriteDescriptorSet* writes){
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&count){spellConsumerBindSets(deviceOf(cb),cb,set,1);blobPush(deviceOf(cb),cb,set,count,writes);}
-    record(cb,fmt("PUSH_DESCRIPTORS set=%u writes=%u",set,count));
+    NL_RECORD(cb,"PUSH_DESCRIPTORS set=%u writes=%u",set,count);
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&replayOf(cb)){
         auto copy=std::make_shared<PushedWrites>();
         if(copy->copy(count,writes))
@@ -4835,16 +4868,16 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 #define NL_DRAW_GATE(cb) nlvk::DrawClass cls;const bool keep=drawAllowed(cb,&cls)
 #define NL_CLASS_TEXT fmt(" class=%s%s",nlvk::drawClassName(cls),keep?"":" HIDDEN")
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
+    Device* dev=deviceOf(cb);
     NL_DRAW_GATE(cb);
-    lightprobe::draw(deviceOf(cb),cb,false,v,fv,0,fi);
+    lightprobe::draw(dev,cb,false,v,fv,0,fi);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
     BlobDraw blob;
     SkyDrawAction skyAct=SkyDrawAction::None;
-    if(keep){menuBackdropDraw(deviceOf(cb),cb,cls,fi);menugeom::draw(deviceOf(cb),cb,cls,false,v,inst,fv,0,fi);}
-    if(keep){blob=blobDraw(deviceOf(cb),cb,fi,v);if(weatherMistDraw(deviceOf(cb),cb,fi))blob.skip=true;}
-    if(keep&&!blob.skip){skyAct=skyDrawAction(deviceOf(cb),cb,false,v,inst,fi);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
+    if(keep){menuBackdropDraw(dev,cb,cls,fi);menugeom::draw(dev,cb,cls,false,v,inst,fv,0,fi);}
+    if(keep){blob=blobDraw(dev,cb,fi,v);if(weatherMistDraw(dev,cb,fi))blob.skip=true;}
+    if(keep&&!blob.skip){skyAct=skyDrawAction(dev,cb,false,v,inst,fi);if(skyAct==SkyDrawAction::Suppress)blob.skip=true;}
     if(keep&&!blob.skip){
-        auto* dev=deviceOf(cb);
         receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});},"draw",v);});
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
@@ -4973,21 +5006,21 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawMultiEXT(VkCommandBuffer cb,uint32_t n,const V
 }
 #undef NL_DRAW_GATE
 #undef NL_CLASS_TEXT
-VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer cb,uint32_t x,uint32_t y,uint32_t z){record(cb,fmt("DISPATCH %u %u %u",x,y,z));deviceOf(cb)->CmdDispatch(cb,x,y,z);}
+VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer cb,uint32_t x,uint32_t y,uint32_t z){NL_RECORD(cb,"DISPATCH %u %u %u",x,y,z);deviceOf(cb)->CmdDispatch(cb,x,y,z);}
 template<class... Images> void flushOnWorldCopy(VkCommandBuffer cb,Images... images){
     flushOnWorldImage(deviceOf(cb),cb,[&](auto use){(use(images,-1),...);});
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageCopy* r){
     flushOnWorldCopy(cb,s,d);
-    record(cb,fmt("COPY_IMAGE %llx -> %llx regions=%u",hid(s),hid(d),n));deviceOf(cb)->CmdCopyImage(cb,s,sl,d,dl,n,r);}
+    NL_RECORD(cb,"COPY_IMAGE %llx -> %llx regions=%u",hid(s),hid(d),n);deviceOf(cb)->CmdCopyImage(cb,s,sl,d,dl,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageBlit* r,VkFilter f){
     flushOnWorldCopy(cb,s,d);
-    record(cb,fmt("BLIT %llx -> %llx regions=%u",hid(s),hid(d),n));deviceOf(cb)->CmdBlitImage(cb,s,sl,d,dl,n,r,f);}
+    NL_RECORD(cb,"BLIT %llx -> %llx regions=%u",hid(s),hid(d),n);deviceOf(cb)->CmdBlitImage(cb,s,sl,d,dl,n,r,f);}
 VKAPI_ATTR void VKAPI_CALL CmdResolveImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageResolve* r){
     flushOnWorldCopy(cb,s,d);
-    record(cb,fmt("RESOLVE %llx -> %llx",hid(s),hid(d)));deviceOf(cb)->CmdResolveImage(cb,s,sl,d,dl,n,r);}
+    NL_RECORD(cb,"RESOLVE %llx -> %llx",hid(s),hid(d));deviceOf(cb)->CmdResolveImage(cb,s,sl,d,dl,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,VkImage d,VkImageLayout l,uint32_t n,const VkBufferImageCopy* r){
-    record(cb,fmt("UPLOAD_IMAGE %llx regions=%u",hid(d),n));
+    NL_RECORD(cb,"UPLOAD_IMAGE %llx regions=%u",hid(d),n);
     auto* dev=deviceOf(cb);
     auroraUpload(dev,cb,s,d,n,r);
     blobUpload(dev,s,d,n,r);
@@ -4997,7 +5030,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,Vk
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
     flushOnWorldCopy(cb,s);
-    record(cb,fmt("READBACK_IMAGE %llx",hid(s)));deviceOf(cb)->CmdCopyImageToBuffer(cb,s,l,d,n,r);}
+    NL_RECORD(cb,"READBACK_IMAGE %llx",hid(s));deviceOf(cb)->CmdCopyImageToBuffer(cb,s,l,d,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearAttachments(VkCommandBuffer cb,uint32_t n,const VkClearAttachment* a,uint32_t rn,const VkClearRect* r){
     receivermarks::cleared(deviceOf(cb),cb,n,a);
     if(n&&rn&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))){
@@ -5008,11 +5041,11 @@ VKAPI_ATTR void VKAPI_CALL CmdClearAttachments(VkCommandBuffer cb,uint32_t n,con
                     d->CmdClearAttachments(cmd,uint32_t(attachments.size()),attachments.data(),uint32_t(rects.size()),rects.data());}});
         }
     }
-    record(cb,fmt("CLEAR_ATTACHMENTS %u",n));deviceOf(cb)->CmdClearAttachments(cb,n,a,rn,r);}
+    NL_RECORD(cb,"CLEAR_ATTACHMENTS %u",n);deviceOf(cb)->CmdClearAttachments(cb,n,a,rn,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearColorImage(VkCommandBuffer cb,VkImage i,VkImageLayout l,const VkClearColorValue* c,uint32_t n,const VkImageSubresourceRange* r){
-    record(cb,fmt("CLEAR_COLOR %llx",hid(i)));deviceOf(cb)->CmdClearColorImage(cb,i,l,c,n,r);}
+    NL_RECORD(cb,"CLEAR_COLOR %llx",hid(i));deviceOf(cb)->CmdClearColorImage(cb,i,l,c,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearDepthStencilImage(VkCommandBuffer cb,VkImage i,VkImageLayout l,const VkClearDepthStencilValue* c,uint32_t n,const VkImageSubresourceRange* r){
-    record(cb,fmt("CLEAR_DEPTH %llx",hid(i)));deviceOf(cb)->CmdClearDepthStencilImage(cb,i,l,c,n,r);}
+    NL_RECORD(cb,"CLEAR_DEPTH %llx",hid(i));deviceOf(cb)->CmdClearDepthStencilImage(cb,i,l,c,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags d,VkDependencyFlags f,uint32_t mn,const VkMemoryBarrier* m,
                                               uint32_t bn,const VkBufferMemoryBarrier* b,uint32_t in,const VkImageMemoryBarrier* i){
     flushOnWorldImage(deviceOf(cb),cb,[&](auto use){for(uint32_t k=0;k<in;++k)use(i[k].image,int(i[k].newLayout));});
@@ -5136,7 +5169,7 @@ NL_PUSH_GUARD(CmdPushDescriptorSetWithTemplate2KHR,(,const VkPushDescriptorSetWi
 VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport* v){
     if(first==0&&n)menuBackdropViewport(cb,v[0]);
     if(first==0&&n)if(auto* replay=replayOf(cb))replay->aurora.viewport=v[0];
-    if(n)record(cb,fmt("VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth));
+    if(n)NL_RECORD(cb,"VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth);
     if(waterSnapshotEnabled&&first==0&&n)if(auto* replay=replayOf(cb))replay->viewport=v[0];
     replayState(cb,[first,list=std::vector<VkViewport>(v,v+n)](Device* d,VkCommandBuffer c){d->CmdSetViewport(c,first,uint32_t(list.size()),list.data());});
     deviceOf(cb)->CmdSetViewport(cb,first,n,v);
@@ -5223,21 +5256,26 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb,VkBuffer s,VkBuffer 
     deviceOf(cb)->CmdCopyBuffer(cb,s,d,n,r);
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer2(VkCommandBuffer cb,const VkCopyBufferInfo2* i){
-    record(cb,fmt("COPY_BUFFER2 %llx -> %llx regions=%u",hid(i->srcBuffer),hid(i->dstBuffer),i->regionCount));
+    NL_RECORD(cb,"COPY_BUFFER2 %llx -> %llx regions=%u",hid(i->srcBuffer),hid(i->dstBuffer),i->regionCount);
     deviceOf(cb)->CmdCopyBuffer2(cb,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdUpdateBuffer(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkDeviceSize n,const void* data){
-    record(cb,fmt("UPDATE_BUFFER %llx +%llu size=%llu",hid(b),(unsigned long long)o,(unsigned long long)n));
+    NL_RECORD(cb,"UPDATE_BUFFER %llx +%llu size=%llu",hid(b),(unsigned long long)o,(unsigned long long)n);
     deviceOf(cb)->CmdUpdateBuffer(cb,b,o,n,data);
 }
 VKAPI_ATTR void VKAPI_CALL CmdFillBuffer(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkDeviceSize n,uint32_t v){
-    record(cb,fmt("FILL_BUFFER %llx +%llu size=%llu",hid(b),(unsigned long long)o,(unsigned long long)n));
+    NL_RECORD(cb,"FILL_BUFFER %llx +%llu size=%llu",hid(b),(unsigned long long)o,(unsigned long long)n);
     deviceOf(cb)->CmdFillBuffer(cb,b,o,n,v);
 }
 void replaySets2(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
     if(!(i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)||!replayOf(cb))return;
     if(i->pNext||!i->layout){replayBroken(cb,"vkCmdBindDescriptorSets2 with pNext");return;}
     auroraBindSets(cb,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets);
+    ReplayRun run;
+    if(ReplayRun::bindSets(run,VK_PIPELINE_BIND_POINT_GRAPHICS,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets,i->dynamicOffsetCount,i->pDynamicOffsets)){
+        replayState(cb,std::move(run));
+        return;
+    }
     replayState(cb,[layout=i->layout,first=i->firstSet,sets=std::vector<VkDescriptorSet>(i->pDescriptorSets,i->pDescriptorSets+i->descriptorSetCount),
                     offsets=std::vector<uint32_t>(i->pDynamicOffsets,i->pDynamicOffsets+i->dynamicOffsetCount)](Device* d,VkCommandBuffer c){
         d->CmdBindDescriptorSets(c,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,first,uint32_t(sets.size()),sets.data(),uint32_t(offsets.size()),offsets.data());});
@@ -5246,29 +5284,27 @@ void replayPush2(VkCommandBuffer cb,const VkPushConstantsInfo* i){
     if(!replayOf(cb))return;
     if(i->pNext||!i->layout){replayBroken(cb,"vkCmdPushConstants2 with pNext");return;}
     auroraPush(cb,i->layout,i->stageFlags,i->offset,i->size,i->pValues);
-    replayState(cb,[layout=i->layout,stages=i->stageFlags,offset=i->offset,
-                    bytes=std::vector<unsigned char>(static_cast<const unsigned char*>(i->pValues),static_cast<const unsigned char*>(i->pValues)+i->size)]
-                   (Device* d,VkCommandBuffer c){d->CmdPushConstants(c,layout,stages,offset,uint32_t(bytes.size()),bytes.data());});
+    replayPushConstants(cb,i->layout,i->stageFlags,i->offset,i->size,i->pValues);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets2(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
-    record(cb,fmt("SETS2 first=%u count=%u dynamic=%u",i->firstSet,i->descriptorSetCount,i->dynamicOffsetCount));
+    NL_RECORD(cb,"SETS2 first=%u count=%u dynamic=%u",i->firstSet,i->descriptorSetCount,i->dynamicOffsetCount);
     if(i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)spellConsumerBindSets(deviceOf(cb),cb,i->firstSet,i->descriptorSetCount);
     replaySets2(cb,i);
     deviceOf(cb)->CmdBindDescriptorSets2(cb,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets2KHR(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
-    record(cb,fmt("SETS2 first=%u count=%u dynamic=%u",i->firstSet,i->descriptorSetCount,i->dynamicOffsetCount));
+    NL_RECORD(cb,"SETS2 first=%u count=%u dynamic=%u",i->firstSet,i->descriptorSetCount,i->dynamicOffsetCount);
     if(i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)spellConsumerBindSets(deviceOf(cb),cb,i->firstSet,i->descriptorSetCount);
     replaySets2(cb,i);
     deviceOf(cb)->CmdBindDescriptorSets2KHR(cb,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushConstants2(VkCommandBuffer cb,const VkPushConstantsInfo* i){
-    record(cb,fmt("PUSH2 off=%u size=%u",i->offset,i->size));
+    NL_RECORD(cb,"PUSH2 off=%u size=%u",i->offset,i->size);
     replayPush2(cb,i);
     deviceOf(cb)->CmdPushConstants2(cb,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushConstants2KHR(VkCommandBuffer cb,const VkPushConstantsInfo* i){
-    record(cb,fmt("PUSH2 off=%u size=%u",i->offset,i->size));
+    NL_RECORD(cb,"PUSH2 off=%u size=%u",i->offset,i->size);
     replayPush2(cb,i);
     deviceOf(cb)->CmdPushConstants2KHR(cb,i);
 }

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 import build_vulkan_layer as layer
+import vk_validation
 import northlight_paths as fp
 
 W, H = 320, 180
@@ -39,6 +40,7 @@ def check_blob_decal(out, exe, runtime):
                    NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none', NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0',
                    NORTHLIGHT_TEST_REGIONAL_FOG='0')
+        vk_validation.from_knob(env)
         if family:
             env['NORTHLIGHT_VKLAYER_EVIDENCE'] = 'Shadows'
         if terrain_shadow:

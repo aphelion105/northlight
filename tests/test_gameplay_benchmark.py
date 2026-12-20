@@ -2,6 +2,7 @@
 # northlight-test:
 """Check the gameplay benchmark's roster, timing and backend evidence gates."""
 from argparse import Namespace
+from datetime import datetime, timedelta
 import ctypes
 from io import StringIO
 import json
@@ -1150,6 +1151,43 @@ class GameplayBenchmarkTests(unittest.TestCase):
         self.assertNotIn('warm-up', result['passes'])
         with self.assertRaisesRegex(ValueError, 'GPU timestamps'):
             bench.vulkan_effect_profile(lines[4:6], ticks)
+
+    def test_vklayer_pass_gpu_reads_periodic_layer_lines_inside_the_timing_window(self):
+        start = datetime(2026, 12, 20, 10, 0, 0, 0)
+        done = start + timedelta(seconds=10)
+        lines = [
+            '09:59:59.900 [ 1] EFFECTS gpu ms per pass (periodic, 30 world passes): scene copy 9.000',
+            '10:00:02.000 [ 1] EFFECTS gpu ms per pass (periodic, 30 world passes): scene copy 1.000, ao 2.000',
+            '10:00:04.000 [ 1] EFFECTS gpu ms per pass (periodic, 10 world passes): scene copy 3.000, ao 4.000',
+            '10:00:11.000 [ 1] EFFECTS gpu ms per pass (periodic, 30 world passes): ao 9.000',
+            '10:00:05.000 [ 1] EFFECTS gpu ms per pass (device destroyed, 5 world passes): ao 9.000',
+        ]
+        result = bench.vklayer_pass_gpu(lines, start.timestamp() * 1e9, done.timestamp() * 1e9)
+        self.assertEqual((result['samples'], result['world_passes']), (2, 40))
+        self.assertAlmostEqual(result['passes']['scene copy'], 1.5)
+        self.assertAlmostEqual(result['passes']['ao'], 2.5)
+        with self.assertRaisesRegex(ValueError, 'EFFECTS gpu ms'):
+            bench.vklayer_pass_gpu(lines[:1], start.timestamp() * 1e9, done.timestamp() * 1e9)
+
+    def test_validation_is_limited_to_the_vulkan_layer_case(self):
+        for case, accepted in (('stock-vulkan', False), ('native-vulkan', False), ('x64-vklayer', True)):
+            argv = ['benchmark_gameplay.py', '--case', case, '--output', 'unused', '--validation']
+            with (self.subTest(case=case), patch.object(sys, 'argv', argv),
+                  patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                try:
+                    bench.main()
+                except BaseException:
+                    pass
+            self.assertEqual('--validation requires the x64-vklayer case' not in stderr.getvalue(), accepted)
+
+    def test_render_profile_is_accepted_for_the_vulkan_layer_case(self):
+        argv = ['benchmark_gameplay.py', '--case', 'x64-vklayer', '--output', 'unused', '--render-profile']
+        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', new_callable=StringIO) as stderr:
+            try:
+                bench.main()
+            except BaseException:
+                pass
+        self.assertNotIn('--render-profile requires a Northlight', stderr.getvalue())
 
     def test_dxvk_report_uses_live_quality_and_component_switches(self):
         lines = ['BACKEND selected=backend_d3d9.dll runtime=v3.1.1 rules=dxvk BackendPath=backend_d3d9.dll fallback=0',

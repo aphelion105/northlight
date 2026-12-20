@@ -182,6 +182,13 @@ effect samples whose GPU results were observed during the timing window. The
 effect averages include zero for sampled frames where the pass did not run.
 Keep the flag consistent across FPS comparisons because profiling adds
 measurement overhead. RenderProfile is off by default and unavailable in stock cases.
+`x64-vklayer` skips the quality-file settings: the runner sets
+`NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD=30` and reads the layer's
+`EFFECTS gpu ms per pass` lines logged inside the timing window.
+
+`--validation` (`x64-vklayer` only) adds the Khronos validation layer with synchronization
+validation (needs the Vulkan SDK) and keeps `vulkan-validation.log` in the run folder. The run
+fails unless the log shows the layer loaded; the report's `vulkan_validation` counts sync hazards by type.
 
 ## Read the results
 
@@ -201,6 +208,7 @@ samples, client size, and backend evidence before marking the run `PASS`.
 - For SDR Vulkan, `game-screenshot.png` shows the game’s own screenshot with the HUD. The staged add-on requests it after timing, and the runner uses Pillow to convert the completed, full-resolution TGA to PNG. The `x64-vklayer` case captures it by default. Pass `--capture-frame` to capture it on `stock-vulkan` or `native-vulkan`.
 - The `x64-vklayer` case also requires `world.bmp`, the layer’s world target before bloom and UI. It verifies the completed readback against `northlight.vulkan.log` even with `--no-capture-frame`, which skips the game screenshot. The JSON records each image’s dimensions, hash and central terrain luminance. Those measurements establish that the terrain band contains visible detail. Inspect the images for correct geometry, materials, and HUD placement.
 - `vulkan_effect_profile` contains the number of sampled frames and the mean and maximum CPU submission and GPU time for each profiled Northlight pass. Its totals cover these effect scopes.
+- `vklayer_pass_gpu` (`x64-vklayer` only) holds the mean GPU ms per injected pass, weighted by world passes, plus the line count and world passes.
 - `present-frame-times.csv` and `present_timing` measure complete CPU Present intervals inside the same ten-second span when D3D9 diagnostics report QPC anchors. This evidence is required once the runner observes an anchor, with or without `--render-profile`. Use these results to assess renderer FPS.
 - `avg_fps` is the frame or callback count divided by elapsed seconds. `low_0_1_fps` is 1000 divided by the mean duration of the slowest `ceil(frames / 1000)` intervals. `worst_ms` records the longest measured interval.
 - `server.log`, the launch profile, and available renderer and driver logs are retained for failed runs too.
