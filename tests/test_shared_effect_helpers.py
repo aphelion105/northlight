@@ -120,7 +120,7 @@ consumers("NorthlightEffectRegisters::contactStrength", "world_renderer.h", addo
 consumers("NorthlightEffectRegisters::contactRows", "device_frame_effects.inl", addon, native)
 consumers("NorthlightDirectionalShadow::Tuning", "world_frame_constants.inl", addon,
           "static_sun.inl", "static_sun_receiver.inl", "world_lighting.inl", native)
-consumers("NorthlightAtmosphere::air(", "world_atmosphere_frame.inl", addon, layer, "fog_clouds.inl", native)
+consumers("NorthlightAtmosphere::air(", "world_atmosphere_frame.inl", addon, "spell_fog_curve.inl", "fog_clouds.inl", native)
 consumers("NorthlightAtmosphere::FirstSample", "fog_volume.h", "d3d11_froxel.h")
 consumers("cloudZone(", "world_atmosphere_frame.inl", "d3d11_environment.h", "fog_clouds.inl")
 consumers("NorthlightMoonClouds::layer(", "world_moon_clouds.inl", addon, "sky_clouds.inl")
