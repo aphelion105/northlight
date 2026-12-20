@@ -2,7 +2,13 @@
 
 The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
 
-This comparison covers the December 19 packages at [6bdb5e0c](https://github.com/aphelion105/northlight/commit/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49). The [December 20 source changes](../changelog.md#changes-on-main-after-the-december-19-packages-2026-12-20), including [PR #114](https://github.com/aphelion105/northlight/pull/114), fall outside the package comparison.
+This comparison covers the December 20 packages. See the [December 20 changes](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20) for measurements on eight rendering paths.
+
+## December 20 highlights
+
+* On the original 32-bit Windows client, [PR #114](https://github.com/aphelion105/northlight/pull/114) adds optional model and particle acceleration. The default remains `standard`. In Dalaran with 128 equipped NPCs and DXVK 3.2 at 4K Quality, the test PC averaged 47.58 FPS in standard mode and 56.81 FPS in accelerated mode.
+* The stock x64 client catalog includes `v0.9.1-fd0cb299`. On stock Vulkan, spell effects use regional fog when there is no imported profile. Lamp fog follows the configured local light limit. With fog parity enabled, the layer uses the imported atmospheric profile and reuses fog samples across frames.
+* Tideglass now accepts terrain cells that set the shadow flag but have no shadow data. Incomplete shadow records still go through validation.
 
 ## December 19 highlights
 
@@ -118,7 +124,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,577 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,577 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,601 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,601 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |

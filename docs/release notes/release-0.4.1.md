@@ -1,22 +1,26 @@
-## Faster ambient occlusion and shadows in busy rooms
+## Faster crowds on the original Windows client and updated Vulkan fog
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 19 update
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 20 update
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
 **Already running 0.4.1?** [Download the new package](#choose-your-download), close WoW and run the installer. If you already completed the December 18 cache rebuild and your game files are unchanged, the installer can reuse it. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for your selected dungeons and raids. Leave the existing cache in place. If interrupted, run the same installer again to resume.
 
-### December 20 source update
+### What changed on December 20
 
-The seven **0.4.1 packages** still use the December 19 build at [6bdb5e0c](https://github.com/aphelion105/northlight/commit/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49). The December 20 changes are available only in the [main branch](https://github.com/aphelion105/northlight/tree/main).
+The original 32-bit Windows client starts in **standard** mode. To try the faster model and particle paths on build 12340, open **Renderer & HDR > Renderer > Client engine optimizations**, choose **accelerated**, save and restart WoW. You can select **off** to disable engine changes. [How the three modes work](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
 
-[PR #114](https://github.com/aphelion105/northlight/pull/114) adds optional [engine acceleration](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes) for the original 32-bit Windows client. Shared renderer changes cover geometry preparation, [CPU dispatch](https://github.com/aphelion105/northlight/blob/main/docs/cpu-simd.md) and lamp shadows. The [Stormwind throne room stop](https://github.com/aphelion105/northlight/blob/main/docs/stress-route.md#stormwind-keep) provides an empty-room reference between crowded scenes.
+[PR #114](https://github.com/aphelion105/northlight/pull/114) reduces repeated work on models, particles and shader constants. The renderers share [CPU helpers](https://github.com/aphelion105/northlight/blob/main/docs/cpu-simd.md) and checks for which lamps cast shadows. D3D9 and the Vulkan layer check available memory before large captures. The [stress route](https://github.com/aphelion105/northlight/blob/main/docs/stress-route.md#stormwind-keep) now includes the empty Stormwind throne room.
 
-In Dalaran with 128 equipped NPCs at 4K Quality, the original client with DXVK 3.2 averaged **45.92 FPS** on the previous main build. The new build averaged **47.58 FPS** in standard mode and **56.81 FPS** in accelerated mode. On x64 D3D9 with DXVK, the average changed from **45.72 to 47.85 FPS**. Each result uses two ten-second samples on one RTX 4090. The Vulkan layer was unchanged. D3D11 averaged 0.3% lower and Native Vulkan averaged 2.0% lower.
+Stock x64 support includes build `v0.9.1-fd0cb299`. On stock Vulkan, spell effects use regional fog when there is no imported profile. Lamp fog follows the configured local light limit. With fog parity enabled, the layer uses the imported atmospheric profile and reuses fog samples across frames.
 
-**Known issue on main.** The 32-bit client on system D3D9 still failed to allocate a texture on its second visit to Icecrown. [Measurements and limitations](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#changes-on-main-after-the-december-19-packages-2026-12-20)
+Tideglass now accepts terrain cells that set the shadow flag but have no shadow data. Incomplete shadow records still go through validation.
 
-### What changes on December 19
+In Dalaran with 128 equipped NPCs at 4K Quality, the original client with DXVK 3.2 averaged **45.92 FPS** on [the build before PR #114](https://github.com/aphelion105/northlight/commit/07a4d36d4eb5fa43b9e737bd03ae5da72f22ce22). [The merged build](https://github.com/aphelion105/northlight/commit/fe700570e65ccff3b15b57711c5af915a79aa296) averaged **47.58 FPS** in standard mode and **56.81 FPS** in accelerated mode. On x64 D3D9 with DXVK, the average changed from **45.72 to 47.85 FPS**. Each result uses two ten-second samples on one RTX 4090. The Vulkan layer was unchanged. D3D11 averaged 0.3% lower and Native Vulkan averaged 2.0% lower.
+
+**Known issue.** The 32-bit client on system D3D9 still failed to allocate a texture on its second visit to Icecrown. [Measurements and limitations](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#client-optimizations-and-vulkan-fog-2026-12-20)
+
+### What changed on December 19
 
 * **Ambient occlusion.** All five methods do less work when sampling depth. Keep your preferred SSAO, HDAO, HBAO+, GTAO or ASSAO settings.
 * **Indoor lighting and fog.** Lamps outside the view cost less to process. Rooms with overlapping lights reuse more of the work that combines light, shadows and fog.
@@ -135,8 +139,8 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/39da75db993d87b9370bbd7b8f5226c37b85fd5e...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source, including the rendering changes through [`01524b55`](https://github.com/aphelion105/northlight/commit/01524b55d4cf34832e9b93bec003c24965d41fb2). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source, including the rendering changes through [`fe700570`](https://github.com/aphelion105/northlight/commit/fe700570e65ccff3b15b57711c5af915a79aa296). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.
