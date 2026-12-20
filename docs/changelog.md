@@ -2,18 +2,19 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 19 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) reduces GPU work for ambient occlusion, indoor lighting, fog and shadows. It also fixes dark flashes while moving on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 20 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) adds optional engine acceleration for the original Windows client and improves fog on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
-### Changes on main after the December 19 packages (2026-12-20)
+### Client optimizations and Vulkan fog (2026-12-20)
 
-The seven **0.4.1 packages** still use the December 19 build at [6bdb5e0c](https://github.com/aphelion105/northlight/commit/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49). The December 20 changes are available only in the [main branch](https://github.com/aphelion105/northlight/tree/main).
+[Changes since December 19](https://github.com/aphelion105/northlight/compare/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49...v0.4.1)
 
 * **Busy scenes on the original Windows client.** [PR #114](https://github.com/aphelion105/northlight/pull/114) adds an optional `accelerated` mode for build 12340. It reduces work on animated models, particles and shader constants. DXVK can also reuse compatible opaque model state. In **Renderer & HDR > Renderer > Client engine optimizations**, choose a mode, save and restart the client. The default is `standard`. See the [three modes](development.md#windows-x86-client-engine-modes) for details.
 * **Shared renderer work.** Geometry preparation can build large spatial trees in parallel. Shared [CPU helpers](cpu-simd.md) select supported instructions at runtime. The affected operations depend on the renderer. The x64 clients retain their own model and animation paths.
 * **Lighting and capture.** D3D9, D3D11 and both Vulkan paths share lamp shadow ownership checks. D3D9 and the Vulkan layer check available memory before large readbacks. The [stress route](stress-route.md) now includes the empty Stormwind throne room between crowded stops and checks whether global illumination (GI) and directional shadows return after transitions.
-* **Stock x64 client.** The [client catalog](https://github.com/aphelion105/northlight/commit/07a4d36d4eb5fa43b9e737bd03ae5da72f22ce22) adds support for build `v0.9.1-fd0cb299`. The Vulkan layer also updates regional, spell and lamp fog.
+* **Stock x64 client.** The [client catalog](https://github.com/aphelion105/northlight/commit/07a4d36d4eb5fa43b9e737bd03ae5da72f22ce22) adds support for build `v0.9.1-fd0cb299`. On stock Vulkan, spell effects use regional fog when there is no imported profile. Lamp fog follows the configured local light limit. With fog parity enabled, the layer uses the imported atmospheric profile and reuses fog samples across frames.
+* **Terrain loading.** Tideglass now accepts terrain cells that set the shadow flag but have no shadow data. Incomplete shadow records still go through validation.
 
 #### Dalaran with 128 equipped NPCs
 
@@ -50,7 +51,7 @@ An earlier x86 DXVK 3.2 test compared two engine modes on the same development b
 * **Lamp shadows.** The renderer shares filter weights across shadow samples, simplifies distance calculations and skips writing empty corrections. Soft shadows retain their sampling pattern and the same treatment of edges between shadow map faces. [Blocker distances](https://github.com/aphelion105/northlight/pull/107) · [Filter samples](https://github.com/aphelion105/northlight/pull/109) · [Point lighting](https://github.com/aphelion105/northlight/pull/113)
 * **Sun and moon shadows.** The filter reuses weights along each row and skips work where the surface already receives no direct light. In the Stormwind throne room at 4K on D3D9 x86, median GPU time for this pass fell from 0.168 to 0.100 ms. That measurement covers the shadow filter alone. [Shadow filter measurements](https://github.com/aphelion105/northlight/pull/112)
 
-[Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/39da75db993d87b9370bbd7b8f5226c37b85fd5e...v0.4.1)
+[Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/39da75db993d87b9370bbd7b8f5226c37b85fd5e...6bdb5e0cb64f9719586a73ddc944e3f283a3ee49)
 
 ### Faster local shadows and a Vulkan camera fix (2026-12-19)
 
