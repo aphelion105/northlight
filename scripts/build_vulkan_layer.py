@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the Northlight Vulkan layer (src/vklayer) into <out>/vklayer.
 
-Compiles src/vklayer/*.vert and *.frag to SPIR-V headers, then writes VkLayer_northlight.dll and its
-loader manifest VkLayer_northlight.json. Load it into the stock client with
+Compiles src/vklayer/*.vert and *.frag to SPIR-V headers, then writes northlight.vulkan.dll and its
+loader manifest northlight.vulkan.manifest.json. Load it into the stock client with
 scripts/launch_vulkan_layer.ps1 (development), or package it for players with scripts/package_vulkan_layer.py.
 Vulkan headers: --vulkan-headers, VULKAN_SDK, or tools/Vulkan-Headers-*/ (KhronosGroup/Vulkan-Headers).
 glslang: --glslang, VULKAN_SDK, or tools/glslang-*/bin (KhronosGroup/glslang release).
@@ -1254,7 +1254,7 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
             signature.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
         (generated / 'pipeline_cache_signature.h').write_text(
             'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
-    dll = out / 'VkLayer_northlight.dll'
+    dll = out / 'northlight.vulkan.dll'
     common_flags = [
         str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17',
         '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include),
@@ -1318,9 +1318,9 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
             'description': 'Northlight effects for the stock WowClient64.exe -vulkan',
         },
     }
-    (out / 'VkLayer_northlight.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    (out / 'northlight.vulkan.manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     shutil.copyfile(SOURCE.parent / 'northlight-client-builds.json', out / 'northlight-client-builds.json')
-    print(f'{dll}\n{out / "VkLayer_northlight.json"}')
+    print(f'{dll}\n{out / "northlight.vulkan.manifest.json"}')
 
 
 if __name__ == '__main__':

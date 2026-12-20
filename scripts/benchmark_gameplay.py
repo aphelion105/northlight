@@ -74,7 +74,7 @@ RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-p
                  'shadow-range-profiles.ini', 'water-core.dll', 'water.ini', 'water-host.ini')
 PRESENT_TRACE = 'northlight-present.log'
 LOGS = (live.LOG, PRESENT_TRACE, 'water-core.log', 'Logs/gx.log', 'Logs/d3d11.log', 'ReShade.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log', 'Logs/Extensions.log',
-        'Logs/DevLua.log', 'northlight/northlight-vklayer.log', 'Wow_d3d9.log', 'WowClient64_d3d9.log')
+        'Logs/DevLua.log', 'northlight/northlight.vulkan.log', 'Wow_d3d9.log', 'WowClient64_d3d9.log')
 
 
 def stats(frames, elapsed_ms):
@@ -1152,7 +1152,7 @@ def stage(args, scene, client, report):
     pe_client = 'Wow.exe' if game == 'Wow.exe' else 'WowClient64.exe'
     live.stage_pe(files[Path(game)], pe_client)
     report['runtime']['client_bits'] = 32 if pe_client == 'Wow.exe' else 64
-    for name in ('d3d9.dll', 'backend_d3d9.dll', 'version.dll', 'northlight/VkLayer_northlight.dll', 'dxgi.dll', 'NorthlightD3D11.addon64'):
+    for name in ('d3d9.dll', 'backend_d3d9.dll', 'version.dll', 'northlight/northlight.vulkan.dll', 'dxgi.dll', 'NorthlightD3D11.addon64'):
         if Path(name) in files:
             live.stage_pe(files[Path(name)], pe_client)
 
@@ -1171,11 +1171,11 @@ def stage(args, scene, client, report):
     shared_layer = args.case == 'x64-vklayer' and (
         getattr(args, 'effects', None) is not None or haze_strength is not None or spell_fog is not None)
     if args.case == 'x64-vklayer' and getattr(args, 'effects', None) is not None:
-        # debug.ini holds diagnostics only; the effects are set through the shared northlight-quality.ini.
-        profile = client / 'northlight' / 'debug.ini'
+        # northlight.debug.ini holds diagnostics only; the effects are set through the shared northlight-quality.ini.
+        profile = client / 'northlight' / 'northlight.debug.ini'
         text = re.sub(r'(?im)^[ \t]*(?:debug|hide)[ \t]*=[^\r\n]*(?:\r?\n|$)', '', profile.read_text(encoding='utf-8-sig'))
         profile.write_text(text.rstrip() + '\ndebug = 0\nhide = none\n', encoding='utf-8')
-        inputs['northlight/debug.ini'] = live.digest(profile)
+        inputs['northlight/northlight.debug.ini'] = live.digest(profile)
 
     if (client / 'water-core.dll').is_file():
         archive_list = client / 'northlight-water-archives.txt'
@@ -1660,10 +1660,10 @@ def backend_evidence(args, output, scene=None):
         if args.case == 'stock-vulkan':
             if lines:
                 raise ValueError('The stock Vulkan case produced a Northlight renderer log')
-            if (output / 'northlight-vklayer.log').exists():
+            if (output / 'northlight.vulkan.log').exists():
                 raise ValueError('The stock Vulkan case loaded the Northlight Vulkan layer')
         elif args.case == 'x64-vklayer':
-            layer = live.log_lines(output / 'northlight-vklayer.log')
+            layer = live.log_lines(output / 'northlight.vulkan.log')
             if lines or not any('LAYER VK_LAYER_NORTHLIGHT loaded into ' in line and
                                 'wowclient64.exe ' in line.lower() for line in layer):
                 raise ValueError('Expected the Northlight player layer in the stock Vulkan client')
@@ -2068,7 +2068,7 @@ def layer_snapshot(client, process):
     deadline = time.monotonic() + 10
     while process.poll() is None and time.monotonic() < deadline:
         if (layer_dir / 'shot.bmp').is_file() and any('SHOT wrote ' in line for line in
-                live.log_lines(layer_dir / 'northlight-vklayer.log')):
+                live.log_lines(layer_dir / 'northlight.vulkan.log')):
             break
         time.sleep(.1)
     else:

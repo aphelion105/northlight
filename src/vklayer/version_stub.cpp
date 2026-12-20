@@ -7,7 +7,7 @@
 //   VK_ADD_LAYER_PATH        += <this folder>\northlight
 //   VK_LOADER_LAYERS_ENABLE  += VK_LAYER_NORTHLIGHT   (loader 1.3.234+)
 //   VK_INSTANCE_LAYERS       += VK_LAYER_NORTHLIGHT   (older loaders)
-// It does nothing when <this folder>\northlight\VkLayer_northlight.json is missing, or when
+// It does nothing when <this folder>\northlight\northlight.vulkan.manifest.json is missing, or when
 // NORTHLIGHT_DISABLE=1. It hooks nothing.
 //
 // Every export of the system version.dll is a trampoline: the first call loads the real DLL from the
@@ -100,7 +100,7 @@ void enableLayer(HMODULE self){
     if(wchar_t* slash=std::wcsrchr(dir,L'\\'))*slash=0;else return;
     std::wcscat(dir,L"\\northlight");
     wchar_t manifest[MAX_PATH*2+32];
-    std::wcscpy(manifest,dir);std::wcscat(manifest,L"\\VkLayer_northlight.json");
+    std::wcscpy(manifest,dir);std::wcscat(manifest,L"\\northlight.vulkan.manifest.json");
     if(GetFileAttributesW(manifest)==INVALID_FILE_ATTRIBUTES)return;
     appendEnv(L"VK_ADD_LAYER_PATH",dir,L';',true);
     appendEnv(L"VK_LOADER_LAYERS_ENABLE",L"VK_LAYER_NORTHLIGHT",L',',true);

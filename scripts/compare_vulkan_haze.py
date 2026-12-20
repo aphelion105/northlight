@@ -44,7 +44,7 @@ def read_run(path, case, enabled):
     inputs = report['runtime_sha256']
     required = {game, 'Vulkan manifest.txt'}
     if case == 'x64-vklayer':
-        required.add('northlight/VkLayer_northlight.dll')
+        required.add('northlight/northlight.vulkan.dll')
     if (not required.issubset(inputs) or not valid_digest(report['graphics_sha256']) or
             not all(valid_digest(value) for value in inputs.values())):
         raise ValueError(f'{path} has incomplete runtime input hashes')
@@ -75,7 +75,7 @@ def verify(paths):
         scene, enabled_strength = settings, on['horizon_haze_requested']
         before, after = off['runtime_sha256'], on['runtime_sha256']
         profile = ('northlight-quality.ini' if case == 'native-vulkan' or 'northlight-quality.ini' in before
-                   else 'northlight/debug.ini')
+                   else 'northlight/northlight.debug.ini')
         if before.keys() != after.keys() or {key for key in before if before[key] != after[key]} != {profile}:
             raise ValueError(f'{case} pair must differ only in the staged {profile}')
         if ImageChops.difference(off_image, on_image).getbbox() is None:

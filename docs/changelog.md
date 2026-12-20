@@ -298,7 +298,7 @@ All seven archives include [66 commits since December 8](https://github.com/aphe
   to switch all layer effects off and on, and Ctrl+Shift+F12 to cycle the debug
   views. `GpuBudgetMs` now lowers the layer's atmosphere march from 48 to 40
   steps when the layer is over budget.
-- Old `debug.ini` effect settings no longer apply and are not migrated. `debug.ini`
+- Old `northlight.debug.ini` effect settings no longer apply and are not migrated. `northlight.debug.ini`
   keeps only the diagnostic keys (`near`, `far`, `fov`, `depthmax`, `live`,
   `debug`, `masks`, `hide`, `equipmentfogtrace`, `tideglassmagmabracket`).
 - These layer effects stay off, whatever the settings files say, until their

@@ -33,7 +33,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
 
     profile_runtime = out / 'profile-layer'
     profile_runtime.mkdir(exist_ok=True)
-    for binary in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+    for binary in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
         copyfile(runtime / binary, profile_runtime / binary)
 
     def render(weather=None, control=None, profile=None, auto_sample=None):
@@ -45,7 +45,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
         active_runtime = runtime
         if profile is not None:
             active_runtime = profile_runtime
-            (active_runtime / 'debug.ini').write_text('live = 0\n', encoding='ascii')
+            (active_runtime / 'northlight.debug.ini').write_text('live = 0\n', encoding='ascii')
         image = out / (name + '.bgra')
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(('NORTHLIGHT_VKLAYER_', 'NORTHLIGHT_TEST_', 'VK_LOADER_LAYERS_', 'VK_INSTANCE_LAYERS'))}
@@ -74,7 +74,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
             env['NORTHLIGHT_TEST_TERRAIN_REUSABLE'] = '1'
         result = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, (name, result.stdout, result.stderr)
-        log = (active_runtime / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
+        log = (active_runtime / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')
         (out / (name + '.log')).write_text(log, encoding='utf-8')
         expect = forced and control not in ('neutral', 'other-vertex', 'blended')
         assert f'TERRAINWEATHER startup mode={mode if forced or mode == "auto" else "none"}' in log, log[:1200]

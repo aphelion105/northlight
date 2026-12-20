@@ -398,14 +398,14 @@ inline float freshGpuMs(float ms,unsigned long long at,unsigned long long now){
     return ms>=0&&at&&now>=at&&now-at<1000?ms:-1.f;
 }
 
-// debug.ini keys that remain: diagnostics only.
+// northlight.debug.ini keys that remain: diagnostics only.
 inline bool diagnosticAoKey(const std::string& key){
     for(const char* k:{"near","far","fov","depthmax","live","debug","masks","hide","equipmentfogtrace","tideglassmagmabracket"})
         if(key==k)return true;
     return false;
 }
 
-// One debug.ini line ("key = value"; "hide = liquid, particle" takes class names). debug.ini holds diagnostics only
+// One northlight.debug.ini line ("key = value"; "hide = liquid, particle" takes class names). northlight.debug.ini holds diagnostics only
 // (features come from the shared settings files). Returns false for a malformed line or any other key.
 inline bool applyAoLine(AoSettings& s,const char* line){
     char k[64]={};float v=0;

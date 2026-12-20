@@ -678,7 +678,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     image = folder / filename
                     Image.new('RGB', (4, 3), (30 if enabled else 0, 0, 0)).save(image)
                     state = ('active' if enabled else 'disabled') if case == 'native-vulkan' else enabled
-                    profile = 'northlight-quality.ini' if case == 'native-vulkan' else 'northlight/debug.ini'
+                    profile = 'northlight-quality.ini' if case == 'native-vulkan' else 'northlight/northlight.debug.ini'
                     report = dict.fromkeys(haze_parity.SCENE_KEYS, 'matching')
                     report.update(status='PASS', case=case, resolution='4x3', graphics_sha256='0' * 64,
                                   effects_requested=None, horizon_haze_requested=50 if enabled else 0,
@@ -690,7 +690,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                                   profile: ('2' if enabled else '3') * 64},
                                   frame_images={key: dict(file=filename, sha256=haze_parity.digest(image), width=4, height=3)})
                     if case == 'x64-vklayer':
-                        report['runtime_sha256']['northlight/VkLayer_northlight.dll'] = '4' * 64
+                        report['runtime_sha256']['northlight/northlight.vulkan.dll'] = '4' * 64
                     path = folder / 'result.json'
                     path.write_text(json.dumps(report), encoding='utf-8')
                     paths.append(path)
@@ -726,7 +726,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
             (package / aurora_asset).write_bytes(b'private-aurora-asset')
             quality = 'northlight-quality.ini'
             (package / quality).write_text('[Quality]\nEffects=1\nHorizonHaze=30\n', encoding='ascii')
-            for name in ('shot.bmp', 'shot.request', 'northlight-vklayer.log'):
+            for name in ('shot.bmp', 'shot.request', 'northlight.vulkan.log'):
                 (package / 'northlight' / name).touch()
             for case in ('stock-vulkan', 'x64-vklayer'):
                 client = root / case
@@ -742,7 +742,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     else:
                         self.assertEqual((client / relative).read_bytes(), b'packaged')
                 self.assertFalse((client / 'northlight/shot.bmp').exists())
-                self.assertFalse((client / 'northlight/northlight-vklayer.log').exists())
+                self.assertFalse((client / 'northlight/northlight.vulkan.log').exists())
                 if case == 'x64-vklayer':
                     self.assertEqual(receipt['runtime_sha256'][liquid_archive], bench.live.digest(source / liquid_archive))
                     self.assertEqual((client / liquid_archive).read_bytes(), b'installed-liquid-data')
@@ -753,7 +753,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertFalse((client / liquid_archive).exists())
                     self.assertFalse((client / aurora_asset).exists())
                     self.assertFalse((client / quality).exists())
-            profile = Path('northlight/debug.ini')
+            profile = Path('northlight/northlight.debug.ini')
             (package / profile).write_text('radius = 3\nstrength = 21\nhaze = 7\ndebug = 2\nhide = model\n')
             args.horizon_haze = 100
             client = root / 'layer-shared-haze'
@@ -780,7 +780,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 receipt = {'runtime': {}}
                 bench.stage(args, 'ratchet', client, receipt)
                 staged = (client / profile).read_text()
-                # debug.ini keeps its other lines and gets only the diagnostics; effects live in the shared quality file.
+                # northlight.debug.ini keeps its other lines and gets only the diagnostics; effects live in the shared quality file.
                 self.assertTrue(staged.rstrip().endswith('debug = 0\nhide = none'))
                 self.assertNotIn('strength = 100', staged)
                 self.assertIn(f'Effects={effects}', (client / quality).read_text().split())
@@ -829,7 +829,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog=0 hide=none strength=0.600\n'
                     'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\nTIDEGLASS settings: tideglassunderwater=1\n'
                     'SHOT wrote 1280x720 world target\n')
-            log = root / 'northlight-vklayer.log'
+            log = root / 'northlight.vulkan.log'
             log.write_text(body, encoding='utf-8')
             self.assertTrue(bench.backend_evidence(args, root)['contact_ao'])   # no scene: no shadow expectation
             with self.assertRaisesRegex(ValueError, 'native owned=1'):
@@ -857,7 +857,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
             args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=root / 'shaders', effects=1)
             (root / 'vulkan.log').write_text(
                 'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
-            log = root / 'northlight-vklayer.log'
+            log = root / 'northlight.vulkan.log'
 
             def write(gate, regional):
                 log.write_text('LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
@@ -887,7 +887,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
             args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=root / 'shaders')
             (root / 'vulkan.log').write_text(
                 'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
-            log = root / 'northlight-vklayer.log'
+            log = root / 'northlight.vulkan.log'
             header = ('LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
                       f'MANIFEST {args.vulkan_shaders} records=2 spirvFilesHashed=2\n'
                       'EFFECTHOST frame over colour view 1 depth image 2 1280x720 ok=1\n')
@@ -2148,12 +2148,12 @@ class StressRouteTests(unittest.TestCase):
                 'TIDEGLASS settings: tideglassunderwater=0\n'
                 'VULKAN world effects disabled\nSHOT wrote 1280x720 world target\n')
             ev_args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=shaders, effects=0)
-            (ev_root / 'northlight-vklayer.log').write_text(base_log, encoding='utf-8')
+            (ev_root / 'northlight.vulkan.log').write_text(base_log, encoding='utf-8')
             bench.backend_evidence(ev_args, ev_root)
             for forbidden in ('SKYDOME forever active map=Kalimdor\n', 'SKYLAYERS clock artwork replaced index=0\n',
                               'SKYFLASH active frame=2 rgb=0.1,0.1,0.1\n', 'AURORAGI snapshot active map=Northrend peak=1.0\n',
                               'REGIONALAPPEARANCE active map=Kalimdor zone=0 frame=1 weights=1/0/0\n'):
-                (ev_root / 'northlight-vklayer.log').write_text(base_log + forbidden, encoding='utf-8')
+                (ev_root / 'northlight.vulkan.log').write_text(base_log + forbidden, encoding='utf-8')
                 with self.subTest(forbidden=forbidden), self.assertRaisesRegex(ValueError, 'Effects=0'):
                     bench.backend_evidence(ev_args, ev_root)
 

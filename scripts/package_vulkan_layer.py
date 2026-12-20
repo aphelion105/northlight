@@ -4,9 +4,9 @@
 The package holds the version.dll loader stub (src/vklayer/version_stub.cpp) and the layer:
 
     version.dll                        loader stub: enables the layer when the client starts
-    northlight/VkLayer_northlight.dll  the layer (scripts/build_vulkan_layer.py)
-    northlight/VkLayer_northlight.json its loader manifest
-    northlight/debug.ini                  diagnostics only (effects live in northlight-quality.ini)
+    northlight/northlight.vulkan.dll  the layer (scripts/build_vulkan_layer.py)
+    northlight/northlight.vulkan.manifest.json its loader manifest
+    northlight/northlight.debug.ini                  diagnostics only (effects live in northlight-quality.ini)
 
 Extract the player ZIP and run Install.cmd to refresh a managed cache and install the layer.
 Use Install.cmd "C:\\Games\\WoW" --cache-only to refresh an existing cache without installing Vulkan.
@@ -22,7 +22,7 @@ Removing version.dll (or setting NORTHLIGHT_DISABLE=1) turns it off.
 
 By default only the out folder is written. A game folder is touched only when it is named with --install
 or --uninstall. Install refuses to replace a version.dll that is not Northlight's stub, and keeps an
-existing northlight/debug.ini. It sets gxDxgiPresent to 0 in WTF/Config.wtf.
+existing northlight/northlight.debug.ini. It sets gxDxgiPresent to 0 in WTF/Config.wtf.
 """
 import argparse
 import codecs
@@ -43,7 +43,7 @@ from renderer.northlight_install import INSTALL as windows, Failed, Installer, P
 
 STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
 STUB_MARK = 'NorthlightLoaderVersion'
-LAYER_FILES = ('VkLayer_northlight.dll', 'VkLayer_northlight.json', 'northlight-client-builds.json')
+LAYER_FILES = ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json', 'northlight-client-builds.json')
 DEFAULT_INI = """# Diagnostics only. Northlight effects are set in northlight-quality.ini, northlight-renderer.ini and water.ini (or in game with Ctrl+Shift+F11).
 # Changes take effect while the game runs. Any other key here is ignored.
 # near, far: projection planes in yards. fov: diagonal field of view in degrees. depthmax: viewport depth range (0.1 to 1).
@@ -116,7 +116,7 @@ def build_stub(out):
 
 
 MINIZ_NOTICE = 'miniz-license.txt'
-LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'debug.ini')))
+LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'northlight.debug.ini')))
 PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
@@ -242,7 +242,7 @@ def build(out):
         shutil.copy2(build_stub(compiled), package / 'version.dll')
         for name in LAYER_FILES:
             shutil.copy2(compiled / name, layer / name)
-        (layer / 'debug.ini').write_bytes(DEFAULT_INI.encode('ascii'))
+        (layer / 'northlight.debug.ini').write_bytes(DEFAULT_INI.encode('ascii'))
         shutil.copy2(northlight_paths.REPO / 'licenses' / 'miniz.txt', layer / MINIZ_NOTICE)
         staged_zip = stage / archive.name
         members = write_player_archive(package, staged_zip)
@@ -333,8 +333,8 @@ def install(package, folder, *, cache_only=False):
         notice = f'northlight/{MINIZ_NOTICE}'
         if (package / notice).is_file():
             paths.append(notice)
-        if not windows.safe_path(folder, 'northlight/debug.ini').exists():
-            paths.append('northlight/debug.ini')
+        if not windows.safe_path(folder, 'northlight/northlight.debug.ini').exists():
+            paths.append('northlight/northlight.debug.ini')
         files = [(package / name, windows.safe_path(folder, name)) for name in (*paths, 'version.dll')]
         refresh_cache(folder)
 
@@ -388,9 +388,9 @@ def uninstall(folder):
     layer = folder / 'northlight'
     for name, _ in windows.legacy_scene_files(folder):
         windows.safe_path(folder, name).unlink()
-    for name in LAYER_FILES + (MINIZ_NOTICE, 'northlight-vklayer.log'):
+    for name in LAYER_FILES + (MINIZ_NOTICE, 'northlight.vulkan.log'):
         (layer / name).unlink(missing_ok=True)
-    print(f'Removed Northlight from {folder} (kept {layer / "debug.ini"} if present).')
+    print(f'Removed Northlight from {folder} (kept {layer / "northlight.debug.ini"} if present).')
 
 
 def main():

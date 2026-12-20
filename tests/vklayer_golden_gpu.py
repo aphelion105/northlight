@@ -36,7 +36,7 @@ def check_gates_off(run, write_world_geometry, fixture_dir):
     if reference:   # a sibling of the fixture layer, so the old DLL reads the same world cache and settings
         sibling = fixture_dir.parent / 'reference-layer'
         sibling.mkdir(exist_ok=True)
-        for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+        for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
             copy2(Path(reference) / name, sibling / name)
     digests = {} if reference else json.loads(DIGESTS.read_text(encoding='ascii'))['frames']
     written = {}

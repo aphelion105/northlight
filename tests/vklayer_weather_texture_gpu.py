@@ -39,7 +39,7 @@ def check_weather_textures(out, exe, runtime):
                        check=True, capture_output=True)
     settings_root = out / 'weather-texture-settings-root'
     settings_root.mkdir(exist_ok=True)
-    log_path = Path(runtime) / 'northlight-vklayer.log'
+    log_path = Path(runtime) / 'northlight.vulkan.log'
 
     def render(name, *, shader, raining, family, blend='mist', path='record', opaque=False, quality=(), backdrop=None, full=True,
                menu_backdrop=None, menu_climate=None, full_image=False):

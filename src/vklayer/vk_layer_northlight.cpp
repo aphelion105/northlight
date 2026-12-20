@@ -212,7 +212,7 @@ void logRaw(const char* text){
         if(const char* t=getenv("NORTHLIGHT_TEST_LOG_PATH"))if(*t)logFile=_wfopen(std::filesystem::path(t).wstring().c_str(),L"w");
         if(!logFile)
 #endif
-        logFile=_wfopen((layerDir+L"\\northlight-vklayer.log").c_str(),L"w");
+        logFile=_wfopen((layerDir+L"\\northlight.vulkan.log").c_str(),L"w");
         if(!logFile)return;
     }
     fputs(text,logFile);
@@ -1555,7 +1555,7 @@ int markerMode=3;   // 0: none, 1: magenta square, 2: world depth inset, 3: cont
 std::atomic<unsigned long long> markers{0};
 std::mutex passLock;
 std::mutex aoLock;   // guards the live settings and screenshot requests
-nlvk::AoSettings aoSettings;     // debug.ini (see the contact AO section)
+nlvk::AoSettings aoSettings;     // northlight.debug.ini (see the contact AO section)
 bool worldRainBlendEnabled(){
     std::lock_guard<std::mutex> g(aoLock);
     return markerMode==3&&aoSettings.weather;
@@ -1890,7 +1890,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
 // names). CmdBindPipeline remembers the class per recording thread, which is enough because a command
 // buffer is recorded by one thread at a time. The draw hooks count draw calls per class (logged every 3600
 // presents and when a capture starts) and drop the draws of hidden classes: `hide = liquid, particle` in
-// debug.ini, or NORTHLIGHT_VKLAYER_HIDE, so the classification can be checked on screen. Indirect draws
+// northlight.debug.ini, or NORTHLIGHT_VKLAYER_HIDE, so the classification can be checked on screen. Indirect draws
 // count once per call.
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
@@ -2671,7 +2671,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 // read succeeds, or with live=0 / NORTHLIGHT_VKLAYER_LIVE_PROJECTION=0, near, far and the diagonal field of
 // view come from the settings: by default near 0.2, far 2500 and 92.2 degrees, the values of the client's
 // matrix at 16:9. NORTHLIGHT_VKLAYER_NEAR / _FAR / _FOV override them, _DEPTH_MAX the world depth range.
-// Live tuning: debug.ini beside the DLL (key=value lines: near far fov depthmax radius strength debug live masks
+// Live tuning: northlight.debug.ini beside the DLL (key=value lines: near far fov depthmax radius strength debug live masks
 // hide), re-read about twice a second. debug: 0 = AO on the scene, 1 = AO after the masks, 2 = linear depth,
 // 3 = normals, 4 = filtered AO texels, 5 = raw AO texels, 6 = the masks, 7 = the fog share,
 // 8 = the effect host's scene copy check, 9 = the actor mask. Before the AO passes the mask pass
@@ -2723,17 +2723,17 @@ bool readAoIni(const std::wstring& path,nlvk::AoSettings& settings){
         if(nlvk::applyAoLine(settings,line))continue;
         char key[64]={};
         if(std::sscanf(line," %63[a-z] =",key)==1&&!nlvk::diagnosticAoKey(key)){
-            if(reported.insert(key).second)logf("debug.ini: ignored (not a diagnostic setting): %s",key);
-        }else logf("debug.ini: ignored line: %s",line);
+            if(reported.insert(key).second)logf("northlight.debug.ini: ignored (not a diagnostic setting): %s",key);
+        }else logf("northlight.debug.ini: ignored line: %s",line);
     }
     fclose(f);
     return true;
 }
-// Features come from the shared mapping; debug.ini and the allow-listed variables only add diagnostics.
+// Features come from the shared mapping; northlight.debug.ini and the allow-listed variables only add diagnostics.
 void rebuildAoSettings(){
     nlvk::AoSettings s=localAoSettings;
     applyLayerSettings(s);
-    readAoIni(layerDir+L"\\debug.ini",s);
+    readAoIni(layerDir+L"\\northlight.debug.ini",s);
     readAoSettings(s);
     layerDiagApply(s);
     aoSettings=s;
@@ -2764,12 +2764,12 @@ void readAoFile(Device* dev){
         last=now;
         const std::wstring request=layerDir+L"\\shot.request";
         if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str())){dev->aoShot.requested=true;for(auto& stage:dev->aoStages)stage.requested=true;}
-        const std::wstring path=layerDir+L"\\debug.ini";
+        const std::wstring path=layerDir+L"\\northlight.debug.ini";
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)&&CompareFileTime(&a.ftLastWriteTime,&stamp)!=0&&
            readAoIni(path,localAoSettings)){
             stamp=a.ftLastWriteTime;
-            layerDiagReset();   // a later debug.ini change overrides the panel's live diagnostics
+            layerDiagReset();   // a later northlight.debug.ini change overrides the panel's live diagnostics
             changed=true;
         }
     }
@@ -3702,7 +3702,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }();
     const bool liquidSurface=surfaceViewport.width>0;
     const bool haze=s.haze&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.hazeInputs&&state.projectionLive&&state.fog.on&&fullSdr;
-    // masks=0 (debug.ini) turns every outdoor sky effect off, celestial bodies included: it cannot isolate a mask that
+    // masks=0 (northlight.debug.ini) turns every outdoor sky effect off, celestial bodies included: it cannot isolate a mask that
     // hides the moon. To test the masks, read them back at the pixel instead (docs/x64-vulkan-layer.md, "A sun or moon
     // that is drawn but not seen").
     const bool outdoorSky=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.outdoorFog&&state.projectionLive&&fullSdr;
@@ -5583,7 +5583,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         localAoSettings=aoSettings;
         TerrainWeatherOptions startupWeather=layerTerrainWeather();
         if(replayEnabled){
-            readAoIni(layerDir+L"\\debug.ini",localAoSettings);
+            readAoIni(layerDir+L"\\northlight.debug.ini",localAoSettings);
             rebuildAoSettings();
         }
         layerTerrainWeatherFixture(startupWeather);

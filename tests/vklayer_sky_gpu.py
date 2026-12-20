@@ -23,7 +23,7 @@ def _fnv1a64(data):
 def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     sky_layer = out / 'sky-parity' / 'northlight'
     sky_layer.mkdir(parents=True, exist_ok=True)
-    for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
         copy2(fixture_dir / name, sky_layer / name)
     sky_root = sky_layer.parent
     profiles_ini = sky_root / 'celestial-profiles.ini'

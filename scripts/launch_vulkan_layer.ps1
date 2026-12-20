@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -CaptureAt 600 -LoaderDebug
 # Nothing in the client folder is changed: the layer is enabled for this process only, through the
-# Vulkan loader's environment variables. The log is <out>\vklayer\northlight-vklayer.log.
+# Vulkan loader's environment variables. The log is <out>\vklayer\northlight.vulkan.log.
 # Effects come from northlight-quality.ini and the other shared settings files beside the client exe (Ctrl+Shift+F11 in game);
 # -Evidence also runs the effect families that are not accepted yet; -Evidence AoBloom (or 'AoBloom,Sky') runs only those.
 # This script sets diagnostics only.
@@ -22,7 +22,7 @@ param(
     [Parameter(Position = 0)][string]$EvidenceFamily = '1',   # with -Evidence: 1 (every family) or a list such as AoBloom,Sky
     [double]$Fov = 0,                # diagonal field of view in degrees (0: 92.2, from the captured projection)
     [double]$Near = 0,               # near plane in yards (0: 0.2)
-    [string]$Hide                    # draw classes to drop, e.g. 'liquid,particle' (debug.ini 'hide =' changes it live)
+    [string]$Hide                    # draw classes to drop, e.g. 'liquid,particle' (northlight.debug.ini 'hide =' changes it live)
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -31,7 +31,7 @@ if (-not $Client) { $Client = (python -c 'import northlight_paths as p; print(p.
 $exe = Join-Path $Client 'WowClient64.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "No WowClient64.exe in $Client" }
 $layerDir = Join-Path (python -c 'import northlight_paths as p; print(p.out())').Trim() 'vklayer'
-if (-not (Test-Path -LiteralPath (Join-Path $layerDir 'VkLayer_northlight.json'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $layerDir 'northlight.vulkan.manifest.json'))) {
     throw "No layer in $layerDir; run python scripts/build_vulkan_layer.py first."
 }
 
@@ -59,4 +59,4 @@ if ($LoaderDebug) {
 }
 $process = Start-Process @start
 Write-Host "Started WowClient64.exe -vulkan (pid $($process.Id)) with VK_LAYER_NORTHLIGHT."
-Write-Host "Log: $(Join-Path $layerDir 'northlight-vklayer.log')"
+Write-Host "Log: $(Join-Path $layerDir 'northlight.vulkan.log')"

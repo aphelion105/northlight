@@ -29,9 +29,9 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
 
     profile_runtime = out / 'wmo-profile-layer'
     profile_runtime.mkdir(exist_ok=True)
-    for binary in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+    for binary in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
         copyfile(runtime / binary, profile_runtime / binary)
-    (profile_runtime / 'debug.ini').write_text('live = 0\n', encoding='ascii')
+    (profile_runtime / 'northlight.debug.ini').write_text('live = 0\n', encoding='ascii')
     settings_root = out / 'wmo-settings-root'
     settings_root.mkdir(exist_ok=True)
 
@@ -58,7 +58,7 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
             env['NORTHLIGHT_TEST_WMO_BLEND'] = '1'
         run = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode == 0, (name, run.stdout, run.stderr)
-        log = (active_runtime / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
+        log = (active_runtime / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')
         (out / (name + '.log')).write_text(log, encoding='utf-8')
         assert 'LAYER VK_LAYER_NORTHLIGHT loaded' in log, log[:400]
         expect_active = not blended and original and (profile if enabled is None else enabled)

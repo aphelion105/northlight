@@ -283,12 +283,12 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
                 src_aux = directory.parent / aux
                 if src_aux.is_file():
                     copy2(src_aux, slot_dir / aux)
-        log_path = slot_dir / 'northlight-vklayer.log'
+        log_path = slot_dir / 'northlight.vulkan.log'
         env['NORTHLIGHT_TEST_LOG_PATH'] = str(log_path)
     else:
         slot_dir = None
         root = Path(settings_root) if settings_root else directory.parent
-        log_path = directory / 'northlight-vklayer.log'
+        log_path = directory / 'northlight.vulkan.log'
     root.mkdir(parents=True, exist_ok=True)
     env['NORTHLIGHT_TEST_SETTINGS_ROOT'] = str(root)
     settings.setdefault('bloom', 0)
@@ -450,7 +450,7 @@ assert all(a[3] == b[3] for row, control in zip(spell_fogged, spell_clear) for a
 profile_root = out / 'shared-quality'
 profile_layer = profile_root / 'northlight'
 profile_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, profile_layer / name)
 pixels, log = run(3, directory=profile_layer, settings_root=profile_root, quality={'Effects': 0})
 assert 'QUALITY shared profile preset=Quality' in log and 'VULKAN world effects disabled' in log, log[-1200:]
@@ -481,19 +481,19 @@ assert (fresh_root / 'northlight-renderer.ini').is_file()
 assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
-# An old debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.
+# An old northlight.debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.
 old_root = out / 'old-ao-ini'
 if old_root.exists():
     shutil.rmtree(old_root)
 old_layer = old_root / 'northlight'
 old_layer.mkdir(parents=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, old_layer / name)
-(old_layer / 'debug.ini').write_text('aomethod = 3\nstaticshadows = 125\n', encoding='ascii')
+(old_layer / 'northlight.debug.ini').write_text('aomethod = 3\nstaticshadows = 125\n', encoding='ascii')
 _, log = run(3, directory=old_layer, settings_root=old_root, write_quality=False)
 assert (old_root / 'northlight-quality.ini').is_file() and (old_root / 'northlight-renderer.ini').is_file(), log[-800:]
-assert 'debug.ini: ignored (not a diagnostic setting): aomethod' in log, log[-800:]
-assert 'debug.ini: ignored (not a diagnostic setting): staticshadows' in log, log[-800:]
+assert 'northlight.debug.ini: ignored (not a diagnostic setting): aomethod' in log, log[-800:]
+assert 'northlight.debug.ini: ignored (not a diagnostic setting): staticshadows' in log, log[-800:]
 assert re.search(r'CONTACTAO settings:.* aomethod=(?!3\b)\d', log) and 'STATICSUN active' not in log, log[-1600:]
 
 
@@ -785,7 +785,7 @@ print('Stock water without a Tideglass surface receives the world volume')
 # Use the same render pass for magma, ordinary water and blended effects.
 magma_layer = out/'tideglass-magma'/'layer'
 magma_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir/name, magma_layer/name)
 (magma_layer.parent/'water.ini').write_text(
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n', encoding='ascii')
@@ -916,7 +916,7 @@ assert fallback == stock and 'TIDEGLASS surface active' not in log
 
 rain_layer = out / 'tideglass-rain' / 'layer'
 rain_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, rain_layer / name)
 
 
@@ -964,7 +964,7 @@ print(f'Tideglass screen reflection: {len(green_hits)} visible scenery hit pixel
 # the stock layer. Two pools share the verified ordinary-water snapshot.
 plane_layer = out / 'tideglass-receiver' / 'layer'
 plane_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, plane_layer / name)
 (plane_layer.parent / 'water.ini').write_text(
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n', encoding='ascii')
@@ -1126,7 +1126,7 @@ check_spell_fog_gpu(out, shaders, fog_frame, W, H)
 # Use the Native shader and parser with authored, distinct map and ADT grades.
 appearance_layer = out / 'regional-appearance' / 'northlight'
 appearance_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, appearance_layer / name)
 
 
@@ -1534,7 +1534,7 @@ image = client / 'frame.bgra'
 result = subprocess.run([str(client / exe.name), str(image)], env=env, capture_output=True, text=True, timeout=60)
 print(f'stub: {result.stdout.strip()} {result.stderr.strip()}')
 assert result.returncode == 0, f'stub run exited {result.returncode}'
-log = (client / 'northlight' / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
+log = (client / 'northlight' / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')
 assert 'LAYER VK_LAYER_NORTHLIGHT loaded into' in log and 'marker=3' in log, log[:400]
 assert 'CONTACTAO first injection after world pass' in log, log[-600:]
 data = image.read_bytes()
@@ -2214,7 +2214,7 @@ print(f'equipment lights: {eq_lit} receiver pixels lit by one light bank with Fo
 # The nearer blue source lights the receiver. Only the red lamp initially casts a shadow.
 point_shadow_layer = out / 'catalogue-shadow/northlight'
 point_shadow_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, point_shadow_layer / name)
 point_shadow_cache = write_world_geometry([(26, -13.2, -5.2), (26, -10.8, -5.2), (26, -10.8, -2.8), (26, -13.2, -2.8)],
                                           [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=point_shadow_layer.parent / 'world-cache')
@@ -2354,7 +2354,7 @@ dyn_options = dict(directory=fixture_dir, haze_scene='static-sun-actor', ao_stre
 # on every region reload and probe GI retries every 3 seconds (75 frames 50 ms apart cover more than one retry).
 no_cache_layer = out / 'no-cache/northlight'
 no_cache_layer.mkdir(parents=True, exist_ok=True)
-for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir / name, no_cache_layer / name)
 ((_, dyn_off_log), (_, dyn_on_log), (_, no_cache_log)) = run_parallel([
     (3, dict(probe_gi=1, gi_dynamic_probes=0, **dyn_options)),

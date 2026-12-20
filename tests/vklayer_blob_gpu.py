@@ -27,7 +27,7 @@ def check_blob_decal(out, exe, runtime):
                                           'name MapObjDiffuse_T1:0\n', encoding='ascii')
     settings_root = out / 'blob-settings-root'
     settings_root.mkdir(exist_ok=True)
-    log_path = Path(runtime) / 'northlight-vklayer.log'
+    log_path = Path(runtime) / 'northlight.vulkan.log'
 
     def render(name, blob_shadows, strength, *, terrain_shadow=False, family=True, path='record'):
         image = out / f'blob-{path}-{name}.bgra'

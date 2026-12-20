@@ -39,7 +39,7 @@ console.
 ## Settings
 
 The layer takes its feature settings from the same files as the x64 D3D9
-proxy, through the same settings service, and no longer from `debug.ini` or
+proxy, through the same settings service, and no longer from `northlight.debug.ini` or
 `NORTHLIGHT_VKLAYER_*` variables.
 
 - **Shared files.** `northlight-quality.ini`, `northlight-renderer.ini`,
@@ -106,9 +106,9 @@ proxy, through the same settings service, and no longer from `debug.ini` or
   Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
   frame from a GPU-bound one and has no reflection-source cut, so the tracker
   lists this key as Approximated.
-- **Diagnostics.** `northlight/debug.ini` keeps only `near`, `far`, `fov`,
+- **Diagnostics.** `northlight/northlight.debug.ini` keeps only `near`, `far`, `fov`,
   `depthmax`, `live`, `debug`, `masks`, `hide`, `equipmentfogtrace` and
-  `tideglassmagmabracket`. Any other key is logged once as `debug.ini: ignored (not
+  `tideglassmagmabracket`. Any other key is logged once as `northlight.debug.ini: ignored (not
   a diagnostic setting): <key>`; old effect values are not migrated. The
   old keys `fogterrain`, `fognoise`, `hazeedge`, `hazesolar`, `aoactor` and
   `staticshadowfar` no longer exist as player settings: they are constants or
@@ -149,7 +149,7 @@ Working:
   High (0), Medium (1) or Low (2). High HBAO+ and GTAO can correct silhouettes
   for skinned models with matching scene depth. Compatible stock shaders
   also identify skinned instances inside indirect draw batches. Actor
-  correction runs only where D3D9 applies it; `debug = 9` in `debug.ini` inspects it.
+  correction runs only where D3D9 applies it; `debug = 9` in `northlight.debug.ini` inspects it.
 - **Matched AO.** AO and bloom match D3D9 and are always on (the family is
   accepted; `Effects` still gates them). On a full SDR frame with a sampleable
   world colour, the layer's kernels, blur (AOBlur) and Composite are compiled from
@@ -354,7 +354,7 @@ Working:
   one graphics queue family. Multiple graphics queues share the patterns when
   timeline semaphores are enabled. The magma shader preserves water, transparent
   coverage and destination alpha. The layer also uses the Native screen-space glow on nearby opaque surfaces with a mipmapped
-  quarter-resolution halo. The `tideglassmagmabracket = 1` startup option in `debug.ini` tests
+  quarter-resolution halo. The `tideglassmagmabracket = 1` startup option in `northlight.debug.ini` tests
   ownership using depth captured immediately before and after the stock magma
   draws. It is limited to a contiguous verified magma block in a compatible
   mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
@@ -423,7 +423,7 @@ Working:
 
 The [Vulkan parity tracker](x64-vulkan-parity.md) records remaining effects
 and gameplay coverage. Players set effects in `northlight-quality.ini`, `northlight-renderer.ini` and
-`water.ini`, or in game with Ctrl+Shift+F11. `northlight\debug.ini` holds
+`water.ini`, or in game with Ctrl+Shift+F11. `northlight\northlight.debug.ini` holds
 diagnostics only (see "Settings").
 
 ## Crowds and texture uploads
@@ -460,7 +460,7 @@ before you relaunch the client.
   `vklayer_logic.h`. It checks that the projection test accepts the client's
   matrix and rejects other matrices: column-major, OpenGL-style, reversed Z
   and skewed. It also checks the fallback projection against the client's
-  values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every diagnostic `debug.ini` key and
+  values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every diagnostic `northlight.debug.ini` key and
   clamp, and contact AO's `Regs` rows.
 - `test_vklayer_gpu.py` (`requires=vulkan`) builds the layer and
   `tests/vklayer_gpu.cpp`. It makes a Vulkan device through the system loader
@@ -510,11 +510,11 @@ before you relaunch the client.
 - `test_vklayer_loader.py` builds the stub and `tests/version_stub_check.cpp`,
   which imports `VERSION.dll` and compares the stub's answers with the system
   DLL's. It checks that the stub exports every system export, sets the loader
-  settings only when `northlight\VkLayer_northlight.json` is beside it, extends
+  settings only when `northlight\northlight.vulkan.manifest.json` is beside it, extends
   existing settings without repeating them, and does nothing with
   `NORTHLIGHT_DISABLE=1`. It also installs into and removes from a stand-in
   client folder: a foreign `version.dll` is never replaced or removed, and an
-  update keeps the player's `debug.ini`.
+  update keeps the player's `northlight.debug.ini`.
 - `test_vklayer_settings_fields.py` builds `tests/vklayer_settings_fields.cpp`
   against `layer_settings_fields.h` and checks which keys the panel hides,
   greys or enables.
@@ -522,7 +522,7 @@ before you relaunch the client.
   and checks that `docs/x64-vulkan-parity.md` has a row, with a known family and
   status, for every D3D9 settings key the layer follows, each layer extra and
   each keyless family.
-- `test_vklayer_switches.py` checks that the `debug.ini` keys and
+- `test_vklayer_switches.py` checks that the `northlight.debug.ini` keys and
   `NORTHLIGHT_VKLAYER_*` names in the layer's sources stay inside the
   diagnostic allow-list.
 
@@ -536,9 +536,9 @@ injected pass in `vklayer_gpu.cpp`'s scene.
 | `-DepthView` | Mode 2: the world depth in a quarter-size inset |
 | `-ContactAO` | Mode 3: contact AO |
 | `-WorldGrid` | Mode 4: world-space grid lines from the depth and the camera read from memory (the G1 check) |
-| `-AoDebug`, `-Fov`, `-Near` | Starting diagnostic settings (`debug.ini` overrides them live) |
+| `-AoDebug`, `-Fov`, `-Near` | Starting diagnostic settings (`northlight.debug.ini` overrides them live) |
 | `-Evidence` | Set `NORTHLIGHT_VKLAYER_EVIDENCE=1` so gated effect families run |
-| `-Hide <classes>` | Drop these draw classes, for example `liquid,particle` (`debug.ini` `hide =` changes it live) |
+| `-Hide <classes>` | Drop these draw classes, for example `liquid,particle` (`northlight.debug.ini` `hide =` changes it live) |
 | `-CaptureAt <n>` | Capture at present number *n* |
 | `-LoaderDebug` | Write the Vulkan loader's log to `out/vklayer/loader.log` |
 | `-Shaders <dir>` | Set `GX_VULKAN_SHADERS` |
@@ -635,8 +635,8 @@ When using the repository script with an extracted player ZIP, point
 | File | Role |
 | --- | --- |
 | `version.dll` | Loader stub, `src/vklayer/version_stub.cpp` |
-| `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
-| `northlight/debug.ini` | Diagnostic settings only, with comments; the layer re-reads them while the game runs. Effects are set in the shared ini files |
+| `northlight/northlight.vulkan.dll`, `northlight.vulkan.manifest.json` | The layer and its loader manifest |
+| `northlight/northlight.debug.ini` | Diagnostic settings only, with comments; the layer re-reads them while the game runs. Effects are set in the shared ini files |
 | `northlight/miniz-license.txt` | License for the bundled liquid archive decompressor |
 | `vklayer-package.zip` | Player ZIP with Install.cmd, the runtime payload and embedded Python |
 
@@ -655,7 +655,7 @@ first call loads the system DLL by its full path (not in `DllMain`, which runs
 under the loader lock), and every call jumps to the real function, so any
 signature passes through. `NorthlightLoaderVersion` marks the stub: install
 and uninstall refuse to replace or remove a `version.dll` without it. Install
-keeps an existing `northlight\debug.ini`; uninstall keeps it too, along with the
+keeps an existing `northlight\northlight.debug.ini`; uninstall keeps it too, along with the
 `northlight` folder. The package does not ship the shared ini files; the layer
 creates them on first start (see "Settings").
 
@@ -676,8 +676,8 @@ files beside the DLL, in `out/vklayer/`:
 
 | File | Effect |
 | --- | --- |
-| `northlight-vklayer.log` | The layer's log, rewritten at each start |
-| `debug.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `hide` (class names, comma-separated; `none` shows everything), `equipmentfogtrace` and `tideglassmagmabracket`. It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
+| `northlight.vulkan.log` | The layer's log, rewritten at each start |
+| `northlight.debug.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `hide` (class names, comma-separated; `none` shows everything), `equipmentfogtrace` and `tideglassmagmabracket`. It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-worldfog.bmp` (after world fog) `shot-fogs.bmp` (after haze, regional fog, clouds and lamp fog), `shot-sky.bmp`, `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after sky clouds, solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
@@ -687,7 +687,7 @@ filtered AO texels, 5 raw AO texels, 6 the masks (red: effect coverage, green:
 additive light, blue: water), 7 the fog share `1 - T` (black: no fog, white:
 fully fogged).
 
-`debug.ini` keeps values that a later write omits, so write every key you depend
+`northlight.debug.ini` keeps values that a later write omits, so write every key you depend
 on. For example, after `debug=3`, write `debug=0` again. Writing the
 file at the moment the layer reads it can fail with "stream was not readable";
 retry the write.
@@ -695,7 +695,7 @@ retry the write.
 **Do not use desktop screen capture.** `CopyFromScreen` and `PrintWindow` of
 the client returned the same stale frame for minutes. Use `shot.request`. To
 view a snapshot, convert `shot.bmp` to PNG with System.Drawing: a
-half-size PNG is enough. A script that writes `debug.ini`, requests a shot and
+half-size PNG is enough. A script that writes `northlight.debug.ini`, requests a shot and
 converts it is about 15 lines of PowerShell.
 
 ## Code map
@@ -719,7 +719,7 @@ converts it is about 15 lines of PowerShell.
 | mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
 | effect host | `effect_host.inl`, included after the marker pass: `hostOpen`, `hostTarget`, `hostDraw`, `hostSceneCopy`, `hostDepthBarrier`, the timer and `hostForget` (see "Effect host") |
 | freeing per-target objects | `DestroyImageView` and `DestroyImage` (which call `hostForget`) and `DestroyFramebuffer` (which drops tracked framebuffers and learned world-pass pairs) |
-| contact AO | Mode 3: settings (`debug.ini` lines, the fallback projection and `aoRows` are in `vklayer_logic.h`), `contactAoPass`, `recordShot` and `dumpShot` |
+| contact AO | Mode 3: settings (`northlight.debug.ini` lines, the fallback projection and `aoRows` are in `vklayer_logic.h`), `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
 | proc lookup | `CreateWin32SurfaceKHR`, `DestroySurfaceKHR`, `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
@@ -1262,7 +1262,7 @@ family that gets no class.
   (`protectedCelestialPixel`, discard), whose raw depth is below 1 - 2^-24
   (strict sky depth, returns 0), or, over sky layers, whose layer alpha
   (transmission) is 0. Dead ends that cost a day in December 2026:
-  - `masks=0` in `debug.ini` does not isolate the masks: it turns every outdoor
+  - `masks=0` in `northlight.debug.ini` does not isolate the masks: it turns every outdoor
     sky effect off, the celestial bodies included.
   - The `SKYLAYERS vis` readback averages taps in the sky-layer target only. It
     read 1.0 while the moon drew nothing.

@@ -20,7 +20,7 @@ How the fields are found (x86-64 byte patterns; the script never disassembles ge
   precipitation Weather::GetType, the world update's call, the sky's weather intensity, the storm remap, the clock store
   sky           the six cloud colour reads of the cloud bump map setup, the default cloud density and weather intensity reads
 Each proof is {rva,size,hash}, hash being FNV-1a 64 of the code bytes, as NorthlightX64World::verifyCode computes it. Run the
-result through the layer (STATICSUN native owned=... in northlight-vklayer.log) before trusting it.
+result through the layer (STATICSUN native owned=... in northlight.vulkan.log) before trusting it.
 """
 import argparse
 import bisect

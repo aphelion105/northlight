@@ -1242,7 +1242,7 @@ int main(int argc,char** argv){
     if(std::getenv("NORTHLIGHT_TEST_OVERLAY_DRAW")){
         // The layer draws a clipped settings-panel quad list onto its own offscreen image (settings_overlay.inl).
         using Selftest=int(*)(VkDevice,VkQueue,uint32_t,uint32_t*,uint32_t*,uint32_t*);
-        const auto selftest=reinterpret_cast<Selftest>(GetProcAddress(GetModuleHandleA("VkLayer_northlight.dll"),"nlvk_overlay_selftest"));
+        const auto selftest=reinterpret_cast<Selftest>(GetProcAddress(GetModuleHandleA("northlight.vulkan.dll"),"nlvk_overlay_selftest"));
         if(!selftest)FAIL("the layer exports no nlvk_overlay_selftest");
         VkQueue overlayQueue;vkGetDeviceQueue(device,family,0,&overlayQueue);
         uint32_t covered=0,uncovered=0,clippedOut=0;
