@@ -6,6 +6,43 @@ The [December 19 update](https://github.com/aphelion105/northlight/releases/tag/
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
+### Changes on main after the December 19 packages (2026-12-20)
+
+The seven **0.4.1 packages** still use the December 19 build at [6bdb5e0c](https://github.com/aphelion105/northlight/commit/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49). The December 20 changes are available only in the [main branch](https://github.com/aphelion105/northlight/tree/main).
+
+* **Busy scenes on the original Windows client.** [PR #114](https://github.com/aphelion105/northlight/pull/114) adds an optional `accelerated` mode for build 12340. It reduces work on animated models, particles and shader constants. DXVK can also reuse compatible opaque model state. In **Renderer & HDR > Renderer > Client engine optimizations**, choose a mode, save and restart the client. The default is `standard`. See the [three modes](development.md#windows-x86-client-engine-modes) for details.
+* **Shared renderer work.** Geometry preparation can build large spatial trees in parallel. Shared [CPU helpers](cpu-simd.md) select supported instructions at runtime. The affected operations depend on the renderer. The x64 clients retain their own model and animation paths.
+* **Lighting and capture.** D3D9, D3D11 and both Vulkan paths share lamp shadow ownership checks. D3D9 and the Vulkan layer check available memory before large readbacks. The [stress route](stress-route.md) now includes the empty Stormwind throne room between crowded stops and checks whether global illumination (GI) and directional shadows return after transitions.
+* **Stock x64 client.** The [client catalog](https://github.com/aphelion105/northlight/commit/07a4d36d4eb5fa43b9e737bd03ae5da72f22ce22) adds support for build `v0.9.1-fd0cb299`. The Vulkan layer also updates regional, spell and lamp fog.
+
+#### Dalaran with 128 equipped NPCs
+
+The test used a fixed camera and identical character rosters at 3840 × 2160 on an RTX 4090, with Quality selected, MSAA 1× and effects enabled. The test compares [previous main](https://github.com/aphelion105/northlight/commit/07a4d36d4eb5fa43b9e737bd03ae5da72f22ce22) with [the merge](https://github.com/aphelion105/northlight/commit/fe700570e65ccff3b15b57711c5af915a79aa296). Each sample covers ten seconds of CPU intervals between Present calls. FPS is the reciprocal of the average frame time across runs for that version. A negative change in milliseconds means shorter frames.
+
+| Rendering path | Previous runs | New runs | Previous FPS | New FPS | FPS change | Frame time change (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| D3D9 x86 with DXVK 3.2 (accelerated) | 2 | 2 | 45.92 | 56.81 | +23.7% | -4.177 |
+| D3D9 x86 with DXVK 3.2 (standard) | 2 | 2 | 45.92 | 47.58 | +3.6% | -0.760 |
+| System D3D9 x86 (accelerated) | 2 | 2 | 67.25 | 69.70 | +3.6% | -0.523 |
+| D3D9 x64 with DXVK 3.2 | 2 | 2 | 45.72 | 47.85 | +4.7% | -0.975 |
+| System D3D9 x64 | 2 | 2 | 43.29 | 44.01 | +1.7% | -0.379 |
+| D3D11 x64 | 2 | 2 | 11.07 | 11.04 | -0.3% | +0.273 |
+| Vulkan layer x64 | 2 | 2 | 28.87 | 28.87 | 0.0% | +0.005 |
+| Linked D3D9Ex | 2 | 2 | 40.66 | 41.16 | +1.2% | -0.299 |
+| Native Vulkan | 2 | 2 | 56.97 | 55.84 | -2.0% | +0.353 |
+
+Compare each row with its own control. Both x86 DXVK rows share the same control. System D3D9 used an offscreen device. The two linked clients used original enGB archives. The benchmark checked the camera, graphics and roster hashes for each pair. Each backend ran twice per build, with the order reversed for the second pair. Two extra x86 DXVK runs used standard mode on the new build. Small differences can fall within run-to-run variation.
+
+All 34 runs passed the scene and settings checks. Both GI and directional shadows were active in all 3,847 sampled world frames on D3D11 and the two Vulkan paths. D3D9 reported both effects at all 70 checks taken from complete 120-frame windows. These periodic checks cannot rule out a brief gap between samples.
+
+The biggest measured gain was on x86 DXVK with acceleration enabled. D3D11 remained near 11 FPS. The Vulkan layer averaged 28.87 FPS on both builds, with frames over 100 ms in each. Native Vulkan was slower in both pairs, by 0.35 ms per frame on average. Its median frame time rose by about 0.10 ms in each pair. The timings alone do not identify the cause.
+
+#### Two-lap stress route
+
+An earlier x86 DXVK 3.2 test compared two engine modes on the same development build before the x64 and Vulkan updates were integrated. The timed gameplay windows averaged 122.70 FPS in standard mode and 132.42 FPS in accelerated mode. The 95th percentile frame time fell from 15.70 to 13.45 ms. GI and directional shadows recovered at all 21 visits. These figures exclude loading and travel. The route has ten stops with 128 NPCs and one empty throne room per lap. It does not measure a stationary crowd of 512 NPCs.
+
+**Known limitation.** On 32-bit system D3D9, one stress lap completed, but a second visit to Icecrown failed while allocating a texture. Water and lens effects can pause under memory pressure. The DXVK result applies only to that backend.
+
 ### Ambient occlusion, indoor lighting and soft shadows (2026-12-19)
 
 * **Ambient occlusion.** SSAO groups depth reads by angle and skips samples outside the screen. HDAO, HBAO+, GTAO and ASSAO avoid repeated depth calculations and handle rejected samples consistently. You can keep your current AO method and preset. [SSAO](https://github.com/aphelion105/northlight/pull/110) · [Other AO methods](https://github.com/aphelion105/northlight/pull/111)

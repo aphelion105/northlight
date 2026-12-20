@@ -2,6 +2,8 @@
 
 The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
 
+This comparison covers the December 19 packages at [6bdb5e0c](https://github.com/aphelion105/northlight/commit/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49). The [December 20 source changes](../changelog.md#changes-on-main-after-the-december-19-packages-2026-12-20), including [PR #114](https://github.com/aphelion105/northlight/pull/114), fall outside the package comparison.
+
 ## December 19 highlights
 
 * **Ambient occlusion and indoor lighting.** The five AO methods avoid redundant depth work. Lamps outside the view cost less to process, and the renderer reuses samples when combining indoor lighting with fog. Directional shadows keep the same filter radius and resolution. [Lighting and shadow changes](../changelog.md#ambient-occlusion-indoor-lighting-and-soft-shadows-2026-12-19)

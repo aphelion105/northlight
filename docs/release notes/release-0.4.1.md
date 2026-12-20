@@ -6,6 +6,16 @@
 
 **Already running 0.4.1?** [Download the new package](#choose-your-download), close WoW and run the installer. If you already completed the December 18 cache rebuild and your game files are unchanged, the installer can reuse it. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for your selected dungeons and raids. Leave the existing cache in place. If interrupted, run the same installer again to resume.
 
+### December 20 source update
+
+The seven **0.4.1 packages** still use the December 19 build at [6bdb5e0c](https://github.com/aphelion105/northlight/commit/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49). The December 20 changes are available only in the [main branch](https://github.com/aphelion105/northlight/tree/main).
+
+[PR #114](https://github.com/aphelion105/northlight/pull/114) adds optional [engine acceleration](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes) for the original 32-bit Windows client. Shared renderer changes cover geometry preparation, [CPU dispatch](https://github.com/aphelion105/northlight/blob/main/docs/cpu-simd.md) and lamp shadows. The [Stormwind throne room stop](https://github.com/aphelion105/northlight/blob/main/docs/stress-route.md#stormwind-keep) provides an empty-room reference between crowded scenes.
+
+In Dalaran with 128 equipped NPCs at 4K Quality, the original client with DXVK 3.2 averaged **45.92 FPS** on the previous main build. The new build averaged **47.58 FPS** in standard mode and **56.81 FPS** in accelerated mode. On x64 D3D9 with DXVK, the average changed from **45.72 to 47.85 FPS**. Each result uses two ten-second samples on one RTX 4090. The Vulkan layer was unchanged. D3D11 averaged 0.3% lower and Native Vulkan averaged 2.0% lower.
+
+**Known issue on main.** The 32-bit client on system D3D9 still failed to allocate a texture on its second visit to Icecrown. [Measurements and limitations](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#changes-on-main-after-the-december-19-packages-2026-12-20)
+
 ### What changes on December 19
 
 * **Ambient occlusion.** All five methods do less work when sampling depth. Keep your preferred SSAO, HDAO, HBAO+, GTAO or ASSAO settings.
