@@ -1,5 +1,6 @@
 // The layer composites after liquids. Only the exact visible surface has
-// usable world depth. The fallback binding repeats the binary mask (wet=1).
+// usable world depth. Without a Tideglass surface the fallback binding is the world depth itself, which a
+// marked liquid wrote.
 layout(set = 0, binding = 2) uniform sampler2D confirmedSurface;
 
 // The share of the world fog an effect leaves on its pixel. The effect mask holds alpha coverage in a and

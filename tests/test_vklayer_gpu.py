@@ -770,6 +770,18 @@ assert volume_water[165][242][:3]!=wet[:3] and volume_water[165][242][3]==wet[3]
 assert volume_water[139][270][:3]!=pixels[139][270][:3] and volume_water[139][270][3]==pixels[139][270][3], (volume_water[139][270], pixels[139][270], log[-1500:])
 print('Distant water reaches native fog colour and receives the world volume, fading under partly covering overlays')
 
+# Stock water (no Tideglass surface) writes its own depth. The world volume must fog it like any other
+# surface at that depth instead of leaving it bright against the fogged scene behind.
+stock_options = dict(water_options, tideglass_surface=0)
+stock_clear, _ = run(3, **stock_options)
+stock_fogged, log = run(3, worldfog=1, **stock_options)
+assert 'WORLDFOG active' in log, log[-1200:]
+assert stock_fogged[165][242][:3] != stock_clear[165][242][:3] and stock_fogged[165][242][3] == stock_clear[165][242][3], (
+    'stock water stayed unfogged', stock_clear[165][242], stock_fogged[165][242])
+for x, y in ((221, 130), (204, 148)):
+    assert stock_fogged[y][x][3] == stock_clear[y][x][3], (x, y)
+print('Stock water without a Tideglass surface receives the world volume')
+
 # Use the same render pass for magma, ordinary water and blended effects.
 magma_layer = out/'tideglass-magma'/'layer'
 magma_layer.mkdir(parents=True, exist_ok=True)
@@ -1024,8 +1036,9 @@ assert rolled[H // 2][W - 15][2] > rolled[H // 2][15][2] + 35, 'the haze band di
 for missing in ('no-camera', 'no-sky', 'stale-rows'):
     assert haze_frame(missing) == base, f'haze used invalid frame inputs: {missing}'
 masked, clear = haze_frame(quads=True), haze_frame(strength=0, quads=True)
-for x in (W // 8, 7 * W // 8):
-    assert masked[H - 10][x] == clear[H - 10][x], 'haze tinted a transparent effect or liquid'
+assert masked[H - 10][W // 8] == clear[H - 10][W // 8], 'haze tinted a transparent effect'
+# Liquid writes its own depth, so it is hazed like the world behind it (it used to stay bright through the haze).
+assert masked[H - 10][7 * W // 8][:3] != clear[H - 10][7 * W // 8][:3] and masked[H - 10][7 * W // 8][3] == clear[H - 10][7 * W // 8][3], 'haze skipped liquid'
 assert masked[SKY_ROWS - 2][W // 2] == hazed[SKY_ROWS - 2][W // 2]
 assert masked[SKY_ROWS - 2][W // 2] != clear[SKY_ROWS - 2][W // 2], 'haze did not execute alongside the masks'
 assert haze_frame(quads=True, masks=0) == clear, 'haze ran without mask evidence'
@@ -1208,8 +1221,9 @@ assert fogged[H // 2][BOX[0]] == unfogged[H // 2][BOX[0]], 'volume crossed a for
 assert all(p[3] == b[3] == 96 for row, src in zip(fogged, unfogged) for p, b in zip(row, src)), 'volume changed world alpha'
 masked_fog, _ = fog_frame(quads=True)
 masked_clear, _ = fog_frame(enabled=0, quads=True)
-for x in (W // 8, 7 * W // 8):
-    assert masked_fog[H - 10][x] == masked_clear[H - 10][x], 'volume tinted water or transparent effects'
+assert masked_fog[H - 10][W // 8] == masked_clear[H - 10][W // 8], 'volume tinted transparent effects'
+assert masked_fog[H - 10][7 * W // 8][:3] != masked_clear[H - 10][7 * W // 8][:3], 'volume skipped liquid'
+assert masked_fog[H - 10][7 * W // 8][3] == masked_clear[H - 10][7 * W // 8][3], 'volume changed liquid alpha'
 assert masked_fog[5][W // 2] != masked_clear[5][W // 2], 'volume did not render alongside the masks'
 # A partly covered effect pixel keeps the fog of the share it does not cover (the soft edge of a glow sprite),
 # less than uncovered ground gets and none where the effect is opaque.
@@ -1218,7 +1232,7 @@ soft_fog, _ = fog_frame(quads=True, **soft)
 soft_clear, _ = fog_frame(enabled=0, quads=True, **soft)
 fog_shift = lambda fog, clear, x: sum(abs(a - b) for a, b in zip(fog[H - 10][x][:3], clear[H - 10][x][:3]))
 assert 0 < fog_shift(soft_fog, soft_clear, W // 8) < fog_shift(fogged, unfogged, W // 8), ('a partly covered effect pixel got no fog or all of it', fog_shift(soft_fog, soft_clear, W // 8), fog_shift(fogged, unfogged, W // 8), soft_fog[H - 10][W // 8], soft_clear[H - 10][W // 8], fogged[H - 10][W // 8], unfogged[H - 10][W // 8])
-assert soft_fog[H - 10][7 * W // 8] == soft_clear[H - 10][7 * W // 8], 'the water side changed'
+assert soft_fog[H - 10][7 * W // 8] == masked_fog[H - 10][7 * W // 8], 'the effect alpha changed the water side'
 for unavailable in ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows'):
     assert fog_frame(unavailable)[0] == unfogged, f'volume used invalid frame inputs: {unavailable}'
 assert fog_frame(quads=True, masks=0)[0] == masked_clear, 'volume ran without mask evidence'
@@ -2145,7 +2159,9 @@ assert glow == clear and 'CATALOGUEFOG active' not in log, 'lamp scattering used
 clear, _ = run(3, quads=True, catalogue_fog=0, **fog_options)
 glow, log = run(3, quads=True, catalogue_fog=1, **fog_options)
 assert 'CATALOGUEFOG active' in log, log[-2400:]
-assert glow[SKY_ROWS:] == clear[SKY_ROWS:], 'lamp scattering covered protected water or transparent effects'
+# The transparent effect (left) keeps its own colour; liquid (right) writes depth, so the scattering reaches it.
+assert all(g[:W//2] == c[:W//2] for g, c in zip(glow[SKY_ROWS:], clear[SKY_ROWS:])), 'lamp scattering covered transparent effects'
+assert all(a[3] == b[3] for g, c in zip(glow, clear) for a, b in zip(g, c)), 'lamp scattering changed world alpha'
 
 # Exercise the exact secondary, register storage and world-pass ownership path
 # with one synthetic source and the shared Native lamp scattering shaders.

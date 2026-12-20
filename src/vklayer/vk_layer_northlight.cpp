@@ -1576,12 +1576,14 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "point_shadow_cubes.inl"
 #include "world_composite.inl"
 // Only a liquid that won the depth test can receive atmosphere at world depth.
-// Without a verified surface the binary water mask still protects all liquids.
+// A liquid marked in the water mask passed the depth test against the finished world depth, and liquid pipelines
+// write depth, so without a verified Tideglass surface the world depth itself is the liquid's surface.
 struct FogReceivers {
     const HostTarget& water;
+    VkImageView depth=VK_NULL_HANDLE;
     const HostTarget* surface=nullptr;
     void bind(HostPass& pass)const{
-        pass.textures[2]={surface?surface->view:water.view};
+        pass.textures[2]=surface?HostTexture{surface->view}:HostTexture{depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         pass.textures[3]={water.view};
     }
 };
@@ -3848,7 +3850,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.masks&&state.serial%3600==1)
         logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u name=%u noVariant=%u variants=%u skipped=%u",
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
-    FogReceivers receivers{*water};
+    FogReceivers receivers{*water,f->depth};
     if(liquidSurface){
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
