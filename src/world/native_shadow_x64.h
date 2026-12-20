@@ -2,51 +2,14 @@
 #include "../core/native_shadow_control.h"
 #include "world_context_x64_image.h"
 #include <cstdint>
-#include "native_shadow_builds.h"
 
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-#include <bcrypt.h>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <string>
-#include <vector>
+#include "client_builds_x64.h"
 #endif
 
 namespace NorthlightNativeShadowControl {
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
 struct X64ShadowFields {std::uintptr_t quality=0,dirty=0,cvar=0;};
-// SHA-256 of the running client's file, as lower-case hex. bcrypt.dll is loaded on demand so no module needs to link it.
-inline bool clientSha256(std::string& hex){
-    wchar_t exe[MAX_PATH*2]={};
-    const DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
-    if(!n||n>=MAX_PATH*2)return false;
-    std::ifstream in(std::filesystem::path(exe),std::ios::binary);if(!in)return false;
-    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
-    const HMODULE bcrypt=LoadLibraryW(L"bcrypt.dll");if(!bcrypt)return false;
-    using Hash=NTSTATUS(WINAPI*)(BCRYPT_ALG_HANDLE,PUCHAR,ULONG,PUCHAR,ULONG,PUCHAR,ULONG);
-    const auto hash=reinterpret_cast<Hash>(GetProcAddress(bcrypt,"BCryptHash"));
-    unsigned char digest[32];
-    const bool ok=hash&&!bytes.empty()&&bytes.size()<=0xffffffffu&&
-        hash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),ULONG(bytes.size()),digest,sizeof digest)>=0;
-    FreeLibrary(bcrypt);
-    if(!ok)return false;
-    static const char digits[]="0123456789abcdef";hex.clear();
-    for(const auto b:digest){hex+=digits[b>>4];hex+=digits[b&15];}
-    return true;
-}
-// The entry for this client in northlight-client-builds.json beside the module holding this code, read once at start.
-inline bool listedBuild(BuildFields& out){
-    HMODULE self=nullptr;wchar_t path[MAX_PATH*2]={};
-    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCWSTR>(&listedBuild),&self))return false;
-    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH*2);
-    if(!n||n>=MAX_PATH*2)return false;
-    std::ifstream in(std::filesystem::path(path).parent_path()/"northlight-client-builds.json",std::ios::binary);if(!in)return false;
-    const std::string text((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
-    std::string sha;
-    return clientSha256(sha)&&findBuild(text,sha,out);
-}
 /// Returns the native x64 shadow fields for the running client build.
 /// 
 /// Resolves and caches the addresses of:
@@ -76,8 +39,8 @@ inline const X64ShadowFields& x64Fields(){
             return {base+rva.quality,base+rva.dirty, base+rva.cvar};
         };
         // A build listed in the JSON beside this module is identified by the SHA-256 of its executable.
-        if(BuildFields listed;listedBuild(listed)){
-            const auto fields=match(listed.proofs,{listed.quality,listed.dirty,listed.cvar});
+        if(const auto* listed=NorthlightClientBuilds::currentBuild()){
+            const auto fields=match(listed->shadow.proofs,{listed->shadow.quality,listed->shadow.dirty,listed->shadow.cvar});
             if(fields.quality)return fields;
         }
         return {};

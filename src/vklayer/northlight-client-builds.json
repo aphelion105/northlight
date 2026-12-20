@@ -1,131 +1,5 @@
 {
   "builds": {
-    "da1acf00a2960ceb40678d843c04c54b0db3f222fbe1e300b4a6e4397f200965": {
-      "note": "WowClient64.exe, PE timestamp 0x6b0dd6ba, image size 0x21a7000",
-      "quality": "0x1c0d764",
-      "dirty": "0x10ff8cc",
-      "cvar": "0x1e58110",
-      "proofs": [
-        {"rva": "0x87e4d8", "size": 72, "hash": "0x89bd7b744714a9e6"},
-        {"rva": "0x87d8b0", "size": 65, "hash": "0x16fc725dbcc61496"},
-        {"rva": "0x307bae", "size": 21, "hash": "0x997a5ad74cf21b1d"},
-        {"rva": "0x307c48", "size": 23, "hash": "0x92cd1ffaafc94b0b"},
-        {"rva": "0x307d4e", "size": 15, "hash": "0x7df0f2349ffbc5b5"},
-        {"rva": "0x307d99", "size": 23, "hash": "0x55ba0af536e67504"}
-      ]
-    },
-    "51fce663c50395078ae3f5369b15dcb55bbd908e5a0d8650fde93d280f2cf268": {
-      "note": "WowClient64.exe, PE timestamp 0x6b167243",
-      "quality": "0x1d2ab74",
-      "dirty": "0x11d67ec",
-      "cvar": "0x1f7a140",
-      "proofs": [
-        {"rva": "0x90edb8", "size": 72, "hash": "0xc825e9c2d21ed331"},
-        {"rva": "0x90e190", "size": 65, "hash": "0xeeed15f63f82121f"},
-        {"rva": "0x35e7d3", "size": 30, "hash": "0x1bdc748e8cd42a4b"},
-        {"rva": "0x35e878", "size": 23, "hash": "0xa05b4034bc773af8"},
-        {"rva": "0x35e986", "size": 14, "hash": "0x755dc932e8c286fb"},
-        {"rva": "0x35e9d1", "size": 15, "hash": "0x6b2d5c06e802f6f9"}
-      ]
-    },
-	"38ac28d534b3e59c7da8d0a804fd9512c3b9b4074ab01220684b32269fff760d": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b18452e, image size 0x2323000",
-	  "quality": "0x1d66004",
-	  "dirty": "0x120f7ec",
-	  "cvar": "0x1fb5510",
-	  "proofs": [
-		{"rva": "0x90ea68", "size": 72, "hash": "0x2d36de1e177d9058"},
-		{"rva": "0x90de40", "size": 65, "hash": "0x792bcbfa365d4127"},
-		{"rva": "0x36d62e", "size": 30, "hash": "0x8574daec819864be"},
-		{"rva": "0x36d6c8", "size": 23, "hash": "0x669ac8952b45f8de"},
-		{"rva": "0x36d7ee", "size": 14, "hash": "0xe75389e31cc0574c"},
-		{"rva": "0x36d839", "size": 15, "hash": "0xb8e93784428a056a"}
-	  ]
-	},
-	"8ec2bd420e062170acbd9b30d0940316ae17d1040ff10d356f6da5c830fafdcc": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b184e78, image size 0x2323000",
-	  "quality": "0x1d66004",
-	  "dirty": "0x120f7ec",
-	  "cvar": "0x1fb5510",
-	  "proofs": [
-		{"rva": "0x90ea68", "size": 72, "hash": "0x2d36de1e177d9058"},
-		{"rva": "0x90de40", "size": 65, "hash": "0x792bcbfa365d4127"},
-		{"rva": "0x36d62e", "size": 30, "hash": "0x8574daec819864be"},
-		{"rva": "0x36d6c8", "size": 23, "hash": "0x669ac8952b45f8de"},
-		{"rva": "0x36d7ee", "size": 14, "hash": "0xe75389e31cc0574c"},
-		{"rva": "0x36d839", "size": 15, "hash": "0xb8e93784428a056a"}
-	  ]
-	},
-	"1eb7b8db647af649d6965a72233644653661a280acb05e055a5da53e51375468": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b18ef5a, image size 0x2345000",
-	  "quality": "0x1d89dc4",
-	  "dirty": "0x12317fc",
-	  "cvar": "0x1fd93d0",
-	  "proofs": [
-		{"rva": "0x926928", "size": 72, "hash": "0x793fe9de3af123d0"},
-		{"rva": "0x925d00", "size": 65, "hash": "0xd7db7003aede9cbb"},
-		{"rva": "0x373d23", "size": 30, "hash": "0x49758b3dae38f639"},
-		{"rva": "0x373dc7", "size": 23, "hash": "0x7654a84090c78159"},
-		{"rva": "0x373eec", "size": 14, "hash": "0x73542ba1f2473be0"},
-		{"rva": "0x373f37", "size": 15, "hash": "0xb258219924b91c81"}
-	  ]
-	},
-	"5e3c4c06849ef8ff58696f6acda58c860144c8589895e8a5826c4efc17feed0c": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b191ff6, image size 0x2346000",
-	  "quality": "0x1d8ae04",
-	  "dirty": "0x12327fc",
-	  "cvar": "0x1fda410",
-	  "proofs": [
-		{"rva": "0x926928", "size": 72, "hash": "0x2ef588d311a9eed0"},
-		{"rva": "0x925d00", "size": 65, "hash": "0xd7db7003aede9cbb"},
-		{"rva": "0x373d23", "size": 30, "hash": "0xb2328256196ffcb9"},
-		{"rva": "0x373dc7", "size": 23, "hash": "0xe25fe9ff15a05669"},
-		{"rva": "0x373eec", "size": 14, "hash": "0xeaaed55eccb07ea0"},
-		{"rva": "0x373f37", "size": 15, "hash": "0xa6cf3a47dc1c45f1"}
-	  ]
-	},
-	"ed4af53aa9a9a5a506fc80445c0dce71f0df62fdd6e322347958fe87201f6aa6": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b194d1e, image size 0x238d000",
-	  "quality": "0x1d91ed4",
-	  "dirty": "0x12397fc",
-	  "cvar": "0x1fe14d0",
-	  "proofs": [
-		{"rva": "0x926ce8", "size": 72, "hash": "0xffd4e70ae662e0a6"},
-		{"rva": "0x9260c0", "size": 65, "hash": "0x31e79db20daf32a3"},
-		{"rva": "0x373e73", "size": 30, "hash": "0xede62d447942a163"},
-		{"rva": "0x373f17", "size": 23, "hash": "0x451956a7309aeb5e"},
-		{"rva": "0x37403c", "size": 14, "hash": "0x454daf5279c96e1f"},
-		{"rva": "0x374087", "size": 15, "hash": "0x4e203a31e46f48c1"}
-	  ]
-	},
-	"1b228dccfa06c836d3d3cca12aedd7664ecc2ee9088b19765a4dd7fd95cc8dda": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b1993e5, image size 0x2370000",
-	  "quality": "0x1d72b64",
-	  "dirty": "0x12197ec",
-	  "cvar": "0x1fc2090",
-	  "proofs": [
-		{"rva": "0x90f8d8", "size": 72, "hash": "0xbb41c2c26dd2d1e1"},
-		{"rva": "0x90ecb0", "size": 65, "hash": "0xa2d02f58a726e483"},
-		{"rva": "0x36e1ce", "size": 30, "hash": "0x7c8317424ebd64b8"},
-		{"rva": "0x36e268", "size": 23, "hash": "0x89c322094cbf1552"},
-		{"rva": "0x36e38e", "size": 14, "hash": "0x92c4924410b3c368"},
-		{"rva": "0x36e3d9", "size": 15, "hash": "0xe4bfbeba83fe820b"}
-	  ]
-	},
-	"f45a6bc3950b3bb05704f61326201337b8c0c8dab45f44e06e78b610652aafb3": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b1a9e64, image size 0x2391000",
-	  "quality": "0x1d96774",
-	  "dirty": "0x123d7fc",
-	  "cvar": "0x1fe5d50",
-	  "proofs": [
-		{"rva": "0x927b38", "size": 72, "hash": "0x4502de5c00962543"},
-		{"rva": "0x926f10", "size": 65, "hash": "0xc4b0adba4aa010d8"},
-		{"rva": "0x374a83", "size": 30, "hash": "0x8ff29977aeabca2a"},
-		{"rva": "0x374b27", "size": 23, "hash": "0x52148a49f5b660fa"},
-		{"rva": "0x374c4c", "size": 14, "hash": "0x0b48746cb68d1b13"},
-		{"rva": "0x374c97", "size": 15, "hash": "0x47c00a13d77d5430"}
-	  ]
-	},
 	"6a7660ad93bf5da8ca85e53d32a31ce736bc92c470e41eb3e85055b7b7f50347": {
 	  "note": "WowClient64.exe, PE timestamp 0x6b1ed789, image size 0x23a1000",
 	  "quality": "0x1da18d4",
@@ -138,63 +12,44 @@
 		{"rva": "0x376e68", "size": 23, "hash": "0x18cba0766932ffa4"},
 		{"rva": "0x376f8e", "size": 14, "hash": "0x173e83a84a21c1b6"},
 		{"rva": "0x376fd9", "size": 15, "hash": "0xf46edb3eec60eb1a"}
-	  ]
-	},
-	"f13a70eb92a9124ecd125c171369b4c38f545c307e9ca3669213f8672e7306d4": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b1efe7a, image size 0x23a4000",
-	  "quality": "0x1da48d4",
-	  "dirty": "0x124880c",
-	  "cvar": "0x1ff3ec0",
-	  "proofs": [
-		{"rva": "0x91f678", "size": 72, "hash": "0x8c3d298855183e7f"},
-		{"rva": "0x91ea50", "size": 65, "hash": "0x21cbc8172df8444d"},
-		{"rva": "0x3779de", "size": 30, "hash": "0xb997f25882df28b4"},
-		{"rva": "0x377a78", "size": 23, "hash": "0xc511824490c065f7"},
-		{"rva": "0x377b9e", "size": 14, "hash": "0xe233ec82e512f1d1"},
-		{"rva": "0x377be9", "size": 15, "hash": "0x0c533cca95ffa96e"}
-	  ]
-	},
-	"8e5963e3b270e37123047ada9e1c317a9b000b5bc6439bce1babe592c1b6e0cf": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b2158a8, image size 0x23b2000",
-	  "quality": "0x1dae9d4",
-	  "dirty": "0x125287c",
-	  "cvar": "0x2002340",
-	  "proofs": [
-		{"rva": "0x9261d8", "size": 72, "hash": "0x4a1c2de39cf839f5"},
-		{"rva": "0x9255b0", "size": 65, "hash": "0x2d6498ad4561af04"},
-		{"rva": "0x37b52e", "size": 30, "hash": "0xf5f8465a669a00e4"},
-		{"rva": "0x37b5c8", "size": 23, "hash": "0x518ac5702fd52a24"},
-		{"rva": "0x37b6ee", "size": 14, "hash": "0x6953c78fc6f1c470"},
-		{"rva": "0x37b739", "size": 15, "hash": "0x43bee868b7db044b"}
-	  ]
-	},
-	"01d6d177f1cd2b0573d4e3793360e9f878f4aaf19a32f8f45640ba9f58e32c42": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b217df8, image size 0x23b9000",
-	  "quality": "0x1db49d4",
-	  "dirty": "0x125887c",
-	  "cvar": "0x2008340",
-	  "proofs": [
-		{"rva": "0x926338", "size": 72, "hash": "0xf5bacb5271ac85b0"},
-		{"rva": "0x925710", "size": 65, "hash": "0x2d6498ad4561af04"},
-		{"rva": "0x37b68e", "size": 30, "hash": "0x54f33c354dc0d65d"},
-		{"rva": "0x37b728", "size": 23, "hash": "0x3cbf0933383056e3"},
-		{"rva": "0x37b84e", "size": 14, "hash": "0xbd8dcac1aa9a5c94"},
-		{"rva": "0x37b899", "size": 15, "hash": "0xc9c85700a6b7f220"}
-	  ]
-	},
-	"4efb74f388691ec43e19713454bc638115ba7e87f5932591d34ed81f93d0144f": {
-	  "note": "WowClient64.exe, PE timestamp 0x6b226334, image size 0x24b1000",
-	  "quality": "0x1ea4be4",
-	  "dirty": "0x1347acc",
-	  "cvar": "0x20f8f90",
-	  "proofs": [
-		{"rva": "0x9beb38", "size": 72, "hash": "0xa0ee49a1109b1319"},
-		{"rva": "0x9bdf10", "size": 65, "hash": "0xfcc8f4a3ee6a428f"},
-		{"rva": "0x3919e3", "size": 30, "hash": "0xa32d140e9102631a"},
-		{"rva": "0x391a87", "size": 23, "hash": "0x46535de9113ead57"},
-		{"rva": "0x391bac", "size": 14, "hash": "0x5b78e017c8375a9c"},
-		{"rva": "0x391bf7", "size": 15, "hash": "0x5617f6430d116cac"}
-	  ]
+	  ],
+	  "frame": {
+		"open": "0x12d18cc",
+		"serial": "0x12d18e8",
+		"proofs": [
+		  {"rva": "0xb076b0", "size": 20, "hash": "0x9e1d7c220391af89"},
+		  {"rva": "0xb07950", "size": 24, "hash": "0xc8b9015866ec3920"},
+		  {"rva": "0xb050cb", "size": 20, "hash": "0xa5d6daec5c1bbcce"},
+		  {"rva": "0xb0441a", "size": 30, "hash": "0x8db8dbc1493e5ec3"},
+		  {"rva": "0xb0464b", "size": 9, "hash": "0x6a1b7e7bc2a48d02"}
+		]
+	  },
+	  "precipitation": {
+		"weatherSlot": "0x1fe7f50",
+		"updateTick": "0x1fe29f0",
+		"quarter": "0xe3fbc4",
+		"fourThirds": "0xe809f0",
+		"proofs": [
+		  {"rva": "0x8c25c0", "size": 48, "hash": "0x3a2b51c705510e38"},
+		  {"rva": "0x912c81", "size": 12, "hash": "0xddc62c53beec39b3"},
+		  {"rva": "0x6f6f48", "size": 37, "hash": "0x75c6bac97dd5ed5e"},
+		  {"rva": "0x8c2f2c", "size": 25, "hash": "0x334ff236e11d5d1b"},
+		  {"rva": "0x8c07fb", "size": 14, "hash": "0x1ac24084edfb5a3b"}
+		]
+	  },
+	  "sky": {
+		"info": "0x1ff0fb0",
+		"proofs": [
+		  {"rva": "0x92a93d", "size": 7, "hash": "0x404e475c5796e2a7"},
+		  {"rva": "0x92a977", "size": 7, "hash": "0xffe2457bccc4a4b3"},
+		  {"rva": "0x92a98e", "size": 7, "hash": "0x4601daa52b53614c"},
+		  {"rva": "0x92a9bb", "size": 7, "hash": "0xd8ec83225547b83b"},
+		  {"rva": "0x92a9d2", "size": 7, "hash": "0x339e530a958f2a68"},
+		  {"rva": "0x92a9ff", "size": 7, "hash": "0xf2e5426f75eeacac"},
+		  {"rva": "0x92bd2e", "size": 8, "hash": "0xbf40d481acd533e0"},
+		  {"rva": "0x92bb3a", "size": 8, "hash": "0x6764e4324f710ebd"}
+		]
+	  }
 	},
 	"8fa38d3f5d3e16cce813ae234205a534b9a6c5839cad713c6b6ebe0dcbdc9311": {
 	  "note": "WowClient64.exe, PE timestamp 0x6b268d51, image size 0x251a000",
@@ -208,7 +63,44 @@
 		{"rva": "0x3a1138", "size": 23, "hash": "0xd17c6f1209fde175"},
 		{"rva": "0x3a125e", "size": 14, "hash": "0x0cb273b34c9afae5"},
 		{"rva": "0x3a12a9", "size": 15, "hash": "0x56a3a5135663d4a9"}
-	  ]
+	  ],
+	  "frame": {
+		"open": "0x14378cc",
+		"serial": "0x14378e8",
+		"proofs": [
+		  {"rva": "0xbe67e0", "size": 20, "hash": "0xe2d314ab5afc2289"},
+		  {"rva": "0xbe6a80", "size": 24, "hash": "0x6036512f3773ac40"},
+		  {"rva": "0xbe41fb", "size": 20, "hash": "0x483236d752e3c358"},
+		  {"rva": "0xbe352a", "size": 30, "hash": "0x8db8dbc1493e5ec3"},
+		  {"rva": "0xbe375b", "size": 9, "hash": "0xd3382ddff6081046"}
+		]
+	  },
+	  "precipitation": {
+		"weatherSlot": "0x2153c20",
+		"updateTick": "0x214e6b0",
+		"quarter": "0xf232e4",
+		"fourThirds": "0xf758f0",
+		"proofs": [
+		  {"rva": "0x9988c0", "size": 48, "hash": "0x3a2b51c705510e38"},
+		  {"rva": "0x9ebda1", "size": 12, "hash": "0x87cf0d0e68b2d061"},
+		  {"rva": "0x757cab", "size": 42, "hash": "0x3b23cb521745cfd5"},
+		  {"rva": "0x99922c", "size": 25, "hash": "0xdec13f47684786c2"},
+		  {"rva": "0x996afb", "size": 14, "hash": "0x672b4697b009431f"}
+		]
+	  },
+	  "sky": {
+		"info": "0x215cc90",
+		"proofs": [
+		  {"rva": "0xa0450d", "size": 7, "hash": "0x4d9a24ccc56a4873"},
+		  {"rva": "0xa04547", "size": 7, "hash": "0xac2e9ae77c8e4b47"},
+		  {"rva": "0xa0455e", "size": 7, "hash": "0xbe36c23cfa84f7fc"},
+		  {"rva": "0xa0458b", "size": 7, "hash": "0xcb3c8aa9645f270f"},
+		  {"rva": "0xa045a2", "size": 7, "hash": "0x74899090af175650"},
+		  {"rva": "0xa045cf", "size": 7, "hash": "0x557d5be2583aacb2"},
+		  {"rva": "0xa058fe", "size": 8, "hash": "0x7addfb108f03af00"},
+		  {"rva": "0xa0570a", "size": 8, "hash": "0x6c485ac27c10f41f"}
+		]
+	  }
 	}
   }
 }

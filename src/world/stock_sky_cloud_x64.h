@@ -7,23 +7,12 @@
 
 namespace NorthlightX64World {
 
-inline constexpr uintptr_t StockSkyInfo=0x1e58220;
 inline constexpr unsigned StockCloudBandSun=0x120,StockCloudBandLit=0x124,StockCloudBandShade=0x128,StockCloudDensity=0x158;
-inline constexpr StockCodeProof StockSkyCloudProofs[]={
-    {0x889f9d,7,UINT64_C(0x39e6c1cb0769233b)}, // DNClouds::SetupBumpMap reads lit red.
-    {0x889fd7,7,UINT64_C(0x0c9d47e56ef80bff)}, // Lit blue.
-    {0x889fee,7,UINT64_C(0x3ad0993ef435f0c0)}, // Sun red.
-    {0x88a01b,7,UINT64_C(0xe0d807a8df76afc7)}, // Sun blue.
-    {0x88a032,7,UINT64_C(0x1204978fe6774174)}, // Shaded red.
-    {0x88a05f,7,UINT64_C(0x96657ce30e1bfd60)}, // Shaded blue.
-    {0x88b38e,8,UINT64_C(0x37bd920d02cf2a94)}, // The default cloud density.
-    {0x88b19a,8,UINT64_C(0x1e9641bf7bb1bb51)}, // The sky's weather intensity.
-};
-
 template<class Reader>
-bool verifyStockSkyClouds(Reader&& get,uintptr_t base,ImageRange text,ImageRange data,const Layout& world) {
-    return world.sky==StockSkyInfo&&data.contains(world.sky,SkyVisible+sizeof(uint32_t))&&
-        verifyStockCode(get,base,text,StockSkyCloudProofs);
+bool verifyStockSkyClouds(Reader&& get,uintptr_t base,ImageRange text,ImageRange data,const Layout& world,
+                          const NorthlightClientBuilds::Sky& build) {
+    return build.info&&world.sky==build.info&&data.contains(world.sky,SkyVisible+sizeof(uint32_t))&&
+        verifyStockCode(get,base,text,build.proofs);
 }
 
 struct StockSkyCloudBands {

@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Find the extShadowQuality fields of a WowClient64.exe for northlight-client-builds.json.
+"""Find the per-build fields of a WowClient64.exe for northlight-client-builds.json.
 
 Usage: python scripts/find_client_shadow_fields.py <WowClient64.exe> [--merge <northlight-client-builds.json>]
 
 Prints a JSON object holding one build entry, keyed by the SHA-256 of the exe, ready to paste into the "builds" object of
-northlight-client-builds.json (src/vklayer/). --merge instead prints the whole file with the entry added or replaced.
+northlight-client-builds.json (src/vklayer/). --merge instead prints the whole file with the entry added or replaced; the
+entry's existing "frame", "precipitation" and "sky" sections are kept.
 Progress and warnings go to stderr, so stdout is always valid JSON.
+
+The "frame", "precipitation" and "sky" sections (see src/world/client_builds.h) are derived too; a section whose code is not
+found is left out with a warning, and --merge keeps the entry's existing one.
 
 How the fields are found (x86-64 byte patterns; the script never disassembles generally):
   registration  `lea rcx,[extShadowQuality]` .. `lea rax,[callback]` .. `call` .. `mov [cvar],rax`  -> cvar global, proof #1
   callback      the registered change handler; its last call is the mode setter                          -> proof #2
   mode setter   `mov [quality],reg` followed by `mov dword [dirty],1` and the function's return            -> quality, dirty, proof #3
   consumers     a load of the dirty flag, a store that clears it, and the `quality < 1` early exit        -> proofs #4-#6 (optional)
+  frame         the serial getter, UsedThisFrame, the serial increment, the two BeginCommandBuffer calls, the open publish
+  precipitation Weather::GetType, the world update's call, the sky's weather intensity, the storm remap, the clock store
+  sky           the six cloud colour reads of the cloud bump map setup, the default cloud density and weather intensity reads
 Each proof is {rva,size,hash}, hash being FNV-1a 64 of the code bytes, as NorthlightX64World::verifyCode computes it. Run the
 result through the layer (STATICSUN native owned=... in northlight-vklayer.log) before trusting it.
 """
@@ -26,6 +33,7 @@ from pathlib import Path
 
 NAME = b'extShadowQuality\0'
 MAX_PROOF = 80  # NorthlightX64World::verifyCode's buffer
+KEPT_SECTIONS = ('frame', 'precipitation', 'sky')
 
 
 class Image:
@@ -59,6 +67,12 @@ class Image:
     def in_data(self, rva, size=4):
         start, vsize, _, _ = self.sections['.data']
         return start <= rva and rva + size <= start + vsize
+
+    def dword(self, rva):
+        for start, vsize, raw, raw_size in self.sections.values():
+            if start <= rva and rva + 4 <= start + min(vsize, raw_size):
+                return struct.unpack_from('<I', self.data, raw + rva - start)[0]
+        return None
 
     def code(self, rva, size):
         o = rva - self.text_rva
@@ -232,6 +246,123 @@ def derive(image, warnings):
     }
 
 
+def wild(*parts):
+    """Regex for code bytes; None stands for a four byte displacement."""
+    return b''.join(re.escape(p) if isinstance(p, bytes) else b'.{4}' for p in parts)
+
+
+def sites(image, pattern):
+    return [m.start() for m in re.finditer(pattern, image.text, re.S)]
+
+
+def target(image, at, end):
+    """RVA addressed by the rip-relative disp32 at text offset `at`, in an instruction ending at text offset `end`."""
+    return image.text_rva + end + struct.unpack_from('<i', image.text, at)[0]
+
+
+def need(proofs):
+    if not all(proofs):
+        raise LookupError('a proof is unusable')
+    return proofs
+
+
+def derive_frame(image, warnings):
+    """The renderer frame's open flag and serial, from the serial getter and the code that publishes and uses them."""
+    rva = image.text_rva
+    for at in sites(image, wild(b'\x80\x3d', None, b'\x00\x48\x8b\x05', None, b'\x75\x03\x48\xff\xc0\xc3')):
+        open_, serial = target(image, at + 2, at + 7), target(image, at + 10, at + 14)
+        used = [k for k in sites(image, wild(b'\x80\x3d', None, b'\x00\x74\x0c\x48\x3b\x0d', None, b'\x75\x03\xb0\x01\xc3\x32\xc0\xc3'))
+                if target(image, k + 2, k + 7) == open_ and target(image, k + 12, k + 16) == serial]
+        increment = [k for k in sites(image, wild(b'\x48\xff\x05', None, b'\x48\x8b\xcb\x48\x83\xc4\x20\x5b\xe9', None))
+                     if target(image, k + 3, k + 7) == serial]
+        publish = [k for k in sites(image, wild(b'\x66\xc7\x05', None, b'\x01\x00')) if target(image, k + 3, k + 9) == open_]
+        if len(used) != 1 or len(increment) != 1 or len(publish) != 1:
+            continue
+        begin = sites(image, wild(b'\xff\x57\x78\x85\xc0\x0f\x85', None, b'\x48\x8b\x0b\x48\x8d\x54\x24\x20\xff\x57\x78\x85\xc0\x0f\x85', None))
+        if len(begin) != 1:
+            continue
+        return {'open': f'{open_:#x}', 'serial': f'{serial:#x}', 'proofs': need([
+            proof(image, rva + at, 20, 'frame serial getter', warnings, True),
+            proof(image, rva + used[0], 24, 'used this frame', warnings, True),
+            proof(image, rva + increment[0], 20, 'frame increment', warnings, True),
+            proof(image, rva + begin[0], 30, 'begin command buffers', warnings, True),
+            proof(image, rva + publish[0], 9, 'frame open publish', warnings, True)])}
+    raise LookupError('no serial getter with matching users')
+
+
+GET_TYPE = bytes.fromhex('4883b940010000007406b801000000c3' '4883b948010000007406b802000000c3' '488b8150010000' '48f7d8' '1bc0' '83e003' 'c3')
+
+
+def derive_precipitation(image, warnings):
+    """The weather slot, clock and storm constants, from the weather wind read and the storm intensity remap."""
+    rva = image.text_rva
+    wind = sites(image, wild(b'\x48\x8b\x05', None, b'\xf3\x0f\x10\x80\x9c\x01\x00\x00\xf3\x0f\x10\x90\xa0\x01\x00\x00'))
+    storm = sites(image, rb'\xf3\x0f\x11[\x40-\x47]\x08\xf3\x0f\x5c\x05.{4}\xf3\x0f\x59\x05.{4}\xf3\x0f\x5f.')
+    get_type = sites(image, re.escape(GET_TYPE))
+    clock = sites(image, wild(b'\xf3\x0f\x58\xd0\x89\x15', None, b'\xf3\x0f\x11\x05', None, b'\xf3\x0f\x2c\xc1'))
+    if len(wind) != 1 or len(storm) != 1 or len(get_type) != 1 or len(clock) != 1:
+        raise LookupError(f'expected one wind read, storm remap, GetType and clock store, found {len(wind)}, {len(storm)}, {len(get_type)}, {len(clock)}')
+    slot = target(image, wind[0] + 3, wind[0] + 7)
+    quarter, third = target(image, storm[0] + 9, storm[0] + 13), target(image, storm[0] + 17, storm[0] + 21)
+    if image.dword(quarter) != 0x3e800000 or image.dword(third) != 0x3faaaaab:
+        raise LookupError('the storm remap constants are not 0.25 and 4/3')
+    tick = target(image, clock[0] + 6, clock[0] + 10)
+    # Weather::Update is the call target just ahead of the wind read it contains.
+    callers = [k for k in sites(image, wild(b'\x48\x8b\x0d', None, b'\xe8', None))
+               if target(image, k + 3, k + 7) == slot and rva + wind[0] - 0x400 < target(image, k + 8, k + 12) <= rva + wind[0]]
+    sky = [m for m in re.finditer(rb'\x48\x8b\x05.{4}.{0,40}?\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14.{0,20}?\xf3\x0f\x11[\x40-\x7f]\x4c', image.text, re.S)
+           if target(image, m.start() + 3, m.start() + 7) == slot]
+    if len(callers) != 1 or len(sky) != 1:
+        raise LookupError(f'expected one Weather::Update call and one sky weather intensity read, found {len(callers)}, {len(sky)}')
+    return {'weatherSlot': f'{slot:#x}', 'updateTick': f'{tick:#x}', 'quarter': f'{quarter:#x}', 'fourThirds': f'{third:#x}', 'proofs': need([
+        proof(image, rva + get_type[0], len(GET_TYPE), 'Weather::GetType', warnings, True),
+        proof(image, rva + callers[0], 12, 'world update', warnings, True),
+        proof(image, rva + sky[0].start(), sky[0].end() - sky[0].start(), 'sky weather intensity', warnings, True),
+        proof(image, rva + storm[0], 25, 'storm remap', warnings, True),
+        proof(image, rva + clock[0] + 4, 14, 'clock store', warnings, True)])}
+
+
+# Offsets into the sky block of the cloud band bytes the bump map setup reads, in the order it reads them.
+CLOUD_COLOURS = (('lit red', 0x126), ('lit blue', 0x124), ('sun red', 0x122), ('sun blue', 0x120), ('shaded red', 0x12a), ('shaded blue', 0x128))
+
+
+def reads(image, pattern, disp_at, end):
+    found = {}
+    for k in sites(image, pattern):
+        found.setdefault(target(image, k + disp_at, k + end), []).append(k)
+    return found
+
+
+def derive_sky(image, warnings):
+    """The sky block, from the one function that reads all six cloud band colours, plus its density and weather intensity reads."""
+    rva = image.text_rva
+    bytes_ = reads(image, rb'\x0f\xb6[\x05\x0d\x15\x1d\x25\x2d\x35\x3d].{4}', 3, 7)
+    floats = reads(image, rb'\xf3\x0f\x10[\x05\x0d\x15\x1d\x25\x2d\x35\x3d].{4}', 4, 8)
+    for base in sorted(bytes_):
+        sky = base - 0x120
+        found = [bytes_.get(sky + offset, []) for _, offset in CLOUD_COLOURS]
+        if any(len(ks) != 1 for ks in found) or len({image.function(rva + ks[0]) for ks in found}) != 1:
+            continue
+        density, intensity = floats.get(sky + 0x158, []), floats.get(sky + 0x4c, [])
+        if len(density) != 1 or len(intensity) != 1:
+            continue
+        proofs = [proof(image, rva + ks[0], 7, label, warnings, True) for (label, _), ks in zip(CLOUD_COLOURS, found)]
+        proofs += [proof(image, rva + density[0], 8, 'cloud density', warnings, True),
+                   proof(image, rva + intensity[0], 8, 'sky weather intensity read', warnings, True)]
+        return {'info': f'{sky:#x}', 'proofs': need(proofs)}
+    raise LookupError('no sky block whose six cloud colours one function reads')
+
+
+def derive_sections(image, warnings):
+    sections = {}
+    for name, make in (('frame', derive_frame), ('precipitation', derive_precipitation), ('sky', derive_sky)):
+        try:
+            sections[name] = make(image, warnings)
+        except LookupError as error:
+            warnings.append(f'{name}: {error}; section omitted')
+    return sections
+
+
 def format_entry(sha, entry):
     lines = [f'"{sha}": {{', f'  "note": {json.dumps(entry["note"])},']
     for key in ('quality', 'dirty', 'cvar'):
@@ -239,7 +370,18 @@ def format_entry(sha, entry):
     lines.append('  "proofs": [')
     rows = [f'    {{"rva": "{p["rva"]}", "size": {p["size"]}, "hash": "{p["hash"]}"}}' for p in entry['proofs']]
     lines.append(',\n'.join(rows))
-    lines += ['  ]', '}']
+    closing = [f'  ]{"," if any(name in entry for name in KEPT_SECTIONS) else ""}']
+    lines += closing
+    sections = [name for name in KEPT_SECTIONS if name in entry]
+    for n, name in enumerate(sections):
+        value = entry[name]
+        lines.append(f'  "{name}": {{')
+        keys = [k for k in value if k != 'proofs']
+        lines += [f'    "{k}": "{value[k]}",' for k in keys]
+        lines.append('    "proofs": [')
+        lines.append(',\n'.join(f'      {{"rva": "{p["rva"]}", "size": {p["size"]}, "hash": "{p["hash"]}"}}' for p in value['proofs']))
+        lines += ['    ]', '  }' + (',' if n + 1 < len(sections) else '')]
+    lines.append('}')
     return '\n'.join(lines)
 
 
@@ -251,12 +393,16 @@ def main():
     data = args.exe.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     warnings = []
-    entry = derive(Image(data), warnings)
+    image = Image(data)
+    entry = derive(image, warnings)
+    entry.update(derive_sections(image, warnings))
     for w in warnings:
         print('warning:', w, file=sys.stderr)
     if args.merge:
         document = json.loads(args.merge.read_text(encoding='utf-8')) if args.merge.exists() else {}
-        document.setdefault('builds', {})[sha] = entry
+        builds = document.setdefault('builds', {})
+        entry.update({k: v for k, v in builds.get(sha, {}).items() if k in KEPT_SECTIONS and k not in entry})
+        builds[sha] = entry
         print(json.dumps(document, indent=2))
     else:
         print(format_entry(sha, entry))

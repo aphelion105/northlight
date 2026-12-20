@@ -5,35 +5,29 @@
 
 namespace NorthlightX64World {
 
-inline constexpr uintptr_t StockWeatherSlot = 0x1e4f510, StockWeatherUpdateTick = 0x1e4e428;
-inline constexpr StockCodeProof StockPrecipitationProofs[] = {
-    {0x831370, 48, UINT64_C(0x3a2b51c705510e38)}, // Weather::GetType tests rain, snow, and sand pointers.
-    {0x8731ad, 12, UINT64_C(0xeff386b40e384673)}, // World update loads the weather slot and calls Weather::Update.
-    {0x903e74, 22, UINT64_C(0x0ae31104eea83037)}, // World scene uses the same slot for weather bounds.
-    {0x831d0c, 25, UINT64_C(0x43b5106c7f256cfc)}, // Store the storm level, subtract 0.25, and scale by 4/3.
-    {0x82f5ab, 14, UINT64_C(0x828e8cbd35a14967)}, // FrameTime::Update publishes the game clock.
-};
-
 struct StockPrecipitationSource {
     StockRendererFrame frame;
-    uintptr_t mapLoaded = 0, worldFrame = 0, worldFrameType = 0;
+    uintptr_t mapLoaded = 0, worldFrame = 0, worldFrameType = 0, weatherSlot = 0, updateTick = 0;
 };
 
 template<class Reader>
 StockPrecipitationSource verifyStockPrecipitation(Reader&& get, uintptr_t base, ImageRange text, ImageRange data,
-                                                 ImageRange readOnly, const Layout& world) {
-    const auto frame = verifyStockRendererFrame(get, base, text, data);
-    constexpr uintptr_t quarter = 0xd597c4, fourThirds = 0xd93ea0;
+                                                 ImageRange readOnly, const Layout& world,
+                                                 const NorthlightClientBuilds::Build& build) {
+    const auto frame = verifyStockRendererFrame(get, base, text, data, build.frame);
+    const auto& stock = build.precipitation;
+    const uintptr_t quarter = stock.quarter, fourThirds = stock.fourThirds;
     uint32_t first = 0, second = 0;
-    if (!frame.base || base > UINTPTR_MAX - StockWeatherSlot - sizeof(uint64_t) ||
-        !data.contains(StockWeatherSlot, sizeof(uint64_t)) || !data.contains(StockWeatherUpdateTick, sizeof(uint32_t)) ||
+    if (!frame.base || !stock.weatherSlot || !stock.updateTick || !quarter || !fourThirds ||
+        base > UINTPTR_MAX - stock.weatherSlot - sizeof(uint64_t) ||
+        !data.contains(stock.weatherSlot, sizeof(uint64_t)) || !data.contains(stock.updateTick, sizeof(uint32_t)) ||
         !data.contains(world.mapLoaded, sizeof(uint32_t)) || !data.contains(world.worldFrame, sizeof(uint64_t)) ||
         !readOnly.contains(world.worldFrameVtable, sizeof(uint64_t)) || world.worldFrameVtable > UINTPTR_MAX - base ||
         !readOnly.contains(quarter, sizeof first) || !readOnly.contains(fourThirds, sizeof second) ||
-        !verifyStockCode(get, base, text, StockPrecipitationProofs) ||
+        !verifyStockCode(get, base, text, stock.proofs) ||
         !get(base + quarter, &first, sizeof first) || !get(base + fourThirds, &second, sizeof second) ||
         first != UINT32_C(0x3e800000) || second != UINT32_C(0x3faaaaab)) return {};
-    return {frame, base + world.mapLoaded, base + world.worldFrame, base + world.worldFrameVtable};
+    return {frame, base + world.mapLoaded, base + world.worldFrame, base + world.worldFrameVtable, stock.weatherSlot, stock.updateTick};
 }
 
 struct StockPrecipitationSample {
@@ -57,15 +51,15 @@ StockPrecipitationStatus probeStockPrecipitation(Reader&& get, const StockPrecip
     uint64_t worldType = 0, afterWorld = 0, afterFrame = 0;
     uint32_t mapLoaded = 0, afterTick = 0;
     if (!readStockRendererFrame(get, source.frame, sample.frameSerial)) return Status::Frame;
-    if (!read(base + StockWeatherUpdateTick, sample.updateTick) || !sample.updateTick) return Status::Tick;
+    if (!read(base + source.updateTick, sample.updateTick) || !sample.updateTick) return Status::Tick;
     if (!read(source.mapLoaded, mapLoaded) || mapLoaded != 1 ||
         !read(source.worldFrame, sample.worldFrame) || !plausibleStockWeatherPointer(sample.worldFrame) ||
         !read(sample.worldFrame, worldType) || worldType != source.worldFrameType) return Status::World;
-    const auto weather = readWeatherObject(get, base + StockWeatherSlot, sample.weather);
+    const auto weather = readWeatherObject(get, base + source.weatherSlot, sample.weather);
     if (!weather.valid) return Status::Weather;
     if (!read(source.worldFrame, afterWorld) || afterWorld != sample.worldFrame ||
         !read(source.mapLoaded, mapLoaded) || mapLoaded != 1) return Status::World;
-    if (!read(base + StockWeatherUpdateTick, afterTick)) return Status::Tick;
+    if (!read(base + source.updateTick, afterTick)) return Status::Tick;
     if (afterTick != sample.updateTick) return Status::TickChanged;
     if (!readStockRendererFrame(get, source.frame, afterFrame) || afterFrame != sample.frameSerial) return Status::Frame;
 

@@ -14,7 +14,8 @@ uint64_t spellFogOpenFrame(bool beginning,bool secondary){
     const auto reader=static_cast<Reader>(read);
     static const auto proof=[reader]{
         const auto& image=verifiedImage();
-        return image.vulkanDeviceVtable?verifyStockRendererFrame(reader,image.world.base,image.text,image.data):StockRendererFrame{};
+        const auto* build=NorthlightClientBuilds::currentBuild();
+        return image.vulkanDeviceVtable&&build?verifyStockRendererFrame(reader,image.world.base,image.text,image.data,build->frame):StockRendererFrame{};
     }();
     uint64_t serial=0;
     readStockRendererFrame(reader,proof,serial);

@@ -8,6 +8,7 @@
 #include "../world/sky_lighting_decode.h"
 #include "../world/stock_precipitation_x64.h"
 #include "../world/stock_sky_cloud_x64.h"
+#include "../world/client_builds_x64.h"
 #include "vklayer_logic.h"
 
 namespace nlvk {
@@ -191,8 +192,9 @@ inline NorthlightX64World::StockPrecipitationStatus readStockWeather(NorthlightX
     const auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
     static const auto source=[get]{
         const auto& image=verifiedImage();
-        if(!image.vulkanDeviceVtable)return StockPrecipitationSource{};
-        return verifyStockPrecipitation(get,image.world.base,image.text,image.data,image.readOnly,image.world.layout);
+        const auto* build=NorthlightClientBuilds::currentBuild();
+        if(!image.vulkanDeviceVtable||!build)return StockPrecipitationSource{};
+        return verifyStockPrecipitation(get,image.world.base,image.text,image.data,image.readOnly,image.world.layout,*build);
     }();
     return probeStockPrecipitation(get,source,sample);
 }
@@ -205,7 +207,8 @@ inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject
     bool cloudBands=false;
     StockPrecipitationSample early,current;
     if(cloudInputs){
-        static const bool verified=verifyStockSkyClouds(get,image.world.base,image.text,image.data,image.world.layout);
+        static const bool verified=NorthlightClientBuilds::currentBuild()&&
+            verifyStockSkyClouds(get,image.world.base,image.text,image.data,image.world.layout,NorthlightClientBuilds::currentBuild()->sky);
         cloudBands=verified&&readStockWeather(early)==StockPrecipitationStatus::Ready;
     }
     const auto result=readWorldWith(get,image.world,image.vulkanDeviceVtable,out,reject,cloudBands);

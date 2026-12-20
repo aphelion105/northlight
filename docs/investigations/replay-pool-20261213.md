@@ -93,7 +93,7 @@ An exploratory run on `5b6befcc` had no matching build entry. GI recovered, but 
 stops lacked a directional shadow witness. The proxy logged
 `known=0 readable=0`.
 
-For the remaining runs, use `scripts/find_client_shadow_fields.py` with
+For the remaining runs, use `scripts/find_client_build_fields.py` with
 the local executable and `--merge src/vklayer/northlight-client-builds.json`.
 Save its JSON output as UTF-8 without a BOM under the same filename in
 the x64 runtime. The local entry contained six code proofs. The benchmark
