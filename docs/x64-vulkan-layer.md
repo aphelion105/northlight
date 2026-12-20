@@ -684,6 +684,28 @@ files beside the DLL, in `out/vklayer/`:
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-worldfog.bmp` (after world fog) `shot-fogs.bmp` (after haze, regional fog, clouds and lamp fog), `shot-sky.bmp`, `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after sky clouds, solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
+### Frame pacing lines
+
+`PACING spike` is logged for a present-to-present interval of at least 12 ms and
+2.5 times the running average (first 1000 per run), with the presents and
+milliseconds since the previous spike, which exposes a periodic stall. It splits
+the interval into the layer's submit hooks (with the driver's share), the present
+hook (work before the driver call, then the driver call, which blocks on vsync),
+`acquire` (the app's `vkAcquireNextImage*` time), `app fence waits` (the app's
+`vkWaitForFences` time; the layer's own waits are excluded) and `elsewhere`, the
+rest of the interval, i.e. client time outside those calls. The `gi` figures are
+the probe GI's render-thread time and its wait for the solver's lock, and
+`layer gpu` is the last layer GPU pass time. `PACING summary` follows every 600
+presents with interval percentiles and the mean per-frame cost of each part.
+
+Time stamps share the host's `wow_client.log` clock: match a spike to its
+`FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited
+for the GPU. `LOCALPROBEGI solve` lines give each probe GI solve's duration.
+`LOCALPROBEGI upload patch|full repack` lines give the atlas pack time (logged
+for full repacks and patches of 1 ms or more) with the reason for a full repack:
+no atlas yet, map changed, or serial gap. Packing runs on a worker thread, so the
+render thread only records the copies.
+
 `debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
 log view distance, green: sky, blue: raw depth above 0.94), 3 normals, 4
 filtered AO texels, 5 raw AO texels, 6 the masks (red: effect coverage, green:

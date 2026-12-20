@@ -71,6 +71,28 @@ struct ProbeGi {
         V origin;
     } atlas;
 
+    // The CPU half of an atlas upload (texel selection and staging writes) runs on its own thread, so the render thread only
+    // records the copies. While a job is in flight (`inFlight`) the worker owns `atlas`'s blend, activation and staging state.
+    struct Packed {
+        enum class Outcome{Skipped,Unchanged,Copy};
+        std::shared_ptr<const Snapshot> snapshot;
+        uint64_t serial=0;
+        float now=0;
+        Outcome outcome=Outcome::Skipped;
+        bool patch=false;
+        unsigned count=0;
+        Image* images[Channels+2]{};
+        VkBufferImageCopy copies[Channels+2]{};
+    };
+    struct Pack {
+        std::mutex mutex;
+        std::condition_variable wake,finished;
+        std::thread thread;
+        bool stopping=false,queued=false,done=false;
+        bool inFlight=false;   // render thread only
+        Packed job,result;
+    } pack;
+
     // Actor roots read from the replay (render thread only), refreshed every 200 ms.
     std::chrono::steady_clock::time_point rootsAt;
     std::vector<V> roots;
@@ -79,6 +101,9 @@ struct ProbeGi {
         {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}
         wake.notify_all();
         if(thread.joinable())thread.join();
+        {std::lock_guard<std::mutex> lock(pack.mutex);pack.stopping=true;}
+        pack.wake.notify_all();
+        if(pack.thread.joinable())pack.thread.join();
     }
 };
 }

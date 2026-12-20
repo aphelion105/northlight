@@ -1,0 +1,27 @@
+Improve the Vulkan layer's Performance page: add Effects CPU, add a per-family cost breakdown, and hide the two D3D9-only rows on that path.
+
+Situation: the settings Performance page (src/overlay/settings_panel.cpp:1272-1275) shows "--" for Effects CPU, EVENT GPU wait and Render queue idle on the Vulkan layer. The layer's present hook (src/vklayer/layer_settings.inl, ~351-364) builds a NorthlightPerformance::Frame and sets only effectsGpuMs (from gpuBudgetReadingMs(), src/vklayer/effect_host.inl:450). effectsCpuMs stays -1. eventWaitMs and queueIdleMs are derived in src/core/performance_monitor.h (History::add) only when frame.streamed is true. Only the D3D9 proxy (src/proxy/renderer.cpp ~5170) sets that flag, from streamStats->eventGpuWaitNs and replayIdleNs (src/stream/stream_stats.h).
+
+Per-family GPU timing already exists, unlabelled. HostTimer (src/vklayer/vklayer_device_state.inl:272) writes two GPU timestamps per pass through hostStageBegin / HostStage (src/vklayer/effect_host.inl:497-514). hostHarvest (effect_host.inl:410) reads them back without stalling and sums them by pass name into t.totals. That sum only reaches the log every 3600 passes (hostLogTiming). The effect families are the Family enum in src/vklayer/vklayer_logic.h:283 (AoBloom, Sky, Fog, Shadows, Lights, Gi, Materials, ScreenWeather, Tideglass, Hdr, Settings), with familyName() for display.
+
+Decisions already made:
+- Implement Effects CPU in the layer: the CPU ms the layer spends per frame recording and submitting its effect passes. It has the same meaning as the D3D9 proxy's cpuEffectsQpc.
+- Do not implement EVENT GPU wait or Render queue idle for Vulkan. They measure the D3D9 command-stream replay thread, which Vulkan does not have. Do not relabel fence-wait time as EVENT GPU wait. Hide those two rows on the Vulkan path instead. D3D9 behaviour stays unchanged. UI text stays English.
+- Per-family GPU cost: tag each pass with its Family where the timer starts. Add a Family argument to HostStage and hostStageBegin, and keep a per-family sum. Do not map pass-name strings to families afterwards: a rename would break the mapping silently. About 15 call sites need a family. Some pass names are variables (effect_host.inl:599, 797, 913), so tag them from the pass tables. Passes that mix families (for example "aurora angular", "regional appearance LUT upload") each get one family; record which in a short comment.
+- Time not attributed to a family shows as "Other", so the rows add up to the total. Readings lag about HostTimer::Slots (4) frames, and the layer's own passes are the only ones covered (HostTimer::Stages is 32 per slot).
+- Per-family CPU is out of scope for this task, except where a family has a single clear entry point. Work is spread across the submit hooks (src/vklayer/vk_layer_northlight.cpp:5442 and following) and worker threads.
+
+Tasks:
+1. Write the failing tests first and confirm they fail. Cover the per-family sum (including "Other") and any new Frame fields. Extend tests/test_performance_monitor.cpp if the monitor changes. Add a layer-side test if a seam exists; see how nlvk::freshGpuMs is tested.
+2. Per-family GPU: add the Family tag to HostStage / hostStageBegin and tag every call site. Accumulate per-family ms in hostHarvest. Publish the per-family values of the last present like gpuBudgetLastMs / gpuBudgetLastTick, with the same 1 s freshness rule. Add a fixed-size per-family array to NorthlightPerformance::Frame (src/core/performance_monitor.h), copied in History::add.
+3. Effects CPU: add a per-frame accumulator mirroring the GPU plumbing. gpuBudgetFrame (effect_host.inl ~455-490) runs once per present and publishes through atomics. Wrap the layer's per-frame effect recording and submit work with QueryPerformanceCounter deltas, reset at present. Candidate hooks: QueueSubmit and submit2 (vk_layer_northlight.cpp:5424-5481) and the effect host's record path. Unverified: where the bulk of the CPU time is spent; find that first with codegraph_explore. Cover QueueSubmit, QueueSubmit2 and QueueSubmit2KHR. Run the timers only while NorthlightPerformance::store().active() (or the layer's profile flag).
+4. In layer_settings.inl, set sample.effectsCpuMs and the per-family values next to effectsGpuMs when a fresh reading exists.
+5. Settings panel: on the Vulkan path, hide "EVENT GPU wait" and "Render queue idle". Add a collapsible "Cost by family" block listing each family's GPU ms plus "Other". How the panel knows the backend has not been checked.
+6. Verify. Run `python scripts/run_tests.py --suite source --strict`. Build the layer with `python scripts/package_vulkan_layer.py`, outside the sandbox on Windows. Check live, following .agents/docs/live-client-testing.md:
+   - Effects CPU shows a plausible value instead of "--".
+   - With effects off, Effects CPU reads near zero.
+   - The per-family GPU rows add up to roughly the existing "Effects GPU interval" figure.
+   - Turning a family off drops its row.
+   - The two D3D9-only rows are gone on Vulkan and still present on the D3D9 proxy.
+
+Boundaries: do not touch the source-linked x64 client path (scripts/integrations/wowdecomp/northlight-x64.patch). It already supplies CPU timing through vulkanPresented. Read .agents/docs/vulkan-layer-rules.md before editing hooks in src/vklayer/. Do not commit or push.

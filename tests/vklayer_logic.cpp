@@ -8,6 +8,7 @@
 #include "equipment_fog.h"
 #include "actor_selection.h"
 #include "frame_state.h"
+#include "frame_pacing.h"
 #include "sky_state.h"
 #include "fog_state.h"
 #include "sky_textures.h"
@@ -641,6 +642,54 @@ static void gpuBudgetFogSteps(){
     // The froxel atlas keeps its history until the budget reaches the level that cuts fog steps.
     for(unsigned level=0;level<=2;++level)CHECK(nlvk::fogFroxelHistory(level));
     CHECK(!nlvk::fogFroxelHistory(3)&&!nlvk::fogFroxelHistory(NorthlightGpuBudget::MaxLevel));
+}
+
+static void framePacing(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&](double ms,float gpu=-1.f){now+=uint64_t(ms*double(Ms));return pacing.present(now,++frame,gpu);};
+    CHECK(step(16).spike.empty());   // the first present only starts the clock
+    for(int i=0;i<100;++i)CHECK(step(16.7).spike.empty());
+    pacing.add(P::SubmitHook,3*Ms);pacing.add(P::SubmitHook,Ms);pacing.add(P::SubmitDriver,Ms/2);
+    pacing.add(P::PresentPrep,Ms/4);pacing.add(P::PresentCall,100*Ms);pacing.add(P::GiFrame,2*Ms);
+    const auto spike=step(120,1.5f).spike;
+    CHECK(spike.find("PACING spike present=102 interval=120.0 ms")==0);
+    CHECK(spike.find("submit 4.00 ms (driver 0.50 ms, 2 calls)")!=std::string::npos);
+    CHECK(spike.find("present prep 0.25 ms call 100.00 ms acquire 0.00 ms app fence waits 0.00 ms elsewhere 15.8 ms")!=std::string::npos);
+    CHECK(spike.find("gi 2.00 ms")!=std::string::npos&&spike.find("layer gpu 1.50 ms")!=std::string::npos);
+    CHECK(spike.find("since last spike first |")!=std::string::npos);
+    CHECK(step(16.7).spike.empty());   // the parts were consumed by the spike
+    CHECK(step(30).spike.empty());     // under 2.5x the average
+    pacing.add(P::PresentCall,100*Ms);
+    const auto second=step(200).spike;
+    CHECK(second.find("layer gpu n/a")!=std::string::npos);
+    CHECK(second.find("since last spike 3 presents, 247 ms")!=std::string::npos);
+    // A lasting slowdown becomes the average instead of a line per frame.
+    unsigned lines=0;
+    for(int i=0;i<300;++i)lines+=!step(60).spike.empty();
+    CHECK(lines>0&&lines<40);
+    CHECK(step(60).spike.empty());
+
+    P capped;
+    uint64_t at=1000*Ms;
+    unsigned logged=0,summaries=0;
+    std::string summary;
+    const auto tick=[&](uint64_t ms){
+        at+=ms*Ms;
+        const auto r=capped.present(at,0,-1.f);
+        logged+=!r.spike.empty();
+        if(!r.summary.empty()){++summaries;summary=r.summary;}
+    };
+    capped.present(at,0,-1.f);
+    for(unsigned i=0;i<P::MaxSpikeLines+20;++i){
+        for(int k=0;k<40;++k)tick(16);
+        tick(200);
+    }
+    CHECK(logged==P::MaxSpikeLines&&summaries>0);
+    CHECK(summary.find("PACING summary")==0&&summary.find("p99=")!=std::string::npos&&summary.find("max=200.00")!=std::string::npos);
 }
 
 // The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
@@ -2090,7 +2139,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

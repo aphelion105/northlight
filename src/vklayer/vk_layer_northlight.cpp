@@ -146,6 +146,7 @@
 #include "atmosphere_terrain.h"
 #include "lens_weather_world.h"
 #include "../water/water_fog_range.h"
+#include "frame_pacing.h"   // present interval and hook-time diagnostics (tested alone)
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "blob_shadow.h"       // blob decal filter logic (tested alone)
 #include "shared_quality.h"
@@ -316,14 +317,14 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdWaitEvents2KHR) \
     X(CmdPushDescriptorSetWithTemplate) X(CmdPushDescriptorSetWithTemplateKHR) X(CmdPushDescriptorSet2) X(CmdPushDescriptorSet2KHR) \
     X(CmdPushDescriptorSetWithTemplate2) X(CmdPushDescriptorSetWithTemplate2KHR) \
-    X(QueueSubmit) X(QueueSubmit2) X(QueueSubmit2KHR) X(QueuePresentKHR)
+    X(QueueSubmit) X(QueueSubmit2) X(QueueSubmit2KHR) X(QueuePresentKHR) X(AcquireNextImageKHR) X(AcquireNextImage2KHR) X(WaitForFences)
 
 // Functions the layer calls for its own passes but does not intercept.
 #define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(CreateComputePipelines) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
     X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore) \
-    X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateCommandPool) X(GetSwapchainImagesKHR)
+    X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool) X(GetSwapchainImagesKHR)
 
 #include "vklayer_device_state.inl"
 #include "lens_weather_state.h"
@@ -597,6 +598,7 @@ using nlvk::projectionAt;
 // presents have passed, so a frame recorded across a present is still complete.
 std::atomic<int> capturing{0};
 std::atomic<unsigned long long> presents{0};
+nlvk::FramePacing framePacing;
 unsigned long long captureStart=0,captureAt=0;
 std::mutex captureLock;
 const char ReadMarker='\x01';
@@ -5422,6 +5424,7 @@ void scanProjections(Device* dev){
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo* submits,VkFence fence){
+    nlvk::PacingScope hookTime(framePacing,nlvk::FramePacing::SubmitHook);
     Device* dev=deviceOf(queue);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     fixtureSubmits.fetch_add(1,std::memory_order_relaxed);
@@ -5444,7 +5447,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
                 terrainAutoSubmit(dev,submits[i].pCommandBuffers[k],activated);
-        const auto result=dev->QueueSubmit(queue,count,submits,fence);
+        const auto result=[&]{nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);return dev->QueueSubmit(queue,count,submits,fence);}();
         terrainAutoSubmitResult(dev,activated,result);
         skyFlashOnSubmit(dev,queue,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
@@ -5453,6 +5456,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
     return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
 }
 VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSubmitInfo2* submits,VkFence fence){
+    nlvk::PacingScope hookTime(framePacing,nlvk::FramePacing::SubmitHook);
     Device* dev=deviceOf(queue);
     for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
         auroraAtSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer);
@@ -5471,7 +5475,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
                 terrainAutoSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer,activated);
-        const auto result=next(queue,count,submits,fence);
+        const auto result=[&]{nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);return next(queue,count,submits,fence);}();
         terrainAutoSubmitResult(dev,activated,result);
         skyFlashOnSubmit(dev,queue,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
@@ -5495,11 +5499,29 @@ bool captureRequested(unsigned long long frame){
 
 #include "pipeline_warmup_passes.inl"
 
+// Only the app's waits come through here; the layer's own calls use the driver's pointer directly.
+VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device,uint32_t count,const VkFence* fences,VkBool32 all,uint64_t timeout){
+    nlvk::PacingScope waitTime(framePacing,nlvk::FramePacing::FenceWait);
+    return deviceOf(device)->WaitForFences(device,count,fences,all,timeout);
+}
+VKAPI_ATTR VkResult VKAPI_CALL AcquireNextImageKHR(VkDevice device,VkSwapchainKHR swapchain,uint64_t timeout,VkSemaphore semaphore,VkFence fence,uint32_t* index){
+    nlvk::PacingScope waitTime(framePacing,nlvk::FramePacing::Acquire);
+    return deviceOf(device)->AcquireNextImageKHR(device,swapchain,timeout,semaphore,fence,index);
+}
+VKAPI_ATTR VkResult VKAPI_CALL AcquireNextImage2KHR(VkDevice device,const VkAcquireNextImageInfoKHR* info,uint32_t* index){
+    nlvk::PacingScope waitTime(framePacing,nlvk::FramePacing::Acquire);
+    return deviceOf(device)->AcquireNextImage2KHR(device,info,index);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfoKHR* info){
     Device* dev=deviceOf(queue);
     if(NorthlightBenchmark::enabled()&&info->swapchainCount)NorthlightBenchmark::trace().present(dev);
     static thread_local unsigned long long lastWrites=0;
     const unsigned long long frame=presents.fetch_add(1)+1;
+    const auto pacing=framePacing.present(nlvk::FramePacing::nowNs(),frame,gpuBudgetLastMs.load(std::memory_order_relaxed));
+    if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
+    if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
+    const uint64_t prepStart=nlvk::FramePacing::nowNs();
     if(frame==1||frame%3600==0){
         const auto writes=descriptorWrites.load();
         logf("PRESENT %llu queue=%llx swapchains=%u descriptorWritesSinceLast=%llu",frame,hid(queue),info->swapchainCount,writes-lastWrites);
@@ -5521,7 +5543,10 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
     const OverlayDrawFn panelDraw=layerPanelFrame(dev,info);
+    const uint64_t callStart=nlvk::FramePacing::nowNs();
+    framePacing.add(nlvk::FramePacing::PresentPrep,callStart-prepStart);
     const VkResult result=overlayPresent(dev,queue,info,panelDraw);
+    framePacing.add(nlvk::FramePacing::PresentCall,nlvk::FramePacing::nowNs()-callStart);
     if(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR){
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         for(uint32_t i=0;i<info->swapchainCount;++i){
