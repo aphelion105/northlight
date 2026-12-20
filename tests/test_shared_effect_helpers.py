@@ -32,6 +32,9 @@ def consumers(symbol, *files):
 
 
 atlas_hosts = ("world_probe_atlas.h", "d3d11_probe_atlas.h", "probe_gi.inl")
+consumers("NorthlightImportedFog::", "world_atmospheric_fog.inl", "world_atmosphere_frame.inl", "fog_state.h")
+for call in ("admit(", "reprojectRows(", "record("):
+    consumers("NorthlightAtmosphereFroxels::" + call, "VulkanEffects.cpp", "fog_froxels.inl")
 consumers("NorthlightProbeUpload::Layer", *atlas_hosts)
 consumers("NorthlightProbeUpload::needsPatch(", *atlas_hosts)
 consumers("NorthlightProbeTexels::coefficients", "probe_atlas_patch.h", "probe_texture_upload.h")

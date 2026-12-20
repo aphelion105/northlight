@@ -6,6 +6,8 @@
 #include "AtmosphereVolumeEarlySpellCurveTerrain_frag.h"
 #include "AtmosphereVolumeEarlySpellCurveNoise_frag.h"
 #include "AtmosphereVolumeEarlySpellCurveTerrainNoise_frag.h"
+#include "RegionalFogSpellCurve_frag.h"
+#include "RegionalFogEarlySpellCurve_frag.h"
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "spell_fog_curve_view_frag.h"
 #endif
@@ -30,6 +32,16 @@ bool fogVolumeBank(const NorthlightForever::Frame& profile,const nlvk::FrameStat
     return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
 }
 
+// fogParity: the imported-fog bank of the profile medium for one light source (D3D9 world_atmospheric_fog.inl:159-185).
+// `cloud` is the camera estimate of the sky-cloud shadow on that source, which the layer's GLSL cannot sample per point.
+bool fogVolumeBankMedium(const NorthlightForever::Frame& scaled,const nlvk::FogFrame& fog,const nlvk::SkyFrame& sky,
+                         const nlvk::FrameState& state,const nlvk::AoSettings& s,const NorthlightWeatherEffects::Frame& climate,
+                         unsigned source,float underwaterScale,float cloud,float (&bank)[38][4]){
+    nlvk::fogImportedBank(fog,sky,scaled,source,state.projection.farZ,climate.rain,state.fogGround,
+                          s.godrays?1.f-climate.shadowSoften():0.f,s.fogNoise,s.godrays,underwaterScale,cloud,bank);
+    return std::any_of(bank[0],bank[0]+3,[](float density){return density>0.f;});
+}
+
 void fogVolumeCamera(const HostFrame& frame,const nlvk::FrameState& state,float depthMax,float (&rows)[112][4]){
     const auto& p=state.projection;
     NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,depthMax},
@@ -37,6 +49,7 @@ void fogVolumeCamera(const HostFrame& frame,const nlvk::FrameState& state,float 
     std::copy_n(state.position,3,rows[6]);
     rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
     std::copy_n(state.lightDirection,3,rows[16]);
+    rows[111][2]=1.f; // FogStrength on the ground term; drawWorldFog overrides it under fogParity
 }
 
 void fogVolumeTerrain(const NorthlightRegionalFog::Field& terrain,const nlvk::FrameState& state,
@@ -45,6 +58,28 @@ void fogVolumeTerrain(const NorthlightRegionalFog::Field& terrain,const nlvk::Fr
     if(ground.coverage>0.f)bank[0][3]=ground.ground;
     rows[7][1]=1.f;
     rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;
+}
+
+// The RegionalFog.frag rows shared by the regional volume pass and the regional spell-fog curve; returns the medium
+// whose fog strength the lamp fog follows. `fog` null or invalid is the unscaled medium.
+NorthlightImportedFog::Medium regionalFogRows(uint32_t w,uint32_t h,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                                              const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
+                                              const nlvk::FogFrame* fog,float (&rows)[112][4]){
+    const auto& p=state.projection;
+    NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
+    std::copy_n(state.position,3,rows[6]);
+    rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
+    std::copy_n(state.ambient,3,rows[18]);
+    const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
+    rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;rows[31][3]=night;
+    const bool medium=fog&&fog->valid;
+    const auto air=medium?fog->medium:NorthlightImportedFog::Medium{1.f,1.f,1.f};
+    rows[59][3]=NorthlightAtmosphere::air(night,air.airDensity,air.heightScale,rows[32],rows[111][0],
+                                          climate.airExtinction()*(medium?fog->denseDamp:1.f));
+    rows[111][2]=air.fogStrength; // RegionalField.glsl scales the ground term by it
+    const auto height=NorthlightRegionalFog::globalHeightBounds(terrain);
+    rows[65][0]=height[0]-.25f;rows[65][1]=height[1]+std::max(height[2],rows[32][2])+.25f;
+    return air;
 }
 
 float fogVolumeNoiseWeight(const float (&bank)[38][4]){
@@ -65,7 +100,8 @@ float fogVolumeNoiseSeconds(){
 // The early variant has no descriptor for world depth or the
 // later light/shadow maps, and the primary owns both the sampled curve and rows.
 const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame& frame,
-                         HostPass pass, bool terrain, bool noise, const nlvk::FrameState& state,bool early=false) {
+                         HostPass pass, bool terrain, bool noise, const nlvk::FrameState& state,bool early=false,
+                         bool regional=false) {
     const int mode=spellFogCurveMode();
     if(early?!spellFogEarlyWanted():mode<=0||mode>=3)return nullptr;
     {
@@ -82,14 +118,13 @@ const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame
         {NL_SPELL_CURVE(AtmosphereVolumeEarlySpellCurve),NL_SPELL_CURVE(AtmosphereVolumeEarlySpellCurveTerrain),
          NL_SPELL_CURVE(AtmosphereVolumeEarlySpellCurveNoise),NL_SPELL_CURVE(AtmosphereVolumeEarlySpellCurveTerrainNoise)}
     };
+    // The regional curve is always over a terrain field and has no noise variant.
+    const auto shader=regional?(early?NL_SPELL_CURVE(RegionalFogEarlySpellCurve):NL_SPELL_CURVE(RegionalFogSpellCurve))
+                              :programs[early][unsigned(terrain)+2u*unsigned(noise)];
 #undef NL_SPELL_CURVE
-    const auto shader=programs[early][unsigned(terrain)+2u*unsigned(noise)];
     pass.name=early?"early spell fog curve":"spell fog curve";
     pass.code=shader.code;pass.bytes=shader.bytes;
-    if(!early){
-        if(!pass.textures[5].view)pass.textures[5]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        if(!pass.textures[7].view)pass.textures[7]=pass.textures[5];
-    }
+    if(!early)fogShadowPlaceholders(frame,pass);
     if (!hostDraw(dev, cb, frame, pass)) return nullptr;
     if (!dev->spellFogCurveRecorded.exchange(true))
         logf("SPELLFOG %scurve recorded map=%s frame=%llu texels=64 terrain=%d noise=%d consumer=%s",

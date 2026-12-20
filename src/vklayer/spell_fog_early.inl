@@ -41,7 +41,9 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
     if(!resume)return reject(2,"no compatible LOAD render pass");
     nlvk::AoSettings settings;
     {std::lock_guard<std::mutex> guard(aoLock);settings=aoSettings;}
-    if(!settings.worldFog||!settings.live||!settings.masks||settings.debug)return reject(3,"world fog inactive");
+    // fogParity: a regional field without an imported profile also draws the curve.
+    const bool regionalWanted=settings.fogParity&&settings.regionalFog;
+    if(!(settings.worldFog||regionalWanted)||!settings.live||!settings.masks||settings.debug)return reject(3,"world fog inactive");
     HostWorld world;
     if(!hostWorld(dev,pass,world)||!world.sampledColor||world.area.offset.x||world.area.offset.y||
        world.area.extent.width!=world.key.w||world.area.extent.height!=world.key.h||
@@ -59,15 +61,16 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
     if(state.camera&&state.sky&&state.outdoorFog)readHazeInputs(dev,pass,state);
     if(!state.hazeInputs)return reject(5,"current camera or opaque register evidence unavailable");
     state.serial=pass.earlySpellStamp;
-    const auto profile=atmosphereProfile(dev,state,true);
-    float bank[38][4];
-    if(!profile.valid||!fogVolumeBank(profile,state,bank))return reject(6,"current atmosphere profile unavailable");
-    if(settings.godrays&&settings.staticShadows&&dev->staticSunFormat&&nlvk::skySourceMayCast(state,settings,0u)&&
+    const auto profile=settings.worldFog?atmosphereProfile(dev,state,true):NorthlightForever::Frame{};
+    float bank[38][4]{};
+    const bool regional=!profile.valid&&regionalWanted;
+    if(!regional&&(!profile.valid||!fogVolumeBank(profile,state,bank)))return reject(6,"current atmosphere profile unavailable");
+    if(!regional&&settings.godrays&&settings.staticShadows&&dev->staticSunFormat&&nlvk::skySourceMayCast(state,settings,0u)&&
        std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;}))
         return reject(7,"atmosphere may use later static sun shadows");
-    const auto terrain=settings.fogTerrain?fogTerrain(dev,state,true):nullptr;
-    if(settings.fogTerrain&&!terrain)return reject(8,"current terrain field unavailable");
-    const bool wantsNoise=settings.fogNoise&&fogVolumeNoiseWeight(bank)>0.f;
+    const auto terrain=regional||settings.fogTerrain?fogTerrain(dev,state,true):nullptr;
+    if((regional||settings.fogTerrain)&&!terrain)return reject(8,"current terrain field unavailable");
+    const bool wantsNoise=!regional&&settings.fogNoise&&fogVolumeNoiseWeight(bank)>0.f;
     HostTexture noise;
     if(wantsNoise&&!fixture){
         std::lock_guard<std::mutex> guard(hostLock);
@@ -94,14 +97,20 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
     if(wantsNoise&&fixture)noise=hostAtmosphereNoise(dev,cb);
     if((!terrain||field)&&(!wantsNoise||noise.view)){
         float rows[112][4]{};
-        fogVolumeCamera(*frame,state,settings.depthMax,rows);
-        if(field)fogVolumeTerrain(*terrain,state,bank,rows);
-        if(noise.view)rows[7][2]=fogVolumeNoiseSeconds();
-        std::memcpy(rows[40],bank,sizeof bank);
+        if(regional){
+            // No sky frame or tracked weather exists this early: the unscaled medium in clear weather.
+            regionalFogRows(frame->world.key.w,frame->world.key.h,state,settings,*terrain,NorthlightWeatherEffects::derive({},1,settings.rainFog),
+                            nullptr,rows);
+        }else{
+            fogVolumeCamera(*frame,state,settings.depthMax,rows);
+            if(field)fogVolumeTerrain(*terrain,state,bank,rows);
+            if(noise.view)rows[7][2]=fogVolumeNoiseSeconds();
+            std::memcpy(rows[40],bank,sizeof bank);
+        }
         HostPass curve;
         curve.rows=rows;curve.rowCount=std::size(rows);
         curve.textures[13]={field};curve.textures[14]=noise;
-        if(const auto* completed=recordSpellFogCurve(dev,cb,*frame,curve,bool(field),bool(noise.view),state,true))
+        if(const auto* completed=recordSpellFogCurve(dev,cb,*frame,curve,bool(field),bool(noise.view),state,true,regional))
             spellConsumerPublish(dev,cb,pass,*completed);
     }else reject(11,"curve input allocation failed");
 

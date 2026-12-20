@@ -122,6 +122,12 @@ def compile_shaders(tool, generated):
             ('TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
         )
     )
+    # The regional curve keeps its shafts except in the early variant, which has no descriptor for world depth or the
+    # later light/shadow maps.
+    variants.extend(
+        (regional_fog[0], prefix, ['-DSPELL_FOG_CURVE=1', *extra])
+        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', ['-DNORTHLIGHT_VKLAYER_EARLY_SPELL_FOG=1']))
+    )
     with ThreadPoolExecutor(max_workers=min(32, (os.cpu_count() or 4) * 2)) as pool:
         _shader_pool, _shader_futures = pool, []
         try:
@@ -132,6 +138,18 @@ def compile_shaders(tool, generated):
                     defines.append('-DNORTHLIGHT_LAYER_RAIN=1')
                 if source in atmosphere or source in regional_fog:
                     defines.append('-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1')
+                    # RegionalField.glsl multiplies the ground term by the profile's fog_strength (row 111.z).
+                    defines.append('-DNORTHLIGHT_VKLAYER_FOG_STRENGTH=1')
+                # Shadowed shafts: the moon's static cascades on samplers 9/10 in every volume variant that has
+                # the shadow samplers (the early spell curve has none), and the sun's cascades in the regional
+                # volume and the fog clouds.
+                if source == atmosphere[0] and not suffix.startswith('EarlySpellCurve'):
+                    defines.append('-DNORTHLIGHT_VKLAYER_ALTERNATE=1')
+                regional_shafts = source == regional_fog[0] and not suffix.startswith('EarlySpellCurve')
+                if (source == atmosphere[0] and suffix == 'Clouds') or regional_shafts:
+                    defines.append('-DNORTHLIGHT_VKLAYER_SHAFTS=1')
+                if regional_shafts:
+                    defines.append('-DNORTHLIGHT_VKLAYER_ALTERNATE=1')
                 if source in local_fog:
                     defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
                 defines.extend(variant)
@@ -150,6 +168,7 @@ def compile_shaders(tool, generated):
             compile_directional_shadow(tool, generated)
             compile_world_lighting(tool, generated)
             compile_menu_weather(tool, generated)
+            compile_atmosphere_froxels(tool, generated)
             compile_spell_fog(tool, generated)
             compile_celestial_veil(tool, generated)
             compile_celestial_sky(tool, generated)
@@ -193,8 +212,45 @@ def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, s
     )
 
 
-def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
-    """Build the verified stock translucent route using the Native SpellFog shader."""
+def compile_atmosphere_froxels(tool, generated):
+    """The imported-fog froxel atlas, compiled from the Native sources exactly as build_vulkan_effects.py derives them:
+    AtmosphereVolume.frag as a compute shader that builds the prefix atlas (Compute) or only injects coefficients
+    (InjectCompute), in the layer's plain, Terrain, Noise and TerrainNoise variants; the history reprojection and prefix
+    passes (AtmosphereFroxelHistory.comp); and the resolve into the half-resolution volume."""
+    shaders = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders'
+    common = ['-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1', '-DNORTHLIGHT_VKLAYER_FOG_STRENGTH=1', '-I' + str(northlight_paths.SHADERS)]
+
+    def submit(name, source, stage, defines):
+        _submit_shader(
+            _run_glslang,
+            [str(tool), '-V', '--target-env', 'vulkan1.2', '-S', stage, *common, *defines, '--vn', name + '_spv',
+             '-o', str(generated / (name + '.h')), str(source)],
+            source.name,
+        )
+
+    for prefix, stage_defines in (('AtmosphereFroxelCompute', ['-DATMOSPHERE_FROXEL=1']),
+                                  ('AtmosphereFroxelInjectCompute', ['-DATMOSPHERE_FROXEL=1', '-DATMOSPHERE_COEFFICIENTS=1'])):
+        for suffix, variant in (('', []), ('Terrain', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1']),
+                                ('Noise', ['-DNORTHLIGHT_VKLAYER_NOISE=1']),
+                                ('TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1'])):
+            submit(prefix + suffix + '_comp', shaders / 'AtmosphereVolume.frag', 'comp',
+                   ['-DNORTHLIGHT_VKLAYER_ALTERNATE=1', *stage_defines, *variant])
+    history = shaders / 'AtmosphereFroxelHistory.comp'
+    submit('AtmosphereFroxelReprojectCompute_comp', history, 'comp', [])
+    submit('AtmosphereFroxelPrefixCompute_comp', history, 'comp', ['-DATMOSPHERE_PREFIX=1'])
+    # The Native resolve has no include extension line: Native Vulkan inlines FogReceiverDepth.glsl by text, the layer
+    # lets glslang find it next to the Native sources.
+    resolve = (shaders / 'AtmosphereFroxelResolve.frag').read_text(encoding='utf-8')
+    if resolve.count('#version 450') != 1 or resolve.count('#include "FogReceiverDepth.glsl"') != 1:
+        raise SystemExit('AtmosphereFroxelResolve.frag: native shader header changed')
+    derived = generated / 'AtmosphereFroxelResolveSource.frag'
+    derived.write_text(resolve.replace('#version 450', '#version 450\n#extension GL_GOOGLE_include_directive : require'),
+                       encoding='utf-8')
+    submit('AtmosphereFroxelResolve_frag', derived, 'frag', ['-I' + str(shaders)])
+
+
+def compile_spell_fog(tool, generated, *, fixture=False):
+    """Build the donor module the layer folds spell fog from (the Native SpellFog shader), or the GPU fixture."""
     patch = Path(__file__).resolve().parent / 'integrations/wowdecomp/northlight-x64.patch'
     path = 'Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl'
     body = patch.read_text(encoding='utf-8').split(f'+++ b/{path}\n', 1)[1]
@@ -206,25 +262,9 @@ def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
     medium = 'vec4 medium = textureLod(nlSpellFog, vec2(log2(1.0 + z) / 12.0, 0.5), 0.0);'
     if shared.count(binding) != 1 or shared.count(medium) != 1:
         raise SystemExit('SpellFog.glsl: native medium binding changed')
-    if fixture:
-        # A synthetic homogeneous volume with exactly 75% opacity at clip W=1.
-        kernel = shared.replace(binding, '').replace(medium, 'vec4 medium = vec4(0.0, 0.0, 0.0, 1.0 - exp(-1.38629436 * z));')
-        template = northlight_paths.TESTS / 'vklayer_spell_fog_fixture.glsl'
-        name, output, header = 'SpellFogFixture', 'SpellFogFixture.spv', []
-    else:
-        kernel = shared.replace(binding, binding.replace('0, binding = 15', '4, binding = 0'))
-        template = northlight_paths.SRC / 'vklayer/stock_spell_additive.glsl'
-        name, output = 'StockSpellAdditive', 'StockSpellAdditive_frag.h'
-        header = ['--vn', 'StockSpellAdditive_frag_spv']
-    source = template.read_text(encoding='utf-8')
-    marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
-    if source.count(marker) != 1:
-        raise SystemExit(f'{template.name}: native shader marker changed')
-    versions = [(name, output, kernel, header)]
-    if not fixture and not consumer:
-        # A recorded secondary can safely bind a host-cleared buffer before the
-        # owning primary publishes its FP16 image. Match the linear clamp sampler.
-        packed = '''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {
+    # A recorded secondary can safely bind a host-cleared buffer before the
+    # owning primary publishes its FP16 image. Match the linear clamp sampler.
+    packed = '''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {
     uvec2 texels[64];
 } nlSpellMedium;
 vec4 nlSpellTexel(int i) {
@@ -236,22 +276,48 @@ vec4 nlSpellCurve(float u) {
     int lo = int(floor(pixel));
     return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
 }'''
-        packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
-        versions.append(('StockSpellAdditivePacked', 'StockSpellAdditivePacked_frag.h', packed_kernel,
-                         ['--vn', 'StockSpellAdditivePacked_frag_spv']))
-    if consumer:
-        versions = [('SpellFogConsumer', 'SpellFogConsumer.spv', kernel, []),
-                    ('SpellFogStockFallback', 'SpellFogStockFallback.spv',
-                     'vec3 nlFogSpell(vec3 rgb, float blend) { return rgb; }', [])]
-    for name, output, body, header in versions:
-        path = generated / f'{name}.frag'
-        path.write_text(source.replace(marker, body), encoding='utf-8')
-        _submit_shader(
-            _run_glslang,
-            [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *header,
-             '-o', str(generated / output), str(path)],
-            name,
-        )
+    packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
+    if not fixture:
+        compile_spell_fog_donor(tool, generated, packed_kernel)
+        return
+    # A synthetic homogeneous volume with exactly 75% opacity at clip W=1.
+    kernel = shared.replace(binding, '').replace(medium, 'vec4 medium = vec4(0.0, 0.0, 0.0, 1.0 - exp(-1.38629436 * z));')
+    template = northlight_paths.TESTS / 'vklayer_spell_fog_fixture.glsl'
+    source = template.read_text(encoding='utf-8')
+    marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
+    if source.count(marker) != 1:
+        raise SystemExit(f'{template.name}: native shader marker changed')
+    path = generated / 'SpellFogFixture.frag'
+    path.write_text(source.replace(marker, kernel), encoding='utf-8')
+    _submit_shader(
+        _run_glslang,
+        [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-o', str(generated / 'SpellFogFixture.spv'), str(path)],
+        'SpellFogFixture',
+    )
+
+
+def compile_spell_fog_donor(tool, generated, packed_kernel):
+    """The donor module nlvk::foldSpellFog imports nlFogSpell from (src/vklayer/spell_fog_spirv.h).
+
+    Target vulkan1.0 (SPIR-V 1.0), the environment of Native Vulkan's stock shaders (build_vulkan_effects.py compiles
+    with --target-env vulkan1.0), so the rewriter never meets a stock module older than the donor. No -Os: the optimizer
+    would inline nlFogSpell, and the rewriter imports it as a function."""
+    template = northlight_paths.SRC / 'vklayer/spell_fog_donor.glsl'
+    marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
+    source = template.read_text(encoding='utf-8')
+    if source.count(marker) != 1:
+        raise SystemExit(f'{template.name}: native shader marker changed')
+    path = generated / 'SpellFogDonor.frag'
+    path.write_text(source.replace(marker, packed_kernel), encoding='utf-8')
+    output = generated / 'SpellFogDonor_frag.h'
+
+    def build():
+        _run_glslang([str(tool), '-V', '--target-env', 'vulkan1.0', '--spirv-val', '--vn', 'SpellFogDonor_frag_spv',
+                      '-o', str(output), str(path)], 'SpellFogDonor')
+        words = [int(w, 16) for w in re.findall(r'0x[0-9a-fA-F]{8}', output.read_text(encoding='ascii'))]
+        if b'nlFogSpell(vf3;f1;\0' not in struct.pack(f'<{len(words)}I', *words):
+            raise SystemExit('SpellFogDonor: nlFogSpell was inlined or its OpName is missing')
+    _submit_shader(build)
 
 
 def compile_celestial_veil(tool, generated):
@@ -687,6 +753,7 @@ WORLD_LIGHTING_TABLES = {
     'TemporalLight': _table('Depth', 'WaterMask', 'LightingBuffer', 'BaselineLighting', 'Scene', 'AmbientOcclusion',
                             'NormalBuffer', 'CurrentDistance', 'SmoothedLighting', 'DepthHistory', 'LightHistory'),
     'Distance': _table('Depth'),
+    'FogTemporal': _table('Depth', 'FogBuffer', 'FogHistory', 'DepthHistory'),
     'LocalDirect': _table('Depth', 'BumpMaterial', 'WaterMask', 'NormalBuffer', 'BaselineLighting'),
     'LocalLighting': {'LocalDepth': 0, 'LocalCube': 1, 'LocalResolved': 1, 'LocalWater': 2, 'LocalNormals': 3,
                       'LocalBaseline': 4, 'BumpMaterial': 5},
@@ -765,6 +832,8 @@ WORLD_LIGHTING_ENTRIES = (
     ('RemovalSmooth', 'RemovalSmooth', 'RemovalSmooth', UV_ONLY),
     ('TemporalLight', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light', 'depth'))),
     ('WorldDistance', 'WorldDistance', 'Distance', UV_ONLY),
+    ('FogTemporal', 'FogTemporal', 'FogTemporal', UV_ONLY),
+    ('FogTemporalKeepAlpha', 'FogTemporalKeepAlpha', 'FogTemporal', UV_ONLY),
     *((name, name, 'LocalDirect', UV_ONLY) for name in (
         'LocalDirect', 'LocalDirect1', 'LocalDirectGlint', 'LocalDirect1Glint', 'LocalFlash')),
     *((name, name, 'LocalDirect', WIDE) for name in ('LocalDirect16', 'LocalDirect16Glint')),
@@ -774,6 +843,26 @@ WORLD_LIGHTING_ENTRIES = (
 )
 LOCAL_LIGHTING_ENTRIES = ('LocalLighting', 'LocalLightingSoft', 'LocalLightingPcss', 'LocalLightingGlint',
                           'LocalLightingGlintPcss')
+
+
+FOG_TEMPORAL_ANCHOR = 'float4 FogTemporal(float2 uv:TEXCOORD0):COLOR0 {'
+
+
+def fog_temporal_keep_alpha(source):
+    """D3D9's FogTemporal with the current fog's alpha kept: regional fog stores the view distance there and
+    the composite needs this frame's value, not the accumulated one. Derived from the HLSL text so that
+    shaders/world_effects_fog_filter.hlsl (whose hash D3D9 pins) stays untouched."""
+    if source.count(FOG_TEMPORAL_ANCHOR) != 1:
+        raise SystemExit('FogTemporalKeepAlpha: FogTemporal changed in shaders/world_effects_fog_filter.hlsl')
+    source = source.replace(FOG_TEMPORAL_ANCHOR, 'float4 FogTemporalAccumulated(float2 uv:TEXCOORD0):COLOR0 {')
+    return source + '''
+float4 FogTemporalKeepAlpha(float2 uv:TEXCOORD0):COLOR0 {
+    float4 accumulated=FogTemporalAccumulated(uv);
+    float2 size=ScreenSize.zw;
+    float4 current=tex2Dlod(FogBuffer,float4((floor(uv*size)+.5)/size,0,0));
+    return float4(accumulated.rgb,current.a);
+}
+'''
 
 
 def pass_bindings(spirv):
@@ -838,6 +927,8 @@ def compile_world_lighting(tool, generated):
         source = rebind_source(world, tables[table], extra)
         if entry == 'WorldPrelitCompositeDistance':
             source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
+        if entry == 'FogTemporalKeepAlpha':
+            source = fog_temporal_keep_alpha(source)
         build(name, source + wrapper.replace('{entry}', entry), 'frag', table)
     for entry in LOCAL_LIGHTING_ENTRIES:
         build(entry, rebind_source(local, tables['LocalLighting'], keep=LOCAL_LIGHTING_CONSTANTS)

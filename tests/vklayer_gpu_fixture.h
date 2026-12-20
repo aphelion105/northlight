@@ -96,7 +96,7 @@ inline bool fixtureNoVerifiedWorld(bool real) {
 
 inline NorthlightForever::Frame gpuAtmosphere(const char* pose) {
     NorthlightForever::Frame profile;
-    if (std::strcmp(pose, "no-profile") == 0) return profile;
+    if (std::strcmp(pose, "no-profile") == 0 || std::strcmp(pose, "regional-no-profile") == 0) return profile;
     profile.valid = true;
     auto& layer = profile.layer[0];
     layer.flag[3] = 1.f;
@@ -140,7 +140,7 @@ inline NorthlightForever::Frame gpuAtmosphere(const char* pose) {
 
 inline std::shared_ptr<const NorthlightRegionalFog::Field> gpuAtmosphereTerrain(const char* pose) {
     using namespace NorthlightRegionalFog;
-    const bool regional = std::strcmp(pose, "regional") == 0 || std::strcmp(pose, "rain-regional") == 0;
+    const bool regional = std::strcmp(pose, "regional") == 0 || std::strcmp(pose, "rain-regional") == 0 || std::strcmp(pose, "regional-no-profile") == 0;
     const bool horizon = std::strcmp(pose, "haze-edge") == 0;
     const bool clouds = std::strncmp(pose, "rain-clouds", 11) == 0;
     const bool lamps = std::strcmp(pose, "catalogue-fog") == 0 || std::strcmp(pose, "catalogue-fog-regional") == 0;

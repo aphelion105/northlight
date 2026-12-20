@@ -22,17 +22,18 @@ bool verifyStockCode(Reader& get, uintptr_t base, ImageRange text, const StockCo
 
 struct StockRendererFrame { uintptr_t base = 0; };
 
-inline constexpr uintptr_t StockFrameOpen = 0x11620cc, StockFrameSerial = 0x11620d8;
+inline constexpr uintptr_t StockFrameOpen = 0x14378cc, StockFrameSerial = 0x14378e8;
 inline constexpr StockCodeProof StockRendererFrameProofs[] = {
-    {0xa2ec50, 20, UINT64_C(0x17977efa5e4a586d)}, // frame::Serial returns serial+1 when closed.
-    {0xa2eda0, 24, UINT64_C(0x4f936a09fbbc017c)}, // UsedThisFrame requires an open, matching serial.
-    {0xa2cdfb, 20, UINT64_C(0x395d890c4a790133)}, // Increment, then tail-call the command-buffer setup.
-    {0xa2c34a, 30, UINT64_C(0x265cd86a9a657675)}, // Two primary BeginCommandBuffer calls.
-    {0xa2c4d4,  9, UINT64_C(0xbc3d0dc6b4a5a39d)}, // Publish open=1 after both calls succeed.
+    {0xbe67e0, 20, UINT64_C(0xe2d314ab5afc2289)}, // frame::Serial returns serial+1 when closed.
+    {0xbe6a80, 24, UINT64_C(0x6036512f3773ac40)}, // UsedThisFrame requires an open, matching serial.
+    {0xbe41fb, 20, UINT64_C(0x483236d752e3c358)}, // Increment, then tail-call the command-buffer setup.
+    {0xbe352a, 30, UINT64_C(0x8db8dbc1493e5ec3)}, // Two primary BeginCommandBuffer calls.
+    {0xbe375b,  9, UINT64_C(0xd3382ddff6081046)}, // Publish open=1 after both calls succeed.
 };
 
-// Exact November 30 stock x64 layout. The closed-frame predicted serial cannot
-// be attributed to an active command recording.
+// Exact stock x64 layout of WowClient64.exe PE timestamp 0x6b268d51 (December 19; the November 30
+// layout was open 0x11620cc, serial 0x11620d8). The closed-frame predicted serial cannot be
+// attributed to an active command recording.
 template<class Reader>
 StockRendererFrame verifyStockRendererFrame(Reader&& get, uintptr_t base, ImageRange text, ImageRange data) {
     if (base > UINTPTR_MAX - StockFrameSerial - sizeof(uint64_t) ||

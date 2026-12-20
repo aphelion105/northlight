@@ -66,6 +66,7 @@
 #include "equipment_fog.h"
 #include "tideglass_actor_mirror_matrix.h"
 #include "spell_fog_admission.h"
+#include "spell_fog_spirv.h"
 #include "aurora_state.h"
 #include "AuroraStock_frag.h"
 #include "AuroraRepaired_frag.h"
@@ -84,6 +85,17 @@
 #include "AtmosphereVolumeClouds_frag.h"
 #include "AtmosphereComposite_frag.h"
 #include "AtmosphereCompositeDepthBlur_frag.h"
+#include "AtmosphereFroxelCompute_comp.h"
+#include "AtmosphereFroxelComputeTerrain_comp.h"
+#include "AtmosphereFroxelComputeNoise_comp.h"
+#include "AtmosphereFroxelComputeTerrainNoise_comp.h"
+#include "AtmosphereFroxelInjectCompute_comp.h"
+#include "AtmosphereFroxelInjectComputeTerrain_comp.h"
+#include "AtmosphereFroxelInjectComputeNoise_comp.h"
+#include "AtmosphereFroxelInjectComputeTerrainNoise_comp.h"
+#include "AtmosphereFroxelReprojectCompute_comp.h"
+#include "AtmosphereFroxelPrefixCompute_comp.h"
+#include "AtmosphereFroxelResolve_frag.h"
 #include "RegionalFog_frag.h"
 #include "RegionalFogComposite_frag.h"
 #include "night_floor_frag.h"
@@ -106,6 +118,7 @@
 #include "../sky/horizon_haze.h"
 #include "../sky/apparent_horizon.h"
 #include "../sky/forever_atmosphere.h"
+#include "../sky/atmosphere_froxels.h"
 #include "../sky/fog_clouds.h"
 #include "../sky/atmosphere_parameters.h"
 #include "../core/directional_shadow_parameters.h"
@@ -143,6 +156,7 @@
 #include "water_capture_plan.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include "sky_state.h"       // unified per-frame SkyFrame resolver (sky parity slice)
+#include "fog_state.h"       // per-frame fog medium (fog parity slice)
 #include "sky_textures.h"    // pure sky-band texture classification & native sky visibility smoother
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
@@ -175,6 +189,7 @@ std::mutex logLock;
 FILE* logFile=nullptr;
 std::wstring layerDir;
 std::atomic<bool> gatedSpellFog{false},gatedRegionalAppearance{false}; // gated extras of the shared settings
+std::atomic<unsigned> spellFogClasses{15},spellTraceFrames{0}; // SpellLayerClasses, and SpellTrace frames (0 unless Diagnostics and RenderProfile)
 void layerSettingsCreateService();
 void layerSettingsReleaseService();
 
@@ -304,7 +319,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(QueueSubmit) X(QueueSubmit2) X(QueueSubmit2KHR) X(QueuePresentKHR)
 
 // Functions the layer calls for its own passes but does not intercept.
-#define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
+#define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(CreateComputePipelines) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
     X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
     X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore) \
@@ -704,6 +719,7 @@ namespace receivermarks{void pipeline(Device*,VkPipeline,const VkGraphicsPipelin
 void terrainAutoFree(Device* dev);
 void terrainShadowFree(Device* dev);
 void spellConsumerFree(Device* dev);
+bool spellFogConsumerEnabled();
 // The settings overlay (settings_overlay.inl).
 void overlayDeviceNew(Device* dev,const std::vector<VkQueueFamilyProperties>& families);
 void overlayDeviceGone(Device* dev);
@@ -948,6 +964,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             p.limits.maxBoundDescriptorSets>=5&&timeline&&
             GetFileAttributesW((layerDir+L"\\aurora-mask.blp").c_str())!=INVALID_FILE_ATTRIBUTES;
         formats(physical,VK_FORMAT_R16G16B16A16_SFLOAT,&format);
+        constexpr VkFormatFeatureFlags froxelFlags=VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
+                                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        dev->host.compute.storageImages=(format.optimalTilingFeatures&froxelFlags)==froxelFlags;
         dev->host.magmaGlowSupported=(format.optimalTilingFeatures&bakeMips)==bakeMips;
         dev->host.magmaGraphicsQueues=graphicsQueues;
         dev->host.magmaPatternsSupported=graphicsFamilies==1&&(graphicsQueues==1||timeline)&&mipSupport&&
@@ -1066,6 +1085,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
             const auto c=spirvClasses.find(h);
             ModuleClass cls=c!=spirvClasses.end()?c->second:ModuleClass{};
             cls.hash=h;
+            if(spellFogConsumerEnabled()&&nlvk::spellFogClassBit(cls.value,3)&&info->codeSize%4==0&&
+               nlvk::spell_fog_spirv::fragmentModule(info->pCode,info->codeSize/4))
+                cls.words=std::make_shared<const std::vector<uint32_t>>(info->pCode,info->pCode+info->codeSize/4);
             dev->moduleClasses[*out]=cls;
             auroraShader(dev,*out,h);
             actorCandidate=replayEnabled&&cls.value==nlvk::DrawClass::Model;
@@ -1225,7 +1247,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
             dev->waterReplayPipelines.insert(out[i]);
         const VkPipelineColorBlendAttachmentState* a0=cb&&cb->attachmentCount&&cb->pAttachments?cb->pAttachments:nullptr;
         if(capturing.load(std::memory_order_relaxed)&&dev->aurora.layouts.count(c.layout)&&
-           nlvk::spellFogBlend(c,vertex.hash,pixel.hash)==3){
+           nlvk::spellFogBlendState(c)==3&&nlvk::spellFogClassBit(cls,3)){
             const auto pass=dev->passShapes.find(c.renderPass);
             if(pass!=dev->passShapes.end()&&pass->second.simple&&pass->second.colors.size()==1&&pass->second.depth>=0){
                 const auto colour=pass->second.colors[0].attachment;
@@ -1816,6 +1838,10 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     nlvk::applyGpuFixture(next);
 #endif
     next.serial=dev->frameState.serial+1;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Test knob: from the fourth recording the camera sits this many yards along x, so the fog histories see a jump.
+    if(const char* jump=getenv("NORTHLIGHT_TEST_FOG_HISTORY_JUMP");jump&&next.serial>=4)next.position[0]+=float(std::atof(jump));
+#endif
     // A pass that draws no usable model (a camera angle onto sky or empty ground) reads nothing; hold the last reading
     // rather than switch off every effect gated on it.
     nlvk::HazeInputs found;
@@ -3033,7 +3059,7 @@ std::shared_ptr<const NorthlightRegionalFog::Field> fogTerrain(Device* dev,const
 }
 
 void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostTarget& volume,
-                           const float (*camera)[4],HostTexture depth){
+                           const float (*camera)[4],HostTexture depth,const HostTarget* source=nullptr){
     const HostTarget* scratch;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -3050,7 +3076,8 @@ void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const Hos
     filter.bytes=sizeof AtmosphereCompositeDepthBlur_frag_spv;
     filter.rows=rows;filter.rowCount=std::size(rows);
     filter.target=scratch;
-    filter.textures[1]=depth;filter.textures[4]={volume.view};
+    // `source`: the temporally accumulated fog the blur starts from (fog_history.inl); the blurred result lands in `volume`.
+    filter.textures[1]=depth;filter.textures[4]={(source?source:&volume)->view};
     if(!hostDraw(dev,cb,f,filter))return;
     rows[2][1]=0.f;
     rows[2][2]=2.f;
@@ -3061,7 +3088,28 @@ void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const Hos
     record(cb,"NORTHLIGHT_WORLD_FOG_DEPTH_FILTER");
 }
 
-bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const FogReceivers& receivers,const HostTarget& effect){
+// The fog volume shaders read static sun maps on samplers 5/7 and the moon's on 9/10 whether or not a map exists, so an
+// unbound slot holds the world depth (a valid view the shader never reads as a shadow when its enable row is 0).
+void fogShadowPlaceholders(const HostFrame& f,HostPass& pass){
+    if(!pass.textures[5].view)pass.textures[5]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    if(!pass.textures[7].view)pass.textures[7]=pass.textures[5];
+    if(!pass.textures[9].view)pass.textures[9]=pass.textures[5];
+    if(!pass.textures[10].view)pass.textures[10]=pass.textures[9];
+}
+
+#include "fog_froxels.inl"
+#include "fog_history.inl"
+
+// What the imported fog's temporal pass needs (fog_history.inl); only the imported call under fogParity passes it.
+struct FogTemporalInput {
+    const nlvk::FrameState* state;
+    const nlvk::AoSettings* settings;
+};
+
+// froxels: the imported-fog volume comes from the froxel atlas (fog_froxels.inl); null, or when it cannot, it is raymarched.
+// temporal: accumulate the raw volume over frames before the blur (fog_history.inl); not for the froxel atlas, which has its own history.
+bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const FogReceivers& receivers,const HostTarget& effect,
+                        const FroxelFog* froxels=nullptr,const FogTemporalInput* temporal=nullptr){
     const auto& key=f.world.key;
     const HostTarget* volume;
     {
@@ -3072,14 +3120,16 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
     if(!scene)return false;
     pass.target=volume;
     pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    if(!pass.textures[5].view)pass.textures[5]=pass.textures[1];
-    if(!pass.textures[7].view)pass.textures[7]=pass.textures[5];
-    if(!hostDraw(dev,cb,f,pass))return false;
-    filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1]);
+    fogShadowPlaceholders(f,pass);
+    const bool froxelVolume=froxels&&drawFroxelVolume(dev,cb,f,pass,*volume,*froxels,dev->skyTextures.worldPasses.load(std::memory_order_relaxed));
+    if(!froxelVolume&&!hostDraw(dev,cb,f,pass))return false;
+    const HostTarget* accumulated=temporal?drawFogTemporal(dev,cb,f,FogHistoryKind::Imported,*temporal->state,*temporal->settings,
+                                                           *volume,froxelVolume):nullptr;
+    filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1],accumulated);
     pass.name="atmosphere composite";pass.code=AtmosphereComposite_frag_spv;pass.bytes=sizeof AtmosphereComposite_frag_spv;
     pass.target=nullptr;pass.textures[0]={scene->view};
     pass.textures[13]={};pass.textures[14]={};
-    pass.textures[7]={};
+    pass.textures[7]={};pass.textures[9]={};pass.textures[10]={};
     receivers.bind(pass);pass.textures[4]={volume->view};pass.textures[5]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     return hostDraw(dev,cb,f,pass);
@@ -3087,37 +3137,164 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
 
 #include "spell_fog_curve.inl"
 
+// A light source's static cascades in the sun's slot: near rows c20..c22, offset c23, fade c38, far rows c34..c36,
+// offset c37 (+ bias in .w), far-present c39.x, enable c28.y, 1 - strength in c28.w, maps on samplers 5 (near) and 7 (far).
+// False, with nothing written, when the source has no map or no strength.
+bool bindFogCascades(HostPass& pass,float (&rows)[112][4],const StaticSunSource& src){
+    if(!src.nearMap||src.strength<=0.f)return false;
+    std::memcpy(rows[20],src.nearRows,sizeof src.nearRows);
+    std::copy_n(src.nearOffset,3,rows[23]);
+    rows[28][1]=1.f;
+    rows[28][3]=1.f-std::min(src.strength,1.f);
+    std::copy_n(src.fade,4,rows[38]);
+    pass.textures[5]={src.nearMap->view};
+    if(src.farMap){
+        std::memcpy(rows[34],src.farRows,sizeof src.farRows);
+        std::copy_n(src.farOffset,3,rows[37]);
+        rows[37][3]=.1f*std::sqrt(src.farRows[2][0]*src.farRows[2][0]+src.farRows[2][1]*src.farRows[2][1]+
+                                 src.farRows[2][2]*src.farRows[2][2]);
+        rows[39][0]=1.f;
+        pass.textures[7]={src.farMap->view};
+    }
+    return true;
+}
+
+// The moon's cascades in the alternate slot, packed like the sun's (AtmosphereShadows.glsl documents the same map):
+// near rows c85..c87, offset c97, fade c101.xy, far rows c88..c90, offset c98 (+ bias in .w), fade c101.zw,
+// far-present c102.x, 1 - strength c102.w, map-present c103.z, maps on samplers 9 (near) and 10 (far).
+bool bindFogMoonCascades(HostPass& pass,float (&rows)[112][4],const StaticSunSource& src){
+    if(!src.nearMap||src.strength<=0.f)return false;
+    std::memcpy(rows[85],src.nearRows,sizeof src.nearRows);
+    std::copy_n(src.nearOffset,3,rows[97]);
+    rows[101][0]=src.fade[0];rows[101][1]=src.fade[1];
+    rows[102][3]=1.f-std::min(src.strength,1.f);
+    rows[103][2]=1.f;
+    pass.textures[9]={src.nearMap->view};
+    if(src.farMap){
+        std::memcpy(rows[88],src.farRows,sizeof src.farRows);
+        std::copy_n(src.farOffset,3,rows[98]);
+        rows[98][3]=.1f*std::sqrt(src.farRows[2][0]*src.farRows[2][0]+src.farRows[2][1]*src.farRows[2][1]+
+                                 src.farRows[2][2]*src.farRows[2][2]);
+        rows[101][2]=src.fade[2];rows[101][3]=src.fade[3];
+        rows[102][0]=1.f;
+        pass.textures[10]={src.farMap->view};
+    }
+    return true;
+}
+
+// What fogParity shafts need from the frame: the static cascades of both sources, the resolved sky, the camera
+// sky-cloud transmission per source, and the underwater scale of D3D9's `underwaterFade`.
+struct FogShaftInputs{
+    const StaticSunFrame* sun=nullptr;
+    const nlvk::SkyFrame* sky=nullptr;
+    std::array<float,2> cloud={1.f,1.f};
+    float underwater=1.f;
+};
+struct FogShaftBinding{
+    unsigned primary=0;
+    bool alternate=false,primaryMap=false,moonMap=false;
+};
+
+// fogParity: D3D9 binds the first active source in the primary slot, and the moon as the alternate when both are
+// active (world_atmospheric_fog.inl). Writes the primary direction (c16, w = source active), the alternate
+// direction (c106) and switch (c100.w), the cascades above, and the placeholders for every missing map. Without
+// Godrays no source shafts: c16.w stays 0 and no map is bound. `allowAlternate` is false for the fog clouds, which
+// light with the first source only.
+FogShaftBinding bindFogShadowSources(HostFrame& f,HostPass& pass,float (&rows)[112][4],const FogShaftInputs& in,
+                                     const nlvk::FogFrame& fog,const nlvk::AoSettings& s,bool allowAlternate){
+    FogShaftBinding out;
+    const auto sources=nlvk::resolveFogSources(fog,s.godrays);
+    out.primary=sources.primary;
+    out.alternate=sources.alternate&&allowAlternate;
+    rows[16][3]=0.f;
+    if(s.godrays){
+        const auto& sky=*in.sky;
+        std::copy_n(sky.rawSourceDirections[out.primary],3,rows[16]);
+        rows[16][3]=sky.sourceActive[out.primary]?1.f:0.f;
+        out.primaryMap=bindFogCascades(pass,rows,in.sun->sources[out.primary]);
+        if(out.alternate){
+            std::copy_n(sky.rawSourceDirections[1],3,rows[106]);
+            rows[100][3]=1.f;
+            out.moonMap=bindFogMoonCascades(pass,rows,in.sun->sources[1]);
+        }
+    }
+    fogShadowPlaceholders(f,pass);
+    return out;
+}
+
+// c17 (primary) and c107 (alternate): D3D9's fog direct colour for each source, with `shaderGain` the pass's own
+// constant gain (the regional composite already holds ShaftGain, the fog clouds do not).
+void fogShaftLight(float (&rows)[112][4],const FogShaftInputs& in,const nlvk::FogFrame& fog,const nlvk::AoSettings& s,
+                   const FogShaftBinding& binding,const NorthlightWeatherEffects::Frame& climate,float shaderGain){
+    const float gain=climate.shaftGain()*shaderGain;
+    float colour[3];
+    nlvk::fogShaftColour(*in.sky,fog,binding.primary,s.godrays,in.underwater,in.cloud[binding.primary],gain,colour);
+    std::copy_n(colour,3,rows[17]);
+    if(!binding.alternate)return;
+    nlvk::fogShaftColour(*in.sky,fog,1,s.godrays,in.underwater,in.cloud[1],gain,colour);
+    std::copy_n(colour,3,rows[107]);
+}
+
+void logFogShafts(const FogShaftBinding& binding,const nlvk::FogFrame& fog){
+    static std::atomic<unsigned> last{~0u};
+    const unsigned key=binding.primary|(unsigned(binding.alternate)<<1)|(unsigned(binding.primaryMap)<<2)|(unsigned(binding.moonMap)<<3)|
+                       (unsigned(fog.sourceActive[0])<<4)|(unsigned(fog.sourceActive[1])<<5);
+    if(last.exchange(key)==key)return;
+    const char* map=binding.primaryMap?(binding.moonMap?"primary+moon":"primary"):(binding.moonMap?"moon":"none");
+    logf("FOGSHAFTS sources=%u map=%s",unsigned(fog.sourceActive[0])+unsigned(fog.sourceActive[1]),map);
+}
+
 bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                   const NorthlightForever::Frame& profile,const FogReceivers& receivers,const HostTarget& effect,
                   const StaticSunFrame& sun,const NorthlightWeatherEffects::Frame& climate,bool aboveWater,
                   const NorthlightCelestial::Context& orbit,bool& ridgeApplied,
-                  std::shared_ptr<const NorthlightRegionalFog::Field>* lampField){
-    float bank[38][4];
-    if(!fogVolumeBank(profile,state,bank))return false;
+                  std::shared_ptr<const NorthlightRegionalFog::Field>* lampField,
+                  const nlvk::FogFrame* fogMedium=nullptr,const nlvk::SkyFrame* sky=nullptr,
+                  std::array<float,2> cloud={1.f,1.f},NorthlightForever::Frame* lampScaled=nullptr){
+    float bank[38][4],moonBank[38][4]{};
+    const bool medium=fogMedium&&fogMedium->valid&&sky&&sky->valid;
+    nlvk::FogSources sources;
+    if(medium){
+        // D3D9 scales the authored layers by the medium; the lamp fog evaluates the same scaled profile.
+        const auto scaled=nlvk::scaledFogProfile(profile,*fogMedium);
+        sources=nlvk::resolveFogSources(*fogMedium,s.godrays);
+        const float underwater=aboveWater?1.f:0.f;
+        if(!fogVolumeBankMedium(scaled,*fogMedium,*sky,state,s,climate,sources.primary,underwater,cloud[sources.primary],bank))return false;
+        if(sources.alternate)fogVolumeBankMedium(scaled,*fogMedium,*sky,state,s,climate,1,underwater,cloud[1],moonBank);
+        if(lampScaled)*lampScaled=scaled;
+    }else if(!fogVolumeBank(profile,state,bank))return false;
     // The shared shader also reads the alternate-light rows above the profile bank.
     float rows[112][4]{};
     fogVolumeCamera(f,state,s.depthMax,rows);
+    if(medium)rows[111][2]=fogMedium->medium.fogStrength;
     HostPass pass;
     pass.name="atmosphere volume";pass.code=AtmosphereVolume_frag_spv;pass.bytes=sizeof AtmosphereVolume_frag_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
     const auto& sun0=sun.sources[0];
-    const bool shadowed=s.godrays&&sun0.nearMap&&sun0.strength>0.f&&
-        std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;});
-    if(shadowed){
-        std::memcpy(rows[20],sun0.nearRows,sizeof sun0.nearRows);
-        std::copy_n(sun0.nearOffset,3,rows[23]);
-        rows[28][1]=1.f;
-        rows[28][3]=1.f-std::min(sun0.strength,1.f);
-        std::copy_n(sun0.fade,4,rows[38]);
-        pass.textures[5]={sun0.nearMap->view};
-        if(sun0.farMap){
-            std::memcpy(rows[34],sun0.farRows,sizeof sun0.farRows);
-            std::copy_n(sun0.farOffset,3,rows[37]);
-            rows[37][3]=.1f*std::sqrt(sun0.farRows[2][0]*sun0.farRows[2][0]+sun0.farRows[2][1]*sun0.farRows[2][1]+
-                                     sun0.farRows[2][2]*sun0.farRows[2][2]);
-            rows[39][0]=1.f;
-            pass.textures[7]={sun0.farMap->view};
+    bool shadowed=false;
+    const StaticSunSource* lit=&sun0;
+    if(medium){
+        const FogShaftInputs inputs{&sun,sky,cloud,aboveWater?1.f:0.f};
+        auto binding=bindFogShadowSources(f,pass,rows,inputs,*fogMedium,s,true);
+        if(binding.alternate){
+            // The shader takes one strength (c51) for both lights, so the moon's own strength and glow tint ride in
+            // its colour rows, relative to the primary's.
+            const float strength=bank[11][3];
+            if(strength>1e-6f){
+                const float ratio=moonBank[11][3]/strength;
+                for(unsigned layer=0;layer<3;++layer)
+                    for(unsigned channel=0;channel<3;++channel)rows[108+layer][channel]=moonBank[12+layer][channel]*ratio;
+            }else{
+                binding.alternate=false;binding.moonMap=false;
+                rows[100][3]=0.f;
+            }
         }
+        shadowed=binding.primaryMap&&std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;});
+        lit=&sun.sources[binding.primary];
+        logFogShafts(binding,*fogMedium);
+    }else{
+        shadowed=s.godrays&&sun0.nearMap&&sun0.strength>0.f&&
+            std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;})&&bindFogCascades(pass,rows,sun0);
     }
     const auto terrain=s.fogTerrain?fogTerrain(dev,state):nullptr;
     const VkImageView field=terrain?uploadFogTerrain(dev,cb,f,*terrain):VK_NULL_HANDLE;
@@ -3142,13 +3319,23 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
             NorthlightRegionalFog::nightFactor(state.dayFraction),climate.fog,1.f,
             orbit.sun.direction,orbit.sunWeight,orbit.moon.direction,orbit.moonWeight);
     }
-    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
+    FroxelFog froxels;
+    if(medium){
+        froxels.variant=(field?1u:0u)|(noise.view?2u:0u);
+        froxels.region=field?reinterpret_cast<uintptr_t>(terrain.get()):0;
+        froxels.map=int32_t(std::hash<std::string_view>{}(state.map)&0x7fffffff);
+        froxels.lightingMode=(rows[16][3]>0.5f?1u:0u)|(shadowed?2u:0u);
+        froxels.allowHistory=nlvk::fogFroxelHistory(gpuBudgetLevel.load(std::memory_order_relaxed));
+        froxels.mapName=state.map;
+    }
+    const FogTemporalInput temporal{&state,&s};
+    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect,medium?&froxels:nullptr,medium?&temporal:nullptr))return false;
     ridgeApplied=rows[12][3]>0.f;
     if(field&&lampField)*lampField=terrain;
     recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);
     if(shadowed){
         if(!dev->fogSunShadowActive.exchange(true))
-            logf("WORLDFOG static sun shadows active map=%s cascades=%d",state.map,sun0.farMap?2:1);
+            logf("WORLDFOG static sun shadows active map=%s cascades=%d",state.map,lit->farMap?2:1);
         record(cb,"NORTHLIGHT_WORLD_FOG_STATIC_SHADOWS");
     }
     if(field&&!dev->fogTerrainActive.exchange(true))
@@ -3199,19 +3386,12 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 
 bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
-                     const FogReceivers& receivers,const HostTarget& effect,NorthlightSpellFog::March* lampMedium){
+                     const FogReceivers& receivers,const HostTarget& effect,NorthlightSpellFog::March* lampMedium,
+                     const nlvk::FogFrame* fog=nullptr,const FogShaftInputs* shafts=nullptr){
     const uint32_t w=f.world.key.w,h=f.world.key.h;
-    const auto& p=state.projection;
     float rows[112][4]{};
-    NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
-    std::copy_n(state.position,3,rows[6]);
-    rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
-    std::copy_n(state.ambient,3,rows[18]);
-    const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
-    rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;rows[31][3]=night;
-    rows[59][3]=NorthlightAtmosphere::air(night,1,1,rows[32],rows[111][0],climate.airExtinction());
-    const auto height=NorthlightRegionalFog::globalHeightBounds(terrain);
-    rows[65][0]=height[0]-.25f;rows[65][1]=height[1]+std::max(height[2],rows[32][2])+.25f;
+    const bool medium=fog&&fog->valid;
+    const auto air=regionalFogRows(w,h,state,s,terrain,climate,fog,rows);
     const HostTarget* volume;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -3225,19 +3405,30 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     pass.name="regional fog volume";pass.code=RegionalFog_frag_spv;pass.bytes=sizeof RegionalFog_frag_spv;
     pass.target=volume;pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};pass.textures[13]={field};
+    if(medium&&shafts){
+        // The volume shades its steps with the static cascades; the composite lights the result with each source's colour.
+        const auto binding=bindFogShadowSources(f,pass,rows,*shafts,*fog,s,true);
+        fogShaftLight(rows,*shafts,*fog,s,binding,climate,1.f);
+        std::fill_n(rows[29],3,1.f);
+    }else fogShadowPlaceholders(f,pass);
     if(!hostDraw(dev,cb,f,pass))return false;
+    // fogParity: the spell-fog curve follows the same medium and rows when no imported profile drew one.
+    if(s.fogParity)recordSpellFogCurve(dev,cb,f,pass,true,false,state,false,true);
+    // fogParity: accumulate the raw volume before the composite (no blur here); the composite reads the result and the volume's own alpha.
+    const HostTarget* accumulated=medium?drawFogTemporal(dev,cb,f,FogHistoryKind::Regional,state,s,*volume,false):nullptr;
+    pass.textures[7]={};pass.textures[9]={};pass.textures[10]={};
     pass.name="regional fog composite";pass.code=RegionalFogComposite_frag_spv;pass.bytes=sizeof RegionalFogComposite_frag_spv;
     pass.target=nullptr;pass.textures[0]={scene->view};
-    receivers.bind(pass);pass.textures[4]={volume->view};pass.textures[5]={effect.view};pass.textures[13]={};
+    receivers.bind(pass);pass.textures[4]={(accumulated?accumulated:volume)->view};pass.textures[5]={effect.view};pass.textures[13]={};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,f,pass))return false;
-    if(lampMedium)*lampMedium=NorthlightSpellFog::mediumFromRows(rows,rows[111][0],rows[59][3]);
+    if(lampMedium)*lampMedium=NorthlightSpellFog::mediumFromRows(rows,rows[111][0],rows[59][3],air.fogStrength);
     return true;
 }
 
 bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightWeatherEffects::Frame& climate,const FogReceivers& receivers,const HostTarget& effect,
-                     nlvk::SkyFrame& skyFrame,float underwaterScale){
+                     nlvk::SkyFrame& skyFrame,float underwaterScale,bool fogOn){
     const auto& p=state.projection;
     const auto& fog=state.fog;
     const float parameters[]={fog.x,fog.y,fog.power,1.f},rgb[]={fog.r,fog.g,fog.b};
@@ -3285,7 +3476,7 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         if(terrain)horizonSine=dev->horizonEdge.update(edge,uint32_t(now));
         dev->horizon.update(state.map,parameters,rgb,1.f,double(now)*.001);
         const NorthlightHorizonHaze::Settings settings{s.haze,s.hazeStart,s.hazeBand,unsigned(s.hazeTerrain)};
-        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,zoneScale,true,weight>0.f,sun,weight,liftColour,climate.hazeTauScale());
+        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,zoneScale,fogOn,weight>0.f,sun,weight,liftColour,climate.hazeTauScale());
         if(skyParity)NorthlightHorizonHaze::applyAppearance(haze,skyFrame.appearance);
     }
     if(skyParity){
@@ -3508,8 +3699,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                        skyFlashSample?&*skyFlashSample:nullptr):
         NorthlightLocalLightSelection::Selection{};
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
-    // The lamp fog path still takes at most Capacity lamps (the Fog family lifts this when it is accepted).
-    selectedLamps.count=std::min(selectedLamps.count,nlvk::CatalogueLamps::Capacity);
+    // Lamp fog (Fog family only) takes the whole selection; drawCatalogueFog draws it in chunks of CatalogueLamps::Capacity.
     NorthlightCelestial::Context orbit;
     if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
@@ -3531,6 +3721,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         cloudSeconds=std::strcmp(pose,"sky-clouds-later")==0?120.:0.;
 #endif
     const auto moonClouds=nlvk::updateLayerMoonClouds(state,s,skyFrame,cloudSeconds);
+    // fogParity: D3D9 smooths the dense zone every frame, whether or not fog clouds draw, and resolves one medium for every fog pass.
+    FogCloudZone fogCloudFrame;
+    nlvk::FogFrame fogFrame;
+    if(s.fogParity&&skyFrame.valid){
+        if(local)fogCloudFrame=fogCloudZone(dev,state,*local,climate);
+        fogFrame=nlvk::resolveFogFrame(skyFrame,state,fogCloudFrame.valid?fogCloudFrame.dense:0.f);
+    }
+    const nlvk::FogFrame* fog=fogFrame.valid?&fogFrame:nullptr;
     const auto auroraGiSource=auroraRadiancePoll(dev,state,s);
     if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s),skyFrame,moonClouds,auroraGiSource);
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
@@ -3750,30 +3948,40 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;
     NorthlightSpellFog::March lampMedium;
     const NorthlightForever::Frame* lampProfile=nullptr;
+    NorthlightForever::Frame lampScaled;
     bool ridgeApplied=false;
+    FogShaftInputs shafts;
+    if(fog){
+        shafts.sun=&sunShadows;shafts.sky=&skyFrame;
+        shafts.cloud={moonClouds.transmission(state.position,0),moonClouds.transmission(state.position,1)};
+        shafts.underwater=(!underwater&&submerged.depth<=0.f)?1.f:0.f;
+    }
     if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,receivers,*effect,sunShadows,
                                                          climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
-                                                         localFog?&lampField:nullptr)){
+                                                         localFog?&lampField:nullptr,fog,&skyFrame,
+                                                         shafts.cloud,&lampScaled)){
         if(lampField){
-            lampProfile=&atmosphere;
+            lampProfile=fog?&lampScaled:&atmosphere;
             lampMedium.night=NorthlightRegionalFog::nightFactor(state.dayFraction);
         }
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f)){
+    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f,
+                                                                !s.fogParity||(s.worldFog&&!atmosphere.valid))){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");
     }
     if(regional&&!r.broken&&!r.missing&&drawRegionalFog(dev,cb,*f,state,s,*local,climate,receivers,*effect,
-                                                      localFog?&lampMedium:nullptr)){
+                                                      localFog?&lampMedium:nullptr,fog,fog?&shafts:nullptr)){
         if(localFog)lampField=local;
         if(!dev->regionalFogActive.exchange(true))logf("REGIONALFOG active map=%s cells=%u",state.map,local->groundCells);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_REGIONAL_FOG_PASS");
     }
-    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,*local,climate,receivers,*effect))
+    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,*local,climate,receivers,*effect,
+                                                   fog?&fogCloudFrame:nullptr,fog,fog?&shafts:nullptr))
         record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
     if(lampField){
         auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};

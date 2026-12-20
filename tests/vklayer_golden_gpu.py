@@ -58,7 +58,7 @@ def check_gates_off(run, write_world_geometry, fixture_dir):
     if reference:
         with open(DIGESTS, 'w', newline='\n', encoding='ascii') as f:
             json.dump({'about': 'sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the '
-                                'Vulkan layer built from b022a169, with the Lights and Gi gates off.', 'frames': written}, f, indent=1)
+                                'Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights and Gi gates off. Fog is accepted, so it has no golden scenes.', 'frames': written}, f, indent=1)
             f.write('\n')
     else:
         print(f'gates off: {len(scenes)} scenes equal the pre-split build')

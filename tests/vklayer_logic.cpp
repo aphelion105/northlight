@@ -9,13 +9,18 @@
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "sky_state.h"
+#include "fog_state.h"
 #include "sky_textures.h"
 #include "../src/sky/native_sky_flash_sample.h"
+#include "../src/sky/atmosphere_froxels.h"
 #include "../src/sky/aurora_angular_integrate.h"
 #include "probe_centre.h"
 #include "probe_request.h"
 #include "world_dynamic_probes.h"
 #include "terrain_shadow_spirv.h"
+#include "spell_fog_spirv.h"
+#include "SpellFogDonor_frag.h"
+#include "SpellFoldFixture_frag.h"
 #include "blob_shadow.h"
 #include "weather_textures.h"
 #include "../src/world/water_liquid_tiles.h"
@@ -620,6 +625,64 @@ static void gpuBudgetFogSteps(){
     for(unsigned level=0;level<=2;++level)CHECK(nlvk::fogStepsRegister(level)==48.f);
     CHECK(nlvk::fogStepsRegister(3)==40.f);
     CHECK(nlvk::fogStepsRegister(NorthlightGpuBudget::MaxLevel)==40.f);
+    // The froxel atlas keeps its history until the budget reaches the level that cuts fog steps.
+    for(unsigned level=0;level<=2;++level)CHECK(nlvk::fogFroxelHistory(level));
+    CHECK(!nlvk::fogFroxelHistory(3)&&!nlvk::fogFroxelHistory(NorthlightGpuBudget::MaxLevel));
+}
+
+// The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
+static void froxelHistory(){
+    namespace F=NorthlightAtmosphereFroxels;
+    CHECK(F::columns(1920)==120&&F::rows(1080)==68&&F::atlasWidth(1920)==960&&F::atlasHeight(1080)==544);
+    CHECK(F::columns(1)==1&&F::columns(16)==1&&F::columns(17)==2);
+    float camera[42][4]={};
+    const auto place=[&](float x,float y,float z){camera[6][0]=x;camera[6][1]=y;camera[6][2]=z;};
+    camera[3][0]=1.f;camera[4][1]=1.f;camera[5][2]=1.f;   // the camera basis
+    camera[1][0]=1.5f;camera[1][1]=2.5f;camera[41][3]=1000.f;
+    place(100.f,200.f,300.f);
+    F::History h;
+    float move[3];
+    CHECK(!F::admit(h,camera,1,7,0x10,3,move));   // nothing recorded yet
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(h.valid);
+    // The next frame moved (3, 4, 0): admitted, and the move is reported.
+    float next[42][4];std::memcpy(next,camera,sizeof next);
+    next[6][0]=103.f;next[6][1]=204.f;
+    CHECK(F::admit(h,next,11,7,0x10,3,move)&&move[0]==3.f&&move[1]==4.f&&move[2]==0.f);
+    CHECK(!h.valid);   // admission consumes the history even when it succeeds
+    // A rejection leaves nothing to admit until record() runs again.
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,12,7,0x10,3,move));            // a gap frame
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,10,7,0x10,3,move));            // the same frame again
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,11,8,0x10,3,move));            // another map
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,11,7,0x20,3,move));            // another region
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,next,11,7,0x10,1,move));            // another lighting mode
+    float distant[42][4];std::memcpy(distant,camera,sizeof distant);
+    distant[6][0]=141.f;                                         // 41 yards: over the limit
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(!F::admit(h,distant,11,7,0x10,3,move)&&move[0]==41.f);
+    distant[6][0]=140.f;                                         // exactly 40 yards is still admitted
+    F::record(h,camera,10,7,0x10,3);
+    CHECK(F::admit(h,distant,11,7,0x10,3,move));
+    // The reprojection rows: this frame's basis with projection and range in w, the move with last frame's range,
+    // then last frame's basis with its projection.
+    F::History old;
+    float before[42][4]={};
+    before[3][1]=1.f;before[4][2]=1.f;before[5][0]=1.f;before[1][0]=.5f;before[1][1]=.75f;before[41][3]=800.f;
+    before[6][0]=100.f;before[6][1]=200.f;before[6][2]=300.f;
+    F::record(old,before,10,7,0x10,3);
+    camera[41][3]=1200.f;
+    const float shift[3]={3.f,4.f,0.f};
+    float rows[7][4];
+    F::reprojectRows(old,camera,shift,rows);
+    CHECK(rows[0][0]==1.f&&rows[0][3]==1.5f&&rows[1][1]==1.f&&rows[1][3]==2.5f&&rows[2][2]==1.f&&rows[2][3]==1200.f);
+    CHECK(rows[3][0]==3.f&&rows[3][1]==4.f&&rows[3][2]==0.f&&rows[3][3]==800.f);
+    CHECK(rows[4][1]==1.f&&rows[4][3]==.5f&&rows[5][2]==1.f&&rows[5][3]==.75f&&rows[6][0]==1.f&&rows[6][3]==0.f);
+    CHECK(old.range==800.f&&old.camera[3][0]==100.f&&old.projection[1]==.75f);
 }
 
 static void evidenceFamilies();
@@ -648,9 +711,9 @@ static void sharedQuality(){
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
     CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
-    CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&!settings.regionalFog);
-    CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
-    CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
+    CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&settings.regionalFog==(quality.worldFog!=0));
+    CHECK(settings.actorShadows&&!settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
+    CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog==bool(quality.spellLayer&&quality.spellFog)&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
     quality.weather=1;quality.rainDropSize=250;quality.snowFlakeSize=175;
@@ -708,7 +771,22 @@ static void sharedQuality(){
     // Family gate
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
-    CHECK(!nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
+    CHECK(nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
+    // Fog is accepted: fogParity, SpellLayerClasses and SpellTrace apply without evidence; Effects=0 still turns them off
+    {
+        auto fq=quality;fq.effects=1;fq.spellLayerClasses=5;fq.spellTrace=3;
+        const nlvk::Evidence fogOnly{1u<<unsigned(nlvk::Family::Fog)};
+        nlvk::AoSettings f;
+        nlvk::applySharedQuality(f,fq,water,nlvk::Evidence{});
+        CHECK(f.fogParity&&f.spellClasses==5&&f.spellTrace==3);
+        nlvk::applySharedQuality(f,fq,water,fogOnly);
+        CHECK(f.fogParity&&f.spellClasses==5&&f.spellTrace==3);
+        nlvk::applySharedQuality(f,fq,water,nlvk::Evidence::all());
+        CHECK(f.fogParity);
+        fq.effects=0;
+        nlvk::applySharedQuality(f,fq,water,nlvk::Evidence::all());
+        CHECK(!f.fogParity&&f.spellClasses==15&&f.spellTrace==0);
+    }
     evidenceFamilies();
     shadowSettings();lightsGiSettings();equipmentLights();
 }
@@ -726,13 +804,13 @@ static void lightsGiSettings(){
     s.lights.on=true;s.lights.limit=9;s.gi.on=true;s.gi.rays=9;
     nlvk::applySharedQuality(s,q,w,Evidence{});
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.shadowLimit==64&&s.lights.pointShadows&&s.lights.equipment);   // accepted: on without evidence
-    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&!s.catalogueFog&&!s.equipmentFog);
+    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));
     // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
     CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
     CHECK(s.gi.on&&s.gi.rays==64);
-    CHECK(!s.catalogueFog&&!s.equipmentFog);   // lamp fog also needs the Fog family
+    CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));   // Fog is accepted: lamp fog follows WorldFog
     const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};
     nlvk::applySharedQuality(s,q,w,lightsFog);
     CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));
@@ -751,7 +829,7 @@ static void lightsGiSettings(){
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
     CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Sky)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&!nlvk::familyAccepted[unsigned(Family::Fog)]);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Sky)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&nlvk::familyAccepted[unsigned(Family::ScreenWeather)]&&nlvk::familyAccepted[unsigned(Family::Fog)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
@@ -874,11 +952,11 @@ static void evidenceFamilies(){
     const nlvk::SharedWater w;
     nlvk::AoSettings s;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&!s.regionalFog);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.regionalFog==(q.worldFog!=0));
     nlvk::applySharedQuality(s,q,w,Evidence::all());
     CHECK(s.nameMask&&s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
-    CHECK(s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.aurora==q.auroraStrength&&s.celestialEffects==(q.celestialEffects!=0)&&!s.regionalFog);
+    CHECK(s.nameMask&&s.nameMaskDebug&&s.skyClouds==(q.skyClouds!=0)&&s.aurora==q.auroraStrength&&s.celestialEffects==(q.celestialEffects!=0)&&s.regionalFog==(q.worldFog!=0));
     q.nameMaskDebug=0;
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(s.nameMask&&!s.nameMaskDebug);
@@ -898,6 +976,16 @@ static void evidenceFamilies(){
     CHECK(!nlvk::lightHistoryAccepts(true,true,true,false,origin,origin,0));
     CHECK(!nlvk::lightHistoryAccepts(true,true,true,true,origin,origin,2));
     CHECK(nlvk::lightHistoryWeight(true)==.75f&&nlvk::lightHistoryWeight(false)==0.f);
+    // Fog temporal (fog step 8): accepted only for the consecutive frame, size, map, budget, no atlas and a previous distance.
+    CHECK(nlvk::fogHistoryAccepts(true,6,7,true,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(false,6,7,true,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,5,7,true,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,false,true,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,false,true,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,true,false,false,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,true,true,true,true));
+    CHECK(!nlvk::fogHistoryAccepts(true,6,7,true,true,true,false,false));
+    CHECK(nlvk::fogHistoryWeight(true)==.85f&&nlvk::fogHistoryWeight(false)==0.f);
 }
 
 // Panel session rules: the Ctrl+Shift+F12 debug-view cycle (polled with or without the panel), when the panel exists, polled hotkeys.
@@ -1347,6 +1435,86 @@ static void receiverKinds(){
     CHECK(R::roomStencilMask(1u|(1u<<3))==(R::AuthoredBit|R::PrelitBit)&&R::RoomLevelCount==6);
 }
 
+static void fogFrameMedium(){
+    using namespace nlvk;
+    const auto bankFor=[](const SkyFrame& sky,const FogFrame& fog,const NorthlightForever::Frame& profile,unsigned source,float cloud,float (&bank)[38][4]){
+        const auto scaled=scaledFogProfile(profile,fog);
+        fogImportedBank(fog,sky,scaled,source,1000.f,0.f,0.f,1.f,true,true,1.f,cloud,bank);
+    };
+    NorthlightForever::Frame profile;
+    profile.valid=true;
+    for(auto& layer:profile.layer){layer.p[1]=2.f;layer.p[3]=4.f;layer.p[6]=8.f;layer.p[9]=1.f;layer.flag[3]=1.f;layer.flag[0]=1.f;}
+    FrameState state;state.dayFraction=.5f;
+    SkyFrame sky;sky.valid=true;sky.sourceWeights[0]=1.f;sky.sourceActive[0]=true;
+    CHECK(!resolveFogFrame(SkyFrame{},state,0.f).valid);
+    const auto base=resolveFogFrame(sky,state,0.f);
+    CHECK(base.valid&&nearly(base.medium.airDensity,1.f,1e-5f)&&nearly(base.denseDamp,1.f,1e-5f));
+    CHECK(nearly(base.transmission[0],1.f,1e-6f));
+    // fog_strength doubles the profile air density and ground multiplier.
+    sky.profile.fogStrength=2.f;
+    const auto strong=resolveFogFrame(sky,state,0.f);
+    CHECK(nearly(strong.medium.airDensity,2.f,1e-5f)&&nearly(strong.medium.fogStrength,2.f,1e-6f));
+    sky.profile.fogStrength=1.f;
+    // sun_fog_height_scale divides the layer heights (p[3], p[6]).
+    sky.profile.fogHeightScale[0]=2.f;
+    const auto tall=resolveFogFrame(sky,state,0.f);
+    const auto scaled=scaledFogProfile(profile,tall);
+    CHECK(nearly(scaled.layer[0].p[3],2.f,1e-5f)&&nearly(scaled.layer[0].p[6],4.f,1e-5f)&&nearly(profile.layer[0].p[3],4.f,1e-6f));
+    sky.profile.fogHeightScale[0]=1.f;
+    // moon_fog_gain scales only the moon's direct glow.
+    sky.profile.fogGain[1]=3.f;sky.sourceWeights[1]=1.f;sky.sourceActive[1]=true;
+    const auto both=resolveFogFrame(sky,state,0.f);
+    float sunBank[38][4],moonBank[38][4];
+    bankFor(sky,both,profile,0,1.f,sunBank);bankFor(sky,both,profile,1,1.f,moonBank);
+    CHECK(nearly(moonBank[11][3],sunBank[11][3]*3.f,1e-5f));
+    // A clock-only moon is drawn at .06 of the imported lobe.
+    sky.orbit.clockOnly=true;
+    const auto clock=resolveFogFrame(sky,state,0.f);
+    CHECK(clock.clockOnly);
+    float clockBank[38][4];
+    bankFor(sky,clock,profile,1,1.f,clockBank);
+    CHECK(nearly(clockBank[11][3],moonBank[11][3]*.06f,1e-5f));
+    sky.orbit.clockOnly=false;
+    // nativeSkyVisibility halves the direct glow and the shadow weight.
+    sky.nativeSkyVisibility[0]=.5f;
+    const auto dim=resolveFogFrame(sky,state,0.f);
+    float dimBank[38][4];
+    bankFor(sky,dim,profile,0,1.f,dimBank);
+    CHECK(nearly(dimBank[11][3],sunBank[11][3]*.5f,1e-5f)&&nearly(dimBank[9][0],sunBank[9][0]*.5f,1e-5f));
+    // The camera cloud factor multiplies the same rows.
+    float cloudBank[38][4];
+    bankFor(sky,base,profile,0,.25f,cloudBank);
+    CHECK(nearly(cloudBank[11][3],sunBank[11][3]*.25f,1e-5f));
+    // Dense zones damp the regional air.
+    CHECK(resolveFogFrame(sky,state,1.f).denseDamp<1.f);
+    // Shaft sources: the sun leads while active; the moon is the alternate only with both active and Godrays on.
+    auto sources=resolveFogSources(both,true);
+    CHECK(sources.primary==0&&sources.alternate);
+    CHECK(!resolveFogSources(both,false).alternate);
+    FogFrame night=both;night.sourceActive[0]=false;
+    sources=resolveFogSources(night,true);
+    CHECK(sources.primary==1&&!sources.alternate);
+    FogFrame idle=both;idle.sourceActive[1]=false;
+    CHECK(resolveFogSources(idle,true).primary==0&&!resolveFogSources(idle,true).alternate);
+    idle.sourceActive[0]=false;
+    CHECK(resolveFogSources(idle,true).primary==0);
+    FogFrame faded=both;faded.sourceWeights[1]=0.f;
+    CHECK(!resolveFogSources(faded,true).alternate);
+    // Shaft colour: glow x visibility x cloud x profile gain x weather gain, per source, zero without Godrays.
+    sky.sourceGlowColors[1][0]=.2f;sky.sourceGlowColors[1][1]=.4f;sky.sourceGlowColors[1][2]=.8f;
+    sky.profile.fogGain[1]=3.f;
+    float moon[3],moonDim[3],moonOff[3];
+    const auto lit=resolveFogFrame(sky,state,0.f);
+    fogShaftColour(sky,lit,1,true,1.f,1.f,.5f,moon);
+    CHECK(nearly(moon[0],.2f*3.f*.5f,1e-5f)&&nearly(moon[2],.8f*3.f*.5f,1e-5f));
+    fogShaftColour(sky,lit,1,true,1.f,.5f,.5f,moonDim);
+    CHECK(nearly(moonDim[1],moon[1]*.5f,1e-5f));
+    fogShaftColour(sky,lit,1,true,0.f,1.f,.5f,moonOff);
+    CHECK(moonOff[0]==0.f&&moonOff[1]==0.f&&moonOff[2]==0.f);
+    fogShaftColour(sky,lit,1,false,1.f,1.f,.5f,moonOff);
+    CHECK(moonOff[0]==0.f&&moonOff[1]==0.f&&moonOff[2]==0.f);
+}
+
 static void skyFrameState(){
     using namespace nlvk;
     // applySharedQuality enables skyParity on accepted Family::Sky and gates it on Effects!=0.
@@ -1753,6 +1921,139 @@ static void auroraAngularAndProbeGi(){
     CHECK(!next.deferAnimatedAuroraAfter(base,true,32.f));
 }
 
+// The spell-fog fold (src/vklayer/spell_fog_spirv.h) on a stock-shaped fixture and the real donor module.
+static std::vector<uint32_t> spellFixture(){return std::vector<uint32_t>(std::begin(SpellFoldFixture_frag_spv),std::end(SpellFoldFixture_frag_spv));}
+static std::vector<uint32_t> spellDonor(){return std::vector<uint32_t>(std::begin(SpellFogDonor_frag_spv),std::end(SpellFogDonor_frag_spv));}
+static bool foldFixture(const std::vector<uint32_t>& stock,unsigned blend,std::vector<uint32_t>& out){
+    const auto donor=spellDonor();
+    return nlvk::foldSpellFog(stock.data(),stock.size(),donor.data(),donor.size(),blend,out);
+}
+static void spellFogFold(){
+    namespace S=nlvk::spell_fog_spirv;
+    const auto stock=spellFixture();
+    for(unsigned blend=2;blend<=5;++blend){
+        std::vector<uint32_t> out;
+        CHECK(foldFixture(stock,blend,out));
+        std::vector<S::Inst> insts;
+        CHECK(S::parse(out.data(),out.size(),insts));
+        size_t entries=0,calls=0;
+        std::set<uint32_t> results;
+        std::map<uint32_t,uint32_t> stored,constants;
+        std::vector<uint8_t> ids;
+        int result;
+        bool fragCoordListed=false,idsInRange=true,unique=true;
+        std::set<uint32_t> fragCoords;
+        for(const auto& i:insts){
+            const uint32_t* w=out.data()+i.at;
+            if(i.op==S::OpDecorate&&i.len>=4&&w[2]==S::DecorationBuiltIn&&w[3]==S::FragCoord)fragCoords.insert(w[1]);
+            if(i.op==S::Constant&&i.len==4)constants[w[2]]=w[3];
+            if(i.op==S::OpStore)stored[w[1]]=w[2];
+            if(i.op==S::OpFunctionCall&&i.len==6){
+                ++calls;
+                float v=0;
+                const auto c=constants.find(stored[w[5]]);
+                if(c!=constants.end())std::memcpy(&v,&c->second,4);
+                CHECK(c!=constants.end()&&v==float(blend));
+            }
+            if(!S::describe(w,i.op,i.len,ids,result))continue;
+            if(result>=0){if(!results.insert(w[result]).second){std::printf("DUP op %u id %u\n",i.op,w[result]);unique=false;}}
+            for(uint32_t k=1;k<i.len;++k)if(ids[k]&&w[k]>=out[3]){std::printf("RANGE op %u word %u\n",i.op,k);idsInRange=false;}
+        }
+        for(const auto& i:insts)if(i.op==S::OpEntryPoint){
+            ++entries;
+            const uint32_t* w=out.data()+i.at;
+            for(uint32_t k=1;k<i.len;++k)fragCoordListed|=fragCoords.count(w[k])!=0&&k>4;
+        }
+        CHECK(entries==1);
+        CHECK(calls==1);          // the one fold call: nlFogSpell(rgb, blend)
+        CHECK(idsInRange&&unique);
+        CHECK(fragCoordListed);   // the imported FragCoord input is in the interface
+        CHECK(out[3]>stock[3]);
+    }
+    // SPIR-V 1.4 interfaces list every global: the Private shadow and the SpellMedium buffer join FragCoord.
+    {
+        const auto interfaceWords=[](const std::vector<uint32_t>& code){
+            std::vector<S::Inst> insts;
+            S::parse(code.data(),code.size(),insts);
+            for(const auto& i:insts)if(i.op==S::OpEntryPoint)return i.len;
+            return uint32_t(0);
+        };
+        auto newer=stock;
+        newer[1]=0x00010400;
+        std::vector<uint32_t> old,now;
+        CHECK(foldFixture(stock,3,old)&&foldFixture(newer,3,now));
+        CHECK(interfaceWords(now)==interfaceWords(old)+2);
+    }
+    std::vector<uint32_t> out;
+    CHECK(!foldFixture(stock,1,out)&&!foldFixture(stock,6,out));
+    // A second Location 0 output cannot be redirected to one shadow.
+    {
+        auto bad=stock;
+        size_t decorate=0,variable=0;
+        const uint32_t* base=bad.data();
+        std::vector<S::Inst> insts;
+        S::parse(base,bad.size(),insts);
+        uint32_t id=bad[3];
+        for(const auto& i:insts){
+            if(i.op==S::OpDecorate&&i.len==4&&bad[i.at+2]==S::DecorationLocation&&bad[i.at+3]==0&&!decorate)decorate=i.at+i.len;
+            if(i.op==S::OpVariable&&bad[i.at+3]==S::Output&&!variable)variable=i.at+i.len;
+        }
+        CHECK(decorate&&variable&&variable>decorate);
+        if(decorate&&variable){
+            const uint32_t outType=bad[variable-4+1];
+            bad.insert(bad.begin()+variable,{(4u<<16)|S::OpVariable,outType,id,uint32_t(S::Output)});
+            bad.insert(bad.begin()+decorate,{(4u<<16)|S::OpDecorate,id,uint32_t(S::DecorationLocation),0u});
+            bad[3]=id+1;
+            CHECK(!foldFixture(bad,3,out));
+        }
+    }
+    // No return to fold before.
+    {
+        auto bad=stock;
+        std::vector<S::Inst> insts;
+        S::parse(bad.data(),bad.size(),insts);
+        for(const auto& i:insts)if(i.op==253)bad[i.at]=0x00010000u; // OpNop
+        CHECK(!foldFixture(bad,3,out));
+    }
+    // The layer keeps the words of fragment modules only.
+    CHECK(S::fragmentModule(stock.data(),stock.size()));
+    CHECK(!S::fragmentModule(stock.data(),4));
+    {
+        auto vertex=stock;
+        std::vector<S::Inst> insts;
+        S::parse(vertex.data(),vertex.size(),insts);
+        for(const auto& i:insts)if(i.op==S::OpEntryPoint)vertex[i.at+1]=0;   // Vertex execution model
+        CHECK(!S::fragmentModule(vertex.data(),vertex.size()));
+    }
+    // A stock module older than the donor cannot take its functions.
+    {
+        auto newer=spellDonor();
+        newer[1]=0x00010500;
+        CHECK(!nlvk::foldSpellFog(stock.data(),stock.size(),newer.data(),newer.size(),3,out));
+    }
+}
+
+// SpellFog admission by draw class and blend, and the SpellTrace window.
+static void spellFogClasses(){
+    using nlvk::DrawClass;
+    for(const auto cls:{DrawClass::Particle,DrawClass::ParticleUnlit,DrawClass::Projected}){
+        CHECK(nlvk::spellFogClassBit(cls,3)==1&&nlvk::spellFogClassBit(cls,2)==2);
+        CHECK(nlvk::spellFogClassBit(cls,4)==4&&nlvk::spellFogClassBit(cls,5)==4);
+    }
+    CHECK(nlvk::spellFogClassBit(DrawClass::Model,3)==1&&nlvk::spellFogClassBit(DrawClass::Model,2)==2);
+    CHECK(!nlvk::spellFogClassBit(DrawClass::Model,4)&&!nlvk::spellFogClassBit(DrawClass::Model,5));
+    for(const auto cls:{DrawClass::Unknown,DrawClass::Terrain,DrawClass::Wmo,DrawClass::Liquid,DrawClass::Weather,
+                        DrawClass::UI,DrawClass::FixedFunction})
+        CHECK(!nlvk::spellFogClassBit(cls,3));
+    CHECK(!nlvk::spellFogClassBit(DrawClass::Particle,1)&&!nlvk::spellFogClassBit(DrawClass::Particle,6));
+    uint64_t first=0;
+    CHECK(!nlvk::spellTraceActive(0,first,400)&&!nlvk::spellTraceActive(3,first,299)&&!first);
+    CHECK(nlvk::spellTraceActive(3,first,300)&&first==300);
+    CHECK(nlvk::spellTraceActive(3,first,302)&&!nlvk::spellTraceActive(3,first,303));
+    uint64_t moved=0;   // the GPU fixture starts earlier than frame 300
+    CHECK(!nlvk::spellTraceActive(2,moved,1,2)&&nlvk::spellTraceActive(2,moved,2,2)&&moved==2&&nlvk::spellTraceActive(2,moved,3,2)&&!nlvk::spellTraceActive(2,moved,4,2));
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -1773,8 +2074,10 @@ int main(int argc,char** argv){
     probeAheadHandedness();
     dynamicProbeRoots();
     terrainShadow();
+    spellFogFold();
+    spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

@@ -1,4 +1,4 @@
-#include "StockSpellAdditivePacked_frag.h"
+#include "SpellFogDonor_frag.h"
 
 using SpellState=SpellFogConsumerState;
 
@@ -81,58 +81,67 @@ void spellConsumerForgetLayout(Device* dev,VkPipelineLayout original){
 
 void spellConsumerPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info){
     if(!spellFogConsumerEnabled()||!dev->waterSceneDevice||info.stageCount!=2||!info.pStages)return;
-    unsigned fragment=0,mode=0;
+    const unsigned mode=nlvk::spellFogBlendState(info);
+    if(!mode)return;
+    unsigned fragment=0,bit=0;
+    nlvk::DrawClass cls=nlvk::DrawClass::Unknown;
+    std::shared_ptr<const std::vector<uint32_t>> words;
     {
         std::lock_guard<std::mutex> guard(objectLock);
-        uint64_t vertex=0,pixel=0;
+        ModuleClass vertex,pixel;
         for(unsigned i=0;i<2;++i){
             const auto shader=dev->moduleClasses.find(info.pStages[i].module);
             if(shader==dev->moduleClasses.end())return;
-            if(info.pStages[i].stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=shader->second.hash;
-            if(info.pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT){fragment=i;pixel=shader->second.hash;}
+            if(info.pStages[i].stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=shader->second;
+            if(info.pStages[i].stage==VK_SHADER_STAGE_FRAGMENT_BIT){fragment=i;pixel=shader->second;}
         }
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        if(const char* fixture=getenv("NORTHLIGHT_TEST_SPELL_FOG_VERTEX_HASH");fixture&&vertex==strtoull(fixture,nullptr,16))
-            vertex=nlvk::SpellAdditiveVertex;
-        if(const char* fixture=getenv("NORTHLIGHT_TEST_SPELL_FOG_PIXEL_HASH");fixture&&pixel==strtoull(fixture,nullptr,16))
-            pixel=nlvk::SpellAdditiveFragment;
-#endif
-        mode=nlvk::spellFogBlend(info,vertex,pixel);
-        if(!mode)return;
+        cls=nlvk::pipelineClass(vertex.value,vertex.listed,pixel.value,pixel.listed);
+        bit=nlvk::spellFogClassBit(cls,mode);
+        words=pixel.words;
+        if(!bit||!words)return;
         const auto pass=dev->passShapes.find(info.renderPass);
         if(pass==dev->passShapes.end()||!pass->second.simple||pass->second.colors.size()!=1||pass->second.depth<0)return;
         const auto colour=pass->second.colors[0].attachment;
         if(colour>=pass->second.attachments.size()||pass->second.attachments[colour].format!=VK_FORMAT_B8G8R8A8_UNORM)return;
     }
     auto& s=dev->spellConsumer;
+    std::vector<uint32_t> folded;
+    bool built=nlvk::foldSpellFog(words->data(),words->size(),SpellFogDonor_frag_spv,std::size(SpellFogDonor_frag_spv),mode,folded);
     std::lock_guard<std::mutex> guard(s.lock);
-    const auto layout=s.layouts.find(info.layout);
-    if(layout==s.layouts.end())return;
-    VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    module.codeSize=sizeof StockSpellAdditivePacked_frag_spv;module.pCode=StockSpellAdditivePacked_frag_spv;
-    VkShaderModule shader=VK_NULL_HANDLE;
-    if(dev->CreateShaderModule(dev->handle,&module,nullptr,&shader)!=VK_SUCCESS)return;
-    VkPipelineShaderStageCreateInfo stages[]={info.pStages[0],info.pStages[1]};
-    stages[fragment].module=shader;
-    const float blend=float(mode);
-    const VkSpecializationMapEntry entry{0,0,sizeof blend};
-    const VkSpecializationInfo spec{1,&entry,sizeof blend,&blend};
-    stages[fragment].pSpecializationInfo=&spec;
-    auto create=info;create.layout=layout->second;create.pStages=stages;
-    create.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
-    create.basePipelineHandle=VK_NULL_HANDLE;create.basePipelineIndex=-1;
-    VkPipeline variant=VK_NULL_HANDLE;
-    const auto result=dev->createNorthlightPipeline(create,&variant);
-    dev->DestroyShaderModule(dev->handle,shader,nullptr);
-    if(result==VK_SUCCESS&&variant){
-        s.variants.emplace(original,SpellState::Variant{variant,layout->second,mode});
-        const unsigned bit=1u<<mode;
-        if(!(s.loggedVariants&bit)){
-            s.loggedVariants|=bit;
-            if(mode==3)logf("SPELLFOG stock additive pipeline matched");
-            else logf("SPELLFOG stock pipeline matched blend=%u",mode);
+    if(built){
+        const auto layout=s.layouts.find(info.layout);
+        if(layout==s.layouts.end())return;
+        VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        module.codeSize=folded.size()*sizeof(uint32_t);module.pCode=folded.data();
+        VkShaderModule shader=VK_NULL_HANDLE;
+        built=dev->CreateShaderModule(dev->handle,&module,nullptr,&shader)==VK_SUCCESS;
+        if(built){
+            VkPipelineShaderStageCreateInfo stages[]={info.pStages[0],info.pStages[1]};
+            stages[fragment].module=shader;
+            auto create=info;create.layout=layout->second;create.pStages=stages;
+            create.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
+            create.basePipelineHandle=VK_NULL_HANDLE;create.basePipelineIndex=-1;
+            VkPipeline variant=VK_NULL_HANDLE;
+            const auto result=dev->createNorthlightPipeline(create,&variant);
+            dev->DestroyShaderModule(dev->handle,shader,nullptr);
+            built=result==VK_SUCCESS&&variant;
+            if(built){
+                s.variants.emplace(original,SpellState::Variant{variant,layout->second,mode,bit,cls});
+                const unsigned logBit=1u<<mode;
+                if(!(s.loggedVariants&logBit)){
+                    s.loggedVariants|=logBit;
+                    if(mode==3)logf("SPELLFOG stock additive pipeline matched");
+                    else logf("SPELLFOG stock pipeline matched blend=%u",mode);
+                }
+            }else if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);
         }
-    }else if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);
+    }
+    // The stock pipeline stays when the fold or the variant fails; say so once per class and blend.
+    const uint64_t key=uint64_t(1)<<(unsigned(cls)*4+mode-2);
+    if(!built&&!(s.loggedRefusals&key)){
+        s.loggedRefusals|=key;
+        logf("SPELLFOG rewrite refused class=%s blend=%u",nlvk::drawClassName(cls),mode);
+    }
 }
 
 void spellConsumerForgetPipeline(Device* dev,VkPipeline original){
@@ -195,7 +204,17 @@ void spellConsumerBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     auto& s=dev->spellConsumer;
     std::lock_guard<std::mutex> guard(s.lock);
     const auto it=s.recordings.find(cb);
-    const bool match=s.variants.count(pipeline)!=0;
+    const auto variant=s.variants.find(pipeline);
+    const bool exists=variant!=s.variants.end();
+    // SpellLayerClasses applies live: a variant of a switched-off class is never bound.
+    const bool match=exists&&(spellFogClasses.load(std::memory_order_relaxed)&variant->second.bit);
+    uint64_t traceStart=300;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* text=getenv("NORTHLIGHT_TEST_SPELL_TRACE_START"))traceStart=strtoull(text,nullptr,10);   // the fixture renders a few frames
+#endif
+    if(exists&&nlvk::spellTraceActive(spellTraceFrames.load(std::memory_order_relaxed),s.traceFirst,worldFrame(),traceStart))
+        logf("SPELLTRACE frame=%llu class=%s blend=%u folded=%d",worldFrame(),nlvk::drawClassName(variant->second.cls),
+             variant->second.blend,int(match));
     if(it!=s.recordings.end())it->second.bound=match?pipeline:VK_NULL_HANDLE;
     if(match&&spellConsumerTrace()&&!s.loggedBind){
         s.loggedBind=true;
@@ -249,7 +268,7 @@ VkPipeline spellConsumerDraw(Device* dev,VkCommandBuffer cb){
         else logf("SPELLFOG stock draw leased blend=%u frame=%llu",mode,(unsigned long long)r.frame);
     }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(getenv("NORTHLIGHT_TEST_SPELL_FOG_VERTEX_HASH"))logf("SPELLFOG fixture additive lease bound slot=%u",r.slot);
+    if(getenv("NORTHLIGHT_TEST_SPELL_FOG_LAYER"))logf("SPELLFOG fixture additive lease bound slot=%u",r.slot);
 #endif
     return r.bound;
 }

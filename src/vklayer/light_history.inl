@@ -157,6 +157,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     if(!hostDraw(dev,cb,frame,pass))return history.valid=false;
 
     // publish: the slot just written is the produced one.
+    history.distanceFrame[pending]=dev->skyTextures.worldPasses.load(std::memory_order_relaxed);
     history.next=1-pending;history.valid=true;history.lighting=true;++history.produced;
     std::memcpy(history.view,state.view,sizeof history.view);
     std::copy(camera,camera+3,history.camera);

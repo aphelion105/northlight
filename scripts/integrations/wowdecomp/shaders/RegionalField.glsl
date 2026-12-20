@@ -43,7 +43,11 @@ float regionalGroundDensity(vec4 field, float altitude) {
     float profile = clamp((field.w - 2.5) / 2.5, 0.0, 1.0);
     float groundHeight = mix(field.w, 6.0, night * (1.0 - profile));
     float groundVertical = clamp(1.0 - altitude / max(groundHeight, 0.001), 0.0, 1.0);
-    return max(field.y + field.z * night, 0.0) * groundVertical * groundVertical;
+    float density = max(field.y + field.z * night, 0.0) * groundVertical * groundVertical;
+#ifdef NORTHLIGHT_VKLAYER_FOG_STRENGTH
+    density *= regs.c[111].z;
+#endif
+    return density;
 }
 
 float regionalDensity(vec4 field, float altitude) {

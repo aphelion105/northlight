@@ -42,6 +42,7 @@ text=fixture+r'''
 using V=NorthlightGI::Vec3;
 namespace NorthlightLightAttachments {struct Attachment;}
 namespace NorthlightReplayBounds {struct Bounds {float low[3]={},high[3]={};bool valid=false;};struct WorkInfo {};struct Prepared {};}
+namespace NorthlightLightAttachments {struct Attachment {};} /* the Replay's light attachment */
 namespace NorthlightActorDeformation {struct Program {};} /* 0.3.177: the Replay's program */
 namespace NorthlightActorPrepare {struct DeclCopy {UINT count=0;D3DVERTEXELEMENT9 elements[MAXD3DDECLLENGTH+1]={};};} /* 0.3.179: the Replay's declaration copy */
 using BOOL=int;constexpr DWORD D3DTADDRESS_WRAP=1;

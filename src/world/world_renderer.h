@@ -145,6 +145,7 @@
 #include "weather_state.h"
 #include "weather_effects.h"
 #include "forever_atmosphere.h"
+#include "imported_fog_bank.h"
 #include "expansion_atmosphere.h"
 #include "fog_clouds.h"
 #include "fog_cloud_noise.h"

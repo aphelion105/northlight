@@ -8,6 +8,8 @@
 namespace nlvk {
 // GpuBudgetMs level -> atmosphere volume register c[7].w (AtmosphereVolume.frag: 40 selects 40 march steps, anything else 48).
 inline float fogStepsRegister(unsigned level){return float(NorthlightGpuBudget::fogSteps(level));}
+// GpuBudgetMs level -> whether the imported-fog froxel atlas keeps its history (the froxel analogue of fogSteps: level 3 builds the atlas every frame without reprojecting).
+inline bool fogFroxelHistory(unsigned level){return NorthlightGpuBudget::fogSteps(level)==NorthlightGpuBudget::fogSteps(0);}
 // The three water.ini [Water] controls the gated Tideglass switches need (defaults: settings_schema.h).
 struct SharedWater {bool underwater=true,lava=true;float reflection=.7f;};
 
@@ -75,7 +77,10 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.snowFlakeSize=screenWeather?q.snowFlakeSize*.01f:1.f;
     s.menuWeatherPerformance=q.preset==NorthlightQuality::Preset::Performance;
     // Gated: Fog
-    s.regionalFog=on(Family::Fog)&&q.worldFog;
+    s.fogParity=on(Family::Fog);
+    s.regionalFog=s.fogParity&&q.worldFog;
+    s.spellClasses=s.fogParity?q.spellLayerClasses:15;
+    s.spellTrace=s.fogParity?q.spellTrace:0;
     // Gated: Sky
     s.skyParity=on(Family::Sky);
     s.skyClouds=on(Family::Sky)&&q.skyClouds;

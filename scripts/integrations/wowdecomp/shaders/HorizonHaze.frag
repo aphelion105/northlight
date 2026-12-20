@@ -35,6 +35,9 @@ void main() {
     vec3 ray = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / projection.xy, 1.0);
     vec3 world = ray.x * regs.c[3].xyz + ray.y * regs.c[4].xyz + ray.z * regs.c[5].xyz;
     float amount = horizonAmount(range, haze.w, shape.z, regs.c[64].w, ray, world);
+#ifdef NORTHLIGHT_VKLAYER_MASKS
+    amount *= effectFogWeight;
+#endif
     if (amount <= 0.0) discard;
     float lift = horizonSunLift(world.xy, regs.c[67].zw);
     vec4 colour = texture(scene, uv);

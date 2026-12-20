@@ -6,6 +6,8 @@ Pass one or more WowClient64.exe paths to check their camera, D3D, Vulkan and
 sky layouts offline using the production resolver.
 Pass --stock-precipitation followed by the verified stock client path to also
 require its exact weather and native renderer frame proofs.
+Pass --stock-frame followed by a client path to require only the native
+renderer frame proofs (the spell fog consumer's frame serial).
 """
 from pathlib import Path
 import subprocess

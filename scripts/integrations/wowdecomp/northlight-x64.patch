@@ -14627,7 +14627,7 @@ new file mode 100644
 index 0000000..d1d83a4
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6310 @@
+@@ -0,0 +1,6287 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -14700,6 +14700,7 @@ index 0000000..d1d83a4
 +#include "aurora_emission.h"
 +#include "fog_clouds.h"
 +#include "forever_atmosphere.h"
++#include "atmosphere_froxels.h"
 +#include "twilight_fill.h"
 +#include "forever_celestial.h"
 +#include "frame_parity_clock.h"
@@ -15000,14 +15001,7 @@ index 0000000..d1d83a4
 +    GxEffects::Texture* prefix = nullptr;
 +    GxEffects::Texture* injected = nullptr;
 +    GxEffects::Texture* history = nullptr;
-+    const GxEffects::Texture* region = nullptr;
-+    float camera[4][4] = {};
-+    float projection[2] = {};
-+    float range = 0.0f;
-+    uint32_t frame = 0;
-+    int32_t map = -1;
-+    unsigned lightingMode = 0;
-+    bool valid = false;
++    NorthlightAtmosphereFroxels::History admission;
 +    bool reprojected = false;
 +    bool historyUnavailable = false;
 +};
@@ -16563,8 +16557,9 @@ index 0000000..d1d83a4
 +        atlas.historyUnavailable = true;
 +        return false;
 +    }
-+    if (!atlas.injected) atlas.injected = device.CreateStorage(columns * 8, rows * 8, GxEffects::Format::RGBA16F);
-+    if (!atlas.history) atlas.history = device.CreateStorage(columns * 8, rows * 8, GxEffects::Format::RGBA16F);
++    constexpr unsigned tiles = NorthlightAtmosphereFroxels::TilesPerRow;
++    if (!atlas.injected) atlas.injected = device.CreateStorage(columns * tiles, rows * tiles, GxEffects::Format::RGBA16F);
++    if (!atlas.history) atlas.history = device.CreateStorage(columns * tiles, rows * tiles, GxEffects::Format::RGBA16F);
 +    if (!atlas.injected || !atlas.history) {
 +        device.Destroy(std::exchange(atlas.injected, nullptr));
 +        device.Destroy(std::exchange(atlas.history, nullptr));
@@ -16576,11 +16571,9 @@ index 0000000..d1d83a4
 +    const auto* region = source.textures[13].texture;
 +    const float range = camera[41][3];
 +    const unsigned lightingMode = (camera[16][3] > 0.5f ? 1u : 0u) | (ShadowsEnabled() ? 2u : 0u);
-+    const C3Vector displacement(camera[6][0] - atlas.camera[3][0], camera[6][1] - atlas.camera[3][1],
-+                                 camera[6][2] - atlas.camera[3][2]);
-+    const bool useHistory = std::exchange(atlas.valid, false) && celestialFrame - atlas.frame == 1 &&
-+        atlas.map == s_mapId && atlas.region == region && atlas.lightingMode == lightingMode &&
-+        displacement.SquaredMag() <= 40.0f * 40.0f;
++    float displacement[3];
++    const bool useHistory = NorthlightAtmosphereFroxels::admit(
++        atlas.admission, camera, celestialFrame, s_mapId, reinterpret_cast<uintptr_t>(region), lightingMode, displacement);
 +    injection.images[0] = atlas.injected;
 +    if (!device.Dispatch(injection)) return false;
 +
@@ -16589,18 +16582,7 @@ index 0000000..d1d83a4
 +    integrate.groupsY = injection.groupsY;
 +    if (useHistory) {
 +        float rows[7][4];
-+        std::memcpy(rows, camera + 3, 3 * sizeof(rows[0]));
-+        rows[0][3] = camera[1][0];
-+        rows[1][3] = camera[1][1];
-+        rows[2][3] = range;
-+        rows[3][0] = displacement.x;
-+        rows[3][1] = displacement.y;
-+        rows[3][2] = displacement.z;
-+        rows[3][3] = atlas.range;
-+        std::memcpy(rows + 4, atlas.camera, 3 * sizeof(rows[0]));
-+        rows[4][3] = atlas.projection[0];
-+        rows[5][3] = atlas.projection[1];
-+        rows[6][3] = 0.0f;
++        NorthlightAtmosphereFroxels::reprojectRows(atlas.admission, camera, displacement, rows);
 +
 +        auto temporal = integrate;
 +        temporal.program = reproject;
@@ -16624,14 +16606,8 @@ index 0000000..d1d83a4
 +    integrate.constantRows = std::size(prefixConstants);
 +    if (!device.Dispatch(integrate)) return false;
 +
-+    std::memcpy(atlas.camera, camera + 3, sizeof(atlas.camera));
-+    std::copy_n(camera[1], 2, atlas.projection);
-+    atlas.range = range;
-+    atlas.frame = celestialFrame;
-+    atlas.map = s_mapId;
-+    atlas.region = region;
-+    atlas.lightingMode = lightingMode;
-+    atlas.valid = true;
++    NorthlightAtmosphereFroxels::record(
++        atlas.admission, camera, celestialFrame, s_mapId, reinterpret_cast<uintptr_t>(region), lightingMode);
 +    atlas.reprojected = useHistory;
 +    if (useHistory) {
 +        GxEffects::CaptureDiagnostic(Diagnostic::Fog, "atmosphere-coefficients", atlas.injected);
@@ -16647,10 +16623,11 @@ index 0000000..d1d83a4
 +    const auto* build = Program(device, BuildAtmosphereFroxels);
 +    const auto* resolve = Program(device, ResolveAtmosphereFroxels);
 +    if (!build || !resolve) return false;
-+    const auto columns = (state.width + 15) / 16;
-+    const auto rows = (state.height + 15) / 16;
++    const auto columns = NorthlightAtmosphereFroxels::columns(state.width);
++    const auto rows = NorthlightAtmosphereFroxels::rows(state.height);
 +    if (!atlas.prefix)
-+        atlas.prefix = device.CreateStorage(columns * 8, rows * 8, GxEffects::Format::RGBA16F);
++        atlas.prefix = device.CreateStorage(NorthlightAtmosphereFroxels::atlasWidth(state.width),
++                                            NorthlightAtmosphereFroxels::atlasHeight(state.height), GxEffects::Format::RGBA16F);
 +    if (!atlas.prefix) return false;
 +
 +    // A thread integrates one camera ray and writes all 64 slice prefixes into a tiled atlas.
@@ -16663,7 +16640,7 @@ index 0000000..d1d83a4
 +    compute.constants = source.constants;
 +    compute.constantRows = source.constantRows;
 +    if (!allowHistory || atlas.historyUnavailable || !IntegrateAtmosphereHistory(device, source, compute, columns, rows)) {
-+        atlas.valid = false;
++        atlas.admission.valid = false;
 +        compute.images[0] = atlas.prefix;
 +        if (!device.Dispatch(compute)) return false;
 +    }
@@ -16692,7 +16669,7 @@ index 0000000..d1d83a4
 +                witness.target && witness.program && device.Draw(witness) ? witness.target : nullptr);
 +        }
 +    }
-+    if (!drawn) atlas.valid = false;
++    if (!drawn) atlas.admission.valid = false;
 +    return drawn;
 +}
 +

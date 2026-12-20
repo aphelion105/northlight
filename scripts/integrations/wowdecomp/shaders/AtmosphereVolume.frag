@@ -119,7 +119,11 @@ vec4 importedCoefficients(vec3 ray, vec3 viewRay, vec3 eye, float t, ImportedLig
 #elif defined(NORTHLIGHT_VKLAYER_ATMOSPHERE)
     float visible = lighting.castShadow && regs.c[28].y > 0.5 ?
         mix(atmosphereStaticVisibility(ray * t), 1.0, regs.c[28].w) : 1.0;
+#ifdef NORTHLIGHT_VKLAYER_ALTERNATE
+    float otherVisible = lighting.twoLights && lighting.castShadow ? alternateVisibility(ray * t) : 1.0;
+#else
     float otherVisible = 1.0;
+#endif
 #else
     float visible = lighting.castShadow ? sunVisibility(ray * t, viewRay * t) : 1.0;
     float otherVisible = lighting.twoLights && lighting.castShadow ? alternateVisibility(ray * t) : 1.0;
@@ -207,7 +211,11 @@ vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
                     if (absorbed > 0.0 && regs.c[16].w > 0.0) {
                         float scatter = exp(-tauBase) * transmission * absorbed;
 #ifdef NORTHLIGHT_VKLAYER_FOG_CLOUDS
+#ifdef NORTHLIGHT_VKLAYER_SHAFTS
+                        sunlight += scatter * sunVisibility(relative, viewRay * t);
+#else
                         sunlight += scatter;
+#endif
 #else
                         sunlight += scatter * sunVisibility(relative, viewRay * t);
                         if (twoLights) alternateLight += scatter * alternateVisibility(relative);

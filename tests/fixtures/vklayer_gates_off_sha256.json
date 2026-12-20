@@ -1,5 +1,5 @@
 {
- "about": "sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the Vulkan layer built from b022a169, with the Lights and Gi gates off.",
+ "about": "sha256 of the raw BGRA fixture frames (tests/vklayer_golden_gpu.py) rendered by the Vulkan layer built from 6bdb5e0c (the four Lights/Gi scenes equal those of b022a169), with the Lights and Gi gates off. Fog is accepted, so it has no golden scenes.",
  "frames": {
   "static-sun": "ffa8c884048af7064ab12d553021b5ec54e27a47fddc421172b053be62b65f17",
   "ao-groove": "1a7773a0531e185b72157cd64134fba153da4c2e23836a047a77611172e5e6cd",

@@ -71,8 +71,8 @@ proxy, through the same settings service, and no longer from `debug.ini` or
   when the game’s shadow quality is 0. Sky, haze, celestial and colour (sky clouds,
   celestial effects, Forever sky dome, Aurora, regional appearance and sky lightning),
   Directional shadows, Local lights, GI and Screen weather are also accepted and run
-  without the evidence switch. The remaining gated effects include regional fog and
-  spell fog (Fog), catalogue-lamp fog and equipment fog (Local lights + Fog), WMO
+  without the evidence switch, as is Fog and atmosphere (World Fog, regional fog, fog clouds,
+  god rays, lamp and equipment fog, spell fog). The remaining gated effects include WMO
   cavity and terrain weather (Materials), and all Tideglass passes (Tideglass).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
@@ -274,13 +274,35 @@ Working:
   The layer uses that fallback on its own when the field is missing. Authored noisy
   layers advect the source-linked renderer's repeating 3D volume in world
   space. The fog stays smooth while the volume is built on a worker and
-  when the selected profile has no noise. Set `WorldFog = 0` in `northlight-quality.ini` to disable the pass. Shaft shadows remain pending.
+  when the selected profile has no noise. Set `WorldFog = 0` in `northlight-quality.ini` to disable the pass.
+  - **Medium.** The profile medium (density, height scale, `fog_strength` on air and ground, per-source gain and glow
+    tint, sky visibility, dense-zone damp) comes from the shared `NorthlightImportedFog` helper, as in D3D9.
+  - **Shafts.** `Godrays` shadows sun and moon light in imported fog, regional fog and fog clouds with the static
+    shadow maps. Shafts snap at a `ShadowDirectionSteps` step. Cloud shadows on fog light use one camera estimate
+    from the Sky slice's cloud transmission, not a per-point sample.
+  - **Froxel atlas.** Imported regions fill a froxel atlas (the view volume cut into small 3D cells, kept in one
+    RGBA16F storage image) with compute passes, prefix-sum it and resolve it with history. History is reprojected,
+    rejected where depth disagrees, and dropped on a map, size or GPU-budget change and at budget level 3 or above.
+    No storage-image support, a failed compute pipeline or a failed resolve falls back to the raymarch for that
+    frame and logs `FOGFROXELS` once.
+  - **Fog temporal.** Fog that does not use the atlas (regional fog and the raymarch fallback) accumulates through
+    D3D9's `FogTemporal`, compiled for the layer from D3D9's own source. It needs the previous frame's half-resolution
+    distance and skips the pass without it (`FOGTEMPORAL`). Fog clouds have no temporal pass.
 - **Rain on the lens.** The current rain intensity feeds the shared droplet
   simulation. Beads coalesce and moving drops leave winding rivulets. Both
   refract and internally reflect the scene after AO and haze. `RainLens` enables the effect and `RainRivulets` enables the trails.
   `RainLensStrength` and `RainLensSize` take the D3D9 defaults.
-- **Regional Fog.** Regional fog follows `WorldFog` and is gated (Fog). It uses the cached density field
-  where the imported atmosphere is inactive. Light shafts need shadow maps.
+- **Regional Fog.** Regional fog follows `WorldFog`. It uses the cached density field
+  where the imported atmosphere is inactive, draws its own shadowed shafts and follows D3D9's horizon haze
+  order (no conventional haze under a valid imported profile).
+- **Spell fog.** `SpellLayer`, `SpellFog` and `SpellLayerClasses` fold fog into translucent draws at draw time, with
+  no deferral. A SPIR-V rewriter edits each admitted stock fragment shader (particle, projected and blended model
+  draws of the four admitted blend pairs) to call a donor module compiled from the shared `SpellFog.glsl`. A
+  rewrite that fails validation keeps the stock pipeline and logs once. Class 8 ("other") is never folded.
+  Without an imported profile the regional fog curve drives the fold. `SpellTrace` logs fold decisions
+  (`SPELLTRACE`).
+- **Fog gaps.** Backdrop fog (character and menu) has no layer path. The layer differs from D3D9 in the ways the
+  Notes column of the [parity tracker](x64-vulkan-parity.md) states.
 - **NightBrightness.** The selected native or Forever solar orbit ramps in the
   shared ambient lift (`renderAmbient`) at dusk. Half-resolution world normals come
   from the captured depth. `NightBrightness` sets the strength; the pass treats sky,
@@ -361,8 +383,8 @@ Working:
   converts snow on the lens to water and reduces frost. If geometry is absent
   for the current region, the weather draw still drives the lens effect.
 - **Catalogue lamps in fog.** With `LocalLights` and `WorldFog` on, the layer scatters light from authored catalogue
-  emitters (gated: needs both Local lights and Fog; `catalogueFog` and `equipmentFog` in `shared_quality.h`). It uses the current exterior imported or regional atmosphere and
-  its terrain field. `LocalLightLimit` (capped at 64 in the layer) bounds both the surface and volume
+  emitters (needs both Local lights and Fog, both accepted; `catalogueFog` and `equipmentFog` in `shared_quality.h`). It uses the current exterior imported or regional atmosphere and
+  its terrain field. `LocalLightLimit` bounds both the surface and volume (equipment fog keeps a cap of 64)
   paths. The half-resolution pass clips light at opaque depth. The composite
   preserves protected water, transparent effects and the destination alpha.
 - **Stock M2 point lights in fog.** Set `EquipmentLights = 1` (with `LocalLights` and `WorldFog`) to

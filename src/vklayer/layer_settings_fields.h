@@ -40,7 +40,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"GIChunkRadius", F::Gi}, {"GIDistance", F::Gi}, {"GIDynamicProbes", F::Gi}, {"GIPrelitMix", F::Gi}, {"GIPreserveRigidRoomLight", F::Gi},
         {"GIProbeAhead", F::Gi}, {"GIProbeMoveStep", F::Gi}, {"GIThreads", F::Gi},
         {"AutoCavity", F::Materials},
-        {"SpellLayer", F::Fog}, {"SpellFog", F::Fog},
+        {"SpellLayer", F::Fog}, {"SpellFog", F::Fog}, {"SpellLayerClasses", F::Fog}, {"SpellTrace", F::Fog},
         {"Underwater", F::Tideglass}, {"Lava", F::Tideglass}, {"Reflection", F::Tideglass},
         {"HDRWideBloom", F::AoBloom}, {"HDRBloomStrength", F::AoBloom},
         {"NameMask", F::AoBloom}, {"NameMaskDebug", F::AoBloom}};
@@ -55,15 +55,20 @@ inline const std::set<std::string>& hidden() {
         "ShadowFateDiagnostics", "NativeGraphicsApi", "HDRColorSpace"};
     return keys;
 }
-// Every celestial-profiles.ini key (Palette + 160 per-zone Sky keys) except the 16 Fog and 8 Materials keys.
+// The 7 per-zone fog medium keys of celestial-profiles.ini (Fog family).
+inline bool isFogCelestialKey(const std::string& k) {
+    static const std::set<std::string> fog = {
+        "fog_strength", "sun_fog_density", "moon_fog_density", "sun_fog_gain", "moon_fog_gain",
+        "sun_fog_height_scale", "moon_fog_height_scale"};
+    return fog.count(k) != 0;
+}
+// Every celestial-profiles.ini key (Palette + 160 per-zone Sky keys, the 9 fog tint/brightness keys included)
+// except the 7 Fog and 8 Materials keys.
 inline bool isSkyCelestialKey(const std::string& k) {
     static const std::set<std::string> nonSky = {
-        "day_fog_brightness", "day_fog_tint", "day_fog_tint_strength", "dusk_fog_brightness", "dusk_fog_tint",
-        "dusk_fog_tint_strength", "night_fog_brightness", "night_fog_tint", "night_fog_tint_strength", "fog_strength",
-        "sun_fog_density", "sun_fog_gain", "sun_fog_height_scale", "moon_fog_density", "moon_fog_gain", "moon_fog_height_scale",
         "local_surface_specular", "moon_foliage_transmission", "moon_terrain_specular", "sun_foliage_transmission",
         "sun_surface_specular", "sun_terrain_ice", "sun_terrain_snow", "sun_wet_stone_specular"};
-    return !nonSky.count(k);
+    return !isFogCelestialKey(k) && !nonSky.count(k);
 }
 } // namespace layer_fields
 
@@ -73,7 +78,10 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
         f.hidden = true;
         return false;
     }
-    if (f.file == 2u) return layer_fields::isSkyCelestialKey(f.key) && familyOn(Family::Sky, evidence);
+    if (f.file == 2u) {
+        if (layer_fields::isFogCelestialKey(f.key)) return familyOn(Family::Fog, evidence);
+        return layer_fields::isSkyCelestialKey(f.key) && familyOn(Family::Sky, evidence);
+    }
     if (layer_fields::running().count(f.key)) return true;
     const auto g = layer_fields::gated().find(f.key);
     return g != layer_fields::gated().end() && familyOn(g->second, evidence);

@@ -120,6 +120,21 @@ inline DrawClass pipelineClass(DrawClass vertex,bool vertexListed,DrawClass pixe
     if(pixel!=DrawClass::Unknown)return pixel;
     return !vertexListed&&!pixelListed?DrawClass::FixedFunction:DrawClass::Unknown;
 }
+// SpellFog: the SpellLayerClasses bit a folded draw belongs to (1 additive, 2 alpha, 4 modulate and mod2x) from the
+// pipeline's class and its blend (2 alpha, 3 additive, 4 modulate, 5 mod2x); 0 when the layer never folds it. A blended
+// model takes only alpha and additive: its modulate blends get no effect mask, so the world composites would fog them again.
+inline unsigned spellFogClassBit(DrawClass cls,unsigned blend){
+    const bool particle=cls==DrawClass::Particle||cls==DrawClass::ParticleUnlit||cls==DrawClass::Projected;
+    if(blend<2||blend>5||(!particle&&cls!=DrawClass::Model)||(cls==DrawClass::Model&&blend>3))return 0;
+    return blend==3?1u:blend==2?2u:4u;
+}
+// SpellTrace: the layer logs `frames` world frames from the first one at or after frame `start` (300; the GPU fixture moves it;
+// `first` remembers it, 0 until then).
+inline bool spellTraceActive(unsigned frames,uint64_t& first,uint64_t frame,uint64_t start=300){
+    if(!frames||frame<start)return false;
+    if(!first)first=frame;
+    return frame-first<frames;
+}
 // "liquid, particle" -> a bit mask of classes; "none" or nothing -> 0. False on an unknown name.
 inline bool parseDrawClasses(const char* text,uint32_t& mask){
     uint32_t m=0;std::string word;
@@ -247,7 +262,7 @@ inline bool nameBlend(const Blend& n){
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,false,true,true,true,false,true};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true};
 inline const char* familyName(Family f){
     static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
         "Directional shadows","Local lights","GI","Materials and surface weather","Screen weather","Tideglass",
@@ -330,6 +345,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool skyClouds=false,skyCloudVolume=false,foreverCelestial=false;
     bool celestialEffects=false;
     bool skyParity=false;
+    bool fogParity=false;
+    unsigned spellClasses=15,spellTrace=0;
     unsigned skyCloudCoverage=32;
     bool wideBloom=false;
     float bloomStrength=1.f;
@@ -559,6 +576,15 @@ inline bool lightHistoryAccepts(bool valid,bool historyLighting,bool lighting,bo
     return valid&&historyLighting==lighting&&sameMap&&!(dx*dx+dy*dy+dz*dz>40.f*40.f)&&debug==0;
 }
 inline float lightHistoryWeight(bool accepted){return accepted?.75f:0.f;}
+// D3D9's fog temporal rule (world_fog_screen.h resolveHistory): the previous result is used only when it was written by the
+// pass just before this one, at this size, on this map and GPU budget level, with the froxel atlas not drawn (it has its own
+// history) and the previous frame's distance present. FogTemporalInfo.y is .85 then and 0 (pass-through) otherwise; D3D9's .5
+// is for fog clouds that share the history, which the layer does not accumulate.
+inline bool fogHistoryAccepts(bool valid,uint64_t previousFrame,uint64_t frame,bool sameSize,bool sameMap,bool sameBudget,
+                              bool atlasDrawn,bool previousDistance){
+    return valid&&previousFrame+1==frame&&sameSize&&sameMap&&sameBudget&&!atlasDrawn&&previousDistance;
+}
+inline float fogHistoryWeight(bool accepted){return accepted?.85f:0.f;}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;

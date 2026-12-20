@@ -413,15 +413,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
             ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
             using namespace nlvk;
-            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment)!=3||
-               spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment^1u))
-                FAIL("SpellFog admitted the wrong shader identity");
+            if(spellFogBlendState(gp)!=3)FAIL("SpellFog refused the stock additive pipeline state");
             ds.depthWriteEnable=VK_TRUE;
-            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment))
+            if(spellFogBlendState(gp))
                 FAIL("SpellFog admitted a depth-writing draw");
             ds.depthWriteEnable=VK_FALSE;
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment))
+            if(spellFogBlendState(gp))
                 FAIL("SpellFog admitted mismatched blend factors");
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
             if(const char* override=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND")){
@@ -431,10 +429,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
                     blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=mode==4?VK_BLEND_FACTOR_ZERO:VK_BLEND_FACTOR_SRC_COLOR;
                 }
-                if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment)!=mode)FAIL("wrong SpellFog blend");
+                if(spellFogBlendState(gp)!=mode)FAIL("wrong SpellFog blend");
             }
         }
-        if(spellFogConsumer&&fogConsumer.create(device,cb,secondaries[0],spellFog,gp,module))return 1;
+        if(spellFogConsumer&&fogConsumer.create(device,gp,module))return 1;
         if(materialShader){
             const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
             blend.blendEnable=blended;
@@ -766,8 +764,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(quads&&(i==1||i==2)&&!waterScene&&!nameMaskFixture){
             // Below the sky (NDC y from -.5), in front of everything (depth .5); 1: effect, left half; 2: water, right half.
             const bool coverSky=hazePose&&!std::strcmp(hazePose,"sky-clouds-covered");
+            // NORTHLIGHT_TEST_EFFECT_ALPHA: the effect quad's alpha (default 1), for a partly covered effect pixel.
+            const char* effectAlpha=std::getenv("NORTHLIGHT_TEST_EFFECT_ALPHA");
+            const float alpha=i==1&&effectAlpha?float(std::atof(effectAlpha)):1.f;
             const Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
-                Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,1.f},.5f};
+                Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,alpha},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
             // The layer uses primitive count for intensity. Keep the heavy
             // weather draw off the visible scene so frost has an isolated witness.
@@ -944,6 +945,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(hazePose&&!std::strcmp(hazePose,"haze-ramp"))clears[1].depthStencil.depth=.93938f;
     if(hazePose&&(!std::strcmp(hazePose,"static-sun")||!std::strcmp(hazePose,"static-sun-fog")))clears[1].depthStencil.depth=.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-far"))clears[1].depthStencil.depth=.9388f;
+    // NORTHLIGHT_TEST_FOG_DEPTH_STEP=<depth> moves the distant plane from recording NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM (default 4), so the fog histories see a depth change.
+    static unsigned recordings=0;
+    ++recordings;
+    if(const char* step=std::getenv("NORTHLIGHT_TEST_FOG_DEPTH_STEP")){
+        const char* from=std::getenv("NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM");
+        if(recordings>=(from?unsigned(std::atoi(from)):4u))clears[1].depthStencil.depth=float(std::atof(step));
+    }
     if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=hazePose&&!std::strcmp(hazePose,"static-sun-actor-far")?.9388f:.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9364f;
     if(hazePose&&!std::strncmp(hazePose,"catalogue-",10)){

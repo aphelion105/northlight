@@ -15,6 +15,7 @@ struct LayerSettings {
     int instances = 0;
 };
 LayerSettings layerSettings;
+bool fogFamilyOn() { return nlvk::familyOn(nlvk::Family::Fog, layerSettings.evidence); }
 bool skyFamilyOn() { return nlvk::familyOn(nlvk::Family::Sky, layerSettings.evidence); }
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
 bool screenWeatherFamilyOn() { return nlvk::familyOn(nlvk::Family::ScreenWeather, layerSettings.evidence); }
@@ -171,6 +172,8 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     s.wideBloom = NorthlightBloom::useWide(s.bloomStrength, L.hdr[NorthlightHdrSettingsContract::WideBloom]);
     const auto extras = nlvk::gatedExtras(quality, L.evidence);
     gatedSpellFog.store(extras.spellFog, std::memory_order_relaxed);
+    spellFogClasses.store(s.spellClasses, std::memory_order_relaxed);
+    spellTraceFrames.store(quality.diagnostics != 0 && NorthlightQuality::renderProfile(quality) ? s.spellTrace : 0, std::memory_order_relaxed);
     gatedRegionalAppearance.store(extras.regionalAppearance, std::memory_order_relaxed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     auto flag = [](const char* name, bool& value) { if (const char* v = getenv(name)) value = atoi(v) != 0; };
@@ -181,8 +184,8 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_FOG_NOISE", s.fogNoise);
     flag("NORTHLIGHT_TEST_STATIC_SHADOW_FAR", s.staticShadowFar);
     flag("NORTHLIGHT_TEST_SKYCLOUD_VOLUME", s.skyCloudVolume);
-    // The mapping gates haze on WorldFog; haze-only fixture cases pin it without the rest of the fog.
-    if (const char* v = getenv("NORTHLIGHT_TEST_HAZE")) s.haze = unsigned(std::max(0, atoi(v)));
+    // The mapping gates haze on WorldFog; haze-only fixture cases pin it without the rest of the fog, and keep the conventional (pre-fogParity) haze.
+    if (const char* v = getenv("NORTHLIGHT_TEST_HAZE")) { s.haze = unsigned(std::max(0, atoi(v))); if (s.haze) s.fogParity = false; }
     flag("NORTHLIGHT_TEST_FOG_CLOUDS", s.fogClouds);
     flag("NORTHLIGHT_TEST_GODRAYS", s.godrays);
     // Per-pass isolation: the shared keys cannot switch one gated pass off while a sibling stays on.

@@ -100,17 +100,13 @@
         const float denseDamp=NorthlightFogClouds::denseZoneDamp(cloudDenseZone);
         c[31][3]=NorthlightRegionalFog::nightFactor(celestialValid?celestial.dayFraction:-1.f);
         const auto& volumePalette=paletteFrameValid?framePalette:celestialProfiles.fallback;
-        const float airDensity=NorthlightCelestialProfiles::fogDensity(volumePalette,c[31][3])*volumePalette.fogStrength;
+        const auto importedMedium=NorthlightImportedFog::medium(volumePalette,c[31][3]);
+        const float airDensity=importedMedium.airDensity;
         c[29][3]=volumePalette.fogStrength; // ground fog: the same multiplier, read by every fog shader as FogStrength
-        const float volumeHeightScale=NorthlightCelestialProfiles::fogHeightScale(volumePalette,c[31][3]);
+        const float volumeHeightScale=importedMedium.heightScale;
         const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);
         a.airFloor=airFloor;
-        if(a.imported.valid)for(auto& layer:a.imported.layer){
-            layer.p[1]*=airDensity;
-            layer.p[3]/=volumeHeightScale;
-            layer.p[6]/=volumeHeightScale;
-            if(layer.flag[1]>0){layer.p[5]*=volumeHeightScale;layer.p[7]*=volumeHeightScale;}
-        }
+        NorthlightImportedFog::scaleLayers(a.imported,importedMedium);
         // Extinction at each picked light for its glow in the fog: same ground
         // and air policy as the shader, evaluated at the light's own position.
         // 0.3.199 (fog clouds): the wind advances on the render thread's own clock (a gap or the first frame counts as 0, advance() clamps), the frame's

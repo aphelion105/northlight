@@ -10,6 +10,9 @@ layout(set = 0, binding = 5) uniform sampler2D staticSun;
 layout(set = 0, binding = 6) uniform sampler2D modelSun;
 layout(set = 0, binding = 7) uniform sampler2D farSun;
 layout(set = 0, binding = 8) uniform sampler2D regionalSun;
+#elif defined(NORTHLIGHT_VKLAYER_SHAFTS)
+layout(set = 0, binding = 5) uniform sampler2D staticSun;
+layout(set = 0, binding = 7) uniform sampler2D farSun;
 #endif
 layout(set = 0, binding = 13) uniform sampler2D region;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
@@ -17,7 +20,7 @@ layout(location = 0) out vec4 fog;
 
 #include "RegionalField.glsl"
 #include "FogReceiverDepth.glsl"
-#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_SHAFTS)
 #include "DirectionalCascade.glsl"
 #include "AtmosphereShadows.glsl"
 #endif
@@ -102,11 +105,13 @@ void main() {
         float farT = min(end, (i + 1 - offset) * stepLength);
         float t = (nearT + farT) * 0.5;
         float extinction = density(eye + ray * t) * smoothstep(3.5, 15.5, t) * (farT - nearT);
-#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_SHAFTS)
         if (sunActive && extinction > 0.0) {
             float scatter = exp(-opticalDepth) * (1.0 - exp(-extinction));
             directWeight += scatter * sunVisibility(ray * t, viewRay * t);
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_ALTERNATE)
             if (alternate) alternateWeight += scatter * alternateVisibility(ray * t);
+#endif
         }
 #endif
         opticalDepth += extinction;
