@@ -141,6 +141,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"Backend",{"Which Direct3D 9 implementation the renderer runs on. Takes effect after a game restart."}},
     {"NativeGraphicsApi",{"Selects the game's built-in graphics backend after restart. Launch arguments override this setting."}},
     {"NativeFarClipOverride",{"Choose Game default or set the world draw distance in 250-yard steps up to 10,000 yards. Increasing draw distance can increase terrain streaming and rendering work."}},
+    {"EngineMode",{"Off skips client patches and native shadow and distance overrides. Standard uses the usual client optimizations. Accelerated adds CPU math and reuses compatible model state on DXVK. Restart the game to apply."}},
     {"NativeLightStay",{"Keeps nearby torch and lamp lighting when their models leave the view. Takes effect after a game restart."}},
     {"NativeMoreLights",{"Raises supported native shaders to eight point-light slots. Takes effect after a game restart."}},
     {"NativeModelLightLimit",{"Maximum native point lights affecting each model or building. Applies live. Separate from Northlight's total light and shadow budgets."}},

@@ -90,7 +90,7 @@ struct Surface {
 struct Host {
     World instance;World* world=&instance;Surface draw;Surface* surface=&draw;
     bool applied=true,enabled=true,failed=false,debugMode=false,worldDebug=false,skyBandSeen=true,hdrSceneReady=false,maskStencil=false,menuScene=false;
-    struct Guard {bool capsHalved()const{return false;}} memoryGuard;
+    struct Guard {bool surfacesSuspended()const{return false;}} memoryGuard;
     struct Mask {bool armed()const{return false;}bool hasMarks()const{return false;}} nameMask;
     struct Profile {void mark(const char*){}} profiler;Profile* gpuProfile=&profiler;
     ExtensionDevice device;ExtensionDevice* ext=&device;int stateBlocks=0;

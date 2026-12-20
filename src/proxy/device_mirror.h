@@ -53,9 +53,29 @@ inline bool allKnown(const bool* known,unsigned count){
 #endif
 }
 
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_DEVICE_MIRROR_TEST_API) && !defined(NORTHLIGHT_PROFILE_BUILD)
+#include "m2_receiver_plan.h"
+#define NORTHLIGHT_M2_RECEIVER 1
+#endif
+
+#if defined(NORTHLIGHT_M2_RECEIVER) || defined(NORTHLIGHT_TEST_M2_BATCH)
+#define NORTHLIGHT_M2_BATCH 1
+#endif
 #include "material_run_state.h"
 
 struct DeviceMirror {
+#ifdef NORTHLIGHT_M2_BATCH
+    // A queued opaque draw owns the hidden shader pair and both attachments.
+    // The extension also installs the normal indexed barriers for state writes.
+    void* instanceOwner=nullptr;
+    void (*drainInstances)(void*)=nullptr;
+    void finishInstances(){
+        if(drainInstances)drainInstances(instanceOwner);
+    }
+#endif
+#ifdef NORTHLIGHT_M2_RECEIVER
+    NorthlightM2Receiver::Plan* m2Receiver=nullptr;
+#endif
     MaterialRunState materialRun;
     static constexpr unsigned Streams=16,Textures=16,RenderStates=256,SamplerTypes=16,VsFloat=256,PsFloat=224,Ints=16,Bools=16,Targets=4;
     MirrorGate gate; /* 0.3.180 (D0): the recursive mutex plus the owner thread and the census */
@@ -221,6 +241,9 @@ struct DeviceMirror {
         return ok;
     }
     bool finishNormalPair(){
+#ifdef NORTHLIGHT_M2_BATCH
+        finishInstances();
+#endif
         if(!normalPair.backend)return true;
         const auto run=normalPair;normalPair={};
         const auto serial=mutations;
@@ -472,6 +495,10 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetTexture(DWORD stage,IDirect3DBaseTexture9* t) override{
         Guard lock(m->gate);const bool slot=stage<DeviceMirror::Textures;
+#ifdef NORTHLIGHT_M2_BATCH
+        if(stage==MaterialRunState::Stage&&m->materialRun.batchNormal&&
+           !m->materialRun.drain(*m,MaterialRunState::Boundary))return E_FAIL;
+#endif
         NorthlightParticleDraw::State::Write decision(m->particleDraw,slot);
         if(m->synced)m->synced->texture(stage);const std::uint64_t serial=m->mutations+1;HRESULT hr=real->SetTexture(stage,t);if(slot)m->textureKnown[stage]=false;
         if(accepted(hr)&&slot){m->textures[stage]=t;m->textureKnown[stage]=m->written(DeviceMirror::TextureSlot+stage,serial);}else if(slot)m->forget(DeviceMirror::TextureSlot+stage);return hr;
@@ -479,6 +506,10 @@ public:
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD stage,IDirect3DBaseTexture9** out) override{
         Guard lock(m->gate);bool valid=stage<DeviceMirror::Textures&&out;
         if(valid&&m->active()&&m->textureKnown[stage]){++m->answered;giveRef(m->textures[stage],out);return D3D_OK;}
+#ifdef NORTHLIGHT_M2_BATCH
+        if(stage==MaterialRunState::Stage&&m->materialRun.batchNormal&&
+           !m->materialRun.drain(*m,MaterialRunState::Boundary))return E_FAIL;
+#endif
         ++m->forwarded;HRESULT hr=real->GetTexture(stage,out);
         if(valid&&m->active()){m->observed(DeviceMirror::TextureSlot+stage,SUCCEEDED(hr)&&*out==m->textures[stage]);if(SUCCEEDED(hr)){m->textures[stage]=*out;m->textureKnown[stage]=true;}}return hr;
     }
@@ -867,6 +898,12 @@ private:
     }
     void indexedBarrier(const char* site=__builtin_FUNCTION(),unsigned line=__builtin_LINE()){
         if(indexedPairOwner!=this)return;
+#ifdef NORTHLIGHT_M2_BATCH
+        if(m->drainInstances){
+            m->drainInstances=nullptr;m->instanceOwner=nullptr;
+            indexedPairOwner=nullptr;
+        }
+#endif
         indexedPairFlush(indexedPairContext,site,line);
         if(indexedStencilChanges)materializeIndexedStencil();
     }
@@ -955,6 +992,125 @@ public:
             !m->materialRun.backend&&!m->materialRun.busy&&!m->deferredUnmarkCount&&m->programmableVS&&
             m->normalPair.backend==real&&m->deferredTargetDevice==real;
     }
+#ifdef NORTHLIGHT_M2_BATCH
+    // Arm only after copying the pose from the current draw. The replay
+    // window permits no intervening commands except VS float writes.
+    void armModelInstances(void* context,void(*flush)(void*,const char*,unsigned),
+                           bool(*allows)(void*,UINT,const float*,UINT)){
+        indexedPairContext=context;indexedPairFlush=flush;indexedPairAllowsFloats=allows;
+        indexedPairAllowsTexture=nullptr;
+        indexedPairOwner=this;
+        m->instanceOwner=this;
+        m->drainInstances=[](void* self){static_cast<ExtensionDevice*>(self)->indexedBarrier("instanceEnd");};
+    }
+    // A material batch never borrows a pose from a previous draw.
+    // The logical game binding at stage 14 must have been observed empty.
+    bool parkModelBatch(const MaterialRunState::Bindings& state,IDirect3DBaseTexture9* normal){
+        constexpr unsigned stage=MaterialRunState::Stage;
+        if(!normal||!retainedNormalState()||!m->targetDeferred(1)||m->materialRun.disabled)return false;
+        if(!m->textureKnown[stage]){
+            const auto serial=m->mutations;
+            IDirect3DBaseTexture9* physical=nullptr;
+            const auto hr=real->GetTexture(stage,&physical);
+            const bool same=SUCCEEDED(hr)&&physical==normal;
+            if(physical)physical->Release();
+            if(!same||serial!=m->mutations)return false;
+        }else if(m->textures[stage]!=normal)return false;
+        if(!parkMaterialRun(state,1))return false;
+        m->materialRun.batchNormal=normal;
+        m->textureKnown[stage]=true;m->textures[stage]=nullptr;
+        m->forget(DeviceMirror::TextureSlot+stage);
+        if(m->synced)m->synced->texture(stage);
+        return true;
+    }
+    // The logical pixel rows are owned by park() until an overlapping write
+    // drains the run. Unmodified sampler slots can still change in isolation,
+    // so compare all eight logical values, including the ones outside mask.
+    // The draw still has to resolve its current shader pair and pass
+    // continueModelBatch() before it can touch the physical bindings.
+    bool heldModelState(IDirect3DSurface9* color,IDirect3DSurface9* depth,const D3DVIEWPORT9& viewport,
+                        DWORD zfunc,bool scissor,const float* material)const{
+        const auto& run=m->materialRun;
+        if(!kMirrorBorrowedPeek||!m->heldByThisThread()||!m->active()||!run.batchNormal||
+           run.backend!=real||run.busy||run.disabled||indexedPairOwner==this||
+           m->normalPair.backend!=real||!m->vertexShaderKnown||!m->pixelShaderKnown||
+           m->targetWrites||m->viewportWrites||m->pixelShaderWrites||m->deferredUnmarkCount||
+           !m->targetDeferred(3)||!m->targetKnown[0]||m->targets[0]!=color||!m->depthKnown||m->depth!=depth||
+           !m->viewportKnown||std::memcmp(&viewport,&m->viewport,sizeof viewport))return false;
+        const auto is=[&](D3DRENDERSTATETYPE key,DWORD value){
+            return m->renderStateKnown[key]&&m->renderStates[key]==value;
+        };
+        if(!is(D3DRS_COLORWRITEENABLE3,15)||!is(D3DRS_ALPHABLENDENABLE,FALSE)||!is(D3DRS_ALPHATESTENABLE,FALSE)||
+           !is(D3DRS_FOGENABLE,FALSE)||!is(D3DRS_SRGBWRITEENABLE,FALSE)||!is(D3DRS_ZFUNC,zfunc)||
+           !is(D3DRS_ZENABLE,D3DZB_TRUE)||!is(D3DRS_ZWRITEENABLE,TRUE)||!is(D3DRS_SCISSORTESTENABLE,DWORD(scissor))||
+           !m->renderStateKnown[D3DRS_STENCILENABLE]||(m->renderStates[D3DRS_STENCILENABLE]&&
+           (!is(D3DRS_STENCILFUNC,D3DCMP_ALWAYS)||!is(D3DRS_TWOSIDEDSTENCILMODE,FALSE))))return false;
+        const auto& packet=run.values;
+        if(std::memcmp(packet.material.data(),material,MaterialRunState::Rows*16))return false;
+        for(unsigned i=0;i<packet.keys.size();++i){
+            const auto key=unsigned(packet.keys[i]);
+            constexpr auto stage=MaterialRunState::Stage;
+            if(key>=DeviceMirror::SamplerTypes||!m->samplerKnown[stage][key]||
+               m->samplers[stage][key]!=packet.oldSampler[i])return false;
+        }
+        return true;
+    }
+    // A hit retains both auxiliary targets, both programs, the constant bank
+    // and all eight sampler states. The normal texture alone may vary. Every
+    // geometry, lighting, pose and stencil command still executes in order.
+    enum class ModelBatch { Miss, Ready, Failed };
+    ModelBatch continueModelBatch(IDirect3DVertexShader9* vertex,IDirect3DPixelShader9* pixel,
+                                  IDirect3DVertexShader9* installedVS,IDirect3DPixelShader9* installedPS,
+                                  IDirect3DSurface9* normalRT,IDirect3DSurface9* materialRT,
+                                  IDirect3DBaseTexture9* normal,const MaterialRunState::Bindings& next){
+        auto& run=m->materialRun;
+        const auto& pair=m->normalPair;
+        constexpr unsigned stage=MaterialRunState::Stage;
+        if(!normal||!run.batchNormal||run.backend!=real||run.busy||run.disabled||
+           !m->heldByThisThread()||!m->active()||!m->gate.exclusive.load(std::memory_order_relaxed)||
+           (indexedPairOwner==this&&!m->drainInstances)||rawActive()||m->targetWrites||m->pixelShaderWrites||m->viewportWrites||
+           m->deferredUnmarkCount||!m->programmableVS||!m->textureKnown[stage]||m->textures[stage]||
+           pair.backend!=real||!m->vertexShaderKnown||!m->pixelShaderKnown||
+           pair.vertex!=vertex||pair.pixel!=pixel||m->vertexShader!=vertex||m->pixelShader!=pixel||
+           pair.installedVertex!=installedVS||pair.installedPixel!=installedPS||
+           m->deferredTargetDevice!=real||m->deferredTargetMask!=((1u<<1)|(1u<<3))||
+           m->deferredTargets[1]!=normalRT||m->deferredTargets[3]!=materialRT||
+           !m->deferredModelNormal[1]||m->deferredModelNormal[3]||
+           (&next!=&run.values&&!run.sameBatch(next)))return ModelBatch::Miss;
+        if(run.batchNormal!=normal){
+            m->finishInstances();
+            if(run.disabled||run.backend!=real||!run.batchNormal)return ModelBatch::Failed;
+            const auto serial=m->mutations;
+            const auto hr=real->SetTexture(stage,normal);
+            if(FAILED(hr)||m->mutations!=serial){
+                m->invalidate(DeviceMirror::EpochReset::FailedCall);
+                return ModelBatch::Failed;
+            }
+            run.batchNormal=normal;
+        }
+        ++run.length;++run.reused;
+        if(run.length>run.longest)run.longest=run.length;
+        return ModelBatch::Ready;
+    }
+    bool endModelBatch(){
+        return !m->materialRun.batchNormal||m->materialRun.drain(*m,MaterialRunState::DifferentMaterial);
+    }
+    bool verifyModelBatch(const MaterialRunState::Bindings& state,IDirect3DBaseTexture9* normal){
+        float bank[MaterialRunState::Rows*4];
+        if(FAILED(real->GetPixelShaderConstantF(state.base,bank,MaterialRunState::Rows))||
+           std::memcmp(bank,state.material.data(),sizeof bank))return false;
+        for(unsigned i=0;i<state.keys.size();++i){
+            DWORD value=0;
+            if(FAILED(real->GetSamplerState(MaterialRunState::Stage,state.keys[i],&value))||
+               value!=state.newSampler[i])return false;
+        }
+        IDirect3DBaseTexture9* current=nullptr;
+        const auto hr=real->GetTexture(MaterialRunState::Stage,&current);
+        const bool same=SUCCEEDED(hr)&&current==normal;
+        if(current)current->Release();
+        return same;
+    }
+#endif
     HRESULT retainedNormalDraw(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count){
         Guard lock(m->gate);
         const auto serial=m->mutations;

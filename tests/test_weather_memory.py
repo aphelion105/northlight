@@ -42,6 +42,9 @@ int main(){
         m.weather(obj,0x2b00000,0,0,0.85f);assert(readState(rd,r)&&r.valid&&r.kind==Kind::Rain&&near(r.intensity,0.8f)&&near(r.stormIntensity,0.85f)&&near(r.density,1)&&near(r.fog,1));
         m.weather(obj,0,0x2b00000,0,1.0f);assert(readState(rd,r)&&r.kind==Kind::Snow&&near(r.intensity,1.0f));
         m.weather(obj,0,0,0x2b00000,0.5f);assert(readState(rd,r)&&r.kind==Kind::Sand&&near(r.intensity,.25f/.75f));
+        m.weather(obj,0,0,0xb1234000,1.f);assert(readState(rd,r)&&r.kind==Kind::Sand&&near(r.intensity,1.f));
+        m.weather(obj,0x90100000,0,0,1.f);assert(readState(rd,r)&&r.kind==Kind::Rain);
+        m.weather(obj,0,0xf0000000,0,1.f);assert(readState(rd,r)&&r.kind==Kind::Snow);
         m.weather(obj,0x2b00000,0x2b00010,0x2b00020,0.5f);assert(readState(rd,r)&&r.kind==Kind::Rain); /* rain wins, as in GetType */
         m.weather(obj,0,0,0,0.9f);assert(readState(rd,r)&&r.kind==Kind::None&&r.valid); /* no sub-object: clear, a valid reading */
         m.weather(obj,0x2b00000,0,0,0.2f);assert(readState(rd,r)&&r.kind==Kind::Rain&&r.intensity==0); /* below .25: the game draws nothing */
@@ -51,7 +54,7 @@ int main(){
         Memory m;auto rd=[&](std::uintptr_t a,void* o,std::size_t n){return m.read(a,o,n);};Reading keep;keep.kind=Kind::Snow;keep.intensity=.5f;
         m.weather(obj,0x2b00000,0,0,0.85f);m.tearObject=true;m.torn=obj;Reading r=keep;assert(!readState(rd,r)&&r.kind==Kind::Snow&&r.intensity==.5f);m.tearObject=false;
         for(std::uint32_t bad:{0u,2u,0x1000u,0x80000000u,0xfffffff0u,0x2a40002u}){m.weather(obj,0x2b00000,0,0,0.85f);m.put32(kPointer,bad);r=keep;assert(!readState(rd,r)&&r.kind==Kind::Snow);}
-        for(std::uint32_t bad:{1u,0x1000u,0x7fffffffu}){m.weather(obj,bad,0,0,0.85f);r=keep;assert(!readState(rd,r));m.weather(obj,0,0,bad,0.85f);assert(!readState(rd,r));}
+        for(std::uint32_t bad:{1u,0x1000u,0x7fffffffu,0x80000002u,0xffff0000u,0xfffffff0u}){m.weather(obj,bad,0,0,0.85f);r=keep;assert(!readState(rd,r));m.weather(obj,0,0,bad,0.85f);assert(!readState(rd,r));}
         for(float bad:{std::nanf(""),-1.f,1.5f,INFINITY}){m.weather(obj,0x2b00000,0,0,bad);r=keep;assert(!readState(rd,r));m.weather(obj,0x2b00000,0,0,.5f,bad,1);assert(!readState(rd,r));m.weather(obj,0x2b00000,0,0,.5f,1,bad);assert(!readState(rd,r));}
         m.weather(obj,0x2b00000,0,0,0.85f);r=keep;m.bytes.erase(obj+0x100);assert(!readState(rd,r)&&r.kind==Kind::Snow); /* an unreadable byte fails the read */
         Memory empty;auto re=[&](std::uintptr_t a,void* o,std::size_t n){return empty.read(a,o,n);};r=keep;assert(!readState(re,r));

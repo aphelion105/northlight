@@ -87,6 +87,7 @@ constexpr std::uint16_t kFlagBlock=1;
 // seq_cst fence before it looks at waitSeq_/bpWaiting_ only for these; every other command retires with a plain release store (no locked instruction on i386).
 // Every waitReplayed(seq) target MUST carry the flag (a wait on an unflagged command is rescued only by the consumer's pre-sleep check or the 50 ms timeout).
 constexpr std::uint16_t kFlagWaitTarget=2;
+constexpr std::uint16_t kFlagM2Run=4,kFlagBatchAlpha=8;
 constexpr std::size_t kBlockSlot=8;
 
 // A pooled large payload. data() is 8-aligned; used is the payload byte count the producer stored.
@@ -364,6 +365,21 @@ public:
             if(idleTracking_){own(diagnosticPartialBatches_);own(diagnosticPartialCommands_,sinceCmds_);}
             publishLazy(); // A sleeping replay needs the ready prefix, not a full batch.
         }
+    }
+    // Producer only. An inline run is a single sequence point. Extend it
+    // only inside the unpublished suffix and finish writing before waking
+    // the consumer. Block ownership and wait targets are never transferable.
+    template<class Fill> bool extendInline(std::uint16_t id,std::uint16_t flags,std::uint32_t limit,
+                                          std::uint32_t bytes,Fill fill){
+        if(open_||!openSize_||openSize_>wpos_-pubPos_||!bytes||(bytes&7)||bytes>ChunkBytes-wpos_||
+           openSize_>limit||bytes>limit-openSize_||(flags&(kFlagBlock|kFlagWaitTarget)))return false;
+        auto* h=reinterpret_cast<CommandHeader*>(wchunk_->data+wpos_-openSize_);
+        if(h->id!=id||h->flags!=flags)return false;
+        fill(wchunk_->data+wpos_);
+        openSize_+=bytes;h->size=openSize_;wpos_+=bytes;sinceBytes_+=bytes;
+        own(stats.bytes,bytes);
+        if(sinceBytes_>=kAutoPublishBytes||sleeping_.load())publishLazy();
+        return true;
     }
     // Producer only. A committed tail can be amended until it is published.
     void* unpublishedTailPayload(std::uint16_t id){

@@ -2,11 +2,13 @@
 #include "../core/color_transfer.h"
 #include "world_gi.h"
 #include "material_byte_ops.h"
+#include "geometry_validation.h"
 #include "probe_moment_pack.h"
 #include "gi_trig.h"
 #include "mesh_page_key.h"
 #include "../core/sha256_digest.h" // shared SHA-256 implementation for FGL source identity
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -135,12 +137,25 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
         // FGS2 matches these plain little-endian records. Read once, then retain
         // every validation performed by the scalar portable decoder below.
         static_assert(std::is_trivially_copyable<WorldVertex>::value&&std::is_trivially_copyable<WorldTriangle>::value,"FGS2 bulk records must be plain values");
-        auto readGeometry=[&](auto& values){using Buffer=std::decay_t<decltype(values)>;using T=typename Buffer::value_type;
-            for(size_t offset=0;offset<values.size();){const size_t count=std::min(values.size()-offset,values.chunked()?Buffer::blockSize():values.size());
-                if(!r.bytes(&values[offset],count*sizeof(T)))return false;offset+=count;}return true;};
-        if(!readGeometry(s.vertices)||!readGeometry(s.triangles)){error="Invalid/truncated FGS2 geometry";return false;}
-        for(const auto& v:s.vertices)if(!finite(v.position)||!finite(v.normal)||!std::isfinite(v.u)||!std::isfinite(v.v)){error="Invalid/truncated FGS2 vertex";return false;}
-        for(const auto& t:s.triangles)if(t.v0>=nv||t.v1>=nv||t.v2>=nv||t.material>=nm){error="Invalid/truncated FGS2 triangle";return false;}
+        static_assert(offsetof(WorldTriangle,material)==12&&sizeof(float)==4);
+        // Chunked storage is not contiguous across block boundaries. Keep
+        // read and validation separate to preserve truncation error priority.
+        auto blocks=[](auto& values,auto visit){
+            using Buffer=std::decay_t<decltype(values)>;
+            const size_t block=values.chunked()?Buffer::blockSize():values.size();
+            for(size_t offset=0;offset<values.size();){
+                const size_t count=std::min(block,values.size()-offset);
+                if(!visit(&values[offset],count))return false;
+                offset+=count;
+            }
+            return true;
+        };
+        auto readBlock=[&](auto* p,size_t count){return r.bytes(p,count*sizeof(*p));};
+        if(!blocks(s.vertices,readBlock)||!blocks(s.triangles,readBlock)){error="Invalid/truncated FGS2 geometry";return false;}
+        if(!blocks(s.vertices,NorthlightGeometryValidation::vertices)){error="Invalid/truncated FGS2 vertex";return false;}
+        if(!blocks(s.triangles,[&](auto* p,size_t n){return NorthlightGeometryValidation::triangles(p,n,nv,nm);})){
+            error="Invalid/truncated FGS2 triangle";return false;
+        }
     }else{
     for(auto& v:s.vertices)if(!r.vec(v.position)||!r.vec(v.normal)||!r.f32(v.u)||!r.f32(v.v)){
         error="Invalid/truncated FGS2 vertex";return false;
@@ -618,7 +633,9 @@ void BVH::buildSahTree(const AllocationAdmission& admit){
     if(!paged)for(uint32_t i:order_){const auto&t=scene_.triangles[i];const auto a=scene_.vertices[t.v0].position,b=scene_.vertices[t.v1].position,c=scene_.vertices[t.v2].position;
         centers_[i]=(a+b+c)/3.f;if(!boxes.empty())boxes[i]={minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};}
     const auto cached=boxes.empty()?nullptr:boxes.data();
-    if(!order_.empty()){BuildBox box=bounds(0,uint32_t(order_.size()),cached);root_=makeSah(0,uint32_t(order_.size()),box,cached);rootLow_=box.low;rootHigh_=box.high;inflate(rootLow_,rootHigh_);}
+    const auto box=bounds(0,uint32_t(order_.size()),cached);
+    if(!parallelSah(box,cached,admit))root_=makeSah(0,uint32_t(order_.size()),box,cached,0,pairs_);
+    rootLow_=box.low;rootHigh_=box.high;inflate(rootLow_,rootHigh_);
     centers_.free();std::vector<TriangleBox>().swap(boxes);
     if(pairs_.capacity()>pairs_.size()+pairs_.size()/8)pairs_.shrink_to_fit();
 }
@@ -666,7 +683,7 @@ BVH::BuildBox BVH::bounds(uint32_t start,uint32_t count,const TriangleBox* cache
 // Binned SAH split (0 for a leaf) over triangle centroids. Child bounds come
 // from the bins, so each level makes one binning and one partition pass. Depth
 // is capped; below the cap a median split guarantees progress (depth < 80).
-uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached) {
+uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached,uint32_t depth) {
     if(count<=2)return 0;
     const float inf=std::numeric_limits<float>::infinity();
     constexpr unsigned B=16;
@@ -681,7 +698,7 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
     unsigned activeAxes[3],axisCount=0;for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))activeAxes[axisCount++]=ax;
     float bestCost=inf;unsigned bestAxis=0,bestSplit=0;
     struct Bin {Vec3 low,high;unsigned count;};Bin bins[3][B];
-    if(depth_<48&&(scale[0]>0||scale[1]>0||scale[2]>0)){
+    if(depth<48&&(scale[0]>0||scale[1]>0||scale[2]>0)){
         // Only axes considered below can be read by binning or cost evaluation.
         for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))for(unsigned k=0;k<B;++k)bins[ax][k]={{inf,inf,inf},{-inf,-inf,-inf},0};
         for(uint32_t i=start;i<start+count;++i){
@@ -723,17 +740,158 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
     child[0]=bounds(start,mid-start,cached);child[1]=bounds(mid,start+count-mid,cached);
     return mid;
 }
-uint32_t BVH::makeSah(uint32_t start,uint32_t count,const BuildBox& box,const TriangleBox* cached) {
-    BuildBox child[2];const uint32_t mid=sahSplit(start,count,box,child,cached);
-    if(!mid)return LeafBit|start<<3|count;
-    const uint32_t result=uint32_t(pairs_.size());pairs_.emplace_back();
-    ++depth_;const uint32_t refs[2]={makeSah(start,mid-start,child[0],cached),makeSah(mid,start+count-mid,child[1],cached)};--depth_;
-    Pair& p=pairs_[result];
+BVH::Pair BVH::branch(const BuildBox (&child)[2],uint32_t left,uint32_t right){
+    Pair p;
     for(unsigned side=0;side<2;++side){
-        Vec3 l=child[side].low,h=child[side].high;inflate(l,h);p.child[side]=refs[side];
+        Vec3 l=child[side].low,h=child[side].high;inflate(l,h);p.child[side]=side?right:left;
         for(unsigned i=0;i<3;++i){p.axis[i][side]=component(l,i);p.axis[i][2+side]=component(h,i);}
     }
-    p.pad[0]=p.pad[1]=0;return result;
+    p.pad[0]=p.pad[1]=0;return p;
+}
+template<class Output>
+uint32_t BVH::makeSah(uint32_t start,uint32_t count,const BuildBox& box,const TriangleBox* cached,uint32_t depth,Output& out){
+    BuildBox child[2];const uint32_t mid=sahSplit(start,count,box,child,cached,depth);
+    if(!mid)return LeafBit|start<<3|count;
+    const uint32_t result=uint32_t(out.size());out.emplace_back();
+    const auto left=makeSah(start,mid-start,child[0],cached,depth+1,out);
+    const auto right=makeSah(mid,start+count-mid,child[1],cached,depth+1,out);
+    out[result]=branch(child,left,right);return result;
+}
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+// Plan each upper level before splitting its children. Workers partition disjoint index
+// ranges and emit small private trees. Only the builder allocates geometry
+// pages or calls the address-space admission callback.
+struct BVH::SahBatch {
+    static constexpr unsigned Limit=4096,Width=8,Levels=11;
+    struct Part {
+        uint32_t start,count,depth,parent,side,ref;
+        BuildBox box;
+        Pair node;
+        bool split;
+    };
+    struct Slice {
+        // A binary tree on n triangles has at most n-1 interior nodes.
+        Pair pairs[Limit];
+        Part* part;
+        uint32_t used;
+        uint32_t size()const{return used;}
+        void emplace_back(){++used;}
+        Pair& operator[](uint32_t i){return pairs[i];}
+    };
+    static constexpr unsigned Capacity=(1u<<(Levels+1))-1;
+    Part parts[Capacity];
+    // Internal parts only, visited breadth first. A level contains disjoint
+    // ranges of order_ and writes distinct children in the plan.
+    unsigned queue[(1u<<Levels)-1],head=0,jobs=0;
+    bool planning=true;
+    Slice slices[Width];
+    std::atomic<unsigned> next{0};
+    unsigned precision=_mm_getcsr();
+    BVH& tree;
+    const TriangleBox* cached;
+    SahBatch(BVH& b,const TriangleBox* c):tree(b),cached(c){}
+    void set(unsigned id,uint32_t start,uint32_t count,const BuildBox& box,uint32_t depth,unsigned parent,unsigned side){
+        auto& p=parts[id];p.start=start;p.count=count;p.box=box;p.depth=depth;p.parent=parent;p.side=side;
+        p.split=count>Limit&&depth<Levels;
+    }
+    // Reserve the preorder slots of a complete tree. A terminal part skips
+    // its entire unused subtree, so the merge never reads unfilled slots.
+    unsigned right(unsigned id)const{return id+(1u<<(Levels-parts[id].depth));}
+    unsigned following(unsigned id)const{return parts[id].split?id+1:id+((1u<<(Levels+1-parts[id].depth))-1);}
+    void split(unsigned id){
+        auto& p=parts[id];
+        BuildBox child[2];
+        const auto mid=tree.sahSplit(p.start,p.count,p.box,child,cached,p.depth);
+        p.node=branch(child,0,0);
+        set(id+1,p.start,mid-p.start,child[0],p.depth+1,id,0);
+        set(right(id),mid,p.start+p.count-mid,child[1],p.depth+1,id,1);
+    }
+    void drain(){
+        for(;;){
+            const auto i=next.fetch_add(1,std::memory_order_relaxed);
+            if(i>=jobs)return;
+            if(planning){split(queue[head+i]);continue;}
+            auto& out=slices[i];auto& p=*out.part;
+            p.ref=tree.makeSah(p.start,p.count,p.box,cached,p.depth,out);
+        }
+    }
+    static void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK){
+        auto& batch=*static_cast<SahBatch*>(context);
+        const auto saved=_mm_getcsr();_mm_setcsr(batch.precision);
+        batch.drain();_mm_setcsr(saved);
+    }
+    void dispatch(PTP_WORK work,unsigned lanes){
+        next.store(0,std::memory_order_relaxed);
+        for(unsigned i=1;i<std::min(lanes,jobs);++i)SubmitThreadpoolWork(work);
+        drain();
+        if(jobs>1)WaitForThreadpoolWorkCallbacks(work,TRUE);
+    }
+    void build(PTP_WORK work,unsigned lanes,const BuildBox& box){
+        set(0,0,uint32_t(tree.order_.size()),box,0,0,0);
+        unsigned tail=0;
+        if(parts[0].split)queue[tail++]=0;
+        while(head<tail){
+            const auto end=tail;
+            jobs=end-head;dispatch(work,lanes);
+            while(head<end){
+                const auto id=queue[head++];
+                if(parts[id+1].split)queue[tail++]=id+1;
+                if(parts[right(id)].split)queue[tail++]=right(id);
+            }
+        }
+        planning=false;
+        auto& output=tree.pairs_;
+        unsigned cursor=0;
+        while(cursor<Capacity){
+            unsigned end=cursor;jobs=0;
+            while(end<Capacity&&jobs<Width){
+                auto& p=parts[end];end=following(end);
+                if(!p.split&&p.count<=Limit){
+                    auto& out=slices[jobs++];out.part=&p;out.used=0;
+                }
+            }
+            dispatch(work,lanes);
+            // Merge in serial preorder. Leaf offsets already refer to the
+            // global triangle order. Only interior references need rebasing.
+            unsigned job=0;
+            for(;cursor<end;cursor=following(cursor)){
+                auto& p=parts[cursor];
+                const auto base=uint32_t(output.size());
+                if(p.split){p.ref=base;output.push_back(p.node);}
+                else if(p.count>Limit){
+                    // Skewed splits at the plan depth limit need unbounded output.
+                    p.ref=tree.makeSah(p.start,p.count,p.box,cached,p.depth,output);
+                }else{
+                    auto& out=slices[job++];
+                    if(!(p.ref&LeafBit))p.ref+=base;
+                    for(unsigned k=0;k<out.used;++k)
+                        for(auto& child:out[k].child)if(!(child&LeafBit))child+=base;
+                    if(output.chunked())output.insert(output.end(),out.pairs,out.pairs+out.used);
+                    else for(unsigned k=0;k<out.used;++k)output.push_back(out[k]);
+                }
+                if(cursor)output[parts[p.parent].ref].child[p.side]=p.ref;
+                else tree.root_=p.ref;
+            }
+        }
+    }
+};
+#endif
+bool BVH::parallelSah(const BuildBox& box,const TriangleBox* cached,const AllocationAdmission& admit){
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+    if(order_.size()<65536||order_.spooled()||scene_.vertices.spooled()||scene_.triangles.spooled())return false;
+    SYSTEM_INFO system{};GetSystemInfo(&system);
+    const auto lanes=std::min(4u,unsigned(system.dwNumberOfProcessors)/2);
+    if(lanes<2||(admit&&!admit(sizeof(SahBatch))))return false;
+    std::unique_ptr<SahBatch> batch(new(std::nothrow) SahBatch(*this,cached));
+    if(!batch)return false;
+    auto work=CreateThreadpoolWork(SahBatch::worker,batch.get(),nullptr);
+    if(!work)return false;
+    struct Close {PTP_WORK work;~Close(){CloseThreadpoolWork(work);}} close{work};
+    batch->build(work,lanes,box);
+    return true;
+#else
+    (void)box;(void)cached;(void)admit;return false;
+#endif
 }
 uint32_t BVH::makeNode(uint32_t start,uint32_t count) {
     Node node;uint32_t mid=partition(start,count,node.low,node.high);

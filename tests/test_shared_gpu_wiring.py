@@ -20,7 +20,10 @@ dispatch=world[last:world.index('NorthlightReplayGPU::commitAdmissions(',last)]
 assert 'gameSources=sizeof(void*)==4&&boundedSceneEntry&&allowCache&&' in dispatch
 assert 'mirror->heldByThisThread()' in dispatch and 'mirror->gate.exclusive.load(' in dispatch
 assert dispatch.index('gameSources&&bindGameReplay(*replays[i])')<dispatch.index('bindReplay(*replays[i])')
-assert 'world=std::make_unique<WorldRenderer>(ext,gpuScene,sizeof(void*)==4&&native);' in device and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in device
+assert 'const bool dxvkX86=sizeof(void*)==4&&dxvkWindowsStream;' in device
+assert 'if(dxvkX86)world->configureBoundedWorldUploads();' in device
+assert 'if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();' in device
+assert 'world=std::make_unique<WorldRenderer>(ext,gpuScene,(sizeof(void*)==4&&native)||dxvkX86);' in device and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in device
 assert 'world.reset();gpuScene.reset();releaseResources();' in device and 'gpuScene->setFrame(frame);' in device
 assert 'sharedReplayGeometry' not in world and 'sharedGeometry.borrow' not in bump
 assert 'NativeClient& deferredGPU=gpuScene->materials;' in bump and 'NativeClient& replayGpuCache=gpuScene->shadows;' in world

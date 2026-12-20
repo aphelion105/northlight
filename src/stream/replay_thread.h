@@ -20,6 +20,7 @@
 #include "../proxy/mirror_guard.h"
 #include "stream_proxies.h"
 #include "stream_state.h"
+#include "shader_row_copy.h"
 #include "snapshot_store.h"
 #include "stream_hooks.h"
 #include "unlock_source.h"
@@ -150,6 +151,53 @@ struct DrawUPArgs {UINT type,primCount,stride,vertexBytes,flat;const void* gameV
 struct DrawIUPArgs {UINT type,minIndex,numVertices,primCount,indexFormat,stride,indexBytes,vertexBytes;const void* gameVertices;};   // indices then vertices
 struct StateBlockArgs {ProxyBase* p;UINT type;};
 
+// A packet starts with an ordinary triangle-list draw. The rest is an
+// ordered sequence of identical-size draw records or inline float uploads.
+// Upload tags lie above all D3DPRIMITIVETYPE values used here. No references
+// to the game, its bone bank or another queue entry survive publication.
+struct M2Batch {
+    using Draw=Args_Device_DrawIndexedPrimitive;
+    struct Upload {std::uint32_t tag,count;};
+    static constexpr std::uint32_t Vs=256,Limit=16384;
+    static constexpr std::uint16_t Id=std::uint16_t(Cmd::Device_DrawIndexedPrimitive);
+    static_assert(sizeof(Draw)==24&&sizeof(Upload)==8&&offsetof(Draw,arg0)==0);
+    static bool record(Queue& q,const Draw& a,std::uint16_t flags){
+        assert(a.arg0==D3DPT_TRIANGLELIST&&(flags&kFlagM2Run)&&!(flags&(kFlagBlock|kFlagWaitTarget)));
+        if(q.extendInline(Id,flags,Limit,sizeof(a),[&](void* p){std::memcpy(p,&a,sizeof a);}))return true;
+        std::memcpy(q.reserve(Id,sizeof a,flags),&a,sizeof a);
+        q.commit();
+        return false;
+    }
+    static bool upload(Queue& q,std::uint16_t flags,UINT first,const float* data,UINT count,float* mirror=nullptr){
+        if(!(flags&kFlagM2Run)||!data||first>=Vs||!count||count>Vs-first)return false;
+        return q.extendInline(Id,flags,Limit,sizeof(Upload)+16*count,[&](void* p){
+            auto* values=static_cast<Upload*>(p);
+            *values={Vs+first,count};
+            // Fill the unpublished packet and its CPU mirror from a single read.
+            NorthlightShaderRows::copy(values+1,data,count,mirror);
+        });
+    }
+    template<class Submit,class Write>
+    static void visit(const CommandHeader* h,Submit submit,Write write){
+        auto* p=reinterpret_cast<const unsigned char*>(h+1);
+        const auto* end=reinterpret_cast<const unsigned char*>(h)+h->size;
+        while(p<end){
+            std::uint32_t tag;
+            std::memcpy(&tag,p,sizeof tag);
+            if(tag==D3DPT_TRIANGLELIST){
+                assert(end-p>=int(sizeof(Draw)));
+                submit(*reinterpret_cast<const Draw*>(p));
+                p+=sizeof(Draw);
+            }else{
+                const auto& u=*reinterpret_cast<const Upload*>(p);
+                assert(tag>=Vs&&tag<2*Vs&&u.count&&u.count<=2*Vs-tag&&end-p>=int(sizeof(u)+16*u.count));
+                write(tag-Vs,reinterpret_cast<const float*>(p+sizeof(u)),u.count);
+                p+=sizeof(u)+16*u.count;
+            }
+        }
+    }
+};
+
 class Replayer {
     friend struct ReplayUploadTestAccess;
 public:
@@ -163,6 +211,7 @@ public:
     bool indexedRanges=false;
     bool quadUploads=false;
     MirrorGate* packetGate=nullptr;
+    const bool* groupModels=nullptr;
     bool (*canReserveVertex)(UINT)=nullptr;
     bool (*prepareVertexReuse)(IDirect3DVertexBuffer9*,UINT,UINT,DWORD)=nullptr;
     bool (*diagnostics)()=nullptr;                      // Diagnostics on: per-call timers and the sync-only audit (asked per frame)
@@ -580,7 +629,7 @@ private:
             if(!i||i->proxy!=ib->proxy||i->size!=v->size/8||i->off!=ib->off+bytes/8)break;
             const auto* draw=q.publishedAfter(next);
             for(unsigned s=0;draw&&s<6&&QuadRun::state(draw->id);++s)draw=q.publishedAfter(draw);
-            if(!draw||draw->id!=unsigned(Cmd::Device_DrawIndexedPrimitive))break;
+            if(!draw||(draw->flags&kFlagM2Run)||draw->id!=unsigned(Cmd::Device_DrawIndexedPrimitive))break;
             const auto& d=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(draw+1);
             if(d.arg0!=D3DPT_TRIANGLELIST||d.NumVertices!=v->size/24||d.primCount!=i->size/6||
                std::uint64_t(d.startIndex)*2!=i->off||(std::int64_t(d.BaseVertexIndex)+d.MinVertexIndex)*24!=v->off)break;
@@ -614,13 +663,19 @@ private:
     // 0.3.204 (task 21): the zero-copy unlock: the bytes are read straight from the game-side slice (it stays untouched until this command retires).
     void unlockBufferRef(const CommandHeader* h){
         const auto* a=reinterpret_cast<const UnlockBufferRefArgs*>(Queue::payload(h));
-        writeBuffer(a->proxy,a->off,a->size,a->flags,a->src+a->off,a->firstSize);
+        writeBuffer(a->proxy,a->off,a->size,a->flags,a->src+a->off,a->firstSize,false,a);
     }
-    bool writeBuffer(ProxyBase* p,UINT off,UINT size,DWORD fl,const unsigned char* data,UINT firstSize=0,bool optional=false){
+    bool writeBuffer(ProxyBase* p,UINT off,UINT size,DWORD fl,const unsigned char* data,UINT firstSize=0,bool optional=false,[[maybe_unused]] const UnlockBufferRefArgs* ref=nullptr){
         if(!p->inner||p->dead.load()){if(!optional)add(core.q.stats.replayFailures);return false;}
         void* dst=nullptr;const DWORD flags=fl&~D3::kLockReadOnly;
         if(flags==D3DLOCK_DISCARD&&rotateVertexBacking(p,off,size,data))return true;
         NorthlightReplayCopies::UnlockSourceScope source(data,off,size,p->inner);
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        if(ref&&ref->loan){
+            auto& u=NorthlightReplayCopies::unlockSource;
+            u.loan=ref->loan;u.audit=core.geometry==NorthlightGeometry::Mode::Audit;
+        }
+#endif
         const bool timed=replayProfile_.enabled,trace=log&&traceD3D9Queue();
         const auto start=timed||trace?nowNs():0;
         const HRESULT hr=p->kind==Kind::VertexBuffer?static_cast<IDirect3DVertexBuffer9*>(p->inner)->Lock(off,size,&dst,flags):static_cast<IDirect3DIndexBuffer9*>(p->inner)->Lock(off,size,&dst,flags);
@@ -647,7 +702,10 @@ private:
         }
         if(timed&&firstSize)++replayProfile_.upload.coalesced;
         if(source.skipped()){if(timed)replayProfile_.recordUpload(size,locked-start,0,0,true,false,2);return true;}
-        std::memcpy(dst,data,size);
+#ifdef NORTHLIGHT_REPLAY_UPLOAD
+        if(!source.deferCopy(dst))
+#endif
+            std::memcpy(dst,data,size);
         const auto copied=timed||trace?nowNs():0;
         const HRESULT unlocked=p->kind==Kind::VertexBuffer?static_cast<IDirect3DVertexBuffer9*>(p->inner)->Unlock():static_cast<IDirect3DIndexBuffer9*>(p->inner)->Unlock();
         if(FAILED(unlocked))add(core.q.stats.replayFailures);
@@ -731,6 +789,9 @@ private:
         core.availableTextureMem.store(core.target->GetAvailableTextureMem());
         pollQueries();
         const std::uint64_t frames=core.framesReplayed.fetch_add(1)+1;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        NorthlightGeometry::present(core.geometry,frames,false,log);
+#endif
         const std::uint64_t depth=core.q.depth(),bytes=core.q.liveBytes();
         avg_.depth+=double(depth);avg_.bytes+=double(bytes);++avg_.n;if(depth>avg_.maxDepth)avg_.maxDepth=depth;if(bytes>avg_.maxBytes)avg_.maxBytes=bytes;
         const bool diag=diagnostics&&diagnostics();
@@ -1139,17 +1200,23 @@ private:
             }
             next=core.q.publishedAfter(next);
         }
-        if(!next||next->id!=head->id)return nullptr;
+        if(!next||(next->flags&kFlagM2Run)||next->id!=head->id)return nullptr;
         const auto& second=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(next+1);
         if(second.arg0!=first.arg0||second.startIndex||second.MinVertexIndex)return nullptr;
         window.second={second.BaseVertexIndex,second.NumVertices,second.primCount};
         return (a.follows(window.second)||(window.nextTexture&&window.second.quadList()))&&particlePair(&window)?next:nullptr;
     }
-    // Keep the native device mirror held across short runs of published work.
+    // A configured pair callback can be dormant while the material pass owns
+    // indexed draws. Its permission is latched on this thread. Stop a group
+    // immediately if dispatch switches back to lookahead.
+    bool indexedLookahead()const{
+        return indexedPair&&(!indexedPairAllowed||*indexedPairAllowed);
+    }
+    // Keep the device mirror held across short runs of published work.
     // Each command still executes and retires individually. Never carry the
     // guard across an express callback, a chunk boundary or a queue wait.
     static bool canGroup(const CommandHeader* h){
-        if(!h||(h->flags&(kFlagBlock|kFlagWaitTarget)))return false;
+        if(!h||(h->flags&(kFlagBlock|kFlagWaitTarget|kFlagM2Run)))return false;
         switch(Cmd(h->id)){
         case Cmd::Device_SetVertexShaderConstantF:case Cmd::Device_SetPixelShaderConstantF:
         case Cmd::Device_SetRenderState:case Cmd::Device_SetTextureStageState:
@@ -1160,24 +1227,114 @@ private:
         default:return false;
         }
     }
-    void replayGroup(const CommandHeader* h,std::uint16_t& lastCmd){
+    // Each draw still passes through the camera, caster and material hooks.
+    // Only the backend may collapse identical geometry, after its independent
+    // palette, shader, stencil and source checks. Never span a queue boundary.
+    void replayM2(const CommandHeader* h){
+        using Draw=M2Batch::Draw;
+        bool paired=false;
+        if(!skipping_&&indexedPair&&(h->flags&kFlagBatchAlpha)&&h->size>=sizeof(*h)+2*sizeof(Draw)){
+            const auto& first=*reinterpret_cast<const Draw*>(h+1);
+            bool same=true,mixed=false;
+            unsigned n=0;
+            M2Batch::visit(h,[&](const Draw& a){
+                ++n;same&=!std::memcmp(&a,&first,sizeof a);
+            },[&](unsigned reg,const float*,unsigned){mixed|=reg<31;});
+            if(same&&n>=2)paired=indexedPair(true,mixed,false);
+        }
+        Translator tr{core};
+        NorthlightM2Draw::Scope native(nullptr);
+        NorthlightAdtBounds::Scope terrain(nullptr);
+        auto* device=tr.device();
+        M2Batch::visit(h,[&](const Draw& a){
+            if(skipping_){own(core.q.stats.skippedCommands);return;}
+            tr.result(Cmd::Device_DrawIndexedPrimitive,device->DrawIndexedPrimitive(
+                a.arg0,a.BaseVertexIndex,a.MinVertexIndex,a.NumVertices,a.startIndex,a.primCount));
+            noteSceneDraw();
+        },[&](unsigned reg,const float* data,unsigned count){
+            auto* target=device;
+            if constexpr(kDirectReplay)if(auto* e=tr.ext()){target=e;tr.direct();}
+            tr.result(Cmd::Device_SetVertexShaderConstantF,target->SetVertexShaderConstantF(reg,data,count));
+        });
+        if(paired)indexedPair(false,false,false);
+    }
+    void openIndexedWindow(const CommandHeader* h,const CommandHeader*& indexedTail,const CommandHeader*& declinedTail){
+        auto& q=core.q;
+        const auto id=h->id;
+        const auto& draw=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(h+1);
+        if(draw.arg0==D3DPT_TRIANGLELIST){
+            const auto* tail=h;
+            bool mixedConstants=false,joinRanges=false;
+            for(unsigned instances=1;instances<32;++instances){
+                const auto* next=q.publishedAfter(tail);
+                bool mixedGap=false;
+                const bool noStateCommands=next&&next->id==id;
+                while(!joinRanges&&next&&next->id==(unsigned)Cmd::Device_SetVertexShaderConstantF){
+                    const auto& constants=*reinterpret_cast<const Args_Device_SetVertexShaderConstantF*>(next+1);
+                    if(constants.reg_idx>=256||!constants.count||constants.count>256-constants.reg_idx)break;
+                    mixedGap|=constants.reg_idx<31;
+                    next=q.publishedAfter(next);
+                }
+                if(!next||(next->flags&kFlagM2Run)||next->id!=id)break;
+                const auto& following=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(next+1);
+                if(draw.arg0!=following.arg0||draw.BaseVertexIndex!=following.BaseVertexIndex)break;
+                const bool sameRange=draw.MinVertexIndex==following.MinVertexIndex&&draw.NumVertices==following.NumVertices&&
+                    draw.startIndex==following.startIndex&&draw.primCount==following.primCount;
+                if(indexedRanges&&instances==1&&!sameRange&&noStateCommands){
+                    // A packed index buffer needs a bind and a restore.
+                    // Two adjacent ranges can instead keep the game's buffer.
+                    const bool contiguous=std::uint64_t(draw.startIndex)+3ull*draw.primCount==following.startIndex;
+                    const auto* third=q.publishedAfter(next);
+                    if(contiguous)joinRanges=true;
+                    else if(third&&!(third->flags&kFlagM2Run)&&third->id==id){
+                        const auto& thirdDraw=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(third+1);
+                        joinRanges=thirdDraw.arg0==draw.arg0&&thirdDraw.BaseVertexIndex==draw.BaseVertexIndex;
+                    }
+                }
+                if(!joinRanges&&!sameRange)break;
+                tail=next;mixedConstants|=mixedGap;
+            }
+            if(tail!=h){
+                // A rejected constant-only window still executes normally.
+                // Avoid scanning each suffix again for opaque MRT draws.
+                if(indexedPair(true,mixedConstants,joinRanges))indexedTail=tail;
+                else declinedTail=tail;
+            }
+        }
+    }
+    template<bool Models=false> void replayGroup(const CommandHeader* h,std::uint16_t& lastCmd){
         auto& q=core.q;
         MirrorGuard held(*packetGate);
+        // Keep ordinary state commands on the grouped fast path. Open a
+        // physical window only for published draws with the same range.
+        const CommandHeader *tail=nullptr,*declined=nullptr;
         for(unsigned n=1;;++n){
+            if constexpr(Models){
+                if(!tail&&!declined&&h->id==unsigned(Cmd::Device_DrawIndexedPrimitive))
+                    openIndexedWindow(h,tail,declined);
+            }
             // Only generated draw/state commands with no resource write,
             // state-block, query or diagnostic work are admitted here.
             Translator tr{core};
             const bool dispatched=dispatchGenerated(h,tr);
             assert(dispatched);
-            if(!dispatched){execute(h);lastCmd=h->id;q.retire(h);break;}
+            if(!dispatched){
+                if constexpr(Models)if(tail){indexedPair(false,false,false);tail=nullptr;}
+                execute(h);lastCmd=h->id;q.retire(h);break;
+            }
             lastCmd=h->id;
             if(lastCmd==unsigned(Cmd::Device_DrawIndexedPrimitive))noteSceneDraw();
-            const auto* more=n<24&&tr.succeeded&&held.elided()&&!packetGate->foreignActive.load(std::memory_order_relaxed)?
+            if constexpr(Models){
+                if(h==tail){indexedPair(false,false,false);tail=nullptr;}
+                if(h==declined)declined=nullptr;
+            }
+            const auto* more=(n<24||(Models&&tail))&&tr.succeeded&&held.elided()&&!packetGate->foreignActive.load(std::memory_order_relaxed)?
                 q.publishedAfter(h):nullptr;
             q.retire(h);
-            if(!canGroup(more)||q.expressDue())break;
+            if(!canGroup(more)||q.expressDue()||(Models?!indexedLookahead():indexedLookahead()))break;
             h=more;
         }
+        if constexpr(Models)if(tail)indexedPair(false,false,false);
     }
     void loop(){
         Queue& q=core.q;
@@ -1238,58 +1395,29 @@ private:
             if(h->id==(std::uint16_t)Cmd::Stop){q.retire(h);if(idleTracking_)logIdleGaps();return;}
             if(!frameOpen_)beginFrame();   // 0.3.200 (frame skip)
             const unsigned id=h->id;bool stateOnly=false;
+            if(h->flags&kFlagM2Run){
+                assert(!indexedTail&&!declinedTail&&!particleTail);
+                if(packetGate){MirrorGuard held(*packetGate);replayM2(h);}
+                else replayM2(h);
+                lastCmd=lastIdleCmd=h->id;
+                q.retire(h);
+                continue;
+            }
             if(packetGate&&!diag_&&!replayProfile_.enabled&&!trace&&!skipping_&&!recordingBlock_&&
 #ifdef NORTHLIGHT_PROFILE_BUILD
                !mrtRuns_.sampled&&
 #endif
-               !indexedPair&&!particlePair&&canGroup(h)&&packetGate->exclusive.load(std::memory_order_relaxed)){
-                replayGroup(h,lastCmd);
+               !indexedTail&&!declinedTail&&!particlePair&&(!indexedLookahead()||(groupModels&&*groupModels))&&
+               canGroup(h)&&packetGate->exclusive.load(std::memory_order_relaxed)){
+                if(indexedLookahead())replayGroup<true>(h,lastCmd);
+                else replayGroup(h,lastCmd);
                 continue;
             }
             if(particlePair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive)
                 particleTail=openParticlePair(h);
-            if(indexedPair&&!indexedTail&&!declinedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive&&
-               (!indexedPairAllowed||*indexedPairAllowed)){
-                const auto& draw=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(h+1);
-                if(draw.arg0==D3DPT_TRIANGLELIST){
-                    const auto* tail=h;
-                    bool mixedConstants=false,joinRanges=false;
-                    for(unsigned instances=1;instances<32;++instances){
-                        const auto* next=q.publishedAfter(tail);
-                        bool mixedGap=false;
-                        const bool noStateCommands=next&&next->id==id;
-                        while(!joinRanges&&next&&next->id==(unsigned)Cmd::Device_SetVertexShaderConstantF){
-                            const auto& constants=*reinterpret_cast<const Args_Device_SetVertexShaderConstantF*>(next+1);
-                            if(constants.reg_idx>=256||!constants.count||constants.count>256-constants.reg_idx)break;
-                            mixedGap|=constants.reg_idx<31;
-                            next=q.publishedAfter(next);
-                        }
-                        if(!next||next->id!=id)break;
-                        const auto& following=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(next+1);
-                        if(draw.arg0!=following.arg0||draw.BaseVertexIndex!=following.BaseVertexIndex)break;
-                        const bool sameRange=draw.MinVertexIndex==following.MinVertexIndex&&draw.NumVertices==following.NumVertices&&
-                            draw.startIndex==following.startIndex&&draw.primCount==following.primCount;
-                        if(indexedRanges&&instances==1&&!sameRange&&noStateCommands){
-                            // A packed index buffer needs a bind and a restore.
-                            // Two adjacent ranges can instead keep the game's buffer.
-                            const bool contiguous=std::uint64_t(draw.startIndex)+3ull*draw.primCount==following.startIndex;
-                            const auto* third=q.publishedAfter(next);
-                            if(contiguous)joinRanges=true;
-                            else if(third&&third->id==id){
-                                const auto& thirdDraw=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(third+1);
-                                joinRanges=thirdDraw.arg0==draw.arg0&&thirdDraw.BaseVertexIndex==draw.BaseVertexIndex;
-                            }
-                        }
-                        if(!joinRanges&&!sameRange)break;
-                        tail=next;mixedConstants|=mixedGap;
-                    }
-                    if(tail!=h){
-                        // A rejected constant-only window still executes normally.
-                        // Avoid scanning each suffix again for opaque MRT draws.
-                        if(indexedPair(true,mixedConstants,joinRanges))indexedTail=tail;
-                        else declinedTail=tail;
-                    }
-                }
+            if(!indexedTail&&!declinedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive&&
+               indexedLookahead()){
+                openIndexedWindow(h,indexedTail,declinedTail);
             }
             if(replayProfile_.enabled)switch(Cmd(id)){
                 case Cmd::Device_SetTexture:case Cmd::Device_SetTextureStageState:case Cmd::Device_SetSamplerState:

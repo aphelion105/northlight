@@ -7,7 +7,7 @@ root=Path(__file__).resolve().parents[1]
 r=source_text(root/'src/proxy/renderer.cpp')
 s=(root/'src/water/surface_renderer.h').read_text(encoding='utf-8')
 surface=r[r.index('    void surfaceWeather(){'):r.index('    void renderEffects() {')]
-assert 'world->weatherSetting()' in surface and 'memoryGuard.capsHalved()' in surface
+assert 'world->weatherSetting()' in surface and 'memoryGuard.surfacesSuspended()' in surface
 assert 'weather.kind!=NorthlightWeather::Kind::Rain' in surface and 'weather.kind!=NorthlightWeather::Kind::Snow' in surface and 'weather.blend<=0' in surface
 assert 'skyBandSeen' not in surface
 assert surface.index('world->supplementalWeatherOutdoors()')<surface.index('if(menuWeather&&exposed)')<surface.index('surface->precipitation(')<surface.index('if(cameraExposed)')<surface.index('surface->lens(')

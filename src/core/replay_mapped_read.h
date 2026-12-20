@@ -4,18 +4,14 @@
 #include <cstring>
 
 #if defined(_WIN32) && defined(__i386__) && (defined(__clang__) || defined(__GNUC__))
-#include <cpuid.h>
+#include "cpu_simd.h"
 #include <smmintrin.h>
 #endif
 
 namespace NorthlightMappedRead {
 #if defined(_WIN32) && defined(__i386__) && (defined(__clang__) || defined(__GNUC__))
 inline bool available(){
-    static const bool supported=[]{
-        unsigned a=0,b=0,c=0,d=0;
-        return __get_cpuid(1,&a,&b,&c,&d)&&(c&bit_SSE4_1)!=0;
-    }();
-    return supported;
+    return NorthlightSimd::use(NorthlightSimd::Level::Sse41);
 }
 
 // Native DYNAMIC data can be write-combined. On a necessary read, take

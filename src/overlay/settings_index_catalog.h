@@ -22,6 +22,7 @@ inline const std::map<std::string,const char*> Labels={
     {"CelestialEffects","Enhanced sun, moon & sky"},{"SkyClouds","Show procedural sky clouds"},{"SkyCloudCoverage","Sky cloud cover (%)"},{"Godrays","Sun & moon godrays"},
     {"TreeCanopy","Canopy directional lighting"},{"TreeCrown","Crown backlighting"},
     {"NativeFarClipOverride","Draw distance (yards)"},
+    {"EngineMode","Client engine optimizations"},
     {"NativeLightStay","Keep off-screen lights"},
     {"NativeMoreLights","Expand native light slots"},{"NativeModelLightLimit","Lights per model / building"},{"NativeTerrainLightLimit","Lights per terrain chunk"},
     {"RainRivulets","Merge drops into rivulets"},{"SnowFrost","Frost at screen edges"},{"SnowFrostStrength","Frost strength (%)"},
@@ -93,7 +94,7 @@ inline const std::vector<Section> QualitySections={
         {"logging","Logging and debug views",nullptr,"QaSceneCapture Diagnostics RenderProfile NameMaskDebug","SpellTrace MemMap DiagReplayProbe ShadowFateDiagnostics"}}},
 };
 inline const std::vector<Group> RendererGroups={
-    {"display","Renderer",nullptr,"Backend NativeGraphicsApi NativeFarClipOverride","NativeLightStay NativeMoreLights NativeModelLightLimit NativeTerrainLightLimit"},
+    {"display","Renderer",nullptr,"Backend NativeGraphicsApi EngineMode NativeFarClipOverride","NativeLightStay NativeMoreLights NativeModelLightLimit NativeTerrainLightLimit"},
     {"hdr","HDR output and effects",nullptr,"ExperimentalHDR HDRPaperWhite HDRUIWhite HDRExposureMode HDRExposure HDRBloomStrength",
         "HDRColorSpace HDRPeakMode HDRMaxNits HDRContrast HDRWideBloom HDRLegacyExpansion HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}};
 inline const std::vector<Group> CelestialGroups={

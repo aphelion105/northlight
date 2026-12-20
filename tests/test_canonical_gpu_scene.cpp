@@ -17,6 +17,8 @@ static void presentTail(){
  assert(!material.commitPending());
  auto another=authored(16);material.bind(&d,another,binding.vb,binding.ib,admit,binding.at);
  scene.setFrame(3);assert(!material.bind(&d,another,binding.vb,binding.ib,admit,binding.at));
+ scene.recentMeshes(true);
+ assert(!material.resident(another)&&!material.resident(another)&&scene.recentHits()==1);
  scene.clearAll();scene.commitAfterPresent();assert(!material.resident(another));
  std::puts("CANONICAL_PRESENT_TAIL_PASS immutable_bytes=1 partial_group=1 reset_discards_pending=1");
 }
@@ -112,7 +114,7 @@ static void sceneControls(){
  scene.clearAll();assert(exact(*rebuilt,first)&&exact(*rebuilt,second));
  std::puts("CANONICAL_SCENE_CONTROLS_PASS one_identity one_upload reconstructed_source cross_pass source_release consumer_off ownership_transfer held_views device_isolation");
 }
-static void faultsAndCollisions(){
+static void faultsAndCollisions(bool predict){
  using namespace NorthlightGpuScene;
  for(unsigned failure=0;failure<4;++failure){NativeStore scene;NativeClient c(scene,Consumer::Material);Device d;auto m=authored(90);Binding b;
   scene.setFrame(1);assert(!c.bind(&d,m,b.vb,b.ib,admit,b.at));scene.setFrame(2);assert(!c.bind(&d,m,b.vb,b.ib,admit,b.at));
@@ -126,9 +128,18 @@ static void faultsAndCollisions(){
  a->sourceIdentity=NorthlightSourceIdentity::make({0x111,0x222});uint64_t prefix=(offset^0x333)*prime;
  b->sourceIdentity=NorthlightSourceIdentity::make({0x333,(a->sourceIdentity->hash*inverse)^prefix});
  assert(a->sourceIdentity->hash==b->sourceIdentity->hash&&!NorthlightSourceIdentity::same(a->sourceIdentity,b->sourceIdentity));
+ scene.recentMeshes(predict);
  Binding x,y;scene.setFrame(1);assert(!c.bind(&d,a,x.vb,x.ib,admit,x.at)&&!c.bind(&d,b,y.vb,y.ib,admit,y.at)&&c.population().entries==2);
  scene.setFrame(2);c.bind(&d,a,x.vb,x.ib,admit,x.at);c.bind(&d,b,y.vb,y.ib,admit,y.at);c.commitPending();
  assert(c.bind(&d,a,x.vb,x.ib,admit,x.at)&&c.bind(&d,b,y.vb,y.ib,admit,y.at)&&exact(*a,x)&&exact(*b,y));
+ if(predict){
+  // Identical fingerprints must still resolve distinct meshes in one slot.
+  const unsigned hits=scene.recentHits();
+  assert(c.resident(b)&&scene.recentHits()==hits+1);
+  assert(c.resident(a)&&scene.recentHits()==hits+1);
+  assert(c.resident(a)&&scene.recentHits()==hits+2);
+  assert(c.resident(b)&&scene.recentHits()==hits+2);
+ }
  UINT vertices=0;
  assert(c.bindSource(&d,a->sourceIdentity->words,vertices,y.vb,y.ib,y.at)&&vertices==a->vertexCount&&exact(*a,y));
  assert(c.bindSource(&d,b->sourceIdentity->words,vertices,x.vb,x.ib,x.at)&&exact(*b,x));
@@ -380,7 +391,7 @@ static void protectedClock(){
 static void entryRehashLifetime(){
  using namespace NorthlightGpuScene;
  for(unsigned lane=0;lane<2;++lane)for(bool tracked:{false,true}){
-  NativeStore scene;NativeClient source(scene,Consumer(lane)),other(scene,Consumer(1-lane));Device device;std::array<Owner,16> meshes;std::array<Binding,16> held;
+  NativeStore scene;scene.recentMeshes(true);NativeClient source(scene,Consumer(lane)),other(scene,Consumer(1-lane));Device device;std::array<Owner,16> meshes;std::array<Binding,16> held;
   scene.setFrame(1);for(unsigned i=0;i<16;++i){auto mesh=std::const_pointer_cast<Mesh>(authored(420000+i));if(!tracked)mesh->sourceIdentity.reset();meshes[i]=mesh;source.bind(&device,mesh,held[i].vb,held[i].ib,admit,held[i].at);}
   scene.setFrame(2);for(unsigned i=0;i<16;++i)assert(!source.bind(&device,meshes[i],held[i].vb,held[i].ib,admit,held[i].at));
   // Rehash repeatedly while the pending list already points at old nodes.
@@ -463,7 +474,7 @@ int main(int argc,char** argv){
  if(argc>2){const auto overlap=argc>3?unsigned(std::stoul(argv[3])):100;const bool canonical=std::string(argv[2])=="canonical";
   auto r=canonical?unified(meshes,false,overlap):run(meshes,true,false,96,overlap);
   std::printf("CANONICAL_SCENE_TIMING canonical=%u overlap=%u cpuMs=%.6f uploads=%zu fallbackBytes=%zu peak=%zu creates=%u digest=%llu\n",canonical,overlap,r.ms,r.uploaded,r.up,r.peak,r.creates,(unsigned long long)r.digest);return 0;}
- presentTail();assert(!alive);indexWidthControls();indexPlacementControls();nativeShadowPageControls();sceneControls();assert(!alive);faultsAndCollisions();assert(!alive);limitsAndClock();assert(!alive);boundedCommits();reentrantAdmission();reentrantTimeBudget();batchPreservation();retiredBatchMembers();partialTrimOrder();fragmentedBatches();automaticPressure();repeatedOwnerPressure();protectedClock();entryRehashLifetime();countPressureControls();
+ presentTail();assert(!alive);indexWidthControls();indexPlacementControls();nativeShadowPageControls();sceneControls();assert(!alive);faultsAndCollisions(false);assert(!alive);faultsAndCollisions(true);assert(!alive);limitsAndClock();assert(!alive);boundedCommits();reentrantAdmission();reentrantTimeBudget();batchPreservation();retiredBatchMembers();partialTrimOrder();fragmentedBatches();automaticPressure();repeatedOwnerPressure();protectedClock();entryRehashLifetime();countPressureControls();
  for(unsigned overlap:{0u,50u,100u}){auto reference=run(meshes,true,true,96,overlap),current=unified(meshes,true,overlap),rebuilt=unified(meshes,true,overlap,96,true);
   std::printf("CANONICAL_SCENE_CHECK overlap=%u reference=%llu current=%llu reconstructed=%llu uploads=%zu/%zu fallback=%zu/%zu\n",overlap,(unsigned long long)reference.digest,(unsigned long long)current.digest,(unsigned long long)rebuilt.digest,reference.uploaded,current.uploaded,reference.up,current.up);
   // Earlier residency replaces repeated UP transfers: compare all transferred

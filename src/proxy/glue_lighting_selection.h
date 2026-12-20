@@ -1,13 +1,14 @@
 #pragma once
 #include "blp_mip_guard.h"
 #include "native_light_stay.h"
+#include "crowd_light_selection.h"
 
 #include "native_more_lights.h"
 #include "glue_lighting_selection_code.h"
 #include "menu_scene.h"
 
 // Keep the menu backdrop's authored sources on every receiver in that scene.
-// The native world selection is untouched. The producer validates the published
+// World models retain native light ranking. The producer validates the published
 // menu identity before copying scene values into the command stream.
 namespace NorthlightGlueLighting {
 inline constexpr uintptr_t SetupRva=0x431af0,CallOffset=0x68;
@@ -37,11 +38,13 @@ inline const char* install(HMODULE image=GetModuleHandleW(nullptr)){
     if(NorthlightNativeMoreLights::existing(extra)){
         if(!NorthlightNativeMoreLights::verified(true))return "extra-light-layout-mismatch";
         const auto entry=std::uint32_t(extra);std::memcpy(program+ExtraEntryOffset,&entry,4);
-    }
+    }else extra=0; // A rejected getter probe may have decoded a partial address.
     if(!read(base+SetupRva,setup,sizeof setup)||!read(base+0x41e400,select,sizeof select)||
        !read(base+0x4333d0,layout,sizeof layout))return "unsupported-client";
     if(!NorthlightNativeLightStay::knownQuery(select)||
        !digest(layout,sizeof layout,"b910edc9143293226bc9ca203642a7f7cb85f4645e07f6842fa9e14d17b4fded"))return "client-layout-mismatch";
+    const auto world=NorthlightCrowdLights::entry(select,extra);
+    std::memcpy(program+WorldEntryOffset,&world,4);
     auto* call=reinterpret_cast<unsigned char*>(base+SetupRva+CallOffset);
     int32_t original=int32_t((base+0x41e400)-(reinterpret_cast<uintptr_t>(call)+5));
     unsigned char expected[5]={0xe8};std::memcpy(expected+1,&original,4);

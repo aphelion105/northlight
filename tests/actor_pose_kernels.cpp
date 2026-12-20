@@ -84,17 +84,17 @@ static void mutations(const Program& original){
         buildKernel(p);assert(p.kernel.evaluator==Kernel::Generic);++rejected;}
     std::printf("ACTOR_KERNEL_SIGNATURE_PASS mutations=%u single=%u commuted=%u\n",rejected,unsigned(original.kernel.singleSkin()),unsigned(original.kernel.commutedSkin()));
 }
-__attribute__((noinline))static bool oldCall(const Old::Program& p,const Four* in,const float* bank,Four& out){return Old::evaluateFast(p,in,bank,out);}
-__attribute__((noinline))static bool newCall(const Program& p,const Four* in,const float* bank,Four& out){return evaluateFast(p,in,bank,out);}
-static void benchmark(const Program& p,const char* name){
+template<bool Strict> __attribute__((noinline))static bool oldCall(const Old::Program& p,const Four* in,const float* bank,Four& out){return Old::evaluateFast<Strict>(p,in,bank,out);}
+template<bool Strict> __attribute__((noinline))static bool newCall(const Program& p,const Four* in,const float* bank,Four& out){return evaluateFast<Strict>(p,in,bank,out);}
+template<bool Strict> static void benchmark(const Program& p,const char* name){
     const auto old=legacy(p);float bank[1024]={};for(unsigned r=0;r<256;++r){bank[r*4]=1;bank[r*4+1]=.5f;bank[r*4+2]=.25f;bank[r*4+3]=1;}bank[0]=3;bank[1]=1;
     std::vector<std::array<Four,16>> inputs(8192);for(unsigned i=0;i<inputs.size();++i){inputs[i][0]={float(i%19),float(i%13),float(i%7),1};inputs[i][1]={.25f,.25f,.25f,.25f};inputs[i][2]={0,1,2,3};
         for(const auto& binding:p.inputs)if(binding.usage==D3DDECLUSAGE_BLENDINDICES){const float scale=p.major==1?1.f/255.f:1.f;inputs[i][binding.reg]={float(i%64)*scale,float((i+1)%64)*scale,float((i+2)%64)*scale,float((i+3)%64)*scale};}}
     volatile float checksum=0;std::vector<double> before,after;
     for(unsigned round=0;round<9;++round)for(unsigned order=0;order<2;++order){const bool optimized=(round+order)&1;const auto start=std::chrono::steady_clock::now();
-        for(unsigned draw=0;draw<16;++draw){float total=0;for(const auto& input:inputs){Four out;const bool ok=optimized?newCall(p,input.data(),bank,out):oldCall(old,input.data(),bank,out);assert(ok);total+=out[0];}checksum=checksum+total;}
+        for(unsigned draw=0;draw<16;++draw){float total=0;for(const auto& input:inputs){Four out;const bool ok=optimized?newCall<Strict>(p,input.data(),bank,out):oldCall<Strict>(old,input.data(),bank,out);assert(ok);total+=out[0];}checksum=checksum+total;}
         const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/16;(optimized?after:before).push_back(ms);}
-    assert(std::isfinite(checksum));std::sort(before.begin(),before.end());std::sort(after.begin(),after.end());std::printf("ACTOR_KERNEL_BENCH name=%s SM%u vertices=8192 operations=%zu oldMedianMs=%.6f newMedianMs=%.6f changePercent=%.3f oldMinMs=%.6f oldMaxMs=%.6f newMinMs=%.6f newMaxMs=%.6f\n",name,p.major,p.operations.size(),before[4],after[4],100*(after[4]/before[4]-1),before.front(),before.back(),after.front(),after.back());
+    assert(std::isfinite(checksum));std::sort(before.begin(),before.end());std::sort(after.begin(),after.end());std::printf("ACTOR_KERNEL_BENCH name=%s SM%u strict=%u vertices=8192 operations=%zu oldMedianMs=%.6f newMedianMs=%.6f changePercent=%.3f oldMinMs=%.6f oldMaxMs=%.6f newMinMs=%.6f newMaxMs=%.6f\n",name,p.major,unsigned(Strict),p.operations.size(),before[4],after[4],100*(after[4]/before[4]-1),before.front(),before.back(),after.front(),after.back());
 }
 __attribute__((noinline))static bool oldBounds(const Old::Program& program,const NorthlightDrawSnapshot::Mesh& mesh,const PreparedBindings& prepared,const float* constants,float* low,float* high){
     for(unsigned vertex=0;vertex<mesh.vertexCount;++vertex){Four input[16]={},view;for(const auto& b:prepared.bindings){const auto& s=mesh.streams[b.element.Stream];if(!decodeElement(s.bytes.data()+size_t(vertex)*s.stride+b.element.Offset,b.element.Type,input[b.input.reg]))return false;}
@@ -150,5 +150,5 @@ int main(int argc,char** argv){
     std::printf("ACTOR_BODY_KERNEL_PASS nativePrograms=%u bitExact=1 unchangedBoundsEligibility=1\n",body);
     std::printf("ACTOR_KERNEL_ORACLE_PASS comparisons=%llu successes=%llu failures=%llu strict=%llu alias=%llu newlyRecognizedOutputIncludingFailure=%llu\n",(unsigned long long)comparisons,(unsigned long long)successes,(unsigned long long)failures,(unsigned long long)strictChecks,(unsigned long long)aliasChecks,(unsigned long long)newOutputChecks);
     std::printf("ACTOR_SINGLE_PREPARED_PASS vertex_and_alias=%llu bounds_and_malformed=%llu declaration_type_pairs=289 current_constants=1 failed_bounds_exact=1\n",(unsigned long long)preparedChecks,(unsigned long long)boundsChecks);
-    if(bench)for(const auto& target:targets){benchmark(target.second,target.first);if(target.second.kernel.singleSkin())for(unsigned vertices:{71u,256u,8192u})boundsBenchmark(target.second,target.first,vertices);}
+    if(bench)for(const auto& target:targets){benchmark<false>(target.second,target.first);benchmark<true>(target.second,target.first);if(target.second.kernel.singleSkin())for(unsigned vertices:{71u,256u,8192u})boundsBenchmark(target.second,target.first,vertices);}
 }

@@ -56,7 +56,7 @@ void denseAttachments(){
     std::mt19937 random(2517);
     auto things=crowd(random,128,12,16);
     History fullHistory,fastHistory;Scratch full,fast;
-    unsigned confirmed=0,indexed=0;
+    unsigned confirmed=0,indexed=0,mixed=0,vetoes=0;
     std::size_t linksSkipped=0;
     for(unsigned frame=0;frame<180;++frame){
         const float shift=float(frame)*.075f,eye[3]={shift-10,0,6},pivot[3]={shift,0,1.5f};
@@ -68,12 +68,26 @@ void denseAttachments(){
         const auto rb=choose(b.draws,fast,3000000,fastHistory,false,pivot,Tuning{},&radius);
         assert(digest(a.draws,full,ra,fullHistory)==digest(b.draws,fast,rb,fastHistory));
         assert(full.actors.size()==fast.actors.size());
-        if(!rb.ranked&&!rb.radiusDropped&&fast.points.size()>=64){
+        if(!rb.ranked&&fast.points.size()>=64){
+            if(rb.radiusDropped){
+                ++mixed;
+                assert(fast.outsideHeads.size()==256&&fast.outsideNext.size()==fast.points.size());
+            }
             ++indexed;
             assert(fast.cellHeads.size()==256&&fast.cellNext.size()==fast.points.size());
             assert(fast.links.size()<=full.links.size());
             linksSkipped+=full.links.size()-fast.links.size();
-            for(const auto& link:fast.links)assert(fast.actors[link.second].self||fast.actors[link.second].companion);
+            std::vector<bool> veto(fast.actors.size());
+            for(const auto& link:fast.links){
+                const auto& neighbour=fast.actors[link.second];
+                if(neighbour.self||neighbour.companion)continue;
+                assert(neighbour.outside&&!veto[link.first]);
+                veto[link.first]=true;
+                ++vetoes;
+            }
+            // Every attachment with an outside neighbour in the complete
+            // walk must retain a veto, even if its owner stayed inside.
+            for(const auto& link:full.links)if(full.actors[link.second].outside)assert(veto[link.first]);
         }
         for(std::size_t i=0;i<full.actors.size();++i){
             const auto& x=full.actors[i];const auto& y=fast.actors[i];
@@ -81,7 +95,7 @@ void denseAttachments(){
             confirmed+=y.attachment&&!rb.ranked&&!rb.radiusDropped;
         }
     }
-    assert(confirmed>100&&!fast.bodyHeads.empty()&&indexed&&linksSkipped);
+    assert(confirmed>100&&!fast.bodyHeads.empty()&&indexed&&mixed&&vetoes&&linksSkipped);
     std::printf("Dense shadow grid frames=%u redundant links avoided=%zu\n",indexed,linksSkipped);
     std::puts("PASS dense attachment identity, player group and quota transitions");
 }

@@ -71,6 +71,15 @@ int main(){
     space.set(32,36,false);auto tail=space.sample(probe,budget);
     assert(tail.witnessOnly&&tail.regionQueries==2&&tail.memory.largest==budget.largest&&admits(tail.memory,budget));
     assert(tail.memory.largest<space.original().largest);
+    {
+        auto shifted=space;auto suffix=probe;
+        shifted.set(2047,2048,false);
+        const auto adjacent=shifted.sample(suffix,budget);
+        assert(adjacent.witnessOnly&&adjacent.regionQueries==2&&adjacent.memory.largest==287*MiB);
+        shifted.set(36,2047,false);
+        auto gone=shifted.sample(suffix,budget);
+        assert(gone.fullScan&&!admits(gone.memory,budget));
+    }
     // A later larger transaction asks farther back from the remembered end.
     // The previous lower bound cannot authorize it; a fresh region must do so.
     const auto larger=dynamicBudget(128*MiB);assert(!admits(tail.memory,larger));

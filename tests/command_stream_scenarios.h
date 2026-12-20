@@ -1890,6 +1890,35 @@ struct ZcRig {
     void releaseLater(std::thread& t,unsigned ms=80){t=std::thread([ms]{std::this_thread::sleep_for(std::chrono::milliseconds(ms));gKnobs.hold.store(false);});}
 };
 static void coalescedBufferUploads(){
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    {
+        ZcRig z(512u<<10);
+        z.hold();z.q->publish();
+        z.core->geometry=NorthlightGeometry::Mode::On;
+        ProxyBase::of(z.vb)->info.usage|=D3::kUsageWriteOnly;
+        z.w(0,512,0x33,D3::kLockDiscard);
+        for(unsigned n=1;n<80;++n)z.w(512*n,512,(unsigned char)n,D3::kLockNoOverwrite);
+        CHECK(get(z.s->zeroCopyUnlocks)==80&&z.buf().pend.size()==1);
+        CHECK(z.buf().pend.back().end==80*512&&z.buf().pend.back().seq==z.q->recordedSeq());
+        auto& link=z.buf().shadow.storage->loan;
+        CHECK(link.high==80*512);
+        // The game is ahead of replay. A write to the beginning cannot
+        // change any byte already handed to the queue.
+        z.w(35,400,0xb7,D3::kLockNoOverwrite);
+        CHECK(get(z.s->zcOverlapStaged)==1);
+        gKnobs.hold.store(false);z.verify();
+        unsigned releases=0;
+        link.owner=&releases;
+        link.revoke.store([](NorthlightGeometry::Loan& loan){
+            ++*static_cast<unsigned*>(loan.owner);
+            loan.revoke.store(nullptr);
+        });
+        z.w(12,512,0x34,D3::kLockNoOverwrite);
+        CHECK(releases==1);
+        z.verify();
+        z.vb->Release();z.rig->sync();z.rig->finish();checkClean();
+    }
+#endif
     for(bool reject:{false,true}){
         ZcRig z(512u<<10);z.hold();z.q->publish();
         constexpr UINT head=8192,tail=96,combined=head+tail;

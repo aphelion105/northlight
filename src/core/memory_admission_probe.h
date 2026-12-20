@@ -71,6 +71,10 @@ public:
             if(needed-1<=last){
                 const auto tail=last-(needed-1);
                 if(tail!=first&&witness(tail))return out;
+                // After a successful tail query, even a small top-down
+                // allocation can shorten that suffix below the threshold.
+                // Ask once just below it before walking thousands of regions.
+                if(tail==first&&first>=needed&&witness(first-needed))return out;
             }
         }
         // A missing, occupied, malformed or too-small witness never rejects an

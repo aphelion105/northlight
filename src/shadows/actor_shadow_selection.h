@@ -174,7 +174,7 @@ struct Point {std::uint64_t cell=0;float x=0,y=0,z=0;std::size_t actor=0;};
 struct Scratch {
     std::vector<Actor> actors;
     std::vector<std::size_t> order,candidates,linkedBy;
-    std::vector<std::size_t> bodyHeads,bodyNext,groupPoints,cellHeads,cellNext;
+    std::vector<std::size_t> bodyHeads,bodyNext,groupPoints,cellHeads,cellNext,outsideHeads,outsideNext;
     std::vector<Point> points;
     std::vector<std::pair<std::size_t,std::size_t>> links;
 };
@@ -554,22 +554,28 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
             points.push_back({cellOf(gridCoordinate(d.at[0]),gridCoordinate(d.at[1])),d.at[0],d.at[1],d.at[2],n});}}
     auto& linkedBy=scratch.linkedBy;
     if(anySearch)linkedBy.assign(actors.size(),SIZE_MAX);
-    // When all bodies cast, only the player's group can affect a neighbour's
-    // attachment. Look up confirmed links by identity and keep a separate
-    // spatial index for new or detached equipment. Both ties below are
-    // explicit, so neither lookup requires sorting every body sample.
-    const bool allInside=!diagnostics&&!ranked&&!result.radiusDropped&&points.size()>=64;
+    // Without a quota the radius already determines every body's keep bit.
+    // Only the player's group and bodies outside the radius can change the
+    // decision for a neighbouring attachment. Keep all bodies in the owner
+    // lookup: even one outside the radius can own the closest sample.
+    const bool indexed=!diagnostics&&!ranked&&points.size()>=64;
+    const bool mixed=indexed&&result.radiusDropped;
+    auto& outside=scratch.outsideHeads;auto& outsideNext=scratch.outsideNext;
     const auto bucket=[](std::uint64_t key){return (std::uint32_t(key^(key>>32))*0x9e3779b9u)>>24;};
     auto& heads=scratch.bodyHeads;auto& next=scratch.bodyNext;auto& group=scratch.groupPoints;
     auto& cells=scratch.cellHeads;auto& cellNext=scratch.cellNext;
     const auto cellBucket=[](std::uint64_t cell){
         return (std::uint32_t(cell>>32)*0x9e3779b9u+std::uint32_t(cell)*0x85ebca6bu)>>24;
     };
-    if(allInside){
+    if(indexed){
         heads.assign(256,SIZE_MAX);next.resize(points.size());group.clear();
         cells.assign(256,SIZE_MAX);cellNext.resize(points.size());
+        if(mixed){outside.assign(256,SIZE_MAX);outsideNext.resize(points.size());}
         for(std::size_t j=0;j<points.size();++j){
             const auto& body=actors[points[j].actor];
+            if(mixed&&body.outside){
+                auto& head=outside[cellBucket(points[j].cell)];outsideNext[j]=head;head=j;
+            }
             if(body.self||body.companion)group.push_back(j);
             auto& head=heads[bucket(body.key)];next[j]=head;head=j;
             auto& cell=cells[cellBucket(points[j].cell)];cellNext[j]=cell;cell=j;
@@ -581,6 +587,9 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
         // actor. An attachment stays with last frame's body while it is in reach.
         // "same" is last frame's body: the first rigid draw that sees it wins, and
         // within that draw the point with the smallest (x, actor).
+        // The final veto is existential. One exact outside neighbour
+        // suffices per attachment. Player-group links are still all tested.
+        bool veto=false;
         const float* previousSample=nullptr;
         if(a.search)for(std::size_t i=a.first;i<a.first+a.count;++i){const auto& d=draws[i];
             if(!(d.known&&std::isfinite(d.distanceSquared)&&d.distanceSquared>=0))continue;
@@ -598,7 +607,7 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
                 for(unsigned k=0;k<3;++k){const float t=body.at[k]-e->bodyAt[k];b+=t*t;c+=(t-move[k])*(t-move[k]);}
                 if(b<=IdentityTolerance*IdentityTolerance||(moved>0&&c<=IdentityTolerance*IdentityTolerance))sameAt=&p;
             };
-            if(allInside&&e&&e->attachment){
+            if(indexed&&e&&e->attachment){
                 const auto squared=[&](const Point& p){
                     const float x=p.x-d.at[0],y=p.y-d.at[1],z=p.z-d.at[2];return x*x+y*y+z*z;
                 };
@@ -610,7 +619,21 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
                 }
                 if(sameAt)same=sameAt->actor;
                 if(same!=SIZE_MAX){
-                    if(group.empty())break;
+                    if(mixed&&!veto){
+                        for(int dx=-1;dx<=1&&!veto;++dx)for(int dy=-1;dy<=1&&!veto;++dy){
+                            const auto cell=cellOf(cx+std::uint32_t(dx),cy+std::uint32_t(dy));
+                            for(auto j=outside[cellBucket(cell)];j!=SIZE_MAX;j=outsideNext[j]){
+                                const auto& p=points[j];
+                                if(p.cell==cell&&squared(p)<=AttachRadius*AttachRadius){
+                                    if(linkedBy[p.actor]!=n){
+                                        linkedBy[p.actor]=n;links.emplace_back(n,p.actor);
+                                    }
+                                    veto=true;break;
+                                }
+                            }
+                        }
+                    }
+                    if(group.empty()&&(!mixed||veto))break;
                     for(auto j:group){const auto& p=points[j];
                         if(linkedBy[p.actor]!=n&&squared(p)<=AttachRadius*AttachRadius){
                             linkedBy[p.actor]=n;links.emplace_back(n,p.actor);
@@ -623,20 +646,21 @@ inline Result choose(std::vector<Draw>& draws,Scratch& scratch,std::size_t budge
                 const float x=p.x-d.at[0],y=p.y-d.at[1],z=p.z-d.at[2],q=x*x+y*y+z*z;
                 if(q>reach*reach)return;
                 if(q<=AttachRadius*AttachRadius&&linkedBy[p.actor]!=n&&
-                   (!allInside||actors[p.actor].self||actors[p.actor].companion)){
+                   (!indexed||actors[p.actor].self||actors[p.actor].companion||(!veto&&actors[p.actor].outside))){
+                    veto=veto||actors[p.actor].outside;
                     linkedBy[p.actor]=n;
                     links.emplace_back(n,p.actor);
                 }
                 if(e&&e->attachment&&same==SIZE_MAX)considerPrevious(p);
                 if(q<best||(q==best&&inReach!=SIZE_MAX&&p.actor<inReach)){best=q;inReach=p.actor;}
             };
-            const bool contiguous=!allInside&&cy!=0&&cy!=UINT32_MAX;
+            const bool contiguous=!indexed&&cy!=0&&cy!=UINT32_MAX;
             const int lastRowDelta=contiguous?-1:1;
             for(int dx=-1;dx<=1;++dx){
                 const auto cellX=cx+std::uint32_t(dx);
                 for(int dy=-1;dy<=lastRowDelta;++dy){
                     const auto cell=cellOf(cellX,cy+std::uint32_t(dy));
-                    if(allInside){
+                    if(indexed){
                         for(auto j=cells[cellBucket(cell)];j!=SIZE_MAX;j=cellNext[j])
                             if(points[j].cell==cell)consider(points[j]);
                         continue;

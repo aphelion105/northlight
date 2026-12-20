@@ -1,13 +1,23 @@
 // VB/IB command payloads, CPU shadows, and sequence-owned slices.
 struct UnlockBufferArgs {ProxyBase* proxy;UINT off,size,flags,inlineData;};
 // 0.3.204 (task 21): a zero-copy unlock: the replay thread reads the bytes from the game-side slice itself (src = the slice base; the range starts at src+off). The slice is kept alive until this command retires (see BufferState::sliceSeq).
-struct UnlockBufferRefArgs {ProxyBase* proxy;const unsigned char* src;UINT off,size,flags,firstSize;};
+struct UnlockBufferRefArgs {ProxyBase* proxy;const unsigned char* src;UINT off,size,flags,firstSize;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    NorthlightGeometry::Loan* loan=nullptr;
+#endif
+};
 
 // ---- buffer locks ----
 // 0.3.192 (CS): kMaxStaticShadow: a NON-DYNAMIC buffer up to this size may hold a shadow (a larger one stays pass-through).
 constexpr std::size_t kMaxStaticShadow=std::size_t(4)<<20;
 struct BufferState {
     SliceMem shadow;bool shadowOn=false,written=false,whole=false;
+    unsigned char* writable(UINT off){
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        shadow.storage->loan.beforeWrite(off);
+#endif
+        return shadow.data()+off;
+    }
     BufferRangeShadow range;void* passData=nullptr;
     // lastUse: StreamCore::frameNo of its last shadow lock. lru: StreamCore::bufRegular / bufLarge, least recently locked first, so lastUse never decreases from the head
     // (an eviction scan stops at the first entry locked in the current frame). proxy: the owner, set when the shadow is registered.
@@ -68,7 +78,7 @@ inline void applyPatches(Queue& q,BufferState& s){
     std::size_t j=0,freed=0;std::uint64_t minSeq=~std::uint64_t(0);
     for(std::size_t i=0;i<s.patches.size();++i){
         auto& p=s.patches[i];
-        if(p.seq<=rep){std::memcpy(s.shadow.data()+p.off,p.bytes.data(),p.bytes.size());freed+=p.bytes.size();}
+        if(p.seq<=rep){std::memcpy(s.writable(p.off),p.bytes.data(),p.bytes.size());freed+=p.bytes.size();}
         else{if(p.seq<minSeq)minSeq=p.seq;if(j!=i)s.patches[j]=std::move(p);++j;}
     }
     s.patches.resize(j);s.patchMinSeq=j?minSeq:0;s.patchBytes-=freed;if(freed)q.stats.zcPatchBytes.fetch_sub(std::int64_t(freed),std::memory_order_relaxed);
@@ -94,6 +104,15 @@ inline void prunePending(Queue& q,BufferState& s){
 inline void pushPending(Queue& q,BufferState& s,std::uint64_t seq,UINT off,UINT end){
     prunePending(q,s);
     const bool first=s.pend.empty();
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    // Nearby append-only writes can share the latest retirement fence.
+    // A conflicting relock may wait longer, never fewer commands.
+    if(!first&&s.shadow.storage&&s.shadow.storage->loan.high&&s.pend.back().end==off&&
+       end-s.pend.back().off<=65536){
+        s.pend.back().end=end;s.pend.back().seq=seq;
+        s.pendMax=std::max(s.pendMax,end);return;
+    }
+#endif
     try{s.pend.push_back({seq,off,end});}
     catch(const std::bad_alloc&){s.pendingSliceSeq=seq;return;}
     if(first){s.pendMin=off;s.pendMax=end;}else{if(off<s.pendMin)s.pendMin=off;if(end>s.pendMax)s.pendMax=end;}
@@ -427,7 +446,17 @@ inline HRESULT lockBuffer(ProxyBase& self,BufferState& s,UINT off,UINT size,void
             if(b){s.mode=BufferState::Staged;s.stage=b;*pp=b->data();own(q.stats.lockAsync);return D3D_OK;}
         }
     }
-    if(s.shadowOn){s.mode=BufferState::Shadow;touchBufferShadow(*self.core,s);*pp=s.shadow.data()+off;own(q.stats.lockAsync);return D3D_OK;}
+    if(s.shadowOn){
+        s.mode=BufferState::Shadow;touchBufferShadow(*self.core,s);
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        if((eff&D3::kLockDiscard)&&!(flags&D3::kLockReadOnly)){
+            auto& loan=s.shadow.storage->loan;
+            loan.release();loan.high=0;
+        }
+#endif
+        *pp=(flags&D3::kLockReadOnly)?s.shadow.data()+off:s.writable(off);
+        own(q.stats.lockAsync);return D3D_OK;
+    }
     PassReason why=PassReason::NoShadow;
     if(flags&D3::kLockReadOnly)why=PassReason::ReadOnly;
     else if(!s.written||(eff&D3::kLockDiscard)||rangeHit){
@@ -467,6 +496,9 @@ inline bool appendBufferWrite(Queue& q,ProxyBase& self,BufferState& s){
     if(s.flags!=D3::kLockNoOverwrite||s.pend.empty())return false;
     auto* a=static_cast<UnlockBufferRefArgs*>(q.unpublishedTailPayload(std::uint16_t(Cmd::UnlockBufferRef)));
     if(!a||a->proxy!=&self||a->src!=s.shadow.data()||a->flags!=s.flags||a->firstSize||a->off+a->size!=s.off)return false;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+    if(a->loan)return false;
+#endif
     auto& ref=s.pend.back();
     if(ref.seq!=s.sliceSeq||ref.off!=a->off||ref.end!=s.off)return false;
     // The existing sequence now owns both ranges. A later write that overlaps
@@ -485,12 +517,30 @@ inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool
         if(!s.shadowOn)return D3D_OK;   // (a GPU write dropped it under a lock: nothing left to copy)
         if((s.flags&D3::kLockReadOnly)||!s.size)return D3D_OK;   // (a zero-length range must not be replayed: Lock(off,0) means to the end)
         noteRecorded(self,s,s.size);   // zero-copy unlocks count too (before/after comparisons stay valid); zeroCopyBytes says how much of it went without a copy
-        if(zc&&appendBufferWrite(q,self,s)){
+        bool share=false;
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+        share=zc&&s.size>=128&&
+            (s.flags==D3::kLockDiscard||s.flags==D3::kLockNoOverwrite)&&
+            NorthlightGeometry::active(self.core->geometry,self.core->frameNo+1);
+        if(share){
+            auto& g=NorthlightGeometry::current;
+            ++g.refs;g.bytes+=s.size;
+            if(s.size<kZeroCopyMin){++g.small;g.inlineSaved+=s.size;}
+        }
+#endif
+        if(zc&&!share&&appendBufferWrite(q,self,s)){
             own(q.stats.zeroCopyUnlocks);own(q.stats.zeroCopyBytes,s.size);zcDone=true;
-        }else if(zc&&s.size>=kZeroCopyMin){   // 0.3.204 (task 21): no copy: the replay thread reads the slice itself; the slice stays alive and unwritten (for conflicting locks) until this command retires
+        }else if(zc&&(share||s.size>=kZeroCopyMin)){   // 0.3.204 (task 21): no copy: the replay thread reads the slice itself; the slice stays alive and unwritten (for conflicting locks) until this command retires
             // 0.3.205 (#34): the ref reads s.shadow[off, off+size) until it retires; a later NOOVERWRITE lock into that range is staged (prepareSliceWrite), so the replay thread's memcpy never overlaps a game write
             auto* a=static_cast<UnlockBufferRefArgs*>(q.reserve((std::uint16_t)Cmd::UnlockBufferRef,sizeof(UnlockBufferRefArgs),kFlagWaitTarget));   // flagged: prepareSliceWrite may wait for it
-            *a=UnlockBufferRefArgs{&self,s.shadow.data(),s.off,s.size,s.flags,0};q.commit();s.sliceSeq=q.recordedSeq();pushPending(q,s,s.sliceSeq,s.off,s.off+s.size);
+            *a=UnlockBufferRefArgs{&self,s.shadow.data(),s.off,s.size,s.flags,0};
+#ifdef NORTHLIGHT_GEOMETRY_HANDOFF
+            if(share){
+                a->loan=&s.shadow.storage->loan;
+                a->loan->high=std::max(a->loan->high,unsigned(s.off+s.size));
+            }
+#endif
+            q.commit();s.sliceSeq=q.recordedSeq();pushPending(q,s,s.sliceSeq,s.off,s.off+s.size);
             own(q.stats.zeroCopyUnlocks);own(q.stats.zeroCopyBytes,s.size);zcDone=true;
         }else{
         if(s.size<=MaxInlinePayload-sizeof(UnlockBufferArgs)-16){
@@ -529,7 +579,7 @@ inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool
                 bool kept=false;
                 try{s.patches.push_back(BufferState::Patch{ov,s.off,std::vector<unsigned char>(data,data+s.size)});kept=true;}catch(...){}
                 if(kept){s.patchBytes+=s.size;if(!s.patchMinSeq||ov<s.patchMinSeq)s.patchMinSeq=ov;q.stats.zcPatchBytes.fetch_add(std::int64_t(s.size),std::memory_order_relaxed);}
-                else if(waitSliceSeq(*self.core,ov,SliceWait::Overlap)){if(s.shadowOn){applyPatches(q,s);std::memcpy(s.shadow.data()+s.off,data,s.size);}}   // no memory for the patch: the exact wait, then the slice directly
+                else if(waitSliceSeq(*self.core,ov,SliceWait::Overlap)){if(s.shadowOn){applyPatches(q,s);std::memcpy(s.writable(s.off),data,s.size);}}   // no memory for the patch: the exact wait, then the slice directly
                 else if(s.shadowOn){std::lock_guard<std::mutex> l(self.core->texMutex);dropShadowLocked(self,s);}   // (nested in a pumped wait: the shadow goes, the bytes are in the queue)
             }
         }

@@ -181,7 +181,7 @@
     }
     void prepareCooperativeWater(const D3DSURFACE_DESC& desc,const D3DVIEWPORT9& viewport,bool liquid=true) {
         if((hdr.active&&!legacyTideglassTarget())||!projectionValid||!world||menuScene||
-           debugMode||worldDebug||memoryGuard.capsHalved())return;
+           debugMode||worldDebug||memoryGuard.surfacesSuspended())return;
         if(!cooperativeWater.Attempted()){
 #ifdef _WIN64
             // The renderer's world context comes from this frame's validated draw and camera.

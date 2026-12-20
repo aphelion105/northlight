@@ -1,4 +1,5 @@
 #pragma once
+#include "native_engine_mode.h"
 #include "native_shadow_control.h"
 #include "blp_mip_guard.h"
 #include "client_code_observation.h"
@@ -38,6 +39,9 @@ inline bool verified(){
 #elif defined(_WIN64)
     return x64Fields().quality!=0;
 #else
+#if defined(__i386__) && !defined(NORTHLIGHT_NATIVE_GX)
+    if(!NorthlightEngine::enabled())return false;
+#endif
     static const bool supported=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))==0x400000&&
         verifyCode(NorthlightWorldContext::readSelfLive);
     return supported;

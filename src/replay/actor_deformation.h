@@ -354,7 +354,18 @@ template<bool Strict=false> inline bool evaluateFast(const Program& p,const Four
         }
     }
     if(kernel.evaluator!=Kernel::Generic){
-        if constexpr(Strict)if(!kernel.skin)return evaluate<true>(p,inputs,constants,viewPosition);
+        if constexpr(Strict)if(!kernel.skin){
+            // Exact skinning signatures consume every selected component in
+            // MUL/MAD and DP4, with checked addresses and no saturation.
+            // Nonfinite operands propagate to an output. Publish only after
+            // success, replaying failures for strict write and alias semantics.
+            Four checked;
+            if(evaluateFast<false>(p,inputs,constants,checked)){
+                viewPosition=checked;
+                return true;
+            }
+            return evaluate<true>(p,inputs,constants,viewPosition);
+        }
         if(kernel.worldSkin()){
             Four local,result;const bool ok=kernel.evaluator==Kernel::WeightedWorld?evaluateSkin<false,true>(p,inputs,constants,local):
                 kernel.evaluator==Kernel::WeightedWorldCommuted?evaluateSkin<true>(p,inputs,constants,local):evaluateSingleSkin(p,inputs,constants,local);

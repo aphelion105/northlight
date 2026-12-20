@@ -3,12 +3,13 @@
 // noise volume (N^3 L8) at two world-space scales offset by the wind and weights the result near the ground; this header makes the
 // volume, advances the wind, derives the per-frame constants from the settings and the weather, and mirrors one GPU sample
 // (sigma/sigmaAt) so the shader maths is testable. Pure: no D3D, no game data, no platform-dependent functions.
+#include "cpu_simd.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
 #include <emmintrin.h>
 #endif
 
@@ -49,8 +50,11 @@ template<bool Cube=false> inline float perlinPrepared(unsigned P,uint32_t seed,u
         v[k]=float(g[0])*(fx-float(dx))+float(g[1])*(fy-float(dy))+float(g[2])*(fz-float(dz));}
     const float u=X.faded,vv=Y.faded,w=Z.faded;
     return lerp(lerp(lerp(v[0],v[1],u),lerp(v[2],v[3],u),vv),lerp(lerp(v[4],v[5],u),lerp(v[6],v[7],u),vv),w);}
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
 // Four aligned generator voxels share one cube at every authored octave.
+#if defined(NORTHLIGHT_X86_VARIANTS) && (defined(__clang__) || defined(__GNUC__))
+__attribute__((always_inline))
+#endif
 inline __m128 perlinFourPrepared(unsigned P,unsigned oct,const PerlinAxis* X,const PerlinAxis& Y,const PerlinAxis& Z,const uint8_t* gradients){
     const unsigned cell=(oct==0?0:oct==1?64:576)+unsigned(X[0].cell)+P*(unsigned(Y.cell)+P*unsigned(Z.cell));
     const uint8_t* cube=gradients+8*cell;
@@ -69,7 +73,7 @@ inline float perlin(unsigned P,uint32_t seed,unsigned oct,float x,float y,float 
     const float scale=float(P)/float(N);return perlinPrepared(P,seed,oct,perlinAxis(x,scale),perlinAxis(y,scale),perlinAxis(z,scale),gradients);}
 // Cache each cell's eight gradient indices while the output is scratch.
 inline void preparePerlinCubes(uint8_t* out){
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
     for(unsigned o=0,P=4;o<3;++o,P*=2)for(unsigned z=0;z<P;++z)for(unsigned y=0;y<P;++y)for(unsigned x=0;x<P;x+=4){
         const unsigned base=o==0?0:o==1?64:576,cell=base+x+P*(y+P*z);__m128i rows[4];
         for(unsigned row=0;row<4;++row){
@@ -106,7 +110,7 @@ inline void prepareWorleyFeatures(uint8_t* out,uint32_t seed){
 // Absolute expects the generator's eight-cell grid and its padded feature table.
 template<bool Absolute=false> inline float worleyPrepared(unsigned P,uint32_t seed,float x,float y,float z,int ix,int iy,int iz,const uint8_t* features){
     float best=4.f;
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
     if constexpr(Absolute){const __m128 vx=_mm_set1_ps(x),vy=_mm_set1_ps(y),vz=_mm_set1_ps(z);__m128 minima=_mm_set1_ps(4.f);for(int dz=-1;dz<=1;++dz)for(int dy=-1;dy<=1;++dy){
         const int at=ix+12*((iy+dy+1)+10*(iz+dz+1));__m128 X,Y,Z;std::memcpy(&X,features+4*at,16);std::memcpy(&Y,features+4*(at+1200),16);std::memcpy(&Z,features+4*(at+2400),16);
         X=_mm_sub_ps(X,vx);Y=_mm_sub_ps(Y,vy);Z=_mm_sub_ps(Z,vz);const __m128 d=_mm_add_ps(_mm_add_ps(_mm_mul_ps(X,X),_mm_mul_ps(Y,Y)),_mm_mul_ps(Z,Z));
@@ -125,6 +129,35 @@ template<bool Absolute=false> inline float worleyPrepared(unsigned P,uint32_t se
           px=float(cx)+u[0];py=float(cy)+u[1];pz=float(cz)+u[2];}
         const float ex=px-x,ey=py-y,ez=pz-z;best=std::min(best,ex*ex+ey*ey+ez*ez);}}}
     return std::sqrt(best);}
+#ifdef NORTHLIGHT_X86_VARIANTS
+// Eight adjacent samples share all 27 neighbors. Each lane is one voxel,
+// so the fourth padding cell from the SSE2 kernel is never a candidate.
+// Keep the squared distance in (dx*dx + dy*dy) + dz*dz order.
+NORTHLIGHT_SIMD_KERNEL("avx")
+inline void worleyRowAvx(const uint8_t* features,const PerlinAxis& y,const PerlinAxis& z,float* row){
+    static_assert(N==64,"Eight samples per Worley cell");
+    const auto offsets=_mm256_setr_ps(0.f,.125f,.25f,.375f,.5f,.625f,.75f,.875f);
+    const float fy=float(y.cell)+y.fraction,fz=float(z.cell)+z.fraction;
+    for(unsigned cell=0;cell<8;++cell){
+        const auto x=_mm256_add_ps(offsets,_mm256_set1_ps(float(cell)));
+        auto minima=_mm256_set1_ps(4.f);
+        for(unsigned dz=0;dz<3;++dz)for(unsigned dy=0;dy<3;++dy){
+            const auto* p=features+4*(cell+12*((y.cell+dy)+10*(z.cell+dz)));
+            for(unsigned dx=0;dx<3;++dx,p+=4){
+                float px,py,pz;
+                std::memcpy(&px,p,4);
+                std::memcpy(&py,p+4800,4);
+                std::memcpy(&pz,p+9600,4);
+                const auto ex=_mm256_sub_ps(_mm256_set1_ps(px),x);
+                const float ey=py-fy,ez=pz-fz;
+                const auto xy=_mm256_add_ps(_mm256_mul_ps(ex,ex),_mm256_set1_ps(ey*ey));
+                minima=_mm256_min_ps(minima,_mm256_add_ps(xy,_mm256_set1_ps(ez*ez)));
+            }
+        }
+        _mm256_storeu_ps(row+cell*8,_mm256_sqrt_ps(minima));
+    }
+}
+#endif
 inline float worley(unsigned P,uint32_t seed,float x,float y,float z,const uint8_t* features=nullptr){
     const float s=float(P)/float(N);x*=s;y*=s;z*=s;
     const int ix=int(std::floor(x)),iy=int(std::floor(y)),iz=int(std::floor(z));
@@ -133,10 +166,18 @@ inline float worley(unsigned P,uint32_t seed,float x,float y,float z,const uint8
 
 // N*N*N bytes, deterministic, tileable (periodic in all axes): 3-octave Perlin FBM (4, 8, 16 cells over the tile) blended with an
 // inverted Worley term (8 cells) for a billowy look, normalised min..max to 0..255.
-inline std::vector<uint8_t> generate(uint32_t seed=Seed){
+namespace detail {
+// Inline the blend and Perlin arithmetic into the selected function. On
+// 32-bit x86, alternating AVX rows with legacy SSE inside this loop can
+// cost more than the distance calculation itself.
+template<bool Wide>
+#if defined(NORTHLIGHT_X86_VARIANTS) && (defined(__clang__) || defined(__GNUC__))
+__attribute__((always_inline))
+#endif
+inline std::vector<uint8_t> generateVolume(uint32_t seed){
     // Reuse the output bytes as fixed-period gradient and feature tables until the final conversion; peak allocation is unchanged.
     std::vector<float> f(size_t(N)*N*N);std::vector<uint8_t> out(f.size());float lo=1e9f,hi=-1e9f;
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
     static_assert(N%64==0,"Four-voxel groups stay inside every authored octave cube");
     __m128 minima=_mm_set1_ps(lo),maxima=_mm_set1_ps(hi);
 #endif
@@ -149,13 +190,20 @@ inline std::vector<uint8_t> generate(uint32_t seed=Seed){
         const unsigned scaled=i*P;const float fraction=float(scaled%N)*(1.f/float(N));
         axis[o][i]={int(scaled/N),fraction,detail::fade(fraction)};
     }
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
     float perlinFour[4];
 #endif
-    for(unsigned z=0;z<N;++z)for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
+#ifdef NORTHLIGHT_X86_VARIANTS
+    float distance[N];
+#endif
+    for(unsigned z=0;z<N;++z)for(unsigned y=0;y<N;++y){
+#ifdef NORTHLIGHT_X86_VARIANTS
+      if constexpr(Wide)detail::worleyRowAvx(out.data()+4672,axis[1][y],axis[1][z],distance);
+#endif
+      for(unsigned x=0;x<N;++x){
         // Octave 1 shares Worley's 8-cell grid; its scaled coordinates are exact binary fractions.
         const auto& wx=axis[1][x];const auto& wy=axis[1][y];const auto& wz=axis[1][z];
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
         if((x&3)==0){__m128 values=_mm_setzero_ps();float a=1;unsigned P=4;
             for(unsigned o=0;o<3;++o,P*=2,a*=.5f)values=_mm_add_ps(values,_mm_mul_ps(_mm_set1_ps(a),detail::perlinFourPrepared(P,o,&axis[o][x],axis[o][y],axis[o][z],out.data()+19072)));
             _mm_storeu_ps(perlinFour,values);
@@ -166,20 +214,26 @@ inline std::vector<uint8_t> generate(uint32_t seed=Seed){
         for(unsigned o=0;o<3;++o,P*=2,a*=.5f){p+=a*detail::perlinPrepared<true>(P,seed,o,axis[o][x],axis[o][y],axis[o][z],out.data()+19072);sum+=a;}
 #endif
         const float pn=std::clamp(.5f+.5f*(p/sum)*1.4f,0.f,1.f);
-        const float w=1.f-std::min(detail::worleyPrepared<true>(8,seed,float(wx.cell)+wx.fraction,float(wy.cell)+wy.fraction,float(wz.cell)+wz.fraction,wx.cell,wy.cell,wz.cell,out.data()+4672),1.f);
+        const float d=
+#ifdef NORTHLIGHT_X86_VARIANTS
+            Wide?distance[x]:
+#endif
+            detail::worleyPrepared<true>(8,seed,float(wx.cell)+wx.fraction,float(wy.cell)+wy.fraction,float(wz.cell)+wz.fraction,wx.cell,wy.cell,wz.cell,out.data()+4672);
+        const float w=1.f-std::min(d,1.f);
         const float v=.6f*pn+.4f*w;
         const size_t index=x+N*(y+size_t(N)*z);f[index]=v;
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
         if((x&3)==3){const __m128 values=_mm_loadu_ps(f.data()+index-3);minima=_mm_min_ps(minima,values);maxima=_mm_max_ps(maxima,values);}
 #else
         lo=std::min(lo,v);hi=std::max(hi,v);
 #endif
+      }
     }
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
     float lows[4],highs[4];_mm_storeu_ps(lows,minima);_mm_storeu_ps(highs,maxima);for(int i=0;i<4;++i){lo=std::min(lo,lows[i]);hi=std::max(hi,highs[i]);}
 #endif
     const float k=hi>lo?255.f/(hi-lo):0.f;
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(NORTHLIGHT_X86_VARIANTS)
     static_assert((size_t(N)*N*N)%4==0,"Four normalized noise bytes per store");
     const __m128 low=_mm_set1_ps(lo),scale=_mm_set1_ps(k),half=_mm_set1_ps(.5f),zero=_mm_setzero_ps(),cap=_mm_set1_ps(255.f);
     for(size_t i=0;i<f.size();i+=4){
@@ -192,6 +246,20 @@ inline std::vector<uint8_t> generate(uint32_t seed=Seed){
     for(size_t i=0;i<f.size();++i)out[i]=detail::normalizedByte((f[i]-lo)*k+.5f);
 #endif
     return out;}
+
+#ifdef NORTHLIGHT_X86_VARIANTS
+NORTHLIGHT_SIMD_KERNEL("avx")
+inline std::vector<uint8_t> generateAvx(uint32_t seed){
+    return generateVolume<true>(seed);
+}
+#endif
+} // namespace detail
+inline std::vector<uint8_t> generate(uint32_t seed=Seed){
+#ifdef NORTHLIGHT_X86_VARIANTS
+    if(NorthlightSimd::use(NorthlightSimd::Level::Avx))return detail::generateAvx(seed);
+#endif
+    return detail::generateVolume<false>(seed);
+}
 
 // trilinear with WRAP, matching D3D LINEAR+WRAP: texel coordinate u*N-.5; 0..1
 template<bool QuantileInput=false> inline float sample(const uint8_t* volume,float u,float v,float w){

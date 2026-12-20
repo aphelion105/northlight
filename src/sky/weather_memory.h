@@ -34,7 +34,10 @@ struct Reading {
 };
 
 inline bool plausiblePointer(std::uint32_t p){return p>=0x10000&&p<0x7ffe0000&&!(p&3);}
-inline bool plausibleSub(std::uint32_t p){return p==0||plausiblePointer(p);}
+// The Large Address Aware client can allocate a precipitation emitter
+// above 2 GiB. Only test these tags for presence. No sub-object is read.
+// The separately dereferenced weather object keeps its original checks.
+inline bool plausibleSub(std::uint32_t p){return p==0||(p>=0x10000&&p<0xffff0000&&!(p&3));}
 inline float visibleIntensity(float stormIntensity){return NorthlightWeather::nativeIntensity(stormIntensity);}
 
 // Pure decode of the Weather object's first kObjectBytes bytes.

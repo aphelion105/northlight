@@ -6,6 +6,23 @@
 // The mirror exposes the logical game values while the backend retains the
 // material values. Ordinary draws and state observers must drain first.
 struct MaterialRunState {
+    // Retention stays opt-in. The dense and rotating experiments require
+    // the packaged Win32 DXVK command stream.
+    enum class Mode { Off, Bank, Deltas, Dense, Rotate };
+    static Mode select(bool retain,bool x86Dxvk,bool x64,const char* flag){
+        if(!retain||(!x86Dxvk&&!x64))return Mode::Off;
+        if(!flag)return Mode::Off;
+        if(x86Dxvk&&!std::strcmp(flag,"dense"))return Mode::Dense;
+        if(!std::strcmp(flag,"1"))return Mode::Bank;
+        if(!std::strcmp(flag,"2"))return Mode::Deltas;
+        if(x86Dxvk&&!std::strcmp(flag,"rotate"))return Mode::Rotate;
+        return Mode::Off;
+    }
+    static bool enabled(Mode mode,unsigned previousDraws,unsigned frame){
+        if(mode==Mode::Dense)return previousDraws>=1024;
+        if(mode==Mode::Rotate)return (frame&16u)!=0;
+        return mode!=Mode::Off;
+    }
     enum Reason { Draw, Raw, Block, BankWrite, BankRead, SamplerWrite, SamplerRead,
                   DifferentMaterial, Boundary, Audit, Invalidated, ReasonCount };
     static constexpr unsigned Rows=9, Stage=14;
@@ -16,6 +33,16 @@ struct MaterialRunState {
         std::array<DWORD,8> oldSampler{},newSampler{};
     } values;
     IDirect3DDevice9* backend=nullptr;
+#ifdef NORTHLIGHT_M2_BATCH
+    // Non-owning. The backend holds this texture until a write or drain.
+    IDirect3DBaseTexture9* batchNormal=nullptr;
+    bool sameBatch(const Bindings& next)const{
+        return values.base==next.base&&values.mask==next.mask&&
+            !std::memcmp(values.material.data(),next.material.data(),Rows*16)&&
+            !std::memcmp(values.original.data(),next.original.data(),Rows*16)&&
+            values.keys==next.keys&&values.oldSampler==next.oldSampler&&values.newSampler==next.newSampler;
+    }
+#endif
     unsigned length=0,parked=0,reused=0,samplerReuses=0,unproven=0,failures=0,longest=0;
     unsigned drains[ReasonCount]={};
     unsigned movedBank=0,changedValues=0,changedOriginal=0,changedSampler=0;
@@ -43,11 +70,20 @@ struct MaterialRunState {
         ++m.mutations;
     }
     template<class Mirror> bool drain(Mirror& m,Reason reason){
+#ifdef NORTHLIGHT_M2_BATCH
+        if(batchNormal)m.finishInstances();
+#endif
         auto* device=backend;
         if(!device)return true;
         backend=nullptr;length=0;++drains[reason];busy=true;
         const auto before=m.mutations;
         bool ok=SUCCEEDED(device->SetPixelShaderConstantF(values.base,values.original.data(),Rows));
+#ifdef NORTHLIGHT_M2_BATCH
+        auto* retained=batchNormal;
+        batchNormal=nullptr;
+        const bool retryTexture=retained&&FAILED(device->SetTexture(Stage,nullptr));
+        if(retryTexture)ok=false;
+#endif
         for(unsigned i=0;i<values.keys.size();++i)if(values.mask&(1u<<i)){
             if(FAILED(device->SetSamplerState(Stage,values.keys[i],values.oldSampler[i])))ok=false;
         }
@@ -56,7 +92,12 @@ struct MaterialRunState {
             // A partial or reentrant restore cannot certify the cached values.
             const bool retry=!ok&&m.mutations==before;
             disabled=true;++failures;m.invalidate();
-            if(retry)backend=device;
+            if(retry){
+                backend=device;
+#ifdef NORTHLIGHT_M2_BATCH
+                if(retryTexture)batchNormal=retained;
+#endif
+            }
             return false;
         }
         return true;
@@ -65,6 +106,9 @@ struct MaterialRunState {
                                      unsigned* samplerWrites,unsigned* rollbackMask){
         run=1;
         if(!backend)return false;
+#ifdef NORTHLIGHT_M2_BATCH
+        if(batchNormal)return false;
+#endif
         const auto& v=values;
         if(busy||disabled)return false;
         if(v.base!=next.base){++movedBank;return false;}

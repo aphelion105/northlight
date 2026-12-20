@@ -47,7 +47,7 @@
             const unsigned shared=program->instanceRows,packed=shared+boneRows;
             assert(layout&&31+instances*packed<=program->limit);
             auto* instanceIds=palette.instanceIds(packed/3*sizeof(float));assert(instanceIds);
-            const auto render=[&](bool batch,bool collapse){
+            const auto render=[&](bool batch,bool collapse,bool queued=false){
                 auto color=target(W,H,D3DFMT_A8R8G8B8,4),mask=target(W,H,D3DFMT_A8R8G8B8,4);
                 auto normal=target(W,H,D3DFMT_A16B16G16R16F,8),material=target(W,H,D3DFMT_A16B16G16R16F,8);
                 state(color);
@@ -70,10 +70,40 @@
                     ok(d->SetVertexShaderConstantF(31,bank[31],boneRows));
                     bank[10][0]=.4f+.15f*actor;ok(d->SetVertexShaderConstantF(10,bank[10],1));
                 };
+#ifdef NORTHLIGHT_M2_BATCH
+                NorthlightGameIndexedPair pair(&calls,&extension);
+                NorthlightDrawSnapshot::Frame capture;
+                std::shared_ptr<const NorthlightDrawSnapshot::Mesh> source;
+                const NorthlightDrawSnapshot::Draw range{D3DPT_TRIANGLELIST,0,0,nv,0,UINT(section.size()/3),true};
+                if(queued){
+                    pair.setMixedConstants(true);pair.verifyInstances=true;
+                    capture.setIdentityProvider(+[](void* p,bool){return std::uint64_t(reinterpret_cast<std::uintptr_t>(p));});
+                    capture.setVersionProvider(+[](void*,bool){return std::uint64_t(1);});
+                    capture.setSnapshotCacheLimit(1u<<20);
+                    NorthlightDrawSnapshot::Mesh local;
+                    assert(capture.read(d,decl,range,local,nullptr,false,&source)&&source&&source->hasCheckedIndices());
+                    ok(d->SetRenderState(D3DRS_STENCILENABLE,TRUE));
+                    ok(d->SetRenderState(D3DRS_STENCILFUNC,D3DCMP_ALWAYS));
+                    ok(d->SetRenderState(D3DRS_STENCILPASS,D3DSTENCILOP_KEEP));
+                }
+#endif
+                calls.submissions=0;
                 ok(d->BeginScene());
                 std::vector<float> poses(instances*packed*4);
                 for(unsigned i=0;i<instances;++i){
                     actorPose(i);
+#ifdef NORTHLIGHT_M2_BATCH
+                    if(queued){
+                        pair.noteSource(scalar.p,decl,source);
+                        ok(pair.submit(range,2,[]{return E_FAIL;},false,scalar.p));
+                        if(pair.hasPending())extension.armModelInstances(&pair,[](void* p,const char* site,unsigned line){
+                            ok(static_cast<NorthlightGameIndexedPair*>(p)->flush(site,line));
+                        },[](void* p,UINT first,const float* values,UINT count){
+                            return static_cast<NorthlightGameIndexedPair*>(p)->allowsConstants(first,values,count);
+                        });
+                        continue;
+                    }
+#endif
                     if(!batch){drawSection();continue;}
                     auto* dest=poses.data()+i*packed*4;
                     for(auto run:program->instanceReads){
@@ -81,6 +111,16 @@
                     }
                     std::memcpy(poses.data()+(i*packed+shared)*4,bank[31],boneRows*16);
                 }
+#ifdef NORTHLIGHT_M2_BATCH
+                if(queued){
+                    mirror.finishInstances();
+                    assert(pair.saved==instances-1&&pair.batches==1&&pair.verifiedInstances==instances);
+                    assert(pair.changedPoses==instances-1&&!pair.failures&&!pair.hasPending());
+                    ok(d->SetRenderState(D3DRS_STENCILENABLE,FALSE));
+                    std::printf("CROWD_QUEUE vs=%s physical=%u poses=%u lights=%u verified=%u\n",
+                        ids.first,calls.submissions,pair.changedPoses,pair.changedLights,pair.verifiedInstances);
+                }else
+#endif
                 if(batch){
                     const float bias[]={-float(shared),0,0,0};
                     if(shared)ok(d->SetVertexShaderConstantF(program->biasConstant,bias,1));
@@ -92,6 +132,7 @@
                     drawSection();
                     ok(d->SetStreamSourceFreq(0,1));ok(d->SetStreamSourceFreq(1,1));ok(d->SetStreamSource(1,nullptr,0,0));
                 }
+                assert(calls.submissions==(batch?1:instances));
                 ok(d->EndScene());
                 for(unsigned s=1;s<=3;++s)ok(d->SetRenderTarget(s,nullptr));
                 std::vector<std::vector<unsigned char>> result;
@@ -106,6 +147,9 @@
                 return result;
             };
             const auto reference=render(false,false),candidate=render(true,false),collapsed=render(false,true);
+#ifdef NORTHLIGHT_M2_BATCH
+            assert(reference==render(true,false,true));
+#endif
             assert(reference.size()==candidate.size());
             bool exact=true;
             for(unsigned i=0;i<reference.size();++i){

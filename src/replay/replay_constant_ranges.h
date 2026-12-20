@@ -1,5 +1,6 @@
 #pragma once
 #include "replay_constants.h"
+#include "shader_row_copy.h"
 #include "shader_constant_usage.h"
 #include <algorithm>
 #include <array>
@@ -25,6 +26,11 @@ class BoundedDirtyRegisters {
     std::array<uint64_t,(Count+63)/64> valid_{};
     bool allKnown_=false,anyKnown_=false;
     bool known(std::size_t index) const noexcept {return allKnown_||(valid_[index/64]&(uint64_t(1)<<(index%64)))!=0;}
+    void store(std::size_t first,const T* src,std::size_t count) noexcept {
+        auto* dst=values_.data()+first*Width;
+        if constexpr(RegisterBytes==16)NorthlightShaderRows::copy(dst,src,count);
+        else std::memcpy(dst,src,count*RegisterBytes);
+    }
     void mark(std::size_t first,std::size_t last) noexcept {
         if(allKnown_)return;
         anyKnown_=true;
@@ -65,12 +71,12 @@ public:
         assert(used.first<Count&&used.count<=Count-used.first&&desired);
         if(!desired||used.first>=Count||used.count>Count-used.first)return {};
         std::size_t first=used.first,last=first+used.count;
-        if(!anyKnown_){std::memcpy(values_.data()+first*Width,desired,(last-first)*RegisterBytes);mark(first,last);return {used.first,used.count};}
+        if(!anyKnown_){store(first,desired,last-first);mark(first,last);return {used.first,used.count};}
         if constexpr(std::is_same_v<T,float>&&Width==4){
             if(knownRange(first,last)){
                 auto dirty=Detail::knownFloatSpan(values_.data()+first*Width,desired,used.count);
                 if(dirty.count){
-                    std::memcpy(values_.data()+(used.first+dirty.first)*Width,desired+dirty.first*Width,dirty.count*RegisterBytes);
+                    store(used.first+dirty.first,desired+dirty.first*Width,dirty.count);
                     dirty.first+=used.first;
                 }
                 return dirty;
@@ -80,7 +86,7 @@ public:
         while(first<last&&known(first)&&Detail::equalRegister<RegisterBytes>(values_.data()+first*Width,desired+(first-used.first)*Width))++first;
         while(last>first&&known(last-1)&&Detail::equalRegister<RegisterBytes>(values_.data()+(last-1)*Width,desired+(last-1-used.first)*Width))--last;
         if(first==last)return {};
-        std::memcpy(values_.data()+first*Width,desired+(first-used.first)*Width,(last-first)*RegisterBytes);
+        store(first,desired+(first-used.first)*Width,last-first);
         mark(first,last);
         return {static_cast<uint32_t>(first),static_cast<uint32_t>(last-first)};
     }
@@ -130,7 +136,7 @@ public:
         const auto source=[&](std::size_t i){return i>=patchFirst&&i<patchLast?
             replacement+(i-patchFirst)*Width:captured+i*Width;};
         const auto copy=[&](std::size_t a,std::size_t b){
-            if(a<b)std::memcpy(values_.data()+a*Width,source(a),(b-a)*RegisterBytes);
+            if(a<b)store(a,source(a),b-a);
         };
         copy(first,std::min(last,patchFirst));
         copy(std::max(first,patchFirst),std::min(last,patchLast));

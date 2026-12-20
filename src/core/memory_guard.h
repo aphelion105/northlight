@@ -43,6 +43,7 @@ class Guard {
     bool pressure_=false,trimmed_=false,healthy_=false,requested_=false,reported_=false,afterPending_=false;
     bool demandOnly_=false; // pressure entered by a demand and no own-threshold low sample since
     bool halved_=false;     // 0.3.216: the caps are halved: only the guard's own thresholds do that (a demand-only episode keeps full caps: halving dropped the buffer shadows and made every lock a sync round trip)
+    bool surfacesSuspended_=false;
     bool fragmentationUnchanged_=false;
     bool retiring_=false;
     std::uint64_t trimLargest_=0,trimAvailable_=0;
@@ -72,6 +73,11 @@ public:
             afterPending_=false;d.afterTrim=true;
             fragmentationUnchanged_=largest<=trimLargest_;trimLargest_=largest;trimAvailable_=available;
         }
+        // A map change can hold cache limits down for the entire session.
+        // Water and lens passes reuse their targets. Keep the smaller caches
+        // while allowing those passes back as soon as the game has headroom.
+        if(available<192*MiB||largest<30*MiB)surfacesSuspended_=true;
+        else if(available>=256*MiB&&largest>=40*MiB)surfacesSuspended_=false;
         const bool low=largest<policy_.enterLargest||available<policy_.enterAvailable;
         const bool demanded=available<demand;
         if(demand)lastDemand_=sampleTick;
@@ -109,6 +115,7 @@ public:
     bool retiring()const{return retiring_;}
     bool pressure()const{return pressure_;}
     bool capsHalved()const{return halved_;}
+    bool surfacesSuspended()const{return surfacesSuspended_;}
     // A suspended consumer can stop producing snapshots until the first
     // healthy sample. Resume throughout the hold so queued frames already
     // carry fresh inputs before full caps return.

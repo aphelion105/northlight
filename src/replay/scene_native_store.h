@@ -81,11 +81,32 @@ private:
  static bool sameSource(const Entry& entry,const Owner& mesh){
   return entry.sourceAddress==mesh.get()&&!entry.source.owner_before(mesh)&&!mesh.owner_before(entry.source);
  }
- auto find(const Owner& mesh){
-  auto range=entries_.equal_range(hash(mesh));const auto& id=identity(*mesh);
-  for(auto it=range.first;it!=range.second;++it){const auto& e=it->second;
-   if(id?NorthlightSourceIdentity::same(id,e.identity):!e.identity&&(sameSource(e,mesh)||e.source.lock()==mesh))return it;
-  }return entries_.end();
+ // Owning entries are nodes, so rehashing does not move them. A slot only
+ // predicts a candidate. The same full identity test applies on both paths.
+ struct Recent {
+  Entry* slot[4096]={};
+  unsigned probes=0,hits=0;
+  bool enabled=false;
+  Entry*& at(std::uint64_t key){return slot[(Prehashed{}(key)*2654435761u>>20)&4095u];}
+ };
+ std::unique_ptr<Recent> recent_;
+ Entry* find(const Owner& mesh){
+  const auto key=hash(mesh);const auto& id=identity(*mesh);
+  auto matches=[&](const Entry& e){
+   return id?NorthlightSourceIdentity::same(id,e.identity):!e.identity&&(sameSource(e,mesh)||e.source.lock()==mesh);
+  };
+  Entry** slot=nullptr;
+  if(recent_&&recent_->enabled){
+   ++recent_->probes;
+   slot=&recent_->at(key);
+   if(*slot&&(*slot)->hash==key&&matches(**slot)){++recent_->hits;return *slot;}
+  }
+  auto range=entries_.equal_range(key);
+  for(auto it=range.first;it!=range.second;++it){
+   auto& e=it->second;
+   if(matches(e)){if(slot)*slot=&e;return &e;}
+  }
+  return nullptr;
  }
  void unlink(Entry& e){
   for(auto& scan:ownerScans_)if(scan.next==&e)scan.next=e.next;
@@ -136,7 +157,10 @@ private:
   }
   if(!e.bytes)probation_.remove(e);
   release(e);metadata_[e.owner]-=e.metadata;unlink(e);auto range=entries_.equal_range(e.hash);
-  for(auto it=range.first;it!=range.second;++it)if(&it->second==&e){entries_.erase(it);return;}assert(false);
+  for(auto it=range.first;it!=range.second;++it)if(&it->second==&e){
+    if(recent_&&recent_->at(e.hash)==&e)recent_->at(e.hash)=nullptr;
+    entries_.erase(it);return;
+   }assert(false);
  }
  void evict(Entry& e,unsigned cause,bool current=false){
   auto* batch=e.batch;const unsigned siblings=batch?batch->live-1:0;
@@ -359,6 +383,12 @@ public:
   totalLimit_(shareMaterialCapacity?MaterialLimit+ShadowLimit:SIZE_MAX){}
  NativeStore(const NativeStore&)=delete;NativeStore& operator=(const NativeStore&)=delete;
  ~NativeStore(){clearAll();}
+ void recentMeshes(bool enabled){
+  if(enabled&&!recent_)recent_.reset(new(std::nothrow) Recent);
+  if(recent_){recent_->enabled=enabled;recent_->probes=recent_->hits=0;}
+ }
+ unsigned recentHits()const{return recent_?recent_->hits:0;}
+ unsigned recentProbes()const{return recent_?recent_->probes:0;}
  void enableNativeShadowPages(){nativeShadowPages_=true;}
  void allowShadowAllocations(bool allowed){shadowAllocationsAllowed_=allowed;}
  void advance(std::uint64_t frame){
@@ -392,8 +422,8 @@ public:
  template<class Admission>bool bind(Consumer consumer,IDirect3DDevice9* device,const Owner& mesh,IDirect3DVertexBuffer9* (&vb)[4],IDirect3DIndexBuffer9*& ib,Admission admit,Placement& at,bool residentOnly=false){
   const auto lane=index(consumer);at={};timeDeferred_[lane]=false;if(!mesh||!mesh->byteSize())return false;if(device_&&device_!=device)return false;
   if(!device_){D3DCAPS9 caps{};maxVertexIndex_=SUCCEEDED(device->GetDeviceCaps(&caps))?caps.MaxVertexIndex:0;device_=device;}retain_[lane]=limit_[lane];
-  try{auto it=find(mesh);if(residentOnly&&(it==entries_.end()||!it->second.bytes))return false;
-   if(it==entries_.end()){
+  try{auto* matched=find(mesh);if(residentOnly&&(!matched||!matched->bytes))return false;
+   if(!matched){
     const auto& id=identity(*mesh);const size_t metadata=sizeof(Entry)+64+(id?id->bytes():0);
     if(metadata>limit_[lane]||!room(lane,metadata,false))return false;
     const auto key=hash(mesh);auto inserted=entries_.emplace(std::piecewise_construct,std::forward_as_tuple(key),std::forward_as_tuple());auto& e=inserted->second;
@@ -405,7 +435,7 @@ public:
     if(!e.identity){e.untrackedNext=untrackedFirst_;if(untrackedFirst_)untrackedFirst_->untrackedPrevious=&e;untrackedFirst_=&e;}
     metadata_[lane]+=metadata;append(e);probation_.append(e);++stats_[lane].warmup;return false;
    }
-   auto& e=it->second;const bool wasResident=e.bytes!=0;e.users|=1u<<lane;touch(e);
+   auto& e=*matched;const bool wasResident=e.bytes!=0;e.users|=1u<<lane;touch(e);
    if(e.identity){++stats_[lane].identityHits;if(!sameSource(e,mesh)){
     if(e.source.lock()!=mesh){++stats_[lane].reconstructedHits;++counters_[lane].reconstructed;}e.source=mesh;e.sourceAddress=mesh.get();}}
    if(e.pending)return false;
@@ -454,7 +484,7 @@ public:
      ignoreTime_[lane]||pending_[lane].size()>=BatchMemberLimit)commit(lane);
   return std::exchange(committed_[lane],false);
  }
- bool resident(const Owner& mesh){if(!mesh)return false;auto it=find(mesh);return it!=entries_.end()&&it->second.bytes;}
+ bool resident(const Owner& mesh){if(!mesh)return false;auto* entry=find(mesh);return entry&&entry->bytes;}
  void ignoreTime(Consumer consumer,bool on){ignoreTime_[index(consumer)]=on;}
  bool timeDeferred(Consumer consumer)const{return timeDeferred_[index(consumer)];}
  size_t bytes(Consumer consumer)const{return gpu_[index(consumer)];}
@@ -470,7 +500,7 @@ public:
  template<class Visit>void buffers(Visit visit)const{for(const auto& batch:batches_){visit(batch->vb);visit(batch->ib);}for(const auto& item:entries_)if(!item.second.batch){for(auto* vb:item.second.vb)visit(vb);visit(item.second.ib);}}
  size_t bytes()const{return gpu_[0]+gpu_[1];}size_t chargedBytes()const{return charged(0)+charged(1);}
  static constexpr size_t entryLimit(){return EntryLimit;}
- void clearAll(){oldest_=newest_=untrackedFirst_=nullptr;probation_.clear();for(auto& p:pending_)p.clear();entries_.clear();orderedFrames_=true;shadowAppend_=nullptr;batches_.clear();device_=nullptr;for(unsigned i=0;i<2;++i){ownerScans_[i]={};gpu_[i]=metadata_[i]=reserved_[i]=0;committed_[i]=false;}}
+ void clearAll(){if(recent_)std::fill_n(recent_->slot,4096,nullptr);oldest_=newest_=untrackedFirst_=nullptr;probation_.clear();for(auto& p:pending_)p.clear();entries_.clear();orderedFrames_=true;shadowAppend_=nullptr;batches_.clear();device_=nullptr;for(unsigned i=0;i<2;++i){ownerScans_[i]={};gpu_[i]=metadata_[i]=reserved_[i]=0;committed_[i]=false;}}
  void trim(Consumer consumer,size_t bytes){
   const auto lane=index(consumer);retain_[lane]=std::min(limit_[lane],bytes);if(charged(lane)<=bytes)return;
   // Preserve only transfers OUT of this lane. A forward scan therefore keeps

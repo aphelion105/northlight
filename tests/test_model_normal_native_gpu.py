@@ -125,6 +125,8 @@ if crowd_fixture:
         text=run('gpu-'+str(i),[exe,path.resolve(),str(fixture)+'/'])
         for key in crowd_keys:
             assert f'{marker} vs={key:016x}.bin' in text
+            if args.crowd_mrt and not args.x64:
+                assert f'CROWD_QUEUE vs={key:016x}.bin physical=1 poses=3 lights=3 verified=4' in text
         print(text,flush=True)
     sys.exit(0)
 for i,path in enumerate(args.backend):
@@ -140,6 +142,9 @@ for i,path in enumerate(args.backend):
         if not args.capture_source:
             assert 'MODEL_NORMAL_PAIR_PASS color=exact normals=exact' in text
             assert 'MODEL_NORMAL_RETAINED_PASS color=exact normals=exact' in text
+            if not args.x64:
+                assert 'MODEL_BATCH_PASS continued=1 color=exact material=exact normals=exact' in text
+                assert 'MODEL_DIRECT_PASS continued=1 color=exact material=exact normals=exact' in text
         assert 'MODEL_NORMAL_MATERIAL_HYBRID_PASS' in text
         assert 'TERRAIN_HYBRID_PASS cases=4 near=5 far=80 color=exact normals=exact' in text
     if not args.reference_packet_layout:

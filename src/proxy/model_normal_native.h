@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d9.h>
+#include "m2_receiver_plan.h"
 #include <chrono>
 #include <unordered_map>
 #include "model_normal_mrt_patch.h"
@@ -157,6 +158,36 @@ public:
         unsigned semantic=0;while(semantic<8&&(used&(1u<<semantic)))++semantic;
         return semantic<8&&recentVertex->shader[semantic]==pair.installedVertex&&
            recentPixel->normal[semantic][0]==pair.installedPixel;
+    }
+    // Resolve only the already compiled variant that draw() would choose
+    // for a skinned model with an opaque material in slot three. The native
+    // program caches retain both source shaders. Cold pairs use draw().
+    bool preparedMaterial(const NorthlightM2Receiver::Input& in,UINT width,UINT height,
+                          NorthlightM2Receiver::Output& out)const{
+        if(!acceptingHybrid()||sceneDepth!=in.depth||describedColor!=in.color||
+           !in.depth||!in.color||caps.NumSimultaneousRTs<4||
+           (in.zfunc!=D3DCMP_LESS&&in.zfunc!=D3DCMP_LESSEQUAL)||
+           in.viewport.X||in.viewport.Y||in.viewport.Width!=width||in.viewport.Height!=height||
+           colorDescription.Width!=width||colorDescription.Height!=height||
+           colorDescription.MultiSampleType!=D3DMULTISAMPLE_NONE||
+           (colorDescription.Format!=D3DFMT_A16B16G16R16F&&!(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS)))return false;
+        const auto* v=recentVertex;
+        const auto* p=recentPixel;
+        if(!v||v->source!=in.material){
+            const auto found=vertices.find(in.material);if(found==vertices.end())return false;
+            v=&found->second;
+        }
+        if(!p||p->source!=in.pixel){
+            const auto found=pixels.find(in.pixel);if(found==pixels.end())return false;
+            p=&found->second;
+        }
+        if(!v->valid||!p->valid||(p->outputs&2))return false;
+        unsigned semantic=0;
+        while(semantic<8&&((v->semantics|p->semantics)&(1u<<semantic)))++semantic;
+        if(semantic==8||!v->shader[semantic]||!p->normal[semantic][0]||
+           (hybridWarmup.count()&&std::max(v->ready[semantic],p->ready[semantic][0])>frameTime))return false;
+        out.vertex=v->shader[semantic];out.pixel=p->normal[semantic][0];
+        return true;
     }
     void noteHeldModel(HRESULT hr){
         ++probes;

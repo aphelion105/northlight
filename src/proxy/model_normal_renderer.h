@@ -801,6 +801,12 @@ public:
         return reuseNormalPair&&hybridStartedFor(depth)&&pending.empty()&&nativeMrt.acceptingHybrid()&&
             nativeMrt.heldModel(m,surface,frameTarget,depth,width,height,original);
     }
+    bool preparedMaterial(const NorthlightM2Receiver::Input& in,NorthlightM2Receiver::Output& out)const{
+        if(!hybridStartedFor(in.depth)||!surface||!pending.empty()||frameTarget!=in.color||
+           !nativeMrt.preparedMaterial(in,width,height,out))return false;
+        out.target=surface;
+        return true;
+    }
     void finishRetainedModel(HRESULT result){
         ++knownTargets;++hybridAttempts;
         nativeMrt.noteHeldModel(result);

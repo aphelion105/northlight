@@ -1,3 +1,4 @@
+#define NORTHLIGHT_TEST_REPLAY_UPLOAD 1
 // Native fake-COM contract test; no D3D, Wine or game is executed.
 #include <atomic>
 #include <cassert>
@@ -565,6 +566,116 @@ static void readerLifetimeTests(){
  assert(owner.refs==1);
  puts("PASS replay read ownership: early exit, Unlock HRESULT, failed fill rollback and retry, cache pin release");
 }
+template<class T> static void replayUploadTests(){
+ using namespace NorthlightTrackedBuffers;Device owner;C::enabled.store(true);
+ constexpr bool index=std::is_same<T,IDirect3DIndexBuffer9>::value;
+ auto* raw=new Raw<T>;raw->desc.Size=4096;raw->desc.Usage=D3DUSAGE_DYNAMIC;raw->mem.assign(4096,0x55);T* buffer=raw;
+ wrap<T,Forward<T>>(&buffer,&owner,index);
+ std::vector<unsigned char> payload(raw->mem);
+ auto verify=[&]{
+  assert(raw->mem==payload);
+  C::Reader<T> reader(raw);void* data=nullptr;
+  assert(reader.lock(0,4096,&data)==S_OK&&!std::memcmp(data,payload.data(),4096)&&reader.unlock()==S_OK);
+ };
+ verify();
+ C::uploadWork={true};
+ for(UINT n=1;n<=257;++n){
+  const UINT off=n%31;
+  for(UINT j=0;j<n;++j)payload[off+j]^=static_cast<unsigned char>(1+j%251);
+  const unsigned calls=C::uploadWork.copies;
+  void* data=nullptr;C::UnlockSourceScope source(payload.data()+off,off,n,buffer);
+  assert(buffer->Lock(off,n,&data,0)==S_OK&&!source.skipped());
+  assert(!source.deferCopy(payload.data()));
+  const bool deferred=source.deferCopy(data);assert(deferred==(n>=64));
+  if(!deferred)std::memcpy(data,payload.data()+off,n);
+  assert(buffer->Unlock()==S_OK&&C::uploadWork.copies==calls+unsigned(deferred));
+  verify();
+ }
+ // Equality still needs a driver write on a dynamic buffer. Then invalidate
+ // the mirror between Lock and Unlock and finally fail a real Unlock.
+ for(int i=0;i<3;++i){
+  if(i)payload[11]^=1;
+  C::UnlockSourceScope source(payload.data()+7,7,129,buffer);void* data=nullptr;
+  assert(buffer->Lock(7,129,&data,0)==S_OK&&source.deferCopy(data));
+  std::memset(data,0xef,129);
+  if(i==1)invalidateAll();
+  raw->failUnlock=i==2;const auto calls=C::uploadWork.copies;
+  assert(FAILED(buffer->Unlock())==raw->failUnlock&&raw->mem==payload);
+  assert(C::uploadWork.copies==calls+unsigned(i==2));
+  if(i==2)assert(!version(raw,index));
+  raw->failUnlock=false;verify();
+ }
+ C::uploadWork={};buffer->Release();C::enabled.store(false);assert(owner.refs==1&&records.empty());
+}
+template<class T> static void sharedGeometryTests(){
+ using namespace NorthlightTrackedBuffers;
+ Device owner;C::enabled.store(true);
+ constexpr bool index=std::is_same<T,IDirect3DIndexBuffer9>::value;
+ auto* raw=new Raw<T>;raw->desc.Size=4096;raw->desc.Usage=D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY;
+ raw->mem.assign(4096,0x55);T* buffer=raw;wrap<T,Forward<T>>(&buffer,&owner,index);
+ auto prime=[&]{
+  C::Reader<T> reader(raw);void* data=nullptr;
+  assert(reader.lock(0,4096,&data)==S_OK&&!std::memcmp(data,raw->mem.data(),4096)&&reader.unlock()==S_OK);
+ };
+ prime();
+ NorthlightGeometry::Loan loan;
+ std::vector<unsigned char> slice(4096,0x72),dst(4096);
+ auto upload=[&](UINT off,UINT n,DWORD flags,bool audit=false){
+  C::UnlockSourceScope source(slice.data()+off,off,n,buffer);
+  C::unlockSource.loan=&loan;C::unlockSource.audit=audit;
+  loan.high=std::max(loan.high,off+n);
+  void* data=nullptr;
+  assert(buffer->Lock(off,n,&data,flags)==S_OK&&!source.skipped());
+  if(!source.deferCopy(data))std::memcpy(data,slice.data()+off,n);
+  assert(buffer->Unlock()==S_OK);
+  assert(!std::memcmp(raw->mem.data()+off,slice.data()+off,n));
+ };
+ auto check=[&](unsigned off,unsigned n){
+  assert(C::copy(raw,off,n,dst.data()));
+  assert(!std::memcmp(dst.data(),raw->mem.data()+off,n));
+ };
+ for(bool defer:{false,true}){
+  C::uploadWork={defer};
+  for(bool audit:{false,true}){
+   loan.release();loan.high=0;
+   upload(0,144,D3DLOCK_DISCARD,audit);
+   assert(loan.revoke.load());
+   loan.beforeWrite(144);assert(loan.revoke.load());
+   upload(144,272,D3DLOCK_NOOVERWRITE,audit);
+   check(24,388);assert(loan.revoke.load());
+   // Future producer data cannot be read at this replay position.
+   std::thread writer([&]{
+    loan.beforeWrite(16);
+    std::memset(slice.data()+16,0xd4,256);
+   });
+   for(unsigned k=0;k<64;++k)check(0,416);
+   writer.join();assert(!loan.revoke.load());
+   upload(16,256,D3DLOCK_NOOVERWRITE,audit);
+   check(0,416);assert(!loan.revoke.load());
+   upload(512,256,D3DLOCK_NOOVERWRITE,audit);
+   C::Slot* slot=nullptr;const auto* pinned=C::read(raw,512,256,slot);
+   assert(pinned&&slot&&!loan.revoke.load());
+   std::memset(slice.data()+512,0x3c,256);
+   assert(!std::memcmp(pinned,raw->mem.data()+512,256));C::unpin(*slot);
+   upload(0,384,D3DLOCK_DISCARD,audit);
+   upload(512,128,D3DLOCK_NOOVERWRITE,audit);
+   check(0,384);check(512,128);assert(loan.revoke.load());
+   // Do not import data that the game placed in the gap ahead of replay.
+   std::memset(slice.data()+384,0x88,128);
+   check(0,640);assert(!loan.revoke.load());
+   upload(640,128,D3DLOCK_NOOVERWRITE,audit);
+   upload(800,144,D3DLOCK_NOOVERWRITE,audit);
+   upload(960,144,D3DLOCK_NOOVERWRITE,audit);
+   check(640,128);check(800,144);check(960,144);
+   assert(loan.revoke.load());loan.release();check(640,464);
+   assert(!NorthlightGeometry::errors.load());
+  }
+ }
+ upload(0,512,D3DLOCK_DISCARD);
+ invalidateAll();assert(!loan.revoke.load());
+ C::uploadWork={};buffer->Release();C::enabled.store(false);assert(owner.refs==1&&records.empty());
+ std::puts("PASS geometry loans: ordered appends, concurrent rewrite, pin, partial read, invalidation and audit");
+}
 template<class T> static void skippedUploadTests(){
  using namespace NorthlightTrackedBuffers;Device owner;C::enabled.store(true);
  constexpr bool index=std::is_same<T,IDirect3DIndexBuffer9>::value;
@@ -1039,10 +1150,11 @@ int main(){using namespace NorthlightTrackedBuffers;Device owner;
  raw->AddRef();vb->Release();assert(owner.refs==1&&version(raw,false)==0&&unwrap(raw)==raw);raw->Release();
  auto* ri=new Raw<IDirect3DIndexBuffer9>;IDirect3DIndexBuffer9* ib=ri;wrap<IDirect3DIndexBuffer9,ForwardIDirect3DIndexBuffer9>(&ib,&owner,true);assert(version(ri,true)&&!version(ri,false));ib->Release();assert(owner.refs==1&&records.empty());
  puts("PASS buffer COM ownership, VB/IB identity, normal/DISCARD/NOOVERWRITE writes, READONLY, nested failed lock, failed unlock, ProcessVertices invalidation and reset");
- metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();nativeUploadRanges();nativeStreamedVertexUploads();replayDiscardFlags();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
+ metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();nativeUploadRanges();nativeStreamedVertexUploads();replayDiscardFlags();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();replayUploadTests<IDirect3DVertexBuffer9>();replayUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
  managedResetTests<IDirect3DVertexBuffer9>();managedResetTests<IDirect3DIndexBuffer9>();
  materialReadLeaseTests<IDirect3DVertexBuffer9>();materialReadLeaseTests<IDirect3DIndexBuffer9>();
  rangeRevisionTests<IDirect3DVertexBuffer9>();rangeRevisionTests<IDirect3DIndexBuffer9>();
+ sharedGeometryTests<IDirect3DVertexBuffer9>();sharedGeometryTests<IDirect3DIndexBuffer9>();
  {Device device;auto* raw=new Raw<IDirect3DIndexBuffer9>;raw->desc.Format=D3DFMT_INDEX32;raw->desc.Size=8192;IDirect3DIndexBuffer9* buffer=raw;wrap<IDirect3DIndexBuffer9,ForwardIDirect3DIndexBuffer9>(&buffer,&device,true);
   const auto before=rangeStats();
   NorthlightCaptureMetadata::Request queries[]={{raw,true,1024,1,true},{raw,true,4096,4}};NorthlightCaptureMetadata::Info result[2];captureMetadata(queries,result,2);assert(result[0].revision==result[1].revision&&result[0].revision);

@@ -1,4 +1,5 @@
 #pragma once
+#include "cpu_simd.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -40,11 +41,56 @@ inline bool equalFloatChunk(const float* a,const float* b)noexcept{
     return std::memcmp(a,b,16*16)==0;
 #endif
 }
+#ifdef NORTHLIGHT_X86_VARIANTS
+// VPTEST checks every bit, including NaN payloads and the sign of zero.
+// VTESTPS would only check the sign bits. Each block contains eight float4s.
+NORTHLIGHT_SIMD_INLINE("avx")
+bool equalEight(const float* a,const float* b)noexcept{
+    const auto x0=_mm256_xor_ps(_mm256_loadu_ps(a),_mm256_loadu_ps(b));
+    const auto x1=_mm256_xor_ps(_mm256_loadu_ps(a+8),_mm256_loadu_ps(b+8));
+    const auto x2=_mm256_xor_ps(_mm256_loadu_ps(a+16),_mm256_loadu_ps(b+16));
+    const auto x3=_mm256_xor_ps(_mm256_loadu_ps(a+24),_mm256_loadu_ps(b+24));
+    const auto bits=_mm256_castps_si256(_mm256_or_ps(_mm256_or_ps(x0,x1),_mm256_or_ps(x2,x3)));
+    return _mm256_testz_si256(bits,bits)!=0;
+}
+#elif defined(NORTHLIGHT_ARM_NEON)
+inline bool equalEight(const float* a,const float* b)noexcept{
+    auto diff=vdupq_n_u32(0);
+    for(unsigned i=0;i<32;i+=4)
+        diff=vorrq_u32(diff,veorq_u32(vreinterpretq_u32_f32(vld1q_f32(a+i)),vreinterpretq_u32_f32(vld1q_f32(b+i))));
+    return vmaxvq_u32(diff)==0;
+}
+#endif
+#if defined(NORTHLIGHT_X86_VARIANTS) || defined(NORTHLIGHT_ARM_NEON)
+#ifdef NORTHLIGHT_X86_VARIANTS
+NORTHLIGHT_SIMD_KERNEL("avx")
+#endif
+inline DirtySpan wideFloatSpan(const float* a,const float* b,unsigned count)noexcept{
+    unsigned first=0,last=count;
+    while(last-first>=8&&equalEight(a+4*first,b+4*first))first+=8;
+    while(first<last&&equalRegister<16>(a+4*first,b+4*first))++first;
+    if(first==last)return {};
+    while(last-first>=8&&equalEight(a+4*(last-8),b+4*(last-8)))last-=8;
+    while(last>first&&equalRegister<16>(a+4*(last-1),b+4*(last-1)))--last;
+    return {first,last-first};
+}
+#endif
 // Both float4 spans are already captured and valid. Chunk the long equal
 // palette tails, while differing end registers avoid an unnecessary bulk scan.
-__attribute__((always_inline)) inline DirtySpan knownFloatSpan(const float* a,const float* b,unsigned count)noexcept{
+#ifdef _MSC_VER
+__forceinline
+#else
+__attribute__((always_inline)) inline
+#endif
+DirtySpan knownFloatSpan(const float* a,const float* b,unsigned count)noexcept{
     if(!count)return {};
     const bool head=equalRegister<16>(a,b),tail=equalRegister<16>(a+(count-1)*4,b+(count-1)*4);
+    if(!head&&!tail)return {0,count};
+#ifdef NORTHLIGHT_X86_VARIANTS
+    if(count>=32&&NorthlightSimd::use(NorthlightSimd::Level::Avx))return wideFloatSpan(a,b,count);
+#elif defined(NORTHLIGHT_ARM_NEON)
+    if(count>=32&&NorthlightSimd::use(NorthlightSimd::Level::Neon))return wideFloatSpan(a,b,count);
+#endif
     if(head&&tail&&!std::memcmp(a,b,size_t(count)*16))return {};
     unsigned first=0,last=count;constexpr unsigned Chunk=16;
     if(head){

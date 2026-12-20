@@ -275,6 +275,32 @@ come from the player's own `GameObjectDisplayInfo.dbc`.
 
 Background and in-game results: [sign static shadows](plans/sign-static-shadows-20261214.md).
 
+## Windows x86 client engine modes
+
+The 3.3.5a proxy reads `EngineMode` from the `[Renderer]` section of
+`northlight-renderer.ini` before the backend starts. In the overlay, go to
+**Renderer & HDR > Renderer > Client engine optimizations**. Save and restart the
+client. The setting is specific to the 32-bit proxy.
+
+| Value | Behavior on the next launch |
+| --- | --- |
+| `off` | Skip 12340 engine patches, native distance and shadow overrides, and automatic CPU placement. The D3D9 proxy, rendering effects and command stream remain available. |
+| `standard` | Use the existing engine optimizations. This is the default when the key is absent. |
+| `accelerated` | Compare shader constants with SSE2 and expand eligible animated particle billboards on system D3D9 and DXVK. The packaged DXVK stream can also reuse compatible opaque model state, index material shaders and prefer a shared large L3 cache on supported dual-chiplet CPUs. |
+
+Unknown values select `off`. The loader logs `ENGINE mode=` and, when
+requested, `ENGINE math constants=`. The optimized routine validates the
+entire client method. Unsupported code retains the original method. No
+client executable is edited on disk. Off does not unload Northlight or
+certify compatibility with a server's add-on policy.
+
+For a matched test use `scripts/benchmark_gameplay.py` with
+`--case x86-dxvk` or `--case x86-native`, `--scene crowd512`,
+`--effects 1 --present-intervals` and `--engine-mode` set to each value.
+Keep the graphics, roster, backend DLL and camera fixed. Compare the
+unmodified client separately with `--case stock-x86` and the same DXVK
+backend, or omit `--backend` for system D3D9.
+
 ## Experimental Windows x64 D3D9 proxy
 
 ```powershell

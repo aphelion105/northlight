@@ -2411,6 +2411,11 @@ public:
         terrainBoundsCache.enableBoundsReuse();
         liveTerrainGPU.useNativeManaged();
         liveTerrainIndices.useNativeDiscard();
+        configureBoundedWorldUploads();
+    }
+    void configureBoundedWorldUploads(){
+        // Immutable shadow pages can use static DEFAULT buffers on both
+        // paths. Keep terrain lock flags and managed uploads backend specific.
         gpuScene->meshPages.useStaticDefaultPages();
         retainSceneTargets=true;
     }
@@ -2656,6 +2661,9 @@ public:
         if(!cached&&FAILED(d->GetVertexShaderConstantF(2,readProjection,4))){++equipmentCapture.domainRejected;return;}
         for(unsigned i=0;i<16;++i)if(!std::isfinite(q[i])){++equipmentCapture.domainRejected;return;}
         if(std::fabs(q[0]-projection[0])>.005f||std::fabs(q[5]-projection[1])>.005f||std::fabs(q[14]-projection[2])>.005f||std::fabs(q[15])>.001f){++equipmentCapture.domainRejected;return;}
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(cached&&mirror->m2Receiver)mirror->m2Receiver->camera(*mirror,q,projection);
+#endif
         const float* bank=cached?mirror->vsFloat[17]:readBank;
         if((!cached&&FAILED(d->GetVertexShaderConstantF(17,readBank,11)))||!equipmentLights.admit(bank,it->second,actor))return;
         const auto now=visualTime();
@@ -2880,8 +2888,13 @@ public:
         if(!mainDepth||(cached?mirror->depth!=mainDepth:FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=mainDepth))return submit();
         float projectionBank[16],lightBank[44];const float* q=cached?mirror->vsFloat[terrainReceiver?4:2]:projectionBank;
         if(!cached&&FAILED(d->GetVertexShaderConstantF(terrainReceiver?4:2,projectionBank,4)))return submit();
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(terrainReceiver||!cached||!mirror->m2Receiver||!mirror->m2Receiver->sameCamera(*mirror,q,projection))
+#endif
+        {
         for(unsigned i=0;i<16;++i)if(!std::isfinite(q[i]))return submit();
         if(std::fabs(q[0]-projection[0])>.005f||std::fabs(q[5]-projection[1])>.005f||std::fabs(q[terrainReceiver?11:14]-projection[2])>.005f||std::fabs(q[15])>.001f)return submit();
+        }
         float terrainOriginal[36],terrainOwned[36],terrainView[16];
         const float* bank=cached&&!terrainReceiver?mirror->vsFloat[17]:lightBank;
         if(terrainReceiver){
@@ -4047,7 +4060,12 @@ public:
         // 0.3.215 (task 47): a faded actor (stealth, ghosts) draws a depth-only pre-pass (no RGB) before its blended colour pass.
         // It looks opaque, so reject it here, before the admission, the budget and the near reserve (its weapons and parts too).
         const D3DRENDERSTATETYPE captureRasterKeys[]={D3DRS_COLORWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE};DWORD captureRaster[3];
-        const bool rasterKnown=captureRasterReader&&captureRasterReader(captureRasterContext,captureRasterKeys,3,captureRaster);
+        const bool rasterKnown=
+#ifdef NORTHLIGHT_M2_RECEIVER
+            (constantEpochSource.mirror&&constantEpochSource.mirror->m2Receiver&&
+             constantEpochSource.mirror->m2Receiver->shadow(*constantEpochSource.mirror,current,captureRaster))||
+#endif
+            (captureRasterReader&&captureRasterReader(captureRasterContext,captureRasterKeys,3,captureRaster));
         auto readRaster=[&](unsigned slot,DWORD& value){if(rasterKnown){value=captureRaster[slot];return true;}return SUCCEEDED(d->GetRenderState(captureRasterKeys[slot],&value));};
         fate.reason=NorthlightShadowFate::Fade;
         {DWORD colorWrite=15;if(readRaster(0,colorWrite)&&(colorWrite&7)==0){if(sample&&priority)++skinnedFadeRejected;if(sample&&!priority)++otherFadeRejected;return;}}

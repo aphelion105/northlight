@@ -13,6 +13,7 @@ struct CheckedGateMutex {
 };
 #define NORTHLIGHT_GATE_MUTEX CheckedGateMutex
 #define NORTHLIGHT_DEVICE_MIRROR_TEST_API
+#define NORTHLIGHT_TEST_M2_BATCH
 #include "device_mirror.h"
 #include "native_local_light_probe.h"
 #include "mirror_audit_schedule.h"
@@ -67,7 +68,7 @@ struct Backend final:IDirect3DDevice9 {
  void(*onBeforeReset)(void*)=nullptr;void(*onReset)(void*)=nullptr;
  bool retainNullTarget=false,preserveEmptyTargetOutput=false;HRESULT emptyTargetResult=D3DERR_NOTFOUND;
  void callback(void(*&f)(void*)){if(f){auto call=f;f=nullptr;call(callbackContext);}}
- unsigned refs=1;State state,pending;bool recording=false,failNext=false,failGet=false,failApply=false,constantGetSupported=true;
+ unsigned refs=1;State state,pending;bool recording=false,failUnbind=false,failNext=false,failGet=false,failApply=false,constantGetSupported=true;
  std::array<bool,256> rsMask{},fMask{};std::atomic<unsigned> entered{0};unsigned calls=0,gets=0,sets=0,applies=0,captures=0;size_t floatReadRegisters=0;
  struct Guard {Backend& d;explicit Guard(Backend& b):d(b){assert(d.entered.fetch_add(1)==0);++d.calls;}~Guard(){assert(d.entered.fetch_sub(1)==1);}};
  ULONG AddRef()override{return ++refs;}ULONG Release()override{assert(refs>1);return --refs;}
@@ -95,7 +96,9 @@ struct Backend final:IDirect3DDevice9 {
  HRESULT GetStreamSource(UINT n,IDirect3DVertexBuffer9** p,UINT* off,UINT* stride)override{GG;if(n>=16||!p||!off||!stride)return D3DERR_INVALIDCALL;*off=state.offset[n];*stride=state.stride[n];return give(state.vb[n].p,p);}
  HRESULT SetStreamSourceFreq(UINT n,UINT f)override{SG;if(n>=16)return D3DERR_INVALIDCALL;edit().freq[n]=f?f:1;return result();}
  HRESULT GetStreamSourceFreq(UINT n,UINT* f)override{GG;if(n>=16||!f)return D3DERR_INVALIDCALL;*f=state.freq[n];return D3D_OK;}
- HRESULT SetTexture(DWORD n,IDirect3DBaseTexture9* p)override{SG;if(n>=16)return D3DERR_INVALIDCALL;edit().textures[n]=p;return result();}
+ HRESULT SetTexture(DWORD n,IDirect3DBaseTexture9* p)override{SG;if(n>=16)return D3DERR_INVALIDCALL;
+  if(failUnbind&&n==14&&!p){failUnbind=false;return D3DERR_INVALIDCALL;}
+  edit().textures[n]=p;return result();}
  HRESULT GetTexture(DWORD n,IDirect3DBaseTexture9** p)override{GG;if(n>=16)return D3DERR_INVALIDCALL;return give(state.textures[n].p,p);}
  HRESULT SetRenderState(D3DRENDERSTATETYPE s,DWORD v)override{HRESULT hr;{SG;if(s>=256)return D3DERR_INVALIDCALL;edit().rs[s]=s==D3DRS_ALPHABLENDENABLE?DWORD(v!=0):v;if(recording)rsMask[s]=true;hr=result();}if(onRenderState){auto callback=onRenderState;onRenderState=nullptr;callback(callbackContext);}return hr;}
  HRESULT GetRenderState(D3DRENDERSTATETYPE s,DWORD* v)override{GG;if(s>=256||!v)return D3DERR_INVALIDCALL;*v=state.rs[s];return D3D_OK;}
@@ -1450,8 +1453,180 @@ static void normalPairBoundaries(){
  v->Release();p->Release();vs->Release();ps->Release();
  std::puts("PASS normal pair reuse, logical getters, shader mismatch, draw, raw, audit, retry and release");
 }
+static void modelBatchBoundaries(){
+ Backend b;DeviceMirror m;MirrorDevice game(&b,&m);ExtensionDevice ext(&b,&m);
+ assert(m.gate.setExclusive(true));MirrorGuard guard(m.gate);
+ auto* v=new Object<IDirect3DVertexShader9>();auto* p=new Object<IDirect3DPixelShader9>();
+ auto* vs=new Object<IDirect3DVertexShader9>();auto* ps=new Object<IDirect3DPixelShader9>();
+ auto* n=new Object<IDirect3DSurface9>();auto* t=new Object<IDirect3DSurface9>();
+ auto* a=new Object<IDirect3DBaseTexture9>();auto* c=new Object<IDirect3DBaseTexture9>();
+ MaterialRunState::Bindings state;state.base=40;state.material.fill(2);state.original.fill(1);
+ for(unsigned i=0;i<8;++i)state.keys[i]=D3DSAMPLERSTATETYPE(i+1);
+ state.mask=1;state.newSampler[0]=2;state.oldSampler[0]=1;
+ auto begin=[&]{
+  assert(SUCCEEDED(ext.SetRenderTarget(3,t))&&SUCCEEDED(ext.SetRenderTarget(1,n)));
+  assert(SUCCEEDED(ext.SetVertexShader(vs))&&SUCCEEDED(ext.SetPixelShader(ps)));
+  IDirect3DVertexShader9* x=nullptr;IDirect3DPixelShader9* y=nullptr;
+  assert(SUCCEEDED(ext.GetVertexShader(&x))&&x==vs);x->Release();
+  assert(SUCCEEDED(ext.GetPixelShader(&y))&&y==ps);y->Release();
+  float values[36]={};
+  assert(SUCCEEDED(ext.SetPixelShaderConstantF(40,state.material.data(),9)));
+  assert(SUCCEEDED(ext.GetPixelShaderConstantF(40,values,9)));
+  for(unsigned i=0;i<8;++i)assert(SUCCEEDED(ext.SetSamplerState(14,state.keys[i],state.newSampler[i])));
+  assert(SUCCEEDED(ext.SetTexture(14,a)));
+  assert(SUCCEEDED(ext.releaseAuxiliaryTarget(1,n,true)));
+  assert(ext.transitionNormalPair(true,v,p,vs,ps));
+  assert(ext.parkModelBatch(state,a));
+  assert(SUCCEEDED(ext.releaseAuxiliaryTarget(3,t,false)));
+ };
+ using Result=ExtensionDevice::ModelBatch;
+ auto next=[&](IDirect3DBaseTexture9* tex,const MaterialRunState::Bindings& packet){
+  return ext.continueModelBatch(v,p,vs,ps,n,t,tex,packet);
+ };
+ auto logical=[&]{
+  IDirect3DBaseTexture9* texture=a;
+  assert(SUCCEEDED(game.GetTexture(14,&texture))&&!texture);
+  DWORD value=0;float data[36]={};
+  assert(SUCCEEDED(game.GetSamplerState(14,state.keys[0],&value))&&value==1);
+  assert(SUCCEEDED(game.GetPixelShaderConstantF(40,data,9))&&!std::memcmp(data,state.original.data(),144));
+ };
+ auto finish=[&]{
+  assert(m.finishDeferredTargets()&&!m.materialRun.batchNormal&&!m.materialRun.backend);
+  assert(!b.state.targets[1].p&&!b.state.targets[3].p&&b.state.vs.p==v&&b.state.ps.p==p);
+ };
+ // A held packet must match the logical state, including sampler slots
+ // the material did not override. Pose writes do not affect that proof.
+ auto* color=new Object<IDirect3DSurface9>();auto* depth=new Object<IDirect3DSurface9>();
+ assert(SUCCEEDED(game.SetRenderTarget(0,color))&&SUCCEEDED(game.SetDepthStencilSurface(depth)));
+ IDirect3DSurface9* surface=nullptr;
+ assert(SUCCEEDED(game.GetRenderTarget(0,&surface))&&surface==color);surface->Release();
+ assert(SUCCEEDED(game.GetDepthStencilSurface(&surface))&&surface==depth);surface->Release();
+ D3DVIEWPORT9 vp{};
+ assert(SUCCEEDED(game.GetViewport(&vp)));
+ auto raster=[&](D3DRENDERSTATETYPE key,DWORD value){
+  DWORD read=0;
+  assert(SUCCEEDED(game.SetRenderState(key,value))&&SUCCEEDED(game.GetRenderState(key,&read))&&read==value);
+ };
+ raster(D3DRS_ZENABLE,D3DZB_TRUE);raster(D3DRS_ZWRITEENABLE,TRUE);raster(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
+ raster(D3DRS_COLORWRITEENABLE3,15);raster(D3DRS_ALPHABLENDENABLE,0);raster(D3DRS_ALPHATESTENABLE,0);
+ raster(D3DRS_FOGENABLE,0);raster(D3DRS_SRGBWRITEENABLE,0);raster(D3DRS_SCISSORTESTENABLE,0);
+ raster(D3DRS_STENCILENABLE,TRUE);raster(D3DRS_STENCILFUNC,D3DCMP_ALWAYS);raster(D3DRS_TWOSIDEDSTENCILMODE,0);
+ begin();
+ for(auto key:state.keys){DWORD val;assert(SUCCEEDED(game.GetSamplerState(14,key,&val)));}
+ auto held=[&]{return ext.heldModelState(color,depth,vp,D3DCMP_LESSEQUAL,false,state.material.data());};
+ assert(held()&&next(a,m.materialRun.values)==Result::Ready);
+ float bone[4]={1,2,3,4};
+ assert(SUCCEEDED(game.SetVertexShaderConstantF(31,bone,1))&&held());
+ ++vp.Width;assert(!held());--vp.Width;
+ assert(!ext.heldModelState(depth,color,vp,D3DCMP_LESSEQUAL,false,state.material.data()));
+ state.material[35]=0;assert(!held());state.material[35]=2;
+ raster(D3DRS_STENCILFUNC,D3DCMP_LESSEQUAL);assert(!held());raster(D3DRS_STENCILFUNC,D3DCMP_ALWAYS);
+ raster(D3DRS_ALPHATESTENABLE,TRUE);assert(!held());raster(D3DRS_ALPHATESTENABLE,FALSE);
+ assert(held());
+ assert(SUCCEEDED(game.SetSamplerState(14,state.keys[7],3)));
+ DWORD sample=0;assert(SUCCEEDED(game.GetSamplerState(14,state.keys[7],&sample))&&sample==3);
+ assert(m.materialRun.backend&&!held());
+ finish();assert(!held());
+ assert(SUCCEEDED(game.SetDepthStencilSurface(nullptr))&&SUCCEEDED(game.SetRenderTarget(0,nullptr)));
+ color->Release();depth->Release();
+ // Pending geometry must be issued before the backend loses ANY part
+ // of its material. Stencil and lifted actor rows may change independently.
+ struct Pending {
+  Backend* device;
+  IDirect3DBaseTexture9* expected;
+  unsigned issued=0;
+  static void issue(void* ptr,const char*,unsigned){
+   auto& self=*static_cast<Pending*>(ptr);
+   auto& state=self.device->state;
+   assert(state.textures[14].p==self.expected&&state.pf[40][0]==2);
+   assert(state.targets[1].p&&state.targets[3].p);
+   ++self.issued;
+  }
+  static bool accepts(void*,UINT first,const float*,UINT count){return first==31&&count==1;}
+ } work{&b,a};
+ auto arm=[&]{ext.armModelInstances(&work,Pending::issue,Pending::accepts);};
+ begin();arm();
+ float pose[4]={2,3,4,5};
+ assert(SUCCEEDED(ext.SetVertexShaderConstantF(31,pose,1)));
+ assert(SUCCEEDED(ext.SetRenderState(D3DRS_STENCILREF,3)));
+ assert(next(a,state)==Result::Ready&&work.issued==0);
+ assert(next(c,state)==Result::Ready&&work.issued==1&&b.state.textures[14].p==c);
+ work.expected=c;arm();
+ assert(SUCCEEDED(ext.SetVertexShaderConstantF(2,pose,1))&&work.issued==2);
+ arm();assert(SUCCEEDED(ext.SetTexture(1,a))&&work.issued==3);
+ arm();assert(ext.endModelBatch()&&work.issued==4);
+ assert(!b.state.textures[14].p&&!m.drainInstances);finish();
+ work.expected=a;begin();arm();finish();assert(work.issued==5&&!m.drainInstances);
+ begin();arm();{ExtensionDevice::RawScope raw(ext);assert(work.issued==6&&!m.drainInstances);}
+ finish();assert(SUCCEEDED(ext.SetTexture(1,nullptr)));
+ begin();logical();assert(ext.verifyModelBatch(state,a));
+ const auto writes=b.sets;
+ for(int k=0;k<8;++k){
+  assert(next(a,state)==Result::Ready);
+  assert(SUCCEEDED(ext.retainedNormalDraw(D3DPT_TRIANGLELIST,k,1,16,5,4))&&b.drawBase==k);
+  logical();
+ }
+ // The mock counts the eight physical draws as setters too.
+ assert(b.sets==writes+8&&m.materialRun.length==9);
+ assert(next(c,state)==Result::Ready&&b.sets==writes+9&&ext.verifyModelBatch(state,c));logical();
+ auto changed=state;changed.material[35]=3;assert(next(a,changed)==Result::Miss);
+ changed=state;changed.oldSampler[0]=0;assert(next(a,changed)==Result::Miss);
+ changed=state;changed.newSampler[7]=7;assert(next(a,changed)==Result::Miss);
+ assert(ext.continueModelBatch(v,p,vs,p,n,t,c,state)==Result::Miss);
+ assert(ext.continueModelBatch(v,p,vs,ps,t,n,c,state)==Result::Miss);
+ assert(!ext.verifyModelBatch(state,a)&&ext.verifyModelBatch(state,c));
+ assert(SUCCEEDED(game.DrawPrimitive(0,0,1)));finish();
+ assert(!b.state.textures[14].p&&b.state.pf[40][0]==1&&b.state.sampler[14][state.keys[0]]==1);
+ begin();assert(SUCCEEDED(game.SetTexture(14,c))&&!m.materialRun.backend&&b.state.textures[14].p==c);finish();
+ assert(SUCCEEDED(game.SetTexture(14,nullptr)));
+ begin();float changedRow[4]={3,4,5,6};
+ assert(SUCCEEDED(game.SetPixelShaderConstantF(48,changedRow,1))&&!m.materialRun.backend);
+ assert(!b.state.textures[14].p&&b.state.pf[48][0]==3);finish();
+ begin();assert(SUCCEEDED(game.SetSamplerState(14,state.keys[0],5))&&!m.materialRun.backend);
+ assert(!b.state.textures[14].p&&b.state.sampler[14][state.keys[0]]==5);finish();
+ // Unrelated changes must remain visible through a batch and its drain.
+ begin();assert(SUCCEEDED(game.SetTexture(0,c)));
+ assert(SUCCEEDED(game.SetPixelShaderConstantF(49,changedRow,1)));
+ assert(next(a,state)==Result::Ready);
+ {ExtensionDevice::RawScope raw(ext);
+  assert(!b.state.textures[14].p&&b.state.textures[0].p==c);
+  assert(b.state.pf[48][0]==1&&b.state.pf[49][0]==3);
+  assert(!m.materialRun.backend&&!m.normalPair.backend&&!m.deferredTargetMask);
+ }
+ finish();assert(SUCCEEDED(game.SetTexture(0,nullptr)));
+ // Reading an unproven slot must restore it before asking the backend.
+ begin();m.textureKnown[14]=false;logical();assert(!m.materialRun.backend&&!b.state.textures[14].p);finish();
+ begin();b.failNext=true;assert(next(c,state)==Result::Failed);finish();assert(!b.state.textures[14].p);
+ begin();b.failNext=true;assert(FAILED(ext.retainedNormalDraw(D3DPT_TRIANGLELIST,0,1,16,5,4)));
+ assert(!b.state.textures[14].p);finish();
+ // Preserve the pending restore across a failed unbind. A later barrier
+ // retries it and the invalidated run cannot be reused.
+ begin();b.failUnbind=true;
+ assert(FAILED(game.SetTexture(14,c))&&b.state.textures[14].p==a);
+ assert(m.materialRun.disabled&&m.materialRun.batchNormal==a&&next(a,state)==Result::Miss);
+ finish();assert(!b.state.textures[14].p);
+ assert(SUCCEEDED(game.SetVertexShader(nullptr))&&SUCCEEDED(game.SetPixelShader(nullptr)));
+ v->Release();p->Release();vs->Release();ps->Release();a->Release();c->Release();n->Release();t->Release();
+ std::puts("PASS ordered opaque model batches, texture changes, visible state, boundaries and failures");
+}
 static void materialRunBoundaries(){
- normalPairBoundaries();
+ using Policy=MaterialRunState;
+ using Mode=Policy::Mode;
+ assert(Policy::select(false,true,false,"2")==Mode::Off);
+ assert(Policy::select(true,false,false,"2")==Mode::Off);
+ assert(Policy::select(true,false,true,nullptr)==Mode::Off);
+ assert(Policy::select(true,false,true,"1")==Mode::Bank);
+ assert(Policy::select(true,false,true,"2")==Mode::Deltas);
+ assert(Policy::select(true,true,false,"0")==Mode::Off);
+ assert(Policy::select(true,true,false,nullptr)==Mode::Off);
+ assert(Policy::select(true,true,false,"dense")==Mode::Dense);
+ assert(Policy::select(false,true,false,"dense")==Mode::Off);
+ assert(Policy::select(true,false,true,"dense")==Mode::Off);
+ assert(Policy::select(true,false,true,"rotate")==Mode::Off);
+ assert(!Policy::enabled(Mode::Dense,1023,99)&&Policy::enabled(Mode::Dense,1024,99));
+ assert(Policy::select(true,true,false,"rotate")==Mode::Rotate);
+ for(unsigned f=0;f<96;++f)assert(Policy::enabled(Mode::Rotate,10000,f)==(f%32>=16));
+ normalPairBoundaries();modelBatchBoundaries();
  Backend b;DeviceMirror m;MirrorDevice game(&b,&m);ExtensionDevice ext(&b,&m);
  assert(m.gate.setExclusive(true));MirrorGuard guard(m.gate);
  MaterialRunState::Bindings v;v.base=40;v.mask=1;v.keys[0]=D3DSAMP_ADDRESSU;

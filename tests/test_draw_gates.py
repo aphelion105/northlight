@@ -221,6 +221,7 @@ checks['CPU profile logs drawHooks and frameDrawGates']='drawHooks=%.3fms frameD
 HARNESS=r'''
 #include "extension_guard.h"
 #include "draw_gates.h"
+#include "shader_lookup_table.h"
 #include "world_draw_domain.h"
 #include "native_shadow_observation.h"
 #include "native_local_light_probe.h"
@@ -340,7 +341,8 @@ struct MockBlobs{Env* env=nullptr;MockExt* ext=nullptr;bool faintMode=false;unsi
     IDirect3DTexture9* faintTexture(){return env->bit("faint texture",8)?nullptr:&faint;}};
 namespace NorthlightSpellLayer{struct DrawArgs{template<class... A> static DrawArgs primitive(A...){return {};}template<class... A> static DrawArgs indexed(A...){return {};}template<class... A> static DrawArgs primitiveUP(A...){return {};}template<class... A> static DrawArgs indexedUP(A...){return {};}};} /* task 34: the spell layer is off in this model (spellOn=false): the draw hook's one bool test */
 struct Gate{int drawTid=7;void noteFirst(int){}};
-struct MirrorStateMock{Gate gate;IDirect3DVertexShader9* vertexShader=nullptr;std::uint64_t forwarded=0;bool textureKnown[1]={};void* textures[1]={};bool viewportKnown=false;struct{float MinZ=0,MaxZ=1;}viewport;};
+struct NorthlightEarlyCrowdProbe {};
+struct MirrorStateMock{Gate gate;bool pixelShaderKnown=false;IDirect3DPixelShader9* pixelShader=nullptr;IDirect3DVertexShader9* vertexShader=nullptr;std::uint64_t forwarded=0;bool textureKnown[1]={};void* textures[1]={};bool viewportKnown=false;struct{float MinZ=0,MaxZ=1;}viewport;};
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model,Terrain};}
 #include "backend_policy.h"
 struct MoreLightsMock {bool restoreFailed=false;unsigned draws=0;NorthlightNativeMoreLightShader::Kind kind(IDirect3DVertexShader9*)const{return NorthlightNativeMoreLightShader::Kind::Model;}
@@ -384,7 +386,8 @@ struct Base{
     Trace trace;Env env;MockExt extObj;MockWorld worldObj;MockSky skyObj;MockBlobs blobsObj;
     MockExt* ext=&extObj;MockWorld* world=&worldObj;MockSky* celestialDiscs=nullptr;MockBlobs* shadowBlobs=nullptr;
     MirrorStateMock mirrorState;
-    std::unique_ptr<BumpMock> autoBump;struct{bool capsHalved()const{return false;}}memoryGuard;
+    void checkCameraDepthOrder(){} // This fixture never starts occlusion queries.
+    std::unique_ptr<BumpMock> autoBump;struct{bool capsHalved()const{return false;}bool surfacesSuspended()const{return false;}}memoryGuard;
     struct{unsigned ends=0;void endBatch(){++ends;}const void* nativePixel()const{return nullptr;}}effectCoverage;
     struct Hybrid {bool ordinary=false,direct=false,resident=false,plain=false,prechecked=false;} hybrid;
     template<class Draw> bool resumeActorStencil(Draw,HRESULT&){return false;}
