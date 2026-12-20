@@ -526,6 +526,19 @@ static void masks(){
     CHECK(nlvk::effectSurface(DrawClass::FixedFunction,opaque,true));
     CHECK(nlvk::effectSurface(DrawClass::Particle,text,true));
     CHECK(!nlvk::effectSurface(DrawClass::Particle,text,false));
+    // The client's unlisted M2 programs (fragment hashes from the layer's `unmatched:` log lines) cannot be folded, so a cobweb
+    // that alpha blends over depth without writing it must not leave coverage that hides it from world fog. Other
+    // built-in programs, names, overlays and other blends keep their marks.
+    const uint64_t modelFragment=UINT64_C(0xccbaf1a7aaafd4e0);
+    CHECK(nlvk::unlistedModelProgram(modelFragment)&&nlvk::unlistedModelProgram(UINT64_C(0xadbf56eea6e0bccb)));
+    CHECK(nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,modelFragment,text,true,false,false));
+    CHECK(!nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,0,text,true,false,false));                       // another built-in program
+    CHECK(!nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,modelFragment,text,true,true,false));            // depth writes
+    CHECK(!nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,modelFragment,text,false,false,false));          // no depth test
+    CHECK(!nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,modelFragment,text,true,false,true));            // stencil
+    CHECK(!nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,modelFragment,make(b::SrcAlpha,b::One),true,false,false));
+    CHECK(nlvk::worldAlphaUnfolded(DrawClass::FixedFunction,modelFragment,make(b::DstColor,b::Zero),true,false,false));   // modulate: fog cannot fold either
+    CHECK(!nlvk::worldAlphaUnfolded(DrawClass::Particle,modelFragment,text,true,false,false));
     // World-name blend: the five D3D9 cases.
     // The stock world-name program, by the logged hashes of its vertex (3172 bytes) and fragment (7112 bytes) modules.
     CHECK(nlvk::stockNameProgram(UINT64_C(0xe120ca3e3ec4864a),UINT64_C(0xdc13e2c02ff42deb)));

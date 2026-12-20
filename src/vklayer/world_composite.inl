@@ -7,7 +7,7 @@
 // the world colour is then untouched.
 // `marks`: the receiver levels this frame's draws marked in the stencil (receiver_marks.inl). The main composite then skips them and
 // the unlit and room passes redraw them with WorldUnlitComposite/WorldPrelitComposite, as D3D9's room loop does (world_composite.h).
-bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const WorldLightingFrame& lighting,const HostTarget& scene,const ReceiverFrame& marks){
+bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const WorldLightingFrame& lighting,const HostTarget& scene,const ReceiverFrame& marks,const HostTarget* effect=nullptr){
     namespace slot=nlvk::worldlighting::composite;
     if(!lighting.light||!lighting.distance||!lighting.baseline||!lighting.prelit||!lighting.zero)return false;
     // AmbientOcclusion: AO in .a, pre-weighted bloom in .rgb; (0,0,0,1) is D3D9's neutral (world_effects_geometry.hlsl:36).
@@ -24,6 +24,9 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     std::fill_n(rows[30],4,0.f);                       // WaterInfo: the cleared WaterMask is never read
     std::fill_n(rows[34],4,0.f);                       // HorizonHaze off
     std::fill_n(rows[78],4,0.f);std::fill_n(rows[79],4,0.f);   // MaterialOcclusionInfo, EffectCoverageInfo
+    // Alpha effects (webs, smoke) are already in the scene copy, fog included. Without the effect mask the composite relights them
+    // as terrain and removes the fog they carry, and the fog pass then skips them because they are covered: they came out black.
+    if(effect)rows[79][0]=1.f;                         // EffectCoverageInfo.x: protect covered pixels (.y = 0: coverage in .r)
     rows[80][0]=1.f;rows[80][1]=lighting.local?0.f:1.f;rows[80][2]=0.f;rows[80][3]=0.f;   // CompositeWork: no fog buffer; local light when drawn
     std::fill_n(rows[81],4,0.f);
 
@@ -41,6 +44,7 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
     pass.textures[slot::Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[slot::Scene]={scene.view};
+    if(effect)pass.textures[slot::EffectCoverage]={effect->view};
     pass.textures[slot::CurrentDistance]={lighting.distance->view};
     pass.textures[slot::LightingBuffer]={lighting.light->view};
     pass.textures[slot::BaselineLighting]={lighting.baseline->view};

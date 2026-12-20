@@ -128,7 +128,7 @@ inline unsigned spellFogClassBit(DrawClass cls,unsigned blend){
     if(blend<2||blend>5||(!particle&&cls!=DrawClass::Model)||(cls==DrawClass::Model&&blend>3))return 0;
     return blend==3?1u:blend==2?2u:4u;
 }
-// SpellTrace: the layer logs `frames` world frames from the first one at or after frame `start` (300; the GPU fixture moves it;
+// SpellTrace: the layer logs `frames` world frames from the first one at or after frame `start` (1800; the GPU fixture moves it;
 // `first` remembers it, 0 until then).
 inline bool spellTraceActive(unsigned frames,uint64_t& first,uint64_t frame,uint64_t start=300){
     if(!frames||frame<start)return false;
@@ -238,6 +238,25 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
 // Only alpha and additive draws contribute a visible foreground on a clear mask.
 inline bool modelOverlay(const Blend& n){
     return (n.writeMask&7)==7&&foregroundBlend(n)!=NorthlightForeground::Blend::Other;
+}
+
+// The client's own M2 model programs that the manifest does not list, by the module hashes the layer logs for unlisted shaders
+// (`unmatched:<hash>/<size>`): fragment 12180 and 13124 bytes. Their opaque variants write depth; the blended ones draw
+// translucent world models such as cobwebs. The spell-fog rewriter does not know them, so it cannot fold fog into them.
+inline bool unlistedModelProgram(uint64_t fragment){
+    return fragment==UINT64_C(0xadbf56eea6e0bccb)||fragment==UINT64_C(0xccbaf1a7aaafd4e0);
+}
+
+// An unlisted model program that alpha blends or modulates over depth without writing it. An effect mark would hide it from world fog and
+// nothing else would fog it, so it leaves no mark and the world pass fogs its pixels. Additive blends keep theirs:
+// those marks already compose with fog.
+inline bool worldAlphaUnfolded(DrawClass cls,uint64_t fragment,const Blend& n,bool depthTest,bool depthWrite,bool stencil){
+    if(cls!=DrawClass::FixedFunction||!unlistedModelProgram(fragment)||!depthTest||depthWrite||stencil||(n.writeMask&7)!=7)return false;
+    const auto foreground=foregroundBlend(n);
+    const bool modulate=n.colorOp==blend::Add&&((n.srcColor==blend::DstColor&&n.dstColor==blend::Zero)||
+                                                (n.srcColor==blend::Zero&&n.dstColor==blend::SrcColor)||
+                                                (n.srcColor==blend::DstColor&&n.dstColor==blend::SrcColor));
+    return foreground==NorthlightForeground::Blend::Straight||foreground==NorthlightForeground::Blend::Premultiplied||modulate;
 }
 
 // A draw that writes neither colour nor depth (the client's occlusion query boxes) changes nothing the effect

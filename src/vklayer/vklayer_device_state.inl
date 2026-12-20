@@ -94,6 +94,15 @@ struct LiquidMaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;nlvk::LiquidSurface
 // Reusable readback for shot.request on this device.
 struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
                void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;bool rgba=false;};
+// shot.request also copies the world target between the layer's passes: the file written for each stage, and what it holds.
+struct ShotStage {const wchar_t* file;const char* what;};
+constexpr ShotStage ShotStages[]={{L"\\shot-pre.bmp","before any layer pass"},{L"\\shot-composite.bmp","after the lighting composite"},
+                                  {L"\\shot-aonight.bmp","after contact AO and night brightness"},{L"\\shot-worldfog.bmp","after world fog"},
+                                  {L"\\shot-fogs.bmp","after haze, regional fog, clouds and lamp fog"},
+                                    {L"\\shot-sky.bmp","after sky clouds"},{L"\\shot-veil.bmp","after solar veil"},
+                                    {L"\\shot-bloom.bmp","after contact bloom"},{L"\\shot-appear.bmp","after stock regional appearance"},
+                                    {L"\\shot-names.bmp","after name restore"}};
+constexpr unsigned ShotStageCount=sizeof ShotStages/sizeof *ShotStages;
 
 constexpr uint32_t HostTextures=16,RegsBinding=16,WeatherArtBinding=17;
 constexpr uint32_t StorageImageBinding=17;   // the compute layout's storage image (WeatherArtBinding is the graphics layout's)
