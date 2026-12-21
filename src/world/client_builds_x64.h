@@ -29,21 +29,42 @@ inline bool clientSha256(std::string& hex){
     for(const auto b:digest){hex+=digits[b>>4];hex+=digits[b&15];}
     return true;
 }
-// The entry for this client in northlight-client-builds.json beside the module holding this code, read once at start.
-// Null when the file is missing or does not list this build.
-inline const Build* currentBuild(){
-    static const Build* const build=[]()->const Build*{
+struct ClientBuildSelection {
+    Build build;
+    std::string sha;
+    const char* failure=nullptr;
+};
+
+// Read the manifest beside the module holding this code once per process.
+inline const ClientBuildSelection& clientBuildSelection(){
+    static const auto selection=[]{
+        ClientBuildSelection result;
+        if(!clientSha256(result.sha)){
+            result.failure="executable SHA-256 unavailable";
+            return result;
+        }
         HMODULE self=nullptr;wchar_t path[MAX_PATH*2]={};
-        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               reinterpret_cast<LPCWSTR>(&clientSha256),&self))return nullptr;
-        const DWORD n=GetModuleFileNameW(self,path,MAX_PATH*2);
-        if(!n||n>=MAX_PATH*2)return nullptr;
-        std::ifstream in(std::filesystem::path(path).parent_path()/"northlight-client-builds.json",std::ios::binary);if(!in)return nullptr;
+        const bool found=GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                           reinterpret_cast<LPCWSTR>(&clientSha256),&self);
+        const DWORD n=found?GetModuleFileNameW(self,path,MAX_PATH*2):0;
+        if(!n||n>=MAX_PATH*2){
+            result.failure="manifest location unavailable";
+            return result;
+        }
+        std::ifstream in(std::filesystem::path(path).parent_path()/"northlight-client-builds.json",std::ios::binary);
+        if(!in){
+            result.failure="manifest unreadable";
+            return result;
+        }
         const std::string text((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
-        static Build listed;
-        std::string sha;
-        return clientSha256(sha)&&findBuild(text,sha,listed)?&listed:nullptr;
+        if(!findBuild(text,result.sha,result.build))result.failure="no usable manifest entry";
+        return result;
     }();
-    return build;
+    return selection;
+}
+
+inline const Build* currentBuild(){
+    const auto& selection=clientBuildSelection();
+    return selection.failure?nullptr:&selection.build;
 }
 } // namespace NorthlightClientBuilds

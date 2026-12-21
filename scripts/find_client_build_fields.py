@@ -266,11 +266,27 @@ def need(proofs):
     return proofs
 
 
+def frame_getters(image):
+    """Yield the location, size and referenced globals of each serial getter."""
+    patterns = (
+        # cmp [open],0; mov rax,[serial]; jne return; inc rax; ret
+        (wild(b'\x80\x3d', None, b'\x00\x48\x8b\x05', None, b'\x75\x03\x48\xff\xc0\xc3'),
+         (2, 7), (10, 14)),
+        # mov rax,[serial]; cmp [open],0; lea rcx,[rax+1]; cmove rax,rcx; ret
+        (wild(b'\x48\x8b\x05', None, b'\x80\x3d', None, b'\x00\x48\x8d\x48\x01\x48\x0f\x44\xc1\xc3'),
+         (9, 14), (3, 7)),
+    )
+    for pattern, (open_disp, open_end), (serial_disp, serial_end) in patterns:
+        for match in re.finditer(pattern, image.text, re.S):
+            at = match.start()
+            yield (at, match.end() - at, target(image, at + open_disp, at + open_end),
+                   target(image, at + serial_disp, at + serial_end))
+
+
 def derive_frame(image, warnings):
     """The renderer frame's open flag and serial, from the serial getter and the code that publishes and uses them."""
     rva = image.text_rva
-    for at in sites(image, wild(b'\x80\x3d', None, b'\x00\x48\x8b\x05', None, b'\x75\x03\x48\xff\xc0\xc3')):
-        open_, serial = target(image, at + 2, at + 7), target(image, at + 10, at + 14)
+    for at, getter_size, open_, serial in frame_getters(image):
         used = [k for k in sites(image, wild(b'\x80\x3d', None, b'\x00\x74\x0c\x48\x3b\x0d', None, b'\x75\x03\xb0\x01\xc3\x32\xc0\xc3'))
                 if target(image, k + 2, k + 7) == open_ and target(image, k + 12, k + 16) == serial]
         increment = [k for k in sites(image, wild(b'\x48\xff\x05', None, b'\x48\x8b\xcb\x48\x83\xc4\x20\x5b\xe9', None))
@@ -282,7 +298,7 @@ def derive_frame(image, warnings):
         if len(begin) != 1:
             continue
         return {'open': f'{open_:#x}', 'serial': f'{serial:#x}', 'proofs': need([
-            proof(image, rva + at, 20, 'frame serial getter', warnings, True),
+            proof(image, rva + at, getter_size, 'frame serial getter', warnings, True),
             proof(image, rva + used[0], 24, 'used this frame', warnings, True),
             proof(image, rva + increment[0], 20, 'frame increment', warnings, True),
             proof(image, rva + begin[0], 30, 'begin command buffers', warnings, True),

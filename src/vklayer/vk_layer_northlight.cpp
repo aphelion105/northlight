@@ -244,6 +244,26 @@ void logf(const char* format,...){
     logRaw(line);
 }
 
+void logClientBuild(){
+    using namespace NorthlightX64World;
+    const auto& selection=NorthlightClientBuilds::clientBuildSelection();
+    if(selection.failure){
+        logf("CLIENT BUILD manifest=northlight-client-builds.json sha256=%s entry=none (%s)",
+             selection.sha.empty()?"unavailable":selection.sha.c_str(),selection.failure);
+        return;
+    }
+    const auto& image=verifiedImage();
+    auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
+    const auto passed=[&](const auto& proofs){return countStockCodeProofs(get,image.world.base,image.text,proofs);};
+    const auto& build=selection.build;
+    logf("CLIENT BUILD manifest=northlight-client-builds.json sha256=%s entry=loaded image=%s proofs (passed/total): shadow=%zu/%zu frame=%zu/%zu precipitation=%zu/%zu sky=%zu/%zu",
+         selection.sha.c_str(),image.world.base?"resolved":"unavailable",
+         passed(build.shadow.proofs),build.shadow.proofs.size(),
+         passed(build.frame.proofs),build.frame.proofs.size(),
+         passed(build.precipitation.proofs),build.precipitation.proofs.size(),
+         passed(build.sky.proofs),build.sky.proofs.size());
+}
+
 std::string fmt(const char* format,...){
     char line[1024];
     va_list args;va_start(args,format);
@@ -5683,6 +5703,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         wchar_t exe[MAX_PATH*2]={};
         GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
         logf("LAYER VK_LAYER_NORTHLIGHT loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,ver,captureAt,markerMode);
+        logClientBuild();
     });
     return VK_SUCCESS;
 }

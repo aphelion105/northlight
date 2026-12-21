@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <iterator>
 
 #include "client_builds.h"
@@ -7,19 +8,30 @@
 
 namespace NorthlightX64World {
 
+template<class Reader>
+bool stockCodeProofMatches(Reader& get, uintptr_t base, ImageRange text, const NorthlightClientBuilds::Proof& proof) {
+    unsigned char bytes[80];
+    if (!base || text.rva > UINTPTR_MAX - base || text.size > UINTPTR_MAX - base - text.rva ||
+        proof.size > sizeof bytes || !text.contains(proof.rva, proof.size) ||
+        !get(base + proof.rva, bytes, proof.size)) return false;
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (unsigned i = 0; i < proof.size; ++i) hash = (hash ^ bytes[i]) * UINT64_C(1099511628211);
+    return hash == proof.hash;
+}
+
 template<class Reader, class Proofs>
 bool verifyStockCode(Reader& get, uintptr_t base, ImageRange text, const Proofs& proofs) {
-    if (!base || text.rva > UINTPTR_MAX - base || text.size > UINTPTR_MAX - base - text.rva ||
-        std::begin(proofs) == std::end(proofs)) return false;
-    for (const auto& proof : proofs) {
-        unsigned char bytes[80];
-        if (proof.size > sizeof bytes || !text.contains(proof.rva, proof.size) ||
-            !get(base + proof.rva, bytes, proof.size)) return false;
-        uint64_t hash = UINT64_C(14695981039346656037);
-        for (unsigned i = 0; i < proof.size; ++i) hash = (hash ^ bytes[i]) * UINT64_C(1099511628211);
-        if (hash != proof.hash) return false;
-    }
-    return true;
+    return std::begin(proofs) != std::end(proofs) &&
+        std::all_of(std::begin(proofs), std::end(proofs), [&](const auto& proof) {
+            return stockCodeProofMatches(get, base, text, proof);
+        });
+}
+
+template<class Reader>
+size_t countStockCodeProofs(Reader& get, uintptr_t base, ImageRange text, const NorthlightClientBuilds::Proofs& proofs) {
+    return std::count_if(proofs.begin(), proofs.end(), [&](const auto& proof) {
+        return stockCodeProofMatches(get, base, text, proof);
+    });
 }
 
 struct StockRendererFrame { uintptr_t base = 0, open = 0, serial = 0; };

@@ -615,7 +615,19 @@ static void testUnlistedSections(){
     CHECK(!verifyStockSkyClouds(anything,Base,text,data,image().layout,NorthlightClientBuilds::Sky{}));
     CHECK(!verifyStockPrecipitation(anything,Base,text,data,readOnly,image().layout,NorthlightClientBuilds::Build{}).frame.base);
 }
+static void testProofPassCounts(){
+    const auto readZero=[](uintptr_t,void* out,size_t n){std::memset(out,0,n);return true;};
+    const ImageRange text{0x1000,0x1000};
+    constexpr uint64_t zeroByteHash=UINT64_C(0xaf63bd4c8601b7df);
+    const NorthlightClientBuilds::Proofs mixed{
+        {0x1000,1,1}, {0x1001,1,zeroByteHash}, {0x2000,1,zeroByteHash}
+    };
+    CHECK(countStockCodeProofs(readZero,Base,text,mixed)==1);
+    CHECK(!verifyStockCode(readZero,Base,text,mixed));
+    CHECK(countStockCodeProofs(readZero,Base,text,NorthlightClientBuilds::Proofs{})==0);
+}
 int main(int argc,char** argv){
+    testProofPassCounts();
     testUnlistedSections();
     if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
     else if(argc==3&&!std::strcmp(argv[1],"--stock-frame"))CHECK(checkClient(argv[2],false,true));
