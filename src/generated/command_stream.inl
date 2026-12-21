@@ -21,6 +21,7 @@
 // The device class also provides bool redundant(tag,args...) (true: a repeated Set the game side does not record; see REDUNDANT).
 #include "m2_draw_section.h"
 #include "adt_draw_bounds.h"
+#include "shader_row_copy.h"
 #ifndef NORTHLIGHT_STREAM_DIRECT
 #define NORTHLIGHT_STREAM_DIRECT 1
 #endif
@@ -33,43 +34,44 @@ enum class Cmd : std::uint16_t {
     CreateVertexDeclaration, CreateVertexShader, CreatePixelShader, CreateQuery, CreateStateBlock, BeginStateBlock,
     EndStateBlock, CreateAdditionalSwapChain, UnlockBuffer, UnlockBufferRef, UnlockRect, UnlockBox,
     DrawPrimitiveUP, DrawIndexedPrimitiveUP, SyncGetData, SyncLock, SyncUnlock, SyncCreate,
-    SyncReset, SyncRelease, SyncUpDraw, SyncInit, PollEventQuery, Device_TestCooperativeLevel,
-    Device_GetAvailableTextureMem, Device_EvictManagedResources, Device_GetDirect3D, Device_GetDeviceCaps, Device_GetDisplayMode, Device_GetCreationParameters,
-    Device_SetCursorProperties, Device_GetSwapChain, Device_GetNumberOfSwapChains, Device_GetRasterStatus, Device_SetDialogBoxMode, Device_SetGammaRamp,
-    Device_GetGammaRamp, Device_UpdateSurface, Device_UpdateTexture, Device_GetRenderTargetData, Device_GetFrontBufferData, Device_StretchRect,
-    Device_ColorFill, Device_SetRenderTarget, Device_GetRenderTarget, Device_SetDepthStencilSurface, Device_GetDepthStencilSurface, Device_BeginScene,
-    Device_EndScene, Device_Clear, Device_SetTransform, Device_GetTransform, Device_MultiplyTransform, Device_SetViewport,
-    Device_GetViewport, Device_SetMaterial, Device_GetMaterial, Device_SetLight, Device_GetLight, Device_LightEnable,
-    Device_GetLightEnable, Device_SetClipPlane, Device_GetClipPlane, Device_SetRenderState, Device_GetRenderState, Device_SetClipStatus,
-    Device_GetClipStatus, Device_GetTexture, Device_SetTexture, Device_GetTextureStageState, Device_SetTextureStageState, Device_GetSamplerState,
-    Device_SetSamplerState, Device_ValidateDevice, Device_SetPaletteEntries, Device_GetPaletteEntries, Device_SetCurrentTexturePalette, Device_GetCurrentTexturePalette,
-    Device_SetScissorRect, Device_GetScissorRect, Device_SetSoftwareVertexProcessing, Device_GetSoftwareVertexProcessing, Device_SetNPatchMode, Device_GetNPatchMode,
-    Device_DrawPrimitive, Device_DrawIndexedPrimitive, Device_ProcessVertices, Device_SetVertexDeclaration, Device_GetVertexDeclaration, Device_SetFVF,
-    Device_GetFVF, Device_SetVertexShader, Device_GetVertexShader, Device_SetVertexShaderConstantF, Device_GetVertexShaderConstantF, Device_SetVertexShaderConstantI,
-    Device_GetVertexShaderConstantI, Device_SetVertexShaderConstantB, Device_GetVertexShaderConstantB, Device_SetStreamSource, Device_GetStreamSource, Device_SetStreamSourceFreq,
-    Device_GetStreamSourceFreq, Device_SetIndices, Device_GetIndices, Device_SetPixelShader, Device_GetPixelShader, Device_SetPixelShaderConstantF,
-    Device_GetPixelShaderConstantF, Device_SetPixelShaderConstantI, Device_GetPixelShaderConstantI, Device_SetPixelShaderConstantB, Device_GetPixelShaderConstantB, Device_DrawRectPatch,
-    Device_DrawTriPatch, Device_DeletePatch, SwapChain_GetFrontBufferData, SwapChain_GetRasterStatus, SwapChain_GetDisplayMode, SwapChain_GetDevice,
-    SwapChain_GetPresentParameters, VertexBuffer_GetDevice, VertexBuffer_SetPrivateData, VertexBuffer_GetPrivateData, VertexBuffer_FreePrivateData, VertexBuffer_SetPriority,
-    VertexBuffer_GetPriority, VertexBuffer_PreLoad, VertexBuffer_GetType, VertexBuffer_GetDesc, IndexBuffer_GetDevice, IndexBuffer_SetPrivateData,
-    IndexBuffer_GetPrivateData, IndexBuffer_FreePrivateData, IndexBuffer_SetPriority, IndexBuffer_GetPriority, IndexBuffer_PreLoad, IndexBuffer_GetType,
-    IndexBuffer_GetDesc, Surface_GetDevice, Surface_SetPrivateData, Surface_GetPrivateData, Surface_FreePrivateData, Surface_SetPriority,
-    Surface_GetPriority, Surface_PreLoad, Surface_GetType, Surface_GetDesc, Surface_GetDC, Surface_ReleaseDC,
-    Texture_GetDevice, Texture_SetPrivateData, Texture_GetPrivateData, Texture_FreePrivateData, Texture_SetPriority, Texture_GetPriority,
-    Texture_PreLoad, Texture_GetType, Texture_SetLOD, Texture_GetLOD, Texture_GetLevelCount, Texture_SetAutoGenFilterType,
-    Texture_GetAutoGenFilterType, Texture_GenerateMipSubLevels, Texture_GetLevelDesc, Texture_AddDirtyRect, CubeTexture_GetDevice, CubeTexture_SetPrivateData,
-    CubeTexture_GetPrivateData, CubeTexture_FreePrivateData, CubeTexture_SetPriority, CubeTexture_GetPriority, CubeTexture_PreLoad, CubeTexture_GetType,
-    CubeTexture_SetLOD, CubeTexture_GetLOD, CubeTexture_GetLevelCount, CubeTexture_SetAutoGenFilterType, CubeTexture_GetAutoGenFilterType, CubeTexture_GenerateMipSubLevels,
-    CubeTexture_GetLevelDesc, CubeTexture_AddDirtyRect, VolumeTexture_GetDevice, VolumeTexture_SetPrivateData, VolumeTexture_GetPrivateData, VolumeTexture_FreePrivateData,
-    VolumeTexture_SetPriority, VolumeTexture_GetPriority, VolumeTexture_PreLoad, VolumeTexture_GetType, VolumeTexture_SetLOD, VolumeTexture_GetLOD,
-    VolumeTexture_GetLevelCount, VolumeTexture_SetAutoGenFilterType, VolumeTexture_GetAutoGenFilterType, VolumeTexture_GenerateMipSubLevels, VolumeTexture_GetLevelDesc, VolumeTexture_AddDirtyBox,
-    Volume_GetDevice, Volume_SetPrivateData, Volume_GetPrivateData, Volume_FreePrivateData, Volume_GetDesc, VertexShader_GetDevice,
-    VertexShader_GetFunction, PixelShader_GetDevice, PixelShader_GetFunction, VertexDeclaration_GetDevice, VertexDeclaration_GetDeclaration, StateBlock_GetDevice,
-    StateBlock_Capture, StateBlock_Apply, Query_GetDevice, Query_GetType, Query_GetDataSize, Query_Issue,
+    SyncReset, SyncRelease, SyncUpDraw, SyncInit, PollEventQuery, DrawPacket,
+    Device_TestCooperativeLevel, Device_GetAvailableTextureMem, Device_EvictManagedResources, Device_GetDirect3D, Device_GetDeviceCaps, Device_GetDisplayMode,
+    Device_GetCreationParameters, Device_SetCursorProperties, Device_GetSwapChain, Device_GetNumberOfSwapChains, Device_GetRasterStatus, Device_SetDialogBoxMode,
+    Device_SetGammaRamp, Device_GetGammaRamp, Device_UpdateSurface, Device_UpdateTexture, Device_GetRenderTargetData, Device_GetFrontBufferData,
+    Device_StretchRect, Device_ColorFill, Device_SetRenderTarget, Device_GetRenderTarget, Device_SetDepthStencilSurface, Device_GetDepthStencilSurface,
+    Device_BeginScene, Device_EndScene, Device_Clear, Device_SetTransform, Device_GetTransform, Device_MultiplyTransform,
+    Device_SetViewport, Device_GetViewport, Device_SetMaterial, Device_GetMaterial, Device_SetLight, Device_GetLight,
+    Device_LightEnable, Device_GetLightEnable, Device_SetClipPlane, Device_GetClipPlane, Device_SetRenderState, Device_GetRenderState,
+    Device_SetClipStatus, Device_GetClipStatus, Device_GetTexture, Device_SetTexture, Device_GetTextureStageState, Device_SetTextureStageState,
+    Device_GetSamplerState, Device_SetSamplerState, Device_ValidateDevice, Device_SetPaletteEntries, Device_GetPaletteEntries, Device_SetCurrentTexturePalette,
+    Device_GetCurrentTexturePalette, Device_SetScissorRect, Device_GetScissorRect, Device_SetSoftwareVertexProcessing, Device_GetSoftwareVertexProcessing, Device_SetNPatchMode,
+    Device_GetNPatchMode, Device_DrawPrimitive, Device_DrawIndexedPrimitive, Device_ProcessVertices, Device_SetVertexDeclaration, Device_GetVertexDeclaration,
+    Device_SetFVF, Device_GetFVF, Device_SetVertexShader, Device_GetVertexShader, Device_SetVertexShaderConstantF, Device_GetVertexShaderConstantF,
+    Device_SetVertexShaderConstantI, Device_GetVertexShaderConstantI, Device_SetVertexShaderConstantB, Device_GetVertexShaderConstantB, Device_SetStreamSource, Device_GetStreamSource,
+    Device_SetStreamSourceFreq, Device_GetStreamSourceFreq, Device_SetIndices, Device_GetIndices, Device_SetPixelShader, Device_GetPixelShader,
+    Device_SetPixelShaderConstantF, Device_GetPixelShaderConstantF, Device_SetPixelShaderConstantI, Device_GetPixelShaderConstantI, Device_SetPixelShaderConstantB, Device_GetPixelShaderConstantB,
+    Device_DrawRectPatch, Device_DrawTriPatch, Device_DeletePatch, SwapChain_GetFrontBufferData, SwapChain_GetRasterStatus, SwapChain_GetDisplayMode,
+    SwapChain_GetDevice, SwapChain_GetPresentParameters, VertexBuffer_GetDevice, VertexBuffer_SetPrivateData, VertexBuffer_GetPrivateData, VertexBuffer_FreePrivateData,
+    VertexBuffer_SetPriority, VertexBuffer_GetPriority, VertexBuffer_PreLoad, VertexBuffer_GetType, VertexBuffer_GetDesc, IndexBuffer_GetDevice,
+    IndexBuffer_SetPrivateData, IndexBuffer_GetPrivateData, IndexBuffer_FreePrivateData, IndexBuffer_SetPriority, IndexBuffer_GetPriority, IndexBuffer_PreLoad,
+    IndexBuffer_GetType, IndexBuffer_GetDesc, Surface_GetDevice, Surface_SetPrivateData, Surface_GetPrivateData, Surface_FreePrivateData,
+    Surface_SetPriority, Surface_GetPriority, Surface_PreLoad, Surface_GetType, Surface_GetDesc, Surface_GetDC,
+    Surface_ReleaseDC, Texture_GetDevice, Texture_SetPrivateData, Texture_GetPrivateData, Texture_FreePrivateData, Texture_SetPriority,
+    Texture_GetPriority, Texture_PreLoad, Texture_GetType, Texture_SetLOD, Texture_GetLOD, Texture_GetLevelCount,
+    Texture_SetAutoGenFilterType, Texture_GetAutoGenFilterType, Texture_GenerateMipSubLevels, Texture_GetLevelDesc, Texture_AddDirtyRect, CubeTexture_GetDevice,
+    CubeTexture_SetPrivateData, CubeTexture_GetPrivateData, CubeTexture_FreePrivateData, CubeTexture_SetPriority, CubeTexture_GetPriority, CubeTexture_PreLoad,
+    CubeTexture_GetType, CubeTexture_SetLOD, CubeTexture_GetLOD, CubeTexture_GetLevelCount, CubeTexture_SetAutoGenFilterType, CubeTexture_GetAutoGenFilterType,
+    CubeTexture_GenerateMipSubLevels, CubeTexture_GetLevelDesc, CubeTexture_AddDirtyRect, VolumeTexture_GetDevice, VolumeTexture_SetPrivateData, VolumeTexture_GetPrivateData,
+    VolumeTexture_FreePrivateData, VolumeTexture_SetPriority, VolumeTexture_GetPriority, VolumeTexture_PreLoad, VolumeTexture_GetType, VolumeTexture_SetLOD,
+    VolumeTexture_GetLOD, VolumeTexture_GetLevelCount, VolumeTexture_SetAutoGenFilterType, VolumeTexture_GetAutoGenFilterType, VolumeTexture_GenerateMipSubLevels, VolumeTexture_GetLevelDesc,
+    VolumeTexture_AddDirtyBox, Volume_GetDevice, Volume_SetPrivateData, Volume_GetPrivateData, Volume_FreePrivateData, Volume_GetDesc,
+    VertexShader_GetDevice, VertexShader_GetFunction, PixelShader_GetDevice, PixelShader_GetFunction, VertexDeclaration_GetDevice, VertexDeclaration_GetDeclaration,
+    StateBlock_GetDevice, StateBlock_Capture, StateBlock_Apply, Query_GetDevice, Query_GetType, Query_GetDataSize,
+    Query_Issue,
     Count
 };
 constexpr bool kDirectReplay=NORTHLIGHT_STREAM_DIRECT!=0;   // replay the DIRECT methods on the extension device (see DIRECT in the generator)
-constexpr std::uint16_t kFirstGeneratedCmd=41;
+constexpr std::uint16_t kFirstGeneratedCmd=42;
 static_assert((std::size_t)Cmd::Count<=kMaxCmdIds,"grow kMaxCmdIds in stream_stats.h");
 template<Cmd C> struct CmdTag {};
 inline const char* cmdName(Cmd c) {
@@ -115,6 +117,7 @@ inline const char* cmdName(Cmd c) {
     case Cmd::SyncUpDraw: return "SyncUpDraw";
     case Cmd::SyncInit: return "SyncInit";
     case Cmd::PollEventQuery: return "PollEventQuery";
+    case Cmd::DrawPacket: return "DrawPacket";
     case Cmd::Device_TestCooperativeLevel: return "Device::TestCooperativeLevel";
     case Cmd::Device_GetAvailableTextureMem: return "Device::GetAvailableTextureMem";
     case Cmd::Device_EvictManagedResources: return "Device::EvictManagedResources";
@@ -350,6 +353,36 @@ inline bool cmdSetsState(Cmd c) {
     case Cmd::VolumeTexture_SetAutoGenFilterType: return true;
     default: return false;
     }
+}
+inline bool drawPacketMember(Cmd c){
+    switch(c){
+    case Cmd::Device_SetVertexShaderConstantF:return true;
+    case Cmd::Device_SetPixelShaderConstantF:return true;
+    case Cmd::Device_SetRenderState:return true;
+    case Cmd::Device_SetTextureStageState:return true;
+    case Cmd::Device_SetTexture:return true;
+    case Cmd::Device_SetSamplerState:return true;
+    case Cmd::Device_SetScissorRect:return true;
+    case Cmd::Device_SetVertexShader:return true;
+    case Cmd::Device_SetPixelShader:return true;
+    case Cmd::Device_SetIndices:return true;
+    case Cmd::Device_SetStreamSource:return true;
+    case Cmd::Device_SetVertexDeclaration:return true;
+    case Cmd::Device_DrawIndexedPrimitive:return true;
+    default:return false;
+    }
+}
+// Inside a packet only, store the first register in the header and
+// infer the vector count from the exact size. No pointer or offset is needed.
+constexpr std::uint16_t kDrawRows=0x8000;
+inline bool recordDrawRows(Queue& q,Cmd cmd,UINT reg,const float* data,UINT count,float* mirror=nullptr){
+    if(!q.packDraws||!data||reg>=256||!count||count>256-reg)return false;
+    assert(cmd==Cmd::Device_SetVertexShaderConstantF||cmd==Cmd::Device_SetPixelShaderConstantF);
+    q.recordDraw(std::uint16_t(Cmd::DrawPacket),std::uint16_t(cmd),16*count,[&](void* dst){
+        NorthlightShaderRows::copy(dst,data,count,mirror);
+    },std::uint16_t(kDrawRows|reg));
+    ++q.draws.rows;
+    return true;
 }
 struct Args_Device_EvictManagedResources {
 };
@@ -653,11 +686,12 @@ inline void record_Device_SetRenderState(Queue& q, D3DRENDERSTATETYPE State, DWO
     constexpr std::size_t _base=((sizeof(Args_Device_SetRenderState)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetRenderState*>(q.reserve((std::uint16_t)Cmd::Device_SetRenderState,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->State=State;
-    _a->Value=Value;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetRenderState,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetRenderState*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->State=State;
+        _a->Value=Value;
+    });
 }
 struct Args_Device_SetClipStatus {
     std::uint32_t clip_status;
@@ -680,11 +714,12 @@ inline void record_Device_SetTexture(Queue& q, DWORD Stage, IDirect3DBaseTexture
     constexpr std::size_t _base=((sizeof(Args_Device_SetTexture)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetTexture*>(q.reserve((std::uint16_t)Cmd::Device_SetTexture,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->Stage=Stage;
-    _a->pTexture=pTexture;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetTexture,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetTexture*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->Stage=Stage;
+        _a->pTexture=pTexture;
+    });
 }
 struct Args_Device_SetTextureStageState {
     DWORD Stage;
@@ -695,12 +730,13 @@ inline void record_Device_SetTextureStageState(Queue& q, DWORD Stage, D3DTEXTURE
     constexpr std::size_t _base=((sizeof(Args_Device_SetTextureStageState)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetTextureStageState*>(q.reserve((std::uint16_t)Cmd::Device_SetTextureStageState,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->Stage=Stage;
-    _a->Type=Type;
-    _a->Value=Value;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetTextureStageState,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetTextureStageState*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->Stage=Stage;
+        _a->Type=Type;
+        _a->Value=Value;
+    });
 }
 struct Args_Device_SetSamplerState {
     DWORD Sampler;
@@ -711,12 +747,13 @@ inline void record_Device_SetSamplerState(Queue& q, DWORD Sampler, D3DSAMPLERSTA
     constexpr std::size_t _base=((sizeof(Args_Device_SetSamplerState)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetSamplerState*>(q.reserve((std::uint16_t)Cmd::Device_SetSamplerState,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->Sampler=Sampler;
-    _a->Type=Type;
-    _a->Value=Value;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetSamplerState,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetSamplerState*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->Sampler=Sampler;
+        _a->Type=Type;
+        _a->Value=Value;
+    });
 }
 struct Args_Device_SetPaletteEntries {
     UINT palette_idx;
@@ -753,10 +790,11 @@ inline void record_Device_SetScissorRect(Queue& q, const RECT* rect) {
     const std::size_t _n_rect=rect?(std::size_t)(sizeof(RECT)):0;
     const std::size_t _total=_base+((_n_rect+7u)&~7u);
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetScissorRect*>(q.reserve((std::uint16_t)Cmd::Device_SetScissorRect,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    if(rect){_a->rect=_o;std::memcpy(reinterpret_cast<unsigned char*>(_a)+_o,rect,_n_rect);_o+=(std::uint32_t)((_n_rect+7u)&~7u);}else _a->rect=kNoPayload;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetScissorRect,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetScissorRect*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        if(rect){_a->rect=_o;std::memcpy(reinterpret_cast<unsigned char*>(_a)+_o,rect,_n_rect);_o+=(std::uint32_t)((_n_rect+7u)&~7u);}else _a->rect=kNoPayload;
+    });
 }
 struct Args_Device_SetSoftwareVertexProcessing {
     WINBOOL bSoftware;
@@ -810,17 +848,22 @@ inline void record_Device_DrawIndexedPrimitive(Queue& q, D3DPRIMITIVETYPE arg0, 
     constexpr std::size_t _base=((sizeof(Args_Device_DrawIndexedPrimitive)+7u)&~7u);
     const std::size_t _total=_base+(section?sizeof(*section):terrain?sizeof(*terrain):0);
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_DrawIndexedPrimitive*>(q.reserve((std::uint16_t)Cmd::Device_DrawIndexedPrimitive,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->arg0=arg0;
-    _a->BaseVertexIndex=BaseVertexIndex;
-    _a->MinVertexIndex=MinVertexIndex;
-    _a->NumVertices=NumVertices;
-    _a->startIndex=startIndex;
-    _a->primCount=primCount;
-    if(section)std::memcpy(reinterpret_cast<unsigned char*>(_a)+_base,section,sizeof(*section));
-    else if(terrain)std::memcpy(reinterpret_cast<unsigned char*>(_a)+_base,terrain,sizeof(*terrain));
-    q.commit();
+    if(q.packDraws){
+        ++q.draws.indexed;
+        if(arg0==D3DPT_TRIANGLELIST&&BaseVertexIndex>=0&&!startIndex&&!MinVertexIndex&&primCount&&primCount<=8192&&!(primCount&1)&&NumVertices==2*primCount)++q.draws.quads;
+    }
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_DrawIndexedPrimitive,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_DrawIndexedPrimitive*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->arg0=arg0;
+        _a->BaseVertexIndex=BaseVertexIndex;
+        _a->MinVertexIndex=MinVertexIndex;
+        _a->NumVertices=NumVertices;
+        _a->startIndex=startIndex;
+        _a->primCount=primCount;
+        if(section)std::memcpy(reinterpret_cast<unsigned char*>(_a)+_base,section,sizeof(*section));
+        else if(terrain)std::memcpy(reinterpret_cast<unsigned char*>(_a)+_base,terrain,sizeof(*terrain));
+    });
 }
 struct Args_Device_ProcessVertices {
     UINT SrcStartIndex;
@@ -851,10 +894,11 @@ inline void record_Device_SetVertexDeclaration(Queue& q, IDirect3DVertexDeclarat
     constexpr std::size_t _base=((sizeof(Args_Device_SetVertexDeclaration)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetVertexDeclaration*>(q.reserve((std::uint16_t)Cmd::Device_SetVertexDeclaration,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->pDecl=pDecl;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetVertexDeclaration,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetVertexDeclaration*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->pDecl=pDecl;
+    });
 }
 struct Args_Device_SetFVF {
     DWORD FVF;
@@ -875,10 +919,11 @@ inline void record_Device_SetVertexShader(Queue& q, IDirect3DVertexShader9* pSha
     constexpr std::size_t _base=((sizeof(Args_Device_SetVertexShader)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetVertexShader*>(q.reserve((std::uint16_t)Cmd::Device_SetVertexShader,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->pShader=pShader;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetVertexShader,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetVertexShader*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->pShader=pShader;
+    });
 }
 struct Args_Device_SetVertexShaderConstantF {
     UINT reg_idx;
@@ -890,12 +935,14 @@ inline void record_Device_SetVertexShaderConstantF(Queue& q, UINT reg_idx, const
     const std::size_t _n_data=data?(std::size_t)(count*16):0;
     const std::size_t _total=_base+((_n_data+7u)&~7u);
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetVertexShaderConstantF*>(q.reserve((std::uint16_t)Cmd::Device_SetVertexShaderConstantF,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->reg_idx=reg_idx;
-    if(data){_a->data=_o;std::memcpy(reinterpret_cast<unsigned char*>(_a)+_o,data,_n_data);_o+=(std::uint32_t)((_n_data+7u)&~7u);}else _a->data=kNoPayload;
-    _a->count=count;
-    q.commit();
+    if(recordDrawRows(q,Cmd::Device_SetVertexShaderConstantF,reg_idx,data,count))return;
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetVertexShaderConstantF,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetVertexShaderConstantF*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->reg_idx=reg_idx;
+        if(data){_a->data=_o;std::memcpy(reinterpret_cast<unsigned char*>(_a)+_o,data,_n_data);_o+=(std::uint32_t)((_n_data+7u)&~7u);}else _a->data=kNoPayload;
+        _a->count=count;
+    });
 }
 struct Args_Device_SetVertexShaderConstantI {
     UINT reg_idx;
@@ -941,13 +988,14 @@ inline void record_Device_SetStreamSource(Queue& q, UINT StreamNumber, IDirect3D
     constexpr std::size_t _base=((sizeof(Args_Device_SetStreamSource)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetStreamSource*>(q.reserve((std::uint16_t)Cmd::Device_SetStreamSource,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->StreamNumber=StreamNumber;
-    _a->pStreamData=pStreamData;
-    _a->OffsetInBytes=OffsetInBytes;
-    _a->Stride=Stride;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetStreamSource,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetStreamSource*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->StreamNumber=StreamNumber;
+        _a->pStreamData=pStreamData;
+        _a->OffsetInBytes=OffsetInBytes;
+        _a->Stride=Stride;
+    });
 }
 struct Args_Device_SetStreamSourceFreq {
     UINT StreamNumber;
@@ -970,10 +1018,11 @@ inline void record_Device_SetIndices(Queue& q, IDirect3DIndexBuffer9* pIndexData
     constexpr std::size_t _base=((sizeof(Args_Device_SetIndices)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetIndices*>(q.reserve((std::uint16_t)Cmd::Device_SetIndices,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->pIndexData=pIndexData;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetIndices,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetIndices*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->pIndexData=pIndexData;
+    });
 }
 struct Args_Device_SetPixelShader {
     IDirect3DPixelShader9* pShader;
@@ -982,10 +1031,11 @@ inline void record_Device_SetPixelShader(Queue& q, IDirect3DPixelShader9* pShade
     constexpr std::size_t _base=((sizeof(Args_Device_SetPixelShader)+7u)&~7u);
     const std::size_t _total=_base;
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetPixelShader*>(q.reserve((std::uint16_t)Cmd::Device_SetPixelShader,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->pShader=pShader;
-    q.commit();
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetPixelShader,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetPixelShader*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->pShader=pShader;
+    });
 }
 struct Args_Device_SetPixelShaderConstantF {
     UINT reg_idx;
@@ -997,12 +1047,14 @@ inline void record_Device_SetPixelShaderConstantF(Queue& q, UINT reg_idx, const 
     const std::size_t _n_data=data?(std::size_t)(count*16):0;
     const std::size_t _total=_base+((_n_data+7u)&~7u);
     if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count
-    auto* _a=static_cast<Args_Device_SetPixelShaderConstantF*>(q.reserve((std::uint16_t)Cmd::Device_SetPixelShaderConstantF,(std::uint32_t)_total));
-    std::uint32_t _o=(std::uint32_t)_base;(void)_o;
-    _a->reg_idx=reg_idx;
-    if(data){_a->data=_o;std::memcpy(reinterpret_cast<unsigned char*>(_a)+_o,data,_n_data);_o+=(std::uint32_t)((_n_data+7u)&~7u);}else _a->data=kNoPayload;
-    _a->count=count;
-    q.commit();
+    if(recordDrawRows(q,Cmd::Device_SetPixelShaderConstantF,reg_idx,data,count))return;
+    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::Device_SetPixelShaderConstantF,(std::uint32_t)_total,[&](void* payload){
+        auto* _a=static_cast<Args_Device_SetPixelShaderConstantF*>(payload);
+        std::uint32_t _o=(std::uint32_t)_base;(void)_o;
+        _a->reg_idx=reg_idx;
+        if(data){_a->data=_o;std::memcpy(reinterpret_cast<unsigned char*>(_a)+_o,data,_n_data);_o+=(std::uint32_t)((_n_data+7u)&~7u);}else _a->data=kNoPayload;
+        _a->count=count;
+    });
 }
 struct Args_Device_SetPixelShaderConstantI {
     UINT reg_idx;

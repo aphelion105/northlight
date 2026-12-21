@@ -78,9 +78,14 @@ KEEP={
  'X64 Direct3DCreate9 factory=created':'device factory startup',
  'WORLD shadow projection unavailable frame=':'diagnostic capture write error',
  'CELESTIAL clock artwork replaced index=':'once per clock texture identity',
+ 'M2_FOREGROUND frame=':'explicit NORTHLIGHT_FOREGROUND_SHADOWS view-ray reserve audit',
+ 'M2_UPLOADS frame=':'explicit NORTHLIGHT_M2_UPLOADS combined write measurement on the accelerated path',
  'M2_INSTANCES frame=':'explicit NORTHLIGHT_REPLAY_WORK instances comparison, physical submissions and failures',
  'M2_INSTANCE_BREAK frame=':'explicit instances comparison, sampled barriers that ended a single draw',
  'REPLAY_WORK frame=':'explicit NORTHLIGHT_REPLAY_WORK replay thread comparison',
+ 'M2_LIGHT_GRID frame=':'explicit NORTHLIGHT_EQUIPMENT_BINS alternating draw-light filter measurement',
+ 'M2_INDEX_BUDGET frame=':'explicit NORTHLIGHT_M2_INDEX_BUDGET audit or alternating zero-charge rejection trial',
+ 'PARTICLE_MATERIAL frame=':'explicit NORTHLIGHT_PARTICLE_MATERIAL audit or alternating CPU evaluation trial',
  'M2_RECEIVER frame=':'explicit NORTHLIGHT_M2_RECEIVER comparison and draw-time binding audit',
  'DRAW_BATCH_REPLAY frame=':'explicit NORTHLIGHT_M2_DRAW_BATCH benchmark, sampled replay counts and failures',
  'NATIVE_M2 client12340=':'start-up: one build signature verdict',
@@ -330,6 +335,24 @@ assert not unknown,'ungated, unlabelled log sites:\n'+'\n'.join(f'{w} {f}' for w
 # Non-log diagnostic work (MEASUREMENT / COUNTER) must be gated; functional work must not be.
 bank=fp.src('world_frame_constants.inl').read_text()
 r=source_text(fp.src('renderer.cpp'));w=source_text(fp.src('world_renderer.h'));mp=fp.src('material_profile.h').read_text()
+upload_gate = r.index('if(fusedUploads!=ReplayWork::Off){')
+assert 'logf("M2_UPLOADS frame=' in r[upload_gate:r.index('\n                }', upload_gate)]
+assert 'fusedUploads=ReplayWork::Off;' in r
+assert 'std::getenv("NORTHLIGHT_M2_UPLOADS")' in r
+foreground_gate = w.index('if(auditForeground){')
+assert 'logf("M2_FOREGROUND frame=' in w[foreground_gate:w.index('\n        }',foreground_gate)]
+assert 'world->configureForeground(std::getenv("NORTHLIGHT_FOREGROUND_SHADOWS"))' in r
+grid_gate = w.index('if(rotateDrawBins){')
+assert 'logf("M2_LIGHT_GRID frame=' in w[grid_gate:w.index('\n        }',grid_gate)]
+assert 'rotateDrawBins=setting&&!std::strcmp(setting,"rotate");' in w
+assert 'world->configureDrawBins(NorthlightCrowd::setting(std::getenv("NORTHLIGHT_EQUIPMENT_BINS")))' in r
+index_gate = w.index('if(auditIndices||rotateIndices){')
+assert 'logf("M2_INDEX_BUDGET frame=' in w[index_gate:w.index('\n        }',index_gate)]
+assert 'world->configureIndexBudget(std::getenv("NORTHLIGHT_M2_INDEX_BUDGET"))' in r
+material_gate = r.index('if(particleCapture.rotatePlan||particleCapture.auditPlan){')
+material_end = r.index('\n        }',material_gate)
+assert 'logf("PARTICLE_MATERIAL frame=' in r[material_gate:material_end]
+assert 'particleCapture.configureMaterial(std::getenv("NORTHLIGHT_PARTICLE_MATERIAL"))' in r
 constructor=r[r.index('Device(IDirect3DDevice9* d,'):r.index('~Device() {')]
 def cpu_scopes_sampled(source):
     # Hybrid draws return before both clocks on unsampled frames. Only

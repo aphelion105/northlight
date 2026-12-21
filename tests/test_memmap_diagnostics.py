@@ -22,6 +22,7 @@ ctor=body(r,'        diagnosticId=InterlockedIncrement(&deviceSerial);','    ~De
 fin=body(r,'        ++frame;mirrorState.gate.frame.store','        // Per-type call counts')
 checks={
  'destroy-begin before teardown (first statement after its DEVICE line)':dtor.index('memmap("destroy-begin");')<dtor.index('memoryDiagnostics.reset();') and dtor.index('DEVICE lifetime event=destroy-begin')<dtor.index('memmap("destroy-begin");'),
+ 'aurora shaders released before the backend reference sample':dtor.index('auroraRenderer.reset();')<dtor.index('real->Release()'),
  'destroy-end after the backend Release':dtor.index('real->Release()')<dtor.index('DEVICE lifetime event=destroy-end')<dtor.index('memmap("destroy-end");'),
  'create right after the create line, after the device id is set':ctor.index('DEVICE lifetime event=create')<ctor.index('memmap("create");'),
  'frame 300 of every device, device 1 labelled baseline':'if(frame==300)memmap(diagnosticId==1?"baseline-frame300":"frame300");' in fin,
@@ -60,9 +61,12 @@ sched=body(r,'    void memmapSchedule(){','    bool worldDrawSeen=false')
 asyn=body(r,'    void memmapAsync(const char* point){','    // Frame end (finishFrame)')
 fac=body(r,'    HRESULT STDMETHODCALLTYPE CreateDevice(UINT adapter,D3DDEVTYPE type,HWND window,DWORD flags,D3DPRESENT_PARAMETERS* pp,IDirect3DDevice9** out) override {','    }\n};')
 bk=body(r,'    HMODULE module=result.module;','    const auto& last=')
+# The unsupported x64 passthrough returns before allocating a proxy.
+# Check the wrapped factory path, including the private test host.
+wrapped=fac[fac.index('if(presentation.supportsSubmission()&&presentation.dxvk)'):]
 checks2={
  'backend-loaded right after the backend DLL load (before any Direct3DCreate9 call into it)':'memmapProcess("backend-loaded",0);' in bk and r.index('NorthlightBackendLoader::load(sys,candidates,system)')<r.index('memmapProcess("backend-loaded",0);')<r.index('logAttempts(result.attempts);'),
- 'pre-create just before the backend CreateDevice':fac.index('memmapProcess("pre-create"')<fac.index('real->CreateDevice(adapter,type,window,flags,pp,out)') and fac.index('real->CreateDevice(adapter,type,window,flags,pp,out)')<fac.index('new Device('),
+ 'pre-create before either wrapped CreateDevice call':wrapped.index('memmapProcess("pre-create"')<wrapped.index('privateHost->create(adapter,type,flags,pp,out)')<wrapped.index('real->CreateDevice(adapter,type,window,flags,pp,out)')<wrapped.index('new Device('),
  'process-level points run on the caller, in-world points through the sampler job':'static void memmapProcess(' in r and 'memoryDiagnostics->requestJob(&job,sizeof job)' in asyn and 'NorthlightMemMap::snapshot(' not in asyn and 'memoryDiagnostics->setJob(&memmapJob)' in ctor2,
  'sampler thread: job entry runs the snapshot at below-normal priority':'static void memmapJob(' in r and 'NorthlightMemMap::runJob(&memmapSink,data,size)' in r and 'THREAD_PRIORITY_BELOW_NORMAL' in body(r,'static void memmapJob(','static void memmapProcess('),
  'world-entry: 600 frames after the first successful world draw':'worldDrawSeen?0:(worldDrawSeen=true,worldDrawFrame=frame,0)' in r and 'frame-worldDrawFrame>=600' in sched and 'point="world-entry"' in sched and '||!worldDrawSeen)return;' in sched,

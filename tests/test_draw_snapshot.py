@@ -10,6 +10,7 @@ stub=next(ast.literal_eval(n.value) for n in ast.parse((HERE/'test_terrain_snaps
 if os.name=='nt':stub=stub.replace('#include <climits>','#include <climits>\n#include <windows.h>\n#undef E_POINTER\n#undef FAILED\n#undef SUCCEEDED').replace('using DWORD=unsigned;using HRESULT=std::int32_t;','')
 harness=r'''
 #include "draw_snapshot.h"
+#include "near_reserve.h"
 #include <cassert>
 #include <cstdio>
 using namespace NorthlightDrawSnapshot;
@@ -126,6 +127,44 @@ int main(){Device d;Frame frame;Mesh a,b;Diagnostics why;Draw draw{D3DPT_TRIANGL
    for(unsigned i=0;i<6;++i){Diagnostics x,y;const bool a=plain.read(&st,&st.decl,draw,copy,&x,true),b=zero.read(&st,&st.decl,draw,copy,&y,true,nullptr,true);
     assert(a==b&&x.error==y.error&&plain.bytesRead()==zero.bytesRead()&&plain.captureExhausted(true)==zero.captureExhausted(true,true));}
    assert(plain.bytesRead()==288);} /* 3 draws, then 3 refused reads charge their index bytes, as today */
+  for(unsigned n=0;n<128;++n){
+   Frame f(n,0);f.setNearReserve(12);
+   for(unsigned p=1;p<=24;++p){
+    assert(f.indexBudgetExceeded(p,false)==(6*p>n));
+    assert(f.indexBudgetExceeded(p,true)==(6*p>n+12));
+   }
+  }
+  // Exhaust both ordinary budgets in one valid UP draw. Prove twelve
+  // later actor sections can share the camera allowance. It must not
+  // leak to other reads, accumulate per section, or bypass the draw cap.
+  {
+   namespace NR=NorthlightNearReserve;
+   constexpr unsigned stride=64,n=65538;
+   std::vector<unsigned char> data(stride*n,31);
+   Draw fill{D3DPT_TRIANGLELIST,0,0,n,0,n/3,false};
+   Declaration single;single.e.erase(single.e.begin()+1);
+   auto up=[&](Frame& f){return f.readUP(&single,fill,nullptr,D3DFORMAT{},data.data(),stride,copy,&why,true,true);};
+   Frame probe;
+   assert(up(probe)&&probe.bytesRead()>NR::ReserveBytes);
+   Frame f(probe.bytesRead()-NR::ReserveBytes,0);
+   f.setNearReserve(NR::ReserveBytes);
+   assert(up(f)&&f.captureExhausted(true,true));
+   const auto before=f.bytesRead();
+   auto actor=[&]{return f.read(&st,&st.decl,draw,copy,&why,true,nullptr,true);};
+   assert(!actor()&&why.error==Error::Budget&&f.indexBudgetExceeded(1,true));
+   for(unsigned k=0;k<12;++k){
+    NR::ForegroundScope cap(f,true);
+    assert(!f.indexBudgetExceeded(1,true)&&actor());
+   }
+   assert(f.bytesRead()==before+12*90&&f.captureExhausted(true,true));
+   assert(!actor()&&why.error==Error::Budget);
+   {NR::ForegroundScope cap(f,true);
+    assert(!up(f)&&why.error==Error::Budget&&f.bytesRead()==before+12*90);
+    for(unsigned k=13;k<4096;++k)assert(actor());
+    assert(f.countExhausted(true)&&!actor()&&why.error==Error::Budget);}
+   f.setNearReserve(0);
+   {NR::ForegroundScope cap(f,true);assert(f.nearReserve()==0);}
+  }
   // Main budget spent: a non-near draw is refused; near draws use limit+reserve, then are refused too.
   {Frame f(200,0);f.setNearReserve(200);assert(f.nearReserve()==200);
    assert(f.read(&st,&st.decl,draw,copy,nullptr,true)&&f.read(&st,&st.decl,draw,copy,nullptr,true)&&f.bytesRead()==180);
@@ -135,6 +174,13 @@ int main(){Device d;Frame frame;Mesh a,b;Diagnostics why;Draw draw{D3DPT_TRIANGL
    assert(!f.read(&st,&st.decl,draw,copy,&why,true)&&why.error==Error::Budget&&f.bytesRead()==276); /* past the main limit: nothing charged */
    assert(f.read(&st,&st.decl,draw,copy,&why,true,nullptr,true)&&f.bytesRead()==366);
    assert(!f.read(&st,&st.decl,draw,copy,&why,true,nullptr,true)&&why.error==Error::Budget&&f.bytesRead()==372&&f.captureExhausted(true,true)==false);
+   // 28 bytes remain in the reserve. Four 16-bit triangle index
+   // triples could still be charged. Five triples cannot fit.
+   assert(f.indexBudgetExceeded(1,false)&&!f.indexBudgetExceeded(4,true));
+   assert(f.indexBudgetExceeded(5,true)&&!f.indexBudgetExceeded(0,true));
+   assert(!f.indexBudgetExceeded(87381,true));
+   f.setChargeResidentHits(false);assert(!f.indexBudgetExceeded(5,true));
+   f.setChargeResidentHits(true);
    // Regular (non-priority) draws never use the reserve, flagged or not.
    assert(!f.read(&st,&st.decl,draw,copy,&why,false,nullptr,true)&&why.error==Error::Budget&&f.captureExhausted(false,true));
    f.clearFrame();assert(f.bytesRead()==0&&f.nearReserve()==200);}

@@ -105,6 +105,90 @@ struct Node {unsigned index,key;};
 inline Node nodes[Capacity];
 inline std::atomic_flag busy=ATOMIC_FLAG_INIT;
 
+template<class Greater>
+inline void heapSort(Node* nodes,unsigned count,Greater greater){
+    if(count<2)return;
+    // Same sift decisions as M2HeapSort. Right wins strictly, ties keep the
+    // left child, and an equal child never displaces the parent. This matters
+    // even for particles with the same blend mode and identical textures.
+    const auto sift=[&](unsigned pos,unsigned end,Node value){
+        for(unsigned child=2*pos+1;child<end;child=2*pos+1){
+            if(child+1<end)child+=unsigned(greater(nodes[child+1],nodes[child]));
+            if(!greater(nodes[child],value))break;
+            nodes[pos]=nodes[child];
+            pos=child;
+        }
+        nodes[pos]=value;
+    };
+    for(unsigned p=count/2;p;--p)sift(p-1,count,nodes[p-1]);
+    for(unsigned end=count-1;end;--end){
+        const Node next=nodes[end];
+        nodes[end]=nodes[0];
+        sift(0,end,next);
+    }
+}
+
+// SortAdditiveParticleElements writes increasing group numbers. Equal groups
+// are contiguous. Only their particle entries use the material comparator.
+// Cache the exact prefix once per entry, never a texture or emitter across
+// calls. The busy flag excludes the other list dispatches.
+inline bool materialKeys=false;
+static_assert(Order::Limit<=0xffffu);
+inline unsigned textures[Order::Limit];
+inline bool additiveOrder(const unsigned* indices,unsigned count,Ptr scene){
+    if(count>Order::Limit||count<2)return false;
+    const auto base=ptr(scene,0x3c);
+    const auto size=word(scene,0x38);
+    if(!base||size<count||size>0x7fffffffu/68)return false;
+    // Keep ordinals in the upper half so the original group number can
+    // use all 32 bits. No sorting at all for a list of singleton groups.
+    constexpr unsigned NonParticle=0x8000u;
+    unsigned groups=0,last=0;
+    for(unsigned n=0;n<count;++n){
+        if(indices[n]>=size)return false;
+        const auto key=word(element(base,indices[n]),0x40);
+        if(n&&key<last)return false;
+        if(!n||key!=last)++groups;
+        nodes[n]={n,groups<<16};
+        last=key;
+    }
+    if(groups==count){
+        for(unsigned n=0;n<count;++n)nodes[n].index=indices[n];
+        return true;
+    }
+    for(unsigned begin=0,end;begin<count;begin=end){
+        end=begin+1;
+        while(end<count&&nodes[end].key==nodes[begin].key)++end;
+        if(end==begin+1)continue;
+        for(unsigned n=begin;n<end;++n){
+            const auto e=element(base,indices[n]);
+            const unsigned type=word(e,0);
+            if(type>4)return false;
+            if(type!=4){nodes[n].key|=NonParticle;continue;}
+            const auto emitter=ptr(e,0x18);
+            if(!emitter)return false;
+            const auto blend=word(emitter,0xd0);
+            if(blend>=4096)return false;
+            // The client compares signed blend, then ParticleFlagsToM2Flags.
+            // That helper inverts bits 0..2 and places them at 0,1,4 with
+            // the same constant bit set on both sides. Compress in that order.
+            nodes[n].key|=(blend<<3)|(~word(emitter,0xd4)&7u);
+            textures[n]=word(emitter,0x128);
+        }
+    }
+    heapSort(nodes,count,[&](Node a,Node b){
+        if(a.key!=b.key)return a.key>b.key;
+        if(a.key&NonParticle)
+            return reinterpret_cast<Compare>(Additive)(indices[a.index],indices[b.index],scene)>0;
+        // The native helper subtracts modulo 2^32 then arithmetic-shifts
+        // by two. Unsigned address ordering would lose wrap and low-bit ties.
+        const unsigned delta=textures[a.index]-textures[b.index];
+        return delta>=4&&delta<0x80000000u;
+    });
+    for(unsigned n=0;n<count;++n)nodes[n].index=indices[nodes[n].index];
+    return true;
+}
+
 template<uintptr_t Pass>
 inline bool sort(unsigned* indices,unsigned count,Ptr scene,Node* nodes=NorthlightM2Sort::nodes){
     const auto base=ptr(scene,0x3c);
@@ -147,24 +231,7 @@ inline bool sort(unsigned* indices,unsigned count,Ptr scene,Node* nodes=Northlig
         if constexpr(Pass==Opaque)return order.greater(a.index,b.index,base,indices,scene);
         else return compare(a.index,b.index,scene)>0;
     };
-    // Same sift decisions as M2HeapSort. Right wins strictly, ties keep the
-    // left child, and an equal child never displaces the parent. This matters
-    // even for particles with the same blend mode and identical textures.
-    const auto sift=[&](unsigned pos,unsigned end,Node value){
-        for(unsigned child=2*pos+1;child<end;child=2*pos+1){
-            if(child+1<end&&greater(nodes[child+1],nodes[child]))++child;
-            if(!greater(nodes[child],value))break;
-            nodes[pos]=nodes[child];
-            pos=child;
-        }
-        nodes[pos]=value;
-    };
-    for(unsigned p=count/2;p;--p)sift(p-1,count,nodes[p-1]);
-    for(unsigned end=count-1;end;--end){
-        const Node next=nodes[end];
-        nodes[end]=nodes[0];
-        sift(0,end,next);
-    }
+    heapSort(nodes,count,greater);
     if constexpr(Pass==Opaque){
         for(unsigned n=0;n<count;++n){
             const auto pos=nodes[n].index;
@@ -192,7 +259,8 @@ __attribute__((force_align_arg_pointer)) inline void __cdecl dispatch(Compare co
     const auto start=audit?ticks():0;
     const bool sorted=!failed&&(pass==Opaque?sort<Opaque>(indices,count,scene):
         pass==Transparent?sort<Transparent>(indices,count,scene):
-        pass==Additive&&sort<Additive>(indices,count,scene));
+        pass==Additive&&((materialKeys&&additiveOrder(indices,count,scene))||
+                          sort<Additive>(indices,count,scene)));
     if(!sorted){
         busy.clear(std::memory_order_release);
         return native(compare,indices,count,scene);
@@ -301,7 +369,15 @@ __attribute__((force_align_arg_pointer)) inline void __cdecl drawLists(Compare c
 // releases all 48 bytes at once, so leave the stack untouched here.
 inline void __cdecl completed(Compare,unsigned*,unsigned,Ptr){}
 
-inline const char* install(HMODULE image=GetModuleHandleW(nullptr),NorthlightBlpMipGuard::MemoryOps ops={}){
+inline bool verifiedMaterials(){
+    using namespace NorthlightBlpMipGuard;
+    unsigned char flags[0x23],texture[0xe];
+    return read(0x81ca80,flags,sizeof flags)&&digest(flags,sizeof flags,"3cca0941739f086ac249cf83b2a02a5996ecca6ee90b637a6b0a9f98fdee97ab")&&
+           read(0x47bf20,texture,sizeof texture)&&digest(texture,sizeof texture,"c30cca79a76662cca9d1d6897c4d9f6897e8a1cfc9bb8cdf7064679d58188ae6");
+}
+
+inline const char* install(HMODULE image=GetModuleHandleW(nullptr),NorthlightBlpMipGuard::MemoryOps ops={},
+                           bool requestMaterialKeys=false){
     using namespace NorthlightBlpMipGuard;
     if(reinterpret_cast<uintptr_t>(image)!=0x400000)return "unsupported-image-base";
     const auto* mode=std::getenv("NORTHLIGHT_M2_SORT");
@@ -326,6 +402,7 @@ inline const char* install(HMODULE image=GetModuleHandleW(nullptr),NorthlightBlp
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
         reinterpret_cast<LPCWSTR>(&nodes),&owner))return "module-pin-failed";
     audit=mode&&!std::strcmp(mode,"audit");
+    materialKeys=(audit||requestMaterialKeys)&&verifiedMaterials();
     PausedThreads threads;
     if(const auto* error=threads.pause(0x81f9e0,0x823008-0x81f9e0))return error;
     if(std::memcmp(draw,reinterpret_cast<Ptr>(0x822fcf),sizeof draw)||

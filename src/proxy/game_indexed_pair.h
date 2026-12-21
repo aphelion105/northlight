@@ -85,7 +85,7 @@ private:
         return ok;
     }
     template<class Call> static bool retry(Call call){return SUCCEEDED(call())||SUCCEEDED(call());}
-    HRESULT draw(const Draw& a){return d->DrawIndexedPrimitive(a.topology,a.base,a.minimum,a.vertices,a.start,a.primitives);}
+    HRESULT draw(const Draw& a){++indexedIssues;return d->DrawIndexedPrimitive(a.topology,a.base,a.minimum,a.vertices,a.start,a.primitives);}
     unsigned firstRow()const{return Base+Rows*span.first;}
     unsigned rowCount()const{return Rows*span.count;}
     unsigned packedRows()const{return program->instanceRows+rowCount();}
@@ -180,7 +180,7 @@ private:
     }
 
 public:
-    unsigned changedPoses=0,changedLights=0,verifiedInstances=0;
+    unsigned changedPoses=0,changedLights=0,verifiedInstances=0,indexedIssues=0;
     bool verifyInstances=false;
     unsigned queuedDraws=0,batches=0,drained=0,sourceMisses=0,proofMisses=0,failures=0;
     unsigned saved=0,receiverSaved=0,peak=0,mixedSaved=0,constantBarriers=0,alphaSaved=0;
@@ -195,7 +195,7 @@ public:
         :d(device),mirror(reader),state(reader?static_cast<IDirect3DDevice9*>(reader):device),palette(device),joinedIndices(device),indexMetadata(metadata){}
     void reset(){clearSource();firstSource.reset();pending=rangeCount=0;palette.reset();joinedIndices.reset();declarations.clear();}
     void clearCounters(){
-        changedPoses=changedLights=verifiedInstances=0;
+        changedPoses=changedLights=verifiedInstances=indexedIssues=0;
         queuedDraws=batches=drained=sourceMisses=proofMisses=failures=saved=receiverSaved=peak=mixedSaved=constantBarriers=0;
         stateMisses=shaderMisses=rangeMisses=setupMisses=mirroredFloatReads=backendFloatReads=alphaSaved=0;
         deferredStencils=materializedStencils=skippedStencilSets=0;

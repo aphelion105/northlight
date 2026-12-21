@@ -36,7 +36,9 @@ checks['the root once per skinned draw: after the small-shadow return, before ca
 checks['skinned world draws with ActorShadows only; the gate never sets captureShortfall, the cut does']=('if(priority&&quality.actorShadows&&!menuDomain){nearAnchorTake();rooted=drawRootMemo(current,root);' in gate
     and 'fate.reason=NorthlightShadowFate::RadiusGate;gatedBodies.insert(gatedBodies.end(),root,root+3);}' in gate and 'fate.reason=NorthlightShadowFate::DistanceCut;captureShortfall=true;}' in gate
     and gate.count('captureShortfall')==1)
-checks['near hits come from the same root (no second palette read)']='admission.decide(reinterpret_cast<std::uintptr_t>(current),count,vertexTotal,rooted?root:nullptr,nearDraw(rooted?root:nullptr))' in gate
+checks['near hits come from the same root (no second palette read)']=(
+    'if(rooted)nearHit=NorthlightNearReserve::test(nearAnchor,root,&rayDepth);' in gate
+    and 'admission.decide(reinterpret_cast<std::uintptr_t>(current),count,vertexTotal,rooted?root:nullptr,nearHit!=0)' in gate)
 checks['real bytes on a read, an estimate on real exhaustion (both budget branches)']=(capture.count('admission.budgetRefused(admit,root,vertexTotal,count)')==2
     and 'if(captured&&admit.rooted)admission.admitted(admit,reinterpret_cast<std::uintptr_t>(current),count,root,replaySnapshots.bytesRead()-readBefore);' in capture)
 checks['the root travels: Replay::captureRoot set at capture, cleared on injected copies, carried by prepareRecord into the selection draw; RadiusEntry untouched']=(

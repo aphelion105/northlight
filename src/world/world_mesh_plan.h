@@ -5,6 +5,7 @@
 #include <atomic>
 #include <array>
 #include <cstdint>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <set>
@@ -218,7 +219,23 @@ struct WorldMeshUploadPlan {
 // chunkMajor orders (chunk, material) inside a cell instead; it measured no better. chunkX/chunkY keep their meaning
 // (terrain confined to one chunk, else -1); the cell only orders and splits batches. The order is a
 // parameter of buildUploadPlan (default: production); only tests and measurements pass another one.
-struct PlanOptions {unsigned cellChunks=4;bool chunkMajor=false;bool alphaOnly=false;};
+struct PlanOptions {
+    unsigned cellChunks=4;
+    bool chunkMajor=false,alphaOnly=false,fastCells=false;
+};
+// Outside the signed cell domain all triangles share the overflow cell.
+// Check the open upper bound before narrowing, including the last fraction.
+inline int signedCell(double scaled){
+    if(!(scaled>=double(INT32_MIN)&&scaled<double(INT32_MAX)+1.0))return 0;
+    const int value=int(scaled);
+    return value-int(scaled<value);
+}
+inline bool gridCell(double x,double y,int& cx,int& cy,bool fast){
+    if(!fast){x=std::floor(x);y=std::floor(y);}
+    // In this nonnegative half-open interval truncation is exactly floor.
+    if(!(x>=0&&x<1024&&y>=0&&y<1024))return false;
+    cx=int(x);cy=int(y);return true;
+}
 using PlanOrder=PlanOptions; // Compatibility with existing standalone planners.
 
 // A proven immutable contiguous source range. Tokens are small content/revision

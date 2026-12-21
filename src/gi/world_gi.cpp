@@ -1,6 +1,9 @@
 #include "utf8_path.h"
 #include "../core/color_transfer.h"
 #include "world_gi.h"
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "native_engine_mode.h"
+#endif
 #include "material_byte_ops.h"
 #include "geometry_validation.h"
 #include "probe_moment_pack.h"
@@ -683,7 +686,7 @@ BVH::BuildBox BVH::bounds(uint32_t start,uint32_t count,const TriangleBox* cache
 // Binned SAH split (0 for a leaf) over triangle centroids. Child bounds come
 // from the bins, so each level makes one binning and one partition pass. Depth
 // is capped; below the cap a median split guarantees progress (depth < 80).
-uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached,uint32_t depth) {
+uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached,uint32_t depth,uint8_t* labels) {
     if(count<=2)return 0;
     const float inf=std::numeric_limits<float>::infinity();
     constexpr unsigned B=16;
@@ -698,10 +701,28 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
     unsigned activeAxes[3],axisCount=0;for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))activeAxes[axisCount++]=ax;
     float bestCost=inf;unsigned bestAxis=0,bestSplit=0;
     struct Bin {Vec3 low,high;unsigned count;};Bin bins[3][B];
+    struct Centers {Vec3 lo,hi;};
+    Centers range[B];
+    if(allAxes)labels=nullptr;
     if(depth<48&&(scale[0]>0||scale[1]>0||scale[2]>0)){
         // Only axes considered below can be read by binning or cost evaluation.
         for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))for(unsigned k=0;k<B;++k)bins[ax][k]={{inf,inf,inf},{-inf,-inf,-inf},0};
-        for(uint32_t i=start;i<start+count;++i){
+        if(labels){
+            // The upper levels only consider one axis. Cache a byte per
+            // order slot and the center range of each bin. A second random
+            // traversal of the triangle and vertex pages is unnecessary.
+            for(auto& c:range)c={empty.cl,empty.ch};
+            for(uint32_t i=start;i<start+count;++i){
+                const auto index=order_[i];
+                const auto triangle=triangleBox(index,cached);
+                const auto center=triangleCenter(index);
+                const auto k=bin(center,widest);
+                labels[i]=uint8_t(k);
+                auto& b=bins[widest][k];
+                b.low=minimum(b.low,triangle.low);b.high=maximum(b.high,triangle.high);++b.count;
+                auto& c=range[k];c.lo=minimum(c.lo,center);c.hi=maximum(c.hi,center);
+            }
+        }else for(uint32_t i=start;i<start+count;++i){
             const uint32_t index=order_[i];const auto triangle=triangleBox(index,cached);const Vec3 lo=triangle.low,hi=triangle.high;
             const Vec3 center=triangleCenter(index);
             for(unsigned i=0;i<axisCount;++i){const unsigned ax=activeAxes[i];Bin& e=bins[ax][bin(center,ax)];e.low=minimum(e.low,lo);e.high=maximum(e.high,hi);++e.count;}
@@ -726,6 +747,19 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
         // centroid bounds are gathered while moving.
         child[0]=child[1]=empty;for(unsigned k=0;k<B;++k)if(bins[bestAxis][k].count){auto& c=child[k<bestSplit?0:1];c.low=minimum(c.low,bins[bestAxis][k].low);c.high=maximum(c.high,bins[bestAxis][k].high);}
         uint32_t first=start,last=start+count;
+        if(labels){
+            for(unsigned k=0;k<B;++k)if(bins[bestAxis][k].count){
+                auto& c=child[k<bestSplit?0:1];
+                c.cl=minimum(c.cl,range[k].lo);c.ch=maximum(c.ch,range[k].hi);
+            }
+            // Mirror each swap in the live part of the labels array. The
+            // discarded suffix is never visited again on this level.
+            while(first<last){
+                if(labels[first]<bestSplit)++first;
+                else{--last;std::swap(order_[first],order_[last]);labels[first]=labels[last];}
+            }
+            return first;
+        }
         while(first<last){
             const Vec3 center=triangleCenter(order_[first]);
             if(bin(center,bestAxis)<bestSplit){child[0].cl=minimum(child[0].cl,center);child[0].ch=maximum(child[0].ch,center);++first;}
@@ -784,7 +818,48 @@ struct BVH::SahBatch {
     // ranges of order_ and writes distinct children in the plan.
     unsigned queue[(1u<<Levels)-1],head=0,jobs=0;
     bool planning=true;
+    std::unique_ptr<uint8_t[]> labels;
     Slice slices[Width];
+    // A paged tree deliberately has no scene-sized center or bounds array.
+    // Reindex one terminal job in worker-local order so every recursive
+    // level can reuse the same 3-vertex gather. The scratch never escapes
+    // this builder. Refusing it must leave the original algorithm usable.
+    struct Local {
+        BVH tree;
+        TriangleBox boxes[Limit];
+        uint32_t source[Limit];
+        void prepare(){
+            tree.order_.resize(Limit);
+            tree.centers_.resize(Limit);
+        }
+        void build(BVH& owner,Part& p,Slice& out){
+            for(uint32_t i=0;i<p.count;++i){
+                const auto index=owner.order_[p.start+i];
+                const auto& t=owner.scene_.triangles[index];
+                const Vec3 a=owner.scene_.vertices[t.v0].position,b=owner.scene_.vertices[t.v1].position,c=owner.scene_.vertices[t.v2].position;
+                tree.order_[i]=i;source[i]=index;
+                tree.centers_[i]=(a+b+c)/3.f;
+                boxes[i]={minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};
+            }
+            p.ref=tree.makeSah(0,p.count,p.box,boxes,p.depth,out);
+            for(uint32_t i=0;i<p.count;++i)owner.order_[p.start+i]=source[tree.order_[i]];
+            // Convert local leaf offsets to positions in the global order.
+            // The serial merge will handle all interior references.
+            if(p.ref&LeafBit)p.ref+=p.start<<3;
+            for(unsigned k=0;k<out.used;++k)
+                for(auto& child:out[k].child)if(child&LeafBit)child+=p.start<<3;
+        }
+    };
+    std::unique_ptr<Local[]> local;
+    void prepare(const AllocationAdmission& admit){
+        constexpr uint64_t bytes=Width*(sizeof(Local)+Limit*(sizeof(Vec3)+sizeof(uint32_t)));
+        if(admit&&!admit(bytes))return;
+        try{
+            std::unique_ptr<Local[]> nextLocal(new Local[Width]);
+            for(unsigned i=0;i<Width;++i)nextLocal[i].prepare();
+            local=std::move(nextLocal);
+        }catch(const std::bad_alloc&){}
+    }
     std::atomic<unsigned> next{0};
     unsigned precision=_mm_getcsr();
     BVH& tree;
@@ -801,7 +876,7 @@ struct BVH::SahBatch {
     void split(unsigned id){
         auto& p=parts[id];
         BuildBox child[2];
-        const auto mid=tree.sahSplit(p.start,p.count,p.box,child,cached,p.depth);
+        const auto mid=tree.sahSplit(p.start,p.count,p.box,child,cached,p.depth,labels.get());
         p.node=branch(child,0,0);
         set(id+1,p.start,mid-p.start,child[0],p.depth+1,id,0);
         set(right(id),mid,p.start+p.count-mid,child[1],p.depth+1,id,1);
@@ -812,7 +887,8 @@ struct BVH::SahBatch {
             if(i>=jobs)return;
             if(planning){split(queue[head+i]);continue;}
             auto& out=slices[i];auto& p=*out.part;
-            p.ref=tree.makeSah(p.start,p.count,p.box,cached,p.depth,out);
+            if(local)local[i].build(tree,p,out);
+            else p.ref=tree.makeSah(p.start,p.count,p.box,cached,p.depth,out);
         }
     }
     static void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK){
@@ -880,13 +956,26 @@ bool BVH::parallelSah(const BuildBox& box,const TriangleBox* cached,const Alloca
 #if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
     if(order_.size()<65536||order_.spooled()||scene_.vertices.spooled()||scene_.triangles.spooled())return false;
     SYSTEM_INFO system{};GetSystemInfo(&system);
-    const auto lanes=std::min(4u,unsigned(system.dwNumberOfProcessors)/2);
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    const bool accelerate=order_.chunked()&&!cached&&NorthlightEngine::accelerated();
+#else
+    constexpr bool accelerate=false;
+#endif
+    const auto lanes=std::min(accelerate?6u:4u,unsigned(system.dwNumberOfProcessors)/2);
     if(lanes<2||(admit&&!admit(sizeof(SahBatch))))return false;
     std::unique_ptr<SahBatch> batch(new(std::nothrow) SahBatch(*this,cached));
     if(!batch)return false;
     auto work=CreateThreadpoolWork(SahBatch::worker,batch.get(),nullptr);
     if(!work)return false;
     struct Close {PTP_WORK work;~Close(){CloseThreadpoolWork(work);}} close{work};
+    if(accelerate){
+        batch->prepare(admit);
+        // Disjoint jobs share a bounded temporary range. Keep the existing
+        // partitioner when the process has no room for labels.
+        const auto bytes=order_.size();
+        if(bytes<=4u*1024*1024&&(!admit||admit(bytes)))
+            batch->labels.reset(new(std::nothrow) uint8_t[bytes]);
+    }
     batch->build(work,lanes,box);
     return true;
 #else

@@ -140,6 +140,7 @@ for i,path in enumerate(args.backend):
     if args.hybrid:
         assert 'MODEL_NORMAL_HYBRID_PASS' in text
         if not args.capture_source:
+            assert 'MODEL_NORMAL_CUTOUT_PASS sdr=1 comparisons=2 color=exact normals=exact' in text
             assert 'MODEL_NORMAL_PAIR_PASS color=exact normals=exact' in text
             assert 'MODEL_NORMAL_RETAINED_PASS color=exact normals=exact' in text
             if not args.x64:

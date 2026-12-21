@@ -507,7 +507,25 @@ inline bool appendBufferWrite(Queue& q,ProxyBase& self,BufferState& s){
     a->firstSize=a->size;a->size+=s.size;
     return true;
 }
-inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool& overlapStaged){
+// A verified particle write may lead a packet only when the bytes are
+// already going inline. Never convert a loan, block or wait target to a copy.
+inline void recordInlineVertices(Queue& q,const UnlockBufferArgs& upload,const void* source,bool particle){
+    const auto id=std::uint16_t(Cmd::UnlockBuffer);
+    const auto bytes=std::uint32_t(sizeof(upload)+upload.size);
+    auto write=[&](void* p){
+        auto* a=static_cast<UnlockBufferArgs*>(p);
+        *a=upload;a->inlineData=1;
+        std::memcpy(a+1,source,upload.size);
+    };
+    if(particle&&q.packDraws&&bytes<=Queue::DrawLimit-2*sizeof(CommandHeader)){
+        q.recordDraw(std::uint16_t(Cmd::DrawPacket),id,bytes,write,0,true);
+        ++q.draws.uploads;
+    }else{
+        write(q.reserve(id,bytes));
+        q.commit();
+    }
+}
+inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool& overlapStaged,bool particle){
     LockScope _ts(*self.core);Queue& q=self.core->q;
     switch(s.mode){
     case BufferState::Busy:return D3DERR_INVALIDCALL;
@@ -544,8 +562,7 @@ inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool
             own(q.stats.zeroCopyUnlocks);own(q.stats.zeroCopyBytes,s.size);zcDone=true;
         }else{
         if(s.size<=MaxInlinePayload-sizeof(UnlockBufferArgs)-16){
-            auto* a=static_cast<UnlockBufferArgs*>(q.reserve((std::uint16_t)Cmd::UnlockBuffer,std::uint32_t(sizeof(UnlockBufferArgs)+s.size)));
-            *a=UnlockBufferArgs{&self,s.off,s.size,s.flags,1};std::memcpy(a+1,s.shadow.data()+s.off,s.size);q.commit();
+            recordInlineVertices(q,{&self,s.off,s.size,s.flags,1},s.shadow.data()+s.off,particle);
         }else if(Block* b=q.tryAllocBlock(s.size)){
             auto* a=static_cast<UnlockBufferArgs*>(q.reserveWithBlock((std::uint16_t)Cmd::UnlockBuffer,sizeof(UnlockBufferArgs),b));
             *a=UnlockBufferArgs{&self,s.off,s.size,s.flags,0};b->used=s.size;std::memcpy(b->data(),s.shadow.data()+s.off,s.size);q.commit();
@@ -586,16 +603,14 @@ inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool
         const UnlockBufferArgs upload{&self,s.off,s.size,s.flags,0};
         s.mode=BufferState::Busy;
         if(scratch||(s.size<block->used&&s.size<=MaxInlinePayload-sizeof(UnlockBufferArgs)-16)){
-            auto* a=static_cast<UnlockBufferArgs*>(q.reserve((std::uint16_t)Cmd::UnlockBuffer,sizeof(UnlockBufferArgs)+upload.size));
-            *a=upload;a->inlineData=1;
-            std::memcpy(a+1,data,upload.size);
+            recordInlineVertices(q,upload,data,particle);
             if(scratch)slots.give(s.scratchSlot);
             else q.freeBlock(block);
         }else{
             auto* a=static_cast<UnlockBufferArgs*>(q.reserveWithBlock((std::uint16_t)Cmd::UnlockBuffer,sizeof(UnlockBufferArgs),block));
-            *a=upload;
+            *a=upload;q.commit();
         }
-        q.commit();s.stage=nullptr;s.mode=BufferState::Free;s.written=true;return D3D_OK;}
+        s.stage=nullptr;s.mode=BufferState::Free;s.written=true;return D3D_OK;}
     default:{
         HRESULT hr=D3DERR_INVALIDCALL;
         if(s.mode==BufferState::Pass&&s.passData&&!(s.flags&D3::kLockReadOnly))rememberBufferRange(self,s,s.passData);
@@ -606,9 +621,9 @@ inline HRESULT unlockBufferImpl(ProxyBase& self,BufferState& s,bool& zcDone,bool
 }
 // 0.3.204 (task 21): why a DISCARD/NOOVERWRITE write unlock of a DYNAMIC buffer did not go zero-copy (the CSTREAM zerocopy line): not the default pool (the flags mean nothing there), no shadow
 // slice (staged, scratch, pass-through or a dropped shadow), a range below kZeroCopyMin, a NOOVERWRITE lock staged over an unreplayed ref (0.3.205, #34), anything else.
-inline HRESULT unlockBuffer(ProxyBase& self,BufferState& s){
+inline HRESULT unlockBuffer(ProxyBase& self,BufferState& s,bool particle=false){
     const BufferState::Mode m=s.mode;const DWORD fl=s.flags;const UINT sz=s.size;const bool cp=s.copyP;bool zcDone=false,ovl=false;
-    const HRESULT hr=unlockBufferImpl(self,s,zcDone,ovl);
+    const HRESULT hr=unlockBufferImpl(self,s,zcDone,ovl,particle);
     if(!zcDone&&m!=BufferState::Free&&dynamicBuffer(self)&&(fl&(D3::kLockDiscard|D3::kLockNoOverwrite))&&!(fl&D3::kLockReadOnly)&&SUCCEEDED(hr)){
         Counters& st=self.core->q.stats;
         const bool underPressure=cp&&m==BufferState::Shadow&&sz>=kZeroCopyMin&&self.info.pool==D3::kPoolDefault;
@@ -648,6 +663,7 @@ struct StreamVertexBuffer final:IDirect3DVertexBuffer9,ProxyBase {
                 if(staged)own(stats.particleStagedTrims);
                 if(!used)own(stats.particleUploadEmpty);
                 buf.size=used;
+                return unlockBuffer(*this,buf,true);
             }
         }
         return unlockBuffer(*this,buf);

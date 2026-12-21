@@ -177,6 +177,9 @@ static void configureClientEngine(const wchar_t* config){
             matches(0x7d02c0,0x1db,"ed31466e82168befb76c3e2a49b1bb4a42ce764fd3fdb95be57b6aba52a4a3ee")&&
             matches(0x7d3f70,0x50,"c30d85780e954ce4e33fec7974630000321523b6f7252fe1f5ea8bdc74b71c78");
     }
+    NorthlightCrowd::defaults=NorthlightCrowd::select(NorthlightEngine::accelerated(),NorthlightM2Draw::verifiedClient,
+        NorthlightBackend::isPackagedDxvk(selectedBackend)&&!useWineVirtualMemoryBias(),
+        [](const char* name){return std::getenv(name);});
     logf("NATIVE_M2 client12340=%u",unsigned(NorthlightM2Draw::verifiedClient));
     logf("NATIVE_M2 groupedClient12340=%u",unsigned(NorthlightM2Draw::verifiedGroupedClient));
     logf("NATIVE_PARTICLE_UPLOAD client12340=%u",unsigned(NorthlightGx12340::verifiedParticleUpload));
@@ -190,6 +193,12 @@ static void configureClientEngine(const wchar_t* config){
     logf("BLP mip guard status=%s runtime-only=1 limit=allocated-dimensions/16 files-written=0",blpStatus);
     const bool lightStay=GetPrivateProfileIntW(L"Renderer",L"NativeLightStay",1,config)!=0;
     logf("NATIVE light stay status=%s requested=%u runtime-only=1 files-written=0 restart-required=1",NorthlightNativeLightStay::install(lightStay),unsigned(lightStay));
+#ifdef NORTHLIGHT_M2_PRODUCER
+    // Take all signatures before the separate light and palette adapters.
+    const auto producer=NorthlightModelGroup::requested();
+    const bool verifiedProducer=producer!=NorthlightModelGroup::Mode::Off&&NorthlightEngine::accelerated()&&
+        NorthlightM2Draw::verifiedClient&&NorthlightModelGroup::compatible();
+#endif
     const bool moreLights=GetPrivateProfileIntW(L"Renderer",L"NativeMoreLights",1,config)!=0;
     logf("NATIVE more lights status=%s requested=%u max=8 runtime-only=1 files-written=0 shader-path=1",NorthlightNativeMoreLights::install(moreLights),unsigned(moreLights));
 #if defined(__i386__) || defined(_M_IX86)
@@ -199,16 +208,25 @@ static void configureClientEngine(const wchar_t* config){
          unsigned(NorthlightParticleQuads::fullTracks));
     const auto* particleStep=NorthlightParticleStep::install();
     logf("M2 particle step status=%s runtime-only=1 files-written=0",particleStep);
-    if(!std::strcmp(particleStep,"active")&&NorthlightEmitterMotion::supported())
+    if(!std::strcmp(particleStep,"active")&&NorthlightEmitterMotion::supported(NorthlightEngine::accelerated()))
         NorthlightM2Workers::finish=&NorthlightEmitterMotion::finish;
     logf("M2 palette status=%s runtime-only=1 files-written=0",NorthlightM2Palette::install());
     NorthlightM2Workers::report=[](const char* text){logf("%s",text);};
     const auto* workers=NorthlightM2Workers::install();
     logf("M2 workers status=%s lanes=%u runtime-only=1 files-written=0",workers,NorthlightM2Workers::lanes);
-    logf("M2 emitter groups status=%s motion=%u runtime-only=1 files-written=0",NorthlightParticleGroups::install(),
-        unsigned(NorthlightM2Workers::finish&&NorthlightM2Workers::lanes));
+    logf("M2 emitter groups status=%s motion=%u runtime-only=1 files-written=0 crowdDefaults=%u",NorthlightParticleGroups::install(GetModuleHandleW(nullptr),{},NorthlightEngine::accelerated()),
+        unsigned(NorthlightM2Workers::finish&&NorthlightM2Workers::lanes),unsigned(NorthlightCrowd::defaults));
+    // Emitter validation covers the whole unmodified scene pass,
+    // including the model producer's call site. The producer validates
+    // only its own inner call. Keep both independent checks intact.
+#ifdef NORTHLIGHT_M2_PRODUCER
+    if(producer!=NorthlightModelGroup::Mode::Off)
+        logf("M2 producer status=%s runtime-only=1 restart-required=1",
+             verifiedProducer?NorthlightModelGroup::install(producer):"unsupported");
+#endif
     NorthlightM2Sort::report=[](const char* text){logf("%s",text);};
-    logf("M2 sort status=%s runtime-only=1 files-written=0",NorthlightM2Sort::install());
+    const auto* sortStatus=NorthlightM2Sort::install(GetModuleHandleW(nullptr),{},NorthlightEngine::accelerated());
+    logf("M2 sort status=%s runtime-only=1 files-written=0 materialKeys=%u",sortStatus,unsigned(NorthlightM2Sort::materialKeys));
     NorthlightCrowdLights::report=[](const char* text){logf("%s",text);};
 #endif
     const auto* glueStatus=NorthlightGlueLighting::install();
@@ -289,6 +307,10 @@ static HMODULE backend() {
     NorthlightReplayCopies::configureNativeReads(module&&!result.fallback&&!last.info.dxvk&&selectedBackend==NorthlightBackend::Kind::Native);
     materialCacheBackendIdentity=last.info.sha256;
     const bool loadedDxvk=module&&!result.fallback&&last.info.dxvk;
+#ifdef NORTHLIGHT_M2_PRODUCER
+    NorthlightModelGroup::available=loadedDxvk&&NorthlightBackend::isPackagedDxvk(selectedBackend)&&
+        NorthlightModelGroup::mode!=NorthlightModelGroup::Mode::Off;
+#endif
     NorthlightUpload::configureFreshBuffers(loadedDxvk);
     const bool verifiedDxvk1=loadedDxvk&&last.info.dxvkVersion=="v1.10.3";
     const bool verifiedDxvk2=loadedDxvk&&last.info.dxvkVersion=="v2.7.1";

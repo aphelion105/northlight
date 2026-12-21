@@ -607,28 +607,76 @@ also prevents reuse. The shader selection, light and pose updates, stencil
 writes and indexed draw still execute for each model. Unknown or incompatible
 state uses ordinary submission. No new client executable patch is needed.
 
+### Grouping opaque models before DrawBatch on x86 DXVK
+
+This opt-in experiment targets the verified 3.3.5a build 12340 shader
+path in the release x86 proxy. Set `NORTHLIGHT_M2_PRODUCER=1` before
+launch with the accelerated engine and packaged DXVK. Unset the variable
+and restart to restore normal dispatch. No game files change. Keep the
+separate DrawBatch packet and physical instancing trials off.
+
+The native leader establishes the stream device, mesh and program.
+Only consecutive compatible entries can follow. Different actors keep
+their own lighting, shadow inputs, texture updates and live pose.
+Matching sections of one actor may retain light and material state.
+Gx still synchronizes the device. The stream can append vertex float
+updates and indexed ranges to an unpublished packet. A different state
+command, a publication or a full packet ends the run. The replay thread
+still executes each logical draw in order. Counts of joined records do
+not measure GPU draws saved.
+
+Use a private English x86 DXVK crowd run with effects enabled, fixed
+actor shadows, `--engine-mode accelerated --present-intervals` and
+`--replay-work direct`. Choose one of these comparisons.
+
+- `--m2-producer verify --m2-receiver verify` runs the reference setters
+  and checks the draw range and the live c31 bone bank on every eligible
+  draw. Every eighth frame also uses native Gx range conversion. A failed
+  check disables grouping for the rest of the session.
+- `--m2-producer rotate --m2-receiver combined --replay-seconds 120`
+  alternates the original path and groups in 16-frame ABBA blocks.
+  Offset 2 checks native state. Only offsets 4 through 13 of complete
+  cycles contribute to timing. Compare paired `present_ms` in
+  `producer_comparison.cycles`. `producer_ms` is elapsed producer time
+  less stream synchronization and backpressure. It includes game work
+  outside DrawBatch and overlaps `replay_ms`.
+
+The test requires proof of actual direct submissions, joined draws and
+inlined uploads. `eligible` counts opaque sections and `grouped` counts
+followers. `submitted - joined` gives the number of new queue packets
+for direct submissions. The unmodified path does no group accounting.
+
 ### Instancing opaque models on x86 DXVK
 
 Use the release DXVK scene above with `--m2-engine-mode optimized`,
 effects on, fixed actor shadows and `--present-intervals`. For validation,
 use `--replay-work instances --m2-receiver verify`. For paired timing,
 use `--replay-work instances-rotate --m2-receiver combined --replay-seconds 120`.
-Both halves use opaque state batches. Only physical instancing rotates.
+Both halves use opaque state batches with direct material preparation.
+Only physical instancing rotates. The direct counter can be positive in
+either half. The accelerated default keeps physical instancing off.
 Keep the separate DrawBatch packet, material retention and alpha-tested
 palette experiments off. For a continuous opt-in launch set
 `NORTHLIGHT_M2_RECEIVER=1` and `NORTHLIGHT_REPLAY_WORK=instances`.
 
-The replay thread considers identical consecutive indexed ranges with
-only vertex float updates between them. The final material and normal
-shader must support palette relocation. A checked mesh, exact source
-identity, matching stencil and an unused second stream are required.
+For ordinary command stream draws, the replay thread looks for at least
+four identical consecutive indexed ranges with only vertex float updates
+between them. It can group a retained material and normal pair or a
+retained normal pair alone. The installed vertex shader must support
+palette relocation. After a missing snapshot the rest of the window uses
+scalar draws unless a draw supplies a verified mesh. Reusing the pending
+mesh requires current vertex and index buffer revisions. A checked
+mesh, exact source identity, matching stencil and an unused second stream
+are required.
 Each instance carries its referenced bones and varying vertex constants,
 including lights. Shared constants must match bit for bit. A different
 texture, material, shader or output requires a boundary. Unsupported draws
 use scalar submission. All logical draws still go through caster capture,
 lighting and material selection.
 
-Read `instances` in each `replay_comparison.samples` row. Of `queued`
+Read `instances` in each `replay_comparison.samples` row. The `normalOnly`
+count is the subset of candidates from the retained normal path. Only the
+remaining candidates belong to the material hit count. Of `queued`
 logical draws, `drained` reached the backend separately. The others cost
 `batches` real calls and avoided `saved` calls. Require
 `queued == drained + batches + saved` and zero failures. Verification
@@ -638,6 +686,39 @@ subsequent instance with the first in its batch. The latter covers all
 lifted vertex rows. Use the GPU test with `--crowd-mrt` to compare four
 color outputs and depth probes. Live binding checks alone do not prove
 scene pixel identity.
+
+### Testing producer packets with physical instancing
+
+On the accelerated x86 DXVK path, the following switches test all three
+stages together. Use a private desktop, effects enabled, fixed actor
+shadows, the same camera and roster, and Present intervals.
+
+- For validation use `--draw-packets packed --replay-work instances
+  --m2-producer verify --m2-receiver verify`. Check reference setters,
+  poses, light rows and receiver failures separately from timing.
+- For timing use `--draw-packets rotate --replay-work instances
+  --m2-producer rotate --m2-receiver combined --replay-seconds 120`.
+  The control uses ordinary commands without instancing. Each packed
+  block enables producer groups, compact commands and instancing
+  together. This measures their combined cost.
+- For a continuous trial, set `NORTHLIGHT_M2_PRODUCER=1`,
+  `NORTHLIGHT_DRAW_PACKETS=1`, `NORTHLIGHT_M2_RECEIVER=1` and
+  `NORTHLIGHT_REPLAY_WORK=instances` before starting the client.
+  Unset the variables and restart to restore the default.
+
+Each packet is scanned independently. Runs of at least six identical
+indexed ranges may use the palette path above. Vertex float writes may
+separate instances. Pixel constants, other state changes, a new range or
+the end of the packet close the window. Runs can split further when
+the shader bank fills or a binding changes.
+
+`packed_instance_issues` summarizes the sampled raw D3D9 calls through
+the mirrored device and the palette. These sites include extra passes
+and exclude calls made elsewhere. Compare their sum between arms and
+check `paletteIssues == batches + drained`. Use `mean_saved` for the
+number of eliminated submissions per sampled frame. Use Present
+intervals for throughput. Queue records, logical draws and submitted
+GPU work have different counts.
 
 ### Comparing DrawBatch on x86 DXVK
 
@@ -763,8 +844,87 @@ the same release DLL throughout.
   paired SIMD path and group preparation in 16-frame blocks. The harness
   discards three intervals per half and incomplete pairs. Repeat the run.
   Inspect `group_comparison` for geometry, producer work and Present times.
+* With `EngineMode=accelerated` on the supported x86 client, use
+  `--m2-engine-mode pipeline-audit` to validate asynchronous geometry and
+  group motion against the native inputs. `pipeline-rotate` measures them
+  together against serial expansion. `NORTHLIGHT_PARTICLE_GROUPS=pipeline`
+  requests this experiment at launch. Workers use private snapshots. The
+  submitting thread checks the live list again before copying the result.
+  A late list takes the serial path immediately. `late` counts those lists
+  and `frozen` counts the input particles in submitted snapshots. Inspect
+  total Present time alongside producer work and waiting time.
 * `NORTHLIGHT_PARTICLE_GROUPS=1` selects the worker path in a direct launch.
-  Leave it unset for normal serial expansion.
+  Use `NORTHLIGHT_PARTICLE_GROUPS=0` to force serial expansion even
+  with the [accelerated defaults](development.md) active.
+
+To test all CPU checks together with physical model instances, use
+`--m2-engine-mode pipeline-audit --m2-capture-audit --m2-receiver verify
+--replay-work instances --draw-packets packed --m2-producer verify` in
+the private accelerated crowd fixture. This is a correctness run. It
+requires both emitter hooks and complete live checks of index rejection
+and material evaluation in the Present window. For direct replay, use
+`--m2-capture-audit --m2-receiver combined --replay-work direct`.
+The two CPU checks compare against the original implementation. Use
+the runtime options below for timing without verification overhead.
+
+The verified x86 accelerated direct replay path also accepts
+`NORTHLIGHT_M2_INDEX_BUDGET=audit`. It counts proposed early rejections
+and runs the original capture. Require nonzero `predicted`, equal
+`checked`, and zero `errors` in the `M2_INDEX_BUDGET` samples. A valid
+prediction fails on the original byte budget and charges zero bytes.
+`rotate` alternates the same 64-frame cycles as material evaluation.
+Early rejection is enabled by default on this path. Set
+`NORTHLIGHT_M2_INDEX_BUDGET=0` to keep the original capture path.
+This decision is local to shadow capture. It never suppresses a game
+draw and cannot spend the near reserve on a distant object.
+
+On the accelerated x86 DXVK direct path a crowded view can spend the
+4 MiB near reserve on other characters before the local character appears
+in draw order. After one frame with eligible roots, a further 512 KiB per
+frame can cover the nearest skinned sections on the existing view ray.
+All these sections share the same cumulative byte limit. The regular draw
+count cap still applies. Under memory pressure and with actor shadows off
+both reserves are unavailable. `NORTHLIGHT_FOREGROUND_SHADOWS=0` disables
+the additional allowance. With `NORTHLIGHT_FOREGROUND_SHADOWS=audit` the
+`M2_FOREGROUND` samples show the previous nearest depth, the number of near
+reads completed above the normal limit, and the total capture bytes.
+A missing or non-finite root cannot open the foreground allowance.
+
+Use `--check-player-shadow` for the private daytime x86 DXVK Dalaran
+`crowd512` fixture at 3840x2160 with effects on. It requests a fresh
+game screenshot after timing and checks the red channel under the
+character against adjacent pavement. A ratio outside 0.25 to 0.82
+or a reference below 32 fails the check. The default camera, enGB
+interface and Quality lighting were used to calibrate the two patches.
+Inspect the image if lighting or the fixture changes. This test catches
+an absent local shadow even when the global shadow pass is enabled.
+
+To compare writing tracked dynamic geometry to a DXVK lock and its CPU
+copy in one pass, use `--m2-uploads rotate --replay-work direct
+--m2-receiver combined --replay-seconds 120` in the accelerated crowd
+fixture. The `upload_comparison` report requires complete `M2_UPLOADS`
+samples, zero copied bytes in control blocks and actual uploads in the
+candidate. Each full cycle has four 16-frame blocks. The two middle
+blocks enable the optimization. Compare the inner twelve intervals
+of each block. `REPLAY_WORK` keeps its original batch invariants.
+
+The verified accelerated x86 DXVK defaults request the combined write.
+Use `NORTHLIGHT_M2_UPLOADS=0` to disable it, or set it to `1` explicitly
+for a direct comparison with manual replay options. The AVX routine shares the
+register transfer kernel. Smaller updates and CPUs without usable AVX
+keep the existing SSE2 or portable routines. Lost mappings and resource
+invalidation still require a write to every successful driver lock.
+
+With the verified accelerated x86 DXVK direct path, the optional
+`NORTHLIGHT_PARTICLE_MATERIAL=1` uses recognized color and UV instructions
+for CPU sampling of particle lights. It does not change the GPU shader.
+Leave it unset for the interpreter. At launch `audit` compares both paths
+on live vertices and uses the reference on a mismatch. Require nonzero
+`planned`, equal `checked` and zero `errors` in the `PARTICLE_MATERIAL`
+samples. Use `rotate` for repeated 64-frame cycles with the two middle
+16-frame blocks as the control. Exclude transition frames and incomplete
+cycles. The harness strips ambient Northlight variables, so use an explicit
+private fixture override when testing these launch options.
 
 `PARTICLE_GROUPS` counts supported particle inputs in `eligible`, accepted
 inputs in `prepared` and the subset prepared outside the submitting thread

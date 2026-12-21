@@ -12,13 +12,13 @@ inline bool terminalFlow(const Program& p){
     return true;
 }
 inline unsigned outputMask(const Word* code,const Program& p){
-    unsigned mask=0;for(const auto& op:p.ops){if(op.code==31||op.code==81||op.code==48||op.code==47||!op.size||op.code==65)continue;
-        const Word d=code[op.at+1];if(regType(d)==8&&regIndex(d)<4)mask|=1u<<regIndex(d);}
-    return mask;
+    return NorthlightTerrainCoverage::pixelOutputMask(code,p);
 }
 inline bool pixel(const Word* code,size_t count,unsigned slot,bool receiver,unsigned semantic,std::vector<Word>& out,bool terrain=false){
     out.clear();Program p;if(slot<1||slot>3||!NorthlightTerrainCoverage::analyse(code,count,p)||p.vertex||!terminalFlow(p)||
-        (outputMask(code,p)&(1u<<slot))||p.slots+(receiver?7:1)>512)return false;
+        p.slots+(receiver?7:1)>512)return false;
+    const auto mask=outputMask(code,p);
+    if(!(mask&1u)||(mask&(1u<<slot)))return false;
     unsigned input=0;while(input<10&&p.inputs[input])++input;
     if(receiver){if(input==10||semantic>7)return false;
         for(const auto& op:p.ops){if(op.code==31&&(code[op.at+1]&15)==5&&((code[op.at+1]>>16)&15)==semantic)return false;

@@ -294,6 +294,56 @@ entire client method. Unsupported code retains the original method. No
 client executable is edited on disk. Off does not unload Northlight or
 certify compatibility with a server's add-on policy.
 
+On Windows, the verified x86 client with packaged DXVK and
+`EngineMode=accelerated` also requests the following paths at startup.
+Each has its own guard and falls back when the necessary inputs are absent.
+
+| Work | Accelerated path | Disable before launch |
+| --- | --- | --- |
+| Particle motion and geometry | Schedule independent emitter lists on workers and validate each completed snapshot before use | `NORTHLIGHT_PARTICLE_GROUPS=0` |
+| Dynamic buffer writes | Read a source once for the driver mapping and retained CPU copy | `NORTHLIGHT_M2_UPLOADS=0` |
+| Equipment light lookup | Test nearby candidates in original order | `NORTHLIGHT_EQUIPMENT_BINS=0` |
+| Equipment light comparison | Match four slots without sorting and reject dark lights before transforms | `NORTHLIGHT_EQUIPMENT_BANKS=0` |
+
+Set `NORTHLIGHT_CROWD_DEFAULTS=0` and restart to disable these four
+defaults while retaining earlier accelerated features. Explicit overrides
+still apply. Setting any of `NORTHLIGHT_REPLAY_WORK`,
+`NORTHLIGHT_M2_RECEIVER`, `NORTHLIGHT_DRAW_PACKETS` or
+`NORTHLIGHT_M2_PRODUCER` also suppresses the four defaults for isolated
+comparisons. For an integrated run leave these variables unset and use
+`--engine-mode accelerated --replay-seconds 60` on the private x86 DXVK
+crowd fixture with effects enabled. Check
+`crowdDefaults=1` on the emitter startup line for policy selection and
+check hook status separately. The device still requires verified direct
+DXVK replay for uploads and equipment lights. Packet packing, physical
+instancing, geometry loans and the particle material interpreter
+specialization remain separate experiments.
+
+In accelerated mode on the verified 12340 client, paged geometry builds
+can use bounded worker scratch. The direct x86 DXVK path checks the
+minimum index storage before attempting a skinned shadow capture. The
+check can skip work only if the existing capture would reject it without
+charging bytes, even after considering the near reserve. Set
+`NORTHLIGHT_M2_INDEX_BUDGET=0` before launch to disable this check.
+See [the stress route](stress-route.md) for paired timings and live audits.
+
+In `accelerated` mode, the x86 proxy computes particle material sort keys
+once per entry in each nontrivial additive group. It preserves the client's
+heap decisions, including ties. Lists with only singleton groups already
+have their final order. The previous sort handles unsupported layouts and
+lists over 16,384 entries. The startup log reports `materialKeys=1` when
+the client helpers match. Set `NORTHLIGHT_M2_SORT=audit` for a diagnostic
+run that compares every sorted index and draws the client's original order.
+
+The accelerated x86 DXVK path also reuses inputs for direct M2 draws.
+A fused draw takes ownership of the color and depth surfaces after capture
+succeeds. Sampler addressing comes from the current draw's device guard
+only when both axes are known. A bound texture can select a resident model
+normal map after the original version and age checks. Misses, pending maps
+and stale entries follow the owning device read. For a state audit add
+`--m2-receiver verify --replay-work direct` to an accelerated DXVK run.
+The extra verification calls affect timings.
+
 For a matched test use `scripts/benchmark_gameplay.py` with
 `--case x86-dxvk` or `--case x86-native`, `--scene crowd512`,
 `--effects 1 --present-intervals` and `--engine-mode` set to each value.

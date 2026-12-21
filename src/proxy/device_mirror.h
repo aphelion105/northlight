@@ -64,8 +64,13 @@ inline bool allKnown(const bool* known,unsigned count){
 #include "material_run_state.h"
 
 struct DeviceMirror {
+#ifdef NORTHLIGHT_M2_RECEIVER
+    // Raw D3D9 calls through the mirrored device, including retained normals.
+    // The palette submits on the raw device and reports its own issues.
+    unsigned indexedIssues=0;
+#endif
 #ifdef NORTHLIGHT_M2_BATCH
-    // A queued opaque draw owns the hidden shader pair and both attachments.
+    // A queued opaque draw owns the hidden shader pair and its auxiliary targets.
     // The extension also installs the normal indexed barriers for state writes.
     void* instanceOwner=nullptr;
     void (*drainInstances)(void*)=nullptr;
@@ -192,6 +197,26 @@ struct DeviceMirror {
            targetWrites||viewportWrites||!targetKnown[0]||targets[0]!=scene||!viewportKnown||
            viewport.Width!=width||viewport.Height!=height||!textureKnown[0])return nullptr;
         return textures[0];
+    }
+    // Match GetSamplerState's known-value path for both axes under the
+    // existing draw guard. If either is unknown the caller reads both.
+    bool heldDiffuseAddress(DWORD& u,DWORD& v)const{
+        if(!heldByThisThread()||!active()||!samplerKnown[0][D3DSAMP_ADDRESSU]||
+           !samplerKnown[0][D3DSAMP_ADDRESSV])return false;
+        u=samplers[0][D3DSAMP_ADDRESSU];
+        v=samplers[0][D3DSAMP_ADDRESSV];
+        return true;
+    }
+    // Called after heldSceneDiffuse under the same draw guard. A partial
+    // snapshot must go through the ordinary capture path and its getters.
+    bool heldOpaqueMaterial(IDirect3DSurface9* depthSurface,DWORD& u,DWORD& v)const{
+        if(!depthSurface||!depthKnown||depth!=depthSurface||!viewportKnown||viewport.X||viewport.Y||
+           viewport.Width<8||viewport.Height<8||!heldDiffuseAddress(u,v))return false;
+        for(unsigned i=1;i<Targets;++i)if(!targetAbsent[i]&&!targetDeferred(i))return false;
+        constexpr D3DRENDERSTATETYPE disabled[]={D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,
+            D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_DITHERENABLE,D3DRS_SCISSORTESTENABLE};
+        for(auto key:disabled)if(!renderStateKnown[key]||renderStates[key])return false;
+        return true;
     }
     bool knownAlphaDepthWriter()const{
         return heldByThisThread()&&active()&&
@@ -782,7 +807,11 @@ public:
         Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitiveUP(type,minimum,vertices,count,indices,format,data,stride);m->afterDraw(fixed,m->mutations!=serial);m->streams[0].known=false;m->indicesKnown=false;m->forget(DeviceMirror::StreamSlot);m->forget(DeviceMirror::IndicesSlot);accepted(hr);return hr;
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawPrimitive(type,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
-    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        ++m->indexedIssues;
+#endif
+        HRESULT hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE ProcessVertices(UINT source,UINT destination,UINT count,IDirect3DVertexBuffer9* buffer,IDirect3DVertexDeclaration9* decl,DWORD flags) override{Guard lock(m->gate);if(m->normalPair.backend&&!m->finishNormalPair())return E_FAIL;HRESULT hr=real->ProcessVertices(source,destination,count,buffer,decl,flags);m->afterDraw(true,false,DeviceMirror::EpochReset::ProcessVertices);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* params) override{
         Guard lock(m->gate);
@@ -984,11 +1013,20 @@ public:
 #include "extension_raw_methods.inl"
 
     ExtensionDevice(IDirect3DDevice9* device,DeviceMirror* mirror):MirrorDevice(device,mirror){}
-    // The caller already owns the gate and has checked both retained programs
-    // and the sole auxiliary attachment. A normal draw would drain them here.
-    bool retainedNormalState()const{
+    // Only the active instance owner can retain its hidden programs while a
+    // group is queued. Other indexed passes and deferred stencil writes split it.
+    bool canResumeModels()const{
+#ifdef NORTHLIGHT_M2_BATCH
+        return indexedPairOwner==this&&m->drainInstances&&m->instanceOwner==this&&!indexedStencilChanges;
+#else
+        return false;
+#endif
+    }
+    // The caller checks the retained programs and sole auxiliary attachment.
+    // Installing a material batch still requires an idle pair.
+    bool retainedNormalState(bool resumeModels=false)const{
         return m->heldByThisThread()&&m->active()&&m->gate.exclusive.load(std::memory_order_relaxed)&&
-            indexedPairOwner!=this&&!rawActive()&&!m->targetWrites&&!m->pixelShaderWrites&&
+            (indexedPairOwner!=this||(resumeModels&&canResumeModels()))&&!rawActive()&&!m->targetWrites&&!m->pixelShaderWrites&&
             !m->materialRun.backend&&!m->materialRun.busy&&!m->deferredUnmarkCount&&m->programmableVS&&
             m->normalPair.backend==real&&m->deferredTargetDevice==real;
     }
@@ -1032,7 +1070,8 @@ public:
                         DWORD zfunc,bool scissor,const float* material)const{
         const auto& run=m->materialRun;
         if(!kMirrorBorrowedPeek||!m->heldByThisThread()||!m->active()||!run.batchNormal||
-           run.backend!=real||run.busy||run.disabled||indexedPairOwner==this||
+           run.backend!=real||run.busy||run.disabled||
+           (indexedPairOwner==this&&!canResumeModels())||
            m->normalPair.backend!=real||!m->vertexShaderKnown||!m->pixelShaderKnown||
            m->targetWrites||m->viewportWrites||m->pixelShaderWrites||m->deferredUnmarkCount||
            !m->targetDeferred(3)||!m->targetKnown[0]||m->targets[0]!=color||!m->depthKnown||m->depth!=depth||
@@ -1114,6 +1153,9 @@ public:
     HRESULT retainedNormalDraw(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count){
         Guard lock(m->gate);
         const auto serial=m->mutations;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        ++m->indexedIssues;
+#endif
         const auto hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);
         m->afterDraw(false,serial!=m->mutations);accepted(hr);
         return hr;
@@ -1257,7 +1299,7 @@ public:
         DWORD alphaTest,blend,sourceBlend,destinationBlend;
     };
     // Only return a complete, known snapshot. The caller owns both surfaces.
-    bool knownMaterialCaptureState(MaterialCaptureState& out){
+    bool knownMaterialCaptureState(MaterialCaptureState& out,IDirect3DSurface9** color=nullptr,IDirect3DSurface9** depth=nullptr){
         MirrorGuard lock(m->gate,MirrorSite::Device);
         if(!m->active()||m->targetWrites||m->viewportWrites||!m->viewportKnown||
            !m->targetKnown[0]||!m->targets[0]||!m->depthKnown||!m->depth)return false;
@@ -1269,7 +1311,11 @@ public:
         if(blend&&(!known[D3DRS_SRCBLEND]||!known[D3DRS_DESTBLEND]))return false;
         out={m->viewport,m->targets[0],m->depth,values[D3DRS_ALPHATESTENABLE],blend,
             blend?values[D3DRS_SRCBLEND]:0,blend?values[D3DRS_DESTBLEND]:0};
-        out.color->AddRef();out.depth->AddRef();
+        // The mirror still supplies the entire current snapshot. Only the
+        // COM references can move from an identical, previously owned pair.
+        if(color&&depth&&*color==out.color&&*depth==out.depth){
+            *color=nullptr;*depth=nullptr;
+        }else{out.color->AddRef();out.depth->AddRef();}
         m->answered+=8+(blend?2:0);
         return true;
     }

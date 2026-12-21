@@ -193,8 +193,38 @@ static void mirrorAdmission(NorthlightParticleCapture::Capture& capture,Shader& 
         NorthlightParticleCapture::Capture flashCapture;
         assert(flashCapture.catalog.read(path)&&flashCapture.mayEmit(mirror,~0u));
         assert(flashCapture.mayEmit(mirror,flashes)==bool(kind));
+        flashCapture.indexed=flashCapture.catalog.prepareIndex();
+        assert(flashCapture.indexed&&flashCapture.mayEmit(mirror,~0u));
+        assert(flashCapture.mayEmit(mirror,flashes)==bool(kind));
+    }
+    using namespace NorthlightEmission;
+    Catalog catalog;
+    assert(!catalog.prepareIndex());
+    for(unsigned n:{65536u,11u,1u,0u}){
+        std::vector<Entry> rows;
+        for(unsigned i=0;i<n;++i){
+            const auto hash=i<10?std::uint64_t(i):i+1==n?UINT64_MAX:std::uint64_t(i)<<48;
+            rows.push_back({hash,i%32+1,32-(i%32),i%2?21u:0u,Glow|(i%3?Lightning:SkyLightning)});
+        }
+        std::ofstream out(path,std::ios::binary);
+        const uint32_t head[]{1,24,n};
+        out.write("NLE1",4);out.write(reinterpret_cast<const char*>(head),sizeof head);
+        if(n)out.write(reinterpret_cast<const char*>(rows.data()),n*sizeof(Entry));
+        out.close();assert(catalog.read(path)&&catalog.size()==n);
+        if(n)assert(catalog.lookup(0,1,32,0)==rows.front().kind);
+        assert(catalog.prepareIndex()==bool(n));
+        for(auto& e:rows){
+            assert(catalog.lookup(e.hash,e.width,e.height,e.format)==e.kind);
+            assert(!catalog.lookup(e.hash,e.width,e.height,e.format^21u));
+            assert(!catalog.lookup(e.hash,e.width%32+1,e.height,e.format));
+            const auto neighbor=e.hash^1u;
+            assert(catalog.lookup(neighbor,e.width,e.height,e.format)==
+                   catalog.identify(neighbor,e.width,e.height,e.format));
+        }
+        assert(!catalog.lookup(0,0,1,0)&&!catalog.lookup(0,1,33,0));
     }
     std::filesystem::remove(path);
+    assert(!catalog.read(path)&&!catalog.lookup(0,1,32,0));
     mirror.textures[0]=nullptr;assert(capture.mayEmit(mirror,flashes));
 }
 int main(int argc,char** argv){
@@ -234,8 +264,12 @@ int main(int argc,char** argv){
             return true;
         });
         NorthlightParticleLights::Frame cachedFrame;
+        capture.configureMaterial("audit");
         const auto cached=capture.prepare(&device,&vertex,&ps,args,inverse,camera,projection,cachedFrame);
         assert(cached.count==1&&cachedFrame.triangles==1);
+        assert(capture.checked&&capture.checked==capture.planned&&!capture.errors);
+        capture.configureMaterial(nullptr);
+        assert(!capture.usePlan&&!capture.auditPlan&&!capture.rotatePlan);
         for(unsigned k=0;k<3;++k){
             assert(cached.clusters[0].sample.position[k]==emitted.position[k]);
             assert(cached.clusters[0].sample.rgb[k]==emitted.rgb[k]);

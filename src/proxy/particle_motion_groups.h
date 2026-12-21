@@ -106,9 +106,9 @@ inline void finish(Ptr scene){
     pending=previous;
     if(own)busy.clear(std::memory_order_release);
 }
-inline bool supported(){
-    const auto setting=std::getenv("NORTHLIGHT_PARTICLE_GROUPS");
-    if(!setting||(std::strcmp(setting,"rotate")&&std::strcmp(setting,"audit")&&std::strcmp(setting,"1")))return false;
+inline bool supported(bool accelerated=false){
+    bool overlap;
+    if(G::requested(std::getenv("NORTHLIGHT_PARTICLE_GROUPS"),accelerated,overlap)==G::Mode::Off)return false;
     struct Proof {unsigned address,size;const char* sha;};
     constexpr Proof proof[]={
         {0x821bee,0x1b,"112b67c2cb4ad4b9c0b8c2ef7fe575d70106663963bd429c344f60681900eea2"},

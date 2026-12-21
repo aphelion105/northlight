@@ -127,6 +127,7 @@ public:
         bool indexedRanges=false;
         bool quadUploads=false;
         MirrorGate* packetGate=nullptr;
+        bool allowDrawPackets=false;
         const bool* groupModels=nullptr;
         void (*queryCaller)(std::uint64_t,void*,void*)=nullptr;
         // Direct replay: the ExtensionDevice (same real device and mirror as the Device) and the resolver of a Device-level object to the backend
@@ -185,7 +186,12 @@ public:
 #endif
         return d.release();
     }
-    ~StreamDevice(){}
+    ~StreamDevice(){
+#ifdef NORTHLIGHT_M2_PRODUCER
+        if(NorthlightModelGroup::available&&NorthlightModelGroup::state.device==this)
+            NorthlightModelGroup::state.clear();
+#endif
+    }
 
     NORTHLIGHT_STREAM_DEVICE_METHODS
 
@@ -369,11 +375,46 @@ public:
     void observe(CmdTag<Cmd::Device_SetFVF>,DWORD f){if(recording)return;st.fvf.set(f);st.declKnown=false;st.declSet=false;}   // the Target builds an implicit declaration: a Get of it syncs
     void observe(CmdTag<Cmd::Device_SetVertexShader>,IDirect3DVertexShader9* s){if(recording)return;StreamState::bind(st.vs,ProxyBase::of(s));st.vsKnown=true;st.vsSet=true;}
     void observe(CmdTag<Cmd::Device_SetPixelShader>,IDirect3DPixelShader9* s){if(recording)return;StreamState::bind(st.ps,ProxyBase::of(s));st.psKnown=true;st.psSet=true;}
+#ifdef NORTHLIGHT_M2_PRODUCER
+    bool canGroupModels()const{
+        // capture is the normal per-scene snapshot callback. A diagnostic
+        // recording owns a sink and must see the original calls.
+        return kDirectReplay&&core.ext&&!recording&&!core.timing&&!snapshotSink&&!snapshotCompleted&&
+               !core.creatorLifecycle&&!replayer.particlePair&&!batchActive&&!rotateBatches&&
+               (!core.q.packDraws||replayer.packetInstances);
+    }
+    bool submitPrepared(const NorthlightGx12340::Range& a){
+        if(!canGroupModels())return false;
+        auto& t=NorthlightModelGroup::state;
+        onDraw(a.triangles);
+        const M2Batch::Draw draw{D3DPT_TRIANGLELIST,a.base,a.minimum,a.vertices,a.start,a.triangles};
+        if(core.q.packDraws){
+            const auto packets=core.q.draws.packets;
+            record_Device_DrawIndexedPrimitive(core.q,draw.arg0,draw.BaseVertexIndex,draw.MinVertexIndex,
+                                               draw.NumVertices,draw.startIndex,draw.primCount);
+            if(core.q.draws.packets==packets)++t.stats.joined;
+        }else if(M2Batch::record(streamQueue(),draw,kFlagM2Run))++t.stats.joined;
+        NorthlightModelGroup::observe(a,st.vsF);
+        return true;
+    }
+#endif
     void queueVertexConstants(UINT reg,const float* data,UINT count,float* mirror){
+#ifdef NORTHLIGHT_M2_PRODUCER
+        if(NorthlightModelGroup::available){
+            auto& t=NorthlightModelGroup::state;
+            if(t.packing&&t.device==this&&canGroupModels()&&
+               (core.q.packDraws?recordDrawRows(core.q,Cmd::Device_SetVertexShaderConstantF,reg,data,count,mirror):
+                                  M2Batch::upload(streamQueue(),kFlagM2Run,reg,data,count,mirror))){
+                ++t.stats.uploads;
+                return;
+            }
+        }
+#endif
         if(packetFlags&&!recording&&!core.timing&&M2Batch::upload(streamQueue(),packetFlags,reg,data,count,mirror)){
             ++joinedUploads;
             return;
         }
+        if(core.q.packDraws&&recordDrawRows(core.q,Cmd::Device_SetVertexShaderConstantF,reg,data,count,mirror))return;
         // A failed extension writes neither destination. Keep the mirror
         // current even if the ordinary record path has to flush the queue.
         if(mirror)NorthlightShaderRows::copy(mirror,data,count);
@@ -431,6 +472,17 @@ public:
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT primitives) override {
         [[maybe_unused]] auto timing=callScope((std::uint16_t)Cmd::Device_DrawIndexedPrimitive);
         onDraw(primitives);
+#ifdef NORTHLIGHT_M2_PRODUCER
+        if(NorthlightModelGroup::available&&NorthlightModelGroup::state.submitting&&
+           type==D3DPT_TRIANGLELIST&&canGroupModels()){
+            auto& t=NorthlightModelGroup::state;
+            NorthlightModelGroup::observe({base,minimum,vertices,start,primitives},st.vsF);
+            t.device=this;
+            t.submit=[](IDirect3DDevice9* self,const NorthlightGx12340::Range& a){
+                return static_cast<StreamDevice*>(self)->submitPrepared(a);
+            };
+        }
+#endif
         if(batchActive&&!recording&&!core.timing&&type==D3DPT_TRIANGLELIST&&NorthlightM2Draw::drawBatch(__builtin_frame_address(0))){
             const auto& alpha=st.rs[D3DRS_ALPHATESTENABLE];
             const auto& blend=st.rs[D3DRS_ALPHABLENDENABLE];
@@ -618,12 +670,27 @@ public:
         Queue& q=streamQueue();
         const auto presentNumber=core.frameNo+1;
 #if defined(_WIN32) && defined(__i386__)
+        if(replayer.measurePackets)Replayer::packetCpu(callerLog,"game",presentNumber);
+        if(callerLog&&(replayer.measurePackets||(drawPackets&&presentNumber%120==0))){
+            const auto& d=q.draws;
+            char s[320];
+            std::snprintf(s,sizeof s,"DRAW_PACKET frame=%llu mode=%u commands=%llu bytes=%llu packets=%u ops=%u rows=%u indexed=%u quads=%u uploads=%u",
+                (unsigned long long)presentNumber,unsigned(q.packDraws),(unsigned long long)get(q.stats.commands),
+                (unsigned long long)get(q.stats.bytes),d.packets,d.ops,d.rows,d.indexed,d.quads,d.uploads);
+            callerLog(s);
+        }
+        q.draws={};
 #ifdef NORTHLIGHT_GEOMETRY_HANDOFF
         if(core.geometry==NorthlightGeometry::Mode::Rotate||core.geometry==NorthlightGeometry::Mode::Audit){
             const auto elapsed=frameEnd?nowNs()-frameEnd:0;
             const auto waits=get(q.stats.syncNs)+get(q.stats.backpressureNs)-waitsAtFrameEnd;
             NorthlightGeometry::present(core.geometry,presentNumber,true,callerLog,elapsed,waits);
         }
+#endif
+#ifdef NORTHLIGHT_M2_PRODUCER
+        if(NorthlightModelGroup::available)
+            NorthlightModelGroup::present(unsigned(presentNumber),callerLog,frameEnd?nowNs()-frameEnd:0,
+                get(q.stats.syncNs)+get(q.stats.backpressureNs)-waitsAtFrameEnd,replayer.busyNsTotal());
 #endif
         if(NorthlightParticleGroups::measuring()){
             const auto elapsed=frameEnd?nowNs()-frameEnd:0;
@@ -733,6 +800,10 @@ public:
         waitsAtFrameEnd=get(q.stats.syncNs)+get(q.stats.backpressureNs);
         ++core.frameNo;
         if(rotateBatches)batchActive=((core.frameNo+1)&16)!=0;
+#if defined(_WIN32) && defined(__i386__)
+        const bool pairedBlock=(((core.frameNo+1)/16+1)&2)!=0; // A B B A, sixteen presents each
+        q.packDraws=!core.timing&&(drawPackets||(replayer.measurePackets&&pairedBlock));
+#endif
         // Section provenance is sampled for the diagnostic report. A same-draw
         // constant handoff is independently certified by the device mirror.
         nativeM2Requested=core.timing&&callerLog&&core.frameNo%127==0&&NorthlightM2Draw::verifiedClient&&NorthlightM2Draw::requested.load(std::memory_order_relaxed);
@@ -776,6 +847,9 @@ public:
     unsigned framesAhead()const{return framesAhead_;}
 
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* p) override{
+#ifdef NORTHLIGHT_M2_PRODUCER
+        if(NorthlightModelGroup::available)NorthlightModelGroup::state.clear();
+#endif
         if(!p)return D3DERR_INVALIDCALL;
         const bool profile=callerLog&&callerDiag&&callerDiag();
         const auto start=profile?nowNs():0;
@@ -1064,6 +1138,15 @@ private:
             batchActive=mode&&!std::strcmp(mode,"1");
             rotateBatches=mode&&!std::strcmp(mode,"rotate");
         }
+        if(opt.allowDrawPackets&&NorthlightM2Draw::verifiedClient&&opt.packetGate&&opt.directReplay&&!opt.creatorLifecycle&&
+           !opt.frameSkip&&!replayer.particlePair&&(!replayer.indexedPair||opt.indexedPairAllowed)&&
+           !batchActive&&!rotateBatches){
+            const auto* mode=std::getenv("NORTHLIGHT_DRAW_PACKETS");
+            drawPackets=mode&&!std::strcmp(mode,"1");
+            replayer.measurePackets=mode&&!std::strcmp(mode,"rotate");
+            replayer.packetInstances=(drawPackets||replayer.measurePackets)&&replayer.indexedPair&&
+                opt.indexedPairAllowed&&opt.groupModels&&*opt.groupModels;
+        }
 #endif
 #if defined(NORTHLIGHT_GEOMETRY_HANDOFF) && defined(_WIN32) && defined(__i386__)
         if(NorthlightM2Draw::verifiedClient&&opt.directReplay&&!opt.creatorLifecycle)
@@ -1103,7 +1186,7 @@ private:
     // 0.3.216 (issue #66 follow-up): no shadow (buffer, large, texture) is dropped or capped any more: losing one costs a synchronous readback at its next lock.
     // Everything here is game-thread or pool-locked state: nothing the replay thread may read.
     void releaseUnderPressure(){
-        core.q.trim();core.scratch.trim();trimTexSpares(core);releaseBufferRings(core);trimRetired(core);   // 0.3.200 (pipeline): the spare level allocations go too   // (the adaptive buffer-shadow cap goes back to its base first; both kinds of buffer shadow go LRU)
+        trimIdleStorage(core);
     }
     void finalRelease(){
         st.clear();sc0->comRelease();   // binds and the swap chain's own reference go; the Destroys run before the Target's release
@@ -1127,6 +1210,7 @@ private:
         if(p)p->Release();
     }
     bool batchActive=false,rotateBatches=false;
+    bool drawPackets=false;
     unsigned batchDraws=0,joinedDraws=0,joinedUploads=0;
     std::uint16_t packetFlags=0;
     NorthlightM2Draw::ProducerStats m2Sections;

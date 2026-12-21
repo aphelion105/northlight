@@ -45,7 +45,10 @@ private:
     IDirect3DDevice9* d;
     std::array<Program,32> programs{};
     std::array<Declaration,24> layouts{};
-    std::array<CachedSpan,128> spans{};
+    // Adjacent actors repeatedly visit the same few sections. Keep
+    // colliding sections resident without accepting hash-only matches.
+    struct SpanSet {std::array<CachedSpan,4> ways{}; unsigned next=0;};
+    std::array<SpanSet,128> spans{};
     unsigned programCount=0,layoutCount=0,maxStride=0;
     Ref<Buffer> ids;
 
@@ -166,8 +169,9 @@ public:
         const auto* bone=boneElement(elements,count);
         if(!bone)return {};
         const unsigned offset=bone->Offset;
-        auto& entry=spans[(key->hash^offset)&(spans.size()-1)];
-        if(entry.key&&entry.offset==offset&&NorthlightSourceIdentity::same(key,entry.key))return entry.span;
+        auto& set=spans[(key->hash^offset)&(spans.size()-1)];
+        for(const auto& entry:set.ways)
+            if(entry.key&&entry.offset==offset&&NorthlightSourceIdentity::same(key,entry.key))return entry.span;
         const auto& stream=mesh.streams[0];
         unsigned low=MaxBones,high=0;
         if(offset+4>stream.stride||mesh.indices.empty())return {};
@@ -181,6 +185,7 @@ public:
                 high=std::max(high,value);
             }
         }
+        auto& entry=set.ways[set.next++%set.ways.size()];
         entry={key,offset,{std::uint8_t(low),std::uint8_t(high-low+1)}};
         return entry.span;
     }

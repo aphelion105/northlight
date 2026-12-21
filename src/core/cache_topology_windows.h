@@ -30,15 +30,52 @@ inline ULONG_PTR largerL3(const SYSTEM_LOGICAL_PROCESSOR_INFORMATION* records,
     return sizes[large]/sizes[1-large]>=2?masks[large]:0;
 }
 
-inline ULONG_PTR preferred(HANDLE process) noexcept try{
+// Pick a single logical processor on each core sharing this cache. Logical
+// processor numbers need not be adjacent. Keep the original preference on
+// incomplete or mixed SMT topologies, or if a core spans the cache boundary.
+struct Placement {
+    ULONG_PTR workers=0,lanes=0;
+};
+enum class Policy { Shared, Cores, Split };
+inline Placement layout(const SYSTEM_LOGICAL_PROCESSOR_INFORMATION* records,
+                        std::size_t count,ULONG_PTR cache,Policy policy){
+    if(!cache||policy==Policy::Shared)return {cache,0};
+    ULONG_PTR covered=0,selected=0,high=0,next=0;
+    for(std::size_t i=0;i<count;++i){
+        const auto& entry=records[i];
+        if(entry.Relationship!=RelationProcessorCore)continue;
+        const auto pair=entry.ProcessorMask;
+        if(!(pair&cache))continue;
+        if((pair&cache)!=pair||(pair&covered)||population(pair)!=2)return {cache,0};
+        covered|=pair;
+        selected|=pair&(~pair+1);
+        // Keep the choice deterministic even if Windows reorders records.
+        if(pair>high){next=high;high=pair;}
+        else if(pair>next)next=pair;
+    }
+    if(covered!=cache)return {cache,0};
+    if(policy==Policy::Cores)return {selected,0};
+    // Keep at least six physical cores for the backend and other workers.
+    if(population(selected)<8)return {cache,0};
+    const auto lanes=high|next;
+    return {cache&~lanes,selected&lanes};
+}
+
+inline Placement placement(HANDLE process,Policy policy) noexcept try{
     DWORD_PTR allowed=0,system=0;
     if(GetActiveProcessorGroupCount()!=1||GetActiveProcessorCount(0)>sizeof(ULONG_PTR)*8||
-       !GetProcessAffinityMask(process,&allowed,&system)||allowed!=system)return 0;
+       !GetProcessAffinityMask(process,&allowed,&system)||allowed!=system)return {};
     DWORD bytes=0;
     if(GetLogicalProcessorInformation(nullptr,&bytes)||GetLastError()!=ERROR_INSUFFICIENT_BUFFER||
-       !bytes||bytes%sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION))return 0;
+       !bytes||bytes%sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION))return {};
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> records(bytes/sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
-    if(!GetLogicalProcessorInformation(records.data(),&bytes))return 0;
-    return largerL3(records.data(),bytes/sizeof(records.front()),system);
-}catch(...){return 0;}
+    if(!GetLogicalProcessorInformation(records.data(),&bytes))return {};
+    const auto count=bytes/sizeof(records.front());
+    const auto cache=largerL3(records.data(),count,system);
+    return layout(records.data(),count,cache,policy);
+}catch(...){return {};}
+
+inline ULONG_PTR preferred(HANDLE process) noexcept {
+    return placement(process,Policy::Shared).workers;
+}
 }

@@ -1307,12 +1307,61 @@ static void captureDrawState(){
 }
 static void materialCaptureState(){
  Backend backend;DeviceMirror mirror;ExtensionDevice ext(&backend,&mirror);
+ {
+  DWORD u=91,v=92;
+  mirror.samplerKnown[0][D3DSAMP_ADDRESSU]=mirror.samplerKnown[0][D3DSAMP_ADDRESSV]=true;
+  mirror.samplers[0][D3DSAMP_ADDRESSU]=1;mirror.samplers[0][D3DSAMP_ADDRESSV]=3;
+  assert(!mirror.heldDiffuseAddress(u,v)&&u==91&&v==92);
+  MirrorGuard held(mirror.gate);
+  mirror.samplerKnown[0][D3DSAMP_ADDRESSU]=false;
+  assert(!mirror.heldDiffuseAddress(u,v)&&u==91&&v==92);
+  mirror.samplerKnown[0][D3DSAMP_ADDRESSU]=true;
+  mirror.samplerKnown[0][D3DSAMP_ADDRESSV]=false;
+  assert(!mirror.heldDiffuseAddress(u,v)&&u==91&&v==92);
+  mirror.samplerKnown[0][D3DSAMP_ADDRESSV]=true;
+  assert(mirror.heldDiffuseAddress(u,v)&&u==1&&v==3);
+  mirror.samplers[0][D3DSAMP_ADDRESSU]=2;
+  assert(mirror.heldDiffuseAddress(u,v)&&u==2&&v==3);
+  mirror.recording=true;
+  assert(!mirror.heldDiffuseAddress(u,v));
+  mirror.recording=false;
+  mirror.samplerKnown[0][D3DSAMP_ADDRESSU]=mirror.samplerKnown[0][D3DSAMP_ADDRESSV]=false;
+ }
  auto* color=new Object<IDirect3DSurface9>();auto* depth=new Object<IDirect3DSurface9>();
  ExtensionDevice::MaterialCaptureState state{};
  assert(!ext.knownMaterialCaptureState(state)&&!state.color&&!state.depth);
  assert(SUCCEEDED(ext.SetRenderTarget(0,color))&&SUCCEEDED(ext.SetDepthStencilSurface(depth)));
  const D3DVIEWPORT9 viewport{0,0,1280,720,0,1};
  assert(SUCCEEDED(ext.SetViewport(&viewport)));
+ {
+  DeviceMirror state;
+  DWORD u=0,v=0;
+  state.depth=depth;state.depthKnown=true;
+  state.viewport=viewport;state.viewportKnown=true;
+  for(unsigned i=1;i<DeviceMirror::Targets;++i)state.targetAbsent[i]=true;
+  state.samplerKnown[0][D3DSAMP_ADDRESSU]=state.samplerKnown[0][D3DSAMP_ADDRESSV]=true;
+  state.samplers[0][D3DSAMP_ADDRESSU]=2;state.samplers[0][D3DSAMP_ADDRESSV]=1;
+  constexpr D3DRENDERSTATETYPE disabled[]={D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,
+      D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_DITHERENABLE,D3DRS_SCISSORTESTENABLE};
+  for(auto key:disabled){state.renderStateKnown[key]=true;state.renderStates[key]=0;}
+  auto eligible=[&]{return state.heldOpaqueMaterial(depth,u,v);};
+  assert(!eligible());
+  MirrorGuard held(state.gate);
+  assert(eligible()&&u==2&&v==1);
+  assert(!state.heldOpaqueMaterial(color,u,v)&&!state.heldOpaqueMaterial(nullptr,u,v));
+  state.depthKnown=false;assert(!eligible());state.depthKnown=true;
+  state.viewport.X=1;assert(!eligible());state.viewport.X=0;
+  state.viewportKnown=false;assert(!eligible());state.viewportKnown=true;
+  state.samplerKnown[0][D3DSAMP_ADDRESSV]=false;assert(!eligible());
+  state.samplerKnown[0][D3DSAMP_ADDRESSV]=true;
+  for(auto key:disabled){
+   state.renderStateKnown[key]=false;assert(!eligible());state.renderStateKnown[key]=true;
+   state.renderStates[key]=1;assert(!eligible());state.renderStates[key]=0;
+  }
+  state.targetAbsent[2]=false;assert(!eligible());state.deferredTargetMask=1u<<2;
+  assert(eligible());state.recording=true;assert(!eligible());
+  state.deferredTargetMask=0;state.depth=nullptr;
+ }
  auto warm=[&]{
   IDirect3DSurface9* surface=nullptr;D3DVIEWPORT9 observed{};DWORD value=0;
   assert(SUCCEEDED(ext.GetRenderTarget(0,&surface))&&surface==color);surface->Release();
@@ -1328,8 +1377,20 @@ static void materialCaptureState(){
  assert(ext.knownMaterialCaptureState(state)&&backend.gets==gets);
  assert(state.color==color&&state.depth==depth&&state.viewport.Width==1280&&state.alphaTest&&!state.blend);
  assert(color->refs==colorRefs+1&&depth->refs==depthRefs+1);
+ auto* ownedColor=state.color;auto* ownedDepth=state.depth;state={};
+ assert(ext.knownMaterialCaptureState(state,&ownedColor,&ownedDepth));
+ assert(!ownedColor&&!ownedDepth&&state.color==color&&state.depth==depth);
+ assert(color->refs==colorRefs+1&&depth->refs==depthRefs+1);
+ ownedColor=state.color;ownedDepth=state.depth;state={};
+ // The same two surfaces in the wrong slots cannot be transferred.
+ assert(ext.knownMaterialCaptureState(state,&ownedDepth,&ownedColor));
+ assert(ownedColor==color&&ownedDepth==depth&&color->refs==colorRefs+2&&depth->refs==depthRefs+2);
  state.color->Release();state.depth->Release();state={};
  assert(SUCCEEDED(ext.SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE)));warm();
+ assert(!ext.knownMaterialCaptureState(state,&ownedColor,&ownedDepth));
+ assert(!state.color&&!state.depth&&ownedColor==color&&ownedDepth==depth);
+ ownedColor->Release();ownedDepth->Release();
+ assert(color->refs==colorRefs&&depth->refs==depthRefs);
  assert(!ext.knownMaterialCaptureState(state)&&!state.color&&!state.depth);
  DWORD value=0;
  assert(SUCCEEDED(ext.SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA))&&SUCCEEDED(ext.GetRenderState(D3DRS_SRCBLEND,&value)));
@@ -1431,6 +1492,16 @@ static void normalPairBoundaries(){
   assert(SUCCEEDED(ext.SetRenderTarget(1,normal)));prepare();
   assert(SUCCEEDED(ext.releaseAuxiliaryTarget(1,normal,true)));
   assert(ext.retainedNormalState());
+#ifdef NORTHLIGHT_M2_BATCH
+  unsigned issued=0;
+  ext.armModelInstances(&issued,[](void* p,const char*,unsigned){++*static_cast<unsigned*>(p);},nullptr);
+  assert(!ext.retainedNormalState()&&ext.retainedNormalState(true)&&!issued);
+  ExtensionDevice::IndexedStencil stencil{};
+  assert(ext.beginIndexedStencil(stencil,1)&&!ext.retainedNormalState(true));
+  assert(ext.endIndexedStencil()==1&&ext.retainedNormalState(true));
+  m.finishInstances();
+  assert(issued==1&&ext.retainedNormalState());
+#endif
   b.failNext=fail;
   const HRESULT hr=ext.retainedNormalDraw(D3DPT_TRIANGLELIST,-2,7,17,5,3);
   assert(FAILED(hr)==fail);
@@ -1523,6 +1594,16 @@ static void modelBatchBoundaries(){
  raster(D3DRS_STENCILFUNC,D3DCMP_LESSEQUAL);assert(!held());raster(D3DRS_STENCILFUNC,D3DCMP_ALWAYS);
  raster(D3DRS_ALPHATESTENABLE,TRUE);assert(!held());raster(D3DRS_ALPHATESTENABLE,FALSE);
  assert(held());
+ // Only our own opaque packet can reuse the direct material proof.
+ unsigned flushed=0;
+ auto issue=[](void* p,const char*,unsigned){++*static_cast<unsigned*>(p);};
+ ext.armModelInstances(&flushed,issue,[](void*,UINT first,const float*,UINT n){return first==31&&n==1;});
+ assert(held()&&SUCCEEDED(ext.SetVertexShaderConstantF(31,bone,1))&&held()&&!flushed);
+ ExtensionDevice::IndexedStencil deferred{};
+ assert(ext.beginIndexedStencil(deferred,1)&&!held());
+ assert(ext.endIndexedStencil()==1&&held()&&!flushed);
+ m.finishInstances();
+ assert(flushed==1&&held());
  assert(SUCCEEDED(game.SetSamplerState(14,state.keys[7],3)));
  DWORD sample=0;assert(SUCCEEDED(game.GetSamplerState(14,state.keys[7],&sample))&&sample==3);
  assert(m.materialRun.backend&&!held());

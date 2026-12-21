@@ -179,6 +179,11 @@ static BOOL WINAPI sortFailSecondRestore(LPVOID p,SIZE_T n,DWORD value,PDWORD ol
 static void verifyM2Sort(){
     namespace Sort=NorthlightM2Sort;
     auto image=reinterpret_cast<HMODULE>(0x400000);
+    auto* flags=reinterpret_cast<unsigned char*>(0x81ca80);
+    auto* texture=reinterpret_cast<unsigned char*>(0x47bf20);
+    assert(Sort::verifiedMaterials());
+    flags[0]^=1;assert(!Sort::verifiedMaterials());flags[0]^=1;
+    texture[0]^=1;assert(!Sort::verifiedMaterials());texture[0]^=1;
     auto* entry=reinterpret_cast<unsigned char*>(0x81ef30);
     entry[0]^=1;assert(!std::strcmp(Sort::install(image),"sort-layout-mismatch"));entry[0]^=1;
     auto* call=reinterpret_cast<unsigned char*>(0x822fdd);
@@ -192,8 +197,10 @@ static void verifyM2Sort(){
     assert(!std::strcmp(Sort::install(image,ops),"sort-publication-failed"));
     for(uintptr_t site:{0x822fddu,0x822ff0u,0x823003u,0x81fae7u})
         assert(site+5+Sort::word(reinterpret_cast<Sort::Ptr>(site),1)==Sort::Native);
-    assert(!std::strcmp(Sort::install(image),"active"));
+    assert(!Sort::materialKeys);
+    assert(!std::strcmp(Sort::install(image,{},true),"active"));
     assert(!std::strcmp(Sort::install(image),"already-active"));
+    assert(Sort::materialKeys);
     const auto draw=reinterpret_cast<Sort::Heap>(reinterpret_cast<uintptr_t>(call)+5+Sort::word(call,1));
     assert(draw==&Sort::drawLists);
     for(uintptr_t site:{0x822ff0u,0x823003u})
@@ -321,6 +328,50 @@ static void verifyM2Sort(){
             assert(!Sort::sort<Sort::Opaque>(invalid,count,scene.data()));
         }
     }
+    // A group can contain several blend types and true ties. Match the
+    // client's permutation, even for wrapping and unaligned texture values.
+    const auto additive=reinterpret_cast<Sort::Compare>(Sort::Additive);
+    const auto heap=reinterpret_cast<Sort::Heap>(Sort::Native);
+    const unsigned textureIds[]={0,1,3,4,0x7ffffffcu,0x80000000u,0x80000004u,0xfffffffcu,0xffffffffu};
+    std::array<Block,128> particles{};
+    for(unsigned count:{64u,65u,1025u,10800u,Sort::Order::Limit,Sort::Order::Limit+1}){
+        std::vector<Record> entries(count);
+        at<unsigned>(scene.data(),0x38)=count;
+        at<void*>(scene.data(),0x3c)=entries.data();
+        std::vector<unsigned> input(count);
+        for(unsigned mode=0;mode<10;++mode){
+            for(unsigned i=0;i<particles.size();++i){
+                auto* e=particles[i].data();
+                at<unsigned>(e,0xd0)=mode==6?0xffffffffu:mode==7?4096u:mode==8?4095u:mode<3?1u:random()%5;
+                at<unsigned>(e,0xd4)=mode<3?0u:random();
+                at<unsigned>(e,0x128)=mode==0?4u:textureIds[random()%9];
+            }
+            for(unsigned i=0;i<count;++i){
+                input[i]=count-1-i;
+                auto* e=entries[input[i]].data();
+                at<unsigned>(e,0)=mode==4&&i%3==0?0:4;
+                at<void*>(e,4)=models[i%23].data();
+                at<unsigned>(e,8)=random()&5;
+                at<float>(e,0x10)=float(i);
+                at<void*>(e,0x18)=particles[random()%particles.size()].data();
+                at<void*>(e,0x28)=batches[i%7].data();
+                at<void*>(e,0x2c)=materials.data();
+                at<unsigned>(e,0x40)=mode==0?0u:mode==2?i:mode==5?count-i:
+                    mode==8?0xffffffffu:mode==9?i/2:i/31;
+            }
+            auto expected=input,actual=input;
+            heap(additive,expected.data(),count,scene.data());
+            const bool handled=Sort::additiveOrder(actual.data(),count,scene.data());
+            assert(actual==input);
+            assert(handled==(count<=Sort::Order::Limit&&mode!=5&&mode!=6&&mode!=7));
+            if(handled)for(unsigned i=0;i<count;++i)assert(Sort::nodes[i].index==expected[i]);
+            test(additive,actual.data(),count,scene.data());
+            assert(actual==expected);
+            ++lists;
+        }
+        input.back()=count;
+        assert(!Sort::additiveOrder(input.data(),count,scene.data()));
+    }
     std::array<unsigned,1024> overlap{};
     assert(!Sort::pair({overlap.data(),513},{overlap.data()+512,512},scene.data()));
     NorthlightM2Workers::lanes=0;
@@ -394,6 +445,10 @@ int main(int argc,char** argv){
     const auto begin=reinterpret_cast<uintptr_t>(clientReserve);
     assert(begin<=0x810000&&begin+sizeof clientReserve>=0xcd7550);
     DWORD old;assert(VirtualProtect(reinterpret_cast<void*>(0x810000),0x30000,PAGE_EXECUTE_READWRITE,&old));
+    assert(begin<=0x47b000);
+    assert(VirtualProtect(reinterpret_cast<void*>(0x47b000),0x1000,PAGE_EXECUTE_READWRITE,&old));
+    copy(0x47bf20,0xe);copy(0x81ca80,0x23);
+    assert(FlushInstructionCache(GetCurrentProcess(),reinterpret_cast<void*>(0x47bf20),0xe));
     copy(0x81ead0,0x6f3);copy(0x83dcf0,0x153);copy(0x822fcf,0x39);copy(0x81f9e0,0x12c);
     copy(0x79abdf,6);copy(0x834550,14);
     copy(0x821a4d,115);copy(0x8236c1,130);

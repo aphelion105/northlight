@@ -567,6 +567,20 @@ static void readerLifetimeTests(){
  puts("PASS replay read ownership: early exit, Unlock HRESULT, failed fill rollback and retry, cache pin release");
 }
 template<class T> static void replayUploadTests(){
+ // D3D9 locks, shadow offsets and packet storage can all have different
+ // alignment. Compare both complete destinations, including their guards.
+ for(unsigned n:{1u,15u,16u,31u,32u,63u,64u,127u,128u,129u,143u,144u,255u,256u,257u,4095u,8193u,65536u}){
+  for(unsigned off=0;off<32;++off){
+   const unsigned m=(off*7+1)%32, r=(off*11+3)%32;
+   std::vector<unsigned char> data(n+off),mapped(n+m+13,17),mirror(n+r+29,41);
+   for(unsigned i=0;i<n;++i)data[i+off]=static_cast<unsigned char>(i*31+n);
+   auto a=mapped,b=mirror;
+   std::memcpy(a.data()+m,data.data()+off,n);
+   std::memcpy(b.data()+r,data.data()+off,n);
+   C::copyUpload(mapped.data()+m,mirror.data()+r,data.data()+off,n);
+   assert(a==mapped&&b==mirror);
+  }
+ }
  using namespace NorthlightTrackedBuffers;Device owner;C::enabled.store(true);
  constexpr bool index=std::is_same<T,IDirect3DIndexBuffer9>::value;
  auto* raw=new Raw<T>;raw->desc.Size=4096;raw->desc.Usage=D3DUSAGE_DYNAMIC;raw->mem.assign(4096,0x55);T* buffer=raw;

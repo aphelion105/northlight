@@ -26,12 +26,44 @@ inline Anchor anchor(const float* selfAt,const float* eye,const float* forward,f
 }
 enum Hit : unsigned {None=0,Self=1,Ray=2};
 // Which anchors hold `root` (0: not near).
-inline unsigned test(const Anchor& a,const float* root){
+inline unsigned test(const Anchor& a,const float* root,float* depth=nullptr){
     if(!root||!std::isfinite(root[0])||!std::isfinite(root[1])||!std::isfinite(root[2]))return None;
     unsigned hit=None;
     if(a.self){float q=0;for(unsigned k=0;k<3;++k){const float d=root[k]-a.selfAt[k];q+=d*d;}if(q<=SelfRadius*SelfRadius)hit|=Self;}
     if(a.ray){float v[3],t=0,q=0;for(unsigned k=0;k<3;++k){v[k]=root[k]-a.eye[k];t+=v[k]*a.forward[k];q+=v[k]*v[k];}
-        if(t>=a.low&&t<=a.high&&q-t*t<=RayMiss*RayMiss)hit|=Ray;}
+        if(t>=a.low&&t<=a.high&&q-t*t<=RayMiss*RayMiss){hit|=Ray;if(depth)*depth=t;}}
     return hit;
 }
+
+// A crowd can occupy both the self sphere and the view ray. The self
+// estimate can lock onto a character behind the player. Keep one bounded
+// allowance for the front of the ray. Measure the nearest depth on every
+// frame (including rejected draws), independently of capture order.
+constexpr std::size_t ForegroundBytes=512u<<10;
+struct Foreground {
+    float closest=RayMax+1,previous=0;
+    void finish(){previous=closest<=RayMax?closest:0.f;closest=RayMax+1;}
+    bool observe(float depth){
+        if(!(depth>=RayMin&&depth<=RayMax))return false;
+        closest=std::fmin(closest,depth);
+        // Allow other skinned sections at the same depth and modest motion.
+        // A cut to a more distant character takes one frame to establish.
+        return previous>0&&depth<=previous+1.5f&&depth<=closest+1.5f;
+    }
+};
+// Only near reads count against this limit. The frame keeps a single
+// cumulative byte counter even when a read partially charges and fails.
+template<class Frame> class ForegroundScope {
+    Frame* frame_=nullptr;
+public:
+    ForegroundScope(Frame& frame,bool use){
+        if(use&&frame.nearReserve()==ReserveBytes){
+            frame_=&frame;
+            frame_->setNearReserve(ReserveBytes+ForegroundBytes);
+        }
+    }
+    ~ForegroundScope(){if(frame_)frame_->setNearReserve(ReserveBytes);}
+    ForegroundScope(const ForegroundScope&)=delete;
+    ForegroundScope& operator=(const ForegroundScope&)=delete;
+};
 }

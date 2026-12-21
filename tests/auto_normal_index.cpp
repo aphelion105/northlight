@@ -156,7 +156,163 @@ template<class Cache>static unsigned overBudgetStability(bool stable,unsigned co
     }
     assert(liveObjects==before);return transitions;
 }
+static void heldMapLifetime(){
+    const auto before=liveObjects;
+    {
+        Owner<CacheCurrent> owner;auto& cache=owner.cache;
+        std::array<IDirect3DTexture9*,9> sources{},maps{};
+        std::array<CacheCurrent::Lease,9> leases;
+        for(unsigned i=0;i<9;++i){
+            auto* t=sources[i]=new IDirect3DTexture9;t->identity=80+i;t->payload=50+i;
+            maps[i]=cache.resolve(t,true);assert(maps[i]);
+            const auto refs=maps[i]->refs;
+            assert(cache.acquireHeldModel(t,leases[i]));
+            // Only the overflow lease has to acquire another reference.
+            assert(leases[i].get()==maps[i]&&maps[i]->refs==refs+unsigned(i==8));
+            cache.endFrame();
+        }
+        assert(cache.leaseOverflow==1);
+        auto shared=cache.acquire(sources[0],true);
+        assert(shared.get()==maps[0]&&maps[0]->refs==1);
+        const auto payload=maps[0]->payload;
+        ++sources[0]->version;sources[0]->payload+=400;
+        auto* replaced=cache.resolve(sources[0],true);
+        assert(replaced&&replaced!=maps[0]&&maps[0]->payload==payload);
+        leases[0]={};
+        assert(shared.get()==maps[0]&&maps[0]->refs==1);
+        cache.reset();
+        for(unsigned i=1;i<9;++i)assert(leases[i].get()==maps[i]&&maps[i]->refs==1);
+        for(auto& lease:leases)lease={};
+        shared={};assert(!cache.leaseOverflow);
+        cache.endFrame();
+        auto normal=cache.acquire(sources[1],true);
+        auto* current=normal.get();assert(current&&current->refs==2);
+        assert(cache.acquireHeldModel(sources[1],leases[0]));
+        normal={};cache.reset();
+        assert(leases[0].get()==current&&current->refs==1);leases[0]={};
+        for(auto*& s:sources){assert(s->refs==1);drop(s);}
+    } // The owner retains generator shaders until destruction.
+    assert(liveObjects==before);
+}
+// Full-size model maps and a late, lightly used working set. Shrink at
+// the real 96 MiB threshold without relaxing the source or lease limits.
+static void crowdBudgetTransition(){
+    const auto oldMemory=availableMemory;
+    const auto before=liveObjects;
+    for(bool reverse:{false,true}){
+        Owner<CacheCurrent> owner;
+        auto& c=owner.cache;
+        c.budget=256ull<<20;
+        std::array<IDirect3DTexture9*,84> source{},map{};
+        for(unsigned i=0;i<source.size();++i){
+            auto* t=source[i]=new IDirect3DTexture9;
+            t->identity=500+i;t->payload=900+i;t->desc.Width=t->desc.Height=512;
+            map[i]=c.resolve(t,true);assert(map[i]);
+            if(i%2)c.endFrame();
+        }
+        // The hottest group can be first or last in draw order.
+        for(unsigned i=0;i<source.size();++i){
+            const auto k=reverse?source.size()-1-i:i;
+            for(unsigned j=0;j<(k<64?90u:k<72?4u:1u);++j){
+                CacheCurrent::Lease lease;
+                assert(c.acquireHeldModel(source[k],lease)&&lease.get()==map[k]);
+            }
+        }
+        CacheCurrent::Lease held;
+        assert(c.acquireHeldModel(source.back(),held));
+        c.endFrame();
+        const auto generated=c.builds;
+        availableMemory=1000ull<<20;
+        allocationCount=0;failAllocation=0;
+        c.refreshBudget();
+        failAllocation=-1;
+        assert(!allocationCount&&c.budget==(96ull<<20)&&c.entries.size()==72);
+        state(c);
+        assert(held.get()==map.back()&&held.get()->refs==1);
+        for(unsigned i=0;i<source.size();++i){
+            const auto it=c.lookup[1].find(source[i]);
+            if(i<72)assert(it!=c.lookup[1].end()&&c.entries[it->second].normal==map[i]);
+            else assert(it==c.lookup[1].end());
+        }
+        for(unsigned f=0;f<10;++f){
+            for(unsigned i=0;i<source.size();++i){
+                const auto k=(i+f)%source.size();
+                assert(c.resolve(source[k],true)==(k<72?map[k]:nullptr));
+            }
+            c.endFrame();
+        }
+        assert(c.builds==generated);
+        held={};
+        // Forced emergency relief keeps the existing LRU behavior.
+        availableMemory=700ull<<20;c.refreshBudget();
+        assert(c.budget==(32ull<<20)&&c.entries.size()==24);
+        state(c);
+        c.reset();
+        for(auto*& s:source){assert(s->refs==1);drop(s);}
+    }
+    availableMemory=oldMemory;assert(liveObjects==before);
+}
+// A small world map with fewer hits than a large model can serve more
+// draws per byte. A map that has left the scene gets no such protection.
+static void mixedBudgetTransition(){
+    const auto before=liveObjects;
+    for(bool stale:{false,true}){
+        Owner<CacheCurrent> owner;
+        auto& c=owner.cache;
+        c.budget=256ull<<20;
+        std::array<IDirect3DTexture9*,73> source{};
+        for(unsigned i=0;i<source.size();++i){
+            auto* t=source[i]=new IDirect3DTexture9;
+            t->identity=700+i;t->payload=900+i;t->desc.Width=t->desc.Height=i?512:256;
+            assert(c.resolve(t,i!=0));
+            if(i%2)c.endFrame();
+        }
+        // Keep a hot but stale map, or revisit a map whose history expired.
+        for(unsigned j=0;j<800;++j)assert(c.resolve(source[0],false));
+        for(unsigned f=0;f<(stale?1u:12u);++f)c.endFrame();
+        if(!stale)assert(c.resolve(source[0],false));
+        for(unsigned i=1;i<source.size();++i)
+            for(unsigned j=0;j<(i==1?3u:8u);++j)assert(c.resolve(source[i],true));
+        c.endFrame();
+        c.budget=96ull<<20;c.trimResidentMaps();
+        state(c);
+        assert(c.entries.size()==72);
+        assert(c.lookup[0].count(source[0])==unsigned(!stale));
+        assert(c.lookup[1].count(source[1])==unsigned(stale));
+        c.reset();
+        for(auto*& s:source){assert(s->refs==1);drop(s);}
+    }
+    assert(liveObjects==before);
+}
 int main(int argc,char**){
+    crowdBudgetTransition();
+    mixedBudgetTransition();
+    heldMapLifetime();
+    {
+        Owner<CacheCurrent> owner;auto& cache=owner.cache;
+        auto* source=new IDirect3DTexture9;
+        CacheCurrent::Lease held;
+        assert(!cache.acquireHeldModel(nullptr,held)&&!cache.acquireHeldModel(source,held));
+        assert(cache.resolve(source,false)&&!cache.acquireHeldModel(source,held));
+        auto* expected=cache.resolve(source,true);assert(expected);
+        const auto refs=source->refs;
+        assert(cache.acquireHeldModel(source,held)&&held.get()==expected&&source->refs==refs);
+        const auto clock=cache.clock;
+        ++source->version;
+        CacheCurrent::Lease miss;
+        assert(!cache.acquireHeldModel(source,miss)&&!miss&&cache.clock==clock);
+        cache.endFrame();cache.reset();
+        assert(held.get()==expected&&expected->refs==1);
+        held={};
+        source->version=0;source->desc.Pool=D3DPOOL_DEFAULT;
+        assert(cache.resolve(source,true));
+        for(unsigned i=0;i<29;++i)cache.endFrame();
+        assert(cache.acquireHeldModel(source,held));held={};
+        cache.endFrame();
+        assert(!cache.acquireHeldModel(source,held));
+        cache.reset();assert(source->refs==1);drop(source);
+        std::puts("HELD_MODEL_PASS stale=miss domain=exact retained=1 mutableAge=30");
+    }
     {
         Owner<CacheCurrent> current;auto* rejected=new IDirect3DTexture9;rejected->desc.Width=0;
         for(unsigned i=0;i<1000;++i)assert(!current.cache.resolve(rejected,true));
@@ -175,7 +331,9 @@ int main(int argc,char**){
     unsigned compared=0,sites=0;
     {
         Owner<CacheLinear> a;Owner<CacheIntegrated> b;Owner<CacheCurrent> c;
-        auto same=[&](unsigned i,bool model){auto* x=a.cache.resolve(source[i],model);auto* y=b.cache.resolve(source[i],model);auto* z=c.cache.resolve(source[i],model);
+        auto same=[&](unsigned i,bool model){auto* x=a.cache.resolve(source[i],model);auto* y=b.cache.resolve(source[i],model);
+            CacheCurrent::Lease held;
+            auto* z=model&&c.cache.acquireHeldModel(source[i],held)?held.get():c.cache.resolve(source[i],model);
             assert(bool(x)==bool(y)&&bool(x)==bool(z));if(x)assert(x->payload==y->payload&&x->payload==z->payload);
             assert(state(a.cache)==state(b.cache)&&state(a.cache)==state(c.cache));assert(a.cache.bytes==b.cache.bytes&&a.cache.bytes==c.cache.bytes);++compared;};
         auto frame=[&]{a.cache.endFrame();b.cache.endFrame();c.cache.endFrame();};

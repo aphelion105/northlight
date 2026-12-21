@@ -65,6 +65,7 @@ inline bool patch(const Word* code,size_t count,std::vector<Word>& out,unsigned&
     const auto* prefix=reinterpret_cast<const Word*>(fused?(packed?kBumpFusedPackedNativeShader:kBumpFusedNativeShader):receiver?(alpha?kModelNormalCaptureShader:kModelNormalOpaqueShader):shared?kBumpSharedNativeShader:normalOnly?kBumpNormalNativeShader:kBumpNativeShader);
     const size_t length=(fused?(packed?sizeof(kBumpFusedPackedNativeShader):sizeof(kBumpFusedNativeShader)):receiver?(alpha?sizeof(kModelNormalCaptureShader):sizeof(kModelNormalOpaqueShader)):shared?sizeof(kBumpSharedNativeShader):normalOnly?sizeof(kBumpNormalNativeShader):sizeof(kBumpNativeShader))/sizeof(DWORD);
     NorthlightTerrainCoverage::Program native,capture;if(!NorthlightTerrainCoverage::analyse(code,count,native)||native.vertex||!NorthlightTerrainCoverage::analyse(prefix,length,capture)||native.slots+capture.slots>512)return false;
+    if(fused&&!(NorthlightTerrainCoverage::pixelOutputMask(code,native)&1u))return false;
     if(fused)for(const auto& op:native.ops)if(op.code==25||op.code==26||op.code==28||op.code==30)return false;
     std::vector<Word> sliced;const bool slicedNative=!fused&&alphaSlice(code,native,alpha,sliced);
     if(slicedNative){code=sliced.data();count=sliced.size();native={};if(!NorthlightTerrainCoverage::analyse(code,count,native))return false;}

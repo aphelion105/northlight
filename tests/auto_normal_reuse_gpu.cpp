@@ -127,6 +127,27 @@ int main(int argc,char** argv){
         assert(!cache.resolve(sources[24],true));cache.endFrame();cache.endFrame();
         const unsigned before=device.allocations;auto next=cache.acquire(sources[24],true);assert(next&&device.allocations==before+1);assert(pixels(raw,held[8].get())==old);
     }
+#ifndef NORMAL_REUSE_BASELINE
+    fill();
+    {
+        // Nine distinct maps exercise the overflow path. Keep a second
+        // lease on the eviction victim after returning its original lease.
+        NorthlightAutoNormalCache::Lease held[9];
+        for(unsigned i=0;i<9;++i)assert(cache.acquireHeldModel(sources[i],held[i]));
+        auto shared=cache.acquire(sources[0],true);
+        assert(shared.get()==held[0].get());
+        for(unsigned i=1;i<24;++i)assert(cache.resolve(sources[i],true));
+        cache.endFrame();cache.endFrame();
+        auto next=cache.acquire(sources[24],true);
+        assert(next&&next.get()!=shared.get());
+        held[0]={};
+        assert(pixels(raw,shared.get())==expected[0]);
+        cache.reset();
+        assert(pixels(raw,shared.get())==expected[0]);
+        for(unsigned i=1;i<9;++i)assert(pixels(raw,held[i].get())==expected[i]);
+        std::puts("NORMAL_HELD_MODEL_PASS distinct=9 overflow=1 shared=1 evicted=1 reset=1 pixels=exact");
+    }
+#endif
     fill();
     {const unsigned before=device.allocations;assert(cache.resolve(sources[30],true));assert(device.allocations==before+1);}
     fill();device.failDraw=true;assert(!cache.resolve(sources[24],true));cache.endFrame();auto* recovered=cache.resolve(sources[24],true);assert(recovered&&pixels(raw,recovered)==expected[24]);ok(raw->EndScene());

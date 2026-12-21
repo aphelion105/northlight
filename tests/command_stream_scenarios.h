@@ -176,9 +176,9 @@ static void stateKnownUnknown(){
 
 static void locksPreserveBytes(){
     gTrace.clear();StreamDevice::Options options;
-    static unsigned attempts;
-    attempts=0;
-    options.allowSurfaceLock=[](std::uint64_t bytes){CHECK(bytes==3840u*2160u*4);return ++attempts>1;};
+    static unsigned attempts,refusals;
+    attempts=0;refusals=2;
+    options.allowSurfaceLock=[](std::uint64_t bytes){CHECK(bytes==3840u*2160u*4);return ++attempts>refusals;};
     Rig rig(true,options);auto& s=rig.core().q.stats;
     IDirect3DVertexBuffer9* vb=nullptr;CHECK(rig.dev->CreateVertexBuffer(1024,D3::kUsageDynamic,0,(D3DPOOL)1,&vb,nullptr)==D3D_OK);
     auto lockWrite=[&](UINT off,UINT size,DWORD flags,unsigned char fill){void* p=nullptr;CHECK(vb->Lock(off,size,&p,flags)==D3D_OK);std::memset(p,fill,size?size:1024-off);CHECK(vb->Unlock()==D3D_OK);};
@@ -237,8 +237,31 @@ static void locksPreserveBytes(){
     RECT crop{0,0,64,32};
     CHECK(screen->LockRect(&lr,&crop,D3::kLockReadOnly)==E_OUTOFMEMORY&&!lr.pBits&&!lr.Pitch);
     CHECK(screen->UnlockRect()==D3DERR_INVALIDCALL);
-    CHECK(screen->LockRect(&lr,nullptr,D3::kLockReadOnly)==D3D_OK&&lr.pBits&&attempts==2);
+    CHECK(attempts==2);
+    CHECK(screen->LockRect(&lr,nullptr,D3::kLockReadOnly)==D3D_OK&&lr.pBits&&attempts==3);
     CHECK(screen->UnlockRect()==D3D_OK);screen->Release();
+
+    // A swap chain stores presentation parameters, not a texture descriptor.
+    // After Reset only its back buffer knows the actual format and RT usage.
+    D3DPRESENT_PARAMETERS pp{};pp.BackBufferWidth=3840;pp.BackBufferHeight=2160;
+    pp.BackBufferFormat=(D3DFORMAT)22;pp.BackBufferCount=1;
+    CHECK(rig.dev->Reset(&pp)==D3D_OK);
+    CHECK(rig.dev->GetBackBuffer(0,0,(D3DBACKBUFFER_TYPE)0,&screen)==D3D_OK);
+    for(const DWORD flags:{DWORD(0),DWORD(D3::kLockReadOnly)}){
+        attempts=0;refusals=2;
+        CHECK(screen->LockRect(&lr,&crop,flags)==E_OUTOFMEMORY&&!lr.pBits&&!lr.Pitch&&attempts==2);
+        CHECK(screen->UnlockRect()==D3DERR_INVALIDCALL);
+        // A temporary shortage should not produce a black screenshot. Only
+        // the second preflight may reach the backend. Free spare allocations
+        // while keeping the active buffer, surface and pending writes intact.
+        attempts=0;refusals=1;
+        auto& spare=rig.core().texSpare[0];
+        spare.resize(16384);
+        CHECK(screen->LockRect(&lr,nullptr,flags)==D3D_OK&&lr.pBits&&attempts==2);
+        CHECK(!spare.capacity());
+        CHECK(screen->UnlockRect()==D3D_OK);
+    }
+    screen->Release();
     rig.finish();checkClean();
 }
 

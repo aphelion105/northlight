@@ -71,7 +71,7 @@ LAYER_TIMING_PERIOD = 30   # world passes between the layer's per-pass GPU timin
 NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
 PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
 PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
-GAME_SCREENSHOT_CASES = frozenset({'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
+GAME_SCREENSHOT_CASES = frozenset({'x86-dxvk', 'x86-native', 'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
@@ -325,6 +325,8 @@ ENGINE_SWITCHES = {
 def engine_overrides(mode):
     if mode == 'original':
         return dict.fromkeys(ENGINE_SWITCHES.values(), '0')
+    if mode in ('pipeline-audit', 'pipeline-rotate'):
+        return {'NORTHLIGHT_PARTICLE_GROUPS': mode}
     if mode in ('groups-audit', 'groups-rotate'):
         return {'NORTHLIGHT_PARTICLE_GROUPS': mode.split('-')[1]}
     if mode in ('heads-audit', 'heads-rotate'):
@@ -339,6 +341,24 @@ def engine_overrides(mode):
 
 
 X86_SIMD_LEVELS = ('sse2', 'ssse3', 'sse4.1', 'avx', 'avx2')
+
+
+def cache_placement_evidence(lines, requested):
+    """Match the two masks before accepting an explicit scheduling comparison."""
+    masks = set()
+    for line in lines:
+        if not line.startswith('CSTREAM preferred L3 '):
+            continue
+        match = re.fullmatch(r'CSTREAM preferred L3 mask=(0x[0-9a-f]+) scope=process-default laneMask=(0x[0-9a-f]+)', line.strip())
+        if not match:
+            raise ValueError('Missing CPU set mask details')
+        masks.add(tuple(int(v, 16) for v in match.groups()))
+    if len(masks) != 1:
+        raise ValueError('Missing or inconsistent CPU set masks')
+    workers, lanes = masks.pop()
+    if not workers or workers & lanes or bin(lanes).count('1') != (2 if requested == 'split' else 0):
+        raise ValueError(f'Unexpected CPU set masks for {requested}')
+    return {'requested': requested, 'worker_mask': hex(workers), 'lane_mask': hex(lanes)}
 
 
 def simd_evidence(lines, requested):
@@ -373,15 +393,22 @@ def engine_evidence(lines, mode):
             raise ValueError(f'Expected {name} {marker} in engine mode {mode}')
         states[name] = enabled
     evidence = {'mode': mode, 'active': states}
-    if mode in ('groups-audit', 'groups-rotate'):
+    if mode in ('groups-audit', 'groups-rotate', 'pipeline-audit', 'pipeline-rotate'):
         if not any(line.startswith('M2 emitter groups status=active motion=1 ') for line in lines):
             raise ValueError('Missing emitter group hook')
         samples = [dict(token.split('=', 1) for token in line.split() if '=' in token)
                    for line in lines if line.startswith('PARTICLE_GROUPS ')]
-        if (not samples or any(r.get('errors') != '0' or int(r.get('audit', -1)) != int(mode == 'groups-audit')
+        if (not samples or any(r.get('errors') != '0' or int(r.get('audit', -1)) != int(mode.endswith('-audit'))
                                for r in samples)):
             raise ValueError('Missing or divergent emitter group results')
-        if mode == 'groups-audit':
+        if mode.startswith('pipeline-'):
+            if any(r.get('pipeline') != '1' or not 0 <= int(r.get('prepared', -1)) <= int(r.get('frozen', -1))
+                   or int(r.get('offloaded', -1)) != int(r['prepared']) or int(r.get('late', -1)) < 0
+                   for r in samples):
+                raise ValueError('Missing or divergent particle pipeline counters')
+            evidence['frozen'] = sum(int(r['frozen']) for r in samples)
+            evidence['late_lists'] = sum(int(r['late']) for r in samples)
+        if mode.endswith('-audit'):
             if any(int(r.get('verified', -1)) != int(r.get('prepared', -2)) for r in samples):
                 raise ValueError('Missing geometry comparisons')
             evidence['verified'] = sum(int(r['verified']) for r in samples)
@@ -423,6 +450,102 @@ def engine_evidence(lines, mode):
 
 def particle_head_comparison(lines, timing, intervals):
     return producer_comparison(lines, timing, intervals, lights=False)
+
+
+def upload_comparison(lines, timing, intervals, mode):
+    """Measure the extra upload path independently of REPLAY_WORK counters."""
+    samples = {}
+    for line in lines:
+        if not line.startswith('M2_UPLOADS '):
+            continue
+        row = dict(part.split('=', 1) for part in line.split()[1:] if '=' in part)
+        frame, active, copies, size = (int(row.get(k, -1)) for k in ('frame', 'active', 'copies', 'bytes'))
+        expected = int(mode == 'on' or 16 <= frame % 64 < 48)
+        if (frame < 0 or frame in samples or frame % 16 != 8 or active != expected or copies < 0
+                or size < 64 * copies or bool(size) != bool(copies) or (not active and copies)):
+            raise ValueError('Inconsistent fused upload evidence')
+        samples[frame] = (copies, size)
+    first, last = timing['first_present'], timing['last_present']
+    frames = range(first + (8 - first) % 16, last + 1, 16)
+    if not frames or any(i not in samples for i in frames) or not any(samples[i][0] for i in frames):
+        raise ValueError('Incomplete fused upload evidence')
+    result = dict(mode=mode, samples=len(frames), copies=sum(samples[i][0] for i in frames),
+                  bytes=sum(samples[i][1] for i in frames))
+    if mode == 'on':
+        return result
+    times = dict(intervals)
+    blocks = []
+    for i in range(first + (-first) % 64, last - 62, 64):
+        if any(j not in times or not math.isfinite(times[j]) or times[j] <= 0 for j in range(i, i + 64)):
+            raise ValueError('Incomplete fused upload timing')
+        # Use the same inner twelve intervals of each sixteen-frame block.
+        control, fused = (sum(times[i + offset + k] for offset in offsets for k in range(3, 15)) / 24
+                          for offsets in ((0, 48), (16, 32)))
+        blocks.append(dict(first=i, control_ms=control, fused_ms=fused))
+    if not blocks:
+        raise ValueError('No complete fused upload cycle')
+    result['cycles'] = blocks
+    return result
+
+
+def device_release_evidence(lines):
+    """Check reference counts at the last proxy release in a private DXVK client."""
+    live, closing, released = set(), set(), []
+    for line in lines:
+        if not line.startswith('DEVICE lifetime event='):
+            continue
+        fields = dict(re.findall(r'(\w+)=([\w-]+)', line))
+        event = fields.get('event')
+        if event not in ('create', 'destroy-begin', 'destroy-end'):
+            continue
+        device = int(fields.get('id', -1))
+        if device <= 0:
+            raise ValueError('Missing DXVK device identity')
+        if event == 'create':
+            if device in live or device in released:
+                raise ValueError('Duplicate DXVK device creation')
+            live.add(device)
+        elif event == 'destroy-begin':
+            if device not in live or device in closing:
+                raise ValueError('Unexpected DXVK device destruction')
+            closing.add(device)
+            continue
+        else:
+            if device not in closing:
+                raise ValueError('Missing start of DXVK device destruction')
+            references = int(fields.get('backendReleaseCount', -1))
+            if references != 0:
+                raise ValueError(f'DXVK device {device} reported backendReleaseCount={references} during teardown')
+            live.remove(device)
+            closing.remove(device)
+            released.append(device)
+        if int(fields.get('live', -1)) != len(live):
+            raise ValueError('Inconsistent live DXVK device count')
+    if not released or live:
+        raise ValueError('Incomplete DXVK device lifetime log')
+    return {'released': released, 'live': 0, 'backend_references': 0}
+
+
+def capture_audit_evidence(lines, timing):
+    """Check both CPU shortcuts against the reference on the same live draws."""
+    result = {}
+    for prefix, field in (('M2_INDEX_BUDGET', 'predicted'), ('PARTICLE_MATERIAL', 'planned')):
+        samples = {}
+        for line in lines:
+            if not line.startswith(prefix + ' '):
+                continue
+            row = {k: int(v) for k, v in (part.split('=', 1) for part in line.split() if '=' in part)}
+            frame = row.get('frame', -1)
+            if (frame < 0 or frame % 16 != 15 or frame in samples or row.get('errors') != 0
+                    or row.get('active') != 1 or row.get('checked', -1) < 0 or row['checked'] != row.get(field)):
+                raise ValueError(f'Invalid {prefix} capture audit')
+            samples[frame] = row['checked']
+        first = timing['first_present']
+        frames = range(first + (15 - first % 16), timing['last_present'] + 1, 16)
+        if not frames or any(i not in samples for i in frames) or not sum(samples[i] for i in frames):
+            raise ValueError(f'Incomplete {prefix} capture audit')
+        result[prefix] = {'samples': len(frames), 'checked': sum(samples[i] for i in frames)}
+    return result
 
 
 def producer_comparison(lines, timing, intervals, *, lights, groups=False):
@@ -555,8 +678,10 @@ def replay_comparison(lines, timing, intervals, mode, verify=False):
                           or (not row['hits'] and row['longest'])
                           or (row['hits'] and row['longest'] < 2)):
                 raise ValueError('Inconsistent model batch counters')
-            if direct:
-                if not 0 <= row['direct'] <= (row['hits'] if active else 0):
+            if direct or physical:
+                # The physical comparison keeps direct preparation in both arms.
+                count = row['direct'] if direct else row.get('direct', 0)
+                if not 0 <= count <= (row['hits'] if physical or active else 0):
                     raise ValueError('Inconsistent direct M2 submissions')
             elif row.get('direct', 0):
                 raise ValueError('Unexpected direct M2 submissions')
@@ -589,7 +714,8 @@ def replay_comparison(lines, timing, intervals, mode, verify=False):
                     raise ValueError('Inconsistent physical M2 submissions')
                 if timing['first_present'] <= frame <= timing['last_present']:
                     if (frame in instances or frame not in samples or samples[frame]['active'] != entry['active']
-                            or entry['candidates'] > samples[frame]['hits'] or (not entry['active'] and entry['candidates'])):
+                            or not 0 <= entry['candidates'] - entry.get('normalOnly', 0) <= samples[frame]['hits']
+                            or (not entry['active'] and entry['candidates'])):
                         raise ValueError('Unmatched M2 instancing sample')
                     instances[frame] = entry
             except KeyError as error:
@@ -655,6 +781,152 @@ def receiver_comparison(lines, timing, intervals, mode):
         if not any(not row['active'] for row in samples.values()):
             raise ValueError('Missing M2 receiver control frames')
         result.update(m2_admission_pairs(intervals, 'combined'))
+    return result
+
+
+def model_producer_comparison(lines, timing, intervals, mode):
+    """Check every measured frame. Count saved queue records separately from draws."""
+    first, last = timing['first_present'], timing['last_present']
+    samples = {}
+    counts = ('eligible', 'grouped', 'lighting', 'material', 'shaders', 'submitted', 'joined', 'uploads', 'draws', 'checked')
+    try:
+        for line in lines:
+            if not line.startswith('M2_PRODUCER '):
+                continue
+            row = {key: int(value) for key, value in (field.split('=', 1) for field in line.split()[1:])}
+            i = row['frame']
+            if i < first or i > last:
+                continue
+            active = mode == 'verify' or (i // 16 + 1) & 2 != 0
+            audit = mode == 'verify' or i % 16 == 2
+            if (i in samples or row['failed'] or row['active'] != active or row['audit'] != audit
+                    or any(v < 0 for v in row.values()) or row['draws'] != row['eligible']
+                    or row['checked'] != (row['draws'] if audit else 0)
+                    or not row['joined'] <= row['submitted'] <= row['grouped'] <= row['draws']
+                    or not row['material'] <= row['lighting'] <= row['grouped']
+                    or row['shaders'] > row['grouped'] or row['waits'] > row['elapsed']
+                    or (not active and any(row[k] for k in counts))):
+                raise ValueError(f'Invalid M2 producer proof at frame {i}')
+            samples[i] = row
+    except (KeyError, TypeError) as exc:
+        raise ValueError('Incomplete M2 producer proof') from exc
+    if set(samples) != set(range(first, last + 1)):
+        raise ValueError('Missing M2 producer frames')
+    totals = {k: sum(r[k] for r in samples.values()) for k in counts}
+    if not all(totals[k] for k in ('submitted', 'joined', 'uploads', 'checked')):
+        raise ValueError('No verified M2 producer packets')
+    result = {'mode': mode, 'frames': len(samples), 'totals': totals}
+    if mode == 'verify':
+        return result
+    # ABBA blocks. Offset two replays the reference setters and verifies
+    # all poses. Exclude it and the transition frames on both sides.
+    times = dict(intervals)
+    cycles = []
+    for start in range((first + 63) // 64 * 64, last - 62, 64):
+        cycle = {}
+        for active, name in enumerate(('control', 'producer')):
+            frames = [i for i in range(start, start + 64) if samples[i]['active'] == active and 4 <= i % 16 < 14]
+            if any(i not in times for i in frames):
+                raise ValueError('Missing M2 producer intervals')
+            rows = [samples[i] for i in frames]
+            values = {k: mean(r[k] for r in rows) for k in counts}
+            if active and not values['joined']:
+                raise ValueError('M2 producer inactive during timing')
+            values.update(present_ms=mean(times[i] for i in frames),
+                          producer_ms=mean((r['elapsed'] - r['waits']) / 1e6 for r in rows),
+                          wait_ms=mean(r['waits'] / 1e6 for r in rows),
+                          replay_ms=mean(r['replay'] / 1e6 for r in rows))
+            cycle[name] = values
+        cycles.append(cycle)
+    if len(cycles) < 2:
+        raise ValueError('Insufficient complete M2 producer cycles')
+    result['cycles'] = cycles
+    return result
+
+
+def packed_instance_issues(replay, mode):
+    """Count raw issues at both submission sites on the same sampled frames."""
+    arms = {'packed': []}
+    if mode == 'rotate':
+        arms['control'] = []
+    for sample in replay['samples']:
+        row = sample['instances']
+        packed = mode != 'rotate' or 16 <= row['frame'] % 64 < 48
+        if (row.get('scalarIssues', 0) <= 0 or row.get('paletteIssues') != row['batches'] + row['drained']
+                or (not packed and (row['candidates'] or row['saved']))):
+            raise ValueError('Unconfirmed or misaligned physical draw counts')
+        arms['packed' if packed else 'control'].append(row)
+    if not all(arms.values()) or not any(r['saved'] for r in arms['packed']):
+        raise ValueError('No paired physical draw evidence')
+    return {name: {'samples': len(rows),
+                   'mean_issues': mean(r['scalarIssues'] + r['paletteIssues'] for r in rows),
+                   'mean_saved': mean(r['saved'] for r in rows),
+                   'mean_batches': mean(r['batches'] for r in rows)}
+            for name, rows in arms.items()}
+
+
+def draw_packet_comparison(lines, timing, intervals, mode):
+    """Distinguish physical queue records from the API calls encoded in them."""
+    first, last = timing['first_present'], timing['last_present']
+    samples, game, replay = {}, {}, {}
+    for line in lines:
+        if not line.startswith(('DRAW_PACKET ', 'PACKET_CPU ')):
+            continue
+        row = dict(field.split('=', 1) for field in line.split()[1:] if '=' in field)
+        frame = int(row.get('frame', -1))
+        if not first <= frame <= last:
+            continue
+        if line.startswith('DRAW_PACKET '):
+            target = samples
+            keys = ('mode', 'commands', 'packets', 'ops', 'indexed', 'quads', 'uploads', 'rows')
+        else:
+            target = {'game': game, 'replay': replay}.get(row.get('thread'))
+            keys = ('ticks', 'cycles')
+        if target is None or frame in target or any(k not in row for k in keys):
+            raise ValueError('Missing or duplicate draw packet counters')
+        target[frame] = {k: int(row[k]) for k in keys}
+        if any(v < 0 for v in target[frame].values()):
+            raise ValueError('Negative draw packet counter')
+    for i, row in samples.items():
+        enabled = mode == 'packed' or 16 <= i % 64 < 48
+        if (row['mode'] != int(enabled) or row['packets'] > row['ops'] or row['ops'] > 32 * row['packets']
+                or row['quads'] > row['indexed'] or row['uploads'] > row['packets']
+                or row['rows'] + row['indexed'] + row['uploads'] > row['ops'] or (not enabled and row['ops'])):
+            raise ValueError('Inconsistent draw packet counters')
+    if not any(r['ops'] > r['packets'] and r['indexed'] for r in samples.values()):
+        raise ValueError('No indexed draw packets joined during measurement')
+    result = {'mode': mode, 'samples': len(samples)}
+    if mode == 'packed':
+        result['mean_merged'] = mean(r['ops'] - r['packets'] for r in samples.values())
+        return result
+    times = dict(intervals)
+    starts = list(range((first + 63) // 64 * 64, last - 62, 64))
+    if not starts or len(times) != len(intervals):
+        raise ValueError('Missing complete draw packet cycles or duplicate intervals')
+    result['cycles'] = len(starts)
+    for start in starts:
+        for i in range(start, start + 64):
+            if (i not in samples or i not in game or i not in replay or not math.isfinite(times.get(i, 0))
+                    or times.get(i, 0) <= 0):
+                raise ValueError('Incomplete draw packet cycle')
+            if i != start and (samples[i]['commands'] < samples[i-1]['commands'] + samples[i]['packets']
+                               or any(t[i][k] < t[i-1][k] for t in (game, replay) for k in ('ticks', 'cycles'))):
+                raise ValueError('Draw packet cumulative counters went backwards')
+    for active, label in enumerate(('control', 'packed')):
+        # Keep the middle ten intervals of each block, outside the queue transition.
+        frames = [i for start in starts for i in range(start, start + 64)
+                  if 4 <= i % 16 < 14 and samples[i]['mode'] == active]
+        commands = mean(samples[i]['commands'] - samples[i-1]['commands'] for i in frames)
+        saved = mean(samples[i]['ops'] - samples[i]['packets'] for i in frames)
+        arm = {'frames': len(frames), 'frame_ms': mean(times[i] for i in frames),
+               'queue_records': commands, 'logical_commands': commands + saved}
+        for thread, values in [('game', game), ('replay', replay)]:
+            arm[thread + '_cpu_ms'] = mean(values[i]['ticks'] - values[i-1]['ticks'] for i in frames) / 10000
+            arm[thread + '_mcycles'] = mean(values[i]['cycles'] - values[i-1]['cycles'] for i in frames) / 1e6
+        if active:
+            for key in ('indexed', 'quads', 'uploads', 'rows', 'packets'):
+                arm[key] = mean(samples[i][key] for i in frames)
+        result[label] = arm
     return result
 
 
@@ -1317,6 +1589,26 @@ def move_menu_screenshot(screenshots_dir, menu_dir, output, resolution, after_ns
     moved = menu_dir / paths[0].name
     paths[0].replace(moved)
     return game_screenshot(menu_dir, output, resolution, after_ns)
+
+
+def crowd_shadow_contrast(path):
+    """Fixed 4K daytime Dalaran fixture only. Two nearby patches on the pavement."""
+    from PIL import Image, ImageStat
+
+    with Image.open(path) as shot:
+        if shot.size != (3840, 2160):
+            raise ValueError('The Dalaran player shadow check needs a 3840x2160 screenshot')
+
+        def red(box):
+            return ImageStat.Stat(shot.crop(box).convert('RGB')).mean[0]
+
+        feet = red((1828, 1800, 2008, 1904))
+        reference = red((1560, 1800, 1700, 1904))
+    # In the standard stationary 512 fixture the measured ratios are
+    # 0.60 with the shadow and 1.15 with all player sections rejected.
+    ratio = feet / reference if reference else None
+    return dict(player_red=feet, reference_red=reference, ratio=ratio,
+                visible=reference >= 32 and 0.25 <= ratio <= 0.82)
 
 
 def game_screenshot(directory, output, resolution, done_ns):
@@ -2180,6 +2472,8 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    if getattr(args, 'cache_placement', None):
+        env['NORTHLIGHT_CACHE_PLACEMENT'] = args.cache_placement
     if getattr(args, 'cpu_simd', None):
         env['NORTHLIGHT_CPU_SIMD'] = args.cpu_simd
     if getattr(args, 'disable_crowd_culling', False):
@@ -2229,6 +2523,10 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '2' if getattr(args, 'm2_sampler_deltas', False) else '1'
         report['m2_material_runs'] = True
         report['m2_sampler_deltas'] = env['NORTHLIGHT_M2_MATERIAL_RUNS'] == '2'
+    if getattr(args, 'm2_uploads', None):
+        env['NORTHLIGHT_M2_UPLOADS'] = '1' if args.m2_uploads == 'on' else 'rotate'
+    if getattr(args, 'm2_capture_audit', False):
+        env.update(NORTHLIGHT_M2_INDEX_BUDGET='audit', NORTHLIGHT_PARTICLE_MATERIAL='audit')
     if getattr(args, 'm2_engine_mode', None):
         env.update(engine_overrides(args.m2_engine_mode))
     if getattr(args, 'geometry_handoff', None):
@@ -2239,7 +2537,14 @@ def measure(args, scene, output, client, report):
     if getattr(args, 'replay_work', None):
         env['NORTHLIGHT_REPLAY_WORK'] = '1' if args.replay_work == 'on' else args.replay_work
         report['replay_work'] = args.replay_work
+    if getattr(args, 'replay_work', None) or getattr(args, 'replay_seconds', 10) != 10:
         report['replay_seconds'] = getattr(args, 'replay_seconds', 10)
+    if getattr(args, 'm2_producer', None):
+        env['NORTHLIGHT_M2_PRODUCER'] = args.m2_producer
+        report['m2_producer'] = args.m2_producer
+    if getattr(args, 'draw_packets', None):
+        env['NORTHLIGHT_DRAW_PACKETS'] = 'rotate' if args.draw_packets == 'rotate' else '1'
+        report['draw_packets'] = args.draw_packets
     if getattr(args, 'm2_draw_batch', None):
         env['NORTHLIGHT_M2_DRAW_BATCH'] = {'original': '0', 'packed': '1', 'rotate': 'rotate'}[args.m2_draw_batch]
         report['m2_draw_batch'] = args.m2_draw_batch
@@ -2534,6 +2839,8 @@ def measure(args, scene, output, client, report):
             done_ns = time.time_ns() - (fixture.benchmark_clock_ns() - ticks['done'])
             report['frame_images'] = {'game_screenshot': game_screenshot(
                 client / 'Screenshots', output / 'game-screenshot.png', args.resolution, done_ns)}
+            if getattr(args, 'check_player_shadow', False):
+                report['player_shadow'] = crowd_shadow_contrast(output / 'game-screenshot.png')
         if args.case == 'x64-vklayer' and args.render_profile:
             wall_ns = time.time_ns() - fixture.benchmark_clock_ns()
             report['vklayer_pass_gpu'] = vklayer_pass_gpu(live.log_lines(client / 'northlight' / 'northlight.vulkan.log'),
@@ -2546,6 +2853,8 @@ def measure(args, scene, output, client, report):
             renderer_lines = present_log(client, args.case)
             if getattr(args, 'cpu_simd', None):
                 report['cpu_simd'] = simd_evidence(renderer_lines, args.cpu_simd)
+            if getattr(args, 'cache_placement', None):
+                report['cache_placement'] = cache_placement_evidence(renderer_lines, args.cache_placement)
             if menu_race and menu_start_ns is not None and menu_end_ns is not None:
                 menu_presents = present_timing(renderer_lines, {'start': menu_start_ns, 'done': menu_end_ns}, foreground=foreground)
                 if menu_presents:
@@ -2567,9 +2876,14 @@ def measure(args, scene, output, client, report):
                 raise ValueError('Complete Present timing was unavailable in the renderer log')
             if presents:
                 report['present_timing'], intervals = presents
+                if getattr(args, 'm2_uploads', None):
+                    report['upload_comparison'] = upload_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.m2_uploads)
+                if getattr(args, 'm2_capture_audit', False):
+                    report['capture_audit'] = capture_audit_evidence(renderer_lines, report['present_timing'])
                 if getattr(args, 'm2_engine_mode', None):
                     report['engine_comparison'] = engine_evidence(renderer_lines, args.m2_engine_mode)
-                    if args.m2_engine_mode == 'groups-rotate':
+                    if args.m2_engine_mode in ('groups-rotate', 'pipeline-rotate'):
                         report['group_comparison'] = producer_comparison(
                             renderer_lines, report['present_timing'], intervals, lights=False, groups=True)
                     if args.m2_engine_mode == 'lights-rotate':
@@ -2599,6 +2913,15 @@ def measure(args, scene, output, client, report):
                     report['replay_comparison'] = replay_comparison(
                         renderer_lines, report['present_timing'], intervals, 'direct')
                     check_model_batches(report['receiver_comparison'], report['replay_comparison'])
+                if getattr(args, 'm2_producer', None):
+                    report['producer_comparison'] = model_producer_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.m2_producer)
+                if getattr(args, 'draw_packets', None):
+                    report['draw_packet_comparison'] = draw_packet_comparison(
+                        renderer_lines, report['present_timing'], intervals, args.draw_packets)
+                    if getattr(args, 'replay_work', None) == 'instances':
+                        report['packed_instance_issues'] = packed_instance_issues(
+                            report['replay_comparison'], args.draw_packets)
                 if getattr(args, 'm2_draw_batch', None):
                     report['draw_batch_comparison'] = draw_batch_comparison(
                         renderer_lines, report['present_timing'], intervals, args.m2_draw_batch)
@@ -2816,6 +3139,10 @@ def attempt(args, scene):
             live.log_lines(output / 'water-core.log'))
     if 'error' not in report:
         try:
+            if getattr(args, 'check_device_release', False) or getattr(args, 'm2_capture_audit', False):
+                report['device_release'] = device_release_evidence(present_log(output, args.case))
+            if getattr(args, 'check_player_shadow', False) and not report.get('player_shadow', {}).get('visible'):
+                raise ValueError('Missing Dalaran player shadow contrast. Inspect the 4K screenshot and capture budget.')
             if report['spell_visual_kit'] is not None:
                 marker = f"SPELL_VISUAL_SENT kit={report['spell_visual_kit']} actors="
                 report['spell_visual_dispatches'] = sum(line.startswith(marker)
@@ -3022,20 +3349,34 @@ def main():
                         help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
     parser.add_argument('--m2-sampler-deltas', action='store_true',
                         help='Keep the M2 pixel constant bank through compatible sampler changes on x64 DXVK')
+    parser.add_argument('--cache-placement', choices=('shared', 'split'),
+                        help='Require a shared large L3 or a dedicated CPU set for the game and replay threads within it')
     parser.add_argument('--cpu-simd', choices=('auto', 'baseline', *X86_SIMD_LEVELS),
                         help='Limit the x86/x64 D3D9 proxy CPU instruction set and verify the startup report')
     parser.add_argument('--engine-mode', choices=('off', 'standard', 'accelerated'),
                         help='Select the startup policy for the 12340 x86 D3D9 proxy')
-    parser.add_argument('--m2-engine-mode', choices=('original', 'step-off', 'step-audit', 'heads-audit', 'heads-rotate', 'groups-audit', 'groups-rotate', 'lights-audit', 'lights-rotate', 'optimized'),
+    parser.add_argument('--check-device-release', action='store_true',
+                        help='Require complete DXVK device lifetimes and zero backend references at shutdown')
+    parser.add_argument('--check-player-shadow', action='store_true',
+                        help='Check underfoot contrast in a post-timing screenshot of the stock 4K Dalaran 512 fixture')
+    parser.add_argument('--m2-uploads', choices=('on', 'rotate'),
+                        help='Write dynamic buffer bytes to both destinations in one pass on accelerated direct replay')
+    parser.add_argument('--m2-capture-audit', action='store_true',
+                        help='Compare CPU particle materials and zero-charge index rejections on live accelerated draws')
+    parser.add_argument('--m2-engine-mode', choices=('original', 'step-off', 'step-audit', 'heads-audit', 'heads-rotate', 'groups-audit', 'groups-rotate', 'pipeline-audit', 'pipeline-rotate', 'lights-audit', 'lights-rotate', 'optimized'),
                         help='Control x86 engine optimizations or compare particle and lighting work')
     parser.add_argument('--geometry-handoff', choices=('audit', 'rotate'),
                         help='Check or compare dynamic geometry sharing on x86 DXVK with --replay-work batch')
     parser.add_argument('--replay-seconds', choices=(10, 60, 120), default=10, type=int,
-                        help='Measure a longer stationary crowd window with --replay-work')
+                        help='Measure a longer private crowd window with accelerated defaults or --replay-work')
     parser.add_argument('--replay-work', choices=('on', 'rotate', 'shaders', 'shader-rotate', 'batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate'),
                         help='Compare buffer uploads, shader lookup, opaque M2 batches, direct state reuse or physical instances on x86 DXVK')
     parser.add_argument('--m2-receiver', choices=('combined', 'rotate', 'audit', 'verify'),
                         help='Prepare the final opaque model shader pair or check it against ordinary submissions')
+    parser.add_argument('--m2-producer', choices=('verify', 'rotate'),
+                        help='Check pre-DrawBatch model groups or compare them in ABBA order on x86 DXVK')
+    parser.add_argument('--draw-packets', choices=('packed', 'rotate'),
+                        help='Batch M2 and particle commands on x86 DXVK or compare complete 64-frame ABBA cycles')
     parser.add_argument('--m2-draw-batch', choices=('original', 'packed', 'rotate'),
                         help='Compare ordinary M2 commands with ordered packets and verified alpha-tested instancing')
     parser.add_argument('--m2-material-mode', choices=('off', 'dense', 'rotate'),
@@ -3149,6 +3490,8 @@ def main():
         parser.error('Stress flags require --scene stress-route')
     if args.stress_max_frame_ms is not None and (not math.isfinite(args.stress_max_frame_ms) or args.stress_max_frame_ms <= 0):
         parser.error('--stress-max-frame-ms requires a positive finite budget')
+    if args.cache_placement and (args.engine_mode != 'accelerated' or args.case not in ('x86-dxvk', 'x86-native')):
+        parser.error('--cache-placement requires --engine-mode accelerated on x86-dxvk or x86-native')
     if args.engine_mode and args.case not in ('x86-dxvk', 'x86-native'):
         parser.error('--engine-mode requires the x86 D3D9 proxy')
     if args.private_adapter_probe and (args.case not in ('x64-vklayer', 'x64-d3d11') or args.desktop != 'private'):
@@ -3259,8 +3602,16 @@ def main():
         parser.error('--profile-d3d11-fog requires x64-d3d11 with enabled effects and --no-capture-frame')
     if args.d3d11_fog_tiles and (args.case != 'x64-d3d11' or args.effects == 0):
         parser.error('--d3d11-fog-tiles requires x64-d3d11 with enabled effects')
+    if args.check_device_release and (args.case != 'x86-dxvk' or args.desktop != 'private'):
+        parser.error('--check-device-release requires the private x86 DXVK client')
+    if args.check_player_shadow:
+        if (args.scene != ['crowd512'] or args.case != 'x86-dxvk' or args.desktop != 'private'
+                or args.resolution != '3840x2160' or args.effects != 1 or args.world_minute != fixture.WORLD_MINUTE
+                or args.rain or args.snow or args.sand or args.weather):
+            parser.error('Player shadow check requires private x86 DXVK, 4K crowd512, effects on and standard time and weather')
+        args.capture_frame = True
     if args.capture_frame and args.case not in (*GAME_SCREENSHOT_CASES, 'x64-d3d11'):
-        parser.error('--capture-frame requires the x64-d3d11 add-on, x86-native, x64-dxvk or an SDR Vulkan case')
+        parser.error('--capture-frame requires the x64-d3d11 add-on, x86-native, x86-dxvk, x64-dxvk or an SDR Vulkan case')
     if args.cpu_simd and args.case not in PROXY_CASES:
         parser.error('--cpu-simd requires a Northlight D3D9 proxy')
     if args.m2_engine_mode in ('heads-audit', 'heads-rotate') and (
@@ -3269,7 +3620,9 @@ def main():
     if args.m2_receiver and (args.m2_draw_batch or args.m2_material_mode or args.render_profile):
         parser.error('Measure M2 receiver preparation separately in the release build')
     if args.replay_seconds != 10 and not args.replay_work:
-        parser.error('An extended window requires --replay-work')
+        if (args.engine_mode != 'accelerated' or args.m2_engine_mode or args.m2_receiver or args.m2_draw_batch
+                or args.m2_material_mode or args.render_profile):
+            parser.error('An extended window requires accelerated defaults or --replay-work')
     allowed_receivers = (None, 'combined')
     if args.replay_work in ('batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate'):
         allowed_receivers = ('combined',)
@@ -3287,13 +3640,37 @@ def main():
     group_trial = args.m2_engine_mode in ('groups-audit', 'groups-rotate')
     if group_trial and (args.replay_work != 'batch' or args.m2_receiver != 'combined'):
         parser.error('Emitter groups require --replay-work batch and the combined receiver')
+    pipeline_trial = args.m2_engine_mode in ('pipeline-audit', 'pipeline-rotate')
+    combined_audit = (args.m2_engine_mode == 'pipeline-audit' and args.m2_producer == 'verify'
+                      and args.draw_packets == 'packed' and args.replay_work == 'instances' and args.m2_receiver == 'verify')
+    direct_capture = args.replay_work == 'direct' and args.m2_receiver == 'combined'
+    if args.m2_uploads and (not direct_capture or args.engine_mode != 'accelerated'
+                            or (args.m2_uploads == 'rotate' and (args.replay_seconds < 60 or args.m2_engine_mode
+                                                                or args.m2_producer or args.draw_packets or args.m2_capture_audit))):
+        parser.error('Fused uploads require accelerated direct replay. Rotate alone for at least 60 seconds.')
+    if (pipeline_trial or args.m2_capture_audit) and (args.engine_mode != 'accelerated' or not (direct_capture or combined_audit)):
+        parser.error('Capture checks require accelerated direct replay with combined receivers or a verified pipeline and packed instances')
     light_trial = args.m2_engine_mode in ('lights-audit', 'lights-rotate')
     if light_trial and (args.replay_work != 'batch' or args.m2_receiver != 'combined'):
         parser.error('Parallel lights require --replay-work batch and the combined receiver')
-    if args.replay_work and ((not group_trial and not light_trial and args.m2_engine_mode not in (None, 'optimized')) or args.m2_receiver not in allowed_receivers
+    if args.replay_work and ((not group_trial and not pipeline_trial and not light_trial and args.m2_engine_mode not in (None, 'optimized')) or args.m2_receiver not in allowed_receivers
                               or args.m2_draw_batch or args.m2_material_mode or args.render_profile):
         parser.error('Replay work requires a fixed release renderer and engine mode')
-    if args.m2_material_mode or args.m2_engine_mode or args.m2_draw_batch or args.m2_receiver or args.replay_work:
+    packet_instances = bool(args.draw_packets and args.replay_work == 'instances')
+    if args.draw_packets and args.m2_producer and (not packet_instances or
+            (args.draw_packets == 'rotate') != (args.m2_producer == 'rotate')):
+        parser.error('Joint producer and packet runs require physical instances and matching rotation modes')
+    if args.draw_packets and (args.engine_mode != 'accelerated' or args.replay_work not in ('direct', 'instances')
+                              or (args.draw_packets == 'rotate' and (args.replay_seconds < 60 or args.m2_receiver != 'combined'))):
+        parser.error('Draw packets require accelerated direct or instanced replay. Rotation needs combined receivers and at least 60 seconds.')
+    if args.m2_producer:
+        receiver = 'verify' if args.m2_producer == 'verify' else 'combined'
+        if (args.engine_mode != 'accelerated' or (args.replay_work != 'direct' and not packet_instances) or args.m2_receiver != receiver
+                or (args.m2_producer == 'rotate' and args.replay_seconds < 60)):
+            parser.error(f'M2 producer requires accelerated direct replay or packed instances with --m2-receiver {receiver}'
+                         ' and at least 60 seconds for rotation')
+    if (args.m2_material_mode or args.m2_engine_mode or args.m2_draw_batch or args.m2_receiver
+            or args.replay_work or args.replay_seconds != 10):
         if (args.case != 'x86-dxvk' or args.desktop != 'private' or args.effects != 1
                 or not args.scene or any(name not in ('crowd128', 'crowd512') for name in args.scene)):
             parser.error('M2 comparisons require private x86 DXVK crowd scenes with --effects 1')

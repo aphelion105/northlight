@@ -359,7 +359,7 @@ private:
     BuildBox bounds(uint32_t start, uint32_t count,const TriangleBox* cached) const;
     struct SahBatch;
     static Pair branch(const BuildBox (&child)[2],uint32_t left,uint32_t right);
-    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth);
+    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth,uint8_t* labels=nullptr);
     template<class Output> uint32_t makeSah(uint32_t start,uint32_t count,const BuildBox&,const TriangleBox*,uint32_t depth,Output&);
     bool parallelSah(const BuildBox&,const TriangleBox*,const AllocationAdmission&);
     uint32_t makeNode(uint32_t start, uint32_t count);

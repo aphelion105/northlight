@@ -31,6 +31,42 @@ int main(){
     assert(!largerL3(entries,3,255));
     std::puts("PASS L3 topology, uniform caches, restricted visibility, overlap and ambiguity");
 
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION cores[6]{};
+    // The logical siblings deliberately use non-adjacent indices.
+    for(unsigned i=0;i<4;++i){
+        cores[i].Relationship=RelationProcessorCore;
+        cores[i].ProcessorMask=0x11u<<i;
+    }
+    cores[4].Relationship=RelationCache;cores[4].ProcessorMask=255;
+    cores[5].Relationship=RelationProcessorCore;cores[5].ProcessorMask=0x300u;
+    const auto onePerCore=[](const auto* rows,unsigned count,ULONG_PTR mask){
+        return layout(rows,count,mask,Policy::Cores).workers;
+    };
+    assert(!layout(cores,6,0xff,Policy::Split).lanes);
+    assert(onePerCore(cores,6,0xff)==0x0f);
+    assert(onePerCore(cores,6,0xcc)==0x0c);
+    assert(onePerCore(cores,6,0)==0);
+    assert(onePerCore(cores,3,0xff)==0xff);
+    assert(onePerCore(cores,6,0x7f)==0x7f);
+    cores[3].ProcessorMask=0x08;
+    assert(onePerCore(cores,6,0xff)==0xff);
+    cores[3].ProcessorMask=0x81;
+    assert(onePerCore(cores,6,0xff)==0xff);
+    cores[3].ProcessorMask=0x8c;
+    assert(onePerCore(cores,6,0xff)==0xff);
+    std::puts("PASS physical cores, non-adjacent siblings, incomplete and conflicting masks");
+
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION group[8]{};
+    for(unsigned i=0;i<8;++i){
+        group[i].Relationship=RelationProcessorCore;
+        group[i].ProcessorMask=3u<<(2*i);
+    }
+    std::swap(group[0],group[7]);
+    const auto split=layout(group,8,0xffff,Policy::Split);
+    assert(split.workers==0xfff&&split.lanes==0x5000);
+    group[2].ProcessorMask=group[3].ProcessorMask;
+    const auto ambiguous=layout(group,8,0xffff,Policy::Split);
+    assert(ambiguous.workers==0xffff&&!ambiguous.lanes);
     NorthlightStream::CachePlacement placement;
     const auto caller=GetCurrentThreadId();
     assert(!placement.start(caller,caller));
@@ -77,6 +113,36 @@ int main(){
         placement.reset();
         assert(selection(queryProcess,process)==chosen.Mask);
         assert(setProcess(process,nullptr,0));
+        assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"cores"));
+        const auto physical=NorthlightCacheTopology::placement(process,Policy::Cores).workers;
+        assert(physical&&(physical&hint)==physical);
+        assert(placement.start(caller,worker)==physical);
+        assert(selection(queryProcess,process)==physical);
+        assert(!selection(query,handle)&&!selection(query,GetCurrentThread()));
+        placement.reset();
+        assert(!selection(queryProcess,process));
+        assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"split"));
+        const auto plan=NorthlightCacheTopology::placement(process,Policy::Split);
+        assert(placement.start(caller,worker)==plan.workers);
+        assert(selection(queryProcess,process)==plan.workers);
+        assert(placement.laneMask()==plan.lanes&&selection(query,handle)==plan.lanes);
+        assert(selection(query,GetCurrentThread())==plan.lanes);
+        placement.reset();
+        assert(!selection(queryProcess,process)&&!selection(query,GetCurrentThread())&&!selection(query,handle));
+        if(plan.lanes){
+            assert(placement.start(caller,worker)==plan.workers);
+            assert(select(handle,&chosen,1));
+            placement.reset();
+            assert(selection(query,handle)==chosen.Mask);
+            assert(!selection(query,GetCurrentThread())&&!selection(queryProcess,process));
+            assert(!placement.start(caller,worker));
+            assert(select(handle,nullptr,0));
+            std::puts("PASS split lane ownership, cleanup and user override");
+        }
+        assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"cores-extra"));
+        assert(placement.start(caller,worker)==hint);
+        placement.reset();
+        assert(!selection(queryProcess,process));
         assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"0"));
         assert(!placement.start(caller,worker)&&!selection(queryProcess,process));
         assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",nullptr));

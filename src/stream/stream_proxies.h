@@ -533,9 +533,17 @@ template<class D> struct ProxyInit {   // registers a freshly constructed proxy
     static void apply(D* d,IUnknown* u){proxyShape[unsigned(d->kind)].store(*reinterpret_cast<const void* const*>(u),std::memory_order_relaxed);d->unk=u;d->core->reg.addProxy(d);liveProxyObjects.fetch_add(1);}
 };
 
+inline void trimIdleStorage(StreamCore& core);
 #include "stream_image_locks.inl"
 #include "stream_image_proxies.inl"
 #include "stream_buffer_locks.inl"
+
+// Producer thread, after a synchronization point. Keep live queue payloads,
+// active slices, pending writes and every resident texture/buffer shadow.
+inline void trimIdleStorage(StreamCore& core){
+    core.q.trim();core.scratch.trim();trimTexSpares(core);
+    releaseBufferRings(core);trimRetired(core);
+}
 
 // Bytecode length in DWORDs up to and including the 0x0000FFFF end token (comment blocks skipped by their length).
 inline std::size_t shaderTokens(const DWORD* code){

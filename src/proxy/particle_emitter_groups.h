@@ -4,6 +4,7 @@
 // Workers finish before the client resumes. Only the producer publishes.
 #include "native_m2_workers.h"
 #include "particle_group_mode.h"
+#include "shader_row_copy.h"
 #include <memory>
 #include <cfloat>
 
@@ -89,8 +90,10 @@ struct List {
            std::memcmp(&normal,reinterpret_cast<Ptr>(0xb2d540),12)||
            swap!=(u(*reinterpret_cast<Ptr*>(0xc5df88),0x228)==1)||
            std::memcmp(atlas,e+12,sizeof atlas)||std::memcmp(motion,e+0xa4,sizeof motion)||
-           std::memcmp(tracks,e+0x118,32)||std::memcmp(tracks+36,e+0x13c,16)||std::memcmp(keys,get<Ptr>(e,0x11c),sizeof keys))return false;
+           std::memcmp(tracks,e+0x118,32)||std::memcmp(tracks+36,e+0x13c,16)||!get<Ptr>(e,0x11c)||
+           std::memcmp(keys,get<Ptr>(e,0x11c),sizeof keys))return false;
         const auto ids=get<Ptr>(e,0x54);
+        if(!ids)return false;
         const auto capacity=u(e,0x30);
         for(unsigned i=0;i<n;++i){
             const unsigned id=input[i].id;
@@ -111,7 +114,8 @@ struct List {
             return;
         }
         if(bytes){
-            std::memcpy(v.position,data,bytes);
+            if(pipeline&&!(bytes%16))NorthlightShaderRows::copy(v.position,data,bytes/16);
+            else std::memcpy(v.position,data,bytes);
             if(stride==24)std::memcpy(v.normal,&normal,12);
             else v.normal+=bytes;
             v.position+=bytes;v.color+=bytes;v.uv+=bytes;v.count=vertices;
@@ -126,6 +130,111 @@ struct Storage {
     alignas(64) unsigned char bytes[MaxBytes];
 };
 inline std::unique_ptr<Storage> storage;
+
+// The owner may resume client code while this job is in flight. All pointers
+// followed by expand refer to job storage. Freeze the address bits used for
+// spin and twinkle. Resolve table-dependent spin on the owner.
+struct FrozenList {
+    std::atomic<bool> ready{false};
+    unsigned char emitter[0x1f0];
+    Q::Appearance* appearance;
+    bool accepted,hasFrame;
+    unsigned seedBase;
+    bool deferred,randomize,rotatedStyle;
+    bool capture(List& l,Q::Appearance* values){
+        ready.store(false,std::memory_order_relaxed);
+        auto e=l.e;
+        auto ids=get<Ptr>(e,0x54),key=get<Ptr>(e,0x11c);
+        l.pool=get<Ptr>(e,0x34);
+        const auto capacity=u(e,0x30);
+        if(!l.pool||!ids||!key||capacity<l.count||capacity>0xffffffffu/32)return false;
+        // Preserve the selected transform while the caller owns the model.
+        // Reuse the frame and camera fields of the private emitter. The
+        // worker must never follow l.frame or l.e back into live memory.
+        const auto frame=(u(e,0x134)&0x200)?e+0x184:l.frame;
+        hasFrame=frame!=nullptr;
+        if(hasFrame)__builtin_memcpy(emitter+0x184,frame,sizeof(Matrix));
+        __builtin_memcpy(emitter+0x1c4,e+0x1c4,sizeof(Q::Vec));
+        const auto copy=[&](unsigned off,auto& dst){
+            __builtin_memcpy(&dst,e+off,sizeof dst);
+            __builtin_memcpy(emitter+off,&dst,sizeof dst);
+        };
+        copy(12,l.atlas);copy(0xa4,l.motion);copy(0x118,l.tracks);copy(0x1ec,l.scale);
+        __builtin_memcpy(l.keys,key,sizeof l.keys);
+        Ptr keys=l.keys;__builtin_memcpy(emitter+0x11c,&keys,sizeof keys);
+        appearance=values;
+        const bool rotated=(u(e,0x134)&4)&&(Q::f(e,0xc8)!=0.||Q::f(e,0xcc)!=0.);
+        const bool table=rotated&&(Q::f(e,0xc4)!=0.||Q::f(e,0xcc)!=0.);
+        deferred=!table;
+        if(deferred){
+            // Preserve only address bits used for twinkle and reverse spin.
+            // No client memory is dereferenced from a worker.
+            seedBase=(reinterpret_cast<unsigned>(l.pool)>>5)&127u;
+            randomize=Q::f(e,0x140)<1.||Q::f(e,0x148)!=0.;
+            rotatedStyle=rotated;
+            for(unsigned i=0;i<l.count;++i){
+                const unsigned id=u(ids,i*4);
+                if(id>=capacity)return false;
+                l.input[i].id=id;__builtin_memcpy(l.input[i].data,l.pool+32*id,32);
+            }
+            return true;
+        }
+        for(unsigned i=0;i<l.count;++i){
+            const auto id=u(ids,i*4);
+            if(id>=capacity)return false;
+            auto p=l.pool+32*id;
+            l.input[i].id=id;__builtin_memcpy(l.input[i].data,p,32);
+            const auto age=Q::f(p,0);
+            if(!(age>=0.&&age<=Q::f(e,0xa4)))return false;
+            auto& style=appearance[i];
+            double rnd;
+            style.visible=Q::visible(e,p,age,rnd);style.random=float(rnd);
+            if(rotated&&style.visible){
+                style.reversed=(reinterpret_cast<unsigned>(p)&32)!=0;
+                if(table)reinterpret_cast<Q::Spin>(0x97a130)(e,p,&style.spin,&style.rate);
+                else{style.spin=get<float>(e,0xc0);style.rate=get<float>(e,0xc8);}
+            }
+        }
+        return true;
+    }
+    template<bool Lit> bool build(List& l,Matrix& view,const Q::Vec& normal,bool swap,const float* twinkle){
+        project(l.projection,emitter,hasFrame?emitter+0x184:nullptr,view);
+        Q::Vec dummy{};
+        auto p=l.data;
+        Q::Vertex v{p,Lit?p+12:reinterpret_cast<Ptr>(&dummy),p+l.stride-12,p+l.stride-8,
+                    l.stride,Lit?36u:0u,l.stride,l.stride,0};
+        l.bounds=initial;
+        Q::Appearance shared{};
+        if(deferred){
+            shared.visible=true;shared.random=twinkle[0];
+            if(rotatedStyle){shared.spin=get<float>(emitter,0xc0);shared.rate=get<float>(emitter,0xc8);}
+        }
+        for(unsigned i=0;i<l.count;++i){
+            Q::Geometry g;
+            if(deferred){
+                const auto seed=seedBase+l.input[i].id;
+                shared.reversed=(seed&1u)!=0;
+                if(randomize){
+                    const auto age=Q::f(l.input[i].data,0);
+                    if(!(age>=0.&&age<=Q::f(emitter,0xa4)))return false;
+                    const auto which=(unsigned(Q::integer(Q::f(emitter,0x13c)*age))+seed)&127u;
+                    shared.random=twinkle[which];
+                    shared.visible=!(Q::f(emitter,0x140)<1.&&Q::f(emitter,0x140)<shared.random);
+                }
+            }
+            const int result=Q::expand(emitter,l.input[i].data,g,l.projection.bytes(),swap,deferred?&shared:appearance+i);
+            if(result<0)return false;
+            if(result)Q::emit<Lit>(g,v,l.bounds,normal);
+        }
+        l.vertices=v.count;return true;
+    }
+};
+struct FrozenStorage {
+    float twinkle[128];
+    FrozenList lists[MaxLists];
+    Q::Appearance particles[MaxParticles];
+};
+inline std::unique_ptr<FrozenStorage> frozenStorage;
 inline std::atomic_flag busy=ATOMIC_FLAG_INIT;
 // The producer participates in every wave. When the pool is unavailable
 // or a callback has not started yet, the producer owns all remaining work.
@@ -154,6 +263,16 @@ struct Pass {
         scratch(s),view(billboardView(scene)),normal(get<Q::Vec>(view.a,32)),sceneBase(scene),elements(data),
         indices(order),size(u(scene,0x38)),end(n),swap(u(*reinterpret_cast<Ptr*>(0xc5df88),0x228)==1){}
 
+    PTP_WORK pending=nullptr;
+    FrozenStorage* frozen=nullptr;
+    void finishJobs(){
+        if(!pending)return;
+        // Only retire work when recycling its storage or leaving the pass.
+        next.store(MaxLists,std::memory_order_relaxed);
+        WaitForThreadpoolWorkCallbacks(pending,TRUE);
+        CloseThreadpoolWork(pending);pending=nullptr;frozen=nullptr;
+    }
+    ~Pass(){finishJobs();}
     void drain(bool other){
         NorthlightM2Workers::ScopedPrecision fp(precision);
         for(;;){
@@ -162,7 +281,11 @@ struct Pass {
             for(unsigned j=i;j<used&&j<i+Group;++j){
                 auto& l=scratch.lists[j];
                 l.worker=other;
-                l.valid=l.stride==36?l.build<true>(view,normal,swap):l.build<false>(view,normal,swap);
+                if(frozen){
+                    auto& job=frozen->lists[j];
+                    l.valid=job.accepted&&(l.stride==36?job.build<true>(l,view,normal,swap,frozen->twinkle):job.build<false>(l,view,normal,swap,frozen->twinkle));
+                    job.ready.store(true,std::memory_order_release);
+                }else l.valid=l.stride==36?l.build<true>(view,normal,swap):l.build<false>(view,normal,swap);
             }
         }
     }
@@ -174,10 +297,28 @@ struct Pass {
         next.store(0,std::memory_order_relaxed);
         precision=NorthlightM2Workers::Precision();
         precision.mxcsr&=~0x8040u;
+        if(pipeline){
+            if(!frozenStorage)frozenStorage.reset(new(std::nothrow) FrozenStorage);
+            if(!frozenStorage)return false;
+            pending=CreateThreadpoolWork(worker,this,nullptr);
+            if(!pending)return false;
+            frozen=frozenStorage.get();
+            __builtin_memcpy(frozen->twinkle,reinterpret_cast<const void*>(0xdce690),sizeof frozen->twinkle);
+            NorthlightM2Workers::ScopedPrecision fp(precision);
+            for(unsigned i=0;i<used;++i){
+                auto& l=scratch.lists[i];
+                auto& job=frozen->lists[i];
+                job.accepted=job.capture(l,frozen->particles+(l.input-scratch.particles));
+                if(job.accepted)block.frozen+=l.count;
+            }
+            for(unsigned i=1;i<width&&i*Group<used;++i)SubmitThreadpoolWork(pending);
+            return true;
+        }
         runWorkers(*this,width,used,Group);
         return true;
     }
     bool fill(Ptr start=nullptr){
+        finishJobs();
         ++block.attempts;
         unsigned total=0,bytes=0;
         used=read=0;
@@ -210,7 +351,9 @@ struct Pass {
             const auto need=n*per*stride;
             if(n>MaxParticles-total||need>MaxBytes-bytes){--cursor;break;}
             auto& l=scratch.lists[used++];
-            l.e=e;l.frame=get<Ptr>(get<Ptr>(item,4),0x174);
+            auto model=get<Ptr>(item,4);
+            if(!model){--used;continue;}
+            l.e=e;l.frame=get<Ptr>(model,0x174);
             l.pool=nullptr;l.stride=stride;l.count=n;l.data=scratch.bytes+bytes;
             l.input=scratch.particles+total;
             bytes+=need;total+=n;
@@ -228,6 +371,9 @@ struct Pass {
             if(read==used&&!fill(e))break;
             auto& l=scratch.lists[read++];
             if(l.e!=e)continue;
+            if(frozen&&!frozen->lists[read-1].ready.load(std::memory_order_acquire)){
+                ++block.late;return false;
+            }
             if(!l.matches(v,n,normal,swap)){++block.misses;return false;}
             l.publish(v,inverse,normal);
             ++block.emitters;block.prepared+=n;
@@ -268,12 +414,11 @@ __attribute__((force_align_arg_pointer)) inline void __fastcall draw(
 // Only the first CM2Scene::Draw pass call on 12340, never the doodad list.
 // Verify the dispatcher, layout, spin/seed and pure matrix routines before
 // allowing any worker to access the frozen inputs.
-inline const char* install(HMODULE image=GetModuleHandleW(nullptr),NorthlightBlpMipGuard::MemoryOps ops={}){
+inline const char* install(HMODULE image=GetModuleHandleW(nullptr),NorthlightBlpMipGuard::MemoryOps ops={},bool accelerated=false){
     using namespace NorthlightBlpMipGuard;
     const auto setting=std::getenv("NORTHLIGHT_PARTICLE_GROUPS");
-    if(!setting)return "disabled";
-    const auto chosen=!std::strcmp(setting,"audit")?Mode::Audit:!std::strcmp(setting,"rotate")?Mode::Rotate:
-        !std::strcmp(setting,"1")?Mode::On:Mode::Off;
+    bool overlap;
+    const auto chosen=requested(setting,accelerated,overlap);
     if(chosen==Mode::Off)return "disabled";
     if(reinterpret_cast<uintptr_t>(image)!=0x400000)return "unsupported-image-base";
     if(NorthlightM2Workers::lanes<2||NorthlightParticleHeads::mode!=NorthlightParticleHeads::Mode::Paired||
@@ -307,10 +452,10 @@ inline const char* install(HMODULE image=GetModuleHandleW(nullptr),NorthlightBlp
     if(std::memcmp(target,code,sizeof code))return "emitter-pass-changed";
     DWORD old=0,ignored=0;
     if(!ops.protect(target,sizeof code,PAGE_EXECUTE_READWRITE,&old))return "code-protection-failed";
-    mode=chosen;
+    mode=chosen;pipeline=overlap;
     std::memcpy(target+offset+1,&after,4);
     if(ops.flush(GetCurrentProcess(),target,sizeof code)&&ops.protect(target,sizeof code,old,&ignored))return "active";
-    mode=Mode::Off;
+    mode=Mode::Off;pipeline=false;
     std::memcpy(target+offset+1,&before,4);
     const bool flushed=ops.flush(GetCurrentProcess(),target,sizeof code)!=FALSE;
     return !ops.protect(target,sizeof code,old,&ignored)?"rollback-protection-failed":!flushed?"rollback-cache-failed":"emitter-publication-failed";

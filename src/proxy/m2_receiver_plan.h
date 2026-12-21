@@ -2,9 +2,10 @@
 #include <cstdint>
 
 // One indexed submission owns these observations. The device gate serializes
-// access. State writes invalidate a loan even if the shader pointer is reused.
+// access. Each loan checks the state that established its proof.
 namespace NorthlightM2Receiver {
 struct Counters {
+    unsigned warmMaterials=0;
     unsigned direct=0,eligible=0,started=0,continued=0,checked=0,avoided=0,longest=0;
     unsigned materials=0,shadows=0,lightChecks=0,lightLoans=0,candidates=0,ready=0,draws=0,parked=0,claimed=0,verified=0,failures=0;
 };
@@ -25,7 +26,8 @@ struct Input {
 struct Plan {
     Counters* stats=nullptr;
     IDirect3DVertexShader9* shader=nullptr;
-    std::uint64_t rasterSerial=0,lightSerial=0;
+    std::uint64_t rasterSerial=0,cameraReset=0,cameraVersion=0;
+    bool warmInputs=false;
     DWORD color=0;
     const float* lightCamera=nullptr;
     float projection[3];
@@ -68,12 +70,25 @@ struct Plan {
     // bank. Native shadow admission has different NaN semantics and stays separate.
     template<class Mirror> void camera(const Mirror& m,const float* rows,const float* scene){
         if(!m.active()||!m.heldByThisThread())return;
-        lightCamera=rows;lightSerial=m.mutations;
+        // Stencil ownership can change between the two light consumers.
+        // Projection c2..c5 lives wholly in float block zero. Keep the
+        // earlier proof across unrelated writes, never across bank resets.
+        static_assert(NorthlightConstantEpoch::BlockRegisters>=6);
+        if(warmInputs){
+            if(rows!=m.vsFloat[2]||m.constantEpoch.overflow()){lightCamera=nullptr;return;}
+            cameraReset=m.constantEpoch.live().reset;
+            cameraVersion=m.constantEpoch.live().floatBlock[0];
+        }else cameraVersion=m.mutations;
+        lightCamera=rows;
         for(unsigned i=0;i<3;++i)projection[i]=scene[i];
         ++stats->lightChecks;
     }
     template<class Mirror> bool sameCamera(const Mirror& m,const float* rows,const float* scene)const{
-        if(!lightCamera||lightCamera!=rows||lightSerial!=m.mutations||!m.active()||!m.heldByThisThread())return false;
+        if(!lightCamera||lightCamera!=rows||!m.active()||!m.heldByThisThread())return false;
+        if(warmInputs){
+            if(rows!=m.vsFloat[2]||m.constantEpoch.overflow()||cameraReset!=m.constantEpoch.live().reset||
+               cameraVersion!=m.constantEpoch.live().floatBlock[0])return false;
+        }else if(cameraVersion!=m.mutations)return false;
         for(unsigned i=0;i<3;++i)if(projection[i]!=scene[i])return false;
         ++stats->lightLoans;
         return true;

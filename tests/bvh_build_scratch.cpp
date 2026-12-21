@@ -1,4 +1,5 @@
 #include "world_gi.h"
+#include "native_engine_mode.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -34,9 +35,17 @@ static WorldScene real(const char* client){WorldScene s;std::string error;std::v
     assert(loadInstancedScenes(tiles,std::string(client)+"/world-cache/models",center-Vec3(288,288,320),center+Vec3(288,288,320),s,error));return s;}
 int main(int argc,char** argv){assert(argc>=3);const unsigned kind=unsigned(std::strtoul(argv[1],nullptr,10));const std::string mode=argv[2];WorldScene s=kind==5?real(argv[3]):synthetic(kind);
     const size_t triangles=s.triangles.size();unsigned refused=0;const auto scratchBytes=triangles*24;
-    AllocationAdmission admit=[&](uint64_t n){if((mode=="deny"&&n==scratchBytes)||(mode=="serial"&&n!=scratchBytes)){++refused;return false;}return true;};
+    NorthlightEngine::mode=mode=="paged-standard"?NorthlightEngine::Mode::Standard:NorthlightEngine::Mode::Accelerated;
+    size_t labels=0;
+    if(mode=="paged-deny")for(const auto& t:s.triangles){
+        const auto a=s.vertices[t.v0].position;
+        const auto n=cross(s.vertices[t.v1].position-a,s.vertices[t.v2].position-a);
+        if(dot(n,n)>1e-16f)++labels;
+    }
+    AllocationAdmission admit=[&](uint64_t n){if((mode=="paged-deny"&&n==labels)||(mode=="deny"&&n==scratchBytes)||(mode=="serial"&&n!=scratchBytes)){++refused;return false;}return true;};
     if(mode=="oom")failBytes=scratchBytes;
-    if(mode=="paged"){s.vertices.chunks(nullptr);s.triangles.chunks(nullptr);}
+    if(mode=="paged-oom")failBytes=4096*sizeof(Vec3);
+    if(mode.find("paged")==0){s.vertices.chunks(nullptr);s.triangles.chunks(nullptr);}
     BVH b;std::string error;const auto start=std::chrono::steady_clock::now();assert(b.build(std::move(s),error,mode!="median",admit));
     const double buildMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();assert(error.empty());failBytes=0;
     const auto tree=BvhBuildOracle::tree(b);digest=1469598103934665603ull;unsigned random=197;

@@ -5,6 +5,7 @@
 #define NORTHLIGHT_STREAM_CHECK_WAIT 1
 #define NORTHLIGHT_TEST_REPLAY_UPLOAD 1
 #include <algorithm>
+#include "model_group_plan.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -597,6 +598,7 @@ static void nativeParticleUploadRange(){
 
 namespace NorthlightStream {
 struct ReplayUploadTestAccess {
+    static void drain(Replayer& r){r.loop();}
     static void batch(Replayer& r,const CommandHeader* h,bool skip=false){
         CHECK(!r.canGroup(h));
         r.skipping_=skip;
@@ -622,6 +624,144 @@ struct ReplayUploadTestAccess {
         r.destroy(p);
     }
 };
+}
+
+static void modelGroupPlan(){
+    using namespace NorthlightModelGroup;
+    Packet a{};
+    a.renderer=1;a.shared=2;a.data=3;a.element=4;a.effect=5;a.device=6;a.model=7;
+    a.vs=8;a.ps=9;a.light=10;a.shadow=11;a.material=12;a.section=13;
+    a.alpha=0x3f800000;a.color=14;a.flags=4;
+    Packet b=a;
+    b.element=15;b.section=16;b.combo=17;
+    auto check=[&]{return plan(a,b,4,7,2,0,5,11);};
+    CHECK(check()==Path::Material);
+    b.alpha=0;CHECK(check()==Path::Lighting);
+    a.alpha=b.alpha=0x7fc00000;CHECK(check()==Path::Lighting);
+    a.alpha=b.alpha=0x3f800000;
+    ++b.color;CHECK(check()==Path::Lighting);--b.color;
+    for(auto field:{&Packet::light,&Packet::material,&Packet::model}){
+        ++(b.*field);CHECK(check()==Path::Model);--(b.*field);
+    }
+    ++b.shadow;CHECK(check()==Path::Model);--b.shadow;
+    for(auto field:{&Packet::renderer,&Packet::device,&Packet::data,&Packet::shared,&Packet::effect}){
+        ++(b.*field);CHECK(check()==Path::Native);--(b.*field);
+    }
+    ++b.ps;CHECK(check()==Path::Native);--b.ps;
+    ++b.vs;CHECK(check()==Path::Native);--b.vs;
+    b.flags=0;CHECK(check()==Path::Native);b.flags=4;
+    CHECK(plan(a,b,3,7,2,0,5,11)==Path::Native);
+    CHECK(plan(a,b,4,8,2,0,5,11)==Path::Native);
+    CHECK(plan(a,b,4,7,3,0,5,11)==Path::Native);
+    CHECK(plan(a,b,4,7,2,1,5,11)==Path::Native);
+    CHECK(plan(a,b,4,7,2,0,6,11)==Path::Native);
+    CHECK(plan(a,b,4,7,2,0,5,12)==Path::Model);
+    Geometry g;
+    CHECK(!g.make(0,0,0,3)&&!g.make(0,5,0,3)&&!g.make(0,6,65535,2));
+    CHECK(g.make(13,6,65534,2));
+    NorthlightGx12340::Range out;
+    CHECK(!g.range([](auto){return 0u;},out));
+    CHECK(g.range([](auto x){return x==0xc5df88?100u:x==100+0x28bc?200u:x==224?10u:1u;},out));
+    CHECK(out.base==0&&out.start==18&&out.triangles==2&&out.minimum==65534&&out.vertices==2);
+    for(unsigned i=0;i<128;++i)CHECK(candidate(i)==(i%64>=16&&i%64<48));
+}
+
+static void concurrentDrawPackets(){
+    // Exercise automatic and explicit publication, chunk rollover, and an
+    // intermittently sleeping consumer. Every uploaded row must be immutable.
+    Queue q;
+    q.packDraws=true;
+    constexpr unsigned records=90000;
+    std::thread consumer([&]{
+        unsigned seen=0;
+        for(;;){
+            const auto* packet=q.next(true);
+            if(!packet)continue;
+            if(packet->id==unsigned(Cmd::Stop)){q.retire(packet);break;}
+            CHECK(packet->id==unsigned(Cmd::DrawPacket)&&packet->size<=Queue::DrawLimit);
+            const auto* p=reinterpret_cast<const unsigned char*>(packet+1);
+            const auto* end=reinterpret_cast<const unsigned char*>(packet)+packet->size;
+            unsigned n=0;
+            while(p<end){
+                const auto* h=reinterpret_cast<const CommandHeader*>(p);
+                CHECK(++n<=Queue::DrawOps&&h->id==unsigned(Cmd::Device_SetVertexShaderConstantF));
+                CHECK(h->flags==(kDrawRows|(seen%128))&&h->size==sizeof(*h)+16*(1+seen%64));
+                const auto* data=reinterpret_cast<const float*>(h+1);
+                CHECK(data[0]==float(seen)&&data[4*(1+seen%64)-1]==-float(seen));
+                p+=h->size;++seen;
+            }
+            CHECK(n&&p==end);
+            q.retire(packet);
+        }
+        CHECK(seen==records);
+    });
+    float rows[256]{};
+    for(unsigned i=0;i<records;++i){
+        const unsigned n=1+i%64;
+        rows[0]=float(i);rows[4*n-1]=-float(i);
+        record_Device_SetVertexShaderConstantF(q,i%128,rows,n);
+        if(i%71==31)q.publish();
+    }
+    q.reserve(std::uint16_t(Cmd::Stop),0);q.commit();q.publish();
+    consumer.join();
+    CHECK(q.depth()==0&&q.draws.ops==records&&q.recordedSeq()==q.draws.packets+1);
+}
+
+static void sceneDrawPackets(){
+    // Exercise the real recorders, consumer loop and retire path. Compare
+    // individual row values and interleaved model/quad order in both modes.
+    struct Backend:TargetDevice {
+        std::vector<unsigned> calls;
+        HRESULT SetRenderState(D3DRENDERSTATETYPE,DWORD v) override{
+            calls.push_back(v);return D3D_OK;
+        }
+        HRESULT SetVertexShaderConstantF(UINT reg,const float* data,UINT count) override{
+            CHECK(reg==254&&count==2&&data[0]==3.f&&data[7]==-9.f);
+            calls.push_back(reg);return D3D_OK;
+        }
+        HRESULT SetPixelShaderConstantF(UINT reg,const float* data,UINT count) override{
+            CHECK(reg==1&&count==1&&data[3]==6.f);
+            calls.push_back(reg);return D3DERR_INVALIDCALL;
+        }
+        HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT min,UINT n,UINT start,UINT count) override{
+            CHECK(type==D3DPT_TRIANGLELIST&&n==8);
+            if(start)CHECK(start==7&&min==4&&base==-4&&count==2);
+            else CHECK(!min&&base==16&&count==4);
+            calls.push_back(start);return D3D_OK;
+        }
+    };
+    for(bool enabled:{false,true}){
+        Backend backend;
+        StreamCore core;core.target=core.ext=&backend;
+        MirrorGate gate;CHECK(gate.setExclusive(true));
+        Replayer replay(core);replay.packetGate=&gate;
+        auto& q=core.q;
+        CHECK(!q.packDraws);
+        q.packDraws=enabled;
+        float rows[]={3.f,4.f,5.f,6.f,0.f,0.f,0.f,-9.f};
+        record_Device_SetRenderState(q,(D3DRENDERSTATETYPE)7,42);
+        record_Device_SetVertexShaderConstantF(q,254,rows,2);
+        record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,-4,4,8,7,2);
+        CHECK(q.recordedSeq()==(enabled?1u:3u));
+        q.publish();
+        record_Device_SetPixelShaderConstantF(q,1,rows,1);
+        rows[0]=rows[3]=rows[7]=0;
+        record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,16,0,8,0,4);
+        // Even a zero-payload boundary must end the current packet.
+        q.reserve((std::uint16_t)Cmd::Nop,0,kFlagWaitTarget);q.commit();
+        std::vector<unsigned> expected{42,254,7,1,0};
+        for(unsigned i=0;i<Queue::DrawOps+1;++i){
+            record_Device_SetRenderState(q,(D3DRENDERSTATETYPE)7,300+i);
+            expected.push_back(300+i);
+        }
+        CHECK(q.draws.packets==(enabled?4u:0u)&&q.draws.rows==(enabled?2u:0u));
+        CHECK(q.draws.indexed==(enabled?2u:0u)&&q.draws.quads==unsigned(enabled));
+        CHECK(q.recordedSeq()==(enabled?5u:expected.size()+1));
+        q.reserve((std::uint16_t)Cmd::Stop,0);q.commit();q.publish();
+        ReplayUploadTestAccess::drain(replay);
+        CHECK(backend.calls==expected&&core.replayFailure.load()&&get(q.stats.replayFailures)==1);
+        CHECK(q.replayedSeq()==q.recordedSeq()&&q.depth()==0);
+    }
 }
 
 static void nativeM2Runs(){
@@ -700,6 +840,25 @@ static void nativeM2Runs(){
     // draw, even when the ordinary 24-command limit falls in the run.
     MirrorGate gate;CHECK(gate.setExclusive(true));
     replay.packetGate=&gate;
+    for(bool models:{false,true})for(unsigned n:{2u,3u,4u}){
+        unsigned opens=0,closes=0;
+        replay.groupModels=&models;
+        replay.indexedPair=[&](bool open,bool mixed,bool ranges){
+            CHECK(!mixed&&!ranges);
+            if(open)++opens;else ++closes;
+            return true;
+        };
+        backend.calls.clear();
+        for(unsigned j=0;j<n;++j)
+            record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,-4,4,8,7,2);
+        record_Device_EndScene(q);q.publish();
+        std::uint16_t last=0;
+        ReplayUploadTestAccess::modelGroup(replay,q.next(false),last);
+        CHECK(opens==unsigned(!models||n>=4)&&closes==opens&&backend.calls.size()==n);
+        auto* end=q.next(false);
+        CHECK(end&&end->id==unsigned(Cmd::Device_EndScene));q.retire(end);
+        replay.groupModels=nullptr;
+    }
     for(bool accept:{true,false}){
         unsigned opens=0,closes=0;
         backend.calls.clear();
@@ -773,6 +932,95 @@ static void nativeReplayGroups(){
     const auto* barrier=q.next(false);
     CHECK(barrier&&barrier->id==unsigned(Cmd::Device_EndScene));q.retire(barrier);
     CHECK(q.depth()==0&&!get(q.stats.replayFailures));
+}
+
+static void packedInstanceWindows(){
+    // Exercise compact float constants, adjacent short runs, a change
+    // of index range, a pixel-state barrier and an explicit publication.
+    struct Backend:TargetDevice{
+        unsigned draws=0,uploads=0;
+        HRESULT SetVertexShaderConstantF(UINT,const float*,UINT) override{++uploads;return D3D_OK;}
+        HRESULT SetPixelShaderConstantF(UINT,const float*,UINT) override{++uploads;return D3D_OK;}
+        HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE,INT,UINT,UINT,UINT,UINT) override{
+            ++draws;return D3D_OK;
+        }
+    };
+    for(bool allowed:{false,true})for(bool accept:{false,true}){
+        Backend backend;
+        StreamCore core;core.target=core.ext=&backend;
+        MirrorGate gate;CHECK(gate.setExclusive(true));
+        Replayer replay(core);replay.packetGate=&gate;
+        replay.packetInstances=true;
+        replay.indexedPairAllowed=&allowed;
+        unsigned active=0,opens=0,closes=0;
+        replay.indexedPair=[&](bool open,bool mixed,bool ranges){
+            CHECK(!ranges&&MirrorGuard::heldByThisThread(gate));
+            if(open){
+                CHECK(!active&&opens<2);
+                CHECK(mixed==(opens==0)&&backend.draws==(opens?6u:0u));
+                ++opens;if(accept)active=1;
+                return accept;
+            }
+            CHECK(active&&backend.draws==(closes?13u:6u));
+            ++closes;active=0;return true;
+        };
+        auto& q=core.q;
+        q.packDraws=true;
+        auto dip=[&](unsigned start){record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,0,0,8,start,2);};
+        float data[16]{};
+        dip(0);
+        record_Device_SetVertexShaderConstantF(q,31,data,4);
+        dip(0);
+        record_Device_SetVertexShaderConstantF(q,9,data,1);
+        for(int i=0;i<4;++i)dip(0);
+        dip(3);
+        record_Device_SetVertexShaderConstantF(q,32,data,1);
+        for(int i=0;i<6;++i)dip(3);
+        record_Device_SetPixelShaderConstantF(q,0,data,1);
+        // Two short runs would pass the six-instance threshold if the
+        // scanner crossed a packet boundary. Neither may open a palette.
+        for(int i=0;i<5;++i)dip(3);
+        q.publish();
+        for(int i=0;i<5;++i)dip(3);
+        q.reserve(std::uint16_t(Cmd::Stop),0);q.commit();q.publish();
+        ReplayUploadTestAccess::drain(replay);
+        CHECK(!active&&opens==(allowed?2u:0u)&&closes==(accept?opens:0u));
+        CHECK(backend.draws==23&&backend.uploads==4&&!q.depth());
+    }
+}
+
+static void sceneParticlePackets(){
+    struct Backend:TargetDevice {
+        TVertexBuffer* buffer=nullptr;
+        unsigned draws=0;
+        HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE,INT,UINT,UINT,UINT,UINT) override{
+            ++draws;
+            CHECK(buffer->mem[95]==0&&buffer->mem[192]==0);
+            for(unsigned n=96;n<192;++n)CHECK(buffer->mem[n]==draws);
+            return D3D_OK;
+        }
+    } backend;
+    StreamCore core;core.target=core.ext=&backend;core.reg.rawOf=[](IUnknown* p,Kind){return p;};
+    Replayer replay(core);
+    auto& q=core.q;
+    constexpr unsigned usage=D3::kUsageDynamic|D3::kUsageWriteOnly;
+    auto* v=new StreamVertexBuffer(&core,512,usage,0,D3::kPoolDefault,false);
+    CreateArgs vc{v,{512,usage,0,D3::kPoolDefault},0};
+    CHECK(replay.createNow(vc,Cmd::CreateVertexBuffer,nullptr)==D3D_OK);
+    backend.buffer=static_cast<TVertexBuffer*>(v->inner);
+    q.packDraws=true;
+    unsigned char bytes[96];
+    for(unsigned n=1;n<=3;++n){
+        std::memset(bytes,int(n),sizeof bytes);
+        recordInlineVertices(q,{v,96,sizeof bytes,D3::kLockNoOverwrite,1},bytes,n!=3);
+        std::memset(bytes,0,sizeof bytes);
+        record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,4,0,4,0,2);
+    }
+    CHECK(q.recordedSeq()==4&&q.draws.uploads==2&&q.draws.quads==3);
+    q.reserve((std::uint16_t)Cmd::Stop,0);q.commit();q.publish();
+    ReplayUploadTestAccess::drain(replay);
+    CHECK(backend.draws==3&&!get(q.stats.replayFailures)&&q.depth()==0);
+    ReplayUploadTestAccess::destroy(replay,v);
 }
 
 static void nativeQuadUploads(){
@@ -889,9 +1137,10 @@ static void nativeVertexBackingReuse(){
 }
 
 int main(int argc,char** argv){
+    modelGroupPlan();
     nativeDrawPackets();
     nativeParticleUploadRange();
-    if(argc==1||std::string(argv[1])=="coalesceduploads"){nativeQuadUploads();nativeReplayGroups();nativeM2Runs();}
+    if(argc==1||std::string(argv[1])=="coalesceduploads"){nativeQuadUploads();nativeReplayGroups();nativeM2Runs();sceneDrawPackets();sceneParticlePackets();packedInstanceWindows();}
     if(argc==1||std::string(argv[1])=="vertexpool")nativeVertexBackingReuse();
     if(argc>1&&std::string(argv[1])=="vertexpool")return 0;
     if(argc==1||std::string(argv[1])=="particlewindows")orderedParticleWindows();
@@ -909,7 +1158,7 @@ int main(int argc,char** argv){
     if(argc>1&&std::string(argv[1])=="particletextures"){particleTextureStream();return 0;}
     if(argc>1&&std::string(argv[1])=="sparseresources"){sparseResourcePublications();std::puts("PASS sparse create/upload publication, exact bytes and no sync calls");return 0;}
     const bool threadsOnly=argc>1&&std::string(argv[1])=="threads";
-    spscStress();wakeHandshakeStress();presentStyleWait();retireThenSleepAndBackpressure();unflaggedWaitIsCaught();backstopSignalsOncePerSeq();retireSignalRemembered();wakeOncePerSleep();memoryCapsAndPools();producerNotSerializedByShadows();
+    concurrentDrawPackets();spscStress();wakeHandshakeStress();presentStyleWait();retireThenSleepAndBackpressure();unflaggedWaitIsCaught();backstopSignalsOncePerSeq();retireSignalRemembered();wakeOncePerSleep();memoryCapsAndPools();producerNotSerializedByShadows();
     budgetRules();interruptAndEvents();publishRules();nestedSync();
     generatedSyncCases();
     if(!threadsOnly){
