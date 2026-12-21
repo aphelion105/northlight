@@ -120,7 +120,7 @@ struct SettingsOverlay : Index::PanelUI {
             controls.push_back({Page::Renderer,1,k.name,label,initial,k.low,k.high,k.step==1});
         }
         for(auto& list:controlGroups)list.clear();
-        for(auto& view:pageGroups)view.canFold=view.hasAdvanced=false;
+        for(auto& view:pageGroups)view.canFold=false;
         std::array<unsigned,std::size(Index::Pages)> counts{};
         Index::Mask visible=0;
         for(auto& c:controls){
@@ -128,11 +128,9 @@ struct SettingsOverlay : Index::PanelUI {
             ++counts[unsigned(c.page)];
             c.group=Index::groupFor(c.page,c.key);
             if(c.group){
-                auto& view=pageGroups[unsigned(c.page)];
                 auto& list=controlGroups[unsigned(c.page)];
                 if(std::find(list.begin(),list.end(),c.group)==list.end())list.push_back(c.group);
                 c.advanced=Index::inList(c.group->advanced,c.key);
-                view.hasAdvanced|=c.advanced;
             }
             if(c.file==2){
                 float v;
@@ -185,18 +183,24 @@ struct SettingsOverlay : Index::PanelUI {
         ImGui::TableSetColumnIndex(2);Index::pinButton(navigation,c.key);
         ImGui::PopID();
     }
+    bool visibleControl(const Control& c)const{
+        return navigation.has(c.page)&&(!c.advanced||navigation.advanced);
+    }
     void page(){
-        if(navigation.page==Page::Pinned&&navigation.pins.empty()){
+        if(navigation.page==Page::Pinned&&std::none_of(controls.begin(),controls.end(),[&](const auto& c){
+            return visibleControl(c)&&navigation.pinned(c.key);
+        })){
             ImGui::TextWrapped("Use the pin beside a setting to keep it here for this session.");return;
         }
         const auto page=navigation.page;
         const auto& list=controlGroups[unsigned(page)];
         if(groups().canFold){
             for(const auto* group:list){
+                if(std::none_of(controls.begin(),controls.end(),[&](const auto& c){return c.group==group&&visibleControl(c);}))continue;
                 ImGui::PushID(group->id);
                 const bool target=reveal&&Index::groupFor(page,highlight)==group;
                 if(groups().heading(group->title,target)&&Index::beginRows("controls")){
-                    for(const auto& c:controls)if(c.group==group&&(!c.advanced||groups().advanced))row(c);
+                    for(const auto& c:controls)if(c.group==group&&visibleControl(c))row(c);
                     ImGui::EndTable();
                 }
                 ImGui::PopID();
@@ -206,13 +210,14 @@ struct SettingsOverlay : Index::PanelUI {
         if(!Index::beginRows("controls"))return;
         if(page==Page::Overview)for(const auto& c:controls)if(c.isSkyStyle())row(c);
         for(const auto& c:controls){
+            if(!visibleControl(c))continue;
             if(page==Page::Pinned){if(navigation.pinned(c.key))row(c);}
             else if(page==Page::Overview){
                 if(c.file==0&&c.onOverview()&&!c.isSkyStyle())row(c);
                 if(c.file==0&&std::strcmp(c.key,"Effects")==0)
                     for(const auto& water:controls)if(water.file==2&&water.onOverview())row(water);
             }
-            else if(c.page==page&&(!groups().canFold||!c.group)&&(!c.advanced||groups().advanced))row(c);
+            else if(c.page==page&&(!groups().canFold||!c.group))row(c);
         }
         ImGui::EndTable();
     }
@@ -223,6 +228,7 @@ struct SettingsOverlay : Index::PanelUI {
             const auto tokens=Index::words(query.c_str());
             for(std::size_t i=0;i<controls.size();++i){
                 const auto& c=controls[i];
+                if(!visibleControl(c))continue;
                 const auto& item=Index::info(c.page);
                 const auto terms=Index::searchWords(std::string(c.label)+" "+c.key+" "+(c.group?c.group->title:"")+" "+item.group+" "+item.title+" "+item.aliases+(c.isSkyStyle()?" Default Forever":""));
                 const int score=Index::matchScore(tokens,query,terms,Index::searchWords(c.key),Index::searchWords(c.label));
@@ -237,7 +243,7 @@ struct SettingsOverlay : Index::PanelUI {
             const auto& c=controls[hits[i].second];
             const std::string name=std::string(Index::info(c.page).title)+" / "+c.label+"##"+c.key;
             if(ImGui::Selectable(name.c_str(),i==selected)||(searchEnter&&i==selected)){
-                navigation.visit(c.page);if(c.advanced)groups().advanced=true;highlight=c.key;reveal=true;searchText[0]=0;return;
+                navigation.visit(c.page);highlight=c.key;reveal=true;searchText[0]=0;return;
             }
             if(i==selected&&(searchDown||searchUp))ImGui::SetScrollHereY(.5f);
         }
@@ -247,20 +253,24 @@ struct SettingsOverlay : Index::PanelUI {
             if(!loaded)read();
             Index::Theme theme(ImGui::GetFontSize()/16.f);
             const auto previous=navigation.page;
-            toolbar(navigation);
+            if(toolbar(navigation)){lastQuery.clear();hits.clear();highlight.clear();reveal=false;}
             const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()*2;
             if(searchText[0]){
                 if(ImGui::BeginChild("search-results",{0,-footer}))results();
                 ImGui::EndChild();
             }else{
                 Index::Mask changed=0;
-                for(const auto& c:controls)if(edits.count({c.file,c.key})){
+                std::size_t visiblePins=0;
+                for(const auto& c:controls){
+                    const bool pinned=navigation.pinned(c.key)&&visibleControl(c);
+                    if(pinned)++visiblePins;
+                    if(!edits.count({c.file,c.key}))continue;
                     changed|=Index::bit(c.page);
                     if(c.onOverview())changed|=Index::bit(Page::Overview);
-                    if(navigation.pinned(c.key))changed|=Index::bit(Page::Pinned);
+                    if(pinned)changed|=Index::bit(Page::Pinned);
                 }
                 const auto restart=edits.count({1,"ExperimentalHDR"})?Index::bit(Page::Renderer):0;
-                Index::body(*this,footer,changed,restart,[](Index::Page){},[&]{
+                Index::body(*this,footer,changed,restart,visiblePins,[](Index::Page){},[&]{
                     if(previous!=navigation.page)highlight.clear();
                     page();
                 });

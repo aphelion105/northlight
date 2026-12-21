@@ -47,18 +47,25 @@ static_assert([]{
 }(),"Page metadata must follow Index order exactly once");
 
 struct Navigation {
-    Page page=Page::Lighting;
-    Mask visible=All;
+    static constexpr Mask tools=bit(Page::Performance)|bit(Page::Diagnostics);
+    Page page=Page::Overview;
+    bool advanced=false;
+    Mask supported=All,visible=All&~tools;
     std::vector<Page> back,forward;
     // IDs, never pointers into a replaceable settings snapshot.
     std::vector<std::string> pins;
     bool reveal=false;
     bool has(Page p)const{return (visible&bit(p))!=0;}
     void filter(Mask mask){
-        visible=mask|bit(Page::Overview)|bit(Page::Pinned);
+        supported=mask|bit(Page::Overview)|bit(Page::Pinned);
+        visible=advanced?supported:supported&~tools;
         for(auto* stack:{&back,&forward})
             stack->erase(std::remove_if(stack->begin(),stack->end(),[&](Page p){return !has(p);}),stack->end());
-        if(!has(page))page=Page::Overview;
+        if(!has(page)){page=Page::Overview;reveal=true;}
+    }
+    void setAdvanced(bool value){
+        advanced=value;
+        filter(supported);
     }
     void visit(Page next){
         if(!has(next)||page==next)return;

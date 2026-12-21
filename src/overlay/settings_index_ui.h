@@ -234,7 +234,7 @@ inline bool undoRow(const char* id,const char* name,const std::string& context,c
     return undo;
 }
 
-inline void directory(Navigation& index,Mask edits,Mask restarts){
+inline void directory(Navigation& index,Mask edits,Mask restarts,std::size_t visiblePins){
     const float font=ImGui::GetFontSize();
     const float room=ImGui::GetContentRegionAvail().y;
     const float h=std::clamp((room-5.7f*font)/float(std::size(Pages)),font*1.54f,font*2.12f);
@@ -264,7 +264,7 @@ inline void directory(Navigation& index,Mask edits,Mask restarts){
         if(edits&bit(item.page)){draw->AddCircleFilled({right,y},font*.19f,ImGui::GetColorU32(Amber));right-=font*.72f;}
         if(restarts&bit(item.page)){right-=font*.7f;draw->AddText({right,top},ImGui::GetColorU32(Amber),"R");}
         if(item.page==Page::Pinned){
-            const auto count=std::to_string(index.pins.size());right-=ImGui::CalcTextSize(count.c_str()).x;
+            const auto count=std::to_string(visiblePins);right-=ImGui::CalcTextSize(count.c_str()).x;
             draw->AddText({right,top},ImGui::GetColorU32(Muted),count.c_str());
         }
         draw->PushClipRect(a,{right,a.y+h},true);
@@ -275,36 +275,21 @@ inline void directory(Navigation& index,Mask edits,Mask restarts){
     ImGui::PopStyleVar();
 }
 
-// One level of groups per page. A page remembers its own detail level and
-// ImGui stores each group's expansion in the page child window.
+// Fold state belongs to a page. Detail level belongs to the entire panel.
 struct Groups {
-    bool advanced=false,hasAdvanced=false,canFold=false;
+    bool canFold=false;
     bool anyClosed=false,expand=false,collapse=false;
 
     void header(float titleWidth){
         expand=collapse=false;
         const auto& style=ImGui::GetStyle();
-        const float gap=style.ItemSpacing.x;
-        const float checkboxWidth=ImGui::GetFrameHeight()+style.ItemInnerSpacing.x;
-        const float detailWidth=hasAdvanced?checkboxWidth+ImGui::CalcTextSize("Advanced").x:0;
         const auto* label=anyClosed?"Expand all":"Collapse all";
-        const float buttonWidth=ImGui::CalcTextSize(label).x+2*style.FramePadding.x;
+        const float width=ImGui::CalcTextSize(label).x+2*style.FramePadding.x;
         const float avail=ImGui::GetContentRegionAvail().x;
-        const bool both=canFold&&avail>titleWidth+detailWidth+buttonWidth+3*gap;
-        const float width=detailWidth+(both?buttonWidth+(hasAdvanced?gap:0):0);
-        if(width>0){
-            if(avail>titleWidth+width+gap){
-                const float start=ImGui::GetCursorPosX()+avail-width;
-                ImGui::SameLine();ImGui::SetCursorPosX(start);
-            }
-            if(both){
-                if(ImGui::Button(label)){expand=anyClosed;collapse=!anyClosed;}
-                if(hasAdvanced)ImGui::SameLine();
-            }
-            if(hasAdvanced){
-                ImGui::Checkbox("Advanced",&advanced);
-                hint("Show extra controls in each group on this page.");
-            }
+        if(canFold&&avail>titleWidth+width+style.ItemSpacing.x){
+            const float start=ImGui::GetCursorPosX()+avail-width;
+            ImGui::SameLine();ImGui::SetCursorPosX(start);
+            if(ImGui::Button(label)){expand=anyClosed;collapse=!anyClosed;}
         }
         anyClosed=false;
     }
@@ -326,7 +311,7 @@ struct PanelUI {
     Groups& groups(){return pageGroups[unsigned(navigation.page)];}
     std::array<char,128> searchText{};
     bool searchUp=false,searchDown=false,searchEnter=false;
-    void toolbar(Navigation& index){
+    bool toolbar(Navigation& index){
         auto& io=ImGui::GetIO();
         const bool shortcuts=!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopup);
         const bool focus=shortcuts&&io.KeyCtrl&&!io.KeyAlt&&!io.KeyShift&&ImGui::IsKeyPressed(ImGuiKey_K,false);
@@ -344,7 +329,11 @@ struct PanelUI {
         searchUp=searchDown=false;
         if(focus)ImGui::SetKeyboardFocusHere();
         const float width=ImGui::CalcTextSize("Clear").x+ImGui::GetStyle().FramePadding.x*2;
-        ImGui::SetNextItemWidth(std::max(50.f,ImGui::GetContentRegionAvail().x-width-ImGui::GetStyle().ItemSpacing.x));
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const float toggle=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("Advanced").x;
+        const float room=ImGui::GetContentRegionAvail().x-width-gap;
+        const bool sameLine=room>=toggle+gap+ImGui::GetFontSize()*6;
+        ImGui::SetNextItemWidth(std::max(50.f,room-(sameLine?toggle+gap:0)));
         const auto callback=[](ImGuiInputTextCallbackData* data){
             auto& self=*static_cast<PanelUI*>(data->UserData);
             self.searchUp=data->EventKey==ImGuiKey_UpArrow;self.searchDown=data->EventKey==ImGuiKey_DownArrow;return 0;
@@ -354,12 +343,18 @@ struct PanelUI {
         ImGui::SameLine();ImGui::BeginDisabled(!searchText[0]);
         if(ImGui::Button("Clear"))searchText[0]='\0';
         ImGui::EndDisabled();
+        if(sameLine)ImGui::SameLine();
+        bool advanced=index.advanced;
+        const bool changed=ImGui::Checkbox("Advanced",&advanced);
+        hint("Show detailed controls across all pages for this session. Hiding them keeps your changes.");
+        if(changed)index.setAdvanced(advanced);
+        return changed;
     }
 };
 
 // A separate child ID per page retains scroll and expanded groups across switches.
 template<class Header,class Draw>
-inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,Header header,Draw draw){
+inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,std::size_t visiblePins,Header header,Draw draw){
     auto& index=ui.navigation;
     const float font=ImGui::GetFontSize();
     const bool narrow=ImGui::GetContentRegionAvail().x<font*33;
@@ -371,7 +366,7 @@ inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,Header header
     }else{
         ImGui::PushStyleColor(ImGuiCol_ChildBg,Ink);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(font*.45f,font*.5f));
-        if(ImGui::BeginChild("nav",{font*12.3f,-footer},ImGuiChildFlags_AlwaysUseWindowPadding))directory(index,edits,restarts);
+        if(ImGui::BeginChild("nav",{font*12.3f,-footer},ImGuiChildFlags_AlwaysUseWindowPadding))directory(index,edits,restarts,visiblePins);
         ImGui::EndChild();
         ImGui::PopStyleVar();ImGui::PopStyleColor();
         ImGui::SameLine();

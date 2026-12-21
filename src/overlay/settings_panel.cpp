@@ -141,7 +141,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"Backend",{"Which Direct3D 9 implementation the renderer runs on. Takes effect after a game restart."}},
     {"NativeGraphicsApi",{"Selects the game's built-in graphics backend after restart. Launch arguments override this setting."}},
     {"NativeFarClipOverride",{"Choose Game default or set the world draw distance in 250-yard steps up to 10,000 yards. Increasing draw distance can increase terrain streaming and rendering work."}},
-    {"EngineMode",{"Off skips client patches and native shadow and distance overrides. Standard uses the usual client optimizations. Accelerated adds CPU math and reuses compatible model state on DXVK. Restart the game to apply."}},
+    {"EngineMode",{"Standard keeps the usual optimizations. Accelerated can also prepare particles in parallel and reuse model data on supported DXVK clients. Off skips engine patches and native shadow and distance overrides. Save and restart the game to apply."}},
     {"NativeLightStay",{"Keeps nearby torch and lamp lighting when their models leave the view. Takes effect after a game restart."}},
     {"NativeMoreLights",{"Raises supported native shaders to eight point-light slots. Takes effect after a game restart."}},
     {"NativeModelLightLimit",{"Maximum native point lights affecting each model or building. Applies live. Separate from Northlight's total light and shadow budgets."}},
@@ -473,6 +473,7 @@ std::string optionLabel(const Field& f,const std::string& value){
     if(f.file==D::Quality&&f.key=="AutoNormalFilter")return value=="0"?"Legacy":"Filtered";
     if(f.file==D::Renderer&&f.key=="HDRColorSpace")return value=="1"?"HDR10 (Rec.2020 / PQ)":"scRGB (linear Rec.709)";
     if(D::modeField(f))return value=="0"?"Off":value=="1"?"Normal maps":value=="2"?"Normal maps + POM":"Displacement + normals";
+    if(f.file==D::Renderer&&f.key=="EngineMode")return value=="accelerated"?"Accelerated":value=="standard"?"Standard":"Off";
     if(f.file==D::Renderer&&f.key=="Backend"){
         if(value=="dxvk")return "DXVK 3";
         if(value=="dxvk2")return "DXVK 2";
@@ -873,7 +874,7 @@ struct SettingsPanel::State : Index::PanelUI {
         if(g.master){auto i=byKey.find(g.master);if(i!=byKey.end()&&!used[g.master]){master=i->second;used[g.master]=true;}}
         const auto main=take(g.fields),advanced=take(g.advanced);
         auto& view=groups();
-        if(!master&&main.empty()&&(!view.advanced||advanced.empty()))return;
+        if(!master&&main.empty()&&(!navigation.advanced||advanced.empty()))return;
         ImGui::PushID(g.id);
         ImGui::Spacing();
         std::vector<const Field*> all=main;all.insert(all.end(),advanced.begin(),advanced.end());if(master)all.insert(all.begin(),master);
@@ -881,7 +882,7 @@ struct SettingsPanel::State : Index::PanelUI {
         const float right=buttonWidth("Reset")+(master?2.48f*h+2*spacing:0);
         const float room=ImGui::GetContentRegionAvail().x-right-spacing;
         const bool fit=room>=ImGui::CalcTextSize(g.title).x+h;
-        const bool foldable=!main.empty()||(view.advanced&&!advanced.empty());
+        const bool foldable=!main.empty()||(navigation.advanced&&!advanced.empty());
         const bool reveal=searchScroll&&std::any_of(all.begin(),all.end(),[&](const Field* f){return f->id()==searchField;});
         const bool disclosure=foldable&&view.canFold;
         const bool expanded=!disclosure||view.heading(g.title,reveal);
@@ -910,7 +911,7 @@ struct SettingsPanel::State : Index::PanelUI {
         if(!expanded){ImGui::PopID();return;}
         if(foldable&&beginRows("rows")){
             for(const Field* f:main)row(*f);
-            if(view.advanced)for(const Field* f:advanced)row(*f);
+            if(navigation.advanced)for(const Field* f:advanced)row(*f);
             ImGui::EndTable();
         }
         if(std::string(g.id)=="local"){
@@ -952,6 +953,21 @@ struct SettingsPanel::State : Index::PanelUI {
         }
         return quick;
     }
+    // A single restart-only field backs every shortcut. Unsupported hosts have no row.
+    const Field* engineMode()const{
+        const auto* f=draft.field(D::Renderer,"Renderer","EngineMode");
+        return f&&f->available?f:nullptr;
+    }
+    void engineControls(){
+        if(const auto* mode=engineMode()){
+            titled("Game engine",{mode});
+            if(draft.restartPending(*mode)){
+                const std::string status="Running now: "+optionLabel(*mode,mode->active)+
+                    (draft.edited(*mode)?". Save and restart the game to switch modes.":". Restart the game to switch modes.");
+                W::hint(status.c_str());
+            }else W::hint("Save and restart the game to apply a new engine mode.");
+        }
+    }
     // The fields a page shows (Sun & moon: every region), for its sidebar markers and Defaults.
     std::vector<const Field*> buildPageFields(Page p)const{
         if(p==Page::Water){
@@ -964,7 +980,9 @@ struct SettingsPanel::State : Index::PanelUI {
             return rows;
         }
         std::vector<const Field*> out;
-        if(p==Page::Overview){
+        if(p==Page::Overview||p==Page::Performance){
+            if(const auto* mode=engineMode())out.push_back(mode);
+            if(p==Page::Performance)return out;
             for(const auto* key:{"CelestialStyle","Preset"})if(const auto* f=draft.quality(key))out.push_back(f);
             if(const auto* f=draft.field(D::Celestial,"Appearance","Palette"))out.push_back(f);
             const auto quick=quickToggles();out.insert(out.end(),quick.begin(),quick.end());
@@ -1011,7 +1029,6 @@ struct SettingsPanel::State : Index::PanelUI {
         // thousands of region-specific fields for every page and every frame.
         for(const auto& item:Pages){
             auto& view=pageGroups[unsigned(item.page)];
-            view.hasAdvanced=false;
             unsigned count=0;
             auto inspect=[&](const std::vector<Group>& list,bool quality){
                 for(const auto& g:list){
@@ -1022,15 +1039,13 @@ struct SettingsPanel::State : Index::PanelUI {
                         return false;
                     };
                     const bool extra=available(g.advanced);
-                    view.hasAdvanced|=extra;
                     if(extra||available(g.fields))++count;
                 }
             };
             if(const auto* section=qualitySection(item.quality))inspect(section->groups,true);
-            if(item.page==Page::Renderer){inspect(RendererGroups,false);view.hasAdvanced|=!unsortedQuality().empty();}
+            if(item.page==Page::Renderer)inspect(RendererGroups,false);
             if(item.page==Page::Celestial)inspect(CelestialGroups,false);
             if(item.page==Page::Water)inspect(Index::WaterGroups,false);
-            if(item.page==Page::Performance||item.page==Page::Grading)view.hasAdvanced=true;
             view.canFold=count>1;
         }
         savedOverrides=0;restartFields.clear();
@@ -1058,7 +1073,7 @@ struct SettingsPanel::State : Index::PanelUI {
         std::map<std::string,const Field*> mine;for(const auto& k:sectionKeys(sec))if(const Field* f=draft.quality(k))mine[k]=f;
         std::map<std::string,bool> used;
         for(const auto& g:sec.groups)group(g,mine,used);
-        if(withUnsorted&&groups().advanced)titled("Additional renderer settings",unsortedQuality());
+        if(withUnsorted&&navigation.advanced)titled("Additional renderer settings",unsortedQuality());
     }
     // Match the label and control columns used by individual settings.
     static void presetRow(const char* title){
@@ -1109,6 +1124,7 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::EndDisabled();
             Index::hint(chosen.empty()?"Built-in presets cannot be deleted.":"Delete this custom appearance preset.");
         }
+        engineControls();
         titled("Quick toggles",quickToggles());
         ImGui::Separator();
         const unsigned set=savedOverrides;
@@ -1124,7 +1140,7 @@ struct SettingsPanel::State : Index::PanelUI {
         if(service){const auto hdr=service->hdrStatus();
             const char* space=hdr.colorSpace.empty()?(hdr.active?"scRGB (linear Rec.709)":"SDR (sRGB / Rec.709)"):hdr.colorSpace.c_str();
             ImGui::Text("Active color space: %s",space);if(!hdr.reason.empty())ImGui::TextWrapped("%s",hdr.reason.c_str());
-            if(groups().advanced){
+            if(navigation.advanced){
                 if(!vulkan||!hdr.display.empty())ImGui::TextWrapped("Display: %s",hdr.display.empty()?"Detecting...":hdr.display.c_str());
                 if(!vulkan||!hdr.peakSource.empty())ImGui::Text("Peak: %.0f nits (%s)",hdr.effectivePeak,hdr.peakSource.c_str());
                 ImGui::Text("Effective white: %.0f nits   UI: %.0f nits",hdr.paperWhite,hdr.uiWhite);
@@ -1306,7 +1322,7 @@ struct SettingsPanel::State : Index::PanelUI {
         if(hardware.gpuName[0])ImGui::TextWrapped("%s",hardware.gpuName);if(hardware.cpuName[0])ImGui::TextWrapped("%s",hardware.cpuName);
         if(!compact){
             ImGui::TextDisabled("%u frame intervals | hardware 1 Hz",timing.samples);
-            if(groups().advanced){
+            if(navigation.advanced){
             ImGui::TextWrapped("Current FPS uses the latest ~250 ms and updates every 250 ms.");
             ImGui::TextWrapped("Last %u eligible intervals (up to 4096). Lows use the mean of the slowest 1%% / 0.1%%; at least 100 / 1000 samples are needed. Unfocused frames, capture frames and gaps over 2 seconds are excluded.",timing.samples);
             ImGui::TextWrapped("Hardware is sampled once per second. -- means unavailable. CPU is elapsed effects time.");
@@ -1317,6 +1333,7 @@ struct SettingsPanel::State : Index::PanelUI {
         }
     }
     void performanceMonitor(){
+        engineControls();
         ImGui::Checkbox("Show compact HUD while settings are closed (this session)",&monitoringHud);
         ImGui::SameLine();if(ImGui::Button("Reset samples")){NorthlightPerformance::store().reset(monitorAdapter.owner);timing={};monitorReadAt=0;}
         monitorContents(false);
@@ -1348,7 +1365,7 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::TextWrapped("Enable Diagnostic logging, then enter a world area and wait for a sample. Saved settings are not changed by this view.");
             return;
         }
-        if(groups().advanced){
+        if(navigation.advanced){
             ImGui::TextColored(Index::Ice,"CPU memory breakdown");
             if(memory.builder.at)ImGui::Text("Builder sample: %.0f s ago",age(memory.builder.at));else ImGui::TextDisabled("Builder: no sample yet.");
             if(memory.solver.at)ImGui::Text("GI worker sample: %.0f s ago",age(memory.solver.at));else ImGui::TextDisabled("GI worker: no sample yet.");
@@ -1378,7 +1395,7 @@ struct SettingsPanel::State : Index::PanelUI {
                 if(!gpu.complete)ImGui::TextColored(Color::Edited,"Incomplete inventory (%u unknown descriptions).",gpu.unknown);
                 if(beginRows("memory-gpu-pools")){bytesRow("Managed resources (logical)",gpu.managed);bytesRow("Default resources (logical)",gpu.defaults);bytesRow("System-memory resources (logical)",gpu.system);bytesRow("CPU material reuse cache",gpu.materialReuseCpu);bytesRow("Retired material resource ledger",gpu.retiredMaterials);ImGui::EndTable();}
                 ImGui::TextWrapped("Managed resources can retain a system-memory copy. Default placement is chosen by the driver. These are logical sizes, not measured resident VRAM or RAM backing. Static and replay caches are reported separately in the log.");
-                if(groups().advanced){
+                if(navigation.advanced){
                     ImGui::TextColored(Index::Ice,"Additional cache ledgers");
                     if(beginRows("memory-cache-ledgers")){bytesRow("Static shadows (default)",gpu.staticDefaultLedger);bytesRow("Replay cache (default)",gpu.replayDefaultLedger);bytesRow("Live terrain buffer (default)",gpu.liveTerrainDefault);bytesRow("Captured geometry on CPU",gpu.captureCpu);bytesRow("Capture identity metadata",gpu.captureIdentity);ImGui::EndTable();}
                     ImGui::TextWrapped("The GPU caches above are outside the world-resource inventory. CPU capture data may also be referenced by the sampled scene scopes.");
@@ -1489,7 +1506,7 @@ struct SettingsPanel::State : Index::PanelUI {
                 if(const Field* strength=draft.field(D::Celestial,appearance,"tone_curve_strength")){
                     if(beginRows("strength")){regionalRow(*strength,"Tone curve strength");ImGui::EndTable();}
                     if(number(draft.effective(*strength))==0)ImGui::TextWrapped("This region's grade is off while its strength is zero. Choose Tuned above to see your edits.");
-                    if(groups().advanced)W::hint("Dusk is the 19:30 look. Unset values follow the daylight-to-night blend.");
+                    if(navigation.advanced)W::hint("Dusk is the 19:30 look. Unset values follow the daylight-to-night blend.");
                     ImGui::BeginDisabled(locked());gradeEditor(GradeTimes[editTime],appearance);ImGui::EndDisabled();
                 }else W::hint("This region uses the default appearance profile.");
             }
@@ -1506,12 +1523,33 @@ struct SettingsPanel::State : Index::PanelUI {
         }
     }
     void clearTarget(){searchField.clear();searchAction=nullptr;searchScroll=false;}
+    bool visibleField(Page page,const Field& f)const{
+        if(!navigation.has(page))return false;
+        if(navigation.advanced)return true;
+        if(page==Page::Celestial&&f.key==Index::LocalHighlight)return false;
+        if(page==Page::Grading){
+            const auto& bindings=NorthlightTone::gradeBindings();
+            const auto it=bindings.find(f.key);
+            if(it!=bindings.end()&&(it->second.field==NorthlightTone::GradeField::Curve||
+                                    it->second.field==NorthlightTone::GradeField::Points))return false;
+        }
+        if(const auto* g=Index::groupFor(page,f.key))return !Index::inList(g->advanced,f.key);
+        return page!=Page::Renderer||f.file!=D::Quality;
+    }
+    bool visiblePin(const Field& f)const{
+        const auto mask=fieldPages[&f-snapshot->fields.data()];
+        for(const auto& item:Pages)if((mask&Index::bit(item.page))&&visibleField(item.page,f))return true;
+        return false;
+    }
     void pinnedPage(){
-        if(navigation.pins.empty()){W::hint("Use the pin beside a setting to keep it here for this session.");return;}
+        if(std::none_of(navigation.pins.begin(),navigation.pins.end(),[&](const auto& id){
+            const auto* f=draft.lookup(id);return f&&visiblePin(*f);
+        })){W::hint("Use the pin beside a setting to keep it here for this session.");return;}
         // Unpinning mutates navigation.pins. Iterate a stable copy.
         const auto ids=navigation.pins;
         if(!beginRows("pinned-settings"))return;
         for(const auto& id:ids)if(const auto* f=draft.lookup(id)){
+            if(!visiblePin(*f))continue;
             std::string name=fieldLabel(*f);
             if(f->section=="RegionalSlime")name="Slime / "+slimeRegionLabel(f->key);
             else if(f->file==D::ShadowRange||(f->file==D::Celestial&&f->section!="Appearance")){
@@ -1528,16 +1566,19 @@ struct SettingsPanel::State : Index::PanelUI {
     }
     void body(float footer){
         Index::Mask edits=0,restarts=0;
+        std::size_t visiblePins=0;
         if(snapshot){
             draft.forEachEdit([&](std::size_t i){edits|=fieldPages[i];});
             for(auto i:restartFields)if(draft.restartPending(snapshot->fields[i]))restarts|=fieldPages[i];
             for(const auto& id:navigation.pins)if(const auto* f=draft.lookup(id)){
+                if(!visiblePin(*f))continue;
+                ++visiblePins;
                 if(draft.edited(*f))edits|=Index::bit(Page::Pinned);
                 if(draft.restartPending(*f))restarts|=Index::bit(Page::Pinned);
             }
         }
         const auto previous=navigation.page;
-        Index::body(*this,footer,edits,restarts,[&](Page page){
+        Index::body(*this,footer,edits,restarts,visiblePins,[&](Page page){
             if(!snapshot)return;
             if(page==Page::Regional||page==Page::Grading)pickRegion(true);
             else if(page==Page::Water||page==Page::ShadowRange||page==Page::Celestial)pickRegion();
@@ -1574,12 +1615,15 @@ struct SettingsPanel::State : Index::PanelUI {
             searchEntries.push_back({target,std::move(title),std::move(path),searchWords(std::move(terms)),key,field,action});
         };
         for(const auto& info:Pages)for(const Field* field:pageFields(info.page)){
-            if(info.page==Page::Overview&&field->key!="Preset"&&field->key!="Effects"&&field->key!="Palette")continue;
+            if(!navigation.has(info.page)||info.page==Page::Performance)continue;
+            if(info.page==Page::Overview&&field->key!="EngineMode"&&field->key!="Preset"&&field->key!="Effects"&&field->key!="Palette")continue;
             const bool slime=field->file==NorthlightSettings::WaterFile&&field->section=="RegionalSlime";
+            if(!visibleField(info.page,*field))continue;
             if(!seen.emplace(field->file,slime?"RegionalSlime":field->key).second)continue;
             const auto& key=field->key;
             const char* aliases="";
-            if(key=="ReflectionDistance"||key=="ShortReflectionDistance")aliases="ReflectionDistance ShortReflectionDistance reflected";
+            if(key=="EngineMode")aliases="engine acceleration accelerated performance CPU";
+            else if(key=="ReflectionDistance"||key=="ShortReflectionDistance")aliases="ReflectionDistance ShortReflectionDistance reflected";
             else if(key.rfind("Reflection",0)==0||key=="NearReflection"||key=="SurfaceBlur")aliases="reflection reflected";
             else if(key=="CelestialStyle")aliases="sky sun moon Default Forever";
             else if(key=="GI")aliases="global illumination indirect lighting";
@@ -1618,10 +1662,6 @@ struct SettingsPanel::State : Index::PanelUI {
         if(!hit.field)return;
         const auto& field=*hit.field;
         const Field* target=&field;
-        const auto* group=Index::groupFor(hit.page,field.key);
-        if((hit.page==Page::Celestial&&field.key==Index::LocalHighlight)||
-           (group&&Index::inList(group->advanced,field.key))||
-           (!group&&hit.page==Page::Renderer&&field.file==D::Quality))groups().advanced=true;
         const auto* scope=selectedRegion();
         if(scope){
             if(field.file==D::Celestial&&field.section!="Appearance")target=draft.field(field.file,scope->appearance,field.key);
@@ -1640,15 +1680,16 @@ struct SettingsPanel::State : Index::PanelUI {
     }
     bool searchHeader(){
         const auto previous=navigation.page;
-        toolbar(navigation);
-        if(navigation.page!=previous)clearTarget();
+        if(toolbar(navigation)){
+            searchSnapshot=nullptr;clearTarget();
+        }else if(navigation.page!=previous)clearTarget();
         return !words(searchWords(searchText.data()).c_str()).empty();
     }
     void drawSearch(){
         ImGui::TextUnformatted("Search results");
         if(!snapshot){W::hint("Loading settings...");return;}
         updateSearch();
-        if(searchResults.empty()){W::hint("No matches. Try a setting name or INI key.");return;}
+        if(searchResults.empty()){W::hint(navigation.advanced?"No matches. Try a setting name or INI key.":"No matches. Turn on Advanced to search all settings.");return;}
         ImGui::TextColored(Color::Muted,"Matches: %zu",searchResults.size());
         const auto size=int(searchResults.size());
         if(searchUp||searchDown){searchSelected=(searchSelected+(searchUp?size-1:1))%size;searchScroll=true;}
@@ -1919,9 +1960,7 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::Button("Hold to compare");
         if(ImGui::IsItemActive())compareRequested=true;
         ImGui::EndGroup();
-        const bool revealCurve=searchScroll&&(searchField==pointsField->id()||std::any_of(std::begin(levels),std::end(levels),[&](const Field* field){return field->id()==searchField;}));
-        if(revealCurve)groups().advanced=true;
-        if(groups().advanced){
+        if(navigation.advanced){
             if(draft.effective(*pointsField)!="levels"){
                 if(ImGui::Button("Use the level sliders"))set(*pointsField,"levels");
             }
@@ -1974,7 +2013,7 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::EndDisabled();
             ImGui::PopID();
         }
-        if(groups().advanced)W::hint("Ranges affect nearby hues after the curve. Ranges and vibrance require filterable 16-bit colour volumes.");
+        if(navigation.advanced)W::hint("Ranges affect nearby hues after the curve. Ranges and vibrance require filterable 16-bit colour volumes.");
         ImGui::PopID();
     }
     // A regional strength as one table row. It has three states: follow the parent region, pinned off here, or tuned here.
@@ -2015,9 +2054,9 @@ struct SettingsPanel::State : Index::PanelUI {
         std::vector<const Field*> controls;
         appendCelestialQuality(controls);
         const auto* local=draft.field(D::Celestial,appearance,Index::LocalHighlight);
-        if(local&&groups().advanced)controls.push_back(local);
+        if(local&&navigation.advanced)controls.push_back(local);
         loose("celestial-controls",controls);
-        if(groups().advanced)W::hint("Default uses the game sky. Forever uses custom orbit and horizon size curves.");
+        if(navigation.advanced)W::hint("Default uses the game sky. Forever uses custom orbit and horizon size curves.");
         ImGui::Spacing();
         if(appearance.empty()){W::hint("This region uses the default appearance profile.");return;}
         std::map<std::string,const Field*> byKey;for(const Field* f:fields(D::Celestial,&appearance))byKey[f->key]=f;
@@ -2127,6 +2166,7 @@ struct SettingsPanel::State : Index::PanelUI {
     }
     std::string factoryScope()const{
         const Page page=navigation.page;
+        if(page==Page::Overview&&engineMode())return "Restore the presets and quick toggles on Overview. Keep the current engine mode.";
         if(page==Page::Celestial)return "Restore global Sun & moon settings and the factory profile of the selected region ("+regionLabel(region)+").";
         if(page==Page::Regional)return "Restore global fog and haze settings and the fog and contrast profile for "+regionLabel(region)+".";
         if(page==Page::Grading)return "Restore the settings on this page for "+regionLabel(region)+".";
@@ -2139,6 +2179,9 @@ struct SettingsPanel::State : Index::PanelUI {
     void factoryDefaults(){
         const Page page=navigation.page;
         auto targets=pageFields(page);
+        // Overview links to a startup option owned by Renderer. Resetting the
+        // visual preset or quick toggles must not change the engine at launch.
+        if(page==Page::Overview)targets.erase(std::remove(targets.begin(),targets.end(),engineMode()),targets.end());
         if(page==Page::Celestial||page==Page::Regional||page==Page::Grading){
             const auto appearance=appearanceRegion();
             targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const Field* field){

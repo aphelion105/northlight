@@ -69,13 +69,24 @@ static void indexNavigation(){
           matchScore({"gi"},"gi","gi influence","gistrength","gi influence"));
     CHECK(matchScore({"gi","missing"},"gi missing","gi influence","gistrength","gi influence")<0);
     Navigation nav;
-    CHECK(nav.page==Page::Lighting);
+    CHECK(nav.page==Page::Overview&&!nav.advanced);
+    CHECK(!nav.has(Page::Performance)&&!nav.has(Page::Diagnostics));
+    nav.visit(Page::Diagnostics);CHECK(nav.page==Page::Overview);
+    nav.setAdvanced(true);
     for(const auto& item:Pages){nav.visit(item.page);CHECK(nav.page==item.page);}
     CHECK(nav.travel(true)&&nav.page==Page::Performance);
     CHECK(nav.travel(false)&&nav.page==Page::Diagnostics);
     CHECK(nav.travel(true));
     nav.visit(Page::Water);CHECK(!nav.travel(false));
+    nav.visit(Page::Performance);nav.visit(Page::Diagnostics);
+    CHECK(nav.travel(true));
+    nav.setAdvanced(false);
+    CHECK(nav.page==Page::Overview&&!nav.travel(false));
+    CHECK(!nav.has(Page::Diagnostics)&&!nav.has(Page::Performance));
+    for(auto p:nav.back)CHECK(nav.has(p));
     nav.filter(bit(Page::Lighting)|bit(Page::Shadows));
+    nav.setAdvanced(true);
+    CHECK(!nav.has(Page::Performance)&&!nav.has(Page::Diagnostics));
     CHECK(nav.page==Page::Overview&&!nav.has(Page::Water));
     nav.visit(Page::Water);CHECK(nav.page==Page::Overview);
     nav.togglePin("GI");CHECK(nav.pinned("GI"));
