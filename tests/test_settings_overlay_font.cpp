@@ -16,7 +16,8 @@ void northlightImGuiAssert(const char* expression,const char* file,int line){++a
 // settings directory. The SDK build separately checks the host API surface.
 static bool checkReShadeIndex(const char* root){
     namespace I=NorthlightIndex;
-    NorthlightSettings::writeImage(std::filesystem::path(root)/"northlight-quality.ini","[Quality]\nGIStrength=87\n");
+    using Step=I::IntroductionUI::Step;
+    NorthlightSettings::writeImage(std::filesystem::path(root)/"northlight-quality.ini","[Quality]\nGIStrength=87\nCelestialStyle=1\n");
     nl11::SettingsOverlay panel(root);
     auto& io=ImGui::GetIO();
     io.DisplaySize={1280,800};
@@ -41,8 +42,44 @@ static bool checkReShadeIndex(const char* root){
         ImGui::ActivateItemByID(window->GetID("Skip"));frame(350,&fresh);frame(350,&fresh);
         if(!fresh.showIntroduction||NorthlightSettings::Introduction::seen(clean))return false;
         ImGui::ActivateItemByID(window->GetID("Continue"));frame(350,&fresh);frame(350,&fresh);
+        if(fresh.introduction.step!=Step::Sky||fresh.store.read()[0].exists||NorthlightSettings::Introduction::seen(clean))return false;
+        ImGui::ActivateItemByID(window->GetID("Forever"));frame(350,&fresh);frame(350,&fresh);
+        if(!fresh.previewQuality||!fresh.previewQuality->celestialStyle||fresh.store.read()[0].exists)return false;
+        ImGui::ActivateItemByID(window->GetID("Save and continue"));frame(350,&fresh);frame(350,&fresh);
         if(fresh.showIntroduction||!NorthlightSettings::Introduction::seen(clean)||
-           fresh.saved[0].raw.find("Preset=Quality")==std::string::npos)return false;
+           fresh.saved[0].raw.find("Preset=Quality")==std::string::npos||
+           fresh.saved[0].raw.find("CelestialStyle=Forever")==std::string::npos)return false;
+    }
+    {
+        const auto disabled=std::filesystem::path(root)/"sky-off";
+        std::filesystem::create_directories(disabled);
+        const std::string settings="[Quality]\nCelestialEffects=0\nGIStrength=87\n";
+        NorthlightSettings::writeImage(disabled/"northlight-quality.ini",settings);
+        nl11::SettingsOverlay host(disabled);
+        frame(780,&host);
+        auto* window=ImGui::FindWindowByName("Northlight");
+        const auto click=[&](const char* label){
+            ImGui::ActivateItemByID(window->GetID(label));frame(780,&host);frame(780,&host);
+        };
+        click("Continue");click("Forever");
+        if(!host.previewQuality||host.previewQuality->celestialEffects||host.store.read()[0].raw!=settings)return false;
+        click("Save and continue");
+        if(!host.introduction.showingShortcut()||host.quality.celestialEffects||host.quality.celestialStyle!=1||
+           host.saved[0].raw!=settings+"CelestialStyle=Forever\n")return false;
+    }
+    {
+        const auto limited=std::filesystem::path(root)/"limited";
+        std::filesystem::create_directories(limited);
+        nl11::SettingsOverlay host(limited);
+        host.read();
+        auto& controls=host.controls;
+        controls.erase(std::remove_if(controls.begin(),controls.end(),[](const auto& c){return c.isSkyStyle();}),controls.end());
+        frame(780,&host);
+        auto* window=ImGui::FindWindowByName("Northlight");
+        ImGui::ActivateItemByID(window->GetID("Forever"));frame(780,&host);frame(780,&host);
+        if(host.previewQuality||!host.introduction.selection.empty())return false;
+        ImGui::ActivateItemByID(window->GetID("Continue"));frame(780,&host);frame(780,&host);
+        if(host.showIntroduction||host.saved[0].raw.find("CelestialStyle")!=std::string::npos)return false;
     }
     frame(780);frame(780);
     auto* welcome=ImGui::FindWindowByName("Northlight");
@@ -52,38 +89,51 @@ static bool checkReShadeIndex(const char* root){
     frame(350);
     const auto before=panel.saved;
     using Preset=NorthlightQuality::Preset;
-    const auto choose=[&](const char* key,Preset expected){
+    const auto choose=[&](const char* key,Preset expected,bool forever=true){
         ImGui::ActivateItemByID(welcome->GetID(key));frame(350);frame(350);
         panel.endFrame();
-        if(!panel.showIntroduction||panel.introduction.showShortcut||panel.store.read()!=before||
+        if(!panel.showIntroduction||panel.introduction.showingShortcut()||panel.store.read()!=before||
             panel.quality.preset!=Preset::Quality||!panel.reload)return false;
         panel.reload=false;
-        if(expected==Preset::Quality)return !panel.previewQuality;
-        return panel.previewQuality&&panel.previewQuality->preset==expected;
+        if(panel.quality.celestialStyle!=1)return false;
+        if(expected==Preset::Quality&&forever)return !panel.previewQuality;
+        return panel.previewQuality&&panel.previewQuality->preset==expected&&
+               panel.previewQuality->celestialStyle==unsigned(forever);
+    };
+    const auto navigate=[&](const char* key,Step expected){
+        ImGui::ActivateItemByID(welcome->GetID(key));frame(350);frame(350);
+        panel.endFrame();
+        return panel.showIntroduction&&panel.introduction.step==expected&&panel.store.read()==before&&!panel.reload;
     };
     if(!choose("Performance",Preset::Performance)||!choose("Balanced",Preset::Balanced)||
-       !choose("Quality",Preset::Quality)||!choose("Performance",Preset::Performance))return false;
+       !choose("Quality",Preset::Quality)||!navigate("Continue",Step::Sky)||
+       !choose("Default",Preset::Quality,false)||!navigate("Back",Step::Quality)||
+       !choose("Performance",Preset::Performance,false)||!navigate("Continue",Step::Sky))return false;
     panel.endFrame(); // ReShade closed the tab without a click.
-    if(panel.previewQuality||!panel.reload||panel.introduction.preset||!panel.showIntroduction)return false;
+    if(panel.previewQuality||!panel.reload||!panel.introduction.selection.empty()||!panel.showIntroduction)return false;
     panel.reload=false;
-    if(!choose("Balanced",Preset::Balanced))return false;
+    if(panel.introduction.step!=Step::Quality||!choose("Balanced",Preset::Balanced)||
+       !navigate("Continue",Step::Sky)||!choose("Default",Preset::Balanced,false)||
+       !navigate("Back",Step::Quality))return false;
     ImGui::ActivateItemByID(welcome->GetID("Skip"));frame(780);frame(780);
     if(panel.previewQuality||!panel.reload||panel.store.read()!=before)return false;
     panel.reload=false;
     if(panel.showIntroduction||panel.saved!=before||!NorthlightSettings::Introduction::seen(root))return false;
-    if(nl11::SettingsOverlay(root).showIntroduction||!panel.introduction.showShortcut)return false;
+    if(nl11::SettingsOverlay(root).showIntroduction||!panel.introduction.showingShortcut())return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(780);frame(780);frame(780);
-    if(panel.introduction.showShortcut)return false;
+    if(panel.introduction.showingShortcut())return false;
     // Open the same setup screen at narrow width and apply a different preset.
     ImGuiWindow* setupLinkPage=nullptr;
     for(auto* child:welcome->DC.ChildWindows)if(child->Active&&child->ChildId!=welcome->GetID("nav"))setupLinkPage=child;
     if(!setupLinkPage)return false;
     ImGui::ActivateItemByID(setupLinkPage->GetID("Quality preset: Quality..."));frame(780);frame(350);frame(350);
     if(!panel.showIntroduction)return false;
-    if(!choose("Balanced",Preset::Balanced))return false;
-    ImGui::ActivateItemByID(welcome->GetID("Continue"));frame(350);frame(350);
-    if(panel.showIntroduction||!panel.introduction.showShortcut||panel.previewQuality||
-        panel.quality.preset!=NorthlightQuality::Preset::Balanced)return false;
+    if(!navigate("Continue",Step::Sky)||!choose("Default",Preset::Quality,false)||
+       !navigate("Back",Step::Quality)||!choose("Balanced",Preset::Balanced,false)||
+       !navigate("Continue",Step::Sky))return false;
+    ImGui::ActivateItemByID(welcome->GetID("Save and continue"));frame(350);frame(350);
+    if(panel.showIntroduction||!panel.introduction.showingShortcut()||panel.previewQuality||
+        panel.quality.preset!=NorthlightQuality::Preset::Balanced||panel.quality.celestialStyle!=0)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;
     if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=56){

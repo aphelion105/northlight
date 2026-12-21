@@ -96,11 +96,12 @@ Every effect below is on by default and is drawn on top of the game's own frame.
   drawn by the renderer over the game; it takes the mouse only over the window and the keyboard only while one of its text
   fields is active. `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` turns it off; `[Renderer] SettingsOverlayKey`
   (default `Ctrl+Shift+F11`, F1-F12 with Ctrl/Shift/Alt) changes its key.
-- **First open.** Try Performance, Balanced and Quality to compare their effects in the scene.
-  **Continue** saves the selected preset and keeps your custom overrides. If you already
-  have custom Northlight settings, **Skip** lets you keep them and discard the preview.
-  After setup, Northlight shows the shortcut for opening settings again, normally
-  Ctrl+Shift+F11. On D3D11 use the ReShade overlay shortcut (Home by default) and select **Northlight**.
+- **First open.** Preview Performance, Balanced or Quality. Choose **Continue** to compare
+  the **Default** and **Forever** sky and lighting styles. **Back** keeps both selections
+  while you try another preset. **Save and continue** saves both choices together.
+  If you already have custom settings, **Skip** on the first screen keeps them.
+  The last screen shows your settings shortcut, normally Ctrl+Shift+F11. On D3D11
+  use the ReShade overlay shortcut (Home by default) and select **Northlight**.
 - **Settings navigation.** Overview contains presets, quick toggles and your pinned settings.
   Choose **Light & shadows** for character detail, PCSS and terrain range, **Sky & weather** for sky, foliage and fog,
   **Surfaces & water** for materials and reflections, **Colour & effects** for grading, spells and names, or

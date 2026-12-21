@@ -133,20 +133,46 @@ int main(int argc,char** argv){
             ImGui::ActivateItemByID(welcome->GetID(name));draw(0);draw(0);settleService();
         };
         capturePanel("welcome-fresh.fgr");
+        const auto initial=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
+        select("Forever"); // Hidden on the first step.
+        assert(!service->after(""));
+        select("Continue");
+        assert(welcome->Active&&service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
+        assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
+        capturePanel("welcome-sky.fgr");
+        select("Forever");
+        const auto styleOnly=service->after("");
+        assert(styleOnly&&styleOnly->preview&&styleOnly->runtime->quality.celestialStyle==1);
+        assert(styleOnly->runtime->quality.preset==NorthlightQuality::Preset::Quality);
+        select("Back");
         select("Balanced");
         select("Skip"); // A hidden action must not accept keyboard activation either.
         assert(welcome->Active&&service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
         const auto preview=service->after("");
         assert(preview&&preview->preview&&!service->snapshot()->canSkipIntroduction);
+        assert(preview->runtime->quality.preset==NorthlightQuality::Preset::Balanced&&
+               preview->runtime->quality.celestialStyle==1);
+        assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
         capturePanel("welcome-fresh-balanced.fgr");
-        if(!skipSetup)select("Quality");
         select("Continue");
+        assert(service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
+        capturePanel("welcome-sky-forever.fgr");
+        select("Default");
+        assert(service->after("")->runtime->quality.celestialStyle==0&&
+               service->after("")->runtime->quality.preset==NorthlightQuality::Preset::Balanced);
+        if(skipSetup)select("Forever");
+        else {select("Back");select("Quality");select("Continue");}
+        assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
+        select("Save and continue");
         for(unsigned n=0;n<200&&!NorthlightSettings::Introduction::seen(fresh);++n)Sleep(10);
         assert(!service->needsIntroduction()&&NorthlightSettings::Introduction::seen(fresh));
         const auto ini=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
         assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","Preset")==
                (skipSetup?"Balanced":"Quality"));
-        std::puts("WELCOME_FRESH_GPU_PASS skip=absent preview=1 continue=1");
+        assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","CelestialStyle")==
+               (skipSetup?"Forever":"Default"));
+        assert(service->after("")->runtime->quality.celestialStyle==unsigned(skipSetup));
+        std::puts("WELCOME_FRESH_GPU_PASS skip=absent preview=1 continue=1 sky=1 back=1 steps=3");
     }
     overlay.reset();
     service=std::move(configured);
@@ -170,12 +196,13 @@ int main(int argc,char** argv){
     capturePanel("welcome.fgr");
     using Preset=NorthlightQuality::Preset;
     const auto initialPreset=skipSetup?Preset::Quality:Preset::Balanced;
-    const auto checkPreview=[&](Preset expected){
+    const auto checkPreview=[&](Preset expected,bool forever=false){
         settleService();
         const auto update=service->after("");
         assert(update&&update->runtime->quality.preset==expected);
         assert(std::abs(introduction->Pos.x-initialPosition.x)<1.f&&std::abs(introduction->Pos.y-initialPosition.y)<1.f);
-        assert(update->preview==(expected!=initialPreset));
+        assert(update->preview==(expected!=initialPreset||forever));
+        assert(update->runtime->quality.celestialStyle==unsigned(forever));
         assert(update->runtime->quality.giStrength==120);
         assert(update->runtime->quality.giRays==NorthlightQuality::preset(initialPreset).giRays);
         assert(update->runtime->quality.giBounces==NorthlightQuality::preset(expected).giBounces);
@@ -188,18 +215,31 @@ int main(int argc,char** argv){
     };
     clickWelcome("Performance");checkPreview(Preset::Performance);
     capturePanel("welcome-performance.fgr");
+    clickWelcome("Continue");checkPreview(Preset::Performance);
+    clickWelcome("Forever");checkPreview(Preset::Performance,true);
     toggle();assert(overlay->visible());draw(0);toggle();draw(0);draw(0);
     checkPreview(initialPreset);
-    clickWelcome("Performance");checkPreview(Preset::Performance);
-    clickWelcome("Balanced");checkPreview(Preset::Balanced);
+    clickWelcome("Continue");
+    clickWelcome("Forever");checkPreview(initialPreset,true);
+    clickWelcome("Back");
+    clickWelcome("Performance");checkPreview(Preset::Performance,true);
+    clickWelcome("Balanced");checkPreview(Preset::Balanced,true);
+    clickWelcome("Continue");
+    clickWelcome("Default");checkPreview(Preset::Balanced);
+    clickWelcome("Back");
     clickWelcome("Quality");checkPreview(Preset::Quality);
     capturePanel("welcome-quality.fgr");
     if(skipSetup){
         clickWelcome("Performance");checkPreview(Preset::Performance);
+        clickWelcome("Continue");
+        clickWelcome("Forever");checkPreview(Preset::Performance,true);
+        clickWelcome("Back");
         clickWelcome("Skip");
     }else{
         // Intentionally do not wait for the worker between these selections.
-        clickWelcome("Performance");clickWelcome("Quality");clickWelcome("Continue");
+        clickWelcome("Performance");clickWelcome("Continue");clickWelcome("Forever");
+        clickWelcome("Back");clickWelcome("Quality");clickWelcome("Continue");
+        clickWelcome("Default");clickWelcome("Save and continue");
     }
     for(unsigned n=0;n<500&&(!NorthlightSettings::Introduction::seen(root)||service->status().state==NorthlightSettings::Status::State::Busy);++n){Sleep(10);draw(0);}
     draw(0);draw(0);
@@ -211,9 +251,11 @@ int main(int argc,char** argv){
     settleService();
     const auto finalUpdate=service->after("");
     assert(finalUpdate&&!finalUpdate->preview&&finalUpdate->runtime->quality.preset==Preset::Quality);
+    assert(finalUpdate->runtime->quality.celestialStyle==0);
     if(skipSetup)assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
     const NorthlightSettings::Document initialized(NorthlightSettings::readImage(qualityPath).raw);
     assert(NorthlightSettings::explicitValue(initialized,"Quality","Preset")=="Quality");
+    assert(NorthlightSettings::explicitValue(initialized,"Quality","CelestialStyle")=="~");
     assert(NorthlightSettings::explicitValue(initialized,"Quality","GIStrength")=="120");
     assert(NorthlightSettings::explicitValue(initialized,"Quality","FrameDrawGates")=="1");
     draw(0);draw(0);

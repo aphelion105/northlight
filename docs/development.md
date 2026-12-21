@@ -283,14 +283,21 @@ unsupported fields first. **Advanced** applies to the whole session, including s
 pins and navigation history. It adds **Performance** and **Diagnostics** when supported.
 To capture an effect, select the target in **Diagnostics** and press **Capture**.
 
-On first open, the panel highlights the saved preset. Select Performance, Balanced or
-Quality to preview it. Selecting another preset replaces the preview. **Continue**
-saves the chosen preset, including the default on a fresh install, and preserves
-manual overrides. **Skip** appears only with previous custom settings in
+On first open, the shared panel walks through three steps.
+
+1. Preview Performance, Balanced or Quality. **Continue** opens the next step
+   without writing settings or marking setup complete.
+2. Preview **Default** or **Forever** under **Sky & lighting**. **Back** keeps
+   both choices. **Save and continue** commits the preset and sky style together,
+   preserving other overrides. Disabled effects stay off. Hosts without a sky
+   style control omit this step and save the preset on **Continue**.
+3. The last screen shows the shortcut for reopening settings.
+
+**Skip** appears on the first step only with previous custom settings in
 `northlight-quality.ini` or `northlight-renderer.ini`. The shipped templates,
 installer backend selection and automatic HDR defaults do not count as edits.
-Skip discards the preview. Both actions show the current menu shortcut. Closing
-the menu before confirming discards the preview and leaves setup unfinished.
+Skip discards both previews and goes straight to the shortcut. Closing the menu
+before confirming discards both previews and leaves setup unfinished.
 
 D3D9 and Vulkan use the settings service to preview changes at a frame boundary.
 Some lighting settings, including GI distance and rays per probe, require a restart

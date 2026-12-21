@@ -610,7 +610,7 @@ struct SettingsPanel::State : Index::PanelUI {
                 if(!service->needsIntroduction()){
                     previewingIntroduction=false;
                     introduction.restartAfterSave=status.restartRequired;
-                    introduction.showShortcut=true;
+                    introduction.finish();
                 }else{
                     cancelIntroductionPreview();
                     introductionError=status.state==NorthlightSettings::Status::State::Error?status.message:
@@ -1117,17 +1117,17 @@ struct SettingsPanel::State : Index::PanelUI {
         if(applyingIntroduction)return;
         if(previewingIntroduction&&service)service->clearPreview();
         previewingIntroduction=false;
-        introduction.preset=nullptr;
+        introduction.cancel();
     }
     bool welcome(const ImGuiViewport* view,ImVec2 maximum){
-        if(!service||(!introduction.showShortcut&&!applyingIntroduction&&!service->needsIntroduction()))return false;
+        if(!service||(!introduction.showingShortcut()&&!applyingIntroduction&&!service->needsIntroduction()))return false;
         const auto* preset=snapshot?draft.quality("Preset"):nullptr;
-        if(!introduction.showShortcut&&!applyingIntroduction){
+        if(!introduction.showingShortcut()&&!applyingIntroduction){
             if(snapshot&&(!preset||!preset->available))return false;
             if(!snapshot&&status.state==NorthlightSettings::Status::State::Error)return false;
         }
         const float em=ImGui::GetFontSize();
-        const bool notice=introduction.showShortcut;
+        const bool notice=introduction.showingShortcut();
         const bool loading=!notice&&!preset;
         // Leave the player and the scene centre visible while comparing.
         // On compact viewports keep the whole scrollable picker on screen.
@@ -1146,19 +1146,29 @@ struct SettingsPanel::State : Index::PanelUI {
             else if(!preset)ImGui::TextDisabled("Loading settings...");
             else{
                 using Action=Index::IntroductionUI::Action;
-                const bool canSkip=snapshot->canSkipIntroduction;
-                const auto action=introduction.choose(preset->saved.c_str(),canSkip,applyingIntroduction,introductionError.c_str());
+                const auto* sky=draft.quality("CelestialStyle");
+                const auto* effects=draft.quality("Effects");
+                const auto* celestial=draft.quality("CelestialEffects");
+                const Index::IntroductionUI::Options saved{
+                    preset->saved.c_str(),sky&&sky->available?sky->saved.c_str():nullptr,snapshot->canSkipIntroduction,
+                    (!effects||effects->saved!="0")&&(!celestial||celestial->saved!="0")};
+                const auto action=introduction.choose(saved,applyingIntroduction,introductionError.c_str());
+                const auto selected=introduction.changes(saved,action);
+                std::vector<NorthlightSettings::Change> edits;
+                if(selected.preset)edits.push_back({preset->id(),selected.preset});
+                if(selected.sky)edits.push_back({sky->id(),selected.sky});
                 if(action==Action::Preview){
                     introductionError.clear();
-                    if(!introduction.changed(preset->saved.c_str()))cancelIntroductionPreview();
-                    else previewingIntroduction=service->preview({{preset->id(),introduction.preset}});
-                }else if(action==Action::Skip||(canSkip&&action==Action::Continue&&!introduction.changed(preset->saved.c_str()))){
+                    if(edits.empty()){
+                        if(previewingIntroduction)service->clearPreview();
+                        previewingIntroduction=false;
+                    }else previewingIntroduction=service->preview(std::move(edits));
+                }else if(action==Action::Skip||(action==Action::Save&&edits.empty())){
                     cancelIntroductionPreview();
                     service->finishIntroduction();
-                    introduction.showShortcut=true;
-                }else if(action==Action::Continue){
-                    const auto selected=introduction.selectedPreset(preset->saved.c_str());
-                    if(!service->commit(snapshot->revision,{{preset->id(),selected}},true))
+                    introduction.finish();
+                }else if(action==Action::Save){
+                    if(!service->commit(snapshot->revision,std::move(edits),true))
                         introductionError="Settings are busy. Please try again.";
                     else{
                         saving=applyingIntroduction=true;commitSerial=status.serial;introductionError.clear();
@@ -1180,7 +1190,7 @@ struct SettingsPanel::State : Index::PanelUI {
                 presetRow("Quality preset");
                 ImGui::BeginDisabled(locked());
                 if(ImGui::BeginCombo("##quality-preset",current.c_str())){
-                    for(const auto& p:Index::IntroductionUI::choices){
+                    for(const auto& p:Index::IntroductionUI::presets){
                         const bool here=current==p.key;
                         if(ImGui::Selectable(p.key,here)&&!here){presetChoice=p.key;presetCelestial=presetRange=false;confirm=Confirm::Preset;}
                         Index::hint(p.text);

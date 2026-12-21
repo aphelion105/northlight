@@ -300,31 +300,39 @@ struct SettingsOverlay : Index::PanelUI {
             if(i==selected&&(searchDown||searchUp))ImGui::SetScrollHereY(.5f);
         }
     }
-    void cancelWelcomePreview(){
+    void cancelWelcomePreview(bool leaveSetup=true){
         if(previewQuality){previewQuality.reset();reload=true;}
-        introduction.preset=nullptr;
+        if(leaveSetup)introduction.cancel();
     }
     void endFrame(){
         // ReShade stops calling draw when the tab is hidden. Restore the
         // saved configuration at the same boundary used for normal changes.
-        if(!welcomeDrawn&&previewQuality)cancelWelcomePreview();
+        if(!welcomeDrawn&&showIntroduction)cancelWelcomePreview();
         welcomeDrawn=false;
     }
     void welcome(){
         welcomeDrawn=true;
         using Action=Index::IntroductionUI::Action;
-        const auto current=NorthlightQuality::name(quality.preset);
-        const auto action=introduction.choose(current,canSkipIntroduction,false,status.c_str());
+        const bool hasSky=std::any_of(controls.begin(),controls.end(),[](const auto& c){return c.isSkyStyle();});
+        const Index::IntroductionUI::Options initial{NorthlightQuality::name(quality.preset),
+            hasSky?NorthlightQuality::celestialStyleName(quality.celestialStyle):nullptr,
+            canSkipIntroduction,quality.effects&&quality.celestialEffects};
+        const auto action=introduction.choose(initial,false,status.c_str());
         if(action==Action::None)return;
         status.clear();
-        const bool returningToSaved=!introduction.changed(current)&&(action==Action::Preview||canSkipIntroduction);
-        if(action==Action::Skip||returningToSaved){
-            cancelWelcomePreview();
+        const auto selected=introduction.changes(initial,action);
+        if(selected.empty()){
+            cancelWelcomePreview(action!=Action::Preview);
             if(action==Action::Preview)return;
         }else{
             NorthlightSettings::Document qualityFile(saved[0].raw);
-            const std::string preset=introduction.selectedPreset(current);
-            qualityFile.set("Quality","Preset",&preset);
+            const auto set=[&](const char* key,const char* choice){
+                if(!choice)return;
+                const std::string value=choice;
+                qualityFile.set("Quality",key,&value);
+            };
+            set("Preset",selected.preset);
+            set("CelestialStyle",selected.sky);
             if(action==Action::Preview){
                 std::istringstream input(qualityFile.text());
                 std::vector<std::string> warnings;
@@ -340,14 +348,14 @@ struct SettingsOverlay : Index::PanelUI {
             previewQuality.reset();
             read();
         }
-        showIntroduction=false;introduction.showShortcut=true;
+        showIntroduction=false;introduction.finish();
         status=NorthlightSettings::Introduction::remember(directory)?"":"Could not remember setup. It may appear next time.";
     }
     void draw(){
         try{
             if(!loaded)read();
             Index::Theme theme(ImGui::GetFontSize()/16.f);
-            if(introduction.showShortcut){introduction.shortcutNotice(shortcut.c_str(),true);return;}
+            if(introduction.showingShortcut()){introduction.shortcutNotice(shortcut.c_str(),true);return;}
             if(showIntroduction){welcome();return;}
             const auto previous=navigation.page;
             if(toolbar(navigation)){lastQuery.clear();hits.clear();highlight.clear();reveal=false;}

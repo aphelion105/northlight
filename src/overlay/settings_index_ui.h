@@ -334,20 +334,50 @@ struct Groups {
 // All hosts share selection and navigation. The renderer previews changes
 // in memory until the player accepts the selection or leaves setup.
 struct IntroductionUI {
-    enum class Action { None, Preview, Continue, Skip };
-    struct Preset { const char* key; const char* text; };
-    static constexpr Preset choices[]={
+    enum class Step { Quality, Sky, Shortcut };
+    enum class Action { None, Preview, Save, Skip };
+    struct Choice { const char* key; const char* text; };
+    static constexpr Choice presets[]={
         {"Performance","Smoother play with\nsimpler shadows and fog."},
         {"Balanced","Detailed shadows and fog\nwith simpler surfaces."},
         {"Quality","Shadows farther away\nand richer surface detail."}
     };
-    const char* preset=nullptr; // points into choices, never into a host snapshot
-    bool showShortcut=false;
+    static constexpr Choice styles[]={
+        {"Default","Original sky colors and lighting\nwith the game's sun and moon paths."},
+        {"Forever","Regional sky and daylight colors\nwith custom sun and moon paths."}
+    };
+    struct Options {
+        const char* preset;
+        const char* sky; // null when this host does not expose Sky style
+        bool canSkip;
+        bool skyEnabled;
+    };
+    struct Selection {
+        const char* preset=nullptr;
+        const char* sky=nullptr;
+        bool empty()const{return !preset&&!sky;}
+    };
+    Selection selection; // only string literals, never pointers into a host snapshot
+    Step step=Step::Quality;
+    bool hasSkyStep=true;
+    bool showingShortcut()const{return step==Step::Shortcut;}
+    void finish(){selection={};step=Step::Shortcut;}
+    void cancel(){selection={};if(!showingShortcut())step=Step::Quality;}
     bool restartAfterSave=false;
     ImFont* headingFont=nullptr; // optional, owned by the host font atlas
 
-    const char* selectedPreset(const char* saved)const{return preset?preset:saved;}
-    bool changed(const char* saved)const{return std::strcmp(selectedPreset(saved),saved)!=0;}
+    // Each preview replaces the previous one, so send all choices together.
+    // On upgrades keep untouched overrides (including numeric style values) intact.
+    Selection changes(const Options& saved,Action action)const{
+        if(action==Action::Skip||action==Action::None)return {};
+        const bool firstSave=action==Action::Save&&!saved.canSkip;
+        auto value=[&](const char* chosen,const char* original)->const char*{
+            if(!original)return nullptr;
+            if(chosen&&std::strcmp(chosen,original)!=0)return chosen;
+            return firstSave?original:nullptr;
+        };
+        return {value(selection.preset,saved.preset),value(selection.sky,saved.sky)};
+    }
     static void center(float width){
         const float gap=ImGui::GetContentRegionAvail().x-width;
         if(gap>0)ImGui::SetCursorPosX(ImGui::GetCursorPosX()+gap*.5f);
@@ -359,30 +389,44 @@ struct IntroductionUI {
         ImGui::PopStyleColor();
     }
     static void gap(float em){ImGui::Dummy({0,ImGui::GetFontSize()*em});}
-    Action choose(const char* saved,bool canSkip,bool busy,const char* error){
+    void progress()const{
+        const int count=hasSkyStep?3:2;
+        const int active=showingShortcut()?count-1:step==Step::Sky?1:0;
+        const float em=ImGui::GetFontSize(),bar=1.8f*em,space=.3f*em;
+        const float width=count*bar+(count-1)*space;
+        center(width);
+        auto pos=ImGui::GetCursorScreenPos();
+        ImGui::Dummy({width,.2f*em});
+        for(int i=0;i<count;++i){
+            ImGui::GetWindowDrawList()->AddRectFilled(pos,{pos.x+bar,pos.y+.2f*em},
+                ImGui::GetColorU32(i<=active?Ice:Line),em*.1f);
+            pos.x+=bar+space;
+        }
+    }
+    void title(const char* label)const{
+        progress();
+        if(headingFont)ImGui::PushFont(headingFont);
+        centeredText(label,Text);
+        if(headingFont)ImGui::PopFont();
+    }
+    template<std::size_t N>
+    static bool cards(const Choice (&choices)[N],const char* saved,const char*& picked){
         const float em=ImGui::GetFontSize();
         const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
         const float spacing=ImGui::GetStyle().ItemSpacing.x;
         float labelWidth=0;
         for(const auto& item:choices)
             labelWidth=std::max(labelWidth,ImGui::CalcTextSize(item.text).x);
-        const bool stacked=width<3*(labelWidth+1.6f*em)+2*spacing;
-        const float buttonWidth=stacked?width:std::floor((width-2*spacing)/3);
-        gap(.16f);
-        if(headingFont)ImGui::PushFont(headingFont);
-        centeredText("Welcome to Northlight",Text);
-        if(headingFont)ImGui::PopFont();
-        centeredText("Select a preset to preview it in the scene.",Muted);
-        gap(.48f);
-        Action action=Action::None;
+        const bool stacked=width<N*(labelWidth+1.6f*em)+(N-1)*spacing;
+        const float buttonWidth=stacked?width:std::floor((width-(N-1)*spacing)/N);
+        bool changed=false;
         const float wrap=std::max(1.f,buttonWidth-1.6f*em);
         float descriptionHeight=0;
         for(const auto& item:choices)
             descriptionHeight=std::max(descriptionHeight,ImGui::CalcTextSize(item.text,nullptr,false,wrap).y);
         const float height=descriptionHeight+(stacked?2.6f:3.7f)*em;
-        const char* highlight=selectedPreset(saved);
-        ImGui::BeginDisabled(busy);
-        for(unsigned i=0;i<3;++i){
+        const char* highlight=picked?picked:saved;
+        for(unsigned i=0;i<N;++i){
             const auto& item=choices[i];
             const bool selected=!std::strcmp(highlight,item.key);
             if(i&&!stacked)ImGui::SameLine();
@@ -396,14 +440,14 @@ struct IntroductionUI {
             ImGui::PopStyleVar();
             ImGui::PopStyleColor(3);
             if(clicked&&!selected){
-                preset=item.key;
-                action=Action::Preview;
+                picked=item.key;
+                changed=true;
             }
             const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
             auto* draw=ImGui::GetWindowDrawList();
             const auto accent=ImGui::GetColorU32(Ice);
             if(selected)draw->AddRect(a,b,accent,ImGui::GetStyle().FrameRounding,0,1.5f);
-            // The ring makes the three alternatives read as a single choice.
+            // The ring makes the alternatives read as a single choice.
             if(buttonWidth>ImGui::CalcTextSize(item.key).x+3.8f*em){
                 const ImVec2 mark{a.x+1.06f*em,a.y+top+.5f*em};
                 draw->AddCircle(mark,.41f*em,selected?accent:ImGui::GetColorU32(Muted),20,1.35f);
@@ -419,27 +463,56 @@ struct IntroductionUI {
                 line=end?end+1:nullptr;
             }
         }
+        return changed;
+    }
+    Action choose(const Options& saved,bool busy,const char* error){
+        hasSkyStep=saved.sky!=nullptr;
+        if(!hasSkyStep&&step==Step::Sky)step=Step::Quality;
+        const bool sky=step==Step::Sky;
+        const bool next=!sky&&hasSkyStep;
+        const bool skip=!sky&&saved.canSkip;
+        const float em=ImGui::GetFontSize();
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float spacing=ImGui::GetStyle().ItemSpacing.x;
+        title(sky?"Sky & lighting":"Welcome to Northlight");
+        if(!sky)centeredText("Select a quality preset to preview it in the scene.",Muted);
+        else if(saved.skyEnabled)centeredText("Select a style to preview how daylight changes the scene.",Muted);
+        else centeredText("Sky effects are off. Your style will apply when enabled.",Amber);
+        gap(.48f);
+        ImGui::BeginDisabled(busy);
+        const bool changed=sky?cards(styles,saved.sky,selection.sky):cards(presets,saved.preset,selection.preset);
         ImGui::EndDisabled();
+        Action action=changed?Action::Preview:Action::None;
         gap(.28f);
         if(error&&*error)centeredText(error,Amber);
         else{
+            const char* preset=selection.preset?selection.preset:saved.preset;
             char summary[112];
-            if(busy)std::snprintf(summary,sizeof summary,"Saving %s...",highlight);
-            else if(canSkip&&!changed(saved))std::snprintf(summary,sizeof summary,"Your current preset is %s.",saved);
-            else std::snprintf(summary,sizeof summary,"Continue saves %s.",highlight);
-            centeredText(summary,busy||changed(saved)?Text:Muted);
+            if(busy)std::snprintf(summary,sizeof summary,"Saving settings...");
+            else if(next)std::snprintf(summary,sizeof summary,"Next, choose a sky and lighting style.");
+            else if(sky)std::snprintf(summary,sizeof summary,"Save %s with the %s style.",preset,selection.sky?selection.sky:saved.sky);
+            else std::snprintf(summary,sizeof summary,"Continue saves %s.",preset);
+            centeredText(summary,Muted);
         }
         gap(.1f);
-        const float button=std::max(1.f,std::min(8.f*em,canSkip?(width-spacing)*.5f:width));
-        center(canSkip?button*2+spacing:button);
+        const bool pair=sky||skip;
+        const float button=std::max(1.f,std::min((sky?9.f:8.f)*em,pair?(width-spacing)*.5f:width));
+        center(pair?button*2+spacing:button);
         ImGui::BeginDisabled(busy);
+        if(sky){
+            if(ImGui::Button("Back",{button,em*2.15f}))step=Step::Quality;
+            ImGui::SameLine();
+        }
         ImGui::PushStyleColor(ImGuiCol_Button,Ice);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Text);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,Muted);
         ImGui::PushStyleColor(ImGuiCol_Text,Ink);
-        if(ImGui::Button(busy?"Saving...":"Continue",{button,em*2.15f}))action=Action::Continue;
+        if(ImGui::Button(busy?"Saving...":sky?"Save and continue":"Continue",{button,em*2.15f})){
+            if(next)step=Step::Sky;
+            else action=Action::Save;
+        }
         ImGui::PopStyleColor(4);
-        if(canSkip){
+        if(skip){
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
             ImGui::PushStyleColor(ImGuiCol_Text,Muted);
@@ -487,8 +560,8 @@ struct IntroductionUI {
         }
     }
     void shortcutNotice(const char* key,bool reshade){
-        gap(.25f);
-        centeredText(reshade?"Open ReShade and select Northlight.":"You can open settings at any time with",Text);
+        title("Open settings anytime");
+        centeredText(reshade?"Use this shortcut, then select Northlight in ReShade.":"Press these keys together in game.",Muted);
         gap(.2f);
         shortcutKeys(key);
         if(restartAfterSave){
@@ -498,7 +571,7 @@ struct IntroductionUI {
         gap(.45f);
         const float width=std::max(1.f,std::min(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*6));
         center(width);
-        if(ImGui::Button("OK",{width,ImGui::GetFontSize()*1.95f}))showShortcut=false;
+        if(ImGui::Button("OK",{width,ImGui::GetFontSize()*1.95f}))step=Step::Quality;
     }
 };
 
