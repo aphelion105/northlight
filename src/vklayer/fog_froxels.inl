@@ -78,7 +78,7 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
         HostCompute step=base;
         step.name="atmosphere froxel inject";step.code=inject[fog.variant].code;step.bytes=inject[fog.variant].bytes;
         step.image=&atlas.injected;
-        integrated=hostDispatch(dev,cb,f,step);
+        integrated=hostDispatch(dev,cb,f,step,nlvk::Family::Fog);
         if(integrated&&admitted){
             float reprojection[7][4];
             NorthlightAtmosphereFroxels::reprojectRows(atlas.admission,camera,displacement,reprojection);
@@ -90,7 +90,7 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
             temporal.textures[1]={atlas.history.target.view,true};
             temporal.rows=reprojection;temporal.rowCount=std::size(reprojection);
             temporal.groups[0]=base.groups[0];temporal.groups[1]=base.groups[1];temporal.groups[2]=froxel::Slices;
-            integrated=hostDispatch(dev,cb,f,temporal);
+            integrated=hostDispatch(dev,cb,f,temporal,nlvk::Family::Fog);
             if(integrated){std::swap(atlas.prefix,atlas.history);reprojected=true;}
         }else if(integrated)std::swap(atlas.injected,atlas.history);
         if(integrated){
@@ -102,7 +102,7 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
             prefix.textures[0]={atlas.history.target.view};
             prefix.rows=range;prefix.rowCount=1;
             prefix.groups[0]=base.groups[0];prefix.groups[1]=base.groups[1];
-            integrated=hostDispatch(dev,cb,f,prefix);
+            integrated=hostDispatch(dev,cb,f,prefix,nlvk::Family::Fog);
         }
         if(integrated)NorthlightAtmosphereFroxels::record(atlas.admission,camera,frame,fog.map,fog.region,lightingMode);
         else{
@@ -116,7 +116,7 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
         HostCompute single=base;
         single.name="atmosphere froxel build";single.code=build[fog.variant].code;single.bytes=build[fog.variant].bytes;
         single.image=&atlas.prefix;
-        if(!hostDispatch(dev,cb,f,single))return false;
+        if(!hostDispatch(dev,cb,f,single,nlvk::Family::Fog))return false;
     }
 
     HostPass resolve;
@@ -126,7 +126,7 @@ bool drawFroxelVolume(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass
     resolve.rows=volumePass.rows;resolve.rowCount=volumePass.rowCount;
     resolve.textures[0]={atlas.prefix.target.view,true};
     resolve.textures[1]=volumePass.textures[1];
-    if(!hostDraw(dev,cb,f,resolve)){atlas.admission.valid=false;return false;}
+    if(!hostDraw(dev,cb,f,resolve,nlvk::Family::Fog)){atlas.admission.valid=false;return false;}
     const int key=reprojected?2:history?1:0;
     if(atlas.logKey!=key){
         atlas.logKey=key;

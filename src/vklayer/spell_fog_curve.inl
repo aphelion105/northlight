@@ -106,7 +106,7 @@ const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame
     if(early?!spellFogEarlyWanted():mode<=0||mode>=3)return nullptr;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        pass.target = hostTarget(dev, frame, early?"early spell fog curve":"spell fog curve", 64, 1,
+        pass.target = hostTarget(dev, frame, early?"early spell fog curve":"spell fog curve", 64, early?SpellFogConsumerState::Rows+1:1,
                                  VK_FORMAT_R16G16B16A16_SFLOAT,early?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0);
     }
     if (!pass.target) return nullptr;
@@ -125,7 +125,7 @@ const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame
     pass.name=early?"early spell fog curve":"spell fog curve";
     pass.code=shader.code;pass.bytes=shader.bytes;
     if(!early)fogShadowPlaceholders(frame,pass);
-    if (!hostDraw(dev, cb, frame, pass)) return nullptr;
+    if (!hostDraw(dev, cb, frame, pass,nlvk::Family::Fog)) return nullptr;
     if (!dev->spellFogCurveRecorded.exchange(true))
         logf("SPELLFOG %scurve recorded map=%s frame=%llu texels=64 terrain=%d noise=%d consumer=%s",
              early?"early ":"",state.map,state.serial,int(terrain),int(noise),early&&spellFogConsumerEnabled()?"opt-in":"disabled");
@@ -138,7 +138,7 @@ const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame
         view.bytes = sizeof spell_fog_curve_view_frag_spv;
         view.textures[0] = {pass.target->view, true};
         view.blend.colorWriteMask = 0x7;
-        hostDraw(dev, cb, frame, view);
+        hostDraw(dev, cb, frame, view,nlvk::Family::Fog);
     }
 #endif
     return pass.target;

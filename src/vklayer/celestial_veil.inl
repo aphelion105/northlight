@@ -36,7 +36,7 @@ HostTexture loadCelestialArt(Device* dev, VkCommandBuffer cb, unsigned body, uns
         }
         outWidth = dev->host.celestialArtWidth[body];
     }
-    return hostImmutableTexture(dev, cb, texture, body ? "moon art upload" : "sun art upload");
+    return hostImmutableTexture(dev, cb, texture, nlvk::Family::Sky,body ? "moon art upload" : "sun art upload");
 }
 
 struct CelestialBodiesResult {
@@ -62,7 +62,7 @@ VkImageView measureSolarCoverage(Device* dev, VkCommandBuffer cb, HostFrame& fra
     pass.rowCount = 47;
     pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2] = {water.view};
-    return hostDraw(dev, cb, frame, pass) ? pass.target->view : VK_NULL_HANDLE;
+    return hostDraw(dev, cb, frame, pass,nlvk::Family::Sky) ? pass.target->view : VK_NULL_HANDLE;
 }
 
 CelestialBodiesResult drawCelestialBodies(
@@ -197,7 +197,7 @@ CelestialBodiesResult drawCelestialBodies(
             pass.bytes = sizeof celestial_glare_spv;
             pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                           VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            const bool drawn = hostDraw(dev, cb, frame, pass);
+            const bool drawn = hostDraw(dev, cb, frame, pass,nlvk::Family::Sky);
             note(body, drawn ? "drawn over sky layers" : "sky layers draw failed");
             if (drawn) {
                 res.anyDrawn = true;
@@ -232,7 +232,7 @@ CelestialBodiesResult drawCelestialBodies(
                                                : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             discPass.blend = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, dstBlend, VK_BLEND_OP_ADD,
                               VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            const bool discOk = hostDraw(dev, cb, frame, discPass);
+            const bool discOk = hostDraw(dev, cb, frame, discPass,nlvk::Family::Sky);
 
             HostPass glarePass = discPass;
             if (!body && res.solarCoverage) glarePass.textures[3] = {res.solarCoverage};
@@ -240,7 +240,7 @@ CelestialBodiesResult drawCelestialBodies(
             glarePass.name = body ? "lunar glare" : "solar glare";
             glarePass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                                VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            const bool glareOk = hostDraw(dev, cb, frame, glarePass);
+            const bool glareOk = hostDraw(dev, cb, frame, glarePass,nlvk::Family::Sky);
             note(body, discOk || glareOk ? "drawn as disc" : "disc and glare draws failed");
             if (glareOk || discOk) {
                 res.anyDrawn = true;
@@ -286,5 +286,5 @@ bool drawSolarVeil(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     pass.textures[9] = {effect.view};
     pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                   VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-    return hostDraw(dev, cb, frame, pass);
+    return hostDraw(dev, cb, frame, pass,nlvk::Family::Sky);
 }

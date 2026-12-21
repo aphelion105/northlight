@@ -55,7 +55,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         constexpr uint8_t black=0;
         if(!empty.tried)hostCreateImmutableR8(dev,empty,&black,1,1,1,false);
     }
-    const auto neutral=hostImmutableTexture(dev,cb,empty,"underwater optional inputs");
+    const auto neutral=hostImmutableTexture(dev,cb,empty,nlvk::Family::Tideglass,"underwater optional inputs");
     if(!neutral.view)return false;
 
     float c[68][4]{};
@@ -106,7 +106,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.textures[0]=pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2]={scene->view,true};pass.textures[3]={scene->view};
     pass.textures[15]={effect.view};
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
     static std::atomic<unsigned> logged{0};
     const unsigned bit=slime?2u:1u;
     if(!(logged.fetch_or(bit,std::memory_order_relaxed)&bit))

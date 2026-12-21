@@ -64,7 +64,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     HostPass clear;
     clear.name="Tideglass neutral";clear.code=tideglass_surface_neutral_frag_spv;
     clear.bytes=sizeof tideglass_surface_neutral_frag_spv;clear.target=neutral;
-    if(!hostDraw(dev,cb,frame,clear))return false;
+    if(!hostDraw(dev,cb,frame,clear,nlvk::Family::Tideglass))return false;
 
     HostPass depth;
     depth.name="Tideglass surface depth";depth.code=tideglass_surface_depth_frag_spv;
@@ -72,7 +72,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     depth.textures[0]={strictWater.view};
     depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
-    if(!hostDraw(dev,cb,frame,depth))return false;
+    if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
 
     float c[96][4]{};
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
@@ -115,10 +115,10 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     }
     pass.name="Tideglass surface detail";pass.code=tideglass_surface_detail_spv;
     pass.bytes=sizeof tideglass_surface_detail_spv;pass.target=detail;
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
     pass.name="Tideglass surface slopes";pass.code=tideglass_surface_slopes_spv;
     pass.bytes=sizeof tideglass_surface_slopes_spv;pass.target=slopes;
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
 
     pass.rows=c;pass.rowCount=std::size(c);
     pass.textures[10]={detail->view};pass.textures[11]={slopes->view};
@@ -137,7 +137,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     pass.name="Tideglass surface";pass.code=tideglass_surface_composite_spv;
     pass.bytes=sizeof tideglass_surface_composite_spv;pass.target=nullptr;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);
 #endif

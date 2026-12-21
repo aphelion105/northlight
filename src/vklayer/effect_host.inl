@@ -417,7 +417,7 @@ void hostHarvest(Device* dev,unsigned slot){
     for(unsigned i=0;i<t.used[slot];++i){
         if(!q[2*i][1]||!q[2*i+1][1])continue;
         const double ms=double((q[2*i+1][0]-q[2*i][0])&t.mask)*t.msPerTick;
-        t.pendingMs+=ms;t.harvested=true;
+        t.pendingGpu.add(t.families[slot][i],ms);
         const char* name=t.names[slot][i];
         auto e=std::find_if(t.totals.begin(),t.totals.end(),[&](const HostTimer::Total& x){return !strcmp(x.name,name);});
         if(e==t.totals.end())t.totals.push_back({name,ms,1});else{e->ms+=ms;++e->n;}
@@ -444,7 +444,7 @@ void hostLogTiming(Device* dev,const char* when){
 // GpuBudgetMs level the layer's passes currently run at (0 = full image). Written once per present, read when rows are filled.
 std::atomic<unsigned> gpuBudgetLevel{0};
 // The layer's GPU ms of the last present interval that had a reading (-1 until one exists) and its GetTickCount64 time;
-// panel diagnostics and performance monitor read it through gpuBudgetReadingMs, which drops a reading over a second old.
+// The global reading serves pacing and diagnostics. Each device keeps its own complete sample for the performance page.
 std::atomic<float> gpuBudgetLastMs{-1.f};
 std::atomic<unsigned long long> gpuBudgetLastTick{0};
 float gpuBudgetReadingMs(){
@@ -452,23 +452,25 @@ float gpuBudgetReadingMs(){
 }
 // Once per present: feeds the D3D9 budget controller (core/gpu_budget.h) with the layer's own GPU time since the last present.
 // Same shape as the D3D9 proxy's gpuBudgetFrame, except there is no GPU-bound measurement, so lighten stays true.
-void gpuBudgetFrame(Device* dev,unsigned budgetMs,bool profile,bool diagnostics){
+NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool profile,bool diagnostics){
     std::lock_guard<std::mutex> guard(hostLock);
     auto& t=dev->host.timer;
     LARGE_INTEGER now,freq;QueryPerformanceCounter(&now);QueryPerformanceFrequency(&freq);
     const float dt=t.lastQpc&&freq.QuadPart?float(double(static_cast<unsigned long long>(now.QuadPart)-t.lastQpc)/double(freq.QuadPart)):0.f;
     t.lastQpc=static_cast<unsigned long long>(now.QuadPart);
-    const float ms=t.harvested?float(t.pendingMs):-1.f;
-    t.pendingMs=0;t.harvested=false;
+    const float ms=float(t.pendingGpu.totalMs);
     const unsigned before=t.budget.level;
     if(budgetMs==0){t.budget.reset();}
     else if(ms>=0)t.budget.update(float(budgetMs),ms,dt);
     const unsigned level=t.budget.level;
     gpuBudgetLevel.store(level,std::memory_order_relaxed);
     if(ms>=0){
+        t.lastGpu=t.pendingGpu;
+        t.lastGpuTick=GetTickCount64();
         gpuBudgetLastMs.store(ms,std::memory_order_relaxed);
-        gpuBudgetLastTick.store(GetTickCount64(),std::memory_order_relaxed);
+        gpuBudgetLastTick.store(t.lastGpuTick,std::memory_order_relaxed);
     }
+    t.pendingGpu={};
     if(level!=before){
         ++t.budgetChanges;
         if(t.budgetChanges<=32||diagnostics)
@@ -481,7 +483,38 @@ void gpuBudgetFrame(Device* dev,unsigned budgetMs,bool profile,bool diagnostics)
             t.budgetMsSum=0;t.budgetSamples=0;
         }
     }
+    NorthlightPerformance::Frame sample;
+    sample.effectFamilyTiming=true;
+    if(nlvk::freshGpuMs(float(t.lastGpu.totalMs),t.lastGpuTick,GetTickCount64())>=0){
+        sample.effectsGpuMs=t.lastGpu.totalMs;
+        sample.effectsGpuByFamilyMs=t.lastGpu.byFamilyMs;
+    }
+    const auto ticks=t.pendingCpuTicks.exchange(0,std::memory_order_relaxed);
+    if(freq.QuadPart>0&&NorthlightPerformance::store().active())
+        sample.effectsCpuMs=double(ticks)*1000.0/double(freq.QuadPart);
+    return sample;
 }
+
+// Count elapsed CPU time on the recording/submitting threads. The app's driver
+// submit and capture diagnostics are outside these intervals.
+class EffectCpuScope {
+    std::atomic<std::int64_t>& ticks;
+    const bool enabled;
+    LARGE_INTEGER start{};
+public:
+    EffectCpuScope(Device* dev,bool effectWork=true)
+        :ticks(dev->host.timer.pendingCpuTicks),enabled(effectWork&&NorthlightPerformance::store().active()){resume();}
+    EffectCpuScope(const EffectCpuScope&)=delete;
+    ~EffectCpuScope(){pause();}
+    void resume(){if(enabled)QueryPerformanceCounter(&start);}
+    void pause(){
+        if(!start.QuadPart)return;
+        LARGE_INTEGER end;
+        QueryPerformanceCounter(&end);
+        ticks.fetch_add(end.QuadPart-start.QuadPart,std::memory_order_relaxed);
+        start={};
+    }
+};
 // Starts a world pass's passes: reads the slot's last results and resets its queries. Under hostLock.
 void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     auto& t=dev->host.timer;
@@ -494,11 +527,12 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
-int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name){
+int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){
     auto& t=dev->host.timer;
     if(!t.open||t.used[t.slot]>=HostTimer::Stages)return -1;
     const unsigned i=t.used[t.slot]++;
     t.names[t.slot][i]=name;
+    t.families[t.slot][i]=family;
     const uint32_t q=(t.slot*HostTimer::Stages+i)*2;
     dev->CmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,t.pool,q);
     return int(q);
@@ -509,7 +543,7 @@ void hostStageEnd(Device* dev,VkCommandBuffer cb,int q){
 // Times work the host does not draw itself (the mask replay).
 struct HostStage {
     Device* dev;VkCommandBuffer cb;int q;
-    HostStage(Device* d,VkCommandBuffer c,const char* name):dev(d),cb(c){std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name);}
+    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):dev(d),cb(c){std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
     ~HostStage(){hostStageEnd(dev,cb,q);}
 };
 
@@ -580,7 +614,7 @@ bool hostCreateImmutableR8(Device* dev,HostImmutableTexture& state,const uint8_t
     return hostCreateImmutable(dev,state,&pixels,1,w,h,depth,VK_FORMAT_R8_UNORM,1,repeat);
 }
 
-HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTexture& state,const char* stage,
+HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTexture& state,nlvk::Family family,const char* stage,
                                   const char* residentLine=nullptr){
     const HostTexture texture{state.image.view,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,state.wrap};
     {
@@ -596,7 +630,7 @@ HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTex
     // A discarded recording cannot make the volume resident. Any copies
     // already recorded use the same immutable bytes and stay valid.
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    HostStage timing(dev,cb,stage);
+    HostStage timing(dev,cb,stage,family);
     VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     image.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;image.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -619,7 +653,7 @@ HostTexture hostMoonCloudAtlas(Device* dev,VkCommandBuffer cb){
         constexpr unsigned size=NorthlightMoonClouds::Size;
         if(!atlas.tried&&!hostCreateImmutableR8(dev,atlas,NorthlightMoonClouds::atlas().data(),size,size,1,true))return {};
     }
-    return hostImmutableTexture(dev,cb,atlas,"sky cloud atlas upload");
+    return hostImmutableTexture(dev,cb,atlas,nlvk::Family::Sky,"sky cloud atlas upload");
 }
 
 HostTexture hostAtmosphereNoise(Device* dev,VkCommandBuffer cb,NorthlightFogClouds::Quantiles* distribution=nullptr){
@@ -653,7 +687,7 @@ HostTexture hostAtmosphereNoise(Device* dev,VkCommandBuffer cb,NorthlightFogClou
         if(!noise.texture.usable)return {};
         if(distribution)*distribution=noise.distribution;
     }
-    return hostImmutableTexture(dev,cb,noise.texture,"atmosphere noise upload","WORLDFOG noise volume resident");
+    return hostImmutableTexture(dev,cb,noise.texture,nlvk::Family::Fog,"atmosphere noise upload","WORLDFOG noise volume resident");
 }
 // ---- recording ----
 // The world depth moves to DEPTH_STENCIL_READ_ONLY for the passes that sample it, and back.
@@ -788,13 +822,13 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
 }
 
 // Records one pass. Outside a render pass; false (nothing recorded) when an object cannot be made.
-bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
+bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p,nlvk::Family family){
     HostDrawState draw;
     int q;
     {
         std::lock_guard<std::mutex> g(hostLock);
         if(!hostPrepareDraw(dev,f,p,draw))return false;
-        q=hostStageBegin(dev,cb,p.name);
+        q=hostStageBegin(dev,cb,p.name,family);
     }
     hostRecordDraw(dev,cb,f,p,draw);
     hostStageEnd(dev,cb,q);
@@ -895,7 +929,7 @@ bool hostStorageConfirmed(Device* dev,HostStorage& s){
 }
 
 // Records one dispatch. Outside a render pass; false (nothing recorded) when storage images, the pipeline or a set are unavailable.
-bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute& c){
+bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute& c,nlvk::Family family){
     VkPipeline pipeline=VK_NULL_HANDLE;VkDescriptorSet set=VK_NULL_HANDLE;
     int q=-1;bool signal=false;
     {
@@ -910,7 +944,7 @@ bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute&
         if(pipeline)set=hostComputeSet(dev,f,c.textures,c.image->target.view);
         if(!set)return false;
         signal=!hostStorageConfirmed(dev,*c.image);
-        q=hostStageBegin(dev,cb,c.name);
+        q=hostStageBegin(dev,cb,c.name,family);
     }
     HostPass rows;rows.rows=c.rows;rows.rowCount=c.rowCount;
     hostRecordRows(dev,cb,f,rows);
@@ -964,7 +998,7 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,cons
     HostPass p;
     p.name=passName;p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=scene;
     p.textures[0]={w.key.color,false,readLayout};
-    const bool ok=hostDraw(dev,cb,f,p);
+    const bool ok=hostDraw(dev,cb,f,p,nlvk::Family::Other);
     hostColorReadBarrier(dev,cb,w,readLayout,false);
     return ok?scene:nullptr;
 }

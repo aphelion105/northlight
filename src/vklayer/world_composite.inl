@@ -58,20 +58,20 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     const unsigned rooms=marks.levels&((1u<<receiver::RoomLevelCount)-1);
     const bool unlit=(marks.levels&ReceiverUnlit)!=0;
     if(marked)pass.stencil={true,0x70,0};   // (stencil & 0x70) == 0: unmarked pixels
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return false;
     if(!marked)return true;
     const uint32_t maskBits=uint32_t(receiver::roomStencilMask(rooms,unlit));
     bool ok=true;
     if(unlit){
         pass.name="world unlit composite";pass.code=nlvk::worldUnlitComposite().code;pass.bytes=nlvk::worldUnlitComposite().bytes;
         pass.stencil={true,maskBits,uint32_t(receiver::Bit)};
-        ok=hostDraw(dev,cb,frame,pass);
+        ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
     }
     const auto room=distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
     pass.name="world prelit composite";pass.code=room.code;pass.bytes=room.bytes;
     for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
         pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81]))};
-        ok=hostDraw(dev,cb,frame,pass);
+        ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
     }
     if(!dev->marks.passLogged.exchange(true))logf("RECEIVERMARK composite rooms=%x unlit=%d ok=%d",rooms,int(unlit),int(ok));
     return ok;

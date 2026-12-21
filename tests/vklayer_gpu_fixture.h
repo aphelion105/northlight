@@ -111,6 +111,11 @@ inline NorthlightForever::Frame gpuAtmosphere(const char* pose) {
         layer.p[1] = .01f;
     }
     if (std::strncmp(pose, "catalogue-fog", 13) == 0) layer.p[1] = 18.f;
+    // Dense below the camera and thinning above it, so fog depends on the screen row.
+    if (std::strcmp(pose, "spell-fog-height") == 0) {
+        layer.p[3] = 100.f;
+        layer.p[5] = 0.f;
+    }
     if (std::strcmp(pose, "static-sun-fog") == 0) {
         layer.p[1] = .65f;
         layer.flag[0] = 1.f;

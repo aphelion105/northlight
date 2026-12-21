@@ -59,7 +59,7 @@ const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& fr
     const int reflection=localReflectedLamp(lamps,state.position,0.f,gpuBudgetLevel.load(std::memory_order_relaxed));
     const float reflectionGain=0.f;
 
-    HostStage timing(dev,cb,"local lighting");   // one timing stage for every batch
+    HostStage timing(dev,cb,"local lighting",nlvk::Family::Lights);   // one timing stage for every batch
     HostPass pass;
     pass.target=local;pass.loadTarget=true;pass.rows=rows;pass.rowCount=166;
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
@@ -140,6 +140,6 @@ bool drawLocalLightingView(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
     pass.bytes=magnified?sizeof local_lighting_magnified_view_frag_spv:sizeof local_lighting_view_frag_spv;
     pass.textures[0]={local.view,true};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    return hostDraw(dev,cb,frame,pass);
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Lights);
 }
 #endif

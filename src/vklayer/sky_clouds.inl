@@ -43,8 +43,8 @@ bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
         }
         gathered=volume.weather.update(state.cloudWeather,state.map);
     }
-    const auto shape=hostImmutableTexture(dev,cb,volume.textures[0],"sky cloud shape upload");
-    const auto detail=hostImmutableTexture(dev,cb,volume.textures[1],"sky cloud detail upload");
+    const auto shape=hostImmutableTexture(dev,cb,volume.textures[0],nlvk::Family::Sky,"sky cloud shape upload");
+    const auto detail=hostImmutableTexture(dev,cb,volume.textures[1],nlvk::Family::Sky,"sky cloud detail upload");
     if(!shape.view||!detail.view)return false;
 
     constexpr float yardsToKm=.0009144f;
@@ -71,7 +71,7 @@ bool drawSkyCloudVolume(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     pass.rows=rows;pass.rowCount=169;pass.blend=hostBlendAlpha();
     pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2]=shape;pass.textures[3]={water.view};pass.textures[4]={effect.view};pass.textures[5]=detail;
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Sky))return false;
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("SKYCLOUDS volumetric active shape=64 detail=32 authored=%d weather=%s cover=%.4f",
         int(state.cloudBands.valid),NorthlightWeather::kindName(state.cloudWeather.kind),rows[161][0]);
@@ -138,5 +138,5 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
         pass.textures[5]=moonArt;
         if(skyLayers)pass.textures[6]={skyLayers->view,false};
     }
-    return hostDraw(dev,cb,frame,pass);
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Sky);
 }

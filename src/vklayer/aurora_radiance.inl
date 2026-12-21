@@ -331,7 +331,8 @@ bool auroraRadianceRecord(Device* dev,VkCommandBuffer cb,const OpenPass& pass,co
     constexpr uint32_t N=nlvk::aurora::AngularCapture::Size;
     auto& a=dev->aurora.angular;
     {
-        HostStage timing(dev,cb,"aurora angular");
+        // The angular pass also produces local radiance. Attribute the full pass to Sky.
+        HostStage timing(dev,cb,"aurora angular",nlvk::Family::Sky);
         VkClearValue clear{};
         clear.color={{0.f,0.f,0.f,0.f}};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};

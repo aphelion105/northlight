@@ -82,7 +82,8 @@ void uploadStockAppearance(Device* dev,VkCommandBuffer cb,HostFrame::AppearanceU
     constexpr auto cube=NorthlightTone::CubeSize;
     constexpr auto area=VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    const HostStage timing(dev,cb,"regional appearance LUT upload");
+    // Grade data serves regional sky colour and tone mapping. Attribute the upload to Sky.
+    const HostStage timing(dev,cb,"regional appearance LUT upload",nlvk::Family::Sky);
     VkImageView fallback=VK_NULL_HANDLE;
     for(unsigned i=0;i<upload.images.size();++i){
         if(weights[i]<=0.f)continue;
@@ -142,7 +143,7 @@ void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& 
     draw.name="regional appearance";draw.code=RegionalAppearance_frag_spv;draw.bytes=sizeof RegionalAppearance_frag_spv;
     draw.rows=rows;draw.rowCount=1;draw.textures[0]={scene->view};
     uploadStockAppearance(dev,cb,frame->appearance,look,draw,rows[0]);
-    if(!hostDraw(dev,cb,*frame,draw))return;
+    if(!hostDraw(dev,cb,*frame,draw,nlvk::Family::Sky))return;
     bool log=false;
     {
         std::lock_guard<std::mutex> guard(dev->appearance.lock);

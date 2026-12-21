@@ -112,9 +112,10 @@ def compile_shaders(tool, generated):
         (atmosphere[0], 'Noise', ['-DNORTHLIGHT_VKLAYER_NOISE=1']),
         (atmosphere[0], 'TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
     ]
+    early_curve = ['-DNORTHLIGHT_VKLAYER_EARLY_SPELL_FOG=1', f'-DNORTHLIGHT_SPELL_FOG_ROWS={spell_fog_rows()}']
     variants.extend(
         (atmosphere[0], prefix + suffix, ['-DSPELL_FOG_CURVE=1', *extra, *defines])
-        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', ['-DNORTHLIGHT_VKLAYER_EARLY_SPELL_FOG=1']))
+        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', early_curve))
         for suffix, defines in (
             ('', []),
             ('Terrain', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1']),
@@ -126,7 +127,7 @@ def compile_shaders(tool, generated):
     # later light/shadow maps.
     variants.extend(
         (regional_fog[0], prefix, ['-DSPELL_FOG_CURVE=1', *extra])
-        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', ['-DNORTHLIGHT_VKLAYER_EARLY_SPELL_FOG=1']))
+        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', early_curve))
     )
     with ThreadPoolExecutor(max_workers=min(32, (os.cpu_count() or 4) * 2)) as pool:
         _shader_pool, _shader_futures = pool, []
@@ -249,6 +250,15 @@ def compile_atmosphere_froxels(tool, generated):
     submit('AtmosphereFroxelResolve_frag', derived, 'frag', ['-I' + str(shaders)])
 
 
+def spell_fog_rows():
+    """Screen-row curves in a published spell-fog slot: SpellFogConsumerState::Rows."""
+    state = (Path(__file__).resolve().parent.parent / 'src/vklayer/spell_fog_consumer_state.h').read_text(encoding='utf-8')
+    match = re.search(r'\bRows=(\d+)', state)
+    if not match:
+        raise SystemExit('spell_fog_consumer_state.h: Rows constant not found')
+    return int(match.group(1))
+
+
 def compile_spell_fog(tool, generated, *, fixture=False):
     """Build the donor module the layer folds spell fog from (the Native SpellFog shader), or the GPU fixture."""
     patch = Path(__file__).resolve().parent / 'integrations/wowdecomp/northlight-x64.patch'
@@ -262,27 +272,30 @@ def compile_spell_fog(tool, generated, *, fixture=False):
     medium = 'vec4 medium = textureLod(nlSpellFog, vec2(log2(1.0 + z) / 12.0, 0.5), 0.0);'
     if shared.count(binding) != 1 or shared.count(medium) != 1:
         raise SystemExit('SpellFog.glsl: native medium binding changed')
-    # A recorded secondary can safely bind a host-cleared buffer before the
-    # owning primary publishes its FP16 image. Match the linear clamp sampler.
-    packed = '''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {
-    uvec2 texels[64];
-} nlSpellMedium;
-vec4 nlSpellTexel(int i) {
-    uvec2 texel = nlSpellMedium.texels[i];
+    # The published slot is Rows curves of the medium along the centre column, one per screen row, then a row whose first texel
+    # holds the viewport height (SpellFogConsumerState). A zeroed slot has height 0 and reads as no fog.
+    rows = spell_fog_rows()
+    packed = f'''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {{
+    uvec2 texels[64 * {rows + 1}];
+}} nlSpellMedium;
+vec4 nlSpellTexel(int index) {{
+    uvec2 texel = nlSpellMedium.texels[index];
     return vec4(unpackHalf2x16(texel.x), unpackHalf2x16(texel.y));
-}
-vec4 nlSpellCurve(float u) {
-    float pixel = clamp(u * 64.0 - 0.5, 0.0, 63.0);
+}}
+vec4 nlSpellRow(vec2 rowAndU) {{
+    float pixel = clamp(rowAndU.y * 64.0 - 0.5, 0.0, 63.0);
+    int base = int(rowAndU.x) * 64;
     int lo = int(floor(pixel));
-    return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
-}'''
-    # The curve is one ray's distance-only medium; the world fog also has height, rolling and cloud terms, so a web folded with
-    # it alone stays far clearer than terrain at the same depth. Scale the optical depth (transmission^gain) and the in-scatter
-    # with it. Layer-only: the Native shader the fixture and D3D9 share is untouched.
-    gain = ('vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);\n'
-            '    float nlT = 1.0 - clamp(medium.a, 0.0, 1.0);\n'
-            '    float nlT2 = pow(max(nlT, 1e-4), 2.0);\n'
-            '    medium = vec4(medium.rgb * (nlT < 0.99999 ? (1.0 - nlT2) / max(1.0 - nlT, 1e-5) : 1.0), 1.0 - nlT2);')
+    return mix(nlSpellTexel(base + lo), nlSpellTexel(base + min(lo + 1, 63)), fract(pixel));
+}}
+vec4 nlSpellCurve(float u) {{
+    float height = nlSpellTexel({rows * 64}).x;
+    if (!(height > 0.0)) return vec4(0.0);
+    float row = clamp(gl_FragCoord.y / height * {rows}.0 - 0.5, 0.0, {rows - 1}.0);
+    float lo = floor(row);
+    return mix(nlSpellRow(vec2(lo, u)), nlSpellRow(vec2(min(lo + 1.0, {rows - 1}.0), u)), row - lo);
+}}'''
+    gain = 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);'
     packed_kernel = shared.replace(binding, packed).replace(medium, gain)
     if not fixture:
         compile_spell_fog_donor(tool, generated, packed_kernel)

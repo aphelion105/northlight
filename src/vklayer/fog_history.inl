@@ -37,7 +37,7 @@ FogDistance fogDistanceHistory(Device* dev,VkCommandBuffer cb,HostFrame& f,const
         pass.name="fog world distance";pass.code=nlvk::worldDistance().code;pass.bytes=nlvk::worldDistance().bytes;
         pass.target=&history.distance[history.next];pass.rows=rows;pass.rowCount=std::size(rows);
         pass.textures[nlvk::worldlighting::distance::Depth]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        if(!hostDraw(dev,cb,f,pass))return {};
+        if(!hostDraw(dev,cb,f,pass,nlvk::Family::Fog))return {};
         history.distanceFrame[history.next]=frame;
         history.next=1-history.next;
         history.valid=false;   // a lighting frame after this one starts its own history over
@@ -108,7 +108,7 @@ const HostTarget* drawFogTemporal(Device* dev,VkCommandBuffer cb,HostFrame& f,Fo
     pass.textures[fogTemporal::FogBuffer]={volume.view};
     pass.textures[fogTemporal::FogHistory]={old.view,true};                                       // bilinear reprojection, clamp
     pass.textures[fogTemporal::DepthHistory]={(distance.previous?distance.previous:distance.current)->view};   // point
-    if(!hostDraw(dev,cb,f,pass)){history.valid=false;return nullptr;}
+    if(!hostDraw(dev,cb,f,pass,nlvk::Family::Fog)){history.valid=false;return nullptr;}
 
     history.next=1-history.next;history.valid=true;history.frame=frame;history.budget=budget;
     std::memcpy(history.view,state.view,sizeof history.view);

@@ -10,7 +10,7 @@ bool lightHistoryClear(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Hos
     pass.target=&target;pass.clearTarget=true;
     pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.blend.colorWriteMask=0;
-    return hostDraw(dev,cb,frame,pass);
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
 }
 
 // Makes the slots at the lighting buffer's size (a size change drops the history). False when they cannot be made.
@@ -127,7 +127,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         HostPass pass;
         pass.name="world distance";pass.code=nlvk::worldDistance().code;pass.bytes=nlvk::worldDistance().bytes;
         pass.target=&writeDistance;bind(pass);
-        if(!hostDraw(dev,cb,frame,pass))return history.valid=false;
+        if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return history.valid=false;
         HostPass removal;
         removal.name="removal smooth";removal.code=nlvk::removalSmooth().code;removal.bytes=nlvk::removalSmooth().bytes;
         removal.target=smooth;bind(removal);
@@ -137,7 +137,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         removal.textures[removalSmooth::NormalBuffer]={lighting.normals->view};
         removal.textures[removalSmooth::LightingBuffer]={lighting.raw->view};
         removal.textures[removalSmooth::CurrentDistance]={writeDistance.view};   // point, clamp
-        if(!hostDraw(dev,cb,frame,removal))return history.valid=false;
+        if(!hostDraw(dev,cb,frame,removal,nlvk::Family::Other))return history.valid=false;
     }
     HostPass pass;
     pass.name="temporal light";pass.code=nlvk::temporalLight().code;pass.bytes=nlvk::temporalLight().bytes;
@@ -154,7 +154,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     pass.textures[temporalLight::SmoothedLighting]={(smooth?smooth:lighting.raw)->view};
     pass.textures[temporalLight::DepthHistory]={oldDistance.view};                 // point
     pass.textures[temporalLight::LightHistory]={oldLight.view,true};               // bilinear reprojection, clamp
-    if(!hostDraw(dev,cb,frame,pass))return history.valid=false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return history.valid=false;
 
     // publish: the slot just written is the produced one.
     history.distanceFrame[pending]=dev->skyTextures.worldPasses.load(std::memory_order_relaxed);

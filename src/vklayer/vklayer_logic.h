@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 #include "../core/effect_registers.h"
+#include "../core/effect_gpu_costs.h"
 #include "../core/name_blend.h"
 #include "../core/foreground_blend.h"
 #include "../sky/stock_weather_art.h"
@@ -280,14 +281,9 @@ inline bool nameBlend(const Blend& n){
 
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
-enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
+using NorthlightPerformance::Family;
+using NorthlightPerformance::familyName;
 inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true};
-inline const char* familyName(Family f){
-    static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
-        "Directional shadows","Local lights","GI","Materials and surface weather","Screen weather","Tideglass",
-        "HDR and presentation","Settings, overlay and diagnostics"};
-    return names[unsigned(f)];
-}
 // The families whose evidence gate is open (NORTHLIGHT_VKLAYER_EVIDENCE): a struct so a bool never converts into a mask.
 struct Evidence{
     unsigned families=0;

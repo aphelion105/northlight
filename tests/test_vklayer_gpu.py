@@ -28,7 +28,7 @@ from vklayer_weather_texture_gpu import check_weather_textures  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
 from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
-from vklayer_fog_gpu import check_fog_gpu, check_spell_fog_gpu  # noqa: E402
+from vklayer_fog_gpu import check_fog_gpu, check_spell_fog_gpu, check_spell_fog_rows  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
 
 W, H = 320, 180
@@ -1124,6 +1124,7 @@ for idx, (pose, options, reason) in enumerate(_early_skip_cases):
     assert fallback == baseline and f'SPELLFOG early curve skipped: {reason}' in log, log[-2400:]
 
 check_spell_fog_gpu(out, shaders, fog_frame, W, H)
+check_spell_fog_rows(fog_frame, W, H)
 
 # Use the Native shader and parser with authored, distinct map and ADT grades.
 appearance_layer = out / 'regional-appearance' / 'northlight'

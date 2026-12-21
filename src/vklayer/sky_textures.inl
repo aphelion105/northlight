@@ -579,7 +579,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
     }
 
     {
-        HostStage timing(dev, cb, "sky layers");
+        HostStage timing(dev, cb, "sky layers",nlvk::Family::Sky);
         VkClearValue clear{};
         clear.color = {{0.f, 0.f, 0.f, 1.f}};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -623,7 +623,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
             p.textures[6] = {layers->view, false};
             p.blend = {VK_FALSE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD,
                        VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
-            if (hostDraw(dev, cb, f, p)) {
+            if (hostDraw(dev, cb, f, p,nlvk::Family::Sky)) {
                 res.foreverReplaced = true;
                 if (!dev->skyTextures.foreverDomeLogged.exchange(true))
                     logf("SKYDOME forever active map=%s", state.map);
@@ -669,7 +669,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         vp.rows = taps;
         vp.rowCount = 45;
         vp.textures[6] = {layers->view, true};
-        if (!hostDraw(dev, cb, f, vp)) continue;
+        if (!hostDraw(dev, cb, f, vp,nlvk::Family::Sky)) continue;
 
         dev->CmdResetEvent(cb, slot.done, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};

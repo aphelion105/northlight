@@ -88,6 +88,24 @@ def check_spell_fog_gpu(out, shaders, fog_frame, width, height):
     print('SpellFog layer: alpha, modulate and double modulate preserve alpha, depth and stock fallback')
 
 
+def check_spell_fog_rows(fog_frame, width, height):
+    """The folded draw is fogged along the ray of its own screen row, not along the camera's centre ray: in a medium that
+    thins above the camera, the same quad loses more light low on the screen than high on it."""
+    W, H = width, height
+    options = dict(fogterrain=0, fognoise=0)
+    stock, _ = fog_frame('spell-fog-height', spell_fog='consumer-layer', **options)
+    folded, log = fog_frame('spell-fog-height', spell_fog='consumer-layer-reuse', spell_fog_layer=True, **options)
+    assert 'SPELLFOG medium published' in log, log[-2400:]
+    x, high, low = W // 4, H * 5 // 12, H * 3 // 4
+
+    def lost(y):
+        return sum(a - b for a, b in zip(stock[y][x][:3], folded[y][x][:3]))
+
+    assert lost(low) > 0 and lost(high) > 0, (lost(low), lost(high))
+    assert lost(low) > lost(high) + 5, ('the fold ignored the screen row', lost(low), lost(high))
+    print('SpellFog layer: the fold follows the fog along its own screen row')
+
+
 def _count(a, b):
     return sum(p != q for row, control in zip(a, b) for p, q in zip(row, control))
 

@@ -49,7 +49,7 @@ std::optional<TideglassReceiverOwnership> drawTideglassReceiverOwnership(Device*
     pass.code=tideglass_receiver_plane_spv;pass.bytes=sizeof tideglass_receiver_plane_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[0]=surfaceInputs.textures[0];pass.textures[1]=surfaceInputs.textures[1];
-    if(!hostDraw(dev,cb,frame,pass))return {};
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return {};
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("TIDEGLASS receiver plane ready map=%s height=%.3f xy=%.3f,%.3f viewport=%.3f,%.3f %.0fx%.0f",
                                    state.map,plane->height,plane->x,plane->y,rows[0][0],rows[0][1],rows[0][2],rows[0][3]);
@@ -65,6 +65,6 @@ void inspectTideglassReceiverOwnership(Device* dev,VkCommandBuffer cb,HostFrame&
     view.code=tideglass_receiver_plane_view_frag_spv;view.bytes=sizeof tideglass_receiver_plane_view_frag_spv;
     view.textures[0]={ownership.mask->view};
     view.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(hostDraw(dev,cb,frame,view))logf("TIDEGLASS receiver plane fixture height=%.3f",ownership.plane.height);
+    if(hostDraw(dev,cb,frame,view,nlvk::Family::Tideglass))logf("TIDEGLASS receiver plane fixture height=%.3f",ownership.plane.height);
 }
 #endif
