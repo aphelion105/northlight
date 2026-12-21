@@ -19,7 +19,7 @@
         struct Built {std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> plan;std::shared_ptr<const PreparedCommit> prepared;
             std::shared_ptr<const NorthlightRegionalFog::Field> fog;std::vector<NorthlightGI::PointLight> lights;std::vector<NorthlightLocalLights::Light> rawLights;
             std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;
-            std::string map;V center;uint64_t id=0;DWORD ms=0;unsigned superseded=0;};
+            std::string map;V center;float radius=0;uint64_t id=0;DWORD ms=0;unsigned superseded=0;};
         std::unique_ptr<Built> builtGeometry;bool geometryWanted=false,builderExit=false;
         std::condition_variable buildWake;std::thread builder;
         // Joins before anything the builder uses is destroyed, also when this worker faults.
@@ -296,7 +296,7 @@
         unsigned solveRetries=0;
         for(;;)try{
         if(solveRetries&&NorthlightDiagnostics::enabled())logf("WORLD allocation retry worker=solve attempt=%u",solveRetries);
-        std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> scenePlan;std::shared_ptr<const PreparedCommit> scenePrepared;V sceneCenter;std::shared_ptr<const NorthlightRegionalFog::Field> sceneFog;std::string sceneMap;uint64_t sceneBuild=0;
+        std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> scenePlan;std::shared_ptr<const PreparedCommit> scenePrepared;V sceneCenter;float sceneRadius=0;std::shared_ptr<const NorthlightRegionalFog::Field> sceneFog;std::string sceneMap;uint64_t sceneBuild=0;
         std::shared_ptr<Snapshot> previousLighting;
         NorthlightGI::ProbeCache probeCache;
         NorthlightGI::CoarseProbeLayer coarseProbes;
@@ -360,7 +360,7 @@
                     if(sceneMap!=r.map||!bvh||geometry.hash!=menuGeometryHash){
                         auto next=std::make_shared<NorthlightGI::BVH>();std::string error;
                         if(geometry.scene&&!geometry.scene->triangles.empty()&&!next->build(std::move(*geometry.scene),error,quality.giFastBVH!=0))continue;
-                        bvh=std::move(next);menuGeometryHash=geometry.hash;sceneMap=r.map;sceneCenter=r.camera;
+                        bvh=std::move(next);menuGeometryHash=geometry.hash;sceneMap=r.map;sceneCenter=r.camera;sceneRadius=0;
                         scenePlan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();scenePrepared.reset();sceneFog.reset();rawSceneLights.clear();sceneLightIndex.reset();sceneLightAttachments.reset();
                         actors.reset();actorTexelKeys.clear();actorMemo={};solvedActorHash=0;dynamicProbes.reset(nullptr);
                     }
@@ -379,7 +379,7 @@
             if(!r.menu)menuActorMemo={};
             if(adopted){
                 bvh=std::move(adopted->bvh);scenePlan=std::move(adopted->plan);scenePrepared=std::move(adopted->prepared);sceneFog=std::move(adopted->fog);
-                sceneLights=std::move(adopted->lights);rawSceneLights=std::move(adopted->rawLights);sceneLightAttachments=std::move(adopted->lightAttachments);sceneMap=std::move(adopted->map);sceneCenter=adopted->center;
+                sceneLights=std::move(adopted->lights);rawSceneLights=std::move(adopted->rawLights);sceneLightAttachments=std::move(adopted->lightAttachments);sceneMap=std::move(adopted->map);sceneCenter=adopted->center;sceneRadius=adopted->radius;
                 sceneLightIndex.reset();
                 if(!rawSceneLights.empty())try{
                     sceneLightIndex=std::make_shared<const NorthlightEquipmentLights::StaticLightIndex>(NorthlightEquipmentLights::indexStaticLights(rawSceneLights));
@@ -429,7 +429,7 @@
                  if(published&&published->map==sceneMap)*geometry=*published;
                  else if(previousLighting&&previousLighting->map==sceneMap)*geometry=*previousLighting;
                  geometry->bvh=bvh;geometry->meshPlan=scenePlan;geometry->prepared=scenePrepared;geometry->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);
-                 geometry->map=sceneMap;geometry->center=sceneCenter;geometry->fogField=sceneFog;geometry->localLights=rawSceneLights;geometry->lightAttachments=sceneLightAttachments;
+                 geometry->map=sceneMap;geometry->center=sceneCenter;geometry->geometryRadius=sceneRadius;geometry->fogField=sceneFog;geometry->localLights=rawSceneLights;geometry->lightAttachments=sceneLightAttachments;
                  geometry->localLightIndex=sceneLightIndex;geometry->buildId=sceneBuild;
                  published=geometry;previousLighting.reset();
                  if(NorthlightDiagnostics::enabled())logf("WORLD geometry published buildId=%llu latestId=%llu buildMs=%lu cameraLag=%.2f retainedGI=%u refreshDistance=32 coverageDistance=96 concurrentSolves=%u stallMs=%lu",
@@ -450,7 +450,7 @@
                  pending=NorthlightWorldStreaming::needsGeometry(sceneMap,sceneCenter,request.map,request.geometryCenter);continue;
              }
              if(request.id!=r.id){workerGiEvent("retargeted",r,request.id);++retargeted;r=request;pending=false;}
-             result->map=sceneMap;result->center=sceneCenter;result->requestId=r.id;result->requestedAt=r.queuedAt;
+             result->map=sceneMap;result->center=sceneCenter;result->geometryRadius=sceneRadius;result->requestId=r.id;result->requestedAt=r.queuedAt;
              result->buildId=sceneBuild;
             }
             // END GEOMETRY HANDOFF
@@ -553,9 +553,21 @@
                 if(prior)next.atlasDelta.compare(*prior,next);
                 else next.atlasDelta={};
             };
+            const float coarseRadius=result->geometryRadius>0?result->geometryRadius:NorthlightQuality::giGeometryRadius(quality);
             auto publishProgress=[&](){
                 if(fixedGi||!publicationCadence.due(GetTickCount(),result->processedProbes))return;
                 {std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;}
+                // Continuous actor or camera requests can preempt every full
+                // solve. Reserve a small slice for the static cascade at the
+                // existing publication cadence. Never export stale actor work.
+                if(result->processedProbes>=64){
+                    coarseProbes.run(r.probeCenter,sceneCenter,coarseRadius,*bvh,preparedLight,quality.giRays,
+                        lightingGeneration,r.map,[&](){
+                            std::lock_guard<std::mutex> lock(mutex);
+                            return stopping||builtGeometry!=nullptr||!compatiblePublication();
+                        },[&](auto atlas){result->coarseAtlas=std::move(atlas);},
+                        [](){return GetTickCount();},32);
+                }
                 // Every export owns its storage. Neither subsequent solves nor
                 // cancellation can modify an atlas already seen by rendering.
                 auto progress=std::make_shared<Snapshot>(*result);
@@ -631,7 +643,7 @@
              if(!compatibleTransport())publishObsolete=true;
              else if(!fixedGi){commitResult();publicationCadence.published(GetTickCount());}}
             if(publishObsolete){noteSuperseded();result->atlas.clear();publishProgress();}
-            else coarseProbes.run(r.probeCenter,sceneCenter,NorthlightQuality::giGeometryRadius(quality),*bvh,preparedLight,
+            else coarseProbes.run(r.probeCenter,sceneCenter,coarseRadius,*bvh,preparedLight,
                 quality.giRays,lightingGeneration,r.map,
                 [&](){std::lock_guard<std::mutex> lock(mutex);return stopping||request.id!=r.id||(!fixedGi&&builtGeometry!=nullptr);},
                 [&](auto atlas){

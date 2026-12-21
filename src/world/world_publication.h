@@ -28,6 +28,7 @@ protected:
         std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> localLightIndex;
         std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;
         V origin, center;
+        float geometryRadius=0; // Actual local BVH crop, also used for device reset.
         std::string map, message;
         uint64_t serial=0,buildId=0;
         std::shared_ptr<const NorthlightRegionalFog::Field> fogField;

@@ -81,7 +81,8 @@
                 int tx=int(std::floor((17066.6666667-center.y)/533.3333333));
                 int ty=int(std::floor((17066.6666667-center.x)/533.3333333));
                 const int giChunkRadius=int((NorthlightQuality::giChunkSide(quality)-1)/2);
-                const float giGeometryRadius=NorthlightQuality::giGeometryRadius(quality);
+                const float requestedRadius=NorthlightQuality::giGeometryRadius(quality);
+                float giGeometryRadius=restore&&restore->geometryRadius>0?restore->geometryRadius:requestedRadius;
                 std::vector<std::string> tiles;
                 for(int y=ty-giChunkRadius;y<=ty+giChunkRadius;++y)for(int x=tx-giChunkRadius;x<=tx+giChunkRadius;++x){
                     char name[MAX_PATH*3];std::snprintf(name,sizeof name,"%sworld-cache/%s/%d_%d.fg3",root.c_str(),r.map.c_str(),x,y);
@@ -100,7 +101,16 @@
                 const auto sourceBefore=sceneSources.stats();const auto preparationBefore=meshPreparation.stats();
                 std::shared_ptr<const NorthlightGI::BVH> texelReuse;
                 {std::lock_guard<std::mutex> lock(mutex);if(published&&published->map==r.map)texelReuse=published->bvh;}
-                auto buildLocal=[&]{return !tiles.empty()&&(coldRecovery?pressureGeometry:localGeometry).build(tiles,root+"world-cache/models",r.map,center-V(giGeometryRadius,giGeometryRadius,320),center+V(giGeometryRadius,giGeometryRadius,320),*replacement,error,localAdmission,quality.giFastBVH!=0,coldRecovery?NorthlightGI::SceneSourceProvider{}:sceneSource,coldRecovery?NorthlightGI::SceneSourceRevision{}:sceneRevision,chunkedLocal,texelReuse.get());};
+                auto buildLocal=[&]{
+                    const bool boundedCold=boundedSceneEntry&&coldRecovery;
+                    const auto available=boundedCold?workerMemory(geometryBudget()).available:entryAvailable;
+                    giGeometryRadius=NorthlightGeometryMemory::localBuildRadius(requestedRadius,boundedCold,available,
+                        nativeColdBuild?NorthlightGeometryMemory::NativeColdReserve:NorthlightGeometryMemory::ProcessReserve,
+                        coldLift.active(GetTickCount()));
+                    if(giGeometryRadius<requestedRadius&&NorthlightDiagnostics::enabled())
+                        logf("WORLD compact geometry buildId=%llu availableMiB=%llu radius=%.0f requested=%.0f",
+                             (unsigned long long)r.id,(unsigned long long)(available>>20),giGeometryRadius,requestedRadius);
+                    return !tiles.empty()&&(coldRecovery?pressureGeometry:localGeometry).build(tiles,root+"world-cache/models",r.map,center-V(giGeometryRadius,giGeometryRadius,320),center+V(giGeometryRadius,giGeometryRadius,320),*replacement,error,localAdmission,quality.giFastBVH!=0,coldRecovery?NorthlightGI::SceneSourceProvider{}:sceneSource,coldRecovery?NorthlightGI::SceneSourceRevision{}:sceneRevision,chunkedLocal,texelReuse.get());};
                 bool localBuilt=restore||buildLocal();
                 auto noteLocalAllocationFailure=[&]{if(!localBuilt&&!localDeferred&&(error.find("Geometry allocation deferred")!=std::string::npos||error.find("Cannot allocate")!=std::string::npos)){const auto budget=geometryBudget();localSample=workerMemory(budget);localRequired=budget.available;localLargest=budget.largest;localDeferred=true;}};
                 noteLocalAllocationFailure();
@@ -373,7 +383,7 @@
                 std::shared_ptr<const PreparedCommit> prepared;
                 if(PreparedCommitData){try {auto next=std::make_shared<PreparedCommit>();next->plan=plan.get();next->owners=StaticShadow::makeOwners(ownerPlacements(*plan));
                     next->fixed=std::make_shared<const FixedChunks>(plan->fixedTerrainChunks);prepared=std::move(next);}catch(...){prepared.reset();}}
-                built->plan=plan;built->prepared=std::move(prepared);built->bvh=replacement;built->map=r.map;built->center=center;
+                built->plan=plan;built->prepared=std::move(prepared);built->bvh=replacement;built->map=r.map;built->center=center;built->radius=giGeometryRadius;
                 float eye[]={center.x,center.y,center.z};
                 built->lightAttachments=lightAttachmentCache.load(r.map);
                 if(lightCache.loadLights(r.map,eye,520,built->rawLights))for(auto& light:built->rawLights)if(!(light.flags&NorthlightLocalLights::RequiresNative))

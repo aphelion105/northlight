@@ -109,6 +109,10 @@ int main(){
  const unsigned W=NorthlightGI::probeLayout().count(); /* 2744 at the default layout */
  reset();Fixture cold;onTick=[&]{cold.observe();};cold.run();assert(!cold.pending&&cold.published&&!cold.published->partial&&cold.published->processedProbes==W&&cold.completedBaseId==1);assert(cold.observed.front().value->partial&&cold.observed.front().value->processedProbes==8&&cold.observed.front().at==8);const unsigned interval=NorthlightGI::ProbePublicationCadence::IntervalMs;assert(cold.observed.size()>5&&cold.observed.size()<=W/interval+3);
  DWORD lastTick=0;for(const auto& o:cold.observed)if(o.value->partial){if(lastTick)assert(o.at-lastTick>=interval);lastTick=o.at;assert(o.value->lightingGeneration==1);}cold.immutable();
+ // Far lighting must make progress before the first full near window completes.
+ bool earlyCoarse=false;
+ for(const auto& o:cold.observed)if(o.value->partial&&o.value->processedProbes<W&&o.value->coarseAtlas&&occupied(*o.value->coarseAtlas)>0)earlyCoarse=true;
+ assert(earlyCoarse);
  assert(cold.published->lightAttachments==cold.sceneLightAttachments);
  assert(cold.published->localLightIndex==cold.sceneLightIndex);
  unsigned patches=0;

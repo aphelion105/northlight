@@ -154,9 +154,14 @@ the EXE on disk is never rewritten and no MPQ is needed.
 
 QUALITY SETTINGS (northlight-quality.ini)
 northlight-quality.ini in the game folder chooses the quality: Preset=Quality (the
-default, full quality), Balanced or Performance. On a weaker processor, Balanced
-or Performance raises the FPS by lightening mainly shadows and lamps.
-The file is read when the game starts; restart WoW after a change.
+default, full quality), Balanced or Performance. Restart WoW after file edits.
+Quality uses ASSAO, displacement where supported and 76-yard GI. Balanced
+uses HBAO+, parallax occlusion mapping (POM) and 52-yard GI. Performance
+uses SSAO and 36-yard GI with material relief and weather lens effects off.
+On surfaces without displacement support, Quality can fall back to POM.
+Choosing a preset in the menu also changes supported water reflections.
+It keeps your sky style, display and engine settings. Changing just the
+Preset line in this file keeps explicit overrides and water settings.
 The installer adds the file if it does not exist yet. For Quality, an update
 enables newly introduced effect bundles once, including their required settings.
 Other overrides stay intact; later edits to migrated effects are preserved.
@@ -167,10 +172,10 @@ Individual settings (Quality / Balanced / Performance):
   CelestialEffects         1 / 1 / 1    Independent sun, moon, glare and sky replacement; off preserves native sky.
   SkyClouds               0 / 0 / 0     Show procedural sky clouds. Cloud shadows stay active when off.
   SkyCloudCoverage      32 / 32 / 32    Sky cloud cover (0..100). Clouds attenuate direct sunlight and moonlight.
-  Godrays                  1 / 1 / 1    Directional scattering in WorldFog; off keeps the fog medium and ambient light.
+  Godrays                  1 / 1 / 0    Directional scattering in WorldFog; off keeps the fog medium and ambient light.
   CelestialStyle            0 / 0 / 0    Sun & moon placement: 0/Default or 1/Forever; live in Sun & moon.
-  TreeCanopy                1 / 1 / 1    Angle-dependent tree leaf lighting with the Forever sky style. Live in Sun & moon.
-  TreeCrown                 1 / 1 / 1    Broad sunlight and moonlight transmitted through tree crowns with the Forever sky style. Live in Sun & moon.
+  TreeCanopy                1 / 1 / 0    Angle-dependent tree leaf lighting with the Forever sky style. Live in Sun & moon.
+  TreeCrown                 1 / 0 / 0    Broad sunlight and moonlight transmitted through tree crowns with the Forever sky style. Live in Sun & moon.
   Effects              1 / 1 / 1      all scene effects, capture and world/GI workers; 0 uses the F10 bypass while preserving individual settings, HDR output and the menu
   WorldShadows         1 / 1 / 1      all Northlight world/character shadows; F9 remains independent
   WorldFog             1 / 1 / 1      Northlight atmospheric/regional fog, banks and haze; preserves native fog and the independent F7 switch
@@ -184,9 +189,9 @@ Individual settings (Quality / Balanced / Performance):
   MinSkinnedTriangles   0/0/180        minimum triangles per animated section (0 keeps small parts eligible)
   FarShadowInterval     4 / 5 / 6      distant shadows (beyond ~48 m) are drawn every Nth frame (1..16)
   NearShadowInterval    1 / 2 / 2      near environment shadows every Nth frame; moving casters stay current (1..16)
-  LocalLightLimit       64 / 64 / 64   total lamps lighting at the same time (0..128; 0 disables local lights; lamps in view first; shadowed lamps are a subset; the GPU budget never lowers it)
+  LocalLightLimit       64 / 40 / 24   total lamps lighting at the same time (0..128; 0 disables local lights; lamps in view first; shadowed lamps are a subset; the GPU budget never lowers it)
   PointShadows          1 / 1 / 1      shadows from selected compact local sources, including supported street lamps, torches and braziers; enabled day and night with source visibility and sunlight fading
-  PointShadowRefreshMs  0 / 33 / 33    lamp shadow update interval
+  PointShadowRefreshMs  0 / 33 / 66    lamp shadow update interval
   ShadowRefreshCpuMs    3 / 3 / 2      shared CPU time target in ms for directional and lamp shadow updates. A stationary lamp can retain its complete cube for one extra update. 0 disables the target.
   PointShadowFacesPerFrame 6 / 6 / 6   lamp shadow directions updated per frame (1..6; 6 = all at once; lower = smaller spikes, a brief seam at the edge)
   PointShadowAdaptiveRefresh 0 / 0 / 0  alternate whole-cube updates for small stationary lamps; shadows from moving casters can briefly lag (0..1)
@@ -205,7 +210,7 @@ Individual settings (Quality / Balanced / Performance):
   GIStrength            120 / 120 / 120   indirect light influence (0..240; 120 = full ambient replacement)
   GIPrelitMix            100 / 100 / 100   GI blend with authored building illumination (0..100 percent), live
   GIPreserveRigidRoomLight  1 / 1 / 1    preserve authored room light on rigid props (0 = allow probe attenuation according to GIPrelitMix), live
-  GIDistance            76 / 52 / 52   reach of the indirect light from the camera in yards (36..156, rounded down in 8-yard steps; 156 uses 4x as many horizontal probes as 76; above 52 the background computation is about 1.3x (60), 1.65x (68), 2x (76) and 2.5x (84), a new area fills more slowly and slightly more memory is used; small FPS impact, because the larger light texture is updated while moving)
+  GIDistance            76 / 52 / 36   reach of the indirect light from the camera in yards (36..156, rounded down in 8-yard steps; 156 uses 4x as many horizontal probes as 76; above 52 the background computation is about 1.3x (60), 1.65x (68), 2x (76) and 2.5x (84), a new area fills more slowly and slightly more memory is used; small FPS impact, because the larger light texture is updated while moving)
   GIChunkRadius         1 / 1 / 1      geometry tile rings for GI: 1 = 3 x 3 (9), 2 = 5 x 5 (25), 3 = 7 x 7 (49); larger values need more background CPU and memory (1..3, restart)
   GIProbeAhead          0 / 0 / 0      moves the indirect light area forward from the camera towards your own character, in yards (0..48; 0 = around the camera; the camera is about 15–27 yards behind the character; values near the camera distance, about 15–25 (20 recommended), bring light further ahead of the character and reduce background computation when the camera turns; large values (40+) increase it; turning the camera can move the area)
   HorizonHaze           50 / 50 / 50   horizon haze: distant terrain and the lowest band of the sky in the game's own fog colour, in percent (0..100; 0 = off, the image as in 0.3.153; the fog toggle Ctrl+Shift+F7 also turns off the haze; small FPS impact)
@@ -223,25 +228,25 @@ Individual settings (Quality / Balanced / Performance):
   CommandStream         1 / 1 / 1      the game records its graphics calls and a second thread runs the renderer (0 = everything on the game's thread as before 0.3.192, for comparisons; read at game start)
   Weather               1 / 1 / 1      Northlight's haze, fog, light shafts, sun and moon, shadows, sky light and lamps follow the game's own rain and snow (read from its memory; the art layer's weather textures are the fallback); the game's rain streaks are drawn alpha-blended (crisp, their own colour) and its mist puffs (black balls in night and storm rain) are left out while it rains (0 = nothing reacts, the game's own rain; the fallback needs the art layer)
   RainFog               1 / 1 / 1      how strongly rain and snow thicken the fog and haze and dim shafts, sun and moon (0..2; 0 = no change, 2 = twice as strong; snow acts at 60 percent)
-  RainLens              1 / 1 / 1      moving refractive camera droplets and trails during outdoor rain (requires Weather; skipped indoors)
+  RainLens              1 / 1 / 0      moving refractive camera droplets and trails during outdoor rain (requires Weather; skipped indoors)
   RainLensStrength      60 / 60 / 60   camera rain strength in percent (0..100)
-  SnowLens              1 / 1 / 1      soft camera ice flakes adhere and melt during outdoor snow (requires Weather; skipped indoors)
+  SnowLens              1 / 1 / 0      soft camera ice flakes adhere and melt during outdoor snow (requires Weather; skipped indoors)
   SnowLensStrength      60 / 60 / 60   camera snow strength in percent (0..100)
   RainDropSize           100 / 100 / 100 Legacy lab/capture particle size; native game rain is unchanged. (25..300)
   SnowFlakeSize          100 / 100 / 100 Legacy lab/capture particle size; native game snow is unchanged. (25..300)
   RainLensSize           100 / 100 / 100 Camera raindrop size, in percent (100 = standard). (25..300)
   SnowLensSize           100 / 100 / 100 Camera snowflake size, in percent (100 = standard). (25..300)
-  RainRivulets           1 / 1 / 1       Curved camera rain trails (0 = off, 1 = on). (0..1)
-  SnowFrost              1 / 1 / 1       Camera frost vignette during snowfall (0 = off, 1 = on). (0..1)
+  RainRivulets           1 / 1 / 0       Curved camera rain trails (0 = off, 1 = on). (0..1)
+  SnowFrost              1 / 1 / 0       Camera frost vignette during snowfall (0 = off, 1 = on). (0..1)
   SnowFrostStrength      70 / 70 / 70    Camera frost strength, in percent. (0..100)
-  SandLens               1 / 1 / 1       Camera grains and deposits during sandstorms (0 = off, 1 = on). (0..1)
+  SandLens               1 / 1 / 0       Camera grains and deposits during sandstorms (0 = off, 1 = on). (0..1)
   SandLensStrength       60 / 60 / 60    Camera sand strength, in percent. (0..100)
   SandLensSize           100 / 100 / 100 Camera sand grain size, in percent (100 = standard). (25..300)
   WeatherWindDirection   360 / 360 / 360  Native precipitation heading (360) or world degrees (0..359).
   WeatherWindStrength    100 / 100 / 100 Weather wind strength, in percent (100 = standard). (0..300)
-  WeatherCameraMotion    1 / 1 / 1       Weather particles react to camera motion (0 = off, 1 = on). (0..1)
+  WeatherCameraMotion    1 / 1 / 0       Weather particles react to camera motion (0 = off, 1 = on). (0..1)
   FogClouds             1 / 1 / 0      low fog banks that drift with the wind, thicker and faster in rain, few and faint in clear weather and then only in forest and grass zones (0 = none; its own half-resolution pass; Ctrl+Shift+F7 and F10 turn them off with the rest)
-  FogCloudDensity       100 / 100 / 100 how much of the ground the fog clouds cover, in percent (0..200; 0 = none, 200 = twice as much)
+  FogCloudDensity       100 / 75 / 50 how much of the ground the fog clouds cover, in percent (0..200; 0 = none, 200 = twice as much)
   GpuBudgetMs           4 / 3 / 2      graphics card time per frame for Northlight's own effects, in ms (0..20; 0 = off, always the full picture); while the measured time stays over it, fewer fog cloud steps in two stages, then fewer fog steps (never fewer lamps); the full picture comes back when the time is well under it, or the graphics card is not what limits the frame rate, for a few seconds
   ActorShadowCpuMs      3 / 3 / 2      processor time per frame for Northlight's effects on the renderer thread, in ms (0..20; 0 = off, always ActorShadowRadius); while the measured time stays over it and Northlight's render thread is what limits the frame rate (the game waits for it or it skips frames to catch up, and the graphics card is not the limit), the character shadow radius shrinks in three steps (30, 20, 12 yards, at most ActorShadowRadius); the set radius comes back when the time is well under it, or the renderer thread is not the limit, for a few seconds
   StreamFramesAhead     2 / 2 / 2      with CommandStream=1, how many frames the game may record before the renderer thread has drawn them (1..3; 1 = as in 0.3.199; more smooths out spikes, the picture can lag by that many frames and the stream may use up to 16 MiB more memory; read at game start)
@@ -265,40 +270,40 @@ Individual settings (Quality / Balanced / Performance):
   ShadowSoftness        50 / 50 / 50   directional/character PCSS penumbra scale; 0 = contact filter; far filtering has a fixed budget (0..200, live)
   ShadowContactRadius   100 / 100 / 100  minimum directional filter radius in 0.01 texel; smaller preserves thin foliage, larger suppresses shimmer (50..250, live)
   SpellLayer            1 / 1 / 1      1 = particles, ribbons and beams (also the fixed-function ones), translucent spell models and projected ground effects are held back and drawn right after the world effects (own colour, fog and soft edges, hidden by objects in front), so fog, haze, shadow and contact shading no longer tint them; a frame with a copy of the picture, a clear, or an unfollowable buffer write draws them the old way, and every such frame is followed by 30 frames without holding back; water, water ripples, rain, floating names drawn after a held-back effect, and a write to a texture a held-back effect samples (up to 8 per frame) only split the frame (the effects before them are drawn the old way, right before them); game glow (ffxGlow 1) is let through: its copy of the picture and its full-screen glow pass no longer end the holding, and the held-back effects, drawn after the glow, get no game glow (they keep their own colour over the desaturated world, as a ghost would); CPU cost on the thread that executes the device (the replay thread with the command stream on): roughly 0.5 us to record and 0.8 us to replay per held-back effect draw, about 3 ms per frame with ~2300 held-back draws in a very large crowd, about 0.1 ms in normal play; GPU cost against the original in-place draws not measured; 0 = off, exactly the old path (0..1; read once at start)
-  SpellFog              1 / 1 / 1      the held-back effects get Northlight's fog (haze, rain, ground fog, fog clouds along the view direction) by folding it into the effect's own fog constants when it is recorded, with no extra pass (approximate: the camera's heading stands for the whole effect (rays to effect height above the ground), 128 units at most, no horizon haze, the in-scatter colour is the sky ambient, a quarter-second smoothing; only effects whose vertex shader is proven to use the game's fog ramp; ribbons and beams are not fogged by it); 0 = the recorded game values (0..1; needs SpellLayer=1; read once at start)
+  SpellFog              1 / 1 / 0      the held-back effects get Northlight's fog (haze, rain, ground fog, fog clouds along the view direction) by folding it into the effect's own fog constants when it is recorded, with no extra pass (approximate: the camera's heading stands for the whole effect (rays to effect height above the ground), 128 units at most, no horizon haze, the in-scatter colour is the sky ambient, a quarter-second smoothing; only effects whose vertex shader is proven to use the game's fog ramp; ribbons and beams are not fogged by it); 0 = the recorded game values (0..1; needs SpellLayer=1; read once at start)
   NameMask              1 / 1 / 1      1 = floating unit names and other world text keep the colour the game drew them in (not darkened, lit or hazed by the scene effects; a solid object in front still covers them; with a font mod that replaces the UI shaders, from when the effects start); 0 = as before 0.3.212 (0..1; read once at start)
   NameMaskDebug         0 / 0 / 0      1 = the pixels NameMask protects are painted 50 percent magenta over the finished frame (a diagnostic view); 0 = off (0..1)
-  AOMethod 0 / 0 / 0   See the quality INI for the allowed range.
-  AOQuality 0 / 0 / 0   High=0, Medium=1, Low=2. High preserves the current image; Medium/Low reduce HDAO/HBAO+/GTAO samples and can add noise or shimmer. SSAO is unchanged. Apply in Lighting & AO.
+  AOMethod 4 / 2 / 0   See the quality INI for the allowed range.
+  AOQuality 0 / 1 / 2   High=0, Medium=1, Low=2. High preserves the current image; Medium/Low reduce HDAO/HBAO+/GTAO samples and can add noise or shimmer. SSAO is unchanged. Apply in Lighting & AO.
   AOStrength 100 / 100 / 100   See the quality INI for the allowed range.
   AORadius 200 / 200 / 200   See the quality INI for the allowed range.
-  PointShadowLimit 64 / 64 / 64   Allowed 1..128.
-  PointShadowDistance 48 / 48 / 48   local light shadow distance from the camera in yards (8..192), measured to the edge of the light's influence; applies on Save; Shadow light sources still caps the count
-  AutoBump 1 / 0 / 0   See the quality INI for the allowed range.
+  PointShadowLimit 64 / 40 / 16   Allowed 1..128.
+  PointShadowDistance 48 / 36 / 24   local light shadow distance from the camera in yards (8..192), measured to the edge of the light's influence; applies on Save; Shadow light sources still caps the count
+  AutoBump 1 / 1 / 0   See the quality INI for the allowed range.
   AutoBumpStrength 75 / 60 / 40   See the quality INI for the allowed range.
   AutoBumpDistance 48 / 36 / 24   See the quality INI for the allowed range.
-  AutoBumpTerrain 2 / 1 / 1   See the quality INI for the allowed range.
-  AutoBumpWalls 2 / 1 / 1   See the quality INI for the allowed range.
-  AutoBumpGrass 1 / 1 / 1   See the quality INI for the allowed range.
+  AutoBumpTerrain 3 / 2 / 0   See the quality INI for the allowed range.
+  AutoBumpWalls 3 / 2 / 0   See the quality INI for the allowed range.
+  AutoBumpGrass 3 / 2 / 0   See the quality INI for the allowed range.
   AutoParallaxDepth 100 / 75 / 50   See the quality INI for the allowed range.
   AutoParallaxDistance 16 / 12 / 8   See the quality INI for the allowed range.
   AutoParallaxSteps 16 / 12 / 8   See the quality INI for the allowed range.
   AutoDisplacementStrength 100 / 75 / 50   See the quality INI for the allowed range.
   AutoDisplacementDistance 12 / 8 / 6   See the quality INI for the allowed range.
   AutoDisplacementDetail 4 / 3 / 2   See the quality INI for the allowed range.
-  AutoBumpModels 1 / 1 / 1   See the quality INI for the allowed range.
+  AutoBumpModels 3 / 2 / 0   See the quality INI for the allowed range.
   AutoBumpModelMinPixels 0 / 0 / 0   Screen-size cutoff for distant skinned material detail, relative to 1080p. 0 disables the cutoff.
   AutoModelDisplacementStrength 25 / 15 / 10   See the quality INI for the allowed range.
   AutoModelDisplacementDistance 8 / 6 / 4   See the quality INI for the allowed range.
   AutoModelDisplacementDetail 2 / 2 / 1   See the quality INI for the allowed range.
   AutoHeightPolarity 0 / 0 / 0   See the quality INI for the allowed range.
-  AutoHeightDetails 75 / 75 / 75   See the quality INI for the allowed range.
+  AutoHeightDetails 75 / 60 / 45   See the quality INI for the allowed range.
   AutoHeightBalance 50 / 50 / 50   See the quality INI for the allowed range.
   AutoNormalFilter 1 / 1 / 1   Generated normals for terrain, walls, grass and models. 0 = legacy, 1 = filtered.
   AutoParallaxShadows 1 / 0 / 0   See the quality INI for the allowed range.
   AutoParallaxShadowStrength 70 / 60 / 50   See the quality INI for the allowed range.
   AutoParallaxShadowSteps 8 / 6 / 4   See the quality INI for the allowed range.
-  AutoCavity 1 / 0 / 0   See the quality INI for the allowed range.
+  AutoCavity 1 / 1 / 0   See the quality INI for the allowed range.
   AutoCavityStrength 35 / 30 / 25   See the quality INI for the allowed range.
   AutoMaterialOcclusionDistance 8 / 6 / 4   Shared near range for cavity and POM self-shadowing (2..16 yards).
 NearShadowInterval retains only the near environment depth between updates.

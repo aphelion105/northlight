@@ -47,6 +47,9 @@ last = 'QueryPerformanceCounter(&workEnd);'
 end = renderer.index(last, start) + len(last)
 wiring = renderer[start:end]
 setter = method(world, 'void setMemoryPressure(')
+# Exercise the real terrain cap expression with an already drawable scene.
+recovery = method(world, 'void updateRecoveryCacheLimits(')
+terrain_limits = recovery[recovery.index('const uint64_t terrainLimit='):recovery.rindex('}')]
 
 body = r'''
 #include "memory_guard.h"
@@ -68,12 +71,14 @@ namespace NorthlightStream {std::atomic<bool> memoryPressure{false};}
 struct CacheLimit {
     std::uint64_t bytes;
     void setSnapshotCacheLimit(std::uint64_t n){assert(frameCleared);bytes=n;}
+    std::uint64_t persistentByteLimit()const{return bytes;}
     void setPersistentByteLimit(std::uint64_t n){assert(frameCleared);bytes=n;}
     void setLimit(std::uint64_t n){assert(frameCleared);bytes=n;}
 };
 struct WorldRenderer {
     struct MemoryTrim {};
-    bool memoryPressure=false,nearReserve=true;unsigned updates=0;
+    bool memoryPressure=false,memoryTerrainHalved=false,nearReserve=true;unsigned updates=0;
+    void updateRecoveryCacheLimits(){const bool on=false;@TERRAIN_LIMITS@}
     unsigned trims=0;
     CacheLimit replaySnapshots{NorthlightDrawSnapshot::Frame::SnapshotCacheLimit};
     CacheLimit terrainBoundsCache{32*MiB},replayGpuCache{64*MiB};
@@ -96,8 +101,10 @@ struct Controller {
     Controller(){NorthlightReplayCopies::pressure=false;NorthlightStream::memoryPressure=false;}
     void clearFrame(){frameCleared=true;}
     void trimMemory(int,const WorldRenderer::MemoryTrim&,double,NorthlightStreaming::CpuRetirementBatch*){assert(frameCleared);assert(worldState.trims==trims+1);++trims;}
+    std::uint32_t currentTick=0;
+    std::uint32_t GetTickCount()const{return currentTick;}
     Decision sample(std::uint64_t available,std::uint64_t largest,std::uint32_t tick,std::uint64_t demand=0){
-        frameCleared=false;
+        currentTick=tick;frameCleared=false;
         const auto decision=memoryGuard.update(available,largest,tick,demand);
         const bool memoryTrim=decision.trim;int memoryCaps=-1,memoryWorld=-1;const int memorySample=0;
         @ASSIGNMENTS@
@@ -175,7 +182,7 @@ int main(){
     assert(quiet.worldState.terrainBoundsCache.bytes==32*MiB);
     std::puts("PASS production wiring: demand 32 MiB and one trim; in-episode true-low 16 MiB; unchanged world savings, recovery hysteresis, allocation floors and cooldown");
 }
-'''.replace('@SETTER@', setter).replace('@ASSIGNMENTS@', assignments).replace('@WIRING@', wiring)
+'''.replace('@TERRAIN_LIMITS@', terrain_limits).replace('@SETTER@', setter).replace('@ASSIGNMENTS@', assignments).replace('@WIRING@', wiring)
 
 out = fp.output_dir()
 report = {'scope': __doc__, 'sources': {}, 'runs': []}

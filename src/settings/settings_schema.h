@@ -156,10 +156,19 @@ struct Field {
     bool available=true;
     bool hidden=false; // set by a backend filter: the field is not listed at all
     std::map<std::string,std::pair<std::string,bool>> paletteValues;
+    bool variesByPreset=false;
+    std::array<std::string,3> presetNames{}; // Named enum defaults, independent of the list of choices.
     std::string id()const{return std::string(1,FileIds[file])+"\t"+section+"\t"+key;}
 };
 // Case-insensitive match against a comma list of options; unknown values (and "~") stay as written so validation still reports them.
 inline std::string canonicalOption(const std::string& value,const std::string& options){
+    if(options=="SSAO,HDAO,HBAOPlus,GTAO,ASSAO"||options=="High,Medium,Low"){
+        unsigned index=0;
+        if(NorthlightQuality::number(value,index)){
+            std::istringstream input(options);std::string name;
+            while(std::getline(input,name,','))if(index--==0)return name;
+        }
+    }
     if(options=="Default,Forever"){if(value=="0")return "Default";if(value=="1")return "Forever";}
     if(options=="Manual,Auto"){float mode=0;if(NorthlightHdrSettingsContract::parse(value,mode)&&(mode==0||mode==1))return NorthlightHdrSettingsContract::modeName(mode);}
     std::istringstream s(options);std::string o;while(std::getline(s,o,','))if(lower(o)==lower(value))return o;return value;
@@ -195,10 +204,15 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     unsigned index=0;
     for(const auto& k:NorthlightQuality::Keys){Field f;f.section="Quality";f.key=k.name;f.kind=k.low==0&&k.high==1?"check":"slider";f.low=std::to_string(k.low);f.high=std::to_string(k.high);
         f.saved=std::to_string(k.get(saved.quality));f.active=std::to_string(k.get(active.quality));f.factory=std::to_string(k.get(defaults.quality));f.apply=liveQuality(k.name)?ApplyMode::FrameBoundary:ApplyMode::Restart;
+        f.variesByPreset=k.preset[0]!=k.preset[1]||k.preset[1]!=k.preset[2];
         f.options=std::to_string(k.get(legacyQuality))+","+std::to_string(k.preset[1])+","+std::to_string(k.preset[2]);f.inherited=std::to_string(saved.quality.preset==NorthlightQuality::Preset::Quality?k.get(legacyQuality):k.preset[unsigned(saved.quality.preset)]);
-        if(f.key=="AOMethod"){const char* names[]={"SSAO","HDAO","HBAOPlus","GTAO","ASSAO"};f.kind="enum";f.saved=names[saved.quality.aoMethod];f.active=names[active.quality.aoMethod];f.factory=f.inherited="SSAO";f.options="SSAO,HDAO,HBAOPlus,GTAO,ASSAO";}
+        if(f.key=="AOMethod"){const char* names[]={"SSAO","HDAO","HBAOPlus","GTAO","ASSAO"};f.kind="enum";f.saved=names[saved.quality.aoMethod];f.active=names[active.quality.aoMethod];f.factory=names[defaults.quality.aoMethod];f.options="SSAO,HDAO,HBAOPlus,GTAO,ASSAO";}
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
-        if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=f.inherited="High";f.options="High,Medium,Low";}
+        if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=NorthlightQuality::aoQualityName(defaults.quality.aoQuality);f.options="High,Medium,Low";}
+        if(f.key=="AOMethod"||f.key=="AOQuality"){
+            for(unsigned i=0;i<3;++i)f.presetNames[i]=canonicalOption(std::to_string(k.preset[i]),f.options);
+            f.inherited=f.presetNames[unsigned(saved.quality.preset)];
+        }
         if(f.key=="QaSceneCapture"){
             f.available=!embeddedRenderer;
 #if defined(_WIN64) || defined(NORTHLIGHT_REPLAY_STAND)

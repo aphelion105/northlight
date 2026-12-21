@@ -331,12 +331,25 @@ static void draft(){
         field(D::Renderer,"Renderer","HDRWideBloom","check","","0"),
         field(D::Renderer,"Renderer","HDRBloomStrength","slider","","1"),
     };
+    fields[3].presetNames={"ASSAO","HBAOPlus","SSAO"};
     fields[4].high="2";fields[1].high="1";
     D::Draft d;d.bind(&fields);
     const Field &preset=fields[0],&gi=fields[1],&strength=fields[2],&ao=fields[3],&bump=fields[4],&stream=fields[5],&backend=fields[6],&hdr=fields[7],&exposure=fields[8],
         &sunDefault=fields[9],&sunRegion=fields[10],&range=fields[11];
     // Quality keys follow the (drafted) preset.
-    CHECK(d.effective(strength)=="100"&&d.effective(gi)=="1");
+    CHECK(d.effective(strength)=="100"&&d.effective(gi)=="1"&&d.effective(ao)=="ASSAO");
+    d.set(preset,"Balanced");CHECK(d.effective(ao)=="HBAOPlus");
+    {
+        std::vector<Field> water;
+        for(auto key:{"ReflectionScenery","ReflectionResolution","ReflectionDistance","FineHighlights","SurfaceBlur"})
+            water.push_back(field(NorthlightSettings::WaterFile,"Water",key,"slider","","0"));
+        D::Draft wd;wd.bind(&water);
+        auto select=[&](const char* name){wd.waterTier(name,[&](const Field& f,const char* value){wd.set(f,value);});};
+        select("Performance");CHECK(wd.effective(water[0])=="0"&&wd.effective(water[1])=="50"&&wd.effective(water[2])=="1");
+        select("Balanced");CHECK(wd.effective(water[0])=="1"&&wd.effective(water[1])=="75"&&wd.effective(water[4])=="1");
+        select("Quality");CHECK(wd.effective(water[1])=="100"&&wd.effective(water[2])=="0");
+        water[1].available=false;select("Performance");CHECK(wd.effective(water[0])=="1"&&wd.effective(water[1])=="100");
+    }
     d.set(preset,"Performance");CHECK(d.edited(preset)&&d.effective(strength)=="60"&&d.effective(gi)=="0"&&d.effective(ao)=="SSAO");
     d.set(strength,"60");CHECK(!d.edited(strength));            // equal to what it inherits: no entry
     d.set(strength,"70");CHECK(d.edited(strength)&&d.effective(strength)=="70"&&d.overrides(strength));
@@ -348,7 +361,8 @@ static void draft(){
     {auto filter=bump;filter.key="AutoNormalFilter";filter.high="1";
      CHECK(D::modeField(filter)&&D::modeOptions(filter)==std::vector<std::string>({"0","1"}));}
     {auto model=bump;model.key="AutoBumpModels";model.high="3";CHECK(D::modeField(model)&&D::modeOptions(model)==std::vector<std::string>({"0","1","2","3"}));
-     auto terrain=bump;terrain.high="3";CHECK(D::modeOptions(terrain).size()==4);
+     auto terrain=bump;terrain.options="3,2,0";CHECK(d.effective(terrain)=="2");
+     terrain.high="3";CHECK(D::modeOptions(terrain).size()==4&&d.effective(terrain)=="3");
      auto grass=bump;grass.key="AutoBumpGrass";grass.high="1";CHECK(D::modeOptions(grass)==std::vector<std::string>({"0","1"}));}
     // Regional Sun/Moon keys inherit the default profile, including its draft.
     CHECK(d.effective(sunRegion)=="1,0.9,0.8"&&!d.overrides(sunRegion)&&d.overrides(sunDefault));

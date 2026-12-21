@@ -38,6 +38,14 @@ inline std::vector<std::string> modeOptions(const Field& f){std::vector<std::str
 // Quality keys other than Preset and the named enums carry their per-preset values in options ("quality,balanced,performance").
 inline bool presetValued(const Field& f){return f.file==Quality&&f.key!="Preset"&&f.kind!="enum";}
 
+struct WaterTier {
+    const char* name; const char* scenery; const char* resolution; const char* distance;
+    const char* details; const char* highlights; const char* blur;
+};
+inline constexpr WaterTier WaterTiers[]={
+    {"Ultra","1","100","2","1","1","1"},{"Quality","1","100","0","0","0","1"},
+    {"Balanced","1","75","0","0","0","1"},{"Performance","0","50","1","0","0","0"},
+};
 class Draft {
     const std::vector<Field>* fields=nullptr;
     std::map<std::string,std::size_t> byId;
@@ -75,9 +83,10 @@ class Draft {
             }
         }
         if(f.file==ShadowRange&&f.section!="default")if(const Field* base=find(f.file,"default",f.key))return resolve(*base,useDraft,depth+1);
-        if(presetValued(f)&&preset){
+        if((presetValued(f)||!f.presetNames[0].empty())&&preset){
             const auto p=resolve(*preset,useDraft,depth+1);const auto options=split(f.options);
             const std::size_t index=p=="Performance"?2:p=="Balanced"?1:0;
+            if(!f.presetNames[index].empty())return f.presetNames[index];
             if(index<options.size()&&!options[index].empty())return options[index];
         }
         return f.inherited;
@@ -98,12 +107,35 @@ public:
     }
     void discard(const Field& f){values.erase(f.id());}
     const Field* quality(const std::string& key)const{return find(Quality,"Quality",key);}
+    template<class Apply> void waterTier(const std::string& name,Apply apply)const{
+        for(const auto& tier:WaterTiers)if(name==tier.name){
+            const auto water=[&](const char* key){return field(NorthlightSettings::WaterFile,"Water",key);};
+            const auto* scenery=water("ReflectionScenery");
+            const auto* resolution=water("ReflectionResolution");
+            const auto* distance=waterReflectionDistance();
+            if(!scenery||!scenery->available||!resolution||!resolution->available||!distance||!distance->available)return;
+            apply(*scenery,tier.scenery);apply(*resolution,tier.resolution);apply(*distance,tier.distance);
+            auto option=[&](const char* key,const char* value){
+                if(const auto* f=water(key);f&&f->available)apply(*f,value);
+            };
+            option("ReflectionSceneryDetails",tier.details);
+            option("FineHighlights",tier.highlights);
+            option("SurfaceBlur",tier.blur);
+            return;
+        }
+    }
     const Field* waterReflectionDistance()const{
         const auto* distance=field(NorthlightSettings::WaterFile,"Water","ReflectionDistance");
         if(distance&&distance->available)return distance;
         return field(NorthlightSettings::WaterFile,"Water","ShortReflectionDistance");
     }
-    std::string effective(const Field& f)const{return resolve(f,true,0);}
+    std::string effective(const Field& f)const{
+        auto value=resolve(f,true,0);
+        // Keep the requested displacement in the shared INI while displaying
+        // the POM fallback on a backend without displacement for this surface.
+        if(value=="3"&&f.high=="2"&&modeField(f)&&f.key.rfind("AutoBump",0)==0)return "2";
+        return value;
+    }
     std::string saved(const Field& f)const{return resolve(f,false,0);}
     bool edited(const Field& f)const{return values.count(f.id())!=0;}
     // Indices belong to the current snapshot. bind() removes stale edits.
