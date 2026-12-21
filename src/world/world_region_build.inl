@@ -268,6 +268,9 @@
                 // Point transmission retains the existing retryable path.
                 const bool consumeTerrain=(chunkedLocal||spoolTerrain)&&pointTransmission.triangles.empty();
                 NorthlightWorldMesh::PlanOptions shadowOptions;shadowOptions.alphaOnly=true;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                shadowOptions.fastCells=NorthlightEngine::accelerated();
+#endif
                 bool shadowPlanBuilt=terrainLoaded&&(consumeTerrain
                     ?NorthlightShadowTerrain::buildConsuming(replacement->scene(),shadowTerrain,center,*plan,error,terrainAdmission,reach,shadowOptions,replacement.get(),spoolTerrain,giGeometryRadius)
                     :NorthlightShadowTerrain::build(replacement->scene(),shadowTerrain,center,*plan,error,terrainAdmission,reach,shadowOptions,true,replacement.get(),&meshPreparation,&pointTransmission,spoolTerrain,giGeometryRadius));

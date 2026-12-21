@@ -26,7 +26,7 @@ end=device.index('{',start)+1;depth=1
 while depth:depth+=(device[end]=='{')-(device[end]=='}');end+=1
 alpha=device[device.index('    bool hybridNormalAlpha()'):device.index('    bool nativeModelNormalDomain()')]
 planner=device[device.index('    enum class NativeCapture {'):device.rindex('#endif',0,start)]
-route=alpha+planner+device[start:end]
+route=planner+device[start:end]
 material=fp.src('auto_bump_renderer.h').read_text()
 def material_method(name):
     start=material.index('    bool '+name+'(')
@@ -39,8 +39,9 @@ values = {n.targets[0].id: ast.literal_eval(n.value) for n in fixture.body
           and n.targets[0].id in ('stub', 'harness')}
 if os.name=='nt':
     values['stub']=values['stub'].replace('#include <climits>','#include <climits>\n#include <windows.h>\n#undef E_POINTER\n#undef FAILED\n#undef SUCCEEDED').replace('using DWORD=unsigned;using HRESULT=std::int32_t;','')
-values['stub']=values['stub'].replace('enum D3DFORMAT{','enum D3DFORMAT{D3DFMT_UNKNOWN=0,')
+values['stub']=values['stub'].replace('enum D3DFORMAT{','enum D3DFORMAT{D3DFMT_FORCE_DWORD=0x7fffffff,D3DFMT_UNKNOWN=0,')
 source = values['harness'].split('int main(){')[0] + r'''
+#include <cmath>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
@@ -49,11 +50,17 @@ source = values['harness'].split('int main(){')[0] + r'''
 #include "actor_draw_policy.h"
 #include "backend_policy.h"
 #include "captured_constant_epoch.h"
+#ifndef MAKEFOURCC
+constexpr unsigned MAKEFOURCC(unsigned a,unsigned b,unsigned c,unsigned d){
+ return a|(b<<8)|(c<<16)|(d<<24);
+}
+#endif
 struct IDirect3DVertexShader9 {unsigned refs=0;void AddRef(){++refs;}};
 struct IDirect3DSurface9 {};
 enum {D3DMULTISAMPLE_NONE};
-enum {D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE,D3DRS_ALPHAFUNC};
-enum {D3DCMP_GREATER=5,D3DCMP_GREATEREQUAL=7};
+enum {D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE,D3DRS_ALPHAFUNC,D3DRS_ZENABLE,D3DRS_ZFUNC,D3DRS_ALPHAREF,D3DRS_STENCILENABLE};
+using D3DRENDERSTATETYPE=unsigned;
+enum {D3DCMP_LESS=2,D3DCMP_LESSEQUAL=4,D3DCMP_GREATER=5,D3DCMP_GREATEREQUAL=7};
 namespace NorthlightDrawSnapshot {struct Mesh;}
 namespace NorthlightPoseBounds {struct Handoff {};}
 static unsigned adtSummaries=0,adtCompared=0,adtContained=0,adtExamples=0;
@@ -115,10 +122,21 @@ struct NormalSource {
 };
 namespace NorthlightAutoDisplacement {using Args=Geometry;using CaptureSource=NormalSource;}
 struct DeviceMirror {
- bool targetWrites=false,renderStateKnown[5]={true,true,true,true,true};
- unsigned renderStates[5]={0,0,0,7,0};
- bool active()const{return true;}
- bool heldByThisThread()const{return true;}
+ bool targetWrites=false,renderStateKnown[9]={true,true,true,true,true,true,true,true,true};
+ unsigned renderStates[9]={0,0,0,7,0,1,2,0,0};
+ bool live=true,held=true;
+ struct Plan {
+  unsigned calls=0;bool warmInputs=true;
+  void material(const DeviceMirror&,IDirect3DVertexShader9*,unsigned color,unsigned write){
+   assert((color&7)==7&&write);++calls;
+  }
+ } plan{};
+ Plan* m2Receiver=nullptr;
+ bool vertexShaderKnown=true,pixelShaderKnown=true;
+ IDirect3DVertexShader9* vertexShader=nullptr;
+ unsigned pixelShader=1;
+ bool active()const{return live;}
+ bool heldByThisThread()const{return held;}
  bool bound=true,declaration=true,indices=true,scene=true;
  struct Stream {bool buffer=true;} streams[1]{};
  bool knownIndexedStreamZero(IDirect3DVertexShader9*,bool)const{return bound;}
@@ -142,6 +160,18 @@ struct Bump {
   bool skinned(IDirect3DVertexShader9*)const{return skin;}
   bool rangeCannotPublish(IDirect3DVertexShader9*,const Geometry&,const DeviceMirror*,bool)const{return empty;}
  } displacement{};
+ bool directInputs=true,allowFusedM2=true,rasterReader=true,planReady=true;
+ struct Profile { bool recording()const{return true;} };
+ Profile* profile=nullptr;
+ unsigned profileTag=0,profilePrimitives=0,plans=0;
+ std::map<unsigned,unsigned> pixels{{1,1}};
+ float captureRange(unsigned k)const{assert(k==4);return 24.f;}
+ template<class D> bool planResidentM2(const D& draw,IDirect3DVertexShader9*,const Vertex&,unsigned pixel,
+         const DeviceMirror&,unsigned func,float nearest,float farthest,float distance){
+  assert(draw.indexed&&pixel==1&&(func==2||func==4)&&nearest==0&&farthest==INFINITY&&distance==24);
+  ++plans;return planReady;
+ }
+ WARM_MODEL
  MAP_REFUSAL
  NORMAL_ONLY
  void setSceneDepthScratch(bool,void*){}
@@ -169,6 +199,7 @@ struct Route {
   bool beginHybridMrt(void*){return false;}
  } normals{};
  decltype(normals)* modelNormals=&normals;
+ struct {unsigned warmMaterials=0;}receiverStats{};
  bool modelNormalsNeeded=false;
  struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;bool terrain=false;IDirect3DVertexShader9* emptyLayer=nullptr;};
  HybridDraw* hybridNormalDraw=nullptr;
@@ -195,7 +226,13 @@ struct Route {
  template<class Draw>void captureModelNormals(IDirect3DVertexShader9*,Draw,bool up,const Geometry&,const NormalSource* source){
   assert(!up&&source&&source->captured==bool(autoBump&&enabled&&!applied&&!failed));events->push_back("normals");
  }
+#define NORTHLIGHT_M2_RECEIVER 1
+ ALPHA_RECEIVER
+#ifndef _WIN32
+#undef NORTHLIGHT_M2_RECEIVER
+#endif
  ROUTE
+#undef NORTHLIGHT_M2_RECEIVER
  void run(IDirect3DVertexShader9* vs){
   D3DPRIMITIVETYPE t=D3DPT_TRIANGLELIST;INT base=-3;UINT min=7,vertices=3,start=1,count=1;
   Geometry geometry{{t,base,min,vertices,start,count,true}};auto draw=[]{};auto raw=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
@@ -205,6 +242,54 @@ struct Route {
 static void fill(CaptureDevice& d){d.put(4,{-10200,-1180,3});d.put(5,{-10198,-1180,4});d.put(6,{-10200,-1178,5});}
 int main(){
  IDirect3DVertexShader9 vs;
+ // Exact capture path with a closed skin envelope. Failed admissions must
+ // never publish a partial material or bypass the ordinary world capture.
+ for(unsigned i=0;i<20;++i){
+  DeviceMirror m;
+  Bump b{nullptr};
+  b.drawStateSource=&m;b.vertices[&vs]={};b.displacement.empty=true;
+  m.vertexShader=&vs;m.m2Receiver=&m.plan;m.renderStates[D3DRS_ZWRITEENABLE]=1;
+  Bump::Profile profile;
+  Geometry geometry{{D3DPT_TRIANGLELIST,0,0,9,0,3,true}};
+  switch(i){
+  case 1:m.renderStates[D3DRS_ZFUNC]=D3DCMP_LESSEQUAL;break;
+  case 2:b.directInputs=false;break;
+  case 3:b.allowFusedM2=false;break;
+  case 4:b.modes[3]=3;break;
+  case 5:b.modelMinPixels=1;break;
+  case 6:b.profile=&profile;break;
+  case 7:m.held=false;break;
+  case 8:m.live=false;break;
+  case 9:m.pixelShaderKnown=false;break;
+  case 10:m.vertexShader=nullptr;break;
+  case 11:m.m2Receiver=nullptr;break;
+  case 12:b.vertices[&vs].patched=false;break;
+  case 13:b.displacement.empty=false;break;
+  case 14:b.pixels.clear();break;
+  case 15:m.renderStateKnown[D3DRS_ALPHAFUNC]=false;break;
+  case 16:m.renderStates[D3DRS_ZFUNC]=0;break;
+  case 17:m.renderStates[D3DRS_STENCILENABLE]=1;break;
+  case 18:m.renderStates[D3DRS_COLORWRITEENABLE]=1;break;
+  case 19:b.planReady=false;break;
+  }
+  assert(b.captureWarmModel(&vs,geometry,m)==(i<2));
+  assert(b.plans==unsigned(i<2||i==19)&&m.plan.calls==unsigned(i<2));
+  assert(b.profilePrimitives==(i<2?3u:0u));
+ }
+ // The DXVK alpha path must stay confined to the prepared skinned draw.
+ for(auto kind:{NorthlightBackend::Kind::Native,NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2,NorthlightBackend::Kind::Legacy})
+ for(unsigned bits=0;bits<16;++bits)for(unsigned func:{0u,5u,7u}){
+  Route r{nullptr,nullptr,nullptr,nullptr};
+  auto& m=r.mirrorState;
+  r.selectedBackend=kind;r.hdr.active=bits&8;
+  m.m2Receiver=(bits&1)?&m.plan:nullptr;m.held=bits&2;m.live=bits&4;
+  m.renderStates[D3DRS_ALPHATESTENABLE]=1;
+  m.renderStates[D3DRS_ALPHAFUNC]=func;
+  const bool supported=kind==NorthlightBackend::Kind::Native||(kind==NorthlightBackend::Kind::Dxvk&&bits==7);
+  assert(r.hybridNormalAlpha()==(sizeof(void*)==4&&func!=0&&supported));
+  m.renderStates[D3DRS_ALPHATESTENABLE]=0;
+  assert(r.hybridNormalAlpha());
+ }
  {CaptureDevice d;fill(d);World w(d);NorthlightCaptureMetadata::PositionBounds out;out.known=true;
   const auto capture=[&]{w.capture(D3DPT_TRIANGLELIST,-3,7,3,1,1,true,&vs,false,true,&out);};
   capture();assert(out.known&&out.stream0Float3&&out.low[2]==3&&out.high[2]==5&&w.accepted);
@@ -231,7 +316,7 @@ int main(){
  }
 #if defined(_WIN32)
  for(auto kind:{NorthlightBackend::Kind::Native,NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2})
- for(unsigned i=0;i<27;++i){
+ for(unsigned i=0;i<32;++i){
   CaptureDevice d;fill(d);World w(d);std::vector<std::string> events;w.events=&events;w.terrain=false;
   Bump bump{&events};Native native{&events};Route r{&w,&bump,&native,&events};
   Route::HybridDraw hybrid{};r.hybridNormalDraw=&hybrid;r.modelNormalsNeeded=r.skinned=r.streamStats=true;
@@ -265,9 +350,17 @@ int main(){
    case 24:bump.drawStateSource=nullptr;break;
    case 25:bump.vertices.clear();break;
    case 26:r.mirrorState.bound=false;bump.displacement.empty=true;break;
+   case 27:case 28:case 29:case 30:case 31:
+    bump.normals.available=true;bump.displacement.empty=true;
+    r.mirrorState.vertexShader=&vs;r.mirrorState.m2Receiver=&r.mirrorState.plan;
+    r.mirrorState.plan.warmInputs=i!=31;
+    bump.planReady=i!=28;r.worldDebug=i==29;r.skinned=i!=30;break;
   }
   const auto refs=vs.refs;r.run(&vs);
-  const bool worldOnly=i==8||i==26;
+  const bool worldOnly=i==8||i==26||i==27;
+  assert(bump.plans==unsigned(i==27||i==28));
+  assert(r.receiverStats.warmMaterials==unsigned(i==27));
+  assert(r.mirrorState.plan.calls==unsigned(i==27));
   assert(vs.refs==refs+worldOnly&&hybrid.shader.p==(worldOnly?&vs:nullptr));
   assert(hybrid.emptyLayer==(i==0?&vs:nullptr));
   if(i==0)assert(events.empty());
@@ -293,8 +386,8 @@ int main(){
 publisher = publisher.replace('        if(positions)positions->known=false;',
                               '        ++calls;if(events)events->push_back("world");\n        if(positions)positions->known=false;')
 assert publisher.count('++calls;') == 1
-source = source.replace('PUBLISHER', publisher).replace('CAPTURE_NAMESPACE', capture_namespace).replace('ROUTE', route)
-source = '#include <map>\n'+source.replace('MAP_REFUSAL',material_method('modelMapUnavailable')).replace('NORMAL_ONLY',material_method('normalOnlyCaptureEmpty'))
+source = source.replace('PUBLISHER', publisher).replace('CAPTURE_NAMESPACE', capture_namespace).replace('ALPHA_RECEIVER',alpha).replace('ROUTE', route)
+source = '#include <map>\n'+source.replace('MAP_REFUSAL',material_method('modelMapUnavailable')).replace('NORMAL_ONLY',material_method('normalOnlyCaptureEmpty')).replace('WARM_MODEL',material_method('captureWarmModel'))
 with tempfile.TemporaryDirectory(prefix='shared-terrain-bounds-') as tmp:
     out = args.output or Path(tmp)
     out.mkdir(parents=True, exist_ok=True)

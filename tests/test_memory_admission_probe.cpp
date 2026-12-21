@@ -63,6 +63,13 @@ int main(){
     const auto allowed=Readback::check(bytes,current);
     assert(allowed.allowed&&allowed.exact&&samples==4);
     state.valid=false;assert(!Readback::check(bytes,current).allowed);
+    // Observed x86 pressure at 4K. Even when one mapping fits (43 MiB),
+    // unlocking the surface must leave room for the driver upload.
+    state={236*MiB,43*MiB,true};assert(!Readback::check(bytes,current).allowed);
+    state={179*MiB,16*MiB,true};assert(!Readback::check(bytes,current).allowed);
+    state={512*MiB,43*MiB,true};assert(!Readback::check(bytes,current).allowed);
+    state={surface+ProcessReserve,surface+ContiguousMargin,true};
+    assert(Readback::check(bytes,current).allowed);
     Probe probe;Space space;space.set(32,2048,true);const auto budget=dynamicBudget(64*MiB);
     auto cold=space.sample(probe,budget);assert(cold.fullScan&&!cold.witnessOnly&&cold.regionQueries==3&&cold.memory.largest==2016*MiB&&admits(cold.memory,budget));
     auto warm=space.sample(probe,budget);assert(warm.witnessOnly&&!warm.fullScan&&warm.regionQueries==1&&warm.memory.largest==cold.memory.largest);

@@ -33,13 +33,17 @@ for kind in (*range(5),*([5] if a.real_client else [])):
         serial=run('candidate',kind,'serial')
         assert serial['refused']=='1'
         assert all(reference[k]==serial[k] for k in ('tree','rays','ownBytes','triangles'))
-    paged=run('candidate',kind,'paged')
-    assert all(reference[k]==paged[k] for k in ('tree','rays','triangles')),(reference,paged)
+    for path in ('paged','paged-standard','paged-deny','paged-oom'):
+        paged=run('candidate',kind,path)
+        assert all(reference[k]==paged[k] for k in ('tree','rays','triangles')),(reference,paged)
+        if kind in (4,5) and path=='paged-deny':assert paged['refused']=='1',paged
+        if kind in (4,5) and path=='paged-oom':assert paged['oom']=='1',paged
     for mode in ('reference','candidate'):
         median=run(mode,kind,'median')
         if mode=='reference':control=median
         else:assert all(control[k]==median[k] for k in ('tree','rays','ownBytes'))
 for kind in (4,*([5] if a.real_client else [])):
-    for mode in ('reference','candidate','candidate','reference')*2:run(mode,kind,'allow')
+    for path in ('allow','paged'):
+        for mode in ('reference','candidate','candidate','reference')*2:run(mode,kind,path)
 assert all(sha(Path(p))==h for p,h in inputs.items())
 (out/'validation.json').write_text(json.dumps({'pass':True,'inputs':inputs,'records':records,'timing_scope':'x86 CPU build only; concurrent game can affect time. Identical full tree bytes and 12000 traced+occlusion rays per case.'},indent=2)+'\n',encoding='utf-8')

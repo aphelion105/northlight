@@ -137,14 +137,19 @@ inline double scaledSize(Ptr e,float size,double rnd,unsigned flags){
     if(flags&0x400)scaled*=f(e,0x1ec);
     return float(scaled);
 }
-inline bool billboard(Quad& q,Ptr e,Ptr p,double age,Vec c,double sx,double sy,unsigned flags,bool rotated,bool spinTable){
+// All address-dependent inputs for a particle whose bytes will be moved
+// to an immutable worker snapshot. Spin and twinkle belong to the game.
+struct Appearance {float random,spin,rate;bool reversed,visible;};
+inline bool billboard(Quad& q,Ptr e,Ptr p,double age,Vec c,double sx,double sy,unsigned flags,bool rotated,bool spinTable,
+                      const Appearance* frozen=nullptr){
     if(rotated){
         float spin,rate;
-        if(spinTable)reinterpret_cast<Spin>(0x97a130)(e,p,&spin,&rate);
+        if(frozen){spin=frozen->spin;rate=frozen->rate;}
+        else if(spinTable)reinterpret_cast<Spin>(0x97a130)(e,p,&spin,&rate);
         else{spin=get<float>(e,0xc0);rate=get<float>(e,0xc8);}
         float angle=float(age*rate+spin);
         if(!(std::fabs(angle)<1.e8f))return false;
-        if((flags&0x10000)&&(reinterpret_cast<unsigned>(p)&32))angle=-angle;
+        if((flags&0x10000)&&(frozen?frozen->reversed:bool(reinterpret_cast<unsigned>(p)&32)))angle=-angle;
         rotate(q,c,sx,sy,angle);
     }else square(q,c,sx,sy);
     return true;
@@ -183,13 +188,16 @@ inline int expandTrackedHead(Ptr e,Ptr p,Geometry& out){
 }
 
 // Negative returns leave both the stream and the emitter untouched.
-inline int expand(Ptr e,Ptr p,Geometry& out,Ptr matrix,bool swap){
+inline int expand(Ptr e,Ptr p,Geometry& out,Ptr matrix,bool swap,const Appearance* frozen=nullptr){
     const unsigned flags=u(e,0x134);
     if(!(flags&0x1000000)||!(flags&12)||(flags&4&&(flags&0x204000)))return -1;
     const double age=f(p,0),life=f(e,0xa4),mid=f(e,0x118);
     if(!(age>=0.&&age<=life&&life>=0.001f&&mid>=0.&&mid<=1.))return -1;
     double rnd;
-    if(!visible(e,p,age,rnd))return 0;
+    if(frozen){
+        if(!frozen->visible)return 0;
+        rnd=frozen->random;
+    }else if(!visible(e,p,age,rnd))return 0;
     const double time=age/life;
     const bool late=time>=mid;
     if(late&&mid==1.)return -1;
@@ -201,7 +209,7 @@ inline int expand(Ptr e,Ptr p,Geometry& out,Ptr matrix,bool swap){
     if(flags&4){
         auto& q=out.quads[out.count++];
         const bool rotated=f(e,0xc8)!=0.||f(e,0xcc)!=0.;
-        if(!billboard(q,e,p,age,c,s,s,flags,rotated,f(e,0xc4)!=0.||f(e,0xcc)!=0.))return -1;
+        if(!billboard(q,e,p,age,c,s,s,flags,rotated,f(e,0xc4)!=0.||f(e,0xcc)!=0.,frozen))return -1;
         corners(q,e,track.head,rotated,false);
     }
     if(flags&8){

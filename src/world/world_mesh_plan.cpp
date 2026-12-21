@@ -1,4 +1,8 @@
 #include "world_mesh_plan.h"
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include <windows.h>
+#include <atomic>
+#endif
 #include "material_byte_ops.h"
 #include "world_mesh_pages.h"
 #include <algorithm>
@@ -36,8 +40,10 @@ struct CellHash {size_t operator()(const ContentCell& c)const{
     uint64_t h=1469598103934665603ull;
     for(auto v:{c.x,c.y,c.z,c.chunkX,c.chunkY,int(c.terrain),int(c.pointOnly)}){h^=uint32_t(v);h*=1099511628211ull;}return size_t(h);
 }};
-int cellCoordinate(float a,float b,float c){
-    const double value=std::floor((double(a)+b+c)/(3.0*64.0));
+int cellCoordinate(float a,float b,float c,bool fast){
+    const double scaled=(double(a)+b+c)/(3.0*64.0);
+    if(fast)return signedCell(scaled);
+    const double value=std::floor(scaled);
     // Finite asset vertices can still exceed the indexing domain. A shared
     // overflow cell is conservative: it only causes extra invalidations.
     return value>=INT32_MIN&&value<=INT32_MAX?int(value):0;
@@ -140,13 +146,12 @@ bool prepareMaterials(const std::vector<NorthlightGI::WorldMaterial>& materials,
     return true;
 }
 
-bool terrainChunk(Vec3 a,Vec3 b,Vec3 c,int& x,int& y){
+bool terrainChunk(Vec3 a,Vec3 b,Vec3 c,int& x,int& y,bool fast){
     // Identical grid origin, step and tolerance to terrain_capture_bounds.h.
     constexpr double origin=17066.666666666666,step=100.0/3.0,tolerance=.03;
     double centerX=(double(a.x)+b.x+c.x)/3,centerY=(double(a.y)+b.y+c.y)/3;
-    double gx=std::floor((origin-centerY)/step),gy=std::floor((origin-centerX)/step);
-    if(gx<0||gx>=1024||gy<0||gy>=1024)return false;
-    int cx=int(gx),cy=int(gy);
+    int cx,cy;
+    if(!gridCell((origin-centerY)/step,(origin-centerX)/step,cx,cy,fast))return false;
     double lowX=origin-(cy+1)*step,highX=origin-cy*step;
     double lowY=origin-(cx+1)*step,highY=origin-cx*step;
     for(Vec3 p:{a,b,c})if(p.x<lowX-tolerance||p.x>highX+tolerance||p.y<lowY-tolerance||p.y>highY+tolerance)return false;
@@ -159,15 +164,90 @@ uint64_t key(uint32_t cell,uint32_t material,int x,int y,bool chunkMajor){
     return (uint64_t(cell)<<42)|(chunkMajor?(chunk<<MaterialBits)|material:(uint64_t(material)<<22)|chunk);
 }
 // Coarse cell of a triangle's centroid in the terrain chunk grid (terrain_capture_bounds.h convention).
-uint32_t spatialCell(Vec3 a,Vec3 b,Vec3 c,unsigned cellChunks){
+uint32_t spatialCell(Vec3 a,Vec3 b,Vec3 c,unsigned cellChunks,int x,int y,bool fast){
     if(!cellChunks)return 0;
     constexpr double origin=17066.666666666666,step=100.0/3.0;
-    const double gx=std::floor((origin-(double(a.y)+b.y+c.y)/3)/step),gy=std::floor((origin-(double(a.x)+b.x+c.x)/3)/step);
-    if(gx<0||gx>=1024||gy<0||gy>=1024)return NoCell;
-    return (uint32_t(gy)/cellChunks<<11)|(uint32_t(gx)/cellChunks);
+    // A validated terrain chunk already used the identical grid and centroid.
+    if((!fast||x<0)&&!gridCell((origin-(double(a.y)+b.y+c.y)/3)/step,
+                               (origin-(double(a.x)+b.x+c.x)/3)/step,x,y,fast))return NoCell;
+    return (uint32_t(y)/cellChunks<<11)|(uint32_t(x)/cellChunks);
 }
 }
 
+static inline void hashVertex(NorthlightLocalShadowSignature::Hasher& h,const NorthlightGI::WorldVertex& v){
+    h.scalar(v.position.x);h.scalar(v.position.y);h.scalar(v.position.z);h.scalar(v.u);h.scalar(v.v);
+}
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+// One owner assigns cells and batches in original order. Workers only read
+// validated, resident triangle ranges. File-backed arrays have a mutable
+// cursor and must stay on the serial path. No D3D calls on these workers.
+template<class Scene> class ShadowDigests {
+    using Digest=NorthlightLocalShadowSignature::Digest;
+    static constexpr unsigned Block=8192,Grain=256;
+    struct Storage {std::array<Digest,Block> pages[2];};
+    const Scene& scene;
+    const std::vector<Digest>& materials;
+    const size_t first,count;
+    std::unique_ptr<Storage> data;
+    PTP_WORK work=nullptr;
+    unsigned lanes=0;
+    std::atomic<unsigned> cursor{0};
+    size_t base=0;
+    void compute(){
+        const auto limit=std::min<size_t>(Block,count-base);
+        auto& dst=data->pages[(base/Block)&1];
+        for(;;){
+            const auto start=cursor.fetch_add(Grain,std::memory_order_relaxed);
+            if(start>=limit)return;
+            const auto end=std::min<size_t>(limit,start+Grain);
+            for(size_t i=start;i<end;++i){
+                const auto& t=scene.triangles[first+base+i];
+                NorthlightLocalShadowSignature::Hasher content(materials[t.material]);
+                for(uint32_t vertex:{t.v0,t.v1,t.v2}){
+                    hashVertex(content,scene.vertices[vertex]);
+                }
+                dst[i]=content.finish(1);
+            }
+        }
+    }
+    static void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK){
+        static_cast<ShadowDigests*>(context)->compute();
+    }
+    void submit(size_t at){
+        base=at;cursor.store(0,std::memory_order_relaxed);
+        for(unsigned i=0;i<lanes;++i)SubmitThreadpoolWork(work);
+    }
+public:
+    ShadowDigests(const Scene& s,const std::vector<Digest>& materials_,size_t start,size_t n,
+                  const NorthlightGI::AllocationAdmission& admit,bool parallel)
+        :scene(s),materials(materials_),first(start),count(n){
+        if(count<65536||!parallel||s.vertices.spooled()||s.triangles.spooled())return;
+        SYSTEM_INFO info{};GetSystemInfo(&info);
+        lanes=std::min(3u,unsigned(info.dwNumberOfProcessors)/4);
+        if(!lanes||(admit&&!admit(sizeof(Storage))))return;
+        data.reset(new(std::nothrow) Storage);
+        if(!data)return;
+        work=CreateThreadpoolWork(worker,this,nullptr);
+        if(work)submit(0);
+    }
+    void finish(){
+        if(work){WaitForThreadpoolWorkCallbacks(work,TRUE);CloseThreadpoolWork(work);work=nullptr;}
+        data.reset();
+    }
+    ~ShadowDigests(){finish();}
+    const Digest* get(size_t i){
+        if(!work)return nullptr;
+        if(!(i%Block)){
+            // Finish any unclaimed grain locally so delayed callbacks can be
+            // canceled. Drain running callbacks before recycling their page.
+            compute();
+            WaitForThreadpoolWorkCallbacks(work,TRUE);
+            if(i+Block<count)submit(i+Block);
+        }
+        return &data->pages[(i/Block)&1][i%Block];
+    }
+};
+#endif
 template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPlan& output,std::string& error,const NorthlightGI::AllocationAdmission& admit,const std::vector<NorthlightGI::WorldMaterial>* textures,const PlanOptions& order,
     size_t first=0,size_t count=SIZE_MAX,bool geometryOnly=false,const std::vector<uint32_t>* textureMap=nullptr,
     const std::vector<NorthlightLocalShadowSignature::Digest>* preparedIdentities=nullptr,std::vector<uint32_t>* batchCells=nullptr,std::vector<ContentCell>* recordCells=nullptr,std::vector<uint32_t>* triangleOrder=nullptr,bool validateVertices=true){
@@ -221,11 +301,11 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
                 error="Invalid upload triangle index";return false;
             }
             int x=-1,y=-1;
-            if(scene.materials[t.material].terrain&&!terrainChunk(scene.vertices[t.v0].position,scene.vertices[t.v1].position,scene.vertices[t.v2].position,x,y))
+            if(scene.materials[t.material].terrain&&!terrainChunk(scene.vertices[t.v0].position,scene.vertices[t.v1].position,scene.vertices[t.v2].position,x,y,order.fastCells))
                 ++next.unmaskableTerrainTriangles;
             // Keep a proven lamp enclosure together even across cell edges.
             // Multiple instances then share a larger batch and fail closed.
-            const uint32_t cell=scene.materials[t.material].lampSourceId?0:spatialCell(scene.vertices[t.v0].position,scene.vertices[t.v1].position,scene.vertices[t.v2].position,order.cellChunks);
+            const uint32_t cell=scene.materials[t.material].lampSourceId?0:spatialCell(scene.vertices[t.v0].position,scene.vertices[t.v1].position,scene.vertices[t.v2].position,order.cellChunks,x,y,order.fastCells);
             uint64_t k=key(cell,t.material,x,y,order.chunkMajor);
             if(!previousCount||k!=previousKey){previousCount=&counts[k];previousKey=k;}
             if(!previousCount->count){previousCount->key=k;previousCount->cursor=uint32_t(counts.size()-1);}
@@ -251,7 +331,15 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
             next.batches.push_back({offset,g.count,material,x,y,scene.materials[material].terrain});next.batches.back().pointOnly=scene.materials[material].pointOnly;next.batches.back().lampSourceId=scene.materials[material].lampSourceId;if(batchCells)batchCells->push_back(uint32_t(g.key>>42));offset+=g.count*3;
         }
         uint32_t groupIndex=0;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        ShadowDigests<Scene> prepared(scene,*identities,first,triangleCount,admit,order.fastCells);
+#endif
         for(size_t i=0;i<triangleCount;++i){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            const auto* digest=prepared.get(i);
+#else
+            constexpr const NorthlightLocalShadowSignature::Digest* digest=nullptr;
+#endif
             if(!i||keys[i]!=previousKey){groupIndex=lookup[keys[i]];previousKey=keys[i];}
             auto& group=groups[groupIndex];auto& batch=next.batches[groupIndex];const auto& t=scene.triangles[first+i];
             if(triangleOrder)(*triangleOrder)[group.cursor/3]=uint32_t(i);
@@ -260,7 +348,7 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
             NorthlightLocalShadowSignature::Record* record=nullptr;
             if(records){
                 const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
-                ContentCell cell{cellCoordinate(a.x,b.x,c.x),cellCoordinate(a.y,b.y,c.y),cellCoordinate(a.z,b.z,c.z),batch.chunkX,batch.chunkY,batch.terrain,batch.pointOnly};
+                ContentCell cell{cellCoordinate(a.x,b.x,c.x,order.fastCells),cellCoordinate(a.y,b.y,c.y,order.fastCells),cellCoordinate(a.z,b.z,c.z,order.fastCells),batch.chunkX,batch.chunkY,batch.terrain,batch.pointOnly};
                 auto found=previousValid&&cell==previousCell?cells.end():cells.find(cell);
                 if(previousValid&&cell==previousCell)record=&(*records)[previousRecord];
                 else if(found==cells.end()){
@@ -289,11 +377,14 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
                     record->low.x=std::min(record->low.x,p.x);record->high.x=std::max(record->high.x,p.x);
                     record->low.y=std::min(record->low.y,p.y);record->high.y=std::max(record->high.y,p.y);
                     record->low.z=std::min(record->low.z,p.z);record->high.z=std::max(record->high.z,p.z);
-                    content.scalar(p.x);content.scalar(p.y);content.scalar(p.z);content.scalar(v.u);content.scalar(v.v);
+                    if(!digest)hashVertex(content,v);
                 }
             }
-            if(record)record->content.add(content.finish(1));
+            if(record)record->content.add(digest?*digest:content.finish(1));
         }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        prepared.finish();
+#endif
         next.localShadowRecords=std::move(records);
         // Per-triangle sort keys are dead after scatter. In a city they can
         // otherwise overlap another ~16 MiB of cutout upload textures.

@@ -195,6 +195,8 @@ struct OpaqueTest : Device {
         unsigned modes[4]={0,0,0,1};
         struct {bool on=false;bool shared()const{return on;}} parallax;
         struct {bool on=false;bool prepared()const{return on;}} displacement;
+        bool directInputs=false;
+        struct {IDirect3DVertexShader9* originalVertex=nullptr;} fusedM2;
         bool pending=false,singleSampleBatch=false,drawDeferred=false;
         std::set<int> deferred;
         bool nativeMaterialPending()const{return pending;}
@@ -218,6 +220,16 @@ struct OpaqueTest : Device {
         mirrorState.renderStates[D3DRS_ZWRITEENABLE]=0;assert(!ordinaryActor());mirrorState.renderStates[D3DRS_ZWRITEENABLE]=1;
         mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]=1;assert(!ordinaryActor());mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]=0;
         material.modes[3]=2;assert(!ordinaryActor());material.modes[3]=1;
+        material.pending=true;material.fusedM2.originalVertex=vs;
+        assert(!ordinaryActor());
+        material.directInputs=true;assert(ordinaryActor());
+        material.fusedM2.originalVertex=nullptr;assert(!ordinaryActor());
+        material.fusedM2.originalVertex=vs;
+        for(bool* gate:{&material.displacement.on,&material.parallax.on,&effectCoverage.on,
+                        &hdr.active,&indexedPairGate,&particlePairGate,&questMarkerDraw}){
+            *gate=true;assert(!ordinaryActor());*gate=false;
+        }
+        material.modes[3]=3;assert(!ordinaryActor());material.modes[3]=1;
         material.singleSampleBatch=true;material.deferred.insert(1);assert(!ordinaryActor());
         material.drawDeferred=true;assert(ordinaryActor());
     }

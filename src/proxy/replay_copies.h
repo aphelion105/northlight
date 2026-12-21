@@ -12,6 +12,7 @@
 #include "lock_meter.h"
 #include "unlock_source.h"
 #if defined(NORTHLIGHT_REPLAY_UPLOAD) && defined(__SSE2__)
+#include "shader_row_copy.h"
 #include <emmintrin.h>
 #endif
 #include "../stream/buffer_range_shadow.h"
@@ -303,6 +304,15 @@ inline void invalidate(Slot& c,bool gpuWrite=false){
 // A stream payload and the two disjoint destinations can all be unaligned.
 // Keep each cache line in registers for both stores. Never read the mapped buffer.
 inline void copyUpload(unsigned char* mapped,unsigned char* mirror,const unsigned char* src,UINT n){
+#if defined(NORTHLIGHT_X86_VARIANTS) && (!defined(_MSC_VER) || defined(__clang__))
+    // The aligned-length prefix shares the unaligned two-destination
+    // kernel used by the shader register stream. Never read mapped bytes.
+    if(n>=128&&NorthlightSimd::use(NorthlightSimd::Level::Avx)){
+        NorthlightShaderRows::wide<true>(mapped,src,n/16,mirror);
+        for(UINT i=n&~15u;i<n;++i)mapped[i]=mirror[i]=src[i];
+        return;
+    }
+#endif
 #if defined(__SSE2__)
     auto copy16=[&](UINT i){
         const auto v=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+i));

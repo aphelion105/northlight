@@ -85,7 +85,104 @@ static void bankMemoParity(){
     _mm_setcsr(csr);
 #endif
 }
+static void checkDrawBins(){
+    Tracker linear,grid;
+    grid.indexedDraws=true;
+    std::vector<NorthlightLocalLights::Light> fixed;
+    float eye[3]={-2,0,9};
+    unsigned rng=71321,queries=0;
+    auto roll=[&]() {rng=1664525u*rng+1013904223u;return rng;};
+    const auto slot=[](const Tracker& owner,const Tracker::Entry* p){
+        return p?unsigned(p-owner.entries.data()):Capacity;
+    };
+    for(unsigned i=0;i<32000;++i){
+        std::uint32_t now=0xffffff00u+(i/400)*11;
+        if(i%1537==0){
+            queries+=grid.indexedQueries;
+            linear.nextFrame();grid.nextFrame();
+            eye[1]+=1.f;
+        }
+        if(i%1051==17){linear.publish(now);grid.publish(now);}
+        if(i==15901){linear.reset();grid.reset();}
+        Native lamp{};
+        for(unsigned j=0;j<3;++j){
+            lamp.position[j]=float(int(roll()%130)-65);
+            lamp.color[j]=.5f+.25f*float(roll()%3);
+            lamp.attenuation[j]=float(j+1);
+        }
+        const unsigned id=i%121==0?1+i%19:0;
+        if(i%5==1&&linear.count){
+            lamp=linear.entries[roll()%linear.count].source;
+            const float dx[]={.01f,-.2f,.25f,-1.f,1.99999f,-2.f,2.f,-63.f,64.f};
+            lamp.position[i%3]+=dx[roll()%9];
+        }
+        if(i%1024==3)lamp.position[1]=100001.f;
+        const auto* camera=i%317?eye:nullptr;
+        auto a=linear.observe(lamp,now,fixed,camera,id);
+        auto b=grid.observe(lamp,now,fixed,camera,id);
+        assert(slot(linear,a)==slot(grid,b));
+        assert(linear.serial==grid.serial&&linear.count==grid.count&&linear.dropped==grid.dropped);
+        for(unsigned j=0;j<grid.count;++j){
+            const auto& l=linear.entries[j];const auto& r=grid.entries[j];
+            assert(l.id==r.id&&l.nativeId==r.nativeId&&l.seen==r.seen&&l.gain==r.gain);
+            assert(!std::memcmp(&l.source,&r.source,sizeof l.source));
+        }
+    }
+    assert(queries>20000);
+}
+
+static void compareEquipmentBanks(){
+    static Tracker before,after;
+    after.fastBanks=true;
+    const auto matrix=identity();
+    float camera[3]{};
+    unsigned rng=71321;
+    const auto randomValue=[&](){rng=1664525u*rng+1013904223u;return rng;};
+    for(unsigned iteration=0;iteration<12000;++iteration){
+        if(iteration%600==0){before.nextFrame();after.nextFrame();}
+        const auto count=iteration%6?4u:1+randomValue()%3;
+        float rows[44]{};
+        for(unsigned j=0;j<4;++j){
+            rows[j*4]=j==2?.01f:float(randomValue()%277)/278.f;
+            rows[j*4+1]=iteration%2?0.f:-0.f;
+            rows[16+4*j]=float(randomValue()%91);
+            rows[32+j]=.01f;
+            if(iteration%5==1)rows[j*4]=0.f;
+            if(iteration%5==2)rows[j*4+3]=NAN;
+        }
+        // Repeat the first source, permute equal and unequal lights, then
+        // change one field without changing the position fingerprint.
+        if(iteration%7==0){rows[4]=rows[0];rows[20]=rows[16];}
+        if(iteration%11==0)rows[randomValue()%44]=INFINITY;
+        if(iteration%13==0)rows[randomValue()%44]=NAN;
+        const bool actor=iteration%3!=0;
+        for(unsigned pass=0;pass<4;++pass){
+            if(pass==1)rows[1]=-rows[1];
+            if(pass==2){
+                for(auto base:{0u,16u})for(unsigned j=0;j<4;++j)
+                    std::swap(rows[base+j],rows[base+4*(count-1)+j]);
+                for(auto base:{32u,36u,40u})std::swap(rows[base],rows[base+count-1]);
+            }
+            if(pass==3)rows[41]=.5f;
+            const auto admitted=before.admit(rows,count,actor);
+            assert(admitted==after.admit(rows,count,actor));
+            assert(before.banks==after.banks&&before.backgroundBanks==after.backgroundBanks&&
+                before.bankDuplicates==after.bankDuplicates&&before.orderedBankDuplicates==after.orderedBankDuplicates);
+            if(!admitted)continue;
+            Native a[4],b[4];bool first[4],second[4];
+            decodeBank(rows,count,matrix.data(),camera,a,first);
+            decodeBankFast(rows,count,matrix.data(),camera,b,second);
+            for(unsigned j=0;j<4;++j){
+                assert(first[j]==second[j]);
+                if(first[j])assert(!std::memcmp(a+j,b+j,sizeof(Native)));
+            }
+        }
+    }
+    std::puts("PASS 48000 equipment light bank decisions and decoded values");
+}
 int main(){
+    compareEquipmentBanks();
+    checkDrawBins();
     bankDecodeParity();
     bankMemoParity();
     float camera[3]={100,200,300},bank[44]={};auto inv=identity();inv[12]=100;inv[13]=200;inv[14]=300;

@@ -1,10 +1,20 @@
-## Faster crowds on the original Windows client and updated Vulkan fog
+# Faster crowded scenes and safer 4K captures on the original Windows client
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 20 update
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 21 update
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
 **Already running 0.4.1?** [Download the new package](#choose-your-download), close WoW and run the installer. If you already completed the December 18 cache rebuild and your game files are unchanged, the installer can reuse it. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for your selected dungeons and raids. Leave the existing cache in place. If interrupted, run the same installer again to resume.
+
+### What changed on December 21
+
+The original 32-bit Windows client can prepare more particle work in parallel, reuse model materials and reduce geometry copies with packaged DXVK. Choose **Renderer & HDR > Renderer > Client engine optimizations > Accelerated**, save and restart WoW. **Standard** remains the default. Choose **Off** to disable engine patches. [Settings and fallback behavior](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
+
+In two one-minute Dalaran runs with 512 NPCs, the December 20 release averaged **20.20 FPS** and the pre-integration candidate averaged **23.16 FPS**. Both used Accelerated, DXVK 3.2 and 4K Quality with all 18 effects enabled. The automatic normal cache differed between runs. [Test conditions and limitations](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#crowds-and-capture-stability-2026-12-21)
+
+The renderer protects the player's shadow in crowded views and checks memory before large DXVK screenshots after a device reset. A capture can still fail if the 32-bit client runs out of address space. Cached aurora shaders are released at shutdown.
+
+Stock Vulkan improves fog on water and translucent effects, moves probe packing off the main path and adds frame pacing diagnostics.
 
 ### What changed on December 20
 

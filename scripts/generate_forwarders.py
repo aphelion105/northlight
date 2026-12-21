@@ -149,7 +149,7 @@ CUSTOM_IDS = ('Nop', 'Sync', 'Destroy', 'Derive', 'Snapshot', 'Quiesce', 'Stop',
               'CreateVertexShader', 'CreatePixelShader', 'CreateQuery', 'CreateStateBlock', 'BeginStateBlock', 'EndStateBlock',
               'CreateAdditionalSwapChain', 'UnlockBuffer', 'UnlockBufferRef', 'UnlockRect', 'UnlockBox', 'DrawPrimitiveUP', 'DrawIndexedPrimitiveUP',
               # census labels of task-based sync calls (never recorded as commands of their own; see runTask)
-              'SyncGetData', 'SyncLock', 'SyncUnlock', 'SyncCreate', 'SyncReset', 'SyncRelease', 'SyncUpDraw', 'SyncInit', 'PollEventQuery')
+              'SyncGetData', 'SyncLock', 'SyncUnlock', 'SyncCreate', 'SyncReset', 'SyncRelease', 'SyncUpDraw', 'SyncInit', 'PollEventQuery', 'DrawPacket')
 DEVICE = 'IDirect3DDevice9'
 ITYPE = re.compile(r'(?:const\s+)?(?:struct\s+)?IDirect3D\w*9\s*\*')
 
@@ -247,6 +247,15 @@ def tag(m):
     return f'NORTHLIGHT_STREAM_TAG({m.enum})'
 
 
+# Only generated setters and draws. Queries, lifetime changes, uploads with
+# borrowed storage, and wait targets must remain separate FIFO entries.
+DRAW_PACKET = (
+    'SetVertexShaderConstantF', 'SetPixelShaderConstantF', 'SetRenderState', 'SetTextureStageState',
+    'SetTexture', 'SetSamplerState', 'SetScissorRect', 'SetVertexShader', 'SetPixelShader', 'SetIndices',
+    'SetStreamSource', 'SetVertexDeclaration', 'DrawIndexedPrimitive',
+)
+
+
 def encoder(m):
     fields = m.self_arg + m.params
     out = [f'struct Args_{m.enum} {{'] + [f'    {"std::uint32_t" if p.name in m.spec else p.type} {p.name};' for p in fields] + ['};']
@@ -265,8 +274,19 @@ def encoder(m):
         terms.append('(section?sizeof(*section):terrain?sizeof(*terrain):0)')
     out.append('    const std::size_t _total=' + '+'.join(['_base'] + terms) + ';')
     out.append('    if(_total>MaxInlinePayload){own(q.stats.oversizeDrops);return;}   // a garbage count: D3D would fail the call; drop it and count')
-    if fields:
+    packet = m.iface == DEVICE and m.name in DRAW_PACKET
+    if packet:
+        if m.name in ('SetVertexShaderConstantF', 'SetPixelShaderConstantF'):
+            out.append(f'    if(recordDrawRows(q,Cmd::{m.enum},reg_idx,data,count))return;')
+        if section:
+            out += ['    if(q.packDraws){', '        ++q.draws.indexed;',
+                    '        if(arg0==D3DPT_TRIANGLELIST&&BaseVertexIndex>=0&&!startIndex&&!MinVertexIndex&&primCount&&primCount<=8192&&!(primCount&1)&&NumVertices==2*primCount)++q.draws.quads;', '    }']
+        out.append(f'    q.recordDraw((std::uint16_t)Cmd::DrawPacket,(std::uint16_t)Cmd::{m.enum},(std::uint32_t)_total,[&](void* payload){{')
+        begin = len(out)
+        out.append(f'    auto* _a=static_cast<Args_{m.enum}*>(payload);')
+    elif fields:
         out.append(f'    auto* _a=static_cast<Args_{m.enum}*>(q.reserve((std::uint16_t)Cmd::{m.enum},(std::uint32_t)_total));')
+    if fields:
         out.append('    std::uint32_t _o=(std::uint32_t)_base;(void)_o;')
         for p in fields:
             if p.name in m.spec:
@@ -278,7 +298,11 @@ def encoder(m):
     if section:
         out.append('    if(section)std::memcpy(reinterpret_cast<unsigned char*>(_a)+_base,section,sizeof(*section));')
         out.append('    else if(terrain)std::memcpy(reinterpret_cast<unsigned char*>(_a)+_base,terrain,sizeof(*terrain));')
-    out += ['    q.commit();', '}']
+    if packet:
+        out[begin:] = ['    ' + line for line in out[begin:]]
+        out += ['    });', '}']
+    else:
+        out += ['    q.commit();', '}']
     return out
 
 
@@ -434,7 +458,7 @@ def stream_text(text):
            '// syncGet(tag,[proxy,]args...), local(tag,args...), syncCall(tag,[proxy,]args...); the proxy argument is passed for non-device interfaces.',
            '// Every generated body starts with `auto _scope=this->callScope(id);` (0.3.204: the sampled game-thread recording timer, per command id; the host returns a scope object).',
            '// The device class also provides bool redundant(tag,args...) (true: a repeated Set the game side does not record; see REDUNDANT).',
-           '#include "m2_draw_section.h"', '#include "adt_draw_bounds.h"',
+           '#include "m2_draw_section.h"', '#include "adt_draw_bounds.h"', '#include "shader_row_copy.h"',
            '#ifndef NORTHLIGHT_STREAM_DIRECT', '#define NORTHLIGHT_STREAM_DIRECT 1', '#endif',
            '#define NORTHLIGHT_STREAM_TAG(X) ::NorthlightStream::CmdTag<::NorthlightStream::Cmd::X>{}',
            'namespace NorthlightStream {']
@@ -453,6 +477,22 @@ def stream_text(text):
     out += [f'    case Cmd::{m.enum}: return true;' for m in sets]
     out += ['    default: return false;', '    }', '}']
     recs = [m for m in ided if m.cls in ('record', 'state', 'customrec')]
+    assert set(DRAW_PACKET) <= {m.name for m in recs if m.iface == DEVICE}
+    out += ['inline bool drawPacketMember(Cmd c){', '    switch(c){']
+    out += [f'    case Cmd::Device_{name}:return true;' for name in DRAW_PACKET]
+    out += ['    default:return false;', '    }', '}']
+    out += ["""// Inside a packet only, store the first register in the header and
+// infer the vector count from the exact size. No pointer or offset is needed.
+constexpr std::uint16_t kDrawRows=0x8000;
+inline bool recordDrawRows(Queue& q,Cmd cmd,UINT reg,const float* data,UINT count,float* mirror=nullptr){
+    if(!q.packDraws||!data||reg>=256||!count||count>256-reg)return false;
+    assert(cmd==Cmd::Device_SetVertexShaderConstantF||cmd==Cmd::Device_SetPixelShaderConstantF);
+    q.recordDraw(std::uint16_t(Cmd::DrawPacket),std::uint16_t(cmd),16*count,[&](void* dst){
+        NorthlightShaderRows::copy(dst,data,count,mirror);
+    },std::uint16_t(kDrawRows|reg));
+    ++q.draws.rows;
+    return true;
+}"""]
     for m in recs:
         out += encoder(m)
     out += ['// Replay thread: decodes a generated record/state/customrec command and calls the Target. false = not a generated id.',

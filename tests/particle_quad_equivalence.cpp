@@ -159,6 +159,30 @@ static void compareGroups(HMODULE image){
     namespace G=NorthlightParticleGroups;
     NorthlightM2Workers::lanes=6;
     compareMotionGroups();
+    bool overlapMode;
+    namespace C=NorthlightCrowd;
+    const char* blocked=nullptr;
+    auto read=[&](const char* k)->const char*{return blocked&&!std::strcmp(k,blocked)?"0":nullptr;};
+    for(unsigned flags=0;flags<8;++flags)assert(C::select(flags&1,flags&2,flags&4,read)==(flags==7));
+    for(auto key:{"NORTHLIGHT_CROWD_DEFAULTS","NORTHLIGHT_REPLAY_WORK","NORTHLIGHT_M2_RECEIVER",
+                  "NORTHLIGHT_DRAW_PACKETS","NORTHLIGHT_M2_PRODUCER"}){
+        blocked=key;
+        assert(!C::select(true,true,true,read));
+    }
+    assert(!C::defaults&&!C::setting(nullptr));
+    C::defaults=true;
+    assert(!std::strcmp(C::setting(nullptr),"1")&&!std::strcmp(C::setting("0"),"0"));
+    assert(G::requested(nullptr,true,overlapMode)==G::Mode::On&&overlapMode);
+    assert(G::requested(nullptr,false,overlapMode)==G::Mode::Off&&!overlapMode);
+    assert(G::requested("0",true,overlapMode)==G::Mode::Off&&!overlapMode);
+    assert(G::requested("audit",true,overlapMode)==G::Mode::Audit&&!overlapMode);
+    C::defaults=false;
+    assert(G::requested(nullptr,true,overlapMode)==G::Mode::Off&&!overlapMode);
+    assert(G::requested("pipeline-rotate",true,overlapMode)==G::Mode::Rotate&&overlapMode);
+    assert(G::requested("pipeline-audit",true,overlapMode)==G::Mode::Audit&&overlapMode);
+    assert(G::requested("pipeline",true,overlapMode)==G::Mode::On&&overlapMode);
+    assert(G::requested("pipeline",false,overlapMode)==G::Mode::Off&&!overlapMode);
+    assert(G::requested("pipeline-extra",true,overlapMode)==G::Mode::Off&&!overlapMode);
     assert(!_putenv_s("NORTHLIGHT_PARTICLE_GROUPS","audit"));
     NorthlightBlpMipGuard::MemoryOps ops;
     ops.flush=failOnce;
@@ -183,7 +207,8 @@ static void compareGroups(HMODULE image){
         put(e,0x11c,f.keys);put(e,0x118,.5f);put(e,0xa4,1.f);
         put(e,0x124,4u);put(e,12,2u);put(e,16,.25f);put(e,20,.25f);
         put(e,0x130,.8f);put(e,0x144,2.f);put(e,0x140,i%7?.85f:1.f);
-        put(e,0x134,0x1000000u|(i%3+1)*4u|(i%5?0:0x200u));
+        put(e,0x134,0x1000000u|(i%3+1)*4u|(i%5?0:0x200u)|(i%4?0:0x10000u));
+        put(e,0x13c,27.f);put(e,0x148,i%4==1?.25f:0.f);
         put(e,0x184,identity);put(e,0x1c4,Q::Vec{float(i),4.f,5.f});
         put(e,0x8c,i%3==2?8u:4u);put(e,0xd4,i&1);put(e,0xac,.2f);
         put(e,0xc0,.25f);put(e,0xc8,.6f);put(e,0xcc,i%2?.1f:0.f);
@@ -196,17 +221,42 @@ static void compareGroups(HMODULE image){
             put(f.data,32*j+16,Q::Vec{1.f,2.f,3.f});put(f.data,32*j+28,i*7919+j);
         }
     }
+    G::Matrix shared{{.5f,-.5f,0,0,.5f,.5f,0,0,0,0,1.25f,0,1.5f,-2.f,.75f,1}};
     auto data=std::make_unique<G::Storage>();
-    for(auto mode:{G::Mode::Audit,G::Mode::On}){
+    for(bool overlap:{false,true})for(auto mode:{G::Mode::Audit,G::Mode::On}){
+        G::pipeline=overlap;
+        // Cover model, emitter-local and absent frame transforms. The client
+        // can change either source while a worker is still expanding a list.
+        auto* frame=mode==G::Mode::Audit?shared.bytes():nullptr;
+        put(model,0x174,frame);
         G::Pass lists(*data,scene,elements,order,size);
         G::mode=mode;G::block={};
         const auto mxcsr=_mm_getcsr();_mm_setcsr(mxcsr|0x8040);
         assert(lists.fill()&&lists.used==size);
+        if(overlap){
+            assert(lists.pending&&G::block.frozen==n*size);
+            // A client callback is free to mutate live inputs during a job.
+            // Workers must use only the immutable snapshot.
+            for(auto& f:fixtures){f.keys[0]^=1;f.data[8]^=1;put(f.e,0x144,5.f);}
+            auto* seeds=reinterpret_cast<unsigned char*>(0xdce690);
+            for(unsigned k=0;k<128;++k)seeds[4*k+3]^=0x80u;
+            shared.a[13]+=7.f;
+            for(auto& f:fixtures){put(f.e,0x184,7.f);put(f.e,0x1c8,13.f);}
+            WaitForThreadpoolWorkCallbacks(lists.pending,FALSE);
+            shared.a[13]-=7.f;
+            for(unsigned k=0;k<128;++k)seeds[4*k+3]^=0x80u;
+            for(auto& f:fixtures){put(f.e,0x184,1.f);put(f.e,0x1c8,4.f);}
+            for(auto& f:fixtures){f.keys[0]^=1;f.data[8]^=1;put(f.e,0x144,2.f);}
+            for(unsigned i=0;i<size;++i)assert(lists.frozen->lists[i].ready.load(std::memory_order_acquire));
+        }
         assert(_mm_getcsr()==(mxcsr|0x8040));
         for(unsigned i=0;i<size;++i){
             auto& l=data->lists[i];
             auto e=fixtures[order[i]].e;
             assert(l.e==e&&l.valid);
+            G::Matrix expected;
+            G::project(expected,e,frame,lists.view);
+            assert(!std::memcmp(&l.projection,&expected,sizeof expected));
             std::memcpy(reinterpret_cast<Ptr>(0xb2d550),&l.projection,64);
             put(reinterpret_cast<Ptr>(0xb2d540),0,lists.normal);
             put(e,0x218,G::initial);
@@ -226,6 +276,12 @@ static void compareGroups(HMODULE image){
             f.data[8]^=1;assert(!l.matches(out,n,lists.normal,lists.swap));f.data[8]^=1;
             f.keys[0]^=1;assert(!l.matches(out,n,lists.normal,lists.swap));f.keys[0]^=1;
             std::swap(f.ids[0],f.ids[1]);assert(!l.matches(out,n,lists.normal,lists.swap));std::swap(f.ids[0],f.ids[1]);
+            if(overlap&&!i){
+                auto& gate=lists.frozen->lists[0].ready;
+                gate.store(false);
+                assert(!lists.consume(e,out,n,view)&&!out.count&&G::block.late==1);
+                gate.store(true);lists.read=0;
+            }
             assert(lists.consume(e,out,n,view));
             assert(!G::errors&&out.count==ref.count&&!std::memcmp(a,b,sizeof a)&&!std::memcmp(&na,&nb,12));
             assert(!std::memcmp(e+0x218,&box,sizeof box)&&Q::u(e,0x1c)==out.count/Q::u(e,0x8c));
@@ -236,6 +292,12 @@ static void compareGroups(HMODULE image){
         std::printf("PASS particle group equivalence lists=%u particles=%u offloaded=%u errors=%u\n",
                     size,G::block.prepared,G::block.offloaded,G::errors);
     }
+    {
+        G::Pass cancel(*data,scene,elements,order,size);
+        assert(cancel.fill()&&cancel.pending);
+        // Return with queued callbacks, then immediately reuse the storage.
+    }
+    G::pipeline=false;
     put(elements,68*order[1],5u);
     G::Pass callbacks(*data,scene,elements,order,size);
     assert(callbacks.fill()&&callbacks.used==size-1);

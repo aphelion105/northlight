@@ -20,6 +20,19 @@ struct Program{
     std::array<bool,32> temps{};std::array<bool,12> outputs{};std::array<bool,10> inputs{};
     std::size_t declEnd=1;
 };
+// Only destinations count. A declaration, a texture kill or a literal
+// definition is not a color write. Never manufacture an auxiliary-only
+// pixel shader for a depth-only program.
+inline unsigned pixelOutputMask(const Word* code,const Program& p){
+    if(!code||p.vertex)return 0;
+    unsigned outputs=0;
+    for(const auto& op:p.ops){
+        if(!op.size||op.code==31||op.code==81||op.code==48||op.code==47||op.code==65)continue;
+        const Word d=code[op.at+1];
+        if(sourceType(d)==8&&(d&2047)<4&&(d&0xf0000u))outputs|=1u<<(d&2047);
+    }
+    return outputs;
+}
 inline bool analyse(const Word* w,std::size_t count,Program& p,bool relativeVertex=false){
     if(!w||count<3||count>16384||w[count-1]!=65535)return false;
     p.major=(w[0]>>8)&255;p.vertex=(w[0]>>16)==65534;

@@ -22,6 +22,7 @@
 #include "material_refusal_profile.h"
 #include <optional>
 #include <cstdlib>
+#include <utility>
 
 // Prototype: one material-height replay per recognised draw; source textures remain intact.
 // Included after drop and logf. Original resources stay intact; displacement draws use private subdivided buffers.
@@ -151,6 +152,9 @@ class NorthlightAutoBump {
     // Only these states are changed by the replay. A full state block per material
     // copied every shader constant/texture and rebound all MRT/depth surfaces.
     struct ReplayState {
+#ifdef NORTHLIGHT_M2_RECEIVER
+        NorthlightAutoBump* recycleOwner=nullptr;
+#endif
         IDirect3DDevice9* d;
         NorthlightMaterialProfile* profile;
         IDirect3DPixelShader9* pixel=nullptr;
@@ -221,6 +225,11 @@ class NorthlightAutoBump {
                 // UP draws reset stream 0 and (for indexed UP) the index binding.
                 if(userMemory){d->SetStreamSource(0,stream,offset,stride);d->SetIndices(indices);}
             }
+#ifdef NORTHLIGHT_M2_RECEIVER
+            // A fused draw takes both references before this point. Restore
+            // first on all other paths, including early exits from capture.
+            if(recycleOwner)recycleOwner->recycleInputPair(target,depth);
+#endif
             drop(pixel);drop(target);drop(depth);drop(stream);drop(indices);drop(texture2);drop(texture3);
         }
         HRESULT apply(){changed=true;if(stencilEnabled&&FAILED(d->SetRenderState(D3DRS_STENCILENABLE,FALSE)))return E_FAIL;for(unsigned i=0;i<stateCount;++i){auto& s=states[i];if((stateMask&(1u<<i))&&s.value!=s.replay)d->SetRenderState(s.key,s.replay);}return privateEqual?d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL):D3D_OK;}
@@ -228,6 +237,11 @@ class NorthlightAutoBump {
     struct Vertex {IDirect3DVertexShader9* patched=nullptr;unsigned kind=0;IDirect3DVertexShader9* shared=nullptr;bool sharedChecked=false,deferredSafe=false,failed=false,smoothTerrain=false,floatOnly=false;IDirect3DVertexShader9* pending=nullptr;uint64_t pendingHash=0;unsigned constantFirst=0,constantCount=256;};
     bool sharedVertex(Vertex& vertex){if(!vertex.sharedChecked){vertex.sharedChecked=true;vertex.shared=NorthlightSharedPOM::vertexShader(d,vertex.patched);}return vertex.shared!=nullptr;}
     NorthlightShaderLookup::MaterialTable<IDirect3DVertexShader9*,Vertex> vertices;
+#ifdef NORTHLIGHT_M2_RECEIVER
+    bool directInputs=false;
+#else
+    static constexpr bool directInputs=false;
+#endif
     unsigned pendingVertices=0;
     using VertexIdentity=bool(*)(void*,IDirect3DVertexShader9*,uint64_t&,unsigned&,bool&);
     VertexIdentity vertexIdentity=nullptr;void* vertexIdentityContext=nullptr;bool vertexOverflow=false;
@@ -338,6 +352,18 @@ class NorthlightAutoBump {
         return parallaxMode(domain)&&pomControl[0]>0&&pomInRange&&occlusionControl[0]>0&&occlusionLight[3]>0?std::min({range,pomControl[1],projection[3]}):0;
     }
     bool captureNeeded(unsigned domain)const{return captureRange(domain)>0;}
+    void fillCaptureBank(float* bank,const float* constants,bool parallaxEnabled,bool auxiliary)const{
+        std::copy_n(constants,4,bank);
+        std::copy_n(projection,4,bank+4);
+        std::copy_n(pomControl,4,bank+8);
+        if(!parallaxEnabled)bank[8]=0;
+        std::copy_n(occlusionControl,4,bank+12);
+        bank[15]=auxiliary?occlusionDistance():0.f;
+        if(bank[8]<=0||occlusionLight[3]<=0)bank[12]=0;
+        std::copy_n(occlusionLight,4,bank+16);
+        std::copy_n(sharedPOM.control,4,bank+20);
+        std::copy_n(captureToWorld,12,bank+24);
+    }
     template<size_t N> static unsigned kind(const AutoBumpIdentity (&table)[N],std::uint64_t hash){
         auto i=std::lower_bound(table,table+N,hash,[](const AutoBumpIdentity& a,std::uint64_t h){return a.hash<h;});
         return i!=table+N&&i->hash==hash?i->kind:0;
@@ -859,11 +885,13 @@ public:
             (v->second.kind==4&&modes[3]==1);
     }
     bool ordinaryModel(IDirect3DVertexShader9* original)const{
-        // The current admission saw a compiled normal-only model. Its
-        // geometry and native shader are unchanged. Keep replay ordering.
+        // A planned normal-only MRT still uses the original geometry. In
+        // direct replay its material binds inside submitGameMaterial, after
+        // the native light pass. Do not admit a plan for another shader.
         const auto v=vertices.find(original);
         return v!=vertices.end()&&v->second.kind==4&&modes[3]==1&&!parallax.shared()&&
-               !displacement.prepared()&&!nativeMaterialPending()&&
+               !displacement.prepared()&&(!nativeMaterialPending()||
+                   (directInputs&&fusedM2.originalVertex==original))&&
                (!singleSampleBatch||deferred.empty()||drawDeferred);
     }
 #endif
@@ -880,6 +908,33 @@ public:
         earlyModelRefusal=early&&std::strcmp(early,"1")==0;
 #endif
     }
+#ifdef NORTHLIGHT_M2_RECEIVER
+    // A skinned range query cannot contribute a pose after the envelope
+    // budget closes, except for the independent single-bone proof. Ask the
+    // same predicate as the range owner and keep the regular path on doubt.
+    bool captureWarmModel(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,
+                          const DeviceMirror& mirror){
+        if(!directInputs||!allowFusedM2||modes[3]!=1||modelMinPixels||!rasterReader||
+           (profile&&profile->recording())||!drawStateSource||drawStateSource->constantMirror()!=&mirror||
+           !mirror.heldByThisThread()||!mirror.active()||!mirror.vertexShaderKnown||mirror.vertexShader!=vs||
+           !mirror.pixelShaderKnown||!mirror.pixelShader||!mirror.m2Receiver)return false;
+        const auto v=vertices.find(vs);
+        if(v==vertices.end()||v->second.kind!=4||!v->second.patched||
+           !displacement.rangeCannotPublish(vs,geometry,&mirror,true))return false;
+        const float distance=captureRange(4);
+        if(!(distance>0)||pixels.find(mirror.pixelShader)==pixels.end())return false;
+        constexpr D3DRENDERSTATETYPE keys[]={D3DRS_COLORWRITEENABLE,D3DRS_ZWRITEENABLE,D3DRS_ZENABLE,
+            D3DRS_ZFUNC,D3DRS_ALPHAREF,D3DRS_ALPHAFUNC,D3DRS_STENCILENABLE};
+        for(auto key:keys)if(!mirror.renderStateKnown[key])return false;
+        const auto& r=mirror.renderStates;
+        if((r[D3DRS_COLORWRITEENABLE]&7)!=7||!r[D3DRS_ZWRITEENABLE]||!r[D3DRS_ZENABLE]||
+           r[D3DRS_STENCILENABLE]||(r[D3DRS_ZFUNC]!=D3DCMP_LESS&&r[D3DRS_ZFUNC]!=D3DCMP_LESSEQUAL))return false;
+        if(!planResidentM2(geometry.draw,vs,v->second,mirror.pixelShader,mirror,r[D3DRS_ZFUNC],0,INFINITY,distance))return false;
+        profileTag=4*4+modes[3];profilePrimitives=geometry.draw.primitives;
+        mirror.m2Receiver->material(mirror,vs,r[D3DRS_COLORWRITEENABLE],r[D3DRS_ZWRITEENABLE]);
+        return true;
+    }
+#endif
     bool nativeMaterialPending()const{return bool(fusedM2.normal);}
     template<class Draw,class Expand,class Fused> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,Fused fused){
         return submitFusedM2(draw,coverage,expandedMaterial,fused);
@@ -950,8 +1005,9 @@ public:
         if(batch){retirement.finish();logf("MATERIAL_RESET queuedCpuMiB=%.3f ownerThreadGpuRelease=1",double(retirement.queuedBytes())/1048576);}
     }
     ~NorthlightAutoBump(){reset();drop(fusedM2ClearPS);drop(fusedM2MergePS);drop(fusedM2PackedMergePS);for(auto& v:vertices){drop(v.second.patched);drop(v.second.shared);drop(v.second.pending);}for(auto*& p:shaders)drop(p);for(auto*& p:sharedShaders)drop(p);for(auto*& p:normalShaders)drop(p);for(auto& groups:nativeCaptures)for(auto& variants:groups)for(auto& n:variants){drop(n.second.shader);drop(n.second.source);}for(auto& formats:fusedM2Pixels)for(auto& variants:formats)for(auto& n:variants){drop(n.second.shader);drop(n.second.source);}}
-    void reset(NorthlightStreaming::CpuRetirementBatch* batch=nullptr,bool preserveCaptureSources=false){endNativeMaterialDraw();resetFusedM2Msaa();fusedM2PackedUnavailable=false;worldLightStamp=~std::uint64_t(0);depthScratch=nullptr;drop(sceneColor.owner);drop(sceneDepth.owner);drop(singleDepthSurface);drop(singleDepth);captureStates.clear();clearDeferred();sparePackets.clear();deferredSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);deferredDeclarations.clear();materialPalette.reset();deferredGPU.clear();sharedMaps[0]={};sharedMaps[1]={};sharedPOM.reset(batch);displacement.reset(batch,preserveCaptureSources);normals.reset();drop(captureDepth);drop(target);drop(height);drop(occlusionTarget);drop(occlusionMap);occlusionUnavailable=false;occlusionRetry=0;singleDepthRetry=0;width=heightPixels=0;cleared=privateDepthCleared=drawn=failed=occlusionCleared=occlusionDrawn=false;}
+    void reset(NorthlightStreaming::CpuRetirementBatch* batch=nullptr,bool preserveCaptureSources=false){endNativeMaterialDraw();releaseInputPair();resetFusedM2Msaa();fusedM2PackedUnavailable=false;worldLightStamp=~std::uint64_t(0);depthScratch=nullptr;drop(sceneColor.owner);drop(sceneDepth.owner);drop(singleDepthSurface);drop(singleDepth);captureStates.clear();clearDeferred();sparePackets.clear();deferredSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);deferredDeclarations.clear();materialPalette.reset();deferredGPU.clear();sharedMaps[0]={};sharedMaps[1]={};sharedPOM.reset(batch);displacement.reset(batch,preserveCaptureSources);normals.reset();drop(captureDepth);drop(target);drop(height);drop(occlusionTarget);drop(occlusionMap);occlusionUnavailable=false;occlusionRetry=0;singleDepthRetry=0;width=heightPixels=0;cleared=privateDepthCleared=drawn=failed=occlusionCleared=occlusionDrawn=false;}
 #ifdef NORTHLIGHT_M2_RECEIVER
+    void useDirectModelInputs(bool active){directInputs=active;if(!active)releaseInputPair();}
     void indexReplayShaders(bool active,unsigned& probes,unsigned& hits){
         vertices.enableIndex(active,probes,hits);
         displacement.indexReplayShaders(active,probes,hits);
@@ -960,6 +1016,7 @@ public:
     }
 #endif
     void endFrame(){
+        releaseInputPair();
         if(drawStateSource&&(materialMode==MaterialRunState::Mode::Dense?
                 allowMaterialRuns&&frames%120==0:materialMode!=MaterialRunState::Mode::Off&&frames%31==7)){
             const auto& r=drawStateSource->constantMirror()->materialRun;
@@ -1275,6 +1332,13 @@ public:
         }
         materialAttempt.result=P::CaptureUnavailable;
         timing.next(P::CaptureSetup);
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(directInputs&&domain==4&&modes[3]==1&&knownRaster&&rangeAttempted&&!stencil&&!userMemory&&
+           geometry&&sourceMirror&&pixel&&!nativeSource.p&&(!profile||!profile->recording())&&
+           planResidentM2(geometry->draw,original,v->second,pixel,*sourceMirror,zfunc,nearestDepth,farthestDepth,materialRange)){
+            materialAttempt.result=P::PlannedFused;return;
+        }
+#endif
         // Admission above reads state and may create resources. The first
         // replay binding change needs an owned copy of the original shader.
         if(pixel&&!nativeSource.p){pixel->AddRef();nativeSource.p=pixel;}
@@ -1282,7 +1346,14 @@ public:
         NativeCapture* model=nullptr;
         saved.stencilEnabled=stencil;
         ExtensionDevice::MaterialCaptureState inputs;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        const bool recycle=directInputs&&domain==4&&modes[3]==1;
+        const bool knownInputs=drawStateSource&&drawStateSource->knownMaterialCaptureState(inputs,
+            recycle?&spareColor.p:nullptr,recycle?&spareDepth.p:nullptr);
+        if(recycle&&knownInputs)saved.recycleOwner=this;
+#else
         const bool knownInputs=drawStateSource&&drawStateSource->knownMaterialCaptureState(inputs);
+#endif
         D3DVIEWPORT9 viewport{};
         if(knownInputs){
             if(profile)profile->count(P::KnownCaptureState);
@@ -1375,8 +1446,14 @@ public:
         if(!model&&normalOnly&&!normalShaders[captureIndex]&&FAILED(createCaptureShader(normalCodes[captureIndex],&normalShaders[captureIndex])))normalOnly=false;
         auto& captureShader=sharing?sharedShaders[captureIndex]:normalOnly?normalShaders[captureIndex]:shaders[captureIndex];
         if(!model&&!captureShader&&!check(createCaptureShader(sharing?sharedCodes[captureIndex]:normalOnly?normalCodes[captureIndex]:codes[captureIndex],&captureShader),"capture shader"))return;
-        IDirect3DBaseTexture9* diffuse=nullptr;if(FAILED(d->GetTexture(0,&diffuse)))return;
-        auto normal=normals.acquire(diffuse,domain==4);drop(diffuse);if(!normal){materialAttempt.result=P::NormalUnavailable;return;}
+        NorthlightAutoNormalCache::Lease normal;
+        if(directInputs&&domain==4&&sourceMirror)
+            normals.acquireHeldModel(sourceMirror->heldSceneDiffuse(sceneColor.owner,width,heightPixels),normal);
+        if(!normal){
+            IDirect3DBaseTexture9* diffuse=nullptr;if(FAILED(d->GetTexture(0,&diffuse)))return;
+            normal=normals.acquire(diffuse,domain==4);drop(diffuse);
+            if(!normal){materialAttempt.result=P::NormalUnavailable;return;}
+        }
         NorthlightAutoNormalCache::Lease normal1;
         if(material==6&&domain!=4){IDirect3DBaseTexture9* second=nullptr;if(FAILED(d->GetTexture(1,&second)))return;normal1=normals.acquire(second);drop(second);if(!normal1){materialAttempt.result=P::NormalUnavailable;return;}}
         const bool independent=(domain==4&&model&&model->deferredSafe&&(!model->samplers||textureWriteGuarded))||(domain==1&&material==1)||(domain==2&&material==5)||opaqueWall||(domain==3&&textureWriteGuarded);
@@ -1445,14 +1522,17 @@ public:
             if(available)available=SUCCEEDED(d->CreateTexture(width,heightPixels,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&occlusionMap,nullptr))&&SUCCEEDED(occlusionMap->GetSurfaceLevel(0,&occlusionTarget));
             if(!available){drop(occlusionTarget);drop(occlusionMap);occlusionUnavailable=!supported;occlusionRetry=supported?60:0;logf("MATERIAL_OCCLUSION allocation retry=%u unsupported=%u; settings retained",occlusionRetry,unsigned(!supported));}
         }
-        DWORD addressU=D3DTADDRESS_WRAP,addressV=D3DTADDRESS_WRAP;d->GetSamplerState(0,D3DSAMP_ADDRESSU,&addressU);d->GetSamplerState(0,D3DSAMP_ADDRESSV,&addressV);
+        DWORD addressU=D3DTADDRESS_WRAP,addressV=D3DTADDRESS_WRAP;
+        if(!(directInputs&&domain==4&&sourceMirror&&sourceMirror->heldDiffuseAddress(addressU,addressV))){
+            d->GetSamplerState(0,D3DSAMP_ADDRESSU,&addressU);
+            d->GetSamplerState(0,D3DSAMP_ADDRESSV,&addressV);
+        }
         if(domain==2&&!coverageAlpha)++opaqueCoverage;
         const bool solarStructure=domain==2&&solidMaterialSpecular&&(material==5||opaqueWall);
         const float constants[]={domain==1?.18f:domain==2?(solarStructure?-.14f:.14f):.06f,materialRange,alpha?(float(ref)+(alphaFunc==D3DCMP_GREATER?.5f:0.f))/255.f:.001f,domain==4?(alpha?1.f:0.f):(coverageAlpha?0.f:1.f)};
-        float pom[4];std::copy(pomControl,pomControl+4,pom);if(!pomInRange||!parallaxMode(domain)||!parallax.supports(saved.pixel,material))pom[0]=0;
-        float occult[4];std::copy(occlusionControl,occlusionControl+4,occult);occult[3]=needsOcclusion&&occlusionTarget?occlusionDistance():0.f;if(pom[0]<=0||occlusionLight[3]<=0)occult[0]=0;
-        float bank[36]={};for(unsigned i=0;i<4;++i){bank[i]=constants[i];bank[4+i]=projection[i];bank[8+i]=pom[i];bank[12+i]=occult[i];bank[16+i]=occlusionLight[i];bank[20+i]=sharedPOM.control[i];}
-        std::copy(captureToWorld,captureToWorld+12,bank+24);
+        float bank[36];
+        fillCaptureBank(bank,constants,pomInRange&&parallaxMode(domain)&&parallax.supports(saved.pixel,material),
+                        needsOcclusion&&occlusionTarget);
         if(domain==1){
             // Use this draw's terrain view rotation. World context can still
             // describe the preceding frame when the first ground draw arrives.

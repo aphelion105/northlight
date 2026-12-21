@@ -310,18 +310,30 @@ inline HRESULT lockImage(ProxyBase& self,ProxyBase& root,SubRes& sub,UINT route,
     countPass(self,why);
     if(tm)core.texDiag.passSync(hit);
     HRESULT hr=D3DERR_INVALIDCALL;
-    const bool ran=runTask(*self.core,[&](StreamCore& stream){
+    bool denied=false;
+    auto attempt=[&](StreamCore& stream){
+        denied=false;hr=D3DERR_INVALIDCALL;
         if(!self.inner||self.dead.load())return;
         // DXVK can map the entire surface even for a subrectangle. Check on
         // the replay thread after earlier commands (including captures) drain.
         if(route==RouteSurface&&fi.ok&&stream.allowSurfaceLock){
             const auto bytes=((std::uint64_t(lw)+fi.bw-1)/fi.bw)*((lh+fi.bh-1)/fi.bh)*fi.bytes;
             if(bytes>kMaxStagedImage&&!stream.allowSurfaceLock(bytes)){
-                *lr={};hr=E_OUTOFMEMORY;return;
+                *lr={};hr=E_OUTOFMEMORY;denied=true;return;
             }
         }
         hr=callLock(route,self.inner,level,face,lr,lb,rect,box,flags);
-    },Cmd::SyncLock);
+    };
+    // Only a failed reservation can be retried. Never reissue a driver lock,
+    // even on E_OUTOFMEMORY. Block nested locks during pumped waits.
+    const bool guarded=route==RouteSurface&&fi.ok&&self.core->allowSurfaceLock;
+    if(guarded)sub.mode=SubRes::Uploading;
+    bool ran=runTask(*self.core,attempt,Cmd::SyncLock);
+    if(ran&&denied){
+        trimIdleStorage(*self.core);
+        ran=runTask(*self.core,attempt,Cmd::SyncLock);
+    }
+    if(guarded)sub.mode=SubRes::Free;
     if(!ran)return D3DERR_INVALIDCALL;
     if(SUCCEEDED(hr)){sub.mode=SubRes::Pass;sub.flags=flags;}
     return hr;

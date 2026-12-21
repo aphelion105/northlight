@@ -18,6 +18,7 @@
 //    admitted last frame stays admitted (per-actor deadband).
 // Near-reserve hits always pass both. A draw without a root is never gated or cut. Portable: no D3D calls.
 #include "actor_shadow_selection.h"
+#include "capture_distance_cut.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -76,7 +77,11 @@ struct Counters {unsigned radiusGated=0,cutRejected=0,insideRefusedDraws=0,insid
 // The frame's inputs, at its first ask: centre (the self's position, else the pivot) and its kind.
 struct Context {const float* centre=nullptr;bool self=false;const float* camera=nullptr;float yards=0;bool gi=false;};
 class Admission {
-    struct Record {float distance;std::size_t bytes;};
+    using Record=Charge;
+    bool fastDistance_=false;
+    // After real exhaustion the policy can only shrink. At its floor it
+    // cannot move, regardless of record ordering, distance or charge.
+    bool atFloor()const{return fastDistance_&&exhausted_&&cut_==MinCut;}
     // Frame
     bool armed_=false,radiusOn_=false,self_=false,gi_=false,exhausted_=false;
     float centre_[3]={},camera_[3]={},yards_=0,gate_=0,tolerance_=MatchYards;
@@ -95,7 +100,7 @@ class Admission {
     std::size_t estimate(std::uint64_t shape,unsigned vertexTotal,unsigned count)const{
         const Shape& e=shapes_[shape%ShapeSlots];return e.key==shape?e.bytes:std::size_t(vertexTotal)*32+std::size_t(count)*12;}
     void refuse(const Decision& d,const float* root,std::size_t bytes){
-        records_.push_back({d.distance,bytes});
+        if(!atFloor())records_.push_back({d.distance,bytes});
         if(radiusOn_&&d.distance<=yards_){++counters_.insideRefusedDraws;
             const std::uint64_t x=std::uint32_t(std::int32_t(std::floor(root[0]/CountCell))),y=std::uint32_t(std::int32_t(std::floor(root[1]/CountCell)));
             insideCells_.push_back(x<<32|y);cellsDirty_=true;}
@@ -158,7 +163,7 @@ public:
     // The draw was read: its real charged bytes.
     void admitted(const Decision& d,std::uintptr_t shader,unsigned count,const float* root,std::size_t bytes){
         if(!d.rooted)return;
-        records_.push_back({d.distance,bytes});admittedBytes_+=bytes;
+        if(!atFloor()){records_.push_back({d.distance,bytes});admittedBytes_+=bytes;}
         Shape& e=shapes_[d.shape%ShapeSlots];e.key=d.shape;e.bytes=bytes;
         // A newly tightened cut starts with no held draws. Only a finite cut can reuse these identities.
         if(cutActive())admittedNext_.add({shader,count,{root[0],root[1],root[2]}});
@@ -168,16 +173,18 @@ public:
         exhausted_=true;if(!d.rooted)return;
         refuse(d,root,estimate(d.shape,vertexTotal,count));
     }
+    void accelerateDistance(bool on){fastDistance_=on;}
     // End of a capture frame: the next cut. limit: the capture budget; totalRead: all bytes the frame read.
     void endFrame(std::size_t limit,std::size_t totalRead){
         if(!armed_)return;
         float calc=INFINITY,farthest=0;
-        if(exhausted_||cutActive()){
+        if((exhausted_||cutActive())&&!atFloor()){
             const std::size_t nonPriority=totalRead>admittedBytes_?totalRead-admittedBytes_:0;
             const double target=limit>nonPriority?double(limit-nonPriority)*Margin:0.0;
             double total=0;
             for(const auto& r:records_){total+=double(r.bytes);farthest=std::max(farthest,r.distance);}
-            if(total>target){
+            if(total>target&&(!fastDistance_||records_.size()<512||
+               !selectDistance(records_.data(),records_.size(),target,MinCut,calc))){
                 std::sort(records_.begin(),records_.end(),[](const Record& a,const Record& b){return a.distance<b.distance;});
                 double sum=0;std::size_t k=0;for(;k<records_.size();++k){sum+=double(records_[k].bytes);if(sum>target)break;}
                 calc=k==0?MinCut:.5f*(records_[k-1].distance+records_[k].distance);calc=std::max(calc,MinCut);}}

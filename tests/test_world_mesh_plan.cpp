@@ -120,7 +120,30 @@ static void testShadowBounds(){
     assert(!clipReject(center-Vec3(1,1,1),center+Vec3(1,1,1),light));
     std::puts("PASS conservative shadow AABB rejection: six planes, intersections, near/far, numerical margin and invalid fail-open");
 }
+static void testCellBoundaries(){
+    auto check=[](double x){
+        const double f=std::floor(x);
+        const int expected=f>=INT32_MIN&&f<=INT32_MAX?int(f):0;
+        assert(signedCell(x)==expected);
+        int a=-1,b=-1,c=-1,d=-1;
+        assert(gridCell(x,0.5,a,b,false)==gridCell(x,0.5,c,d,true));
+        assert(a==c&&b==d);
+        assert(gridCell(1023.875,x,a,b,false)==gridCell(1023.875,x,c,d,true));
+        assert(a==c&&b==d);
+    };
+    for(int i=-1025;i<=1025;++i){
+        check(std::nextafter(double(i),-INFINITY));check(i);
+        check(std::nextafter(double(i),INFINITY));
+    }
+    for(double limit:{double(INT32_MIN),double(INT32_MAX),double(INT32_MAX)+1}){
+        check(std::nextafter(limit,-INFINITY));check(limit);
+        check(std::nextafter(limit,INFINITY));
+    }
+    check(-0.);check(1.e60);check(-1.e60);
+    check(std::numeric_limits<double>::quiet_NaN());
+}
 static void testGrouping(){
+    testCellBoundaries();
     WorldScene s;WorldMaterial terrain;terrain.terrain=true;s.materials.push_back(terrain);
     WorldMaterial cutout;cutout.width=2;cutout.height=1;cutout.rgba={1,2,3,4,5,6,7,8};s.materials.push_back(cutout);
     s.materials.push_back({});WorldMaterial opaque=cutout;opaque.alphaCutoff=0;s.materials.push_back(opaque);
@@ -130,6 +153,18 @@ static void testGrouping(){
     // of disappearing whenever the centroid's chunk has a live replay.
     triangle(s,{-1,-5,0},{1,-5,0},{-1,-7,0},0);
     WorldMeshUploadPlan p;std::string error;assert(buildUploadPlan(s,p,error));coherence(s,p);
+    PlanOptions quick;quick.fastCells=true;
+    WorldMeshUploadPlan alternate;
+    assert(buildUploadPlan(s,alternate,error,{},nullptr,quick));coherence(s,alternate);
+    assert(p.indices==alternate.indices&&p.batches.size()==alternate.batches.size());
+    assert(p.unmaskableTerrainTriangles==alternate.unmaskableTerrainTriangles);
+    assert(p.localShadowRecords&&alternate.localShadowRecords&&
+           p.localShadowRecords->size()==alternate.localShadowRecords->size());
+    for(size_t i=0;i<p.localShadowRecords->size();++i){
+        const auto& a=(*p.localShadowRecords)[i];
+        const auto& b=(*alternate.localShadowRecords)[i];
+        assert(a.content==b.content&&a.chunkX==b.chunkX&&a.chunkY==b.chunkY);
+    }
     unsigned repeated=0,crossing=0;
     for(const auto& b:p.batches){
         if(b.terrain&&b.chunkX==100&&b.chunkY==200){assert(b.count==2);++repeated;}

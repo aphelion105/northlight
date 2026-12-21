@@ -127,6 +127,9 @@ class Queue {
     // other; sharing a line made each side's store evict the other's. The rarely written flags share one line.
     // Producer-private.
     alignas(kLine) Chunk* wchunk_;
+    CommandHeader* drawHead_=nullptr;
+    unsigned char* drawTail_=nullptr;
+    unsigned drawRoom_=0,packetLength_=0;
     std::uint32_t wpos_=0,pubPos_=0,sinceCmds_=0,sinceBytes_=0,openSize_=0;bool open_=false;
     bool lazyWake_=false;std::uint32_t lazyCmds_=0,lazyBytes_=0;   // 0.3.200 (pipeline): published by commit() without a wake since the last wake (kLazyWake*)
 #ifdef NORTHLIGHT_STREAM_CHECK_WAIT
@@ -218,8 +221,20 @@ class Queue {
 #endif
             consumerEv_.set();}
     }
+    // Pending bytes are producer-only. Seal once before any other reservation,
+    // publication or teardown. No consumer can see a partially extended header.
+    void sealDraws(){
+        if(!drawTail_)return;
+        const unsigned extra=unsigned(drawTail_-reinterpret_cast<unsigned char*>(drawHead_))-openSize_;
+        drawTail_=nullptr;
+        if(!extra)return;
+        openSize_+=extra;drawHead_->size=openSize_;
+        wpos_+=extra;sinceBytes_+=extra;
+        own(stats.bytes,extra);
+    }
     // Automatic publication keeps the existing batch sizes and command order.
     void publishLazy(){
+        sealDraws();
         const std::uint32_t c=sinceCmds_,b=sinceBytes_;
         beginDiagnosticPublish();
         wchunk_->published.store(wpos_);pubPos_=wpos_;sinceCmds_=0;sinceBytes_=0;
@@ -314,11 +329,18 @@ public:
 #endif
     Counters stats;
 
+    // Producer-owned. Counts describe logical API calls inside physical FIFO entries.
+    struct DrawStats {
+        unsigned packets=0,ops=0,rows=0,indexed=0,quads=0,uploads=0;
+    } draws;
+    bool packDraws=false;
+
     explicit Queue(std::size_t budget=BudgetBytes):budget_(budget){
         wchunk_=new Chunk;rchunk_=wchunk_;add(stats.chunkAllocs);add(stats.chunksHeap);add(stats.chunksLive);
     }
     Queue(const Queue&)=delete;Queue& operator=(const Queue&)=delete;
     ~Queue(){
+        sealDraws();
         // Free unretired commands' blocks, then every chunk of the chain and the pools. Producer and consumer are done.
         for(Chunk* c=rchunk_;c;){
             std::uint32_t pos=c==rchunk_?rpos_:0;const std::uint32_t lim=c==wchunk_?wpos_:c->end.load();
@@ -333,6 +355,7 @@ public:
     // Reserves a command; returns its payload (8-aligned, directly after the header). May block for backpressure.
     // payload <= MaxInlinePayload (a larger one is a caller bug: use a Block). Pair with commit().
     void* reserve(std::uint16_t id,std::uint32_t payload,std::uint16_t flags=0){
+        sealDraws();
         assert(!open_);
         if(payload>MaxInlinePayload)std::abort();
         const std::uint32_t padded=(payload+7u)&~7u,total=8u+padded;
@@ -371,7 +394,7 @@ public:
     // the consumer. Block ownership and wait targets are never transferable.
     template<class Fill> bool extendInline(std::uint16_t id,std::uint16_t flags,std::uint32_t limit,
                                           std::uint32_t bytes,Fill fill){
-        if(open_||!openSize_||openSize_>wpos_-pubPos_||!bytes||(bytes&7)||bytes>ChunkBytes-wpos_||
+        if(drawTail_||open_||!openSize_||openSize_>wpos_-pubPos_||!bytes||(bytes&7)||bytes>ChunkBytes-wpos_||
            openSize_>limit||bytes>limit-openSize_||(flags&(kFlagBlock|kFlagWaitTarget)))return false;
         auto* h=reinterpret_cast<CommandHeader*>(wchunk_->data+wpos_-openSize_);
         if(h->id!=id||h->flags!=flags)return false;
@@ -381,14 +404,55 @@ public:
         if(sinceBytes_>=kAutoPublishBytes||sleeping_.load())publishLazy();
         return true;
     }
+    // A packet owns only inline data. Its inner headers are never queue sequence
+    // numbers. No state shadowing, sorting or cross-publication mutation here.
+    // Bound both the time until an express callback and the producer lead.
+    static constexpr unsigned DrawLimit=16384,DrawOps=32;
+    template<class Fill> void recordDraw(std::uint16_t packet,std::uint16_t id,
+                                         std::uint32_t bytes,Fill fill,std::uint16_t tag=0,bool first=false){
+        constexpr unsigned header=sizeof(CommandHeader);
+        if(!packDraws||bytes>DrawLimit-2*header){
+            assert(!tag);
+            fill(reserve(id,bytes));
+            commit();
+            return;
+        }
+        const unsigned padded=(bytes+7u)&~7u,size=header+padded;
+        auto write=[&](void* p){
+            auto* h=static_cast<CommandHeader*>(p);
+            *h={id,tag,size};
+            if(padded!=bytes)std::memset(static_cast<unsigned char*>(p)+header+bytes,0,padded-bytes);
+            fill(h+1);
+        };
+        ++draws.ops;
+        if(!first&&drawTail_&&size<=drawRoom_&&drawHead_->id==packet){
+            write(drawTail_);
+            drawTail_+=size;
+            drawRoom_-=size;
+            if(++packetLength_==DrawOps||sleeping_.load())publishLazy();
+            return;
+        }
+        auto* p=static_cast<CommandHeader*>(reserve(packet,size));
+        write(p);
+        ++draws.packets;
+        commit();
+        if(wpos_!=pubPos_){
+            drawHead_=p-1;
+            drawTail_=wchunk_->data+wpos_;
+            drawRoom_=std::min<unsigned>(DrawLimit-openSize_,ChunkBytes-wpos_);
+            drawRoom_=std::min(drawRoom_,kAutoPublishBytes-sinceBytes_);
+            packetLength_=1;
+        }
+    }
     // Producer only. A committed tail can be amended until it is published.
     void* unpublishedTailPayload(std::uint16_t id){
-        if(open_||!openSize_||openSize_>wpos_-pubPos_)return nullptr;
+        if(drawTail_||open_||!openSize_||openSize_>wpos_-pubPos_)return nullptr;
         auto* h=reinterpret_cast<CommandHeader*>(wchunk_->data+wpos_-openSize_);
         return h->id==id&&!(h->flags&kFlagBlock)?h+1:nullptr;
     }
     // Makes everything committed visible to the consumer and wakes it if it sleeps.
     void publish(){
+        sealDraws();
         if(wpos_==pubPos_){if(lazyWake_)wake();return;}   // 0.3.200 (pipeline): an automatic publish held its wake back: this explicit one delivers it
         beginDiagnosticPublish();
         wchunk_->published.store(wpos_);pubPos_=wpos_;sinceCmds_=0;sinceBytes_=0;

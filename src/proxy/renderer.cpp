@@ -25,6 +25,7 @@
 #include "atlas_upload_proof.h"
 #include "forwarders.h"
 #include "device_mirror.h"
+#include "accelerated_crowd.h"
 #include "mirror_audit_schedule.h"
 #include "native_local_light_probe.h"
 #include "async_memory_diagnostics.h"
@@ -51,6 +52,10 @@
 #include "vulkan_settings_fields.h"
 #endif
 #include "performance_monitor.h"
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_PROFILE_BUILD) && !defined(NORTHLIGHT_REPLAY_STAND)
+#define NORTHLIGHT_M2_PRODUCER
+#include "native_model_group.h"
+#endif
 #include "stream_device.h"
 #include "compiled_shaders.h"
 #include "projection.h"
@@ -1347,6 +1352,15 @@ private:
         std::fill(std::begin(cpuCleanupOwners),std::end(cpuCleanupOwners),0);
         const bool cleanupSample=sampled()&&NorthlightRenderThreadProbe::profiling();
         {CpuScope cost(cleanupSample?cpuCleanupOwners:nullptr);if(world)world->endFrame(!extensionFault,frame);}
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(particleCapture.rotatePlan||particleCapture.auditPlan){
+            if(frame%16==15||particleCapture.errors)
+                logf("PARTICLE_MATERIAL frame=%u active=%u planned=%u checked=%u errors=%u",
+                     frame,unsigned(particleCapture.usePlan),particleCapture.planned,particleCapture.checked,particleCapture.errors);
+            particleCapture.checked=particleCapture.planned=0;
+            if(particleCapture.rotatePlan)particleCapture.usePlan=(((frame+1)/16+1)%4)<2;
+        }
+#endif
 #ifdef NORTHLIGHT_WATER
         tideglassWaterDrawn=tideglassOverlayDrawn=false;drop(tideglassBaselineTarget);
         if(cooperativeWaterEnabled&&!waterResetOnReplay){
@@ -2054,11 +2068,17 @@ private:
     enum class ReceiverMode {Off,Rotate,On,Audit,Verify};
     ReceiverMode receiverMode=ReceiverMode::Off;
     enum class ReplayWork {Off,On,Rotate};
-    ReplayWork replayWork=ReplayWork::Off;
+    ReplayWork replayWork=ReplayWork::Off,warmInputs=ReplayWork::Off,fusedUploads=ReplayWork::Off;
+    bool warmInputsEnabled()const{
+        // Alternate in ABBA order only for explicitly requested comparisons.
+        return warmInputs==ReplayWork::On||(warmInputs==ReplayWork::Rotate&&((frame/16+1)&2u));
+    }
     bool indexMaterialShaders=false,batchModels=false,replayWorkActive=false;
     bool physicalModels=false,directModels=false;
-    unsigned instanceCandidates=0;
+    unsigned instanceCandidates=0,normalInstanceCandidates=0;
+    bool instanceSourceMiss=false;
     std::optional<MirrorGuard> modelWindow;
+    bool directModelInputs(bool active)const{return directModels&&(physicalModels||active);}
     bool receiverEnabled()const{
         return receiverMode!=ReceiverMode::Off&&(receiverMode!=ReceiverMode::Rotate||(frame&16u));
     }
@@ -2079,7 +2099,18 @@ private:
 #endif
     bool hybridNormalAlpha(){
         if(!drawRenderState(D3DRS_ALPHATESTENABLE))return true;
-        if(sizeof(void*)!=4||selectedBackend!=NorthlightBackend::Kind::Native)return false;
+        if(sizeof(void*)!=4)return false;
+        if(selectedBackend!=NorthlightBackend::Kind::Native){
+#ifdef NORTHLIGHT_M2_RECEIVER
+            // Only the scoped skinned receiver can share the DXVK write.
+            // Keep the existing depth, target and shader checks. A declined
+            // MRT draw still records its normal through the replay path.
+            if(selectedBackend!=NorthlightBackend::Kind::Dxvk||!mirrorState.m2Receiver||
+               !mirrorState.heldByThisThread()||!mirrorState.active()||hdr.active)return false;
+#else
+            return false;
+#endif
+        }
         // The native pixel program retains its original oC0 alpha. D3D9
         // gates all MRT writes with that alpha, including the normal output.
         // Keep the same set of supported comparisons as normal replay.
@@ -2108,7 +2139,7 @@ private:
         // only if the remaining material and light steps are identities.
         const auto& pair=mirrorState.normalPair;
         if(std::exchange(hybridNormalDraw->direct,false)&&!terrain&&!indexedCoverageDraw&&pair.backend&&
-           !world->ownsNativeExtra()&&ext->retainedNormalState()&&
+           !world->ownsNativeExtra()&&ext->retainedNormalState(true)&&
            modelNormals->retainedModel(mirrorState,worldDepth,original)&&
            prove(original,original,pair.pixel)==NorthlightNativeModelNormals::PairValid&&
            (!nativeMoreLights||nativeMoreLights->alreadyExpandedModel(original,pair.installedVertex))&&
@@ -2225,7 +2256,7 @@ private:
     }
 #endif
 #if defined(_WIN32) && !defined(NORTHLIGHT_REPLAY_STAND)
-    enum class NativeCapture {Full,Empty,World};
+    enum class NativeCapture {Full,Empty,World,OpaqueModel};
     NativeCapture nativeCapturePlan(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry){
         const auto& a=geometry.draw;
         if(!a.indexed||a.topology!=D3DPT_TRIANGLELIST||!vs||!world||!autoBump||!modelNormals||
@@ -2243,10 +2274,14 @@ private:
             return NativeCapture::Empty;
         }
         if(surface==NorthlightActorDraw::Surface::Opaque&&hybridNormalDraw&&modelNormalsNeeded&&modelNormals->hybridStartedFor(worldDepth)&&
-           classifyVs(vs).skinned&&!world->terrainShader(vs)&&hybridNormalReceiver(vs)&&
-           autoBump->normalOnlyCaptureEmpty(vs,geometry,mirrorState)){
-            vs->AddRef();hybridNormalDraw->shader.p=vs;
-            return NativeCapture::World;
+           classifyVs(vs).skinned&&!world->terrainShader(vs)&&hybridNormalReceiver(vs)){
+            if(autoBump->normalOnlyCaptureEmpty(vs,geometry,mirrorState)){
+                vs->AddRef();hybridNormalDraw->shader.p=vs;
+                return NativeCapture::World;
+            }
+#ifdef NORTHLIGHT_M2_RECEIVER
+            if(mirrorState.m2Receiver&&mirrorState.m2Receiver->warmInputs&&autoBump->active())return NativeCapture::OpaqueModel;
+#endif
         }
         return NativeCapture::Full;
     }
@@ -2258,13 +2293,12 @@ private:
         const bool shareM2Depth=selectedBackend==NorthlightBackend::Kind::Dxvk&&depthTex&&
             depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4'));
         if(autoBump)autoBump->setSceneDepthScratch(shareM2Depth,shareM2Depth&&!captured?depthTex:nullptr);
-        bool worldOnly=false;
 #if defined(_WIN32) && !defined(NORTHLIGHT_REPLAY_STAND)
-        if constexpr(!userMemory){
-            const auto plan=nativeCapturePlan(vs,geometry);
-            if(plan==NativeCapture::Empty)return;
-            worldOnly=plan==NativeCapture::World;
-        }
+        const auto plan=userMemory?NativeCapture::Full:nativeCapturePlan(vs,geometry);
+        if(plan==NativeCapture::Empty)return;
+        bool worldOnly=plan==NativeCapture::World;
+#else
+        constexpr bool worldOnly=false;
 #endif
         static const bool fusedM2Enabled=[]{
             const auto* value=std::getenv("NORTHLIGHT_GAME_M2_FUSED_CAPTURE");
@@ -2296,6 +2330,15 @@ private:
             autoBump->allowNativeM2Fusion(materialEligible&&(!indexedPairGate||(scalarIndexed&&*scalarIndexed)),
                                          worldDepth,nearZ,canFuse&&(hdr.active||(sizeof(void*)==4&&shareM2Depth)));
         }
+#ifdef NORTHLIGHT_M2_RECEIVER
+        if(plan==NativeCapture::OpaqueModel&&fusedM2Enabled&&autoBump->captureWarmModel(vs,geometry,mirrorState)){
+            ++receiverStats.warmMaterials;
+            // The material owns the normal pass. Publish the original draw to
+            // world capture once, keeping the regular late fallback on a miss.
+            vs->AddRef();hybridNormalDraw->shader.p=vs;
+            worldOnly=true;
+        }
+#endif
         const auto sourceHint=pendingIndexedSource(geometry.draw,vs);
 #ifdef NORTHLIGHT_REPLAY_STAND
         const bool audit=NorthlightCaptureWork::selected(frame);
@@ -4487,10 +4530,29 @@ public:
             if(work){
                 indexMaterialShaders=!std::strcmp(work,"shaders")||!std::strcmp(work,"shader-rotate");
                 physicalModels=!std::strcmp(work,"instances")||!std::strcmp(work,"instances-rotate");
-                directModels=!std::strcmp(work,"direct")||!std::strcmp(work,"direct-rotate");
-                batchModels=physicalModels||directModels||!std::strcmp(work,"batch")||!std::strcmp(work,"batch-rotate");
+                directModels=physicalModels||!std::strcmp(work,"direct")||!std::strcmp(work,"direct-rotate");
+                batchModels=directModels||!std::strcmp(work,"batch")||!std::strcmp(work,"batch-rotate");
                 if(!std::strcmp(work,"1")||!std::strcmp(work,"shaders")||!std::strcmp(work,"batch")||!std::strcmp(work,"direct")||!std::strcmp(work,"instances"))replayWork=ReplayWork::On;
                 if(!std::strcmp(work,"rotate")||!std::strcmp(work,"shader-rotate")||!std::strcmp(work,"batch-rotate")||!std::strcmp(work,"direct-rotate")||!std::strcmp(work,"instances-rotate"))replayWork=ReplayWork::Rotate;
+            }
+            if(directModels&&NorthlightEngine::accelerated()&&NorthlightM2Draw::verifiedClient){
+                if(const auto* mode=NorthlightCrowd::setting(std::getenv("NORTHLIGHT_M2_UPLOADS"))){
+                    if(!std::strcmp(mode,"1"))fusedUploads=ReplayWork::On;
+                    if(!std::strcmp(mode,"rotate"))fusedUploads=ReplayWork::Rotate;
+                }
+                particleCapture.configureMaterial(std::getenv("NORTHLIGHT_PARTICLE_MATERIAL"));
+                const auto* emissionIndex=std::getenv("NORTHLIGHT_EMISSION_INDEX");
+                if(!emissionIndex||!std::strcmp(emissionIndex,"1"))
+                    particleCapture.indexed=particleCapture.catalog.prepareIndex();
+                world->configureIndexBudget(std::getenv("NORTHLIGHT_M2_INDEX_BUDGET"));
+                world->configureDrawBins(NorthlightCrowd::setting(std::getenv("NORTHLIGHT_EQUIPMENT_BINS")));
+                world->configureLightBanks(NorthlightCrowd::setting(std::getenv("NORTHLIGHT_EQUIPMENT_BANKS")));
+                world->configureForeground(std::getenv("NORTHLIGHT_FOREGROUND_SHADOWS"));
+                world->configureDistance(std::getenv("NORTHLIGHT_CAPTURE_DISTANCE"));
+                if(const auto* warm=std::getenv("NORTHLIGHT_M2_WARM_INPUTS")){
+                    if(!std::strcmp(warm,"1"))warmInputs=ReplayWork::On;
+                    if(!std::strcmp(warm,"rotate"))warmInputs=ReplayWork::Rotate;
+                }
             }
             if(option){
                 if(!std::strcmp(option,"1"))receiverMode=ReceiverMode::On;
@@ -4642,6 +4704,9 @@ public:
         crowdVisibility.reset();crowdMovie.reset();
 #endif
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
+        // Release cached aurora shader references before the device's last
+        // backend Release, just as on Reset. The member destructor runs later.
+        auroraRenderer.reset();
         skyLayers.reset();skyFlash.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
         hdrOutput.shutdown();
         const ULONG backendReferences=real->Release();parent->Release();
@@ -5295,11 +5360,21 @@ public:
 #ifdef NORTHLIGHT_M2_RECEIVER
         if(replayWork!=ReplayWork::Off&&gpuScene&&autoBump){
             const bool next=replayWork==ReplayWork::On||((frame+1)&16u);
+            // Rotate the physical submit only. Keep the same direct M2 work on both sides.
+            const bool direct=directModelInputs(next);
+            autoBump->useDirectModelInputs(direct&&NorthlightEngine::accelerated());
             unsigned probes=0,hits=0,copies=0,bytes=0;
             const auto& r=receiverStats;
             if(batchModels){
-                if(directModels&&NorthlightEngine::accelerated())autoBump->indexReplayShaders(next,probes,hits);
+                if(directModels&&NorthlightEngine::accelerated())autoBump->indexReplayShaders(direct,probes,hits);
                 probes=r.eligible;hits=r.continued;
+                if(fusedUploads!=ReplayWork::Off){
+                    auto& w=NorthlightReplayCopies::uploadWork;
+                    // REPLAY_WORK.uploads is reserved for standalone upload
+                    // replay. Preserve its invariant while batching models.
+                    if(frame%16==8)logf("M2_UPLOADS frame=%u active=%u copies=%u bytes=%u",frame,unsigned(w.active),w.copies,w.bytes);
+                    w={fusedUploads==ReplayWork::On||((((frame+1)/16)+1)&2u)!=0};
+                }
             }
             else if(indexMaterialShaders)autoBump->indexReplayShaders(next,probes,hits);
             else{
@@ -5313,24 +5388,25 @@ public:
                 r.started,r.checked,r.avoided,r.longest,r.direct);
             if(physicalModels&&gameIndexedPair){
                 const auto& p=*gameIndexedPair;
-                if(frame%16==8||p.failures)logf("M2_INSTANCES frame=%u active=%u candidates=%u queued=%u batches=%u drained=%u saved=%u peak=%u verified=%u poses=%u lights=%u failures=%u source=%u shader=%u range=%u state=%u setup=%u constants=%u",
+                if(frame%16==8||p.failures)logf("M2_INSTANCES frame=%u active=%u candidates=%u queued=%u batches=%u drained=%u saved=%u peak=%u verified=%u poses=%u lights=%u failures=%u source=%u shader=%u range=%u state=%u setup=%u constants=%u normalOnly=%u scalarIssues=%u paletteIssues=%u",
                     frame,unsigned(replayWorkActive),instanceCandidates,p.queuedDraws,p.batches,p.drained,p.saved,p.peak,
                     p.verifiedInstances,p.changedPoses,p.changedLights,p.failures,p.sourceMisses,p.shaderMisses,
-                    p.rangeMisses,p.stateMisses,p.setupMisses,p.constantBarriers);
+                    p.rangeMisses,p.stateMisses,p.setupMisses,p.constantBarriers,normalInstanceCandidates,mirrorState.indexedIssues,p.indexedIssues);
                 if(instanceCandidates&&frame%120==8)gameIndexedPair->reportSingletonDrains([&](const char* site,unsigned line,unsigned count){
                     logf("M2_INSTANCE_BREAK frame=%u site=%s line=%u count=%u",frame,site,line,count);
                 });
-                instanceCandidates=0;
+                instanceCandidates=normalInstanceCandidates=0;
                 indexedPairAutoAllowed=next;
             }
             replayWorkActive=next;
         }
         if(receiverMode!=ReceiverMode::Off&&(frame%16==8||receiverStats.failures)){
             const auto& r=receiverStats;
-            logf("M2_RECEIVER frame=%u active=%u audit=%u materials=%u shadows=%u camera=%u reused=%u candidates=%u ready=%u combined=%u parked=%u claimed=%u verified=%u failures=%u",
+            logf("M2_RECEIVER frame=%u active=%u audit=%u materials=%u shadows=%u camera=%u reused=%u candidates=%u ready=%u combined=%u parked=%u claimed=%u verified=%u failures=%u warm=%u warmMaterials=%u",
                 frame,unsigned(receiverEnabled()),unsigned(receiverMode==ReceiverMode::Audit),r.materials,r.shadows,r.lightChecks,r.lightLoans,
-                r.candidates,r.ready,r.draws,r.parked,r.claimed,r.verified,r.failures);
+                r.candidates,r.ready,r.draws,r.parked,r.claimed,r.verified,r.failures,unsigned(warmInputsEnabled()),r.warmMaterials);
         }
+        mirrorState.indexedIssues=0;
         receiverStats={};
 #endif
         if(gameIndexedPair){
@@ -5801,8 +5877,8 @@ public:
             plan->select=&Device::resolveReceiver;
             plan->audit=receiverMode==ReceiverMode::Audit;
             plan->verify=receiverMode==ReceiverMode::Verify;
-            plan->batch=batchModels&&(physicalModels||directModels||replayWorkActive);
-            plan->direct=directModels&&replayWorkActive;
+            plan->batch=batchModels&&(directModels||replayWorkActive);
+            plan->direct=directModelInputs(replayWorkActive);
             const auto hr=autoBump->submitNativeMaterial(tinted,effectCoverage.nativePixel(),expandedMaterial,fused);
             plan->select=nullptr;
             if(plan->submitted){
@@ -5903,7 +5979,9 @@ public:
 #endif
             effectCoverage.endBatch();
             auto& model=*hybridNormalDraw;
-            model.direct=true;
+            // A pending material owns the normal pair. Keep the final
+            // material submission even if a previous pair is still resident.
+            model.direct=!autoBump->nativeMaterialPending();
             return world->captureNativeSceneDraw(frame,count,[&]{
                 return nativeLocalSubmit([&]{return model.resident?submit():final();});
             });
@@ -5937,23 +6015,35 @@ public:
     // 0.3.187: the four draw entry points share drawHook(); each passes its capture and its real draw.
 #ifdef NORTHLIGHT_M2_RECEIVER
     template<class Draw> HRESULT submitModelInstances(const NorthlightDrawSnapshot::Draw& draw,
-                                                       const NorthlightAutoDisplacement::CaptureSource& source,Draw scalar){
+                                                       const NorthlightAutoDisplacement::CaptureSource& source,
+                                                       bool normalOnly,Draw scalar){
         ++instanceCandidates;
+        normalInstanceCandidates+=normalOnly;
         auto& pair=*gameIndexedPair;
         auto* vs=mirrorState.normalPair.installedVertex;
-        if(!vs||!mirrorState.materialRun.batchNormal||failed||spellQueryN||spellQueryUnknown){
+        if(!vs||(!normalOnly&&!mirrorState.materialRun.batchNormal)||failed||spellQueryN||spellQueryUnknown){
             mirrorState.finishInstances();
             return failed?E_FAIL:scalar();
         }
         pair.noteSource(vs,source.declaration,source.mesh);
-        if(!pair.knownSource()&&autoBump){
+        // This window contains one indexed range and only VS float writes.
+        // On a miss, keep scalar submission until a new window or an explicit
+        // handoff. A positive hint still needs both live buffer revisions.
+        if(!pair.knownSource()&&autoBump&&!instanceSourceMiss){
             IDirect3DVertexDeclaration9* decl=nullptr;
             if(ext->peekVertexDeclaration(decl)&&decl){
                 NorthlightDrawSnapshot::Mesh unused;
                 std::shared_ptr<const NorthlightDrawSnapshot::Mesh> resident;
-                autoBump->captureSources().read(ext,decl,draw,unused,nullptr,false,&resident,false,true);
+                auto& capture=autoBump->captureSources();
+                if(mirrorState.knownIndexedStreamZero(mirrorState.vertexShader,decl)){
+                    const auto& stream=mirrorState.streams[0];
+                    capture.matchesIndexedSource(pair.pendingSource(draw,vs),decl,stream.buffer,stream.offset,
+                                                 stream.stride,mirrorState.indices,draw,&resident);
+                }
+                if(!resident)capture.read(ext,decl,draw,unused,nullptr,false,&resident,false,true);
                 pair.noteSource(vs,decl,resident);
             }
+            instanceSourceMiss=!pair.knownSource();
         }
         const auto hr=pair.submit(draw,2,scalar,false,vs);
         if(pair.hasPending()){
@@ -5974,6 +6064,7 @@ public:
                 if(!NorthlightStream::kDirectReplay||!replayWorkActive||!indexedPairAutomatic||joinRanges||
                    !enabled||applied||failed||worldDebug||!receiverEnabled()||!mirrorState.active()||
                    !mirrorState.gate.exclusive.load(std::memory_order_relaxed))return false;
+                instanceSourceMiss=false;
                 modelWindow.emplace(mirrorState.gate,MirrorSite::Device);
                 gameIndexedPair->setMixedConstants(true);
                 gameIndexedPair->verifyInstances=receiverMode==ReceiverMode::Verify;
@@ -6169,6 +6260,7 @@ public:
 #ifdef NORTHLIGHT_M2_RECEIVER
         NorthlightM2Receiver::Plan receiver;
         receiver.stats=&receiverStats;
+        receiver.warmInputs=warmInputsEnabled();
         const bool prepare=hybrid&&receiverEnabled()&&modelNormalsNeeded&&!hdr.active&&
             !diagnostics()&&mirrorState.active()&&mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&
             classifyVs(mirrorState.vertexShader).skinned;
@@ -6207,13 +6299,21 @@ public:
 #endif
             auto submit=[&]{
 #ifdef NORTHLIGHT_M2_RECEIVER
-                if(receiver.resident){
+                // Both paths have already proved the installed shader pair,
+                // outputs and lights. Only skinned draws may enter the palette.
+                if(receiver.resident||(hybrid&&hybrid->resident)){
                     auto scalar=[&]{return ext->retainedNormalDraw(t,base,min,vertices,start,count);};
-                    if(modelWindow&&hybrid)return submitModelInstances(geometry.draw,hybrid->handoff,scalar);
+                    if(modelWindow&&hybrid){
+                        if(receiver.resident||prepare)
+                            return submitModelInstances(geometry.draw,hybrid->handoff,!receiver.resident,scalar);
+                        mirrorState.finishInstances();
+                        if(failed)return E_FAIL;
+                    }
                     return scalar();
                 }
-#endif
+#else
                 if(hybrid&&hybrid->resident)return ext->retainedNormalDraw(t,base,min,vertices,start,count);
+#endif
                 return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
             };
 #ifdef NORTHLIGHT_PROFILE_BUILD
@@ -6359,11 +6459,21 @@ public:
             options.packetGate=target->nativeGate();
 #ifndef _WIN64
         options.quadUploads=options.creatorLifecycle&&!useWineVirtualMemoryBias();
+        options.allowDrawPackets=NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend);
         if(NorthlightBackend::isPackagedDxvk(selectedBackend))options.allowSurfaceLock=[](std::uint64_t bytes){
-            if(NorthlightMemoryAdmission::canReserve(NorthlightReadbackBudget::surfaceLockBytes(bytes)))return true;
+            // Mapping and committing the write on UnlockRect can both need
+            // staging memory. A single aligned probe can fit into the last
+            // free hole while leaving too little room for the second step.
+            static thread_local NorthlightMemoryAdmission::Probe probe;
+            const auto result=NorthlightReadbackBudget::check(bytes,[](auto budget,bool* exact){
+                return NorthlightMemoryAdmission::processSample(probe,budget,exact);
+            });
+            if(result.allowed&&NorthlightMemoryAdmission::canReserve(NorthlightReadbackBudget::surfaceLockBytes(bytes)))return true;
             static std::atomic<unsigned> warnings{0};
             if(warnings.fetch_add(1,std::memory_order_relaxed)<4)
-                logf("CSTREAM surface lock refused bytes=%llu reason=fragmented-address-space",(unsigned long long)bytes);
+                logf("CSTREAM surface lock refused bytes=%llu reason=address-space availableMiB=%llu largestMiB=%llu exact=%u",
+                     (unsigned long long)bytes,(unsigned long long)(result.memory.available>>20),
+                     (unsigned long long)(result.memory.largest>>20),unsigned(result.exact));
             return false;
         };
         // This is a one-time spare allocation, never a probe in the draw loop.
@@ -6466,7 +6576,8 @@ public:
         if(NorthlightEngine::enabled()&&preferCache&&!useWineVirtualMemoryBias()){
             const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load());
             if(mask&&(NorthlightDiagnostics::enabled()||NorthlightEngine::accelerated()))
-                logf("CSTREAM preferred L3 mask=0x%lx scope=process-default",static_cast<unsigned long>(mask));
+                logf("CSTREAM preferred L3 mask=0x%lx scope=process-default laneMask=0x%lx",
+                     static_cast<unsigned long>(mask),static_cast<unsigned long>(target->cachePlacement.laneMask()));
         }
 #endif
         target->streamStats=&stream->streamCore().q.stats; /* task 45: read-only (relaxed loads) by the CPU budget */

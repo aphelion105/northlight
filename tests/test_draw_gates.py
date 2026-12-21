@@ -368,7 +368,7 @@ namespace NorthlightDrawSnapshot{struct Draw{};}
 namespace NorthlightAutoDisplacement{struct Args{struct{D3DPRIMITIVETYPE t;INT base;UINT min,vertices,start,count;bool indexed;}draw;};}
 struct ExtensionDevice{struct RawScope{explicit RawScope(MockExt&){}};};
 namespace NorthlightM2Draw {inline std::atomic<bool> requested{false};}
-struct BumpMock{bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
+struct BumpMock{bool nativeMaterialPending()const{return false;}bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
     void endNativeMaterialDraw(){}
     bool nativePOM()const{return false;}bool nativeDisplacement()const{return false;}};
 using NorthlightAutoBump=BumpMock;

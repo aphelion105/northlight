@@ -10,6 +10,34 @@ int main(){
     const float eye[3]={-8886.2f,572.2f,100.4f},raw[3]={.79f*2,.51f*2,-.33f*2}; /* the 13:34:35 behind view; forward of any length */
     const float n=std::sqrt(raw[0]*raw[0]+raw[1]*raw[1]+raw[2]*raw[2]),f[3]={raw[0]/n,raw[1]/n,raw[2]/n};
     auto along=[&](float t,float side,float* out){const float s[3]={f[1],-f[0],0};const float l=std::sqrt(s[0]*s[0]+s[1]*s[1]);for(unsigned k=0;k<3;++k)out[k]=eye[k]+f[k]*t+s[k]/l*side;};
+    {
+        const auto camera=anchor(nullptr,eye,raw,13.f);
+        float actor[3],crowd[3],offAxis[3],frontDepth=0,backDepth=0;
+        along(6,1,actor);along(14,1,crowd);along(5,5,offAxis);
+        assert(test(camera,actor,&frontDepth)==Ray&&std::abs(frontDepth-6)<.01f);
+        assert(test(camera,crowd,&backDepth)==Ray&&std::abs(backDepth-14)<.01f);
+        float untouched=0;
+        assert(!test(camera,offAxis,&untouched)&&!untouched);
+        Foreground state;
+        assert(!state.observe(backDepth)&&!state.observe(frontDepth));state.finish();
+        assert(!state.observe(backDepth)&&state.observe(frontDepth)&&state.observe(frontDepth+1));
+        assert(!state.observe(NAN)&&!state.observe(INFINITY)&&!state.observe(-1.f));
+        state.finish();
+        assert(state.observe(frontDepth)&&!state.observe(backDepth));
+        state.finish();state.finish(); // No visible actor in this frame.
+        assert(!state.observe(backDepth));state.finish();assert(state.observe(backDepth));
+        struct Frame {
+            std::size_t n=0;
+            std::size_t nearReserve()const{return n;}
+            void setNearReserve(std::size_t size){n=size;}
+        } frame;
+        {ForegroundScope guard(frame,true);assert(!frame.nearReserve());}
+        frame.n=ReserveBytes;
+        {ForegroundScope guard(frame,false);assert(frame.n==ReserveBytes);}
+        {ForegroundScope guard(frame,true);assert(frame.n==ReserveBytes+ForegroundBytes);
+         ForegroundScope nested(frame,true);assert(frame.n==ReserveBytes+ForegroundBytes);}
+        assert(frame.n==ReserveBytes);
+    }
     // Self sphere: 6 yd around the last self, independent of the ray.
     {const float self[3]={-8870,579,96};const Anchor a=anchor(self,eye,raw,15);assert(a.self&&a.ray);
      const float in[3]={self[0]+5.9f,self[1],self[2]},out[3]={self[0],self[1]+6.1f,self[2]};

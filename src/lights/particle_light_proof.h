@@ -13,7 +13,69 @@
 namespace NorthlightParticleLightProof {
 using Word=std::uint32_t;
 using Four=NorthlightActorDeformation::Four;
+// Decode the native MAD + two DP3 instructions once, when registering
+// the shader. No pointer into a movable Program survives registration.
+struct MaterialPlan {
+    using Kernel=NorthlightActorDeformation::Kernel;
+    using Program=NorthlightActorDeformation::Program;
+    int uvInput=-1,colorInput=-1;
+    bool literal=false;
+    Four rgba{},factor{},bias{};
+    static bool source(const Kernel::Src& s,unsigned kind,unsigned index,std::array<std::uint8_t,4> swizzle){
+        return s.kind==kind&&s.index==index&&!s.modifier&&!s.relative&&
+            std::equal(swizzle.begin(),swizzle.end(),s.swizzle);
+    }
+    void compile(const Program& c,const Program& u){
+        *this={};
+        if(!u.kernel.valid||u.kernel.ops.size()!=3||u.operations.size()!=3||
+           !u.textureCoordinates||u.outputMask!=3||u.positionRegister!=32)return;
+        const auto& m=u.kernel.ops[0];
+        const auto& in=m.source[0];const auto& a=m.source[1];const auto& b=m.source[2];
+        if(m.code!=4||m.operands!=3||m.mask!=7||m.address||m.saturate||m.target>=32||
+           in.index>=16||!source(in,1,in.index,{0,1,0,3})||a.definition<0||a.definition!=b.definition||
+           size_t(a.definition)>=u.definitions.size()||
+           !((source(a,2,0,{1,1,2,3})&&source(b,2,0,{2,2,1,3}))||
+             (source(a,2,0,{0,0,1,3})&&source(b,2,0,{1,1,0,3}))))return;
+        for(unsigned i=0;i<2;++i){
+            const auto& dot=u.kernel.ops[i+1];
+            if(dot.code!=8||dot.operands!=2||dot.target!=32||dot.mask!=(1u<<i)||
+               dot.address||dot.saturate||dot.source[0].definition>=0||
+               !source(dot.source[0],2,6+i,{0,1,3,3})||!source(dot.source[1],0,m.target,{0,1,2,3}))return;
+        }
+        uvInput=in.index;
+        const auto& def=u.definitions[size_t(a.definition)].value;
+        for(unsigned i=0;i<4;++i){factor[i]=def[a.swizzle[i]];bias[i]=def[b.swizzle[i]];}
+        if(!c.kernel.valid||c.kernel.ops.size()!=1||c.operations.size()!=1||
+           !c.textureCoordinates||c.outputMask!=15||c.positionRegister!=32)return;
+        const auto& mov=c.kernel.ops[0];const auto& src=mov.source[0];
+        if(mov.code!=1||mov.operands!=1||mov.target!=32||mov.mask!=15||mov.address||mov.saturate)return;
+        if(src.index<16&&source(src,1,src.index,{0,1,2,3}))colorInput=src.index;
+        if(src.kind==2&&src.definition>=0&&size_t(src.definition)<c.definitions.size()&&!src.modifier&&!src.relative){
+            const auto& value=c.definitions[size_t(src.definition)].value;
+            for(unsigned i=0;i<4;++i)rgba[i]=value[src.swizzle[i]];
+            literal=true;
+        }
+    }
+    bool transform(const Four inputs[16],const float* constants,float (&uv)[2])const{
+        NO_FUSED_MULTIPLY_ADD
+        const auto& in=inputs[uvInput];
+        // Strict interpreter checks all source lanes, even .w on the MAD.
+        if(!std::isfinite(in[0])||!std::isfinite(in[1])||!std::isfinite(in[3])||
+           !std::isfinite(factor[3])||!std::isfinite(bias[3]))return false;
+        const float u=in[0]*factor[0]+bias[0],v=in[1]*factor[1]+bias[1],z=in[0]*factor[2]+bias[2];
+        float result[2];
+        for(unsigned i=0;i<2;++i){
+            const auto* row=constants+4*(6+i);
+            float sum=0;
+            sum+=row[0]*u;sum+=row[1]*v;sum+=row[3]*z;
+            if(!std::isfinite(sum))return false;
+            result[i]=sum;
+        }
+        uv[0]=result[0];uv[1]=result[1];return true;
+    }
+};
 struct Vertex {
+    MaterialPlan plan;
     NorthlightActorDeformation::Program color,uv;
     bool valid=false;
     NorthlightActorDeformation::Program uv1;bool hasUv1=false;
@@ -65,6 +127,7 @@ inline bool compileVertex(const Word* code,size_t words,unsigned family,Vertex& 
        !NorthlightActorDeformation::compile(code,words,next.uv,true,2,5)||
        !initialized(next.color)||!initialized(next.uv))return false;
     next.hasUv1=NorthlightActorDeformation::compile(code,words,next.uv1,true,2,5,1)&&initialized(next.uv1);
+    next.plan.compile(next.color,next.uv);
     next.valid=true;out=std::move(next);return true;
     }catch(...){out={};return false;}
 }
@@ -77,6 +140,18 @@ inline bool evaluateVertex(const Vertex& p,const Four inputs[16],const float* co
     color=c;uv[0]=t[0];uv[1]=t[1];
     if(uv1){if(!p.hasUv1||!NorthlightActorDeformation::evaluateFast<true>(p.uv1,inputs,constants,t))return false;uv1[0]=t[0];uv1[1]=t[1];}
     return true;
+}
+inline bool evaluatePlanned(const Vertex& p,const Four inputs[16],const float* constants,Four& color,float (&uv)[2],float* uv1=nullptr){
+    if(!p.valid||!inputs||!constants||p.plan.uvInput<0||uv1)
+        return evaluateVertex(p,inputs,constants,color,uv,uv1);
+    color={};uv[0]=uv[1]=0;
+    Four c;
+    if(p.plan.colorInput>=0)c=inputs[p.plan.colorInput];
+    else if(p.plan.literal)c=p.plan.rgba;
+    else if(!NorthlightActorDeformation::evaluateFast<true>(p.color,inputs,constants,c))return false;
+    for(float lane:c)if(!(lane>=0&&lane<=1))return false;
+    if(!p.plan.transform(inputs,constants,uv))return false;
+    color=c;return true;
 }
 namespace detail {
 enum Op:unsigned {Literal=1,Color,Texture,Fog,Uniform,Add,Mul};

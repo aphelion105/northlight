@@ -929,6 +929,14 @@ public:
         const std::size_t regularLimit=limit_-reserved_;
         return !priority&&(regularUsed_>=regularLimit||regularLimit-regularUsed_<4);
     }
+    // A triangle list must pay for at least three 16-bit indices per
+    // primitive, even on a tracked cache hit. Do not count vertex bytes
+    // here. A rejected vertex read can still charge its index bytes.
+    bool indexBudgetExceeded(UINT primitives,bool nearby)const noexcept{
+        if(!chargeResidentHits_||!primitives||primitives>87380)return false;
+        const auto limit=limitFor(true,nearby);
+        return limit>=limit_&&(used_>=limit||primitives>(limit-used_)/6);
+    }
     // Draw-count exhaustion alone: the near reserve never bypasses it.
     bool countExhausted(bool priority)const noexcept{return draws_>=4096||(!priority&&regularDraws_>=3072);}
     // A pending native batch already owns the mesh. Verify its single-stream

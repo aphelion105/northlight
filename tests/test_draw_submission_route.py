@@ -66,7 +66,7 @@ struct Model {
     bool indexedCoverageDraw=false;
     bool questMarkerDraw=false;
     template<class F> HRESULT submitQuestMarker(F f){stages.push_back(QuestMarker);return f();}
-    bool nativeMaterialPending()const{return false;}
+    bool nativeMaterialPending()const{return fusedMaterial;}
     void flushIndexedPair(const char*){assert(false);}
     void observeIndexedStencil(int){assert(false);}
     static HRESULT paintIndexedCoverage(void*,void*,HRESULT(*)(void*)){assert(false);return -1;}
@@ -231,12 +231,14 @@ int main(){
     assert(marker.submitGameDraw(484,nativeSky,&captured,[]{return 23;})==23);
     assert((marker.stages==std::vector<Stage>{Scene,QuestMarker}));
 #ifndef NORTHLIGHT_REPLAY_STAND
-    for(int result:{-7,23}){
+    for(bool fused:{false,true})for(int result:{-7,23}){
         Current1 packet;packet.form=1;
         Model::HybridNormalDraw hybrid;hybrid.ordinary=true;packet.hybridNormalDraw=&hybrid;
+        packet.fusedMaterial=fused;hybrid.shader.p=&packet.source;
         NorthlightDrawSnapshot::Draw geometry{};unsigned draws=0;
         assert(packet.submitGameDraw(6,nativeSky,&captured,[&]{++draws;return result;},&geometry)==result);
         assert(draws==1&&packet.effectCoverage.ends==1);
+        assert(hybrid.direct==!fused&&hybrid.written==fused&&!packet.activePixel);
         assert((packet.stages==std::vector<Stage>{Scene,Material,Canopy}));
         assert((packet.trace==std::vector<int>{7,0,0,8}));
     }

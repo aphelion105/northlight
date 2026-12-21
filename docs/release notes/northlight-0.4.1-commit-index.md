@@ -2,18 +2,18 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The index includes the December 20 packages and [PR #114](https://github.com/aphelion105/northlight/pull/114). See the [December 20 changes](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20) for results by rendering path.
+The December 21 packages include the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use the same revision. The manifest records its full SHA. The last rendering change is included in [`fe700570`](https://github.com/aphelion105/northlight/commit/fe700570e65ccff3b15b57711c5af915a79aa296). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use the same revision. The manifest records its full SHA. The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,601 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,610 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,601 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,610 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,601 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,610 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,16 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Refresh Northlight 0.4.1 with verified client optimizations and Vulkan fog updates
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Accelerate crowded scenes on x86 DXVK and guard 4K readbacks
+- [5b16b33d](https://github.com/aphelion105/northlight/commit/5b16b33db53bb2d86ca488c0f6a9bbe400cac713) Add frame pacing logs to the Vulkan layer, pack probe GI on a worker
+- [d94fa490](https://github.com/aphelion105/northlight/commit/d94fa490691511affd4f52ccb4346f4446087d92) Cut per-call cost in the Vulkan layer and add profiling tools
+- [b1db2010](https://github.com/aphelion105/northlight/commit/b1db20105024196017ca0bb1e23c50341ca7074f) Updated documentation to cover harmless log messages
+- [79a96b99](https://github.com/aphelion105/northlight/commit/79a96b99cfe8b028458139e125460e163e807919) Renamed vulkan output files to ensure naming consistency, old files are ignored
+- [052d53cf](https://github.com/aphelion105/northlight/commit/052d53cfc76d87c4de1ce904c682c3a4a6b138f7) Read frame, weather and sky proofs from the client builds catalog
+- [51c778ec](https://github.com/aphelion105/northlight/commit/51c778ec894b9ea3363ec616160cc9dd1af8a050) Fog stock water: use world depth when no Tideglass surface is verified (#117)
+- [d95c475d](https://github.com/aphelion105/northlight/commit/d95c475dad2573342c371416734071df1b0bd3b4) Merge pull request #116 from chompDev/fix/spell-fog
+- [657a9439](https://github.com/aphelion105/northlight/commit/657a94399e52020e2399257de27beb00b42d01e8) Fix black cobwebs: protect alpha effects in the world composite and fog the spell fold
+- [034665c1](https://github.com/aphelion105/northlight/commit/034665c152e925a4b1ebf0068b16361e2c4e44fa) Refresh Northlight 0.4.1 with verified client optimizations and Vulkan fog updates
 - [0b3545f5](https://github.com/aphelion105/northlight/commit/0b3545f5545cd6e9458c00674cee54b790ff96cb) Document 0.4.1 source updates and measured performance across eight rendering paths
 - [fe700570](https://github.com/aphelion105/northlight/commit/fe700570e65ccff3b15b57711c5af915a79aa296) Merge pull request #114 from aphelion105/codex/engine-stress-optimizations
 - [b43384ce](https://github.com/aphelion105/northlight/commit/b43384ce905dee46f9433e6070a2a928063e8b30) Check shared atmospheric density in both Vulkan fog passes

@@ -1024,6 +1024,19 @@ class GameplayBenchmarkTests(unittest.TestCase):
             path.write_bytes(header + bytes((179, 179, 0, 255)) + row[4:] + row * (height - 1))
             self.assertEqual(bench.vklayer_world_image(path, '64x40', 6)['static_mirror_hit_pixels'], 1)
 
+    def test_crowd_shadow_contrast_flags_a_lit_or_blank_player_patch(self):
+        from PIL import Image
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'shadow.png'
+            shot = Image.new('RGB', (3840, 2160), (88, 41, 23))
+            for value, expected in ((53, True), (101, False), (0, False)):
+                shot.paste((value, 42, 30), (1828, 1800, 2008, 1904))
+                shot.save(path, compress_level=1)
+                self.assertEqual(bench.crowd_shadow_contrast(path)['visible'], expected)
+            shot.crop((0, 0, 128, 128)).save(path)
+            with self.assertRaises(ValueError):
+                bench.crowd_shadow_contrast(path)
+
     def test_game_screenshot_requires_fresh_complete_detailed_pixels_at_requested_size(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
             directory = Path(temporary)
@@ -1361,6 +1374,34 @@ class StressRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.read_timing(normal, 'crowd512', 60)
 
+    def test_m2_producer_requires_verified_packets_and_complete_cycles(self):
+        timing = {'first_present': 0, 'last_present': 127}
+
+        def row(i, verify=False):
+            active = int(verify or 16 <= i % 64 < 48)
+            audit = int(verify or i % 16 == 2)
+            return (f'M2_PRODUCER frame={i} active={active} audit={audit} elapsed=3000000 waits=1000000 '
+                    f'replay=4000000 eligible={active*7} grouped={active*6} lighting={active*3} material={active*3} '
+                    f'shaders={active*6} submitted={active*6} joined={active*5} uploads={active*4} '
+                    f'draws={active*7} checked={active*audit*7} failed=0')
+
+        intervals = [(i, 42 if 16 <= i % 64 < 48 else 50) for i in range(128)]
+        lines = [row(i) for i in range(128)]
+        cycles = bench.model_producer_comparison(lines, timing, intervals, 'rotate')['cycles']
+        self.assertEqual(len(cycles), 2)
+        self.assertEqual(cycles[1]['control']['present_ms'], 50)
+        self.assertEqual(cycles[0]['producer']['producer_ms'], 2)
+        self.assertEqual(cycles[0]['producer']['present_ms'], 42)
+        verify = [row(i, True) for i in range(128)]
+        self.assertEqual(bench.model_producer_comparison(verify, timing, intervals, 'verify')['totals']['checked'], 896)
+        for old, new in (('checked=7', 'checked=6'), ('failed=0', 'failed=1'), ('submitted=6', 'submitted=4'),
+                         ('joined=5', 'joined=0'), ('uploads=4', 'uploads=0'), ('draws=7', 'draws=6')):
+            with self.assertRaises(ValueError):
+                bench.model_producer_comparison([s.replace(old, new) for s in verify], timing, intervals, 'verify')
+        for bad in (lines[1:], lines + lines[:1], verify):
+            with self.assertRaises(ValueError):
+                bench.model_producer_comparison(bad, timing, intervals, 'rotate')
+
     def test_replay_work_checks_both_arms_and_upload_ranges(self):
         timing = {'first_present': 32, 'last_present': 63}
         intervals = [(i, 50. if i < 48 else 46.) for i in range(32, 64)]
@@ -1447,6 +1488,16 @@ class StressRouteTests(unittest.TestCase):
         def compare(log):
             return bench.replay_comparison(log, timing, intervals, 'instances-rotate')
         self.assertEqual(compare(rows)['samples'][1]['instances']['saved'], 24)
+        direct = [row + ' direct=71' for row in rows[:2]] + rows[2:]
+        self.assertEqual([x['direct'] for x in compare(direct)['samples']], [71, 71])
+        for bad in (-1, 81):
+            with self.assertRaises(ValueError):
+                compare([rows[0] + f' direct={bad}', *rows[1:]])
+        both = on.replace('candidates=40', 'candidates=100') + ' normalOnly=20'
+        self.assertEqual(compare(rows[:-1] + [both])['samples'][1]['instances']['normalOnly'], 20)
+        for bad in (-1, 19, 101):
+            with self.assertRaises(ValueError):
+                compare(rows[:-1] + [both.replace('normalOnly=20', f'normalOnly={bad}')])
         for key in ('saved=24', 'queued=36', 'peak=5', 'batches=8', 'active=1', 'candidates=40'):
             with self.assertRaises(ValueError):
                 compare(rows[:-1] + [on.replace(key, key.split('=')[0] + '=0')])
@@ -1500,6 +1551,56 @@ class StressRouteTests(unittest.TestCase):
                     [a, b, c.replace('frame=56', 'frame=64')], [a, b, c.replace('queued=4', 'queued=2')]):
             with self.assertRaises(ValueError):
                 bench.draw_batch_comparison(bad, timing, intervals, 'rotate')
+
+    def test_packed_physical_issues_require_actual_raw_submissions(self):
+        off = dict(frame=8, scalarIssues=200, paletteIssues=0, batches=0, drained=0, candidates=0, saved=0)
+        on = dict(frame=24, scalarIssues=160, paletteIssues=10, batches=8, drained=2, candidates=40, saved=30)
+        def compare(*rows):
+            return bench.packed_instance_issues({'samples': [{'instances': r} for r in rows]}, 'rotate')
+        result = compare(off, on)
+        self.assertEqual(result['control']['mean_issues'], 200)
+        self.assertEqual(result['packed']['mean_issues'], 170)
+        for rows in [(off,), (on,), (dict(off, candidates=1), on), (off, dict(on, paletteIssues=9)),
+                     (off, dict(on, scalarIssues=0)), (off, dict(on, frame=56))]:
+            with self.assertRaises(ValueError):
+                compare(*rows)
+
+    def test_draw_packets_keep_logical_counts_and_both_cpu_clocks(self):
+        timing = {'first_present': 64, 'last_present': 127}
+        intervals, lines, commands = [], [], 0
+        for i in range(64, 128):
+            active = int(16 <= i % 64 < 48)
+            commands += 100 - 80 * active
+            intervals.append((i, 51 - active))
+            lines.extend([f'DRAW_PACKET frame={i} mode={active} commands={commands} packets={active*10} '
+                          f'ops={active*90} rows={active*20} indexed={active*18} quads={active*3} uploads={active*2}',
+                          f'PACKET_CPU frame={i} thread=game ticks={i*480000} cycles={i*1000}',
+                          f'PACKET_CPU frame={i} thread=replay ticks={i*450000} cycles={i*2000}'])
+        result = bench.draw_packet_comparison(lines, timing, intervals, 'rotate')
+        self.assertEqual(result['control']['queue_records'], 100)
+        self.assertEqual(result['packed']['queue_records'], 20)
+        self.assertEqual(result['packed']['logical_commands'], 100)
+        self.assertEqual(result['packed']['game_cpu_ms'], 48)
+        self.assertEqual(result['packed']['replay_cpu_ms'], 45)
+        self.assertEqual(result['packed']['frames'], 20)
+        self.assertEqual(result['packed']['frame_ms'], 50)
+        self.assertEqual(bench.draw_packet_comparison(lines[48:51], timing, intervals, 'packed')['mean_merged'], 80)
+        for bad in (lines[1:], lines[:-1], lines + lines[:1], [lines[0].replace('mode=0', 'mode=1')] + lines[1:],
+                    [line.replace('ops=90', 'ops=500') for line in lines]):
+            with self.assertRaises(ValueError):
+                bench.draw_packet_comparison(bad, timing, intervals, 'rotate')
+
+    def test_split_cpu_sets_require_disjoint_report(self):
+        split = 'CSTREAM preferred L3 mask=0xfff scope=process-default laneMask=0x5000'
+        shared = 'CSTREAM preferred L3 mask=0xffff scope=process-default laneMask=0x0'
+        self.assertEqual(bench.cache_placement_evidence([split, split], 'split')['lane_mask'], '0x5000')
+        self.assertEqual(bench.cache_placement_evidence([shared], 'shared')['worker_mask'], '0xffff')
+        for lines in ([], [shared], [shared, split], [split.replace('5000', '4000')],
+                      [split.replace('5000', '4001')], [split.split(' laneMask')[0]]):
+            with self.assertRaises(ValueError):
+                bench.cache_placement_evidence(lines, 'split')
+        with self.assertRaises(ValueError):
+            bench.cache_placement_evidence([split], 'shared')
 
     def test_cpu_simd_ceiling_requires_report(self):
         report = 'CPU SIMD available=avx2 selected=avx'
@@ -1582,6 +1683,52 @@ class StressRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.geometry_comparison([s.replace('checked=750', 'checked=0') for s in audit], timing, intervals, 'audit')
 
+    def test_fused_uploads_are_independent_of_replay_and_strictly_paired(self):
+        rows = [f'M2_UPLOADS frame={frame} active={active} copies={active} bytes={active * 64}'
+                for frame, active in ((72, 0), (88, 1), (104, 1), (120, 0))]
+        timing = dict(first_present=64, last_present=127)
+        times = [(i, 2 if 80 <= i < 112 else 3) for i in range(64, 128)]
+        result = bench.upload_comparison(rows, timing, times, 'rotate')
+        self.assertEqual(result['cycles'], [dict(first=64, control_ms=3, fused_ms=2)])
+        self.assertEqual((result['copies'], result['bytes']), (2, 128))
+        for bad in (rows[:-1], rows + rows[:1], [rows[0].replace('active=0', 'active=1'), *rows[1:]],
+                    [rows[0], rows[1].replace('bytes=64', 'bytes=63'), *rows[2:]]):
+            with self.assertRaises(ValueError):
+                bench.upload_comparison(bad, timing, times, 'rotate')
+        with self.assertRaises(ValueError):
+            bench.upload_comparison(rows, timing, times[1:], 'rotate')
+        with self.assertRaises(ValueError):
+            bench.upload_comparison(rows, timing, times, 'on')
+
+    def test_device_release_checks_every_private_dxvk_device(self):
+        rows = ['DEVICE lifetime event=create id=1 live=1 tick=102',
+                'DEVICE lifetime event=destroy-begin id=1 tick=215',
+                'DEVICE lifetime event=destroy-end id=1 live=0 backendReleaseCount=0 tick=216']
+        other = [s.replace('id=1', 'id=2') for s in rows]
+        self.assertEqual(bench.device_release_evidence(rows + ['FRAME interval'] + other),
+                         {'released': [1, 2], 'live': 0, 'backend_references': 0})
+        for bad in ([], rows[:-1], rows[1:], rows[:1] + rows[2:], rows + rows, rows + other[:1],
+                    rows[:-1] + [rows[-1].replace('live=0', 'live=1')],
+                    rows[:-1] + [rows[-1].replace('backendReleaseCount=0', '')],
+                    rows + other[:-1] + [other[-1].replace('backendReleaseCount=0', 'backendReleaseCount=3')]):
+            with self.assertRaises(ValueError):
+                bench.device_release_evidence(bad)
+
+    def test_exact_capture_audit_needs_both_paths_for_the_whole_window(self):
+        timing = {'first_present': 15, 'last_present': 31}
+        rows = [f'{prefix} frame={i} active=1 {name}=5 checked=5 errors=0'
+                for prefix, name in (('M2_INDEX_BUDGET', 'predicted'), ('PARTICLE_MATERIAL', 'planned'))
+                for i in (15, 31)]
+        proof = bench.capture_audit_evidence(rows, timing)
+        self.assertEqual(proof['M2_INDEX_BUDGET'], {'samples': 2, 'checked': 10})
+        self.assertEqual(proof['PARTICLE_MATERIAL'], proof['M2_INDEX_BUDGET'])
+        for bad in (rows[1:], rows[:-1], rows + rows[:1],
+                    [r.replace('checked=5', 'checked=4') for r in rows],
+                    [r.replace('errors=0', 'errors=1') for r in rows],
+                    [r.replace('=5', '=0') for r in rows]):
+            with self.assertRaises(ValueError):
+                bench.capture_audit_evidence(bad, timing)
+
     def test_emitter_group_comparison_requires_matching_live_results(self):
         timing = {'first_present': 32, 'last_present': 63}
         intervals = [(i, 51. if i < 48 else 48.) for i in range(32, 64)]
@@ -1599,6 +1746,14 @@ class StressRouteTests(unittest.TestCase):
               for name in bench.ENGINE_SWITCHES] + ['M2 emitter groups status=active motion=1 ']
         row = b.replace('audit=0 verified=0', 'audit=1 verified=68000')
         row = row.replace('motionVerified=0', 'motionVerified=4000')
+        self.assertEqual(bench.engine_overrides('pipeline-audit'), {'NORTHLIGHT_PARTICLE_GROUPS': 'pipeline-audit'})
+        pipeline = row.replace('offloaded=51000', 'offloaded=68000') + ' pipeline=1 frozen=72000 late=15'
+        proof = bench.engine_evidence(on + [pipeline], 'pipeline-audit')
+        self.assertEqual((proof['frozen'], proof['verified'], proof['late_lists']), (72000, 68000, 15))
+        for bad in (row, pipeline.replace('frozen=72000', 'frozen=5'), pipeline.replace('offloaded=68000', 'offloaded=0'),
+                    pipeline.replace('pipeline=1', 'pipeline=0'), pipeline.replace('verified=68000', 'verified=0')):
+            with self.assertRaises(ValueError):
+                bench.engine_evidence(on + [bad], 'pipeline-audit')
         check = bench.engine_evidence(on + [row], 'groups-audit')
         self.assertEqual((check['verified'], check['motion_verified']), (68000, 4000))
         for bad in ('', row.replace('verified=68000', 'verified=0'), row.replace('51000', '0'),

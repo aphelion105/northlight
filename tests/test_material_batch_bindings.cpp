@@ -106,6 +106,28 @@ struct MaterialBindingDevice:CaptureBackend {
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE,UINT,UINT,UINT,const void* indices,D3DFORMAT format,const void* vertices,UINT stride)override{assert(indices&&vertices&&format==D3DFMT_INDEX32&&stride==12);return record(true);}
 };
 void MaterialCaptureStateTestAccess::replayBindings(){
+    // A successful plan owns exactly one reference after capture returns.
+    // The full restore path must keep its own references until then.
+    for(bool direct:{false,true})for(bool changed:{false,true}){
+        CaptureSurface color,depth;
+        {
+            NorthlightAutoBump::FusedM2Draw packet;
+            {
+                NorthlightAutoBump::ReplayState saved(nullptr,nullptr,{},nullptr);
+                saved.target=&color;color.AddRef();
+                saved.depth=&depth;depth.AddRef();
+                saved.changed=changed;
+                packet.acquireTargets(saved,direct);
+                const bool moved=direct&&!changed;
+                assert(packet.color.p==&color&&packet.depth.p==&depth);
+                assert(saved.target==(moved?nullptr:&color)&&saved.depth==(moved?nullptr:&depth));
+                assert(color.refs==(moved?2u:3u)&&depth.refs==color.refs);
+                saved.changed=false; // This fixture has no device to restore.
+            }
+            assert(color.refs==2&&depth.refs==2);
+        }
+        assert(color.refs==1&&depth.refs==1);
+    }
     unsigned cases=0;
     for(unsigned reset=0;reset<2;++reset)for(unsigned shape=0;shape<3;++shape)for(unsigned failure=0;failure<4;++failure){
         MaterialBindingDevice d;d.resetAuxViewport=reset;d.perturbUP=true;const auto initial=d.state;

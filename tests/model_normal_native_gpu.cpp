@@ -514,6 +514,19 @@ int main(int argc,char** argv){
         }
 #endif
         if(!oddGrid){
+        if(testHybrid&&!captureSource&&filename=="model-vs3-skinned.bin"&&!material&&!hdr&&!alpha){
+            // The live cutout path uses an 8-bit scene target. Compare the
+            // original alpha checkerboard and the normal buffer to replay.
+            for(unsigned scenario:{41u,42u}){
+                n->reset();
+                frame(false,scenario);
+                unsigned committed=0;
+                for(unsigned i=0;i<4;++i)committed=frame(true,scenario,0,true);
+                assert(committed==N&&!ModelNormalPacketTestAccess::queued(*n));
+            }
+            n->reset();
+            std::printf("MODEL_NORMAL_CUTOUT_PASS sdr=1 comparisons=2 color=exact normals=exact\n");
+        }
         if(testHybrid&&!captureSource&&filename=="model-vs3-skinned.bin"&&!material&&hdr&&!alpha){
             n->reset();
             frame(false);

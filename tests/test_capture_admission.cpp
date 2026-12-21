@@ -61,7 +61,76 @@ static float dist(const Char& c){return std::sqrt(c.root[0]*c.root[0]+c.root[1]*
 static std::vector<Char> crowd(unsigned n){std::vector<Char> v;for(unsigned i=0;i<n;++i){const float d=10.f+.9f*i,a=float(i)*2.4f;v.push_back(at(d*std::cos(a),d*std::sin(a)));}return v;}
 static std::vector<Char> farFirst(std::vector<Char> v){return std::vector<Char>(v.rbegin(),v.rend());}
 static Context self(float yards=0,bool gi=false){static const float origin[3]={0,0,0};Context c;c.centre=origin;c.self=true;c.camera=origin;c.yards=yards;c.gi=gi;return c;}
+static void testDistanceSelection(){
+    std::mt19937 rng(103);
+    unsigned selected=0,ambiguous=0;
+    for(unsigned trial=0;trial<1400;++trial){
+        std::vector<Charge> charges(1+rng()%1800);
+        unsigned total=0;
+        for(auto& c:charges){
+            c.distance=trial%3?float(rng()%2048)/8.f:float(rng()%4000000)/16384.f;
+            c.bytes=trial%5?rng()%8192:123;
+            total+=unsigned(c.bytes);
+        }
+        if(!total)continue;
+        const double target=trial%7?rng()%total+.25:0.;
+        auto original=charges;
+        float got=-1;
+        const bool ok=selectDistance(charges.data(),charges.size(),target,MinCut,got);
+        for(unsigned i=0;i<charges.size();++i)
+            assert(charges[i].distance==original[i].distance&&charges[i].bytes==original[i].bytes);
+        if(!ok){++ambiguous;continue;}
+        ++selected;
+        std::sort(original.begin(),original.end(),[](auto a,auto b){return a.distance<b.distance;});
+        double sum=0;
+        for(unsigned i=0;i<original.size();++i){
+            if((sum+=original[i].bytes)<=target)continue;
+            const auto expected=i?std::max(.5f*(original[i].distance+original[i-1].distance),MinCut):MinCut;
+            assert(got==expected);
+            break;
+        }
+    }
+    assert(selected>1000&&ambiguous);
+    float d=0;
+    const Charge ties[]={{5,100},{30,4},{30,20}};
+    assert(!selectDistance(ties,3,111,MinCut,d));
+    assert(selectDistance(ties,3,101,MinCut,d)&&d==17.5f);
+    assert(selectDistance(ties,3,120,MinCut,d)&&d==30);
+    assert(!selectDistance(ties,3,124,MinCut,d));
+    const Charge wide[]={{1,UINT32_MAX},{4,1}};
+    assert(!selectDistance(wide,2,1,MinCut,d));
+    const Charge zeros[]={{1,0},{16,0},{48,100}};
+    assert(selectDistance(zeros,3,0,MinCut,d)&&d==32);
+    const Charge invalid[]={{INFINITY,100}};
+    assert(!selectDistance(invalid,1,50,MinCut,d));
+    std::printf("PASS weighted distance selections=%u tie fallbacks=%u\n",selected,ambiguous);
+}
 int main(){
+    testDistanceSelection();
+    {
+        Sim reference,fast;
+        reference.ctx=fast.ctx=self(0);
+        fast.a.accelerateDistance(true);
+        std::mt19937 rng(732);
+        unsigned clamped=0;
+        for(unsigned frame=0;frame<144;++frame){
+            if(frame==88){reference.a.reset();fast.a.reset();}
+            const unsigned phase=(frame/24)%3;
+            reference.limit=fast.limit=(phase==0?1:phase==1?150:28)*MiB;
+            reference.nonPriority=fast.nonPriority=(rng()%3)*MiB/4;
+            std::vector<Char> draws(1100);
+            for(unsigned k=0;k<draws.size();++k){
+                auto& c=draws[k];
+                c.root[0]=phase?float(rng()%2048)/32.f:float(k%9);
+                c.bytes=1024u*(1+k%87);c.near=k%97==0;c.count=500+k%14;
+            }
+            const auto a=reference.frame(draws),b=fast.frame(draws);
+            assert(a.read==b.read&&a.verdict==b.verdict&&a.used==b.used&&reference.a.cut()==fast.a.cut());
+            clamped+=fast.a.cut()==MinCut;
+        }
+        assert(clamped>=24);
+        std::puts("PASS dense shadow capture transitions, pressure, recovery and reset");
+    }
  // 0. The real Frame: 32 MiB / 16 MiB, 4 MiB near reserve, ~4 MiB of non-priority draws first, then the
  // priority crowd far-first with the cut's target. After the cut has settled no in-cut draw fails with Error::Budget.
  {Device device(18000,6000);NorthlightDrawSnapshot::Frame frame;bool configured=frame.configureBudget(32*MiB,16*MiB);assert(configured);(void)configured;

@@ -29,7 +29,11 @@ struct StreamSurface final:IDirect3DSurface9,ProxyBase {
         return core->game->QueryInterface(id,pp);
     }
     HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* lr,const RECT* rect,DWORD flags) override{
-        return lockImage(*this,parent?*parent:static_cast<ProxyBase&>(*this),*subp,RouteSurface,0,0,info.w,info.h,1,lr,nullptr,rect,nullptr,flags,__builtin_return_address(0));}
+        // A texture level shares its owner's shadow. A back buffer has its
+        // own RT descriptor. Its swap chain has no texture format, so using
+        // the parent would bypass the whole-surface DXVK allocation check.
+        auto& root=parent&&parent->kind!=Kind::SwapChain?*parent:static_cast<ProxyBase&>(*this);
+        return lockImage(*this,root,*subp,RouteSurface,0,0,info.w,info.h,1,lr,nullptr,rect,nullptr,flags,__builtin_return_address(0));}
     HRESULT STDMETHODCALLTYPE UnlockRect() override{return unlockImage(*this,*subp,RouteSurface,0,0);}
 };
 struct StreamVolume final:IDirect3DVolume9,ProxyBase {

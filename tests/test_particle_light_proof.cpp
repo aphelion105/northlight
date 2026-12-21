@@ -87,6 +87,7 @@ int main(int argc,char**argv){
                 float positionBank[1024]={};for(unsigned b=0;b<75;++b){unsigned r=31+3*b;positionBank[r*4]=positionBank[(r+1)*4+1]=positionBank[(r+2)*4+2]=1;}
                 Four view;assert(NorthlightActorDeformation::evaluateFast(position,positionInputs,positionBank,view));
                 assert(close(view[0],.3f)&&close(view[1],.7f)&&close(view[2],.2f)&&close(view[3],1.f));++positions;
+                assert(v.plan.uvInput>=0);
                 if(v.color.inputs.empty()){Four c;float uv[2];Four in[16]={};for(auto& x:in)x={.3f,.7f,0,1};
                     float bank[1024]={};bank[24]=1;bank[29]=1;
                     if(evaluateVertex(v,in,bank,c,uv)&&c[0]==1&&c[1]==1&&c[2]==1&&c[3]==1)++white;}
@@ -102,6 +103,19 @@ int main(int argc,char**argv){
                     Four c;float uv[2];
                     if(!evaluateVertex(v,in,bank,c,uv)){std::fprintf(stderr,"native vertex evaluate failed row=%u family=%u hash=%llx\n",i,family,(unsigned long long)hash(w));assert(false);}
                     assert(close(uv[0],.25f)&&close(uv[1],.375f));++vsEvaluated;
+                    const auto compare=[&]{
+                        Four a{},b{};float x[2]{},y[2]{};
+                        const bool ok=evaluateVertex(v,in,bank,a,x);
+                        assert(ok==evaluatePlanned(v,in,bank,b,y));
+                        assert(!std::memcmp(&a,&b,sizeof a)&&!std::memcmp(x,y,sizeof x));
+                    };
+                    compare();
+                    for(unsigned k=0;k<16;++k){
+                        float& target=k<4?in[v.plan.uvInput][k]:k<12?bank[20+k]:in[std::max(0,v.plan.colorInput)][k-12];
+                        const float original=target;
+                        for(float edge:{-0.f,.5f,-1.f,1e30f,INFINITY,-INFINITY,NAN}){target=edge;compare();}
+                        target=original;
+                    }
                     Pixel shader;assert(compilePixel(pixel(true).data(),pixel(true).size(),shader));assert(shade(shader,c,tex,nullptr,out));
                     for(unsigned j=0;j<3;++j)assert(close(out[j],c[j]*tex[j]));
                 }

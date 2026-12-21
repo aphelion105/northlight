@@ -61,10 +61,23 @@ class Capture {
     }
 public:
     NorthlightEmission::Catalog catalog;
+    bool usePlan=false,auditPlan=false,rotatePlan=false;
+    bool indexed=false;
+    unsigned planned=0,checked=0,errors=0;
+    void configureMaterial(const char* setting){
+        rotatePlan=setting&&!std::strcmp(setting,"rotate");
+        auditPlan=setting&&!std::strcmp(setting,"audit");
+        usePlan=auditPlan||(setting&&!std::strcmp(setting,"1"));
+    }
     void setStateSource(void* context,RenderStates render,SamplerStates sampler){
         stateContext_=context;renderStates_=render;samplerStates_=sampler;
     }
     unsigned emission(const NorthlightParticleTextures::View& image)const{
+        // The NLE1 loader rejects every larger image. Skip both binary
+        // searches when neither form of the hash can identify this mip.
+        if((usePlan||indexed)&&!NorthlightEmission::Catalog::validSize(image.width,image.height))return 0;
+        if(indexed)return catalog.lookup(image.uploadHash,image.width,image.height,image.format)|
+                          catalog.lookup(image.rgbaHash,image.width,image.height,0);
         return catalog.identify(image.uploadHash,image.width,image.height,image.format)|
             catalog.identify(image.rgbaHash,image.width,image.height,0);
     }
@@ -317,9 +330,23 @@ public:
             if(fixed){
                 point.position={};for(unsigned j=0;j<4;++j)for(unsigned k=0;k<4;++k)point.position[j]+=inputs[0][k]*fixedMatrix[k*4+j];
                 point.color=inputs[1];point.uv[0]=inputs[2][0];point.uv[1]=inputs[2][1];
-            }else if(!NorthlightActorDeformation::evaluateFast<true>(program->position,inputs,constants,point.position)||
-                !NorthlightParticleLightProof::evaluateVertex(program->material,inputs,constants,point.color,point.uv,
-                    material.uv==1||(material.samples==2&&material.secondUv==1)?point.uv1:nullptr))return false;
+            }else{
+                if(!NorthlightActorDeformation::evaluateFast<true>(program->position,inputs,constants,point.position))return false;
+                const auto& shader=program->material;
+                const bool second=material.uv==1||(material.samples==2&&material.secondUv==1);
+                if(usePlan&&!errors&&!second&&shader.plan.uvInput>=0){
+                    ++planned;
+                    const bool ok=NorthlightParticleLightProof::evaluatePlanned(shader,inputs,constants,point.color,point.uv);
+                    if(auditPlan){
+                        Four color;float uv[2];++checked;
+                        const bool reference=NorthlightParticleLightProof::evaluateVertex(shader,inputs,constants,color,uv);
+                        if(reference!=ok||std::memcmp(&color,&point.color,sizeof color)||std::memcmp(uv,point.uv,sizeof uv)){
+                            ++errors;point.color=color;std::memcpy(point.uv,uv,sizeof uv);
+                        }
+                        if(!reference)return false;
+                    }else if(!ok)return false;
+                }else if(!NorthlightParticleLightProof::evaluateVertex(shader,inputs,constants,point.color,point.uv,second?point.uv1:nullptr))return false;
+            }
             sample.index=vertexIndex;std::memcpy(&sample.point,&point,sizeof point);sampledVertices|=1u<<slot;
             return true;
         };

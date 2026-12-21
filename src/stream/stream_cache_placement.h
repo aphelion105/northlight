@@ -19,7 +19,10 @@ class CachePlacement {
     using Select=BOOL(WINAPI*)(HANDLE,PGROUP_AFFINITY,USHORT);
     Query query_=nullptr;
     Select select_=nullptr;
-    GROUP_AFFINITY preferred_{};
+    GROUP_AFFINITY preferred_{},lanes_{};
+    Query threadQuery_=nullptr;
+    Select threadSelect_=nullptr;
+    HANDLE laneThreads_[2]{};
 
     static bool unassigned(Query query,HANDLE handle){
         GROUP_AFFINITY value{};
@@ -36,10 +39,22 @@ class CachePlacement {
         CloseHandle(thread);
         return ok;
     }
-    bool selected()const{
+    static bool selected(Query query,HANDLE handle,ULONG_PTR mask){
         GROUP_AFFINITY value{};
         USHORT count=0;
-        return query_(GetCurrentProcess(),&value,1,&count)&&count==1&&value.Group==0&&value.Mask==preferred_.Mask;
+        return query(handle,&value,1,&count)&&count==1&&value.Group==0&&value.Mask==mask;
+    }
+    bool placeLane(HANDLE& slot,DWORD id){
+        HANDLE thread=OpenThread(THREAD_QUERY_INFORMATION|THREAD_SET_INFORMATION,FALSE,id);
+        if(!thread)return false;
+        if(GetProcessIdOfThread(thread)!=GetCurrentProcessId()||!unassigned(threadQuery_,thread)||
+           !threadSelect_(thread,&lanes_,1)){
+            CloseHandle(thread);
+            return false;
+        }
+        // Keep the actual handle through reset so a recycled TID is never touched.
+        slot=thread;
+        return selected(threadQuery_,thread,lanes_.Mask);
     }
 public:
     CachePlacement()=default;
@@ -48,29 +63,52 @@ public:
     ~CachePlacement(){reset();}
     void reset()noexcept{
         // A later selection by the user or a launcher takes precedence.
-        if(preferred_.Mask&&selected())select_(GetCurrentProcess(),nullptr,0);
+        if(preferred_.Mask&&selected(query_,GetCurrentProcess(),preferred_.Mask))select_(GetCurrentProcess(),nullptr,0);
         preferred_={};
+        for(auto& thread:laneThreads_)if(thread){
+            if(selected(threadQuery_,thread,lanes_.Mask))threadSelect_(thread,nullptr,0);
+            CloseHandle(thread);
+            thread=nullptr;
+        }
+        lanes_={};
     }
+    DWORD_PTR laneMask()const noexcept{return lanes_.Mask;}
     DWORD_PTR start(DWORD game,DWORD replay)noexcept{
         if(!game||!replay||game==replay||game!=GetCurrentThreadId()||preferred_.Mask)return 0;
-        wchar_t setting[2]{};
-        if(GetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",setting,2)==1&&setting[0]==L'0')return 0;
+        // "cores" keeps producer, replay and workers on the large L3 while
+        // asking Windows to avoid scheduling two of them on SMT siblings.
+        wchar_t setting[8]{};
+        const auto length=GetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",setting,8);
+        if(length==1&&setting[0]==L'0')return 0;
+        using Policy=NorthlightCacheTopology::Policy;
+        auto policy=Policy::Shared;
+        if(length==5&&!std::memcmp(setting,L"cores",5*sizeof(wchar_t)))policy=Policy::Cores;
+        if(length==5&&!std::memcmp(setting,L"split",5*sizeof(wchar_t)))policy=Policy::Split;
         auto kernel=GetModuleHandleW(L"kernel32.dll");
         if(!kernel)return 0;
-        const auto threads=cpuSetFunction<Query>(kernel,"GetThreadSelectedCpuSetMasks");
+        threadQuery_=cpuSetFunction<Query>(kernel,"GetThreadSelectedCpuSetMasks");
         query_=cpuSetFunction<Query>(kernel,"GetProcessDefaultCpuSetMasks");
         select_=cpuSetFunction<Select>(kernel,"SetProcessDefaultCpuSetMasks");
         auto process=GetCurrentProcess();
-        if(!threads||!query_||!select_)return 0;
-        const auto mask=NorthlightCacheTopology::preferred(process);
+        if(!threadQuery_||!query_||!select_)return 0;
+        const auto plan=NorthlightCacheTopology::placement(process,policy);
+        const auto mask=plan.workers;
         DWORD_PTR allowed=0,system=0;
         if(!mask||!GetProcessAffinityMask(process,&allowed,&system)||system!=allowed||
-           !eligible(threads,game,system)||!eligible(threads,replay,system)||!unassigned(query_,process))return 0;
+           !eligible(threadQuery_,game,system)||!eligible(threadQuery_,replay,system)||!unassigned(query_,process))return 0;
+        if(plan.lanes){
+            threadSelect_=cpuSetFunction<Select>(kernel,"SetThreadSelectedCpuSetMasks");
+            lanes_.Mask=plan.lanes;
+            if(!threadSelect_||!placeLane(laneThreads_[0],game)||!placeLane(laneThreads_[1],replay)){
+                reset();
+                return 0;
+            }
+        }
         GROUP_AFFINITY preference{};
         preference.Mask=mask;
-        if(!select_(process,&preference,1))return 0;
+        if(!unassigned(query_,process)||!select_(process,&preference,1)){reset();return 0;}
         preferred_=preference;
-        if(!selected()){reset();return 0;}
+        if(!selected(query_,process,mask)){reset();return 0;}
         return mask;
     }
 };

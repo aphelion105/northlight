@@ -11,8 +11,29 @@
         float bank[36];
         DWORD addressU=0,addressV=0,zfunc=0;
         bool auxiliary=false,scissorEnabled=false,multisampled=false;
+        void acquireTargets(ReplayState& saved,bool transfer){
+            if(transfer&&!saved.changed){
+                color.p=std::exchange(saved.target,nullptr);
+                depth.p=std::exchange(saved.depth,nullptr);
+            }else{
+                color.p=saved.target;color.p->AddRef();
+                depth.p=saved.depth;depth.p->AddRef();
+            }
+        }
     };
     FusedM2Draw fusedM2;
+#ifdef NORTHLIGHT_M2_RECEIVER
+    NorthlightDrawSnapshot::Ref<IDirect3DSurface9> spareColor,spareDepth;
+    void releaseInputPair(){drop(spareColor.p);drop(spareDepth.p);}
+    void recycleInputPair(IDirect3DSurface9*& color,IDirect3DSurface9*& depth){
+        if(directInputs&&color&&color==sceneColor.owner&&depth&&!spareColor.p&&!spareDepth.p){
+            spareColor.p=std::exchange(color,nullptr);
+            spareDepth.p=std::exchange(depth,nullptr);
+        }
+    }
+#else
+    void releaseInputPair(){}
+#endif
     NorthlightShaderLookup::MaterialTable<IDirect3DPixelShader9*,NativeCapture> fusedM2Pixels[2][3];
     bool allowFusedM2=false,fusedM2Warmup=false,checkedFusedM2Caps=false,fusedM2Caps=false;
     bool retainFusedM2Target=false,allowMaterialRuns=false,allowSamplerDeltas=false;
@@ -35,7 +56,14 @@
     bool fusedM2PackedUnavailable=false;
 public:
     void endNativeMaterialDraw(){
-        if(fusedM2.normal){fusedM2.normal={};drop(fusedM2.color.p);drop(fusedM2.depth.p);}
+        if(fusedM2.normal){
+#ifdef NORTHLIGHT_M2_RECEIVER
+            // Keep at most one owned pair. Even an aborted plan has finished
+            // using both references here. Only identical bindings may reuse it.
+            recycleInputPair(fusedM2.color.p,fusedM2.depth.p);
+#endif
+            fusedM2.normal={};drop(fusedM2.color.p);drop(fusedM2.depth.p);
+        }
     }
     bool finishFusedM2(IDirect3DSurface9* worldDepth,IDirect3DTexture9* depth,float nearZ,float farZ,float minZ,float maxZ){
         if(!fusedM2MsaaDrawn||fusedM2MsaaComplete)return true;
@@ -139,7 +167,7 @@ private:
         return true;
     }
 
-    bool planFusedM2(const NorthlightDrawSnapshot::Draw& draw, const ReplayState& saved, const Vertex& shader,
+    bool planFusedM2(const NorthlightDrawSnapshot::Draw& draw, ReplayState& saved, const Vertex& shader,
                      const NativeCapture& model, NorthlightAutoNormalCache::Lease& normal, const float* bank,
                      DWORD addressU,DWORD addressV,DWORD zfunc,bool auxiliary){
         ++fusedM2Candidates;
@@ -165,24 +193,74 @@ private:
             if(FAILED(d->ColorFill(occlusionTarget,nullptr,0)))return false;
             occlusionCleared=true;
         }
-        fusedM2.color.p=saved.target;saved.target->AddRef();
-        fusedM2.depth.p=saved.depth;saved.depth->AddRef();
-        fusedM2.originalVertex=saved.vertex;
+        // The successful fused plan ends capture immediately. Both references
+        // were acquired by ReplayState. Transfer them only after the final
+        // failure point, leaving every fallback its original restore state.
+        fusedM2.acquireTargets(saved,directInputs);
+        std::copy_n(bank,36,fusedM2.bank);
+        publishFusedM2(draw,saved.vertex,shader,model,normal,saved.viewport,addressU,addressV,zfunc,auxiliary,values[3]!=0,ms);
+        return true;
+    }
+
+    void publishFusedM2(const NorthlightDrawSnapshot::Draw& draw,IDirect3DVertexShader9* original,
+                        const Vertex& shader,const NativeCapture& model,NorthlightAutoNormalCache::Lease& normal,
+                        const D3DVIEWPORT9& viewport,DWORD addressU,DWORD addressV,DWORD zfunc,
+                        bool auxiliary,bool scissor,bool ms){
+        fusedM2.originalVertex=original;
         fusedM2.originalHash=shader.pendingHash;
         fusedM2.vertex=shader.patched;
         fusedM2.replay=&model;
-        fusedM2.viewport=saved.viewport;
+        fusedM2.viewport=viewport;
         fusedM2.draw=draw;
         fusedM2.addressU=addressU;
         fusedM2.addressV=addressV;
         fusedM2.zfunc=zfunc;
         fusedM2.auxiliary=auxiliary;
-        fusedM2.scissorEnabled=values[3]!=0;
+        fusedM2.scissorEnabled=scissor;
         fusedM2.multisampled=ms;
-        std::copy_n(bank,36,fusedM2.bank);
         fusedM2.normal=std::move(normal);
+    }
+
+#ifdef NORTHLIGHT_M2_RECEIVER
+    // Range and current-pose handoff have already run. Prepare only a
+    // complete, warm opaque draw. No resource creation, flush or state change
+    // is allowed between borrowing the current bindings and publication.
+    bool planResidentM2(const NorthlightDrawSnapshot::Draw& draw,IDirect3DVertexShader9* original,
+                        const Vertex& shader,IDirect3DPixelShader9* pixel,const DeviceMirror& mirror,
+                        DWORD zfunc,float nearest,float farthest,float materialRange){
+        if(!draw.indexed||!shader.patched||!allowFusedM2||!checkedFusedM2Caps||!fusedM2Caps||
+           !privateDepthSupported(zfunc)||!target||!height||!cleared||!deferred.empty()||
+           fusedM2.normal||!spareColor.p||spareColor.p!=sceneColor.owner||
+           sceneColor.desc.MultiSampleType!=D3DMULTISAMPLE_NONE||
+           sceneColor.desc.Width!=width||sceneColor.desc.Height!=heightPixels||
+           (useSceneDepthScratch&&!retainFusedM2Target))return false;
+        auto* diffuse=mirror.heldSceneDiffuse(spareColor.p,width,heightPixels);
+        DWORD u,v;
+        if(!diffuse||!mirror.heldOpaqueMaterial(spareDepth.p,u,v))return false;
+        const bool auxiliary=nearest<occlusionDistance()&&occlusionControl[2]>0;
+        if(auxiliary&&(!occlusionTarget||!occlusionMap||!occlusionCleared))return false;
+        const auto& variants=nativeCaptures[2][0];
+        const auto it=variants.find(pixel);
+        if(it==variants.end()||!it->second.shader)return false;
+        const auto& model=it->second;
+        // Leave the depth descriptor read and possible deferred replay to
+        // the general path when this draw could use the single-sample batch.
+        if(deferredAllowed&&shader.deferredSafe&&model.deferredSafe&&(!model.samplers||textureWriteGuarded)&&
+           (!useSceneDepthScratch||depthScratch)&&((equalDepthBatchAllowed&&zfunc==D3DCMP_EQUAL)||farthest<materialRange)&&
+           (sceneDepth.owner!=spareDepth.p||(useSceneDepthScratch&&sceneDepth.desc.Format==D3DFMT_D24S8)))return false;
+        NorthlightAutoNormalCache::Lease normal;
+        if(!normals.acquireHeldModel(diffuse,normal))return false;
+        // Mode 1 never uses parallax. Preserve the current projection, light,
+        // cavity, shared control and camera transform for this particular draw.
+        const float constants[]={.06f,materialRange,.001f,0.f};
+        fillCaptureBank(fusedM2.bank,constants,false,auxiliary);
+        fusedM2.color.p=std::exchange(spareColor.p,nullptr);
+        fusedM2.depth.p=std::exchange(spareDepth.p,nullptr);
+        ++fusedM2Candidates;
+        publishFusedM2(draw,original,shader,model,normal,mirror.viewport,u,v,zfunc,auxiliary,false,false);
         return true;
     }
+#endif
 
     const NativeCapture* fusedM2Pixel(IDirect3DPixelShader9* bound,unsigned slot,
                                      const NorthlightEffectCoverage::NativePixel* coverage)try{

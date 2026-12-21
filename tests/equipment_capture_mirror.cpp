@@ -73,6 +73,38 @@ int main(){
     auto capture=[&]{MirrorGuard guard(mirror.gate);world.captureEquipmentLights(shader,&depth);};
     d.SetDepthStencilSurface(&depth);d.SetVertexShaderConstantF(2,projection,4);d.SetVertexShaderConstantF(17,bank,11);
     assert(!cachedBank(&mirror)); // Values are neither getter-proven nor borrowed under a gate.
+#ifdef NORTHLIGHT_M2_RECEIVER
+    {
+        NorthlightM2Receiver::Counters stats{};
+        NorthlightM2Receiver::Plan plan;
+        plan.stats=&stats;
+        const float eye[]={1.f,1.f,1.f},otherEye[]={1.f,1.f,2.f};
+        const auto* rows=mirror.vsFloat[2];
+        {
+            MirrorGuard guard(mirror.gate);
+            plan.camera(mirror,rows,eye);
+            ++mirror.mutations;
+            assert(!plan.sameCamera(mirror,rows,eye));
+            plan.warmInputs=true;
+            plan.camera(mirror,rows,eye);
+            assert(plan.sameCamera(mirror,rows,eye));
+            assert(!plan.sameCamera(mirror,rows,otherEye));
+            assert(!plan.sameCamera(mirror,mirror.vsFloat[4],eye));
+            ++mirror.mutations; // A stencil-only transition keeps the view.
+            assert(plan.sameCamera(mirror,rows,eye));
+            mirror.constantEpoch.writeFloat(17,11);
+            assert(plan.sameCamera(mirror,rows,eye));
+            mirror.constantEpoch.writeFloat(5,1);
+            assert(!plan.sameCamera(mirror,rows,eye));
+            plan.camera(mirror,rows,eye);
+            mirror.constantEpoch.invalidate();
+            assert(!plan.sameCamera(mirror,rows,eye));
+            plan.camera(mirror,rows,eye);
+        }
+        assert(!plan.sameCamera(mirror,rows,eye));
+        assert(stats.lightChecks==4&&stats.lightLoans==3);
+    }
+#endif
     capture();assert(world.equipmentLights.count==1&&world.equipmentCapture.reads==1);
     const auto gets=backend.gets;
     for(unsigned i=0;i<500;++i)capture();

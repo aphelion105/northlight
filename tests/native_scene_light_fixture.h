@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -70,7 +71,13 @@ struct Memory {
     }
 };
 struct Fixture {
-    Memory memory;unsigned scene,data,shared;std::vector<unsigned> models,bones,lights;Reader reader;Snapshot output;float camera[3]{};
+    // Reader owns per-bone scratch. Sanitizers reserve the stack slots for all
+    // fixtures in a test function at once, even across disjoint scopes.
+    std::unique_ptr<Reader> storage=std::make_unique<Reader>();
+    Reader& reader=*storage;
+    Fixture(const Fixture&)=delete;
+    Fixture& operator=(const Fixture&)=delete;
+    Memory memory;unsigned scene,data,shared;std::vector<unsigned> models,bones,lights;Snapshot output;float camera[3]{};
     explicit Fixture(Bytes blob=modelAsset(),unsigned allocationBase=0x10000000){
         memory.next=allocationBase;memory.proof();scene=memory.add(Bytes(0x148));memory.blocks[SceneDetail::ScenePointer]=Bytes(4);put(memory.blocks[SceneDetail::ScenePointer],0,scene);
         put(memory.object(scene),12,600u);for(unsigned at:{0x84u,0xc4u})for(unsigned i=0;i<16;i+=5)put(memory.object(scene),at+4*i,1.f);data=memory.next;relocate(blob,data);assert(memory.add(std::move(blob))==data);

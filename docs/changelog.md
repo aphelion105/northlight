@@ -2,9 +2,22 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 20 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) adds optional engine acceleration for the original Windows client and improves fog on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) reduces CPU work in crowded scenes, guards large screenshots and updates fog on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Crowds and capture stability (2026-12-21)
+
+[Changes since December 20](https://github.com/aphelion105/northlight/compare/034665c152e925a4b1ebf0068b16361e2c4e44fa...v0.4.1)
+
+* **Crowded scenes.** On the verified 32-bit Windows client with packaged DXVK, `accelerated` reuses model inputs, combines compatible normal writes and checks shadow storage before copying geometry. It prepares eligible particle lists on workers, checks the results before use and falls back to the original path when necessary. It also narrows equipment light searches and combines writes to the driver and the CPU copy. The [startup settings](development.md#windows-x86-client-engine-modes) explain how to turn individual paths off. The default remains `standard`.
+* **World loading and shadows.** Accelerated builds can use bounded scratch space to prepare geometry and shadow data in parallel. When many nearby characters consume the usual shadow allowance, a small reserve protects the character in front of the camera.
+* **Capture and shutdown.** The 32-bit DXVK proxy checks the actual surface size and available address space before large readbacks after a device reset. It can release idle storage and retry the memory check once. Under persistent pressure a capture can still fail. The renderer releases cached aurora shaders before device teardown.
+* **Stock Vulkan.** The layer protects translucent details such as cobwebs, uses world depth for fog on stock water when no Tideglass surface is verified, and moves probe packing to a worker. Frame pacing logs and profiling tools help diagnose slow frames. The layer uses the updated Vulkan file names and shared client build catalog.
+
+Two separate 60-second checks in Dalaran with 512 NPCs measured **20.20 FPS** on the December 20 release and **23.16 FPS** on the accelerated candidate before integration. Both used build 12340, DXVK 3.2, 3840 x 2160, Quality, 40-yard actor shadows and all 18 effects. Frame time at the 95th percentile fell from 56.13 to 48.99 ms. The automatic normal cache settled at 192 and 96 MiB respectively. Results depend on scene and memory pressure. These measurements cover the 32-bit DXVK path only.
+
+The candidate passed all 11 [stress route](stress-route.md#stormwind-keep) checkpoints. GI returned within 525 ms and shadows within 593 ms after readiness. One gameplay frame took 91 ms in Stormwind. The original reported capture crash has not been reproduced under a debugger.
 
 ### Client optimizations and Vulkan fog (2026-12-20)
 

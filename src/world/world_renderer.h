@@ -2,6 +2,9 @@
 #include "screen_quad.h"
 #pragma once
 #include "shader_lookup_table.h"
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "native_engine_mode.h"
+#endif
 #include "capture_work_audit.h"
 #include "adt_draw_bounds.h"
 #include <cstdlib>
@@ -2007,6 +2010,25 @@ public:
         equipmentBankAudit={};equipmentDrawAudit={};
         if(equipmentLightsOn()){equipmentLights.nextFrame();equipmentCapture.nextFrame();particleLights.nextFrame();NorthlightParticleUploads::cache().nextFrame();}
         flushDeferredLogs(); /* 0.3.176 (U0/S0): after every bucketed span of the frame */
+        if(rotateDrawBins){
+            const auto stats=equipmentLightsOn()?equipmentLights.lastSearch:NorthlightEquipmentLights::Tracker::SearchSample{};
+            if(rendererFrame%16==15)logf("M2_LIGHT_GRID frame=%u active=%u hits=%u visits=%u observed=%u dropped=%u banks=%u",
+                rendererFrame,unsigned(equipmentLights.indexedDraws),stats.queries,stats.visits,stats.observed,stats.dropped,stats.banks);
+            equipmentLights.indexedDraws=(((rendererFrame+1)/16+1)%4)<2;
+        }
+        if(auditForeground){
+            if(rendererFrame%16==15)
+                logf("M2_FOREGROUND frame=%u depth=%.3f additional=%u bytes=%zu nearRefused=%u pressure=%u",
+                     rendererFrame,foreground.previous,foregroundReads,replaySnapshots.bytesRead(),nearRefused,unsigned(memoryPressure));
+            foregroundReads=0;
+        }
+        if(auditIndices||rotateIndices){
+            if(rendererFrame%16==15||indexDivergence)
+                logf("M2_INDEX_BUDGET frame=%u active=%u predicted=%u checked=%u errors=%u",
+                     rendererFrame,unsigned(preflightIndices),indexRejects,indexChecked,indexDivergence);
+            indexRejects=indexChecked=0;
+            if(rotateIndices)preflightIndices=(((rendererFrame+1)/16+1)%4)<2;
+        }
         if(profileSampled())logPrepareProfile(rendererFrame);
         if(profileSampled()){unsigned typed=0,eligible=0;for(const auto& p:replays){typed+=p->boundsWork.paletteSpan!=0;eligible+=pointPaletteSpan(*p)!=0;}
             logf("POINT palette rendererFrame=%u draws=%u packets=%u registers=%u rebasedPackets=%u savedRegisters=%u instanceBytes=%u typedSources=%u eligibleSources=%u disabled=%u retryFrames=%llu",rendererFrame,pointWork.paletteDraws,pointWork.palettePackets,pointWork.paletteRegisters,pointWork.paletteRebased,pointWork.paletteSavedRegisters,shadowPalette.buffer()?NorthlightShadowPalettePass::InstanceBytes:0,typed,eligible,unsigned(shadowPalette.unsupported()),(unsigned long long)shadowPalette.retryIn(frames));}
@@ -2125,7 +2147,7 @@ public:
         detailBudget={};detailBounds.beginFrame();detailCandidates=detailMaskRejected=detailRangeRejected=detailBudgetRejected=detailBlendRejected=0;
         lastCapturePhaseReads=capturePhases.clockReads+actorPhases.clockReads;clearCaptureDiagnostics();if(captureSampled)++capturePhaseSerial;
         skinnedCandidates=skinnedBlendRejected=skinnedFadeRejected=skinnedProjectionRejected=skinnedBudgetRejected=skinnedSnapshotRejected=skinnedAccepted=0;otherBlendRejected=otherFadeRejected=otherBudgetRejected=otherProjectionRejected=0;
-        captureRejectedBytes=acceptedSkinnedBytes=acceptedOtherBytes=0;nearAdmitted=nearRefused=0;nearBytes=0;nearAnchorReady=false;
+        captureRejectedBytes=acceptedSkinnedBytes=acceptedOtherBytes=0;nearAdmitted=nearRefused=0;nearBytes=0;nearAnchorReady=false;foreground.finish();
         admission.endFrame(size_t(captureBudgetMiB)*1048576,replaySnapshots.bytesRead());admissionOn=false;rootMemo.clear();rootReads=rootMemoHits=0;gatedBodies.clear(); /* 0.3.211 (task 31): the next frame's cut, after the log read this frame's counters; no-op when no skinned draw armed it */
         previousCacheHits=terrainBoundsCache.persistentHits();capturedConstantBytes=capturedConstantCalls=0;capturedSM1Draws=capturedRelativeDraws=0;
         if(captureSampled)logf("MODEL capture state rendererFrame=%u pixelBorrows=%u pixelGets=%u samplerPairs=%u",rendererFrame,capturePixelBorrows,capturePixelGets,captureSamplerPairs);
@@ -2403,6 +2425,23 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
+    bool preflightIndices=false,auditIndices=false,rotateIndices=false;
+    unsigned indexRejects=0,indexChecked=0,indexDivergence=0;
+    bool rotateDrawBins=false;
+    void configureLightBanks(const char* setting){
+        equipmentLights.fastBanks=setting&&!std::strcmp(setting,"1");
+    }
+    void configureDrawBins(const char* setting){
+        rotateDrawBins=setting&&!std::strcmp(setting,"rotate");
+        equipmentLights.indexedDraws=setting&&!std::strcmp(setting,"1");
+    }
+    void configureIndexBudget(const char* setting){
+        rotateIndices=setting&&!std::strcmp(setting,"rotate");
+        auditIndices=setting&&!std::strcmp(setting,"audit");
+        // Called only for the verified, accelerated x86 DXVK path.
+        // Unrecognized overrides select the reference implementation.
+        preflightIndices=!setting||auditIndices||!std::strcmp(setting,"1");
+    }
     void configureCrowdDraws(){
         nativeCrowdLayers=true;
         crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
@@ -2668,7 +2707,10 @@ public:
         const float* bank=cached?mirror->vsFloat[17]:readBank;
         if((!cached&&FAILED(d->GetVertexShaderConstantF(17,readBank,11)))||!equipmentLights.admit(bank,it->second,actor))return;
         const auto now=visualTime();
-        NorthlightEquipmentLights::Native values[4];bool valid[4];NorthlightEquipmentLights::decodeBank(bank,it->second,context.inverseView,context.camera,values,valid);
+        NorthlightEquipmentLights::Native values[4];bool valid[4];
+        if(equipmentLights.fastBanks)
+            NorthlightEquipmentLights::decodeBankFast(bank,it->second,context.inverseView,context.camera,values,valid);
+        else NorthlightEquipmentLights::decodeBank(bank,it->second,context.inverseView,context.camera,values,valid);
         if(NorthlightLocalLightTrace::auditInputs()){
             equipmentBankAudit.add(bank,44);
             for(unsigned i=0;i<it->second;++i)if(valid[i]){
@@ -4010,9 +4052,17 @@ public:
             else if(nearAnchor.ray){for(unsigned k=0;k<3;++k)pivot[k]=nearAnchor.eye[k]+nearAnchor.forward[k]*pivotDistance;centre.centre=pivot;}
             admissionOn=quality.actorShadows&&centre.centre;if(admissionOn)admission.arm(centre);}
     }
-    bool nearDraw(const float* root){return root&&NorthlightNearReserve::test(nearAnchor,root)!=NorthlightNearReserve::None;}
-    bool nearCandidate(bool priority,const float* root){
-        return priority&&replaySnapshots.nearReserve()&&!replaySnapshots.countExhausted(priority)&&nearDraw(root);}
+    NorthlightNearReserve::Foreground foreground;
+    bool protectForeground=false;
+    bool auditForeground=false;
+    unsigned foregroundReads=0;
+    void configureDistance(const char* setting){
+        admission.accelerateDistance(!setting||!std::strcmp(setting,"1"));
+    }
+    void configureForeground(const char* setting){
+        auditForeground=setting&&!std::strcmp(setting,"audit");
+        protectForeground=!setting||auditForeground||!std::strcmp(setting,"1");
+    }
     void captureModel(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertexTotal,UINT start,UINT count,bool indexed,IDirect3DVertexShader9* current,bool sample,const void* userIndices,D3DFORMAT userFormat,const void* userVertices,UINT userStride,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* capturedSource=nullptr,IDirect3DVertexDeclaration9* capturedDeclaration=nullptr,const NorthlightPoseBounds::Handoff* pose=nullptr,const NorthlightConstantEpoch::BankHandoff* bank=nullptr){
         if(modelCaptureSkipped())return; /* previous replays/actor packets are not needed this frame */
         const CaptureShader* found=lookupShader(current).capture;if(!found){if(sample)++unknownCaptureCalls;return;}
@@ -4104,8 +4154,10 @@ public:
         // 0.3.211 (task 31): the palette root once per skinned draw, then the capture admission (radius gate, distance cut)
         // before any budget is spent; near-reserve hits always pass. A draw without a root is never gated or cut.
         float root[3];bool rooted=false;NorthlightCaptureAdmission::Decision admit;
+        unsigned nearHit=0;float rayDepth=0;
         if(priority&&quality.actorShadows&&!menuDomain){nearAnchorTake();rooted=drawRootMemo(current,root);
-            if(admissionOn){admit=admission.decide(reinterpret_cast<std::uintptr_t>(current),count,vertexTotal,rooted?root:nullptr,nearDraw(rooted?root:nullptr));
+            if(rooted)nearHit=NorthlightNearReserve::test(nearAnchor,root,&rayDepth);
+            if(admissionOn){admit=admission.decide(reinterpret_cast<std::uintptr_t>(current),count,vertexTotal,rooted?root:nullptr,nearHit!=0);
                 if(admit.verdict!=NorthlightCaptureAdmission::Verdict::Admit){
                     if(admit.verdict==NorthlightCaptureAdmission::Verdict::RadiusGate)++rejGate;else ++rejCut;
                     if(admit.verdict==NorthlightCaptureAdmission::Verdict::RadiusGate){fate.reason=NorthlightShadowFate::RadiusGate;gatedBodies.insert(gatedBodies.end(),root,root+3);}
@@ -4115,8 +4167,11 @@ public:
         // Only reject when no legal snapshot can fit, including cache hits
         // and UP draws. A previous oversized failure is not an exhaustion proof.
         // A near skinned draw may read from the near reserve once the main budget is spent.
+        const bool candidate=nearHit&&priority&&replaySnapshots.nearReserve()&&!replaySnapshots.countExhausted(priority);
+        const bool front=candidate&&protectForeground&&(nearHit&NorthlightNearReserve::Ray)&&foreground.observe(rayDepth);
+        NorthlightNearReserve::ForegroundScope foregroundScope(replaySnapshots,front);
         bool nearby=false;
-        if(replaySnapshots.captureExhausted(priority)){const bool candidate=nearCandidate(priority,rooted?root:nullptr);
+        if(replaySnapshots.captureExhausted(priority)){
             if(candidate&&!replaySnapshots.captureExhausted(priority,true))nearby=true;
             else{nearRefused+=candidate;captureShortfall=true;++rejBudget;if(admit.rooted)admission.budgetRefused(admit,root,vertexTotal,count);
                 if(sample&&priority){++skinnedSnapshotRejected;++skinnedBudgetRejected;}
@@ -4199,6 +4254,23 @@ public:
         }
         const auto projectionValue=[q,projectionRows](unsigned index){return q?q[index]:projectionRows[index/4][index%4];};
         if(std::fabs(projectionValue(0)-projection[0])>.005f||std::fabs(projectionValue(5)-projection[1])>.005f||std::fabs(projectionValue(kind==1?11:14)-projection[2])>.005f||std::fabs(projectionValue(15))>.001f){if(sample&&priority)++skinnedProjectionRejected;if(sample&&!priority)++otherProjectionRejected;return;}
+        // Only a guaranteed zero-charge failure can bypass acquisition of
+        // a Replay, its shader references and both source cache probes.
+        const bool predict=preflightIndices&&!indexDivergence&&priority&&!metadata.detailDoodad&&
+            indexed&&type==D3DPT_TRIANGLELIST&&replaySnapshots.indexBudgetExceeded(count,false)&&
+            (!candidate||replaySnapshots.indexBudgetExceeded(count,true));
+        const auto budgetRejected=[&]{
+            fate.reason=NorthlightShadowFate::CaptureBudget;captureShortfall=true;nearRefused+=candidate;
+            if(admit.rooted)admission.budgetRefused(admit,root,vertexTotal,count);
+        };
+        if(predict){
+            ++indexRejects;
+            if(!auditIndices){
+                budgetRejected();
+                if(sample){++skinnedSnapshotRejected;++skinnedBudgetRejected;}
+                return;
+            }
+        }
         // A rejected draw returns its record to the pool as well. Exhausted
         // geometry budgets must not allocate/zero a fresh constant bank per draw.
         phase.next(CaptureSnapshot);fate.reason=NorthlightShadowFate::Snapshot;
@@ -4236,11 +4308,20 @@ public:
         };
         bool captured=read();size_t nearFrom=readBefore;
         // Turned away for bytes: a near draw is read once more, from the near reserve.
-        if(!captured&&why.error==NorthlightDrawSnapshot::Error::Budget&&!nearby&&nearCandidate(priority,rooted?root:nullptr)){
-            nearby=true;nearFrom=replaySnapshots.bytesRead();captured=read();if(!captured)nearRefused+=why.error==NorthlightDrawSnapshot::Error::Budget;}
-        if(captured&&nearby){++nearAdmitted;nearBytes+=replaySnapshots.bytesRead()-nearFrom;}
+        if(!captured&&why.error==NorthlightDrawSnapshot::Error::Budget&&!nearby&&candidate){
+            nearby=true;nearFrom=replaySnapshots.bytesRead();captured=read();}
+        if(captured&&nearby){
+            ++nearAdmitted;nearBytes+=replaySnapshots.bytesRead()-nearFrom;
+            if(auditForeground&&front&&replaySnapshots.bytesRead()>size_t(captureBudgetMiB)*1048576+NorthlightNearReserve::ReserveBytes)
+                ++foregroundReads;
+        }
         if(captured&&admit.rooted)admission.admitted(admit,reinterpret_cast<std::uintptr_t>(current),count,root,replaySnapshots.bytesRead()-readBefore);
-        if(!captured){if(why.error==NorthlightDrawSnapshot::Error::Budget){fate.reason=NorthlightShadowFate::CaptureBudget;captureShortfall=true;if(admit.rooted)admission.budgetRefused(admit,root,vertexTotal,count);}
+        if(predict&&auditIndices){
+            ++indexChecked;
+            if(captured||why.error!=NorthlightDrawSnapshot::Error::Budget||replaySnapshots.bytesRead()!=readBefore)
+                ++indexDivergence;
+        }
+        if(!captured){if(why.error==NorthlightDrawSnapshot::Error::Budget)budgetRejected();
             if(sample){captureRejectedBytes+=replaySnapshots.bytesRead()-readBefore;if(priority){++skinnedSnapshotRejected;skinnedBudgetRejected+=why.error==NorthlightDrawSnapshot::Error::Budget;}else otherBudgetRejected+=why.error==NorthlightDrawSnapshot::Error::Budget;}if(snapshotRejects++<12)logf("MODEL snapshot rejected: %s hr=%08lx stream=%u",NorthlightDrawSnapshot::errorName(why.error),(unsigned long)why.hr,why.stream);return;}
         // M2 fixtures share actor shaders. A single-influence shader alone is
         // insufficient: every captured vertex must use the same bone.
