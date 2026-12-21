@@ -72,7 +72,11 @@ checks['rain writes streak alpha to RT1 and the scrub clears changed depth'] = (
 checks['rain color and alpha feed the ordinary foreground composite'] = (
     'out float4 rain : COLOR2' in rain and 'rain = c;' in rain
     and '(scene - rainColor) / max(transmission,' in rain
-    and '1 - transmission * (1 - oldCoverage)' in rain
+    and 'float fogAlpha = rain;' in rain
+    and 'if (ForegroundInfo.z > .5)' in rain
+    and 'lerp(soft, storm, 2.0 / 3.0)' in rain
+    and 'fogAlpha = lerp(rain, extinction, confidence)' in rain
+    and '1 - (1 - fogAlpha) * (1 - oldCoverage)' in rain
     and 'nativeColor,effect,color' in comp
 )
 d3d11 = (fp.SRC / 'd3d11/d3d11_addon.cpp').read_text(encoding='utf-8')

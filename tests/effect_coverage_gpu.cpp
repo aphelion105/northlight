@@ -58,8 +58,9 @@ int main(int argc,char** argv){
     auto quad=[&](float z,bool left=false,unsigned offsetX=0,unsigned offsetY=0){const float x=float(offsetX)-.5f,y=float(offsetY)-.5f,w=float(left?N/2:N);const Vertex v[]={{x,y,z,1,0,0},{x+w,y,z,1,1,0},{x,y+N,z,1,0,1},{x+w,y+N,z,1,1,1}};return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof(Vertex));};
     auto baseState=[&]{ok(d->SetVertexShader(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));for(auto k:{D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE,D3DRS_SEPARATEALPHABLENDENABLE})ok(d->SetRenderState(k,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));};
     auto* rainForeground=shader(std::string(argv[1])+"/RainForeground.bin");
-    for(bool hdr:{false,true})for(bool packed:{false,true})for(float rain:{0.f,.5f}){
-        const float background=.4f,rainColor=.1f*rain,sceneColor=background*(1-rain)+rainColor;
+    for(bool hdr:{false,true})for(bool packed:{false,true})for(float rain:{0.f,.5f,1.f})
+    for(bool bright:{false,true})for(float background:{.4f,.9f}){
+        const float rainColor=(bright?.80f:.1f)*rain,sceneColor=background*(1-rain)+rainColor;
         const float alpha=.5f,emission=packed?.1f:background*alpha;
         auto* underlay=texture(d,solid(sceneColor,sceneColor,sceneColor));
         auto* mask=texture(d,solid(rain));
@@ -68,16 +69,23 @@ int main(int argc,char** argv){
         baseState();ok(d->SetRenderTarget(0,output));ok(d->SetDepthStencilSurface(nullptr));
         ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetPixelShader(rainForeground));
         ok(d->SetTexture(0,underlay));ok(d->SetTexture(1,mask));ok(d->SetTexture(2,streak));ok(d->SetTexture(3,foreground));ok(d->SetTexture(4,nullptr));
-        const float info[]={float(!packed),float(packed),float(hdr),0};
+        const float info[]={float(!packed),float(packed),float(hdr),0.f};
         ok(d->SetPixelShaderConstantF(0,info,1));ok(d->BeginScene());ok(quad(0));ok(d->EndScene());
         ok(d->GetRenderTargetData(output,outputStage));D3DLOCKED_RECT lock{};
         ok(outputStage->LockRect(&lock,nullptr,D3DLOCK_READONLY));
         std::uint16_t pixel[4];std::memcpy(pixel,lock.pBits,sizeof pixel);ok(outputStage->UnlockRect());
-        const float behind=background-emission;
+        const float behind=rain==1?0.f:background-emission;
         const float receiver=hdr?behind:sceneColor*linear(behind)/linear(sceneColor);
         const float expected=rain>0?sceneColor-receiver*(1-rain):emission;
         for(unsigned c=0;c<3;++c)assert(std::fabs(half(pixel[c])-expected)<.001f);
-        assert(std::fabs(half(pixel[3])-(1-(1-rain)*(1-alpha)))<.001f);
+        float fogRain=rain;
+        if(hdr&&bright&&rain<1.f){
+            const float energy=2.f*sceneColor/.80f-rain;
+            const float soft=std::clamp(rain*1.72f*(energy-.49f),0.f,1.f);
+            const float storm=std::clamp(rain*1.72f*(energy-.83f),0.f,rain);
+            fogRain=(soft+2.f*storm)/3.f;
+        }
+        assert(std::fabs(half(pixel[3])-(1-(1-fogRain)*(1-alpha)))<.001f);
         underlay->Release();mask->Release();streak->Release();foreground->Release();
     }
     rainForeground->Release();

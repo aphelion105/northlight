@@ -113,13 +113,116 @@ static void cameraResponse(){
     Parameters::glass(.4f,2,.7f,.6f).write(rows);
     assert(rows[10][0]==0&&rows[11][0]==.6f&&rows[11][1]==0&&rows[11][2]==0&&rows[11][3]==0);
 }
+static void rainImpacts(){
+    // The contact patch grows, overshoots, then retracts. Advancing the
+    // animation never creates water or changes the rest radius.
+    for(unsigned hz:{30u,60u,120u,240u})for(bool channels:{false,true}){
+        State s;s.primed=true;s.spawn(false,false,{},1);
+        auto& p=s.drops[0];
+        p.x=p.visualX=p.previousX=.5f;p.y=p.visualY=p.previousY=.4f;
+        p.seed=1; // High adhesion holds this impact in place.
+        const float initial=p.water,r=p.radius();
+        assert(p.age==0&&p.opacity()==0&&p.visualRadius<.3f*r&&r<p.pinRadius());
+        float peak=0,lastOpacity=0;
+        for(unsigned i=0;i<=hz/3;++i){
+            const double now=double(i)/hz;
+            s.advance(now,0,false,0,1,1,channels);
+            assert(s.count==1&&p.water==initial&&p.tail()==0&&p.opacity()>=lastOpacity);
+            assert(p.visualRadius<1.17f*r);
+            lastOpacity=p.opacity();peak=std::max(peak,p.visualRadius/r);
+            s.particles(channels,[&](const Particle& part){
+                if(now>0&&now<.05)assert(part.opacity>0&&part.opacity<.6f&&part.shape<1&&part.ice==-1);
+                if(now>.25)assert(part.opacity==1&&part.ice==0&&std::abs(part.radius-r)<1e-6f);
+            });
+        }
+        assert(peak>1.12f);
+    }
+    State s;s.primed=true;s.count=2;
+    auto& host=s.drops[0];host=drop(.5f,.5f);host.water=.0004f;
+    s.drops[1]=drop(.501f,.5f);s.drops[1].age=0;s.drops[1].seed=.93f;
+    const auto total=mass(s);
+    s.advance(0,0,false,0,1);
+    assert(s.count==2&&host.opacity()==1);
+    s.advance(.085,0,false,0,1);
+    assert(s.count==1&&s.merges==1&&host.age>1&&host.opacity()==1);
+    assert(std::abs(mass(s)-total)<1e-9&&s.mergeFades[0].opacity==0);
+    host.visualX+=.10f;s.updateContacts();
+    assert(s.mergeFades[0].opacity==0); // No second highlight on separation.
+    for(int i=0;i<=100;++i){
+        Drop d;d.seed=float(i)*.01f;
+        // The channel cannot turn a vertical fall into a repeated S curve.
+        assert(std::abs(d.bend(.58f))<=.0055f);
+        assert(3.f*d.frequency()*std::abs(d.bend(.58f))<.035f);
+    }
+}
+static void wetRunoff(){
+    // A wet pane still takes water from a moving bead. Compare equal paths
+    // at different tick rates and sizes, without replenishment from pickups.
+    for(float scale:{.25f,1.f,3.f}){
+        float reference=0;
+        for(int hz:{30,60,120,240}){
+            Drop p=drop(.5f,.1f);p.seed=.31f;p.water=.0004f*scale*scale;
+            const float total=p.mass();
+            for(int i=0;i<hz;++i){
+                const float head=p.water,width=p.wetRadius;
+                p.leaveFilm(.30f/hz,scale,1.f);
+                assert(p.water<head && p.water>0 && p.wetRadius>0);
+                if(i)assert(p.wetRadius<width);
+                assert(std::abs(p.mass()-total)<total*3e-6f);
+            }
+            assert(p.filmWater>.65f*total && p.filmWater<.8f*total);
+            if(reference)assert(std::abs(p.water/total-reference)<1e-5f);
+            reference=p.water/total;
+        }
+    }
+    // A pre-existing trail must account for the same water as a live run.
+    State warm;
+    for(unsigned i=0;i<64;++i)warm.spawn(false,true,{},1);
+    unsigned trails=0;
+    for(unsigned i=0;i<warm.count;++i){
+        const auto& p=warm.drops[i];if(!p.runLength)continue;
+        Drop replay=p;replay.water=p.mass();replay.filmWater=replay.wetRadius=0;
+        replay.leaveFilm(p.runLength,1,1);
+        assert(std::abs(replay.water-p.water)<p.mass()*1e-6f);
+        assert(std::abs(replay.wetRadius-p.wetRadius)<p.radius()*1e-6f);
+        ++trails;
+    }
+    assert(trails>0);
+    // Inspect the radius actually sent to the lens shader, including the
+    // interval where the remaining wet footprint is wider than the head.
+    State s;s.primed=true;s.spawnDebt=-1000;s.count=1;
+    auto& p=s.drops[0];p=drop(.5f,.1f);p.seed=.31f;p.water=.0004f;p.vy=.15f;
+    float last=.02f;bool shrank=false,spent=false;
+    for(int f=0;f<=600;++f){
+        s.advance(f/60.,1,false,0,1);
+        if(!s.count)break;
+        assert(std::abs(p.mass()-.0004f)<1e-9f);
+        s.particles(true,[&](const Particle& part){
+            const float head=part.radius*(part.ice<0?2+part.ice:1.f);
+            assert(head<=last+1e-7f);last=head;
+            if(!shrank&&part.y>=.35f){
+                assert(head<.014f && head>.009f && part.opacity>.9f);
+                shrank=true;
+            }
+            if(head==0 && part.opacity>0){
+                assert(p.water==0 && part.tail>0 && p.y<1);
+                spent=true;
+            }
+        });
+    }
+    assert(shrank && spent && !s.count);
+}
+
 int main(){
+    wetRunoff();
     cameraResponse();
+    rainImpacts();
     static_assert(sizeof(State)<20480&&sizeof(Vertex)*MaxVertices<96000);
     State merged;merged.primed=true;merged.count=2;merged.drops[0]=drop(.5f,.5f);merged.drops[1]=drop(.515f,.5f);
     const double original=mass(merged);merged.merge();assert(merged.count==1&&merged.merges==1);
     assert(std::abs(mass(merged)-original)<1e-10&&merged.drops[0].radius()>.014f);
     assert(merged.drops[0].x==.5f && merged.drops[0].visualX==.5f);
+    assert(merged.drops[0].vx==0 && merged.drops[0].vy==0);
     State trail;trail.primed=true;trail.count=2;trail.drops[0]=drop(.5f,.7f);trail.drops[1]=drop(.5f,.6f);
     trail.drops[0].vy=.2f;trail.drops[0].joins=2;trail.drops[0].runLength=.16f;trail.drops[0].seed=0;
     const double trailMass=mass(trail);trail.merge();assert(trail.count==1&&trail.merges==1);
@@ -138,6 +241,31 @@ int main(){
     State swept;swept.count=2;swept.drops[0]=drop(.5f,.4f);swept.drops[0].y=.6f;swept.drops[0].vy=.2f;swept.drops[1]=drop(.5f,.5f);
     swept.merge();assert(swept.count==1);std::array<Vertex,MaxVertices> vertices{};assert(swept.vertices(vertices.data(),1080)==12);
     assert(vertices[0].tail==0&&vertices[0].snow==0); // No stroke predating the swept contact.
+    // A passing head picks up a pinned bead. Between contact and absorption
+    // the donor has a visible bridge aimed at the host, in its existing quad.
+    {
+        State pickup;pickup.primed=true;pickup.count=2;
+        auto& host=pickup.drops[0];host=drop(.5f,.5f);host.vy=.17f;host.seed=.18f;
+        auto& bead=pickup.drops[1];bead=drop(.516f,.5f);bead.water=.007f*.007f;bead.seed=.94f;
+        const double total=mass(pickup);
+        pickup.advance(0,0,false,0,1);
+        assert(pickup.merges==1 && pickup.fadeCount==1 && pickup.count==1);
+        pickup.advance(.08,0,false,0,1);
+        unsigned bridges=0;
+        pickup.particles(true,[&](const Particle& part){
+            if(part.seed!=.94f)return;
+            ++bridges;
+            assert(part.tail>0 && part.tail<=4*part.radius);
+            assert(part.shape<=-1 && part.opacity>0); // Contact plane faces the receiver.
+            const float dx=part.x-host.visualX,dy=part.y-host.visualY;
+            assert(dx*std::sin(part.angle)+dy*std::cos(part.angle)>0);
+            const float area=.007f*.007f*(1.f-State::transfer(.08f));
+            assert(std::abs(part.radius*part.radius-area)<1e-9f);
+        });
+        assert(bridges==1 && std::abs(mass(pickup)-total)<1e-9);
+        for(int i=2;i<=5;++i)pickup.advance(.08*i,0,false,0,1);
+        assert(pickup.fadeCount==0 && pickup.drops[0].tail()>0 && pickup.merges==1);
+    }
     // Opposing wet paths retain their original anchors after the live masses join.
     State fork;fork.primed=true;fork.count=2;
     for(unsigned i=0;i<2;++i){
@@ -179,7 +307,7 @@ int main(){
         const auto& f=fork.mergeFades[i];
         assert(f.kind==State::Part::Film && f.y>.4f); // Only downstream deposits remain.
     }
-    // The optical footprint remains on the glass at impact and at rollover.
+    // The optical footprint remains on the glass at impact and on a turn.
     // The outlet starts on the host even when it occupies the second slot.
     for(bool reverse:{false,true}){
         State pair;pair.primed=true;pair.count=2;
@@ -189,25 +317,37 @@ int main(){
         const double total=mass(pair);pair.merge();
         const auto& outlet=pair.drops[0];
         assert(pair.count==1 && outlet.y==.4f && outlet.x==.5f && outlet.seed==.18f);
-        const auto& film=pair.mergeFades[0];
-        assert(film.kind==State::Part::Film && film.tail==.072f && film.y==.4f && film.vy==.12f);
-        assert(outlet.vy>.09f && outlet.runLength==0);
+        // A pinned pickup must not introduce two end caps at the joint.
+        assert(pair.fadeCount==1&&pair.mergeFades[0].kind==State::Part::WaterHead);
+        assert(outlet.vy>.09f && outlet.vx==0 && outlet.runLength==.072f && outlet.wetRadius==.008f);
+        assert(outlet.visualY-outlet.tail()==.4f-.072f);
         assert(std::abs(mass(pair)-total)<1e-10);
-        bool crossedLimit=false;
-        for(unsigned frame=0;frame<420 && !crossedLimit;++frame){
+        // A straight run exhausting its length budget must keep one
+        // continuous trail. A real turn must still pin the old branch.
+        unsigned atLimit=0;
+        bool turned=false;
+        for(unsigned frame=0;frame<420 && !turned;++frame){
             const auto prior=outlet;
-            pair.advance(double(frame)/120,0,false,0,1);
+            NorthlightWeatherMotion::Flow motion;
+            if(atLimit>=8)motion.turnX=1;
+            pair.advance(double(frame)/120,0,false,0,1,1,true,motion);
+            if(atLimit<8){
+                assert(outlet.runLength>=prior.runLength);
+                if(outlet.runLength>=outlet.trailLimit(outlet.radius()))++atLimit;
+                for(unsigned k=0;k<pair.fadeCount;++k)assert(!pair.mergeFades[k].film());
+                continue;
+            }
             if(outlet.runLength>=prior.runLength)continue;
             for(unsigned k=0;k<pair.fadeCount;++k){
                 const auto& f=pair.mergeFades[k];
                 if(f.kind==State::Part::Film && f.tail==prior.runLength){
                     assert(f.x==prior.visualX && f.y==prior.visualY && f.vx==prior.vx && f.vy==prior.vy);
-                    crossedLimit=true;
+                    turned=true;
                 }
             }
-            assert(crossedLimit);
+            assert(turned);
         }
-        assert(crossedLimit);
+        assert(atLimit==8&&turned);
     }
     // Identical impacts replay identically. Different glass samples bend to
     // either side of the receiver, including with a horizontal rain vector.
@@ -412,6 +552,43 @@ int main(){
     }
     std::printf("Settled rain: %u small round beads, %u larger round beads, %u channels\n",smallRound,largeRound,channels);
     assert(smallRound>=20&&largeRound>=5&&channels>=2);
+    // The full-intensity Kharanos view used to leave only round beads and
+    // short drying marks. Measure running heads, not already detached film.
+    for(unsigned hz:{30u,120u}){
+        State rain;
+        NorthlightWeatherMotion::Flow down;
+        down.x=-.243f;down.y=.912f;down.z=-.438f;down.projX=1.104f;down.projY=1.963f;
+        unsigned wetFrames=0,together=0;
+        double runningLength=0;
+        for(unsigned i=0;i<15*hz;++i){
+            rain.advance(400.3104248046875+double(i)/hz,1,false,0,16.f/9,1,true,down);
+            if(i<3*hz)continue;
+            bool longTrail=false,collecting=false;
+            unsigned beads=0;
+            assert(rain.count+rain.fadeCount<=VisibleCapacity);
+            for(unsigned k=0;k<rain.fadeCount;++k){
+                const auto& f=rain.mergeFades[k];
+                collecting|=f.kind==State::Part::WaterHead&&f.radius>.003f
+                    &&f.opacity>.25f&&f.age<State::drainTime*.8f;
+            }
+            for(unsigned j=0;j<rain.count;++j){
+                const auto& p=rain.drops[j];
+                if(p.dryAge>=0)continue;
+                const float length=p.tail();
+                beads+=length==0&&p.radius()<.0065f;
+                longTrail|=length>.15f;
+                runningLength+=length;
+            }
+            wetFrames+=longTrail;
+            together+=longTrail&&beads>=20&&collecting;
+        }
+        // Keep the three states on screen together under sustained load.
+        std::printf("Rain %u Hz: beads, moving water and pickups together %u/%u frames, %u merges\n",
+                    hz,together,12*hz,rain.merges);
+        assert(together>8*hz);
+        assert(wetFrames>8*hz);
+        assert(runningLength/(12*hz)>1.5);
+    }
     State impacts;unsigned fineImpacts=0;float biggestImpact=0;
     for(unsigned i=0;i<1000;++i){
         impacts.count=0;impacts.spawn(false);
@@ -419,6 +596,16 @@ int main(){
         fineImpacts+=radius<.0041f;biggestImpact=std::max(biggestImpact,radius);
     }
     assert(fineImpacts>530 && biggestImpact>.012f && biggestImpact<.014f);
+    // The full storm restores the large heads while the fine spray above
+    // remains the distribution when rivulets are disabled.
+    unsigned largeImpacts=0;
+    for(unsigned i=0;i<1000;++i){
+        impacts.count=0;impacts.spawn(false,false,{},1.f);
+        const float radius=impacts.drops[0].radius();
+        assert(radius>=.00219f && radius<=.02201f);
+        largeImpacts+=radius>.014f;
+    }
+    assert(largeImpacts>50 && largeImpacts<140);
     State otherStorm;otherStorm.advance(1234.125,1,false,0,16.f/9);
     assert(otherStorm.drops[0].x!=pattern.drops[0].x);
     {

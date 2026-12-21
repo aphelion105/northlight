@@ -107,11 +107,11 @@ struct Replay {
     void load(const fs::path& path){
         std::ifstream input(path,std::ios::binary);auto read=[&](void* p,size_t bytes){if(!input.read(static_cast<char*>(p),bytes))throw std::runtime_error("Truncated weather replay");};
         unsigned header[6];read(header,sizeof header);
-        if((header[0]!=0x32504357&&header[0]!=0x33504357)||!header[1]||!header[2]||header[1]>8192||header[2]>8192||uint64_t(header[1])*header[2]*8>64*1024*1024||header[3]>3||header[4]>2||header[5]>255)throw std::runtime_error("Invalid weather replay header");
+        if((header[0]!=0x32504357&&header[0]!=0x33504357)||!header[1]||!header[2]||header[1]>8192||header[2]>8192||uint64_t(header[1])*header[2]*8>64*1024*1024||header[3]>3||header[4]>2||(header[5]&~(header[0]==0x33504357?511u:255u)))throw std::runtime_error("Invalid weather replay header");
         W=header[1];H=header[2];mode=header[3];flags=header[5];quality.preset=NorthlightQuality::Preset(header[4]);read(&context,sizeof context);
         for(const auto& row:context.c)for(float v:row)if(!std::isfinite(v))throw std::runtime_error("Invalid replay constants");
         const unsigned settingCount=header[0]==0x33504357?19:16;unsigned values[19];read(values,settingCount*4);unsigned* fields[]={&quality.weather,&quality.rainLens,&quality.snowLens,&quality.rainLensStrength,&quality.snowLensStrength,&quality.rainDropSize,&quality.snowFlakeSize,&quality.rainLensSize,&quality.snowLensSize,&quality.rainFog,&quality.rainRivulets,&quality.snowFrost,&quality.snowFrostStrength,&quality.sandLens,&quality.sandLensStrength,&quality.sandLensSize,&quality.weatherWindDirection,&quality.weatherWindStrength,&quality.weatherCameraMotion};
-        const unsigned lows[]={0,0,0,0,0,25,25,25,25,0,0,0,0,0,0,25,0,0,0},highs[]={1,1,1,100,100,300,300,300,300,2,1,1,100,1,100,300,359,300,1};
+        const unsigned lows[]={0,0,0,0,0,25,25,25,25,0,0,0,0,0,0,25,0,0,0},highs[]={1,1,1,100,100,300,300,300,300,2,1,1,100,1,100,300,360,300,1};
         for(unsigned i=0;i<settingCount;++i){if(values[i]<lows[i]||values[i]>highs[i])throw std::runtime_error("Invalid replay setting");*fields[i]=values[i];}
         float state[4];read(state,sizeof state);for(float v:state)if(!std::isfinite(v)||v<0||v>1)throw std::runtime_error("Invalid replay weather state");
         intensity=state[0];blend=state[1];gate=state[2];heat=state[3];scene.resize(W*H);depth.resize(W*H);restore.resize(W*H);
@@ -326,7 +326,7 @@ int main(int argc,char** argv){try{
         ImGui::Checkbox("Camera under shelter",&shelter);ImGui::Checkbox("Fully indoors (no sky)",&indoors);ImGui::Checkbox("Pause",&paused);
         if(ImGui::Button("Restart simulation")){surface.reset();tracker={};previousMode=-1;seconds=0;gate=0;}
         ImGui::SeparatorText("Wind and camera");
-        slider("Wind heading (world degrees)",q.weatherWindDirection,0,359);
+        slider("Wind heading (360 = automatic)",q.weatherWindDirection,0,360);
         slider("Wind strength (%)",q.weatherWindStrength,0,300);
         toggle("React to camera turns",q.weatherCameraMotion);
         if(ImGui::CollapsingHeader("Camera controls")){

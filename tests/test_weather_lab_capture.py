@@ -1,4 +1,5 @@
 """Bounded FGR weather capture import; no GPU, client or optional dependencies."""
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -47,6 +48,19 @@ class WeatherCapture(unittest.TestCase):
             native = prepare()
             self.assertEqual(struct.unpack_from('<6I', native)[5], 27 | 256)
             self.assertEqual(native[24:], data[24:])
+            scene = folder / 'scene.fgr'
+            content = scene.read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            blobs = folder / '.capture-blobs'
+            blobs.mkdir()
+            blob = blobs / digest
+            blob.write_bytes(content)
+            scene.write_bytes(f'NLCREF1\n{digest} {len(content)}\n'.encode())
+            self.assertEqual(prepare(), native)
+            blob.write_bytes(bytes(len(content)))
+            with self.assertRaisesRegex(ValueError, 'corrupt capture blob'):
+                prepare()
+            scene.write_bytes(content)
             metadata['scene_precipitation'] = 'unknown'
             with self.assertRaisesRegex(ValueError, 'precipitation owner'):
                 prepare()

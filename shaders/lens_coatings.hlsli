@@ -10,52 +10,33 @@ float lensEdge(float2 uv,float aspect) {
     return min(d.x*aspect,d.y);
 }
 
-// A curved spine carries paired oblique barbs. Cell staggering and a varying
-// inclination break up the repeating pattern without sliding it over the glass.
-float frostFrond(float2 p,float pixel) {
-    p*=8.5;
-    p.x+=.43*p.y;
-    p.y+=.49*floor(p.x);
-    float seed=coatingHash(floor(p));
-    float2 q=frac(p)-.5;
-    float2 axis=float2(frac(seed*17.53)*2.0-1.0,seed*2.0-1.0);
-    axis*=rsqrt(max(.002,dot(axis,axis)));
-    float y=dot(q,axis)*(.90+.28*seed);
-    float x=dot(q,float2(-axis.y,axis.x))-(seed-.5)*y*y*.96;
-    float envelope=saturate(1.0-abs(y+.03)*2.34);
-    float reach=(.22+.16*seed)*envelope*(1.0+.20*sign(x)*(seed-.5));
-    float width=max(.008,pixel*8.5);
-    float spine=1.0-smoothstep(.005,.012+width,abs(x));
-    float count=10.0+6.0*seed;
-    float phase=(y-abs(x)*(.64+.55*seed+abs(x)*.68))*count+seed;
-    float rib=abs(frac(phase)-.5);
-    float tips=saturate((reach-abs(x))*15.0);
-    float vane=(1.0-smoothstep(.030,.11+width*6.0,rib))*tips;
-    float twigs=(1.0-smoothstep(.02,.13+width*8.0,abs(frac(phase*2.0+abs(x)*21.0)-.5)))*
-                saturate(1.0-rib*3.0)*tips;
-    float cellFade=saturate((.48-max(abs(q.x),abs(q.y)))*14.0);
-    return max(spine*envelope,max(vane,.42*twigs))*smoothstep(0.0,.22,envelope)*cellFade;
-}
-
+// The frost material contains the large irregular ice front as well as
+// the crystalline deposits. Grow out from its dense patches first. Use
+// local height changes for faceted refraction and a fine scattering rim.
 float4 frostCoating(float2 uv,float aspect,float coverage,float pixel,
                     float ice,float2 slope) {
     float edge=lensEdge(uv,aspect);
-    float rim=1.0-smoothstep(.01,.27,edge);
     float load=saturate(coverage);
-    float arrival=ice*.80+rim*.30;
-    float front=smoothstep(.91-.73*load,1.04-.73*load,arrival);
-    float rime=front*smoothstep(.08,.75,ice);
     float2 p=uv*float2(aspect,1.0);
-    float fern=frostFrond(p,pixel)*rim*
-        smoothstep(.49-.22*load,.74-.26*load,ice*.38+rim*.66);
-    float facet=saturate(length(slope)*4.0);
-    float alpha=load*(rime*(.24+.32*ice)+fern*(.44-.14*rime));
-    float2 offset=slope*float2(.021/aspect,.021)*load;
+    float grain=coatingHash(floor(p*872.0))-.5;
+    float detail=saturate(1.42-720.0*pixel);
+    float field=ice+.11*grain*detail;
+    float rim=1.0-smoothstep(.005,.15,edge);
+    // Thin the fringe inward, keeping the corners colder than the sides.
+    float2 border=min(uv,1.0-uv)*float2(aspect,1.0);
+    float corner=saturate(1.0-3.1*(border.x+border.y));
+    float density=field+.15*rim+.20*corner-.92*edge;
+    float front=smoothstep(.77-.68*load,.96-.68*load,density);
+    float facet=saturate(length(slope)*5.5);
+    float rime=front*smoothstep(.015,.46,ice);
+    float limit=1.0-smoothstep(.08+.06*corner,.27,edge);
+    float alpha=load*limit*saturate(rime*(.30+.42*field)+.24*facet+.12*rim*rim);
+    float2 offset=slope*float2(.017/aspect,.017)*load;
     float3 glass=rainScene(saturate(uv+offset));
-    // The hoarfrost tips scatter skylight; clear ice transmits the local scene.
     float light=saturate(dot(glass,float3(.26,.55,.19)));
-    float3 scatter=float3(.70,.81,.90)*(.55+.55*light)+.12*facet;
-    return float4(lerp(glass,scatter,saturate(.49+.36*fern+.20*facet)),saturate(alpha));
+    float glint=saturate(dot(slope,float2(-5.4,-7.3)));
+    float3 scatter=float3(.78,.89,1.0)*(.46+.42*light+.24*field)+.29*glint;
+    return float4(lerp(glass,scatter,saturate(.38+.45*field+.23*facet)),alpha);
 }
 
 // The adhered dust and clasts stay fixed. Only the passing veil uses the

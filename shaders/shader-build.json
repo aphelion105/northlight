@@ -1,6 +1,6 @@
 {
   "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79",
-  "rain_source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4",
+  "rain_source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970",
   "actor_source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe",
   "water_distance_sha256": "6b41da3272f69d9b79964b6f5bbf3a8546b5e8d09ecf7a99d7b2d8f34fc77405",
   "target": "ps_3_0",
@@ -713,7 +713,7 @@
         "mul": 1,
         "mov": 3
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "RainColorMRT": {
       "bytes": 276,
@@ -730,7 +730,7 @@
         "mul": 1,
         "mov": 4
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "RainScrub": {
       "bytes": 348,
@@ -750,15 +750,15 @@
         "texkill": 1,
         "mov": 2
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "RainForeground": {
-      "bytes": 1384,
-      "sha256": "e701021f25719f2669586e90f946225774b8f8793b27543f4531ef694633189d",
+      "bytes": 1872,
+      "sha256": "dd7abcfbd1a909e8c50eeeb39421a2573c9788ae841909613ecaf3eca63724a5",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
       "target": "ps_3_0",
-      "static_instruction_slots": 69,
-      "temporary_registers": 8,
+      "static_instruction_slots": 95,
+      "temporary_registers": 10,
       "samplers": [
         0,
         1,
@@ -770,18 +770,20 @@
         "mov": 2,
         "dp2add": 2,
         "if": 2,
-        "mul": 14,
+        "mul": 24,
         "endif": 2,
         "else": 1,
-        "add": 10,
-        "rcp": 4,
-        "cmp": 4,
-        "max": 3,
+        "add": 19,
+        "rcp": 6,
+        "cmp": 6,
         "mad": 2,
         "log": 6,
-        "exp": 6
+        "exp": 6,
+        "max": 3,
+        "dp3": 2,
+        "min": 1
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "TideglassCoverage": {
       "bytes": 256,
@@ -798,7 +800,7 @@
         "mov": 3,
         "cmp": 1
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "TideglassRetainRain": {
       "bytes": 604,
@@ -820,7 +822,7 @@
         "min": 2,
         "texkill": 1
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "TideglassForeground": {
       "bytes": 932,
@@ -849,7 +851,7 @@
         "else": 1,
         "endif": 1
       },
-      "source_sha256": "5846669a055342f8cffebe29fcf48c8675bdcfd260c9b8e8a02b1c96ad69f6f4"
+      "source_sha256": "06460a991b8f1e79c21797b47ba8eb40916d9f09c3d3efde39d88b274102a970"
     },
     "AOOnly": {
       "bytes": 5244,

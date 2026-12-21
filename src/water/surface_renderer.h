@@ -117,10 +117,12 @@ public:
         d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
         const D3DVIEWPORT9 viewport={0,0,w,h,0,1};d->SetViewport(&viewport);
         NameMaskCompositeBind protect(d,nameDepth);
+        // Keep the snow atlas bound while surviving ice melts into rain.
+        if(vertices && (art[1] || (snow && ensureArt(1))))bindArt(1,2);
         if(vertices){d->SetPixelShader(lensPS);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX4|D3DFVF_TEXCOORDSIZE4(2)|D3DFVF_TEXCOORDSIZE4(3));
             const HRESULT hr=d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,vertices/3,lensVertices.data(),sizeof(lensVertices[0]));
             if(FAILED(hr)){lensFailed=true;logf("SURFACE lens draw unavailable");}
-            audit("WeatherLensParticle",1u,hr);
+            audit("WeatherLensParticle",art[1]?5u:1u,hr);
         }
         if(frost>0&&!coatingFailed[0]){
             if(!coatingPS[0]&&FAILED(d->CreatePixelShader(kFrostVignetteShader,&coatingPS[0]))){coatingFailed[0]=true;logf("SURFACE frost shader unavailable");return;}

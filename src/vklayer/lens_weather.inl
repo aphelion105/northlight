@@ -88,7 +88,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     bool drawn=sandy&&coating();
     p.name=sandy?"sand grains":snowy?"snow lens":"rain lens";
     p.code=sandy?lens_grit_frag_spv:lens_rain_frag_spv;
-    p.bytes=sandy?sizeof lens_grit_frag_spv:sizeof lens_rain_frag_spv;p.weatherArt=sandy;
+    p.bytes=sandy?sizeof lens_grit_frag_spv:sizeof lens_rain_frag_spv;p.weatherArt=true;
     p.vertexCode=WeatherLens_vert_spv;p.vertexBytes=sizeof WeatherLens_vert_spv;
     unsigned row=11;
     bool ok=true;

@@ -28,4 +28,12 @@ assert replay.index('spell.replay()')<replay.rindex('surfaceWeather();')
 lens=s[s.index('    void lens('):]
 assert lens.index('!(visibility>0)')<lens.index('CreatePixelShader')<lens.index('StretchRect')<lens.index('DrawPrimitiveUP(')
 assert 'NameMaskCompositeBind protect(d,nameDepth)' in lens and 'D3DRS_COLORWRITEENABLE,7' in lens
+# The lens now samples the same 4 x 4 clump atlas as outdoor snow.
+assert 'bindArt(1,2)' in lens and 'art[1]?5u:1u' in lens
+d11=(root/'src/d3d11/d3d11_weather.h').read_text(encoding='utf-8')
+assert 'beads.ambient,1,art[SnowArt].GetAddressOf()' in d11
+host=(root/'src/vklayer/effect_host.inl').read_text(encoding='utf-8')
+material=(root/'src/vklayer/lens_material.glsl').read_text(encoding='utf-8')
+assert 'ice+noise+snow' in host and 'data)+ice+noise,kSnowTexels,snow' in host
+assert '1024*576+128*128' in material and 'float snowSample' in material
 print('PASS lens weather, shelter, memory guard, pre-UI spell ordering, no-work and name-mask wiring')

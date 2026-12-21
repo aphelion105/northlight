@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from scripts import capture_files
 
 
 def prepare_capture(metadata_path, output):
@@ -44,7 +45,13 @@ def prepare_capture(metadata_path, output):
             raise ValueError('Capture image must stay in the capture folder: ' + key)
         if path.stat().st_size > 64 * 1024 * 1024 + 20:
             raise ValueError('Capture image exceeds 64 MiB: ' + key)
-        data = path.read_bytes()
+        # Compact sessions store FGR files as references. Keep the same size
+        # bound before loading a blob and verify its SHA-256 via the shared reader.
+        if path.stat().st_size <= 128:
+            ref = capture_files.reference(path.read_bytes())
+            if ref and ref[1] > 64 * 1024 * 1024 + 20:
+                raise ValueError('Oversized capture blob: ' + key)
+        data = capture_files.read_bytes(path)
         if len(data) < 20:
             raise ValueError('Truncated FGR: ' + key)
         magic, w, h, pixel_format, stride = struct.unpack('<5I', data[:20])

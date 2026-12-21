@@ -288,6 +288,7 @@ struct Weather {
             if (strength[kind]) n=lens.vertices(particles.data(),t.h,channels);
         }
         float coating=snowing?lens.frost*std::clamp(frostStrength*amount,0.f,1.f):0;
+        if (snowing && n) loadArt(dev,SnowArt);
         if (coating && !loadArt(dev,FrostArt)) coating=0;
         if (!n && !coating && !sandy) return false;
         float c[256][4]{};
@@ -303,7 +304,7 @@ struct Weather {
         }
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
-        ID3D11SamplerState *samplers[]={renderer.linear.Get(),artSampler.Get(),nullptr,nullptr,noiseSampler.Get()};
+        ID3D11SamplerState *samplers[]={renderer.linear.Get(),artSampler.Get(),artSampler.Get(),nullptr,noiseSampler.Get()};
         ctx->PSSetSamplers(0,5,samplers); ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
         D3D11_VIEWPORT vp{0,0,float(t.w),float(t.h),0,1}; ctx->RSSetViewports(1,&vp);
         ctx->OMSetRenderTargets(1,&color,nullptr);
@@ -318,6 +319,7 @@ struct Weather {
                 UINT stride=sizeof(particles[0]),offset=0; ctx->IASetInputLayout(layout.Get());
                 ctx->IASetVertexBuffers(0,1,vertices.GetAddressOf(),&stride,&offset); ctx->VSSetShader(vs.Get(),nullptr,0);
                 ctx->PSSetShaderResources(beads.scene,1,t.scene.srv.GetAddressOf());
+                ctx->PSSetShaderResources(beads.ambient,1,art[SnowArt].GetAddressOf());
                 ctx->PSSetShaderResources(beads.noise,1,art[NoiseArt].GetAddressOf());
                 ctx->PSSetShader(beads.shader.Get(),nullptr,0); ctx->Draw(n,0);
             }

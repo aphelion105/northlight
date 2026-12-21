@@ -9,13 +9,7 @@ layout(set=0,binding=0) uniform sampler2D scene;
 layout(set=0,binding=4) uniform sampler2D effects;
 layout(std140,set=0,binding=16) uniform Regs { vec4 c[256]; } regs;
 vec3 rainScene(vec2 p) { return textureLod(scene,p,0.0).rgb; }
-#define float2 vec2
-#define float3 vec3
-#define float4 vec4
-#define frac fract
-#define rsqrt inversesqrt
-#define lerp mix
-#define saturate(x) clamp(x,0.0,1.0)
+#include "lens_material.glsl"
 #include "rain_lens.hlsli"
 #define LENS_BRANCH
 #include "snow_lens.hlsli"

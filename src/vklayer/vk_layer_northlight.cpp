@@ -3875,7 +3875,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
     nlvk::SkyFrame skyFrame=s.skyParity?resolveLayerSkyFrame(dev,state,s,NorthlightWeather::stormWeight(trackedWeather,s.weather)):nlvk::SkyFrame{};
     const double skyNowSec=GetTickCount64()*.001;
-    if(s.skyParity&&skyFrame.valid)pollSkyVisibility(dev,skyFrame,skyNowSec);
+    if(s.skyParity&&skyFrame.valid)pollSkyVisibility(dev,skyFrame,skyNowSec,NorthlightWeather::stormWeight(trackedWeather,s.weather&&s.rainFog));
     const bool shadowSourceReady=s.skyParity&&skyFrame.valid?(skyFrame.sourceActive[0]||skyFrame.sourceActive[1]):(state.lightDirection[2]>.15f);
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);

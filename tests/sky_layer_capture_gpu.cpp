@@ -115,6 +115,17 @@ int main(int argc,char** argv){
         assert(core.valid()&&ring.valid()&&core.gain()<.01f);
         assert(std::fabs(ring.gain()-cloud/255.f)<.01f);
         assert(edgeRing.valid()&&std::fabs(edgeRing.gain()-cloud/255.f)<.01f);
+        // Lose the sky readback for longer than the old 1.5 s timeout.
+        // Keep the cloud shadow through the pan, then track clearing weather.
+        for(unsigned frame=17;frame<=48;++frame){
+            ok(d->BeginScene());
+            ring.observe(d,frame<25?layers:nullptr,sun,view,projection,MaskSize,MaskSize,frame,100*frame,true,1.f);
+            ok(d->EndScene());wait(event);
+        }
+        assert(!ring.valid()&&std::fabs(ring.gain()-cloud/255.f)<.01f);
+        for(unsigned frame=49;frame<=60;++frame)
+            ring.observe(d,nullptr,sun,view,projection,MaskSize,MaskSize,frame,100*frame,true,0.f);
+        assert(ring.gain()>.99f);
         layers->Release();++cases;
     }
     event->Release();

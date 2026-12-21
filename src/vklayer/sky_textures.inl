@@ -511,7 +511,7 @@ void skyRecordLayerDraw(VkCommandBuffer cb, SkyDrawAction action, F&& draw) {
 }
 
 // Polls async nativeSkyVisibility readbacks and advances per-body smoothers into SkyFrame.
-void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec) {
+void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec, float storm) {
     auto& st = dev->skyTextures;
     for (unsigned body = 0; body < 2; ++body) {
         auto& slot = st.visReadback[body];
@@ -526,7 +526,7 @@ void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec) {
                 sampled = true;
             }
         }
-        sky.nativeSkyVisibility[body] = st.visSmoother[body].advance(nowSec);
+        sky.nativeSkyVisibility[body] = st.visSmoother[body].advance(nowSec, storm);
         if (sampled && !st.visLogged[body].exchange(true))
             logf("SKYLAYERS vis body=%u sample=%.3f smooth=%.3f", body, sampleValue, sky.nativeSkyVisibility[body]);
     }

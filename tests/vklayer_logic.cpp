@@ -1849,6 +1849,10 @@ static void skyTextures(){
     // After 1.5s without new samples, measured expires and visibility smoothly recovers toward 1.0.
     const float vRecover=vis.advance(12.5);
     CHECK(!vis.valid()&&vRecover>0.25f);
+    vis.observeSample(.002f,13.0);
+    for(int i=0;i<50;++i)vis.advance(13.0+.1*i,1.f);
+    CHECK(!vis.valid()&&vis.gain()<.005f);
+    CHECK(vis.advance(18.0,0.f)>.4f);
     vis.reset();
     CHECK(nearly(vis.gain(),1.f,1e-6f)&&!vis.valid());
 }

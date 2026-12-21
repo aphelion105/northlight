@@ -19,6 +19,19 @@ static bool identity(const WE::Frame& f){
         &&f.lampFogGain()==1.0f&&f.ambientLift()==0.0f&&!f.any();}
 static bool near(float a,float b){return std::fabs(a-b)<=1e-6f;}
 int main(){
+    {   // An off-screen source is still behind the same weather.
+        WE::StormTransmission cloud;
+        assert(near(cloud.target(1,false,false,1),0));
+        assert(near(cloud.target(.17f,true,true,.8f),.17f));
+        assert(near(cloud.target(.17f,false,false,.8f),.17f));
+        assert(near(cloud.target(.17f,false,false,.4f),.585f));
+        assert(near(cloud.target(.17f,false,false,1.f),0));
+        assert(near(cloud.target(.17f,false,false,0),1));
+        assert(near(cloud.target(.17f,false,false,.5f),.5f));
+        assert(near(cloud.target(.004f,true,true,1),.004f));
+        assert(near(cloud.target(.004f,false,false,1),.004f));
+        assert(near(cloud.target(0,false,false,std::numeric_limits<float>::quiet_NaN()),1));
+    }
     {   // no weather: exact identity for every setting
         for(unsigned w:{0u,1u})for(unsigned fog:{0u,1u,2u})assert(identity(WE::derive(State{},w,fog)));
         assert(identity(WE::derive(st(Kind::None,1,1),1,2)));            /* a kind of None is dry whatever the numbers say */
