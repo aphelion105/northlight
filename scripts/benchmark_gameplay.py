@@ -356,7 +356,7 @@ def cache_placement_evidence(lines, requested):
     if len(masks) != 1:
         raise ValueError('Missing or inconsistent CPU set masks')
     workers, lanes = masks.pop()
-    if not workers or workers & lanes or lanes.bit_count() != (2 if requested == 'split' else 0):
+    if not workers or workers & lanes or bin(lanes).count('1') != (2 if requested == 'split' else 0):
         raise ValueError(f'Unexpected CPU set masks for {requested}')
     return {'requested': requested, 'worker_mask': hex(workers), 'lane_mask': hex(lanes)}
 
