@@ -2,9 +2,18 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) reduces CPU work in crowded scenes, guards large screenshots and updates fog on stock Vulkan. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) adds a guided first launch, reorganizes settings and improves shadows, foliage lighting and Vulkan diagnostics. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### First launch and settings (2026-12-21)
+
+[Changes since the previous 0.4.1 packages](https://github.com/aphelion105/northlight/compare/a875ee08fd5edf077ad574ef319078c5b9823a11...v0.4.1)
+
+* **First launch.** Preview a quality preset, then compare **Default** and **Forever** sky and lighting. **Back** keeps both choices. **Save and continue** writes them together and shows the shortcut for reopening settings. Closing setup discards the previews. **Skip** keeps an existing custom configuration and goes straight to the shortcut.
+* **Settings.** Overview brings together presets, quick toggles and pinned controls. Search by label or INI key. **Advanced** applies across pages and reveals **Performance** and **Diagnostics** on supported renderers. On the original 32-bit Windows client, choose **Overview > Game engine > Client engine optimizations** to change mode. Save and restart WoW for the change to take effect.
+* **Lighting and shadows.** Character contact shadows are sharper. The Forever sky style restores directional canopy lighting and backlighting through tree crowns. The stock Vulkan layer corrects torch glow and fog on cobwebs.
+* **Vulkan.** Performance shows GPU timings by effect family, including maximum times. Timing values stay visible between samples. The layer also recognizes an additional x64 client build.
 
 ### Crowds and capture stability (2026-12-21)
 
@@ -23,7 +32,7 @@ The candidate passed all 11 [stress route](stress-route.md#stormwind-keep) check
 
 [Changes since December 19](https://github.com/aphelion105/northlight/compare/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49...v0.4.1)
 
-* **Busy scenes on the original Windows client.** [PR #114](https://github.com/aphelion105/northlight/pull/114) adds an optional `accelerated` mode for build 12340. It reduces work on animated models, particles and shader constants. DXVK can also reuse compatible opaque model state. In **Renderer & HDR > Renderer > Client engine optimizations**, choose a mode, save and restart the client. The default is `standard`. See the [three modes](development.md#windows-x86-client-engine-modes) for details.
+* **Busy scenes on the original Windows client.** [PR #114](https://github.com/aphelion105/northlight/pull/114) adds an optional `accelerated` mode for build 12340. It reduces work on animated models, particles and shader constants. DXVK can also reuse compatible opaque model state. In **Overview > Game engine > Client engine optimizations**, choose a mode, save and restart the client. The default is `standard`. See the [three modes](development.md#windows-x86-client-engine-modes) for details.
 * **Shared renderer work.** Geometry preparation can build large spatial trees in parallel. Shared [CPU helpers](cpu-simd.md) select supported instructions at runtime. The affected operations depend on the renderer. The x64 clients retain their own model and animation paths.
 * **Lighting and capture.** D3D9, D3D11 and both Vulkan paths share lamp shadow ownership checks. D3D9 and the Vulkan layer check available memory before large readbacks. The [stress route](stress-route.md) now includes the empty Stormwind throne room between crowded stops and checks whether global illumination (GI) and directional shadows return after transitions.
 * **Stock x64 client.** The [client catalog](https://github.com/aphelion105/northlight/commit/07a4d36d4eb5fa43b9e737bd03ae5da72f22ce22) adds support for build `v0.9.1-fd0cb299`. On stock Vulkan, spell effects use regional fog when there is no imported profile. Lamp fog follows the configured local light limit. With fog parity enabled, the layer uses the imported atmospheric profile and reuses fog samples across frames.

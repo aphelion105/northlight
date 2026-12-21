@@ -275,11 +275,65 @@ come from the player's own `GameObjectDisplayInfo.dbc`.
 
 Background and in-game results: [sign static shadows](plans/sign-static-shadows-20261214.md).
 
+## Settings by task
+
+The settings catalog in `src/overlay/settings_index_catalog.h` supplies page membership,
+labels and visibility for the shared panel and the ReShade host. The renderer filters
+unsupported fields first. **Advanced** applies to the whole session, including search,
+pins and navigation history. It adds **Performance** and **Diagnostics** when supported.
+To capture an effect, select the target in **Diagnostics** and press **Capture**.
+
+On first open, the shared panel walks through three steps.
+
+1. Preview Performance, Balanced or Quality. **Continue** opens the next step
+   without writing settings or marking setup complete.
+2. Preview **Default** or **Forever** under **Sky & lighting**. **Back** keeps
+   both choices. **Save and continue** commits the preset and sky style together,
+   preserving other overrides. Disabled effects stay off. Hosts without a sky
+   style control omit this step and save the preset on **Continue**.
+3. The last screen shows the shortcut for reopening settings.
+
+**Skip** appears on the first step only with previous custom settings in
+`northlight-quality.ini` or `northlight-renderer.ini`. The shipped templates,
+installer backend selection and automatic HDR defaults do not count as edits.
+Skip discards both previews and goes straight to the shortcut. Closing the menu
+before confirming discards both previews and leaves setup unfinished.
+
+D3D9 and Vulkan use the settings service to preview changes at a frame boundary.
+Some lighting settings, including GI distance and rays per probe, require a restart
+to match the saved preset. ReShade uses the D3D11 resource reload path with an
+in-memory quality profile. Leaving the Northlight tab cancels its preview.
+
+All hosts use the same installation-local acknowledgement file,
+`northlight-introduction.done`. Remove it with the client closed to replay setup.
+A failed settings save leaves setup open. If the acknowledgement cannot be written,
+the menu still opens and setup can appear again at the next launch.
+
+Select an existing custom appearance and enable **Advanced** to manage it on
+**Overview**. Built-in appearances are protected. Changing the quality preset on
+the full panel clears quality overrides after confirmation. Resetting sun, moon
+and local highlights or shadow range across all regions requires a separate choice.
+
+For a short support trace, note the current values of **Diagnostic logging** and
+**Render profiling**. Enable both in **Diagnostics**, save and follow any restart
+prompt. Reproduce the issue for 30 seconds. Restore the original values and save.
+Check `northlight-renderer.log` in the client directory. Effect captures are stored
+separately in `northlight-diagnostics`. Enable additional tracing keys only when
+the investigation needs them and restore their original values after the run.
+
+Nine settings are reserved for explicit configuration in the Quality section or the QA
+launcher. The panel leaves their stored values alone during resets and preset changes.
+
+- Draw routing uses `FrameDrawGates` and `StreamOcclusionLocal`.
+- Experimental paths use `ColdLampBounds` and `ModelNormalSampleGrid`.
+- Support tracing uses `DiagReplayProbe`, `ShadowFateDiagnostics`, `MemMap` and `SpellTrace`.
+- QA recording uses `QaSceneCapture`. The save action remains available while recording.
+
 ## Windows x86 client engine modes
 
 The 3.3.5a proxy reads `EngineMode` from the `[Renderer]` section of
 `northlight-renderer.ini` before the backend starts. In the overlay, go to
-**Renderer & HDR > Renderer > Client engine optimizations**. Save and restart the
+**Overview > Game engine > Client engine optimizations**. Save and restart the
 client. The setting is specific to the 32-bit proxy.
 
 | Value | Behavior on the next launch |
@@ -730,7 +784,7 @@ Full image parity is pending. The matching shader package captures terrain
 and WMO detail normals for material highlights and probe irradiance. It
 also captures lit M2 normals after skinning for probes and local lighting.
 Older packages and unsupported devices use geometric normals reconstructed from
-depth. The **Sun & moon** page controls regional sun,
+depth. The **Sky & weather** page controls regional sun,
 moon and lamp highlights, wet stone, ice, snow and leaf transmission in
 both renderers.
 The native Northlight build disables Lumenveil on every backend. A saved
@@ -772,12 +826,12 @@ python tests/verify_packages.py <out>/packages/Northlight-0.3.218-tideglass-0.2.
 Omit `--storm-source` to let CMake fetch the pinned revision. The installer
 preserves both water INIs and generates the reflection archive list from the
 client's archive chain. With the art layer enabled, the combo package uses
-daylight lighting underwater. Water settings are under **Water** in the
+daylight lighting underwater. Water settings are under **Surfaces & water** in the
 in-game overlay. Ultra selects Far reflections, nearby scenery details and fine highlights.
 Changing **Use Tideglass** requires a restart. Overview also selects Default, Vibrant or Atmospheric.
-**Regional appearance** edits regional fog, shadow contrast and whole-world looks. **Colour grading**
-edits the curves, vibrance and colour ranges for Daylight, Dusk and Night. **Save as preset** exports
-the current look and any unsaved appearance edits to an INI in the appearance-presets directory.
+**Sky & weather** edits regional fog and shadow contrast. **Colour & effects**
+edits curves, vibrance and colour ranges for Day, Dusk and Night. Existing INI files
+in the appearance-presets directory remain available under **Appearance preset**.
 The renderer bakes regional daylight, dusk and night colour tables on a worker.
 
 For the standalone AMD64 client, put the x86_64 LLVM-MinGW tools on PATH and

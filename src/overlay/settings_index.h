@@ -9,8 +9,7 @@
 
 namespace NorthlightIndex {
 enum class Page : unsigned {
-    Overview, Pinned, Lighting, Shadows, ShadowRange, Materials, Spells,
-    Atmosphere, Celestial, Water, Regional, Grading, Renderer, Performance, Diagnostics, Count
+    Overview, Lighting, Atmosphere, Water, Grading, Renderer, Performance, Diagnostics, Count
 };
 struct PageInfo {
     Page page;
@@ -20,19 +19,12 @@ struct PageInfo {
     const char* aliases;
 };
 inline constexpr PageInfo Pages[]={
-    {Page::Overview,"Overview","",nullptr,"presets quick toggles"},
-    {Page::Pinned,"Pinned","",nullptr,"favourites favorites"},
-    {Page::Lighting,"Lighting & AO","Effects","lighting","lighting shadows"},
-    {Page::Shadows,"Shadows","Effects","shadows","lighting shadows"},
-    {Page::ShadowRange,"Shadow range","Effects",nullptr,"lighting shadows"},
-    {Page::Materials,"Materials","Effects","materials","materials parallax"},
-    {Page::Spells,"Spells & names","Effects","spells",""},
-    {Page::Atmosphere,"Weather","World","atmosphere","atmosphere weather"},
-    {Page::Celestial,"Sun & moon","World",nullptr,"sky celestial"},
-    {Page::Water,"Water","World",nullptr,"tideglass"},
-    {Page::Regional,"Fog & haze","World","fog","atmosphere weather fog contrast regional appearance"},
-    {Page::Grading,"Colour grading","World",nullptr,"color grading"},
-    {Page::Renderer,"Renderer & HDR","System","rendering",""},
+    {Page::Overview,"Overview","",nullptr,"presets quick toggles pinned favourites favorites"},
+    {Page::Lighting,"Light & shadows","Scene","lighting","lighting shadows ambient occlusion"},
+    {Page::Atmosphere,"Sky & weather","Scene","atmosphere","sky celestial weather atmosphere fog regional appearance"},
+    {Page::Water,"Surfaces & water","Scene","materials","materials water tideglass"},
+    {Page::Grading,"Colour & effects","Scene","spells","color grading spells names"},
+    {Page::Renderer,"Display & engine","System","rendering","renderer HDR performance"},
     {Page::Performance,"Performance","System",nullptr,"monitor"},
     {Page::Diagnostics,"Diagnostics","System","diagnostics",""}
 };
@@ -47,18 +39,26 @@ static_assert([]{
 }(),"Page metadata must follow Index order exactly once");
 
 struct Navigation {
-    Page page=Page::Lighting;
-    Mask visible=All;
+    static constexpr Mask tools=bit(Page::Performance)|bit(Page::Diagnostics);
+    Page page=Page::Overview;
+    bool advanced=false;
+    Mask supported=All,basic=All,visible=All&~tools;
     std::vector<Page> back,forward;
     // IDs, never pointers into a replaceable settings snapshot.
     std::vector<std::string> pins;
     bool reveal=false;
     bool has(Page p)const{return (visible&bit(p))!=0;}
-    void filter(Mask mask){
-        visible=mask|bit(Page::Overview)|bit(Page::Pinned);
+    void filter(Mask mask,Mask basicMask=All){
+        supported=mask|bit(Page::Overview);
+        basic=basicMask|bit(Page::Overview);
+        visible=advanced?supported:supported&basic&~tools;
         for(auto* stack:{&back,&forward})
             stack->erase(std::remove_if(stack->begin(),stack->end(),[&](Page p){return !has(p);}),stack->end());
-        if(!has(page))page=Page::Overview;
+        if(!has(page)){page=Page::Overview;reveal=true;}
+    }
+    void setAdvanced(bool value){
+        advanced=value;
+        filter(supported,basic);
     }
     void visit(Page next){
         if(!has(next)||page==next)return;

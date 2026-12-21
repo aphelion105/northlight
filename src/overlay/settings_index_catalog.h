@@ -37,7 +37,7 @@ inline const std::map<std::string,const char*> Labels={
     {"AutoHeightPolarity","Height interpretation"},{"AutoHeightDetails","Colored height detail (%)"},{"AutoNormalFilter","Material normal filter"},
     {"Preset","Quality preset"},{"Effects","All Northlight effects"},{"WorldShadows","World shadows"},{"WorldFog","Atmospheric fog"},{"LocalLights","Local light illumination"},{"GI","Global illumination"},{"GIStrength","GI influence (120 = full)"},{"GIBrightness","GI brightness adjustment (%)"},{"GIPrelitMix","GI / baked lighting blend (%)"},{"AuroraStrength","Northrend aurora (%)"},
     {"ShadowStrength","Shadow strength (%)"},{"ShadowSoftness","Penumbra size (%)"},{"ShadowContactRadius","Contact filter radius (0.01 texel)"},
-    {"SoftShadows","Contact-hardening shadows"},{"ActorShadows","Character shadows"},{"ActorShadowDetail","Detailed character shadows"},{"GrassShadows","Grass shadows"},{"ActorShadowRadius","Character shadow distance"},
+    {"SoftShadows","Contact-hardening shadows (PCSS)"},{"ActorShadows","Character shadows"},{"ActorShadowDetail","Detailed character shadows"},{"GrassShadows","Grass shadows"},{"ActorShadowRadius","Character shadow distance"},
     {"ContactAO","Ambient occlusion"},{"AOMethod","AO method"},{"AOQuality","AO quality"},{"AutoBumpModels","M2 models (all types)"},{"AutoBumpModelMinPixels","Minimum model size (pixels)"},{"AutoMaterialOcclusionDistance","Cavity and self-shadow distance (yards)"},{"AutoModelDisplacementDistance","Model geometry distance (yards)"},{"AutoModelDisplacementDetail","Model subdivision"},{"AutoModelDisplacementStrength","Model height (%)"},{"AutoDisplacementDistance","Terrain and object geometry distance (yards)"},{"AutoDisplacementStrength","Terrain and object height (%)"},{"AutoDisplacementDetail","Terrain and object subdivision"},{"AutoHeightBalance","Height balance (%)"},{"AOStrength","AO strength (%)"},{"AORadius","AO radius (0.01 yd)"},
     {"Weather","Enhanced weather"},{"WeatherMemory","Read native weather state"},{"RainFog","Weather fog strength"},{"RainLens","Rain on camera"},{"RainLensStrength","Rain on camera strength (%)"},{"SnowLens","Snow on camera"},{"SnowLensStrength","Snow on camera strength (%)"},{"FogClouds","Drifting fog banks"},{"FogCloudDensity","Fog density (%)"},
     {"HorizonHaze","Horizon haze (%)"},{"HorizonHazeStart","Haze start (%)"},{"HorizonHazeBand","Haze height (degrees)"},{"HorizonHazeTerrain","Haze over terrain"},
@@ -53,7 +53,7 @@ inline const std::map<std::string,const char*> Labels={
     {"PointShadowLimit","Maximum shadowed lights"},{"PointShadowDistance","Shadow distance (yd)"},{"PointShadows","Local light shadows"},{"PointShadowRefreshMs","Shadow update interval (ms)"},{"PointShadowFacesPerFrame","Faces updated per light"},{"PointShadowAdaptiveRefresh","Adaptive lamp shadow updates"},{"AttachedLightShadows","Held light shadows"},{"AttachedShadowInner","Held light caster gap (cyd)"},{"BlobShadows","Round ground shadows"},{"ShadowProvider","Directional shadow renderer"},{"DisableOriginalTerrainShadows","Disable original terrain shadows"},{"BlobShadowStrength","Ground shadow strength (%)"},
     {"FarShadowInterval","Distant shadow interval (frames)"},{"NearShadowInterval","Near environment shadow interval (frames)"},{"StaticCacheSlices","Static cache update slices"},{"ShadowDirectionSteps","Shadow direction precision"},{"ShadowPivotCorrection","Correct shadow pivot"},
     {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
-    {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types (mask)"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
+    {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
     {"QaSceneCapture","Record QA scene (15 seconds)"},{"Diagnostics","Diagnostic logging"},{"RenderProfile","Render profiling"},{"DiagReplayProbe","Shadow replay probe"},{"ShadowFateDiagnostics","Shadow lifetime diagnostics"},{"SpellTrace","Spell trace frames"},{"NameMaskDebug","Show name protection mask"},{"MemMap","Address space diagnostics"},
     {"local_surface_specular","Lamplight highlights"},
 };
@@ -62,60 +62,69 @@ struct Group { const char* id; const char* title; const char* master; const char
 struct Section { const char* id; std::vector<Group> groups; };
 inline const std::vector<Section> QualitySections={
     {"lighting",{
-        {"gi","Global illumination","GI","GIStrength GIBrightness GIPrelitMix","GIBounces GIPreserveRigidRoomLight GIDistance GIChunkRadius GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIProbeAhead"},
-        {"ao","Ambient occlusion","ContactAO","AOMethod AOQuality AOStrength","AORadius"},
-        {"local","Environment and local lights",nullptr,"NightBrightness LocalLights LocalLightLimit EquipmentLights",""}}},
-    {"materials",{
-        {"bump","Material modes","AutoBump","AutoBumpTerrain AutoBumpWalls AutoBumpGrass AutoBumpModels AutoBumpStrength AutoBumpDistance","AutoNormalFilter AutoBumpModelMinPixels"},
-        {"parallax","Parallax mapping",nullptr,"AutoParallaxDepth AutoParallaxDistance AutoParallaxShadows AutoParallaxShadowStrength","AutoParallaxSteps AutoParallaxShadowSteps"},
-        {"geometry","Displacement",nullptr,"AutoDisplacementStrength AutoDisplacementDistance AutoModelDisplacementStrength AutoModelDisplacementDistance","AutoDisplacementDetail AutoModelDisplacementDetail"},
-        {"height","Height maps",nullptr,"AutoHeightBalance","AutoHeightPolarity AutoHeightDetails"},
-        {"cavity","Cavity shading","AutoCavity","AutoCavityStrength AutoMaterialOcclusionDistance",""}}},
-    {"shadows",{
+        {"gi","Global illumination","GI","GIStrength",
+            "GIBrightness GIPrelitMix GIBounces GIPreserveRigidRoomLight GIDistance GIChunkRadius GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIProbeAhead"},
+        {"ao","Ambient occlusion","ContactAO","AOStrength","AOMethod AOQuality AORadius"},
+        {"local","Environment and local lights",nullptr,"NightBrightness LocalLights","LocalLightLimit EquipmentLights"},
         {"filter","World shadows","WorldShadows","SoftShadows ShadowStrength ShadowSoftness",
             "ShadowProvider DisableOriginalTerrainShadows ShadowContactRadius NearShadowInterval FarShadowInterval ShadowRefreshCpuMs ShadowDirectionSteps StaticCacheSlices ShadowPivotCorrection"},
-        {"actors","Characters and ground",nullptr,"ActorShadows ActorShadowRadius GrassShadows BlobShadows BlobShadowStrength",
-            "ActorShadowDetail ActorShadowBudgetMiB ActorShadowCpuMs MinSkinnedTriangles CaptureBudgetMiB"},
-        {"point","Local light shadows","PointShadows","PointShadowLimit PointShadowDistance AttachedLightShadows",
-            "PointShadowRefreshMs PointShadowFacesPerFrame PointShadowAdaptiveRefresh AttachedShadowInner"}}},
-    {"fog",{
-        {"atmosphere","Global fog and haze",nullptr,"WorldFog Godrays FogClouds FogCloudDensity HorizonHaze",
-            "HorizonHazeStart HorizonHazeTerrain HorizonHazeBand"}}},
+        {"actors","Characters and ground",nullptr,"ActorShadows GrassShadows",
+            "ActorShadowRadius BlobShadows BlobShadowStrength ActorShadowDetail ActorShadowBudgetMiB ActorShadowCpuMs MinSkinnedTriangles CaptureBudgetMiB"},
+        {"point","Local light shadows","PointShadows","",
+            "PointShadowLimit PointShadowDistance AttachedLightShadows PointShadowRefreshMs PointShadowFacesPerFrame PointShadowAdaptiveRefresh AttachedShadowInner"}}},
     {"atmosphere",{
-        {"weather","Weather and wind","Weather","AuroraStrength WeatherWindStrength","WeatherWindDirection WeatherCameraMotion WeatherMemory"},
-        {"precipitation","Rain and snow",nullptr,"RainFog SnowFrost SnowFrostStrength","RainDropSize SnowFlakeSize"},
-        {"lens","Camera effects",nullptr,"RainLens RainLensStrength SnowLens SnowLensStrength SandLens SandLensStrength",
-            "RainRivulets RainLensSize SnowLensSize SandLensSize"}}},
+        {"sky","Sky & foliage",nullptr,"CelestialStyle CelestialEffects SkyClouds TreeCanopy TreeCrown","SkyCloudCoverage"},
+        {"weather","Weather and wind","Weather","WeatherWindStrength","AuroraStrength WeatherWindDirection WeatherCameraMotion WeatherMemory"},
+        {"precipitation","Rain and snow",nullptr,"RainFog SnowFrost","SnowFrostStrength RainDropSize SnowFlakeSize"},
+        {"lens","Camera effects",nullptr,"RainLens SnowLens SandLens",
+            "RainLensStrength SnowLensStrength SandLensStrength RainRivulets RainLensSize SnowLensSize SandLensSize"},
+        {"atmosphere","Global fog and haze",nullptr,"WorldFog Godrays HorizonHaze",
+            "FogClouds FogCloudDensity HorizonHazeStart HorizonHazeTerrain HorizonHazeBand"}}},
+    {"materials",{
+        {"bump","Material modes","AutoBump","AutoBumpStrength",
+            "AutoBumpTerrain AutoBumpWalls AutoBumpGrass AutoBumpModels AutoBumpDistance AutoNormalFilter AutoBumpModelMinPixels"},
+        {"parallax","Parallax mapping",nullptr,"AutoParallaxDepth",
+            "AutoParallaxDistance AutoParallaxShadows AutoParallaxShadowStrength AutoParallaxSteps AutoParallaxShadowSteps"},
+        {"geometry","Displacement",nullptr,"",
+            "AutoDisplacementStrength AutoDisplacementDistance AutoModelDisplacementStrength AutoModelDisplacementDistance AutoDisplacementDetail AutoModelDisplacementDetail"},
+        {"height","Height maps",nullptr,"","AutoHeightBalance AutoHeightPolarity AutoHeightDetails"},
+        {"cavity","Cavity shading",nullptr,"","AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance"}}},
     {"spells",{
-        {"spells","Effects and name protection",nullptr,"SpellLayer SpellFog NameMask","SpellLayerClasses DepthFuncAware"}}},
+        {"spells","Effects and name protection",nullptr,"SpellLayer SpellFog NameMask","SpellLayerClasses"}}},
     {"rendering",{
-        {"execution","Frame scheduling",nullptr,"CommandStream GpuBudgetMs","StreamFramesAhead ReplayJobs FrameDrawGates StreamFrameSkip StreamOcclusionLocal ColdLampBounds ModelNormalSampleGrid"}}},
+        {"execution","Frame scheduling",nullptr,"","CommandStream GpuBudgetMs StreamFramesAhead ReplayJobs StreamFrameSkip"}}},
     {"diagnostics",{
-        {"logging","Logging and debug views",nullptr,"QaSceneCapture Diagnostics RenderProfile NameMaskDebug","SpellTrace MemMap DiagReplayProbe ShadowFateDiagnostics"}}},
+        {"logging","Logging & debug views",nullptr,"Diagnostics RenderProfile NameMaskDebug DepthFuncAware",""}}},
 };
 inline const std::vector<Group> RendererGroups={
-    {"display","Renderer",nullptr,"Backend NativeGraphicsApi EngineMode NativeFarClipOverride","NativeLightStay NativeMoreLights NativeModelLightLimit NativeTerrainLightLimit"},
-    {"hdr","HDR output and effects",nullptr,"ExperimentalHDR HDRPaperWhite HDRUIWhite HDRExposureMode HDRExposure HDRBloomStrength",
-        "HDRColorSpace HDRPeakMode HDRMaxNits HDRContrast HDRWideBloom HDRLegacyExpansion HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}};
+    {"display","Renderer & distance",nullptr,"Backend NativeGraphicsApi NativeFarClipOverride",
+            "NativeLightStay NativeMoreLights NativeModelLightLimit NativeTerrainLightLimit"},
+    {"hdr","HDR output",nullptr,"ExperimentalHDR HDRPaperWhite HDRUIWhite",
+            "HDRExposureMode HDRExposure HDRBloomStrength HDRColorSpace HDRPeakMode HDRMaxNits HDRContrast HDRWideBloom HDRLegacyExpansion HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}
+};
 inline const std::vector<Group> CelestialGroups={
-    {"sun","Sun",nullptr,"sun_disc_size sun_disc_gain sun_light_strength",
-        "sun_disc sun_light sun_light_mix sun_fog_gain sun_fog_height_scale sun_fog_density sun_horizon_haze sun_glow_strength sun_glow sun_glow_mix sun_surface_specular sun_wet_stone_specular sun_terrain_ice sun_terrain_snow sun_foliage_transmission"},
-    {"moon","Moon",nullptr,"moon_disc_size moon_disc_gain moon_light_strength",
-        "moon_disc moon_light moon_light_mix moon_fog_gain moon_fog_height_scale moon_fog_density moon_horizon_haze moon_glow_strength moon_glow moon_glow_mix moon_terrain_specular moon_foliage_transmission"},
+    {"sun","Sun",nullptr,"sun_light_strength",
+            "sun_disc_size sun_disc_gain sun_disc sun_light sun_light_mix sun_fog_gain sun_fog_height_scale sun_fog_density sun_horizon_haze sun_glow_strength sun_glow sun_glow_mix sun_surface_specular sun_wet_stone_specular sun_terrain_ice sun_terrain_snow sun_foliage_transmission"},
+    {"moon","Moon",nullptr,"moon_light_strength",
+            "moon_disc_size moon_disc_gain moon_disc moon_light moon_light_mix moon_fog_gain moon_fog_height_scale moon_fog_density moon_horizon_haze moon_glow_strength moon_glow moon_glow_mix moon_terrain_specular moon_foliage_transmission"}
+};
+inline const std::vector<Group> WaterGroups={
+    {"surface","Water surface",nullptr,"Enable Ripples WaveStrength FoamStrength Puddles",
+            "FineHighlights AntiAliasing RainRingStrength WaveSpeed RippleStrength WaveCrestShape WaveCrestSharpness OpenWaterCrestFoam PuddleFillSeconds PuddleDrySeconds"},
+    {"reflections","Reflections",nullptr,"ReflectionScenery ReflectionResolution",
+            "ReflectionSceneryDetails ReflectionDistance ShortReflectionDistance Reflection NearReflection"},
+    {"liquids","Underwater and other liquids",nullptr,"Underwater Clarity",
+            "UnderwaterScenery UnderwaterDaylight Slime Lava UnderwaterVisibility SurfaceBlur"}
 };
 inline constexpr const char* LocalHighlight="local_surface_specular";
-// Enable belongs to water-host.ini for the proxies and water.ini for ReShade.
-inline constexpr const char* QuickWaterKeys[]={"Enable","ReflectionScenery","Underwater"};
-inline const std::vector<Group> WaterGroups={
-    {"surface","Water surface",nullptr,"Enable Ripples FineHighlights AntiAliasing WaveStrength FoamStrength Puddles RainRingStrength",
-        "WaveSpeed RippleStrength WaveCrestShape WaveCrestSharpness OpenWaterCrestFoam PuddleFillSeconds PuddleDrySeconds"},
-    {"reflections","Reflections",nullptr,"ReflectionScenery ReflectionSceneryDetails ReflectionResolution ReflectionDistance ShortReflectionDistance",
-        "Reflection NearReflection"},
-    {"liquids","Underwater and other liquids",nullptr,"Underwater UnderwaterScenery UnderwaterDaylight Slime Lava Clarity UnderwaterVisibility",
-        "SurfaceBlur"},
-};
-inline constexpr const char* QuickKeys="Effects GI WorldShadows WorldFog LocalLights ContactAO AutoBump Weather CelestialEffects Godrays ActorShadows FogClouds";
-inline constexpr const char* CelestialQualityKeys[]={"CelestialEffects","CelestialStyle","SkyClouds","SkyCloudCoverage","TreeCanopy","TreeCrown"};
+inline constexpr const char* QuickKeys="GI WorldShadows ContactAO Enable Weather";
+// Keep implementation switches in the INI schema, including the QA launcher flag.
+// Never expose or reset them through a fallback group, pin, search or preset.
+inline bool configOnly(const std::string& key){
+    return key=="FrameDrawGates"||key=="StreamOcclusionLocal"||key=="ColdLampBounds"||
+        key=="ModelNormalSampleGrid"||key=="DiagReplayProbe"||key=="ShadowFateDiagnostics"||
+        key=="MemMap"||key=="SpellTrace"||key=="QaSceneCapture";
+}
 
 inline std::vector<std::string> words(const char* text){
     std::vector<std::string> out;if(!text)return out;std::string w;
@@ -132,7 +141,6 @@ inline std::vector<std::string> sectionKeys(const Section& s){
 
 inline std::vector<std::string> qualityKeys(Page page){
     if(page==Page::Overview)return {"Preset","Effects"};
-    if(page==Page::Celestial)return {std::begin(CelestialQualityKeys),std::end(CelestialQualityKeys)};
     if(const auto* section=qualitySection(info(page).quality))return sectionKeys(*section);
     return {};
 }
@@ -152,8 +160,19 @@ inline const Group* groupFor(Page page,const std::string& key){
     if(section)if(const auto* group=match(section->groups))return group;
     if(page==Page::Renderer)return match(RendererGroups);
     if(page==Page::Water)return match(WaterGroups);
-    if(page==Page::Celestial)return match(CelestialGroups);
+    if(page==Page::Atmosphere)return match(CelestialGroups);
     return nullptr;
+}
+
+// Regional field keys are generated by the profile schema. Only vibrance and
+// grade strength are exposed without Advanced. Unknown fields default to Advanced.
+inline bool basicField(Page page,const std::string& key){
+    if(page==Page::Overview)return key=="Effects"||key=="Preset"||key=="Palette"||key=="EngineMode";
+    if(page==Page::Diagnostics||page==Page::Performance)return false;
+    if(page==Page::Grading&&(key=="tone_curve_strength"||key=="day_vibrance"||
+       key=="dusk_vibrance"||key=="night_vibrance"))return true;
+    const auto* group=groupFor(page,key);
+    return group&&((group->master&&key==group->master)||inList(group->fields,key));
 }
 
 inline std::string folded(std::string text){

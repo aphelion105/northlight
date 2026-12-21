@@ -23,7 +23,7 @@ for key,name in [('TEMP','temp'),('TMP','temp'),('ZIG_LOCAL_CACHE_DIR','zig-loca
 env.update(DISABLE_VULKAN_OBS_CAPTURE='1',DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DXVK_LOG_PATH=str(out))
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 sources=['settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
-headers=['settings_schema.h','settings_index.h','settings_index_catalog.h','settings_index_ui.h','settings_draft.h','overlay_input.h']
+headers=['settings_schema.h','settings_documents.h','settings_introduction.h','settings_index.h','settings_index_catalog.h','settings_index_ui.h','settings_draft.h','overlay_input.h']
 inputs={str(p):sha(p) for p in [fp.TESTS/'settings_overlay_gpu.cpp',*(fp.src(s) for s in sources+headers),fp.src('hdr_compiled_shaders.h'),fp.src('settings_service.h'),backend,*presets]}
 report={'pass':False,'inputs':inputs,'commands':[],'game_launched':False,'actual_menu':True,'private_render_target':True,'windows_hdr_output_tested':False,'sdr_only':args.sdr_only}
 def run(label,command):

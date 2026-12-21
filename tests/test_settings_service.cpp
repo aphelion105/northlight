@@ -127,6 +127,89 @@ int main(int argc,char** argv){
          fails([&]{applyChanges(initial,fields,f->id()+"\t9\n");});fails([&]{applyChanges(initial,fields,f->id()+"\t2\n");});
      }}
     assert(argc==2||argc==3);auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
+    {
+        // A stock installation already has quality, backend and startup HDR
+        // values. No generated value or transient preview should enable Skip.
+        const auto installed=root/"welcome-installed";
+        std::filesystem::create_directories(installed);
+        assert(!Introduction::hasPreviousSettings({},{}));
+        assert(!Introduction::hasPreviousSettings(Document("; Preset=Performance\n[Quality]\n"),{}));
+        if(argc==3){
+            const auto assets=std::filesystem::path(argv[2]);
+            std::filesystem::copy_file(assets.parent_path()/"renderer/windows-package/northlight-quality.ini",installed/FileNames[0]);
+            for(unsigned i=2;i<FileCount;++i)std::filesystem::copy_file(assets/FileNames[i],installed/FileNames[i]);
+        }
+        writeImage(installed/FileNames[1],"[Renderer]\r\nBackend=dxvk\r\nDxvkEngineNameWorkaround=1\r\n");
+        assert(migrateHdr(installed).empty()&&migrateLightLimits(installed).empty());
+        auto canSkip=[](Service& service){
+            assert(service.requestSnapshot());
+            for(unsigned n=0;n<500&&!service.snapshot();++n)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            assert(service.snapshot());
+            return service.snapshot()->canSkipIntroduction;
+        };
+        {
+            Service fresh(installed,true,{},WaterSettings::Embedded);
+            assert(fresh.needsIntroduction()&&!canSkip(fresh));
+        }
+        assert(Introduction::hasPreviousSettings({},Document("[Renderer]\nBackend=native\nHDRPaperWhite=300\n")));
+        assert(Introduction::hasPreviousSettings(Document("[Quality]\nGIStrength=87\n"),{}));
+        assert(Introduction::hasPreviousSettings(Document("[Quality]\nPreset=Balanced\n"),{}));
+        const auto folder=root/"welcome";
+        std::filesystem::create_directories(folder);
+        const auto quality=folder/"northlight-quality.ini";
+        writeImage(quality,"[Quality]\nPreset=Balanced\nGIStrength=87\n");
+        const auto before=readImage(quality);
+        {Service first(folder);assert(first.needsIntroduction()&&canSkip(first));}
+        assert(!Introduction::seen(folder));
+        {
+            Service skipped(folder);
+            const auto serial=skipped.status().serial;
+            skipped.finishIntroduction();skipped.finishIntroduction();
+            assert(!skipped.needsIntroduction()&&skipped.status().serial==serial);
+        }
+        // A different renderer opening the same installation shares completion.
+        Service again(folder,true,{},WaterSettings::Embedded,true);
+        assert(!again.needsIntroduction()&&readImage(quality)==before);
+        const auto apply=root/"welcome-apply";
+        std::filesystem::create_directories(apply);
+        {
+            Service pending(apply);
+            auto completed=[&]{
+                for(unsigned n=0;n<1500&&pending.status().state==Status::State::Busy;++n)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                return pending.status().state;
+            };
+            const std::vector<Change> pick={{"Q\tQuality\tPreset","Performance"}};
+            assert(pending.commit("stale revision",pick,true));
+            assert(completed()==Status::State::Error&&pending.needsIntroduction()&&!Introduction::seen(apply));
+            assert(pending.requestSnapshot());
+            const std::vector<Change> balanced={{"Q\tQuality\tPreset","Balanced"}};
+            assert(pending.preview(balanced)&&completed()!=Status::State::Error);
+            auto first=pending.after("");
+            assert(first&&first->preview&&first->runtime->quality.preset==NorthlightQuality::Preset::Balanced);
+            pending.acknowledge(*first);
+            assert(pending.preview(pick)&&pending.preview(balanced)&&pending.clearPreview());
+            assert(completed()!=Status::State::Error);
+            auto restored=pending.after(first->revision);
+            assert(restored&&!restored->preview&&restored->runtime->quality.preset==NorthlightQuality::Preset::Quality);
+            assert(!Introduction::seen(apply)&&!readImage(apply/"northlight-quality.ini").exists);
+            pending.acknowledge(*restored);
+            assert(pending.preview(balanced));
+            assert(pending.commit(pending.revision(),pick,true));
+            assert(completed()!=Status::State::Error&&!pending.needsIntroduction());
+            auto final=pending.after(restored->revision);
+            assert(final&&!final->preview&&final->runtime->quality.preset==NorthlightQuality::Preset::Performance);
+        }
+        assert(Introduction::seen(apply));
+        assert(explicitValue(Document(readImage(apply/"northlight-quality.ini").raw),"Quality","Preset")=="Performance");
+        const auto blocked=root/"welcome-blocked";
+        std::filesystem::create_directories(blocked/Introduction::marker);
+        Service unavailable(blocked);assert(unavailable.needsIntroduction());
+        unavailable.finishIntroduction();
+        for(unsigned n=0;n<200&&!unavailable.introductionNotSaved();++n)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        assert(unavailable.introductionNotSaved()&&!unavailable.needsIntroduction());
+    }
     if(argc==3){
         const auto assets=std::filesystem::path(argv[2]);
         const auto docs=factoryDocuments();

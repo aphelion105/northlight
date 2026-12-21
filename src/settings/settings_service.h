@@ -8,12 +8,13 @@
 #include <optional>
 #include <thread>
 #include "settings_schema.h"
+#include "settings_introduction.h"
 
 namespace NorthlightSettings {
 // Renderer side: a pending config for the frame boundary. preview=true marks a draft that is not in the INIs.
 struct Update{Config config;std::string revision;std::shared_ptr<const Config> runtime;bool preview=false;};
 // Menu side (in-process; all calls are non-blocking and thread-safe, the worker thread does every file access).
-struct Snapshot{std::string revision,activeRevision;std::vector<Field> fields;std::string hdrProfile;std::vector<std::string> presetErrors;};
+struct Snapshot{std::string revision,activeRevision;std::vector<Field> fields;std::string hdrProfile;std::vector<std::string> presetErrors;bool canSkipIntroduction=false;};
 struct Change{std::string id,value;}; // value: literal, "~" = remove the override (inherit), "@factory"
 struct Status{
     enum class State{Idle,Busy,Saved,Error} state=State::Idle;
@@ -23,7 +24,7 @@ struct Status{
 };
 struct HdrStatus{bool active=false;unsigned code=0;std::string reason,display,profile,peakSource,colorSpace;float detectedPeak=0,effectivePeak=1000,paperWhite=203,uiWhite=160;std::uint64_t payloadBytes=0;};
 class Service {
-    struct Commit{std::string base;std::vector<Change> changes;};
+    struct Commit{std::string base;std::vector<Change> changes;bool introduction=false;};
     struct Preview{bool clear=false;std::vector<Change> draft;};
     struct PresetSave{std::string name,base;std::vector<Change> changes;bool replace=false;};
     struct PresetDelete{std::string name,base;};
@@ -41,6 +42,8 @@ class Service {
     Documents initial;std::string initialRevision;          // creation-time state of the running renderer (restart-only fields compare against it)
     std::string activeRevision;std::shared_ptr<const Config> active;std::shared_ptr<const Update> update;
     std::shared_ptr<const Snapshot> latest;Status last;bool previewing=false,committing=false,restart=false;uint64_t previewSeq=0;
+    std::atomic<bool> introductionDone{false},introductionError{false};
+    bool introductionJob=false;
     std::thread worker;
     struct Loaded{Images images;Documents docs;std::string revision,problem,profile;Config runtime;std::vector<Field> fields;NorthlightAppearancePresets::Catalog presets;};
     static bool restartNeeded(const std::vector<Field>& fields){for(const auto& f:fields)if(f.available&&f.apply==ApplyMode::Restart&&f.saved!=f.active)return true;return false;}
@@ -81,8 +84,8 @@ class Service {
         std::lock_guard<std::mutex> lock(mutex);update=std::move(pending);previewing=preview;
     }
     void publishSnapshot(const std::string& revision,const std::string& activeRev,std::vector<Field> fields,
-                         std::vector<std::string> presetErrors={}){
-        const bool needed=restartNeeded(fields);auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,std::move(presetErrors)});
+                         std::vector<std::string> presetErrors={},bool canSkipIntroduction=false){
+        const bool needed=restartNeeded(fields);auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,std::move(presetErrors),canSkipIntroduction});
         std::lock_guard<std::mutex> lock(mutex);latest=std::move(s);restart=needed;
     }
     // The snapshot (read-only view of the current files) is still delivered; saving stays blocked until the user resolves the leftovers.
@@ -91,7 +94,8 @@ class Service {
     }
     Status doSnapshot(){
         auto l=load();std::string activeRev;{std::lock_guard<std::mutex> lock(mutex);activeRev=activeRevision;}
-        publishSnapshot(l.revision,activeRev,std::move(l.fields),std::move(l.presets.errors));
+        publishSnapshot(l.revision,activeRev,std::move(l.fields),std::move(l.presets.errors),
+                        needsIntroduction()&&Introduction::hasPreviousSettings(l.docs[0],l.docs[1]));
         Status s;if(!l.problem.empty()){s.state=Status::State::Error;s.message=blocked(l.problem);}return s;
     }
     Status doPreview(const Preview& job){
@@ -181,7 +185,15 @@ class Service {
             std::optional<Commit> commit;std::optional<PresetSave> presetSave;std::optional<PresetDelete> presetDelete;
             std::optional<Preview> preview;
             bool profileChanged=false;
-            {std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stopping||commitJob||presetSaveJob||presetDeleteJob||previewJob||snapshotJob||profileJob;});if(stopping)return;
+            {std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stopping||introductionJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||snapshotJob||profileJob;});
+             // The acknowledgement is independent of preview/commit serials.
+             // Drain it on shutdown even if the player immediately closes the panel.
+             if(introductionJob){
+                 introductionJob=false;lock.unlock();
+                 introductionError.store(!Introduction::remember(directory));
+                 continue;
+             }
+             if(stopping)return;
              if(commitJob){commit=std::move(commitJob);commitJob.reset();committing=true;}
              else if(presetSaveJob){presetSave=std::move(presetSaveJob);presetSaveJob.reset();committing=true;}
              else if(presetDeleteJob){presetDelete=std::move(presetDeleteJob);presetDeleteJob.reset();committing=true;}
@@ -193,6 +205,7 @@ class Service {
                 if(profileChanged){auto l=load();auto config=configOf(l.docs,legacy,false,l.profile,directory);auto runtime=effective(l.runtime,config);
                     publish(std::move(config),l.revision+"+display:"+l.profile,std::move(runtime),false);}
                 result=commit?doCommit(*commit):presetSave?doSavePreset(*presetSave):presetDelete?doDeletePreset(*presetDelete):preview?doPreview(*preview):doSnapshot();
+                if(commit&&commit->introduction&&result.state==Status::State::Saved)finishIntroduction();
             }
             catch(const std::exception& e){result.state=Status::State::Error;result.message=e.what();}
             catch(...){result.state=Status::State::Error;result.message="Settings allocation failed";}
@@ -204,7 +217,8 @@ public:
     explicit Service(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,
                      std::function<bool(Field&)> backendAvailability={},WaterSettings waterMode=WaterSettings::External,bool embedded=false)
         :directory(root),store(root,2000,water.has_value()||waterMode==WaterSettings::Embedded?waterMode:WaterSettings::Disabled),waterAtStartup(water),availableOnBackend(std::move(backendAvailability)),embeddedRenderer(embedded),waterPuddles(waterMode==WaterSettings::Embedded){
-        attach();worker=std::thread([this]{work();});
+        attach();introductionDone.store(Introduction::seen(directory));
+        worker=std::thread([this]{work();});
     }
     ~Service(){{std::lock_guard<std::mutex> lock(mutex);stopping=true;}wake.notify_one();if(worker.joinable())worker.join();}
     // A (re)created device reads the INIs afresh: re-baseline what "running" means and drop any draft aimed at the previous device.
@@ -233,6 +247,13 @@ public:
     unsigned drawDistanceYards()const{std::lock_guard<std::mutex> lock(mutex);return active->drawDistanceYards;}
     bool tideglassDaylight()const{std::lock_guard<std::mutex> lock(mutex);return active->tideglassDaylight;}
     std::string revision()const{std::lock_guard<std::mutex> lock(mutex);return activeRevision;}
+    bool needsIntroduction()const{return !introductionDone.load();}
+    bool introductionNotSaved()const{return introductionError.load();}
+    void finishIntroduction(){
+        std::lock_guard<std::mutex> lock(mutex);
+        if(introductionDone.exchange(true))return;
+        introductionJob=true;wake.notify_one();
+    }
     // false while any job is queued or running; the overlay retries next frame.
     bool requestSnapshot(){std::lock_guard<std::mutex> lock(mutex);if(busy||snapshotJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||profileJob)return false;snapshotJob=true;wake.notify_one();return true;}
     std::shared_ptr<const Snapshot> snapshot()const{std::lock_guard<std::mutex> lock(mutex);return latest;}
@@ -241,9 +262,12 @@ public:
         if(draft.size()>1024)return false;std::lock_guard<std::mutex> lock(mutex);previewJob=Preview{false,std::move(draft)};wake.notify_one();return true;
     }
     bool clearPreview(){std::lock_guard<std::mutex> lock(mutex);previewJob=Preview{true,{}};wake.notify_one();return true;}
-    bool commit(const std::string& baseRevision,std::vector<Change> changes){
+    bool commit(const std::string& baseRevision,std::vector<Change> changes,bool introduction=false){
         if(changes.size()>1024)return false;std::lock_guard<std::mutex> lock(mutex);if(commitJob||presetSaveJob||presetDeleteJob||committing||profileJob)return false;
-        commitJob=Commit{baseRevision,std::move(changes)};wake.notify_one();return true;
+        // Commits run before queued previews. A rapid Continue must not replay
+        // a superseded preview after the saved preset reaches the renderer.
+        if(introduction)previewJob.reset();
+        commitJob=Commit{baseRevision,std::move(changes),introduction};wake.notify_one();return true;
     }
     // The current look, with the draft, as a named file. `replace` allows writing over one of the player's own looks.
     bool savePreset(const std::string& name,const std::string& baseRevision,std::vector<Change> changes,bool replace=false){

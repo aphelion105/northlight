@@ -1,10 +1,12 @@
 #pragma once
 #include "settings_store.h"
+#include "settings_introduction.h"
 #include "quality_settings.h"
 #include "hdr_settings_contract.h"
 #include "../overlay/settings_index_ui.h"
 #include "../overlay/settings_index_catalog.h"
 #include <sstream>
+#include <optional>
 
 namespace nl11 {
 namespace Index=NorthlightIndex;
@@ -20,10 +22,7 @@ struct SettingsOverlay : Index::PanelUI {
         const Index::Group* group=nullptr;
         bool advanced=false;
         bool isSkyStyle()const{return file==0&&std::strcmp(key,"CelestialStyle")==0;}
-        bool onOverview()const{
-            if(file==2)for(const auto* name:Index::QuickWaterKeys)if(std::strcmp(key,name)==0)return true;
-            return file==0&&low==0&&high==1;
-        }
+        bool onOverview()const{return page==Page::Overview||Index::inList(Index::QuickKeys,key);}
         std::string format(float v)const{
             if(isSkyStyle())return NorthlightQuality::celestialStyleName(v!=0);
             return integer?std::to_string(int(v)):std::to_string(v);
@@ -36,7 +35,45 @@ struct SettingsOverlay : Index::PanelUI {
     std::vector<std::pair<int,std::size_t>> hits;
     bool reveal=false;
     using Images=std::array<NorthlightSettings::FileImage,NorthlightSettings::FileCount>;
+    std::filesystem::path directory;
     NorthlightSettings::Store store;
+    bool showIntroduction=true,canSkipIntroduction=false;
+    bool welcomeDrawn=false;
+    std::optional<NorthlightQuality::Settings> previewQuality;
+    std::string shortcut="Home";
+    bool shortcutLoaded=false;
+    // ReShade exposes the binding as four NUL-separated numeric strings.
+    static std::string overlayShortcut(const char* data,std::size_t length){
+        unsigned keys[4]{};
+        for(auto& k:keys){
+            if(!length)break;
+            while(length&&*data){
+                if(*data<'0'||*data>'9')return {};
+                k=k*10+unsigned(*data-'0');
+                if(k>255)return {};
+                ++data;--length;
+            }
+            if(length){++data;--length;}
+        }
+        const unsigned vk=keys[0];
+        if(!vk)return {};
+        std::string key;
+        if(vk>=112&&vk<=135)key="F"+std::to_string(vk-111);
+        else if((vk>=48&&vk<=57)||(vk>=65&&vk<=90))key=char(vk);
+        else switch(vk){
+            case 9:key="Tab";break;
+            case 19:key="Pause";break;
+            case 32:key="Space";break;
+            case 33:key="Page Up";break;
+            case 34:key="Page Down";break;
+            case 35:key="End";break;
+            case 36:key="Home";break;
+            case 45:key="Insert";break;
+            case 46:key="Delete";break;
+            default:return "ReShade key (VK "+std::to_string(vk)+")";
+        }
+        return std::string(keys[1]?"Ctrl+":"")+(keys[2]?"Shift+":"")+(keys[3]?"Alt+":"")+key;
+    }
     Images saved;
     NorthlightQuality::Settings quality;
     std::map<std::pair<unsigned,std::string>,std::string> edits;
@@ -45,7 +82,8 @@ struct SettingsOverlay : Index::PanelUI {
     bool loaded=false,reload=false;
 
     explicit SettingsOverlay(const std::filesystem::path &root):
-        store(root,200,NorthlightSettings::WaterSettings::Embedded) {
+        directory(root),store(root,200,NorthlightSettings::WaterSettings::Embedded),
+        showIntroduction(!NorthlightSettings::Introduction::seen(root)) {
         navigation.pins={"GIStrength","ShadowStrength","AOStrength"};
     }
 
@@ -53,8 +91,10 @@ struct SettingsOverlay : Index::PanelUI {
     static constexpr const char *sections[]={"Quality","Renderer","Water"};
     void read() {
         auto next=store.read();
-        for (unsigned i=0;i<3;++i) {
-            const NorthlightSettings::Document doc(next[files[i]].raw);
+        std::array<NorthlightSettings::Document,std::size(files)> docs;
+        for (unsigned i=0;i<docs.size();++i) {
+            docs[i]=NorthlightSettings::Document(next[files[i]].raw);
+            const auto& doc=docs[i];
             values[i]=doc.values()[NorthlightSettings::lower(sections[i])];
             if (i==0) {
                 std::istringstream input(doc.text());
@@ -62,6 +102,7 @@ struct SettingsOverlay : Index::PanelUI {
                 quality=NorthlightQuality::load(&input,nullptr,warnings);
             }
         }
+        canSkipIntroduction=NorthlightSettings::Introduction::hasPreviousSettings(docs[0],docs[1]);
         saved=std::move(next); edits.clear(); describe(); loaded=true;
     }
     void save() {
@@ -120,19 +161,18 @@ struct SettingsOverlay : Index::PanelUI {
             controls.push_back({Page::Renderer,1,k.name,label,initial,k.low,k.high,k.step==1});
         }
         for(auto& list:controlGroups)list.clear();
-        for(auto& view:pageGroups)view.canFold=view.hasAdvanced=false;
+        for(auto& view:pageGroups){view.canFold=false;view.destinations.clear();}
         std::array<unsigned,std::size(Index::Pages)> counts{};
-        Index::Mask visible=0;
+        Index::Mask visible=0,basic=0;
         for(auto& c:controls){
             visible|=Index::bit(c.page);
             ++counts[unsigned(c.page)];
             c.group=Index::groupFor(c.page,c.key);
+            c.advanced=!Index::basicField(c.page,c.key);
+            if(!c.advanced)basic|=Index::bit(c.page);
             if(c.group){
-                auto& view=pageGroups[unsigned(c.page)];
                 auto& list=controlGroups[unsigned(c.page)];
                 if(std::find(list.begin(),list.end(),c.group)==list.end())list.push_back(c.group);
-                c.advanced=Index::inList(c.group->advanced,c.key);
-                view.hasAdvanced|=c.advanced;
             }
             if(c.file==2){
                 float v;
@@ -144,7 +184,7 @@ struct SettingsOverlay : Index::PanelUI {
             const auto i=unsigned(item.page);
             pageGroups[i].canFold=counts[i]>5&&controlGroups[i].size()>1;
         }
-        navigation.filter(visible);
+        navigation.filter(visible,basic);
     }
     void row(const Control& c){
         const auto key=std::make_pair(c.file,std::string(c.key));
@@ -182,38 +222,55 @@ struct SettingsOverlay : Index::PanelUI {
             else edits[key]=c.format(v);
             status.clear();
         }
-        ImGui::TableSetColumnIndex(2);Index::pinButton(navigation,c.key);
+        ImGui::TableSetColumnIndex(2);if(c.page!=Page::Overview)Index::pinButton(navigation,c.key);
         ImGui::PopID();
     }
+    bool visibleControl(const Control& c)const{
+        return navigation.has(c.page)&&(!c.advanced||navigation.advanced);
+    }
     void page(){
-        if(navigation.page==Page::Pinned&&navigation.pins.empty()){
-            ImGui::TextWrapped("Use the pin beside a setting to keep it here for this session.");return;
-        }
         const auto page=navigation.page;
         const auto& list=controlGroups[unsigned(page)];
         if(groups().canFold){
             for(const auto* group:list){
+                if(std::none_of(controls.begin(),controls.end(),[&](const auto& c){return c.group==group&&visibleControl(c);}))continue;
                 ImGui::PushID(group->id);
                 const bool target=reveal&&Index::groupFor(page,highlight)==group;
                 if(groups().heading(group->title,target)&&Index::beginRows("controls")){
-                    for(const auto& c:controls)if(c.group==group&&(!c.advanced||groups().advanced))row(c);
+                    for(const auto& c:controls)if(c.group==group&&visibleControl(c))row(c);
                     ImGui::EndTable();
                 }
                 ImGui::PopID();
             }
         }
-        // Overview, pins and short pages need no intermediate headings.
-        if(!Index::beginRows("controls"))return;
-        if(page==Page::Overview)for(const auto& c:controls)if(c.isSkyStyle())row(c);
-        for(const auto& c:controls){
-            if(page==Page::Pinned){if(navigation.pinned(c.key))row(c);}
-            else if(page==Page::Overview){
-                if(c.file==0&&c.onOverview()&&!c.isSkyStyle())row(c);
-                if(c.file==0&&std::strcmp(c.key,"Effects")==0)
-                    for(const auto& water:controls)if(water.file==2&&water.onOverview())row(water);
+        if(page==Page::Overview){
+            ImGui::BeginDisabled(!edits.empty());
+            const std::string label=std::string("Quality preset: ")+NorthlightQuality::name(quality.preset)+"...";
+            if(ImGui::Button(label.c_str())){
+                introduction={};showIntroduction=true;shortcutLoaded=false;status.clear();
             }
-            else if(c.page==page&&(!groups().canFold||!c.group)&&(!c.advanced||groups().advanced))row(c);
+            ImGui::EndDisabled();
+            if(!edits.empty())Index::hint("Save or revert your edits before changing the quality preset.");
+            if(Index::beginRows("controls")){
+                for(const auto& c:controls)if(c.page==Page::Overview&&visibleControl(c))row(c);
+                ImGui::EndTable();
+            }
+            ImGui::TextColored(Index::Ice,"Quick toggles");
+            if(Index::beginRows("quick")){
+                for(const auto& c:controls)if(c.page!=Page::Overview&&c.onOverview()&&visibleControl(c)&&!navigation.pinned(c.key))row(c);
+                ImGui::EndTable();
+            }
+            ImGui::TextColored(Index::Ice,"Pinned settings");
+            bool any=false;
+            if(Index::beginRows("pinned-settings")){
+                for(const auto& c:controls)if(c.page!=Page::Overview&&visibleControl(c)&&navigation.pinned(c.key)){row(c);any=true;}
+                ImGui::EndTable();
+            }
+            if(!any)ImGui::TextWrapped("Use the pin beside a setting to keep it here for this session.");
+            return;
         }
+        if(!Index::beginRows("controls"))return;
+        for(const auto& c:controls)if(c.page==page&&visibleControl(c)&&(!groups().canFold||!c.group))row(c);
         ImGui::EndTable();
     }
     void results(){
@@ -223,6 +280,7 @@ struct SettingsOverlay : Index::PanelUI {
             const auto tokens=Index::words(query.c_str());
             for(std::size_t i=0;i<controls.size();++i){
                 const auto& c=controls[i];
+                if(!visibleControl(c))continue;
                 const auto& item=Index::info(c.page);
                 const auto terms=Index::searchWords(std::string(c.label)+" "+c.key+" "+(c.group?c.group->title:"")+" "+item.group+" "+item.title+" "+item.aliases+(c.isSkyStyle()?" Default Forever":""));
                 const int score=Index::matchScore(tokens,query,terms,Index::searchWords(c.key),Index::searchWords(c.label));
@@ -237,39 +295,99 @@ struct SettingsOverlay : Index::PanelUI {
             const auto& c=controls[hits[i].second];
             const std::string name=std::string(Index::info(c.page).title)+" / "+c.label+"##"+c.key;
             if(ImGui::Selectable(name.c_str(),i==selected)||(searchEnter&&i==selected)){
-                navigation.visit(c.page);if(c.advanced)groups().advanced=true;highlight=c.key;reveal=true;searchText[0]=0;return;
+                navigation.visit(c.page);highlight=c.key;reveal=true;searchText[0]=0;return;
             }
             if(i==selected&&(searchDown||searchUp))ImGui::SetScrollHereY(.5f);
         }
+    }
+    void cancelWelcomePreview(bool leaveSetup=true){
+        if(previewQuality){previewQuality.reset();reload=true;}
+        if(leaveSetup)introduction.cancel();
+    }
+    void endFrame(){
+        // ReShade stops calling draw when the tab is hidden. Restore the
+        // saved configuration at the same boundary used for normal changes.
+        if(!welcomeDrawn&&showIntroduction)cancelWelcomePreview();
+        welcomeDrawn=false;
+    }
+    void welcome(){
+        welcomeDrawn=true;
+        using Action=Index::IntroductionUI::Action;
+        const bool hasSky=std::any_of(controls.begin(),controls.end(),[](const auto& c){return c.isSkyStyle();});
+        const Index::IntroductionUI::Options initial{NorthlightQuality::name(quality.preset),
+            hasSky?NorthlightQuality::celestialStyleName(quality.celestialStyle):nullptr,
+            canSkipIntroduction,quality.effects&&quality.celestialEffects};
+        const auto action=introduction.choose(initial,false,status.c_str());
+        if(action==Action::None)return;
+        status.clear();
+        const auto selected=introduction.changes(initial,action);
+        if(selected.empty()){
+            cancelWelcomePreview(action!=Action::Preview);
+            if(action==Action::Preview)return;
+        }else{
+            NorthlightSettings::Document qualityFile(saved[0].raw);
+            const auto set=[&](const char* key,const char* choice){
+                if(!choice)return;
+                const std::string value=choice;
+                qualityFile.set("Quality",key,&value);
+            };
+            set("Preset",selected.preset);
+            set("CelestialStyle",selected.sky);
+            if(action==Action::Preview){
+                std::istringstream input(qualityFile.text());
+                std::vector<std::string> warnings;
+                previewQuality=NorthlightQuality::load(&input,nullptr,warnings);
+                reload=true;
+                return;
+            }
+            auto after=saved;
+            after[0]={true,qualityFile.bytes()};
+            store.commit(saved,after);
+            // The preview already uses the selected settings. A pending
+            // reload, if any, can now consume the saved file directly.
+            previewQuality.reset();
+            read();
+        }
+        showIntroduction=false;introduction.finish();
+        status=NorthlightSettings::Introduction::remember(directory)?"":"Could not remember setup. It may appear next time.";
     }
     void draw(){
         try{
             if(!loaded)read();
             Index::Theme theme(ImGui::GetFontSize()/16.f);
+            if(introduction.showingShortcut()){introduction.shortcutNotice(shortcut.c_str(),true);return;}
+            if(showIntroduction){welcome();return;}
             const auto previous=navigation.page;
-            toolbar(navigation);
+            if(toolbar(navigation)){lastQuery.clear();hits.clear();highlight.clear();reveal=false;}
             const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()*2;
             if(searchText[0]){
                 if(ImGui::BeginChild("search-results",{0,-footer}))results();
                 ImGui::EndChild();
             }else{
                 Index::Mask changed=0;
-                for(const auto& c:controls)if(edits.count({c.file,c.key})){
+                std::size_t visiblePins=0;
+                for(const auto& c:controls){
+                    const bool pinned=navigation.pinned(c.key)&&visibleControl(c);
+                    if(pinned)++visiblePins;
+                    if(!edits.count({c.file,c.key}))continue;
                     changed|=Index::bit(c.page);
                     if(c.onOverview())changed|=Index::bit(Page::Overview);
-                    if(navigation.pinned(c.key))changed|=Index::bit(Page::Pinned);
+                    if(pinned)changed|=Index::bit(Page::Overview);
                 }
                 const auto restart=edits.count({1,"ExperimentalHDR"})?Index::bit(Page::Renderer):0;
-                Index::body(*this,footer,changed,restart,[](Index::Page){},[&]{
+                Index::body(*this,footer,changed,restart,visiblePins,[](Index::Page){},[&]{
                     if(previous!=navigation.page)highlight.clear();
                     page();
                 });
             }
             ImGui::Separator();
-            Index::review(edits.size(),[&]{
+            const auto hidden=std::count_if(controls.begin(),controls.end(),[&](const auto& c){
+                return !visibleControl(c)&&edits.count({c.file,c.key});
+            });
+            Index::review(edits.size(),hidden,[&]{
                 for(const auto& c:controls){
                     const auto edit=edits.find({c.file,c.key});
-                    if(edit==edits.end())continue;
+                    if(edit==edits.end()||!visibleControl(c))continue;
                     const auto before=c.format(c.initial);
                     if(Index::undoRow(c.key,c.label,Index::info(c.page).title,before,edit->second))edits.erase(edit);
                 }
@@ -278,10 +396,13 @@ struct SettingsOverlay : Index::PanelUI {
             if(ImGui::Button("Revert")){read();status.clear();}
             Index::hint("Reload saved settings and discard unsaved changes.");
             ImGui::SameLine();
-            const bool apply=Index::saveButton("Save and apply",!edits.empty());
+            const bool apply=Index::saveButton("Save and apply",!edits.empty(),hidden);
             if(apply)save();
             if(!edits.empty())ImGui::TextColored(Index::Amber,"%zu unsaved change%s",edits.size(),edits.size()==1?"":"s");
-        }catch(const std::exception& error){status=error.what();}
+        }catch(const std::exception& error){
+            if(showIntroduction)cancelWelcomePreview();
+            status=error.what();
+        }
         if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
     }
 };

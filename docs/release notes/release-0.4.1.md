@@ -1,4 +1,4 @@
-# Faster crowded scenes and safer 4K captures on the original Windows client
+# Guided setup, sharper shadows and faster crowded scenes
 
 **Northlight 0.4.1 + Tideglass 0.2.0** · December 21 update
 
@@ -8,7 +8,17 @@
 
 ### What changed on December 21
 
-The original 32-bit Windows client can prepare more particle work in parallel, reuse model materials and reduce geometry copies with packaged DXVK. Choose **Renderer & HDR > Renderer > Client engine optimizations > Accelerated**, save and restart WoW. **Standard** remains the default. Choose **Off** to disable engine patches. [Settings and fallback behavior](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
+**First launch.** Open settings with **Ctrl+Shift+F11** on D3D9 or Vulkan, or select **Northlight** in ReShade on D3D11.
+
+1. Try **Performance**, **Balanced** and **Quality** in the scene. **Continue** takes you to the next step. If you have custom settings, **Skip** keeps them and opens the shortcut screen.
+2. Compare **Default** and **Forever** sky and lighting. **Back** lets you try another preset without losing your style. **Save and continue** saves both choices together. Closing setup before saving discards the preview.
+3. The last screen shows your current keyboard shortcut. All three screens stay centred on the same spot.
+
+**Settings.** Use **Overview** for quick changes and pinned controls. **Advanced** reveals extra controls across the menu, including **Performance** and **Diagnostics** where supported.
+
+**Lighting and Vulkan.** This update sharpens character contact shadows and restores canopy lighting and crown backlighting in Forever. The Vulkan layer corrects torch glow and fog on cobwebs, supports another x64 client build and reports stable per-effect GPU timings with maximum values.
+
+The original 32-bit Windows client can prepare more particle work in parallel, reuse model materials and reduce geometry copies with packaged DXVK. Choose **Overview > Game engine > Client engine optimizations > Accelerated**, save and restart WoW. **Standard** remains the default. Choose **Off** to disable engine patches. [Settings and fallback behavior](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
 
 In two one-minute Dalaran runs with 512 NPCs, the December 20 release averaged **20.20 FPS** and the pre-integration candidate averaged **23.16 FPS**. Both used Accelerated, DXVK 3.2 and 4K Quality with all 18 effects enabled. The automatic normal cache differed between runs. [Test conditions and limitations](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#crowds-and-capture-stability-2026-12-21)
 
@@ -18,7 +28,7 @@ Stock Vulkan improves fog on water and translucent effects, moves probe packing 
 
 ### What changed on December 20
 
-The original 32-bit Windows client starts in **standard** mode. To try the faster model and particle paths on build 12340, open **Renderer & HDR > Renderer > Client engine optimizations**, choose **accelerated**, save and restart WoW. You can select **off** to disable engine changes. [How the three modes work](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
+The original 32-bit Windows client starts in **standard** mode. To try the faster model and particle paths on build 12340, open **Overview > Game engine > Client engine optimizations**, choose **accelerated**, save and restart WoW. You can select **off** to disable engine changes. [How the three modes work](https://github.com/aphelion105/northlight/blob/main/docs/development.md#windows-x86-client-engine-modes)
 
 [PR #114](https://github.com/aphelion105/northlight/pull/114) reduces repeated work on models, particles and shader constants. The renderers share [CPU helpers](https://github.com/aphelion105/northlight/blob/main/docs/cpu-simd.md) and checks for which lamps cast shadows. D3D9 and the Vulkan layer check available memory before large captures. The [stress route](https://github.com/aphelion105/northlight/blob/main/docs/stress-route.md#stormwind-keep) now includes the empty Stormwind throne room.
 
@@ -105,7 +115,7 @@ Pan across a rainy harbour or ride through falling snow. Running drops, loose cr
 
 ### 3 · Make the view your own
 
-Open **Index** with **Ctrl+Shift+F11** on D3D9 or Vulkan. On D3D11, open **Northlight** in ReShade. Press **Ctrl+K** to find a setting by name or INI key. Pin favourites, switch sky styles in **Overview** and review your edits in **Changes**.
+Open **Index** with **Ctrl+Shift+F11** on D3D9 or Vulkan. On D3D11, open **Northlight** in ReShade. Press **Ctrl+K** to find a setting by name or INI key. Pin favourites, switch sky styles in **Sky & weather** and review your edits in **Changes**.
 
 In the standalone panel, hold **Compare** to see your saved look. Release it to return to the preview. On D3D11, use **Save and apply**. [Explore the controls](https://github.com/aphelion105/northlight/blob/main/renderer/docs/settings-menu.md)
 
@@ -151,6 +161,6 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 [Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source, including the rendering changes through [`fe700570`](https://github.com/aphelion105/northlight/commit/fe700570e65ccff3b15b57711c5af915a79aa296). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.

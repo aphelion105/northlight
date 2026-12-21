@@ -52,28 +52,17 @@ inline void glyph(Page page,ImVec2 c,float r,ImU32 color){
     auto box=[&](float x,float y,float a,float b){d->AddRect(p(x,y),p(a,b),color,w,0,w);};
     switch(page){
     case Page::Overview:for(float x:{-1.f,.15f})for(float y:{-1.f,.15f})box(x,y,x+.83f,y+.83f);break;
-    case Page::Pinned:
+    case Page::Count: // Pin glyph, outside the navigation list.
         line(-.64f,-.89f,.64f,-.89f);line(-.86f,.36f,.86f,.36f);line(0,.36f,0,1.05f);
         for(float x:{-1.f,1.f}){line(x*.46f,-.89f,x*.46f,-.1f);line(x*.46f,-.1f,x*.86f,.36f);}break;
     case Page::Lighting:
         ring(0,0,.49f);
         for(int i=0;i<8;i++){const float a=i*.785398f,x=std::cos(a),y=std::sin(a);line(.74f*x,.74f*y,x,y);}break;
-    case Page::Shadows:ring(-.26f,-.26f,.71f);ring(.26f,.26f,.71f);break;
-    case Page::ShadowRange:
-        for(float x:{-1.f,1.f})for(float y:{-1.f,1.f}){line(x,y,.4f*x,y);line(x,y,x,.4f*y);}break;
-    case Page::Materials:
-        for(float y:{-.55f,0.f,.55f}){line(-1,y,0,y+.44f);line(0,y+.44f,1,y);}
-        line(-1,-.55f,0,-1);line(0,-1,1,-.55f);break;
-    case Page::Spells:
-        for(float x:{-1.f,1.f})for(float y:{-1.f,1.f})line(.73f*x,0,0,y);
-        line(.75f,-1,.75f,-.48f);line(.5f,-.74f,1,-.74f);break;
     case Page::Atmosphere:
         ring(-.4f,-.3f,.5f);ring(.34f,-.39f,.61f);
         for(float x:{-.6f,0.f,.6f})line(x,.42f,x-.16f,1);break;
-    case Page::Celestial:ring(-.18f,.15f,.78f);ring(.48f,-.52f,.42f);break;
     case Page::Water:
         for(float y:{-.6f,0.f,.6f}){line(-1,y,-.46f,y-.22f);line(-.46f,y-.22f,.46f,y+.22f);line(.46f,y+.22f,1,y);}break;
-    case Page::Regional:ring(0,-.42f,.54f);line(-1,.06f,1,.06f);line(-.7f,.5f,.7f,.5f);line(-1,.94f,1,.94f);break;
     case Page::Grading:ring(0,0,1);for(float x:{-.45f,.45f})ring(x,-.25f,.14f);ring(0,.39f,.14f);break;
     case Page::Renderer:box(-1,-.84f,1,.46f);line(0,.46f,0,1);line(-.55f,1,.55f,1);break;
     case Page::Performance:line(-1,0,-.53f,0);line(-.53f,0,-.22f,-.94f);line(-.22f,-.94f,.22f,.94f);line(.22f,.94f,.53f,0);line(.53f,0,1,0);break;
@@ -88,7 +77,7 @@ inline void pinButton(Navigation& index,const std::string& id){
     if(ImGui::InvisibleButton("##pin",ImVec2(h,h),ImGuiButtonFlags_EnableNav))index.togglePin(id);
     const ImVec2 a=ImGui::GetItemRectMin();
     const auto color=ImGui::GetColorU32(pinned?Ice:Muted);
-    glyph(Page::Pinned,{a.x+h*.5f,a.y+h*.5f},h*.25f,
+    glyph(Page::Count,{a.x+h*.5f,a.y+h*.5f},h*.25f,
         pinned||ImGui::IsItemHovered()?color:ImGui::GetColorU32(ImGuiCol_TextDisabled,.54f));
     hint(pinned?"Remove from Pinned":"Pin for this session");
 }
@@ -189,7 +178,7 @@ inline bool beginRows(const char* id){
     return true;
 }
 
-inline bool saveButton(const char* label,bool enabled){
+inline bool saveButton(const char* label,bool enabled,std::size_t hidden){
     ImGui::BeginDisabled(!enabled);
     if(enabled){
         ImGui::PushStyleColor(ImGuiCol_Button,Ice);
@@ -200,13 +189,27 @@ inline bool saveButton(const char* label,bool enabled){
     const bool clicked=ImGui::Button(label);
     if(enabled)ImGui::PopStyleColor(4);
     ImGui::EndDisabled();
-    return clicked;
+    if(clicked&&hidden)ImGui::OpenPopup("Save hidden changes?");
+    bool apply=clicked&&!hidden;
+    if(ImGui::BeginPopupModal("Save hidden changes?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+        ImGui::PushTextWrapPos(ImGui::GetFontSize()*23);
+        ImGui::TextWrapped("%zu hidden change%s will also be saved. Enable Advanced to review the full draft.",
+            hidden,hidden==1?"":"s");
+        ImGui::PopTextWrapPos();
+        ImGui::BeginDisabled(!enabled);
+        if(ImGui::Button("Save all")){apply=true;ImGui::CloseCurrentPopup();}
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if(ImGui::Button("Cancel")||ImGui::IsKeyPressed(ImGuiKey_Escape))ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    return apply;
 }
 
 // Changes belong to the host. Undo after iteration so erasing an edit cannot
 // invalidate the container used to populate this popup.
 template<class List>
-inline void review(std::size_t count,List list){
+inline void review(std::size_t count,std::size_t hidden,List list){
     ImGui::BeginDisabled(!count);
     if(ImGui::Button("Changes"))ImGui::OpenPopup("##changes");
     ImGui::EndDisabled();
@@ -217,6 +220,7 @@ inline void review(std::size_t count,List list){
     if(ImGui::BeginPopup("##changes")){
         if(!count)ImGui::CloseCurrentPopup();
         ImGui::TextColored(Ice,"%zu unsaved change%s",count,count==1?"":"s");
+        if(hidden)ImGui::TextDisabled("%zu hidden. Enable Advanced to review.",hidden);
         list();
         ImGui::EndPopup();
     }
@@ -234,7 +238,7 @@ inline bool undoRow(const char* id,const char* name,const std::string& context,c
     return undo;
 }
 
-inline void directory(Navigation& index,Mask edits,Mask restarts){
+inline void directory(Navigation& index,Mask edits,Mask restarts,std::size_t visiblePins){
     const float font=ImGui::GetFontSize();
     const float room=ImGui::GetContentRegionAvail().y;
     const float h=std::clamp((room-5.7f*font)/float(std::size(Pages)),font*1.54f,font*2.12f);
@@ -263,8 +267,9 @@ inline void directory(Navigation& index,Mask edits,Mask restarts){
         const float top=y-font*.5f;
         if(edits&bit(item.page)){draw->AddCircleFilled({right,y},font*.19f,ImGui::GetColorU32(Amber));right-=font*.72f;}
         if(restarts&bit(item.page)){right-=font*.7f;draw->AddText({right,top},ImGui::GetColorU32(Amber),"R");}
-        if(item.page==Page::Pinned){
-            const auto count=std::to_string(index.pins.size());right-=ImGui::CalcTextSize(count.c_str()).x;
+        if(item.page==Page::Overview&&visiblePins){
+            right-=font*.4f;
+            const auto count=std::to_string(visiblePins);right-=ImGui::CalcTextSize(count.c_str()).x;
             draw->AddText({right,top},ImGui::GetColorU32(Muted),count.c_str());
         }
         draw->PushClipRect(a,{right,a.y+h},true);
@@ -275,58 +280,310 @@ inline void directory(Navigation& index,Mask edits,Mask restarts){
     ImGui::PopStyleVar();
 }
 
-// One level of groups per page. A page remembers its own detail level and
-// ImGui stores each group's expansion in the page child window.
+// Fold state belongs to a page. Detail level belongs to the entire panel.
 struct Groups {
-    bool advanced=false,hasAdvanced=false,canFold=false;
+    bool canFold=false;
     bool anyClosed=false,expand=false,collapse=false;
 
-    void header(float titleWidth){
+    // Only headings actually drawn on this host may appear in the jump list.
+    // These are static catalog labels. Discard them on layout changes.
+    bool lastAdvanced=false;
+    std::vector<const char*> destinations;
+    const char* jump=nullptr;
+    void header(float titleWidth,bool advanced){
+        if(lastAdvanced!=advanced){destinations.clear();lastAdvanced=advanced;}
+        jump=nullptr;
         expand=collapse=false;
         const auto& style=ImGui::GetStyle();
-        const float gap=style.ItemSpacing.x;
-        const float checkboxWidth=ImGui::GetFrameHeight()+style.ItemInnerSpacing.x;
-        const float detailWidth=hasAdvanced?checkboxWidth+ImGui::CalcTextSize("Advanced").x:0;
         const auto* label=anyClosed?"Expand all":"Collapse all";
-        const float buttonWidth=ImGui::CalcTextSize(label).x+2*style.FramePadding.x;
+        const float width=ImGui::CalcTextSize(label).x+2*style.FramePadding.x;
         const float avail=ImGui::GetContentRegionAvail().x;
-        const bool both=canFold&&avail>titleWidth+detailWidth+buttonWidth+3*gap;
-        const float width=detailWidth+(both?buttonWidth+(hasAdvanced?gap:0):0);
-        if(width>0){
-            if(avail>titleWidth+width+gap){
-                const float start=ImGui::GetCursorPosX()+avail-width;
-                ImGui::SameLine();ImGui::SetCursorPosX(start);
+        const float gap=style.ItemSpacing.x,jumpWidth=ImGui::GetFontSize()*7;
+        if(canFold&&destinations.size()>2&&avail>titleWidth+width+jumpWidth+2*gap){
+            const float x=ImGui::GetCursorPosX()+avail-width-gap-jumpWidth;
+            ImGui::SameLine();ImGui::SetCursorPosX(x);ImGui::SetNextItemWidth(jumpWidth);
+            if(ImGui::BeginCombo("##jump","Jump to")){
+                for(const char* item:destinations)if(ImGui::Selectable(item))jump=item;
+                ImGui::EndCombo();
             }
-            if(both){
-                if(ImGui::Button(label)){expand=anyClosed;collapse=!anyClosed;}
-                if(hasAdvanced)ImGui::SameLine();
-            }
-            if(hasAdvanced){
-                ImGui::Checkbox("Advanced",&advanced);
-                hint("Show extra controls in each group on this page.");
-            }
+        }
+        destinations.clear();
+        if(canFold&&avail>titleWidth+width+style.ItemSpacing.x){
+            const float start=ImGui::GetCursorPosX()+avail-width;
+            ImGui::SameLine();ImGui::SetCursorPosX(start);
+            if(ImGui::Button(label)){expand=anyClosed;collapse=!anyClosed;}
         }
         anyClosed=false;
     }
+    void destination(const char* title){
+        destinations.push_back(title);
+        if(jump==title)ImGui::SetScrollHereY(0);
+    }
     bool heading(const char* title,bool reveal){
-        if(reveal||expand||collapse)ImGui::SetNextItemOpen(reveal||expand);
+        if(reveal||expand||collapse||jump==title)ImGui::SetNextItemOpen(reveal||expand||jump==title);
         ImGui::AlignTextToFramePadding();
         ImGui::PushStyleColor(ImGuiCol_Text,Ice);
         const bool open=ImGui::TreeNodeEx("##group",ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_NoTreePushOnOpen,"%s",title);
         ImGui::PopStyleColor();
+        destination(title);
         anyClosed|=!open;
         return open;
     }
 };
 
+// All hosts share selection and navigation. The renderer previews changes
+// in memory until the player accepts the selection or leaves setup.
+struct IntroductionUI {
+    enum class Step { Quality, Sky, Shortcut };
+    enum class Action { None, Preview, Save, Skip };
+    struct Choice { const char* key; const char* text; };
+    static constexpr Choice presets[]={
+        {"Performance","Smoother play with\nsimpler shadows and fog."},
+        {"Balanced","Detailed shadows and fog\nwith simpler surfaces."},
+        {"Quality","Shadows farther away\nand richer surface detail."}
+    };
+    static constexpr Choice styles[]={
+        {"Default","Original sky colors and lighting\nwith the game's sun and moon paths."},
+        {"Forever","Regional sky and daylight colors\nwith custom sun and moon paths."}
+    };
+    struct Options {
+        const char* preset;
+        const char* sky; // null when this host does not expose Sky style
+        bool canSkip;
+        bool skyEnabled;
+    };
+    struct Selection {
+        const char* preset=nullptr;
+        const char* sky=nullptr;
+        bool empty()const{return !preset&&!sky;}
+    };
+    Selection selection; // only string literals, never pointers into a host snapshot
+    Step step=Step::Quality;
+    bool hasSkyStep=true;
+    bool showingShortcut()const{return step==Step::Shortcut;}
+    void finish(){selection={};step=Step::Shortcut;}
+    void cancel(){selection={};if(!showingShortcut())step=Step::Quality;}
+    bool restartAfterSave=false;
+    ImFont* headingFont=nullptr; // optional, owned by the host font atlas
+
+    // Each preview replaces the previous one, so send all choices together.
+    // On upgrades keep untouched overrides (including numeric style values) intact.
+    Selection changes(const Options& saved,Action action)const{
+        if(action==Action::Skip||action==Action::None)return {};
+        const bool firstSave=action==Action::Save&&!saved.canSkip;
+        auto value=[&](const char* chosen,const char* original)->const char*{
+            if(!original)return nullptr;
+            if(chosen&&std::strcmp(chosen,original)!=0)return chosen;
+            return firstSave?original:nullptr;
+        };
+        return {value(selection.preset,saved.preset),value(selection.sky,saved.sky)};
+    }
+    static void center(float width){
+        const float gap=ImGui::GetContentRegionAvail().x-width;
+        if(gap>0)ImGui::SetCursorPosX(ImGui::GetCursorPosX()+gap*.5f);
+    }
+    static void centeredText(const char* line,const ImVec4& colour){
+        center(ImGui::CalcTextSize(line).x);
+        ImGui::PushStyleColor(ImGuiCol_Text,colour);
+        ImGui::TextWrapped("%s",line);
+        ImGui::PopStyleColor();
+    }
+    static void gap(float em){ImGui::Dummy({0,ImGui::GetFontSize()*em});}
+    void progress()const{
+        const int count=hasSkyStep?3:2;
+        const int active=showingShortcut()?count-1:step==Step::Sky?1:0;
+        const float em=ImGui::GetFontSize(),bar=1.8f*em,space=.3f*em;
+        const float width=count*bar+(count-1)*space;
+        center(width);
+        auto pos=ImGui::GetCursorScreenPos();
+        ImGui::Dummy({width,.2f*em});
+        for(int i=0;i<count;++i){
+            ImGui::GetWindowDrawList()->AddRectFilled(pos,{pos.x+bar,pos.y+.2f*em},
+                ImGui::GetColorU32(i<=active?Ice:Line),em*.1f);
+            pos.x+=bar+space;
+        }
+    }
+    void title(const char* label)const{
+        progress();
+        if(headingFont)ImGui::PushFont(headingFont);
+        centeredText(label,Text);
+        if(headingFont)ImGui::PopFont();
+    }
+    template<std::size_t N>
+    static bool cards(const Choice (&choices)[N],const char* saved,const char*& picked){
+        const float em=ImGui::GetFontSize();
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float spacing=ImGui::GetStyle().ItemSpacing.x;
+        float labelWidth=0;
+        for(const auto& item:choices)
+            labelWidth=std::max(labelWidth,ImGui::CalcTextSize(item.text).x);
+        const bool stacked=width<N*(labelWidth+1.6f*em)+(N-1)*spacing;
+        const float buttonWidth=stacked?width:std::floor((width-(N-1)*spacing)/N);
+        bool changed=false;
+        const float wrap=std::max(1.f,buttonWidth-1.6f*em);
+        float descriptionHeight=0;
+        for(const auto& item:choices)
+            descriptionHeight=std::max(descriptionHeight,ImGui::CalcTextSize(item.text,nullptr,false,wrap).y);
+        const float height=descriptionHeight+(stacked?2.6f:3.7f)*em;
+        const char* highlight=picked?picked:saved;
+        for(unsigned i=0;i<N;++i){
+            const auto& item=choices[i];
+            const bool selected=!std::strcmp(highlight,item.key);
+            if(i&&!stacked)ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button,selected?Selected:Tray);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.19f,.36f,.42f,1));
+            const float top=(height-descriptionHeight-1.5f*em)*.5f;
+            ImGui::PushStyleColor(ImGuiCol_Text,selected?Ice:Text);
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign,{.5f,std::max(0.f,top-ImGui::GetStyle().FramePadding.y)/
+                std::max(1.f,height-em-2*ImGui::GetStyle().FramePadding.y)});
+            const bool clicked=ImGui::Button(item.key,{buttonWidth,height});
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(3);
+            if(clicked&&!selected){
+                picked=item.key;
+                changed=true;
+            }
+            const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+            auto* draw=ImGui::GetWindowDrawList();
+            const auto accent=ImGui::GetColorU32(Ice);
+            if(selected)draw->AddRect(a,b,accent,ImGui::GetStyle().FrameRounding,0,1.5f);
+            // The ring makes the alternatives read as a single choice.
+            if(buttonWidth>ImGui::CalcTextSize(item.key).x+3.8f*em){
+                const ImVec2 mark{a.x+1.06f*em,a.y+top+.5f*em};
+                draw->AddCircle(mark,.41f*em,selected?accent:ImGui::GetColorU32(Muted),20,1.35f);
+                if(selected)draw->AddCircleFilled(mark,.22f*em,accent,16);
+            }
+            float y=a.y+top+1.5f*em;
+            for(const char* line=item.text;line;){
+                const char* end=std::strchr(line,'\n');
+                const auto size=ImGui::CalcTextSize(line,end,false,wrap);
+                draw->AddText(ImGui::GetFont(),em,{a.x+(buttonWidth-size.x)*.5f,y},
+                              ImGui::GetColorU32(selected?Text:Muted),line,end,wrap);
+                y+=size.y;
+                line=end?end+1:nullptr;
+            }
+        }
+        return changed;
+    }
+    Action choose(const Options& saved,bool busy,const char* error){
+        hasSkyStep=saved.sky!=nullptr;
+        if(!hasSkyStep&&step==Step::Sky)step=Step::Quality;
+        const bool sky=step==Step::Sky;
+        const bool next=!sky&&hasSkyStep;
+        const bool skip=!sky&&saved.canSkip;
+        const float em=ImGui::GetFontSize();
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float spacing=ImGui::GetStyle().ItemSpacing.x;
+        title(sky?"Sky & lighting":"Welcome to Northlight");
+        if(!sky)centeredText("Select a quality preset to preview it in the scene.",Muted);
+        else if(saved.skyEnabled)centeredText("Select a style to preview how daylight changes the scene.",Muted);
+        else centeredText("Sky effects are off. Your style will apply when enabled.",Amber);
+        gap(.48f);
+        ImGui::BeginDisabled(busy);
+        const bool changed=sky?cards(styles,saved.sky,selection.sky):cards(presets,saved.preset,selection.preset);
+        ImGui::EndDisabled();
+        Action action=changed?Action::Preview:Action::None;
+        gap(.28f);
+        if(error&&*error)centeredText(error,Amber);
+        else{
+            const char* preset=selection.preset?selection.preset:saved.preset;
+            char summary[112];
+            if(busy)std::snprintf(summary,sizeof summary,"Saving settings...");
+            else if(next)std::snprintf(summary,sizeof summary,"Next, choose a sky and lighting style.");
+            else if(sky)std::snprintf(summary,sizeof summary,"Save %s with the %s style.",preset,selection.sky?selection.sky:saved.sky);
+            else std::snprintf(summary,sizeof summary,"Continue saves %s.",preset);
+            centeredText(summary,Muted);
+        }
+        gap(.1f);
+        const bool pair=sky||skip;
+        const float button=std::max(1.f,std::min((sky?9.f:8.f)*em,pair?(width-spacing)*.5f:width));
+        center(pair?button*2+spacing:button);
+        ImGui::BeginDisabled(busy);
+        if(sky){
+            if(ImGui::Button("Back",{button,em*2.15f}))step=Step::Quality;
+            ImGui::SameLine();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Button,Ice);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Text);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,Muted);
+        ImGui::PushStyleColor(ImGuiCol_Text,Ink);
+        if(ImGui::Button(busy?"Saving...":sky?"Save and continue":"Continue",{button,em*2.15f})){
+            if(next)step=Step::Sky;
+            else action=Action::Save;
+        }
+        ImGui::PopStyleColor(4);
+        if(skip){
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
+            ImGui::PushStyleColor(ImGuiCol_Text,Muted);
+            if(ImGui::Button("Skip",{button,em*2.15f}))action=Action::Skip;
+            ImGui::PopStyleColor(2);
+            hint("Keep your original settings.");
+        }
+        ImGui::EndDisabled();
+        return action;
+    }
+    static void shortcutKeys(const char* key){
+        if(!key||!*key)return;
+        // Parse the host's actual binding. Do not assume a particular function
+        // key, modifier order or keyboard layout.
+        struct Key {const char* start;const char* end;float width;};
+        Key keys[4]{};
+        unsigned count=0;
+        const float em=ImGui::GetFontSize();
+        const float join=ImGui::CalcTextSize("+").x+em;
+        float width=0;
+        for(const char* p=key;p;){
+            const auto* stop=std::strchr(p,'+');
+            if(count==std::size(keys)||p==stop||!*p){centeredText(key,Ice);return;}
+            const float size=ImGui::CalcTextSize(p,stop).x+1.5f*em;
+            width+=size+(count?join:0);
+            keys[count++]={p,stop,size};
+            p=stop?stop+1:nullptr;
+        }
+        if(width>ImGui::GetContentRegionAvail().x){centeredText(key,Ice);return;}
+        center(width);
+        auto pos=ImGui::GetCursorScreenPos();
+        ImGui::Dummy({width,2.1f*em});
+        auto* draw=ImGui::GetWindowDrawList();
+        const float baseline=pos.y+.55f*em;
+        for(unsigned i=0;i<count;++i){
+            if(i){
+                draw->AddText({pos.x+.5f*em,baseline},ImGui::GetColorU32(Muted),"+");
+                pos.x+=join;
+            }
+            const auto& part=keys[i];
+            const ImVec2 end{pos.x+part.width,pos.y+2.1f*em};
+            draw->AddRectFilled(pos,end,ImGui::GetColorU32(Selected),em*.33f);
+            draw->AddText({pos.x+.75f*em,baseline},ImGui::GetColorU32(Ice),part.start,part.end);
+            pos.x=end.x;
+        }
+    }
+    void shortcutNotice(const char* key,bool reshade){
+        title("Open settings anytime");
+        centeredText(reshade?"Use this shortcut, then select Northlight in ReShade.":"Press these keys together in game.",Muted);
+        gap(.2f);
+        shortcutKeys(key);
+        if(restartAfterSave){
+            gap(.15f);
+            centeredText("Restart the game to apply all saved settings.",Amber);
+        }
+        gap(.45f);
+        const float width=std::max(1.f,std::min(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*6));
+        center(width);
+        if(ImGui::Button("OK",{width,ImGui::GetFontSize()*1.95f}))step=Step::Quality;
+    }
+};
+
 struct PanelUI {
+    IntroductionUI introduction;
     Navigation navigation;
     Sliders sliders;
     std::array<Groups,std::size(Pages)> pageGroups{};
     Groups& groups(){return pageGroups[unsigned(navigation.page)];}
     std::array<char,128> searchText{};
     bool searchUp=false,searchDown=false,searchEnter=false;
-    void toolbar(Navigation& index){
+    bool toolbar(Navigation& index){
         auto& io=ImGui::GetIO();
         const bool shortcuts=!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopup);
         const bool focus=shortcuts&&io.KeyCtrl&&!io.KeyAlt&&!io.KeyShift&&ImGui::IsKeyPressed(ImGuiKey_K,false);
@@ -344,7 +601,11 @@ struct PanelUI {
         searchUp=searchDown=false;
         if(focus)ImGui::SetKeyboardFocusHere();
         const float width=ImGui::CalcTextSize("Clear").x+ImGui::GetStyle().FramePadding.x*2;
-        ImGui::SetNextItemWidth(std::max(50.f,ImGui::GetContentRegionAvail().x-width-ImGui::GetStyle().ItemSpacing.x));
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const float toggle=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("Advanced").x;
+        const float room=ImGui::GetContentRegionAvail().x-width-gap;
+        const bool sameLine=room>=toggle+gap+ImGui::GetFontSize()*6;
+        ImGui::SetNextItemWidth(std::max(50.f,room-(sameLine?toggle+gap:0)));
         const auto callback=[](ImGuiInputTextCallbackData* data){
             auto& self=*static_cast<PanelUI*>(data->UserData);
             self.searchUp=data->EventKey==ImGuiKey_UpArrow;self.searchDown=data->EventKey==ImGuiKey_DownArrow;return 0;
@@ -354,12 +615,18 @@ struct PanelUI {
         ImGui::SameLine();ImGui::BeginDisabled(!searchText[0]);
         if(ImGui::Button("Clear"))searchText[0]='\0';
         ImGui::EndDisabled();
+        if(sameLine)ImGui::SameLine();
+        bool advanced=index.advanced;
+        const bool changed=ImGui::Checkbox("Advanced",&advanced);
+        hint("Show detailed controls across all pages for this session. Hiding them keeps your changes.");
+        if(changed)index.setAdvanced(advanced);
+        return changed;
     }
 };
 
 // A separate child ID per page retains scroll and expanded groups across switches.
 template<class Header,class Draw>
-inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,Header header,Draw draw){
+inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,std::size_t visiblePins,Header header,Draw draw){
     auto& index=ui.navigation;
     const float font=ImGui::GetFontSize();
     const bool narrow=ImGui::GetContentRegionAvail().x<font*33;
@@ -371,7 +638,7 @@ inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,Header header
     }else{
         ImGui::PushStyleColor(ImGuiCol_ChildBg,Ink);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(font*.45f,font*.5f));
-        if(ImGui::BeginChild("nav",{font*12.3f,-footer},ImGuiChildFlags_AlwaysUseWindowPadding))directory(index,edits,restarts);
+        if(ImGui::BeginChild("nav",{font*13.4f,-footer},ImGuiChildFlags_AlwaysUseWindowPadding))directory(index,edits,restarts,visiblePins);
         ImGui::EndChild();
         ImGui::PopStyleVar();ImGui::PopStyleColor();
         ImGui::SameLine();
@@ -382,7 +649,7 @@ inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,Header header
         ImGui::GetColorU32(Text),info(index.page).title);
     ImGui::Dummy({0,ImGui::GetFrameHeight()});
     ImGui::PushID(int(index.page));
-    ui.groups().header(1.22f*ImGui::CalcTextSize(info(index.page).title).x);
+    ui.groups().header(1.22f*ImGui::CalcTextSize(info(index.page).title).x,index.advanced);
     ImGui::PopID();
     header(index.page);
     ImGui::Separator();

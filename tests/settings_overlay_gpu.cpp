@@ -7,6 +7,7 @@
 #include "settings_service.h"
 #include "settings_overlay.h"
 #include "settings_index.h"
+#include "diagnostic_capture_request.h"
 #include "shader_warmup_overlay.h"
 #include "memory_profile_snapshot.h"
 #include "performance_monitor.h"
@@ -66,10 +67,25 @@ int main(int argc,char** argv){
     {std::ofstream water(std::string(argv[2])+"/water.ini");water<<"[Water]\nRippleStrength=1.25\n[RegionalSlime]\n990001=0.7\n";}
     // Presence is sufficient for the settings schema; this private host never loads the Tideglass core.
     std::ofstream(std::string(argv[2])+"/water-core.dll").close();
-    auto service=std::make_shared<NorthlightSettings::Service>(argv[2],true,[](NorthlightSettings::Field& field){
+    const auto root=std::filesystem::path(argv[2]);
+    const auto qualityPath=root/"northlight-quality.ini";
+    constexpr bool skipSetup=sizeof(void*)==8;
+    {std::ofstream quality(qualityPath);quality<<"[Quality]\nPreset="<<(skipSetup?"Quality":"Balanced")<<"\nFrameDrawGates=1\nGIStrength=120\n";}
+    const auto path=root/"appearance-presets"/"GPU look.ini";
+    std::filesystem::copy_file(path.parent_path()/"Vibrant.ini",path);
+    auto configured=std::make_shared<NorthlightSettings::Service>(argv[2],true,[](NorthlightSettings::Field& field){
         return field.section!="RegionalSlime"||field.key!="default";
     },
-        NorthlightSettings::WaterSettings::Embedded,true);service->setHdrStatus(true,0,"Private scRGB test target");
+        NorthlightSettings::WaterSettings::Embedded,sizeof(void*)==8);
+    configured->setHdrStatus(true,0,"Private scRGB test target");
+    const auto fresh=root/"first-run";
+    std::filesystem::create_directories(fresh);
+    if(skipSetup){
+        NorthlightSettings::writeImage(fresh/"northlight-quality.ini",NorthlightSettings::factoryQualityDocument().bytes());
+        NorthlightSettings::writeImage(fresh/"northlight-renderer.ini","[Renderer]\nBackend=dxvk\nDxvkEngineNameWorkaround=1\n");
+        assert(NorthlightSettings::migrateHdr(fresh).empty());
+    }
+    auto service=std::make_shared<NorthlightSettings::Service>(fresh);
     assert(service->requestSnapshot());
     for(unsigned attempt=0;attempt<500&&!service->snapshot();++attempt)Sleep(10);
     assert(service->snapshot());
@@ -93,7 +109,176 @@ int main(int argc,char** argv){
         for(auto mode:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION}){D3DMATRIX restored{};ok(real->GetTransform(mode,&restored));assert(!std::memcmp(&transform,&restored,sizeof transform));}
     };
     draw(0);draw(0);
-    auto* parent=ImGui::FindWindowByName("Northlight settings###NorthlightSettings");assert(parent);
+    const auto checkShortcutCenter=[](const ImGuiWindow* picker,const ImGuiWindow* notice){
+        assert(picker&&notice&&notice->Active);
+        assert(std::abs(picker->Pos.x+picker->Size.x*.5f-notice->Pos.x-notice->Size.x*.5f)<=1.f);
+        assert(std::abs(picker->Pos.y+picker->Size.y*.5f-notice->Pos.y-notice->Size.y*.5f)<=1.f);
+    };
+    const auto capturePanel=[&](const char* name){
+        ok(real->GetRenderTargetData(device.target,readback));D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::ofstream image(std::filesystem::path(argv[2])/name,std::ios::binary);
+        const uint32_t header[]={0x31524746,W,H,D3DFMT_A16B16G16R16F,8};image.write(reinterpret_cast<const char*>(header),sizeof header);
+        for(unsigned y=0;y<H;++y)image.write(static_cast<const char*>(lock.pBits)+y*lock.Pitch,W*8);
+        ok(readback->UnlockRect());
+    };
+    auto settleService=[&]{
+        unsigned idleFrames=0;
+        for(unsigned attempt=0;attempt<500&&idleFrames<3;++attempt){
+            draw(0);
+            idleFrames=service->status().state==NorthlightSettings::Status::State::Busy?0:idleFrames+1;
+            Sleep(10);
+        }
+        assert(idleFrames==3);
+    };
+    {
+        settleService();
+        auto* welcome=ImGui::FindWindowByName("##NorthlightWelcome");
+        assert(welcome&&welcome->Active&&!service->snapshot()->canSkipIntroduction);
+        const auto select=[&](const char* name){
+            ImGui::ActivateItemByID(welcome->GetID(name));draw(0);draw(0);settleService();
+        };
+        capturePanel("welcome-fresh.fgr");
+        const auto initial=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
+        select("Forever"); // Hidden on the first step.
+        assert(!service->after(""));
+        select("Continue");
+        assert(welcome->Active&&service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
+        assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
+        capturePanel("welcome-sky.fgr");
+        select("Forever");
+        const auto styleOnly=service->after("");
+        assert(styleOnly&&styleOnly->preview&&styleOnly->runtime->quality.celestialStyle==1);
+        assert(styleOnly->runtime->quality.preset==NorthlightQuality::Preset::Quality);
+        select("Back");
+        select("Balanced");
+        select("Skip"); // A hidden action must not accept keyboard activation either.
+        assert(welcome->Active&&service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
+        const auto preview=service->after("");
+        assert(preview&&preview->preview&&!service->snapshot()->canSkipIntroduction);
+        assert(preview->runtime->quality.preset==NorthlightQuality::Preset::Balanced&&
+               preview->runtime->quality.celestialStyle==1);
+        assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
+        capturePanel("welcome-fresh-balanced.fgr");
+        select("Continue");
+        assert(service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
+        capturePanel("welcome-sky-forever.fgr");
+        select("Default");
+        assert(service->after("")->runtime->quality.celestialStyle==0&&
+               service->after("")->runtime->quality.preset==NorthlightQuality::Preset::Balanced);
+        if(skipSetup)select("Forever");
+        else {select("Back");select("Quality");select("Continue");}
+        assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
+        select("Save and continue");
+        for(unsigned n=0;n<200&&!NorthlightSettings::Introduction::seen(fresh);++n)Sleep(10);
+        assert(!service->needsIntroduction()&&NorthlightSettings::Introduction::seen(fresh));
+        settleService();
+        checkShortcutCenter(welcome,ImGui::FindWindowByName("##NorthlightShortcut"));
+        capturePanel("welcome-fresh-shortcut.fgr");
+        const auto ini=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
+        assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","Preset")==
+               (skipSetup?"Balanced":"Quality"));
+        assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","CelestialStyle")==
+               (skipSetup?"Forever":"Default"));
+        assert(service->after("")->runtime->quality.celestialStyle==unsigned(skipSetup));
+        std::puts("WELCOME_FRESH_GPU_PASS skip=absent preview=1 continue=1 sky=1 back=1 steps=3");
+    }
+    overlay.reset();
+    service=std::move(configured);
+    assert(service->requestSnapshot());
+    for(unsigned attempt=0;attempt<500&&!service->snapshot();++attempt)Sleep(10);
+    assert(service->snapshot()&&service->snapshot()->canSkipIntroduction);
+    overlay=NorthlightOverlay::create(&device,true,nullptr,service,[](const char* text){std::puts(text);});
+    assert(overlay&&!overlay->visible());
+    toggle();draw(0);draw(0);
+    assert(service->needsIntroduction());
+    auto* introduction=ImGui::FindWindowByName("##NorthlightWelcome");
+    assert(introduction&&introduction->Active);
+    const auto original=NorthlightSettings::readImage(qualityPath);
+    toggle();assert(!overlay->visible());toggle();draw(0);draw(0);
+    assert(introduction->Active&&!NorthlightSettings::Introduction::seen(root));
+    assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
+    settleService();
+    assert(introduction->Pos.y>H*.5f&&introduction->Pos.y+introduction->Size.y<=H);
+    assert(introduction->Pos.x>=0&&introduction->Pos.x+introduction->Size.x<=W);
+    const auto initialPosition=introduction->Pos;
+    capturePanel("welcome.fgr");
+    using Preset=NorthlightQuality::Preset;
+    const auto initialPreset=skipSetup?Preset::Quality:Preset::Balanced;
+    const auto checkPreview=[&](Preset expected,bool forever=false){
+        settleService();
+        const auto update=service->after("");
+        assert(update&&update->runtime->quality.preset==expected);
+        assert(std::abs(introduction->Pos.x-initialPosition.x)<1.f&&std::abs(introduction->Pos.y-initialPosition.y)<1.f);
+        assert(update->preview==(expected!=initialPreset||forever));
+        assert(update->runtime->quality.celestialStyle==unsigned(forever));
+        assert(update->runtime->quality.giStrength==120);
+        assert(update->runtime->quality.giRays==NorthlightQuality::preset(initialPreset).giRays);
+        assert(update->runtime->quality.giBounces==NorthlightQuality::preset(expected).giBounces);
+        assert(service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(root));
+        assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
+    };
+    const auto clickWelcome=[&](const char* label){
+        assert(introduction->Active);
+        ImGui::ActivateItemByID(introduction->GetID(label));draw(0);draw(0);
+    };
+    clickWelcome("Performance");checkPreview(Preset::Performance);
+    capturePanel("welcome-performance.fgr");
+    clickWelcome("Continue");checkPreview(Preset::Performance);
+    clickWelcome("Forever");checkPreview(Preset::Performance,true);
+    toggle();assert(overlay->visible());draw(0);toggle();draw(0);draw(0);
+    checkPreview(initialPreset);
+    clickWelcome("Continue");
+    clickWelcome("Forever");checkPreview(initialPreset,true);
+    clickWelcome("Back");
+    clickWelcome("Performance");checkPreview(Preset::Performance,true);
+    clickWelcome("Balanced");checkPreview(Preset::Balanced,true);
+    clickWelcome("Continue");
+    clickWelcome("Default");checkPreview(Preset::Balanced);
+    clickWelcome("Back");
+    clickWelcome("Quality");checkPreview(Preset::Quality);
+    capturePanel("welcome-quality.fgr");
+    if(skipSetup){
+        clickWelcome("Performance");checkPreview(Preset::Performance);
+        clickWelcome("Continue");
+        clickWelcome("Forever");checkPreview(Preset::Performance,true);
+        clickWelcome("Back");
+        clickWelcome("Skip");
+    }else{
+        // Intentionally do not wait for the worker between these selections.
+        clickWelcome("Performance");clickWelcome("Continue");clickWelcome("Forever");
+        clickWelcome("Back");clickWelcome("Quality");clickWelcome("Continue");
+        clickWelcome("Default");clickWelcome("Save and continue");
+    }
+    for(unsigned n=0;n<500&&(!NorthlightSettings::Introduction::seen(root)||service->status().state==NorthlightSettings::Status::State::Busy);++n){Sleep(10);draw(0);}
+    draw(0);draw(0);
+    if(service->needsIntroduction()||!NorthlightSettings::Introduction::seen(root)){
+        capturePanel("welcome-failure.fgr");
+        std::fprintf(stderr,"Welcome failed: state=%d status=%s\n",int(service->status().state),service->status().message.c_str());
+    }
+    assert(!service->needsIntroduction()&&NorthlightSettings::Introduction::seen(root));
+    settleService();
+    const auto finalUpdate=service->after("");
+    assert(finalUpdate&&!finalUpdate->preview&&finalUpdate->runtime->quality.preset==Preset::Quality);
+    assert(finalUpdate->runtime->quality.celestialStyle==0);
+    if(skipSetup)assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
+    const NorthlightSettings::Document initialized(NorthlightSettings::readImage(qualityPath).raw);
+    assert(NorthlightSettings::explicitValue(initialized,"Quality","Preset")=="Quality");
+    assert(NorthlightSettings::explicitValue(initialized,"Quality","CelestialStyle")=="~");
+    assert(NorthlightSettings::explicitValue(initialized,"Quality","GIStrength")=="120");
+    assert(NorthlightSettings::explicitValue(initialized,"Quality","FrameDrawGates")=="1");
+    draw(0);draw(0);
+    auto* shortcut=ImGui::FindWindowByName("##NorthlightShortcut");
+    assert(!introduction->Active&&shortcut&&shortcut->Active);
+    checkShortcutCenter(introduction,shortcut);
+    capturePanel("shortcut.fgr");
+    ImGui::ActivateItemByID(shortcut->GetID("OK"));draw(0);draw(0);draw(0);
+    assert(!shortcut->Active);
+    toggle();toggle();draw(0);draw(0);
+    settleService();
+    draw(0);draw(0);
+    assert(!introduction->Active&&!shortcut->Active);
+    auto* parent=ImGui::FindWindowByName("Northlight settings###NorthlightSettings");assert(parent&&parent->Active);
+    std::printf("WELCOME_GPU_PASS reopen=1 preview=3 rollback=1 action=%s overridesKept=1 shortcut=1\n",skipSetup?"skip":"continue");
     ImGuiWindow* nav=nullptr;
     for(auto* child:parent->DC.ChildWindows)if(child->ChildId==parent->GetID("nav"))nav=child;
     assert(nav);
@@ -110,8 +295,8 @@ int main(int argc,char** argv){
         }
         assert(false&&"Missing Index destination");return content;
     };
-    auto* lighting=selectPage("Lighting & AO");
-    auto* pinned=selectPage("Pinned");
+    auto* lighting=selectPage("Light & shadows");
+    auto* pinned=selectPage("Overview");
     assert(pinned!=lighting);
     ImGui::ActivateItemByID(parent->GetID("##back"));draw(0);draw(0);assert(activePage()==lighting);
     ImGui::ActivateItemByID(parent->GetID("##forward"));draw(0);draw(0);assert(activePage()==pinned);
@@ -122,7 +307,16 @@ int main(int argc,char** argv){
     io.AddKeyEvent(ImGuiMod_Alt,true);key(ImGuiKey_LeftArrow);assert(activePage()==lighting);
     key(ImGuiKey_RightArrow);assert(activePage()==pinned);
     io.AddKeyEvent(ImGuiMod_Alt,false);draw(0);
-    const float x=pinned->Pos.x+pinned->Size.x*.68f,y=pinned->Pos.y+16;
+    const auto slider=ImHashStr("##value",0,ImHashStr("Q\tQuality\tGIStrength",0,pinned->GetID("pinned-settings")));
+    // Pins share Overview. Locate the real slider after layout and DPI scaling.
+    ImGui::SetScrollY(pinned,pinned->ScrollMax.y);draw(0);draw(0);
+    const float x=pinned->Pos.x+pinned->Size.x*.68f;
+    float y=pinned->Pos.y+pinned->Size.y-8;
+    for(;y>pinned->Pos.y;y-=8){
+        io.AddMousePosEvent(x,y);draw(0);
+        if(GImGui->HoveredId==slider)break;
+    }
+    assert(GImGui->HoveredId==slider);
     io.AddMousePosEvent(x,y);draw(0);
     draw(0);
     const int normalVertices=pinned->DrawList->VtxBuffer.Size;
@@ -130,7 +324,10 @@ int main(int argc,char** argv){
     assert(pinned->DrawList->VtxBuffer.Size==normalVertices);
     io.AddKeyEvent(ImGuiMod_Ctrl,false);draw(0);
     io.AddMouseButtonEvent(0,true);draw(0);
-    const auto slider=ImHashStr("##value",0,ImHashStr("Q\tQuality\tGIStrength",0,pinned->GetID("pinned-settings")));
+    if(ImGui::GetActiveID()!=slider){
+        capturePanel("slider-failure.fgr");
+        std::fprintf(stderr,"Slider id %u, active %u, hovered %u, mouse %.1f %.1f expected %.1f %.1f, held %u, status %s\n",slider,ImGui::GetActiveID(),GImGui->HoveredId,io.MousePos.x,io.MousePos.y,x,y,unsigned(io.MouseDown[0]),service->status().message.c_str());
+    }
     assert(ImGui::GetActiveID()==slider);
     io.AddMousePosEvent(x+35,y);draw(0);draw(0);
     assert(!parent->Hidden&&!pinned->Hidden&&nav->Active&&ImGui::GetActiveID()==slider);
@@ -147,16 +344,8 @@ int main(int argc,char** argv){
     const float beforeUnpin=pinned->ContentSize.y;
     ImGui::ActivateItemByID(pin);draw(0);draw(0);draw(0);
     assert(pinned->ContentSize.y<beforeUnpin);
+    ImGui::SetScrollY(pinned,0);draw(0);draw(0);
     std::puts("SETTINGS_INDEX_GPU_PASS direct=1 history=1 alt_arrows=1 unpin=1 live_drag=1");
-    auto settleService=[&]{
-        unsigned idleFrames=0;
-        for(unsigned attempt=0;attempt<500&&idleFrames<3;++attempt){
-            draw(0);
-            idleFrames=service->status().state==NorthlightSettings::Status::State::Busy?0:idleFrames+1;
-            Sleep(10);
-        }
-        assert(idleFrames==3);
-    };
     auto selectRegion=[&](const char* name,const char* section,const char* label){
         const auto picker=ImHashStr("##region",0,parent->GetID("region-scope"));
         ImGui::ActivateItemByID(picker);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size>0);
@@ -182,10 +371,10 @@ int main(int argc,char** argv){
     io.AddKeyEvent(ImGuiMod_Ctrl,true);key(ImGuiKey_K);io.AddKeyEvent(ImGuiMod_Ctrl,false);draw(0);
     assert(ImGui::GetActiveID()==parent->GetID("##settings-search"));
     key(ImGuiKey_Escape);
-    selectPage("Lighting & AO");
+    selectPage("Light & shadows");
     const auto lightingHeader=parent->GetID(int(NorthlightIndex::Page::Lighting));
     const auto headerButton=[&](const char* title){
-        ImGui::ActivateItemByID(ImHashStr(title,0,lightingHeader));draw(0);draw(0);draw(0);
+        ImGui::ActivateItemByID(!std::strcmp(title,"Advanced")?parent->GetID(title):ImHashStr(title,0,lightingHeader));draw(0);draw(0);draw(0);
     };
     const float standardHeight=lighting->ContentSize.y;
     headerButton("Collapse all");
@@ -198,43 +387,92 @@ int main(int argc,char** argv){
     assert(lighting->ContentSize.y==standardHeight);
     headerButton("Collapse all");
     typeSearch("GIDistance");key(ImGuiKey_Enter);draw(0);draw(0);
+    assert(!nav->Active);
+    headerButton("Advanced");
+    ImGui::ActivateItemByID(parent->GetID("##settings-search"));draw(0);draw(0);
+    key(ImGuiKey_Enter);draw(0);draw(0);
     assert(activePage()==lighting&&lighting->ContentSize.y>standardHeight*.5f);
     const auto distance=ImHashStr("##value",0,ImHashStr("Q\tQuality\tGIDistance",0,ImHashStr("rows",0,lighting->GetID("gi"))));
     ImGui::ActivateItemByID(distance);GImGui->NavNextActivateFlags=ImGuiActivateFlags_PreferInput;draw(0);draw(0);
     assert(ImGui::TempInputIsActive(distance));key(ImGuiKey_Escape);
-    headerButton("Expand all");headerButton("Advanced");
+    headerButton("Expand all");
     ImGui::SetScrollY(lighting,0);draw(0);draw(0);
     std::puts("SETTINGS_GROUPS_GPU_PASS collapse=1 expand=1 advanced=1 revealAdvanced=1");
-    const auto chooseSky=[&](ImGuiWindow* page,const char* table,bool forever){
-        const auto id=ImHashStr("Q\tQuality\tCelestialStyle",0,page->GetID(table));
+    const auto chooseSky=[&](ImGuiWindow* page,bool forever){
+        const auto id=ImHashStr("Q\tQuality\tCelestialStyle",0,ImHashStr("rows",0,page->GetID("sky")));
         ImGui::ActivateItemByID(ImHashStr(forever?"Forever":"Default",0,id));
         draw(0);settleService();
         const auto update=service->after("");
         assert(update&&update->preview&&update->runtime->quality.celestialStyle==unsigned(forever));
         assert(GImGui->OpenPopupStack.empty());
     };
-    const auto qualityPath=std::filesystem::path(argv[2])/"northlight-quality.ini";
     const auto savedQuality=NorthlightSettings::readImage(qualityPath);
-    chooseSky(selectPage("Overview"),"presets",true);
+    chooseSky(selectPage("Sky & weather"),true);
+    selectPage("Overview");
     typeSearch("SKY STYLE");
-    {
-        ok(real->GetRenderTargetData(device.target,readback));D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
-        std::ofstream image(std::filesystem::path(argv[2])/"search-results.fgr",std::ios::binary);
-        const uint32_t header[]={0x31524746,W,H,D3DFMT_A16B16G16R16F,8};image.write(reinterpret_cast<const char*>(header),sizeof header);
-        for(unsigned y=0;y<H;++y)image.write(static_cast<const char*>(lock.pBits)+y*lock.Pitch,W*8);
-        ok(readback->UnlockRect());
-    }
+    capturePanel("search-results.fgr");
     key(ImGuiKey_Enter);draw(0);
     assert(nav->Active&&activePage());
-    assert(activePage()->ChildId==ImHashStr("page",0,parent->GetID(int(NorthlightIndex::Page::Celestial))));
-    chooseSky(activePage(),"celestial-controls",false);
+    assert(activePage()->ChildId==ImHashStr("page",0,parent->GetID(int(NorthlightIndex::Page::Atmosphere))));
+    chooseSky(activePage(),false);
     const auto afterSky=NorthlightSettings::readImage(qualityPath);
     assert(afterSky.exists==savedQuality.exists&&afterSky.raw==savedQuality.raw);
-    std::puts("SETTINGS_SKY_GPU_PASS overview=Forever celestial=Default live=1 diskUnchanged=1");
+    std::puts("SETTINGS_SKY_GPU_PASS sky=Forever search=Default live=1 diskUnchanged=1");
     typeSearch("night_red_curve");key(ImGuiKey_Escape);draw(0);assert(nav->Active);
     std::puts("SETTINGS_SEARCH_GPU_PASS wide=1 keyboard=1 ini_key=1 english_label=1 result_opened=1");
-    const char* pages[]={"Materials","Lighting & AO","Renderer & HDR","Diagnostics","Performance","Performance","Shadow range","Shadow range","Sun & moon","Fog & haze","Colour grading",
-        "Overview","Shadows","Spells & names","Weather","Water","Pinned"};
+    auto* overview=selectPage("Overview");
+    auto* diagnostics=selectPage("Diagnostics");
+    using namespace NorthlightDiagnosticCapture;
+    const char* labels[]={"World lighting","Ambient occlusion","Materials","Fog","Weather"};
+    constexpr unsigned targets[]={World,AO,Materials,Fog,Weather};
+    for(int i=0;i<5;++i){
+        ImGui::ActivateItemByID(diagnostics->GetID("##target"));draw(0);draw(0);
+        assert(!GImGui->OpenPopupStack.empty());
+        auto* options=GImGui->OpenPopupStack.back().Window;assert(options);
+        ImGui::ActivateItemByID(ImHashStr(labels[i],0,options->GetID(i)));draw(0);draw(0);
+        assert(GImGui->OpenPopupStack.empty());
+        assert(take()==0);
+        ImGui::ActivateItemByID(diagnostics->GetID("Capture"));draw(0);draw(0);
+        assert(take()==targets[i]);
+    }
+    typeSearch("ShadowFateDiagnostics");key(ImGuiKey_Enter);draw(0);draw(0);
+    assert(!nav->Active); // INI only, even in Advanced.
+    ImGui::ActivateItemByID(parent->GetID("Clear"));draw(0);draw(0);
+    std::puts("SETTINGS_CAPTURE_GPU_PASS targets=5 selectionIdle=1 configOnlyHidden=1");
+    headerButton("Advanced");
+    assert(activePage()==overview);
+    ImGui::ActivateItemByID(nav->GetID("Performance"));draw(0);draw(0);
+    assert(activePage()==overview);
+    typeSearch("ShadowFateDiagnostics");key(ImGuiKey_Enter);draw(0);draw(0);
+    assert(!nav->Active);
+    ImGui::ActivateItemByID(parent->GetID("Clear"));draw(0);draw(0);
+    auto chooseEngine=[&](ImGuiWindow* page,const char* choice){
+        const auto id=ImHashStr("##value",0,ImHashStr("R\tRenderer\tEngineMode",0,ImHashStr("rows",0,page->GetID("Game engine"))));
+        assert(activePage()==page);
+        ImGui::ActivateItemByID(id);draw(0);draw(0);
+#if defined(__i386__)
+        assert(!GImGui->OpenPopupStack.empty());
+        auto* options=GImGui->OpenPopupStack.back().Window;assert(options);
+        ImGui::ActivateItemByID(options->GetID(choice));draw(0);draw(0);
+#else
+        assert(GImGui->OpenPopupStack.empty());
+#endif
+    };
+    chooseEngine(overview,"Accelerated");
+    capturePanel("overview-basic.fgr");
+    headerButton("Advanced");
+    auto* monitor=selectPage("Performance");
+#if defined(__i386__)
+    ImGui::ActivateItemByID(monitor->GetID("Engine mode: Accelerated  /  Edit on Overview"));draw(0);draw(0);
+    assert(activePage()==overview);
+    chooseEngine(overview,"Standard");
+#else
+    assert(activePage()==monitor);
+#endif
+    auto* checkLighting=selectPage("Light & shadows");assert(checkLighting->ContentSize.y>standardHeight);
+    std::puts("SETTINGS_GLOBAL_GPU_PASS navigation=1 search=1 acrossPages=1 engineAvailability=1");
+    const char* pages[]={"Surfaces & water","Light & shadows","Display & engine","Diagnostics","Performance","Performance",
+        "Colour & effects","Light & shadows","Sky & weather","Overview"};
     for(unsigned page=0;page<std::size(pages);++page){
       if(page==4){
         // Synthetic presentation data in the private test process only. The
@@ -249,6 +487,7 @@ int main(int argc,char** argv){
       auto* selectedPage=selectPage(pages[page]);
       if(page==7){
           auto* content=selectedPage;
+          ImGui::SetScrollY(content,content->ScrollMax.y);draw(0);draw(0);
           const ImGuiID defaultSlider=ImHashStr("##value",0,ImHashStr("S\tdefault\tterrain_radius",0,content->GetID("default-range")));
           ImGui::ActivateItemByID(defaultSlider);GImGui->NavNextActivateFlags=ImGuiActivateFlags_PreferInput;draw(0);draw(0);
           assert(ImGui::TempInputIsActive(defaultSlider));
@@ -256,6 +495,7 @@ int main(int argc,char** argv){
           key(ImGuiKey_Enter);draw(0);
           assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(std::filesystem::path(argv[2])/"shadow-range-profiles.ini").raw),"default","terrain_radius")=="~");
           selectRegion("Westfall","Azeroth:40","Westfall  (Azeroth:40)");
+          ImGui::SetScrollY(content,content->ScrollMax.y);draw(0);draw(0);
           const auto zone=ImHashStr("##value",0,ImHashStr("S\tAzeroth:40\tterrain_radius",0,content->GetID("zone-range")));
           ImGui::ActivateItemByID(zone);GImGui->NavNextActivateFlags=ImGuiActivateFlags_PreferInput;draw(0);draw(0);
           assert(ImGui::TempInputIsActive(zone));key(ImGuiKey_Escape);
@@ -263,10 +503,7 @@ int main(int argc,char** argv){
       }
       if(page==5){
         ImGuiWindow* content=nullptr;for(auto* child:parent->DC.ChildWindows)if(child!=nav)content=child;assert(content);
-        const float basic=content->ContentSize.y;
-        ImGui::ActivateItemByID(ImHashStr("Advanced",0,parent->GetID(int(NorthlightIndex::Page::Performance))));
-        draw(0);draw(0);draw(0);
-        assert(content->ContentSize.y>basic&&content->ScrollMax.y>0);
+        assert(content->ScrollMax.y>0);
         ImGui::SetScrollY(content,content->ScrollMax.y);draw(0);draw(0);
       }
       if(!std::strcmp(pages[page],"Overview")){
@@ -279,30 +516,37 @@ int main(int argc,char** argv){
         auto* confirm=ImGui::FindWindowByName("Choose preset?");assert(confirm&&confirm->Active);
         ImGui::ActivateItemByID(confirm->GetID("Cancel"));draw(0);draw(0);
         assert(GImGui->OpenPopupStack.empty());
-        ImGui::ActivateItemByID(ImHashStr("##water-preset",0,presets));draw(0);draw(0);
+        auto* surfaces=selectPage("Surfaces & water");
+        ImGui::SetScrollY(surfaces,0);draw(0);draw(0);
+        ImGui::ActivateItemByID(ImHashStr("##water-preset",0,surfaces->GetID("tideglass")));draw(0);draw(0);
         assert(!GImGui->OpenPopupStack.empty());key(ImGuiKey_Escape);
+        selectPage("Overview");
         std::puts("SETTINGS_PRESETS_GPU_PASS qualityConfirm=1 cancel=1 water=1");
-        ImGui::ActivateItemByID(selectedPage->GetID("Save as preset..."));draw(0);draw(0);
-        auto* modal=ImGui::FindWindowByName("Save as preset");assert(modal&&modal->Active);
-        const auto name=modal->GetID("Name");
-        if(ImGui::GetActiveID()!=name){ImGui::ActivateItemByID(name);draw(0);draw(0);}
-        assert(ImGui::GetActiveID()==name);
-        ImGui::GetIO().AddInputCharactersUTF8("GPU look");draw(0);draw(0);
-        const auto* input=ImGui::GetInputTextState(name);
-        assert(input&&std::string(input->TextA.Data)=="GPU look");
-        for(unsigned wait=0;wait<500&&service->status().state==NorthlightSettings::Status::State::Busy;++wait){Sleep(10);draw(0);}
-        ImGui::ClearActiveID();
-        const auto beforeSave=service->status().serial;
-        ImGui::ActivateItemByID(modal->GetID("Save preset"));draw(0);draw(0);
-        const auto path=std::filesystem::path(argv[2])/"appearance-presets"/"GPU look.ini";
-        auto saved=service->status();
-        for(unsigned wait=0;wait<500&&(saved.serial<=beforeSave||saved.state==NorthlightSettings::Status::State::Busy);++wait){Sleep(10);draw(0);saved=service->status();}
-        assert(saved.serial>beforeSave&&saved.state==NorthlightSettings::Status::State::Saved);
-        const auto image=NorthlightSettings::readImage(path);
-        NorthlightAppearancePresets::Table look;std::string error;
-        if(!image.exists)std::fprintf(stderr,"Save preset status: %s\n",service->status().message.c_str());
-        assert(image.exists&&NorthlightAppearancePresets::parse(image.raw,look,error));
-        std::puts("APPEARANCE_MENU_PASS presetSaved=1");
+        auto library=[&]{
+            ImGui::ActivateItemByID(selectedPage->GetID("Manage preset..."));draw(0);draw(0);
+            assert(!GImGui->OpenPopupStack.empty());
+            auto* popup=GImGui->OpenPopupStack.back().Window;assert(popup&&popup->Active);
+            return popup;
+        };
+        assert(std::filesystem::exists(path));
+        settleService();
+        ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("C\tAppearance\tPalette",0,presets)));draw(0);draw(0);
+        assert(!GImGui->OpenPopupStack.empty());
+        auto* looks=GImGui->OpenPopupStack.back().Window;assert(looks);
+        ImGui::ActivateItemByID(looks->GetID("GPU look"));draw(0);draw(0);
+        assert(GImGui->OpenPopupStack.empty());
+        settleService();
+        auto deleteLook=[&]{
+            ImGui::ActivateItemByID(library()->GetID("Delete preset..."));draw(0);draw(0);
+            auto* dlg=ImGui::FindWindowByName("Delete preset?");assert(dlg&&dlg->Active);
+            return dlg;
+        };
+        ImGui::ActivateItemByID(deleteLook()->GetID("Cancel"));draw(0);draw(0);
+        assert(GImGui->OpenPopupStack.empty()&&std::filesystem::exists(path));
+        ImGui::ActivateItemByID(deleteLook()->GetID("Delete preset"));draw(0);draw(0);
+        settleService();
+        assert(GImGui->OpenPopupStack.empty()&&!std::filesystem::exists(path));
+        std::puts("APPEARANCE_MENU_PASS existingPreset=1 deleteCancelled=1 deleteConfirmed=1");
       }
       float peaks[3]{};unsigned changed[3]{};
       for(unsigned mode=0;mode<(sdrOnly?1u:3u);++mode){
@@ -341,7 +585,7 @@ int main(int argc,char** argv){
         settleService();
         ImGuiWindow* content=nullptr;for(auto* child:parent->DC.ChildWindows)if(child!=nav&&child->Active)content=child;assert(content);
         auto toggleTree=[&](const char* field,bool canopy,bool crown){
-            const auto id=ImHashStr("##value",0,ImHashStr(field,0,content->GetID("celestial-controls")));
+            const auto id=ImHashStr("##value",0,ImHashStr(field,0,ImHashStr("rows",0,content->GetID("sky"))));
             ImGui::ActivateItemByID(id);draw(0);
             for(unsigned wait=0;wait<500;++wait){
                 draw(0);
@@ -387,22 +631,38 @@ int main(int argc,char** argv){
         std::puts("TREE_MENU_PASS independent=1 livePreview=1 saved=1");
       }
     }
-    auto* shadow=selectPage("Shadow range");
+    auto* shadow=selectPage("Light & shadows");
+    ImGui::ActivateItemByID(ImHashStr("##jump",0,lightingHeader));draw(0);draw(0);
+    assert(!GImGui->OpenPopupStack.empty());
+    auto* jumpMenu=GImGui->OpenPopupStack.back().Window;assert(jumpMenu);
+    ImGui::SetScrollY(jumpMenu,jumpMenu->ScrollMax.y);draw(0);draw(0);
+    ImGui::ActivateItemByID(jumpMenu->GetID("Terrain shadow range"));draw(0);draw(0);
+    assert(GImGui->OpenPopupStack.empty()&&shadow->Scroll.y>0);
     selectRegion("1497@inside","Azeroth:1497","Undercity  (Azeroth:1497)");
+    ImGui::SetScrollY(shadow,shadow->ScrollMax.y);draw(0);draw(0);
     const auto undercity=ImHashStr("##value",0,ImHashStr("S\tAzeroth:1497\tterrain_radius",0,shadow->GetID("zone-range")));
     ImGui::ActivateItemByID(undercity);GImGui->NavNextActivateFlags=ImGuiActivateFlags_PreferInput;draw(0);draw(0);
     assert(ImGui::TempInputIsActive(undercity));key(ImGuiKey_Escape);
-    auto* overview=selectPage("Overview");
+    overview=selectPage("Overview");
     ImGui::SetScrollY(overview,0);draw(0);draw(0);
     const auto quick=ImHashStr("rows",0,overview->GetID("Quick toggles"));
     auto flip=[&](ImGuiID table,const char* field){
         ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr(field,0,table)));draw(0);draw(0);
         assert(GImGui->OpenPopupStack.empty());
     };
+    chooseEngine(overview,"Accelerated");
+    const auto engineValue=[&]{
+        const NorthlightSettings::Document cfg(NorthlightSettings::readImage(std::filesystem::path(argv[2])/"northlight-renderer.ini").raw);
+        return NorthlightSettings::explicitValue(cfg,"Renderer","EngineMode");
+    };
+    assert(engineValue()=="~"||engineValue()=="standard");
     flip(quick,"H\tWaterIntegration\tEnable");
-    flip(quick,"W\tWater\tReflectionScenery");
-    flip(quick,"W\tWater\tUnderwater");
-    auto* water=selectPage("Water");
+    auto* water=selectPage("Surfaces & water");
+    ImGui::SetScrollY(water,0);draw(0);draw(0);
+    typeSearch("ReflectionScenery");key(ImGuiKey_Enter);draw(0);draw(0);
+    flip(ImHashStr("rows",0,water->GetID("reflections")),"W\tWater\tReflectionScenery");
+    typeSearch("Underwater");key(ImGuiKey_Enter);draw(0);draw(0);
+    flip(ImHashStr("rows",0,water->GetID("liquids")),"W\tWater\tUnderwater");
     ImGui::SetScrollY(water,0);draw(0);draw(0);
     flip(ImHashStr("rows",0,water->GetID("surface")),"W\tWater\tRipples");
     const auto waterPath=std::filesystem::path(argv[2])/"water.ini";
@@ -413,10 +673,15 @@ int main(int argc,char** argv){
     assert(waterValue("Underwater")=="~"&&waterValue("Ripples")=="~");
     settleService();
     ImGui::ActivateItemByID(parent->GetID("Save"));draw(0);settleService();
+#if defined(__i386__)
+    assert(engineValue()=="accelerated");
+#else
+    assert(engineValue()=="~");
+#endif
     assert(waterValue("Ripples")=="0"&&waterValue("RippleStrength")=="1.25");
     assert(waterValue("Underwater")=="0"&&waterValue("ReflectionScenery")=="1");
     assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(hostPath).raw),"WaterIntegration","Enable")=="1");
-    std::puts("WATER_TOGGLES_GPU_PASS quick=3 ripples=1 strengthPreserved=1 onSave=1");
+    std::puts("WATER_TOGGLES_GPU_PASS quick=1 water=2 ripples=1 strengthPreserved=1 onSave=1");
     const auto waterHeader=parent->GetID(int(NorthlightIndex::Page::Water));
     ImGui::ActivateItemByID(ImHashStr("Collapse all",0,waterHeader));draw(0);draw(0);
     typeSearch("WaveSpeed");key(ImGuiKey_Enter);draw(0);draw(0);
@@ -425,12 +690,10 @@ int main(int argc,char** argv){
     ImGui::ActivateItemByID(speed);GImGui->NavNextActivateFlags=ImGuiActivateFlags_PreferInput;draw(0);draw(0);
     assert(ImGui::TempInputIsActive(speed));key(ImGuiKey_Escape);
     ImGui::ActivateItemByID(ImHashStr("Expand all",0,waterHeader));draw(0);draw(0);
-    ImGui::ActivateItemByID(ImHashStr("Advanced",0,waterHeader));draw(0);draw(0);
     std::puts("SETTINGS_WATER_GPU_PASS revealAdvanced=1");
-    ImGui::SetScrollY(water,water->ScrollMax.y);draw(0);draw(0);
+    typeSearch("Regional slime");key(ImGuiKey_Enter);draw(0);draw(0);
     const auto slime=ImHashStr("##mode",0,ImHashStr("W\tRegionalSlime\t1497",0,water->GetID("regional-slime")));
     ImGui::ActivateItemByID(slime);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size>0);key(ImGuiKey_Escape);
-    ImGui::SetScrollY(water,water->ScrollMax.y);draw(0);draw(0);
     selectRegion("990001","990001","Area 990001");
     const auto customSlime=ImHashStr("##mode",0,ImHashStr("W\tRegionalSlime\t990001",0,water->GetID("regional-slime")));
     ImGui::ActivateItemByID(customSlime);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size>0);key(ImGuiKey_Escape);
@@ -439,6 +702,24 @@ int main(int argc,char** argv){
     ImGui::ActivateItemByID(unsupportedSlime);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size==0);
     selectRegion("1497@inside","Azeroth:1497","Undercity  (Azeroth:1497)");
     typeSearch("night_red_curve");key(ImGuiKey_Enter);draw(0);assert(nav->Active&&activePage());
+    typeSearch("SpellLayerClasses");key(ImGuiKey_Enter);draw(0);draw(0);
+    auto* colour=activePage();assert(colour);
+    auto mask=ImHashStr("##value",0,ImHashStr("Q\tQuality\tSpellLayerClasses",0,ImHashStr("rows",0,colour->GetID("spells"))));
+    ImGui::ActivateItemByID(mask);draw(0);draw(0);
+    assert(!GImGui->OpenPopupStack.empty());
+    auto* blend=GImGui->OpenPopupStack.back().Window;assert(blend);
+    ImGui::ActivateItemByID(blend->GetID("Multiply"));draw(0);draw(0);
+    key(ImGuiKey_Escape);settleService();
+    assert(service->after("")->config.quality.spellLayerClasses==11);
+    headerButton("Advanced");
+    ImGui::ActivateItemByID(parent->GetID("Save"));draw(0);draw(0);
+    auto* hidden=ImGui::FindWindowByName("Save hidden changes?");assert(hidden&&hidden->Active);
+    ImGui::ActivateItemByID(hidden->GetID("Cancel"));draw(0);draw(0);
+    assert(service->after("")->preview);
+    headerButton("Advanced");
+    ImGui::ActivateItemByID(parent->GetID("Revert"));draw(0);settleService();
+    assert(service->after("")->config.quality.spellLayerClasses==15);
+    std::puts("SETTINGS_HIDDEN_GPU_PASS mask=11 cancel=1 preserved=1 reverted=1");
     auto* content=selectPage("Performance");
     ImGui::SetScrollY(content,0);draw(0);draw(0);
     ImGui::ActivateItemByID(content->GetID("Show compact HUD while settings are closed (this session)"));draw(0);draw(0);
