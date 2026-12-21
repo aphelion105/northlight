@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,618 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,619 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,618 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,619 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,618 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,619 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,8 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Group Northlight settings by task and guide first launch
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Document the Northlight 0.4.1 package rebuild and upgrade path
+- [ca5251c9](https://github.com/aphelion105/northlight/commit/ca5251c9365327af93e401d319abef6aa642495b) Group Northlight settings by task and guide first launch
 - [e5b145de](https://github.com/aphelion105/northlight/commit/e5b145def9ecb6a9e7bbe4cc87fe451cd89ecbc2) Clarify Vulkan GPU timings on the Performance page
 - [6de6d478](https://github.com/aphelion105/northlight/commit/6de6d4787ecc164e0a58e3587abc1094a0e9ccfd) Fixed family MS values flickering on performance page + added MAX column to table
 - [7b615b34](https://github.com/aphelion105/northlight/commit/7b615b347a82d5672a2c562272a2654de247aad4) Support new wow64 exe

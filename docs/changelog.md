@@ -6,9 +6,15 @@ The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
+### Package rebuild (2026-12-21)
+
+The seven 0.4.1 packages were rebuilt from the same renderer and installer sources as [the first December 21 build](https://github.com/aphelion105/northlight/commit/ca5251c9365327af93e401d319abef6aa642495b). If you already installed that build, you can keep it. The rebuild adds no new effects or performance changes.
+
+For an earlier build, [choose your edition](release%20notes/release-0.4.1.md#choose-your-download), close the game and run the installer. Keep your existing settings and world cache. On first launch, **Skip** keeps an existing custom configuration. A clean installation starts with the quality preset picker.
+
 ### First launch and settings (2026-12-21)
 
-[Changes since the previous 0.4.1 packages](https://github.com/aphelion105/northlight/compare/a875ee08fd5edf077ad574ef319078c5b9823a11...v0.4.1)
+[First launch and settings changes](https://github.com/aphelion105/northlight/compare/a875ee08fd5edf077ad574ef319078c5b9823a11...ca5251c9365327af93e401d319abef6aa642495b)
 
 * **First launch.** Preview a quality preset, then compare **Default** and **Forever** sky and lighting. **Back** keeps both choices. **Save and continue** writes them together and shows the shortcut for reopening settings. Closing setup discards the previews. **Skip** keeps an existing custom configuration and goes straight to the shortcut.
 * **Settings.** Overview brings together presets, quick toggles and pinned controls. Search by label or INI key. **Advanced** applies across pages and reveals **Performance** and **Diagnostics** on supported renderers. On the original 32-bit Windows client, choose **Overview > Game engine > Client engine optimizations** to change mode. Save and restart WoW for the change to take effect.

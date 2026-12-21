@@ -1,10 +1,12 @@
 # Guided setup, sharper shadows and faster crowded scenes
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 21 update
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 21 rebuild
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-**Already running 0.4.1?** [Download the new package](#choose-your-download), close WoW and run the installer. If you already completed the December 18 cache rebuild and your game files are unchanged, the installer can reuse it. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for your selected dungeons and raids. Leave the existing cache in place. If interrupted, run the same installer again to resume.
+**Already installed the [December 21 build](https://github.com/aphelion105/northlight/commit/ca5251c9365327af93e401d319abef6aa642495b)?** You can keep it. This rebuild uses the same renderer and installer code. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the current file sizes and SHA-256 hashes.
+
+**Upgrading from an earlier build?** [Choose your download](#choose-your-download), close WoW and run the installer. Leave your settings and world cache in place. If you completed the December 18 cache rebuild and the game files are unchanged, the installer can reuse that cache. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for selected dungeons and raids. Run the same installer again to resume an interrupted rebuild.
 
 ### What changed on December 21
 
