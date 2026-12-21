@@ -1807,6 +1807,8 @@ jumped_history, _ = sun_fade_frames('same', catalogue_lamps=1, light_history_jum
 assert len(set(steady_history.values()) | set(jumped_history.values())) == 1, 'the light history did not converge to a steady image'
 print('light history: a still scene and a dropped history converge to one image')
 
+# Move the wall closer so its shadow covers enough of the fog between the camera and the receiver.
+write_world_geometry([(12, -4, 0), (12, 4, 0), (12, 4, 12), (12, -4, 12)], [(0, 1, 2, 0), (0, 2, 3, 0)])
 fog_shadow_options = dict(shadow_options, haze_scene='static-sun-fog', static_shadows=125, worldfog=1,
                           fogterrain=0, fognoise=0, static_shadow_far=0)
 clear_fog, clear_fog_log = run(3, godrays=0, **fog_shadow_options)

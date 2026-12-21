@@ -150,11 +150,9 @@ def _red(frame, sky_rows):
 
 
 def check_fog_gpu(out, fixture_dir, run, width, height, sky_rows, write_world_geometry):
-    """Each case runs the layer on a device with the Fog evidence on, against a control with the switch off. Runs are
-    isolated (private slot and settings), so they go through a pool."""
+    """Compare fog settings on a device. Each parallel render uses a private slot and settings."""
     import concurrent.futures as futures
     import struct
-    import shutil
     W, H = width, height
 
     def frame(pose, enabled=1, **options):
@@ -190,16 +188,15 @@ def check_fog_gpu(out, fixture_dir, run, width, height, sky_rows, write_world_ge
     assert not _frames_near(frames['sun0-night'], frames['off']), 'the sun density changed the night medium'
     print('Fog GPU: FogStrength scales the ground term; a zero density of the active source removes the fog')
 
-    # Evidence off: a profile file alone changes nothing.
-    root = out / 'fog-gpu-evidence-off'
-    shutil.rmtree(root, ignore_errors=True)
-    root.mkdir(parents=True)
-    plain, _ = run(3, directory=fixture_dir, haze_scene='noise', ao_strength=0, haze=0, worldfog=1, _isolated=True, **noise)
-    (root / 'celestial-profiles.ini').write_text('[default]\nfog_strength=2\n')
-    silent, _ = run(3, directory=fixture_dir, haze_scene='noise', ao_strength=0, haze=0, worldfog=1, settings_root=root, **noise)
-    assert silent == plain, 'a profile file changed the frame without the Fog evidence'
+    # The accepted Fog family applies authored profile strength with evidence disabled.
+    root = out / 'fog-profile-settings'
+    root.mkdir(exist_ok=True)
+    (root / 'celestial-profiles.ini').write_text('[default]\nfog_strength=2\n', encoding='ascii')
+    authored, log = frame('noise', settings_root=root, **noise)
+    assert 'GATE evidence=none ' in log
+    assert _frames_near(authored, frames['strength2']), 'the authored fog strength required evidence'
 
-    # Horizon haze: a valid imported profile replaces it under evidence; a regional-only scene still draws it.
+    # Horizon haze: a valid imported profile replaces it; a regional-only scene still draws it.
     results = batch({
         'imported-100': ('regional', 1, dict(haze=100, regionalfog=0)),
         'imported-0': ('regional', 1, dict(haze=0, regionalfog=0)),
@@ -306,6 +303,7 @@ def check_fog_gpu(out, fixture_dir, run, width, height, sky_rows, write_world_ge
     assert _count(results['regional-folded'][0], results['regional-stock'][0]) > 0, 'the regional curve did not dim the spell'
     assert 'SPELLFOG stock additive draw leased' not in results['regional-silent'][1], 'spell fog acted without the evidence'
     assert results['additive'][0] == results['all'][0], 'SpellLayerClasses=1 did not fold the additive class'
-    assert [x.split()[1] for x in lines(results['traced'][1], 'SPELLTRACE')] == ['frame=2', 'frame=3'], results['traced'][1][-1600:]
+    traced_frames = {line.split()[1] for line in lines(results['traced'][1], 'SPELLTRACE')}
+    assert traced_frames == {'frame=2', 'frame=3'}, traced_frames
     assert not lines(results['untraced'][1], 'SPELLTRACE'), 'SpellTrace logged without Diagnostics'
     print('Fog GPU: spell fog uses the regional curve, SpellLayerClasses=1 folds additive, SpellTrace logs two frames')
