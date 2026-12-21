@@ -38,6 +38,11 @@ Shared skills, if any are added, live in `.agents/skills/<name>/` with relative
 symlinks from each agent's skills dir (e.g. `.claude/skills/<name>`); on Windows
 symlinks need Developer Mode and `git config core.symlinks true`.
 
+## Screenshots and runtime logs
+
+- Before using `tools.view_image`, downscale or crop one screenshot with Python Pillow (`PIL`) to a temporary JPEG at quality 80 and at most 1024 pixels wide. View that single reduced image. Keep full-resolution screenshots and multi-image loops out of `view_image`.
+- Query `northlight.vulkan.log` and other runtime logs on disk with line caps. Keep runtime logs out of prompt attachments.
+
 ## Checking a new doc's hook
 
 After extracting a doc, give a fresh session a task that needs it and check it

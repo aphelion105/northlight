@@ -6,6 +6,28 @@ The [x64 Direct3D 11 guide](x64-d3d11.md) covers the add-on build, package, hard
 
 [WowClient64 notes](wowclient64-client-notes.md) map the x64 client's backends to the Northlight route for each, list the client settings Northlight needs, and flag client features that overlap Northlight's.
 
+## Renderer integration paths
+
+Know which integration path a change targets before editing shared code:
+
+- x86 D3D9 proxy (`python scripts/build_renderer.py`) for 3.3.5a `Wow.exe`.
+- x64 D3D9 proxy (`python scripts/build_renderer.py --x64`, output in
+  `out/x64-proxy/`) for `WowClient64.exe -d3d`, on system D3D9 or DXVK.
+- Vulkan layer (`src/vklayer/`): `python scripts/package_vulkan_layer.py`.
+- Source-linked x64 client (`scripts/integrations/wowdecomp/`).
+
+Follow the [Windows build approval rules](../AGENTS.md#windows-builds).
+Inside the Windows sandbox, Zig 0.15.2 fails with
+`error: Unexpected`, even for `int main(){return 0;}`.
+
+## C++ conventions
+
+- Prefer RAII (tying resource lifetime to an object), `std::unique_ptr`, and non-owning views such as `std::span` and `std::string_view`. Never introduce raw owning `new` or `delete` or return a view to a temporary.
+- Use `#pragma once` and prefer forward declarations in headers. Keep heavy platform and API includes in `.cpp` files.
+- Fix the first compiler error before chasing cascading template errors. Keep warnings visible by fixing the cause and avoiding suppression with pragmas or casts.
+- Match existing naming and formatting. Preserve unrelated formatting and existing include order.
+- Zero-initialize C, Win32, and Vulkan structs with `{}` and preserve their exact field layouts. Use `std::bit_cast` or `memcpy` instead of pointer casts when reinterpreting bytes.
+
 ## In-game inspection
 
 **Ctrl+Shift+F12** cycles through shadows, GI, fog volume, normals, SSAO, and
