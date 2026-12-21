@@ -61,7 +61,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     const HostTarget* scene=nullptr;
     auto sampleScene=[&]{
         if(sandy)return true;
-        if(!scene)scene=hostSceneCopy(dev,cb,f);
+        if(!scene)scene=hostSceneCopy(dev,cb,f,nlvk::Family::ScreenWeather);
         return scene!=nullptr;
     };
     float rows[NorthlightEffectRegisters::Rows][4]{};

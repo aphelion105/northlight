@@ -15,8 +15,10 @@ inline const char* familyName(Family family){
 }
 
 struct EffectGpuCosts {
+    // Sum of measured pass durations. GPU execution can overlap between passes.
     double totalMs=-1;
     FamilyGpuTimes byFamilyMs{};
+    bool partial=false;
 
     void add(Family family,double ms){
         if(totalMs<0)totalMs=0;

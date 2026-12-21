@@ -84,7 +84,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
             std::lock_guard<std::mutex> guard(hostLock);
             smooth=hostTarget(dev,frame,"light history smooth",half_w,half_h,VK_FORMAT_R16G16B16A16_SFLOAT);
         }
-        scene=smooth?hostSceneCopy(dev,cb,frame,"scene","light history scene copy"):nullptr;
+        scene=smooth?hostSceneCopy(dev,cb,frame,nlvk::Family::Other,"scene","light history scene copy"):nullptr;
         if(!smooth)return history.valid=false;
     }
 

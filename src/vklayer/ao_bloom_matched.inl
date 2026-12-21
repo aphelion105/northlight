@@ -77,7 +77,7 @@ BloomSample sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
 // effects the original scene copy is still current and can be reused.
 void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const BloomSample& glow,
                            const nlvk::AoSettings& s,const HostTarget* scene=nullptr){
-    if(!scene)scene=hostSceneCopy(dev,cb,frame,"bloom scene");
+    if(!scene)scene=hostSceneCopy(dev,cb,frame,nlvk::Family::AoBloom,"bloom scene");
     if(!scene)return;
     HostPass composite;
     float rows[3][4]{};
@@ -100,7 +100,7 @@ void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 }
 
 void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::AoSettings& s){
-    const auto* scene=hostSceneCopy(dev,cb,frame,"bloom scene");
+    const auto* scene=hostSceneCopy(dev,cb,frame,nlvk::Family::AoBloom,"bloom scene");
     if(!scene)return;
     const auto glow=sampleContactBloom(dev,cb,frame,*scene,s);
     if(glow.texture)compositeContactBloom(dev,cb,frame,glow,s,scene);

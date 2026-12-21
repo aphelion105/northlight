@@ -414,6 +414,7 @@ void hostHarvest(Device* dev,unsigned slot){
     const VkResult r=dev->GetQueryPoolResults(dev->handle,t.pool,slot*HostTimer::Stages*2,t.used[slot]*2,sizeof q,q,sizeof q[0],
                                               VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
     if(r!=VK_SUCCESS&&r!=VK_NOT_READY)return;
+    t.pendingGpu.partial|=t.overflow[slot]||r==VK_NOT_READY;
     for(unsigned i=0;i<t.used[slot];++i){
         if(!q[2*i][1]||!q[2*i+1][1])continue;
         const double ms=double((q[2*i+1][0]-q[2*i][0])&t.mask)*t.msPerTick;
@@ -488,6 +489,7 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
     if(nlvk::freshGpuMs(float(t.lastGpu.totalMs),t.lastGpuTick,GetTickCount64())>=0){
         sample.effectsGpuMs=t.lastGpu.totalMs;
         sample.effectsGpuByFamilyMs=t.lastGpu.byFamilyMs;
+        sample.effectsGpuPartial=t.lastGpu.partial;
     }
     const auto ticks=t.pendingCpuTicks.exchange(0,std::memory_order_relaxed);
     if(freq.QuadPart>0&&NorthlightPerformance::store().active())
@@ -523,13 +525,17 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     t.slot=(t.slot+1)%HostTimer::Slots;
     hostHarvest(dev,t.slot);
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
-    t.used[t.slot]=0;t.written[t.slot]=true;t.open=true;
+    t.used[t.slot]=0;t.overflow[t.slot]=false;t.written[t.slot]=true;t.open=true;
     if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){
     auto& t=dev->host.timer;
-    if(!t.open||t.used[t.slot]>=HostTimer::Stages)return -1;
+    if(!t.open)return -1;
+    if(t.used[t.slot]>=HostTimer::Stages){
+        t.overflow[t.slot]=true;
+        return -1;
+    }
     const unsigned i=t.used[t.slot]++;
     t.names[t.slot][i]=name;
     t.families[t.slot][i]=family;
@@ -986,7 +992,8 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
 // Copies the world colour into the frame's "scene" target (the world colour's format and size) for passes
 // that read the scene while they write the world colour. Null when it cannot.
 // passName: the pass is timed by name, so callers that must be told apart give their copy its own.
-const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,const char* targetName="scene",const char* passName="scene copy"){
+const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk::Family family,
+                                const char* targetName="scene",const char* passName="scene copy"){
     const HostWorld& w=f.world;
     if(!w.sampledColor)return nullptr;
     const HostTarget* scene;
@@ -998,7 +1005,7 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,cons
     HostPass p;
     p.name=passName;p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=scene;
     p.textures[0]={w.key.color,false,readLayout};
-    const bool ok=hostDraw(dev,cb,f,p,nlvk::Family::Other);
+    const bool ok=hostDraw(dev,cb,f,p,family);
     hostColorReadBarrier(dev,cb,w,readLayout,false);
     return ok?scene:nullptr;
 }

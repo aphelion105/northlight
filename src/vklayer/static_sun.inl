@@ -291,7 +291,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     const HostTarget *farMap=dom.farMap,*normals=output.normals;
     const float sunFade=dom.sunFade;
-    const auto* scene=hostSceneCopy(dev,cb,frame,"scene","static sun copy");
+    const auto* scene=hostSceneCopy(dev,cb,frame,nlvk::Family::Shadows,"scene","static sun copy");
     if(!scene)return false;
     const auto& projection=state.projection;
     auto& rows=work.rows;

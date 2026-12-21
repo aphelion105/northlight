@@ -596,7 +596,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
 
     // Forever sky dome replacement (CelestialSkyPS): post-world-pass over skyLayers, before preAo.
     if (s.foreverCelestial && sky.foreverSkyActive && sky.environment.skyValid) {
-        if (const HostTarget* sceneCopy = hostSceneCopy(dev, cb, f, "sky scene", "sky scene copy")) {
+        if (const HostTarget* sceneCopy = hostSceneCopy(dev, cb, f, nlvk::Family::Sky, "sky scene", "sky scene copy")) {
             float rows[57][4]{};
             rows[0][0] = 1.f / float(w);
             rows[0][1] = 1.f / float(h);

@@ -79,7 +79,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     const auto rect=Scissor::rect(view,all);
     if(!rect.area())return false;
 
-    const auto* scene=hostSceneCopy(dev,cb,frame);
+    const auto* scene=hostSceneCopy(dev,cb,frame,nlvk::Family::Fog);
     if(!scene)return false;
     // Include the upsample's neighboring texels at the scattering rectangle edge.
     const long left=std::max(0L,2*rect.left-2),top=std::max(0L,2*rect.top-2);

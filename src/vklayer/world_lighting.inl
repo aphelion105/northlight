@@ -42,7 +42,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
         std::lock_guard<std::mutex> guard(hostLock);
         normals=hostTarget(dev,frame,"world normals",std::max(1u,width/2),std::max(1u,height/2),VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    const auto* scene=normals?hostSceneCopy(dev,cb,frame,"scene","world lighting copy"):nullptr;
+    const auto* scene=normals?hostSceneCopy(dev,cb,frame,nlvk::Family::Other,"scene","world lighting copy"):nullptr;
     if(!scene)return nullptr;
     float rows[34][4]{};
     const auto& projection=state.projection;

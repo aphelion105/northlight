@@ -58,7 +58,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         slopes=hostTarget(dev,frame,"Tideglass surface slopes",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
     }
     if(!surface||!neutral||!detail||!slopes)return false;
-    const auto* after=hostSceneCopy(dev,cb,frame);
+    const auto* after=hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass);
     if(!after)return false;
 
     HostPass clear;

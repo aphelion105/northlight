@@ -47,7 +47,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const bool slime=camera.camera==WaterHostLiquidSlime;
     const auto& slimeStyle=config.slimeStyle;
     const auto& world=frame.world;
-    const auto* scene=hostSceneCopy(dev,cb,frame);
+    const auto* scene=hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass);
     if(!scene)return false;
     auto& empty=dev->host.underwaterEmpty;
     {

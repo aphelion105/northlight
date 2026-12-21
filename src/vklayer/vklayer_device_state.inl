@@ -272,7 +272,7 @@ inline VkPipelineColorBlendAttachmentState hostBlendPremultiplied(){
 struct HostTimer {
     static constexpr unsigned Slots=4,Stages=32,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
-    unsigned slot=0,used[Slots]={};bool written[Slots]={},open=false;
+    unsigned slot=0,used[Slots]={};bool written[Slots]={},overflow[Slots]={},open=false;
     const char* names[Slots][Stages]={};
     nlvk::Family families[Slots][Stages]={};
     struct Total {const char* name;double ms;unsigned long long n;};

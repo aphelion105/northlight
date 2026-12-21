@@ -35,15 +35,17 @@ int main(){
     for(double ms:costs.byFamilyMs)total+=ms;
     assert(total==costs.totalMs);
     Frame vk;
-    assert(!vk.effectFamilyTiming&&vk.effectsCpuMs<0&&vk.effectsGpuMs<0);
+    assert(!vk.effectFamilyTiming&&!vk.effectsGpuPartial&&vk.effectsCpuMs<0&&vk.effectsGpuMs<0);
     vk.effectFamilyTiming=true;
     vk.effectsCpuMs=.75;
     vk.effectsGpuMs=costs.totalMs;
     vk.effectsGpuByFamilyMs=costs.byFamilyMs;
+    vk.effectsGpuPartial=true;
     h.add(tick+=10,1000,true,vk);
     h.graph(t);
     assert(t.frame.effectFamilyTiming&&t.frame.effectsCpuMs==.75&&t.frame.effectsGpuMs==1.875);
     assert(t.frame.effectsGpuByFamilyMs==costs.byFamilyMs);
+    assert(t.frame.effectsGpuPartial);
     assert(t.frame.eventWaitMs<0&&t.frame.queueIdleMs<0);
     h.add(tick+=2001,1000,true,f);assert(h.read().fps<0);
     h.add(tick+=10,1000,true,f);assert(h.read().fps==100);

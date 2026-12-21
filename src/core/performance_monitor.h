@@ -17,6 +17,7 @@ struct Frame {
     uint64_t eventWaitNs=0,queueIdleNs=0;bool streamed=false;
     unsigned sceneWidth=0,sceneHeight=0;uint64_t at=0;
     bool effectFamilyTiming=false;
+    bool effectsGpuPartial=false;
     FamilyGpuTimes effectsGpuByFamilyMs{};
 };
 struct Timing {

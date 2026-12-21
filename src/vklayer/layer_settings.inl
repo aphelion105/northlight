@@ -293,8 +293,8 @@ void layerDiagnostics(float) {
     ImGui::Text("Accepted families: %s", accepted.empty() ? "none" : accepted.c_str());
     ImGui::Text("GPU budget level: %u", gpuBudgetLevel.load());
     const float ms = gpuBudgetReadingMs();
-    if (ms >= 0) ImGui::Text("Layer GPU time: %.2f ms", ms);
-    else ImGui::Text("Layer GPU time: n/a");
+    if (ms >= 0) ImGui::Text("Layer GPU pass time (sum): %.2f ms", ms);
+    else ImGui::Text("Layer GPU pass time (sum): n/a");
     if (layerMasterOff.load()) ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Layer effects are OFF (Ctrl+Shift+F10)");
 }
 

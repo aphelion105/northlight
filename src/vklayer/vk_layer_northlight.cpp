@@ -3177,7 +3177,7 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
         std::lock_guard<std::mutex> guard(hostLock);
         volume=hostTarget(dev,f,"atmosphere volume",std::max(1u,key.w/2),std::max(1u,key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    const HostTarget* scene=volume?hostSceneCopy(dev,cb,f):nullptr;
+    const HostTarget* scene=volume?hostSceneCopy(dev,cb,f,nlvk::Family::Fog):nullptr;
     if(!scene)return false;
     pass.target=volume;
     pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
@@ -3425,7 +3425,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
         std::lock_guard<std::mutex> guard(hostLock);
         normals=hostTarget(dev,f,"world normals",std::max(1u,w/2),std::max(1u,h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    const auto* scene=normals?hostSceneCopy(dev,cb,f):nullptr;
+    const auto* scene=normals?hostSceneCopy(dev,cb,f,nlvk::Family::Sky):nullptr;
     if(!scene)return false;
     HostPass pass;
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
@@ -3458,7 +3458,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         std::lock_guard<std::mutex> guard(hostLock);
         volume=hostTarget(dev,f,"atmosphere volume",std::max(1u,w/2),std::max(1u,h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
     }
-    const HostTarget* scene=volume?hostSceneCopy(dev,cb,f):nullptr;
+    const HostTarget* scene=volume?hostSceneCopy(dev,cb,f,nlvk::Family::Fog):nullptr;
     if(!scene)return false;
     const VkImageView field=uploadFogTerrain(dev,cb,f,terrain);
     if(!field)return false;
@@ -3544,7 +3544,7 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         skyFrame.hazeConstants=haze;
         skyFrame.horizonSine=horizonSine;
     }
-    const auto* scene=hostSceneCopy(dev,cb,f);
+    const auto* scene=hostSceneCopy(dev,cb,f,nlvk::Family::Sky);
     if(!scene)return false;
     float rows[68][4]{};
     NorthlightEffectRegisters::cameraRows({f.world.key.w,f.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
@@ -3877,7 +3877,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(namesRecorded){
             nameMask=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Name,false,nameDraws);
             if(nameMask){
-                preEffects=hostSceneCopy(dev,cb,*f,"pre-effects scene");
+                preEffects=hostSceneCopy(dev,cb,*f,nlvk::Family::Settings,"pre-effects scene");
                 if(!preEffects)nameMask=nullptr;
             }
             if(!nameMask&&!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
@@ -3936,7 +3936,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         dev->skyTextures.lastCelestialFrame.store(skyPassIndex,std::memory_order_relaxed);
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
-    const HostTarget* preAo=fullSdr&&(ao||bloom||worldLighting)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene","pre-ao copy"):nullptr;
+    const HostTarget* preAo=fullSdr&&(ao||bloom||worldLighting)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,nlvk::Family::Other,"pre-ao scene","pre-ao copy"):nullptr;
     const HostTarget* aoShadowed=nullptr;
     // With Lights or GI on, WorldComposite replaces the apply's resolve (lights-gi step 8): only the visibility half runs here and
     // the resolve is the fallback when the composite did not run.
@@ -3949,7 +3949,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d",state.map,s.staticShadows,int(preAo!=nullptr));
         record(cb,"NORTHLIGHT_STATIC_SUN_PASS");
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
-        if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
+        if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,nlvk::Family::AoBloom,"ao shadowed scene","ao shadowed copy");
     };
     if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,sunShadows,sunWork);
     else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,sunShadows))sunApplied();
@@ -3984,7 +3984,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             logf("WORLDCOMPOSITE active map=%s local=%d shadowed=%d gi=%d",state.map,int(lighting.local!=nullptr),int(lighting.shadowed),int(s.gi.on));
         record(cb,"NORTHLIGHT_WORLD_COMPOSITE_PASS");
         // AO and bloom read the composite's result, never the pre-AO copy; always taken, whether or not they run.
-        aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
+        aoShadowed=hostSceneCopy(dev,cb,*f,nlvk::Family::AoBloom,"ao shadowed scene","ao shadowed copy");
     }
     shotStage(1);
     if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();

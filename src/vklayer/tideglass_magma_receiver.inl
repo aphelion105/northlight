@@ -125,7 +125,7 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     const auto& config=tideglassSurfaceConfig();
     if(!config.enable||!config.lava||!state.hazeInputs||&halo!=&frame.magmaGlowHalo||!frame.magmaGlowMips)return;
     const auto* neutral=tideglassMagmaNeutral(dev,cb,frame);
-    const auto* scene=neutral?hostSceneCopy(dev,cb,frame):nullptr;
+    const auto* scene=neutral?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
     if(!scene)return;
 
     float rows[92][4]{};
@@ -188,7 +188,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
     const int viewMode=mode?std::atoi(mode):0;
     const bool projectedOnly=viewMode==4;
     const bool nativeColour=viewMode==5;
-    const auto* before=viewMode==3?hostSceneCopy(dev,cb,frame,"Tideglass magma before"):nullptr;
+    const auto* before=viewMode==3?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass,"Tideglass magma before"):nullptr;
 #else
     constexpr bool projectedOnly=false,nativeColour=false;
 #endif
@@ -198,7 +198,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
     if(viewMode){
         const HostTarget *colourBefore=nullptr,*colourAfter=nullptr,*colourFinal=nullptr;
         if(nativeColour&&colourBracket){
-            colourFinal=hostSceneCopy(dev,cb,frame);
+            colourFinal=hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass);
             std::lock_guard<std::mutex> guard(hostLock);
             for(const auto& [name,image]:frame.targets){
                 if(std::strcmp(name,MagmaColourBefore)==0)colourBefore=&image;
@@ -206,7 +206,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
             }
         }
         if(nativeColour&&(!colourBefore||!colourAfter||!colourFinal))return target;
-        const auto* after=before?hostSceneCopy(dev,cb,frame):nullptr;
+        const auto* after=before?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
         const bool inspectHalo=viewMode==2&&halo;
         const float viewRows[][4]={{nativeColour?5.f:projectedOnly?4.f:after?3.f:inspectHalo?2.f:1.f,float(bracket),0,0}};
         HostPass view;

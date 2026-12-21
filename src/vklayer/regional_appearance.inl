@@ -137,7 +137,7 @@ void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& 
         }
         if(ownTiming&&!pass.earlySpellSplit)hostBeginFrame(dev,cb);
     }
-    const auto* scene=hostSceneCopy(dev,cb,*frame,"regional appearance source");
+    const auto* scene=hostSceneCopy(dev,cb,*frame,nlvk::Family::Sky,"regional appearance source");
     if(!scene)return;
     HostPass draw;
     draw.name="regional appearance";draw.code=RegionalAppearance_frag_spv;draw.bytes=sizeof RegionalAppearance_frag_spv;
