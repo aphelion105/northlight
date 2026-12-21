@@ -1939,6 +1939,25 @@ def shadow_pixels(frame):
     return sum(1 for v in dark if v > limit)
 assert shadow_pixels(fine_frame) < shadow_pixels(coarse_frame) * 1.1, (shadow_pixels(fine_frame), shadow_pixels(coarse_frame))
 print(f'actor detail map: detail 0 and 1 differ in {sum(a != b for ra, rb in zip(coarse_frame, fine_frame) for a, b in zip(ra, rb))} pixels')
+# Project just the actor onto the wall. The static caster cannot shade it.
+# The uniform entry and PCSS with zero softness must reconstruct the same edge.
+def actor_edge(soft, softness):
+    frame, log = run(3, actor_shadows=1, actor_detail=1, actor_in_detail=1,
+                     soft_shadows=soft, shadow_softness=softness, **actor_options)
+    assert 'ACTORSHADOW detail map inside=1' in log
+    assert shadow_darkness(frame, actor_clear) > 400
+    return frame
+
+hard_actor = actor_edge(0, 100)
+assert actor_edge(1, 0) == hard_actor, 'zero softness changed the uniform actor shadow'
+def changed_actor_pixels(frame):
+    return sum(a != b for row, control in zip(frame, hard_actor) for a, b in zip(row, control))
+
+mid_changes = changed_actor_pixels(actor_edge(1, 25))
+wide_changes = changed_actor_pixels(actor_edge(1, 100))
+assert 0 < mid_changes < wide_changes, (mid_changes, wide_changes)
+print(f'actor PCSS: zero matches uniform, changed pixels at 25 and 100 are {mid_changes} and {wide_changes}')
+
 # The far cascade replays the selected actors with its own matrix (D3D9 world_directional_pass.inl:324-346). The actor is 100 yards out,
 # beyond the near map (48 yards around the pivot), under a low sun that throws its shadow onto the far wall; only the far map can
 # carry it. A small far caster out of view keeps the far map alive. Sweep, 2026-12-07: 24 yd casts with either map, 100 yd only with the far one.

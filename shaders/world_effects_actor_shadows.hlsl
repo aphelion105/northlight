@@ -2,8 +2,7 @@
 // 2*ActorInfo.z units (.0234 u, four times finer than the near cascade), centred on the player. Drawn per source at
 // WorldLighting's half-res grid into actorVisibility (the CPU masks the channel: r sun, g moon). Penumbra half width in world
 // units grows with the blocker-receiver distance (PCSS): crisp at the feet, soft under a wing or a raised body.
-static const float ActorPenumbraScale=.04; // half width per world unit between the average blocker and the receiver
-static const float ActorPenumbraMin=.025;   // ~2 texels: contact shadows stay crisp without crawling at the half-res POINT read
+static const float ActorPenumbraMin=.046875; // 2 texels at 24/1024 yd. The tent covers both neighbours even at a texel centre.
 static const float ActorPenumbraMax=.10;   // ~4.3 texels (at most 9x9 taps at a one-texel step); also the blocker search radius
 static const float ActorTileTexels=16;   // actor texels per tile side (1024/16 = 64x64 tiles)
 // ActorTiles: one 4x4 minimum step, drawn twice before each ActorShadow pass (the actor map 1024 -> 256 -> 64; ActorInfo.y is the
@@ -59,9 +58,8 @@ float4 actorShadowValue(float2 uv,row_major float4x4 ActorMatrix,float4 ActorInf
     float2 pixel=mapUV/ActorInfo.y-.5;
     // Blocker search, 41 taps: the 5x5 texels around the receiver and a 4x4 grid out to the widest penumbra (~3 texels apart,
     // so thin wing tips are found too). No blocker: lit (most pixels stop here). The 5x5 reaches 2.5 texels from the receiver
-    // (|nearest-pixel|<=.5, plus 2), past the narrowest penumbra's tent (ActorPenumbraMin, ~2.13 texels): every texel the
-    // narrowest filter weighs is searched, so the early out never cuts a contact edge (a 3x3 reached only 1.5 texels and left
-    // a hard lit step 1.5..2.13 texels out that moved with the animation).
+    // (|nearest-pixel|<=.5, plus 2), past the two-texel contact tent. Every tap with nonzero contact weight is searched,
+    // so the early out cannot cut an animated edge short.
     float stride=ActorPenumbraMax/texelWorld*(2/3.);
     // Tile early out (exact: the same result as a search that finds no blocker). Every tap below lies within searchReach texels
     // of pixel per axis (the core 2.5, the grid 1.5 strides plus the rounding .5; ~4.8 < 8), so the at most 2x2 tiles covering
@@ -73,38 +71,41 @@ float4 actorShadowValue(float2 uv,row_major float4x4 ActorMatrix,float4 ActorInf
                           min(tex2Dlod(ActorTileMap,float4(tileLow.x,tileHigh.y,0,0)).r,tex2Dlod(ActorTileMap,float4(tileHigh,0,0)).r));
     if(tileNearest>=receiver+(abs(gradient.x)+abs(gradient.y))*searchReach*ActorInfo.y+1e-5)return 1;
     float reach=ActorPenumbraMin/texelWorld;
+    float contact=1;
     if(soft&&shadowParameters().y>0){
-    float2 nearest=floor(pixel+.5);
     float blockers=0,count=0;
     [loop]for(int grid=0;grid<2;++grid)
     [loop]for(int row=0;row<5-grid;++row)
     [loop]for(int col=0;col<5-grid;++col){
-        float2 tap=grid==0?nearest+float2(col,row)-2:floor(pixel+(float2(col,row)-1.5)*stride+.5);
+        float2 tap=actorBlockerTap(pixel,float2(col,row),grid==0,stride);
         float2 tapUV=(tap+.5)*ActorInfo.y;
         float z=tex2Dlod(ActorMap,float4(tapUV,0,0)).r;
         if(z<receiver+dot(gradient,tapUV-mapUV)){blockers+=receiver+dot(gradient,tapUV-mapUV)-z;++count;}
     }
     if(count<1)return 1;
-    reach=clamp(ActorPenumbraScale*shadowParameters().y*(blockers/count)/ShadowRange.x,ActorPenumbraMin,ActorPenumbraMax)/texelWorld;
+    reach=actorShadowReach(shadowParameters().y,blockers/count,ShadowRange.x,texelWorld,
+                           ActorPenumbraMin,ActorPenumbraMax,contact);
     }
     // Continuous tent of half width reach texels (shadowMap's tent at a variable reach) on every texel, weight
     // max(reach-|tap-pixel|,0) per axis; at most 9x9 taps at the widest penumbra. The window starts at the first texel inside
     // the support; a tap enters or leaves it only at zero weight, so the result is continuous in the receiver position and
     // in the reach (no texel-crossing pops while a caster animates; a coarser step for wide reaches made it jump).
-    float size=floor(2*reach)+1;
+    // The right endpoint has zero weight. Exactly two texels need 4x4 taps, not 5x5.
+    float size=ceil(2*reach);
     float2 first=floor(pixel-reach)+1;
-    float visibility=0,total=0;
+    float visibility=0,total=0,core=0;
+    float2 moment=0;
     int taps=0;
     [loop]for(int tapRow=0;tapRow<9&&tapRow<size;++tapRow)
     [loop]for(int tapCol=0;tapCol<size&&taps<81;++tapCol,++taps){
         float2 tap=first+float2(tapCol,tapRow);
         float2 tapUV=(tap+.5)*ActorInfo.y;
-        float2 weight=max(reach-abs(tap-pixel),0);
-        float w=weight.x*weight.y;
-        visibility+=(receiver+dot(gradient,tapUV-mapUV)<=tex2Dlod(ActorMap,float4(tapUV,0,0)).r?1:0)*w;total+=w;
+        float lit=receiver+dot(gradient,tapUV-mapUV)<=tex2Dlod(ActorMap,float4(tapUV,0,0)).r?1:0;
+        actorShadowSample(tap-pixel,reach,lit,visibility,total,moment,core);
     }
+    float filtered=actorShadowResult(visibility,total,moment,core,contact);
     // Fade to lit toward the border: only casters inside the inset (.8) leave the near cascade, so their shadows end inside it.
-    float v=lerp(1,visibility/max(total,.0001),saturate((1-border)/.12));
+    float v=lerp(1,filtered,saturate((1-border)/.12));
     return float4(v,v,v,1);
 }
 float4 ActorShadow(float2 uv:TEXCOORD0,uniform row_major float4x4 ActorMatrix:register(c68),uniform float4 ActorInfo:register(c72)):COLOR0 {return actorShadowValue(uv,ActorMatrix,ActorInfo,true);}

@@ -69,7 +69,7 @@ BUILTIN = {'sun_disc': [1, .96, .88], 'sun_disc_gain': 3.5, 'sun_light': [1, 1, 
            'moon_light_strength': 1, 'moon_fog_gain': 1, 'moon_fog_height_scale': 1, 'moon_fog_density': 1, 'moon_horizon_haze': 1,
            'moon_glow_strength': 1, 'moon_glow': [1, 1, 1], 'moon_glow_mix': 0, 'moon_terrain_specular': 0, 'sun_surface_specular': 0,
            'sun_wet_stone_specular': 0, 'sun_terrain_ice': 0, 'sun_terrain_snow': 0,
-           'sun_foliage_transmission': 0, 'moon_foliage_transmission': 0, 'local_surface_specular': 0,
+           'sun_foliage_transmission': .22, 'moon_foliage_transmission': .27, 'local_surface_specular': 0,
            'terrain_radius': DEFAULT_RADIUS, 'ground_fog_day_scale': 1, 'ground_fog_night_scale': 1,
            'ground_fog_day_add': 0, 'ground_fog_night_add': 0}
 

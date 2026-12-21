@@ -4820,7 +4820,7 @@ public:
         const unsigned foliageSource=sourceWeights[1]>sourceWeights[0]?1:0;
         const float foliageGain=materialWanted&&materialFoliageCaptured&&moonTerrainSpecular==0&&paletteFrameValid&&
             celestialValid&&NorthlightQuality::foreverCelestial(quality)
-            ?framePalette.foliageTransmission[foliageSource]*sourceWeights[foliageSource]*
+            ?framePalette.grassTransmission[foliageSource]*sourceWeights[foliageSource]*
                 (foliageSource?-1.f:std::clamp((.72f-sourceDirections[0].z)*2.2f,0.f,1.f)):0.f;
         const bool solarMaterial=(sunSurfaceSpecular>0||foliageGain!=0)&&composite.prepareSolar(d,hdrMode,
             [&](const char* message){deferLogf("%s",message);});

@@ -424,7 +424,8 @@ struct WorldScreenEffectsTest {
         for(unsigned body=0;body<2;++body){
             w.sourceWeights[body]=1;w.sourceWeights[1-body]=0;
             w.sourceDirections[body]={.8660254f,0,.5f};w.sourceColors[body]={.6f,.5f,.4f};
-            w.framePalette.foliageTransmission[body]=.25f;
+            // Exercise the real defaults of profiles saved before leaf gains existed.
+            w.framePalette=NorthlightCelestialProfiles::Profile{};
             for(unsigned mask=0;mask<4;++mask){
                 const bool canopy=(mask&1)!=0,crown=(mask&2)!=0;
                 next.quality.treeCanopy=canopy;next.quality.treeCrown=crown;

@@ -12,10 +12,10 @@
     "world_effects_reference.hlsl": "40d40235bf202a83042a9f6431c72e24edaa81f1b54d10d5640b56424b0b4e37",
     "world_effects_temporal.hlsl": "9c4b79a99266bfbf591aeb4457a5c1f44361556b67b40bd709ee89d5b3dfe21a",
     "world_effects_local_lighting.hlsl": "1712b5f9c043768a81db27f5fcdc52b7131ac20abf86cce5fa21a8c92bbfcbe3",
-    "world_effects_actor_shadows.hlsl": "1a9bd9e6121683102373ac34d611a1d89cea9fa1e662a3c9ede3c3668f9cac85",
+    "world_effects_actor_shadows.hlsl": "74d97737f2d412d4e2df56e0a06b9479c15cceaca4abf8d07961e5e681495e65",
     "world_effects_lighting.hlsl": "fa7edacdf37bf45e70a4470beb31c78bb75ad266fef8ff25eff511ffd942c8da",
     "world_effects_shadow_sampling.hlsl": "9f18f896ab25f4f86e612214149fb09046fcb7d64d778510af73bf109f538789",
-    "world_effects_shadow_kernel.hlsl": "a100c10d285eb97d170c626021941f0fe923365e5d5d3bb0cf85f527a94033de",
+    "world_effects_shadow_kernel.hlsl": "a5d9018015bed76ac35131ca60bc961b8cebcbce4a38e5316c683a4be98cd531",
     "world_effects_geometry.hlsl": "7f4972d89540adcd4e8990db5e57fb39118494920bc120cb2a651915d7a34695",
     "auto_bump_normal.hlsl": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
     "world_view.hlsl": "bbcbc95ee157a8b196befc2ec01ff9d890b6ed349447c5aba582ac7aed919ce8"

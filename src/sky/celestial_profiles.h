@@ -30,7 +30,16 @@ struct Profile {
     float mix[2]={0,0},strength[2]={1,1};
     float moonTerrainSpecular=0,sunSurfaceSpecular=0;
     float sunWetStoneSpecular=0,sunTerrainIce=0,sunTerrainSnow=0,localSurfaceSpecular=0;
-    float foliageTransmission[2]={};
+    // Older installs and unlisted zones omit the leaf gains. Match the
+    // reviewed Elwynn and Ashenvale values. An authored zero still wins.
+    float foliageTransmission[2]={.22f,.27f};
+    // The grass relief pass shares authored gains, but its original default
+    // is zero. Keep it independent of the two tree switches.
+    float grassTransmission[2]={};
+    void applyFoliageKey(const std::string& key){
+        if(key=="sun_foliage_transmission")grassTransmission[0]=foliageTransmission[0];
+        if(key=="moon_foliage_transmission")grassTransmission[1]=foliageTransmission[1];
+    }
     // Independent artistic volume controls. Identity defaults retain all
     // existing zones; neither control changes surface light or the sun disc.
     float fogGain[2]={1,1},fogHeightScale[2]={1,1};
@@ -59,6 +68,7 @@ inline Profile blend(const Profile& a,const Profile& b,float t){
     p.sunTerrainSnow=a.sunTerrainSnow+(b.sunTerrainSnow-a.sunTerrainSnow)*t;
     p.localSurfaceSpecular=a.localSurfaceSpecular+(b.localSurfaceSpecular-a.localSurfaceSpecular)*t;
     for(unsigned s=0;s<2;++s){
+        p.grassTransmission[s]=a.grassTransmission[s]+(b.grassTransmission[s]-a.grassTransmission[s])*t;
         p.foliageTransmission[s]=a.foliageTransmission[s]+(b.foliageTransmission[s]-a.foliageTransmission[s])*t;
         for(unsigned c=0;c<3;++c){p.disc[s][c]=a.disc[s][c]+(b.disc[s][c]-a.disc[s][c])*t;p.light[s][c]=a.light[s][c]+(b.light[s][c]-a.light[s][c])*t;p.glow[s][c]=a.glow[s][c]+(b.glow[s][c]-a.glow[s][c])*t;}
         p.glowStrength[s]=a.glowStrength[s]+(b.glowStrength[s]-a.glowStrength[s])*t;p.glowMix[s]=a.glowMix[s]+(b.glowMix[s]-a.glowMix[s])*t;
@@ -258,6 +268,7 @@ inline const char* assignKey(Profile& profile,const std::string& key,std::string
     for(char& c:value)if(c==',')c=' ';std::istringstream values(value);
     for(unsigned i=0;i<count;++i)if(!(values>>target[i])||!std::isfinite(target[i])||target[i]<minimum||target[i]>maximum)return "invalid numeric value";
     std::string extra;if(values>>extra)return "too many values";
+    if(name=="foliage_transmission")profile.applyFoliageKey(key);
     if(name=="light"&&target[0]+target[1]+target[2]<.01f)return "light hue cannot be black; use light_strength=0";
     if(name=="glow"&&target[0]+target[1]+target[2]<.01f)return "glow hue cannot be black; use glow_strength=0";
     return nullptr;
@@ -270,6 +281,7 @@ inline void inheritParent(Table& table,const std::pair<std::string,uint32_t>& ch
         auto* src=keyTarget(local,key,count,lo,hi);
         auto* dst=keyTarget(resolved,key,count,lo,hi);
         std::copy_n(src,count,dst);
+        resolved.applyFoliageKey(key);
     }
     local=resolved;
 }

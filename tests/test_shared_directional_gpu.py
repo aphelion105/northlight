@@ -59,7 +59,7 @@ def main():
         result=subprocess.run(cmd,env=env,cwd=run,capture_output=True,text=True,timeout=240,creationflags=subprocess.CREATE_NO_WINDOW)
         text=result.stdout+result.stderr;(run/'gpu.log').write_text(text)
         print(text[-1800:],flush=True)
-        assert result.returncode==0 and 'SHARED_DIRECTIONAL_PASS cases=48 ' in text, result.returncode
+        assert result.returncode==0 and 'SHARED_DIRECTIONAL_PASS cases=60 ' in text, result.returncode
         if a.images_only:
             assert 'TIMING ' not in text
             report['cases'].append({'backend':str(backend),'log':str(run/'gpu.log')})
