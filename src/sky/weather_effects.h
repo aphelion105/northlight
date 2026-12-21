@@ -21,6 +21,23 @@ constexpr float kAmbientLift=0.25f;   /* AmbientLight.w (GI sky ambient boost) +
 constexpr float kIntensityFloor=0.35f; /* light rain still shows: the effect amount is blend x (floor + (1-floor) x intensity) */
 constexpr float kMaxShadowSoften=0.95f; /* RainFog=2 never removes sun shadows altogether */
 
+// The sky mask measures a disc only while it projects into the camera.
+// A missing disc is not a break in the cloud deck. After the readback
+// timeout, keep its measured transmission at the same storm strength.
+// Fade toward clear sky as precipitation stops. Before the first sample
+// use the smoothed storm weight, never a camera-dependent clear frame.
+struct StormTransmission {
+    float weight=0;
+    float target(float sample,bool fresh,bool sampled,float storm){
+        storm=std::isfinite(storm)?std::clamp(storm,0.f,1.f):0.f;
+        if(sampled||storm==0)weight=storm;
+        if(fresh)return sample;
+        if(weight<=.001f)return 1.f-storm;
+        if(storm<=weight)return 1.f-(1.f-sample)*(storm/weight);
+        return sample*((1.f-storm)/(1.f-weight));
+    }
+};
+
 struct Frame {
     float fog=0;  /* f: rain r or snow s, blend x (floor + (1-floor) intensity) x RainFog (x kSnowFog for snow) */
     float rain=0; /* r: rain only, the same product (0 for snow) */

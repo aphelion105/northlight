@@ -14,6 +14,7 @@
 #include "../sky/celestial_context.h"
 #include "../sky/celestial_disc_texture_match.h"
 #include "../sky/sky_composition.h"
+#include "../sky/weather_effects.h"
 #include "weather_textures.h"
 
 namespace nlvk::skytex {
@@ -186,6 +187,8 @@ struct NativeSkyVisibilitySmoother {
     double lastTick = 0.0;
     float sample = 1.f;
     float visible = 1.f;
+    NorthlightWeatherEffects::StormTransmission cloud;
+    bool sampled = false;
 
     void reset() {
         measured = false;
@@ -193,6 +196,8 @@ struct NativeSkyVisibilitySmoother {
         lastTick = 0.0;
         sample = 1.f;
         visible = 1.f;
+        cloud = {};
+        sampled = false;
     }
 
     float gain() const { return visible; }
@@ -202,13 +207,14 @@ struct NativeSkyVisibilitySmoother {
         if (std::isfinite(value)) {
             sample = std::clamp(value, 0.f, 1.f);
             measuredAt = nowSec;
-            measured = true;
+            measured = sampled = true;
         }
     }
 
-    float advance(double nowSec) {
+    float advance(double nowSec, float storm = 0.f) {
         measured = measured && (nowSec - measuredAt) < 1.5;
-        const float goal = measured ? sample : 1.f;
+        const float goal = cloud.target(sample, measured, sampled, storm);
+        sampled = false;
         const float step = lastTick > 0.0 ? std::clamp(float(nowSec - lastTick), 0.f, 0.1f) : 0.1f;
         lastTick = nowSec;
         visible += (goal - visible) * (1.f - std::exp(-step / (goal < visible ? 0.060f : 0.140f)));

@@ -108,6 +108,7 @@ float4 lensPattern(float2 cell,bool snow) {
 float3 rainScene(float2 uv) {return tex2Dlod(LensScene,float4(uv,0,0)).rgb;}
 #include "rain_lens.hlsli"
 #define LENS_BRANCH [branch]
+float snowSample(float2 uv) {return tex2Dlod(SnowMaterial,float4(uv,0,0)).r;}
 #include "snow_lens.hlsli"
 
 float4 RainLens(float2 uv:TEXCOORD0):COLOR0 {

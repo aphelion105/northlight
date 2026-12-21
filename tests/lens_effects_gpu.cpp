@@ -96,14 +96,19 @@ int main(int argc,char** argv){
    auto sample=[&](const std::vector<unsigned char>& image,int dx,unsigned y){return image[(size_t(y)*w+w/2+dx)*4];};
    for(bool channel:{false,true}){
     const unsigned y0=unsigned(h*(channel?.40f:.803f)),y1=unsigned(h*(channel?.52f:.837f));
-    unsigned left=0,right=0;
+    unsigned left=0,right=0;int highlight=0;
     for(unsigned y=y0;y<y1;++y)for(int dx=0;dx<16;++dx){
      const int a=-1-dx,b=dx;
-     assert(sample(flat,a,y)<=65&&sample(flat,b,y)<=65);
-     assert(std::abs(sample(flat,a,y)-sample(flat,b,y))<=2);
-     left+=sample(leftLit,a,y)>95;right+=sample(rightLit,b,y)>95;
-     assert(sample(leftLit,b,y)<=65&&sample(rightLit,a,y)<=65);
+     // The fixed sky glint and the two channel walls are asymmetric.
+     // Isolate the reflected panel by subtracting the same unlit pixel.
+     const int l=sample(leftLit,a,y)-sample(flat,a,y),r=sample(rightLit,b,y)-sample(flat,b,y);
+     assert(l>=0&&r>=0&&std::abs(l-r)<=2);
+     left+=l>31;right+=r>31;
+     assert(std::abs(sample(leftLit,b,y)-sample(flat,b,y))<=1);
+     assert(std::abs(sample(rightLit,a,y)-sample(flat,a,y))<=1);
+     highlight=std::max(highlight,int(sample(flat,a,y))-sample(flat,b,y));
     }
+    assert(highlight>20);
     assert(left>=6&&right>=6&&std::abs(int(left)-int(right))<=3);
     // The local background edge inverts in the interior, away from the reflecting rim.
     const unsigned row=unsigned(h*(channel?.46f:.82f));
@@ -112,38 +117,87 @@ int main(int argc,char** argv){
     std::printf("PASS %s: bright rim follows panel (%u / %u pixels), interior refracts the edge\n",channel?"rivulet":"bead",left,right);
    }
    writePixels("light-left.raw",leftLit);writePixels("light-right.raw",rightLit);
+   // Freeze the receiving cap and put a smaller drop completely inside it.
+   // There must be no second rim or moving highlight on the same surface.
+   auto& inside=optics.drops[optics.count++];inside=round;
+   inside.x=inside.visualX=inside.previousX=round.x+.004f;
+   inside.water=.008f*.008f;inside.visualRadius=.008f;
+   optics.merge();
+   assert(optics.count==2&&optics.fadeCount==1);
+   assert(litGlass(Lighting::Flat)==flat&&litGlass(Lighting::Left)==leftLit);
+   std::puts("PASS submerged donor has no independent rim or glint");
+   // Sweep straight fine rivulets across one pixel, including oblique
+   // runoff. Sum the wall contrast across each scanline of a flat plate.
+   // A narrow reflection must not blink off at a particular sample phase.
+   for(float angle:{0.f,.31f}){
+    for(float rad:{.005f,.0074f,.010f}){
+     lens.reset();optics.primed=true;optics.aspect=float(w)/h;optics.count=1;
+     auto& trace=optics.drops[0];trace.y=trace.visualY=trace.previousY=.65f;
+     trace.water=rad*rad;trace.runLength=.34f;trace.age=1;trace.life=100;
+     trace.vy=.17f;trace.vx=trace.vy*angle;
+     const int top=int(.46f*h),bottom=int(.58f*h);
+     std::vector<unsigned> low(bottom-top,~0u),high(bottom-top);
+     unsigned total=0,blank=0;
+     for(unsigned k=0;k<16;++k){
+      trace.x=trace.previousX=trace.visualX=optics.aspect*.5f+(k/16.f)/h;
+      const auto image=litGlass(Lighting::Flat);
+      for(int y=top;y<bottom;++y){
+       const int x0=int(trace.visualX*h-(trace.y*h-y)*angle);
+       unsigned contrast=0;
+       for(int x=x0-5;x<=x0+5;++x)contrast+=std::abs(int(image[(size_t(y)*w+x)*4])-64);
+       low[y-top]=std::min(low[y-top],contrast);
+       high[y-top]=std::max(high[y-top],contrast);
+       blank+=contrast==0;total+=contrast;
+      }
+     }
+     unsigned spread=0;
+     for(int row=0;row<bottom-top;++row)spread+=high[row]-low[row];
+     // Compare each row with itself, so the natural taper is not
+     // measured as flicker. Limit the mean span to half the mean signal.
+     assert(blank==0&&total>0&&32*spread<total);
+     std::printf("Wall slope %.2f radius %.4f, samples %d, blank %u, span %u, contrast %u\n",
+                 angle,rad,(bottom-top)*16,blank,spread,total);
+    }
+   }
    // Measure the refracted silhouette across the head as the same drop drains.
-   lens.reset();auto& draining=NorthlightWeatherLensTestAccess::state(lens);
-   draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
-   auto& runner=draining.drops[0];runner.x=runner.previousX=draining.aspect*.5f;
-   runner.y=runner.previousY=.23f;runner.water=.0004f;runner.seed=.21f;runner.age=1;runner.life=100;
+   auto& draining=NorthlightWeatherLensTestAccess::state(lens);
    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
     auto* c=&panels.pixels[(size_t(y)*w+x)*4];c[0]=c[1]=64;c[2]=(x<w/4||x>=w*3/4)?255:64;c[3]=255;
    }
-   auto drainPanel=texture(d,panels);unsigned firstWidth=0;
-   for(unsigned f=0;f<=180;++f){
-    background(drainPanel);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,0);ok(d->EndScene());
-    if(f!=0&&f!=180)continue;
-    auto pixels=read();int left=int(w),right=-1;unsigned y=unsigned(runner.visualY*h);
-    for(int x=int(runner.visualX*h)-24;x<=int(runner.visualX*h)+24;++x){
-     const auto at=(size_t(y)*w+x)*4;if(pixels[at+2]>pixels[at+1]+15){left=std::min(left,x);right=std::max(right,x);}
+   auto drainPanel=texture(d,panels);
+   for(float intensity:{0.f,1.f}){
+    lens.reset();
+    draining.primed=true;draining.count=1;draining.spawnDebt=-1000;draining.aspect=float(w)/h;
+    auto& runner=draining.drops[0];runner.x=runner.previousX=draining.aspect*.5f;
+    runner.y=runner.previousY=.23f;runner.water=.0004f;runner.seed=.21f;runner.age=1;runner.life=100;
+    unsigned firstWidth=0;const unsigned end=intensity>0?60u:180u;
+    for(unsigned f=0;f<=end;++f){
+     background(drainPanel);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,intensity);ok(d->EndScene());
+     if(f!=0&&f!=end)continue;
+     auto pixels=read();int left=int(w),right=-1;unsigned y=unsigned(runner.visualY*h);
+     for(int x=int(runner.visualX*h)-24;x<=int(runner.visualX*h)+24;++x){
+      const auto at=(size_t(y)*w+x)*4;if(pixels[at+2]>pixels[at+1]+15){left=std::min(left,x);right=std::max(right,x);}
+     }
+     assert(right>left);const unsigned width=unsigned(right-left+1);
+     if(!f)firstWidth=width;
+     else {assert(firstWidth>=width+(intensity>0?5u:3u) && runner.tail()>.1f);
+      if(intensity>0)assert(runner.filmWater>runner.water);
+      std::printf("PASS moving bead at %.0f%% rain: width %u -> %u pixels while depositing a refracting trail\n",100.f*intensity,firstWidth,width);}
     }
-    assert(right>left);const unsigned width=unsigned(right-left+1);
-    if(!f)firstWidth=width;
-    else {assert(firstWidth>=width+3 && runner.tail()>.1f);
-     std::printf("PASS moving bead width %u -> %u pixels while depositing a refracting trail\n",firstWidth,width);}
    }
    drainPanel->Release();
    // Sample at the same point inside three equal footprints on a vertical
    // intensity ramp. A flatter cap must sample closer to the clean background.
    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
     auto* c=&panels.pixels[(size_t(y)*w+x)*4];
-    c[0]=c[1]=c[2]=static_cast<unsigned char>(std::clamp(int(y)-int(h/2)+128,0,255));
+    // A flat reference channel cancels the additive glint and focus band.
+    c[0]=128;c[1]=c[2]=static_cast<unsigned char>(std::clamp(int(y)-int(h/2)+128,0,255));
    }
    auto ramp=texture(d,panels);background(ramp);
    const unsigned probeY=h/2+unsigned(.024f*h*.55f);
    const size_t probe=(size_t(probeY)*w+w/2)*4;
-   const int cleanLevel=read()[probe];
+   auto rampLevel=[&](){const auto image=read();return int(image[probe+1])-int(image[probe]);};
+   const int cleanLevel=rampLevel();
    int shifts[3]={};unsigned level=0;
    for(float fill:{1.f,.72f,.50f}){
     lens.reset();draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
@@ -151,7 +205,7 @@ int main(int argc,char** argv){
     cap.water=.024f*.024f;cap.wetRadius=NorthlightWeatherLens::Drop::depositedWidthRatio*.024f/fill;
     cap.runLength=.08f;cap.age=1;cap.life=100;
     background(ramp);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,0,1,nullptr,0);ok(d->EndScene());
-    shifts[level++]=cleanLevel-int(read()[probe]);
+    shifts[level++]=cleanLevel-rampLevel();
    }
    ramp->Release();
    std::printf("Cap refraction on a unit ramp: %d, %d, %d levels at equal footprint\n",shifts[0],shifts[1],shifts[2]);
@@ -213,7 +267,7 @@ int main(int argc,char** argv){
    }
    std::printf("PASS both incoming branches still refract after the heads join: %u and %u, then dry to zero\n",retained[0],retained[1]);
    // In a two-drop pickup, sample a fixed stretch behind the meeting point.
-   // It must still be wet even after the continuing head fills its first segment.
+   // It must still be wet as the continuing head reaches its length limit.
    lens.reset();draining.primed=true;draining.count=2;draining.aspect=float(w)/h;
    for(unsigned k=0;k<2;++k){
     auto& p=draining.drops[k];p.x=p.previousX=(k?1241.f:1242.f)/1080.f;
@@ -232,7 +286,7 @@ int main(int argc,char** argv){
       for(unsigned c=0;c<3;++c)contrast+=std::abs(int(pixels[at+c])-int(clean[at+c]));
      }
     assert(contrast>150);
-    std::printf("PASS fixed trail behind a two-drop pickup still refracts after segment rollover: %u\n",contrast);
+    std::printf("PASS fixed trail behind a two-drop pickup still refracts at the length limit: %u\n",contrast);
    }
    striped->Release();
    lens.reset();

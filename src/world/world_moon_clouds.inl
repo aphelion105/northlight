@@ -51,7 +51,8 @@
             // Clock-only placement cannot prove that all native solar artwork
             // was removed from the mask, even after claiming the stock disc.
             visibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,now,
-                               celestial.clockOnly&&source==0);
+                               celestial.clockOnly&&source==0,
+                               NorthlightWeather::stormWeight(weatherState,quality.weather&&quality.rainFog));
             const float gain=visibility.gain();
             if(NorthlightDiagnostics::enabled()&&(std::abs(gain-lastNativeSkyReport[source])>.08f||frame%120==0)){
                 lastNativeSkyReport[source]=gain;

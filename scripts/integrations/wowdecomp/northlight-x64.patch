@@ -20795,8 +20795,8 @@ index 0000000..d1d83a4
 +    params.write(constants);
 +    GxEffects::Pass pass;
 +    if (!sand) pass.textures[0] = { state.scene, nullptr, true };
-+    pass.constants = constants;
-+    pass.constantRows = std::size(constants);
++    if (!sand && (state.snowArt || (snow && EnsureSnowArt(*device)))) pass.textures[2] = { state.snowArt, nullptr, true };
++    pass.constants = constants; pass.constantRows = std::size(constants);
 +    pass.blend = GxEffects::Blend::Alpha;
 +    pass.writeMask = 0x7;
 +    bool drawn = false;

@@ -349,9 +349,10 @@ bool hostWeatherArt(Device* dev){
     auto& host=dev->host;
     if(host.weatherArt)return true;
     static_assert(kFrostWidth==1024 && kFrostHeight==576 && kNoiseWidth==128 && kNoiseHeight==128);
-    constexpr size_t ice=kFrostWidth*kFrostHeight,noise=kNoiseWidth*kNoiseHeight;
+    static_assert(kSnowWidth==512 && kSnowHeight==512);
+    constexpr size_t ice=kFrostWidth*kFrostHeight,noise=kNoiseWidth*kNoiseHeight,snow=kSnowWidth*kSnowHeight;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    info.size=ice+noise;info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    info.size=ice+noise+snow;info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
     if(dev->CreateBuffer(dev->handle,&info,nullptr,&buffer)!=VK_SUCCESS)return false;
     VkMemoryRequirements req{};dev->GetBufferMemoryRequirements(dev->handle,buffer,&req);
@@ -371,6 +372,7 @@ bool hostWeatherArt(Device* dev){
         dev->DestroyBuffer(dev->handle,buffer,nullptr);dev->FreeMemory(dev->handle,memory,nullptr);return false;
     }
     std::memcpy(data,kFrostTexels,ice);std::memcpy(static_cast<char*>(data)+ice,kNoiseTexels,noise);
+    std::memcpy(static_cast<char*>(data)+ice+noise,kSnowTexels,snow);
     dev->UnmapMemory(dev->handle,memory);
     host.weatherArt=buffer;host.weatherArtMemory=memory;return true;
 }

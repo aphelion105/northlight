@@ -1,5 +1,6 @@
 #pragma once
 #include "celestial_glow.h"
+#include "weather_effects.h"
 #include "celestial_disc_compiled_shaders.h"
 #include "saved_state.h"
 #include "screen_quad.h"
@@ -15,6 +16,7 @@ class NorthlightNativeSkyVisibility {
     unsigned submitted=0;
     DWORD measuredAt=0,tick=0;
     float sample=1.f,visible=1.f;
+    NorthlightWeatherEffects::StormTransmission cloud;
     template<class T> static void release(T*& p){if(p)p->Release();p=nullptr;}
     bool prepare(IDirect3DDevice9* d){
         if(refused)return false;
@@ -32,13 +34,14 @@ public:
     void reset(){
         release(shader);release(query);release(target);release(cpu);
         pending=refused=measured=false;submitted=measuredAt=tick=0;
-        sample=visible=1.f;
+        sample=visible=1.f;cloud={};
     }
     float gain()const{return visible;}
     bool valid()const{return measured;}
     bool hasHistory()const{return pending||measured||visible<1.f;}
     void observe(IDirect3DDevice9* d,IDirect3DTexture9* layers,const NorthlightCelestialDisc::Disc& disc,
-                 const float* view,const float* projection,unsigned width,unsigned height,unsigned frame,DWORD now,bool outsideBillboard){
+                 const float* view,const float* projection,unsigned width,unsigned height,unsigned frame,DWORD now,bool outsideBillboard,float storm=0){
+        bool sampled=false;
         if(pending){
             const HRESULT ready=query->GetData(nullptr,0,0);
             if(ready!=S_FALSE)pending=false;
@@ -47,14 +50,14 @@ public:
                 if(SUCCEEDED(cpu->LockRect(&lock,nullptr,D3DLOCK_READONLY))){
                     const float value=*static_cast<const float*>(lock.pBits);
                     if(std::isfinite(value)){
-                        sample=std::clamp(value,0.f,1.f);measuredAt=now;measured=true;
+                        sample=std::clamp(value,0.f,1.f);measuredAt=now;measured=sampled=true;
                     }
                     cpu->UnlockRect();
                 }
             }
         }
         measured=measured&&DWORD(now-measuredAt)<1500;
-        const float goal=measured?sample:1.f;
+        const float goal=cloud.target(sample,measured,sampled,storm);
         const float step=tick?std::min<DWORD>(now-tick,100)*.001f:.1f;
         tick=now;
         visible+=(goal-visible)*(1-std::exp(-step/(goal<visible?.060f:.140f)));

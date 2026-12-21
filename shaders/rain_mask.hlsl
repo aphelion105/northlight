@@ -63,7 +63,28 @@ float4 RainForeground(float2 uv : TEXCOORD0) : COLOR0
     // SDR computes the foreground weight in encoded space before lighting.
     if (ForegroundInfo.z < .5)
         background = scene * rainDecode(background) / max(rainDecode(scene), .000001);
-    return float4(scene - background * transmission, 1 - transmission * (1 - oldCoverage));
+    // The HDR receiver is decoded after the native, encoded-space blend.
+    // On a bright background that attributes more light to each streak than
+    // on a dark one. Equal alpha then subtracts the same fog light from both.
+    // Approximate the decoded streak energy with a difference of squares,
+    // normalized by the straight rain tint: (S^2 - (S-aT)^2) / (a T^2).
+    // Only the fog weight changes. Keep the measured RGB, native occlusion,
+    // and the independent coverage of any earlier foreground layer intact.
+    float fogAlpha = rain;
+    if (ForegroundInfo.z > .5) {
+        const float3 luma = float3(.2126, .7152, .0722);
+        float tint = dot(rainColor, luma) / rain;
+        float energy = 2 * dot(scene, luma) / max(tint, .001) - rain;
+        // Interpolate the actual fog weights, after clipping. This preserves
+        // two thirds of the storm contrast above the balanced streaks on
+        // both sides of the skyline, even on a bright background.
+        float soft = saturate(rain * 1.72 * (energy - .49));
+        float storm = min(rain, saturate(rain * 1.72 * (energy - .83)));
+        float extinction = lerp(soft, storm, 2.0 / 3.0);
+        float confidence = saturate((tint - .20) * 3.125) * saturate(2 * transmission);
+        fogAlpha = lerp(rain, extinction, confidence);
+    }
+    return float4(scene - background * transmission, 1 - (1 - fogAlpha) * (1 - oldCoverage));
 }
 
 // Compact depth stores positive view distance. Tideglass additionally reads coverage from G.

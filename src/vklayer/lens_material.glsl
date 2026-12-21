@@ -13,6 +13,16 @@ float weatherBilinear(vec2 p,bool noise){
     return mix(mix(weatherByte(a+at.x),weatherByte(a+next.x),f.x),
                mix(weatherByte(b+at.x),weatherByte(b+next.x),f.x),f.y);
 }
+// The snow atlas follows the R8 frost and noise planes. Tile UVs are
+// already inset in the shared shader, so no fetch can cross a cell edge.
+float snowSample(vec2 uv) {
+    vec2 p=uv*512.0-.5;
+    ivec2 at=clamp(ivec2(floor(p)),ivec2(0),ivec2(510));
+    vec2 f=fract(p);
+    int a=1024*576+128*128+at.y*512+at.x;
+    return mix(mix(weatherByte(a),weatherByte(a+1),f.x),
+               mix(weatherByte(a+512),weatherByte(a+513),f.x),f.y);
+}
 float coatingSample(vec2 p){return weatherBilinear(p-.5,true);}
 #define float2 vec2
 #define float3 vec3
