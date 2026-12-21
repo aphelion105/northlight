@@ -26,7 +26,7 @@ void main() {
     float distanceToSurface = clip.z * clip.w / max(clip.w - z * (clip.w - clip.z), 0.00001);
     bool sky = z >= 0.99999;
 #ifdef NORTHLIGHT_VKLAYER_MASKS
-    if (visibleFogWater()) sky = false;
+    if (visibleFogWater(false)) sky = false;
 #endif
     float range = horizonRange(distanceToSurface, sky, shape);
     if (range <= 0.0) discard;

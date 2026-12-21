@@ -88,7 +88,7 @@ vec3 ridgeAtmosphere(vec3 source, float raw, float z) {
 
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    bool water = visibleFogWater();
+    bool water = visibleFogWater(true);
 #endif
     float raw = fogReceiverDepth(uv, false);
     float z = viewDepth(raw);
@@ -123,18 +123,22 @@ void main() {
     }
     if (nearest >= 1e20) discard;
     fog = total > 0.00001 ? fog / total : texelFetch(volume, nearestCell, 0);
-#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    fog *= effectFogWeight;
-#endif
     if (!ridge && fog.a <= 0.0 && all(equal(fog.rgb, vec3(0.0)))) discard;
     if (regs.c[32].x > 0.5) {
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+        fog = visibleFogMedium(fog);
+#endif
         colour = vec4(fog.rgb, clamp(fog.a, 0.0, 1.0));
         return;
     }
     vec4 source = textureLod(scene, uv, 0.0);
     vec3 linear = hdrDecode(source.rgb);
     if (ridge) linear = ridgeAtmosphere(linear, raw, z);
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    linear = compositeVisibleFog(linear, fog);
+#else
     linear = linear * (1.0 - clamp(fog.a, 0.0, 1.0)) + fog.rgb;
+#endif
     colour = vec4(hdrEncode(linear), source.a);
 }
 #endif

@@ -106,7 +106,7 @@ const HostTarget* recordSpellFogCurve(Device* dev, VkCommandBuffer cb, HostFrame
     if(early?!spellFogEarlyWanted():mode<=0||mode>=3)return nullptr;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        pass.target = hostTarget(dev, frame, early?"early spell fog curve":"spell fog curve", 64, 1,
+        pass.target = hostTarget(dev, frame, early?"early spell fog curve":"spell fog curve", 64, early?SpellFogConsumerState::Rows+1:1,
                                  VK_FORMAT_R16G16B16A16_SFLOAT,early?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0);
     }
     if (!pass.target) return nullptr;

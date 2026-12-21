@@ -374,7 +374,7 @@ unsigned spellConsumerCopies(Device* dev,VkCommandBuffer primary,const OpenPass&
         if(copies){
             auto& copy=(*copies)[count];
             copy.bufferOffset=s.alignment*r.slot;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-            copy.imageExtent={SpellState::Texels,1,1};
+            copy.imageExtent={SpellState::Texels,SpellState::Rows+1,1};
         }
         ++count;
         return true;

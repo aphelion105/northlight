@@ -88,6 +88,59 @@ def check_spell_fog_gpu(out, shaders, fog_frame, width, height):
     print('SpellFog layer: alpha, modulate and double modulate preserve alpha, depth and stock fallback')
 
 
+def check_spell_fog_rows(fog_frame, width, height):
+    """The folded draw is fogged along the ray of its own screen row, not along the camera's centre ray: in a medium that
+    thins above the camera, the same quad loses more light low on the screen than high on it."""
+    W, H = width, height
+    options = dict(fogterrain=0, fognoise=0)
+    stock, _ = fog_frame('spell-fog-height', spell_fog='consumer-layer', **options)
+    folded, log = fog_frame('spell-fog-height', spell_fog='consumer-layer-reuse', spell_fog_layer=True, **options)
+    assert 'SPELLFOG medium published' in log, log[-2400:]
+    x, high, low = W // 4, H * 7 // 18, H * 3 // 4
+
+    def lost(y):
+        return sum(a - b for a, b in zip(stock[y][x][:3], folded[y][x][:3]))
+
+    assert lost(low) > 0 and lost(high) > 0, (lost(low), lost(high))
+    assert lost(low) > lost(high) + 5, ('the fold ignored the screen row', lost(low), lost(high))
+    print('SpellFog layer: the fold follows the fog along its own screen row')
+
+
+def check_spell_fog_composite(fog_frame, width, height):
+    """A flame adds warm light over fog, and the dark web picks up the fog colour."""
+    x, y = width // 8, height // 2
+    for pose, enabled, options in (
+        ('level', 1, dict(fogterrain=0, fognoise=0)),
+        ('regional-no-profile', 0, dict(regionalfog=1)),
+    ):
+        background, _ = fog_frame(pose, enabled, test_env={'NORTHLIGHT_TEST_FOG_EFFECT': 'background'}, **options)
+        torch, _ = fog_frame(pose, enabled, quads=True, test_env={'NORTHLIGHT_TEST_FOG_EFFECT': 'torch'}, **options)
+        web, _ = fog_frame(pose, enabled, quads=True, test_env={'NORTHLIGHT_TEST_FOG_EFFECT': 'web'}, **options)
+        fog_pixel, torch_pixel, web_pixel = (frame[y][x] for frame in (background, torch, web))
+        assert fog_pixel[0] > 8 and torch_pixel[2] > fog_pixel[2] + 8, (pose, fog_pixel, torch_pixel)
+        assert torch_pixel[0] >= fog_pixel[0] - 1, ('the torch cut a hole in blue fog', pose, fog_pixel, torch_pixel)
+        assert _near(web_pixel[:3], fog_pixel[:3]), ('the web stayed dark in blue fog', pose, fog_pixel, web_pixel)
+    print('Fog GPU: torch light adds over blue fog, and the dark web picks up fog colour in both media')
+
+
+def check_spell_fog_flame(fog_frame, width, height):
+    """A bright flame still has a warm core after both per-draw fog and the world fog pass."""
+    options = dict(fogterrain=0, fognoise=0)
+    background = dict(NORTHLIGHT_TEST_FOG_EFFECT='background')
+    flame = dict(background, NORTHLIGHT_TEST_SPELL_FOG_FLAME='1')
+    stock, _ = fog_frame('level', 0, spell_fog='consumer-layer', test_env=flame, **options)
+    fogged, _ = fog_frame('level', test_env=background, **options)
+    folded, log = fog_frame('level', spell_fog='consumer-layer-reuse', spell_fog_layer=True,
+                            test_env=flame, **options)
+    assert 'SPELLFOG fixture additive lease bound' in log and 'SPELLFOG medium published' in log
+    x, y = width // 4, height * 3 // 4
+    clear, fog, torch = (frame[y][x] for frame in (stock, fogged, folded))
+    assert clear[2] > 120 and fog[0] > 100, (clear, fog)
+    assert torch[2] - fog[2] >= clear[2] * 0.6, ('fog erased the flame core', clear, fog, torch)
+    assert torch[0] >= fog[0] - 1, ('the flame cut a hole in the fog', clear, fog, torch)
+    print('Fog GPU: dense fog retains the warm core of a folded flame')
+
+
 def _count(a, b):
     return sum(p != q for row, control in zip(a, b) for p, q in zip(row, control))
 

@@ -245,9 +245,9 @@ What is established:
   a link to the fog weight change unlikely, but not excluded.
 - Sections after line 1800 have not run against this change.
 
-To settle it: run the `static-sun-fog` pair on the shaders as of the previous commit
-(`git stash` of `scripts/integrations/wowdecomp/shaders` only, with the overlay assertion
-skipped), or run it on a clean checkout of `main`.
+Baseline check on 21 December: the `static-sun-fog` pair reported the same zero changed pixels
+on a renderer built from a clean export of `a875ee08`. The failure predates per-row spell fog
+and the effect-colour resolve below.
 
 ## 20 December: what was fixed, what was not, and the dead ends
 
@@ -380,6 +380,31 @@ effect mask keeps alpha coverage in `.a` (rgb is additive light) and the D3D9 co
 (debug layer 6 maps coverage to red, which hid this). Fix: `drawWorldComposite` binds the mask and sets `EffectCoverageInfo.x`,
 and `build_vulkan_layer.py` rewrites the layer's composite shader to read `.a`. Guarded by `test_vklayer_composite_coverage.py`.
 
-The web then showed through fog too strongly, because the spell-fog curve is a distance-only medium without the world fog's
-height, rolling and cloud terms. The layer's copy of the fold squares the transmission (`pow(T, 2.0)`, in-scatter scaled to match)
-in `compile_spell_fog`. The 2.0 was chosen by eye; raise it for more fog on translucent models, lower it for less.
+The web then showed through fog too strongly. The layer temporarily squared the transmission
+(`pow(T, 2.0)`, where T is the fraction of light that passes through the fog) to hide the
+limits of the single centre ray.
+
+## Vulkan follow-up: fog by screen row
+
+The early spell-fog pass now publishes 16 distance curves along the centre column of the
+viewport. The effect shader interpolates between curves using pixel height, so a draw can
+pick up different amounts of fog above and below the camera. This replaces the hand-tuned
+exponent. The in-game comparison of the per-row build still showed dark torch effects and
+webs against blue fog.
+
+The Vulkan imported and regional fog composites now retain background scattering under
+additive light. They also use the scattered light at the visible background as a minimum
+colour for dark surfaces that receive too little fog from the early curve. The effect mask
+still protects the effects during lighting and water passes.
+
+`check_spell_fog_composite` renders a warm flame and a dark web over a black background
+with each fog pass. The flame should add warm light while retaining the blue fog, and
+the web should pick up the blue fog colour. In-game follow-up confirmed the dark halos
+were gone, while the torch cores were still too faint against the reference.
+
+`check_spell_fog_flame` exercises a bright additive draw through the per-draw fog path
+and the world fog composite. The previous build erased the whole core in dense fog.
+The composite now also uses the original additive light from the effect mask as a minimum
+for bright cores. It ramps in with the mask brightness so dim glow edges still fade into
+fog. The mask includes the game's own fog and alpha blending. This avoids boosting ordinary
+alpha effects such as webs and smoke. The user confirmed the torch visibility fix in game.

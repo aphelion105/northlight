@@ -53,7 +53,16 @@ void main() {
     fog = vec4(tau, 0.0, 0.0, 0.0);
 #else
 #ifdef SPELL_FOG_CURVE
+#ifdef NORTHLIGHT_VKLAYER_EARLY_SPELL_FOG
+    // The layer's curve is NORTHLIGHT_SPELL_FOG_ROWS rows: row r is the curve along the centre column at screen height
+    // (r + 0.5) / rows. A last row holds the viewport height in pixels for the fold.
+    int row = min(int(uv.y * float(NORTHLIGHT_SPELL_FOG_ROWS + 1)), NORTHLIGHT_SPELL_FOG_ROWS);
+    if (row == NORTHLIGHT_SPELL_FOG_ROWS) { fog = vec4(regs.c[33].y, 0.0, 0.0, 0.0); return; }
+    float screenY = (float(row) + 0.5) / float(NORTHLIGHT_SPELL_FOG_ROWS);
+    vec3 view = vec3(0.0, (1.0 - 2.0 * screenY) / regs.c[1].y, 1.0);
+#else
     vec3 view = vec3(0.0, 0.0, 1.0);
+#endif
     float z = exp2(12.0 * uv.x) - 1.0;
 #else
     vec2 at = (2.0 * (gl_FragCoord.xy - 0.5) + 1.5) * regs.c[0].xy;

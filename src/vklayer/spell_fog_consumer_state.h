@@ -1,7 +1,7 @@
 #pragma once
 
 struct SpellFogConsumerState {
-    static constexpr uint32_t Capacity=128,NoSlot=UINT32_MAX,Texels=64,SlotBytes=Texels*8;
+    static constexpr uint32_t Capacity=128,NoSlot=UINT32_MAX,Texels=64,Rows=16,SlotBytes=Texels*(Rows+1)*8;
     struct Variant {VkPipeline pipeline;VkPipelineLayout layout;unsigned blend,bit;nlvk::DrawClass cls;};
     struct Recording {
         VkCommandPool pool=VK_NULL_HANDLE;
