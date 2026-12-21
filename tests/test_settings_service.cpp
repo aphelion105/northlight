@@ -16,9 +16,10 @@ using namespace NorthlightSettings;
 template<class F> void fails(F f){bool failed=false;try{f();}catch(...){failed=true;}assert(failed);}
 static void lightLimits(){
     for(const char* preset:{"Quality","Balanced","Performance"}){
-        Document d(std::string("[Quality]\nPreset=")+preset+"\n");assert(qualityOf(d,"").localLightLimit==64);
+        const auto limit=std::string(preset)=="Quality"?64u:std::string(preset)=="Balanced"?40u:24u;
+        Document d(std::string("[Quality]\nPreset=")+preset+"\n");assert(qualityOf(d,"").localLightLimit==limit);
         assert(upgradeLightLimits(d));const auto saved=d.bytes();assert(!upgradeLightLimits(d)&&d.bytes()==saved);
-        assert(qualityOf(d,"").localLightLimit==64);
+        assert(qualityOf(d,"").localLightLimit==limit);
     }
     for(auto pair:{std::pair<unsigned,unsigned>{48,64},{128,16},{0,128},{8,16}}){
         const auto raw=std::string("; keep\r\n[Quality]\r\nLocalLightLimit=")+std::to_string(pair.first)+"\r\nPointShadowLimit="+std::to_string(pair.second)+"\r\nUnknown=preserve\r\n";
@@ -319,7 +320,8 @@ int main(int argc,char** argv){
       edited[0].set("Quality","AOMethod",&value);
       auto config=configOf(edited,"");assert(config.quality.aoMethod==method&&liveQualityUpdate(active.quality,config.quality).aoMethod==method);
       bool found=false;for(const auto& f:schema(edited,edited,config,""))if(f.key=="AOMethod"){
-       found=true;assert(f.saved==methods[method]&&f.active==methods[method]&&f.apply==ApplyMode::FrameBoundary);}assert(found);
+       found=true;assert(f.variesByPreset&&f.overrideValue==methods[method]&&f.presetNames[0]=="ASSAO"&&f.presetNames[1]=="HBAOPlus"&&f.presetNames[2]=="SSAO");
+       assert(f.saved==methods[method]&&f.active==methods[method]&&f.apply==ApplyMode::FrameBoundary);}assert(found);
      }}
     unsigned live=0;for(const auto& k:NorthlightQuality::Keys)live+=liveQuality(k.name);assert(live>40&&live<std::size(NorthlightQuality::Keys));
     for(const auto& f:fields)if(f.file==2&&f.section=="default"&&f.key=="sun_fog_gain")assert(f.inherited=="1"&&std::stof(f.factory)==4.3f);

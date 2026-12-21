@@ -1165,7 +1165,14 @@ struct SettingsPanel::State : Index::PanelUI {
                 const auto action=introduction.choose(saved,applyingIntroduction,introductionError.c_str());
                 const auto selected=introduction.changes(saved,action);
                 std::vector<NorthlightSettings::Change> edits;
-                if(selected.preset)edits.push_back({preset->id(),selected.preset});
+                if(selected.preset){
+                    edits.push_back({preset->id(),selected.preset});
+                    presetEdits(selected.preset,[&](const Field& f,const char* value){
+                        // First run must preserve settings unrelated to this choice in an existing file.
+                        if(f.file==D::Quality&&!f.variesByPreset)return;
+                        if(f.overrideValue!=value)edits.push_back({f.id(),value});
+                    });
+                }
                 if(selected.sky)edits.push_back({sky->id(),selected.sky});
                 if(action==Action::Preview){
                     introductionError.clear();
@@ -1210,7 +1217,7 @@ struct SettingsPanel::State : Index::PanelUI {
                 }
                 ImGui::EndDisabled();
                 jumpTo(*preset);
-                Index::hint("Choosing a quality preset resets quality overrides after confirmation. Renderer and HDR settings are kept.");
+                Index::hint("Presets update effects and water reflections. Sky style, display and engine settings are kept.");
             }
             if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette");palette&&palette->available)row(*palette,"Appearance preset");
             ImGui::EndTable();
@@ -1543,14 +1550,7 @@ struct SettingsPanel::State : Index::PanelUI {
         const bool supportsUltra=supported(distance)&&distance->key=="ReflectionDistance"&&
             supported(details)&&supported(highlights)&&supported(blur);
         if(supported(scenery)&&supported(resolution)&&supported(distance)){
-            struct Tier {
-                const char* name; const char* scenery; const char* resolution; const char* distance;
-                const char* details; const char* highlights; const char* blur;
-            };
-            static constexpr Tier tiers[]={
-                {"Ultra","1","100","2","1","1","1"},{"Quality","1","100","0","0","0","1"},
-                {"Balanced","1","75","0","0","0","1"},{"Performance","0","50","1","0","0","0"},
-            };
+            const auto& tiers=D::WaterTiers;
             const unsigned firstTier=supportsUltra?0u:1u;
             const char* current="Custom";
             for(unsigned i=firstTier;i<std::size(tiers);++i){
@@ -1568,10 +1568,7 @@ struct SettingsPanel::State : Index::PanelUI {
                     const auto& tier=tiers[i];
                     const bool selected=std::string(current)==tier.name;
                     if(ImGui::Selectable(tier.name,selected)){
-                        set(*scenery,tier.scenery);set(*resolution,tier.resolution);set(*distance,tier.distance);
-                        if(supported(details))set(*details,tier.details);
-                        if(supported(highlights))set(*highlights,tier.highlights);
-                        if(supported(blur))set(*blur,tier.blur);
+                        draft.waterTier(tier.name,[&](const Field& f,const char* value){set(f,value);});
                     }
                 }
                 ImGui::EndCombo();
@@ -2362,10 +2359,21 @@ struct SettingsPanel::State : Index::PanelUI {
             draft.factory(*f);live.erase(f->id());edited(*f);
         }
     }
-    // The old menu's preset choice: quality overrides back to inherit, optionally Sun & moon and Shadow range to factory.
+    // The sky style has a separate onboarding step. Keep it and non-visual
+    // controls intact when changing the rendering budget.
+    template<class Apply> void presetEdits(const std::string& choice,Apply apply){
+        for(const Field* f:fields(D::Quality)){
+            if(!D::canInherit(*f)||Index::configOnly(f->key)||f->key=="Preset"||f->key=="CelestialStyle"||
+               f->key=="Effects"||f->key=="Diagnostics"||f->key=="RenderProfile"||f->key=="NameMaskDebug")continue;
+            apply(*f,"~");
+        }
+        draft.waterTier(choice,apply);
+    }
     void choosePreset(){
         const Field* preset=draft.quality("Preset");if(!preset)return;
-        for(const Field* f:fields(D::Quality))if(f->key!="Preset"&&!Index::configOnly(f->key)&&D::canInherit(*f)){draft.inherit(*f);live.erase(f->id());edited(*f);}
+        presetEdits(presetChoice,[&](const Field& f,const char* value){
+            if(f.file==D::Quality)inherit(f);else set(f,value);
+        });
         if(presetCelestial)for(const Field* f:pageFields(Page::Atmosphere))if(f->file==D::Celestial&&!NorthlightAppearancePresets::visualKey(f->key)){draft.factory(*f);live.erase(f->id());edited(*f);}
         if(presetRange)for(const Field* f:fields(D::ShadowRange))if(f->available){draft.factory(*f);live.erase(f->id());edited(*f);}
         set(*preset,presetChoice);
@@ -2390,7 +2398,7 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::SetNextWindowPos(centre,ImGuiCond_Appearing,ImVec2(0.5f,0.5f));
         if(ImGui::BeginPopupModal("Choose preset?",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings)){
             ImGui::PushTextWrapPos(ImGui::GetFontSize()*26);
-            ImGui::TextWrapped("Use %s for quality settings? This also clears advanced quality overrides.",presetChoice.c_str());
+            ImGui::TextWrapped("Use %s for effects and supported water reflections? This clears custom effect settings.",presetChoice.c_str());
             ImGui::PopTextWrapPos();
             ImGui::Checkbox("Reset sun, moon and local highlights in all regions",&presetCelestial);
             ImGui::Checkbox("Reset shadow range in all regions",&presetRange);

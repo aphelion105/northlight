@@ -14,6 +14,18 @@ int main(){
     auto build=buildBudget();
     const auto chunk=chunkBuildBudget();assert(chunk.valid&&chunk.available==480*MiB&&chunk.largest==33*MiB);
     assert(admits({500*MiB,120*MiB,true},chunk)&&!admits({479*MiB,120*MiB,true},chunk));
+    // Real Dalaran entry and replacement budgets. A cold retry leaves
+    // headroom without lowering either the VA or the contiguous-block floor.
+    assert(localBuildRadius(288,true,309*MiB,NativeColdReserve)==80);
+    assert(localBuildRadius(288,true,335*MiB,NativeColdReserve)==96);
+    assert(localBuildRadius(288,true,385*MiB,NativeColdReserve)==128);
+    assert(localBuildRadius(288,true,428*MiB,NativeColdReserve)==128);
+    assert(localBuildRadius(288,true,428*MiB,NativeColdReserve,true)==96);
+    assert(localBuildRadius(288,true,335*MiB,ProcessReserve)==64);
+    assert(localBuildRadius(288,true,448*MiB,NativeColdReserve)==160);
+    assert(localBuildRadius(288,true,480*MiB,NativeColdReserve)==192);
+    assert(localBuildRadius(864,true,672*MiB,ProcessReserve)==864);
+    assert(localBuildRadius(864,false,300*MiB,ProcessReserve)==864);
     const auto cold=coldChunkBuildBudget(),inside=coldInBuildBudget();
     assert(cold.available==304*MiB&&cold.largest==33*MiB&&inside.available==258*MiB);
     assert(admits({307*MiB,96*MiB,true},cold)&&!admits({303*MiB,96*MiB,true},cold));

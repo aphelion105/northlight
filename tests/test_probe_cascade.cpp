@@ -16,6 +16,17 @@ int main(){
     assert(layer.completeFor({}));unsigned count=0;
     for(const auto& e:*layer.atlas("A"))if(e.occupied){++count;assert(e.probe.samples==16);assert(e.probe.position.x==e.key.x*32&&e.probe.position.y==e.key.y*32&&e.probe.position.z==e.key.z*32);assert(e.probe.localVisibility);}
     assert(count==probeLayout().count());unsigned retained=0;for(const auto& e:*seen.front())retained+=e.occupied;assert(retained==occupied);
+    // Never gets idle time. Even with repeated preemption, cached cells
+    // must not spend the next slice's budget or starve outer cells.
+    CoarseProbeLayer sliced;unsigned prior=0;
+    for(unsigned n=0;n<32&&!sliced.completeFor({});++n){
+        sliced.run({}, {},288,bvh,prepared,64,1,"A",[]{return false;},[](auto){},[]{return 0u;},7);
+        unsigned current=0;for(const auto& e:*sliced.atlas("A"))current+=e.occupied;
+        assert(current==std::min(count,prior+7));prior=current;
+    }
+    assert(sliced.completeFor({})&&prior==count);
+    sliced.run({64,0,0},{},288,bvh,prepared,64,1,"A",[]{return false;},[](auto){},[]{return 0u;},1);
+    assert(!sliced.completeFor({})&&!sliced.completeFor({64,0,0}));
     auto before=layer.atlas("A");layer.run({}, {},288,bvh,prepared,64,1,"A",[&]{++calls;return false;},publish,[&]{return ++clock;});assert(calls==0&&before==layer.atlas("A"));
     assert(!layer.completeFor({64,0,0}));
     layer.run({}, {},288,bvh,prepared,64,2,"B",[]{return true;},publish,[&]{return ++clock;});assert(!layer.atlas("A")&&!layer.atlas("B"));

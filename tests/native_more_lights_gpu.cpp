@@ -170,6 +170,17 @@ int main(int argc,char** argv){
         std::vector<DWORD> source(count);input.read(reinterpret_cast<char*>(source.data()),count*4);assert(input);std::vector<std::uint32_t> output;Kind kind;bool already=false;
         if(!NorthlightNativeMoreLightShader::transform(reinterpret_cast<const std::uint32_t*>(source.data()),source.size(),terrain,output,kind,already))continue;
         IDirect3DVertexShader9* shader=nullptr;must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(output.data()),&shader));shader->Release();++accepted;existing+=already;if(terrain)++terrains;else ++models;
+        if(terrain&&!already){
+            const auto matches=[&](const std::uint32_t* original,size_t words){
+                return words==source.size()&&std::equal(source.begin(),source.end(),original);
+            };
+            using NorthlightNativeMoreLightShader::expandedTerrain;
+            assert(expandedTerrain(output.data(),output.size(),matches));
+            assert(!expandedTerrain(output.data(),output.size(),[](const auto*,size_t){return false;}));
+            assert(!expandedTerrain(output.data(),output.size()-1,matches));
+            auto altered=output;altered[4]^=1;
+            assert(!expandedTerrain(altered.data(),altered.size(),matches));
+        }
         for(auto w:output)for(unsigned byte=0;byte<4;++byte)digest=(digest^((w>>(8*byte))&255))*1099511628211ull;
         std::vector<std::uint32_t> twice;Kind secondKind;bool secondAlready=false;assert(NorthlightNativeMoreLightShader::transform(output.data(),output.size(),terrain,twice,secondKind,secondAlready)&&secondAlready&&twice==output);
         if(numericCandidate&&!already&&!done[terrain]&&source[0]==0xfffe0300u){std::printf("numeric terrain=%u variant=%u\n",unsigned(terrain),i);error=std::max(error,numeric(d,target,source,output,terrain));done[terrain]=true;++numericCases;}

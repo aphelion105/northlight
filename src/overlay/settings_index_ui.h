@@ -338,9 +338,9 @@ struct IntroductionUI {
     enum class Action { None, Preview, Save, Skip };
     struct Choice { const char* key; const char* text; };
     static constexpr Choice presets[]={
-        {"Performance","Smoother play with\nsimpler shadows and fog."},
-        {"Balanced","Detailed shadows and fog\nwith simpler surfaces."},
-        {"Quality","Shadows farther away\nand richer surface detail."}
+        {"Performance","SSAO and simpler shadows\nwith original materials."},
+        {"Balanced","HBAO+ and parallax\nfor surface depth."},
+        {"Quality","ASSAO and displacement\non supported surfaces."}
     };
     static constexpr Choice styles[]={
         {"Default","Original sky colors and lighting\nwith the game's sun and moon paths."},

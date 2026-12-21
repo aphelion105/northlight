@@ -212,6 +212,9 @@ int main(int argc,char** argv){
         assert(update->preview==(expected!=initialPreset||forever));
         assert(update->runtime->quality.celestialStyle==unsigned(forever));
         assert(update->runtime->quality.giStrength==120);
+        const auto tier=NorthlightQuality::preset(expected);
+        assert(update->runtime->quality.aoMethod==tier.aoMethod&&update->runtime->quality.aoQuality==tier.aoQuality);
+        assert(update->runtime->quality.autoBumpTerrain==tier.autoBumpTerrain);
         assert(update->runtime->quality.giRays==NorthlightQuality::preset(initialPreset).giRays);
         assert(update->runtime->quality.giBounces==NorthlightQuality::preset(expected).giBounces);
         assert(service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(root));
@@ -671,6 +674,8 @@ int main(int argc,char** argv){
         return NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(waterPath).raw),"Water",key);
     };
     assert(waterValue("Underwater")=="~"&&waterValue("Ripples")=="~");
+    assert(waterValue("ReflectionScenery")==(skipSetup?"~":"1"));
+    assert(waterValue("ReflectionResolution")==(skipSetup?"~":"100"));
     settleService();
     ImGui::ActivateItemByID(parent->GetID("Save"));draw(0);settleService();
 #if defined(__i386__)
@@ -679,7 +684,8 @@ int main(int argc,char** argv){
     assert(engineValue()=="~");
 #endif
     assert(waterValue("Ripples")=="0"&&waterValue("RippleStrength")=="1.25");
-    assert(waterValue("Underwater")=="0"&&waterValue("ReflectionScenery")=="1");
+    // A confirmed Quality introduction starts with scenery on. Skip leaves it at the water default.
+    assert(waterValue("Underwater")=="0"&&waterValue("ReflectionScenery")==(skipSetup?"1":"0"));
     assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(hostPath).raw),"WaterIntegration","Enable")=="1");
     std::puts("WATER_TOGGLES_GPU_PASS quick=1 water=2 ripples=1 strengthPreserved=1 onSave=1");
     const auto waterHeader=parent->GetID(int(NorthlightIndex::Page::Water));

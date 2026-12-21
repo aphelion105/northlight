@@ -3,7 +3,7 @@
 #include "probe_local_visibility.h"
 
 namespace NorthlightGI {
-// A second static cascade fills idle solve time. It owns separate keys/cache;
+// A second static cascade advances with near publications and fills idle solve time. It owns separate keys/cache;
 // actor corrections and full ray counts remain exclusive to the near grid.
 inline constexpr unsigned ProbeCascadeCount=2;
 inline constexpr float CoarseProbeScale=4.f;
@@ -43,12 +43,14 @@ public:
     }
     template<class Cancel,class Publish,class Clock>
     void run(Vec3 camera,Vec3 center,float radius,const BVH& bvh,const PreparedLighting& light,
-             unsigned rays,uint64_t generation,const std::string& map,Cancel cancel,Publish publish,Clock clock){
+             unsigned rays,uint64_t generation,const std::string& map,Cancel cancel,Publish publish,Clock clock,unsigned maxNew=0){
         if(generation_!=generation||map_!=map){
             cache_.clear();complete_=false;generation_=generation;
             if(map_!=map)displayed_.reset();map_=map;
         }
         if(completeFor(camera))return;
+        complete_=false;
+        unsigned added=0;
         const auto origin=probeWindowOrigin(camera/CoarseProbeScale);
         const auto order=probeSolveOrder(camera/CoarseProbeScale);
         uint32_t last=clock();bool dirty=false;
@@ -59,12 +61,15 @@ public:
             displayed_=std::move(next);dirty=false;last=clock();publish(displayed_);
         };
         for(unsigned i:order){
-            // One bounded probe at a time; any new near request preempts this pass.
+            // Check supersession before every solve, including budgeted slices.
             if(cancel()){flush();return;}
             const auto q=probeWindowPosition(origin,i),p=q*CoarseProbeScale;
             ProbeGridKey key;if(!probeGridKey(q,key))continue;
             if(!coarseProbeSupported(p,center,radius)||cache_.contains(key))continue;
             cache_.putMissing(key,solveCoarseProbe(bvh,key,p,light,rays));dirty=true;
+            // Budget actual solves, not cached or unsupported cells. A moving
+            // camera may interrupt every full pass before reaching this point.
+            if(maxNew&&++added>=maxNew){flush();return;}
             if(uint32_t(clock()-last)>=100)flush();
         }
         flush();completedOrigin_=origin;complete_=true;

@@ -103,7 +103,14 @@ int main(){
      assert(parse("[Quality]\nDisableOriginalTerrainShadows=1\n")==d);
      std::vector<std::string> problems;assert(parse("[Quality]\nDisableOriginalTerrainShadows=2\n",nullptr,problems)==d&&problems.size()==1);}
     assert(d.aoQuality==0);
-    for(auto p:{Preset::Quality,Preset::Balanced,Preset::Performance})assert(preset(p).aoQuality==0);
+    for(auto p:{Preset::Quality,Preset::Balanced,Preset::Performance}){
+        const auto q=preset(p);const unsigned tier=unsigned(p),mode=tier==0?3:tier==1?2:0;
+        assert(q.aoQuality==tier&&q.aoMethod==4-2*tier);
+        assert(q.autoBump==unsigned(mode!=0)&&q.autoBumpTerrain==mode&&q.autoBumpWalls==mode&&q.autoBumpGrass==mode&&q.autoBumpModels==mode);
+        assert(q.gi&&q.worldShadows&&q.weather&&q.localLights&&q.contactAO&&q.spellLayer&&q.nameMask);
+        assert(q.pointShadowDistance==48-12*tier&&q.pointShadowLimit==64-24*tier);
+        assert(q.rainLens==unsigned(tier<2)&&q.spellFog==unsigned(tier<2)&&q.godrays==unsigned(tier<2));
+    }
     for(const auto& pair:std::vector<std::pair<const char*,unsigned>>{{"High",0},{"Medium",1},{"Low",2},{"hIgH",0},{"MEDIUM",1},{"low",2},{"0",0},{"1",1},{"2",2}}){
         const auto s=parse((std::string("[Quality]\nAOQuality=")+pair.first+"\n").c_str());assert(s.aoQuality==pair.second);
         unsigned slot=0;for(const auto& key:Keys){assert(s.origin[slot++]==(std::string(key.name)=="AOQuality"?'f':'d'));}
@@ -116,8 +123,8 @@ int main(){
     assert(parse("[Quality]\nAOMethod=GTAO\nAOStrength=150\nAORadius=300\n").aoMethod==3);
     assert(parse("[Quality]\nAOMethod=assao\nAOQuality=Medium\n").aoMethod==4);
     assert(parse("[Quality]\nAOMethod=4\nAOQuality=Low\n").aoMethod==4);
-    assert(parse("[Quality]\nAOMethod=5\n").aoMethod==0);
-    assert(parse("[Quality]\nAOMethod=VXAO\n").aoMethod==0);
+    assert(parse("[Quality]\nAOMethod=5\n").aoMethod==d.aoMethod);
+    assert(parse("[Quality]\nAOMethod=VXAO\n").aoMethod==d.aoMethod);
     {const auto combined=parse("[Quality]\nEquipmentLights=0\nAOMethod=GTAO\nAOStrength=150\nAORadius=300\n");
      assert(combined.equipmentLights==0&&combined.aoMethod==3&&combined.aoStrength==150&&combined.aoRadius==300);
      for(unsigned i=0;i<sizeof(Keys)/sizeof(Keys[0]);++i){const std::string name=Keys[i].name;
@@ -129,10 +136,9 @@ int main(){
     assert(d.minSkinnedTriangles==0&&preset(Preset::Balanced).minSkinnedTriangles==0);
     assert(d.captureBudgetMiB==32&&d.actorShadowBudgetMiB==0&&d.farShadowInterval==4);
     assert(d.localLightLimit==64&&d.pointShadows==1&&d.pointShadowLimit==64&&d.pointShadowRefreshMs==0&&d.shadowDirectionSteps==2048);
-    for(auto p:{Preset::Quality,Preset::Balanced,Preset::Performance})assert(preset(p).pointShadowDistance==48);
     assert(parse("[Quality]\nPointShadowDistance=96\n").pointShadowDistance==96);
     assert(parse(nullptr)==d&&parse("")==d&&parse("[Quality]\nPreset=Quality\n")==d&&preset(Preset::Quality)==d);
-    assert(d.autoBumpTerrain==2&&d.autoBumpWalls==2&&d.autoBumpGrass==1&&d.autoBumpModels==1);
+    assert(d.autoBumpTerrain==3&&d.autoBumpWalls==3&&d.autoBumpGrass==3&&d.autoBumpModels==3);
     const auto displacement=parse("[Quality]\nAutoBumpTerrain=3\nAutoBumpWalls=3\nAutoBumpModels=3\n");
     assert(displacement.autoBumpTerrain==3&&displacement.autoBumpWalls==3&&displacement.autoBumpModels==3);
     for(const auto& k:Keys){assert(k.preset[0]==k.get(d));for(unsigned p=0;p<3;++p)assert(k.preset[p]>=k.low&&k.preset[p]<=k.high);}
@@ -469,9 +475,9 @@ int main(){
         p.clear();assert(parse(nullptr,"[ShadowExperiment]\nStaticCacheSlices=2\n",p)==d&&p.size()==1);
         assert(describe(d).find(" PointShadowFacesPerFrame=6(default) StaticCacheSlices=1(default)")!=std::string::npos);}
     // 0.3.167 GIDistance: 76 (20-cell window) in the code default, 52 (14-cell window, the 0.3.151
-    // layout) in Balanced and Performance, own origin slot; yards snap down to d=4N-4 with N even, 36..84 -> 10..22.
-    assert(d.giDistance==76&&giProbeGrid(d)==20&&preset(Preset::Performance).giDistance==52&&preset(Preset::Balanced).giDistance==52);
-    assert(giProbeGrid(parse("[Quality]\nGIDistance=52\n"))==14&&giProbeGrid(preset(Preset::Balanced))==14&&giProbeGrid(preset(Preset::Performance))==14);
+    // layout) in Balanced and 36 in Performance, own origin slot; yards snap down to d=4N-4 with N even, 36..84 -> 10..22.
+    assert(d.giDistance==76&&giProbeGrid(d)==20&&preset(Preset::Performance).giDistance==36&&preset(Preset::Balanced).giDistance==52);
+    assert(giProbeGrid(parse("[Quality]\nGIDistance=52\n"))==14&&giProbeGrid(preset(Preset::Balanced))==14&&giProbeGrid(preset(Preset::Performance))==10);
     for(unsigned y=36;y<=156;++y){auto g=parse(("[Quality]\nGIDistance="+std::to_string(y)+"\n").c_str());const unsigned n=giProbeGrid(g);
         assert(g.giDistance==y&&n%2==0&&n>=10&&n<=40&&4*n-4<=y&&y<4*n-4+8&&(y==76)==(g==d));}
     assert(giProbeGrid(parse("[Quality]\nGIDistance=60\n"))==16&&giProbeGrid(parse("[Quality]\nGIDistance=84\n"))==22&&giProbeGrid(parse("[Quality]\nGIDistance=43\n"))==10);
@@ -557,7 +563,7 @@ int main(){
      std::vector<std::string> p;assert(parse("[Quality]\nRainFog=3\n",nullptr,p)==d&&p.size()==1);p.clear();assert(parse("[Quality]\nWeather=2\n",nullptr,p)==d&&p.size()==1);
      assert(describe(d).find(" BlobShadowStrength=50(default) Weather=1(default) RainFog=1(default)")!=std::string::npos);}
     // 0.3.199 (fog clouds): FogClouds 1/1/0 (0..1), FogCloudDensity 100/100/100 (0..200), the last two origin slots; ActorShadows=0 forces none.
-    assert(d.fogClouds==1&&d.fogCloudDensity==100&&preset(Preset::Balanced).fogClouds==1&&preset(Preset::Performance).fogClouds==0&&preset(Preset::Performance).fogCloudDensity==100);
+    assert(d.fogClouds==1&&d.fogCloudDensity==100&&preset(Preset::Balanced).fogClouds==1&&preset(Preset::Performance).fogClouds==0&&preset(Preset::Performance).fogCloudDensity==50);
     assert(std::string(Keys[37].name)=="FogClouds"&&Keys[37].field==&Settings::fogClouds&&Keys[37].low==0&&Keys[37].high==1);
     assert(std::string(Keys[38].name)=="FogCloudDensity"&&Keys[38].field==&Settings::fogCloudDensity&&Keys[38].low==0&&Keys[38].high==200);
     {auto f=parse("[Quality]\nFogClouds=0\nFogCloudDensity=200\n");assert(f.fogClouds==0&&f.fogCloudDensity==200&&f.origin[37]=='f'&&f.origin[38]=='f'&&f.origin[36]=='d'&&effective(f).fogClouds==0);
@@ -591,7 +597,7 @@ int main(){
     assert(std::string(Keys[46].name)=="SpellLayer"&&Keys[46].field==&Settings::spellLayer&&Keys[46].low==0&&Keys[46].high==1);
     assert(std::string(Keys[47].name)=="SpellLayerClasses"&&Keys[47].field==&Settings::spellLayerClasses&&Keys[47].low==1&&Keys[47].high==15);
     assert(std::string(Keys[48].name)=="SpellTrace"&&Keys[48].field==&Settings::spellTrace&&Keys[48].low==0&&Keys[48].high==16);
-    assert(std::string(Keys[49].name)=="SpellFog"&&Keys[49].field==&Settings::spellFog&&Keys[49].low==0&&Keys[49].high==1&&d.spellFog==1&&preset(Preset::Performance).spellFog==1);
+    assert(std::string(Keys[49].name)=="SpellFog"&&Keys[49].field==&Settings::spellFog&&Keys[49].low==0&&Keys[49].high==1&&d.spellFog==1&&preset(Preset::Performance).spellFog==0);
     {auto off=parse("[Quality]\nSpellFog=0\n");assert(off.spellFog==0&&off.origin[49]=='f'&&off!=d&&effective(off).spellFog==0);std::vector<std::string> p;assert(parse("[Quality]\nSpellFog=2\n",nullptr,p)==d&&p.size()==1);}
     {auto off=parse("[Quality]\nSpellLayer=0\nSpellLayerClasses=3\nSpellTrace=16\n");assert(off.spellLayer==0&&off.spellLayerClasses==3&&off.spellTrace==16&&off.origin[46]=='f'&&off.origin[47]=='f'&&off.origin[48]=='f'&&off.origin[45]=='d'&&off!=d);
      std::vector<std::string> p;assert(parse("[Quality]\nSpellLayer=2\nSpellLayerClasses=0\nSpellTrace=17\n",nullptr,p)==d&&p.size()==3);
@@ -686,7 +692,7 @@ int main(){
       assert(describe(on).find("GrassShadows=1(file)")!=std::string::npos);
       for(const char* value:{"-1","2","bad"}){std::vector<std::string> problems;
         assert(parse(("[Quality]\nGrassShadows="+std::string(value)+"\n").c_str(),nullptr,problems)==d&&problems.size()==1);}}
-    {for(Preset p:{Preset::Quality,Preset::Balanced,Preset::Performance}){const auto q=preset(p);assert(q.rainLens==1&&q.snowLens==1&&q.rainLensStrength==60&&q.snowLensStrength==60);}
+    {for(Preset p:{Preset::Quality,Preset::Balanced,Preset::Performance}){const auto q=preset(p);assert(q.rainLens==(p!=Preset::Performance)&&q.snowLens==q.rainLens&&q.rainLensStrength==60&&q.snowLensStrength==60);}
      auto q=parse("[Quality]\nRainLens=0\nSnowLens=1\nRainLensStrength=25\nSnowLensStrength=75\n");assert(!q.rainLens&&q.snowLens&&q.rainLensStrength==25&&q.snowLensStrength==75);
      std::vector<std::string> problems;assert(parse("[Quality]\nSnowLensStrength=101\n",nullptr,problems)==d&&problems.size()==1);
      auto sizes=parse("[Quality]\nRainDropSize=25\nSnowFlakeSize=300\nRainLensSize=125\nSnowLensSize=75\n");
@@ -695,7 +701,7 @@ int main(){
      for(const char* key:{"RainDropSize","SnowFlakeSize","RainLensSize","SnowLensSize"})for(const char* value:{"24","301","nan"}){
          std::vector<std::string> issues;assert(parse((std::string("[Quality]\n")+key+"="+value+"\n").c_str(),nullptr,issues)==d&&issues.size()==1);}}
     {for(Preset p:{Preset::Quality,Preset::Balanced,Preset::Performance}){const auto q=preset(p);
-        assert(q.rainRivulets==1&&q.snowFrost==1&&q.snowFrostStrength==70&&q.sandLens==1&&q.sandLensStrength==60&&q.sandLensSize==100);}
+        assert(q.rainRivulets==(p!=Preset::Performance)&&q.snowFrost==q.rainRivulets&&q.snowFrostStrength==70&&q.sandLens==q.rainRivulets&&q.sandLensStrength==60&&q.sandLensSize==100);}
      const auto q=parse("[Quality]\nRainRivulets=0\nSnowFrost=0\nSnowFrostStrength=100\nSandLens=0\nSandLensStrength=35\nSandLensSize=250\n");
      assert(!q.rainRivulets&&!q.snowFrost&&q.snowFrostStrength==100&&!q.sandLens&&q.sandLensStrength==35&&q.sandLensSize==250);
      for(const char* key:{"RainRivulets","SnowFrost","SandLens"}){std::vector<std::string> issues;assert(parse((std::string("[Quality]\n")+key+"=2\n").c_str(),nullptr,issues)==d&&issues.size()==1);}}

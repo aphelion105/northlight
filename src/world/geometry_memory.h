@@ -90,6 +90,20 @@ inline Budget chunkBuildBudget(){return budgetWith(EntryHeadroom-32*MiB,MiB);}
 // and omits optional source/acceleration caches. Entry reserves a bounded
 // 48 MiB candidate; each large request independently preserves ProcessReserve.
 constexpr uint64_t ColdInBuildHeadroom=2*MiB,ColdEntryHeadroom=48*MiB;
+// Only bounded x86 cold builds may shrink the local BVH. Size it before
+// allocating triangles. Dense Dalaran needed about 167/205/263 MiB to build
+// 96/128/160 yards including shadow pages. Leave room for streaming while
+// preserving every allocation check and the independent terrain shadow plan.
+inline float localBuildRadius(float requested,bool boundedCold,uint64_t available,uint64_t reserve,bool retry=false){
+    if(!boundedCold)return requested;
+    const uint64_t room=available>reserve?(available-reserve)/MiB:0;
+    if(room>=416&&!retry)return requested;
+    const float radius=room>=352?192.f:room>=320?160.f:room>=256?128.f:
+                       room>=224?112.f:room>=192?96.f:room>=160?80.f:64.f;
+    // A previous refusal can mean a denser tile or shrinking free address
+    // space while building. Do not retry the same large allocation in a loop.
+    return std::min(requested,retry?std::max(64.f,radius-32.f):radius);
+}
 inline Budget coldChunkBuildBudget(){return budgetWith(ColdEntryHeadroom,MiB);}
 inline Budget nativeColdBuildBudget(uint64_t request=0,bool entry=false){
     Budget b;

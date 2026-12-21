@@ -124,8 +124,8 @@ struct Settings {
     // 0.3.201 (task 18) ContactAO: 1 = the screen-space contact AO (AO pass and its AOBlur denoise) runs; 0 = neither runs (bloom stays, no contact shading in creases and corners).
     // Creation-time key (the renderer reads it once with the device).
     unsigned contactAO=1;
-    unsigned aoMethod=0,aoQuality=0,aoStrength=100,aoRadius=200; // Live AO method/quality, percent, hundredths of a yard.
-    unsigned autoBump=1,autoBumpStrength=75,autoBumpDistance=48,autoBumpTerrain=2,autoBumpWalls=2,autoBumpGrass=1;
+    unsigned aoMethod=4,aoQuality=0,aoStrength=100,aoRadius=200; // Live AO method/quality, percent, hundredths of a yard.
+    unsigned autoBump=1,autoBumpStrength=75,autoBumpDistance=48,autoBumpTerrain=3,autoBumpWalls=3,autoBumpGrass=3;
     unsigned autoParallaxDepth=100,autoParallaxDistance=16,autoParallaxSteps=16;
     unsigned autoParallaxShadows=1,autoParallaxShadowStrength=70,autoParallaxShadowSteps=8,autoCavity=1,autoCavityStrength=35;
     unsigned autoMaterialOcclusionDistance=8;
@@ -163,7 +163,7 @@ struct Settings {
     unsigned weatherMemory=1;
     unsigned autoDisplacementStrength=100,autoDisplacementDistance=12,autoDisplacementDetail=4;
     unsigned autoBumpModelMinPixels=0;
-    unsigned autoBumpModels=1,autoModelDisplacementStrength=25,autoModelDisplacementDistance=8,autoModelDisplacementDetail=2;
+    unsigned autoBumpModels=3,autoModelDisplacementStrength=25,autoModelDisplacementDistance=8,autoModelDisplacementDetail=2;
     unsigned autoHeightPolarity=0,autoHeightDetails=75,autoHeightBalance=50;
     unsigned autoNormalFilter=1;
     unsigned coldLampBounds=0;
@@ -185,9 +185,9 @@ inline const Key Keys[]={
     {"ActorShadowBudgetMiB",&Settings::actorShadowBudgetMiB,0,32,{0,16,8}},
     {"FarShadowInterval",&Settings::farShadowInterval,1,16,{4,5,6}},
     {"NearShadowInterval",&Settings::nearShadowInterval,1,16,{1,2,2}},
-    {"LocalLightLimit",&Settings::localLightLimit,0,128,{64,64,64}},
+    {"LocalLightLimit",&Settings::localLightLimit,0,128,{64,40,24}},
     {"PointShadows",&Settings::pointShadows,0,1,{1,1,1}},
-    {"PointShadowRefreshMs",&Settings::pointShadowRefreshMs,0,100,{0,33,33}},
+    {"PointShadowRefreshMs",&Settings::pointShadowRefreshMs,0,100,{0,33,66}},
     {"ShadowDirectionSteps",&Settings::shadowDirectionSteps,256,2048,{2048,2048,2048}},
     {"GI",&Settings::gi,0,1,{1,1,1}},
     {"GIRays",&Settings::giRays,16,64,{64,48,32}},
@@ -204,7 +204,7 @@ inline const Key Keys[]={
     {"ActorShadowRadius",&Settings::actorShadowRadius,0,200,{40,35,20}},
     {"PointShadowFacesPerFrame",&Settings::pointShadowFacesPerFrame,1,6,{6,6,6}},
     {"StaticCacheSlices",&Settings::staticCacheSlices,1,4,{1,1,1}},
-    {"GIDistance",&Settings::giDistance,36,156,{76,52,52}},
+    {"GIDistance",&Settings::giDistance,36,156,{76,52,36}},
     {"GIProbeAhead",&Settings::giProbeAhead,0,48,{0,0,0}},
     {"HorizonHaze",&Settings::horizonHaze,0,100,{50,50,50}},
     {"HorizonHazeStart",&Settings::horizonHazeStart,50,95,{75,75,75}},
@@ -218,7 +218,7 @@ inline const Key Keys[]={
     {"Weather",&Settings::weather,0,1,{1,1,1}},
     {"RainFog",&Settings::rainFog,0,2,{1,1,1}},
     {"FogClouds",&Settings::fogClouds,0,1,{1,1,0}},
-    {"FogCloudDensity",&Settings::fogCloudDensity,0,200,{100,100,100}},
+    {"FogCloudDensity",&Settings::fogCloudDensity,0,200,{100,75,50}},
     {"GpuBudgetMs",&Settings::gpuBudgetMs,0,20,{4,3,2}},
     {"StreamFramesAhead",&Settings::streamFramesAhead,1,3,{2,2,2}}, /* 0.3.200 (pipeline) */
     {"ReplayJobs",&Settings::replayJobs,0,1,{1,1,1}},
@@ -229,7 +229,7 @@ inline const Key Keys[]={
     {"SpellLayer",&Settings::spellLayer,0,1,{1,1,1}}, /* task 34 */
     {"SpellLayerClasses",&Settings::spellLayerClasses,1,15,{15,15,15}},
     {"SpellTrace",&Settings::spellTrace,0,16,{0,0,0}},
-    {"SpellFog",&Settings::spellFog,0,1,{1,1,1}},
+    {"SpellFog",&Settings::spellFog,0,1,{1,1,0}},
     {"NameMask",&Settings::nameMask,0,1,{1,1,1}}, /* 0.3.212 (task 32) */
     {"NameMaskDebug",&Settings::nameMaskDebug,0,1,{0,0,0}}, /* 0.3.212 (task 32) */
     {"MemMap",&Settings::memMap,0,1,{0,0,0}}, /* task 42 */
@@ -240,57 +240,57 @@ inline const Key Keys[]={
     {"GrassShadows",&Settings::grassShadows,0,1,{1,0,0}},
     {"EquipmentLights",&Settings::equipmentLights,0,1,{1,0,0}},
     {"CelestialStyle",&Settings::celestialStyle,0,1,{0,0,0}},
-    {"AOMethod",&Settings::aoMethod,0,4,{0,0,0}},
+    {"AOMethod",&Settings::aoMethod,0,4,{4,2,0}},
     {"AOStrength",&Settings::aoStrength,0,200,{100,100,100}},
     {"AORadius",&Settings::aoRadius,10,1000,{200,200,200}},
-    {"PointShadowLimit",&Settings::pointShadowLimit,1,128,{64,64,64}},
-    {"AutoBump",&Settings::autoBump,0,1,{1,0,0}},
+    {"PointShadowLimit",&Settings::pointShadowLimit,1,128,{64,40,16}},
+    {"AutoBump",&Settings::autoBump,0,1,{1,1,0}},
     {"AutoBumpStrength",&Settings::autoBumpStrength,0,150,{75,60,40}},
     {"AutoBumpDistance",&Settings::autoBumpDistance,8,96,{48,36,24}},
-    {"AutoBumpTerrain",&Settings::autoBumpTerrain,0,3,{2,1,1}},
-    {"AutoBumpWalls",&Settings::autoBumpWalls,0,3,{2,1,1}},
-    {"AutoBumpGrass",&Settings::autoBumpGrass,0,3,{1,1,1}},
+    {"AutoBumpTerrain",&Settings::autoBumpTerrain,0,3,{3,2,0}},
+    {"AutoBumpWalls",&Settings::autoBumpWalls,0,3,{3,2,0}},
+    {"AutoBumpGrass",&Settings::autoBumpGrass,0,3,{3,2,0}},
     {"AutoParallaxDepth",&Settings::autoParallaxDepth,0,200,{100,75,50}},
     {"AutoParallaxDistance",&Settings::autoParallaxDistance,4,32,{16,12,8}},
     {"AutoParallaxSteps",&Settings::autoParallaxSteps,8,32,{16,12,8}},
     {"AutoDisplacementStrength",&Settings::autoDisplacementStrength,0,1000,{100,75,50}},
     {"AutoDisplacementDistance",&Settings::autoDisplacementDistance,4,24,{12,8,6}},
     {"AutoDisplacementDetail",&Settings::autoDisplacementDetail,1,5,{4,3,2}},
-    {"AutoBumpModels",&Settings::autoBumpModels,0,3,{1,1,1}},
+    {"AutoBumpModels",&Settings::autoBumpModels,0,3,{3,2,0}},
     {"AutoBumpModelMinPixels",&Settings::autoBumpModelMinPixels,0,256,{0,0,0}},
     {"AutoModelDisplacementStrength",&Settings::autoModelDisplacementStrength,0,100,{25,15,10}},
     {"AutoModelDisplacementDistance",&Settings::autoModelDisplacementDistance,2,16,{8,6,4}},
     {"AutoModelDisplacementDetail",&Settings::autoModelDisplacementDetail,1,4,{2,2,1}},
     {"AutoHeightPolarity",&Settings::autoHeightPolarity,0,2,{0,0,0}},
-    {"AutoHeightDetails",&Settings::autoHeightDetails,0,100,{75,75,75}},
+    {"AutoHeightDetails",&Settings::autoHeightDetails,0,100,{75,60,45}},
     {"AutoHeightBalance",&Settings::autoHeightBalance,0,100,{50,50,50}},
     {"AutoNormalFilter",&Settings::autoNormalFilter,0,1,{1,1,1}},
     {"AutoParallaxShadows",&Settings::autoParallaxShadows,0,1,{1,0,0}},
     {"AutoParallaxShadowStrength",&Settings::autoParallaxShadowStrength,0,100,{70,60,50}},
     {"AutoParallaxShadowSteps",&Settings::autoParallaxShadowSteps,4,16,{8,6,4}},
-    {"AutoCavity",&Settings::autoCavity,0,1,{1,0,0}},
+    {"AutoCavity",&Settings::autoCavity,0,1,{1,1,0}},
     {"AutoCavityStrength",&Settings::autoCavityStrength,0,100,{35,30,25}},
     {"AutoMaterialOcclusionDistance",&Settings::autoMaterialOcclusionDistance,2,16,{8,6,4}},
-    {"AOQuality",&Settings::aoQuality,0,2,{0,0,0}}, // Explicit opt-in; all presets retain High.
+    {"AOQuality",&Settings::aoQuality,0,2,{0,1,2}},
     {"BlobShadows",&Settings::blobShadows,0,1,{1,1,1}},
-    {"RainLens",&Settings::rainLens,0,1,{1,1,1}},
-    {"SnowLens",&Settings::snowLens,0,1,{1,1,1}},
+    {"RainLens",&Settings::rainLens,0,1,{1,1,0}},
+    {"SnowLens",&Settings::snowLens,0,1,{1,1,0}},
     {"RainLensStrength",&Settings::rainLensStrength,0,100,{60,60,60}},
     {"SnowLensStrength",&Settings::snowLensStrength,0,100,{60,60,60}},
     {"RainDropSize",&Settings::rainDropSize,25,300,{100,100,100}},
     {"SnowFlakeSize",&Settings::snowFlakeSize,25,300,{100,100,100}},
     {"RainLensSize",&Settings::rainLensSize,25,300,{100,100,100}},
     {"SnowLensSize",&Settings::snowLensSize,25,300,{100,100,100}},
-    {"RainRivulets",&Settings::rainRivulets,0,1,{1,1,1}},
-    {"SnowFrost",&Settings::snowFrost,0,1,{1,1,1}},
+    {"RainRivulets",&Settings::rainRivulets,0,1,{1,1,0}},
+    {"SnowFrost",&Settings::snowFrost,0,1,{1,1,0}},
     {"SnowFrostStrength",&Settings::snowFrostStrength,0,100,{70,70,70}},
-    {"SandLens",&Settings::sandLens,0,1,{1,1,1}},
+    {"SandLens",&Settings::sandLens,0,1,{1,1,0}},
     {"SandLensStrength",&Settings::sandLensStrength,0,100,{60,60,60}},
     {"SandLensSize",&Settings::sandLensSize,25,300,{100,100,100}},
     {"WeatherWindDirection",&Settings::weatherWindDirection,0,360,{360,360,360}},
     {"WeatherWindStrength",&Settings::weatherWindStrength,0,300,{100,100,100}},
-    {"WeatherCameraMotion",&Settings::weatherCameraMotion,0,1,{1,1,1}},
-    {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{48,48,48}},
+    {"WeatherCameraMotion",&Settings::weatherCameraMotion,0,1,{1,1,0}},
+    {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{48,36,24}},
     {"PointShadowAdaptiveRefresh",&Settings::pointShadowAdaptiveRefresh,0,1,{0,0,0}},
     {"AttachedLightShadows",&Settings::attachedLightShadows,0,1,{0,0,0}},
     {"AttachedShadowInner",&Settings::attachedShadowInner,0,200,{40,40,40}},
@@ -312,9 +312,9 @@ inline const Key Keys[]={
     {"CelestialEffects",&Settings::celestialEffects,0,1,{1,1,1}},
     {"SkyClouds",&Settings::skyClouds,0,1,{0,0,0}},
     {"SkyCloudCoverage",&Settings::skyCloudCoverage,0,100,{32,32,32}},
-    {"Godrays",&Settings::godrays,0,1,{1,1,1}},
-    {"TreeCanopy",&Settings::treeCanopy,0,1,{1,1,1}},
-    {"TreeCrown",&Settings::treeCrown,0,1,{1,1,1}},
+    {"Godrays",&Settings::godrays,0,1,{1,1,0}},
+    {"TreeCanopy",&Settings::treeCanopy,0,1,{1,1,0}},
+    {"TreeCrown",&Settings::treeCrown,0,1,{1,0,0}},
     {"ShadowRefreshCpuMs",&Settings::shadowRefreshCpuMs,0,20,{3,3,2}},
     {"ColdLampBounds",&Settings::coldLampBounds,0,1,{0,0,0}},
     {"ModelNormalSampleGrid",&Settings::modelNormalSampleGrid,0,1,{0,0,0}},

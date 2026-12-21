@@ -41,7 +41,7 @@ SNAPSHOT
  std::mutex mutex;bool stopping=false,pending=false;
  unsigned superseded=0,retargeted=0,enteredGI=0;
  unsigned concurrentSolves=0;DWORD stallMs=0;uint64_t sceneBuild=0; /* 0.3.153 swap diagnostics, reset at publication */
- std::string sceneMap="Azeroth";V sceneCenter;
+ std::string sceneMap="Azeroth";V sceneCenter;float sceneRadius=192;
  std::shared_ptr<NorthlightGI::BVH> bvh=std::make_shared<NorthlightGI::BVH>();
  std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> scenePlan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();
  std::shared_ptr<const NorthlightRegionalFog::Field> sceneFog=std::make_shared<NorthlightRegionalFog::Field>();

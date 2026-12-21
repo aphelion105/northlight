@@ -104,4 +104,43 @@ inline bool transform(const Word* code,size_t count,bool terrain,std::vector<Wor
     if(result.size()>4096||slots>(maxTemps==12?256u:512u))return false;
     out=std::move(result);return true;
 }
+// A client archive may already contain the terrain expansion. Its hash is
+// different from the stock terrain shader. Recover a candidate solely for
+// identification, then require an exact expansion of a known stock source.
+// The live shader, including its extra bank, is never replaced by the candidate.
+template<class Known> inline bool expandedTerrain(const Word* code,size_t count,Known known){
+    if(!code||count<8||count>4096||(code[0]!=0xfffe0200u&&code[0]!=0xfffe0300u)||
+       code[1]!=0x05000051u||code[2]!=dst(2,251)||code[3]!=0x358637bdu||code[count-1]!=65535)return false;
+    // The generator inserts a saved position before the first light, a
+    // saved normal before the sun dot and five lights after the last MAD.
+    std::vector<size_t> offsets;
+    size_t position=0,normal=0,begin=0,end=0;
+    for(size_t at=7;at<count-1;){
+        const unsigned op=code[at]&65535;
+        const size_t n=op==65534?(code[at]>>16)&32767:(code[at]>>24)&15;
+        if(n>=count-1-at)return false;
+        const auto i=offsets.size();
+        if(op!=31&&op!=81&&op!=65534)for(size_t j=2;j<=n;++j){
+            const auto arg=code[at+j];
+            if(type(arg)!=2)continue;
+            const auto reg=index(arg);
+            if(reg>=28&&reg<=36&&!position)position=i;
+            if(op==8&&reg==24)normal=i;
+            if(reg==236&&!begin)begin=i;
+            if(reg==251)end=i+3; // clamp, reciprocal, accumulate
+        }
+        offsets.push_back(at);at+=1+n;
+    }
+    if(!position||!normal||begin<3||end<=begin||end>offsets.size())return false;
+    offsets.push_back(count-1);
+    std::vector<Word> original{code[0]};
+    for(size_t i=0;i+1<offsets.size();++i)
+        if(i+1!=position&&i+1!=normal&&(i<begin-3||i>=end))
+            original.insert(original.end(),code+offsets[i],code+offsets[i+1]);
+    original.push_back(65535);
+    if(!known(original.data(),original.size()))return false;
+    Kind kind{};bool already=false;std::vector<Word> check;
+    return transform(original.data(),original.size(),true,check,kind,already)&&!already&&
+        kind==Kind::Terrain&&check.size()==count&&std::equal(check.begin(),check.end(),code);
+}
 } // namespace NorthlightNativeMoreLightShader
