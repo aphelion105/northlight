@@ -101,6 +101,46 @@
 		  {"rva": "0xa0570a", "size": 8, "hash": "0x6c485ac27c10f41f"}
 		]
 	  }
+	},
+	"0ddf1f5802de2a95576c4d65e4374dfc60b519a429788189ff4053bfbafed368": {
+	  "note": "WowClient64.exe, PE timestamp 0x6b28e6b4, image size 0x2587000",
+	  "quality": "0x201dae4",
+	  "dirty": "0x1415b1c",
+	  "cvar": "0x22726d0",
+	  "proofs": [
+		{"rva": "0xa37718", "size": 72, "hash": "0x05303b141a5e433a"},
+		{"rva": "0xa36af0", "size": 65, "hash": "0xa534439784ee325b"},
+		{"rva": "0x3a73e3", "size": 30, "hash": "0x4c9e99a5bfcd4cc2"},
+		{"rva": "0x3a74c7", "size": 23, "hash": "0x4450b33e295d6b6f"},
+		{"rva": "0x3a75ec", "size": 14, "hash": "0xb0862069b820f5b2"},
+		{"rva": "0x3a7637", "size": 15, "hash": "0x145424f12f887599"}
+	  ],
+	  "precipitation": {
+		"weatherSlot": "0x22696d0",
+		"updateTick": "0x2264158",
+		"quarter": "0xf79328",
+		"fourThirds": "0xfdea48",
+		"proofs": [
+		  {"rva": "0x9d2ff0", "size": 48, "hash": "0x3a2b51c705510e38"},
+		  {"rva": "0xa2a067", "size": 12, "hash": "0xa71c2d3f28dcd753"},
+		  {"rva": "0x78d88b", "size": 42, "hash": "0xa431f5fd8c1cc3a6"},
+		  {"rva": "0x9d396c", "size": 25, "hash": "0xe40c47aa9fb16d98"},
+		  {"rva": "0x9d129b", "size": 14, "hash": "0x8cbd5b0c82d85647"}
+		]
+	  },
+	  "sky": {
+		"info": "0x2272810",
+		"proofs": [
+		  {"rva": "0xa447aa", "size": 7, "hash": "0xfddefcb93201ad2c"},
+		  {"rva": "0xa447e4", "size": 7, "hash": "0xf8bc536192d2f0f8"},
+		  {"rva": "0xa447fb", "size": 7, "hash": "0x5eda288b02c03701"},
+		  {"rva": "0xa44828", "size": 7, "hash": "0x75f2310cfed1bf70"},
+		  {"rva": "0xa4483f", "size": 7, "hash": "0x8ef557590672111e"},
+		  {"rva": "0xa4486c", "size": 7, "hash": "0x48906dd12e7c9f03"},
+		  {"rva": "0xa45bd7", "size": 8, "hash": "0x4a8efa24e6dde793"},
+		  {"rva": "0xa45a1a", "size": 8, "hash": "0xbbb286048cf6f3dd"}
+		]
+	  }
 	}
   }
 }
