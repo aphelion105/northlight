@@ -97,23 +97,28 @@ public:
     // Call once per world read, after the projection: rows are this frame's c0 and c1, or null when no draw was read.
     // Returns 1 when they match the previous read (its camera then goes into s), else 0 when they match this one, Unmatched when
     // they match neither (the depth was drawn with a camera no read holds), NoDraw when there is nothing to compare.
-    int use(FrameState& s,const float (*rows)[2][4]){
+    int use(FrameState& s,const float (*rows)[2][4],const Projection* drawProjection=nullptr){
+        const Projection& projection=drawProjection?*drawProjection:s.projection;
         if(!s.camera)return NoDraw;
         Read now{s.source,{},{},{}};
         std::memcpy(now.view,s.view,sizeof now.view);std::memcpy(now.inverseView,s.inverseView,sizeof now.inverseView);
         std::memcpy(now.position,s.position,sizeof now.position);
         int age=NoDraw;
-        if(rows&&s.projectionLive&&drawRowsHoldCamera(*rows,s.projection)){
+        if(rows&&(drawProjection||s.projectionLive)&&drawRowsHoldCamera(*rows,projection)){
             // The rows hold only the rotation. While the camera moves without turning both reads match; the read is
             // normally a frame ahead of the draws, so the previous one wins a tie (its position is the drawn one).
-            if(held_&&viewMatchesDrawRows(previous_.view,*rows,s.projection))age=1;
-            else if(viewMatchesDrawRows(s.view,*rows,s.projection))age=0;
+            if(held_&&viewMatchesDrawRows(previous_.view,*rows,projection))age=1;
+            else if(viewMatchesDrawRows(s.view,*rows,projection))age=0;
             else age=Unmatched;
         }
         if(age==1){
             s.source=previous_.source;
             std::memcpy(s.view,previous_.view,sizeof s.view);std::memcpy(s.inverseView,previous_.inverseView,sizeof s.inverseView);
             std::memcpy(s.position,previous_.position,sizeof s.position);
+        }
+        if(age>=0&&drawProjection){
+            s.projection=*drawProjection;
+            s.projectionLive=true;
         }
         previous_=now;held_=true;
         return age;

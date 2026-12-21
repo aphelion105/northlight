@@ -572,6 +572,12 @@ static void testDrawCamera(){
     CHECK(hold.use(s,&rows)==1);
     CHECK(!std::memcmp(s.view,a.view,sizeof a.view)&&!std::memcmp(s.inverseView,a.inverseView,sizeof a.inverseView));
     CHECK(close(s.position[0],5)&&s.source==FrameState::Source::Basis);
+    // A fallback projection from another draw must not be paired with this draw's camera.
+    rowsOf(b,rows);
+    s=b;s.projection.px*=.8f;s.projection.py*=.8f;
+    CHECK(hold.use(s,&rows,&p)==1);
+    CHECK(close(s.position[0],6)&&close(s.projection.px,p.px)&&close(s.projection.py,p.py));
+
     rowsOf(c,rows);
     s=c;   // the previous raw read is b, not the a used for it
     CHECK(hold.use(s,&rows)==0&&close(s.position[0],7));

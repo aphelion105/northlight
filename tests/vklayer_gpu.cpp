@@ -33,7 +33,7 @@ constexpr float LiquidPrefixDepth=.8f;
 #define VKCHECK(call) do{const VkResult r_=(call);if(r_!=VK_SUCCESS)FAIL("%s failed: %d",#call,int(r_));}while(0)
 
 PFN_vkGetInstanceProcAddr gipa;
-#define INSTANCE_FUNCS(X) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures2) \
+#define INSTANCE_FUNCS(X) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures2) X(EnumerateDeviceExtensionProperties) \
     X(GetPhysicalDeviceMemoryProperties) X(GetPhysicalDeviceFormatProperties) X(CreateDevice) X(GetDeviceProcAddr) X(DestroyInstance)
 #define DEVICE_FUNCS(X) X(GetDeviceQueue) X(CreateImage) X(GetImageMemoryRequirements) X(AllocateMemory) X(BindImageMemory) \
     X(CreateImageView) X(CreateRenderPass) X(CreateFramebuffer) X(CreateCommandPool) X(AllocateCommandBuffers) \
@@ -1207,6 +1207,17 @@ int main(int argc,char** argv){
     }
     if(!physical){std::fprintf(stderr,"no device with graphics and sampled D32S8\n");return 2;}
     {VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(physical,&props);std::printf("device: %s\n",props.deviceName);}
+    {   // the layer's mask variants read depth state from the pipeline, so it hides dynamic depth state from the client
+        VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&eds};
+        vkGetPhysicalDeviceFeatures2(physical,&features);
+        if(eds.extendedDynamicState)FAIL("the layer exposes extendedDynamicState");
+        uint32_t n=0;VKCHECK(vkEnumerateDeviceExtensionProperties(physical,nullptr,&n,nullptr));
+        std::vector<VkExtensionProperties> exts(n);VKCHECK(vkEnumerateDeviceExtensionProperties(physical,nullptr,&n,exts.data()));
+        for(uint32_t i=0;i<n;++i)if(!std::strcmp(exts[i].extensionName,VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME))
+            FAIL("the layer lists %s",VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+        std::printf("extended dynamic state hidden\n");
+    }
     vkGetPhysicalDeviceMemoryProperties(physical,&memoryProperties);
 
     const float priority[]{1.f,1.f};

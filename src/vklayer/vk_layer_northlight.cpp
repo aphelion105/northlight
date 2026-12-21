@@ -296,6 +296,8 @@ struct Instance {
     PFN_vkCreateWin32SurfaceKHR CreateWin32SurfaceKHR=nullptr;          // intercepted: the window behind each surface
     PFN_vkDestroySurfaceKHR DestroySurfaceKHR=nullptr;                  // intercepted: forget destroyed surfaces
     PFN_vkGetPhysicalDeviceProperties2 GetPhysicalDeviceProperties2=nullptr;
+    PFN_vkGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2=nullptr,GetPhysicalDeviceFeatures2KHR=nullptr;
+    PFN_vkEnumerateDeviceExtensionProperties EnumerateDeviceExtensionProperties=nullptr;
     uint32_t apiVersion=0;
     bool swapchainColorSpace=false;
 };
@@ -725,6 +727,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,c
     inst->GetPhysicalDeviceSurfaceFormatsKHR=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(next(*out,"vkGetPhysicalDeviceSurfaceFormatsKHR"));
     inst->CreateWin32SurfaceKHR=reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(next(*out,"vkCreateWin32SurfaceKHR"));
     inst->DestroySurfaceKHR=reinterpret_cast<PFN_vkDestroySurfaceKHR>(next(*out,"vkDestroySurfaceKHR"));
+    inst->GetPhysicalDeviceFeatures2=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(next(*out,"vkGetPhysicalDeviceFeatures2"));
+    inst->GetPhysicalDeviceFeatures2KHR=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(next(*out,"vkGetPhysicalDeviceFeatures2KHR"));
+    inst->EnumerateDeviceExtensionProperties=reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(next(*out,"vkEnumerateDeviceExtensionProperties"));
     inst->apiVersion=info->pApplicationInfo?info->pApplicationInfo->apiVersion:0;
     if(inst->apiVersion>=VK_API_VERSION_1_1)
         inst->GetPhysicalDeviceProperties2=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(next(*out,"vkGetPhysicalDeviceProperties2"));
@@ -742,6 +747,37 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,c
     }
     return r;
 }
+
+// Mask variants, actor selection and fog sources read depth test, write and compare from the pipeline, so the
+// client must not make them dynamic. Hiding VK_EXT_extended_dynamic_state makes WowClient64 bake them again.
+bool hiddenDeviceExtension(const char* name){return !strcmp(name,VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);}
+VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevice physical,const char* layer,uint32_t* count,VkExtensionProperties* out){
+    Instance* inst=instanceOf(physical);
+    if(!inst||!count)return VK_ERROR_INITIALIZATION_FAILED;
+    if(layer)return inst->EnumerateDeviceExtensionProperties(physical,layer,count,out);
+    uint32_t n=0;
+    VkResult r=inst->EnumerateDeviceExtensionProperties(physical,nullptr,&n,nullptr);
+    if(r!=VK_SUCCESS)return r;
+    std::vector<VkExtensionProperties> all(n);
+    r=inst->EnumerateDeviceExtensionProperties(physical,nullptr,&n,all.data());
+    if(r<0)return r;
+    all.resize(n);
+    all.erase(std::remove_if(all.begin(),all.end(),[](const VkExtensionProperties& e){return hiddenDeviceExtension(e.extensionName);}),all.end());
+    if(!out){*count=uint32_t(all.size());return VK_SUCCESS;}
+    const uint32_t copied=std::min(*count,uint32_t(all.size()));
+    std::copy_n(all.begin(),copied,out);
+    *count=copied;
+    return copied<all.size()?VK_INCOMPLETE:VK_SUCCESS;
+}
+void hideDeviceFeatures(VkPhysicalDeviceFeatures2* f){
+    for(auto* s=reinterpret_cast<VkBaseOutStructure*>(f);s;s=s->pNext)
+        if(s->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT)
+            reinterpret_cast<VkPhysicalDeviceExtendedDynamicStateFeaturesEXT*>(s)->extendedDynamicState=VK_FALSE;
+}
+VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice physical,VkPhysicalDeviceFeatures2* f){
+    instanceOf(physical)->GetPhysicalDeviceFeatures2(physical,f);hideDeviceFeatures(f);}
+VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2KHR(VkPhysicalDevice physical,VkPhysicalDeviceFeatures2* f){
+    instanceOf(physical)->GetPhysicalDeviceFeatures2KHR(physical,f);hideDeviceFeatures(f);}
 
 VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocationCallbacks* alloc){
     if(!instance)return;
@@ -1761,7 +1797,10 @@ bool updateLiveProjection(Device* dev,Projection& out,float (&viewRows)[2][4],co
             if(!found){l.value=candidate;found=true;}
             // A UI or portrait model's rows say nothing about the world camera: look further back for a world draw.
             float candidateRows[2][4];std::memcpy(candidateRows,row,sizeof candidateRows);
-            if(nlvk::drawRowsHoldCamera(candidateRows,candidate)){std::memcpy(viewRows,candidateRows,sizeof viewRows);drawn=&viewRows;}
+            if(nlvk::drawRowsHoldCamera(candidateRows,candidate)){
+                l.value=candidate;
+                std::memcpy(viewRows,candidateRows,sizeof viewRows);drawn=&viewRows;
+            }
         }
     }
     if(found){++l.hits;l.reportedMiss=false;}
@@ -1858,7 +1897,12 @@ void logViewDiagnostics(){
              m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);}
 }
 void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state);
-bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found);
+struct OpaqueDrawCamera {
+    float rows[2][4]{};
+    Projection projection;
+    bool valid=false;
+};
+bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,OpaqueDrawCamera* camera=nullptr);
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in);
 
 void requireDryFogCamera(nlvk::FrameState& state){
@@ -1881,8 +1925,15 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     if(worldFog)requireDryFogCamera(next);
     float viewRows[2][4];const float (*drawn)[2][4];
     next.projectionLive=updateLiveProjection(dev,next.projection,viewRows,drawn);
-    // A camera read while the client records can already be the next frame's: use the one this frame's draws were made with.
-    const int drawAge=dev->drawCamera.use(next,drawn);
+    // Prefer the opaque draws that wrote this pass's depth. The device-wide ring
+    // can contain later draws bound with a different camera or descriptor set.
+    OpaqueDrawCamera opaqueCamera;
+    nlvk::HazeInputs found;
+    const bool attempted=opaqueInputs&&next.camera&&next.sky;
+    const bool read=attempted&&readHazeCandidate(dev,pass,found,&opaqueCamera);
+    const int drawAge=opaqueCamera.valid
+        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection)
+        :dev->drawCamera.use(next,drawn);
     updateLiveFog(dev,next.fog);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     nlvk::applyGpuFixture(next);
@@ -1894,10 +1945,9 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
 #endif
     // A pass that draws no usable model (a camera angle onto sky or empty ground) reads nothing; hold the last reading
     // rather than switch off every effect gated on it.
-    nlvk::HazeInputs found;
-    const bool attempted=opaqueInputs&&next.camera&&next.sky;
-    const bool read=attempted&&readHazeCandidate(dev,pass,found);
+    const auto drawProjection=next.projection;
     if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.serial))useHazeInputs(next,*use);
+    if(drawAge>=0)next.projection=drawProjection;
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
@@ -2062,13 +2112,19 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
 
 // Colour, fog and projection must describe the same opaque model in this world pass.
 // The AO fallback can retain its previous values when these inputs are unavailable.
-bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found){
+bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,OpaqueDrawCamera* camera){
+    bool hasFog=false;
+    unsigned cameraCandidates=0;
     std::scoped_lock guard(replayLock,objectLock);
     for(VkCommandBuffer cb:pass.secondaries){
         const auto it=dev->replayLists.find(cb);
         if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
         const auto& list=*it->second;
         for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
+            if(camera&&!camera->valid&&cameraCandidates++==16){
+                camera=nullptr;
+                if(hasFog)return true;
+            }
             const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
             const auto set=dev->sets.find(draw.set);
             if(set==dev->sets.end())continue;
@@ -2089,19 +2145,38 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found)
             if(!block)continue;
             const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
             const auto* matrix=row(ProjectionRow,64);
-            const auto* ramp=row(FogRampRow,16);
-            const auto* colour=row(FogColourRow,16);
-            if(!matrix||!ramp||!colour)continue;
-            float projection[16],fog[4],rgb[4];
-            std::memcpy(projection,matrix,sizeof projection);std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
-            nlvk::Projection p;nlvk::Fog f;
-            if(!projectionAt(projection,p)||!nlvk::fogFromRows(fog,rgb,f)||!f.on||!(f.y>0))continue;
-            found.projection=p;found.fog=f;
-            std::memcpy(found.rows,projection,sizeof projection);
-            return true;
+            if(!matrix)continue;
+            float projection[16];
+            std::memcpy(projection,matrix,sizeof projection);
+            nlvk::Projection p;
+            if(!projectionAt(projection,p))continue;
+            if(camera&&!camera->valid){
+                if(const auto* view=row(ProjectionRow-2,sizeof camera->rows)){
+                    std::memcpy(camera->rows,view,sizeof camera->rows);
+                    if(nlvk::drawRowsHoldCamera(camera->rows,p)){
+                        camera->projection=p;
+                        camera->valid=true;
+                    }
+                }
+            }
+            if(!hasFog){
+                const auto* ramp=row(FogRampRow,16);
+                const auto* colour=row(FogColourRow,16);
+                if(ramp&&colour){
+                    float fog[4],rgb[4];
+                    std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
+                    nlvk::Fog f;
+                    if(nlvk::fogFromRows(fog,rgb,f)&&f.on&&f.y>0){
+                        found.projection=p;found.fog=f;
+                        std::memcpy(found.rows,projection,sizeof projection);
+                        hasFog=true;
+                    }
+                }
+            }
+            if(hasFog&&(!camera||camera->valid))return true;
         }
     }
-    return false;
+    return hasFog;
 }
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in){
     state.hazeInputs=true;state.projectionLive=true;state.projection=in.projection;state.fog=in.fog;
@@ -5656,6 +5731,9 @@ NL_EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInsta
     if(!next)return nullptr;
     if(!strcmp(name,"vkCreateWin32SurfaceKHR"))return reinterpret_cast<PFN_vkVoidFunction>(&CreateWin32SurfaceKHR);
     if(!strcmp(name,"vkDestroySurfaceKHR"))return reinterpret_cast<PFN_vkVoidFunction>(&DestroySurfaceKHR);
+    if(!strcmp(name,"vkEnumerateDeviceExtensionProperties"))return reinterpret_cast<PFN_vkVoidFunction>(&EnumerateDeviceExtensionProperties);
+    if(!strcmp(name,"vkGetPhysicalDeviceFeatures2"))return reinterpret_cast<PFN_vkVoidFunction>(&GetPhysicalDeviceFeatures2);
+    if(!strcmp(name,"vkGetPhysicalDeviceFeatures2KHR"))return reinterpret_cast<PFN_vkVoidFunction>(&GetPhysicalDeviceFeatures2KHR);
     const PFN_vkVoidFunction ours=deviceIntercept(name);
     return ours?ours:next;
 }
