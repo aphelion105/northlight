@@ -142,9 +142,14 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert terrain_luma(high_contrast) < terrain_luma(low_contrast) - 200, (
         terrain_luma(low_contrast), terrain_luma(high_contrast))
     profiles_ini.write_text('[default]\nshadow_contrast = 0.0\n', encoding='ascii')
+    # The storm attenuates sunlight even before the first sky readback.
+    # Hold the storm fixed while varying only the rain shadow softening.
+    rain_normal, _ = run(3, rain=1, rainfog=1, **day_shadow_opts)
     rain_softened, _ = run(3, rain=1, rainfog=2, **day_shadow_opts)
-    assert terrain_luma(rain_softened) > terrain_luma(low_contrast) + 500, (
+    assert terrain_luma(rain_softened) < terrain_luma(low_contrast) - 500, (
         terrain_luma(low_contrast), terrain_luma(rain_softened))
+    assert terrain_luma(rain_softened) > terrain_luma(rain_normal) + 500, (
+        terrain_luma(rain_normal), terrain_luma(rain_softened))
 
     # 5c: Twilight overlap runs 2 sources (sun + moon) using VK_ATTACHMENT_UNUSED on baseline so baseline is never doubled.
     twilight_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
