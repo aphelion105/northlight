@@ -282,8 +282,11 @@ float4 CanopyResponse(float4 nativeColor:COLOR0,float4 clipPosition:TEXCOORD7):C
     float lobe4=lobe2*lobe2;
     float reflection=lobe4*lobe4*saturate(incident*3)*CanopyRadiance.w;
     float fade=saturate((75-clipPosition.w)/45);
+    // The two estimates overlap. Keep half of the weaker signal so that
+    // broad backlighting preserves directional variation between leaves.
+    float leafLight = max(transmission, CanopyProjection.z) + 0.5 * min(transmission, CanopyProjection.z);
     float coverage=saturate(nativeColor.a*1.5);
     float textureWeight=saturate(.25+2*max(nativeColor.r,max(nativeColor.g,nativeColor.b)));
-    float response=(max(transmission,CanopyProjection.z)+reflection)*fade*coverage*textureWeight*(planeLength>1e-12);
+    float response=(leafLight+reflection)*fade*coverage*textureWeight*(planeLength>1e-12);
     return float4(nativeColor.rgb+CanopyRadiance.rgb*response,nativeColor.a);
 }

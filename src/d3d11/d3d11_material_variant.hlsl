@@ -82,8 +82,11 @@ float4 nlCanopy(float4 stock,float4 pixel) {
     float lobe2=lobe*lobe,lobe4=lobe2*lobe2;
     float reflection=lobe4*lobe4*saturate(incident*3)*nlCanopyColor.w;
     float fade=saturate((75-distance)/45);
+    // The two estimates overlap. Keep half of the weaker signal so that
+    // broad backlighting preserves directional variation between leaves.
+    float leafLight = max(transmission, nlProjection.w) + 0.5 * min(transmission, nlProjection.w);
     float coverage=saturate(stock.a*1.5);
     float textureWeight=saturate(.25+2*max(stock.r,max(stock.g,stock.b)));
-    stock.rgb+=nlCanopyColor.rgb*(max(transmission,nlProjection.w)+reflection)*fade*coverage*textureWeight*(planeLength>1e-12);
+    stock.rgb+=nlCanopyColor.rgb*(leafLight+reflection)*fade*coverage*textureWeight*(planeLength>1e-12);
     return stock;
 }

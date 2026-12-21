@@ -11,6 +11,27 @@ int main(int argc,char** argv){
     assert(argc==2||argc==3);Table t;std::string error;
     assert(load(std::string(argv[1])+"/celestial-profiles.ini",t,error));assert(t.zones.count({"Azeroth",85})==1);
     const auto configuredCount=t.zones.size();
+    // Legacy profiles have no foliage keys. Tree lighting must work without
+    // enabling grass transmission, and an intentional zero must survive.
+    {
+        Table leaves;
+        std::istringstream input("[default]\n[Azeroth:12]\n[Azeroth:10]\nsun_foliage_transmission=0\n"
+                                 "moon_foliage_transmission=0.4\n[Azeroth:10/42]\nmoon_foliage_transmission=0\n"
+                                 "[Kalimdor:default]\nsun_foliage_transmission=0.6\n[Kalimdor:331]\n");
+        assert(parse(input,leaves,error));
+        const auto& legacy=leaves.at("Azeroth",12);
+        const auto& dark=leaves.at("Azeroth",10);
+        const auto& child=leaves.at("Azeroth",42);
+        const auto& other=leaves.at("Kalimdor",331);
+        assert(near(legacy.foliageTransmission[0],.22f)&&near(legacy.foliageTransmission[1],.27f));
+        assert(legacy.grassTransmission[0]==0&&legacy.grassTransmission[1]==0);
+        assert(dark.foliageTransmission[0]==0&&near(dark.foliageTransmission[1],.4f));
+        assert(child.foliageTransmission[0]==0&&child.foliageTransmission[1]==0&&child.grassTransmission[1]==0);
+        assert(near(other.foliageTransmission[0],.6f)&&near(other.grassTransmission[0],.6f));
+        const auto fade=blend(legacy,dark,.5f);
+        assert(near(fade.foliageTransmission[0],.11f)&&near(fade.foliageTransmission[1],.335f));
+        assert(fade.grassTransmission[0]==0&&near(fade.grassTransmission[1],.2f));
+    }
     const auto& prairie=t.at("Kalimdor",215);
     assert(near(prairie.fogGain[0],4.3f)&&near(prairie.fogGain[1],2.5f));
     assert(near(fogHeightScale(prairie,0),2.f)&&near(fogHeightScale(prairie,1),1));

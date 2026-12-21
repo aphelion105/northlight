@@ -35,7 +35,8 @@ with tempfile.TemporaryDirectory(prefix='northlight-zone-tuning-') as tmp:
     for part in ('base', 'effective'):
         assert sorted(j[part]) == sorted(expected), part
         assert len(j[part]['sun_disc']) == 3 and len(j[part]['moon_light']) == 3
-        assert all(j[part][key] == 0 for key in material_keys)
+        leaf_gains = {'sun_foliage_transmission': .22, 'moon_foliage_transmission': .27}
+        assert all(abs(j[part][key] - leaf_gains.get(key, 0)) < 1e-5 for key in material_keys)
     assert j['base']['terrain_radius'] == 1500 and j['effective']['terrain_radius'] == 4096
     assert j['base']['sun_glow'] == [1, 1, 1] and j['base']['sun_glow_strength'] == 1 and j['base']['moon_glow_mix'] == 0
     assert all(abs(a - b) < 1e-5 for a, b in zip(j['effective']['sun_glow'], [0.2, 0.4, 0.8]))
