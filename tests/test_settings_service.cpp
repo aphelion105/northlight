@@ -128,12 +128,38 @@ int main(int argc,char** argv){
      }}
     assert(argc==2||argc==3);auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
     {
+        // A stock installation already has quality, backend and startup HDR
+        // values. No generated value or transient preview should enable Skip.
+        const auto installed=root/"welcome-installed";
+        std::filesystem::create_directories(installed);
+        assert(!Introduction::hasPreviousSettings({},{}));
+        assert(!Introduction::hasPreviousSettings(Document("; Preset=Performance\n[Quality]\n"),{}));
+        if(argc==3){
+            const auto assets=std::filesystem::path(argv[2]);
+            std::filesystem::copy_file(assets.parent_path()/"renderer/windows-package/northlight-quality.ini",installed/FileNames[0]);
+            for(unsigned i=2;i<FileCount;++i)std::filesystem::copy_file(assets/FileNames[i],installed/FileNames[i]);
+        }
+        writeImage(installed/FileNames[1],"[Renderer]\r\nBackend=dxvk\r\nDxvkEngineNameWorkaround=1\r\n");
+        assert(migrateHdr(installed).empty()&&migrateLightLimits(installed).empty());
+        auto canSkip=[](Service& service){
+            assert(service.requestSnapshot());
+            for(unsigned n=0;n<500&&!service.snapshot();++n)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            assert(service.snapshot());
+            return service.snapshot()->canSkipIntroduction;
+        };
+        {
+            Service fresh(installed,true,{},WaterSettings::Embedded);
+            assert(fresh.needsIntroduction()&&!canSkip(fresh));
+        }
+        assert(Introduction::hasPreviousSettings({},Document("[Renderer]\nBackend=native\nHDRPaperWhite=300\n")));
+        assert(Introduction::hasPreviousSettings(Document("[Quality]\nGIStrength=87\n"),{}));
+        assert(Introduction::hasPreviousSettings(Document("[Quality]\nPreset=Balanced\n"),{}));
         const auto folder=root/"welcome";
         std::filesystem::create_directories(folder);
         const auto quality=folder/"northlight-quality.ini";
         writeImage(quality,"[Quality]\nPreset=Balanced\nGIStrength=87\n");
         const auto before=readImage(quality);
-        {Service first(folder);assert(first.needsIntroduction());}
+        {Service first(folder);assert(first.needsIntroduction()&&canSkip(first));}
         assert(!Introduction::seen(folder));
         {
             Service skipped(folder);

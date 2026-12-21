@@ -14,7 +14,7 @@ namespace NorthlightSettings {
 // Renderer side: a pending config for the frame boundary. preview=true marks a draft that is not in the INIs.
 struct Update{Config config;std::string revision;std::shared_ptr<const Config> runtime;bool preview=false;};
 // Menu side (in-process; all calls are non-blocking and thread-safe, the worker thread does every file access).
-struct Snapshot{std::string revision,activeRevision;std::vector<Field> fields;std::string hdrProfile;std::vector<std::string> presetErrors;};
+struct Snapshot{std::string revision,activeRevision;std::vector<Field> fields;std::string hdrProfile;std::vector<std::string> presetErrors;bool canSkipIntroduction=false;};
 struct Change{std::string id,value;}; // value: literal, "~" = remove the override (inherit), "@factory"
 struct Status{
     enum class State{Idle,Busy,Saved,Error} state=State::Idle;
@@ -84,8 +84,8 @@ class Service {
         std::lock_guard<std::mutex> lock(mutex);update=std::move(pending);previewing=preview;
     }
     void publishSnapshot(const std::string& revision,const std::string& activeRev,std::vector<Field> fields,
-                         std::vector<std::string> presetErrors={}){
-        const bool needed=restartNeeded(fields);auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,std::move(presetErrors)});
+                         std::vector<std::string> presetErrors={},bool canSkipIntroduction=false){
+        const bool needed=restartNeeded(fields);auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,std::move(presetErrors),canSkipIntroduction});
         std::lock_guard<std::mutex> lock(mutex);latest=std::move(s);restart=needed;
     }
     // The snapshot (read-only view of the current files) is still delivered; saving stays blocked until the user resolves the leftovers.
@@ -94,7 +94,8 @@ class Service {
     }
     Status doSnapshot(){
         auto l=load();std::string activeRev;{std::lock_guard<std::mutex> lock(mutex);activeRev=activeRevision;}
-        publishSnapshot(l.revision,activeRev,std::move(l.fields),std::move(l.presets.errors));
+        publishSnapshot(l.revision,activeRev,std::move(l.fields),std::move(l.presets.errors),
+                        needsIntroduction()&&Introduction::hasPreviousSettings(l.docs[0],l.docs[1]));
         Status s;if(!l.problem.empty()){s.state=Status::State::Error;s.message=blocked(l.problem);}return s;
     }
     Status doPreview(const Preview& job){

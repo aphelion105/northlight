@@ -346,7 +346,8 @@ struct IntroductionUI {
     bool restartAfterSave=false;
     ImFont* headingFont=nullptr; // optional, owned by the host font atlas
 
-    bool changed(const char* saved)const{return preset&&std::strcmp(preset,saved)!=0;}
+    const char* selectedPreset(const char* saved)const{return preset?preset:saved;}
+    bool changed(const char* saved)const{return std::strcmp(selectedPreset(saved),saved)!=0;}
     static void center(float width){
         const float gap=ImGui::GetContentRegionAvail().x-width;
         if(gap>0)ImGui::SetCursorPosX(ImGui::GetCursorPosX()+gap*.5f);
@@ -358,7 +359,7 @@ struct IntroductionUI {
         ImGui::PopStyleColor();
     }
     static void gap(float em){ImGui::Dummy({0,ImGui::GetFontSize()*em});}
-    Action choose(const char* saved,bool busy,const char* error){
+    Action choose(const char* saved,bool canSkip,bool busy,const char* error){
         const float em=ImGui::GetFontSize();
         const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
         const float spacing=ImGui::GetStyle().ItemSpacing.x;
@@ -379,7 +380,7 @@ struct IntroductionUI {
         for(const auto& item:choices)
             descriptionHeight=std::max(descriptionHeight,ImGui::CalcTextSize(item.text,nullptr,false,wrap).y);
         const float height=descriptionHeight+(stacked?2.6f:3.7f)*em;
-        const char* highlight=preset?preset:saved;
+        const char* highlight=selectedPreset(saved);
         ImGui::BeginDisabled(busy);
         for(unsigned i=0;i<3;++i){
             const auto& item=choices[i];
@@ -424,14 +425,13 @@ struct IntroductionUI {
         else{
             char summary[112];
             if(busy)std::snprintf(summary,sizeof summary,"Saving %s...",highlight);
-            else if(std::strcmp(saved,highlight)!=0)
-                std::snprintf(summary,sizeof summary,"Continue saves %s. Skip restores %s.",highlight,saved);
-            else std::snprintf(summary,sizeof summary,"Your current preset is %s.",saved);
-            centeredText(summary,std::strcmp(saved,highlight)?Text:Muted);
+            else if(canSkip&&!changed(saved))std::snprintf(summary,sizeof summary,"Your current preset is %s.",saved);
+            else std::snprintf(summary,sizeof summary,"Continue saves %s.",highlight);
+            centeredText(summary,busy||changed(saved)?Text:Muted);
         }
         gap(.1f);
-        const float button=std::max(1.f,std::min(8.f*em,(width-spacing)*.5f));
-        center(button*2+spacing);
+        const float button=std::max(1.f,std::min(8.f*em,canSkip?(width-spacing)*.5f:width));
+        center(canSkip?button*2+spacing:button);
         ImGui::BeginDisabled(busy);
         ImGui::PushStyleColor(ImGuiCol_Button,Ice);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Text);
@@ -439,12 +439,14 @@ struct IntroductionUI {
         ImGui::PushStyleColor(ImGuiCol_Text,Ink);
         if(ImGui::Button(busy?"Saving...":"Continue",{button,em*2.15f}))action=Action::Continue;
         ImGui::PopStyleColor(4);
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
-        ImGui::PushStyleColor(ImGuiCol_Text,Muted);
-        if(ImGui::Button("Skip",{button,em*2.15f}))action=Action::Skip;
-        ImGui::PopStyleColor(2);
-        hint("Keep your original settings.");
+        if(canSkip){
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
+            ImGui::PushStyleColor(ImGuiCol_Text,Muted);
+            if(ImGui::Button("Skip",{button,em*2.15f}))action=Action::Skip;
+            ImGui::PopStyleColor(2);
+            hint("Keep your original settings.");
+        }
         ImGui::EndDisabled();
         return action;
     }

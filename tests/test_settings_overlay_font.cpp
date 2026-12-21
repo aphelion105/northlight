@@ -16,23 +16,37 @@ void northlightImGuiAssert(const char* expression,const char* file,int line){++a
 // settings directory. The SDK build separately checks the host API surface.
 static bool checkReShadeIndex(const char* root){
     namespace I=NorthlightIndex;
+    NorthlightSettings::writeImage(std::filesystem::path(root)/"northlight-quality.ini","[Quality]\nGIStrength=87\n");
     nl11::SettingsOverlay panel(root);
     auto& io=ImGui::GetIO();
     io.DisplaySize={1280,800};
     io.FontGlobalScale=.5f;
     io.IniFilename=nullptr;
-    auto frame=[&](float width){
+    auto frame=[&](float width,nl11::SettingsOverlay* fresh=nullptr){
         ImGui::NewFrame();
         ImGui::SetNextWindowSize({width,680});
         ImGui::Begin("Northlight");
-        panel.draw();
+        (fresh?*fresh:panel).draw();
         ImGui::End();
         ImGui::Render();
     };
     const auto original=ImGui::GetStyle();
+    {
+        const auto clean=std::filesystem::path(root)/"fresh";
+        std::filesystem::create_directories(clean);
+        nl11::SettingsOverlay fresh(clean);
+        frame(350,&fresh);frame(350,&fresh);
+        auto* window=ImGui::FindWindowByName("Northlight");
+        if(!window||!fresh.showIntroduction||fresh.canSkipIntroduction)return false;
+        ImGui::ActivateItemByID(window->GetID("Skip"));frame(350,&fresh);frame(350,&fresh);
+        if(!fresh.showIntroduction||NorthlightSettings::Introduction::seen(clean))return false;
+        ImGui::ActivateItemByID(window->GetID("Continue"));frame(350,&fresh);frame(350,&fresh);
+        if(fresh.showIntroduction||!NorthlightSettings::Introduction::seen(clean)||
+           fresh.saved[0].raw.find("Preset=Quality")==std::string::npos)return false;
+    }
     frame(780);frame(780);
     auto* welcome=ImGui::FindWindowByName("Northlight");
-    if(!welcome||!panel.showIntroduction)return false;
+    if(!welcome||!panel.showIntroduction||!panel.canSkipIntroduction)return false;
     const char custom[]="119\0" "1\0" "0\0" "1\0";
     if(nl11::SettingsOverlay::overlayShortcut(custom,sizeof(custom))!="Ctrl+Alt+F8")return false;
     frame(350);

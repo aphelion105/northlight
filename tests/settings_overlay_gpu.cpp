@@ -73,10 +73,19 @@ int main(int argc,char** argv){
     {std::ofstream quality(qualityPath);quality<<"[Quality]\nPreset="<<(skipSetup?"Quality":"Balanced")<<"\nFrameDrawGates=1\nGIStrength=120\n";}
     const auto path=root/"appearance-presets"/"GPU look.ini";
     std::filesystem::copy_file(path.parent_path()/"Vibrant.ini",path);
-    auto service=std::make_shared<NorthlightSettings::Service>(argv[2],true,[](NorthlightSettings::Field& field){
+    auto configured=std::make_shared<NorthlightSettings::Service>(argv[2],true,[](NorthlightSettings::Field& field){
         return field.section!="RegionalSlime"||field.key!="default";
     },
-        NorthlightSettings::WaterSettings::Embedded,sizeof(void*)==8);service->setHdrStatus(true,0,"Private scRGB test target");
+        NorthlightSettings::WaterSettings::Embedded,sizeof(void*)==8);
+    configured->setHdrStatus(true,0,"Private scRGB test target");
+    const auto fresh=root/"first-run";
+    std::filesystem::create_directories(fresh);
+    if(skipSetup){
+        NorthlightSettings::writeImage(fresh/"northlight-quality.ini",NorthlightSettings::factoryQualityDocument().bytes());
+        NorthlightSettings::writeImage(fresh/"northlight-renderer.ini","[Renderer]\nBackend=dxvk\nDxvkEngineNameWorkaround=1\n");
+        assert(NorthlightSettings::migrateHdr(fresh).empty());
+    }
+    auto service=std::make_shared<NorthlightSettings::Service>(fresh);
     assert(service->requestSnapshot());
     for(unsigned attempt=0;attempt<500&&!service->snapshot();++attempt)Sleep(10);
     assert(service->snapshot());
@@ -116,6 +125,37 @@ int main(int argc,char** argv){
         }
         assert(idleFrames==3);
     };
+    {
+        settleService();
+        auto* welcome=ImGui::FindWindowByName("##NorthlightWelcome");
+        assert(welcome&&welcome->Active&&!service->snapshot()->canSkipIntroduction);
+        const auto select=[&](const char* name){
+            ImGui::ActivateItemByID(welcome->GetID(name));draw(0);draw(0);settleService();
+        };
+        capturePanel("welcome-fresh.fgr");
+        select("Balanced");
+        select("Skip"); // A hidden action must not accept keyboard activation either.
+        assert(welcome->Active&&service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
+        const auto preview=service->after("");
+        assert(preview&&preview->preview&&!service->snapshot()->canSkipIntroduction);
+        capturePanel("welcome-fresh-balanced.fgr");
+        if(!skipSetup)select("Quality");
+        select("Continue");
+        for(unsigned n=0;n<200&&!NorthlightSettings::Introduction::seen(fresh);++n)Sleep(10);
+        assert(!service->needsIntroduction()&&NorthlightSettings::Introduction::seen(fresh));
+        const auto ini=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
+        assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","Preset")==
+               (skipSetup?"Balanced":"Quality"));
+        std::puts("WELCOME_FRESH_GPU_PASS skip=absent preview=1 continue=1");
+    }
+    overlay.reset();
+    service=std::move(configured);
+    assert(service->requestSnapshot());
+    for(unsigned attempt=0;attempt<500&&!service->snapshot();++attempt)Sleep(10);
+    assert(service->snapshot()&&service->snapshot()->canSkipIntroduction);
+    overlay=NorthlightOverlay::create(&device,true,nullptr,service,[](const char* text){std::puts(text);});
+    assert(overlay&&!overlay->visible());
+    toggle();draw(0);draw(0);
     assert(service->needsIntroduction());
     auto* introduction=ImGui::FindWindowByName("##NorthlightWelcome");
     assert(introduction&&introduction->Active);

@@ -285,9 +285,12 @@ To capture an effect, select the target in **Diagnostics** and press **Capture**
 
 On first open, the panel highlights the saved preset. Select Performance, Balanced or
 Quality to preview it. Selecting another preset replaces the preview. **Continue**
-saves only the chosen preset, preserving manual overrides. **Skip** restores the
-original settings. Both actions show the current menu shortcut. Closing the menu
-before choosing either action restores the original settings and leaves setup unfinished.
+saves the chosen preset, including the default on a fresh install, and preserves
+manual overrides. **Skip** appears only with previous custom settings in
+`northlight-quality.ini` or `northlight-renderer.ini`. The shipped templates,
+installer backend selection and automatic HDR defaults do not count as edits.
+Skip discards the preview. Both actions show the current menu shortcut. Closing
+the menu before confirming discards the preview and leaves setup unfinished.
 
 D3D9 and Vulkan use the settings service to preview changes at a frame boundary.
 Some lighting settings, including GI distance and rays per probe, require a restart

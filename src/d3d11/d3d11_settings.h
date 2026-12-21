@@ -37,7 +37,7 @@ struct SettingsOverlay : Index::PanelUI {
     using Images=std::array<NorthlightSettings::FileImage,NorthlightSettings::FileCount>;
     std::filesystem::path directory;
     NorthlightSettings::Store store;
-    bool showIntroduction=true;
+    bool showIntroduction=true,canSkipIntroduction=false;
     bool welcomeDrawn=false;
     std::optional<NorthlightQuality::Settings> previewQuality;
     std::string shortcut="Home";
@@ -91,8 +91,10 @@ struct SettingsOverlay : Index::PanelUI {
     static constexpr const char *sections[]={"Quality","Renderer","Water"};
     void read() {
         auto next=store.read();
-        for (unsigned i=0;i<3;++i) {
-            const NorthlightSettings::Document doc(next[files[i]].raw);
+        std::array<NorthlightSettings::Document,std::size(files)> docs;
+        for (unsigned i=0;i<docs.size();++i) {
+            docs[i]=NorthlightSettings::Document(next[files[i]].raw);
+            const auto& doc=docs[i];
             values[i]=doc.values()[NorthlightSettings::lower(sections[i])];
             if (i==0) {
                 std::istringstream input(doc.text());
@@ -100,6 +102,7 @@ struct SettingsOverlay : Index::PanelUI {
                 quality=NorthlightQuality::load(&input,nullptr,warnings);
             }
         }
+        canSkipIntroduction=NorthlightSettings::Introduction::hasPreviousSettings(docs[0],docs[1]);
         saved=std::move(next); edits.clear(); describe(); loaded=true;
     }
     void save() {
@@ -311,15 +314,16 @@ struct SettingsOverlay : Index::PanelUI {
         welcomeDrawn=true;
         using Action=Index::IntroductionUI::Action;
         const auto current=NorthlightQuality::name(quality.preset);
-        const auto action=introduction.choose(current,false,status.c_str());
+        const auto action=introduction.choose(current,canSkipIntroduction,false,status.c_str());
         if(action==Action::None)return;
         status.clear();
-        if(action==Action::Skip||!introduction.changed(current)){
+        const bool returningToSaved=!introduction.changed(current)&&(action==Action::Preview||canSkipIntroduction);
+        if(action==Action::Skip||returningToSaved){
             cancelWelcomePreview();
             if(action==Action::Preview)return;
         }else{
             NorthlightSettings::Document qualityFile(saved[0].raw);
-            const std::string preset=introduction.preset;
+            const std::string preset=introduction.selectedPreset(current);
             qualityFile.set("Quality","Preset",&preset);
             if(action==Action::Preview){
                 std::istringstream input(qualityFile.text());

@@ -1146,17 +1146,19 @@ struct SettingsPanel::State : Index::PanelUI {
             else if(!preset)ImGui::TextDisabled("Loading settings...");
             else{
                 using Action=Index::IntroductionUI::Action;
-                const auto action=introduction.choose(preset->saved.c_str(),applyingIntroduction,introductionError.c_str());
+                const bool canSkip=snapshot->canSkipIntroduction;
+                const auto action=introduction.choose(preset->saved.c_str(),canSkip,applyingIntroduction,introductionError.c_str());
                 if(action==Action::Preview){
                     introductionError.clear();
                     if(!introduction.changed(preset->saved.c_str()))cancelIntroductionPreview();
                     else previewingIntroduction=service->preview({{preset->id(),introduction.preset}});
-                }else if(action==Action::Skip||(action==Action::Continue&&!introduction.changed(preset->saved.c_str()))){
+                }else if(action==Action::Skip||(canSkip&&action==Action::Continue&&!introduction.changed(preset->saved.c_str()))){
                     cancelIntroductionPreview();
                     service->finishIntroduction();
                     introduction.showShortcut=true;
                 }else if(action==Action::Continue){
-                    if(!service->commit(snapshot->revision,{{preset->id(),introduction.preset}},true))
+                    const auto selected=introduction.selectedPreset(preset->saved.c_str());
+                    if(!service->commit(snapshot->revision,{{preset->id(),selected}},true))
                         introductionError="Settings are busy. Please try again.";
                     else{
                         saving=applyingIntroduction=true;commitSerial=status.serial;introductionError.clear();

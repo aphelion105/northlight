@@ -97,8 +97,9 @@ Every effect below is on by default and is drawn on top of the game's own frame.
   fields is active. `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` turns it off; `[Renderer] SettingsOverlayKey`
   (default `Ctrl+Shift+F11`, F1-F12 with Ctrl/Shift/Alt) changes its key.
 - **First open.** Try Performance, Balanced and Quality to compare their effects in the scene.
-  **Continue** saves the selected preset and keeps your custom overrides. **Skip** restores
-  the settings you started with. Both show the shortcut for opening settings again, normally
+  **Continue** saves the selected preset and keeps your custom overrides. If you already
+  have custom Northlight settings, **Skip** lets you keep them and discard the preview.
+  After setup, Northlight shows the shortcut for opening settings again, normally
   Ctrl+Shift+F11. On D3D11 use the ReShade overlay shortcut (Home by default) and select **Northlight**.
 - **Settings navigation.** Overview contains presets, quick toggles and your pinned settings.
   Choose **Light & shadows** for character detail, PCSS and terrain range, **Sky & weather** for sky, foliage and fog,

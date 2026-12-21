@@ -4,28 +4,21 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
-#include "settings_store.h"
+#include "settings_documents.h"
 #include "quality_settings.h"
 #include "celestial_profiles.h"
 #include "appearance_presets.h"
 #include "regional_shadow_range.h"
-#include "settings_defaults.h"
 #include "settings_regions.h"
-#include "hdr_settings_contract.h"
 
 namespace NorthlightSettings {
-using Images=std::array<FileImage,FileCount>;
-using Documents=std::array<Document,FileCount>;
-inline Documents documents(const Images& a){Documents d;for(unsigned i=0;i<FileCount;++i)d[i]=Document(a[i].raw);return d;}
-inline Documents factoryDocuments(){return {Document("[Quality]\nLocalLightLimitsVersion=2\nPreset=Quality\n"),Document("[Renderer]\nBackend=dxvk\n"),Document(kSettingsFactoryCelestial),Document(kSettingsFactoryShadowRange),Document(kSettingsFactoryWater),Document(kSettingsFactoryWaterHost)};}
-inline std::string number(float f){std::ostringstream s;s<<std::setprecision(6)<<f;return s.str();}
 inline std::string migrateHdr(const std::filesystem::path& root){
     try{Store store(root,3000);const auto before=store.read();auto docs=documents(before);auto values=docs[1].values();
         if(values["renderer"]["hdrpipelineversion"]=="2")return "";
         for(const auto& section:values)for(const auto& key:section.second)
             if(section.first.rfind("hdr.",0)==0||(section.first=="renderer"&&(key.first.rfind("hdr",0)==0||key.first=="experimentalhdr")))docs[1].set(section.first,key.first,nullptr);
-        for(unsigned i=0;i<NorthlightHdrSettingsContract::Count;++i){const auto& key=NorthlightHdrSettingsContract::Keys[i];const auto value=i==0?"1":NorthlightHdrSettingsContract::mode(key)?"Auto":number(key.value);docs[1].set("Renderer",key.name,&value);}
-        const std::string version="2";docs[1].set("Renderer","HDRPipelineVersion",&version);auto after=before;after[1]={true,docs[1].bytes()};store.commit(before,after);return "";
+        setStartupHdr(docs[1]);
+        auto after=before;after[1]={true,docs[1].bytes()};store.commit(before,after);return "";
     }catch(const std::exception& error){return std::string("HDR migration failed: ")+error.what();}
 }
 inline bool liveQuality(const std::string& key){
