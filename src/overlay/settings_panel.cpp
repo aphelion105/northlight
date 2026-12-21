@@ -1271,13 +1271,29 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthStretch,1.45f);ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch);
             row("Effects CPU",Color::Heading,metric(frameFresh?timing.frame.effectsCpuMs:-1," ms",2));
             row("Effects GPU interval",Color::Heading,metric(frameFresh?timing.frame.effectsGpuMs:-1," ms",2));
-            row("EVENT GPU wait",Color::Heading,metric(frameFresh?timing.frame.eventWaitMs:-1," ms",2));
-            row("Render queue idle",Color::Heading,metric(frameFresh?timing.frame.queueIdleMs:-1," ms",2));
+            if(!vulkan){
+                row("EVENT GPU wait",Color::Heading,metric(frameFresh?timing.frame.eventWaitMs:-1," ms",2));
+                row("Render queue idle",Color::Heading,metric(frameFresh?timing.frame.queueIdleMs:-1," ms",2));
+            }
             row("Window",Color::Muted,fresh?std::to_string(hardware.windowWidth)+"x"+std::to_string(hardware.windowHeight):"--");
             row("Scene target",Color::Muted,timing.frame.sceneWidth?std::to_string(timing.frame.sceneWidth)+"x"+std::to_string(timing.frame.sceneHeight):"--");
             const auto size=ImGui::GetIO().DisplaySize;row("Output",Color::Muted,std::to_string(unsigned(size.x))+"x"+std::to_string(unsigned(size.y)));
             if(!vulkan)row("D3D presentation",Color::Muted,monitorAdapter.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":monitorAdapter.interval?"Interval "+std::to_string(monitorAdapter.interval):"Driver default");
             ImGui::EndTable();
+        }
+        if(!compact&&timing.frame.effectFamilyTiming&&ImGui::CollapsingHeader("Cost by family")){
+            if(!frameFresh||timing.frame.effectsGpuMs<0)ImGui::TextDisabled("No recent effect GPU timings.");
+            else if(ImGui::BeginTable("monitor-families",2,ImGuiTableFlags_SizingStretchProp)){
+                ImGui::TableSetupColumn("Family",ImGuiTableColumnFlags_WidthStretch,2.5f);
+                ImGui::TableSetupColumn("GPU",ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                for(unsigned i=0;i<P::FamilyCostCount;++i){
+                    const double ms=timing.frame.effectsGpuByFamilyMs[i];
+                    if(ms>0||i==unsigned(P::Family::Other))
+                        row(P::familyName(P::Family(i)),Color::Muted,metric(ms," ms",2));
+                }
+                ImGui::EndTable();
+            }
         }
         if(hardware.gpuName[0])ImGui::TextWrapped("%s",hardware.gpuName);if(hardware.cpuName[0])ImGui::TextWrapped("%s",hardware.cpuName);
         if(!compact){

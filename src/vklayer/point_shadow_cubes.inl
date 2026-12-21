@@ -218,7 +218,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     // Face passes. Constants first (CmdUpdateBuffer is not allowed inside a render pass), then one pass per face.
     if(!work.empty()){
-        HostStage timing(dev,cb,"point shadow faces");
+        HostStage timing(dev,cb,"point shadow faces",nlvk::Family::Lights);
         if(!c.alphaResident){
             if(c.alphaUploaded&&dev->GetEventStatus(dev->handle,c.alphaUploaded)==VK_EVENT_SET)c.alphaResident=true;
             else{
@@ -293,7 +293,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     std::memcpy(rows,lighting.rows,sizeof rows);   // c0-c6: the camera rows of the lighting pass (image, projection, depth range, inverse view)
     std::fill_n(rows[7],4*7,0.f);                  // c7-c13 are this pass's own
     unsigned drawn=0;
-    HostStage timing(dev,cb,"point shadow lighting");
+    HostStage timing(dev,cb,"point shadow lighting",nlvk::Family::Lights);
     for(unsigned slotIndex=0;slotIndex<c.slots;++slotIndex){
         const auto& pick=picks[slotIndex];
         auto& slot=c.perSlot[slotIndex];

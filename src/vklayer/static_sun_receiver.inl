@@ -18,7 +18,7 @@ const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,
         pass.code=static_sun_convert_actor_frag_spv;pass.bytes=sizeof static_sun_convert_actor_frag_spv;
         pass.textures[1]={actors->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     }
-    return hostDraw(dev,cb,frame,pass)?converted:nullptr;
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows)?converted:nullptr;
 }
 
 // Visibility of one source (0 = sun -> .r, 1 = moon -> .g) for every half-resolution cell into `visibility`.
@@ -64,7 +64,7 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     if(!sun.fading[0]&&!sun.fading[1]){
         const auto entry=settings.shadow.soft?nlvk::directionalDirectionalShadow():nlvk::directionalHardDirectionalShadow();
         pass.code=entry.code;pass.bytes=entry.bytes;
-        return hostDraw(dev,cb,frame,pass);
+        return hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows);
     }
 
     // A direction fade (step 7a), even at SoftShadows=0: D3D9's transition entries with the constants
@@ -80,7 +80,7 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     fill.name="static sun white";fill.code=static_sun_convert_frag_spv;fill.bytes=sizeof static_sun_convert_frag_spv;
     fill.target=white;fill.textures[0]={nearMap->view};fill.clearTarget=true;fill.clearColor={{1.f,1.f,1.f,1.f}};
     fill.blend.colorWriteMask=0;
-    if(!hostDraw(dev,cb,frame,fill))return false;
+    if(!hostDraw(dev,cb,frame,fill,nlvk::Family::Shadows))return false;
     const float* currentMatrix[2]={sun.nearMatrix,sun.farMatrix};
     const float* currentDirection[2]={sun.direction,sun.farDirection};
     const float* oldDirection[2];
@@ -114,7 +114,7 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.textures[9]=pass.textures[10]={white->view};
     auto entry=nlvk::directionalDirectionalShadowTransitionCurrent();
     pass.code=entry.code;pass.bytes=entry.bytes;
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows))return false;
 
     // The previous epoch adds into the same target channel: c7/c11/c16 become the old matrices and near direction.
     float previous[116][4];
@@ -130,7 +130,7 @@ bool drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.loadTarget=true;
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
                 VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,channelMask};
-    return hostDraw(dev,cb,frame,pass);
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows);
 }
 
 // D3D9's actor map resolve (ActorTiles x2, then ActorShadow or ActorShadowUniform by SoftShadows) into this source's channel of
@@ -166,10 +166,10 @@ bool drawSunActorVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     auto entry=nlvk::directionalActorTiles();
     pass.name="actor tiles";pass.code=entry.code;pass.bytes=entry.bytes;pass.target=mid;
     pass.textures[5]={sun.detailMap->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows))return false;
     rows[72][1]=1.f/Mid;
     pass.name="actor tiles coarse";pass.target=tiles;pass.textures[5]={mid->view};
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows))return false;
 
     rows[72][1]=1.f/NorthlightActorShadowMap::Size;   // the visibility pass reads the full map: the coarse tile step above left 1/Mid here
     entry=settings.shadow.soft?nlvk::directionalActorShadow():nlvk::directionalActorShadowUniform();
@@ -184,7 +184,7 @@ bool drawSunActorVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     resolve.textures[6]={tiles->view};
     resolve.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,
                    VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,channelMask};
-    return hostDraw(dev,cb,frame,resolve);
+    return hostDraw(dev,cb,frame,resolve,nlvk::Family::Shadows);
 }
 
 const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
@@ -201,7 +201,7 @@ const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& fram
     clear.target=visibility;clear.clearTarget=true;clear.clearColor={{1.f,1.f,1.f,1.f}};
     clear.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     clear.blend.colorWriteMask=0;
-    if(!hostDraw(dev,cb,frame,clear))return nullptr;
+    if(!hostDraw(dev,cb,frame,clear,nlvk::Family::Shadows))return nullptr;
     bool any=false;
     for(unsigned src=0;src<2;++src){
         if(!sun.sources[src].mapsReady)continue;

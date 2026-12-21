@@ -51,7 +51,7 @@ const HostTarget* drawTideglassMagmaHalo(Device* dev,VkCommandBuffer cb,HostFram
     pass.code=tideglass_magma_halo_spv;pass.bytes=sizeof tideglass_magma_halo_spv;
     pass.textures[0]={receiver.view};pass.textures[1]={prefix.view};
     pass.rows=rows;pass.rowCount=std::size(rows);
-    if(!hostDraw(dev,cb,frame,pass))return nullptr;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return nullptr;
     if(target==&frame.magmaGlowHalo)generateMagmaMips(dev,cb,*target,frame.magmaGlowLevels);
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("TIDEGLASS magma halo prepared %ux%u source=typed-receiver",width,height);
@@ -69,7 +69,7 @@ const HostTarget* tideglassMagmaNeutral(Device* dev,VkCommandBuffer cb,HostFrame
     HostPass clear;
     clear.name="Tideglass neutral";clear.target=neutral;
     clear.code=tideglass_surface_neutral_frag_spv;clear.bytes=sizeof tideglass_surface_neutral_frag_spv;
-    return hostDraw(dev,cb,frame,clear)?neutral:nullptr;
+    return hostDraw(dev,cb,frame,clear,nlvk::Family::Tideglass)?neutral:nullptr;
 }
 
 void tideglassMagmaFogRows(const nlvk::FrameState& state,float (*rows)[4]){
@@ -109,7 +109,7 @@ void drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.textures[13]={patterns->images[M::Flow].sampled(),true,sampled,patterns->linear};
     pass.textures[14]={halo.view,true};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,frame,pass))return;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return;
     if(patterns->ready){
         std::lock_guard<std::mutex> guard(hostLock);
         frame.usesMagmaPatterns=true;
@@ -143,7 +143,7 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     for(unsigned slot:{4u,5u,7u,8u})pass.textures[slot]={neutral->view,true};
     pass.textures[6]={water.view};pass.textures[15]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,frame,pass))return;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return;
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("TIDEGLASS magma glow active source=Native shore=screen haloLevels=%u",frame.magmaGlowLevels);
     record(cb,"NORTHLIGHT_TIDEGLASS_MAGMA_GLOW");
@@ -174,7 +174,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
     pass.textures[2]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[3]={bracket?magmaBefore->view:prefix->view};pass.textures[4]={effect.view};
     pass.textures[5]={bracket?magmaAfter->view:prefix->view};
-    if(!hostDraw(dev,cb,frame,pass))return nullptr;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return nullptr;
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("TIDEGLASS magma receiver active material=magma draws=%u prefix=verified",draws);
     if(bracket){
@@ -224,7 +224,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
         view.textures[12]={colourFinal?colourFinal->view:target->view};
         view.rows=viewRows;view.rowCount=std::size(viewRows);
         view.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-        if(hostDraw(dev,cb,frame,view)&&(after||projectedOnly||nativeColour)){
+        if(hostDraw(dev,cb,frame,view,nlvk::Family::Tideglass)&&(after||projectedOnly||nativeColour)){
             static std::atomic<bool> witnessed{false};
             if(!witnessed.exchange(true))logf("TIDEGLASS magma witness active source=%s classification=full-frame",
                                            nativeColour?"native-block-colour":projectedOnly?"projected-coverage":"before-after-world");

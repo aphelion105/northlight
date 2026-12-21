@@ -83,7 +83,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         film.code=lens_deposit_frag_spv;film.bytes=sizeof lens_deposit_frag_spv;
         film.vertexCode=nullptr;film.vertexCount=3;film.weatherArt=true;film.rowCount=12;
         params.write(rows);
-        return hostDraw(dev,cb,f,film);
+        return hostDraw(dev,cb,f,film,nlvk::Family::ScreenWeather);
     };
     bool drawn=sandy&&coating();
     p.name=sandy?"sand grains":snowy?"snow lens":"rain lens";
@@ -98,7 +98,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
             ok=sampleScene();
             if(ok){
                 if(scene)p.textures[0]={scene->view,true};
-                ok=hostDraw(dev,cb,f,p);drawn|=ok;
+                ok=hostDraw(dev,cb,f,p,nlvk::Family::ScreenWeather);drawn|=ok;
             }
         }
         row=11;

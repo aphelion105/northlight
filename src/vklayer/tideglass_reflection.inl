@@ -81,7 +81,7 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                 actors.textures[12]={snapshot.colour->view};
                 actors.textures[13]={snapshot.depth->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
                 actors.textures[15]={ownership->mask->view};
-                actorDraw=hostDraw(dev,cb,frame,actors);
+                actorDraw=hostDraw(dev,cb,frame,actors,nlvk::Family::Tideglass);
                 if(actorDraw){
                     static std::atomic<bool> actorLogged{false};
                     if(!actorLogged.exchange(true))logf("TIDEGLASS actor reflection submitted flat-plane static-cache direct=%u height=%.3f faces=%u",
@@ -89,15 +89,15 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                 }
             }
         }
-        staticDraw=actorDraw||(trace.extraSet&&hostDraw(dev,cb,frame,trace));
+        staticDraw=actorDraw||(trace.extraSet&&hostDraw(dev,cb,frame,trace,nlvk::Family::Tideglass));
     }
     if(!staticDraw){
         trace.extraLayout=VK_NULL_HANDLE;trace.extraSet=VK_NULL_HANDLE;
         trace.name="Tideglass screen reflection";
         trace.code=tideglass_reflection_spv;trace.bytes=sizeof tideglass_reflection_spv;
-        if(!hostDraw(dev,cb,frame,trace))return false;
+        if(!hostDraw(dev,cb,frame,trace,nlvk::Family::Tideglass))return false;
     }
-    if(!hostDraw(dev,cb,frame,colorResolve)||!hostDraw(dev,cb,frame,hitResolve))return false;
+    if(!hostDraw(dev,cb,frame,colorResolve,nlvk::Family::Tideglass)||!hostDraw(dev,cb,frame,hitResolve,nlvk::Family::Tideglass))return false;
     color={colors->view};hit={hits->view};rows[46][2]=1;rows[10][3]=1;
     rows[46][3]=float(tideglassReflectionView(config));
     static std::atomic<bool> logged{false};

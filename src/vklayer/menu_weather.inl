@@ -26,7 +26,7 @@ HostTexture hostMenuSnowArt(Device* dev,VkCommandBuffer cb){
             }
         }
     }
-    return hostImmutableTexture(dev,cb,state,"menu snow art upload");
+    return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu snow art upload");
 }
 
 HostTexture hostMenuRoofArt(Device* dev,VkCommandBuffer cb){
@@ -38,7 +38,7 @@ HostTexture hostMenuRoofArt(Device* dev,VkCommandBuffer cb){
             hostCreateImmutableR8(dev,state,&neutral,1,1,1,false);
         }
     }
-    return hostImmutableTexture(dev,cb,state,"menu roof art upload");
+    return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu roof art upload");
 }
 
 HostTexture hostMenuZeroMask(Device* dev,VkCommandBuffer cb){
@@ -51,7 +51,7 @@ HostTexture hostMenuZeroMask(Device* dev,VkCommandBuffer cb){
             hostCreateImmutable(dev,state,&level,1,1,1,1,VK_FORMAT_R8G8B8A8_UNORM,4,false);
         }
     }
-    return hostImmutableTexture(dev,cb,state,"menu zero mask upload");
+    return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu zero mask upload");
 }
 
 bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings& s,bool depthBarrierOwned){
@@ -138,7 +138,7 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
     if(snowArt.view)p.textures[nlvk::menuWeather::SnowMaterial]=snowArt;
     p.textures[nlvk::menuWeather::WeatherRoof]=roofArt;
     p.blend=hostBlendPremultiplied();
-    const bool drawn=hostDraw(dev,cb,f,p);
+    const bool drawn=hostDraw(dev,cb,f,p,nlvk::Family::ScreenWeather);
     if(depthBarrierOwned)hostDepthBarrier(dev,cb,f.world,false);
     if(drawn){
         record(cb,snow?"NORTHLIGHT_MENU_SNOW_PASS":"NORTHLIGHT_MENU_RAIN_PASS");

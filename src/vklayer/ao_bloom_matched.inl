@@ -36,14 +36,14 @@ BloomSample sampleWideBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     layout.reduction(rows[2],scene.w,scene.h);
     pass.textures[6]={scene.view};
     if(!matchedPass(pass,"wide bloom horizontal",nlvk::matchedHdrBloomWideHorizontal(),horizontal)||
-       !hostDraw(dev,cb,frame,pass))return {};
+       !hostDraw(dev,cb,frame,pass,nlvk::Family::AoBloom))return {};
     pass.textures[6]={horizontal->view};
     if(!matchedPass(pass,"wide bloom vertical",nlvk::matchedHdrBloomWideVertical(),vertical)||
-       !hostDraw(dev,cb,frame,pass))return {};
+       !hostDraw(dev,cb,frame,pass,nlvk::Family::AoBloom))return {};
     layout.resolve(rows[2]);
     pass.textures[6]={vertical->view,true};
     if(!matchedPass(pass,"wide bloom resolve",nlvk::matchedHdrBloomWideResolve(),resolved)||
-       !hostDraw(dev,cb,frame,pass))return {};
+       !hostDraw(dev,cb,frame,pass,nlvk::Family::AoBloom))return {};
     return {resolved,layout};
 }
 
@@ -70,7 +70,7 @@ BloomSample sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
     sample.rows=rows;sample.rowCount=nlvk::AoRows;
     if(!matchedPass(sample,"bloom sample",nlvk::matchedContactBloom(),glow))return {};
     sample.textures[6]={scene.view,true};
-    return {hostDraw(dev,cb,frame,sample)?glow:nullptr,{}};
+    return {hostDraw(dev,cb,frame,sample,nlvk::Family::AoBloom)?glow:nullptr,{}};
 }
 
 // Bloom #2 reads the scene after fog, sky and celestial. With no other
@@ -93,7 +93,7 @@ void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
         composite.textures[0]={scene->view};composite.textures[1]={glow.texture->view,true};
     }
     composite.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(hostDraw(dev,cb,frame,composite)){
+    if(hostDraw(dev,cb,frame,composite,nlvk::Family::AoBloom)){
         if(!dev->bloomActive.exchange(true))logf("CONTACTBLOOM active path=matched wide=%u",unsigned(glow.halo.width!=0));
         record(cb,"NORTHLIGHT_CONTACT_BLOOM_PASS");
     }
@@ -117,7 +117,7 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
         HostPass view;
         view.name="actor mask view";view.code=actor_mask_view_frag_spv;view.bytes=sizeof actor_mask_view_frag_spv;
         view.textures[5]={actorMask->view};
-        return hostDraw(dev,cb,f,view);
+        return hostDraw(dev,cb,f,view,nlvk::Family::AoBloom);
     }
     if(!pre)return false;
     const auto w=f.world.key.w,h=f.world.key.h;
@@ -152,12 +152,12 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
             HostPass prepare=p;
             prepare.textures[5]={actorMask->view};
             if(matchedPass(prepare,"actor ao prepare",{actor_AOActorPrepare_spv,sizeof actor_AOActorPrepare_spv},prepared)&&
-               hostDraw(dev,cb,f,prepare)){
+               hostDraw(dev,cb,f,prepare,nlvk::Family::AoBloom)){
                 HostPass actor=p;
                 actor.textures[5]={actorMask->view};
                 actor.textures[1]={prepared->view,false};actor.textures[2]={prepared->view,true};
                 const auto kernel=indirect>0.f?nlvk::matchedActorBounceKernel(s.method):nlvk::matchedActorKernel(s.method);
-                actorApplied=matchedPass(actor,"actor ao",kernel,raw)&&hostDraw(dev,cb,f,actor);
+                actorApplied=matchedPass(actor,"actor ao",kernel,raw)&&hostDraw(dev,cb,f,actor,nlvk::Family::AoBloom);
             }
         }
     }
@@ -167,22 +167,22 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
         nlvk::MatchedShader kernel;
         if(indirect>0.f)kernel=s.method==0?nlvk::matchedAo():nlvk::matchedAoBounceKernel(s.method,s.quality);
         else kernel=nlvk::matchedAoKernel(s.method,s.quality);
-        ok=matchedPass(p,"ao",kernel,raw)&&hostDraw(dev,cb,f,p);
+        ok=matchedPass(p,"ao",kernel,raw)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
     }
     // (3) Cross-bilateral filter; water is masked out when the masks run.
     ambient(raw);
-    ok=ok&&matchedPass(p,"ao filter",s.masks?nlvk::matchedAoBlur():nlvk::matchedAoBlurNoWater(),blur)&&hostDraw(dev,cb,f,p);
+    ok=ok&&matchedPass(p,"ao filter",s.masks?nlvk::matchedAoBlur():nlvk::matchedAoBlurNoWater(),blur)&&hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
     // (4) D3D9's Composite from the pre-AO copy; nothing was written since, so it replaces the colour.
     // Views 4 and 5 show the filtered and the raw AO texels; 3-7 replace Composite with DebugView.
     ambient(s.debug==5?raw:blur);
     if(composite)p.textures[6]={composite->view,true};
     p.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     ok=ok&&matchedPass(p,"ao composite",s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():nlvk::matchedComposite(),nullptr)&&
-        hostDraw(dev,cb,f,p);
+        hostDraw(dev,cb,f,p,nlvk::Family::AoBloom);
     if(ok&&sceneCheck){
         HostPass back;
         back.name="scene copy back";back.code=effect_copy_frag_spv;back.bytes=sizeof effect_copy_frag_spv;back.textures[0]={pre->view};
-        ok=hostDraw(dev,cb,f,back);
+        ok=hostDraw(dev,cb,f,back,nlvk::Family::AoBloom);
     }
     static std::atomic<bool> failed{false};
     if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded path=matched (see EFFECTHOST lines)");

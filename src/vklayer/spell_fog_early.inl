@@ -36,6 +36,7 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
     // fogParity: a regional field without an imported profile also draws the curve.
     const bool regionalWanted=settings.fogParity&&settings.regionalFog;
     if(!(settings.worldFog||regionalWanted)||!settings.live||!settings.masks||settings.debug)return reject(3,"world fog inactive");
+    const EffectCpuScope effectCpu(dev);
     HostWorld world;
     if(!hostWorld(dev,pass,world)||!world.sampledColor||world.area.offset.x||world.area.offset.y||
        world.area.extent.width!=world.key.w||world.area.extent.height!=world.key.h||

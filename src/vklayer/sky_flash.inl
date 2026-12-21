@@ -214,7 +214,7 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
     constexpr uint32_t W = NorthlightNativeSkyFlashSample::Width;
     constexpr uint32_t H = NorthlightNativeSkyFlashSample::Height;
     {
-        HostStage timing(dev, cb, "sky flash");
+        HostStage timing(dev, cb, "sky flash",nlvk::Family::Sky);
         VkClearValue clear{};
         clear.color = {{0.f, 0.f, 0.f, 0.f}};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};

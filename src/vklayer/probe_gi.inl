@@ -528,7 +528,7 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     if(job.snapshot->map!=latest->map){discard();a.ready=false;return false;}   // the staging holds a map that is gone: the next job repacks in full
     const auto& snapshot=*job.snapshot;
     const std::string& map=snapshot.map;
-    HostStage timing(dev,cb,"probe atlas upload");
+    HostStage timing(dev,cb,"probe atlas upload",nlvk::Family::Gi);
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     VkImageMemoryBarrier barriers[GI::Channels+2]{};
     for(unsigned i=0;i<job.count;++i){

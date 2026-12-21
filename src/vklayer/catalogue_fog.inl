@@ -49,7 +49,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
             rows[7][0]=float(count);
             pass.target=scatter;pass.clearTarget=!drawn;pass.loadTarget=drawn>0;pass.rowCount=192+count;
             pass.viewport={{int32_t(rect.left),int32_t(rect.top)},{uint32_t(rect.right-rect.left),uint32_t(rect.bottom-rect.top)}};
-            if(!hostDraw(dev,cb,frame,pass))return false;
+            if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Fog))return false;
             ++drawn;
         }
         count=0;chunk=Scissor::Bounds{};
@@ -89,7 +89,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     pass.viewport={{int32_t(left),int32_t(top)},{uint32_t(right-left),uint32_t(bottom-top)}};
     pass.textures[0]={scene->view};receivers.bind(pass);pass.textures[4]={scatter->view};pass.textures[5]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Fog))return false;
     if(equipmentContributed){
         static std::atomic<bool> logged{false};
         if(!logged.exchange(true))logf("STOCKM2FOGLIGHT active map=%s medium=%s",state.map,imported?"imported":"regional");

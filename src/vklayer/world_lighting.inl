@@ -26,7 +26,7 @@ const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& f
     pass.target=texel;pass.clearTarget=true;pass.clearColor={{rgba[0],rgba[1],rgba[2],rgba[3]}};
     pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.blend.colorWriteMask=0;
-    return hostDraw(dev,cb,frame,pass)?texel:nullptr;
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Other)?texel:nullptr;
 }
 const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,float value){
     return worldLightingTexel(dev,cb,frame,name,{value,value,value,value});
@@ -54,7 +54,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
     pass.target=normals;pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[0]={scene->view};
     pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    return hostDraw(dev,cb,frame,pass)?normals:nullptr;
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Other)?normals:nullptr;
 }
 
 // Draws raw, baseline and prelit. False (nothing the later steps can read) when a target or pass is unavailable; the caller
@@ -177,7 +177,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
             pass.textures[ProbeVisibility]={probes.channel[3]};pass.textures[ProbeMetadata]={probes.channel[4]};
             pass.textures[ProbePrevious]={probes.previous};pass.textures[LocalVisibility]={probes.local};
         }
-        if(!hostDraw(dev,cb,frame,pass))return false;
+        if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Other))return false;
         first=false;
         ++drawnSources;
     }
@@ -199,7 +199,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         add.textures[gi::ProbeR]={probes.channel[0]};add.textures[gi::ProbeG]={probes.channel[1]};add.textures[gi::ProbeB]={probes.channel[2]};
         add.textures[gi::ProbeVisibility]={probes.channel[3]};add.textures[gi::ProbeMetadata]={probes.channel[4]};
         add.textures[gi::ProbePrevious]={probes.previous};add.textures[gi::LocalVisibility]={probes.local};
-        if(!hostDraw(dev,cb,frame,add))return false;
+        if(!hostDraw(dev,cb,frame,add,nlvk::Family::Gi))return false;
         out.probes=true;
     }
     std::memcpy(out.rows,rows,sizeof out.rows);

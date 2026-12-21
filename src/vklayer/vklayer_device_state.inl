@@ -274,10 +274,13 @@ struct HostTimer {
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool written[Slots]={},open=false;
     const char* names[Slots][Stages]={};
+    nlvk::Family families[Slots][Stages]={};
     struct Total {const char* name;double ms;unsigned long long n;};
     std::vector<Total> totals;unsigned long long frames=0;
-    // GpuBudgetMs: pass times harvested since the last present (pendingMs, valid when harvested), under hostLock.
-    double pendingMs=0;bool harvested=false;
+    // Completed queries since the last present and the latest published group, under hostLock.
+    NorthlightPerformance::EffectGpuCosts pendingGpu,lastGpu;
+    unsigned long long lastGpuTick=0;
+    std::atomic<std::int64_t> pendingCpuTicks{0};
     NorthlightGpuBudget::Controller budget;unsigned long long lastQpc=0,budgetChanges=0,budgetPresents=0;double budgetMsSum=0;unsigned budgetSamples=0;
 };
 

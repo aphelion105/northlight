@@ -1680,7 +1680,7 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid
         p.viewport={{area.offset.x+48,area.offset.y+48},{area.extent.width/4,area.extent.height/4}};
     }
     hostDepthBarrier(dev,cb,f->world,true);
-    const bool ok=hostDraw(dev,cb,*f,p);
+    const bool ok=hostDraw(dev,cb,*f,p,nlvk::Family::Settings);
     hostDepthBarrier(dev,cb,f->world,false);
     return ok;
 }
@@ -3086,7 +3086,7 @@ VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,const N
         }
         if(!upload.image.view)return VK_NULL_HANDLE;
     }
-    HostStage timing(dev,cb,"atmosphere terrain upload");
+    HostStage timing(dev,cb,"atmosphere terrain upload",nlvk::Family::Fog);
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT, fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     VkMemoryBarrier staging{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
     VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -3139,12 +3139,12 @@ void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const Hos
     filter.target=scratch;
     // `source`: the temporally accumulated fog the blur starts from (fog_history.inl); the blurred result lands in `volume`.
     filter.textures[1]=depth;filter.textures[4]={(source?source:&volume)->view};
-    if(!hostDraw(dev,cb,f,filter))return;
+    if(!hostDraw(dev,cb,f,filter,nlvk::Family::Fog))return;
     rows[2][1]=0.f;
     rows[2][2]=2.f;
     filter.name="atmosphere vertical depth filter";
     filter.target=&volume;filter.textures[4]={scratch->view};
-    if(!hostDraw(dev,cb,f,filter))return;
+    if(!hostDraw(dev,cb,f,filter,nlvk::Family::Fog))return;
     if(!dev->fogDepthFilterActive.exchange(true))logf("WORLDFOG depth filter active");
     record(cb,"NORTHLIGHT_WORLD_FOG_DEPTH_FILTER");
 }
@@ -3183,7 +3183,7 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
     pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     fogShadowPlaceholders(f,pass);
     const bool froxelVolume=froxels&&drawFroxelVolume(dev,cb,f,pass,*volume,*froxels,dev->skyTextures.worldPasses.load(std::memory_order_relaxed));
-    if(!froxelVolume&&!hostDraw(dev,cb,f,pass))return false;
+    if(!froxelVolume&&!hostDraw(dev,cb,f,pass,nlvk::Family::Fog))return false;
     const HostTarget* accumulated=temporal?drawFogTemporal(dev,cb,f,FogHistoryKind::Imported,*temporal->state,*temporal->settings,
                                                            *volume,froxelVolume):nullptr;
     filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1],accumulated);
@@ -3193,7 +3193,7 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
     pass.textures[7]={};pass.textures[9]={};pass.textures[10]={};
     receivers.bind(pass);pass.textures[4]={volume->view};pass.textures[5]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    return hostDraw(dev,cb,f,pass);
+    return hostDraw(dev,cb,f,pass,nlvk::Family::Fog);
 }
 
 #include "spell_fog_curve.inl"
@@ -3431,11 +3431,11 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
     pass.target=normals;pass.rows=rows;pass.rowCount=34;
     pass.textures[0]={scene->view};pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    if(!hostDraw(dev,cb,f,pass))return false;
+    if(!hostDraw(dev,cb,f,pass,nlvk::Family::Sky))return false;
     pass.name="night brightness";pass.code=night_floor_frag_spv;pass.bytes=sizeof night_floor_frag_spv;
     pass.target=nullptr;pass.textures[3]={water.view};pass.textures[4]={effect.view};pass.textures[14]={normals->view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    return hostDraw(dev,cb,f,pass);
+    return hostDraw(dev,cb,f,pass,nlvk::Family::Sky);
 }
 
 #include "fog_clouds.inl"
@@ -3472,7 +3472,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         fogShaftLight(rows,*shafts,*fog,s,binding,climate,1.f);
         std::fill_n(rows[29],3,1.f);
     }else fogShadowPlaceholders(f,pass);
-    if(!hostDraw(dev,cb,f,pass))return false;
+    if(!hostDraw(dev,cb,f,pass,nlvk::Family::Fog))return false;
     // fogParity: the spell-fog curve follows the same medium and rows when no imported profile drew one.
     if(s.fogParity)recordSpellFogCurve(dev,cb,f,pass,true,false,state,false,true);
     // fogParity: accumulate the raw volume before the composite (no blur here); the composite reads the result and the volume's own alpha.
@@ -3482,7 +3482,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     pass.target=nullptr;pass.textures[0]={scene->view};
     receivers.bind(pass);pass.textures[4]={(accumulated?accumulated:volume)->view};pass.textures[5]={effect.view};pass.textures[13]={};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,f,pass))return false;
+    if(!hostDraw(dev,cb,f,pass,nlvk::Family::Fog))return false;
     if(lampMedium)*lampMedium=NorthlightSpellFog::mediumFromRows(rows,rows[111][0],rows[59][3],air.fogStrength);
     return true;
 }
@@ -3556,7 +3556,7 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     pass.textures[0]={scene->view};pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     receivers.bind(pass);pass.textures[4]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,f,pass))return false;
+    if(!hostDraw(dev,cb,f,pass,nlvk::Family::Sky))return false;
     if(horizonSine<0.f&&!dev->hazeEdgeActive.exchange(true))logf("HORIZONHAZE edge active map=%s sine=%.5f",state.map,horizonSine);
     if((haze.sun[0]!=0.f||haze.sun[1]!=0.f)&&!dev->hazeSolarActive.exchange(true))
         logf("HORIZONHAZE solar active map=%s weight=%.3f",state.map,weight);
@@ -3623,7 +3623,9 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
         fb=hostFramebuffer(dev,frame,rp,{mask->view,world.key.depth},w,h);
         if(!fb)return nullptr;
     }
-    HostStage timing(dev,cb,name);
+    const auto family=kind==ReplayMask::Name?nlvk::Family::Settings:
+                      kind==ReplayMask::Actor?nlvk::Family::AoBloom:nlvk::Family::Tideglass;
+    HostStage timing(dev,cb,name,family);
     VkClearValue clear{};
     clear.color.float32[0]=1.f;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -3858,7 +3860,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     ReplayStats r;
     {
-        HostStage timing(dev,cb,"ao masks");
+        // The shared masks serve AO, sky, fog and water.
+        HostStage timing(dev,cb,"ao masks",nlvk::Family::Other);
         VkClearValue clears[3]={};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         bi.renderPass=maskRp;bi.framebuffer=maskFb;bi.renderArea={{0,0},{w,h}};bi.clearValueCount=3;bi.pClearValues=clears;
@@ -4087,7 +4090,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         restore.bytes=s.nameMaskDebug?sizeof name_restore_debug_frag_spv:sizeof name_restore_frag_spv;
         restore.textures[0]={preEffects->view};restore.textures[1]={nameMask->view};
         restore.blend=hostBlendAlpha();
-        if(hostDraw(dev,cb,*f,restore)){
+        if(hostDraw(dev,cb,*f,restore,nlvk::Family::Settings)){
             if(!dev->nameMaskActive.exchange(true))logf("NAMEMASK active path=matched draws=%u debug=%d",nameDraws,int(s.nameMaskDebug));
             record(cb,"NORTHLIGHT_NAME_RESTORE_PASS");
         }else if(!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
@@ -4240,6 +4243,7 @@ struct RestoreState {
 // The layer's effects over world passes, recorded into primary cb outside any render pass: the merged passes of a frame
 // (flushWorld), or one inline world tail (passEnded, Reinject).
 void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    const EffectCpuScope effectCpu(dev,layerEffectsOn.load(std::memory_order_relaxed));
     auroraUploadMask(dev,cb);
     if(capturing.load(std::memory_order_relaxed)&&pass.legacySecondary){
         HostWorld world;
@@ -5429,12 +5433,15 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     fixtureSubmits.fetch_add(1,std::memory_order_relaxed);
 #endif
+    EffectCpuScope effectCpu(dev,layerEffectsOn.load(std::memory_order_relaxed));
     for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)auroraAtSubmit(dev,submits[i].pCommandBuffers[k]);
     if(capturing.load(std::memory_order_relaxed)){
+        effectCpu.pause();
         scanUniformRings(dev);
         scanProjections(dev);
         logf("SUBMIT queue=%llx batches=%u fence=%llx present=%llu",hid(queue),count,hid(fence),presents.load());
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)dumpCommandBuffer(submits[i].pCommandBuffers[k]);
+        effectCpu.resume();
     }
     const auto hasCommand=[&](VkCommandBuffer owner){
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
@@ -5447,7 +5454,9 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
                 terrainAutoSubmit(dev,submits[i].pCommandBuffers[k],activated);
+        effectCpu.pause();
         const auto result=[&]{nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);return dev->QueueSubmit(queue,count,submits,fence);}();
+        effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
         skyFlashOnSubmit(dev,queue,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
@@ -5458,11 +5467,14 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
 VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSubmitInfo2* submits,VkFence fence){
     nlvk::PacingScope hookTime(framePacing,nlvk::FramePacing::SubmitHook);
     Device* dev=deviceOf(queue);
+    EffectCpuScope effectCpu(dev,layerEffectsOn.load(std::memory_order_relaxed));
     for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
         auroraAtSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer);
     if(capturing.load(std::memory_order_relaxed)){
+        effectCpu.pause();
         logf("SUBMIT2 queue=%llx batches=%u fence=%llx present=%llu",hid(queue),count,hid(fence),presents.load());
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)dumpCommandBuffer(submits[i].pCommandBufferInfos[k].commandBuffer);
+        effectCpu.resume();
     }
     const auto hasCommand=[&](VkCommandBuffer owner){
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
@@ -5475,7 +5487,9 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
                 terrainAutoSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer,activated);
+        effectCpu.pause();
         const auto result=[&]{nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);return next(queue,count,submits,fence);}();
+        effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
         skyFlashOnSubmit(dev,queue,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
@@ -5530,7 +5544,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
     endFrameClasses(frame);
     menuBackdropPresent(dev,frame);
     {std::lock_guard<std::mutex> g(aoLock);readAoFile(dev);}
-    {const auto& q=layerSettings.quality;gpuBudgetFrame(dev,q.gpuBudgetMs,NorthlightQuality::renderProfile(q),q.diagnostics!=0);}
+    const auto& q=layerSettings.quality;
+    const auto effectTiming=gpuBudgetFrame(dev,q.gpuBudgetMs,NorthlightQuality::renderProfile(q),q.diagnostics!=0);
     const int phase=capturing.load();
     if(phase&&frame>=captureStart+2){
         capturing.store(0);
@@ -5542,7 +5557,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("CAPTURE begin at present %llu (dumping submits until present %llu)",frame,frame+2);
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
-    const OverlayDrawFn panelDraw=layerPanelFrame(dev,info);
+    const OverlayDrawFn panelDraw=layerPanelFrame(dev,info,effectTiming);
     const uint64_t callStart=nlvk::FramePacing::nowNs();
     framePacing.add(nlvk::FramePacing::PresentPrep,callStart-prepStart);
     const VkResult result=overlayPresent(dev,queue,info,panelDraw);

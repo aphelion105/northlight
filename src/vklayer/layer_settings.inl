@@ -137,6 +137,7 @@ void layerSettingsReleaseService() {
 
 // Live panel session state (Ctrl+Shift+F10 master toggle, diagnostics edits); changes ask for a rebuild.
 std::atomic<bool> layerMasterOff{false}, layerSettingsDirty{false};
+std::atomic<bool> layerEffectsOn{true};
 // Once per present: panel changes reach the layer through the Service, never by polling the files.
 bool layerSettingsPoll() {
     auto& L = layerSettings;
@@ -167,6 +168,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     const auto& L = layerSettings;
     NorthlightQuality::Settings quality = L.quality;
     if (layerMasterOff.load(std::memory_order_relaxed)) quality.effects = 0;   // Ctrl+Shift+F10: Effects=0 on top
+    layerEffectsOn.store(quality.effects != 0, std::memory_order_relaxed);
     nlvk::applySharedQuality(s, quality, L.water, L.evidence);
     s.bloomStrength = L.hdr[NorthlightHdrSettingsContract::BloomStrength];
     s.wideBloom = NorthlightBloom::useWide(s.bloomStrength, L.hdr[NorthlightHdrSettingsContract::WideBloom]);
@@ -298,7 +300,7 @@ void layerDiagnostics(float) {
 
 // Once per present, before overlayPresent: creates the panel session, polls the hotkeys, feeds the performance monitor.
 // Returns the draw callback when the panel is open (an empty one leaves the present untouched).
-OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info) {
+OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, NorthlightPerformance::Frame sample) {
     OverlayDrawFn draw;
     if (!dev->overlay) return draw;
     HWND hwnd = nullptr;
@@ -354,12 +356,9 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info) {
         LARGE_INTEGER now{}, frequency{};
         QueryPerformanceCounter(&now);
         QueryPerformanceFrequency(&frequency);
-        NorthlightPerformance::Frame sample;
         sample.at = NorthlightPerformance::nowMs();
         sample.sceneWidth = extent.width;
         sample.sceneHeight = extent.height;
-        const float ms = gpuBudgetReadingMs();
-        if (ms >= 0) sample.effectsGpuMs = ms;
         monitor.publish(owner, now.QuadPart, frequency.QuadPart, foreground, sample);
     }
     if (p.overlay && p.hwnd == hwnd && (p.overlay->visible()||warmup)){

@@ -33,7 +33,7 @@ TideglassActorMirrorFrame drawTideglassActorMirror(Device* dev,VkCommandBuffer c
     }
     if(!framebuffer)return {};
     const auto draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.mirrorVariants,dev->actorSun.mirrorPass,
-                                           framebuffer,width,heightPixels,matrix,true,"Tideglass actor mirror",viewport).direct;
+                                           framebuffer,width,heightPixels,matrix,true,"Tideglass actor mirror",nlvk::Family::Tideglass,viewport).direct;
     if(!draws)return {};
     record(cb,fmt("NORTHLIGHT_TIDEGLASS_ACTOR_MIRROR_PASS direct=%u",draws));
     return {colour,depth,height,draws};
@@ -53,7 +53,7 @@ bool inspectTideglassActorMirror(Device* dev,VkCommandBuffer cb,const OpenPass& 
     inspect.code=tideglass_actor_mirror_inspect_frag_spv;inspect.bytes=sizeof tideglass_actor_mirror_inspect_frag_spv;
     inspect.textures[0]={snapshot.colour->view};
     inspect.textures[1]={snapshot.depth->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    if(hostDraw(dev,cb,*frame,inspect))logf("TIDEGLASS actor mirror fixture direct=%u height=%.2f",snapshot.draws,snapshot.height);
+    if(hostDraw(dev,cb,*frame,inspect,nlvk::Family::Tideglass))logf("TIDEGLASS actor mirror fixture direct=%u height=%.2f",snapshot.draws,snapshot.height);
     return true;
 }
 #endif

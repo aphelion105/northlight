@@ -82,7 +82,7 @@ bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Devic
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MAX,
                 VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MAX,VK_COLOR_COMPONENT_R_BIT};
-    return hostDraw(dev,cb,frame,pass);
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Shadows);
 }
 
 bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
@@ -329,7 +329,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     resolve.target=normals;resolve.rows=rows;resolve.rowCount=std::size(rows);
     resolve.textures[0]={scene->view};
     resolve.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    if(!hostDraw(dev,cb,frame,resolve))return false;
+    if(!hostDraw(dev,cb,frame,resolve,nlvk::Family::Shadows))return false;
     output.normalsDrawn=true;
     const HostTarget* visibility=drawSunReceiver(dev,cb,frame,state,settings,water,output);
     if(!visibility)return false;
@@ -352,7 +352,7 @@ bool drawStaticSunResolve(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     if(farMap)resolve.textures[7]={farMap->view};
     resolve.textures[14]={normals->view};resolve.textures[15]={visibility->view,true};
     resolve.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,frame,resolve))return false;
+    if(!hostDraw(dev,cb,frame,resolve,nlvk::Family::Shadows))return false;
     if(farMap){
         if(!dev->host.staticSunFar.drawn.exchange(true))
             logf("STATICSUN far active map=%s strength=%u",state.map,settings.staticShadows);

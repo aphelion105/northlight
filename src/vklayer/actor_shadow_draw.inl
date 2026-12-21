@@ -114,7 +114,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
                                const nlvk::FrameState& state,
                                const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,
                                VkRenderPass pass,VkFramebuffer framebuffer,uint32_t width,uint32_t height,
-                               const float (&matrix)[4][4],bool colour,const char* name,const VkViewport* projectedViewport=nullptr,
+                               const float (&matrix)[4][4],bool colour,const char* name,nlvk::Family family,const VkViewport* projectedViewport=nullptr,
                                const ActorSelection* selection=nullptr,SplitPass splitPass=SplitPass::Whole){
     float constants[8][4];
     std::memcpy(constants,matrix,sizeof matrix);
@@ -123,7 +123,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
     rows.rows=constants;rows.rowCount=8;
     hostRecordRows(dev,cb,frame,rows);
 
-    HostStage stage(dev,cb,name);
+    HostStage stage(dev,cb,name,family);
     VkClearValue clears[2]{};clears[0].depthStencil={1.f,0};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass=pass;begin.framebuffer=framebuffer;begin.renderArea={{0,0},{width,height}};
@@ -223,7 +223,7 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         if(!actorReplaySet(dev,frame))return nullptr;
     }
     draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
-                                SunMapSize,SunMapSize,matrix,false,targetName,nullptr,&selection,splitPass);
+                                SunMapSize,SunMapSize,matrix,false,targetName,nlvk::Family::Shadows,nullptr,&selection,splitPass);
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
     if(draws.indirect&&!dev->actorSun.indirectDrawn.exchange(true))logf("STATICSUN actor indirect replay batches=%u",draws.indirect);

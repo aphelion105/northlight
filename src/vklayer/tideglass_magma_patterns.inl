@@ -179,7 +179,7 @@ bool bakeMagmaPatterns(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Mag
         pass.rows=rows;pass.rowCount=1;
         if(bake.output==M::Cells)pass.textures[0]={assets.images[M::Plates].sampled(),true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,assets.linear};
         pass.textures[1]={assets.images[M::Table].sampled(),false,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,assets.point};
-        if(!hostDraw(dev,cb,frame,pass))return false;
+        if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
         generateMagmaMips(dev,cb,pattern.base,pattern.levels);
     }
     dev->CmdSetEvent(cb,assets.done,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);

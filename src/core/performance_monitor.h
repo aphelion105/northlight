@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <mutex>
+#include "effect_gpu_costs.h"
 
 // Presentation intervals, not GPU busy time. No device calls or allocations in
 // publish(). Collection is leased by the visible monitor/HUD and otherwise off.
@@ -15,6 +16,8 @@ struct Frame {
     double effectsCpuMs=-1,effectsGpuMs=-1,eventWaitMs=-1,queueIdleMs=-1;
     uint64_t eventWaitNs=0,queueIdleNs=0;bool streamed=false;
     unsigned sceneWidth=0,sceneHeight=0;uint64_t at=0;
+    bool effectFamilyTiming=false;
+    FamilyGpuTimes effectsGpuByFamilyMs{};
 };
 struct Timing {
     static constexpr unsigned GraphSize=240;

@@ -113,6 +113,6 @@ bool drawWaterSceneFixture(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     copy.name="water snapshot fixture";
     copy.code=effect_copy_frag_spv;
     copy.bytes=sizeof effect_copy_frag_spv;
-    return hostDraw(dev,cb,*frame,copy);
+    return hostDraw(dev,cb,*frame,copy,nlvk::Family::Tideglass);
 }
 #endif
