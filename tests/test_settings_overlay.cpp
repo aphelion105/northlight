@@ -20,12 +20,46 @@ using NorthlightSettings::Field;
 
 static In::Decision route(unsigned msg,In::State& s,std::uintptr_t w=0,std::intptr_t l=0,In::Modifiers m={}){return In::route(msg,w,l,m,s);}
 
+// Every schema field must have a deliberate home or an explicit INI-only
+// policy. Exercise both water layouts and both startup API selections.
+static void catalogCoverage(){
+    namespace I=NorthlightIndex;
+    using namespace NorthlightSettings;
+    const auto docs=factoryDocuments();
+    const auto active=configOf(docs,"");
+    std::set<std::string> seen;
+    for(bool linked:{false,true}){
+        const auto fields=schema(docs,docs,active,"","native,dxvk,dxvk2,legacy","",true,linked,{},true);
+        for(const auto& f:fields){
+            const auto key=f.section=="RegionalSlime"?std::string("RegionalSlime"):f.key;
+            if(!seen.insert(key).second)continue;
+            unsigned owners=0;
+            for(const auto& info:I::Pages)if(I::groupFor(info.page,key))++owners;
+            if(I::configOnly(key)){
+                CHECK(owners==0&&f.file==D::Quality);
+                continue;
+            }
+            if(I::basicField(I::Page::Overview,key)||key=="RegionalSlime"||key=="terrain_radius"||
+               key==I::LocalHighlight||NorthlightAppearancePresets::visualKey(key))++owners;
+            if(owners!=1)std::fprintf(stderr,"Unexpected owner count %u for %s\n",owners,key.c_str());
+            CHECK(owners==1);
+        }
+    }
+    CHECK(seen.count("Backend")&&seen.count("NativeGraphicsApi")&&seen.count("night_blue_curve"));
+    CHECK(seen.count("ReflectionDistance")&&seen.count("ShortReflectionDistance"));
+    for(const auto& k:I::words(I::QuickKeys))CHECK(seen.count(k));
+}
 static void indexNavigation(){
     using namespace NorthlightIndex;
-    const auto fog=qualityKeys(Page::Regional);
-    CHECK(std::find(fog.begin(),fog.end(),"WorldFog")!=fog.end());
-    const auto weather=qualityKeys(Page::Atmosphere);
-    CHECK(std::find(weather.begin(),weather.end(),"WorldFog")==weather.end());
+    CHECK(std::size(Pages)==8);
+    CHECK(groupFor(Page::Atmosphere,"WorldFog")&&groupFor(Page::Atmosphere,"TreeCrown"));
+    CHECK(groupFor(Page::Water,"AutoBump")&&groupFor(Page::Grading,"SpellLayerClasses"));
+    CHECK(groupFor(Page::Diagnostics,"DepthFuncAware"));
+    CHECK(!groupFor(Page::Renderer,"EngineMode")&&basicField(Page::Overview,"EngineMode"));
+    CHECK(basicField(Page::Grading,"dusk_vibrance")&&!basicField(Page::Grading,"night_red_curve"));
+    CHECK(!basicField(Page::Lighting,"terrain_radius")&&!basicField(Page::Water,"RegionalSlime"));
+    CHECK(!basicField(Page::Atmosphere,"SkyCloudCoverage"));
+    CHECK(!basicField(Page::Renderer,"CommandStream"));
     std::set<std::string> assigned;
     for(const auto& item:Pages){
         const auto* section=qualitySection(item.quality);
@@ -41,27 +75,25 @@ static void indexNavigation(){
             }
         }
     }
-    const auto* materials=qualitySection(info(Page::Materials).quality);
-    CHECK(materials&&materials->groups.size()==5);
-    for(const auto& item:Pages){
-        if(const auto* section=qualitySection(item.quality)){
-            const auto count=section->groups.size();
-            if(item.page!=Page::Materials)CHECK(count<=3);
-            if(item.page==Page::Diagnostics||item.page==Page::Spells||item.page==Page::Regional)CHECK(count==1);
-        }
+    for(const auto& key:words("FrameDrawGates StreamOcclusionLocal ColdLampBounds ModelNormalSampleGrid "
+                              "DiagReplayProbe ShadowFateDiagnostics MemMap SpellTrace QaSceneCapture")){
+        CHECK(configOnly(key)&&!assigned.count(key));
+        for(const auto& page:Pages)CHECK(!groupFor(page.page,key)&&!basicField(page.page,key));
     }
+    for(const auto& key:assigned)CHECK(!configOnly(key));
+    CHECK(qualitySection(info(Page::Water).quality)->groups.size()==5);
     CHECK(RendererGroups.size()==2&&CelestialGroups.size()==2&&WaterGroups.size()==3);
     for(const auto* key:{"Ripples","FineHighlights","AntiAliasing","ReflectionScenery","ReflectionSceneryDetails",
                          "Underwater","UnderwaterScenery","UnderwaterDaylight","Slime","Lava"}){
         const auto* group=groupFor(Page::Water,key);
-        CHECK(group&&inList(group->fields,key)&&!inList(group->advanced,key));
+        CHECK(group&&(inList(group->fields,key)!=inList(group->advanced,key)));
     }
     CHECK(groupFor(Page::Water,"ReflectionDistance")==groupFor(Page::Water,"ShortReflectionDistance"));
-    for(const auto& [page,groups]:{std::make_pair(Page::Water,&WaterGroups),{Page::Renderer,&RendererGroups},{Page::Celestial,&CelestialGroups}}){
+    for(const auto& [page,groups]:{std::make_pair(Page::Water,&WaterGroups),{Page::Renderer,&RendererGroups},{Page::Atmosphere,&CelestialGroups}}){
         for(const auto& group:*groups)for(const auto* list:{group.fields,group.advanced})
             for(const auto& key:words(list))CHECK(groupFor(page,key)==&group);
     }
-    CHECK(groupFor(Page::Shadows,"PointShadows")&&!groupFor(Page::Lighting,"PointShadows"));
+    CHECK(groupFor(Page::Lighting,"PointShadows")&&groupFor(Page::Lighting,"ActorShadows"));
     const auto* gi=groupFor(Page::Lighting,"GIDistance");
     CHECK(gi&&inList(gi->advanced,"GIDistance")&&inList(gi->fields,"GIStrength"));
     CHECK(Labels.at("GI")==std::string("Global illumination"));
@@ -84,14 +116,18 @@ static void indexNavigation(){
     CHECK(nav.page==Page::Overview&&!nav.travel(false));
     CHECK(!nav.has(Page::Diagnostics)&&!nav.has(Page::Performance));
     for(auto p:nav.back)CHECK(nav.has(p));
-    nav.filter(bit(Page::Lighting)|bit(Page::Shadows));
+    nav.filter(bit(Page::Lighting)|bit(Page::Atmosphere));
     nav.setAdvanced(true);
     CHECK(!nav.has(Page::Performance)&&!nav.has(Page::Diagnostics));
     CHECK(nav.page==Page::Overview&&!nav.has(Page::Water));
     nav.visit(Page::Water);CHECK(nav.page==Page::Overview);
+    nav.filter(All,bit(Page::Lighting));
+    nav.visit(Page::Atmosphere);CHECK(nav.page==Page::Atmosphere);
+    nav.setAdvanced(false);CHECK(nav.page==Page::Overview&&!nav.has(Page::Atmosphere));
+    nav.filter(All);
     nav.togglePin("GI");CHECK(nav.pinned("GI"));
     nav.togglePin("GI");CHECK(nav.pins.empty());
-    for(unsigned i=0;i<80;i++)nav.visit(i%2?Page::Lighting:Page::Shadows);
+    for(unsigned i=0;i<80;i++)nav.visit(i%2?Page::Lighting:Page::Atmosphere);
     CHECK(nav.back.size()==32);
     In::State state;
     CHECK(!route(In::Msg::KeyDown,state,'K',0,{true,false,false}).swallow);
@@ -461,7 +497,7 @@ int main(){
         }
     }
     disableOriginalTerrainShadows();
-    indexNavigation();masterHotkey();routing();draft();shadowRange();pointShadowDistance();
+    catalogCoverage();indexNavigation();masterHotkey();routing();draft();shadowRange();pointShadowDistance();
     if(failures){std::fprintf(stderr,"%d failure(s)\n",failures);return 1;}
     std::puts("settings overlay: routing and draft OK");
     return 0;

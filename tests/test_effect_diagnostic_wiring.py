@@ -34,5 +34,9 @@ assert 'if(!owner.diagnosticWorld)owner.world->emptyDiagnosticView(target,desc.W
 panel=fp.src('settings_panel.cpp').read_text()
 assert 'case Page::Diagnostics:captureDiagnostics();' in panel
 commands=panel.split('void captureDiagnostics(){',1)[1].split('\n    void ',1)[0]
-for scope in ['World','AO','Materials','Fog']:assert 'request('+scope+')' in commands
+assert 'targets[]={"World lighting","Ambient occlusion","Materials","Fog","Weather"}' in commands
+assert 'scopes[]={World,AO,Materials,Fog,Weather}' in commands
+assert 'ImGui::Combo("##target",&captureTarget,targets,' in commands
+assert 'if(ImGui::Button("Capture"))request(scopes[captureTarget]);' in commands
+assert commands.count('request(')==1
 print('PASS effect diagnostics: independent requests, fresh frame flags, no forced producers, disabled fallback, empty skipped products, capture frame excluded from FPS')

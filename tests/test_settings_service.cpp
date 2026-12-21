@@ -127,6 +127,49 @@ int main(int argc,char** argv){
          fails([&]{applyChanges(initial,fields,f->id()+"\t9\n");});fails([&]{applyChanges(initial,fields,f->id()+"\t2\n");});
      }}
     assert(argc==2||argc==3);auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
+    {
+        const auto folder=root/"welcome";
+        std::filesystem::create_directories(folder);
+        const auto quality=folder/"northlight-quality.ini";
+        writeImage(quality,"[Quality]\nPreset=Balanced\nGIStrength=87\n");
+        const auto before=readImage(quality);
+        {Service first(folder);assert(first.needsIntroduction());}
+        assert(!Introduction::seen(folder));
+        {
+            Service skipped(folder);
+            const auto serial=skipped.status().serial;
+            skipped.finishIntroduction();skipped.finishIntroduction();
+            assert(!skipped.needsIntroduction()&&skipped.status().serial==serial);
+        }
+        // A different renderer opening the same installation shares completion.
+        Service again(folder,true,{},WaterSettings::Embedded,true);
+        assert(!again.needsIntroduction()&&readImage(quality)==before);
+        const auto apply=root/"welcome-apply";
+        std::filesystem::create_directories(apply);
+        {
+            Service pending(apply);
+            auto completed=[&]{
+                for(unsigned n=0;n<1500&&pending.status().state==Status::State::Busy;++n)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                return pending.status().state;
+            };
+            const std::vector<Change> pick={{"Q\tQuality\tPreset","Performance"}};
+            assert(pending.commit("stale revision",pick,true));
+            assert(completed()==Status::State::Error&&pending.needsIntroduction()&&!Introduction::seen(apply));
+            assert(pending.requestSnapshot());
+            assert(pending.commit(pending.revision(),pick,true));
+            assert(completed()!=Status::State::Error&&!pending.needsIntroduction());
+        }
+        assert(Introduction::seen(apply));
+        assert(explicitValue(Document(readImage(apply/"northlight-quality.ini").raw),"Quality","Preset")=="Performance");
+        const auto blocked=root/"welcome-blocked";
+        std::filesystem::create_directories(blocked/Introduction::marker);
+        Service unavailable(blocked);assert(unavailable.needsIntroduction());
+        unavailable.finishIntroduction();
+        for(unsigned n=0;n<200&&!unavailable.introductionNotSaved();++n)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        assert(unavailable.introductionNotSaved()&&!unavailable.needsIntroduction());
+    }
     if(argc==3){
         const auto assets=std::filesystem::path(argv[2]);
         const auto docs=factoryDocuments();

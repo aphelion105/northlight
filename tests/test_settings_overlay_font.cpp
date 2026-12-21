@@ -31,18 +31,39 @@ static bool checkReShadeIndex(const char* root){
     };
     const auto original=ImGui::GetStyle();
     frame(780);frame(780);
+    auto* welcome=ImGui::FindWindowByName("Northlight");
+    if(!welcome||!panel.showIntroduction)return false;
+    const char custom[]="119\0" "1\0" "0\0" "1\0";
+    if(nl11::SettingsOverlay::overlayShortcut(custom,sizeof(custom))!="Ctrl+Alt+F8")return false;
+    frame(350);
+    const auto before=panel.saved;
+    ImGui::ActivateItemByID(welcome->GetID("Skip"));frame(780);frame(780);
+    if(panel.showIntroduction||panel.saved!=before||!NorthlightSettings::Introduction::seen(root))return false;
+    if(nl11::SettingsOverlay(root).showIntroduction||!panel.introduction.showShortcut)return false;
+    ImGui::ActivateItemByID(welcome->GetID("OK"));frame(780);frame(780);frame(780);
+    if(panel.introduction.showShortcut)return false;
+    // Open the same setup screen at narrow width and apply a different preset.
+    ImGuiWindow* setupLinkPage=nullptr;
+    for(auto* child:welcome->DC.ChildWindows)if(child->Active&&child->ChildId!=welcome->GetID("nav"))setupLinkPage=child;
+    if(!setupLinkPage)return false;
+    ImGui::ActivateItemByID(setupLinkPage->GetID("Quality preset: Quality..."));frame(780);frame(350);frame(350);
+    if(!panel.showIntroduction)return false;
+    ImGui::ActivateItemByID(welcome->GetID("Balanced"));frame(350);frame(350);
+    if(panel.showIntroduction||!panel.introduction.showShortcut||!panel.reload||
+        panel.quality.preset!=NorthlightQuality::Preset::Balanced)return false;
+    ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
+    panel.reload=false;
     if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=56){
         std::fprintf(stderr,"ReShade controls=%zu status=%s\n",panel.controls.size(),panel.status.c_str());return false;
     }
     for(const auto& item:I::Pages){
-        const bool available=item.page!=I::Page::Performance&&item.page!=I::Page::Diagnostics&&
-            item.page!=I::Page::Grading&&item.page!=I::Page::ShadowRange;
+        const bool available=item.page!=I::Page::Performance&&item.page!=I::Page::Diagnostics;
         if(panel.navigation.has(item.page)!=available)return false;
         if(available){panel.navigation.visit(item.page);frame(780);frame(350);}
     }
     std::snprintf(panel.searchText.data(),panel.searchText.size(),"WorldFog");
     frame(780);
-    if(panel.hits.empty()||panel.controls[panel.hits.front().second].page!=I::Page::Regional)return false;
+    if(panel.hits.empty()||panel.controls[panel.hits.front().second].page!=I::Page::Atmosphere)return false;
     std::snprintf(panel.searchText.data(),panel.searchText.size(),"Forever");
     frame(780);
     if(panel.hits.size()!=1||!panel.controls[panel.hits.front().second].isSkyStyle())return false;
@@ -58,28 +79,32 @@ static bool checkReShadeIndex(const char* root){
     auto selectSky=[&](I::Page target,float width,const char* choice){
         auto* page=visit(target,width);
         if(!page)return false;
-        ImGui::ActivateItemByID(ImHashStr(choice,0,ImHashStr("CelestialStyle",0,page->GetID("controls"))));
+        ImGui::ActivateItemByID(ImHashStr(choice,0,ImHashStr("CelestialStyle",0,ImHashStr("controls",0,page->GetID("sky")))));
         frame(width);
         return true;
     };
-    if(!selectSky(I::Page::Overview,780,"Forever")||panel.edits[{0,"CelestialStyle"}]!="Forever")return false;
-    if(!selectSky(I::Page::Celestial,350,"Default")||!panel.edits.empty())return false;
-    if(!selectSky(I::Page::Overview,350,"Forever"))return false;
+    if(!selectSky(I::Page::Atmosphere,780,"Forever")||panel.edits[{0,"CelestialStyle"}]!="Forever")return false;
+    if(!selectSky(I::Page::Atmosphere,350,"Default")||!panel.edits.empty())return false;
+    if(!selectSky(I::Page::Atmosphere,350,"Forever"))return false;
     auto* overview=visit(I::Page::Overview,780);
     if(!overview)return false;
-    for(const auto* key:I::QuickWaterKeys){
-        ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr(key,0,overview->GetID("controls"))));frame(780);
-        if(!panel.edits.count({2,key}))return false;
-    }
+    ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("Enable",0,overview->GetID("quick"))));frame(780);
+    if(!panel.edits.count({2,"Enable"}))return false;
     auto* water=visit(I::Page::Water,780);
     if(!water)return false;
+    for(auto key:{"ReflectionScenery","Underwater"}){
+        auto* group=I::groupFor(I::Page::Water,key);
+        const auto controls=ImHashStr("controls",0,water->GetID(group->id));
+        ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr(key,0,controls)));frame(780);
+        if(!panel.edits.count({2,key}))return false;
+    }
     const auto surface=ImHashStr("controls",0,water->GetID("surface"));
     ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("Ripples",0,surface)));frame(780);
     if(!panel.edits.count({2,"Ripples"}))return false;
     auto* page=visit(I::Page::Lighting,780);
     if(!page)return false;
-    if(panel.groups().canFold)return false; // Five controls fit without headings.
-    ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("GI",0,page->GetID("controls"))));frame(780);
+    if(!panel.groups().canFold)return false;
+    ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("GI",0,ImHashStr("controls",0,page->GetID("gi")))));frame(780);
     if(!panel.edits.count({0,"GI"}))return false;
     ImGui::ActivateItemByID(window->GetID("Save and apply"));frame(780);
     if(!panel.reload||!panel.edits.empty()||panel.values[0].count("gi")!=1||panel.quality.celestialStyle!=1)return false;

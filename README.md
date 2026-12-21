@@ -86,7 +86,7 @@ Every effect below is on by default and is drawn on top of the game's own frame.
 - **Settings.** `northlight-quality.ini` has three presets (Quality, the default, Balanced and
   Performance) and about 30 keys for shadows, GI, lamps and haze; `celestial-profiles.ini` sets the
   sun and moon look per zone.
-- **Indirect lighting.** In Lighting & AO, GI influence defaults to 120 (full
+- **Indirect lighting.** In Light & shadows, GI influence defaults to 120 (full
   ambient replacement); 60 restores the old half blend. GI brightness accepts
   negative and positive percentages (-100..200). Northrend aurora adds a subtle
   green/purple sky fill between sunset and moonrise, transported through the
@@ -96,6 +96,18 @@ Every effect below is on by default and is drawn on top of the game's own frame.
   drawn by the renderer over the game; it takes the mouse only over the window and the keyboard only while one of its text
   fields is active. `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` turns it off; `[Renderer] SettingsOverlayKey`
   (default `Ctrl+Shift+F11`, F1-F12 with Ctrl/Shift/Alt) changes its key.
+- **First open.** Click Performance, Balanced or Quality to save the preset. Existing
+  overrides are kept. **Skip** keeps your current settings. A second window shows
+  your shortcut, normally Ctrl+Shift+F11. On D3D11 use the ReShade overlay shortcut
+  (Home by default) and select **Northlight**.
+- **Settings navigation.** Overview contains presets, quick toggles and your pinned settings.
+  Choose **Light & shadows** for character detail, PCSS and terrain range, **Sky & weather** for sky, foliage and fog,
+  **Surfaces & water** for materials and reflections, **Colour & effects** for grading, spells and names, or
+  **Display & engine** for output, HDR and frame scheduling. The global **Advanced** switch reveals additional
+  controls plus **Performance** and **Diagnostics** on supported clients. Search follows the same visibility rules.
+  Hidden edits remain in the draft and require confirmation before saving. Use Ctrl+K to search by label or INI key.
+  On the supported x86 proxy, select **Off**, **Standard** or **Accelerated** under **Overview → Game engine**,
+  save and restart the game. The other backends omit unsupported controls.
 - **Night brightness.** `NightBrightness` (0..100, default 50; 0 = Northlight's full night darkness) gives back the night ambient light the art layer takes away: 100 restores the original game's night ambient (the art layer scales it by .82 with a cool tint). It is added like light, so moon shadows, lamps and colours keep their contrast, and it assumes the Northlight art layer is installed. It ramps in at dusk and out at dawn; daytime, the sky, water and places without a sky of their own (dungeons, raids) are unchanged.
 - **Font mods.** Lexara, TweakWoW2 (HD Font on) and the AwesomeWotLK MSDF fork replace the game's UI shaders,
   which Northlight uses to find where the world ends and the UI begins. Northlight then learns the mod's UI draws

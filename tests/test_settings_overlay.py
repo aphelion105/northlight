@@ -132,8 +132,8 @@ ui = uncomment(fp.src('settings_index_ui.h').read_text(encoding='utf-8'))
 reshade = uncomment(fp.src('d3d11_settings.h').read_text(encoding='utf-8'))
 check(re.search(r'[\u0400-\u052f]', index + catalog + ui + reshade) is None, 'Index text must be in English')
 titles = re.findall(r'\{Page::\w+,"([^"]+)"', index)
-check(titles == ['Overview', 'Pinned', 'Lighting & AO', 'Shadows', 'Shadow range', 'Materials', 'Spells & names',
-                 'Weather', 'Sun & moon', 'Water', 'Fog & haze', 'Colour grading', 'Renderer & HDR', 'Performance', 'Diagnostics'],
+check(titles == ['Overview', 'Light & shadows', 'Sky & weather', 'Surfaces & water', 'Colour & effects',
+                 'Display & engine', 'Performance', 'Diagnostics'],
       f'Index destinations {titles}')
 for host in (panel, reshade):
     check('settings_index_catalog.h' in host and 'settings_index_ui.h' in host and 'Index::body(' in host and 'Index::pinButton(' in host,

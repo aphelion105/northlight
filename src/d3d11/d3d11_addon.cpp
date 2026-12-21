@@ -548,7 +548,16 @@ void shaderWarmupOverlay(api::effect_runtime *runtime) {
 void settingsOverlay(api::effect_runtime *runtime) {
     if (runtime->get_device()->get_api()!=api::device_api::d3d11) return;
     auto *s=runtime->get_device()->get_private_data<Device>();
-    if (s && s->overlay && s->chain && s->chain->get_hwnd()==runtime->get_hwnd()) s->overlay->draw();
+    if (s && s->overlay && s->chain && s->chain->get_hwnd()==runtime->get_hwnd()) {
+        if (s->overlay->showIntroduction && !s->overlay->shortcutLoaded) {
+            s->overlay->shortcutLoaded=true;
+            char keys[64]={};
+            size_t length=sizeof(keys);
+            if (get_config_value(runtime,"INPUT","KeyOverlay",keys,&length))
+                s->overlay->shortcut=SettingsOverlay::overlayShortcut(keys,length);
+        }
+        s->overlay->draw();
+    }
 }
 
 void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipeline_subobject *subs,api::pipeline p) {
