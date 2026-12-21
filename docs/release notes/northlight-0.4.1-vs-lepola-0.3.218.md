@@ -2,7 +2,7 @@
 
 The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
 
-The December 21 packages include the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The December 21 packages include [guided setup and settings changes](../changelog.md#first-launch-and-settings-2026-12-21), the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 ## December 20 highlights
 
@@ -79,7 +79,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 - **AMD64 support.** The Windows x64 proxy supports the 64-bit client's D3D9 renderer with matching binaries for Tideglass, DXVK 3.2 and DXVK 2.7.1. It discovers the camera, view stack and map through code signatures, including client builds with reordered camera fields. Ambiguous layouts leave camera-dependent effects off. [Camera and runtime details](../architecture.md)
 - **D3D9 backends.** Windows and Linux packages move from bundled DXVK 3.1.1 to 3.2 and retain 2.7.1 as the alternative. The refreshed Windows installers also support classic native D3D9. NVIDIA window colour handling for DXVK 3.2 is enabled on fresh Windows installs. [DXVK 3.2 migration](../plans/dxvk-3.2-migration-plan-20261128.md) · [NVIDIA setup](../../renderer/docs/dxvk3-engine-name-test.md)
-- **Display colour.** The D3D9 HDR path uses a linear scene, separate interface brightness and HDR10 or scRGB output. Identify SDR and HDR modes under **Renderer & HDR**. The x64 native path synchronizes D3D9On12 and DXGI resources during HDR-to-SDR changes. [HDR guide](../../renderer/docs/experimental-hdr.md)
+- **Display colour.** The D3D9 HDR path uses a linear scene, separate interface brightness and HDR10 or scRGB output. Identify SDR and HDR modes under **Display & engine**. The x64 native path synchronizes D3D9On12 and DXGI resources during HDR-to-SDR changes. [HDR guide](../../renderer/docs/experimental-hdr.md)
 - **Native HDR UI.** The Windows refresh restores the two-texture, alpha-tested minimap tiles and the single-texture marker on both x86 and x64. The terrain fallback uses the minimap viewport, and the marker draws in one pass. [Minimap image and frame-time comparison](../investigations/ratchet-crowd-native-d3d9.md#full-quality-with-an-active-display-on-6-december-2026)
 
 ## Model materials, terrain and shadows
@@ -124,7 +124,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,610 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,610 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,618 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,618 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |

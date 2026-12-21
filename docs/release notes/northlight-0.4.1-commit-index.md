@@ -2,7 +2,7 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The December 21 packages include the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The December 21 packages include [guided setup and settings changes](../changelog.md#first-launch-and-settings-2026-12-21), the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,610 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,618 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,610 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,618 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,610 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,618 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,15 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Accelerate crowded scenes on x86 DXVK and guard 4K readbacks
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Group Northlight settings by task and guide first launch
+- [e5b145de](https://github.com/aphelion105/northlight/commit/e5b145def9ecb6a9e7bbe4cc87fe451cd89ecbc2) Clarify Vulkan GPU timings on the Performance page
+- [6de6d478](https://github.com/aphelion105/northlight/commit/6de6d4787ecc164e0a58e3587abc1094a0e9ccfd) Fixed family MS values flickering on performance page + added MAX column to table
+- [7b615b34](https://github.com/aphelion105/northlight/commit/7b615b347a82d5672a2c562272a2654de247aad4) Support new wow64 exe
+- [c5637f3b](https://github.com/aphelion105/northlight/commit/c5637f3ba56eb638e1bd4667dd78909b9c129917) Restore canopy and crown lighting and sharpen character contact shadows (#120)
+- [d6536bd2](https://github.com/aphelion105/northlight/commit/d6536bd27732de49e651002ed5c41c76e8d75e14) Fixed 2 test failures
+- [7eb61728](https://github.com/aphelion105/northlight/commit/7eb61728d658dcfb22fdb8cd92d6c3d8ae9fc70b) Fixed torch glow and cobweb fog in the Vulkan layer (#119)
+- [82ef107a](https://github.com/aphelion105/northlight/commit/82ef107a68d69ccfa20a44b2ee457442b49ec938) Add Vulkan effect timings to the Performance page
+- [a875ee08](https://github.com/aphelion105/northlight/commit/a875ee08fd5edf077ad574ef319078c5b9823a11) Accelerate crowded scenes on x86 DXVK and guard 4K readbacks
 - [5b16b33d](https://github.com/aphelion105/northlight/commit/5b16b33db53bb2d86ca488c0f6a9bbe400cac713) Add frame pacing logs to the Vulkan layer, pack probe GI on a worker
 - [d94fa490](https://github.com/aphelion105/northlight/commit/d94fa490691511affd4f52ccb4346f4446087d92) Cut per-call cost in the Vulkan layer and add profiling tools
 - [b1db2010](https://github.com/aphelion105/northlight/commit/b1db20105024196017ca0bb1e23c50341ca7074f) Updated documentation to cover harmless log messages
