@@ -21,7 +21,7 @@ layout(location = 0) out vec4 colour;
 void main() {
     vec2 uv = gl_FragCoord.xy * regs.c[0].xy;
 #ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
-    visibleFogWater();
+    visibleFogWater(false);
 #endif
     float z = viewDepth(uv);
     ivec2 size = textureSize(fog, 0);

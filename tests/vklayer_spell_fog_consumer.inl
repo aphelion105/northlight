@@ -15,6 +15,11 @@ struct SpellFogConsumerFixture {
         // Instance one uses both its register block in set 3 and texture 1 in set 2.
         void* mapped;
         VKCHECK(vkMapMemory(device,material.bufferMemory,0,VK_WHOLE_SIZE,0,&mapped));
+        if(std::getenv("NORTHLIGHT_TEST_SPELL_FOG_FLAME")){
+            auto* texels=static_cast<unsigned char*>(mapped);
+            for(unsigned pixel=0;pixel<StockMaterialData::Size*StockMaterialData::Size;++pixel)
+                std::memset(texels+4*pixel,255,3);
+        }
         const uint32_t bindless=1;
         std::memcpy(static_cast<unsigned char*>(mapped)+StockMaterialData::DrawOffset+160+128,&bindless,sizeof bindless);
         vkUnmapMemory(device,material.bufferMemory);
@@ -42,9 +47,16 @@ struct SpellFogConsumerFixture {
         vkCmdBindDescriptorSets(secondary,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,4,material.sets,0,nullptr);
         vkCmdBindPipeline(secondary,VK_PIPELINE_BIND_POINT_GRAPHICS,stock);
         const char* mode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND");
-        const float distance=mode&&std::atoi(mode)>=4?192.f:12.f;
-        const Quad quads[]={{{-.9f,-.6f,0,.65f},{.88f,.6f,.37f,.8f},.895f,distance},
+        const bool flame=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_FLAME")!=nullptr;
+        const float distance=flame||(mode&&std::atoi(mode)>=4)?192.f:12.f;
+        Quad quads[]={{{-.9f,-.6f,0,.65f},{.88f,.6f,.37f,.8f},.895f,distance},
                             {{0,-.6f,.9f,.65f},{.7f,.8f,.44f,.56f},.895f,distance}};
+        if(flame){
+            quads[0].color[0]=1.f;
+            quads[0].color[1]=.64f;
+            quads[0].color[2]=.12f;
+            quads[0].color[3]=1.f;
+        }
         for(unsigned instance=0;instance<2;++instance){
             vkCmdPushConstants(secondary,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(Quad),&quads[instance]);
             vkCmdDraw(secondary,4,1,0,instance);

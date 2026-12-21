@@ -303,6 +303,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     cai.commandPool=pool;cai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;cai.commandBufferCount=1;
     VkCommandBuffer cb;VKCHECK(vkAllocateCommandBuffers(device,&cai,&cb));
     const char* hazePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
+    const char* fogEffect=std::getenv("NORTHLIGHT_TEST_FOG_EFFECT");
+    const bool fogTorch=fogEffect&&std::strcmp(fogEffect,"torch")==0;
+    const bool fogWeb=fogEffect&&std::strcmp(fogEffect,"web")==0;
     const bool shadowActor=hazePose&&!std::strncmp(hazePose,"static-sun-actor",16);
     const bool shadowIndirect=hazePose&&!std::strncmp(hazePose,"static-sun-actor-indirect",25);
     const bool shadowNonIndexed=shadowIndirect&&std::strstr(hazePose,"-nonindexed");
@@ -412,6 +415,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
         gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
+        if(fogTorch)blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
         if(spellFog){
             blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
             ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
@@ -770,9 +774,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             // NORTHLIGHT_TEST_EFFECT_ALPHA: the effect quad's alpha (default 1), for a partly covered effect pixel.
             const char* effectAlpha=std::getenv("NORTHLIGHT_TEST_EFFECT_ALPHA");
             const float alpha=i==1&&effectAlpha?float(std::atof(effectAlpha)):1.f;
-            const Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
+            Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
                 Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,alpha},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
+            if(i==1&&(fogTorch||fogWeb)){
+                q.color[0]=fogTorch?.55f:0.f;
+                q.color[1]=fogTorch?.16f:0.f;
+                q.color[2]=0.f;
+            }
             // The layer uses primitive count for intensity. Keep the heavy
             // weather draw off the visible scene so frost has an isolated witness.
             if(frostWarmup)scissor.extent={1,1};
@@ -943,6 +952,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(bloomScene||spellFog||(hazePose&&(!std::strncmp(hazePose,"night-",6)||!std::strncmp(hazePose,"solar-",6)||
                               !std::strncmp(hazePose,"lunar-",6))))
         clears[0].color={{.25f,.25f,.25f,.375f}};
+    if(fogEffect)clears[0].color={{0.f,0.f,0.f,.375f}};
     // ~500 yards on the distant plane, with the original 3.5-yard box in front.
     clears[1].depthStencil={reflectionScene||distantWater?1.f:hazePose?.9397f:Background,0};
     if(hazePose&&!std::strcmp(hazePose,"haze-ramp"))clears[1].depthStencil.depth=.93938f;

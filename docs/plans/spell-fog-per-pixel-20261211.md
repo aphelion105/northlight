@@ -4,6 +4,11 @@ Status: **deferred.** The per-draw fold was accepted as-is for now (see
 `docs/investigations/ungoro-smoke-fog-20261211.md`, Resolution). This plan is for when the residual
 visibility of nearby smoke in dense fog needs to go.
 
+Vulkan layer follow-up (2026-12-21): the stock x64 layer now samples 16 fog curves
+by screen height. This adds height variation to effects on Vulkan. The D3D9 work
+below still calls for sampling the screen-space fog volume at each pixel.
+See the [cobweb investigation](../investigations/cobweb-unfogged-spell-fog-20261219.md).
+
 ## Problem
 
 The spell layer replays deferred translucent M2 draws after the effects boundary B, which is after the

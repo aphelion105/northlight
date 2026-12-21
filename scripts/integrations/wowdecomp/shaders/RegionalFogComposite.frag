@@ -20,7 +20,7 @@ layout(location = 0) out vec4 colour;
 
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    visibleFogWater();
+    visibleFogWater(true);
 #endif
     vec2 clip = regs.c[0].zw;
     float raw = fogReceiverDepth(uv, false);
@@ -46,15 +46,19 @@ void main() {
     vec3 direct = (regs.c[17].rgb * amount.g + regs.c[107].rgb * amount.b) * hdrDecode(regs.c[29].rgb) * (1.2 / sum);
     direct *= 0.38 / (0.38 + max(direct.r, max(direct.g, direct.b)));
     float opacity = clamp(amount.r / sum, 0.0, 1.0);
-#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
-    opacity *= effectFogWeight;
-    direct *= effectFogWeight;
-#endif
+    vec4 medium = vec4(scattered * opacity + direct, opacity);
     if (regs.c[32].x > 0.5) {
-        colour = vec4(scattered * opacity + direct, opacity);
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+        medium = visibleFogMedium(medium);
+#endif
+        colour = medium;
         return;
     }
     vec4 source = textureLod(scene, uv, 0.0);
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    vec3 linear = compositeVisibleFog(hdrDecode(source.rgb), medium);
+#else
     vec3 linear = mix(hdrDecode(source.rgb), scattered, opacity) + direct;
+#endif
     colour = vec4(hdrEncode(linear), source.a);
 }
