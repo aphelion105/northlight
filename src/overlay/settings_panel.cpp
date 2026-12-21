@@ -577,7 +577,7 @@ struct SettingsPanel::State : Index::PanelUI {
     NorthlightPerformance::Hardware hardware;
     NorthlightPerformance::Timing timing;
     std::array<std::string,6> monitorSummary;bool monitorBoardMemory=false;
-    uint64_t monitorReadAt=0;bool monitoringHud=false;
+    uint64_t monitorReadAt=0;bool monitoringHud=false;NorthlightPerformance::FamilyGpuTimes familyMaxMs{};
 
     bool locked()const{return saving||awaitingSnapshot||savingAppearancePreset||!snapshot;}
     // ---- Service ----
@@ -1241,7 +1241,10 @@ struct SettingsPanel::State : Index::PanelUI {
         namespace P=NorthlightPerformance;P::store().touch(monitorAdapter.owner);
         if(!hardwareSampler)hardwareSampler=std::make_unique<P::HardwareSampler>(monitorAdapter);
         const auto now=P::nowMs();const bool refresh=!monitorReadAt||now-monitorReadAt>=250;
-        if(refresh){P::store().read(monitorAdapter.owner,timing);hardwareSampler->read(hardware);monitorReadAt=now;}
+        if(refresh){P::store().read(monitorAdapter.owner,timing);hardwareSampler->read(hardware);monitorReadAt=now;
+            if(timing.frame.effectFamilyTiming&&now>=timing.frame.at&&now-timing.frame.at<=2000&&timing.frame.effectsGpuMs>=0)
+                for(unsigned i=0;i<P::FamilyCostCount;++i){const double ms=timing.frame.effectsGpuByFamilyMs[i];if(std::isfinite(ms))familyMaxMs[i]=std::max(familyMaxMs[i],ms);}
+        }
         P::store().graph(monitorAdapter.owner,timing);
         const bool fresh=hardware.at&&now>=hardware.at&&now-hardware.at<=3000;
         const bool frameFresh=timing.frame.at&&now>=timing.frame.at&&now-timing.frame.at<=2000;
@@ -1270,7 +1273,11 @@ struct SettingsPanel::State : Index::PanelUI {
         if(ImGui::BeginTable("monitor-work",2,ImGuiTableFlags_SizingStretchProp)){
             ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthStretch,1.45f);ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch);
             row("Effects CPU",Color::Heading,metric(frameFresh?timing.frame.effectsCpuMs:-1," ms",2));
-            row("Effects GPU interval",Color::Heading,metric(frameFresh?timing.frame.effectsGpuMs:-1," ms",2));
+            auto gpu=metric(frameFresh?timing.frame.effectsGpuMs:-1," ms",2);
+            if(vulkan&&frameFresh&&timing.frame.effectsGpuPartial)gpu+=" (Partial)";
+            row(vulkan?"GPU pass time (sum)":"Effects GPU interval",Color::Heading,gpu);
+            if(vulkan&&ImGui::IsItemHovered())
+                ImGui::SetTooltip("Pass timings can overlap. Partial samples omit some passes.");
             if(!vulkan){
                 row("EVENT GPU wait",Color::Heading,metric(frameFresh?timing.frame.eventWaitMs:-1," ms",2));
                 row("Render queue idle",Color::Heading,metric(frameFresh?timing.frame.queueIdleMs:-1," ms",2));
@@ -1282,15 +1289,16 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::EndTable();
         }
         if(!compact&&timing.frame.effectFamilyTiming&&ImGui::CollapsingHeader("Cost by family")){
-            if(!frameFresh||timing.frame.effectsGpuMs<0)ImGui::TextDisabled("No recent effect GPU timings.");
-            else if(ImGui::BeginTable("monitor-families",2,ImGuiTableFlags_SizingStretchProp)){
+            const bool familyFresh=frameFresh&&timing.frame.effectsGpuMs>=0;
+            if(ImGui::BeginTable("monitor-families",3,ImGuiTableFlags_SizingStretchProp)){
                 ImGui::TableSetupColumn("Family",ImGuiTableColumnFlags_WidthStretch,2.5f);
                 ImGui::TableSetupColumn("GPU",ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Max",ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableHeadersRow();
                 for(unsigned i=0;i<P::FamilyCostCount;++i){
                     const double ms=timing.frame.effectsGpuByFamilyMs[i];
-                    if(ms>0||i==unsigned(P::Family::Other))
-                        row(P::familyName(P::Family(i)),Color::Muted,metric(ms," ms",2));
+                    row(P::familyName(P::Family(i)),Color::Muted,familyFresh&&ms>=0&&std::isfinite(ms)?metric(ms," ms",2):std::string("n/a"));
+                    ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted(familyMaxMs[i]>0?metric(familyMaxMs[i]," ms",2).c_str():"n/a");
                 }
                 ImGui::EndTable();
             }
@@ -1301,7 +1309,8 @@ struct SettingsPanel::State : Index::PanelUI {
             if(groups().advanced){
             ImGui::TextWrapped("Current FPS uses the latest ~250 ms and updates every 250 ms.");
             ImGui::TextWrapped("Last %u eligible intervals (up to 4096). Lows use the mean of the slowest 1%% / 0.1%%; at least 100 / 1000 samples are needed. Unfocused frames, capture frames and gaps over 2 seconds are excluded.",timing.samples);
-            ImGui::TextWrapped("Hardware is sampled once per second. -- means unavailable. GPU interval covers Northlight effects and can include idle gaps; CPU is elapsed effects time. Neither measures the whole game's GPU busy time.");
+            ImGui::TextWrapped("Hardware is sampled once per second. -- means unavailable. CPU is elapsed effects time.");
+            ImGui::TextWrapped("%s",vulkan?"GPU pass time adds the measured Northlight pass durations. Pass timings can overlap.":"GPU interval covers Northlight effects and can include idle gaps.");
             ImGui::TextWrapped("VRAM is driver-reported dedicated-memory use when available; VRAM game is this process's local-memory use / OS budget. It is not the card's total resident memory.");
             if(fresh&&hardware.gpuSource[0])ImGui::Text("GPU load source: %s",hardware.gpuSource);
             }

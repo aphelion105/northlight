@@ -9,6 +9,33 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
+root = Path(__file__).resolve().parents[1]
+panel = (root / 'src/overlay/settings_panel.cpp').read_text(encoding='utf-8')
+host = (root / 'src/vklayer/effect_host.inl').read_text(encoding='utf-8')
+sun = (root / 'src/vklayer/static_sun.inl').read_text(encoding='utf-8')
+sky = (root / 'src/vklayer/sky_textures.inl').read_text(encoding='utf-8')
+checks = {
+    'Vulkan labels summed pass durations and explains overlap':
+        'GPU pass time (sum)' in panel and 'Pass timings can overlap' in panel,
+    'Overflow reaches the visible Vulkan sample':
+        all(token in host for token in ('t.overflow[t.slot]=true', 't.pendingGpu.partial',
+                                       'sample.effectsGpuPartial=t.lastGpu.partial')) and
+        'timing.frame.effectsGpuPartial' in panel and 'Partial' in panel,
+    'Family frame times show n/a instead of hiding rows':
+        'ms>0||i==unsigned(P::Family::Other)' not in panel and
+        'if(!frameFresh||timing.frame.effectsGpuMs<0)ImGui::TextDisabled("No recent effect GPU timings.")' not in panel and
+        '"n/a"' in panel,
+    'Family table has a per-session max column tracked on refresh':
+        'TableSetupColumn("Max"' in panel and 'familyMaxMs' in panel and
+        'std::max(familyMaxMs' in panel,
+    'Static sun and sky copies pass their family through to the timer':
+        'Family::Shadows,"scene","static sun copy"' in sun and
+        'Family::Sky, "sky scene", "sky scene copy"' in sky and
+        'hostDraw(dev,cb,f,p,family)' in host,
+}
+failures = [name for name, passed in checks.items() if not passed]
+assert not failures, '\n'.join(failures)
+
 with tempfile.TemporaryDirectory(prefix='northlight-monitor-') as tmp:
     compiler = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu'] if os.name == 'nt' else ['clang++']
     exe = Path(tmp) / 'monitor.exe'
