@@ -61,6 +61,15 @@ directional = (fp.SCRIPTS / "integrations/wowdecomp/shaders/DirectionalVisibilit
 for source in (directional, fp.src("world_effects_shadow_sampling.hlsl").read_text()):
     assert "shadowBlockerOffset(" in source and "shadowTentAxis(" in source
 assert '#include "world_effects_shadow_kernel.hlsl"' in directional
+linked_dir = fp.SCRIPTS / "integrations/wowdecomp"
+linked_actors = (linked_dir / "shaders/StaticSunComposite.frag").read_text(encoding="utf-8")
+assert '#include "world_effects_shadow_kernel.hlsl"' in linked_actors
+assert "world_effects_shadow_kernel.hlsl" in (linked_dir / "build_vulkan_effects.py").read_text(encoding="utf-8")
+actor_path = linked_actors.split("if (!reversed && soft) {", 1)[1].split("}", 1)[0]
+assert "actorVisibility(" in actor_path and "regs.c[21].y" in actor_path
+for source in (linked_actors, fp.src("world_effects_actor_shadows.hlsl").read_text()):
+    for helper in ("actorBlockerTap", "actorShadowReach", "actorShadowSample", "actorShadowResult"):
+        assert helper + "(" in source, helper
 assert "world_effects_shadow_kernel.hlsl" in source_hashes(fp.SHADERS / "world_effects.hlsl")
 atlas = (fp.SCRIPTS / "integrations/wowdecomp/shaders/PointShadowFaces.glsl").read_text(encoding="utf-8")
 for source in (atlas, fp.src("point_shadow_filter.hlsli").read_text()):

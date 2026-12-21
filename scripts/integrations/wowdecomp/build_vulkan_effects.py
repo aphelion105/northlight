@@ -426,7 +426,8 @@ void main()
         sources[name + "SpellCurve"] = sources[name].replace("#version 450", "#version 450\n#define SPELL_FOG_CURVE 1", 1)
     for name in ("StaticSunMap", "StaticSunMerge", "StaticSunComposite"):
         source = (native_shaders / (name + ".frag")).read_text(encoding="utf-8")
-        sources[name] = source.replace('#include "DirectionalCascade.glsl"', cascade)
+        sources[name] = (source.replace('#include "DirectionalCascade.glsl"', cascade)
+                         .replace('#include "world_effects_shadow_kernel.hlsl"', kernel))
     for name in ("ProbeComposite", "StaticSunComposite"):
         sources[name] = (sources[name].replace('#include "OpaqueSurface.glsl"', surface)
                          .replace('#include "SurfaceWeather.glsl"', surface_weather)

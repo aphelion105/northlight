@@ -29,6 +29,9 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "DirectionalCascade.glsl"
+#define NORTHLIGHT_DIRECTIONAL_GLSL
+#include "world_effects_shadow_kernel.hlsl"
+#undef NORTHLIGHT_DIRECTIONAL_GLSL
 
 #ifdef AUTHORED_RECEIVERS
 #include "MaterialNormals.glsl"
@@ -51,6 +54,41 @@ float blockerGap(sampler2D map, ivec2 tap, vec2 pixel, vec2 slope, float receive
     return reversed ? stored - expected : expected - stored;
 }
 
+// The linked client can change the actor projection with the admission
+// radius. Keep the two-texel contact footprint and scale PCSS by the actual
+// projection. Texture coordinates here already use Vulkan pixel centres.
+float actorVisibility(sampler2D map, vec2 pixel, vec2 slope, float expected,
+                      float texelWorld, float depthPerYard, float softness, ivec2 extent) {
+    const float maxReach = 0.10 * (1024.0 / 24.0);
+    float reach = 2.0;
+    float contact = 1.0;
+    if (softness > 0.0) {
+        float gaps = 0.0;
+        float count = 0.0;
+        for (int grid = 0; grid < 2; ++grid)
+        for (int y = 0; y < 5 - grid; ++y)
+        for (int x = 0; x < 5 - grid; ++x) {
+            vec2 tap = actorBlockerTap(pixel, vec2(x,y), grid == 0, maxReach * (2.0 / 3.0));
+            float gap = blockerGap(map, clamp(ivec2(tap), ivec2(0), extent - 1), pixel, slope, expected, false);
+            if (gap > 0.0) { gaps += gap; count += 1.0; }
+        }
+        if (count < 1.0) return 1.0;
+        reach = actorShadowReach(softness, gaps / count, depthPerYard, texelWorld,
+                                 2.0 * texelWorld, maxReach * texelWorld, contact);
+    }
+    ivec2 first = ivec2(floor(pixel - reach)) + 1;
+    int span = int(ceil(2.0 * reach));
+    float visibility = 0.0, total = 0.0, core = 0.0;
+    vec2 moment = vec2(0.0);
+    for (int y = 0; y < span; ++y)
+    for (int x = 0; x < span; ++x) {
+        ivec2 tap = first + ivec2(x,y);
+        float gap = blockerGap(map, clamp(tap, ivec2(0), extent - 1), pixel, slope, expected, false);
+        actorShadowSample(vec2(tap) - pixel, reach, float(gap <= 0.0), visibility, total, moment, core);
+    }
+    return actorShadowResult(visibility, total, moment, core, contact);
+}
+
 float visibility(sampler2D map, vec3 p, vec3 normal, int firstRow, float bias, bool reversed, bool soft, bool localCascade) {
     if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
     ivec2 extent = textureSize(map, 0);
@@ -69,6 +107,12 @@ float visibility(sampler2D map, vec3 p, vec3 normal, int firstRow, float bias, b
     vec2 slope = -vec2(dot(normal, normalize(xRow)), dot(normal, normalize(yRow))) * (length(zRow) / facing) * texelWorld;
     if (localCascade) slope = clamp(slope, -57.3 * length(zRow), 57.3 * length(zRow));
     float expected = p.z + (reversed ? bias : -bias);
+    // Only the separate detailed caster map has forward depth and a
+    // filterable actor projection. Merged casters use their world cascade.
+    if (!reversed && soft) {
+        float actor = actorVisibility(map, pixel, slope, expected, texelWorld.x, length(zRow), regs.c[21].y, extent);
+        return mix(1.0, actor, smoothstep(2.0, 12.0, edge));
+    }
     float reach = min(regs.c[21].z, edge - 0.5);
     ivec2 first = ivec2(floor(pixel - reach)) + 1;
     ivec2 end = ivec2(ceil(pixel + reach));

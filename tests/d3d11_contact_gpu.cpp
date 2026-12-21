@@ -327,6 +327,68 @@ static void testHorizonFogComposite(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx
     ctx->ClearState();
 }
 
+// Magnify the edge of a player caster by eight samples per map texel.
+// Run the actual SM5 passes with the same registers as the world renderer.
+static void testActorPenumbra(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
+    constexpr unsigned W=257,N=1024;
+    constexpr auto fmt=DXGI_FORMAT_R32_FLOAT,rgba=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    Texture depth,normals,actor,tiles,output;
+    check(depth.create(dev,2*W,2,fmt,fmt,{1,0},false) && normals.create(dev,1,1,rgba,rgba,{1,0},false) &&
+          actor.create(dev,N,N,fmt,fmt,{1,0},false) && tiles.create(dev,1,1,fmt,fmt,{1,0},false) &&
+          output.create(dev,W,1,fmt,fmt,{1,0},true),"Actor PCSS fixture textures");
+    ctx->ClearState();
+    D3D11_TEXTURE2D_DESC desc{};
+    output.texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Actor PCSS readback");
+    float c[256][4]{};
+    c[0][0]=.5f/W;c[0][1]=.5f;c[0][2]=.2f;c[0][3]=1000;
+    c[1][0]=20.f*N*8/(12*W);c[1][1]=c[1][2]=c[2][0]=1;
+    for(unsigned i=0;i<4;++i)c[3+i][i]=1;
+    c[16][2]=1;c[24][0]=.00025f;c[33][0]=2*W;c[33][1]=2;c[33][2]=W;c[33][3]=1;
+    c[35][0]=1.f/200;c[68][0]=c[69][1]=1.f/12;c[70][2]=1.f/200;c[71][2]=.5f;c[71][3]=1;
+    c[72][0]=1;c[72][1]=1.f/N;c[72][2]=12;
+    const float normal[]={0,0,1,1};
+    std::vector<float> z(4*W,(1000.f-.2f*1000.f/20.f)/(1000.f-.2f)),map(N*N,1.f);
+    ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,z.data(),2*W*sizeof(float),0);
+    ctx->UpdateSubresource(normals.texture.Get(),0,nullptr,normal,sizeof normal,0);
+    using Scanline=std::array<float,W>;
+    const auto sample=[&](float blocker,bool soft,float softness) {
+        for(unsigned y=0;y<N;++y)std::fill_n(map.data()+y*N,N/2,blocker);
+        ctx->UpdateSubresource(actor.texture.Get(),0,nullptr,map.data(),N*sizeof(float),0);
+        ctx->UpdateSubresource(tiles.texture.Get(),0,nullptr,&blocker,sizeof(float),0);
+        c[115][0]=c[115][2]=1;c[115][1]=softness;c[115][3]=soft?2.f:1.f;
+        ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetConstantBuffers(0,1,contact.constants.GetAddressOf());
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+        ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,contact.point.Get());ctx->PSSetSamplers(0,16,samplers);
+        ID3D11ShaderResourceView *maps[]={nullptr,nullptr,normals.srv.Get(),actor.srv.Get(),tiles.srv.Get()};
+        const auto &filter=soft?contact.actorShadow:contact.actorUniform;
+        filter.draw(ctx,output.rtv.Get(),W,1,nullptr,depth.srv.Get(),nullptr,nullptr,maps);
+        ctx->ClearState();
+        ctx->CopyResource(staging.Get(),output.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read actor PCSS edge");
+        Scanline pixels{};
+        std::memcpy(pixels.data(),mapped.pData,sizeof pixels);
+        ctx->Unmap(staging.Get(),0);
+        check(pixels.front()==0 && pixels.back()==1,"Actor PCSS retains umbra and fully lit receiver");
+        for(unsigned i=1;i<W;++i)check(pixels[i]>=pixels[i-1]-.001f,"Actor PCSS has no halo");
+        return pixels;
+    };
+    const auto hard=sample(.57f,false,.5f);
+    const auto width=[](const auto &pixels){
+        return int(std::count_if(pixels.begin(),pixels.end(),[](float v){return v>.1f && v<.9f;}));
+    };
+    const int close=width(sample(.598f,true,.5f)),middle=width(sample(.58f,true,.5f)),wide=width(sample(.57f,true,.5f));
+    std::printf("SM5 actor PCSS 10-90%% widths in samples: hard %d contact %d middle %d wide %d\n",width(hard),close,middle,wide);
+    check(hard==sample(.57f,true,0) && width(hard)==close && close>=6 && close<=8,"Zero softness and contact retain sharp character detail");
+    check(close<middle && middle<wide && wide==width(sample(.51f,true,.5f)),"Actor PCSS widens with separation and stops at the limit");
+    check(width(sample(.58f,true,.25f))<middle,"Softness scales the penumbra");
+}
+
 static void testFogActorTileGuard(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
     constexpr auto format=DXGI_FORMAT_R32_FLOAT;
     constexpr int fine=1024,tiles=64;
@@ -2258,6 +2320,7 @@ int wmain(int argc,wchar_t **argv) try {
         try { fixture(dev.Get(),ctx.Get(),args...); }
         catch (const std::exception &e) { fprintf(stderr,"GPU check failed: %s\n",e.what()); ++failed; ctx->ClearState(); }
     };
+    run(testActorPenumbra,contact);
     run(testStaticCutouts,contact);
     run(testPointTransmission);
     run(testNativeLights);

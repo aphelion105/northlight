@@ -809,10 +809,10 @@
  798:                 endrep
  800:                 add r0.w, r4.w, c28.x
  801:                 cmp r2.y, r0.w, c28_abs.y, c28_abs.x
- 802:                 mul r1.x, r1.x, c21.y
- 803:                 rcp r3.z, r4.w
- 804:                 mul r3.z, r3.z, r4.z
- 805:                 mul r1.x, r1.x, r3.z
+ 802:                 rcp r3.z, r4.w
+ 803:                 mul r3.z, r3.z, r4.z
+ 804:                 mul r1.x, r1.x, c21.y
+ 805:                 mul r1.x, r3.z, r1.x
  806:                 rcp r3.z, c35.x
  807:                 mul r1.x, r1.x, r3.z
  808:                 add r3.z, -r1.x, c27.z
@@ -838,96 +838,93 @@
  830:                 add r3.zw, r3, -c28.x
  831:                 mov r5.zw, c28.y
  832:                 mov r4.zw, c28.y
- 833:                 mov r0.w, c28.y
- 834:                 mov r1.x, c28.y
- 835:                 mov r2.y, c28.y
- 836:                 mov r6.x, c28.y
- 837:                 mov r7.y, c28.y
- 838:                 rep i3
- 841:                   mov r6.y, r0.x
- 842:                   break_ge r7.y, r6.y
- 845:                   mov r6.yz, r4.xzww
- 846:                   mov r6.w, r0.w
- 847:                   mov r7.z, r1.x
- 848:                   mov r7.w, r2.y
- 849:                   mov r8.x, r6.x
- 850:                   mov r7.x, c28.y
- 851:                   rep i5
- 854:                     add r8.y, -r0.x, r7.x
- 855:                     add r8.z, r8.x, c32.x
- 856:                     cmp r8.z, r8.z, -c28_abs.y, -c28_abs.x
- 857:                     cmp r8.y, r8.y, c28.y, r8.z
- 858:                     cmp r8.y, r8.y, c28_abs.x, c28_abs.y
- 859:                     break_ne r8.y, -r8.y
- 862:                     add r8.yz, r3.xzww, r7.xxyw
- 863:                     add r9.xy, r8.yzzw, c34.y
- 864:                     mul r5.xy, r9, c72.y
- 865:                     add r8.yz, -r0, r8
- 866:                     add r9.xy, r3.x, -r8_abs.yzzw
- 867:                     max r10.xy, r9, c28.y
- 868:                     add r9.xy, -r8_abs.yzzw, -c28.x
- 869:                     max r10.zw, r9.xyxy, c28.y
- 870:                     mul r8.w, r10.y, r10.x
- 871:                     add r9.xy, -r2.xzzw, r5
- 872:                     dp2add r9.x, r4, r9, r2.w
- 874:                     texldl r11, r5, s12
- 874:                     add r5.x, -r9.x, r11.x
- 875:                     cmp r5.x, r5.x, c28_abs.x, c28_abs.y
- 876:                     mul r5.y, r8.w, r5.x
- 877:                     add r6.w, r5.y, r6.w
- 878:                     add r7.z, r7.z, r8.w
- 879:                     mul r8.yz, r5.y, r8
- 880:                     add r6.yz, r6, r8
- 881:                     mul r5.y, r10.w, r10.z
- 882:                     mul r5.x, r5.y, r5.x
- 883:                     add r7.w, r5.x, r7.w
- 884:                     add r7.x, r7.x, -c28.x
- 885:                     add r8.x, r8.x, -c28.x
- 886:                   endrep
- 888:                   mov r4.zw, r6.xyyz
- 889:                   mov r0.w, r6.w
- 890:                   mov r1.x, r7.z
- 891:                   mov r2.y, r7.w
- 892:                   mov r6.x, r8.x
- 893:                   add r7.y, r7.y, -c28.x
- 894:                 endrep
- 896:                 add r0.x, r1.x, c32.y
- 897:                 rcp r0.y, r1.x
- 898:                 cmp r0.x, r0.x, r0.y, c32.z
- 899:                 mul r0.yz, r0.x, r4.xzww
- 900:                 mul r0.x, r0.x, r0.w
- 901:                 add r0.w, -r0.x, -c28.x
- 902:                 min r1.x, r0.w, r0.x
- 903:                 mul r0.w, r1.x, r1.x
- 904:                 mul r2.xz, r0.w, c31.xyyw
- 905:                 dp2add r0.y, r0.yzzw, r0.yzzw, -r2.x
- 907:                 add r0.z, r2.z, c15.w
- 908:                 rcp r0.z, r0.z
- 909:                 mul_sat r0.y, r0.z, r0.y
- 910:                 add r0.z, r0.x, -c34.y
- 911:                 mul r0.z, r0.z, c32.w
- 912:                 add_sat r0.z, r0.z, c34.y
- 913:                 add r0.z, -r2.y, r0.z
- 914:                 mul r0.y, r0.z, r0.y
- 915:                 add r0.y, r0.y, r2.y
- 916:                 add r0.y, -r0.x, r0.y
- 917:                 mul r0.y, r0.y, r3.y
- 918:                 add r0.x, r0.y, r0.x
- 919:                 add r0.y, -r1.w, -c28.x
- 920:                 mul_sat r0.y, r0.y, c26.x
- 921:                 add r0.x, r0.x, c28.x
- 922:                 mul r0.x, r0.x, r0.y
- 923:                 add r1.y, r0.x, -c28.x
- 924:               endif
- 925:             endif
- 926:           endif
- 927:         endif
- 928:       endif
- 929:       min r0.x, r1.y, r1.z
- 930:       mov r1.z, r0.x
- 931:     endif
- 932:     mov oC0.xyz, r1.z
- 933:     mov oC0.w, -c28.x
+ 833:                 mov r6.xy, c28.y
+ 834:                 mov r0.w, c28.y
+ 835:                 mov r1.x, c28.y
+ 836:                 mov r7.y, c28.y
+ 837:                 rep i3
+ 840:                   mov r2.y, r0.x
+ 841:                   break_ge r7.y, r2.y
+ 844:                   mov r6.zw, r4
+ 845:                   mov r7.zw, r6.xyxy
+ 846:                   mov r2.y, r0.w
+ 847:                   mov r8.x, r1.x
+ 848:                   mov r7.x, c28.y
+ 849:                   rep i5
+ 852:                     add r8.y, -r0.x, r7.x
+ 853:                     add r8.z, r8.x, c32.x
+ 854:                     cmp r8.z, r8.z, -c28_abs.y, -c28_abs.x
+ 855:                     cmp r8.y, r8.y, c28.y, r8.z
+ 856:                     cmp r8.y, r8.y, c28_abs.x, c28_abs.y
+ 857:                     break_ne r8.y, -r8.y
+ 860:                     add r8.yz, r3.xzww, r7.xxyw
+ 861:                     add r9.xy, r8.yzzw, c34.y
+ 862:                     mul r5.xy, r9, c72.y
+ 863:                     add r9.xy, -r2.xzzw, r5
+ 864:                     dp2add r8.w, r4, r9, r2.w
+ 866:                     texldl r9, r5, s12
+ 866:                     add r5.x, -r8.w, r9.x
+ 867:                     cmp r5.x, r5.x, c28_abs.x, c28_abs.y
+ 868:                     add r8.yz, -r0, r8
+ 869:                     add r9.xy, r3.x, -r8_abs.yzzw
+ 870:                     max r10.xy, r9, c28.y
+ 871:                     add r9.xy, -r8_abs.yzzw, -c28.x
+ 872:                     max r10.zw, r9.xyxy, c28.y
+ 873:                     mul r5.y, r10.y, r10.x
+ 874:                     mul r8.w, r5.y, r5.x
+ 875:                     add r6.z, r6.z, r8.w
+ 876:                     add r6.w, r5.y, r6.w
+ 877:                     mul r8.yz, r8.w, r8
+ 878:                     add r7.zw, r7, r8.xyyz
+ 879:                     mul r5.y, r10.w, r10.z
+ 880:                     mul r5.x, r5.y, r5.x
+ 881:                     add r2.y, r2.y, r5.x
+ 882:                     add r7.x, r7.x, -c28.x
+ 883:                     add r8.x, r8.x, -c28.x
+ 884:                   endrep
+ 886:                   mov r4.zw, r6
+ 887:                   mov r6.xy, r7.zwzw
+ 888:                   mov r0.w, r2.y
+ 889:                   mov r1.x, r8.x
+ 890:                   add r7.y, r7.y, -c28.x
+ 891:                 endrep
+ 893:                 add r0.x, r4.w, c32.y
+ 894:                 rcp r0.y, r4.w
+ 895:                 cmp r0.x, r0.x, r0.y, c32.z
+ 896:                 mul r0.yz, r0.x, r6.xxyw
+ 897:                 mul r0.x, r0.x, r4.z
+ 898:                 add r1.x, -r0.x, -c28.x
+ 899:                 min r2.x, r1.x, r0.x
+ 900:                 mul r1.x, r2.x, r2.x
+ 901:                 mul r2.xy, r1.x, c31
+ 902:                 dp2add r0.y, r0.yzzw, r0.yzzw, -r2.x
+ 904:                 add r0.z, r2.y, c15.w
+ 905:                 rcp r0.z, r0.z
+ 906:                 mul_sat r0.y, r0.z, r0.y
+ 907:                 add r0.z, r0.x, -c34.y
+ 908:                 mul r0.z, r0.z, c32.w
+ 909:                 add_sat r0.z, r0.z, c34.y
+ 910:                 add r0.z, -r0.w, r0.z
+ 911:                 mul r0.y, r0.z, r0.y
+ 912:                 add r0.y, r0.y, r0.w
+ 913:                 add r0.y, -r0.x, r0.y
+ 914:                 mul r0.y, r0.y, r3.y
+ 915:                 add r0.x, r0.y, r0.x
+ 916:                 add r0.y, -r1.w, -c28.x
+ 917:                 mul_sat r0.y, r0.y, c26.x
+ 918:                 add r0.x, r0.x, c28.x
+ 919:                 mul r0.x, r0.x, r0.y
+ 920:                 add r1.y, r0.x, -c28.x
+ 921:               endif
+ 922:             endif
+ 923:           endif
+ 924:         endif
+ 925:       endif
+ 926:       min r0.x, r1.y, r1.z
+ 927:       mov r1.z, r0.x
+ 928:     endif
+ 929:     mov oC0.xyz, r1.z
+ 930:     mov oC0.w, -c28.x
 
-// approximately 984 instruction slots used (50 texture, 934 arithmetic)
+// approximately 981 instruction slots used (50 texture, 931 arithmetic)
  

@@ -2,7 +2,6 @@
 // 2*ActorInfo.z units (.0234 u, four times finer than the near cascade), centred on the player. Drawn per source at
 // WorldLighting's half-res grid into actorVisibility (the CPU masks the channel: r sun, g moon). Penumbra half width in world
 // units grows with the blocker-receiver distance (PCSS): crisp at the feet, soft under a wing or a raised body.
-static const float ActorPenumbraScale=.04; // half width per world unit between the average blocker and the receiver
 static const float ActorPenumbraMin=.046875; // 2 texels at 24/1024 yd. The tent covers both neighbours even at a texel centre.
 static const float ActorPenumbraMax=.10;   // ~4.3 texels (at most 9x9 taps at a one-texel step); also the blocker search radius
 static const float ActorTileTexels=16;   // actor texels per tile side (1024/16 = 64x64 tiles)
@@ -74,22 +73,18 @@ float4 actorShadowValue(float2 uv,row_major float4x4 ActorMatrix,float4 ActorInf
     float reach=ActorPenumbraMin/texelWorld;
     float contact=1;
     if(soft&&shadowParameters().y>0){
-    float2 nearest=floor(pixel+.5);
     float blockers=0,count=0;
     [loop]for(int grid=0;grid<2;++grid)
     [loop]for(int row=0;row<5-grid;++row)
     [loop]for(int col=0;col<5-grid;++col){
-        float2 tap=grid==0?nearest+float2(col,row)-2:floor(pixel+(float2(col,row)-1.5)*stride+.5);
+        float2 tap=actorBlockerTap(pixel,float2(col,row),grid==0,stride);
         float2 tapUV=(tap+.5)*ActorInfo.y;
         float z=tex2Dlod(ActorMap,float4(tapUV,0,0)).r;
         if(z<receiver+dot(gradient,tapUV-mapUV)){blockers+=receiver+dot(gradient,tapUV-mapUV)-z;++count;}
     }
     if(count<1)return 1;
-    float penumbra=ActorPenumbraScale*shadowParameters().y*(blockers/count)/ShadowRange.x;
-    // Keep the two-texel footprint for estimating the edge, but only
-    // reconstruct its narrow core for physical penumbrae below that scale.
-    contact=saturate((ActorPenumbraMin-penumbra)/texelWorld);
-    reach=clamp(penumbra,ActorPenumbraMin,ActorPenumbraMax)/texelWorld;
+    reach=actorShadowReach(shadowParameters().y,blockers/count,ShadowRange.x,texelWorld,
+                           ActorPenumbraMin,ActorPenumbraMax,contact);
     }
     // Continuous tent of half width reach texels (shadowMap's tent at a variable reach) on every texel, weight
     // max(reach-|tap-pixel|,0) per axis; at most 9x9 taps at the widest penumbra. The window starts at the first texel inside
@@ -105,28 +100,10 @@ float4 actorShadowValue(float2 uv,row_major float4x4 ActorMatrix,float4 ActorInf
     [loop]for(int tapCol=0;tapCol<size&&taps<81;++tapCol,++taps){
         float2 tap=first+float2(tapCol,tapRow);
         float2 tapUV=(tap+.5)*ActorInfo.y;
-        float2 delta=tap-pixel;
-        float2 weight=max(reach-abs(delta),0);
-        float2 inner=saturate(1-abs(delta));
-        float w=weight.x*weight.y;
         float lit=receiver+dot(gradient,tapUV-mapUV)<=tex2Dlod(ActorMap,float4(tapUV,0,0)).r?1:0;
-        visibility+=lit*w;total+=w;
-        moment+=delta*(lit*w);
-        core+=lit*(inner.x*inner.y);
+        actorShadowSample(tap-pixel,reach,lit,visibility,total,moment,core);
     }
-    // At two texels the full tent has zero first moment. Lit and shadow
-    // moments therefore have equal length. The minority side's centroid
-    // stays within half a texel on thin tips and gaps. Keep their bilinear
-    // core. For a coherent boundary, contract the ramp symmetrically around
-    // the smoother half-coverage contour. Fade confidence for tiny coverage.
-    float invTotal=1/max(total,.0001);
-    moment*=invTotal;
-    float broad=visibility*invTotal;
-    float minority=min(broad,1-broad);
-    float area2=minority*minority;
-    float edge=saturate((dot(moment,moment)-.25*area2)/(.125*area2+.01));
-    float detailed=lerp(core,saturate(1.875*(broad-.5)+.5),edge);
-    float filtered=lerp(broad,detailed,contact);
+    float filtered=actorShadowResult(visibility,total,moment,core,contact);
     // Fade to lit toward the border: only casters inside the inset (.8) leave the near cascade, so their shadows end inside it.
     float v=lerp(1,filtered,saturate((1-border)/.12));
     return float4(v,v,v,1);
