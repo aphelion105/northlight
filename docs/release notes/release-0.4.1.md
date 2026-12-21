@@ -1,12 +1,21 @@
-# Guided setup, sharper shadows and faster crowded scenes
+# Rain on the lens, softer snow and a Vulkan compatibility fix
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 21 rebuild
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 21 weather update
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-**Already installed the [December 21 build](https://github.com/aphelion105/northlight/commit/ca5251c9365327af93e401d319abef6aa642495b)?** You can keep it. This rebuild uses the same renderer and installer code. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the current file sizes and SHA-256 hashes.
+**Already using 0.4.1?** Download your edition again for the weather and Vulkan fixes, even if you installed the earlier December 21 build. Close WoW before installing. Keep your settings and world cache. For a source-linked client, rebuild with the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
 
-**Upgrading from an earlier build?** [Choose your download](#choose-your-download), close WoW and run the installer. Leave your settings and world cache in place. If you completed the December 18 cache rebuild and the game files are unchanged, the installer can reuse that cache. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for selected dungeons and raids. Run the same installer again to resume an interrupted rebuild.
+**Upgrading from an earlier version?** If you completed the December 18 cache rebuild and the game files are unchanged, the installer can reuse that cache. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for selected dungeons and raids. Run the same installer again to resume an interrupted rebuild.
+
+### Weather and Vulkan compatibility
+
+* **Rain on the lens.** Drops spread on impact and merge as they move. Each drop leaves water on the glass, so it gets smaller as it slides. The remaining trail narrows and fades. Thin streams look steadier in motion.
+* **Snow and frost.** Snow on the lens uses the same clumps as outdoor snowfall. Small flakes look softer and melt into droplets. Frost gathers around the rim.
+* **Light during storms.** On D3D9 and the Vulkan layer, storm lighting stays steady when you turn away from the sun and brightens as the storm clears. In D3D9 HDR, foreground rain stays visible against dark terrain.
+* **Vulkan compatibility.** The Windows x64 layer restores effects on recent clients that use extended dynamic state. The log shows which client build matched and how many checks passed.
+
+The lens changes apply to D3D9, D3D11, the Vulkan layer and source-linked Native Vulkan. [Weather changes and test results](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#weather-and-vulkan-compatibility-2026-12-21) · [PR #122](https://github.com/aphelion105/northlight/pull/122)
 
 ### What changed on December 21
 

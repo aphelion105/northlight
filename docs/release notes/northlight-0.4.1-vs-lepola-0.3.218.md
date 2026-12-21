@@ -2,7 +2,7 @@
 
 The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
 
-The December 21 packages include [guided setup and settings changes](../changelog.md#first-launch-and-settings-2026-12-21), the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The December 21 packages include [weather and Vulkan fixes](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [guided setup and settings changes](../changelog.md#first-launch-and-settings-2026-12-21), the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 ## December 20 highlights
 
@@ -124,7 +124,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,619 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,619 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,624 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,624 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |

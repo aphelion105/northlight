@@ -2,15 +2,22 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) adds a guided first launch, reorganizes settings and improves shadows, foliage lighting and Vulkan diagnostics. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) improves rain on the lens, snow, storm lighting and Vulkan compatibility. It also includes guided setup, the new settings layout and the earlier shadow and foliage improvements. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
-### Package rebuild (2026-12-21)
+### Weather and Vulkan compatibility (2026-12-21)
 
-The seven 0.4.1 packages were rebuilt from the same renderer and installer sources as [the first December 21 build](https://github.com/aphelion105/northlight/commit/ca5251c9365327af93e401d319abef6aa642495b). If you already installed that build, you can keep it. The rebuild adds no new effects or performance changes.
+[Weather changes in PR #122](https://github.com/aphelion105/northlight/pull/122) · [Changes since the previous 0.4.1 packages](https://github.com/aphelion105/northlight/compare/58d64aa1db01f1238dacc4ae1c9f21950d2ec68e...v0.4.1)
 
-For an earlier build, [choose your edition](release%20notes/release-0.4.1.md#choose-your-download), close the game and run the installer. Keep your existing settings and world cache. On first launch, **Skip** keeps an existing custom configuration. A clean installation starts with the quality preset picker.
+* **Rain on the lens.** Drops spread on impact, join other beads and lose water as they slide. A moving drop shrinks while the wet trail narrows and fades. Small stationary beads stay round. Thin trails have smoother edges, and merging streams leave fewer seams.
+* **Snow and frost.** Snow on the lens uses the same clumps as falling snow. Fine grains soften at small sizes, and melting snow leaves visible water. Frost builds up around the edges.
+* **Storm lighting.** D3D9 and the Vulkan layer keep the measured cloud cover when a camera turn moves the sun out of view. D3D9 also corrects the fog contribution of foreground rain against dark terrain in HDR.
+* **Vulkan on Windows x64.** The layer restores effects on clients that enable extended dynamic state. The updated client manifest recognizes an additional build, and the log identifies the matching entry and reports which checks passed.
+
+The lens simulation and rain and snow shaders are shared across D3D9, D3D11, the Vulkan layer and source-linked Native Vulkan. In a one-second GPU test at full rain, the refracted width of an isolated drop went from 22 to 11 pixels on both x86 DXVK and x64 system D3D9. Other drops can replenish a stream during play.
+
+For the weather fixes, [download your edition](release%20notes/release-0.4.1.md#choose-your-download) again even if you installed an earlier December 21 build. Close WoW and keep your settings and world cache. Native Vulkan developers should rebuild with the updated kit.
 
 ### First launch and settings (2026-12-21)
 
