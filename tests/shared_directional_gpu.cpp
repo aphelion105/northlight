@@ -36,7 +36,7 @@ int main(int argc,char** argv){
     for(unsigned s=0;s<16;++s){for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})ok(d->SetSamplerState(s,state,D3DTEXF_POINT));ok(d->SetSamplerState(s,D3DSAMP_MIPFILTER,D3DTEXF_NONE));ok(d->SetSamplerState(s,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP));ok(d->SetSamplerState(s,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP));}
     IDirect3DQuery9* event=nullptr;ok(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));
     unsigned cases=0;double worst=0;
-    for(unsigned shape=0;shape<12;++shape)for(unsigned phase=0;phase<4;++phase){
+    for(unsigned shape=0;shape<15;++shape)for(unsigned phase=0;phase<4;++phase){
         const bool benchmark=phase==0&&(shape==0||shape==1||shape==2||shape==4||shape==7);
         const unsigned W=benchmark?1920:257,H=benchmark?1080:145,N=1024;
         const auto make=[](unsigned w,unsigned h,unsigned channels){return Image{w,h,channels==1?unsigned(D3DFMT_R32F):unsigned(D3DFMT_A32B32G32R32F),channels*4,std::vector<unsigned char>(size_t(w)*h*channels*4)};};
@@ -46,7 +46,11 @@ int main(int argc,char** argv){
         for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
             const unsigned shift=phase*7;
             float a=1,b=1,c=1;
-            if(shape==1)a=b=c=.52f;
+            // Magnify a diagonal at contact and at a wide penumbra, plus a
+            // single-texel caster and gap. World casters cannot mask these edges.
+            if(shape==12||shape==14)a=2*x+y<3*N/2?(shape==12?.598f:.57f):1.f;
+            else if(shape==13)a=(x==N/2-6||(x>=N/2&&x!=N/2+6))?.598f:1.f;
+            else if(shape==1)a=b=c=.52f;
             else if(shape>=2){
                 const float edge=(x+shift<N/2?.54f:.72f);
                 a=shape==2?1:shape==3?edge:(x+shift)%31<3?.54f:1;
@@ -73,6 +77,12 @@ int main(int argc,char** argv){
         c[68][0]=c[69][1]=1.f/12;c[70][2]=1.f/200;c[71][2]=.5f;c[71][3]=1;c[71][0]=float(phase)*.2f;
         c[72][0]=shape==10?0:1;c[72][1]=1.f/N;c[72][2]=12;
         c[10][0]=shape==11?.85f:float(phase)*.1f;
+        if(shape>=12){
+            // Eight receiver samples per texel with a quarter-texel camera pan.
+            c[0][0]=.5f/W;c[0][1]=.5f/H;c[33][0]=2*W;c[33][1]=2*H;
+            c[1][0]=20.f*N*8/(12*W);c[1][1]=20.f*N*8/(12*H);
+            c[71][0]=phase*.5f/N;
+        }
         ok(d->SetPixelShaderConstantF(0,c[0],96));
         ShadowTarget actorOut(d,W,H,D3DFMT_A8R8G8B8),actorPrecise(d,W,H,D3DFMT_A16B16G16R16F),worldOut(d,W,H,D3DFMT_A16B16G16R16F),result(d,W,H,D3DFMT_A16B16G16R16F);
         D3DVIEWPORT9 vp={0,0,W,H,0,1};ok(d->SetViewport(&vp));const Vertex quad[]={{-.5f,-.5f,0,1,0,0},{W-.5f,-.5f,0,1,1,0},{-.5f,H-.5f,0,1,0,1},{W-.5f,H-.5f,0,1,1,1}};
@@ -95,6 +105,50 @@ int main(int argc,char** argv){
         // The high-precision reference retains both original filter algorithms.
         // The production reference differs by at most its removed UNORM8 step.
         assert(maxError<=1./2048&&mean<.00002&&oldError<=1./255+1./2048);++cases;
+        // Check the FP16 result itself, independent of route equivalence.
+        if(shape==12||shape==14){
+            float step=0;
+            double width=0,sum=0,squared=0;
+            const double scale=1/(8*std::sqrt(1.25)); // perpendicular distance in texels
+            for(unsigned y=0;y<H;++y){
+                const auto visibility=[&](unsigned x){return half(pixels[2][4*(y*W+x)]);};
+                assert(visibility(0)==0&&visibility(W-1)==1);
+                for(unsigned x=1;x<W;++x){
+                    const float delta=visibility(x)-visibility(x-1);
+                    assert(delta>=-.001f); // no ringing
+                    step=std::max(step,delta);
+                }
+                const auto crossing=[&](float v){
+                    unsigned x=1;
+                    while(x<W&&visibility(x)<v)++x;
+                    assert(x<W);
+                    return (x-1)+(v-visibility(x-1))/(visibility(x)-visibility(x-1));
+                };
+                width+=(crossing(.9f)-crossing(.1f))*scale;
+                const double centre=(crossing(.5f)+.5*y)*scale;
+                sum+=centre;squared+=centre*centre;
+            }
+            width/=H;
+            const double rms=std::sqrt(std::max(0.,squared/H-(sum/H)*(sum/H)));
+            std::printf("ACTOR_EDGE shape=%u phase=%u width=%.6f rms=%.6f maxStep=%.7f\n",shape,phase,width,rms,step);std::fflush(stdout);
+            // The original contact tent measured 1.06 texels wide with
+            // .131 texels of contour error. Widening alone gives 2.14 texels.
+            if(shape==12)assert(width>.8&&width<1.01&&rms<.035&&step<.11f);
+            else assert(width>4.5&&width<4.7&&rms<.015&&step<.035f);
+        }
+        if(shape==13){
+            for(int side:{-1,1}){
+                float peak=0,area=0;
+                for(int offset=-24;offset<=24;++offset){
+                    const unsigned x=int(W/2)+side*48+offset;
+                    const float lit=half(pixels[2][4*((H/2)*W+x)]);
+                    const float coverage=side>0?lit:1-lit;
+                    peak=std::max(peak,coverage);
+                    area+=coverage/8;
+                }
+                assert(peak>.9f&&area>.9f&&area<1.1f);
+            }
+        }
         if(benchmark&&!imagesOnly){NorthlightGpuFrameTimer timer(d);constexpr unsigned iterations=256;
             for(unsigned block=0;block<16;++block){const bool unified=block%4==1||block%4==2;wait(event);ok(d->BeginScene());const bool timed=timer.begin(block);const auto started=std::chrono::steady_clock::now();
                 for(unsigned iteration=0;iteration<iterations;++iteration)render(unified,false);

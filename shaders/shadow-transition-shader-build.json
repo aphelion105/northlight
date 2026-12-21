@@ -12,7 +12,7 @@
     "world_effects_reference.hlsl": "40d40235bf202a83042a9f6431c72e24edaa81f1b54d10d5640b56424b0b4e37",
     "world_effects_temporal.hlsl": "9c4b79a99266bfbf591aeb4457a5c1f44361556b67b40bd709ee89d5b3dfe21a",
     "world_effects_local_lighting.hlsl": "1712b5f9c043768a81db27f5fcdc52b7131ac20abf86cce5fa21a8c92bbfcbe3",
-    "world_effects_actor_shadows.hlsl": "1a9bd9e6121683102373ac34d611a1d89cea9fa1e662a3c9ede3c3668f9cac85",
+    "world_effects_actor_shadows.hlsl": "204aa04731b99686f18ff5b522682aedef594b13e74cdd7b8f88aedef3f4e7d8",
     "world_effects_lighting.hlsl": "fa7edacdf37bf45e70a4470beb31c78bb75ad266fef8ff25eff511ffd942c8da",
     "world_effects_shadow_sampling.hlsl": "9f18f896ab25f4f86e612214149fb09046fcb7d64d778510af73bf109f538789",
     "world_effects_shadow_kernel.hlsl": "a100c10d285eb97d170c626021941f0fe923365e5d5d3bb0cf85f527a94033de",
