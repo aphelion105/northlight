@@ -1925,6 +1925,10 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     if(worldFog)requireDryFogCamera(next);
     float viewRows[2][4];const float (*drawn)[2][4];
     next.projectionLive=updateLiveProjection(dev,next.projection,viewRows,drawn);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Supply the test camera and sky before they gate opaque fog reads.
+    nlvk::applyGpuFixture(next);
+#endif
     // Prefer the opaque draws that wrote this pass's depth. The device-wide ring
     // can contain later draws bound with a different camera or descriptor set.
     OpaqueDrawCamera opaqueCamera;
@@ -1935,9 +1939,6 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
         ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection)
         :dev->drawCamera.use(next,drawn);
     updateLiveFog(dev,next.fog);
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    nlvk::applyGpuFixture(next);
-#endif
     next.serial=dev->frameState.serial+1;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // Test knob: from the fourth recording the camera sits this many yards along x, so the fog histories see a jump.

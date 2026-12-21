@@ -36,4 +36,25 @@ host=(root/'src/vklayer/effect_host.inl').read_text(encoding='utf-8')
 material=(root/'src/vklayer/lens_material.glsl').read_text(encoding='utf-8')
 assert 'ice+noise+snow' in host and 'data)+ice+noise,kSnowTexels,snow' in host
 assert '1024*576+128*128' in material and 'float snowSample' in material
-print('PASS lens weather, shelter, memory guard, pre-UI spell ordering, no-work and name-mask wiring')
+# All four hosts advance the shared drops and export the same signed phase
+# for a receding head. Vulkan uploads rows, D3D expands the same particles.
+vk=(root/'src/vklayer/lens_weather.inl').read_text(encoding='utf-8')
+native=(root/'scripts/integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+for code,advance,draw,option in (
+    (lens,'lensState.advance(time,intensity','lensState.vertices(','rivulets'),
+    (d11,'lens.advance(seconds,weather.intensity','lens.vertices(','channels'),
+    (vk,'lens.advance(now,intensity','lens.particles(','channels'),
+    (native,'lens.advance(now, intensity','lens.particles(','rivulets'),
+):
+    start=code.index(advance)
+    end=code.index(draw,start)
+    for call in (start,end):
+        assert option in code[call:code.index(';',call)], (advance,draw,option)
+native_lens=native.split('void DrawLens(',1)[1].split('pass.blend',1)[0]
+assert 'pass.textures[2] = { state.snowArt' in native_lens
+assert '#include "surface_effects.hlsl"' in (root/'src/d3d11/d3d11_weather.hlsl').read_text()
+for shader in ('shaders/surface_effects.hlsl','src/vklayer/lens_rain.frag'):
+    code=(root/shader).read_text(encoding='utf-8')
+    assert '#include "rain_lens.hlsli"' in code and '#include "snow_lens.hlsli"' in code
+    assert 'snowGlass(' in code
+print('PASS shared lens simulation and shaders, shelter, memory guard, pre-UI spell ordering and name masks')
