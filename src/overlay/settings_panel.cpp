@@ -533,6 +533,7 @@ struct SettingsPanel::State : Index::PanelUI {
     std::uint64_t commitSerial=0,appearancePresetSerial=0;
     bool appearancePresetDeleteModal=false,deletingAppearancePreset=false;
     bool applyingIntroduction=false,previewingIntroduction=false;
+    ImVec2 welcomeCenter{.5f,.5f};
     std::string introductionError;
     std::string appearancePresetToDelete,savedLook;
     std::string region="default",note;                 // region: the selected key in the shared picker
@@ -1131,8 +1132,14 @@ struct SettingsPanel::State : Index::PanelUI {
         const bool loading=!notice&&!preset;
         // Leave the player and the scene centre visible while comparing.
         // On compact viewports keep the whole scrollable picker on screen.
-        const bool lower=!notice&&!loading&&maximum.x>=42*em&&maximum.y>=40*em;
-        if(lower){
+        const bool lower=!loading&&maximum.x>=42*em&&maximum.y>=40*em;
+        if(notice){
+            // The shortcut panel is smaller. Match the picker's actual centre,
+            // including user drags, rather than centring it on the viewport.
+            const ImVec2 anchor{view->WorkPos.x+view->WorkSize.x*welcomeCenter.x,
+                                view->WorkPos.y+view->WorkSize.y*welcomeCenter.y};
+            ImGui::SetNextWindowPos(anchor,ImGuiCond_Appearing,{.5f,.5f});
+        }else if(lower){
             const auto anchor=ImVec2(view->GetWorkCenter().x,view->WorkPos.y+view->WorkSize.y*.88f);
             ImGui::SetNextWindowPos(anchor,ImGuiCond_Appearing,{.5f,1.f});
         }else ImGui::SetNextWindowPos(view->GetWorkCenter(),ImGuiCond_Appearing,{.5f,.5f});
@@ -1145,6 +1152,9 @@ struct SettingsPanel::State : Index::PanelUI {
             if(notice)introduction.shortcutNotice(hotkey.c_str(),false);
             else if(!preset)ImGui::TextDisabled("Loading settings...");
             else{
+                const auto pos=ImGui::GetWindowPos(),size=ImGui::GetWindowSize();
+                welcomeCenter={(pos.x+size.x*.5f-view->WorkPos.x)/std::max(1.f,view->WorkSize.x),
+                               (pos.y+size.y*.5f-view->WorkPos.y)/std::max(1.f,view->WorkSize.y)};
                 using Action=Index::IntroductionUI::Action;
                 const auto* sky=draft.quality("CelestialStyle");
                 const auto* effects=draft.quality("Effects");

@@ -109,6 +109,11 @@ int main(int argc,char** argv){
         for(auto mode:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION}){D3DMATRIX restored{};ok(real->GetTransform(mode,&restored));assert(!std::memcmp(&transform,&restored,sizeof transform));}
     };
     draw(0);draw(0);
+    const auto checkShortcutCenter=[](const ImGuiWindow* picker,const ImGuiWindow* notice){
+        assert(picker&&notice&&notice->Active);
+        assert(std::abs(picker->Pos.x+picker->Size.x*.5f-notice->Pos.x-notice->Size.x*.5f)<=1.f);
+        assert(std::abs(picker->Pos.y+picker->Size.y*.5f-notice->Pos.y-notice->Size.y*.5f)<=1.f);
+    };
     const auto capturePanel=[&](const char* name){
         ok(real->GetRenderTargetData(device.target,readback));D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
         std::ofstream image(std::filesystem::path(argv[2])/name,std::ios::binary);
@@ -166,6 +171,9 @@ int main(int argc,char** argv){
         select("Save and continue");
         for(unsigned n=0;n<200&&!NorthlightSettings::Introduction::seen(fresh);++n)Sleep(10);
         assert(!service->needsIntroduction()&&NorthlightSettings::Introduction::seen(fresh));
+        settleService();
+        checkShortcutCenter(welcome,ImGui::FindWindowByName("##NorthlightShortcut"));
+        capturePanel("welcome-fresh-shortcut.fgr");
         const auto ini=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
         assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","Preset")==
                (skipSetup?"Balanced":"Quality"));
@@ -261,6 +269,7 @@ int main(int argc,char** argv){
     draw(0);draw(0);
     auto* shortcut=ImGui::FindWindowByName("##NorthlightShortcut");
     assert(!introduction->Active&&shortcut&&shortcut->Active);
+    checkShortcutCenter(introduction,shortcut);
     capturePanel("shortcut.fgr");
     ImGui::ActivateItemByID(shortcut->GetID("OK"));draw(0);draw(0);draw(0);
     assert(!shortcut->Active);
