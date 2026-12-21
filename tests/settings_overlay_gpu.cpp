@@ -69,7 +69,8 @@ int main(int argc,char** argv){
     std::ofstream(std::string(argv[2])+"/water-core.dll").close();
     const auto root=std::filesystem::path(argv[2]);
     const auto qualityPath=root/"northlight-quality.ini";
-    {std::ofstream quality(qualityPath);quality<<"[Quality]\nPreset=Balanced\nFrameDrawGates=1\nGIStrength=120\n";}
+    constexpr bool skipSetup=sizeof(void*)==8;
+    {std::ofstream quality(qualityPath);quality<<"[Quality]\nPreset="<<(skipSetup?"Quality":"Balanced")<<"\nFrameDrawGates=1\nGIStrength=120\n";}
     const auto path=root/"appearance-presets"/"GPU look.ini";
     std::filesystem::copy_file(path.parent_path()/"Vibrant.ini",path);
     auto service=std::make_shared<NorthlightSettings::Service>(argv[2],true,[](NorthlightSettings::Field& field){
@@ -123,8 +124,43 @@ int main(int argc,char** argv){
     assert(introduction->Active&&!NorthlightSettings::Introduction::seen(root));
     assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
     settleService();
+    assert(introduction->Pos.y>H*.5f&&introduction->Pos.y+introduction->Size.y<=H);
+    assert(introduction->Pos.x>=0&&introduction->Pos.x+introduction->Size.x<=W);
+    const auto initialPosition=introduction->Pos;
     capturePanel("welcome.fgr");
-    ImGui::ActivateItemByID(introduction->GetID("Quality"));draw(0);draw(0);
+    using Preset=NorthlightQuality::Preset;
+    const auto initialPreset=skipSetup?Preset::Quality:Preset::Balanced;
+    const auto checkPreview=[&](Preset expected){
+        settleService();
+        const auto update=service->after("");
+        assert(update&&update->runtime->quality.preset==expected);
+        assert(std::abs(introduction->Pos.x-initialPosition.x)<1.f&&std::abs(introduction->Pos.y-initialPosition.y)<1.f);
+        assert(update->preview==(expected!=initialPreset));
+        assert(update->runtime->quality.giStrength==120);
+        assert(update->runtime->quality.giRays==NorthlightQuality::preset(initialPreset).giRays);
+        assert(update->runtime->quality.giBounces==NorthlightQuality::preset(expected).giBounces);
+        assert(service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(root));
+        assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
+    };
+    const auto clickWelcome=[&](const char* label){
+        assert(introduction->Active);
+        ImGui::ActivateItemByID(introduction->GetID(label));draw(0);draw(0);
+    };
+    clickWelcome("Performance");checkPreview(Preset::Performance);
+    capturePanel("welcome-performance.fgr");
+    toggle();assert(overlay->visible());draw(0);toggle();draw(0);draw(0);
+    checkPreview(initialPreset);
+    clickWelcome("Performance");checkPreview(Preset::Performance);
+    clickWelcome("Balanced");checkPreview(Preset::Balanced);
+    clickWelcome("Quality");checkPreview(Preset::Quality);
+    capturePanel("welcome-quality.fgr");
+    if(skipSetup){
+        clickWelcome("Performance");checkPreview(Preset::Performance);
+        clickWelcome("Skip");
+    }else{
+        // Intentionally do not wait for the worker between these selections.
+        clickWelcome("Performance");clickWelcome("Quality");clickWelcome("Continue");
+    }
     for(unsigned n=0;n<500&&(!NorthlightSettings::Introduction::seen(root)||service->status().state==NorthlightSettings::Status::State::Busy);++n){Sleep(10);draw(0);}
     draw(0);draw(0);
     if(service->needsIntroduction()||!NorthlightSettings::Introduction::seen(root)){
@@ -132,6 +168,10 @@ int main(int argc,char** argv){
         std::fprintf(stderr,"Welcome failed: state=%d status=%s\n",int(service->status().state),service->status().message.c_str());
     }
     assert(!service->needsIntroduction()&&NorthlightSettings::Introduction::seen(root));
+    settleService();
+    const auto finalUpdate=service->after("");
+    assert(finalUpdate&&!finalUpdate->preview&&finalUpdate->runtime->quality.preset==Preset::Quality);
+    if(skipSetup)assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
     const NorthlightSettings::Document initialized(NorthlightSettings::readImage(qualityPath).raw);
     assert(NorthlightSettings::explicitValue(initialized,"Quality","Preset")=="Quality");
     assert(NorthlightSettings::explicitValue(initialized,"Quality","GIStrength")=="120");
@@ -147,7 +187,7 @@ int main(int argc,char** argv){
     draw(0);draw(0);
     assert(!introduction->Active&&!shortcut->Active);
     auto* parent=ImGui::FindWindowByName("Northlight settings###NorthlightSettings");assert(parent&&parent->Active);
-    std::puts("WELCOME_GPU_PASS reopen=1 singleClick=1 saved=1 overridesKept=1 shortcut=1");
+    std::printf("WELCOME_GPU_PASS reopen=1 preview=3 rollback=1 action=%s overridesKept=1 shortcut=1\n",skipSetup?"skip":"continue");
     ImGuiWindow* nav=nullptr;
     for(auto* child:parent->DC.ChildWindows)if(child->ChildId==parent->GetID("nav"))nav=child;
     assert(nav);

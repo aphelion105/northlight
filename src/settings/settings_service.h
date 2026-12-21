@@ -263,6 +263,9 @@ public:
     bool clearPreview(){std::lock_guard<std::mutex> lock(mutex);previewJob=Preview{true,{}};wake.notify_one();return true;}
     bool commit(const std::string& baseRevision,std::vector<Change> changes,bool introduction=false){
         if(changes.size()>1024)return false;std::lock_guard<std::mutex> lock(mutex);if(commitJob||presetSaveJob||presetDeleteJob||committing||profileJob)return false;
+        // Commits run before queued previews. A rapid Continue must not replay
+        // a superseded preview after the saved preset reaches the renderer.
+        if(introduction)previewJob.reset();
         commitJob=Commit{baseRevision,std::move(changes),introduction};wake.notify_one();return true;
     }
     // The current look, with the draft, as a named file. `replace` allows writing over one of the player's own looks.

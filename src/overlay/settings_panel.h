@@ -9,6 +9,7 @@
 namespace NorthlightSettings { class Service; }
 namespace NorthlightPerformance { struct Adapter; }
 struct IDirect3DDevice9;
+struct ImFont;
 
 namespace NorthlightOverlay {
 class SettingsPanel {
@@ -23,6 +24,8 @@ public:
     SettingsPanel& operator=(const SettingsPanel&)=delete;
     // The window was shown: fetch a fresh snapshot.
     void opened();
+    bool needsWelcomeFont()const;
+    void welcomeFont(ImFont* font);
     // scale: the overlay's UI scale (1 at 1080p). Returns false when the user closed the window. Polls the service itself.
     bool draw(float scale);
     void performanceDevice(IDirect3DDevice9* device);

@@ -473,6 +473,7 @@ class Impl final : public Overlay {
     void rescale(float next){
         ImGuiIO& io=ImGui::GetIO();
         invalidateGraphics();                    // rebuilt by the next NewFrame
+        if(panel)panel->welcomeFont(nullptr);
         io.Fonts->Clear();
         static const ImWchar ranges[]={0x0020,0x00FF,0x0400,0x045F,0};
         const float pixels=std::round(16.f*next);
@@ -488,6 +489,16 @@ class Impl final : public Overlay {
                     font="ImGui default";ImFontConfig config;config.SizePixels=13.f*std::max(1.f,std::round(next));io.Fonts->AddFontDefault(&config);
                 }
             }
+        }
+        // Bake the heading at display size only while setup is unfinished.
+        // Reuse the normal ImGui texture on every graphics API.
+        if(panel&&panel->needsWelcomeFont()){
+            static const ImWchar titleRanges[]={0x0020,0x007e,0};
+            ImFontConfig title;title.OversampleH=2;title.OversampleV=1;
+            std::snprintf(title.Name,sizeof title.Name,"Northlight welcome");
+            panel->welcomeFont(io.Fonts->AddFontFromMemoryCompressedTTF(
+                NorthlightOverlayFont::RobotoMediumCompressed,int(NorthlightOverlayFont::RobotoMediumCompressedSize),
+                std::round(24.f*next),&title,titleRanges));
         }
         baseStyle(next);
         if(scale!=next)logf("OVERLAY scale=%.2f font=%s pixels=%.0f",next,font,pixels);

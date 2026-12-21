@@ -331,19 +331,22 @@ struct Groups {
     }
 };
 
-// All hosts share the two first-open views. A preset click is the only
-// action that can change graphics settings. The shortcut is shown afterwards.
+// All hosts share selection and navigation. The renderer previews changes
+// in memory until the player accepts the selection or leaves setup.
 struct IntroductionUI {
-    enum class Action { None, Apply, Skip };
+    enum class Action { None, Preview, Continue, Skip };
     struct Preset { const char* key; const char* text; };
     static constexpr Preset choices[]={
-        {"Performance","Lower the cost of effects in busy scenes."},
-        {"Balanced","Balance detail and frame rate."},
-        {"Quality","Use the highest preset for effect detail."}
+        {"Performance","Smoother play with\nsimpler shadows and fog."},
+        {"Balanced","Detailed shadows and fog\nwith simpler surfaces."},
+        {"Quality","Shadows farther away\nand richer surface detail."}
     };
-    const char* preset=nullptr;
+    const char* preset=nullptr; // points into choices, never into a host snapshot
     bool showShortcut=false;
+    bool restartAfterSave=false;
+    ImFont* headingFont=nullptr; // optional, owned by the host font atlas
 
+    bool changed(const char* saved)const{return preset&&std::strcmp(preset,saved)!=0;}
     static void center(float width){
         const float gap=ImGui::GetContentRegionAvail().x-width;
         if(gap>0)ImGui::SetCursorPosX(ImGui::GetCursorPosX()+gap*.5f);
@@ -355,56 +358,145 @@ struct IntroductionUI {
         ImGui::PopStyleColor();
     }
     static void gap(float em){ImGui::Dummy({0,ImGui::GetFontSize()*em});}
-    Action choose(bool busy,const char* error){
+    Action choose(const char* saved,bool busy,const char* error){
         const float em=ImGui::GetFontSize();
         const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
         const float spacing=ImGui::GetStyle().ItemSpacing.x;
-        const bool stacked=width<em*24;
+        float labelWidth=0;
+        for(const auto& item:choices)
+            labelWidth=std::max(labelWidth,ImGui::CalcTextSize(item.text).x);
+        const bool stacked=width<3*(labelWidth+1.6f*em)+2*spacing;
         const float buttonWidth=stacked?width:std::floor((width-2*spacing)/3);
-        gap(.5f);
-        const char* heading="Welcome to Northlight";
-        const float size=ImGui::CalcTextSize(heading).x;
-        const float scale=std::min(1.35f,width/size);
-        center(size*scale);
-        const auto start=ImGui::GetCursorScreenPos();
-        ImGui::Dummy({size*scale,em*scale});
-        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),em*scale,start,ImGui::GetColorU32(Text),heading);
-        gap(.75f);
+        gap(.16f);
+        if(headingFont)ImGui::PushFont(headingFont);
+        centeredText("Welcome to Northlight",Text);
+        if(headingFont)ImGui::PopFont();
+        centeredText("Select a preset to preview it in the scene.",Muted);
+        gap(.48f);
         Action action=Action::None;
+        const float wrap=std::max(1.f,buttonWidth-1.6f*em);
+        float descriptionHeight=0;
+        for(const auto& item:choices)
+            descriptionHeight=std::max(descriptionHeight,ImGui::CalcTextSize(item.text,nullptr,false,wrap).y);
+        const float height=descriptionHeight+(stacked?2.6f:3.7f)*em;
+        const char* highlight=preset?preset:saved;
         ImGui::BeginDisabled(busy);
-        ImGui::PushStyleColor(ImGuiCol_Button,Selected);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.19f,.36f,.42f,1));
         for(unsigned i=0;i<3;++i){
+            const auto& item=choices[i];
+            const bool selected=!std::strcmp(highlight,item.key);
             if(i&&!stacked)ImGui::SameLine();
-            if(ImGui::Button(choices[i].key,{buttonWidth,(stacked?3.0f:4.7f)*em})){
-                preset=choices[i].key;
-                action=Action::Apply;
+            ImGui::PushStyleColor(ImGuiCol_Button,selected?Selected:Tray);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.19f,.36f,.42f,1));
+            const float top=(height-descriptionHeight-1.5f*em)*.5f;
+            ImGui::PushStyleColor(ImGuiCol_Text,selected?Ice:Text);
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign,{.5f,std::max(0.f,top-ImGui::GetStyle().FramePadding.y)/
+                std::max(1.f,height-em-2*ImGui::GetStyle().FramePadding.y)});
+            const bool clicked=ImGui::Button(item.key,{buttonWidth,height});
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(3);
+            if(clicked&&!selected){
+                preset=item.key;
+                action=Action::Preview;
+            }
+            const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+            auto* draw=ImGui::GetWindowDrawList();
+            const auto accent=ImGui::GetColorU32(Ice);
+            if(selected)draw->AddRect(a,b,accent,ImGui::GetStyle().FrameRounding,0,1.5f);
+            // The ring makes the three alternatives read as a single choice.
+            if(buttonWidth>ImGui::CalcTextSize(item.key).x+3.8f*em){
+                const ImVec2 mark{a.x+1.06f*em,a.y+top+.5f*em};
+                draw->AddCircle(mark,.41f*em,selected?accent:ImGui::GetColorU32(Muted),20,1.35f);
+                if(selected)draw->AddCircleFilled(mark,.22f*em,accent,16);
+            }
+            float y=a.y+top+1.5f*em;
+            for(const char* line=item.text;line;){
+                const char* end=std::strchr(line,'\n');
+                const auto size=ImGui::CalcTextSize(line,end,false,wrap);
+                draw->AddText(ImGui::GetFont(),em,{a.x+(buttonWidth-size.x)*.5f,y},
+                              ImGui::GetColorU32(selected?Text:Muted),line,end,wrap);
+                y+=size.y;
+                line=end?end+1:nullptr;
             }
         }
-        ImGui::PopStyleColor(2);
-        gap(.25f);
+        ImGui::EndDisabled();
+        gap(.28f);
         if(error&&*error)centeredText(error,Amber);
-        const float skipWidth=std::min(width,em*6);
-        center(skipWidth);
+        else{
+            char summary[112];
+            if(busy)std::snprintf(summary,sizeof summary,"Saving %s...",highlight);
+            else if(std::strcmp(saved,highlight)!=0)
+                std::snprintf(summary,sizeof summary,"Continue saves %s. Skip restores %s.",highlight,saved);
+            else std::snprintf(summary,sizeof summary,"Your current preset is %s.",saved);
+            centeredText(summary,std::strcmp(saved,highlight)?Text:Muted);
+        }
+        gap(.1f);
+        const float button=std::max(1.f,std::min(8.f*em,(width-spacing)*.5f));
+        center(button*2+spacing);
+        ImGui::BeginDisabled(busy);
+        ImGui::PushStyleColor(ImGuiCol_Button,Ice);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Text);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,Muted);
+        ImGui::PushStyleColor(ImGuiCol_Text,Ink);
+        if(ImGui::Button(busy?"Saving...":"Continue",{button,em*2.15f}))action=Action::Continue;
+        ImGui::PopStyleColor(4);
+        ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));
         ImGui::PushStyleColor(ImGuiCol_Text,Muted);
-        if(ImGui::Button(busy?"Saving...":"Skip",{skipWidth,em*1.9f}))action=Action::Skip;
+        if(ImGui::Button("Skip",{button,em*2.15f}))action=Action::Skip;
         ImGui::PopStyleColor(2);
+        hint("Keep your original settings.");
         ImGui::EndDisabled();
         return action;
     }
-    void shortcutNotice(const char* key,bool reshade){
-        gap(.4f);
-        centeredText(reshade?"Open the ReShade overlay at any time and select Northlight.":
-                              "You can open settings at any time with",Text);
-        if(key&&*key){
-            gap(.15f);
-            centeredText(key,Ice);
+    static void shortcutKeys(const char* key){
+        if(!key||!*key)return;
+        // Parse the host's actual binding. Do not assume a particular function
+        // key, modifier order or keyboard layout.
+        struct Key {const char* start;const char* end;float width;};
+        Key keys[4]{};
+        unsigned count=0;
+        const float em=ImGui::GetFontSize();
+        const float join=ImGui::CalcTextSize("+").x+em;
+        float width=0;
+        for(const char* p=key;p;){
+            const auto* stop=std::strchr(p,'+');
+            if(count==std::size(keys)||p==stop||!*p){centeredText(key,Ice);return;}
+            const float size=ImGui::CalcTextSize(p,stop).x+1.5f*em;
+            width+=size+(count?join:0);
+            keys[count++]={p,stop,size};
+            p=stop?stop+1:nullptr;
         }
-        gap(.55f);
-        const float width=std::min(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*6);
+        if(width>ImGui::GetContentRegionAvail().x){centeredText(key,Ice);return;}
         center(width);
-        if(ImGui::Button("OK",{width,0}))showShortcut=false;
+        auto pos=ImGui::GetCursorScreenPos();
+        ImGui::Dummy({width,2.1f*em});
+        auto* draw=ImGui::GetWindowDrawList();
+        const float baseline=pos.y+.55f*em;
+        for(unsigned i=0;i<count;++i){
+            if(i){
+                draw->AddText({pos.x+.5f*em,baseline},ImGui::GetColorU32(Muted),"+");
+                pos.x+=join;
+            }
+            const auto& part=keys[i];
+            const ImVec2 end{pos.x+part.width,pos.y+2.1f*em};
+            draw->AddRectFilled(pos,end,ImGui::GetColorU32(Selected),em*.33f);
+            draw->AddText({pos.x+.75f*em,baseline},ImGui::GetColorU32(Ice),part.start,part.end);
+            pos.x=end.x;
+        }
+    }
+    void shortcutNotice(const char* key,bool reshade){
+        gap(.25f);
+        centeredText(reshade?"Open ReShade and select Northlight.":"You can open settings at any time with",Text);
+        gap(.2f);
+        shortcutKeys(key);
+        if(restartAfterSave){
+            gap(.15f);
+            centeredText("Restart the game to apply all saved settings.",Amber);
+        }
+        gap(.45f);
+        const float width=std::max(1.f,std::min(ImGui::GetContentRegionAvail().x,ImGui::GetFontSize()*6));
+        center(width);
+        if(ImGui::Button("OK",{width,ImGui::GetFontSize()*1.95f}))showShortcut=false;
     }
 };
 

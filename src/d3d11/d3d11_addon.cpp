@@ -287,7 +287,7 @@ bool createChain(api::device_api api,api::swapchain_desc &desc,void *handle) {
     desc.color_space=api::color_space::scrgb;
     return true;
 }
-void onSwapchain(api::swapchain *chain,bool) {
+void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     auto *s=chain->get_device()->get_private_data<Device>();
     wchar_t name[64]{};
     GetClassNameW(static_cast<HWND>(chain->get_hwnd()),name,64);
@@ -313,7 +313,7 @@ void onSwapchain(api::swapchain *chain,bool) {
     auto length=GetModuleFileNameW(nullptr,exe,32768);
     if (!length || length==32768) return;
     auto root=std::filesystem::path(exe).parent_path();
-    if (GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,(root/L"northlight-renderer.ini").c_str()))
+    if (!panel && GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,(root/L"northlight-renderer.ini").c_str()))
         s->overlay=std::make_unique<SettingsOverlay>(root);
     if (desc.texture.format==api::format::r16g16b16a16_float) {
         auto hdr=std::make_unique<Hdr>(); hdr->load(root); advancedOutput(static_cast<HWND>(chain->get_hwnd()),hdr->peak);
@@ -330,11 +330,16 @@ void onSwapchain(api::swapchain *chain,bool) {
         } else log::message(log::level::error,"Northlight D3D11 HDR shader initialization failed");
     }
     const auto ini=root/L"northlight-quality.ini";
-    std::istringstream qualityFile;
-    try { qualityFile.str(NorthlightSettings::Document(NorthlightSettings::readImage(ini).raw).text()); }
-    catch (const std::exception &e) { log::message(log::level::warning,e.what()); }
-    std::vector<std::string> settingIssues;
-    const auto appearanceQuality=NorthlightQuality::load(&qualityFile,nullptr,settingIssues);
+    NorthlightQuality::Settings appearanceQuality;
+    if (panel && panel->previewQuality) {
+        appearanceQuality=*panel->previewQuality;
+    } else {
+        std::istringstream qualityFile;
+        try { qualityFile.str(NorthlightSettings::Document(NorthlightSettings::readImage(ini).raw).text()); }
+        catch (const std::exception &e) { log::message(log::level::warning,e.what()); }
+        std::vector<std::string> settingIssues;
+        appearanceQuality=NorthlightQuality::load(&qualityFile,nullptr,settingIssues);
+    }
     s->nightBrightness=appearanceQuality.nightBrightness;
     s->equipmentLights=appearanceQuality.equipmentLights!=0;
     auto setting=[&](const wchar_t *key,int fallback){
@@ -526,6 +531,9 @@ void onSwapchain(api::swapchain *chain,bool) {
     log::message(s->ready ? log::level::info : log::level::error,
                  s->ready ? "Northlight D3D11 device ready" : "Northlight D3D11 pass initialization failed");
     if (s->ready && !s->enabled) log::message(log::level::info,"Northlight D3D11 Effects=0");
+}
+void onSwapchain(api::swapchain *chain,bool) {
+    loadSwapchain(chain,nullptr);
 }
 void endSwapchain(api::swapchain *chain,bool) {
     auto *s=chain->get_device()->get_private_data<Device>();
@@ -2604,11 +2612,12 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         s->receiverNormals.frame();
         s->contact.targets.fogHistory.endFrame();
         s->frame={};
+        if (s->overlay) s->overlay->endFrame();
         if (s->overlay && s->overlay->reload) {
             auto panel=std::move(s->overlay);
             panel->reload=false;
             endSwapchain(chain,false);
-            onSwapchain(chain,false);
+            loadSwapchain(chain,panel.get());
             s->overlay=std::move(panel);
         }
     }

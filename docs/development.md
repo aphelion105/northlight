@@ -283,11 +283,16 @@ unsupported fields first. **Advanced** applies to the whole session, including s
 pins and navigation history. It adds **Performance** and **Diagnostics** when supported.
 To capture an effect, select the target in **Diagnostics** and press **Capture**.
 
-The first time a player opens settings, the shared welcome screen offers
-Performance, Balanced or Quality. Clicking a preset saves that choice and preserves
-custom overrides. **Skip** keeps the existing files. Both paths show the current
-menu shortcut in a separate view. Closing the window before selecting a preset
-or skipping leaves setup unfinished.
+On first open, the panel highlights the saved preset. Select Performance, Balanced or
+Quality to preview it. Selecting another preset replaces the preview. **Continue**
+saves only the chosen preset, preserving manual overrides. **Skip** restores the
+original settings. Both actions show the current menu shortcut. Closing the menu
+before choosing either action restores the original settings and leaves setup unfinished.
+
+D3D9 and Vulkan use the settings service to preview changes at a frame boundary.
+Some lighting settings, including GI distance and rays per probe, require a restart
+to match the saved preset. ReShade uses the D3D11 resource reload path with an
+in-memory quality profile. Leaving the Northlight tab cancels its preview.
 
 All hosts use the same installation-local acknowledgement file,
 `northlight-introduction.done`. Remove it with the client closed to replay setup.

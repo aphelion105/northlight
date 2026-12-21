@@ -37,7 +37,25 @@ static bool checkReShadeIndex(const char* root){
     if(nl11::SettingsOverlay::overlayShortcut(custom,sizeof(custom))!="Ctrl+Alt+F8")return false;
     frame(350);
     const auto before=panel.saved;
+    using Preset=NorthlightQuality::Preset;
+    const auto choose=[&](const char* key,Preset expected){
+        ImGui::ActivateItemByID(welcome->GetID(key));frame(350);frame(350);
+        panel.endFrame();
+        if(!panel.showIntroduction||panel.introduction.showShortcut||panel.store.read()!=before||
+            panel.quality.preset!=Preset::Quality||!panel.reload)return false;
+        panel.reload=false;
+        if(expected==Preset::Quality)return !panel.previewQuality;
+        return panel.previewQuality&&panel.previewQuality->preset==expected;
+    };
+    if(!choose("Performance",Preset::Performance)||!choose("Balanced",Preset::Balanced)||
+       !choose("Quality",Preset::Quality)||!choose("Performance",Preset::Performance))return false;
+    panel.endFrame(); // ReShade closed the tab without a click.
+    if(panel.previewQuality||!panel.reload||panel.introduction.preset||!panel.showIntroduction)return false;
+    panel.reload=false;
+    if(!choose("Balanced",Preset::Balanced))return false;
     ImGui::ActivateItemByID(welcome->GetID("Skip"));frame(780);frame(780);
+    if(panel.previewQuality||!panel.reload||panel.store.read()!=before)return false;
+    panel.reload=false;
     if(panel.showIntroduction||panel.saved!=before||!NorthlightSettings::Introduction::seen(root))return false;
     if(nl11::SettingsOverlay(root).showIntroduction||!panel.introduction.showShortcut)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(780);frame(780);frame(780);
@@ -48,8 +66,9 @@ static bool checkReShadeIndex(const char* root){
     if(!setupLinkPage)return false;
     ImGui::ActivateItemByID(setupLinkPage->GetID("Quality preset: Quality..."));frame(780);frame(350);frame(350);
     if(!panel.showIntroduction)return false;
-    ImGui::ActivateItemByID(welcome->GetID("Balanced"));frame(350);frame(350);
-    if(panel.showIntroduction||!panel.introduction.showShortcut||!panel.reload||
+    if(!choose("Balanced",Preset::Balanced))return false;
+    ImGui::ActivateItemByID(welcome->GetID("Continue"));frame(350);frame(350);
+    if(panel.showIntroduction||!panel.introduction.showShortcut||panel.previewQuality||
         panel.quality.preset!=NorthlightQuality::Preset::Balanced)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;

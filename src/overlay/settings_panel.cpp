@@ -532,7 +532,7 @@ struct SettingsPanel::State : Index::PanelUI {
     bool wantSnapshot=false,wantPreview=false,wantClear=false,previewing=false,saving=false,awaitingSnapshot=false;
     std::uint64_t commitSerial=0,appearancePresetSerial=0;
     bool appearancePresetDeleteModal=false,deletingAppearancePreset=false;
-    bool applyingIntroduction=false;
+    bool applyingIntroduction=false,previewingIntroduction=false;
     std::string introductionError;
     std::string appearancePresetToDelete,savedLook;
     std::string region="default",note;                 // region: the selected key in the shared picker
@@ -607,8 +607,12 @@ struct SettingsPanel::State : Index::PanelUI {
             saving=false;
             if(applyingIntroduction){
                 applyingIntroduction=false;
-                if(!service->needsIntroduction())introduction.showShortcut=true;
-                else{
+                if(!service->needsIntroduction()){
+                    previewingIntroduction=false;
+                    introduction.restartAfterSave=status.restartRequired;
+                    introduction.showShortcut=true;
+                }else{
+                    cancelIntroductionPreview();
                     introductionError=status.state==NorthlightSettings::Status::State::Error?status.message:
                         "Could not apply the preset. Please try again.";
                     wantSnapshot=true;
@@ -1109,6 +1113,12 @@ struct SettingsPanel::State : Index::PanelUI {
         ImGui::TableSetColumnIndex(1);
         ImGui::SetNextItemWidth(-FLT_MIN);
     }
+    void cancelIntroductionPreview(){
+        if(applyingIntroduction)return;
+        if(previewingIntroduction&&service)service->clearPreview();
+        previewingIntroduction=false;
+        introduction.preset=nullptr;
+    }
     bool welcome(const ImGuiViewport* view,ImVec2 maximum){
         if(!service||(!introduction.showShortcut&&!applyingIntroduction&&!service->needsIntroduction()))return false;
         const auto* preset=snapshot?draft.quality("Preset"):nullptr;
@@ -1118,22 +1128,34 @@ struct SettingsPanel::State : Index::PanelUI {
         }
         const float em=ImGui::GetFontSize();
         const bool notice=introduction.showShortcut;
-        ImGui::SetNextWindowPos(view->GetWorkCenter(),ImGuiCond_Always,{.5f,.5f});
-        ImGui::SetNextWindowSize({std::min(maximum.x,em*(notice?25.f:38.f)),0});
+        const bool loading=!notice&&!preset;
+        // Leave the player and the scene centre visible while comparing.
+        // On compact viewports keep the whole scrollable picker on screen.
+        const bool lower=!notice&&!loading&&maximum.x>=42*em&&maximum.y>=40*em;
+        if(lower){
+            const auto anchor=ImVec2(view->GetWorkCenter().x,view->WorkPos.y+view->WorkSize.y*.88f);
+            ImGui::SetNextWindowPos(anchor,ImGuiCond_Appearing,{.5f,1.f});
+        }else ImGui::SetNextWindowPos(view->GetWorkCenter(),ImGuiCond_Appearing,{.5f,.5f});
+        ImGui::SetNextWindowSize({std::min(maximum.x,em*(notice?26.f:loading?16.f:43.f)),0});
         ImGui::SetNextWindowSizeConstraints({0,0},maximum);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{em*1.3f,em});
-        if(ImGui::Begin(notice?"##NorthlightShortcut":"##NorthlightWelcome",nullptr,
+        if(ImGui::Begin(notice?"##NorthlightShortcut":loading?"##NorthlightSetupLoading":"##NorthlightWelcome",nullptr,
             ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_AlwaysAutoResize|
-            ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoMove)){
+            ImGuiWindowFlags_NoSavedSettings)){
             if(notice)introduction.shortcutNotice(hotkey.c_str(),false);
             else if(!preset)ImGui::TextDisabled("Loading settings...");
             else{
                 using Action=Index::IntroductionUI::Action;
-                const auto action=introduction.choose(applyingIntroduction,introductionError.c_str());
-                if(action==Action::Skip||(action==Action::Apply&&preset->saved==introduction.preset)){
+                const auto action=introduction.choose(preset->saved.c_str(),applyingIntroduction,introductionError.c_str());
+                if(action==Action::Preview){
+                    introductionError.clear();
+                    if(!introduction.changed(preset->saved.c_str()))cancelIntroductionPreview();
+                    else previewingIntroduction=service->preview({{preset->id(),introduction.preset}});
+                }else if(action==Action::Skip||(action==Action::Continue&&!introduction.changed(preset->saved.c_str()))){
+                    cancelIntroductionPreview();
                     service->finishIntroduction();
                     introduction.showShortcut=true;
-                }else if(action==Action::Apply){
+                }else if(action==Action::Continue){
                     if(!service->commit(snapshot->revision,{{preset->id(),introduction.preset}},true))
                         introductionError="Settings are busy. Please try again.";
                     else{
@@ -2374,10 +2396,12 @@ struct SettingsPanel::State : Index::PanelUI {
 };
 
 SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan,const char* unavailableReason,void (*diagnostics)(float scale)):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;if(unavailableReason)s->hostUnavailableReason=unavailableReason;s->hostDiagnostics=diagnostics;}
-SettingsPanel::~SettingsPanel()=default;
-void SettingsPanel::opened(){s->wantSnapshot=true;}
-void SettingsPanel::poll(){s->compareSaved(false);if(s->comparing){s->comparing=false;s->wantPreview=true;}s->poll();}
-bool SettingsPanel::pending()const{return s->service&&(s->wantSnapshot||s->wantPreview||s->wantClear||s->saving||s->awaitingSnapshot||s->deletingAppearancePreset);}
+SettingsPanel::~SettingsPanel(){s->cancelIntroductionPreview();}
+void SettingsPanel::opened(){s->cancelIntroductionPreview();s->wantSnapshot=true;}
+bool SettingsPanel::needsWelcomeFont()const{return s->service&&s->service->needsIntroduction();}
+void SettingsPanel::welcomeFont(ImFont* font){s->introduction.headingFont=font;}
+void SettingsPanel::poll(){s->cancelIntroductionPreview();s->compareSaved(false);if(s->comparing){s->comparing=false;s->wantPreview=true;}s->poll();}
+bool SettingsPanel::pending()const{return s->service&&(s->wantSnapshot||s->wantPreview||s->wantClear||s->saving||s->awaitingSnapshot||s->deletingAppearancePreset||s->previewingIntroduction);}
 bool SettingsPanel::unsaved()const{return !s->draft.empty();}
 void SettingsPanel::performanceDevice(IDirect3DDevice9* device){
     NorthlightPerformance::Adapter info;info.owner=reinterpret_cast<uintptr_t>(device);D3DDEVICE_CREATION_PARAMETERS cp{};

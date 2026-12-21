@@ -6,6 +6,7 @@
 #include "../overlay/settings_index_ui.h"
 #include "../overlay/settings_index_catalog.h"
 #include <sstream>
+#include <optional>
 
 namespace nl11 {
 namespace Index=NorthlightIndex;
@@ -37,6 +38,8 @@ struct SettingsOverlay : Index::PanelUI {
     std::filesystem::path directory;
     NorthlightSettings::Store store;
     bool showIntroduction=true;
+    bool welcomeDrawn=false;
+    std::optional<NorthlightQuality::Settings> previewQuality;
     std::string shortcut="Home";
     bool shortcutLoaded=false;
     // ReShade exposes the binding as four NUL-separated numeric strings.
@@ -294,19 +297,44 @@ struct SettingsOverlay : Index::PanelUI {
             if(i==selected&&(searchDown||searchUp))ImGui::SetScrollHereY(.5f);
         }
     }
+    void cancelWelcomePreview(){
+        if(previewQuality){previewQuality.reset();reload=true;}
+        introduction.preset=nullptr;
+    }
+    void endFrame(){
+        // ReShade stops calling draw when the tab is hidden. Restore the
+        // saved configuration at the same boundary used for normal changes.
+        if(!welcomeDrawn&&previewQuality)cancelWelcomePreview();
+        welcomeDrawn=false;
+    }
     void welcome(){
+        welcomeDrawn=true;
         using Action=Index::IntroductionUI::Action;
         const auto current=NorthlightQuality::name(quality.preset);
-        const auto action=introduction.choose(false,status.c_str());
+        const auto action=introduction.choose(current,false,status.c_str());
         if(action==Action::None)return;
-        if(action==Action::Apply&&std::strcmp(current,introduction.preset)!=0){
-            auto after=saved;
+        status.clear();
+        if(action==Action::Skip||!introduction.changed(current)){
+            cancelWelcomePreview();
+            if(action==Action::Preview)return;
+        }else{
             NorthlightSettings::Document qualityFile(saved[0].raw);
             const std::string preset=introduction.preset;
             qualityFile.set("Quality","Preset",&preset);
+            if(action==Action::Preview){
+                std::istringstream input(qualityFile.text());
+                std::vector<std::string> warnings;
+                previewQuality=NorthlightQuality::load(&input,nullptr,warnings);
+                reload=true;
+                return;
+            }
+            auto after=saved;
             after[0]={true,qualityFile.bytes()};
             store.commit(saved,after);
-            reload=true;read();
+            // The preview already uses the selected settings. A pending
+            // reload, if any, can now consume the saved file directly.
+            previewQuality.reset();
+            read();
         }
         showIntroduction=false;introduction.showShortcut=true;
         status=NorthlightSettings::Introduction::remember(directory)?"":"Could not remember setup. It may appear next time.";
@@ -359,7 +387,10 @@ struct SettingsOverlay : Index::PanelUI {
             const bool apply=Index::saveButton("Save and apply",!edits.empty(),hidden);
             if(apply)save();
             if(!edits.empty())ImGui::TextColored(Index::Amber,"%zu unsaved change%s",edits.size(),edits.size()==1?"":"s");
-        }catch(const std::exception& error){status=error.what();}
+        }catch(const std::exception& error){
+            if(showIntroduction)cancelWelcomePreview();
+            status=error.what();
+        }
         if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
     }
 };

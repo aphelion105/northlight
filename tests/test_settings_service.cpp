@@ -157,8 +157,22 @@ int main(int argc,char** argv){
             assert(pending.commit("stale revision",pick,true));
             assert(completed()==Status::State::Error&&pending.needsIntroduction()&&!Introduction::seen(apply));
             assert(pending.requestSnapshot());
+            const std::vector<Change> balanced={{"Q\tQuality\tPreset","Balanced"}};
+            assert(pending.preview(balanced)&&completed()!=Status::State::Error);
+            auto first=pending.after("");
+            assert(first&&first->preview&&first->runtime->quality.preset==NorthlightQuality::Preset::Balanced);
+            pending.acknowledge(*first);
+            assert(pending.preview(pick)&&pending.preview(balanced)&&pending.clearPreview());
+            assert(completed()!=Status::State::Error);
+            auto restored=pending.after(first->revision);
+            assert(restored&&!restored->preview&&restored->runtime->quality.preset==NorthlightQuality::Preset::Quality);
+            assert(!Introduction::seen(apply)&&!readImage(apply/"northlight-quality.ini").exists);
+            pending.acknowledge(*restored);
+            assert(pending.preview(balanced));
             assert(pending.commit(pending.revision(),pick,true));
             assert(completed()!=Status::State::Error&&!pending.needsIntroduction());
+            auto final=pending.after(restored->revision);
+            assert(final&&!final->preview&&final->runtime->quality.preset==NorthlightQuality::Preset::Performance);
         }
         assert(Introduction::seen(apply));
         assert(explicitValue(Document(readImage(apply/"northlight-quality.ini").raw),"Quality","Preset")=="Performance");
