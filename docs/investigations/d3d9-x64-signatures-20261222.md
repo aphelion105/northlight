@@ -258,9 +258,10 @@ may lack those objects. A missing reference fails the comparison.
 
 ### Native Aurora on x64
 
-The November recording was missing. A fresh seven-draw recording from
-`661b2f4c` exposed two runtime issues. The sky selection used a 32-bit reader,
-and the native material reader accepted only the rigid vertex program.
+The November recording was missing. Fresh seven-draw recordings from
+`661b2f4c` exposed three runtime issues. Sky selection used a 32-bit reader.
+The native material reader accepted only the rigid vertex program and
+required identical minification and magnification filters.
 The new x64 resolver cross-checks the visibility test against the reset path
 and uses the native clock and active 64-bit layer identities. Changing opacity
 alone preserves the pending lighting result.
@@ -280,6 +281,25 @@ constant changes, draw arguments and hashes. It reconstructs the resources
 from the local client's archives. All seven vertex and index buffer pairs and
 all seven constant banks matched their recorded SHA-256 digests.
 
+On system D3D9 the first two fixes still left all 29 night samples without
+a source. The HAL recording used anisotropic minification and linear
+magnification on both samplers. The DXVK recording used anisotropic filtering
+for both. The seven pairs of uploads, shaders, declaration and texture bytes
+matched. The two sets of animated constant banks were different.
+
+The reader accepts the observed mixed pair only for the x64 indexed program.
+The test rejects five other mixed pairs on each sampler with and without
+geometry. It also checks rejection by the rigid program. Before the fix, the
+HAL recording failed at the first draw on all three backends. Changing only
+magnification to the original DXVK state gave a green hemisphere mean of
+0.299659759 on each backend. The fixed reader must match this value with
+the recorded HAL filters and retain the original DXVK reference of 0.299668461.
+The absolute tolerance is 0.000001 for both recordings.
+
+Repeating the 21:00 Northrend scene with the corrected offscreen HAL build
+produced a lighting source in 29 of 29 samples and additional native draws.
+The game ran from a separate client folder on the loopback server.
+
 The scalar reference checks position, both UV sets and colour on 6,888 vertex
 references per layout. Of these, 2,220 use a nonzero matrix index in the
 indexed program. Modified shaders, a swapped texture, unknown draws and
@@ -296,17 +316,21 @@ $env:NORTHLIGHT_TEST_X64 = '1'
 python scripts/run_tests.py test_aurora_native_capture_gpu.py --strict --require client
 ```
 
-Use `python tests/test_aurora_native_capture_gpu.py --capture <directory>` to
-add a raw seven-draw recording. The runner also checks the historical recording
-if it is present at the original location. Replay writes only to test output.
+To add raw CPU recordings, use `--capture <directory>` for the original
+filter state and `--hal-capture <directory>` for the native x64 HAL state
+with `python tests/test_aurora_native_capture_gpu.py`. The corresponding
+environment variables are `NORTHLIGHT_AURORA_CAPTURE` and
+`NORTHLIGHT_AURORA_HAL_CAPTURE`. Both portable recordings still run.
+With no explicit first recording the runner picks up the historical capture
+if present at its original location. Replay writes only to test output.
 
 ## Updated local package
 
 The final D3D9 build includes the sky, profile and logging changes. Its source identity is
-`e3202062151df21c71dfa64fa103155381ce9e55d59f5049e9850378dd97be97`.
+`e7ece7a7d8614b16824f53536ee2a48fe89c47c630f29aa53afd117efc576ea9`.
 The regular DLL and its resource bundle have SHA-256 prefixes
-`b17224fea4362763` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
-`d089005f20f346fdf1c29a87aad63e11b28c24c329f4fd9513d8131626968a7f`.
+`2ea0087ed4934d31` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
+`c1defd5b1a85632416cff7d58a1503cfdb6d0ed6576d83e794379d824cb583b0`.
 
 The updated package passed verification of all 15 payload files, installer
 preflight on the eleven EXE copies and device tests with the packaged DLL.
