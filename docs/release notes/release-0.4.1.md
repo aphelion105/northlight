@@ -1,12 +1,22 @@
-# Rain on the lens, softer snow and a Vulkan compatibility fix
+# Translucent ghosts, steadier shadows and x64 fixes
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 21 weather update
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 22 update
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-**Already using 0.4.1?** Download your edition again for the weather and Vulkan fixes, even if you installed the earlier December 21 build. Close WoW before installing. Keep your settings and world cache. For a source-linked client, rebuild with the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
+**Already using 0.4.1?** Close WoW and download your edition again, even if you installed the December 21 build. Keep your settings and world cache. If you build your own client, use the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
 
 **Upgrading from an earlier version?** If you completed the December 18 cache rebuild and the game files are unchanged, the installer can reuse that cache. Otherwise allow **20–40 minutes** for the outdoor cache, plus time for selected dungeons and raids. Run the same installer again to resume an interrupted rebuild.
+
+### What changed on December 22
+
+* **Ghost sailors stay translucent.** With Tideglass active, the sailors on the Wetlands wreck used to look like polished metal. You can now see the deck and water through them. This fix covers D3D9, D3D11 and Vulkan.
+* **Shadows flicker less.** Fixes cover camera turns near buildings and models, and scenes where several lamps compete to cast shadows.
+* **Presets scale more effects.** Changing the preset in the menu adjusts indirect lighting, surface detail and supported water reflections together. It keeps your sky style, display and engine settings.
+* **Windows x64.** Vulkan effects now start even when little geometry is visible. D3D9 detects the running client's camera, lighting and water data more reliably.
+* **Source-linked D3D9Ex.** The command stream once again draws characters and their names correctly. This build also fixes a crash when closing the client.
+
+[Full December 22 changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#ghosts-and-lighting-2026-12-22) · [Compare with the December 21 build](https://github.com/aphelion105/northlight/compare/dddb6bfacf3e9cbb8090f78c0426c0a6c1ba330e...v0.4.1)
 
 ### Weather and Vulkan compatibility
 

@@ -2,13 +2,27 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 21 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) improves rain on the lens, snow, storm lighting and Vulkan compatibility. It also includes guided setup, the new settings layout and the earlier shadow and foliage improvements. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 22 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) keeps ghosts translucent near water, fixes flickering shadows and restores missing effects on some x64 clients. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
+### Ghosts and lighting (2026-12-22)
+
+* **Ghosts near water.** Ghost sailors and other faded characters keep their original transparency with Tideglass active. You can see the deck through them again. D3D9, D3D11 and Vulkan now share the rules that keep opaque surface effects off these models.
+* **Shadows.** Turning the camera no longer makes world shadows flicker when buildings or models use an earlier camera position. Nearby lamps keep steadier shadows when several lights compete for the last available slot.
+* **Graphics presets.** Quality, Balanced and Performance now adjust indirect lighting, surface detail and supported water reflections together. Switching presets in the menu keeps your sky style, display and engine settings. The 32-bit client can keep indirect lighting and shadows active with less memory available.
+* **Windows x64.** The Vulkan layer starts effects in views with little visible geometry, including parts of Stormwind. The D3D9 renderer checks the running client for the camera, sky, weather, native shadows and water data it needs.
+* **Source-linked D3D9Ex.** With `CommandStream=1`, character models and nameplates render correctly again. The renderer keeps the world, sky and liquid type in sync with each draw. Closing WoW now releases the unit outline shader before unloading D3D9, fixing a crash on exit.
+
+We checked the ship scene on the original 32-bit Windows client with DXVK. The source-linked x64 checks covered SDR, HDR, direct rendering, command replay and shutdown with effects enabled and disabled.
+
+[Graphics presets and lighting](https://github.com/aphelion105/northlight/pull/123) · [D3D9 x64 compatibility](https://github.com/aphelion105/northlight/pull/124) · [Ghosts and D3D9Ex](https://github.com/aphelion105/northlight/pull/126) · [All changes since December 21](https://github.com/aphelion105/northlight/compare/dddb6bfacf3e9cbb8090f78c0426c0a6c1ba330e...v0.4.1)
+
+To update, close WoW and [download your edition](release%20notes/release-0.4.1.md#choose-your-download) again. Keep your settings and existing world cache. Rebuild source-linked clients with the updated Native Vulkan kit.
+
 ### Weather and Vulkan compatibility (2026-12-21)
 
-[Weather changes in PR #122](https://github.com/aphelion105/northlight/pull/122) · [Changes since the previous 0.4.1 packages](https://github.com/aphelion105/northlight/compare/58d64aa1db01f1238dacc4ae1c9f21950d2ec68e...v0.4.1)
+[Weather changes in PR #122](https://github.com/aphelion105/northlight/pull/122) · [December 21 weather changes](https://github.com/aphelion105/northlight/compare/58d64aa1db01f1238dacc4ae1c9f21950d2ec68e...dddb6bfacf3e9cbb8090f78c0426c0a6c1ba330e)
 
 * **Rain on the lens.** Drops spread on impact, join other beads and lose water as they slide. A moving drop shrinks while the wet trail narrows and fades. Small stationary beads stay round. Thin trails have smoother edges, and merging streams leave fewer seams.
 * **Snow and frost.** Snow on the lens uses the same clumps as falling snow. Fine grains soften at small sizes, and melting snow leaves visible water. Frost builds up around the edges.
