@@ -195,7 +195,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         const auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,key);
         const bool ready=casters&&casters->faceCount;
         const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;
-        if(!ready){slot.schedule.invalidate();continue;}
+        if(!ready){slot.schedule.invalidate();c.tracker.defer(slotIndex);continue;}
         const bool changed=!NorthlightPointShadow::sameCube(slot.schedule.light,light);
         if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){slot.heldLastTime=false;continue;}
         if(slot.schedule.usable&&slot.schedule.complete){

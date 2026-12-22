@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <vector>
 namespace NorthlightPointShadow {
 // LocalLighting c7-c9. The host supplies the colour used by its direct pass.
 inline void receiverRows(float (*rows)[4],const NorthlightLocalLights::Light& light,
@@ -275,14 +276,21 @@ struct SelectionTracker {
     struct Slot {int index=-1;float gain=0;};
     std::array<Entry,MaxLights> entries{};
     uint32_t updatedAt=0;bool initialized=false;
-    void reset(){entries={};initialized=false;}
+    std::vector<NorthlightLocalLights::Light> last;NorthlightLocalLightScissor::View lastView{};   // the last update's sources and view
+    void reset(){entries={};initialized=false;last.clear();}
+    // Only a source already on screen without its shadow has to fade it in. One that turns into view needs all of it at once.
+    bool wasOnScreen(uint64_t id)const{
+        for(const auto& l:last)if(l.sourceId==id)
+            return std::max({l.diffuse[0],l.diffuse[1],l.diffuse[2]})>=.005f&&visible(l,&lastView);
+        return false;
+    }
     void defer(unsigned slot){entries[slot].gain=0;}
     std::array<Slot,MaxLights> update(const NorthlightLocalLights::Light* lights,size_t count,const float* camera,
                                     unsigned limit,uint32_t now,const NorthlightLocalLightScissor::View* view=nullptr,float maxCameraDistance=48){
         limit=std::min(limit,MaxLights);
         const float step=initialized?std::min(uint32_t(now-updatedAt),100u)/FadeMs:1.f;
         updatedAt=now;initialized=true;
-        if(!limit){entries={};return {};}
+        if(!limit){entries={};last.clear();return {};}
         std::array<uint64_t,MaxLights> previous{};unsigned n=0;
         for(const auto& e:entries)if(e.occupied)previous[n++]=e.id;
         const auto picks=selectMany(lights,count,camera,limit,previous,maxCameraDistance,false,view);
@@ -294,8 +302,9 @@ struct SelectionTracker {
             for(size_t i=0;lights&&i<count;++i)if(lights[i].sourceId==e.id){index=int(i);break;}
             // Never subtract stale light from a source absent from LocalDirect.
             if(index<0||!NorthlightLocalLights::valid(lights[index])||!eligible(lights[index])){e={};continue;}
-            // Off screen: its subtraction is scissored away, so hold the slot and gain unchanged until HoldMs or a shortage.
+            // Off screen: its subtraction is scissored away, so hold the slot until HoldMs or a shortage, ready to return in full.
             if(!visible(lights[index],view)){
+                e.gain=1;
                 if(!e.hidden){e.hidden=true;e.hiddenAt=now;}
                 if(now-e.hiddenAt>HoldMs){e={};continue;}
                 out[slot]={index,e.gain};++resident;continue;
@@ -321,8 +330,11 @@ struct SelectionTracker {
                 entries[oldest]={};out[oldest]={};--resident;
             }
             unsigned slot=0;while(entries[slot].occupied)++slot;
-            entries[slot]={lights[index].sourceId,step,true};out[slot]={index,step};++resident;
+            const float gain=wasOnScreen(lights[index].sourceId)?step:1.f;
+            entries[slot]={lights[index].sourceId,gain,true};out[slot]={index,gain};++resident;
         }
+        if(lights)last.assign(lights,lights+count);else last.clear();
+        lastView=view?*view:NorthlightLocalLightScissor::View{};
         return out;
     }
 };

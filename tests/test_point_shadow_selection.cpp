@@ -111,6 +111,32 @@ int main(){
         slots=full.update(pair,2,camera,1,416,&view);
         assert(full.entries[0].id==9&&slots[0].index==1);
     }
+    {   // A lamp turning into view is already lit, so its first visible frame needs the whole shadow.
+        const Light front=lamp(7,10),behind=lamp(7,-10),other=lamp(8,10);
+        const auto slotOf=[](const SelectionTracker& t,uint64_t id){
+            unsigned i=0;while(i<MaxLights&&!(t.entries[i].occupied&&t.entries[i].id==id))++i;return i;};
+        SelectionTracker dropped;   // the light cap removed it from the list while it was off screen
+        for(uint32_t now=100;now<=400;now+=16)dropped.update(&front,1,camera,4,now,&view);
+        dropped.update(&other,1,camera,4,416,&view);
+        assert(slotOf(dropped,7)==MaxLights);
+        const Light both[]={other,front};
+        auto slots=dropped.update(both,2,camera,4,432,&view);
+        assert(slots[slotOf(dropped,7)].gain==1);
+        SelectionTracker expired;   // listed, but off screen for longer than HoldMs
+        const Light away[]={other,behind};
+        for(uint32_t now=100;now<=200+SelectionTracker::HoldMs;now+=16)expired.update(away,2,camera,4,now,&view);
+        assert(slotOf(expired,7)==MaxLights);
+        slots=expired.update(both,2,camera,4,216+SelectionTracker::HoldMs,&view);
+        assert(slots[slotOf(expired,7)].gain==1);
+        SelectionTracker partial;   // turned away before its fade finished
+        partial.update(&other,1,camera,4,100,&view);
+        partial.update(both,2,camera,1,116,&view);   // no free slot: visible without a shadow
+        slots=partial.update(both,2,camera,4,132,&view);
+        assert(slots[slotOf(partial,7)].gain<.1f);   // already on screen: fade, do not pop
+        partial.update(away,2,camera,4,148,&view);
+        slots=partial.update(both,2,camera,4,164,&view);
+        assert(slots[slotOf(partial,7)].gain==1);
+    }
     unsigned transitions=0;
     for(unsigned limit:{4u,16u,30u,64u,128u}){
         SelectionTracker tracker;std::vector<Light> lights;
