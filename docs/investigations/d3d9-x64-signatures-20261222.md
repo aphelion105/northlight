@@ -88,8 +88,8 @@ python tests/test_x64_client_signatures.py path/to/first/WowClient64.exe path/to
 
 The test maps each client as a resource and uses the same C++ resolvers as the
 proxy. It corrupts individual reads in private buffers and checks isolation of
-the weather, scene matrix, shadow, distance, liquid and ship results. It also
-moves weather fields and CVar cache fields in synthetic fixtures. An independent
+the sky layers, weather, scene matrix, shadow, distance, liquid and ship results.
+It also moves sky, weather and CVar cache fields in synthetic fixtures. An independent
 Capstone pass located the common CVar registration function by its two names
 and decoded the handlers and stores. All six addresses for native shadows and
 far clip agreed with the proxy on all eleven builds. The catalog generator
@@ -229,18 +229,84 @@ during follow-up testing.
 | Vulkan validation environment or image comparison | 2 |
 | Missing native aurora capture | 1 |
 
-A control with a repaired fixture helps explain a failure. It does not turn the
-original test into a pass. No production shader tolerances or golden images
-were adjusted. The prototype cascade difference, Vulkan comparison and missing
-aurora capture remain separate from the D3D9 x64 compatibility result.
+### D3D9 regression coverage
+
+The 56 D3D9 cases comprise the two profile regressions, 51 source, fixture and
+baseline checks, two experimental shadow tests and one missing Aurora recording.
+The Vulkan checks are tracked separately. A failure at setup could hide a second
+defect in a runtime path.
+
+The map-name test exposed four diagnostic messages that still printed unquoted
+names. The renderer now quotes them. The benchmark readers accept both the older
+lines and quoted names such as `"Stratholme Raid"`. Tests cover map publication
+and parsing, including apostrophes, invalid bytes and unchanged outputs on failure.
+
+The refreshed tests use the following controls.
+
+| Area | How the test detects a regression |
+| --- | --- |
+| Source and stream checks | Follow the active functions across includes. Exercise cache recycling, invalidation, asynchronous cancellation, snapshot ownership and rejected inputs. |
+| CPU and material comparisons | Build each archived adapter against the headers from its own Git revision. Check the original CPU digests, the later reference and the current x86 and x64 paths. |
+| Integrated shader comparison | Retain the three frozen binaries and their hashes. Run 12 archived and 12 current cases against their respective reference, each with a maximum absolute error of `1e-5`. |
+| Sky and lighting | Compare GPU output with independent controls. Include an intentionally misapplied moon pass, exact no-lamp pixels, a silent HDR sky and failure paths that must restore device state. |
+| Scene assembly | Both implementations must reject the over-budget 928-yard region without publishing a partial scene. Compare all its tiles in disjoint partitions and check the current loader at three positions and six radii. |
+| Experimental cascades | Keep the CPU shadow comparison and original limits. Cover odd resolutions, half-resolution targets and the actor contact filter separately. |
+
+The CPU, material and integrated shader tests need the relevant Git history.
+Their pinned revisions are ancestors of the target branch. A shallow clone
+may lack those objects. A missing reference fails the comparison.
+
+### Native Aurora on x64
+
+The November recording was missing. A fresh seven-draw recording from
+`661b2f4c` exposed two runtime issues. The sky selection used a 32-bit reader,
+and the native material reader accepted only the rigid vertex program.
+The new x64 resolver cross-checks the visibility test against the reset path
+and uses the native clock and active 64-bit layer identities. Changing opacity
+alone preserves the pending lighting result.
+
+The indexed program reads the first SKIN palette index and the two UV sets
+from different input registers than the rigid program. Both programs require
+the verified pixel shader, declaration, material and draw signature. The
+indexed path accepts 11 of the 15 catalogued families. Four have ambiguous
+palettes and retain native rendering. The rigid path still covers the original
+catalogue.
+
+A private diagnostic build captured CPU uploads at a Northrend lighting boundary.
+With the clock fix alone the source was absent in 37 of 37 samples. After the
+geometry fix all 33 samples published a source. The recording contains three
+fiord draws and four moon-sky draws. The portable test stores the recorded
+constant changes, draw arguments and hashes. It reconstructs the resources
+from the local client's archives. All seven vertex and index buffer pairs and
+all seven constant banks matched their recorded SHA-256 digests.
+
+The scalar reference checks position, both UV sets and colour on 6,888 vertex
+references per layout. Of these, 2,220 use a nonzero matrix index in the
+indexed program. Modified shaders, a swapped texture, unknown draws and
+incomplete families must fail. The portable and recorded runs agreed on
+system D3D9, DXVK 2.7.1 and DXVK 3.2, including 1,152 colour transfer cases
+per run. The separate sky replay check matched the native bytes and HDR
+half-floats in 432 cases per backend.
+
+To repeat the portable check on Windows, set `NORTHLIGHT_CLIENT` to an isolated
+client with the matching archives and x64 backends.
+
+```powershell
+$env:NORTHLIGHT_TEST_X64 = '1'
+python scripts/run_tests.py test_aurora_native_capture_gpu.py --strict --require client
+```
+
+Use `python tests/test_aurora_native_capture_gpu.py --capture <directory>` to
+add a raw seven-draw recording. The runner also checks the historical recording
+if it is present at the original location. Replay writes only to test output.
 
 ## Updated local package
 
-The profile and logging build supersedes the package above. Its source identity is
-`d8e59a3f69ca88dcccf28845a964b878cba6b71d978ed3f0caf8e71e3426cb69`.
+The final D3D9 build includes the sky, profile and logging changes. Its source identity is
+`e3202062151df21c71dfa64fa103155381ce9e55d59f5049e9850378dd97be97`.
 The regular DLL and its resource bundle have SHA-256 prefixes
-`cf72a3cb669490d5` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
-`a6a4bc62f74f81e0638e5c4de58d2816f4046a9736a7cb83b4ba15e63e66c016`.
+`b17224fea4362763` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
+`d089005f20f346fdf1c29a87aad63e11b28c24c329f4fd9513d8131626968a7f`.
 
 The updated package passed verification of all 15 payload files, installer
 preflight on the eleven EXE copies and device tests with the packaged DLL.
