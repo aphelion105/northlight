@@ -29,7 +29,10 @@ int main(){int a,b;Native n;n.window=&a;Device d{&n};foreground=&a;
     for(unsigned i=0;i<10000;++i)assert(d.frame());assert(n.calls==2&&d.intervalFocus);
     foreground=&b;assert(!d.frame()&&!d.intervalFocus&&n.calls==2);
     Native other;other.window=&b;Device e{&other};assert(e.frame()&&other.calls==1);
-    Native null;Device f{&null};foreground=nullptr;assert(f.frame()&&f.frame()&&null.calls==1);
+    Native null;Device f{&null};foreground=nullptr;assert(!f.frame()&&!f.frame()&&null.calls==1);
+    assert(f.focusWindowKnown&&!f.intervalFocus);
+    foreground=&a;assert(!f.frame()&&null.calls==1);
+    foreground=nullptr;assert(!d.frame()&&n.calls==2);
 }
 '''.replace('BODY', body)
 with tempfile.TemporaryDirectory(prefix='northlight-focus-') as tmp:

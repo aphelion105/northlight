@@ -53,6 +53,8 @@ def enclosing(pos):
 erasers=[enclosing(m.start()) for m in re.finditer(r'sources_->entries\.(erase|clear)\(',s)]
 key=s[s.index('bool operator==(const CacheKey& o)const{'):s.index('struct CacheEntry {')]
 sources={p.name:p.read_text() for d in fp.SRC_DIRS for p in Path(d).glob('*') if p.suffix in ('.h','.cpp','.inl')}
+palette=sources['native_m2_palette.h']
+particles=sources['native_particle_quads.h']
 checks={
  'every source-pool erase/clear is in evictOldest, serve, store or clearSnapshotCache, and each resets local prediction':
    sorted(set(erasers))==['clearSnapshotCache','evictOldest','serve','store'] and all('dropPrediction(Erase::' in functions[n] for n in set(erasers))
@@ -62,7 +64,15 @@ checks={
  'cross-consumer invalidation checks group generation before predicted dereference':'if(!NORTHLIGHT_SNAPSHOT_COUNTERFACTUAL&&predictionGeneration_!=sources_->generation){predicted_=nullptr;predictionGeneration_=sources_->generation;}' in functions['serve'],
  'prediction on tracked keys only (the revalidation branch stays on the map path)':'if(lookup_!=Lookup::Map&&(key.tracked||NORTHLIGHT_SNAPSHOT_COUNTERFACTUAL==6)&&predicted_)' in functions['serve'],
  'CacheKey == has no memcmp':'memcmp' not in key and 'diff|=x^y' in key,
- '__builtin_prefetch only in the one helper':sum(t.count('__builtin_prefetch') for t in sources.values())==1
+ 'all particle and palette prefetches are bounded by the input count':
+   'if(i+6<count)__builtin_prefetch(matrix(i+6),0,3);' in palette
+   and 'if(count>7){\n            __builtin_prefetch(pose+64u*get<unsigned short>(selection,12),0,3);\n            __builtin_prefetch(pose+64u*get<unsigned short>(selection,14),0,3);' in palette
+   and 'if(i+7<count){__builtin_prefetch(at(i+6),0,3);__builtin_prefetch(at(i+7),0,3);}' in particles
+   and 'for(unsigned i=0;i<Ahead&&i<count;++i)__builtin_prefetch(at(i),0,3);' in particles
+   and 'if(i+Ahead<count)__builtin_prefetch(at(i+Ahead),0,3);' in particles,
+ 'only the snapshot helper and audited particle and palette sites prefetch':
+   {name:t.count('__builtin_prefetch') for name,t in sources.items() if '__builtin_prefetch' in t}
+   =={'draw_snapshot.h':1,'native_m2_palette.h':3,'native_particle_quads.h':4}
    and 'inline void prefetch(const void* address){__builtin_prefetch(address);}' in s,
  'the counterfactual and hash macros default to 0':'#define NORTHLIGHT_SNAPSHOT_COUNTERFACTUAL 0' in s and '#define NORTHLIGHT_SNAPSHOT_HASH_BITS 0' in s,
  'production uses Frame default Prefetch without profiling-dependent algorithm rotation':

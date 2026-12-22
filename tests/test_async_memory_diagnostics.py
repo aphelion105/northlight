@@ -28,6 +28,8 @@ using DWORD=std::uint32_t;
 struct MEMORYSTATUSEX {DWORD dwLength;std::uint64_t ullAvailVirtual=0,ullTotalVirtual=0,ullAvailPhys=0;};
 struct MEMORY_BASIC_INFORMATION {void* BaseAddress;std::uint32_t RegionSize;unsigned State;};
 constexpr unsigned MEM_FREE=1,MEM_COMMIT=2;
+static bool wine=true;
+static bool useWineVirtualMemoryBias(){return wine;}
 static bool fail=false;static unsigned calls=0;static std::uint64_t apiAvailable=9000;
 struct Region{std::uint32_t base,size;unsigned state;};
 static std::vector<Region> regions;
@@ -51,7 +53,10 @@ int main(){
  assert(sample.valid&&sample.availableVirtual==(389ull<<20)&&NorthlightGeometryMemory::corrected(2656ull<<20)==(389ull<<20));
  apiAvailable=(389ull<<20)+(32ull<<20);sample=queryMemoryDiagnostic(nullptr);
  assert(sample.availableVirtual==apiAvailable&&NorthlightGeometryMemory::corrected(apiAvailable)==apiAvailable);
- apiAvailable=9000;
+ // Native Windows always takes the smaller of the API and walked totals.
+ wine=false;
+ sample=queryMemoryDiagnostic(nullptr);assert(sample.valid&&sample.availableVirtual==(389ull<<20));
+ apiAvailable=9000;sample=queryMemoryDiagnostic(nullptr);assert(sample.valid&&sample.availableVirtual==apiAvailable);
  calls=0;fail=true;sample=queryMemoryDiagnostic(nullptr);assert(!sample.valid&&sample.regions==0&&calls==0);
  std::puts("PASS extracted production memory query: exact mixed-region sum/max; 32-bit address overflow; non-progressing range; query failure; diagnostic timestamps.");
 }

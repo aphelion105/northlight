@@ -18,6 +18,8 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+// Keep filesystem paths on the Windows ABI even in the portable wait fixture.
+#include "utf8_path.h"
 #undef _WIN32
 #undef _WIN64
 #endif

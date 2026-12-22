@@ -37,7 +37,10 @@ static void malformed(){
     for(std::size_t i=0;i<bytes.size();++i){auto bad=bytes;bad[i]^=1;CHECK(!A::decode(bad.data(),bad.size(),*target,error));CHECK(!target->usable());}
     auto bad=bytes;bad.push_back(0);CHECK(!A::decode(bad.data(),bad.size(),*target,error));
     const auto change=[&](std::size_t at,std::uint32_t value){auto data=bytes;A::put32(data.data()+at,value);A::put32(data.data()+data.size()-4,A::checksum(data.data(),data.size()-4));return data;};
-    for(auto data:{change(16,4),change(20,0),change(20,64),change(24,257),change(28,65537),change(48,65537),change(52,2)})
+    // Menu is a valid trigger. Exercise both boundaries with a valid checksum.
+    const auto menu=change(16,4);
+    CHECK(A::decode(menu.data(),menu.size(),*target,error)&&target->triggerKind==4);
+    for(auto data:{change(16,5),change(16,0xffffffffu),change(20,0),change(20,64),change(24,257),change(28,65537),change(48,65537),change(52,2)})
         CHECK(!A::decode(data.data(),data.size(),*target,error)&&!target->usable());
     CHECK(!A::decode(nullptr,bytes.size(),*target,error));
     std::size_t written=999;std::array<unsigned char,8> shortBuffer{};

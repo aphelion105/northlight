@@ -65,7 +65,10 @@ def make_client(root, broken=None):
     """The synthetic client; `broken` names an archive that is replaced by bytes StormLib cannot open."""
     shutil.rmtree(root, ignore_errors=True)
     data = root / 'Data'
-    archive(data / 'common.MPQ', {ADT: adt(0.), 'DBFilesClient\\Light.dbc': b'common', 'DBFilesClient\\Map.dbc': b'common'})
+    # World assembly also reads the spawn model table. This fixture has no spawns.
+    models = struct.pack('<4s4I', b'WDBC', 0, 19, 76, 1) + b'\0'
+    archive(data / 'common.MPQ', {ADT: adt(0.), 'DBFilesClient\\GameObjectDisplayInfo.dbc': models,
+                                  'DBFilesClient\\Light.dbc': b'common', 'DBFilesClient\\Map.dbc': b'common'})
     archive(data / 'patch.MPQ', {'DBFilesClient\\Light.dbc': b'patch'})
     archive(data / 'patch-3.MPQ', {'Interface\\Patch3.txt': b'patch-3'})
     archive(data / 'patch-R.MPQ', {ADT: adt(10., TEXTURE.encode()), NEW_ADT: adt(20., TEXTURE.encode()),

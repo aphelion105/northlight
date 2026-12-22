@@ -13,9 +13,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path)
 parser.add_argument('--baseline-ref', default='cc69996')
 args = parser.parse_args()
-out = args.output or fp.out()/'scene-assembly'
+out = args.output or fp.output_dir()/'scene-assembly'
 out.mkdir(parents=True, exist_ok=True)
-# The frozen assembler predates FGS lamp ownership tags. Adapt only that data
+# The frozen assembler predates lamp ownership tags and FGS2 version 3. Adapt the data
 # contract: decode tags and keep owned materials distinct between placements.
 # Its geometry transforms, cropping, ordering and allocation algorithms stay frozen.
 lamp_adapter = '''
@@ -30,13 +30,28 @@ static bool fixtureLampMaterial(WorldMaterial& m){
 }
 '''
 for name in ['world_gi.h', 'world_gi.cpp']:
-    data = subprocess.check_output(['git', 'show', args.baseline_ref+':src/gi/'+name], cwd=fp.REPO).decode()
+    data = subprocess.check_output(['git', 'cat-file', 'blob', args.baseline_ref+':src/gi/'+name], cwd=fp.REPO).decode()
     data = data.replace('NorthlightGI', 'FrozenGI').replace('"world_gi.h"', '"frozen_world_gi.h"')
     if name.endswith('.h'):
         marker='struct WorldMaterial {'
         assert data.count(marker)==1
-        data=data.replace(marker,marker+'\n    uint32_t lampLocalId=0;')
+        data=data.replace(marker,marker+'\n    uint32_t lampLocalId=0; Vec3 roomDiffuse{};')
     else:
+        # Version 3 appends one bounded linear room color per material.
+        for old, new in (
+            ('||version!=2||', '||(version!=2&&version!=3)||'),
+            ('uint64_t(nm)*28>', 'uint64_t(nm)*(version==3?40:28)>'),
+            ('    if(r.remaining){error="Unexpected trailing FGS2 data";',
+             """    if(version==3)for(auto& material:s.materials){
+        auto& rgb=material.roomDiffuse;
+        if(!r.vec(rgb)||!finite(rgb)||rgb.x<0||rgb.y<0||rgb.z<0||rgb.x>1||rgb.y>1||rgb.z>1){
+            error="Invalid FGS2 room diffuse";return false;
+        }
+    }
+    if(r.remaining){error="Unexpected trailing FGS2 data";"""),
+        ):
+            assert data.count(old) == 1, old
+            data = data.replace(old, new)
         # Define the decoder before loadScene, without changing its error gate.
         insertion=data.index('static bool readScene(')
         data=data[:insertion]+lamp_adapter+data[insertion:]
@@ -51,12 +66,18 @@ for name in ['world_gi.h', 'world_gi.cpp']:
 results = []
 for label, flags in [('O2', ['-O2']), ('debug', ['-O0', '-g'])]:
     exe = out/(label+'.exe')
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-UNDEBUG', *flags,
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-UNDEBUG', *flags,
                     '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-I', str(out),
                     *fp.test_include_flags(), str(fp.TESTS/'test_scene_assembly.cpp'),
                     str(fp.src('world_mesh_plan.cpp')), '-o', str(exe)], env=fp.zig_env(), check=True)
-    text = subprocess.check_output([str(exe), *([str(fp.world_cache())] if label == 'O2' else [])], text=True)
+    result = subprocess.run([str(exe), *([str(fp.world_cache())] if label == 'O2' else [])],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    text = result.stdout
     (out/(label+'.log')).write_bytes(text.encode())
+    if result.returncode:
+        print(text[-1200:], file=sys.stderr)
+        result.check_returncode()
+    assert text.count('NORTHREND step=') == (3 if label == 'O2' else 0)
     print(label+'\n'+text, end='')
     results.append({'configuration': label, 'pass': True, 'real_sources': label == 'O2'})
 (out/'validation.json').write_bytes((json.dumps({'baseline_ref': args.baseline_ref, 'game_launched': False,

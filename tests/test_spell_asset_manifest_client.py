@@ -72,7 +72,7 @@ class ClientManifestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='northlight-cold-blood-') as temp:
             for optimize in ('O0', 'O2'):
                 decoder = Path(temp) / (optimize + '.exe')
-                subprocess.run([str(fp.zig()), 'c++', '-std=c++17', '-' + optimize, '-I' + str(fp.SRC / 'replay'),
+                subprocess.run([str(fp.zig()), 'c++', *(['-target', fp.zig_target()] if sys.platform == 'win32' else []), '-std=c++17', '-' + optimize, *fp.test_include_flags(),
                                 str(fp.TESTS / 'cold_blood_texture_probe.cpp'), '-o', str(decoder)], check=True, capture_output=True, env=fp.zig_env())
                 for view,report,assets in (('stock',self.stock_report,self.stock),('active',self.actual,self.assets)):
                     for texture in report['textures']:

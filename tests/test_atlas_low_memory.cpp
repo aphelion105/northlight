@@ -15,9 +15,11 @@ void operator delete(void* p,const std::nothrow_t&)noexcept{std::free(p);}
 #ifdef _WIN32
 #undef _WIN32
 #endif
+#define NORTHLIGHT_STREAM_TEST_EXTERNAL_ALLOCATOR 1
 #define main original_stream_suite_main
 #include "test_command_stream.cpp"
 #undef main
+#undef NORTHLIGHT_STREAM_TEST_EXTERNAL_ALLOCATOR
 struct RejectOnceSurface:TSurface {
     bool reject=true;
     RejectOnceSurface():TSurface(512,512,0x31545844,0,1){}

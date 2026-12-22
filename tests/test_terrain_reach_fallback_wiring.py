@@ -20,7 +20,11 @@ assert 'constexpr uint64_t EntryHeadroom=256*MiB;' in g and 'budgetWith(EntryHea
 assert 'constexpr uint64_t InBuildHeadroom=128*MiB;' in g and 'budgetWith(largestAllocation>InBuildHeadroom?largestAllocation:InBuildHeadroom,largestAllocation)' in g
 def body(start, end='};'):
     i = w.index(start); return w[i:w.index(end, i)]
-assert 'const auto geometryBudget=[&](uint64_t bytes=0){return (coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):NorthlightGeometryMemory::inBuildBudget(bytes);};' in w
+budget = ''.join(body('const auto geometryBudget=').split())
+assert budget == ('constautogeometryBudget=[&](uint64_tbytes=0){'
+                  'if(nativeColdBuild)returnNorthlightGeometryMemory::nativeColdBuildBudget(bytes);'
+                  'return(coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):'
+                  'NorthlightGeometryMemory::inBuildBudget(bytes);')
 assert 'constexpr uint64_t ColdInBuildHeadroom=2*MiB,ColdEntryHeadroom=48*MiB;' in g
 for lam in ('NorthlightGI::AllocationAdmission localAdmission=', 'NorthlightGI::AllocationAdmission terrainAdmission='):
     assert 'const auto budget=geometryBudget(bytes);auto sample=workerMemory(budget);' in body(lam), lam

@@ -84,6 +84,10 @@ struct Packet {
 struct DeclarationCache {bool get(IDirect3DVertexDeclaration9* d,const D3DVERTEXELEMENT9*& e,UINT& n){if(!d)return false;auto* f=static_cast<FakeDecl*>(d);e=f->elements.data();n=UINT(f->elements.size());return true;}};
 struct Context {float inverseView[16]={};};
 struct World {
+    struct Choice { void cancel(unsigned& calls){++calls;} };
+    std::unique_ptr<Choice> crowdChoice;
+    unsigned replayJobs_=0;
+    bool memoryPressure=false;
     std::unordered_map<IDirect3DVertexShader9*,std::shared_ptr<const Program>>& actorPrograms; /* 0.3.177: the renderer's program handles */
     std::vector<std::unique_ptr<Packet>> replays;
     NorthlightReplayBounds::Cache replayBoundsCache;
@@ -190,6 +194,11 @@ int main(int argc,char** argv){
         w.pointCalculateReplayBounds();assert(w.replayBoundsResolved);
         w.replayBoundsBegin();w.replayBoundsKick();assert(w.replayBoundsWorker.pending());w.replayBoundsAbandon();
         assert(!w.replayBoundsResolved&&!w.replayBoundsWorker.pending());
+        assert(!w.replayJobs_);
+        w.crowdChoice=std::make_unique<World::Choice>();
+        w.replayBoundsAbandon();assert(w.replayJobs_==1&&w.crowdChoice);
+        w.memoryPressure=true;
+        w.replayBoundsAbandon();assert(w.replayJobs_==2&&!w.crowdChoice);
         std::puts("DEMAND_PASS zeroConsumerNoWork oncePerAttempt syncFallback cancelledReset sameFrameRetry");return 0;
     }
     if(mode=="priority"){

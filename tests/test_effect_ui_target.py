@@ -9,8 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 fixture = runpy.run_path(str(ROOT / 'tests/test_model_world_context.py'))
 fp = fixture['fp']
-harness = fixture['HARNESS'].split('int main(){')[0]
-harness = harness.replace('__MODEL__', fixture['MODEL']).replace('__BEFORE__', fixture['BEFORE']).replace('__PROJECTION__', fixture['PROJECTION'])
+harness = fixture['context_harness']().split('int main(){')[0]
 harness += r'''
 int main(){
     auto* shader=reinterpret_cast<IDirect3DVertexShader9*>(1);unsigned cases=0;
@@ -39,6 +38,6 @@ with tempfile.TemporaryDirectory(prefix='effect-ui-target-') as tmp:
     cpp, exe = Path(tmp) / 'test.cpp', Path(tmp) / 'test.exe'
     cpp.write_text(harness)
     for optimization in ('-O2', '-O0'):
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', optimization, '-UNDEBUG',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', optimization, '-UNDEBUG',
                         *fp.include_flags(), str(cpp), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
         subprocess.run([str(exe)], check=True)

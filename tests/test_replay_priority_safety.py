@@ -124,9 +124,18 @@ int main(int argc,char** argv){
 
     // Queue hints also survive neither LRU eviction nor geometry cache churn.
     EnvelopeCache eviction;warm(eviction,cheap,cheapMesh,c,inverse);std::vector<std::shared_ptr<const Mesh>> retained;size_t evicted=0;
-    for(unsigned n=0;n<2300;++n){retained.push_back(std::make_shared<const Mesh>(geometry(3)));warm(eviction,cheap,retained.back(),c,inverse,&evicted);assert(eviction.entries()<=2048&&eviction.reservedBytes()<=8u*1024u*1024u);}
-    expectCold(eviction,cheap,cheapMesh,c,inverse);assert(cheapMesh.use_count()==1&&evicted>0);
-    std::printf("PASS priority fairness: %zu frames, 8/8 cheap packets behind1024 heavy, %zu heavy attempts, cold built%zu vertices; %zu fullywarm frames have zero build work. Currentpose/camera, DEF/declaration/owner identity, reset, same-address lifetime reuse and2300-entry eviction validated. Eviction events observed%zu.\n",frames,heavyAttempts,coldBuilt,warmFrames,evicted);
+    constexpr size_t capacity=4096,overfill=255;
+    for(size_t n=1;n<capacity+overfill;++n){
+        retained.push_back(std::make_shared<const Mesh>(geometry(3)));
+        warm(eviction,cheap,retained.back(),c,inverse,&evicted);
+        assert(eviction.entries()==std::min(n+1,capacity)&&eviction.reservedBytes()<=8u*1024u*1024u);
+        assert(evicted==n+1-eviction.entries());
+    }
+    expectCold(eviction,cheap,cheapMesh,c,inverse);assert(cheapMesh.use_count()==1&&evicted==overfill);
+    std::printf("PASS priority fairness over %zu frames. All eight cheap packets passed 1024 heavy packets. "
+                "%zu heavy attempts built %zu cold vertices. %zu warm frames needed no builds. "
+                "Checked pose, camera, DEF, declaration and owner identity, reset, address reuse and %zu evictions.\n",
+                frames,heavyAttempts,coldBuilt,warmFrames,evicted);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='northlight-priority-safety-') as tmp:

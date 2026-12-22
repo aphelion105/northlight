@@ -115,10 +115,10 @@ void logf(const char*,...){}
 template<class T>void drop(T*& p){if(p)p->Release();p=nullptr;}
 namespace NorthlightTrackedBuffers {
  static IDirect3DVertexBuffer9* vertex=nullptr;
- static IDirect3DIndexBuffer9* index=nullptr;
+ static IDirect3DIndexBuffer9* fakeIB=nullptr;
  static bool retainIndexedSource(const NorthlightCaptureMetadata::IndexedSource&,IDirect3DVertexBuffer9*& vb,IDirect3DIndexBuffer9*& ib){
-  if(!vertex||!index)return false;
-  vb=vertex;ib=index;vb->AddRef();ib->AddRef();return true;
+  if(!vertex||!fakeIB)return false;
+  vb=vertex;ib=fakeIB;vb->AddRef();ib->AddRef();return true;
  }
 }
 class WorldRenderer {public:
@@ -233,7 +233,7 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   source->indexed=true;source->vertexCount=10;source->primitiveCount=1;
   auto* vb=new Buffer<IDirect3DVertexBuffer9,D3DVERTEXBUFFER_DESC>(480);
   auto* ib=new Buffer<IDirect3DIndexBuffer9,D3DINDEXBUFFER_DESC>(24);
-  vertex=vb;index=ib;ib->desc.Format=D3DFMT_INDEX16;
+  vertex=vb;fakeIB=ib;ib->desc.Format=D3DFMT_INDEX16;
   const uint16_t originalIndices[]={4,5,6};
   std::memcpy(vb->data.data()+96,source->streams[0].bytes.data(),240);
   std::memcpy(ib->data.data()+6,originalIndices,sizeof originalIndices);
@@ -247,12 +247,12 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
    world.add(source,true);auto& packet=*world.replays.back();
    packet.count=source->primitiveCount;packet.vertices=source->vertexCount;
    assert(world.upload(mode!=6));
-   assert((packet.stream[0]==vertex)==(mode==0)&&(packet.index==index)==(mode==0));
+   assert((packet.stream[0]==vertex)==(mode==0)&&(packet.index==fakeIB)==(mode==0));
    if(!mode){
     assert(packet.gpuCached&&packet.base==-2&&packet.min==4&&packet.offset[0]==48&&packet.start==3);
     world.verify();world.balance();
     assert(!world.replayGpuCache.bytes()&&world.replayGrowths==0);
-    assert(world.upload(false)&&!packet.gpuCached&&packet.stream[0]!=vertex&&packet.index!=index);
+    assert(world.upload(false)&&!packet.gpuCached&&packet.stream[0]!=vertex&&packet.index!=fakeIB);
    }
    world.verify();
   }
@@ -274,7 +274,7 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
    assert(world.replayDroppedPackets==2&&!world.replayGrowths&&world.boundsJoins==1);
   }
   NorthlightReplayCopies::enabled.store(false);
-  drop(vertex);drop(index);
+  drop(vertex);drop(fakeIB);
   assert(!alive);frameNow=0;dynLog.clear();
   puts("PASS native game bindings, exclusive owner and snapshot fallback after retry");
  }

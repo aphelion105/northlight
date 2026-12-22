@@ -1,6 +1,10 @@
 #include "frozen_world_gi.cpp"
 #include "world_gi.cpp"
 #include "shadow_terrain.h"
+#include "scene_source_cache.h"
+#include "quality_settings.h"
+#include "regional_shadow_range.h"
+#include <set>
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -25,10 +29,12 @@ void operator delete[](void* p,const std::nothrow_t&)noexcept{std::free(p);}
 
 template<class A,class B> static void bits(const A& a,const B& b){static_assert(sizeof(A)==sizeof(B));assert(!std::memcmp(&a,&b,sizeof a));}
 template<class A,class B> static void placement(const A& a,const B& b){assert(a.uid==b.uid&&a.category==b.category&&a.modelKey==b.modelKey);bits(a.matrix,b.matrix);bits(a.translation,b.translation);bits(a.low,b.low);bits(a.high,b.high);}
+static TexelView pixels(const WorldMaterial& m){return m.texels();}
+static TexelView pixels(const FrozenGI::WorldMaterial& m){return {m.rgba.data(),m.rgba.size()};}
 template<class A,class B> static void scene(const A& a,const B& b,bool provenance=true){
  assert(a.sourceIdentity==b.sourceIdentity&&a.vertices.size()==b.vertices.size()&&a.triangles.size()==b.triangles.size()&&a.materials.size()==b.materials.size()&&a.completePlacements.size()==b.completePlacements.size());
  for(size_t i=0;i<a.vertices.size();++i)bits(a.vertices[i],b.vertices[i]);for(size_t i=0;i<a.triangles.size();++i)bits(a.triangles[i],b.triangles[i]);
- for(size_t i=0;i<a.materials.size();++i){const auto&x=a.materials[i];const auto&y=b.materials[i];bits(x.albedo,y.albedo);bits(x.alphaCutoff,y.alphaCutoff);assert(x.width==y.width&&x.height==y.height&&x.rgba==y.rgba&&x.addressU==y.addressU&&x.addressV==y.addressV&&x.terrain==y.terrain&&x.wmo==y.wmo);}
+ for(size_t i=0;i<a.materials.size();++i){const auto&x=a.materials[i];const auto&y=b.materials[i];bits(x.albedo,y.albedo);bits(x.alphaCutoff,y.alphaCutoff);assert(x.width==y.width&&x.height==y.height&&pixels(x)==pixels(y)&&x.addressU==y.addressU&&x.addressV==y.addressV&&x.terrain==y.terrain&&x.wmo==y.wmo&&x.lampLocalId==y.lampLocalId);bits(x.roomDiffuse,y.roomDiffuse);}
  for(size_t i=0;i<a.completePlacements.size();++i)placement(a.completePlacements[i],b.completePlacements[i]);
  if(provenance){assert(a.sourcePieces.size()==b.sourcePieces.size());for(size_t i=0;i<a.sourcePieces.size();++i){const auto&x=a.sourcePieces[i];const auto&y=b.sourcePieces[i];assert(x.sourceIdentity==y.sourceIdentity&&x.membership[0]==y.membership[0]&&x.membership[1]==y.membership[1]&&x.vertexBase==y.vertexBase&&x.vertexCount==y.vertexCount&&x.triangleBase==y.triangleBase&&x.triangleCount==y.triangleCount&&x.materialMap==y.materialMap&&x.complete==y.complete);placement(x.placement,y.placement);}}
 }
@@ -38,7 +44,7 @@ static void decodedEqual(const WorldScene& a,const WorldScene& b){
  for(size_t i=0;i<a.vertices.size();++i)bits(a.vertices[i],b.vertices[i]);
  for(size_t i=0;i<a.triangles.size();++i)bits(a.triangles[i],b.triangles[i]);
  for(size_t i=0;i<a.materials.size();++i){const auto& x=a.materials[i];const auto& y=b.materials[i];bits(x.albedo,y.albedo);bits(x.alphaCutoff,y.alphaCutoff);
-  assert(x.width==y.width&&x.height==y.height&&x.texels()==y.texels()&&x.addressU==y.addressU&&x.addressV==y.addressV&&x.terrain==y.terrain&&x.wmo==y.wmo&&x.pointOnly==y.pointOnly&&x.lampLocalId==y.lampLocalId&&x.lampSourceId==y.lampSourceId);}
+  assert(x.width==y.width&&x.height==y.height&&x.texels()==y.texels()&&x.addressU==y.addressU&&x.addressV==y.addressV&&x.terrain==y.terrain&&x.wmo==y.wmo&&x.pointOnly==y.pointOnly&&x.lampLocalId==y.lampLocalId&&x.lampSourceId==y.lampSourceId);bits(x.roomDiffuse,y.roomDiffuse);assert(!x.probeCombiner&&!y.probeCombiner);}
  assert(a.completePlacements.size()==b.completePlacements.size());for(size_t i=0;i<a.completePlacements.size();++i)placement(a.completePlacements[i],b.completePlacements[i]);
 }
 // Allocation callback order is not part of the assembly output contract.
@@ -55,6 +61,39 @@ static void appendCases(){
  // First-use rejection, repeated source indices, signed zero and finite subnormal positions.
  a.vertices[0].position={-0.f,std::numeric_limits<float>::denorm_min(),0};b.vertices[0].position={-0.f,std::numeric_limits<float>::denorm_min(),0};
  for(unsigned repeat=0;repeat<2;++repeat){WorldScene x;FrozenGI::WorldScene y;NorthlightGI::Instance i;FrozenGI::Instance j;std::fill(i.matrix,i.matrix+9,0);std::fill(j.matrix,j.matrix+9,0);i.matrix[0]=i.matrix[4]=i.matrix[8]=j.matrix[0]=j.matrix[4]=j.matrix[8]=1;std::vector<uint32_t>r(4,UINT32_MAX),s(4,UINT32_MAX);uint64_t tb=0,tc=0;std::string e,f;assert(NorthlightGI::appendInstance(a,i,{-1,-1,-1},{200,100,10},x,r,tb,e,{}));assert(FrozenGI::appendInstance(b,j,{-1,-1,-1},{200,100,10},y,s,tc,f,{}));scene(x,y);++assemblyChecks;}
+}
+// A full Northrend load can exhaust either budget. Charge one 16-byte material
+// on each side of both boundaries, independently of the installed asset set.
+static void materialLimitCases(){
+    auto source=model<WorldScene>();
+    auto reference=model<FrozenGI::WorldScene>();
+    source.triangles.resize(1);
+    reference.triangles.resize(1);
+    assert(source.materials[0].texels().size()==16&&reference.materials[0].rgba.size()==16);
+    Instance a{};
+    FrozenGI::Instance b{};
+    for(unsigned k:{0u,4u,8u})a.matrix[k]=b.matrix[k]=1;
+    constexpr uint64_t limit=256ull*1024*1024;
+    struct Case {uint64_t used; unsigned count; bool copy,accepted;};
+    const Case cases[]={{limit-17,0,true,true},{limit-16,0,true,true},{limit-15,0,true,false},
+                        {limit,0,false,true},{0,65535,true,true},{0,65536,true,false}};
+    for(const auto& c:cases){
+        WorldScene x;
+        FrozenGI::WorldScene y;
+        x.materials.resize(c.count);
+        y.materials.resize(c.count);
+        uint64_t current=c.used,frozen=c.used;
+        std::vector<uint32_t> r(4,UINT32_MAX),s(4,UINT32_MAX);
+        std::string err,prior;
+        const bool ok=NorthlightGI::appendInstance(source,a,{-1,-1,-1},{10,10,10},x,r,current,err,{}, {},0,0,c.copy);
+        const bool old=FrozenGI::appendInstance(reference,b,{-1,-1,-1},{10,10,10},y,s,frozen,prior,{}, {},0,0,c.copy);
+        assert(ok==c.accepted&&old==c.accepted&&err==prior);
+        assert(current==frozen&&current==c.used+(c.copy&&c.accepted?16:0));
+        assert(r==s&&r[0]==(c.accepted?c.count:UINT32_MAX));
+        assert(x.materials.size()==c.count+c.accepted&&x.materials.size()==y.materials.size());
+        if(c.accepted){assert(err.empty()&&x.triangles.size()==1);scene(x,y);}
+        else assert(err=="FGS3 local region material limit exceeded");
+    }
 }
 static void mirrorLightingCases(){
  WorldScene source,result;
@@ -86,7 +125,16 @@ static void u32(FILE*f,uint32_t n){unsigned char b[]={uint8_t(n),uint8_t(n>>8),u
 static void files(const fs::path& root,const WorldScene& s){fs::create_directories(root/"models");FILE*f=fopen((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),"wb");assert(f);fwrite("FGS2",1,4,f);u32(f,2);u32(f,s.vertices.size());u32(f,s.triangles.size());u32(f,s.materials.size());for(auto&v:s.vertices){vec(f,v.position);vec(f,v.normal);f32(f,v.u);f32(f,v.v);}for(auto&t:s.triangles){u32(f,t.v0);u32(f,t.v1);u32(f,t.v2);u32(f,t.material);}for(auto&m:s.materials){vec(f,m.albedo);u32(f,m.width);u32(f,m.height);f32(f,m.alphaCutoff);u32(f,m.rgba.size());fwrite(m.rgba.data(),1,m.rgba.size(),f);}fclose(f);
  f=fopen((root/"tile.fg3").string().c_str(),"wb");assert(f);fwrite("FGS3",1,4,f);u32(f,3);u32(f,1);uint8_t hash[32]={};fwrite(hash,1,32,f);u32(f,1);u32(f,0);u32(f,0);vec(f,{-1,-1,-1});vec(f,{220,80,10});for(float n:{1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f})f32(f,n);vec(f,{});fclose(f);
 }
-static void provenance(const WorldScene&s,bool full){uint32_t end=0;size_t bytes=sizeof(s)+s.vertices.capacity()*sizeof(WorldVertex)+s.vertices.overhead()+s.triangles.capacity()*sizeof(WorldTriangle)+s.triangles.overhead()+s.materials.capacity()*sizeof(WorldMaterial)+s.completePlacements.capacity()*sizeof(WorldPlacementCoverage)+s.sourcePieces.capacity()*sizeof(SourcePieceRange);for(auto&m:s.materials)bytes+=m.rgba.capacity();for(auto&p:s.completePlacements)bytes+=p.modelKey.capacity();for(auto&p:s.sourcePieces){assert(p.sourceIdentity&&p.triangleBase>=end&&p.triangleCount);if(full)assert(p.triangleBase==end);end=p.triangleBase+p.triangleCount;assert(end<=s.triangles.size()&&uint64_t(p.vertexBase)+p.vertexCount<=s.vertices.size());for(size_t i=p.triangleBase;i<end;++i){auto&t=s.triangles[i];assert(std::find(p.materialMap.begin(),p.materialMap.end(),t.material)!=p.materialMap.end());for(auto v:{t.v0,t.v1,t.v2})assert(v>=p.vertexBase&&v<p.vertexBase+p.vertexCount);}bytes+=p.placement.modelKey.capacity()+p.materialMap.capacity()*4;}assert(bytes==s.retainedBytes());if(full)assert(end==s.triangles.size());}
+static void provenance(const WorldScene&s,bool full){uint32_t end=0;size_t bytes=sizeof(s)+s.vertices.capacity()*sizeof(WorldVertex)+s.vertices.overhead()+s.triangles.capacity()*sizeof(WorldTriangle)+s.triangles.overhead()+s.materials.capacity()*sizeof(WorldMaterial)+s.completePlacements.capacity()*sizeof(WorldPlacementCoverage)+s.sourcePieces.capacity()*sizeof(SourcePieceRange);
+ std::set<const void*> storage;
+ for(const auto& m:s.materials){
+  assert(!m.probeCombiner);
+  if(!m.sharedTexels)bytes+=m.rgba.capacity();
+  else if(storage.insert(m.texelSlab?m.texelSlab:m.sharedTexels.get()).second)
+   bytes+=(m.texelSlab?MaterialTexelSlab::Capacity:m.sharedTexelBytes)+64;
+ }
+ bytes+=s.secondUv.capacity()*sizeof(s.secondUv[0])+s.mirrorVertexLight.capacity()*sizeof(uint32_t);
+ for(auto&p:s.completePlacements)bytes+=p.modelKey.capacity();for(auto&p:s.sourcePieces){assert(p.sourceIdentity&&p.triangleBase>=end&&p.triangleCount);if(full)assert(p.triangleBase==end);end=p.triangleBase+p.triangleCount;assert(end<=s.triangles.size()&&uint64_t(p.vertexBase)+p.vertexCount<=s.vertices.size());for(size_t i=p.triangleBase;i<end;++i){auto&t=s.triangles[i];assert(std::find(p.materialMap.begin(),p.materialMap.end(),t.material)!=p.materialMap.end());for(auto v:{t.v0,t.v1,t.v2})assert(v>=p.vertexBase&&v<p.vertexBase+p.vertexCount);}bytes+=p.placement.modelKey.capacity()+p.materialMap.capacity()*4;}assert(bytes==s.retainedBytes());if(full)assert(end==s.triangles.size());}
 static void planEqual(const NorthlightWorldMesh::WorldMeshUploadPlan&a,const NorthlightWorldMesh::WorldMeshUploadPlan&b){assert(a.indices==b.indices&&a.batches.size()==b.batches.size()&&a.triangleCount==b.triangleCount&&a.fixedTerrainChunks==b.fixedTerrainChunks);for(size_t i=0;i<a.batches.size();++i){auto&x=a.batches[i];auto&y=b.batches[i];assert(x.material==y.material&&x.start==y.start&&x.count==y.count&&x.terrain==y.terrain&&x.chunkX==y.chunkX&&x.chunkY==y.chunkY);bits(x.boundsLow,y.boundsLow);bits(x.boundsHigh,y.boundsHigh);}}
 static void lampFormatCases(){
  struct Case{float encoded;bool valid;uint32_t id;float cutoff;};
@@ -103,7 +151,150 @@ static void lampFormatCases(){
    assert(frozen.alphaCutoff==c.cutoff&&current.alphaCutoff==c.cutoff);}}
  std::puts("PASS frozen material adapter: 16 independent format boundary cases");
 }
-int main(int argc,char**argv){lampFormatCases();appendCases();mirrorLightingCases();auto root=fs::temp_directory_path()/("scene-assembly-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));auto input=model<WorldScene>();files(root,input);std::vector<std::string> list={(root/"tile.fg3").string()};auto directory=(root/"models").string();std::string e;auto source=std::make_shared<WorldScene>();assert(loadScene((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),*source,e));source->sourceIdentity=17;SceneSourceProvider provider=[&](const std::string&,std::string&,const AllocationAdmission&)->std::shared_ptr<const WorldScene>{return source;};
+// Compare the all-material loader against the pre-cache assembler. A large
+// region can exceed their common 256 MiB budget. Require the exact same
+// rejection and unchanged output before comparing every placement in smaller sets.
+static unsigned frozenRegion(const std::vector<std::string>& paths,const std::string& models,
+                             Vec3 lo,Vec3 hi,bool allowSplit){
+    assert(!paths.empty());
+    WorldScene a=model<WorldScene>();
+    FrozenGI::WorldScene b=model<FrozenGI::WorldScene>();
+    std::string error,prior;
+    const bool loaded=loadInstancedScenes(paths,models,lo,hi,a,error);
+    const bool reference=FrozenGI::loadInstancedScenes(paths,models,{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z},b,prior);
+    if(!loaded||!reference)std::printf("REGION tiles=%zu current=%s frozen=%s\n",paths.size(),error.c_str(),prior.c_str());
+    assert(loaded==reference);
+    if(loaded){
+        assert(!a.triangles.empty());
+        scene(a,b);
+        return 1;
+    }
+    assert(allowSplit&&error==prior&&error=="FGS3 local region material limit exceeded");
+    const auto sentinel=model<WorldScene>();
+    scene(sentinel,a);
+    scene(sentinel,b);
+    // A single tile can already exceed the texture limit. Retain the full tile
+    // list and clipping box in every run. Identical bounds (including duplicates
+    // in adjacent tiles) always land in the same disjoint partition.
+    constexpr unsigned parts=8;
+    std::map<std::array<float,6>,unsigned> groups;
+    for(unsigned part=0;part<parts;++part){
+        const auto currentFilter=[&](Vec3 low,Vec3 high){
+            const std::array<float,6> key={low.x,low.y,low.z,high.x,high.y,high.z};
+            if(!part)groups.emplace(key,unsigned(groups.size()%parts));
+            return groups.at(key)==part;
+        };
+        const auto frozenFilter=[&](FrozenGI::Vec3 low,FrozenGI::Vec3 high){
+            return groups.at({low.x,low.y,low.z,high.x,high.y,high.z})==part;
+        };
+        WorldScene current;
+        FrozenGI::WorldScene frozen;
+        assert(loadInstancedScenes(paths,models,lo,hi,current,error,15,{},currentFilter));
+        assert(FrozenGI::loadInstancedScenes(paths,models,{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z},frozen,prior,15,{},frozenFilter));
+        assert(!current.triangles.empty());
+        scene(current,frozen);
+    }
+    return parts;
+}
+
+static void compareTraces(const BVH& cached,const BVH& direct,Vec3 center,float radius){
+    const auto& mesh=cached.scene();
+    size_t active=0,hits=0;
+    for(size_t i=0;i<mesh.triangles.size();++i){
+        const auto& t=mesh.triangles[i];
+        const Vec3 v=mesh.vertices[t.v0].position;
+        const Vec3 n=cross(mesh.vertices[t.v1].position-v,mesh.vertices[t.v2].position-v);
+        active+=dot(n,n)>1e-16f;
+    }
+    assert(active&&cached.triangleCount()==active&&direct.triangleCount()==active);
+    for(int y=-8;y<=8;++y)for(int x=-8;x<=8;++x){
+        const Vec3 origin{center.x+x*(radius/9),center.y+y*(radius/9),center.z+319.f};
+        const auto a=cached.trace(origin,{0,0,-1},.001f,638),b=direct.trace(origin,{0,0,-1},.001f,638);
+        assert(a.hit==b.hit);
+        if(!a.hit)continue;
+        assert(a.triangle==b.triangle&&a.backFace==b.backFace);
+        bits(a.distance,b.distance);bits(a.position,b.position);bits(a.normal,b.normal);
+        bits(a.geometricNormal,b.geometricNormal);bits(a.albedo,b.albedo);bits(a.roomDiffuse,b.roomDiffuse);
+        ++hits;
+    }
+    assert(hits);
+}
+
+static unsigned realRegions(const std::string& base){
+    const std::string models=base+"/models";
+    unsigned checked=0;
+    SceneSourceCache bank(8u*1024u*1024u);
+    const auto provider=bank.provider();
+    const SceneSourceRevision revision=[&](const std::string& path){return bank.findIdentity(path);};
+    LocalSceneCache cache,direct;
+    for(unsigned step=0;step<3;++step){
+        const Vec3 c{5248+float(step)*32,10,508};
+        const int tx=int(std::floor((17066.666666666666-c.y)/533.3333333333333));
+        const int ty=int(std::floor((17066.666666666666-c.x)/533.3333333333333));
+        auto tiles=[&](int side){
+            std::vector<std::string> files;
+            for(int y=ty-side;y<=ty+side;++y)for(int x=tx-side;x<=tx+side;++x){
+                auto tile=base+"/Northrend/"+std::to_string(x)+"_"+std::to_string(y)+".fg3";
+                if(fs::exists(tile))files.push_back(tile);
+            }
+            assert(!files.empty());
+            return files;
+        };
+        std::string error;
+        for(float radius:{288.f,928.f}){
+            const auto paths=tiles(1);
+            const Vec3 r{radius,radius,radius};
+            checked+=frozenRegion(paths,models,c-r,c+r,radius==928.f);
+            if(radius==928.f){
+                WorldScene raw,proven;
+                assert(loadInstancedScenes(paths,models,c-r,c+r,raw,error,1));
+                assert(loadInstancedScenes(paths,models,c-r,c+r,proven,error,1,{},{},{},nullptr,provider,true));
+                decodedEqual(raw,proven);
+                provenance(proven,true);
+                ++checked;
+            }
+        }
+        // Exercise the production GI and far-terrain paths with and without a
+        // source cache. The direct path has no source identities to publish.
+        for(unsigned n=1;n<=3;++n){
+            auto quality=NorthlightQuality::preset(NorthlightQuality::Preset::Quality);
+            quality.giChunkRadius=n;
+            const auto paths=tiles((NorthlightQuality::giChunkSide(quality)-1)/2);
+            const float radius=NorthlightQuality::giGeometryRadius(quality);
+            const Vec3 r{radius,radius,320};
+            BVH a,b;
+            assert(cache.build(paths,models,"Northrend",c-r,c+r,a,error,{},quality.giFastBVH!=0,provider,revision,false));
+            assert(direct.build(paths,models,"Northrend",c-r,c+r,b,error,{},quality.giFastBVH!=0));
+            assert(!cache.stats().legacyFallbacks&&!direct.stats().legacyFallbacks);
+            decodedEqual(a.scene(),b.scene());
+            assert(b.scene().sourcePieces.empty());
+            provenance(a.scene(),true);
+            compareTraces(a,b,c,radius);
+            ++checked;
+        }
+        for(const auto radius:{928.f,NorthlightRegionalShadow::DefaultRadius,2048.f}){
+            const auto paths=tiles(int(std::ceil(radius/NorthlightRegionalFog::TileSize)));
+            std::function<bool(Vec3,Vec3)> region,chunk;
+            if(radius>NorthlightRegionalShadow::DefaultRadius){
+                region=[&](Vec3 lo,Vec3 hi){return NorthlightRegionalShadow::selected(c,lo,hi);};
+                chunk=[&](Vec3 lo,Vec3 hi){return NorthlightRegionalShadow::selectedChunk(c,lo,hi);};
+            }
+            const Vec3 lo{c.x-radius,c.y-radius,-100000},hi{c.x+radius,c.y+radius,c.z+radius};
+            WorldScene a,b;
+            assert(loadInstancedScenes(paths,models,lo,hi,a,error,1,{},region,chunk,nullptr,provider,true));
+            assert(loadInstancedScenes(paths,models,lo,hi,b,error,1,{},region,chunk,nullptr,{},true));
+            assert(!a.triangles.empty()&&b.sourcePieces.empty());
+            decodedEqual(a,b);
+            provenance(a,true);
+            ++checked;
+        }
+        std::printf("NORTHREND step=%u frozen=2 terrainProvenance=1 giPairs=3 terrainPairs=3 rays=867\n",step);
+    }
+    assert(checked>=27);
+    return checked;
+}
+
+int main(int argc,char**argv){std::setvbuf(stdout,nullptr,_IONBF,0);lampFormatCases();appendCases();materialLimitCases();mirrorLightingCases();auto root=fs::temp_directory_path()/("scene-assembly-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));auto input=model<WorldScene>();files(root,input);std::vector<std::string> list={(root/"tile.fg3").string()};auto directory=(root/"models").string();std::string e;auto source=std::make_shared<WorldScene>();assert(loadScene((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),*source,e));source->sourceIdentity=17;SceneSourceProvider provider=[&](const std::string&,std::string&,const AllocationAdmission&)->std::shared_ptr<const WorldScene>{return source;};
  WorldScene expected;assert(loadInstancedScenes(list,directory,{-1,-1,-1},{220,80,10},expected,e,1,{}, {}, {},nullptr,provider));WorldScene chunks;assert(loadInstancedScenes(list,directory,{-1,-1,-1},{220,80,10},chunks,e,1,{}, {}, {},nullptr,provider,true));scene(expected,chunks,false);assert(chunks.sourcePieces.size()>expected.sourcePieces.size());provenance(chunks,true);
  // Exercise the pressure decoder itself: a supplied decoded source would
  // bypass the file reader that formerly left a large CRT arena behind.
@@ -150,6 +341,6 @@ int main(int argc,char**argv){lampFormatCases();appendCases();mirrorLightingCase
  for(unsigned nth=0;nth<500;++nth){prep.reset();NorthlightWorldMesh::WorldMeshUploadPlan out;assert(NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e));failAllocation=nth;bool ok=false;try{ok=NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e,{},NorthlightShadowTerrain::Radius,{},false,nullptr,&prep);}catch(...){failAllocation=-1;assert(false&&"preparation failure escaped");}failAllocation=-1;planEqual(oracle,out);if(ok)++preparationFaultSuccesses;else ++preparationFaultFailures;assert(prep.stats().bytes<=8*1024*1024);assert(NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e,{},NorthlightShadowTerrain::Radius,{},false,nullptr,&prep));planEqual(oracle,out);}
  assert(preparationFaultSuccesses&&preparationFaultFailures);
  for(unsigned deny=1;deny<50;++deny){unsigned calls=0;NorthlightWorldMesh::WorldMeshUploadPlan out;bool ok=NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e,[&](uint64_t){return ++calls!=deny;},NorthlightShadowTerrain::Radius,{},false,nullptr,&prep);if(ok)planEqual(oracle,out);}
- unsigned real=0;if(argc>1){const std::string base=argv[1];for(unsigned step=0;step<3;++step){Vec3 c{5248+float(step)*32,10,508};int tx=int(std::floor((17066.666666666666-c.y)/533.3333333333333)),ty=int(std::floor((17066.666666666666-c.x)/533.3333333333333));std::vector<std::string> paths;for(int y=ty-1;y<=ty+1;++y)for(int x=tx-1;x<=tx+1;++x){auto p=base+"/Northrend/"+std::to_string(x)+"_"+std::to_string(y)+".fg3";if(fs::exists(p))paths.push_back(p);}for(unsigned distant=0;distant<2;++distant){float radius=distant?928.f:288.f;WorldScene a;FrozenGI::WorldScene b;Vec3 lo=c-Vec3(radius,radius,radius),hi=c+Vec3(radius,radius,radius);if(!loadInstancedScenes(paths,base+"/models",lo,hi,a,e)){std::fprintf(stderr,"Northrend region %u radius %.0f: %s\n",step,radius,e.c_str());std::abort();}assert(FrozenGI::loadInstancedScenes(paths,base+"/models",{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z},b,e));scene(a,b);if(distant){SceneSourceProvider rp=[&](const std::string& p,std::string& error,const AllocationAdmission& admit)->std::shared_ptr<const WorldScene>{auto decoded=std::make_shared<WorldScene>();if(!loadScene(p.c_str(),*decoded,error,admit))return {};decoded->sourceIdentity=std::hash<std::string>{}(p)|1;return decoded;};WorldScene proven;assert(loadInstancedScenes(paths,base+"/models",lo,hi,proven,e,1,{},{},{},nullptr,rp,true));WorldScene raw;assert(loadInstancedScenes(paths,base+"/models",lo,hi,raw,e,1));scene(raw,proven,false);provenance(proven,true);real+=1;}++real;}}}
+ const unsigned real=argc>1?realRegions(argv[1]):0;
  fs::remove_all(root);printf("PASS frozenAssembly=%u realRegions=%u loaderAllocationSites=500 exactSuccesses=%u preservedFailures=%u preparationAllocationSites=500 preparationSuccesses=%u preparationFailures=%u metadataDenials=149 chunkPartialInterleavedUnknown=1 exactMaterialUVAlpha=1 retainedAccounting=1\n",assemblyChecks,real,exactFallbacks,failures,preparationFaultSuccesses,preparationFaultFailures);
 }
