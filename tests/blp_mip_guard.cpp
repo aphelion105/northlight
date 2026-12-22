@@ -5,12 +5,22 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <atomic>
 #include <thread>
 
 namespace B=NorthlightBlpMipGuard;
+
+#if defined(_WIN64)
+int main() {
+    static_assert(sizeof(void*) == 8);
+    assert(std::strcmp(B::install(), "requires-x86") == 0);
+    assert(std::strcmp(B::install(nullptr), "requires-x86") == 0);
+    std::puts("BLP_GUARD_X64_PASS requires-x86");
+}
+#else
 // Reserve the audited addresses inside the stand's own PE image. This keeps
 // the loader/CRT from placing mappings there; no remote allocation is needed.
 alignas(4096) static unsigned char clientReserve[0x300000];
@@ -238,3 +248,4 @@ int main(int argc,char** argv){
     assert(uintptr_t(clientReserve)<=0x6ab700&&uintptr_t(clientReserve+sizeof clientReserve)>0x6b012e);
     std::setvbuf(stdout,nullptr,_IONBF,0);mechanics();if(argc>1)client(argv[1],argc-2,argv+2);std::puts("BLP_GUARD_PASS gameLaunched=0 filesWritten=0");
 }
+#endif

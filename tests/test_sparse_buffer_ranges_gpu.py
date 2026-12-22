@@ -35,23 +35,35 @@ if args.x64_backend:
 try:
     for label,root,target,driver in variants:
         includes=[str(root/Path(f).relative_to(fp.REPO)) if Path(f).is_absolute() else f for f in fp.include_flags()]
-        exe=out/(label+'.exe');pixels=out/(label+'.bgra')
-        calls=[('compile',[fp.zig(),'c++','-target',target,'-std=c++17','-O2','-fno-rtti','-UNDEBUG',
-             f'-DNORTHLIGHT_EXPECT_SPARSE={int(label!="before")}',*includes,fp.TESTS/'sparse_buffer_ranges_gpu.cpp','-luser32','-lole32','-o',exe]),
-             ('gpu',[exe,driver,pixels])]
-        for step,cmd in calls:
+        exe=out/(label+'.exe')
+        current=label!='before'
+        compile_command=[fp.zig(),'c++','-target',target,'-std=c++17','-O2','-fno-rtti','-UNDEBUG',
+                         f'-DNORTHLIGHT_EXPECT_SPARSE={int(current)}',*includes,
+                         fp.TESTS/'sparse_buffer_ranges_gpu.cpp','-luser32','-lole32','-o',exe]
+        def run(step,cmd):
             processes()
             env={**fp.zig_env(),'DISABLE_VULKAN_OBS_CAPTURE':'1','DXVK_LOG_PATH':str(out)}
             result=subprocess.run(list(map(str,cmd)),cwd=fp.REPO,env=env,capture_output=True,text=True,timeout=600)
             (out/f'{label}-{step}.log').write_text(result.stdout+result.stderr,encoding='utf-8')
             assert result.returncode==0,(label,step,(result.stdout+result.stderr)[-3000:])
-        assert 'SPARSE_GPU_PASS' in result.stdout
-        if label=='x64-large':
-            assert 'LARGE_SHADOW_GPU_PASS' in result.stdout
-            assert pixels.read_bytes()==(out/'before.bgra').read_bytes()
-        report['images'][label]=hashlib.sha256(pixels.read_bytes()).hexdigest()
-        print(label,result.stdout.strip())
-    assert (out/'before.bgra').read_bytes()==(out/'after.bgra').read_bytes()
+            return result.stdout
+        run('compile',compile_command)
+        x64=target.startswith('x86_64-')
+        for oversized in ([False,True] if x64 else [False]):
+            name=label+'-oversized' if oversized else label
+            pixels=out/(name+'.bgra')
+            text=run('gpu-oversized' if oversized else 'gpu',
+                     [exe,driver,pixels]+(['--oversized'] if oversized else []))
+            assert f'SPARSE_GPU_PASS syncs={0 if current else 2048} regions=8 updates=1024' in text
+            if current:
+                if x64 and not oversized:
+                    assert f'LARGE_SHADOW_GPU_PASS length={53<<20} budget={5126<<20} syncs=0' in text
+                else:
+                    assert f'RANGE_SHADOW_GPU_PASS length={(65 if x64 else 40)<<20} hits=1024' in text
+            image=pixels.read_bytes()
+            assert len(image)==128*64*4 and image==(out/'before.bgra').read_bytes()
+            report['images'][name]=hashlib.sha256(image).hexdigest()
+            print(name,text.strip())
     report['pass']=True
     print('SPARSE_GPU_EXACT_PASS changed_pixels=0')
 finally:
