@@ -227,7 +227,7 @@ bool terrainAutoWet(const TerrainAutoSample& sample){
     return sample.intensity>0.f&&(sample.kind==NorthlightWeather::Kind::Rain||sample.kind==NorthlightWeather::Kind::Snow);
 }
 
-void terrainAutoBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
+void terrainAutoBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline,bool resolveAtDraw){
     if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
@@ -236,18 +236,19 @@ void terrainAutoBind(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     auto& recording=found->second;
     recording.bound=VK_NULL_HANDLE;
     TerrainAutoSample sample;
-    if(!state.variants.count(pipeline)||!terrainAutoSample(sample,TerrainAutoStage::Bind)||!terrainAutoWet(sample))return;
+    if((!resolveAtDraw&&!state.variants.count(pipeline))||
+       !terrainAutoSample(sample,TerrainAutoStage::Bind)||!terrainAutoWet(sample))return;
     recording.bound=pipeline;recording.bind=sample;
 }
 
-VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb){
+VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb,VkPipeline effect){
     if(!terrainWeatherAuto.load(std::memory_order_relaxed))return VK_NULL_HANDLE;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
     const auto found=state.recordings.find(cb);
     if(found==state.recordings.end()||!found->second.bound||found->second.conflicted)return VK_NULL_HANDLE;
     auto& recording=found->second;
-    const auto variant=state.variants.find(recording.bound);
+    const auto variant=state.variants.find(effect);
     if(variant==state.variants.end())return VK_NULL_HANDLE;
     TerrainAutoSample current;
     if(!terrainAutoSample(current,TerrainAutoStage::Draw)||
@@ -263,7 +264,7 @@ VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb){
         if(recording.slot==TerrainWeatherAutoState::NoSlot)return VK_NULL_HANDLE;
         state.write(recording.slot);
     }
-    recording.drawn=true;recording.draw=current;recording.drawnPipeline=recording.bound;
+    recording.drawn=true;recording.draw=current;recording.drawnPipeline=effect;
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("TERRAINWEATHER_AUTO_DRAW pipeline=%llx generation=%llu serial=%llu tick=%u kind=%s intensity=%.4f",
             hid(recording.bound),(unsigned long long)recording.generation,(unsigned long long)current.frameSerial,

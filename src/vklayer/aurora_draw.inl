@@ -446,13 +446,14 @@ nlvk::aurora::Draw auroraDraw(Device* dev,VkCommandBuffer cb,nlvk::aurora::Indir
     return result;
 }
 
-template<class Submit> void auroraSubmit(Device* dev,VkCommandBuffer cb,const nlvk::aurora::Draw& draw,const Submit& submit){
+template<class Submit> void auroraSubmit(Device* dev,VkCommandBuffer cb,const nlvk::aurora::Draw& draw,const Submit& submit,bool game=false){
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.styled);
     if(draw.mask)dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.styledLayout,4,1,&draw.mask,0,nullptr);
     dev->CmdPushConstants(cb,draw.styledLayout,nlvk::aurora::stages,0,sizeof draw.push,&draw.push);
     submit(dev,cb);
     dev->CmdPushConstants(cb,draw.originalLayout,nlvk::aurora::stages,0,uint32_t(draw.previous.size()),draw.previous.data());
-    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.original);
+    if(game)restoreEffectBind(dev,cb,draw.original);
+    else dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.original);
 }
 
 template<class Submit>
@@ -474,7 +475,7 @@ void auroraIndirectCount(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,
             replayDraw(cb,cls,original,1,false);
         }else{
             const auto draw=[=](Device* device,VkCommandBuffer command){auroraSubmit(device,command,styled,original);};
-            draw(dev,cb);
+            auroraSubmit(dev,cb,styled,original,true);
             replayDraw(cb,cls,draw,1,false);
         }
     }else{

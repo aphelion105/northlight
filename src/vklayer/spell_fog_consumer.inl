@@ -345,7 +345,7 @@ void spellConsumerInlineEnd(Device* dev,VkCommandBuffer cb){
 template<class Draw> void drawWithSpellFog(Device* dev,VkCommandBuffer cb,const Draw& draw,const char* kind="indirect",uint32_t count=0){
     const auto restore=spellConsumerDraw(dev,cb,kind,count);
     draw();
-    if(restore)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,restore);
+    if(restore)restoreEffectBind(dev,cb,restore);
 }
 
 using SpellCopies=std::array<VkBufferImageCopy,SpellState::Capacity>;

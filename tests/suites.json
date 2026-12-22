@@ -323,6 +323,7 @@
       "test_vklayer_frame_state.py",
       "test_vklayer_manifest.py",
       "test_vklayer_gpu.py",
+      "test_vklayer_dynamic_depth.py",
       "test_vklayer_loader.py"
     ]
   }

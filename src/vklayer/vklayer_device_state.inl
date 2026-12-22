@@ -90,6 +90,9 @@ struct ReplayOp {
     ReplayIndirect indirect{}; // set for indirect Actor draws
     uint8_t skyLayerRole=0;    // 0=none, 1=SkyBackground, 2=SkyForeground (ReplayMask::SkyLayers)
     bool skyOpaqueBg=false;    // true when opaque SkyBackground (for after-foreground fail-closed guard)
+    VkPipeline livePipeline=VK_NULL_HANDLE; // driver-facing game bind, used for restore
+    bool dynamicPipeline=false;
+    bool usesDrawPipeline=false;
     bool skyFlashDraw=false;   // true when additive SkyLightning draw (ReplayMask::SkyFlash)
 };
 struct ReplayList {

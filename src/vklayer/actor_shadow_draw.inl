@@ -80,14 +80,13 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
         emit(ActorCommand{},current,false);
         for(const auto& op:list->ops){
             if(op.kind==ReplayOp::State){emit(ActorCommand{&op},current,false);continue;}
-            if(op.kind==ReplayOp::Pipeline){
+            if(op.kind!=ReplayOp::Actor)continue;
+            if(current!=op.pipeline){
                 std::lock_guard<std::mutex> guard(objectLock);
                 current=op.pipeline;
                 const auto found=variants.find(current);
                 variant=found==variants.end()?nlvk::actor_shadow::Variant{}:found->second;
-                continue;
             }
-            if(op.kind!=ReplayOp::Actor)continue;
             ++counts.actors;
             if(!variant.pipeline){++counts.notCast;continue;}
             if(op.indirect.args)++counts.indirect;

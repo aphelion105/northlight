@@ -25,6 +25,10 @@ Vulkan, loader, and SPIR-V rules for `src/vklayer/`.
 - **Cloning pipelines**: clear `VK_PIPELINE_CREATE_DERIVATIVE_BIT`, set `basePipelineHandle = VK_NULL_HANDLE` and `basePipelineIndex = -1` before single-variant creation (`VUID-VkGraphicsPipelineCreateInfo-flags-07985 / 07986`).
 - **Dynamic state**: ignore static `pVertexInputState`/`stride` under `VK_DYNAMIC_STATE_VERTEX_INPUT_EXT` or `VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE`, and static `topology` under `VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY`. Require `inputRate == VK_VERTEX_INPUT_RATE_VERTEX` and `offset <= INT32_MAX` before indexing vertices.
 
+- **Fixed-depth effect copies**. Resolve applicable depth/stencil per draw, with independent stencil faces. Skip an effect if it needs undefined state. Copy consumed data only, reject unsupported `pNext` and dynamic state, retain shader code and classification, and keep the original layout and render pass live during creation.
+- **Inline copies**. Keep application tracking separate. Restore the actual game pipeline and re-emit valid dynamic values invalidated by the effect bind. Skip the effect if restoration is impossible.
+- **Copy lifetime**. Serialize creation per key. Release the registry lock before Vulkan calls, variant registration, or teardown waits. Publish only a successful non-null copy after registration. Free copies and variants via pipeline cleanup after replay is idle. Drain copies before effect resources and the pipeline cache.
+
 ## Synchronization, layouts, and queues
 
 - **One-time transitions**: never gate on a recording-time `bool` — abandoned/reordered recordings leave the image `UNDEFINED` (`VUID-vkCmdDraw-None-08114`). Keep emitting the barrier until a GPU-signaled `VkEvent` (`vkGetEventStatus == VK_EVENT_SET`) confirms execution.
@@ -44,7 +48,7 @@ Vulkan, loader, and SPIR-V rules for `src/vklayer/`.
 
 ## Object tracking and teardown
 
-- **Track on success**: insert created/bound handles into maps only when `r == VK_SUCCESS`.
+- **Track on success**. Insert created/bound handles only on `VK_SUCCESS`. For application graphics-pipeline batches, track every non-null output even on an overall error. Preserve the result and output array.
 - **Paired hooks**: intercept destroy/unmap/KHR counterparts (`DestroyBuffer`, `DestroySurfaceKHR`, `UnmapMemory2`/`KHR`, `BindBufferMemory2KHR`) so handle reuse never aliases stale state or dangling pointers.
 - **Per-device maps**: scope handles per `Device*` (or check `entry.dev == dev` before destroying derived objects; `VUID-vkDestroyPipeline-pipeline-00766`).
 - **Defer in-use frees**: retire forgotten `VkPipelineLayout`s, resized shared images, and timed-out `VkEvent`s to device-owned lists freed on `DestroyDevice` (or once signaled), never while CBs or cached framebuffers/sets may reference them.

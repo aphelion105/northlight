@@ -9,7 +9,7 @@ import vk_validation
 import northlight_paths as fp
 
 
-def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
+def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False, dynamic_depth=False):
     out.mkdir(exist_ok=True)
     shaders = out / 'terrain-shaders'
     shaders.mkdir(exist_ok=True)
@@ -37,7 +37,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
     for binary in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
         copyfile(runtime / binary, profile_runtime / binary)
 
-    def render(weather=None, control=None, profile=None, auto_sample=None):
+    def render(weather=None, control=None, profile=None, auto_sample=None, depth_dynamic=False, live_shadows=False):
         mode = weather if weather is not None else profile
         forced = mode in ('rain', 'snow')
         name = f'{weather or "default"}-{profile or "env"}-{control or "receiver"}'
@@ -57,8 +57,13 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
         settings_root = out / 'terrain-settings-root'
         settings_root.mkdir(exist_ok=True)
         (settings_root / 'northlight-quality.ini').write_text(
-            '[Quality]\nAOStrength=0\nHorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\n', encoding='ascii')
+            '[Quality]\nAOStrength=0\nHorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\n'
+            + ('DisableOriginalTerrainShadows=1\n' if live_shadows else ''), encoding='ascii')
         env.update(NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0')
+        if live_shadows:
+            env['NORTHLIGHT_TEST_EXTRA_FRAMES'] = '1'
+        if depth_dynamic:
+            env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
         if weather is not None:
             env['NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE'] = weather
         elif profile is not None:
@@ -92,9 +97,18 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
         elif mode == 'auto':
             assert 'TERRAINWEATHER_AUTO active' not in log, log[-1200:]
         assert 'pipeline fallback' not in log, log[-1200:]
+        if depth_dynamic and live_shadows:
+            assert 'DYNDEPTH fixture live terrain bind P=' in log and 'DYNDEPTH clone P=' in log, log[-3200:]
         data = image.read_bytes()
         assert len(data) == 320 * 180 * 4
         return data, result.stdout.splitlines()[0]
+
+    if dynamic_depth:
+        options = dict(profile='auto', auto_sample='rain', live_shadows=True)
+        reference, _ = render(**options)
+        candidate, _ = render(**options, depth_dynamic=True)
+        assert candidate == reference, 'dynamic terrain changed the live shadow or weather substitution'
+        return
 
     dry, device = render()
     assert any(value != 255 for value in dry), 'the stock receiver never reached the colour target'

@@ -22,7 +22,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 constexpr uint32_t W=320,H=180;
@@ -33,7 +35,7 @@ constexpr float LiquidPrefixDepth=.8f;
 #define VKCHECK(call) do{const VkResult r_=(call);if(r_!=VK_SUCCESS)FAIL("%s failed: %d",#call,int(r_));}while(0)
 
 PFN_vkGetInstanceProcAddr gipa;
-#define INSTANCE_FUNCS(X) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures2) X(EnumerateDeviceExtensionProperties) \
+#define INSTANCE_FUNCS(X) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures2) \
     X(GetPhysicalDeviceMemoryProperties) X(GetPhysicalDeviceFormatProperties) X(CreateDevice) X(GetDeviceProcAddr) X(DestroyInstance)
 #define DEVICE_FUNCS(X) X(GetDeviceQueue) X(CreateImage) X(GetImageMemoryRequirements) X(AllocateMemory) X(BindImageMemory) \
     X(CreateImageView) X(CreateRenderPass) X(CreateFramebuffer) X(CreateCommandPool) X(AllocateCommandBuffers) \
@@ -51,6 +53,27 @@ INSTANCE_FUNCS(DECLARE)
 DECLARE(CreateInstance)
 DEVICE_FUNCS(DECLARE)
 MODEL_FUNCS(DECLARE)
+#define DYNAMIC_DEPTH_FUNCS(X) X(CmdSetCullModeEXT) X(CmdSetPrimitiveTopologyEXT) \
+    X(CmdSetDepthTestEnableEXT) X(CmdSetDepthWriteEnableEXT) X(CmdSetDepthCompareOpEXT) \
+    X(CmdSetDepthBias) X(CmdSetBlendConstants) X(CmdSetStencilTestEnableEXT)
+DYNAMIC_DEPTH_FUNCS(DECLARE)
+
+bool dynamicDepthFixture(){
+    const char* enabled=std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH");
+    return enabled&&std::strcmp(enabled,"1")==0;
+}
+
+void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_COMPARE_OP_LESS,VkBool32 test=VK_TRUE){
+    if(!dynamicDepthFixture())return;
+    const float constants[4]={};
+    vkCmdSetDepthBias(cb,0,0,0);
+    vkCmdSetBlendConstants(cb,constants);
+    vkCmdSetCullModeEXT(cb,VK_CULL_MODE_NONE);
+    vkCmdSetPrimitiveTopologyEXT(cb,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
+    vkCmdSetDepthTestEnableEXT(cb,test);
+    vkCmdSetDepthWriteEnableEXT(cb,write);
+    vkCmdSetDepthCompareOpEXT(cb,compare);
+}
 
 VkPhysicalDeviceMemoryProperties memoryProperties;
 uint32_t memoryType(uint32_t bits,VkMemoryPropertyFlags want){
@@ -205,9 +228,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool reflectionScene=receiverPools||(waterScene&&std::strcmp(waterScene,"reflection")==0);
     const bool missingResume=waterScene&&std::strstr(waterScene,"no-resume");
     const bool mixedWater=missingResume||(waterScene&&std::strstr(waterScene,"mixed"));
+    const bool mixedReceiver=mixedWater&&std::getenv("NORTHLIGHT_TEST_MIXED_RECEIVER");
 #define LOAD_DEVICE(fn) vk##fn=reinterpret_cast<PFN_vk##fn>(vkGetDeviceProcAddr(device,"vk" #fn));if(!vk##fn)FAIL("missing vk" #fn);
     DEVICE_FUNCS(LOAD_DEVICE)
     MODEL_FUNCS(LOAD_DEVICE)
+    const bool dynamicDepth=dynamicDepthFixture();
+    if(dynamicDepth){
+        DYNAMIC_DEPTH_FUNCS(LOAD_DEVICE)
+    }
     VkQueue queue;vkGetDeviceQueue(device,family,queueIndex,&queue);
 
     auto image=[&](VkFormat format,VkImageUsageFlags usage,VkImageAspectFlags aspect,VkImage& img,VkImageView& view,VkDeviceMemory& mem){
@@ -250,6 +278,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // NORTHLIGHT_TEST_RECEIVER_FIXTURE: a world pass the receiver marks must refuse (store-dont-care, load-dont-care), or a client
     // pipeline that writes stencil bit 0x10 (writer, below).
     const char* receiverFixture=std::getenv("NORTHLIGHT_TEST_RECEIVER_FIXTURE");
+    const bool stencilToggle=receiverFixture&&!std::strncmp(receiverFixture,"stencil-toggle-",15);
     if(receiverFixture&&!std::strcmp(receiverFixture,"store-dont-care"))att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
     if(receiverFixture&&!std::strcmp(receiverFixture,"load-dont-care"))att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     VkAttachmentReference colorRef{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
@@ -258,7 +287,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkRenderPassCreateInfo rpi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rpi.attachmentCount=colorOnly?1:2;rpi.pAttachments=att;rpi.subpassCount=1;rpi.pSubpasses=&sub;
     VkRenderPass pass;VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&pass));
-    VkRenderPass resumedPass=VK_NULL_HANDLE;
+    VkRenderPass resumedPass=VK_NULL_HANDLE,inlineOverlayPass=VK_NULL_HANDLE,depthlessPass=VK_NULL_HANDLE;
     const char* curveMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_CURVE");
     const char* useSpellFog=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_LAYER");
     const char* curvePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
@@ -339,6 +368,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // The quads use the client's depth-tested alpha blending. Water scenes also exercise depth writers.
     struct Quad {float rect[4],color[4],depth;};
     VkPipelineLayout quadLayout=VK_NULL_HANDLE;VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
+    VkPipeline staticDepthProbe=VK_NULL_HANDLE,depthlessPipeline=VK_NULL_HANDLE;
+    const char* depthlessRestore=std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_DEPTHLESS");
     VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE,namePipe=VK_NULL_HANDLE;
     VkPipeline skyBgPipe=VK_NULL_HANDLE,skyFgPipe=VK_NULL_HANDLE,skyBillPipe=VK_NULL_HANDLE;
     VkPipelineLayout skyBillLayout=VK_NULL_HANDLE;
@@ -415,6 +446,27 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
         gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
+        auto createWorldPipeline=[&](const VkGraphicsPipelineCreateInfo& base,VkPipeline* out,bool dynamicStencilMasks=false,bool dynamicStencilTest=false){
+            if(!dynamicDepth)return vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&base,nullptr,out);
+            std::vector<VkDynamicState> states={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,
+                VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_BLEND_CONSTANTS,VK_DYNAMIC_STATE_CULL_MODE_EXT,
+                VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT,VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT,
+                VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT,VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT};
+            if(dynamicStencilMasks)states.insert(states.end(),{VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,VK_DYNAMIC_STATE_STENCIL_WRITE_MASK});
+            if(dynamicStencilTest)states.push_back(VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT);
+            auto dynamic=dsi;
+            dynamic.dynamicStateCount=uint32_t(states.size());
+            dynamic.pDynamicStates=states.data();
+            VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+            depth.depthCompareOp=VK_COMPARE_OP_ALWAYS;
+            const auto& fixed=*base.pDepthStencilState;
+            depth.stencilTestEnable=fixed.stencilTestEnable;
+            depth.front=fixed.front;depth.back=fixed.back;
+            auto pipeline=base;pipeline.pDynamicState=&dynamic;pipeline.pDepthStencilState=&depth;
+            return vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&pipeline,nullptr,out);
+        };
+        auto createQuadPipeline=[&](VkPipeline* out,bool dynamicStencilMasks=false,bool dynamicStencilTest=false){
+            return createWorldPipeline(gp,out,dynamicStencilMasks,dynamicStencilTest);};
         if(fogTorch)blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
         if(spellFog){
             blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
@@ -439,7 +491,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 if(spellFogBlendState(gp)!=mode)FAIL("wrong SpellFog blend");
             }
         }
-        if(spellFogConsumer&&fogConsumer.create(device,gp,module))return 1;
+        if(spellFogConsumer&&fogConsumer.create(device,gp,module,createWorldPipeline))return 1;
         if(materialShader){
             const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
             blend.blendEnable=blended;
@@ -457,7 +509,22 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 }
             }
         }
-        VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&effectPipe));
+        VKCHECK(createQuadPipeline(&effectPipe));
+        if(depthlessRestore){
+            auto depthlessSubpass=sub;depthlessSubpass.pDepthStencilAttachment=nullptr;
+            auto depthlessInfo=rpi;depthlessInfo.attachmentCount=1;depthlessInfo.pSubpasses=&depthlessSubpass;
+            VKCHECK(vkCreateRenderPass(device,&depthlessInfo,nullptr,&depthlessPass));
+            const VkDynamicState depthlessStates[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,
+                VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_BLEND_CONSTANTS,VK_DYNAMIC_STATE_CULL_MODE_EXT,
+                VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT};
+            auto depthlessDynamic=dsi;
+            depthlessDynamic.dynamicStateCount=std::size(depthlessStates);depthlessDynamic.pDynamicStates=depthlessStates;
+            auto depthless=gp;depthless.renderPass=depthlessPass;depthless.pDepthStencilState=nullptr;
+            depthless.pDynamicState=&depthlessDynamic;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&depthless,nullptr,&depthlessPipeline));
+        }
+        if(dynamicDepth&&std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_KEYS"))
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&staticDepthProbe));
         if(nameMaskFixture){
             // The world-name draw: the same alpha-blended fixed-function program, but writing depth like the stock name text.
             const auto priorWrite=ds.depthWriteEnable;
@@ -472,11 +539,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             skyBlend.blendEnable=VK_FALSE;
             auto skyCb=cbs;skyCb.pAttachments=&skyBlend;
             auto skyGp=gp;skyGp.pDepthStencilState=&skyDs;skyGp.pColorBlendState=&skyCb;
-            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyBgPipe));
+            VKCHECK(createWorldPipeline(skyGp,&skyBgPipe));
             skyBlend.blendEnable=VK_TRUE;
             skyBlend.srcColorBlendFactor=skyBlend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
             skyBlend.dstColorBlendFactor=skyBlend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyFgPipe));
+            VKCHECK(createWorldPipeline(skyGp,&skyFgPipe));
             if(std::strstr(skyBand,"billboard")||std::strstr(skyBand,"query")||std::strstr(skyBand,"flash")){
                 if(std::strstr(skyBand,"flash")){
                     skyBlend.srcColorBlendFactor=skyBlend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
@@ -491,7 +558,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 pli.setLayoutCount=1;pli.pSetLayouts=&skyBillSetLayout;pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&pc;
                 VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&skyBillLayout));
                 skyGp.layout=skyBillLayout;
-                VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&skyGp,nullptr,&skyBillPipe));
+                VKCHECK(createWorldPipeline(skyGp,&skyBillPipe));
                 VkImageCreateInfo ti{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
                 ti.imageType=VK_IMAGE_TYPE_2D;ti.format=VK_FORMAT_B8G8R8A8_UNORM;ti.extent={4,4,1};ti.mipLevels=1;ti.arrayLayers=1;
                 ti.samples=VK_SAMPLE_COUNT_1_BIT;ti.tiling=VK_IMAGE_TILING_OPTIMAL;
@@ -569,7 +636,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(!module("reflection_water.vert.spv",reflectionWater))FAIL("reflection water shader in %s",shaderDir);
             stages[0].module=reflectionWater;
         }
-        if(!materialShader)VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&liquidPipe));
+        if(!materialShader)VKCHECK(createQuadPipeline(&liquidPipe));
         if(reflectionWater)vkDestroyShaderModule(device,reflectionWater,nullptr);
         if(magmaScene){
             VkShaderModule magmaVs,magmaFs;
@@ -627,8 +694,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&boneBinding;
                 vi.vertexAttributeDescriptionCount=1;vi.pVertexAttributeDescriptions=&boneAttribute;
             }
-            if(receiverFixture&&!std::strcmp(receiverFixture,"writer")){   // a client pipeline writing stencil bit 0x10
-                ds.stencilTestEnable=VK_TRUE;
+            if(receiverFixture&&(!std::strcmp(receiverFixture,"writer")||stencilToggle)){   // a client pipeline writing stencil bit 0x10
+                ds.stencilTestEnable=!stencilToggle;
                 ds.front=ds.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,0xFF,0x10,0};
             }
             if(actorFs&&NorthlightActorDraw::cameraCulling()){
@@ -646,7 +713,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkDestroyPipeline(device,pipeline,nullptr);
                 vkDestroyShaderModule(device,cameraFs,nullptr);
             }
-            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&model.pipeline));
+            // Stencil stays disabled in the game pipeline, so the masks are never set.
+            const bool dynamicStencilMasks=receiverFixture&&!std::strcmp(receiverFixture,"dynamic-masks");
+            VKCHECK(createQuadPipeline(&model.pipeline,dynamicStencilMasks,stencilToggle));
             ds.stencilTestEnable=VK_FALSE;
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
             vkDestroyShaderModule(device,modelVs,nullptr);
@@ -677,6 +746,50 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
+    if(dynamicDepth&&effectPipe&&std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_CONCURRENT")){
+        VkCommandPool workerPools[2]{};
+        VkCommandBuffer workerBuffers[2]{};
+        VkResult results[2]{};
+        std::thread workers[2];
+        for(unsigned i=0;i<2;++i){
+            VKCHECK(vkCreateCommandPool(device,&cpi,nullptr,&workerPools[i]));
+            auto allocate=cai;
+            allocate.commandPool=workerPools[i];
+            allocate.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+            allocate.commandBufferCount=1;
+            VKCHECK(vkAllocateCommandBuffers(device,&allocate,&workerBuffers[i]));
+        }
+        std::promise<void> start;
+        std::promise<void> recorded[2];
+        const auto ready=start.get_future().share();
+        for(unsigned i=0;i<2;++i)workers[i]=std::thread([&,i]{
+            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            begin.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+            begin.pInheritanceInfo=&inherit;
+            const auto commands=workerBuffers[i];
+            results[i]=vkBeginCommandBuffer(commands,&begin);
+            if(results[i]!=VK_SUCCESS){recorded[i].set_value();return;}
+            const VkViewport viewport{0,0,float(W),float(H),0,1};
+            const VkRect2D scissor{{0,0},{W,H}};
+            const Quad quad{{0,0,1,1},{1,1,1,1},Box};
+            vkCmdSetViewport(commands,0,1,&viewport);
+            vkCmdSetScissor(commands,0,1,&scissor);
+            vkCmdBindPipeline(commands,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            setFixtureDepth(commands,VK_FALSE,VK_COMPARE_OP_NEVER);
+            vkCmdPushConstants(commands,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof quad,&quad);
+            recorded[i].set_value();
+            ready.wait();
+            vkCmdDraw(commands,4,1,0,0);
+            results[i]=vkEndCommandBuffer(commands);
+        });
+        for(auto& command:recorded)command.get_future().wait();
+        start.set_value();
+        for(auto& worker:workers)worker.join();
+        for(unsigned i=0;i<2;++i){
+            vkDestroyCommandPool(device,workerPools[i],nullptr);
+            VKCHECK(results[i]);
+        }
+    }
     if(skyQueryPool)inherit.occlusionQueryEnable=VK_TRUE;
     VkCommandBufferBeginInfo sbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT|VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;sbi.pInheritanceInfo=&inherit;
@@ -687,6 +800,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VKCHECK(vkBeginCommandBuffer(secondaries[i],&sbi));
         if(materialShader&&i==1){
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            setFixtureDepth(secondaries[i],!blobDecal&&!std::getenv("NORTHLIGHT_TEST_WMO_BLEND"));
             vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,quadLayout,0,4,material.sets,0,nullptr);
             if(terrainShader){
                 vkCmdBindVertexBuffers(secondaries[i],0,1,&material.buffer,&StockMaterialData::VertexOffset);
@@ -750,6 +864,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(spellFogConsumer)fogConsumer.draw(secondaries[i]);
             else{
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                setFixtureDepth(secondaries[i],VK_FALSE);
                 const Quad glow{{-.9f,-.6f,.9f,.6f},{.6f,.4f,.25f,.5f},.895f};
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof glow,&glow);
                 vkCmdDraw(secondaries[i],4,1,0,0);
@@ -788,8 +903,20 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,i==1?effectPipe:liquidPipe);
+            setFixtureDepth(secondaries[i],VK_FALSE);
             vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
             vkCmdDraw(secondaries[i],4,frostWarmup?10000:1,0,0);
+            if(dynamicDepth&&i==1&&std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_KEYS")){
+                setFixtureDepth(secondaries[i],VK_FALSE);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+                vkCmdSetDepthCompareOpEXT(secondaries[i],VK_COMPARE_OP_NEVER);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,staticDepthProbe);
+                vkCmdDraw(secondaries[i],0,1,0,0);
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                setFixtureDepth(secondaries[i],VK_FALSE,VK_COMPARE_OP_NEVER);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+            }
         }
         const bool prefix=waterScene&&i==(mixedWater?2u:1u);
         const bool water=waterScene&&i==2;
@@ -803,12 +930,22 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                                                    reflectionFullOccluder?.95f:.48f,.32f},{.97f,.17f,.08f,1.f},.98008f}
                                             :Quad{{-1.f,-.5f,1.f,1.f},{.25f,.5f,.75f,1.f},distantWater?.9999f:LiquidPrefixDepth};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                setFixtureDepth(secondaries[i],VK_TRUE);
                 vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
                 vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
                                                model.buffer,ModelData::CountOffset,1,sizeof(VkDrawIndexedIndirectCommand));
             }
             if(water){
+                if(mixedReceiver){
+                    // The receiver is part of the same recording as the first liquid draw.
+                    const Quad room{{-.65f,.4f,-.35f,.8f},{.3f,.3f,.3f,.375f},.5f};
+                    vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
+                    setFixtureDepth(secondaries[i],VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
+                    vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
+                    vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof room,&room);
+                    vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
+                }
                 if(biasedViewport){
                     const VkViewport liquidViewport{.4921875f,.4921875f,float(W),float(H),0,1};
                     vkCmdSetViewport(secondaries[i],0,1,&liquidViewport);
@@ -816,6 +953,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 const Quad q=reflectionScene?Quad{{-.94f,.18f,receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},1.f}
                                             :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
+                setFixtureDepth(secondaries[i],VK_TRUE);
                 if(!mixedWater)vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
                 vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
@@ -836,6 +974,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             if(afterWater){
                 const Quad q{{-.8f,0.f,.8f,.25f},{.1f,.9f,.3f,1.f},.6f};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                setFixtureDepth(secondaries[i],VK_TRUE);
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
                 vkCmdDraw(secondaries[i],4,1,0,0);
                 if(surface){
@@ -859,12 +998,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 }
             }
         }
-        if(skyBand&&i==1){
+        if(skyBand&&i==(std::strstr(skyBand,"with-water")?2u:1u)){
             const VkViewport skyVp{0,0,float(W),float(H),1023.f/1024.f,1.f};
             const VkRect2D skySc{{0,0},{W,H}};
             vkCmdSetViewport(secondaries[i],0,1,&skyVp);
             vkCmdSetScissor(secondaries[i],0,1,&skySc);
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,skyBgPipe);
+            setFixtureDepth(secondaries[i],VK_FALSE,VK_COMPARE_OP_ALWAYS,VK_FALSE);
             const Quad bg{{-1.f,-1.f,1.f,-.5f},{.15f,.25f,.45f,1.f},.5f};
             vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof bg,&bg);
             vkCmdDraw(secondaries[i],4,1,0,0);
@@ -884,7 +1024,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 if(skyQueryPool)vkCmdEndQuery(secondaries[i],skyQueryPool,0);
             }
         }
-        if(i==5){
+        if(i==5&&!mixedReceiver){
             Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
                 :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
                                    :std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")   // lower and darker, on the lamps' receivers
@@ -894,6 +1034,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
+            setFixtureDepth(secondaries[i],VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
+            if(stencilToggle)vkCmdSetStencilTestEnableEXT(secondaries[i],!std::strcmp(receiverFixture,"stencil-toggle-on"));
             vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
             vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
             if(rigidPipeline){const VkDeviceSize none=0;vkCmdBindVertexBuffers(secondaries[i],0,1,&model.buffer,&none);}
@@ -909,6 +1051,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
                                                model.buffer,ModelData::CountOffset,4,sizeof(VkDrawIndexedIndirectCommand));
             else vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
+            if(std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_INLINE")){
+                const Quad next{{.65f,.45f,.8f,.7f},{.2f,.7f,.3f,1.f},q.depth};
+                vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof next,&next);
+                // This draw reuses the pipeline and depth settings from before the receiver mark.
+                vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+            }
             if(actorScene&&!indirectActor){
                 const Quad rigid{{-.725f,0.f,-.675f,.55f},{1,1,1,1},Box};
                 vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof rigid,&rigid);
@@ -1039,16 +1187,44 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         for(auto& attachment:loaded){attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;attachment.initialLayout=attachment.finalLayout;}
         loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
         auto overlayInfo=rpi;overlayInfo.pAttachments=loaded;
-        VkRenderPass overlayPass;VKCHECK(vkCreateRenderPass(device,&overlayInfo,nullptr,&overlayPass));
+        VKCHECK(vkCreateRenderPass(device,&overlayInfo,nullptr,&inlineOverlayPass));
         const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+        // unbound: secondaries draw the world, then the primary sets depth state before its first pipeline bind.
+        const bool unbound=depthlessRestore&&std::strstr(depthlessRestore,"unbound");
+        if(unbound){
+            vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+            vkCmdExecuteCommands(cb,secondaryCount,secondaries);
+            vkCmdEndRenderPass(cb);
+        }
         vkCmdSetViewport(cb,0,1,&viewport);
         vkCmdSetScissor(cb,0,1,&scissor);
-        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+        if(!unbound)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+        setFixtureDepth(cb,VK_FALSE);
         const Quad mark{{-.9f,-.9f,-.5f,-.5f},{0.f,1.f,0.f,1.f},.5f};
         vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
-        vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
-        vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the overlay's Begin
-        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=overlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
+        if(!unbound){
+            vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+            if(depthlessRestore)vkCmdDraw(cb,4,1,0,0);
+            vkCmdEndRenderPass(cb);
+        }
+        if(depthlessRestore){
+            // A depthless bind preserves the depth state for the later overlay draw.
+            setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_NEVER);
+            if(!unbound)vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,depthlessPipeline);
+            VkImageMemoryBarrier flush{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            flush.srcAccessMask=flush.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+            flush.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;flush.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            flush.srcQueueFamilyIndex=flush.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            flush.image=color;flush.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&flush);
+            std::swap(flush.oldLayout,flush.newLayout);
+            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&flush);
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            const Quad rejected{{.5f,.5f,.9f,.9f},{0.f,1.f,0.f,1.f},.5f};
+            vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof rejected,&rejected);
+            if(std::strstr(depthlessRestore,"reissue"))setFixtureDepth(cb,VK_FALSE,VK_COMPARE_OP_NEVER);
+        }
+        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=inlineOverlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
         vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdDraw(cb,4,1,0,0);
         vkCmdEndRenderPass(cb);
@@ -1128,6 +1304,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyCommandPool(device,pool,nullptr);
     if(hazePose||actorScene||waterScene)model.destroy(device);
     vkDestroyPipeline(device,effectPipe,nullptr);
+    vkDestroyPipeline(device,staticDepthProbe,nullptr);
+    vkDestroyPipeline(device,depthlessPipeline,nullptr);
     vkDestroyPipeline(device,liquidPipe,nullptr);
     vkDestroyPipeline(device,overlayPipe,nullptr);
     vkDestroyPipeline(device,magmaPipe,nullptr);
@@ -1152,6 +1330,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyFramebuffer(device,framebuffer,nullptr);
     if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
     if(resumedPass)vkDestroyRenderPass(device,resumedPass,nullptr);
+    if(inlineOverlayPass)vkDestroyRenderPass(device,inlineOverlayPass,nullptr);
+    if(depthlessPass)vkDestroyRenderPass(device,depthlessPass,nullptr);
     vkDestroyRenderPass(device,pass,nullptr);
     vkDestroyImageView(device,colorView,nullptr);
     vkDestroyImageView(device,depthView,nullptr);
@@ -1207,16 +1387,12 @@ int main(int argc,char** argv){
     }
     if(!physical){std::fprintf(stderr,"no device with graphics and sampled D32S8\n");return 2;}
     {VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(physical,&props);std::printf("device: %s\n",props.deviceName);}
-    {   // the layer's mask variants read depth state from the pipeline, so it hides dynamic depth state from the client
-        VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    const bool dynamicDepth=dynamicDepthFixture();
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    if(dynamicDepth){
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&eds};
         vkGetPhysicalDeviceFeatures2(physical,&features);
-        if(eds.extendedDynamicState)FAIL("the layer exposes extendedDynamicState");
-        uint32_t n=0;VKCHECK(vkEnumerateDeviceExtensionProperties(physical,nullptr,&n,nullptr));
-        std::vector<VkExtensionProperties> exts(n);VKCHECK(vkEnumerateDeviceExtensionProperties(physical,nullptr,&n,exts.data()));
-        for(uint32_t i=0;i<n;++i)if(!std::strcmp(exts[i].extensionName,VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME))
-            FAIL("the layer lists %s",VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
-        std::printf("extended dynamic state hidden\n");
+        if(!eds.extendedDynamicState)FAIL("extendedDynamicState is unavailable");
     }
     vkGetPhysicalDeviceMemoryProperties(physical,&memoryProperties);
 
@@ -1253,7 +1429,14 @@ int main(int argc,char** argv){
         dci.pEnabledFeatures=&core;dci.pNext=&v12;
     }
     VkDevice device;
+    const char* dynamicExtension=VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+    if(dynamicDepth){
+        eds.pNext=const_cast<void*>(dci.pNext);
+        dci.pNext=&eds;
+        dci.enabledExtensionCount=1;dci.ppEnabledExtensionNames=&dynamicExtension;
+    }
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));
+    if(dynamicDepth)std::printf("extended dynamic state enabled\n");
     if(const char* mode=std::getenv("NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
         if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
     if(render(device,family,argv[1],shaders,colorOnly))return 1;

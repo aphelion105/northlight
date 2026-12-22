@@ -23,17 +23,20 @@ def _frames_near(a, b):
     return all(_near(p, q) for row, control in zip(a, b) for p, q in zip(row, control))
 
 
+def compile_spell_fog_consumer(shaders):
+    """A particle vertex shader and a stock-shaped Combiners_Mod pixel shader. The manifest names them CDiffuse_T1:0 and
+    Combiners_Mod:0, so the layer classes the pipeline as a particle and keeps the pixel module's SPIR-V."""
+    for name, source in (('spell_fog_consumer.vert.spv', 'vklayer_spell_fog_consumer.vert'),
+                         ('SpellFogStockFallback.spv', 'vklayer_spell_stock_fixture.glsl')):
+        subprocess.run([str(layer.glslang(None)), '-V', '-S', 'frag' if name.endswith('Fallback.spv') else 'vert', '--target-env', 'vulkan1.2',
+                        '--spirv-val', '-o', str(shaders / name), str(fp.TESTS / source)], check=True, capture_output=True)
+
+
 def check_spell_fog_gpu(out, shaders, fog_frame, width, height):
     """The layer rewrites the stock fragment module of every admitted translucent pipeline (SpellFogDonor's nlFogSpell is
     imported into a copy of it), draws it with the frame's published medium, and keeps the stock pipeline otherwise."""
     W, H = width, height
-    tool = layer.glslang(None)
-    # A particle vertex shader and a stock-shaped Combiners_Mod pixel shader. The manifest names them CDiffuse_T1:0 and
-    # Combiners_Mod:0, so the layer classes the pipeline as a particle and keeps the pixel module's SPIR-V.
-    for name, source in (('spell_fog_consumer.vert.spv', 'vklayer_spell_fog_consumer.vert'),
-                         ('SpellFogStockFallback.spv', 'vklayer_spell_stock_fixture.glsl')):
-        subprocess.run([str(tool), '-V', '-S', 'frag' if name.endswith('Fallback.spv') else 'vert', '--target-env', 'vulkan1.2', '--spirv-val', '-o', str(shaders / name),
-                        str(fp.TESTS / source)], check=True, capture_output=True)
+    compile_spell_fog_consumer(shaders)
     installed = shaders / 'SpellFogInstalledStock.spv'
     installed.unlink(missing_ok=True)
     if original_fragment := os.environ.get('NORTHLIGHT_TEST_STOCK_SPELL_FRAGMENT'):

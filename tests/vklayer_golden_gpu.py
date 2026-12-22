@@ -28,7 +28,8 @@ def check_gates_off(run, write_world_geometry, fixture_dir):
     scenes = {
         'static-sun': (SUN_QUAD, dict(sun, static_shadows=125)),
         'ao-groove': (None, dict(directory=fixture_dir, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)),
-        'bloom-ao': (None, dict(directory=fixture_dir, bloom_scene=True, bloom=1, ao_strength=100, haze=0, rain_lens=0, masks=0)),
+        'bloom-ao': (None, dict(directory=fixture_dir, bloom_scene=True, bloom=1, ao_method=0,
+                                ao_strength=100, haze=0, rain_lens=0, masks=0)),
         'actor-shadows': (ACTOR_QUAD, dict(sun, haze_scene='static-sun-actor', static_shadows=125, static_shadow_far=0,
                                            actor_shadows=1)),
     }

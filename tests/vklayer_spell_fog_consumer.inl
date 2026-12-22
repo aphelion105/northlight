@@ -7,8 +7,8 @@ struct SpellFogConsumerFixture {
     VkPipeline stock{};
     struct Quad {float rect[4],color[4],depth,distance;};
 
-    template<class Module>
-    int create(VkDevice vk,VkGraphicsPipelineCreateInfo gp,Module module){
+    template<class Module,class CreatePipeline>
+    int create(VkDevice vk,VkGraphicsPipelineCreateInfo gp,Module module,CreatePipeline createPipeline){
         device=vk;
         if(material.create(device,false))return 1;
 
@@ -35,7 +35,7 @@ struct SpellFogConsumerFixture {
         VkPipelineShaderStageCreateInfo stages[]={gp.pStages[0],gp.pStages[1]};
         stages[0].module=vertex;stages[1].module=original;
         gp.pStages=stages;gp.layout=layout;
-        const auto result=vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&stock);
+        const auto result=createPipeline(gp,&stock);
         for(const auto shader:{vertex,original})vkDestroyShaderModule(device,shader,nullptr);
         VKCHECK(result);
         return 0;
@@ -46,6 +46,7 @@ struct SpellFogConsumerFixture {
     void draw(VkCommandBuffer secondary)const{
         vkCmdBindDescriptorSets(secondary,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,4,material.sets,0,nullptr);
         vkCmdBindPipeline(secondary,VK_PIPELINE_BIND_POINT_GRAPHICS,stock);
+        setFixtureDepth(secondary,VK_FALSE,VK_COMPARE_OP_LESS_OR_EQUAL);
         const char* mode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND");
         const bool flame=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_FLAME")!=nullptr;
         const float distance=flame||(mode&&std::atoi(mode)>=4)?192.f:12.f;

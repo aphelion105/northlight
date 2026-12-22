@@ -39,20 +39,36 @@ void forget(Device* dev,VkPipeline pipeline){
 }
 bool hasStencil(VkFormat f){return f==VK_FORMAT_D32_SFLOAT_S8_UINT||f==VK_FORMAT_D24_UNORM_S8_UINT||f==VK_FORMAT_D16_UNORM_S8_UINT;}
 
-// Every client pipeline is checked for stencil writes into the mark bits; Wmo pipelines also get their twin.
+// Whether the pipeline can write the mark bits once its stencil test is on.
+bool canWriteMarks(const VkGraphicsPipelineCreateInfo& info){
+    const auto* ds=info.pDepthStencilState;
+    return nlvk::hasDynamicState(info.pDynamicState,VK_DYNAMIC_STATE_STENCIL_WRITE_MASK)||
+        (ds&&((ds->front.writeMask|ds->back.writeMask)&0x70));
+}
+// A dynamic stencil test is only known per draw, see effectDepthPipeline.
+bool checkClientWriter(Device* dev,VkPipeline pipeline,const VkGraphicsPipelineCreateInfo& info){
+    const auto* ds=info.pDepthStencilState;
+    if(nlvk::hasDynamicState(info.pDynamicState,VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE)||!ds||!ds->stencilTestEnable||!canWriteMarks(info))return false;
+    if(nlvk::hasDynamicState(info.pDynamicState,VK_DYNAMIC_STATE_STENCIL_WRITE_MASK))fallback(dev,ReceiverMarks::ClientWriter,"dynamic write mask");
+    else fallback(dev,ReceiverMarks::ClientWriter,fmt("pipeline=%llx writeMask=%x/%x",hid(pipeline),ds->front.writeMask,ds->back.writeMask));
+    return true;
+}
+void drawWithStencil(Device* dev,VkPipeline pipeline){
+    if(!dev->marks.failure.load(std::memory_order_relaxed))
+        fallback(dev,ReceiverMarks::ClientWriter,fmt("pipeline=%llx dynamic stencil test",hid(pipeline)));
+}
+
+// Wmo pipelines with safe stencil settings can get a receiver twin.
 std::string make(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& c,nlvk::DrawClass cls){
     const auto* ds=c.pDepthStencilState;
-    bool dynamicReference=false;
+    bool dynamicReference=false,dynamicMasks=false;
     if(c.pDynamicState)for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i){
         const auto s=c.pDynamicState->pDynamicStates[i];
         if(s==VK_DYNAMIC_STATE_STENCIL_REFERENCE)dynamicReference=true;
-        if(s==VK_DYNAMIC_STATE_STENCIL_WRITE_MASK&&ds&&ds->stencilTestEnable){fallback(dev,ReceiverMarks::ClientWriter,"dynamic write mask");return "fallback:client-writer";}
+        if(s==VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK||s==VK_DYNAMIC_STATE_STENCIL_WRITE_MASK)dynamicMasks=true;
     }
-    if(ds&&ds->stencilTestEnable&&((ds->front.writeMask|ds->back.writeMask)&0x70)){
-        fallback(dev,ReceiverMarks::ClientWriter,fmt("pipeline=%llx writeMask=%x/%x",hid(original),ds->front.writeMask,ds->back.writeMask));
-        return "fallback:client-writer";
-    }
-    if(!wanted.load(std::memory_order_relaxed))return "fallback:not-wanted";   // twins only while Lights or GI is on; the writer scan above always runs
+    if(checkClientWriter(dev,original,c))return "fallback:client-writer";
+    if(!wanted.load(std::memory_order_relaxed))return "fallback:not-wanted";
     if(cls!=nlvk::DrawClass::Wmo){
         if(cls==nlvk::DrawClass::Model&&!dev->marks.m2Logged.exchange(true))logf("RECEIVERMARK m2=unconfirmed (rigid M2 marking inactive; unlit=none, no hash list)");
         return cls==nlvk::DrawClass::Model?"fallback:m2-inactive":"";
@@ -60,6 +76,8 @@ std::string make(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateI
     if(!ds||!ds->depthTestEnable||!ds->depthWriteEnable||ds->stencilTestEnable||!c.pColorBlendState||!c.pColorBlendState->attachmentCount||
        !c.pColorBlendState->pAttachments||!(c.pColorBlendState->pAttachments[0].colorWriteMask&7)||!c.renderPass||
        (c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR))return "fallback:ineligible-state";
+    // The game can leave these masks unset while its stencil test is disabled.
+    if(dynamicMasks)return "fallback:dynamic-stencil-masks";
     VkFormat format=VK_FORMAT_UNDEFINED;VkAttachmentLoadOp load=VK_ATTACHMENT_LOAD_OP_LOAD;VkAttachmentStoreOp store=VK_ATTACHMENT_STORE_OP_STORE;bool known=false;
     {
         std::lock_guard<std::mutex> g(objectLock);
@@ -139,7 +157,7 @@ Choice choose(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
     VkPipeline twin;
     {
         std::shared_lock<std::shared_mutex> r(classLock);
-        const auto i=m.twins.find(boundPipeline);
+        const auto i=m.twins.find(boundEffectPipeline);
         if(i==m.twins.end())return none;
         twin=i->second;
     }
@@ -188,7 +206,7 @@ template<class F> void drawMarked(Device* dev,VkCommandBuffer cb,uint32_t firstI
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.twin);
     dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,c.reference);
     draw();
-    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,boundPipeline);
+    restoreEffectBind(dev,cb,boundPipeline);
 }
 // A stencil clear after marks were drawn would drop them before the composite.
 void cleared(Device* dev,VkCommandBuffer cb,uint32_t n,const VkClearAttachment* a){

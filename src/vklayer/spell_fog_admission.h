@@ -22,7 +22,9 @@ inline unsigned spellFogBlendState(const VkGraphicsPipelineCreateInfo& pipeline)
         for (unsigned i = 0; i < dynamic->dynamicStateCount; ++i) {
             const auto state = dynamic->pDynamicStates[i];
             if (state != VK_DYNAMIC_STATE_VIEWPORT && state != VK_DYNAMIC_STATE_SCISSOR &&
-                state != VK_DYNAMIC_STATE_DEPTH_BIAS && state != VK_DYNAMIC_STATE_BLEND_CONSTANTS) return 0;
+                state != VK_DYNAMIC_STATE_DEPTH_BIAS && state != VK_DYNAMIC_STATE_BLEND_CONSTANTS &&
+                state != VK_DYNAMIC_STATE_CULL_MODE && state != VK_DYNAMIC_STATE_FRONT_FACE &&
+                state != VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY) return 0;
         }
     }
     const auto* depth = pipeline.pDepthStencilState;

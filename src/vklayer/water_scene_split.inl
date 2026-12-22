@@ -46,6 +46,10 @@ MagmaDrawBlock magmaDrawBlock(Device* dev,const ReplayList& list){
             continue;
         }
         if(op.kind!=ReplayOp::Draw&&op.kind!=ReplayOp::SceneDraw)continue;
+        if(op.pipeline){
+            const auto v=dev->surfaceMaskVariants.find(op.pipeline);
+            magma=v!=dev->surfaceMaskVariants.end()&&v->second.material==nlvk::LiquidSurface::Magma&&v->second.projected;
+        }
         if(!magma){closed|=out.draws!=0;continue;}
         if(closed||i<list.firstLiquid)return {};
         if(!out.draws)out.start=i;
@@ -61,8 +65,16 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     const ReplayList* mixed=nullptr;
     MagmaDrawBlock magma;
     uint32_t firstLiquid=0;
+    const auto replacementOf=[&](VkPipeline copy){
+        std::shared_lock<std::shared_mutex> r(classLock);
+        const auto found=dev->terrainShadowVariants.find(copy);
+        return found==dev->terrainShadowVariants.end()?VkPipeline(VK_NULL_HANDLE):found->second;
+    };
     const auto unavailable=[&](const char* reason){
         if(capturing.load(std::memory_order_relaxed))record(cb,fmt("NORTHLIGHT_WATER_SCENE_FALLBACK %s",reason));
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        logf("WATERSCENE fallback: %s",reason);
+#endif
         return false;
     };
     {
@@ -75,11 +87,19 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
         for(const auto secondary:pass.secondaries){
             const auto* record=waterSecondary(dev,pass,secondary);
             if(!record||!record->waterJournal||record->waterUnsupported)return unavailable("unsupported secondary recording");
-            for(const auto& op:record->ops)
-                if(op.kind==ReplayOp::Pipeline&&!dev->waterReplayPipelines.count(op.pipeline))return unavailable("unsupported graphics pipeline");
         }
         if(plan.status==nlvk::WaterCaptureStatus::MixedSecondary){
             mixed=waterSecondary(dev,pass,batch[firstLiquid]);
+            bool replaced=false;
+            for(const auto& op:mixed->ops){
+                if(op.kind==ReplayOp::Pipeline){
+                    replaced=op.dynamicPipeline&&op.livePipeline!=op.pipeline;
+                    if(!op.dynamicPipeline&&!dev->waterReplayPipelines.count(op.pipeline))return unavailable("unsupported graphics pipeline");
+                }
+                if(op.usesDrawPipeline&&op.kind!=ReplayOp::Actor&&
+                   (!dev->waterReplayPipelines.count(op.pipeline)||(replaced&&!replacementOf(op.pipeline))))
+                    return unavailable("unavailable draw pipeline");
+            }
             if(!mixed->firstLiquid||mixed->firstLiquid>=mixed->ops.size())return unavailable("missing liquid draw in journal");
             if(magmaBracketWanted.load(std::memory_order_relaxed))magma=magmaDrawBlock(dev,*mixed);
         }
@@ -98,7 +118,10 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
         prepareMagmaAttachment(dev,*water.frame,MagmaColourAfter,true,colourAfter);
 #endif
 
+    VkPipeline bound=VK_NULL_HANDLE; // game handle, even when its live replacement is bound
+    bool replaced=false;             // the game bind had a live replacement, so its copy needs one too
     auto begin=[&](VkSubpassContents contents){
+        bound=VK_NULL_HANDLE;
         VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         info.renderPass=resume;info.framebuffer=pass.fb;info.renderArea=pass.area;
         dev->CmdBeginRenderPass(cb,&info,contents);
@@ -106,8 +129,20 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     auto emit=[&](size_t start,size_t end,bool stateOnly){
         for(size_t i=start;i<end;++i){
             const auto& op=mixed->ops[i];
-            if(op.kind==ReplayOp::Pipeline)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,op.pipeline);
-            else if(op.kind==ReplayOp::State||(!stateOnly&&(op.kind==ReplayOp::Draw||op.kind==ReplayOp::SceneDraw)))op.run(dev,cb);
+            if(op.kind==ReplayOp::Pipeline&&!op.dynamicPipeline){
+                dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,op.livePipeline);
+                bound=op.pipeline;
+            }else if(op.kind==ReplayOp::Pipeline){
+                replaced=op.livePipeline!=op.pipeline;
+                bound=VK_NULL_HANDLE;
+            }else if(op.kind==ReplayOp::State)op.run(dev,cb);
+            else if(!stateOnly&&(op.kind==ReplayOp::Draw||op.kind==ReplayOp::SceneDraw)){
+                if(op.usesDrawPipeline&&bound!=op.pipeline){
+                    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,replaced?replacementOf(op.pipeline):op.pipeline);
+                    bound=op.pipeline;
+                }
+                op.run(dev,cb);
+            }
         }
     };
     if(firstLiquid)dev->CmdExecuteCommands(cb,firstLiquid,batch);

@@ -864,6 +864,56 @@ it.
   `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
   Timing is off when a queue family the client uses has no timestamps.
 
+## Extended dynamic state
+
+A graphics pipeline defines how Vulkan draws. Extended dynamic state lets the
+game change depth and stencil settings while recording drawing commands. Depth
+testing compares a fragment's depth against the depth buffer. Stencil testing
+uses per-pixel values to control where a draw can write.
+
+When an effect captures a draw with dynamic depth or stencil, Northlight
+combines the pipeline's fixed settings with the applicable recorded values.
+On first use of that combination (the depth key), it creates a fixed-depth
+pipeline copy for effects such as masks and shadows. The copy fixes the
+declared dynamic depth test, write, comparison and bounds-test enable, plus
+stencil test and front/back operations. Values ignored by a disabled test
+share a copy. Replayable state such as cull mode and primitive topology stays
+dynamic. Game draws retain their dynamic settings on live replacements too.
+The camera-culling shader stays off for pipelines with dynamic depth or
+stencil: its safety depends on values unknown at pipeline creation.
+
+The first use of a depth key can compile a pipeline on the command-recording
+thread and cause a frame hitch. Northlight's persistent Vulkan pipeline cache
+lets the driver reuse compilation work in later sessions.
+
+Copies require a live compatible pipeline layout and render pass, plus retained
+shader code and classification. Retained code supports recreation after the
+game destroys its shader modules. Unsupported cases include pipeline libraries,
+unsupported creation extensions (`pNext`), dynamic viewport or scissor counts,
+and other dynamic state that replay cannot restore. The layer also skips copies
+when rasterizer discard, a subpass without depth/stencil, or missing fixed
+settings prevent it from reproducing depth/stencil state.
+
+If a required dynamic value is undefined or a copy or variant is unavailable,
+Northlight skips the affected effect and the game still draws. If a mixed
+world/water split cannot replay every draw, the layer executes the original
+command buffers in order.
+
+Read the diagnostics in `northlight.vulkan.log` and effect captures.
+
+- `PIPELINE … dyndepth=<mask>` gives the declared dynamic depth/stencil bits
+  in hexadecimal. `PIPELINE <copy> (dyndepth of <original> key=…)` links a
+  captured effect draw to its original pipeline.
+- `DYNDEPTH clone P=… key=… clone=… ms=…` reports the first 64 successful
+  copies per device and their creation times, including shader preparation
+  and effect registration.
+- `DYNDEPTH stats pipelines=… clones=… failed=… worstMs=…` reports current
+  registry size, cumulative successes and failures, and the longest creation
+  attempt in milliseconds. Use the teardown line for totals.
+- `DYNDEPTH unsupported pipeline=… why=…` gives the reason a copy or dependent
+  effect is unavailable. `DYNDEPTH undefined pipeline=… mask=… valid=…`
+  shows declared dynamic fields and valid recorded fields when resolution fails.
+
 ## Masks
 
 The proxy's masks are rebuilt by replay, not stencil, because a stencil bit

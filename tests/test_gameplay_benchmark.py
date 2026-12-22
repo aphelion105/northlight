@@ -666,6 +666,31 @@ class GameplayBenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'incomplete EXECUTE list'):
             draw_order.analyze(setup + ['    EXECUTE 2: e1', '    END_PASS'] + opaque)
 
+    def test_vulkan_capture_order_reads_the_depth_state_of_effect_copies(self):
+        client = '0,1,3,4,1000267000,1000267006,1000267007,1000267008,1000267002'
+        copied = '0,1,3,4,1000267000,1000267002'
+        setup = [
+            f'PIPELINE 10 layout=2 rp=a/0 depth=-1/-1/op-1 stencil=-1 blend0=0(0,0,0/0,0,0 wf) attachments=1 flags=0 dyn={client} dyndepth=7',
+            f'PIPELINE 11 layout=2 rp=a/0 depth=-1/-1/op-1 stencil=-1 blend0=1(6,7,0/6,7,0 wf) attachments=1 flags=0 dyn={client} dyndepth=7',
+            f'PIPELINE 20 layout=2 rp=a/0 depth=1/1/op3 stencil=0 blend0=0(0,0,0/0,0,0 wf) attachments=1 flags=0 dyn={copied} dyndepth=0',
+            f'PIPELINE 21 layout=2 rp=a/0 depth=1/0/op3 stencil=0 blend0=1(6,7,0/6,7,0 wf) attachments=1 flags=0 dyn={copied} dyndepth=0',
+            'SUBMIT queue=d batches=1 fence=f present=25',
+            '  cb ae (6 commands; constants read at submit)',
+            '    BEGIN_PASS rp=a fb=b area=0,0 1280x720 clears=2 subpasses=1 sp0(color=1 depth=1 resolve=0)',
+            '    EXECUTE 1: e1', '    END_PASS',
+            '  secondary cb e1 (6 commands; constants read at submit)',
+        ]
+        opaque = ['    PIPELINE 10 point=0 [model]', '    PIPELINE 20 (dyndepth of 10 key=1/1/op3/bounds0/stencil0)',
+                  '    DRAW_INDEXED indices=4 class=model']
+        transparent = ['    PIPELINE 11 point=0 [particle]', '    PIPELINE 21 (dyndepth of 11 key=1/0/op3/bounds0/stencil0)',
+                       '    DRAW_INDEXED indices=4 class=particle']
+        row, = draw_order.analyze(setup + opaque + transparent)
+        self.assertEqual(row['order'], 'ordered_within_secondary')
+        self.assertEqual(row['secondaries'][0]['counts'], {'opaque': 1, 'transparent': 1})
+        # The second draw has no copy of its own.
+        row, = draw_order.analyze(setup + opaque + opaque[-1:])
+        self.assertEqual(row['secondaries'][0]['counts'], {'opaque': 1, 'untrusted': 1})
+
     def test_paired_vulkan_haze_requires_matching_inputs_and_four_effect_witnesses(self):
         from PIL import Image
 

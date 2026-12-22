@@ -12,10 +12,10 @@ The layer decides almost everything per pipeline at creation time from static de
 the new client every such decision is wrong or refused. Visible symptom: `MASKS no variant ...
 dynamic state not replayed`, `variants=0`, no actors in `debug=6`.
 
-Stopgap in the working tree today (`src/vklayer/vk_layer_northlight.cpp`): the layer hides the
-extension (`hiddenDeviceExtension`, `EnumerateDeviceExtensionProperties`,
-`GetPhysicalDeviceFeatures2[KHR]` + `hideDeviceFeatures`) and `tests/vklayer_gpu.cpp` checks it is
-hidden ("extended dynamic state hidden"). This plan replaces that stopgap.
+Before this change, a stopgap in `src/vklayer/vk_layer_northlight.cpp` hid the extension from the
+client (`hiddenDeviceExtension`, `EnumerateDeviceExtensionProperties`,
+`GetPhysicalDeviceFeatures2[KHR]` + `hideDeviceFeatures`) and `tests/vklayer_gpu.cpp` checked that
+it was hidden ("extended dynamic state hidden"). This plan replaced that stopgap (step 8).
 
 ## Approach: keep dynamic game pipelines and use fixed-depth copies for effects
 
@@ -293,7 +293,7 @@ Acceptance criteria below are numbered in the order listed under [Acceptance](#a
 - *Try it* Run the 2026-12-21 x64 Vulkan client following [live client testing](../../../.agents/docs/live-client-testing.md). Open `debug=6` and check for red actor masks. In the paired logs, check that the client enables extended dynamic state, the layer reports mask variants and `DYNDEPTH stats`, and the model, liquid, and fixed-function pipelines replay successfully.
 - *Test first* Before implementing Task 1, prepare the isolated GPU fixture from Task 2 with the extension-hiding workaround removed. Confirm that it enables the feature and renders the ordinary scene, then capture the failing effect assertions. Keep the production removal with Task 2.
 
-- [ ] **1.1 Resolve depth state and manage effect pipeline copies** — steps 1–4, 7, and 10.
+- [x] **1.1 Resolve depth state and manage effect pipeline copies** — steps 1–4, 7, and 10.
   - *Done when* The logic tests fail first and then pass for mixed static and dynamic values, disabled tests, independent stencil faces, key normalization and hashing, state baking and filtering, and mixed-result batch registration. Pipeline records retain the data needed for lazy creation. The registry publishes one result per key, reports compile timing, and releases copies through pipeline and device teardown. Document the depth-state consumer audit from step 3.
   - *Satisfies* AC-3 (clone and compile-time instrumentation), AC-5.
   - *Commit* `Resolve Vulkan depth state and manage effect pipeline copies`
@@ -301,10 +301,11 @@ Acceptance criteria below are numbered in the order listed under [Acceptance](#a
 - [ ] **1.2 Record dynamic depth per draw and enable client support** — steps 5, 6, 8, and 11. Depends on 1.1.
   - *Done when* The GPU fixture matches the static reference for ordinary rendering, masks, and actor shadows. Exercise state changes and invalidation, inline restoration, live replacements, shader-module lifetime with a filtered actor mask assertion, concurrent requests for one key, teardown, and split replay fallback. Verify validation loaded and check its logs for errors. Run the source and Vulkan suites listed in the plan, the dynamic cases independently of the volume-water fog assertion, and the architecture suite if capture ownership changes. Use the repository's Windows build procedure.
   - *Done when* Paired client and layer logs identify each executable by PE timestamp and establish its EDS setting. Verify the newer client's exact dynamic-state list and mask behavior, record clone totals and worst compile time across a city and open world, and confirm the older baseline retains its behavior with an empty registry and no `DYNDEPTH` lines. Review the diff for Vulkan-layer, test, and documentation scope.
+  - *Open* The paired live client captures, clone totals and older-baseline check above are not recorded yet.
   - *Satisfies* AC-1, AC-2, AC-3, AC-4, AC-5.
   - *Commit* `Support extended dynamic depth in Vulkan effect replay`
 
-- [ ] **1.3 Document extended dynamic state support** — step 9. Depends on 1.2.
+- [x] **1.3 Document extended dynamic state support** — step 9. Depends on 1.2.
   - *Done when* After running `/compact-docs-writer`, the Vulkan guide explains when copies are created, which cases are unsupported, and how to read the diagnostics. The layer rules cover fixed-depth copies and tracking valid pipeline outputs from batches that report errors. Describe the first-use compile cost and pipeline-cache mitigation in the PR.
   - *Satisfies* AC-5.
   - *Commit* `Document Vulkan extended dynamic state support`

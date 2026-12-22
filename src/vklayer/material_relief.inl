@@ -81,8 +81,11 @@ const StockSurfaceProgram* stockSurfaceFragment(Device* dev,const VkGraphicsPipe
                                                bool cavity,const StockSurfaceProgram* weather,unsigned& fragment){
     const auto* blend=info.pColorBlendState;
     const auto* depth=info.pDepthStencilState;
+    // Values the client sets while recording are unknown here; the shaders and blend identify the draw without them.
+    const auto dynamicDepth=nlvk::dynamicDepthMask(info.pDynamicState);
     if(info.flags||info.pNext||!info.renderPass||info.subpass||info.stageCount!=2||!info.pStages||
-       !depth||!depth->depthTestEnable||!depth->depthWriteEnable||depth->stencilTestEnable||
+       !depth||(!(dynamicDepth&nlvk::DepthTest)&&!depth->depthTestEnable)||(!(dynamicDepth&nlvk::DepthWrite)&&!depth->depthWriteEnable)||
+       (!(dynamicDepth&nlvk::StencilTest)&&depth->stencilTestEnable)||
        !blend||blend->logicOpEnable||blend->attachmentCount!=1||!blend->pAttachments||blend->pAttachments[0].blendEnable||
        !info.pMultisampleState||info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||
        info.pMultisampleState->alphaToCoverageEnable||info.pMultisampleState->alphaToOneEnable)return nullptr;
@@ -90,8 +93,10 @@ const StockSurfaceProgram* stockSurfaceFragment(Device* dev,const VkGraphicsPipe
         for(uint32_t i=0;i<info.pDynamicState->dynamicStateCount;++i)
             switch(info.pDynamicState->pDynamicStates[i]){
                 case VK_DYNAMIC_STATE_VIEWPORT:case VK_DYNAMIC_STATE_SCISSOR:
+                case VK_DYNAMIC_STATE_CULL_MODE:case VK_DYNAMIC_STATE_FRONT_FACE:
+                case VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY:
                 case VK_DYNAMIC_STATE_DEPTH_BIAS:case VK_DYNAMIC_STATE_BLEND_CONSTANTS:break;
-                default:return nullptr;
+                default:if(!nlvk::dynamicDepthBit(info.pDynamicState->pDynamicStates[i]))return nullptr;
             }
 
     std::lock_guard<std::mutex> guard(objectLock);
@@ -123,21 +128,21 @@ const StockSurfaceProgram* stockSurfaceFragment(Device* dev,const VkGraphicsPipe
     return nullptr;
 }
 
-VkResult createStockSurfacePipeline(Device* dev,VkPipelineCache cache,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,
-                                    const VkAllocationCallbacks* alloc,VkPipeline* out){
+bool createStockSurfaceReplacement(Device* dev,VkPipelineCache cache,const VkGraphicsPipelineCreateInfo& original,
+                                   const VkAllocationCallbacks* alloc,VkPipeline* out){
     unsigned fragment=0;
     const bool cavity=wmoCavityStartup.load(std::memory_order_relaxed);
     const auto* weather=terrainWeatherStartup.load(std::memory_order_relaxed);
-    const auto* program=(cavity||weather)&&count==1?stockSurfaceFragment(dev,*infos,cavity,weather,fragment):nullptr;
+    const auto* program=cavity||weather?stockSurfaceFragment(dev,original,cavity,weather,fragment):nullptr;
     if(program){
         VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         module.codeSize=program->size;
         module.pCode=program->code;
         VkShaderModule shader=VK_NULL_HANDLE;
         if(dev->CreateShaderModule(dev->handle,&module,nullptr,&shader)==VK_SUCCESS){
-            VkPipelineShaderStageCreateInfo stages[2]={infos->pStages[0],infos->pStages[1]};
+            VkPipelineShaderStageCreateInfo stages[2]={original.pStages[0],original.pStages[1]};
             stages[fragment].module=shader;
-            VkGraphicsPipelineCreateInfo info=*infos;
+            VkGraphicsPipelineCreateInfo info=original;
             info.pStages=stages;
             VkPipeline replacement=VK_NULL_HANDLE;
             const VkResult result=dev->CreateGraphicsPipelines(dev->handle,cache,1,&info,alloc,&replacement);
@@ -146,17 +151,23 @@ VkResult createStockSurfacePipeline(Device* dev,VkPipelineCache cache,uint32_t c
                 *out=replacement;
                 if(!program->logged.exchange(true))logf("%s active shader=%s",program->effect,program->shader);
                 logf("%s pipeline=%llx shader=%s",program->effect,hid(replacement),program->shader);
-                return result;
+                return true;
             }
             if(replacement)dev->DestroyPipeline(dev->handle,replacement,alloc);
             static std::atomic<bool> loggedFailure{false};
             if(!loggedFailure.exchange(true))logf("%s pipeline fallback result=%d",program->effect,int(result));
         }
     }
+    return false;
+}
+
+VkResult createStockSurfacePipeline(Device* dev,VkPipelineCache cache,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,
+                                    const VkAllocationCallbacks* alloc,VkPipeline* out){
+    if(count==1&&createStockSurfaceReplacement(dev,cache,*infos,alloc,out))return VK_SUCCESS;
     // The client creates one pipeline per key. Keep original modules in
     // the layer's classification, shadow and mask replay paths.
     VkPipelineShaderStageCreateInfo stages[2];
-    if(count==1&&NorthlightActorDraw::cameraStages(*infos,stages,[&](VkShaderModule ps){
+    if(count==1&&!nlvk::dynamicDepthMask(infos->pDynamicState)&&NorthlightActorDraw::cameraStages(*infos,stages,[&](VkShaderModule ps){
         std::lock_guard<std::mutex> guard(objectLock);
         const auto it=dev->cameraFragments.find(ps);
         return it==dev->cameraFragments.end()?VkShaderModule{}:it->second;

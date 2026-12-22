@@ -691,6 +691,7 @@ test_utf8_paths.py
 test_vk_validation.py
 test_vklayer_capture_format.py
 test_vklayer_composite_coverage.py
+test_vklayer_dynamic_depth.py
 test_vklayer_frame_state.py
 test_vklayer_gpu.py
 test_vklayer_loader.py

@@ -255,11 +255,32 @@ void menuBackdropGluePass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
         for(unsigned i=0;i<f.hitCount&&!matches;++i)matches=(f.hits[i].color==color&&f.hits[i].depth==depth);
         if(!matches&&!f.camera&&!f.hitCount&&f.seenCount)matches=true;
     }
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    const char* forced=std::getenv("NORTHLIGHT_TEST_MENU_BACKDROP");
+    matches=matches||(forced&&*forced);
+#endif
     if(!matches)return;
     nlvk::FrameState tmp;
-    const nlvk::WorldRead r=nlvk::readWorld(tmp,nullptr,false);
+    nlvk::WorldRead r=nlvk::readWorld(tmp,nullptr,false);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(forced&&*forced&&r==nlvk::WorldRead::NoClient)r=nlvk::WorldRead::Scene;
+#endif
     if(r!=nlvk::WorldRead::Scene)return;
     m.glueVerdictFrame.store(frameNow,std::memory_order_relaxed);
     menuBackdropFrame(dev,r);
-    if(m.proven.load(std::memory_order_relaxed))drawMenuWeatherPass(dev,cb,pass);
+    if(!m.proven.load(std::memory_order_relaxed))return;
+    // The UI pass that follows may rely on what the client bound before.
+    RestoreState restoreState{dev,cb,{}};
+    if(replayEnabled){
+        std::lock_guard<std::mutex> g(replayLock);
+        if(const char* lost=primaryStateOps(dev,cb,restoreState.ops)){
+            std::lock_guard<std::mutex> lk(m.lock);
+            if(!(m.weatherSkipLogged&8)){
+                m.weatherSkipLogged|=8;
+                logf("MENUWEATHER skipping precipitation: the primary's state is unknown (%s)",lost);
+            }
+            return;
+        }
+    }
+    drawMenuWeatherPass(dev,cb,pass);
 }

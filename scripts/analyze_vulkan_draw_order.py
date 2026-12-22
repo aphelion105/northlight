@@ -14,6 +14,7 @@ PIPELINE = re.compile(
     r'\bPIPELINE ([\da-f]+) layout=\S+ rp=\S+ depth=(-?\d+)/(-?\d+)/op-?\d+ '
     r'stencil=-?\d+ blend0=(-?\d+)\([^)]* w([\da-f]+)\) attachments=\d+ flags=\S+ dyn=(\S+)')
 BIND = re.compile(r'^    PIPELINE ([\da-f]+) point=0\b')
+EFFECT_COPY = re.compile(r'^    PIPELINE ([\da-f]+) \(dyndepth of ([\da-f]+) ')
 RENDER_PASS = re.compile(r'^    BEGIN_PASS rp=([\da-f]+) .* sp0\(color=[1-9]\d* depth=\d+ ')
 SECONDARY = re.compile(r'^  secondary cb ([\da-f]+) \(')
 EXECUTE = re.compile(r'^    EXECUTE (\d+):\s*(.*)')
@@ -23,12 +24,15 @@ GEOMETRY = {'terrain', 'wmo', 'model', 'detail'}
 BLENDED = GEOMETRY | {'particle', 'particleunlit', 'projected', 'liquid', 'ripples', 'weather'}
 
 
+# Core states 0 to 8, then cull mode, front face, topology and vertex stride. None of them changes depth writes or blending.
+HARMLESS_DYNAMIC = {*'012345678', '1000267000', '1000267001', '1000267002', '1000267005'}
+
+
 def classify(draw_class, state):
     if state is None:
         return 'untrusted'
     depth_test, depth_write, blend, write_mask, dynamic = state
-    # These core dynamic states leave depth-write and blend-enable unchanged.
-    if not write_mask or not (dynamic == 'none' or set(dynamic.split(',')).issubset('012345678')):
+    if not write_mask or not (dynamic == 'none' or set(dynamic.split(',')) <= HARMLESS_DYNAMIC):
         return 'untrusted'
     if draw_class in GEOMETRY and (depth_test, depth_write, blend) == (1, 1, 0):
         return 'opaque'
@@ -86,7 +90,7 @@ def analyze(lines):
     present = None
     secondary = None
     active_pass = None
-    graphics_pipeline = None
+    graphics_pipeline = effect_copy = None
     for number, line in enumerate(lines, start=1):
         if match := PIPELINE.search(line):
             handle, depth_test, depth_write, blend, write_mask, dynamic = match.groups()
@@ -122,16 +126,19 @@ def analyze(lines):
                     raise ValueError(f'line {number} has an incomplete EXECUTE list')
                 active_pass[2].extend(handles)
         elif match := BIND.match(line):
-            graphics_pipeline = match[1]
+            graphics_pipeline, effect_copy = match[1], None
+        elif match := EFFECT_COPY.match(line):
+            effect_copy = match[1] if match[2] == graphics_pipeline else None
         elif DRAW.match(line):
             if active_pass is not None:
                 active_pass[3].append(number)
             elif secondary is not None:
                 match = CLASS.search(line)
                 draw_class = match[1] if match else 'unknown'
-                kind = 'hidden' if match and match[2] else classify(draw_class, pipelines.get(graphics_pipeline))
+                kind = 'hidden' if match and match[2] else classify(draw_class, pipelines.get(effect_copy or graphics_pipeline))
                 secondaries[secondary][0].append({'line': number, 'kind': kind, 'class': draw_class,
                                                   'pipeline': graphics_pipeline})
+            effect_copy = None
     results.extend(summarize_pass(world_pass, secondaries, present) for world_pass in world_passes)
     if not results:
         raise ValueError('no complete color and depth render pass executing secondaries')

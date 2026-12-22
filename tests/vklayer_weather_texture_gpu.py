@@ -28,7 +28,7 @@ def fnv1a64(data):
     return h
 
 
-def check_weather_textures(out, exe, runtime):
+def check_weather_textures(out, exe, runtime, *, dynamic_depth=False):
     out.mkdir(exist_ok=True)
     shaders = out / 'weather-texture-shaders'
     shaders.mkdir(exist_ok=True)
@@ -57,6 +57,8 @@ def check_weather_textures(out, exe, runtime):
                    NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none', NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0',
                    NORTHLIGHT_TEST_REGIONAL_FOG='0')
+        if dynamic_depth:
+            env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
         if menu_backdrop:
             env['NORTHLIGHT_TEST_MENU_BACKDROP'] = menu_backdrop
             if menu_climate:

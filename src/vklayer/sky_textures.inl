@@ -233,6 +233,7 @@ void skyPipeline(Device* dev, VkPipeline original, const VkGraphicsPipelineCreat
         info.pMultisampleState && info.pMultisampleState->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT &&
         info.pColorBlendState && info.pColorBlendState->attachmentCount == 1 && info.pColorBlendState->pAttachments &&
         !info.pColorBlendState->logicOpEnable && (pi.colorWriteMask & 7u) != 0 &&
+        !nlvk::dynamicDepthMask(info.pDynamicState) &&
         (!info.pDepthStencilState || !info.pDepthStencilState->depthWriteEnable)) {
         const VkBlendFactor src = pi.blendEnable ? pi.srcColor : VK_BLEND_FACTOR_ONE;
         const VkBlendFactor dst = pi.blendEnable ? pi.dstColor : VK_BLEND_FACTOR_ZERO;
@@ -370,7 +371,7 @@ enum class SkyDrawAction : uint8_t { None, Suppress, RecordBackground, RecordOpa
 // are kept out of the effect mask only by nlvk::maskDraw's sky-band rule.
 // Classifies a sky-band direct draw: returns Suppress for stock billboards after 1-frame warm-up,
 // Record* for skyLayers capture, or None for non-sky / occlusion-query / additive-foreground draws.
-SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint32_t count,
+SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, VkPipeline effect, bool indexed, uint32_t count,
                             uint32_t instanceCount, uint32_t firstInstance) {
     if (!skyFamilyOn() || !count || !instanceCount) return SkyDrawAction::None;
     ReplayList* l = replayOf(cb);
@@ -388,7 +389,9 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint3
     auto& st = dev->skyTextures;
     const auto pipeIt = st.pipelines.find(b.pipeline);
     if (pipeIt == st.pipelines.end()) return SkyDrawAction::None;
-    const auto& pipe = pipeIt->second;
+    const auto effectIt = st.pipelines.find(effect);
+    if (effectIt == st.pipelines.end()) return SkyDrawAction::None;
+    const auto& pipe = effectIt->second;
     // Exclude depth-only / occlusion-query draws (e.g. DNGlare::GetQueryOcclusion).
     if ((pipe.colorWriteMask & 7u) == 0) return SkyDrawAction::None;
 
@@ -485,13 +488,14 @@ SkyDrawAction skyDrawAction(Device* dev, VkCommandBuffer cb, bool indexed, uint3
 }
 
 template <class F>
-void skyRecordLayerDraw(VkCommandBuffer cb, SkyDrawAction action, F&& draw) {
+void skyRecordLayerDraw(VkCommandBuffer cb, VkPipeline effect, SkyDrawAction action, F&& draw) {
     if (action == SkyDrawAction::None || action == SkyDrawAction::Suppress) return;
     ReplayList* l = replayOf(cb);
     if (!l || l->broken) return;
     if (action == SkyDrawAction::RecordFlash) {
         if (l->skyFlashDraws >= 4u) return;
-        l->ops.push_back({ReplayOp::SceneDraw, VK_NULL_HANDLE, std::forward<F>(draw)});
+        l->ops.push_back({ReplayOp::SceneDraw, effect, std::forward<F>(draw)});
+        l->ops.back().usesDrawPipeline = true;
         l->ops.back().skyFlashDraw = true;
         ++l->skyFlashDraws;
         return;
@@ -504,7 +508,8 @@ void skyRecordLayerDraw(VkCommandBuffer cb, SkyDrawAction action, F&& draw) {
         // Opaque SkyBackground after SkyForeground could overwrite alpha with shader's fragOut.a; fail closed.
         l->skyPreserveNative = true;
     }
-    l->ops.push_back({ReplayOp::SceneDraw, VK_NULL_HANDLE, std::forward<F>(draw)});
+    l->ops.push_back({ReplayOp::SceneDraw, effect, std::forward<F>(draw)});
+    l->ops.back().usesDrawPipeline = true;
     l->ops.back().skyLayerRole = role;
     l->ops.back().skyOpaqueBg = opaqueBg;
     ++l->skyLayerDraws;

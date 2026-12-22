@@ -1,6 +1,7 @@
 // Checks src/vklayer/vklayer_logic.h: the camera projection decode, the fallback projection, mapped
 // sizes, northlight.debug.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
+#include "dynamic_depth_key.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "water_capture_plan.h"
@@ -2120,7 +2121,84 @@ static void spellFogClasses(){
     CHECK(!nlvk::spellTraceActive(2,moved,1,2)&&nlvk::spellTraceActive(2,moved,2,2)&&moved==2&&nlvk::spellTraceActive(2,moved,3,2)&&!nlvk::spellTraceActive(2,moved,4,2));
 }
 
+static void dynamicDepthKeys(){
+    using namespace nlvk;
+    const VkDynamicState states[]={VK_DYNAMIC_STATE_CULL_MODE,VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
+        VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,VK_DYNAMIC_STATE_STENCIL_OP,
+        VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE,VK_DYNAMIC_STATE_VIEWPORT};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.dynamicStateCount=sizeof states/sizeof states[0];dynamic.pDynamicStates=states;
+    const auto mask=dynamicDepthMask(&dynamic);
+    CHECK(mask==(DepthTest|DepthCompare|DepthBoundsTest|StencilTest|StencilOps));
+    CHECK(dynamicDepthMask(nullptr)==0);
+    const auto remaining=withoutDepth(&dynamic);
+    CHECK(remaining.size()==2&&remaining[0]==VK_DYNAMIC_STATE_CULL_MODE&&remaining[1]==VK_DYNAMIC_STATE_VIEWPORT);
+    VkPipelineDepthStencilStateCreateInfo fixed{};
+    fixed.depthWriteEnable=VK_TRUE;
+    fixed.front.compareMask=17;fixed.front.writeMask=42;fixed.front.reference=3;
+    fixed.back.compareMask=23;fixed.back.writeMask=9;fixed.back.reference=5;
+    fixed.minDepthBounds=.2f;fixed.maxDepthBounds=.7f;
+    DynamicDepthValues values{};
+    CHECK(!resolveDepthKey(fixed,mask,values));
+    values.valid=DepthTest|StencilTest|DepthBoundsTest;
+    const auto disabled=resolveDepthKey(fixed,mask|DepthWrite,values);
+    CHECK(disabled.has_value());
+    values.depthWrite=VK_TRUE;values.compare=VK_COMPARE_OP_GREATER;
+    const StencilOpsKey front{VK_STENCIL_OP_INVERT,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_ZERO,VK_COMPARE_OP_EQUAL};
+    const StencilOpsKey back{VK_STENCIL_OP_ZERO,VK_STENCIL_OP_KEEP,VK_STENCIL_OP_INVERT,VK_COMPARE_OP_NOT_EQUAL};
+    values.setStencil(VK_STENCIL_FACE_FRONT_BIT,front);
+    CHECK(values.frontValid&&!values.backValid);
+    const auto ignored=resolveDepthKey(fixed,mask|DepthWrite,values);
+    CHECK(ignored==disabled);
+    if(disabled&&ignored)CHECK(DepthKeyHash{}(*disabled)==DepthKeyHash{}(*ignored));
+    values.depthTest=VK_TRUE;
+    CHECK(!resolveDepthKey(fixed,mask,values));
+    values.valid|=DepthCompare;
+    CHECK(!resolveDepthKey(fixed,mask|DepthWrite,values));
+    values.stencilTest=VK_TRUE;
+    CHECK(!resolveDepthKey(fixed,mask,values));
+    values.setStencil(VK_STENCIL_FACE_BACK_BIT,back);
+    CHECK(values.frontValid&&values.backValid&&values.front==front&&values.back==back);
+    const auto key=resolveDepthKey(fixed,mask,values);
+    CHECK(key.has_value());
+    if(!key)return;
+    const auto baked=bakeDepthKey(fixed,*key);
+    CHECK(baked.depthTestEnable&&baked.depthWriteEnable&&baked.depthCompareOp==VK_COMPARE_OP_GREATER);
+    CHECK(baked.stencilTestEnable&&baked.front.failOp==front.fail&&baked.front.passOp==front.pass&&
+          baked.front.depthFailOp==front.depthFail&&baked.front.compareOp==front.compare);
+    CHECK(baked.back.compareOp==back.compare&&baked.back.depthFailOp==back.depthFail);
+    CHECK(baked.front.compareMask==17&&baked.front.writeMask==42&&baked.front.reference==3);
+    CHECK(baked.back.compareMask==23&&baked.back.writeMask==9&&baked.back.reference==5);
+    CHECK(baked.minDepthBounds==.2f&&baked.maxDepthBounds==.7f);
+    CHECK(!baked.depthBoundsTestEnable);
+    values.depthBoundsTest=VK_TRUE;
+    const auto bounds=resolveDepthKey(fixed,mask,values);
+    CHECK(bounds&&!(bounds==key)&&bakeDepthKey(fixed,*bounds).depthBoundsTestEnable);
+}
+
+static void mixedDynamicDepthBatch(){
+    using namespace nlvk;
+    const VkDynamicState state=VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE;
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.dynamicStateCount=1;dynamic.pDynamicStates=&state;
+    VkGraphicsPipelineCreateInfo infos[4]{};
+    infos[0].pDynamicState=infos[1].pDynamicState=infos[3].pDynamicState=&dynamic;
+    const auto pipeline=[](uintptr_t id){return reinterpret_cast<VkPipeline>(id);};
+    VkPipeline outputs[]={pipeline(1),VK_NULL_HANDLE,pipeline(3),pipeline(4)};
+    std::vector<VkPipeline> registered;
+    const auto result=registerDynamicDepthBatch(VK_ERROR_OUT_OF_HOST_MEMORY,4,infos,outputs,
+        [&](VkPipeline handle,const VkGraphicsPipelineCreateInfo&,uint32_t mask){
+            CHECK(mask==DepthWrite);
+            registered.push_back(handle);
+        });
+    CHECK(result==VK_ERROR_OUT_OF_HOST_MEMORY);
+    CHECK(outputs[0]==pipeline(1)&&!outputs[1]&&outputs[2]==pipeline(3)&&outputs[3]==pipeline(4));
+    CHECK(registered.size()==2&&registered[0]==pipeline(1)&&registered[1]==pipeline(4));
+}
+
 int main(int argc,char** argv){
+    dynamicDepthKeys();
+    mixedDynamicDepthBatch();
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
     CHECK(!upload.reuse(words,2));

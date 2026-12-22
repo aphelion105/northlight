@@ -1,6 +1,7 @@
 """Exercise the stock WMO material variant in the layer's offscreen GPU fixture."""
 from hashlib import sha256
 import os
+import re
 from shutil import copyfile
 import subprocess
 
@@ -8,7 +9,7 @@ import build_vulkan_layer as layer
 import northlight_paths as fp
 
 
-def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
+def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False, dynamic_depth=False):
     out.mkdir(exist_ok=True)
     stock_index = 3 if shadowed else 0
     variant = ['-DNORTHLIGHT_STOCK_WMO_SHADOWED=1'] if shadowed else []
@@ -56,6 +57,8 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
                    NORTHLIGHT_VKLAYER_EVIDENCE='1')
         if blended:
             env['NORTHLIGHT_TEST_WMO_BLEND'] = '1'
+        if dynamic_depth:
+            env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
         run = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode == 0, (name, run.stdout, run.stderr)
         log = (active_runtime / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')
@@ -70,6 +73,11 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
 
     baseline, device = render(False)
     detailed, _ = render(True)
+    if dynamic_depth:
+        log = (out / 'wmo-stock-1.log').read_text(encoding='utf-8')
+        replaced = set(re.findall(r'WMOCAVITY pipeline=(\w+)', log))
+        copies = [copy for game, copy in re.findall(r'DYNDEPTH clone P=(\w+) .* clone=(\w+)', log) if game in replaced]
+        assert copies and replaced.issuperset(copies), 'the water split would draw the fixed-depth copy without the cavity'
     assert detailed == render(None, profile=True)[0], 'the startup profile differed from the explicit enable switch'
     assert baseline == render(False, profile=True)[0], 'the explicit disable switch did not override the startup profile'
     unsupported, _ = render(False, original=False)

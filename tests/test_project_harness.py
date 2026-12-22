@@ -105,6 +105,18 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(result['status'], 'SKIP')
         self.assertIn('WoW client not found', (self.output / 'results.tsv').read_text())
 
+    def test_vulkan_logic_checks_headers_without_the_runtime(self):
+        import build_vulkan_layer
+
+        with mock.patch.object(build_vulkan_layer, 'headers', side_effect=SystemExit('Vulkan headers not found')), \
+                mock.patch.object(build_vulkan_layer, 'glslang', side_effect=AssertionError('shader compiler probed')):
+            self.assertEqual(REAL_PROBE('vulkan-headers'), 'Vulkan headers not found')
+        with mock.patch.object(build_vulkan_layer, 'headers', return_value=self.root) as headers:
+            self.assertIsNone(REAL_PROBE('vulkan-headers'))
+            headers.assert_called_once_with(None)
+        requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_logic.py'))
+        self.assertEqual(requires, ['zig', 'vulkan-headers'])
+
     def test_longest_previous_tests_start_first_and_durations_are_recorded(self):
         self.add_test('test_other.py');started=[]
         (self.root/'out').mkdir();(self.root/'out/test-durations.json').write_text(json.dumps({'test_sample.py':50,'test_other.py':1}))
