@@ -124,7 +124,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,645 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,645 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,646 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,646 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |

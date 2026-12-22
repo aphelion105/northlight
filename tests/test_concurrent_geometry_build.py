@@ -27,7 +27,7 @@ work=work[:begin]+'''            // FIXTURE REGION BUILD
                 if(fixtureDefers>0){--fixtureDefers;deferBuild("build-deferred",NorthlightGeometryMemory::Sample{},25);continue;}
                 auto replacement=std::make_shared<NorthlightGI::BVH>();
                 if(!generations.track(replacement))throw std::runtime_error("Geometry generation admission invariant");
-                {std::lock_guard<std::mutex> lock(mutex);building=true;++buildsStarted;}
+                {std::lock_guard<std::mutex> lock(mutex);building=true;++buildsStarted;buildPriorities.push_back(GetThreadPriority(GetCurrentThread()));}
                 std::this_thread::sleep_for(std::chrono::milliseconds(fixtureBuildMs.load()));
                 {std::unique_lock<std::mutex> lock(mutex);
                  fixtureBuildGate.wait(lock,[&]{return !holdBuild||stopping||builderExit;});building=false;}
@@ -36,6 +36,7 @@ work=work[:begin]+'''            // FIXTURE REGION BUILD
                 if(!currentGeometry()){++superseded;continue;}
                 std::string error;if(!replacement->build(fixtureScene(r.geometryCenter),error))throw std::runtime_error(error);
                 built->plan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();built->prepared=std::make_shared<PreparedCommit>();
+                built->plan->refineAfterCommit=nativeColdBuild;
                 built->bvh=replacement;built->map=r.map;built->center=r.geometryCenter;built->fog=std::make_shared<NorthlightRegionalFog::Field>();
                 {std::lock_guard<std::mutex> lock(mutex);centers[replacement.get()]=r.geometryCenter;history.push_back(r.geometryCenter);lastBuilt=replacement;++buildsDone;}
             }
@@ -94,8 +95,11 @@ static V vec(const float* value){return {value[0],value[1],value[2]};}
 using DWORD=uint32_t;
 static DWORD GetTickCount(){return DWORD(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
 static int GetCurrentThread(){return 0;}
-static bool SetThreadPriority(int,int){return true;}
+static thread_local int fixturePriority=0;
+static bool SetThreadPriority(int,int priority){fixturePriority=priority;return true;}
+static int GetThreadPriority(int){return fixturePriority;}
 #define THREAD_PRIORITY_BELOW_NORMAL (-1)
+#define THREAD_PRIORITY_ABOVE_NORMAL 1
 #endif
 static std::mutex logMutex;static std::vector<std::string> logLines;
 template<class... T> static void logf(const char* format,T... values){char line[2048];std::snprintf(line,sizeof line,format,values...);std::lock_guard<std::mutex> lock(logMutex);logLines.emplace_back(line);}
@@ -144,6 +148,7 @@ WORKER_METHODS
  // Issue #40: maps without world-cache tiles; cacheChecks counts the builder's per-entry probes.
  std::set<std::string> fixtureUncachedMaps;std::atomic<unsigned> cacheChecks{0};
  bool worldCacheHasTiles(const std::string& m){++cacheChecks;std::lock_guard<std::mutex> l(mutex);return !fixtureUncachedMaps.count(m);}
+ std::vector<int> buildPriorities;
  bool building=false;unsigned buildsStarted=0,buildsDone=0;std::map<const NorthlightGI::BVH*,V> centers;std::vector<V> history;std::weak_ptr<NorthlightGI::BVH> lastBuilt;
  static NorthlightGeometryMemory::Sample geometryAdmissionFor(NorthlightMemoryAdmission::Probe&,NorthlightGeometryMemory::Budget,bool* exact=nullptr){
   if(exact)*exact=true;NorthlightGeometryMemory::Sample s;s.available=s.largest=uint64_t(3)<<30;s.valid=true;return s;}
@@ -228,6 +233,32 @@ int main(){
   Harness h(2,400,0);h.issue({3,5,4});assert(h.settled());h.holdBuild(true);h.issue({43,5,4});
   assert(h.servedWhileBuilding());
   const double ms=h.stop();assert(ms<2000);std::printf("stop during concurrent solve and build: joined in %.1f ms\n",ms);}
+ {// Unusable regions block the first lit frame. A nearby refresh can use
+  // the current region and must not inherit the previous entry's priority.
+  Harness h(1,30,0,true);h.issue({3,5,4});assert(h.settled());
+  h.issue({43,5,4});assert(h.waitFor([&]{return h.f.buildsDone==2;},10000)&&h.settled());
+  h.issue({43,5,4},nullptr,"Kalimdor");assert(h.waitFor([&]{return h.f.buildsDone==3;},10000)&&h.settled());
+  h.stop();
+  assert((h.f.buildPriorities==std::vector<int>{THREAD_PRIORITY_ABOVE_NORMAL,THREAD_PRIORITY_BELOW_NORMAL,THREAD_PRIORITY_ABOVE_NORMAL}));
+  std::puts("geometry priority restored between cold entries");
+ }
+ {// Committing the first drawable region starts exactly one background
+  // replacement even if the request and camera never change.
+  Harness h(1,30,0,true);h.issue({3,5,4});assert(h.settled());
+  auto entry=h.f.published->meshPlan;assert(entry&&entry->refineAfterCommit);
+  const auto id=h.f.request.id;
+  h.holdBuild(true);h.f.refineCommittedMesh(*entry);assert(h.servedWhileBuilding());
+  {std::lock_guard<std::mutex> lock(h.f.mutex);assert(h.f.published->meshPlan==entry);}
+  h.holdBuild(false);assert(h.waitFor([&]{return h.f.buildsDone==2;},10000)&&h.settled());
+  auto full=h.f.published->meshPlan;assert(full&&full!=entry&&!full->refineAfterCommit&&h.f.request.id==id);
+  h.f.refineCommittedMesh(*full);h.f.refineCommittedMesh(*entry);
+  {std::lock_guard<std::mutex> lock(h.f.mutex);assert(!h.f.pending&&!h.f.geometryRebuild);}
+  h.issue({3,5,4},nullptr,"Kalimdor");assert(h.waitFor([&]{return h.f.buildsDone==3;},10000)&&h.settled());
+  h.f.refineCommittedMesh(*entry);
+  {std::lock_guard<std::mutex> lock(h.f.mutex);assert(!h.f.pending&&!h.f.geometryRebuild&&h.f.published->map=="Kalimdor");}
+  h.stop();assert(h.f.buildsStarted==3);
+  std::puts("stationary entry refined once, stale mesh commits ignored");
+ }
  {// Transient pressure rebuilds private state without invalidating the
   // published generation. A fresh solve must advance the publication serial.
   Harness h(1,30,0,true);h.f.fixtureThrow=true;h.issue({3,5,4});assert(h.settled(15000));

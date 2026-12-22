@@ -97,7 +97,7 @@
           NorthlightLightAttachments::Cache lightAttachmentCache(root+"world-cache/lights");
           // Last delivered region. Any build that does not deliver forces the next
           // request to build again, as the 0.3.151 worker did without a BVH.
-          std::string builtMap;V builtCenter;bool builtValid=false,wanted=false,retry=false;uint64_t seen=0;unsigned superseded=0;
+          std::string builtMap;V builtCenter;bool builtValid=false,wanted=false,retry=false,entryMesh=false;uint64_t seen=0;unsigned superseded=0;
           std::string cacheCheckedMap;bool cacheMapHasTiles=true,uncachedPublished=false;unsigned uncachedSkips=0;uint64_t uncachedSkippedId=0;
           for(;;){
             Request r;std::shared_ptr<const Snapshot> restore;
@@ -177,8 +177,16 @@
             // A hard scene change overlaps the stock client's asset load. Use bounded
             // staging immediately, before the transient free VA can admit a large build.
             const bool boundedEntry=boundedSceneEntry&&!NorthlightWorldStreaming::retained(builtMap,builtCenter,r.map,r.camera);
+            // Without a usable previous region both GI and shadows wait for this
+            // build. Match the game and replay threads only for that x86 handoff.
+            struct EntryPriority {
+                bool raised;
+                ~EntryPriority(){if(raised)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);}
+            } entryPriority{boundedEntry&&SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL)};
             const bool nativeColdBuild=boundedEntry&&!restore;
-            bool chunkedLocal=bool(restore)||boundedEntry,coldRecovery=chunkedLocal,spoolTerrain=false;
+            // The replacement overlaps the first drawable generation. Keep the
+            // bounded staging path and the larger reserve for retained scenes.
+            bool chunkedLocal=bool(restore)||boundedEntry||entryMesh,coldRecovery=chunkedLocal,spoolTerrain=false;
             auto profileMemory=[&](const char* stage,const NorthlightWorldMesh::WorldMeshUploadPlan* plan=nullptr,const NorthlightGI::WorldScene* scratch=nullptr,const NorthlightWorldMeshPages::Plan* pages=nullptr){
                 if(!profileThisBuild)return;
                 const auto profileStart=std::chrono::steady_clock::now();
@@ -270,6 +278,7 @@
             // The replaced build (tens of MB) is freed after unlocking, never under the mutex.
             {std::lock_guard<std::mutex> lock(mutex);if(stopping||builderExit)return;
              if(!request.enabled){++superseded;continue;}
+             entryMesh=built->plan->refineAfterCommit;
              std::swap(builtGeometry,built);geometryWanted=false;if(restore&&payloadRebuildSource==restore)payloadRebuildSource.reset();
              workerMeshEvent("worker-ready",r.id,0,r.reason,builtGeometry->ms);
              if(built)workerMeshEvent("worker-superseded",built->id,r.id,0,0);}

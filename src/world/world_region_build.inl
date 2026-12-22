@@ -81,6 +81,9 @@
                 int tx=int(std::floor((17066.6666667-center.y)/533.3333333));
                 int ty=int(std::floor((17066.6666667-center.x)/533.3333333));
                 const int giChunkRadius=int((NorthlightQuality::giChunkSide(quality)-1)/2);
+                // Get real nearby casters and probes on screen before preparing
+                // the distant terrain. Reset and fixed-frame replay use one build.
+                bool nearFirst=nativeColdBuild&&!NorthlightFrameParityClock::enabled();
                 const float requestedRadius=NorthlightQuality::giGeometryRadius(quality);
                 float giGeometryRadius=restore&&restore->geometryRadius>0?restore->geometryRadius:requestedRadius;
                 std::vector<std::string> tiles;
@@ -107,11 +110,16 @@
                     giGeometryRadius=NorthlightGeometryMemory::localBuildRadius(requestedRadius,boundedCold,available,
                         nativeColdBuild?NorthlightGeometryMemory::NativeColdReserve:NorthlightGeometryMemory::ProcessReserve,
                         coldLift.active(GetTickCount()));
+                    if(nearFirst)giGeometryRadius=std::min(giGeometryRadius,NorthlightWorldStreaming::GeometryRetainDistance);
                     if(giGeometryRadius<requestedRadius&&NorthlightDiagnostics::enabled())
                         logf("WORLD compact geometry buildId=%llu availableMiB=%llu radius=%.0f requested=%.0f",
                              (unsigned long long)r.id,(unsigned long long)(available>>20),giGeometryRadius,requestedRadius);
                     return !tiles.empty()&&(coldRecovery?pressureGeometry:localGeometry).build(tiles,root+"world-cache/models",r.map,center-V(giGeometryRadius,giGeometryRadius,320),center+V(giGeometryRadius,giGeometryRadius,320),*replacement,error,localAdmission,quality.giFastBVH!=0,coldRecovery?NorthlightGI::SceneSourceProvider{}:sceneSource,coldRecovery?NorthlightGI::SceneSourceRevision{}:sceneRevision,chunkedLocal,texelReuse.get());};
                 bool localBuilt=restore||buildLocal();
+                if(nearFirst&&localBuilt&&!replacement->triangleCount()&&giGeometryRadius<requestedRadius){
+                    // Offshore cameras can have no geometry in the first crop.
+                    nearFirst=false;localDeferred=false;localBuilt=buildLocal();
+                }
                 auto noteLocalAllocationFailure=[&]{if(!localBuilt&&!localDeferred&&(error.find("Geometry allocation deferred")!=std::string::npos||error.find("Cannot allocate")!=std::string::npos)){const auto budget=geometryBudget();localSample=workerMemory(budget);localRequired=budget.available;localLargest=budget.largest;localDeferred=true;}};
                 noteLocalAllocationFailure();
                 if(!localBuilt&&localDeferred&&!chunkedLocal){
@@ -208,6 +216,7 @@
 #endif
                 const auto reachChoice=NorthlightTerrainReach::choose(reachState,std::max(profileReach,flightReach),GetTickCount(),entryAvailable,entryLargest);
                 reach=reachChoice.reach;
+                if(nearFirst)reach=std::min(reach,NorthlightShadowCascades::StaticRadius+NorthlightWorldStreaming::GeometryRetainDistance);
 #if NORTHLIGHT_DEV_TUNING
                 devTerrainReach.store(reach);
 #endif
@@ -245,7 +254,7 @@
                 const bool terrainLoaded=NorthlightGI::loadInstancedScenes(shadowTiles,root+"world-cache/models",V(center.x-reach,center.y-reach,-100000),V(center.x+reach,center.y+reach,center.z+reach),shadowTerrain,error,1,terrainAdmission,terrainFilter,terrainChunkFilter,&terrainSizeHint,spoolTerrain?NorthlightGI::SceneSourceProvider{}:sceneSource,true,chunkedLocal||spoolTerrain,spoolTerrain);
                 if(terrainLoaded)terrainDeferred=false; // Optional reserve/provenance refusals preserve all accepted geometry.
                 const float shadowGround=terrainLoaded?NorthlightFlightShadow::ground(shadowTerrain,center):std::numeric_limits<float>::quiet_NaN();
-                if(!flightReach&&std::isfinite(shadowGround)&&center.z-shadowGround>128){
+                if(!nearFirst&&!flightReach&&std::isfinite(shadowGround)&&center.z-shadowGround>128){
                     const auto coverage=NorthlightFlightShadow::coverage(center,shadowGround,4096);
                     flightReach=NorthlightFlightShadow::terrainReach(coverage.radius);
                     if(flightReach>NorthlightRegionalShadow::DefaultRadius)goto terrainStage;
@@ -308,6 +317,7 @@
                     result->message=error;publishError();continue;
                 }
                 plan->shadowGround=shadowGround;plan->shadowTerrainReach=reach;
+                plan->refineAfterCommit=nearFirst;
                 const double shadowPlanMs=phaseElapsed();
                 profileMemory("after-shadow-plan",plan.get(),&shadowTerrain);
                 if(NorthlightDiagnostics::enabled())logf("WORLD terrain allocation largestMiB=%.2f checks=%u hinted=%u",double(terrainLargest)/1048576,terrainChecks,terrainSizeHint.hinted?1u:0u);
