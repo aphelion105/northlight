@@ -113,6 +113,7 @@ struct KnownState {
 };
 static Result run(Calls& calls,Fixture& f,const std::vector<unsigned char>& vsBytes,const std::vector<unsigned char>& psBytes,unsigned phase,unsigned count,bool measure){
     NorthlightAutoBump bump(d);auto s=NorthlightQuality::Settings{};s.autoBump=1;s.autoBumpModels=f.scenario==15?2:1;s.autoBumpTerrain=s.autoBumpWalls=s.autoBumpGrass=0;s.autoBumpStrength=75;s.autoBumpDistance=f.scenario==2?3:48;s.autoCavity=f.scenario==20||f.scenario==Fixture::SharedDepthCutout;s.autoParallaxShadows=0;s.autoParallaxDepth=0;s.autoModelDisplacementStrength=0;
+    if(f.blend){s.autoBumpModels=2;s.autoParallaxDepth=50;}
     bump.configure(s);bump.setProjection(1,1,1);bump.setDeferredCapture(true,f.supported&&f.scenario!=22);bump.setTextureWriteGuard(f.scenario!=13);
     KnownState known;if(measure){KnownState::active=&known;bump.setRasterStateSource(d,&KnownState::states);bump.setSamplerStateSource(d,&KnownState::samplers);bump.setEmptyTargetSource(d,[](void* p){assert(p==d);return true;});}
     bump.setGeometryTracking([](void* p,bool){return uint64_t(reinterpret_cast<uintptr_t>(p));},[](void*,bool){return uint64_t(1);},nullptr);
@@ -153,7 +154,13 @@ static Result run(Calls& calls,Fixture& f,const std::vector<unsigned char>& vsBy
             if(i==count/2&&f.scenario==18){auto before=MaterialCaptureStateTestAccess::queued(bump);bump.beforeTextureWrite(f.unrelated);assert(before==MaterialCaptureStateTestAccess::queued(bump));}
             if(f.scenario==10){ok(d->SetRenderState(D3DRS_ZFUNC,i%3==1?D3DCMP_LESSEQUAL:D3DCMP_EQUAL));ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,i%3!=1));}
             f.pose(i);bump.beginDraw();NorthlightAutoDisplacement::Args args{{D3DPT_TRIANGLELIST,0,0,12,0,4,true},f.up?f.indices.data():nullptr,D3DFMT_INDEX16,f.up?f.data.data():nullptr,f.up?48u:0u};
-            bump.capture(f.vsCurrent(),[&]{return f.draw();},f.up,&args);ok(bump.nativeDraw([&]{return f.draw();},f.vsCurrent(),f.pixel));
+            bump.capture(f.vsCurrent(),[&]{return f.draw();},f.up,&args);ok(bump.nativeDraw([&]{
+                if(f.blend){
+                    IDirect3DPixelShader9* ps=nullptr;ok(d->GetPixelShader(&ps));assert(ps==f.pixel);drop(ps);
+                    IDirect3DVertexShader9* vs=nullptr;ok(d->GetVertexShader(&vs));assert(vs==f.vsCurrent());drop(vs);
+                }
+                return f.draw();
+            },f.vsCurrent(),f.pixel));
         }
         IDirect3DTexture9* released=nullptr;if(f.scenario==19){released=f.texture;ok(d->SetTexture(0,nullptr));f.texture=nullptr;released->Release();}
         assert(bump.finishCaptures());if(released){released->AddRef();f.texture=released;}auto stop=std::chrono::steady_clock::now();if(measure&&frame==2){ok(end->Issue(D3DISSUE_END));ok(disjoint->Issue(D3DISSUE_END));}ok(d->EndScene());waitQuery(event);
@@ -161,6 +168,15 @@ static Result run(Calls& calls,Fixture& f,const std::vector<unsigned char>& vsBy
         float after[224][4];ok(d->GetPixelShaderConstantF(0,after[0],224));if(std::memcmp(original,after,sizeof original))for(unsigned i=0;i<224;++i)if(std::memcmp(original[i],after[i],16))std::printf("CONSTANT_MISMATCH scenario=%u phase=%u frame=%u policy=%u c%u before=%g,%g,%g,%g after=%g,%g,%g,%g\n",f.scenario,phase,frame,northlightReadOnlyPolicy,i,original[i][0],original[i][1],original[i][2],original[i][3],after[i][0],after[i][1],after[i][2],after[i][3]);assert(!std::memcmp(original,after,sizeof original));
         IDirect3DSurface9 *rt=nullptr,*ds=nullptr;ok(d->GetRenderTarget(0,&rt));ok(d->GetDepthStencilSurface(&ds));assert(rt==(f.msaaColor?f.msaaColor:f.scene.s)&&ds==f.depth);drop(rt);drop(ds);
         if(measure&&frame==2){UINT64 a=0,b=0,hz=0;BOOL invalid=TRUE;ok(begin->GetData(&a,sizeof a,0));ok(end->GetData(&b,sizeof b,0));ok(frequency->GetData(&hz,sizeof hz,0));ok(disjoint->GetData(&invalid,sizeof invalid,0));assert(!invalid&&hz&&b>=a);r.gpu=double(b-a)*1000/hz;}
+        if(f.blend){
+            // A depth prepass followed by source-over colour is a faded M2.
+            // Even a warm normal map cannot turn it into an opaque receiver.
+            assert(!bump.texture()&&!bump.capturedThisFrame()&&!r.queued&&!r.equal&&r.draws==count);
+            const auto color=pixels(f.scene);
+            assert(std::any_of(color.begin(),color.end(),[](unsigned char value){return value!=0;}));
+            r.color.insert(r.color.end(),color.begin(),color.end());
+            continue;
+        }
         assert(bump.texture());auto normal=capturedPixels(bump.texture(),Fixture::W,Fixture::H);if(frame)assert(std::any_of(normal.begin(),normal.end(),[](unsigned char v){return v!=0;}));
         if(frame&&f.scenario==Fixture::SharedDepthCutout){
             assert(bump.occlusionTexture());

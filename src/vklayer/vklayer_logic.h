@@ -237,8 +237,10 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
 }
 
 // Only alpha and additive draws contribute a visible foreground on a clear mask.
-inline bool modelOverlay(const Blend& n){
-    return (n.writeMask&7)==7&&foregroundBlend(n)!=NorthlightForeground::Blend::Other;
+inline bool modelOverlay(const Blend& n,bool depthWrite){
+    const auto blendMode=foregroundBlend(n);
+    if(depthWrite)return NorthlightForeground::fadedModel(true,n.writeMask,blendMode);
+    return (n.writeMask&7)==7&&blendMode!=NorthlightForeground::Blend::Other;
 }
 
 // The client's own M2 model programs that the manifest does not list, by the module hashes the layer logs for unlisted shaders
@@ -269,6 +271,7 @@ inline bool maskInert(const Blend& n,bool depthWrite){return !(n.writeMask&0xf)&
 // they write depth: plain NPC names (text without a health bar) are drawn in the world pass with alpha
 // blending and depth writes, and AO must stay off them.
 inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
+    if(cls==DrawClass::Model&&modelOverlay(n,depthWrite))return false;
     return depthWrite&&!(cls==DrawClass::FixedFunction&&n.enable);
 }
 

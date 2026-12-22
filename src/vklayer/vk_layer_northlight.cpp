@@ -486,7 +486,7 @@ struct Device {
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
     std::unordered_set<uint64_t> terrainShadowLogged;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
-    std::unordered_map<VkPipeline,bool> fogSources;  // depth-writing model pipelines and exact light bank
+    std::unordered_map<VkPipeline,bool> fogSources;  // opaque model pipelines and exact light bank
     std::unordered_map<VkShaderModule,std::string> modules;
     std::unordered_map<VkPipeline,std::string> pipelines;
     std::unordered_set<VkPipeline> terrainWeatherPipelines;
@@ -1313,10 +1313,8 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
          const auto weather=vertex.weather==NorthlightWeather::Kind::None?pixel.weather:vertex.weather;
          if(weather!=NorthlightWeather::Kind::None)dev->weatherPipelines.emplace(out[i],weather);
-         if(cls==nlvk::DrawClass::Model&&depth&&depth->depthTestEnable&&depth->depthWriteEnable)
-             dev->fogSources.emplace(out[i],stockEquipmentBank(vertex.hash)&&
-                 c.pColorBlendState&&c.pColorBlendState->attachmentCount==1&&c.pColorBlendState->pAttachments&&
-                 !c.pColorBlendState->pAttachments[0].blendEnable);}
+         if(cls==nlvk::DrawClass::Model&&opaqueActorPipeline(c))
+             dev->fogSources.emplace(out[i],stockEquipmentBank(vertex.hash));}
 
         label+=" class=";label+=nlvk::drawClassName(cls);
         const auto* ds=depth;
@@ -2458,10 +2456,9 @@ VkRenderPass maskPass(Device* dev,VkFormat depthFormat,bool actor=false){std::lo
 void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls,bool surface){
     const auto* ds=c.pDepthStencilState;const auto* cbs=c.pColorBlendState;
     const bool depthWrite=ds&&ds->depthTestEnable&&ds->depthWriteEnable;
-    const bool actor=cls==nlvk::DrawClass::Model&&depthWrite&&!ds->stencilTestEnable;
-    // Depth-tested translucent M2 attachments share the particle mask.
-    // Leave opaque actors and sky models on their existing paths.
-    const bool modelEffect=cls==nlvk::DrawClass::Model&&ds&&ds->depthTestEnable&&!depthWrite&&
+    const bool actor=cls==nlvk::DrawClass::Model&&opaqueActorPipeline(c)&&!ds->stencilTestEnable;
+    // Depth-tested M2 attachments and faded Z writers share the particle mask.
+    const bool modelEffect=cls==nlvk::DrawClass::Model&&ds&&ds->depthTestEnable&&
         !ds->stencilTestEnable&&cbs&&cbs->attachmentCount==1&&cbs->pAttachments&&cbs->pAttachments[0].blendEnable;
     if(!replayEnabled||(!actor&&!modelEffect&&!(MaskClasses&nlvk::drawClassBit(cls))))return;
     const bool single=actor||surface;
@@ -2543,7 +2540,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         const auto& n=cbs->pAttachments[0];
         nlvk::Blend in{bool(n.blendEnable),uint32_t(n.srcColorBlendFactor),uint32_t(n.dstColorBlendFactor),uint32_t(n.colorBlendOp),
                        uint32_t(n.srcAlphaBlendFactor),uint32_t(n.dstAlphaBlendFactor),uint32_t(n.alphaBlendOp),uint32_t(n.colorWriteMask)},out;
-        if(modelEffect&&!nlvk::modelOverlay(in))return;
+        if(modelEffect&&!nlvk::modelOverlay(in,depthWrite))return;
         nlvk::Blend written=in;
         for(uint32_t k=1;k<cbs->attachmentCount;++k)written.writeMask|=cbs->pAttachments[k].colorWriteMask;
         if(nlvk::maskInert(written,depthWrite)){

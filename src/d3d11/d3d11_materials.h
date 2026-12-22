@@ -1,6 +1,6 @@
 #pragma once
 #include "../core/material_relief_parameters.h"
-#include "../core/actor_draw_policy.h"
+#include "d3d11_actor.h"
 #include "d3d11_material_cache.h"
 #include "d3d11_displacement.h"
 #include "d3d11_canopy.h"
@@ -143,6 +143,12 @@ struct Materials {
         }
         const bool relief=lighting && mode && strength>0 && distance>0;
         if (!relief && !canopy && !suppressTerrain) return false;
+        if (group==3) {
+            // Keep the native shader for both passes of a faded model. Solid
+            // colour passes using a pre-existing depth buffer still qualify.
+            const auto rt=actorBlend(ctx);
+            if (!NorthlightActorDraw::opaqueColor(rt.BlendEnable,rt.RenderTargetWriteMask)) return false;
+        }
         const auto loadShader=[&](const std::vector<char> &code,ComPtr<ID3D11PixelShader> &shader) {
             return shader || (!code.empty() && SUCCEEDED(dev->CreatePixelShader(code.data(),code.size(),nullptr,&shader)));
         };

@@ -3,15 +3,26 @@
 #include "captured_constant_epoch.h"
 #include "ao_actor_receiver.h"
 #include "actor_draw_policy.h"
+#include "foreground_blend.h"
 #include "point_shadow_refresh.h"
 #include "vulkan_native_receivers.h"
 #include <cassert>
 #include <cstdio>
 
-static_assert(NorthlightActorDraw::surface(true,false)==NorthlightActorDraw::Surface::Opaque);
-static_assert(NorthlightActorDraw::surface(false,true)==NorthlightActorDraw::Surface::Overlay);
-static_assert(NorthlightActorDraw::surface(true,true)==NorthlightActorDraw::Surface::Other);
-static_assert(NorthlightActorDraw::surface(false,false)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightActorDraw::surface(true,false,7)==NorthlightActorDraw::Surface::Opaque);
+static_assert(NorthlightActorDraw::surface(false,true,15)==NorthlightActorDraw::Surface::Overlay);
+static_assert(NorthlightActorDraw::surface(true,true,15)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightActorDraw::surface(false,false,7)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightActorDraw::surface(true,false,0)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightActorDraw::surface(true,false,8)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightActorDraw::surface(false,true,8)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightForeground::fadedModel(true,7,NorthlightForeground::Blend::Straight));
+static_assert(NorthlightForeground::fadedModel(true,15,NorthlightForeground::Blend::Premultiplied));
+static_assert(!NorthlightForeground::fadedModel(true,8,NorthlightForeground::Blend::Straight));
+static_assert(!NorthlightForeground::fadedModel(true,3,NorthlightForeground::Blend::Straight));
+static_assert(!NorthlightForeground::fadedModel(false,7,NorthlightForeground::Blend::Straight));
+static_assert(!NorthlightForeground::fadedModel(true,7,NorthlightForeground::Blend::Additive));
+static_assert(!NorthlightForeground::fadedModel(true,7,NorthlightForeground::Blend::Other));
 
 static bool previousAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native& point){
     using namespace NorthlightNativeDirect;

@@ -75,7 +75,7 @@ passes that use them.
 | Effect | Shared code | Host-specific work |
 | --- | --- | --- |
 | Contact AO and indirect bounce | `src/core/effect_registers.h` | Probe availability, menu and debug policy |
-| Actor draw classification | `src/core/actor_draw_policy.h` | Confirm depth and blend state, shader family, targets and grass fade before admitting a draw |
+| Actor draw classification | `src/core/actor_draw_policy.h` | Check depth writes, blending, the RGB write mask, shader family, targets and grass fade before treating a draw as opaque |
 | Menu and weather texture identity | `src/core/texture_identity.h` | D3D11 stages the selected mip. The Vulkan layer reads submitted upload ranges and can reject unlikely menu textures from a single block. |
 | Directional shadows | `src/core/directional_shadow_parameters.h` | Cascade selection, contact filtering and the fourth tuning component |
 | Air, light shafts and lamp fog | `src/sky/atmosphere_parameters.h`, `src/sky/spell_fog_march.h` | Direct3D uses c22.w for forest extinction. Vulkan reserves c20–22 for shadows and uses c111.x. |

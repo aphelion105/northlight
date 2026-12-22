@@ -437,7 +437,7 @@ index bfcad75..69ab4d7 100644
 +    gxvk::vk::effects::DrawTexture opaqueShadow;
 +    CGxTex* actorShadow = nullptr;
 +    const auto surface = NorthlightActorDraw::surface(d.depthWrite,
-+        d.blend != GxBlend_Opaque && d.blend != GxBlend_AlphaKey);
++        d.blend != GxBlend_Opaque && d.blend != GxBlend_AlphaKey, d.colourMask);
 +    const bool opaque = surface == NorthlightActorDraw::Surface::Opaque;
 +    const bool pointShadow = mayMarkReceivers && !d.uiTransmission && d.depthTest && opaque &&
 +        (d.colourMask & 7u) &&
@@ -477,7 +477,7 @@ index bfcad75..69ab4d7 100644
 +            (d.blend == GxBlend_Opaque || d.blend == GxBlend_AlphaKey);
 +        if (d.receiverStencil > 0 && !opaqueColour) d.receiverStencil = 0;
 +#ifdef WOWDECOMP_NORTHLIGHT
-+        markAOActor = d.depthTest && gxvk::vk::effects::MarkAOActor();
++        markAOActor = d.depthTest && opaque && gxvk::vk::effects::MarkAOActor();
 +#endif
 +
 +        const auto model = gxvk::vk::effects::ReceiverModel();
@@ -636,7 +636,7 @@ index bfcad75..69ab4d7 100644
 +        const auto kind = d.fragmentRecord->reliefKind;
 +        const bool terrainLayer = kind == ReliefKind::Terrain && (d.blend == GxBlend_NoAlphaAdd || d.blend == GxBlend_Alpha);
 +        const bool grassFade = kind == ReliefKind::Grass && d.depthWrite && d.blend == GxBlend_Alpha;
-+        const auto* canopy = (effects & DrawCanopy) && d.depthWrite && d.fragmentRecord->canopy[0] && d.textures[0].canopy ?
++        const auto* canopy = (effects & DrawCanopy) && opaque && d.fragmentRecord->canopy[0] && d.textures[0].canopy ?
 +            gxvk::vk::effects::CanopyForDraw() : nullptr;
 +        const auto& p = this->m_projection;
 +        uint32_t layers = 0;

@@ -83,7 +83,15 @@ struct Fixture {
     void hdrLayerDiagnostic(const char*){}
     template<class F> void extensionWork(const char*,F work){work();}
     HRESULT hdrBindBack(IDirect3DSurface9* target){D3DVIEWPORT9 vp{};ok(ext->GetViewport(&vp));ok(ext->SetRenderTarget(0,target));return ext->SetViewport(&vp);}
+    static constexpr unsigned kWaterTag=512;
+    struct Water {bool isMrtDraw()const{return false;}} waterState;
+    Water* water=&waterState;
+    bool tideglassWaterDrawn=false,tideglassOverlayDrawn=false;
+    unsigned baselineCalls=0;
+    void captureTideglassBaseline(){++baselineCalls;}
+#define NORTHLIGHT_WATER
 #include "smoke_sky_methods.inc"
+#undef NORTHLIGHT_WATER
 };
 static float decode(float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);}
 static IDirect3DTexture9* solid(IDirect3DDevice9* d,float r,float g,float b,float a){
@@ -234,6 +242,42 @@ int main(int argc,char** argv){
         assert(f.effectCoverage.hasEmission()==nativeOverlay);++familyCases;
     }
     std::printf("SPELL_FAMILY_GPU_PASS cases=%u particle_model_projected_unlit=1 lit_alpha_ripple_unknown_controls=1\n",familyCases);
+    // A faded actor writes depth even though its colour is source-over.
+    // The packed RGB and opacity must survive water replacement exactly once.
+    unsigned ghostCases=0;
+    for(bool water:{false,true})for(bool premultiplied:{false,true})for(unsigned control=0;control<6;++control){
+        Fixture f(d,linearSky);f.hdr.active=false;f.tideglassWaterDrawn=water;
+        f.vsTags[nullptr]=control==1?0u:unsigned(NorthlightSpellLayer::Family::Model)<<Fixture::kFamilyShift;
+        flat=flatShaders[0];reset();
+        ok(d->SetRenderState(D3DRS_ZENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));
+        ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));
+        ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,control==2?8:15));
+        ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,control!=3));
+        ok(d->SetRenderState(D3DRS_BLENDOP,control==4?D3DBLENDOP_SUBTRACT:D3DBLENDOP_ADD));
+        ok(d->SetRenderState(D3DRS_SRCBLEND,premultiplied?D3DBLEND_ONE:D3DBLEND_SRCALPHA));
+        ok(d->SetRenderState(D3DRS_DESTBLEND,control==5?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA));
+        const D3DVIEWPORT9 vp={0,0,W,H,0,.94f};ok(d->SetViewport(&vp));
+        const float color[]={premultiplied?.25f:.5f,0,0,.5f};ok(d->SetPixelShaderConstantF(0,color,1));
+        unsigned submits=0;ok(d->BeginScene());
+        ok(f.effectCoverageDraw([&]{++submits;return quad(.3f);}));
+        f.effectCoverage.endBatch();
+        auto* packed=f.effectCoverage.texture(d,native);
+        ok(d->EndScene());
+        assert(submits==1&&f.tideglassOverlayDrawn==(water&&control==0));
+        assert(f.baselineCalls==unsigned(f.tideglassOverlayDrawn));
+        assert((packed!=nullptr)==(control==0)&&f.effectCoverage.hasEmission()==(control==0));
+        if(packed){
+            IDirect3DSurface9* surface=nullptr;ok(packed->GetSurfaceLevel(0,&surface));
+            ok(d->GetRenderTargetData(surface,nativeStage));surface->Release();
+            D3DLOCKED_RECT lock{};ok(nativeStage->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+            const auto* pixel=static_cast<const unsigned char*>(lock.pBits)+4*lock.Pitch+8*4;
+            assert(std::abs(int(pixel[2])-64)<=1&&std::abs(int(pixel[3])-128)<=1);
+            ok(nativeStage->UnlockRect());
+            const auto scenePixels=nativePixels();assert(std::abs(int(scenePixels[(4*W+8)*4+2])-64)<=1);
+        }
+        ++ghostCases;
+    }
+    std::printf("FADED_MODEL_GPU_PASS cases=%u nativeColor=1 packedAlpha=1 tideglass=1\n",ghostCases);
     // Admission guards keep native-only, UI, opaque and unrelated targets out of the saved sky.
     for(unsigned control=0;control<16;++control){
         Fixture f(d,linearSky);reset();ok(d->SetRenderState(D3DRS_ZENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));D3DVIEWPORT9 vp={0,0,W,H,0,.94f};ok(d->SetViewport(&vp));

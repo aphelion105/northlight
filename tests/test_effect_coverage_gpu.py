@@ -36,7 +36,7 @@ assert '(entry&kUnlitTag)' in coverage and 'NorthlightSpellLayer::Family::Partic
 assert 'NorthlightSpellLayer::Family::ParticleUnlit)' in coverage
 assert 'const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);' in coverage
 assert 'const bool marker=!replay&&questMarkerDraw;' in coverage
-assert 'nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker,blend,src,dst,op,writes,nativeOverlay||marker)' in coverage
+assert 'nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker&&!faded,blend,src,dst,op,writes,nativeOverlay||marker)' in coverage
 assert 'lastVs' not in coverage and 'replay)' in coverage
 # c79 is reused by the normals pass: bind it afresh for the final stage.
 composite=fp.src('world_composite.h').read_text()

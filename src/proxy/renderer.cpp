@@ -1039,9 +1039,9 @@ private:
         }
         using namespace NorthlightEffectCoverage;
         unsigned entry=0;
-        // Depth writes cannot be protected overlays or enter a particle batch.
+        // Blended Z writers can be faded models. Only opaque Z writers can skip the shader tag lookup.
         // An unknown binding still needs the original getter/failure path.
-        if(!zWrite||!mirrorState.active()||!mirrorState.vertexShaderKnown||!mirrorState.vertexShader){
+        if(!zWrite||blend||!mirrorState.active()||!mirrorState.vertexShaderKnown||!mirrorState.vertexShader){
             // Replay restores its own shader. Read the binding at submission.
             IDirect3DVertexShader9* vertex=nullptr;bool releaseVertex=false;
             if(!ext->peekVertexShader(vertex)){
@@ -1056,6 +1056,9 @@ private:
         const unsigned family=(entry>>kFamilyShift)&7u;
         const DWORD src=blend?drawRenderState(D3DRS_SRCBLEND):0,dst=blend?drawRenderState(D3DRS_DESTBLEND):0,op=blend?drawRenderState(D3DRS_BLENDOP):0;
         const bool additive=blend&&op==D3DBLENDOP_ADD&&dst==D3DBLEND_ONE;
+        const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);
+        const bool faded=family==unsigned(NorthlightSpellLayer::Family::Model)&&
+            NorthlightForeground::fadedModel(zWrite,writes,foregroundBlend(blend,src,dst,op));
         // A lit alpha mesh (fins, crests) or ripple drawn over native water
         // must survive the later surface replacement just like particles.
         bool waterOverlay=false;
@@ -1064,16 +1067,15 @@ private:
         // Saving it as foreground paints the stock water back over every tile
         // after the first. Replayed effects use their own restored bindings.
         const bool waterSurface=(entry&kWaterTag)||(!replay&&water&&water->isMrtDraw());
-        waterOverlay=tideglassWaterDrawn&&!zWrite&&!hdrRainDraw&&!waterSurface&&
+        waterOverlay=tideglassWaterDrawn&&(!zWrite||faded)&&!hdrRainDraw&&!waterSurface&&
             (blend||family==unsigned(NorthlightSpellLayer::Family::Ripples)||
              family==unsigned(NorthlightSpellLayer::Family::Model));
 #endif
-        const bool nativeOverlay=waterOverlay||(entry&kUnlitTag)||family==unsigned(NorthlightSpellLayer::Family::Particle)||
+        const bool nativeOverlay=faded||waterOverlay||(entry&kUnlitTag)||family==unsigned(NorthlightSpellLayer::Family::Particle)||
             family==unsigned(NorthlightSpellLayer::Family::ParticleUnlit)||
             (additive&&(family==unsigned(NorthlightSpellLayer::Family::Model)||family==unsigned(NorthlightSpellLayer::Family::Projected)));
-        const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);
         const bool nameAlpha=!replay&&coverageNameDraw&&blend&&op==D3DBLENDOP_ADD&&src==D3DBLEND_SRCALPHA&&dst==D3DBLEND_INVSRCALPHA&&(writes&7)==7;
-        const Write write=nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker,blend,src,dst,op,writes,nativeOverlay||marker);
+        const Write write=nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker&&!faded,blend,src,dst,op,writes,nativeOverlay||marker);
         if(write==Write::None)return fallback();
         const auto worldState=NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth);
         if(!worldState.inWorld||!nameMaskFullViewport(worldState.viewport)||!worldDepthBound())return fallback();
@@ -2273,11 +2275,12 @@ private:
            !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||drawWaterVS||applied||!enabled||failed||
            hdr.active||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
            !mirrorState.active()||!mirrorState.heldByThisThread()||mirrorState.targetWrites||
-           !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE])
+           !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||
+           !mirrorState.renderStateKnown[D3DRS_COLORWRITEENABLE])
             return NativeCapture::Full;
         const bool write=mirrorState.renderStates[D3DRS_ZWRITEENABLE]!=0;
         const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
-        const auto surface=NorthlightActorDraw::surface(write,blend);
+        const auto surface=NorthlightActorDraw::surface(write,blend,mirrorState.renderStates[D3DRS_COLORWRITEENABLE]);
         if(surface==NorthlightActorDraw::Surface::Overlay&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
            autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives)){
             if(hybridNormalDraw)hybridNormalDraw->emptyLayer=vs;

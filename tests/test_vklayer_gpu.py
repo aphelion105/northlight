@@ -918,7 +918,7 @@ def tideglass_surface_frame(scene, enabled):
                tideglass_surface=int(enabled), ao_strength=0, haze=0, depth_max=1)
 
 
-for scene in ('surface', 'surface-mixed', 'surface-subpixel'):
+for scene in ('surface', 'surface-mixed', 'surface-subpixel', 'surface-ghost'):
     stock, _ = tideglass_surface_frame(scene, False)
     surfaced, log = tideglass_surface_frame(scene, True)
     assert 'TIDEGLASS surface active material=water prefix=verified' in log, log[-2400:]
@@ -930,6 +930,15 @@ for scene in ('surface', 'surface-mixed', 'surface-subpixel'):
                         ('opaque foreground', 204, 148), ('transparent overlay', 270, 139)):
         assert stock[y][x] == surfaced[y][x], (scene, label, stock[y][x], surfaced[y][x])
     print(f'{scene}: visible water changes RGB and preserves alpha, discard, opaque foreground and transparent overlay')
+
+# A depth test alone can hide the water beneath the ghost. Verify the
+# 45% foreground independently, including its exclusion from actor AO.
+ghost_scene = dict(directory=fixture_dir, water_scene='surface-ghost', haze_scene='tideglass-surface',
+                   tideglass_surface=0, haze=0, depth_max=1)
+effect, _ = run(3, ao_debug=6, **ghost_scene)
+actors, _ = run(3, ao_debug=9, **ghost_scene)
+assert abs(effect[139][270][2] - 115) <= 1, effect[139][270]
+assert actors[139][270] == BLACK, actors[139][270]
 
 # At 317 yards the fixture's native visibility has reached zero. The visible
 # liquid must get the same RGB endpoint, then receive the world volume once.

@@ -80,7 +80,12 @@
                                         unsigned(haveVs)|(unsigned(havePs)<<1),kind,count);
                     }
                 }
-                if(aoActorOn){aoActorDrawKnown=true;aoActorDrawSkin=receiver.skinned;aoActorDepthWrite=zw()!=FALSE;}
+                if(aoActorOn){
+                    aoActorDrawKnown=true;aoActorDrawSkin=receiver.skinned;
+                    // Neither pass of a faded actor owns the AO receiver behind it.
+                    aoActorDepthWrite=zw()&&(!receiver.skinned||
+                        NorthlightActorDraw::opaqueColor(ab()!=FALSE,cw()));
+                }
                 // Alpha-tested detail draws own depth for their surviving blades
                 // even though their colour still uses straight alpha.
                 const bool grassCutout=(receiver.entry&kDetailDoodadTag)&&zw()&&(cw()&7)&&ab()&&
