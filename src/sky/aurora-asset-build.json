@@ -516,7 +516,8 @@
   "unique_batch_signatures": 264,
   "families": 15,
   "ambiguous_signatures": 2,
-  "header_sha256": "c59e8211ca9c01be6e0f3875af75d2aba4ab35f72e43f27cd0c5594df151261a",
+  "indexed_matrix_families": 11,
+  "header_sha256": "663104cea48adac7ba53f511c5f22fa8ffe83e1bc2ff47a29c6a42ae38bf9af1",
   "models": [
     {
       "path": "environments\\stars\\aurora.m2",

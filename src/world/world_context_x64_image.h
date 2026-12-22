@@ -11,6 +11,7 @@
 #include "x64_image_functions.h"
 #include "x64_client_controls.h"
 #include "x64_scene_matrices.h"
+#include "x64_sky_selection.h"
 
 namespace NorthlightX64World {
 inline bool read(uintptr_t address,void* output,size_t size){
@@ -43,6 +44,7 @@ struct VerifiedImage {
     FarClipLayout farClip{};
     ImageRange exceptions{};
     uintptr_t tlsIndex=0;
+    SkySelectionLayout skySelection{};
 };
 
 template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
@@ -108,6 +110,7 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     const CodeView instructions{{code.get(),text.size},text.rva},constants{{ro.get(),readOnly.size},readOnly.rva};
     if(layout.d3dVtable||layout.d3dExVtable){
         resolveRenderMatrices(instructions,data,function,result.world.layout);
+        result.skySelection=resolveSkySelection(instructions,constants,layout.sky,function);
         const auto parsers=Controls::cvarParsers(instructions);
         result.shadow=Controls::shadows(instructions,constants,data,layout.gxDevice,parsers,function);
         result.farClip=Controls::farClip(instructions,constants,data,parsers,function);

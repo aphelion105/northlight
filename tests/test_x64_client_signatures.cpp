@@ -62,6 +62,84 @@ static void testBounds(){
     assert(!code.unique("\x40?\x55"));
 }
 
+static void testSkySelection(){
+    // The light block moves with the image. Move its sky fields separately and
+    // require agreement from the initializer and all four planet visibility tests.
+    for(unsigned reg:{0x35u,0x1du}){
+        Fixture c;
+        constexpr unsigned sky=0x8400,init=0x1900,first=init+10,show=0x2500;
+        const unsigned p=sky+(reg==0x35?0x60:0xb8);
+        const unsigned weight=p+8,layer=p+16,weights=layer+24,flags=weights+12;
+        c.function(0x1800,0x200);
+        c.function(0x2400,0x300);
+        c.put(init,"\xc7\x05????\xff\xff\xff\xff");
+        c.rel(init,2,10,p-8);
+        auto store=[&](unsigned at,unsigned address){
+            c.put(at,"\x89?");
+            c.bytes[at+1]=char(reg);
+            c.rel(at,2,6,address);
+        };
+        store(first-(reg==0x35?36:35),weight);
+        unsigned at=first;
+        for(auto address:{p,layer,weights,flags,layer+8,layer+16}){
+            c.put(at,"\x48");
+            store(at+1,address);
+            at+=7;
+        }
+        store(at,weights+8);store(at+6,flags+8);
+        c.put(show,"\x48\x8b\x0d????\xb3\x01\xf3\x0f\x10\x35????\x48\x85\xc9\x74\x2a"
+            "\x48\x8b\x49\x30\x48\x85\xc9\x74\x21\x45\x33\xc0\x33\xd2\xe8????\x85\xc0\x74\x13"
+            "\xf3\x0f\x10\x05????\x33\xc0\x0f\x2f\xc6\x0f\xb6\xdb\x0f\x47\xd8");
+        c.rel(show,3,7,p);c.rel(show+9,4,8,0x6800);c.word(0x6800,0x3f7d70a4);
+        c.rel(show+36,1,5,0x3200);c.rel(show+45,4,8,weight);
+        for(unsigned i=0;i<3;++i){
+            const auto part=show+64+62*i;
+            c.put(part,"\x48\x8b\x05????\x48\x85\xc0\x74\x32\x48\x8b\x48\x30\x48\x85\xc9\x74\x29"
+                "\x45\x33\xc0\x33\xd2\xe8????\x85\xc0\x74\x1b\xf3\x0f\x10\x05????\x0f\x2f\xc6\x76\x0e");
+            c.rel(part,3,7,layer+i*8);c.rel(part+26,1,5,0x3200);c.rel(part+35,4,8,weights+i*4);
+            if(i<2){
+                c.put(part+48,"\x33\xc0\x0f\xb6\xdb\x39\x05????\x0f\x44\xd8");
+                c.rel(part+53,2,6,flags+i*4);
+            }else{
+                c.put(part+48,"\x83\x3d????\x00\x74\x4c");c.rel(part+48,2,7,flags+8);
+            }
+        }
+        const auto find=[&]{return resolveSkySelection(c.view(c.text),c.view(c.ro),sky,c.functions());};
+        const auto f=find();
+        assert(f.valid()&&f.primary==p-sky&&f.weight==weight-sky&&f.layers==layer-sky&&
+               f.weights==weights-sky&&f.flags==flags-sky);
+        for(auto loc:{init+2,first+3,first+10,first+17,first+24,first+31,first+38,first+44,first+50,
+                      show+3,show+13,show+37,show+49,show+67,show+103,show+119,show+129,show+165,
+                      show+181,show+191,show+227,show+238,0x6800u}){
+            c.bytes[loc]^=1;assert(!find().valid());c.bytes[loc]^=1;
+        }
+        c.bytes.replace(0x3600,245,c.bytes,show,245);
+        assert(!find().valid());
+        unsigned char bytes[SkySize]{};
+        const auto put=[&](size_t pos,auto value){std::memcpy(bytes+pos,&value,sizeof value);};
+        float camera[3]={10,0,0};
+        put(4,.75f);put(0x18,10.f);put(SkyDirection+8,1.f);
+        SkySelection snapshot{};
+        const auto decode=[&]{return decodeSkySelection(bytes,f,camera,snapshot);};
+        assert(!decode());
+        put(f.layers,UINT64_C(0x100100000));put(f.weights,.5f);
+        assert(decode()&&snapshot.identity&&snapshot.dayFraction==.75f);
+        const auto initial=snapshot.identity;
+        put(f.weights,.75f);assert(decode()&&initial==snapshot.identity);
+        put(f.layers,UINT64_C(0x200100000));assert(decode()&&initial!=snapshot.identity);
+        put(f.layers,UINT64_C(0x100100000));put(f.flags,1u);assert(decode()&&initial!=snapshot.identity);
+        put(f.flags,0u);put(f.primary,UINT64_C(0x10000));put(f.weight,1.f);
+        assert(decode()&&initial!=snapshot.identity);
+        const auto stable=snapshot.identity;
+        put(f.weights,0x7fc00000u);assert(!decode());
+        put(f.weights,-.1f);assert(!decode());
+        put(f.weights,2.f);assert(!decode());
+        put(f.weights,.5f);put(f.layers,UINT64_C(0x10001));assert(!decode());
+        put(f.layers,UINT64_C(0x10000));put(4,1.f);assert(!decode());
+        put(4,.75f);put(0x18,100.f);assert(!decode()&&snapshot.identity==stable);
+    }
+}
+
 static void testWeather(){
     Fixture c;
     c.put(0x1100,"\x48\x8b\x05????\x48\x8b\x5c\x24\x60\x0f\x28\x74\x24\x40\x0f\x28\x7c\x24\x30"
@@ -273,16 +351,21 @@ static bool checkIsolation(const VerifiedImage& found,const NorthlightTideglassX
     const auto origin=code.unique("\xf2\x0f\x10\x03\xf2\x0f\x11\x05????\x8b\x43\x08\x89\x05????"
                                   "\xf3\x0f\x10\x07\xf3\x0f\x11\x05????");
     const auto status=code.unique(NorthlightTideglassX64::Signature::status);
-    if(!wind||name==ro.npos||!status||!origin)return false;
+    const auto primary=code.unique("\x48\x8b\x0d????\xb3\x01\xf3\x0f\x10\x35????\x48\x85\xc9\x74\x2a\x48\x8b\x49\x30");
+    if(!wind||name==ro.npos||!status||!origin||!primary)return false;
     uintptr_t corrupt=0;
     const auto changed=[&](uintptr_t address,void* out,size_t count){
         if(!get(address,out,count))return false;
         if(ImageRange{address,count}.contains(base+corrupt,1))static_cast<unsigned char*>(out)[base+corrupt-address]^=1;
         return true;
     };
+    corrupt=primary+3;
+    const auto noLayers=inspectImage(base,changed);
+    if(noLayers.skySelection.valid()||noLayers.world.layout.sky!=found.world.layout.sky||
+       !noLayers.world.layout.weather||!noLayers.shadow.quality||!noLayers.farClip.setter)return false;
     corrupt=wind+3;
     const auto dry=inspectImage(base,changed);
-    if(!dry.world.base||dry.world.layout.weather||dry.world.layout.weatherEmitters||dry.world.layout.weatherIntensity||
+    if(!dry.world.base||!dry.skySelection.valid()||dry.world.layout.weather||dry.world.layout.weatherEmitters||dry.world.layout.weatherIntensity||
        !dry.shadow.quality||!dry.farClip.setter)return false;
     corrupt=origin+8;
     const auto fallback=inspectImage(base,changed).world.layout;
@@ -333,7 +416,7 @@ static bool inspectClient(const wchar_t* path){
                 found.shadow.cvar,found.farClip.setter,found.farClip.current,found.farClip.cvar,
                 water.liquid,water.materials,water.ships,water.poses,water.transports,water.objects);
     const bool complete=found.world.base&&(l.d3dVtable||l.d3dExVtable)&&l.mapLoaded&&l.worldFrame&&l.gxDevice&&
-        l.sky&&l.weather&&l.weatherIntensity&&l.weatherEmitters&&l.renderOrigin&&l.renderView&&l.renderProjection&&
+        l.sky&&found.skySelection.valid()&&l.weather&&l.weatherIntensity&&l.weatherEmitters&&l.renderOrigin&&l.renderView&&l.renderProjection&&
         found.shadow.integerField&&found.farClip.floatField&&found.shadow.integerField==found.farClip.floatField+4&&
         found.shadow.quality&&found.shadow.dirty&&found.shadow.cvar&&found.farClip.setter&&found.farClip.current&&found.farClip.cvar&&
         water.liquid&&water.liquidRows&&water.materials&&water.ships&&water.poses&&water.transports&&water.objects;
@@ -384,6 +467,7 @@ static void testMapPublication(){
 int wmain(int argc,wchar_t** argv){
     testMapPublication();
     testBounds();
+    testSkySelection();
     testWeather();
     testShadow();
     testFarClip();

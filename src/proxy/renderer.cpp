@@ -3055,24 +3055,45 @@ private:
     bool auroraDrawProven=false,auroraCameraValid=false;
     unsigned auroraFrame=~0u,auroraNativeDraws=0,auroraHdrDraws=0;DWORD auroraCaptureAt=0;
     float auroraInverse[16]{};std::string auroraMap;
+    static bool auroraSky(const char* map,const NorthlightWorldCamera::Camera& camera,float& day,std::uint64_t& selection){
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
+        NorthlightX64World::SkySelection sky{};
+        if(std::strcmp(map,"Northrend")||!NorthlightX64World::readSkySelection(camera.camera,sky))return false;
+        day=sky.dayFraction;
+        selection=sky.identity;
+#else
+        (void)camera;
+        NorthlightCelestial::Snapshot sky{};
+        if(!NorthlightCelestial::skyboxVerified()||!NorthlightCelestial::readSnapshot(NorthlightWorldContext::readSelf,sky))return false;
+        day=sky.dayFraction;
+        // The native alpha in each observation carries the changing blend.
+        selection=14695981039346656037ull;
+        const auto mix=[&](std::uint32_t value){selection=(selection^value)*1099511628211ull;};
+        for(auto c=map;*c;++c)mix(static_cast<unsigned char>(*c));
+        mix(NorthlightCelestial::skyboxActive(sky.skybox,sky.skyboxWeight)&&sky.skyboxWeight>0?sky.skybox:0);
+        for(unsigned i=0;i<3;++i){
+            mix(NorthlightCelestial::skyboxActive(sky.blendSkybox[i],sky.blendWeight[i])&&sky.blendWeight[i]>0?sky.blendSkybox[i]:0);
+            mix(sky.blendFlags[i]);
+        }
+#endif
+        return true;
+    }
     void auroraBegin(){
         if(auroraFrame==frame)return;auroraFrame=frame;auroraStyle={};auroraCameraValid=false;
-        char map[64]{};NorthlightWorldCamera::Camera camera;NorthlightCelestial::Snapshot sky{};
-        if(world&&NorthlightWorldCamera::readSkyPhase(map,1.f,camera)&&NorthlightCelestial::skyboxVerified()&&
-           NorthlightCelestial::readSnapshot(NorthlightWorldContext::readSelf,sky)){
+        char map[64]{};NorthlightWorldCamera::Camera camera;float day=0;std::uint64_t selection=0;
+        if(world&&NorthlightWorldCamera::readSkyPhase(map,1.f,camera)&&auroraSky(map,camera,day,selection)){
             auroraMap=map;std::copy(camera.inverseView,camera.inverseView+16,auroraInverse);auroraCameraValid=true;
-            auroraStyle=NorthlightAurora::style(map,world->auroraStrength(),true,sky.dayFraction,NorthlightQuality::foreverCelestial(world->surfaceSettings()));
-            // Identity is independent of camera and animation. Native alpha in
-            // each bounded observation carries the current skybox blend.
-            std::uint64_t selection=14695981039346656037ull;
-            const auto mix=[&](std::uint32_t value){selection=(selection^value)*1099511628211ull;};
-            for(unsigned char c:auroraMap)mix(c);
-            mix(NorthlightCelestial::skyboxActive(sky.skybox,sky.skyboxWeight)&&sky.skyboxWeight>0?sky.skybox:0);
-            for(unsigned i=0;i<3;++i){mix(NorthlightCelestial::skyboxActive(sky.blendSkybox[i],sky.blendWeight[i])&&sky.blendWeight[i]>0?sky.blendSkybox[i]:0);mix(sky.blendFlags[i]);}
+            auroraStyle=NorthlightAurora::style(map,world->auroraStrength(),true,day,NorthlightQuality::foreverCelestial(world->surfaceSettings()));
             const DWORD now=GetTickCount();const bool collect=auroraStyle.enabled&&DWORD(now-auroraCaptureAt)>=125;
             if(collect)auroraCaptureAt=now;
             auroraSources.begin(frame,selection,collect);
-            world->setAuroraSource(auroraSources.source(auroraStyle),auroraMap);
+            auto source=auroraSources.source(auroraStyle);
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
+            if(diagnostics()&&frame%120==0)
+                logf("AURORA x64 sky frame=%u clock=%.5f gain=%.3f intensity=%.3f source=%u",frame,day,
+                     auroraStyle.gain,auroraStyle.intensity,unsigned(bool(source)));
+#endif
+            world->setAuroraSource(std::move(source),auroraMap);
         }else{
             auroraSources.begin(frame,0,false);if(world)world->setAuroraSource({},{});
         }

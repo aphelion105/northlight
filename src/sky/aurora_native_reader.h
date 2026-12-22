@@ -44,6 +44,9 @@ struct Packet {
     std::array<float,1024> constants{};
     std::array<float,16> inverse{};unsigned cull=0;
     unsigned assetBatch=~0u;
+#if defined(_WIN64)
+    bool indexedMatrix=false;
+#endif
     std::uint64_t drawGroup=0;
 };
 class Reader {
@@ -54,21 +57,46 @@ class Reader {
         UINT bytes=0;if(!source||FAILED(source->GetFunction(nullptr,&bytes))||bytes<8||bytes>65536||bytes%4)return false;
         code.resize(bytes/4);return SUCCEEDED(source->GetFunction(code.data(),&bytes));
     }
-    struct Programs {Program position;NorthlightParticleLightProof::Vertex vertex;NorthlightParticleLightProof::Pixel pixel;bool ready;Programs():ready(false){} };
-    inline static Programs programs_;
-    inline static std::once_flag programsOnce_;
+    struct Programs {
+        Program position;
+        NorthlightParticleLightProof::Vertex vertex;
+        NorthlightParticleLightProof::Pixel pixel;
+        std::once_flag once;
+        bool ready=false;
+    };
+    static Programs& programsFor(const Packet& packet){
+        // The worker can expand one layout while the draw thread sees the other.
+#if defined(_WIN64)
+        if(packet.indexedMatrix){static Programs indexed;return indexed;}
+#endif
+        static Programs rigid;return rigid;
+    }
 public:
     // Expand the copied native state on the source worker, never the draw hook.
     static bool expand(Packet& output){
-        if(!programs_.ready||output.assetBatch>=sizeof(AssetBatches)/sizeof(AssetBatches[0]))return false;
+        const auto& programs=programsFor(output);
+        if(!programs.ready||output.assetBatch>=sizeof(AssetBatches)/sizeof(AssetBatches[0]))return false;
+#if defined(_WIN64)
+        if(output.indexedMatrix&&AssetPaletteOffsets[output.assetBatch]==~0u)return false;
+#endif
         const auto& batch=AssetBatches[output.assetBatch];const auto* constants=output.constants.data();
         output.triangles.resize(batch.primitives);
         for(unsigned i=0;i<batch.primitives*3;++i){const auto& input=AssetVertices[AssetIndices[batch.offset+i]];
-            Four inputs[16]{};inputs[0]={input.position[0],input.position[1],input.position[2],1};inputs[1]={input.uv[0][0],input.uv[0][1],0,1};inputs[2]={input.uv[1][0],input.uv[1][1],0,1};Four view{};
-            if(!NorthlightActorDeformation::evaluateFast<true>(programs_.position,inputs,constants,view))return false;
+            Four inputs[16]{},view{};
+            inputs[0]={input.position[0],input.position[1],input.position[2],1};
+            unsigned uv=1;
+#if defined(_WIN64)
+            if(output.indexedMatrix){
+                inputs[1]={float(AssetMatrixIndices[AssetPaletteOffsets[output.assetBatch]+i]),0,0,0};
+                uv=2;
+            }
+#endif
+            inputs[uv]={input.uv[0][0],input.uv[0][1],0,1};
+            inputs[uv+1]={input.uv[1][0],input.uv[1][1],0,1};
+            if(!NorthlightActorDeformation::evaluateFast<true>(programs.position,inputs,constants,view))return false;
             auto& triangle=output.triangles[i/3];triangle.cull=output.cull==D3DCULL_CW?1:0;auto& vertex=triangle.vertices[i%3];float xyz[3]{};
             for(unsigned j=0;j<3;++j)for(unsigned k=0;k<3;++k)xyz[j]+=view[k]*output.inverse[k*4+j];vertex.position={xyz[0],xyz[1],xyz[2]};
-            float uv0[2]{},uv1[2]{};if(!NorthlightParticleLightProof::evaluateVertex(programs_.vertex,inputs,constants,vertex.color,uv0,uv1))return false;
+            float uv0[2]{},uv1[2]{};if(!NorthlightParticleLightProof::evaluateVertex(programs.vertex,inputs,constants,vertex.color,uv0,uv1))return false;
             vertex.uv[0]={uv0[0],uv0[1]};vertex.uv[1]={uv1[0],uv1[1]};
         }return true;
     }
@@ -85,16 +113,21 @@ public:
         for(std::size_t i=0;i<vertexCode.size()*4;++i)hash=(hash^bytes[i])*1099511628211ull;
         const unsigned family=m2ShaderFamily(hash);
         std::uint64_t pixelHash=14695981039346656037ull;for(std::size_t i=0;i<pixelCode.size()*4;++i)pixelHash=(pixelHash^reinterpret_cast<const unsigned char*>(pixelCode.data())[i])*1099511628211ull;
-        // Audited live fiord capture: unskinned c31..33 position, c6..9 UV,
-        // COLOR=saturate(c28+c29), two-texture Mod2x with native fog varying.
-        const bool curated=hash==0x6c41afbe5336d3b9ull&&pixelHash==0x7d592fa43d938a6cull;
-        if(!curated)return false;
-        std::call_once(programsOnce_,[&]{
-            programs_.ready=NorthlightActorDeformation::compile(vertexCode.data(),vertexCode.size(),programs_.position,false,2)&&
-                NorthlightParticleLightProof::compileVertex(vertexCode.data(),vertexCode.size(),family,programs_.vertex)&&
-                NorthlightParticleLightProof::compilePixel(pixelCode.data(),pixelCode.size(),programs_.pixel);
+        // Diffuse_T1_T2 variants 8 and 18 share c6..9 UV, saturate(c28+c29)
+        // and the same two-texture Mod2x PS. Variant 18 reads BLENDINDICES0.x.
+        bool curated=hash==0x6c41afbe5336d3b9ull;
+#if defined(_WIN64)
+        output.indexedMatrix=hash==0x9c37da43e2730eefull;
+        curated=curated||output.indexedMatrix;
+#endif
+        if(!curated||pixelHash!=0x7d592fa43d938a6cull)return false;
+        auto& programs=programsFor(output);
+        std::call_once(programs.once,[&]{
+            programs.ready=NorthlightActorDeformation::compile(vertexCode.data(),vertexCode.size(),programs.position,false,2)&&
+                NorthlightParticleLightProof::compileVertex(vertexCode.data(),vertexCode.size(),family,programs.vertex)&&
+                NorthlightParticleLightProof::compilePixel(pixelCode.data(),pixelCode.size(),programs.pixel);
         });
-        if(!programs_.ready)return false;output.material.program=programs_.pixel;
+        if(!programs.ready)return false;output.material.program=programs.pixel;
         auto& material=output.material;
         // A fogged output needs a separately proven all-one native fog varying;
         // until captured, do not mistake atmospheric color for aurora emission.
@@ -135,6 +168,9 @@ public:
             for(unsigned batchIndex=0;batchIndex<sizeof(AssetBatches)/sizeof(AssetBatches[0]);++batchIndex){const auto& batch=AssetBatches[batchIndex];
                 if(batch.firstTexture!=textureHashes[0]||batch.secondTexture!=textureHashes[1]||batch.first!=args.first||
                    batch.minimum!=args.minIndex||batch.vertices!=args.numVertices||batch.primitives!=args.primCount)continue;
+#if defined(_WIN64)
+                if(output.indexedMatrix&&AssetPaletteOffsets[batchIndex]==~0u)return false;
+#endif
                 output.assetBatch=batchIndex;if(!geometry)return true;
                 std::copy(constants,constants+1024,output.constants.begin());
                 std::copy(inverseView,inverseView+16,output.inverse.begin());output.cull=cull;
