@@ -7,9 +7,10 @@ import subprocess
 
 import build_vulkan_layer as layer
 import northlight_paths as fp
+import vk_validation
 
 
-def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False, dynamic_depth=False):
+def check_wmo_cavity(out, exe, runtime, stock=None, *, validation_logs, shadowed=False, dynamic_depth=False):
     out.mkdir(exist_ok=True)
     stock_index = 3 if shadowed else 0
     variant = ['-DNORTHLIGHT_STOCK_WMO_SHADOWED=1'] if shadowed else []
@@ -59,6 +60,7 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False, dynamic_d
             env['NORTHLIGHT_TEST_WMO_BLEND'] = '1'
         if dynamic_depth:
             env['NORTHLIGHT_TEST_DYNAMIC_DEPTH'] = '1'
+        vk_validation.from_knob(env, logs=validation_logs)
         run = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode == 0, (name, run.stdout, run.stderr)
         log = (active_runtime / 'northlight.vulkan.log').read_text(encoding='utf-8', errors='replace')

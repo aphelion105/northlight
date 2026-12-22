@@ -47,6 +47,15 @@ struct CelestialBodiesResult {
     VkImageView solarCoverage = VK_NULL_HANDLE;
 };
 
+// These samplers are statically used even when a uniform skips the texture read.
+// The water mask is already readable. Reuse its view for disabled coverage and
+// terrain (the layer leaves DiscTerrainPolicy.x at zero).
+void celestialOcclusionTextures(HostPass& pass, const HostTarget& water, VkImageView coverage = VK_NULL_HANDLE) {
+    pass.textures[2] = {water.view};
+    pass.textures[3] = {coverage ? coverage : water.view};
+    pass.textures[4] = {water.view};
+}
+
 VkImageView measureSolarCoverage(Device* dev, VkCommandBuffer cb, HostFrame& frame,
                                  const HostTarget& water, const float (*rows)[4]) {
     HostPass pass;
@@ -61,7 +70,7 @@ VkImageView measureSolarCoverage(Device* dev, VkCommandBuffer cb, HostFrame& fra
     pass.rows = rows;
     pass.rowCount = 47;
     pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    pass.textures[2] = {water.view};
+    celestialOcclusionTextures(pass, water);
     return hostDraw(dev, cb, frame, pass,nlvk::Family::Sky) ? pass.target->view : VK_NULL_HANDLE;
 }
 
@@ -188,7 +197,7 @@ CelestialBodiesResult drawCelestialBodies(
             pass.rowCount = 58;
             pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
             pass.textures[1] = artwork;
-            if (!body && res.solarCoverage) pass.textures[3] = {res.solarCoverage};
+            celestialOcclusionTextures(pass, water, body ? VK_NULL_HANDLE : res.solarCoverage);
             pass.textures[6] = {skyLayers->view, false};
             pass.textures[8] = {water.view};
             pass.textures[9] = {effect.view};
@@ -221,6 +230,7 @@ CelestialBodiesResult drawCelestialBodies(
             discPass.rowCount = 58;
             discPass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
             discPass.textures[1] = artwork;
+            celestialOcclusionTextures(discPass, water, body ? VK_NULL_HANDLE : res.solarCoverage);
             discPass.textures[6] = {effect.view};
             discPass.textures[8] = {water.view};
             discPass.textures[9] = {effect.view};
@@ -235,7 +245,6 @@ CelestialBodiesResult drawCelestialBodies(
             const bool discOk = hostDraw(dev, cb, frame, discPass,nlvk::Family::Sky);
 
             HostPass glarePass = discPass;
-            if (!body && res.solarCoverage) glarePass.textures[3] = {res.solarCoverage};
             glarePass.rows = rows;
             glarePass.name = body ? "lunar glare" : "solar glare";
             glarePass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
@@ -280,7 +289,7 @@ bool drawSolarVeil(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     pass.rowCount = 58;
     pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[1] = pass.textures[0];
-    pass.textures[3] = {celestialRes.solarCoverage};
+    celestialOcclusionTextures(pass, water, celestialRes.solarCoverage);
     pass.textures[6] = {effect.view};
     pass.textures[8] = {water.view};
     pass.textures[9] = {effect.view};

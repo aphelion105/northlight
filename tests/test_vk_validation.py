@@ -60,6 +60,47 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(default['VK_ADD_LAYER_PATH'], str(host / 'Bin'))
                 self.assertEqual(Path(default['VK_KHRONOS_VALIDATION_LOG_FILENAME']).parent, host / 'logs')
 
+    def test_check_logs_requires_every_child_and_rejects_diagnostics(self):
+        loaded = 'Validation Information: [ CURRENT-VALIDATION-ENABLED ]\n  - Core Checks\n  - Synchronization\n'
+        with TemporaryDirectory() as folder:
+            good, other = Path(folder) / 'good.log', Path(folder) / 'other.log'
+            good.write_text(loaded)
+            enabled = {validation.KNOB: folder}
+            validation.check_logs([], {})
+            validation.check_logs([good], enabled)
+            for logs in ([], [good, good]):
+                with self.assertRaisesRegex(AssertionError, 'unique'):
+                    validation.check_logs(logs, enabled)
+            with self.assertRaisesRegex(AssertionError, 'missing'):
+                validation.check_logs([good, other], enabled)
+            for text in ('', '  - Synchronization\n', loaded.replace('  - Synchronization\n', '')):
+                other.write_text(text)
+                with self.assertRaisesRegex(AssertionError, 'did not load'):
+                    validation.check_logs([good, other], enabled)
+            for level, code in [('Error', 'VUID-vkCmdDraw-None-08114'), ('Error', 'SYNC-HAZARD-WRITE-AFTER-WRITE'),
+                                ('Warning', 'ShaderOutputNotConsumed'), ('Performance Warning', 'BestPractices')]:
+                with self.subTest(level=level, code=code):
+                    other.write_text(loaded + f'Validation {level}: [ {code} ] Object 0\n')
+                    with self.assertRaisesRegex(AssertionError, code):
+                        validation.check_logs([good, other], enabled)
+
+    def test_from_knob_tracks_only_fresh_logs_even_after_pid_reuse(self):
+        with TemporaryDirectory() as folder, patch.object(validation, '_runs', iter([1, 2, 3])):
+            root = Path(folder).resolve()
+            (root / 'Bin').mkdir()
+            (root / 'Bin' / validation.MANIFEST).write_text('{}')
+            stale = root / f'run-{os.getpid()}-1.log'
+            stale.write_text('Validation Information: [ CURRENT-VALIDATION-ENABLED ]\n  - Synchronization\n')
+            logs = []
+            env = {validation.KNOB: folder, 'VULKAN_SDK': folder}
+            validation.from_knob({}, {}, logs=logs)
+            self.assertEqual(logs, [])
+            children = [validation.from_knob({}, env, logs=logs) for _ in range(2)]
+            self.assertEqual(logs, [root / f'run-{os.getpid()}-{i}.log' for i in (2, 3)])
+            self.assertEqual(logs, [Path(child['VK_KHRONOS_VALIDATION_LOG_FILENAME']) for child in children])
+            with self.assertRaisesRegex(AssertionError, 'missing'):
+                validation.check_logs(logs, env)
+
     def test_missing_sdk_is_an_error(self):
         with TemporaryDirectory() as folder:
             with self.assertRaisesRegex(FileNotFoundError, 'validation layer'):

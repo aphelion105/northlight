@@ -189,11 +189,14 @@ bool overlayTargetBuild(Device* dev,OverlayTarget& t,const std::vector<VkImage>&
         VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,t.layout,t.layout};
     const VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass{};subpass.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;subpass.colorAttachmentCount=1;subpass.pColorAttachments=&ref;
+    // The offscreen target is copied directly after the final layout transition.
+    const bool readback=t.layout==VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     const VkSubpassDependency deps[2]={
         {VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,0},
-        {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,0,0}};
+        {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+         readback?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,readback?VK_ACCESS_TRANSFER_READ_BIT:VkAccessFlags(0),0}};
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rc.attachmentCount=1;rc.pAttachments=&attachment;rc.subpassCount=1;rc.pSubpasses=&subpass;rc.dependencyCount=2;rc.pDependencies=deps;
     if(dev->CreateRenderPass(h,&rc,nullptr,&t.pass)!=VK_SUCCESS)return false;
@@ -645,8 +648,6 @@ int overlaySelftest(VkDevice device,VkQueue queue,uint32_t family,uint32_t* cove
         if(!ours)break;
 
         dev->BeginCommandBuffer(read,&bi);
-        barrier(read,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
         VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={W,H,1};
         dev->CmdCopyImageToBuffer(read,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback.buffer,1,&copy);
         if(dev->EndCommandBuffer(read)!=VK_SUCCESS)break;

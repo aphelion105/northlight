@@ -409,13 +409,18 @@ VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostText
 }
 
 // ---- timing ----
-void hostHarvest(Device* dev,unsigned slot){
+// Even WITH_AVAILABILITY may return the previous generation until the GPU
+// executes CmdResetQueryPool. Never read an abandoned or still queued reset.
+bool hostHarvest(Device* dev,unsigned slot){
     auto& t=dev->host.timer;
-    if(!t.pool||!t.written[slot]||!t.used[slot])return;
+    if(!t.reset[slot])return true;
+    const auto status=dev->GetEventStatus(dev->handle,t.reset[slot]);
+    if(status!=VK_EVENT_SET)return status==VK_EVENT_RESET&&!t.owner[slot];
+    if(!t.used[slot])return true;
     uint64_t q[HostTimer::Stages*2][2]={};
     const VkResult r=dev->GetQueryPoolResults(dev->handle,t.pool,slot*HostTimer::Stages*2,t.used[slot]*2,sizeof q,q,sizeof q[0],
                                               VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-    if(r!=VK_SUCCESS&&r!=VK_NOT_READY)return;
+    if(r!=VK_SUCCESS&&r!=VK_NOT_READY)return false;
     t.pendingGpu.partial|=t.overflow[slot]||r==VK_NOT_READY;
     for(unsigned i=0;i<t.used[slot];++i){
         if(!q[2*i][1]||!q[2*i+1][1])continue;
@@ -425,7 +430,8 @@ void hostHarvest(Device* dev,unsigned slot){
         auto e=std::find_if(t.totals.begin(),t.totals.end(),[&](const HostTimer::Total& x){return !strcmp(x.name,name);});
         if(e==t.totals.end())t.totals.push_back({name,ms,1});else{e->ms+=ms;++e->n;}
     }
-    t.used[slot]=0;t.written[slot]=false;
+    t.used[slot]=0;
+    return true;
 }
 // World passes between timing lines: LogFrames unless NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD names a positive count.
 unsigned hostTimingPeriod(){
@@ -525,15 +531,22 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     t.open=false;
     if(!t.pool)return;
     t.slot=(t.slot+1)%HostTimer::Slots;
-    hostHarvest(dev,t.slot);
+    if(!hostHarvest(dev,t.slot)){t.pendingGpu.partial=true;return;}
+    auto& reset=t.reset[t.slot];
+    if(!reset){
+        const VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+        if(dev->CreateEvent(dev->handle,&info,nullptr,&reset)!=VK_SUCCESS){reset=VK_NULL_HANDLE;return;}
+    }else if(dev->ResetEvent(dev->handle,reset)!=VK_SUCCESS)return;
+    t.owner[t.slot]=cb;
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
-    t.used[t.slot]=0;t.overflow[t.slot]=false;t.written[t.slot]=true;t.open=true;
+    dev->CmdSetEvent(cb,reset,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    t.used[t.slot]=0;t.overflow[t.slot]=false;t.open=true;
     if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){
     auto& t=dev->host.timer;
-    if(!t.open)return -1;
+    if(!t.open||t.owner[t.slot]!=cb)return -1;
     if(t.used[t.slot]>=HostTimer::Stages){
         t.overflow[t.slot]=true;
         return -1;
@@ -710,7 +723,9 @@ void hostDepthBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,bool toR
         b.oldLayout=w.depthLayout;b.newLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         dev->CmdPipelineBarrier(cb,tests,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|tests,0,0,nullptr,0,nullptr,1,&b);
     }else{
-        b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        // A stencil pass can store the attachment even in the read-only layout.
+        // Order that late store before the transition back to the client's layout.
+        b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         const bool attachmentOnly=w.depthLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         const bool readOnly=w.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||w.depthLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         b.dstAccessMask=(readOnly?VkAccessFlags(0):VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)|
@@ -1177,14 +1192,17 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->nameMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:host.stencilPasses)dev->DestroyRenderPass(device,entry.pass,nullptr);
+    for(const auto& entry:host.multiPasses)if(entry.pass)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->actorMaskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:dev->framebuffers)if(entry.second.marker)dev->DestroyFramebuffer(device,entry.second.marker,nullptr);
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->actorFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     for(const auto& entry:dev->cameraFragments)dev->DestroyShaderModule(device,entry.second,nullptr);
     dev->DestroyShaderModule(device,host.vertex,nullptr);
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
+    for(auto reset:host.timer.reset)if(reset)dev->DestroyEvent(device,reset,nullptr);
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);
     dev->DestroyDescriptorPool(device,host.pool,nullptr);
     dev->DestroyPipelineLayout(device,host.staticMirror.pipelineLayout,nullptr);

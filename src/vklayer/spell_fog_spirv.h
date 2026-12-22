@@ -23,8 +23,8 @@ enum : uint32_t {OpName=5,OpExtInst=12,OpExtInstImport=11,OpMemoryModel=14,OpEnt
                  OpFunctionEnd=56,OpFunctionCall=57,OpVariable=59,OpLoad=61,OpStore=62,OpAccessChain=65,
                  OpInBoundsAccessChain=66,OpDecorate=71,OpMemberDecorate=72,OpVectorShuffle=79,
                  OpCompositeConstruct=80,OpCompositeExtract=81,OpLabel=248,OpReturn=253,
-                 Fragment=4,Input=1,Uniform=2,Output=3,Private=6,FunctionClass=7,
-                 DecorationBuiltIn=11,DecorationLocation=30,FragCoord=15,
+                 Fragment=4,Input=1,Uniform=2,Output=3,Private=6,FunctionClass=7,StorageBuffer=12,
+                 DecorationBufferBlock=3,DecorationBuiltIn=11,DecorationLocation=30,FragCoord=15,
                  TypeFloat=22,TypeVector=23,TypeArray=28,TypeRuntimeArray=29,TypeStruct=30,TypePointer=32,
                  Constant=43};
 constexpr uint32_t Spirv14=0x00010400;
@@ -192,6 +192,7 @@ inline bool foldSpellFog(const uint32_t* code,size_t words,const uint32_t* donor
     uint32_t fogSpell=0;
     for(size_t n=0;n<d.size();++n){
         const auto& i=d[n];
+        if(code[1]>=Spirv14&&i.op==OpDecorate&&i.len>=3&&donor[i.at+2]==DecorationBufferBlock)return false;
         if(i.op==OpName&&i.len>2&&sameName(donor+i.at,i.len,2,"nlFogSpell(vf3;f1;"))fogSpell=donor[i.at+1];
         if(i.op==OpFunction){
             if(dFirstFunction==SIZE_MAX)dFirstFunction=n;
@@ -393,5 +394,15 @@ inline bool foldSpellFog(const uint32_t* code,size_t words,const uint32_t* donor
     }
     append(functions);
     return true;
+}
+
+// Keep the stock version. SPIR-V 1.4 removed BufferBlock, while older
+// clients can require SPIR-V 1.0 and cannot import the StorageBuffer donor.
+template<size_t LegacyWords,size_t ModernWords>
+inline bool foldSpellFogForVersion(const uint32_t* code,size_t words,const uint32_t (&legacy)[LegacyWords],
+                                   const uint32_t (&modern)[ModernWords],unsigned blend,std::vector<uint32_t>& out){
+    if(!code||words<5){out.clear();return false;}
+    if(code[1]>=spell_fog_spirv::Spirv14)return foldSpellFog(code,words,modern,ModernWords,blend,out);
+    return foldSpellFog(code,words,legacy,LegacyWords,blend,out);
 }
 }

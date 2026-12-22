@@ -9,7 +9,7 @@ import vk_validation
 import northlight_paths as fp
 
 
-def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False, dynamic_depth=False):
+def check_terrain_weather(out, exe, runtime, stock, *, validation_logs, auto_fixture=False, dynamic_depth=False):
     out.mkdir(exist_ok=True)
     shaders = out / 'terrain-shaders'
     shaders.mkdir(exist_ok=True)
@@ -53,7 +53,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False, dynam
         env.update(VK_ADD_LAYER_PATH=str(active_runtime), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                    VK_LOADER_LAYERS_DISABLE='~implicit~', GX_VULKAN_SHADERS=str(shaders), NORTHLIGHT_VKLAYER_MARKER='0' if profile is None else '3',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER='terrain-neutral.frag.spv' if control == 'neutral' else 'terrain-stock.frag.spv')
-        vk_validation.from_knob(env)
+        vk_validation.from_knob(env, logs=validation_logs)
         settings_root = out / 'terrain-settings-root'
         settings_root.mkdir(exist_ok=True)
         (settings_root / 'northlight-quality.ini').write_text(

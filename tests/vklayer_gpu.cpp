@@ -238,7 +238,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     }
     VkQueue queue;vkGetDeviceQueue(device,family,queueIndex,&queue);
 
+    const bool attachmentOnly=std::getenv("NORTHLIGHT_TEST_ATTACHMENT_ONLY_VIEW")!=nullptr;
     auto image=[&](VkFormat format,VkImageUsageFlags usage,VkImageAspectFlags aspect,VkImage& img,VkImageView& view,VkDeviceMemory& mem){
+        // The restricted view can finish in SHADER_READ_ONLY without supporting sampled descriptors.
+        const bool restricted=aspect==VK_IMAGE_ASPECT_COLOR_BIT&&attachmentOnly;
+        if(restricted)usage|=VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType=VK_IMAGE_TYPE_2D;ii.format=format;ii.extent={W,H,1};ii.mipLevels=1;ii.arrayLayers=1;
         ii.samples=VK_SAMPLE_COUNT_1_BIT;ii.tiling=VK_IMAGE_TILING_OPTIMAL;ii.usage=usage;ii.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
@@ -250,8 +254,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image=img;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format;vi.subresourceRange={aspect,0,1,0,1};
         VkImageViewUsageCreateInfo colorUsage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
-        if(aspect==VK_IMAGE_ASPECT_COLOR_BIT&&std::getenv("NORTHLIGHT_TEST_ATTACHMENT_ONLY_VIEW")){
-            colorUsage.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if(restricted){
+            colorUsage.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
             vi.pNext=&colorUsage;
         }
         return vkCreateImageView(device,&vi,nullptr,&view)==VK_SUCCESS;
@@ -735,7 +739,6 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const unsigned sunFrames=sunStepMode?4u:1u;
     const struct {const char* suffix;const char* direction;const char* clock;} sunSequence[4]={
         {"","-0.3,0,0.954","1000"},{".sunstep","-0.302,0,0.954","1100"},{".sunfade","-0.302,0,0.954","1600"},{".sunend","-0.302,0,0.954","2600"}};
-    VkRenderPass earlierPass=VK_NULL_HANDLE;
     for(unsigned sunFrame=0;sunFrame<sunFrames;++sunFrame){
     std::string frameOutput=output;
     if(sunStepMode){
@@ -792,7 +795,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VKCHECK(results[i]);
         }
     }
-    if(skyQueryPool)inherit.occlusionQueryEnable=VK_TRUE;
+    // The sky secondary begins and ends its own query. The primary has no active query to inherit.
     VkCommandBufferBeginInfo sbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT|VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;sbi.pInheritanceInfo=&inherit;
     if(terrainShader&&std::getenv("NORTHLIGHT_TEST_TERRAIN_REUSABLE"))sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
@@ -1131,11 +1134,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     rbi.renderPass=pass;rbi.framebuffer=framebuffer;rbi.renderArea={{0,0},{W,H}};rbi.clearValueCount=rpi.attachmentCount;rbi.pClearValues=clears;
     // Prime the host using the exact same image views and a compatible framebuffer.
     // The measured pass below clears the full scene and must use its own layouts and area.
+    VkRenderPass earlierPass=VK_NULL_HANDLE,loadPass=VK_NULL_HANDLE;
+    VkFramebuffer earlierFramebuffer=VK_NULL_HANDLE;
     if(const char* reuse=std::getenv("NORTHLIGHT_TEST_REUSE_WORLD")){
         VkRenderPassBeginInfo earlier=rbi;
         if(!std::strcmp(reuse,"layouts")){
-            att[0].finalLayout=att[1].finalLayout=VK_IMAGE_LAYOUT_GENERAL;
-            VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&earlierPass));
+            VkAttachmentDescription general[]{att[0],att[1]};
+            general[0].finalLayout=general[1].finalLayout=VK_IMAGE_LAYOUT_GENERAL;
+            auto info=rpi;info.pAttachments=general;
+            VKCHECK(vkCreateRenderPass(device,&info,nullptr,&earlierPass));
             earlier.renderPass=earlierPass;
         }else if(!std::strcmp(reuse,"area")){
             earlier.renderArea={{int32_t(W/2),0},{W/2,H}};
@@ -1144,7 +1151,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }else if(!std::strcmp(reuse,"other-framebuffer")||!std::strcmp(reuse,"destroyed-framebuffer")){
             // Prove the world on a second framebuffer over the same views. "destroyed-framebuffer" submits
             // that pass on its own and destroys the framebuffer before the measured pass is recorded.
-            VKCHECK(vkCreateFramebuffer(device,&fbi,nullptr,&earlier.framebuffer));
+            VKCHECK(vkCreateFramebuffer(device,&fbi,nullptr,&earlierFramebuffer));
+            earlier.framebuffer=earlierFramebuffer;
         }else FAIL("unknown world reuse mode: %s",reuse);
         const bool destroyEarlier=!std::strcmp(reuse,"destroyed-framebuffer");
         // The layer's effects go in once per primary's frame, after its last world pass: a priming pass that must get
@@ -1187,7 +1195,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&primeCb;
             VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
             VKCHECK(vkQueueWaitIdle(queue));
-            if(destroyEarlier)vkDestroyFramebuffer(device,earlier.framebuffer,nullptr);
+            if(destroyEarlier){
+                vkDestroyFramebuffer(device,earlierFramebuffer,nullptr);
+                earlierFramebuffer=VK_NULL_HANDLE;
+            }
         }else{
             VkMemoryBarrier finished{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,
                 VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT};
@@ -1254,7 +1265,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         for(auto& attachment:loaded){attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;attachment.initialLayout=attachment.finalLayout;}
         loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
         auto loadInfo=rpi;loadInfo.pAttachments=loaded;
-        VkRenderPass loadPass;VKCHECK(vkCreateRenderPass(device,&loadInfo,nullptr,&loadPass));
+        VKCHECK(vkCreateRenderPass(device,&loadInfo,nullptr,&loadPass));
         VkRenderPassBeginInfo inlineBegin=rbi;inlineBegin.renderPass=loadPass;inlineBegin.clearValueCount=0;inlineBegin.pClearValues=nullptr;
         const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
         vkCmdBeginRenderPass(cb,&inlineBegin,VK_SUBPASS_CONTENTS_INLINE);
@@ -1316,6 +1327,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkUnmapMemory(device,stencilMemory);
         }
     }
+    if(earlierFramebuffer)vkDestroyFramebuffer(device,earlierFramebuffer,nullptr);
+    if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
+    if(loadPass)vkDestroyRenderPass(device,loadPass,nullptr);
     }
     vkDestroyCommandPool(device,pool,nullptr);
     if(hazePose||actorScene||waterScene)model.destroy(device);
@@ -1344,7 +1358,6 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(blobDecal)decal.destroy(device);
     if(materialShader)material.destroy(device);
     vkDestroyFramebuffer(device,framebuffer,nullptr);
-    if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
     if(resumedPass)vkDestroyRenderPass(device,resumedPass,nullptr);
     if(inlineOverlayPass)vkDestroyRenderPass(device,inlineOverlayPass,nullptr);
     if(depthlessPass)vkDestroyRenderPass(device,depthlessPass,nullptr);

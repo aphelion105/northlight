@@ -348,7 +348,7 @@ std::atomic<bool> equipmentFogTraceWanted{false};
 #define NL_DEVICE_EXTRA(X) X(CreatePipelineCache) X(CreateComputePipelines) X(GetPipelineCacheData) X(DestroyPipelineCache) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
     X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
-    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore) \
+    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CreateSemaphore) X(DestroySemaphore) \
     X(CreateFence) X(DestroyFence) X(ResetFences) X(CreateCommandPool) X(GetSwapchainImagesKHR)
 
 #include "vklayer_device_state.inl"
@@ -1554,7 +1554,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebu
     const VkResult r=dev->CreateFramebuffer(device,info,alloc,out);
     if(r==VK_SUCCESS&&info->pAttachments){
         std::lock_guard<std::mutex> g(objectLock);
-        dev->framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height};
+        dev->framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height,info->layers};
     }
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i)s+=fmt(" %llx",hid(info->pAttachments?info->pAttachments[i]:VK_NULL_HANDLE));
@@ -1754,7 +1754,8 @@ VkRenderPass markerPass(Device* dev,VkRenderPass app){
     if(m!=dev->markerPasses.end())return m->second;
     auto si=dev->passShapes.find(app);
     VkRenderPass out=VK_NULL_HANDLE;
-    if(si!=dev->passShapes.end()&&si->second.simple&&!si->second.colors.empty()){
+    if(si!=dev->passShapes.end()&&si->second.simple&&!si->second.colors.empty()&&
+       si->second.colors[0].attachment!=VK_ATTACHMENT_UNUSED){
         PassShape shape=si->second;
         for(auto& a:shape.attachments){
             a.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;a.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
@@ -1782,6 +1783,22 @@ VkRenderPass markerPass(Device* dev,VkRenderPass app){
     }else logf("MARKER rp=%llx has no simple single-subpass shape; no marker",hid(app));
     dev->markerPasses[app]=out;
     return out;
+}
+
+// The marker pass has its own external dependencies. Reuse the application views
+// in a framebuffer created for those dependencies, owned by the original framebuffer.
+VkFramebuffer markerFramebuffer(Device* dev,VkFramebuffer app,VkRenderPass pass){
+    std::lock_guard<std::mutex> g(objectLock);
+    const auto it=dev->framebuffers.find(app);
+    if(it==dev->framebuffers.end())return VK_NULL_HANDLE;
+    auto& frame=it->second;
+    if(frame.marker)return frame.marker;
+    VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    info.renderPass=pass;info.attachmentCount=uint32_t(frame.views.size());info.pAttachments=frame.views.data();
+    info.width=frame.width;info.height=frame.height;info.layers=frame.layers;
+    VkFramebuffer created=VK_NULL_HANDLE;
+    if(dev->CreateFramebuffer(dev->handle,&info,nullptr,&created)==VK_SUCCESS)frame.marker=created;
+    return frame.marker;
 }
 
 // ---- depth view pass ----------------------------------------------------------------------------------
@@ -3043,7 +3060,11 @@ VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device,VkFramebuffer fb,c
     Device* dev=deviceOf(device);
     if(fb){
         std::lock_guard<std::mutex> g(objectLock);
-        dev->framebuffers.erase(fb);
+        const auto frame=dev->framebuffers.find(fb);
+        if(frame!=dev->framebuffers.end()){
+            if(frame->second.marker)dev->DestroyFramebuffer(device,frame->second.marker,nullptr);
+            dev->framebuffers.erase(frame);
+        }
         for(auto i=dev->worldPasses.begin();i!=dev->worldPasses.end();)i=i->first.second==fb?dev->worldPasses.erase(i):std::next(i);
     }
     dev->DestroyFramebuffer(device,fb,alloc);
@@ -4505,8 +4526,10 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     if(markerMode!=1||pass.area.extent.width<=48||pass.area.extent.height<=48)return;
     const VkRenderPass ours=markerPass(dev,pass.rp);
     if(!ours)return;
+    const auto framebuffer=markerFramebuffer(dev,pass.fb,ours);
+    if(!framebuffer)return;
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    bi.renderPass=ours;bi.framebuffer=pass.fb;bi.renderArea=pass.area;
+    bi.renderPass=ours;bi.framebuffer=framebuffer;bi.renderArea=pass.area;
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     VkClearAttachment clear{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};
     clear.clearValue.color.float32[0]=1.f;clear.clearValue.color.float32[1]=0.f;
@@ -4813,7 +4836,7 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device,VkCommandPool pool
     if(count)terrainAutoForgetCommands(dev,pool,count,list,false);
     if(count)spellConsumerForgetCommands(dev,pool,count,list,false);
     if(count)auroraMaskCommands(dev,pool,count,list,false);
-    if(count)skyFlashForgetCommands(dev,VK_NULL_HANDLE,count,list);
+    if(count)hostForgetReadbacks(dev,VK_NULL_HANDLE,count,list);
     if(count)auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,count,list);
     if(count)releaseWaterCommands(dev,pool,count,list);
 }
@@ -4825,7 +4848,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice device,VkCommandPool pool
     if(pool)terrainAutoForgetCommands(dev,pool,0,nullptr,false);
     if(pool)spellConsumerForgetCommands(dev,pool,0,nullptr,false);
     if(pool)auroraMaskCommands(dev,pool,0,nullptr,false);
-    if(pool)skyFlashForgetCommands(dev,pool,0,nullptr);
+    if(pool)hostForgetReadbacks(dev,pool,0,nullptr);
     if(pool)auroraRadianceForgetCommands(dev,pool,0,nullptr);
     if(pool)releaseWaterCommands(dev,pool,0,nullptr);
 }
@@ -4839,7 +4862,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb,VkCommandBu
         terrainAutoForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         spellConsumerForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
-        skyFlashForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
+        hostForgetReadbacks(dev,VK_NULL_HANDLE,1,&cb);
         auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
         hostResetMagmaBake(dev,cb);
     }
@@ -4855,7 +4878,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device,VkCommandPool po
         terrainAutoForgetCommands(dev,pool,0,nullptr,true);
         spellConsumerForgetCommands(dev,pool,0,nullptr,true);
         auroraMaskCommands(dev,pool,0,nullptr,true);
-        skyFlashForgetCommands(dev,pool,0,nullptr);
+        hostForgetReadbacks(dev,pool,0,nullptr);
         auroraRadianceForgetCommands(dev,pool,0,nullptr);
         if(dev->host.magmaBakeTracked.load(std::memory_order_relaxed)||dev->host.magmaQueueSyncUsed.load(std::memory_order_relaxed)){
             std::vector<VkCommandBuffer> owners;
@@ -4893,7 +4916,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
     if(result==VK_SUCCESS){clearDynamicDepth(dev,cb);terrainAutoBegin(dev,cb,*info);spellConsumerBegin(dev,cb,*info);}
     if(result==VK_SUCCESS&&!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)){
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
-        skyFlashForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
+        hostForgetReadbacks(dev,VK_NULL_HANDLE,1,&cb);
         auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
         hostResetStaticMirrorPins(dev,cb);
         hostResetMagmaBake(dev,cb);
@@ -5738,7 +5761,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         const auto result=[&]{nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);return dev->QueueSubmit(queue,count,submits,fence);}();
         effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
-        skyFlashOnSubmit(dev,queue,hasCommand,result);
+        skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
@@ -5771,7 +5794,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         const auto result=[&]{nlvk::PacingScope driverTime(framePacing,nlvk::FramePacing::SubmitDriver);return next(queue,count,submits,fence);}();
         effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
-        skyFlashOnSubmit(dev,queue,hasCommand,result);
+        skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };

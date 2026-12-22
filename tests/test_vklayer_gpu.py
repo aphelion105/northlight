@@ -263,6 +263,7 @@ sun_frames = {}   # the extra frames of the last run(sun_step=...), by file suff
 _run_seq = 0
 _run_lock = threading.Lock()
 _run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
+validation_logs = []
 
 
 def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, test_env=None, _isolated=False, **settings):
@@ -273,7 +274,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     env.update(VK_ADD_LAYER_PATH=str(directory), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
-    vk_validation.from_knob(env)
+    vk_validation.from_knob(env, logs=validation_logs)
     if _isolated:
         with _run_lock:
             global _run_seq
@@ -579,22 +580,22 @@ if os.environ.get('NORTHLIGHT_TEST_DYNAMIC_DEPTH') == '1':
     assert 'CONTACTAO first injection' in unbound_log, unbound_log[-3500:]
     assert unbound == unbound_control, 'world effects lost depth state set before the first pipeline bind'
     check_menu_weather_restore(dynamic)
-    check_wmo_cavity(out / 'wmo-dynamic', exe, fixture_dir, shadowed=True, dynamic_depth=True)
-    check_weather_textures(out / 'weather-dynamic', exe, fixture_dir, dynamic_depth=True)
+    check_wmo_cavity(out / 'wmo-dynamic', exe, fixture_dir, shadowed=True, dynamic_depth=True, validation_logs=validation_logs)
+    check_weather_textures(out / 'weather-dynamic', exe, fixture_dir, dynamic_depth=True, validation_logs=validation_logs)
     restored_control, _ = run(3, test_env=dynamic | {restore_knob: 'reissue'}, **restore_scene)
-    validation_dir = os.environ.get(vk_validation.KNOB)
-    validation_logs = set(Path(validation_dir).glob('run-*.log')) if validation_dir else set()
+    before_restore = len(validation_logs)
     restored, restore_log = run(3, test_env=dynamic | {restore_knob: 'reuse'}, **restore_scene)
     assert 'CONTACTAO first injection' in restore_log and 'DYNDEPTH clone P=' in restore_log, restore_log[-3500:]
-    if validation_dir:
-        new_logs = set(Path(validation_dir).glob('run-*.log')) - validation_logs
+    if os.environ.get(vk_validation.KNOB):
+        new_logs = validation_logs[before_restore:]
         assert len(new_logs) == 1, new_logs
-        validation = new_logs.pop().read_text(encoding='utf-8')
+        validation = new_logs[0].read_text(encoding='utf-8')
         assert vk_validation.summary(validation)['loaded'], 'Vulkan validation did not load'
         assert not re.search(r'VUID-vkCmdDraw-None-0784[345]', validation), 'world effects invalidated the next draw\'s depth state'
     assert restored == restored_control, 'the draw after a depthless bind lost its depth comparison'
     if stock_terrain := os.environ.get('NORTHLIGHT_TEST_STOCK_TERRAIN_SHADERS'):
-        check_terrain_weather(out / 'dynamic-terrain', exe, fixture_dir, Path(stock_terrain), dynamic_depth=True)
+        check_terrain_weather(out / 'dynamic-terrain', exe, fixture_dir, Path(stock_terrain), dynamic_depth=True, validation_logs=validation_logs)
+    vk_validation.check_logs(validation_logs)
     sys.exit(0)
 
 # Off: the layer loads and passes everything through.
@@ -870,13 +871,13 @@ for idx, (scene, method) in enumerate(_actor_ao_pairs):
 
 # Exercise the player pass on the GPU with a known camera, fog colour and range.
 # Only this second build can supply the frame inputs normally read from the game.
-check_wmo_cavity(out, exe, fixture_dir)
-check_wmo_cavity(out / 'wmo-shadowed', exe, fixture_dir, shadowed=True)
-check_blob_decal(out, exe, fixture_dir)
-check_weather_textures(out, exe, fixture_dir)
+check_wmo_cavity(out, exe, fixture_dir, validation_logs=validation_logs)
+check_wmo_cavity(out / 'wmo-shadowed', exe, fixture_dir, shadowed=True, validation_logs=validation_logs)
+check_blob_decal(out, exe, fixture_dir, validation_logs=validation_logs)
+check_weather_textures(out, exe, fixture_dir, validation_logs=validation_logs)
 if stock_terrain := os.environ.get('NORTHLIGHT_TEST_STOCK_TERRAIN_SHADERS'):
-    check_terrain_weather(out / 'terrain-production', exe, layer_dir, Path(stock_terrain))
-    check_terrain_weather(out / 'terrain-fixture', exe, fixture_dir, Path(stock_terrain), auto_fixture=True)
+    check_terrain_weather(out / 'terrain-production', exe, layer_dir, Path(stock_terrain), validation_logs=validation_logs)
+    check_terrain_weather(out / 'terrain-fixture', exe, fixture_dir, Path(stock_terrain), auto_fixture=True, validation_logs=validation_logs)
 
 
 def water_snapshot_frame(scene, enabled, view=None):
@@ -2582,4 +2583,5 @@ check_fog_gpu(out, fixture_dir, run, W, H, SKY_ROWS, write_world_geometry)
 
 # Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.
 check_gates_off(run, write_world_geometry, fixture_dir)
+vk_validation.check_logs(validation_logs)
 print('vklayer gpu: all checks passed')

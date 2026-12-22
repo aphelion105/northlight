@@ -22,6 +22,7 @@
 #include "terrain_shadow_spirv.h"
 #include "spell_fog_spirv.h"
 #include "SpellFogDonor_frag.h"
+#include "SpellFogDonor13_frag.h"
 #include "SpellFoldFixture_frag.h"
 #include "blob_shadow.h"
 #include "weather_textures.h"
@@ -2023,8 +2024,7 @@ static void auroraAngularAndProbeGi(){
 static std::vector<uint32_t> spellFixture(){return std::vector<uint32_t>(std::begin(SpellFoldFixture_frag_spv),std::end(SpellFoldFixture_frag_spv));}
 static std::vector<uint32_t> spellDonor(){return std::vector<uint32_t>(std::begin(SpellFogDonor_frag_spv),std::end(SpellFogDonor_frag_spv));}
 static bool foldFixture(const std::vector<uint32_t>& stock,unsigned blend,std::vector<uint32_t>& out){
-    const auto donor=spellDonor();
-    return nlvk::foldSpellFog(stock.data(),stock.size(),donor.data(),donor.size(),blend,out);
+    return nlvk::foldSpellFogForVersion(stock.data(),stock.size(),SpellFogDonor_frag_spv,SpellFogDonor13_frag_spv,blend,out);
 }
 static void spellFogFold(){
     namespace S=nlvk::spell_fog_spirv;
@@ -2081,6 +2081,26 @@ static void spellFogFold(){
         std::vector<uint32_t> old,now;
         CHECK(foldFixture(stock,3,old)&&foldFixture(newer,3,now));
         CHECK(interfaceWords(now)==interfaceWords(old)+2);
+        // A legacy buffer decoration must never leak across the SPIR-V 1.4 boundary.
+        const auto legacy=spellDonor();
+        CHECK(!nlvk::foldSpellFog(newer.data(),newer.size(),legacy.data(),legacy.size(),3,now));
+        for(uint32_t version:{0x00010300u,0x00010400u,0x00010500u,0x00010600u}){
+            newer[1]=version;
+            for(unsigned blend=2;blend<=5;++blend){
+                CHECK(foldFixture(newer,blend,now));
+                CHECK(now.size()>=5&&now[1]==version);
+                CHECK(interfaceWords(now)==interfaceWords(old)+(version>=S::Spirv14?2:0));
+                std::vector<S::Inst> insts;
+                CHECK(S::parse(now.data(),now.size(),insts));
+                bool bufferBlock=false,storageBuffer=false;
+                for(const auto& i:insts){
+                    if(i.op==S::OpDecorate&&i.len>=3&&now[i.at+2]==S::DecorationBufferBlock)bufferBlock=true;
+                    if(i.op==S::OpVariable&&i.len>=4&&now[i.at+3]==S::StorageBuffer)storageBuffer=true;
+                }
+                CHECK(bufferBlock==(version<S::Spirv14));
+                CHECK(storageBuffer==(version>=S::Spirv14));
+            }
+        }
     }
     std::vector<uint32_t> out;
     CHECK(!foldFixture(stock,1,out)&&!foldFixture(stock,6,out));

@@ -56,15 +56,46 @@ def summary(text):
     return {'loaded': 'CURRENT-VALIDATION-ENABLED' in text and re.search(r'^\s*- Synchronization\s*$', text, re.M) is not None,
             'sync_hazards': dict(hazards),
             'errors': len(re.findall(r'Validation Error:', text)),
-            'warnings': len(re.findall(r'Validation Warning:', text))}
+            'warnings': len(re.findall(r'Validation (?:Performance )?Warning:', text))}
 
 
-def from_knob(env, environ=None):
+def from_knob(env, environ=None, *, logs=None):
     """GPU test hook: with $VKLAYER_GPU_VALIDATION set, validate this child run and log into that folder."""
     environ = os.environ if environ is None else environ
     folder = environ.get(KNOB)
     if folder:
         bin_dir = sdk_bin(environ)
-        Path(folder).mkdir(parents=True, exist_ok=True)
-        enable(env, Path(folder) / f'run-{os.getpid()}-{next(_runs)}.log', bin_dir)
+        directory = Path(folder).resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        # Child working directories can differ. Never accept a stale log after PID reuse.
+        path = directory / f'run-{os.getpid()}-{next(_runs)}.log'
+        while path.exists():
+            path = directory / f'run-{os.getpid()}-{next(_runs)}.log'
+        enable(env, path, bin_dir)
+        if logs is not None:
+            logs.append(path)
     return env
+
+
+def check_logs(logs, environ=None):
+    """Require a fresh, clean synchronization validation log from every opted-in GPU child."""
+    environ = os.environ if environ is None else environ
+    if not environ.get(KNOB):
+        return
+    if not logs or len(set(logs)) != len(logs):
+        raise AssertionError('Expected a unique Vulkan validation log per GPU run')
+    failures = []
+    for path in logs:
+        if not path.is_file():
+            failures.append(f'{path}: missing Vulkan validation log')
+            continue
+        text = path.read_text(encoding='utf-8')
+        counts = summary(text)
+        if not counts['loaded']:
+            failures.append(f'{path}: Vulkan synchronization validation did not load')
+        elif counts['errors'] or counts['warnings']:
+            first = re.search(r'Validation (?:Error|(?:Performance )?Warning):[^\n]*', text)
+            failures.append(f"{path}: {counts['errors']} error(s), {counts['warnings']} warning(s). {first.group()}")
+    if failures:
+        raise AssertionError(f'Vulkan validation failed for {len(failures)} of {len(logs)} logs\n' + '\n'.join(failures[:10]))
+    print(f'Vulkan validation: {len(logs)} logs with synchronization enabled, zero errors and warnings')
