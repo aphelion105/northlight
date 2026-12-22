@@ -670,7 +670,8 @@ removing `version.dll`, or `NORTHLIGHT_DISABLE=1`.
 Child processes inherit the environment the stub sets. That is harmless unless
 a child creates a Vulkan device with a pass the layer takes for the world (see
 step 2 below): one with four or more secondaries, or, before any is learned, one
-with fewer that covers a whole SDR colour + sampled depth framebuffer.
+that covers a whole SDR colour + sampled depth framebuffer with fewer
+secondaries or with inline WMO or terrain draws.
 ## Test loop without the user
 
 Logging in needs the user. After a rebuild, relaunch the client and ask the
@@ -789,8 +790,12 @@ Shaders:
    pass on a learned pair also counts, but only once per frame on that pair (a
    second one is the name plate / HUD overlay). While the device has learned no
    pair, a pass with 1 to 3 secondaries is learned when it covers its whole
-   framebuffer with an SDR colour (B8G8R8A8 or R8G8B8A8) and sampled depth; a
-   pass with 4 or more drops those guesses. Destroying the framebuffer or render
+   framebuffer with an SDR colour (B8G8R8A8 or R8G8B8A8) and sampled depth. Such
+   a pass drawn inline is learned too when it drew WMOs or terrain (in Stormwind
+   the client can draw everything inline from login on); its effects start with
+   the next frame. A better proof drops the weaker guesses
+   (`nlvk::WorldProof`: inline surfaces, 1 to 3 secondaries, 4 or more).
+   Menu scenes draw only models and are never learned this way. Destroying the framebuffer or render
    pass forgets the pair. A learned pass drawn inline is journaled in the
    primary, starting with the state the primary bound before it; the layer's
    passes run only with a complete journal, and that state is bound again after

@@ -99,6 +99,7 @@ struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
     unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
+    unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
     uint32_t skySuppressedMask=0;
     unsigned activeQueries=0;

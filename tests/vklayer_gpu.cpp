@@ -1137,7 +1137,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             earlier.renderPass=earlierPass;
         }else if(!std::strcmp(reuse,"area")){
             earlier.renderArea={{int32_t(W/2),0},{W/2,H}};
-        }else if(!std::strcmp(reuse,"submitted")){
+        }else if(!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"submitted-inline")){
             // The same pass, submitted on its own first: the measured pass is then a later frame.
         }else if(!std::strcmp(reuse,"other-framebuffer")||!std::strcmp(reuse,"destroyed-framebuffer")){
             // Prove the world on a second framebuffer over the same views. "destroyed-framebuffer" submits
@@ -1147,7 +1147,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         const bool destroyEarlier=!std::strcmp(reuse,"destroyed-framebuffer");
         // The layer's effects go in once per primary's frame, after its last world pass: a priming pass that must get
         // effects of its own (its own host frame) is a frame of its own, submitted first.
-        const bool submitEarlier=destroyEarlier||!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"layouts")||!std::strcmp(reuse,"area");
+        const bool inlineEarlier=!std::strcmp(reuse,"submitted-inline");
+        const bool submitEarlier=destroyEarlier||inlineEarlier||!std::strcmp(reuse,"submitted")||!std::strcmp(reuse,"layouts")||!std::strcmp(reuse,"area");
         VkCommandBuffer primeCb=cb;
         if(submitEarlier){
             VkCommandBufferAllocateInfo primary=cai;primary.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;primary.commandBufferCount=1;
@@ -1163,8 +1164,21 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VKCHECK(vkBeginCommandBuffer(secondary,&sbi));
             VKCHECK(vkEndCommandBuffer(secondary));
         }
-        vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-        vkCmdExecuteCommands(primeCb,5,empty);
+        if(inlineEarlier){
+            if(!effectPipe||colorOnly)FAIL("submitted-inline needs the quad shaders and a depth attachment");
+            const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+            const Quad wall{{-.5f,-.5f,.5f,.5f},{.5f,.5f,.5f,1.f},.5f};
+            vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(primeCb,0,1,&viewport);
+            vkCmdSetScissor(primeCb,0,1,&scissor);
+            vkCmdBindPipeline(primeCb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            setFixtureDepth(primeCb,VK_FALSE);
+            vkCmdPushConstants(primeCb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof wall,&wall);
+            vkCmdDraw(primeCb,4,1,0,0);
+        }else{
+            vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+            vkCmdExecuteCommands(primeCb,5,empty);
+        }
         vkCmdEndRenderPass(primeCb);
         if(submitEarlier){
             VKCHECK(vkEndCommandBuffer(primeCb));

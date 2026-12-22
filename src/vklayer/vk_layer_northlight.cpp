@@ -500,7 +500,7 @@ struct Device {
     std::unordered_map<VkImage,VkImageUsageFlags> targetUsage;
     std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
     // Render pass + framebuffer pairs learned as the world pass (passEnded), with the last frame each got the world effects.
-    struct WorldPass {unsigned long long frame=~0ull;bool proven=false;};
+    struct WorldPass {unsigned long long frame=~0ull;nlvk::WorldProof proof=nlvk::WorldProof::None;};
     std::map<std::pair<VkRenderPass,VkFramebuffer>,WorldPass> worldPasses;
     // The world passes each primary holds until its frame's last one, merged, and the images their effects assume in
     // their pass's final layout (passLock); see passEnded and flushWorld.
@@ -2170,7 +2170,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
     l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
     l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-    l->actorDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=l->sceneDraws=0;
+    l->actorDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=l->sceneDraws=l->surfaceDraws=0;
     l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
     l->skySuppressedMask=0;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
@@ -2315,7 +2315,10 @@ template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_
 }
 template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct){
     // Whether an inline pass on the world framebuffer drew scene (its world tail) or only overlays (nlvk::FrameWorldPasses).
-    if(nlvk::sceneDrawClass(c))if(ReplayList* l=replayListOf(cb);l&&l->active)++l->sceneDraws;
+    if(nlvk::sceneDrawClass(c))if(ReplayList* l=replayListOf(cb)){
+        if(l->active)++l->sceneDraws;
+        if(nlvk::worldSurfaceClass(c))++l->surfaceDraws;
+    }
     const ReplayList* sky=replayOf(cb);
     const bool mask=nlvk::maskDraw(c,boundCb==cb&&boundModelEffect,sky&&nlvk::aurora::skyViewport(sky->aurora.viewport));
     if(!mask&&!waterSnapshotEnabled&&!capturing.load(std::memory_order_relaxed))return;
@@ -4406,6 +4409,10 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         else if(!(dev->spellFogEarlyRejected.fetch_or(1u<<16)&(1u<<16)))   // logged once: UI or copy pass, or the pair is not learned yet
             logf("SPELLFOG inline pass skipped: not on a learned world framebuffer");
     }
+    if(replayEnabled){
+        std::lock_guard<std::mutex> g(replayLock);
+        if(const auto l=dev->replayLists.find(cb);l!=dev->replayLists.end())l->second->surfaceDraws=0;
+    }
     if(replayEnabled&&journalWorldPass(dev,b->renderPass,b->framebuffer)){
         // Journal this primary's inline draws for the mask replay; passEnded switches it off again. The journal starts
         // with the state the primary set before the pass, so draws relying on it replay, and the state can be restored.
@@ -4631,26 +4638,18 @@ void passEnded(Device* dev,VkCommandBuffer cb){
             l.active=l.broken=l.primaryStateLost=false;l.ops.clear();
         }
     } inlineJournal{dev,cb};
-    // Which passes are world. A pass with 4+ secondaries proves its render pass and framebuffer are the world's. While this
-    // device has learned no pair, a pass with fewer secondaries is learned when it covers a whole SDR colour + sampled depth
-    // framebuffer (shadow maps use another colour format); once a pass proves itself, those guesses are dropped. A pass on a
-    // learned pair is world, except a second inline one in a frame (an overlay). An inline pass on the world framebuffer
-    // that is not a learned pair is world when it drew the models (prepassInjects). Other passes (UI, scene copies) never
-    // match. The world passes' effects are held until the frame's last one (nlvk::FrameWorldPasses, flushWorld).
+    // Which passes are world. A pass with 4+ secondaries proves its render pass and framebuffer are the world's. Until
+    // then a pass over a whole framebuffer is a guess: with fewer secondaries, or, weaker, inline with WMO or terrain
+    // draws (nlvk::WorldProof). A better proof drops the weaker guesses. A pass on a learned pair is world, except a
+    // second inline one in a frame (an overlay). An inline pass on the world framebuffer that is not a learned pair is
+    // world when it drew the models (prepassInjects). Other passes (UI, scene copies) never match. The world passes'
+    // effects are held until the frame's last one (nlvk::FrameWorldPasses, flushWorld).
     bool world=false,worldFb=false,notWorld=false;
     unsigned skyDraws=0,sceneDraws=0;   // what the pass's lists drew (nlvk::FrameWorldPasses)
     {
-        const bool proven=pass.executes>=4;
-        bool candidate=false;
-        if(!proven&&pass.executes){
-            HostWorld world;
-            candidate=hostWorld(dev,pass,world)&&
-                (world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
-                !pass.area.offset.x&&!pass.area.offset.y&&pass.area.extent.width==world.key.w&&pass.area.extent.height==world.key.h;
-        }
         const unsigned long long frameNow=worldFrame();
         const auto pair=std::make_pair(pass.rp,pass.fb);
-        unsigned models=0,actors=0;   // what an inline pass drew (read before objectLock: replayLock is never taken inside it)
+        unsigned models=0,actors=0,surfaces=0;   // what an inline pass drew (read before objectLock: replayLock is never taken inside it)
         {
             std::lock_guard<std::mutex> r(replayLock);
             const auto add=[&](VkCommandBuffer list){
@@ -4662,28 +4661,37 @@ void passEnded(Device* dev,VkCommandBuffer cb){
             else{
                 add(cb);
                 const auto l=dev->replayLists.find(cb);
+                if(l!=dev->replayLists.end())surfaces=l->second->surfaceDraws;
                 if(l!=dev->replayLists.end()&&l->second->active&&!l->second->broken){models=l->second->modelCount;actors=l->second->actorDraws;}
             }
         }
+        bool fullTarget=false;
+        if(pass.executes<4&&(pass.executes||surfaces)){
+            HostWorld target;
+            fullTarget=hostWorld(dev,pass,target)&&
+                (target.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||target.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
+                !pass.area.offset.x&&!pass.area.offset.y&&pass.area.extent.width==target.key.w&&pass.area.extent.height==target.key.h;
+        }
+        const auto proof=nlvk::worldProof(pass.executes,fullTarget,surfaces);
         std::lock_guard<std::mutex> g(objectLock);
         auto& known=dev->worldPasses;
+        auto strongest=nlvk::WorldProof::None;
+        for(const auto& k:known)strongest=std::max(strongest,k.second.proof);
+        const bool learned=nlvk::learnsWorldPass(proof,strongest);
+        if(learned){
+            for(auto j=known.begin();j!=known.end();)j=j->second.proof>=proof||j->first==pair?std::next(j):known.erase(j);
+            known[pair].proof=proof;
+        }
         worldFb=nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(pass.fb));
-        if(proven){
-            for(auto j=known.begin();j!=known.end();)j=j->second.proven||j->first==pair?std::next(j):known.erase(j);
-            auto& w=known[pair];
-            w.proven=true;w.frame=frameNow;
-            world=true;
-            worldFb=true;
+        const auto i=known.find(pair);
+        if(i==known.end()){
+            if(pass.executes||!worldFb)notWorld=true;
+            else world=nlvk::prepassInjects(pass.executes,models,actors);
         }else{
-            auto i=known.find(pair);
-            if(i==known.end()&&candidate&&known.empty()){i=known.emplace(pair,Device::WorldPass{}).first;worldFb=true;}
-            if(i==known.end()){
-                if(pass.executes||!worldFb)notWorld=true;
-                else world=nlvk::prepassInjects(pass.executes,models,actors);
-            }else{
-                world=!(i->second.frame==frameNow&&!pass.executes);
-                i->second.frame=frameNow;
-            }
+            // A pass learned from its inline draws was not journaled, so its effects start with the next frame.
+            if(learned&&proof==nlvk::WorldProof::Surfaces)notWorld=true;
+            else world=learned||!(i->second.frame==frameNow&&!pass.executes);
+            i->second.frame=frameNow;
         }
     }
     if(notWorld){
