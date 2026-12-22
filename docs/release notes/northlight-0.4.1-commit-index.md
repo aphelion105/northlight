@@ -2,7 +2,7 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The December 21 packages include [weather and Vulkan fixes](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [guided setup and settings changes](../changelog.md#first-launch-and-settings-2026-12-21), the [crowd and capture changes](../changelog.md#crowds-and-capture-stability-2026-12-21) and the [December 20 comparison across rendering paths](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,624 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,643 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,624 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,643 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,624 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,643 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,26 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Document the Northlight 0.4.1 weather and Vulkan update
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Document the December 22 Northlight 0.4.1 update
+- [57576fb1](https://github.com/aphelion105/northlight/commit/57576fb1d97019e89e8d7bdf8a3b87c6c0e5580c) Merge pull request #126 from aphelion105/codex/ghost-sailors-and-linked-stream
+- [c18da57b](https://github.com/aphelion105/northlight/commit/c18da57b6cd2ccbe910053013e30974bbe7a0852) Fix source-linked D3D9Ex creation, scene replay and shutdown
+- [28561726](https://github.com/aphelion105/northlight/commit/28561726d73ffb9cb50f10f6fc8edbb43aca8b87) Preserve depth-writing ghosts in model lighting and Tideglass composition
+- [6c40bf3c](https://github.com/aphelion105/northlight/commit/6c40bf3c7286e43fa7a4d026d4cf56702cda34c5) Resolve D3D9 x64 client state by signature and refresh renderer regression tests (#124)
+- [fc53567b](https://github.com/aphelion105/northlight/commit/fc53567b3ac573bbd4420843c4cc586127e40782) Fixed flickering point shadows due to lamps fighting over a free slot
+- [f06ab72d](https://github.com/aphelion105/northlight/commit/f06ab72d4a10f2dac18f6782260340c7afd6904e) Moved more architecture documentation into their own files
+- [0bceb502](https://github.com/aphelion105/northlight/commit/0bceb502c42604ac3760ee645ff89971842450bf) Fixed world shadows flickering when player rotates camera due to wmo/m2 shaders using an old draws camera position
+- [a9ebe80f](https://github.com/aphelion105/northlight/commit/a9ebe80f9ad2bb6319e724360c6271b9d83c2a35) Move screen weather into own document
+- [31253539](https://github.com/aphelion105/northlight/commit/312535394f73c378d7420ddc7eb0d596026592dd) Extracted vulkan parity keys into own document
+- [2a2b9288](https://github.com/aphelion105/northlight/commit/2a2b9288c48a3edfd949f43723b50f5d3a80b7c8) Updated test to account for change to run_test.py
+- [56e79673](https://github.com/aphelion105/northlight/commit/56e79673d881146260f986bf4af828a12fa68ddd) Updated run_tests.py to show the current test number being run and the total tests being run next to each completed test name
+- [5e6972f2](https://github.com/aphelion105/northlight/commit/5e6972f27b477bc622caf01deed698149857c764) Adjusted run_tests `HEARTBEAT_SECONDS` value to be 60 instead of 30
+- [f2009c52](https://github.com/aphelion105/northlight/commit/f2009c522a12a49ef4c7a9b609258a864c04906e) Fixed vulkan layer not loading effects in areas with very little to draw (e.g. stormwind)
+- [73ba7c89](https://github.com/aphelion105/northlight/commit/73ba7c89d5582682982b27a1e8f66a69f534944e) Split architecture document into sub files for easier agent reading
+- [34bd32fa](https://github.com/aphelion105/northlight/commit/34bd32fa111046744b16a36672b22159d30ea4a3) Refactored vulkan layer to utilise `VK_EXT_extended_dynamic_state`
+- [67a2c5a4](https://github.com/aphelion105/northlight/commit/67a2c5a4d8dbeefe2b204952b287171c4a4d0060) Scale graphics presets, stabilize terrain lighting and keep GI and shadows available under pressure (#123)
+- [66ad3821](https://github.com/aphelion105/northlight/commit/66ad382119bfb306ef655243cabb8b402806f8ed) Expanded test rules
+- [657a6d5f](https://github.com/aphelion105/northlight/commit/657a6d5f1ca73313d76ff3344f33c5b1a7ca3011) Expanded agent instructions
+- [dddb6bfa](https://github.com/aphelion105/northlight/commit/dddb6bfacf3e9cbb8090f78c0426c0a6c1ba330e) Document the Northlight 0.4.1 weather and Vulkan update
 - [090f6d51](https://github.com/aphelion105/northlight/commit/090f6d513a54848b029c8743bda80ab0931ad5da) Make rain flow and fade on the lens across Northlight renderers (#122)
 - [7e917b37](https://github.com/aphelion105/northlight/commit/7e917b372e9a14d53116a48568e5f4dbc6d84c4e) Hardened plan
 - [f2b4701f](https://github.com/aphelion105/northlight/commit/f2b4701f42dad75f66604cd5383fb133ebaa07f1) Added workaround for newly enabled `VK_EXT_extended_dynamic_state`, without this fix northlight effects do not work
