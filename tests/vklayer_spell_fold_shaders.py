@@ -10,7 +10,8 @@ import build_vulkan_layer as layer  # noqa: E402
 
 
 def include_flags():
-    """Build SpellFogDonor_frag.h and SpellFoldFixture_frag.h, and return the -I flag for the directory."""
+    """Return both Vulkan and generated shader include paths for vklayer_logic.cpp."""
+    headers = layer.headers(None)
     generated = fp.output_dir() / 'vklayer-spell-fold'
     generated.mkdir(parents=True, exist_ok=True)
     tool = layer.glslang(None)
@@ -19,4 +20,4 @@ def include_flags():
     subprocess.run([str(tool), '-V', '-S', 'frag', '--target-env', 'vulkan1.0', '--spirv-val', '--vn', 'SpellFoldFixture_frag_spv',
                     '-o', str(generated / 'SpellFoldFixture_frag.h'), str(fp.TESTS / 'vklayer_spell_fold_fixture.glsl')],
                    check=True)
-    return ['-I', str(generated)]
+    return ['-I', str(headers), '-I', str(generated)]

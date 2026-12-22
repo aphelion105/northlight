@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig,client
+# northlight-test: requires=zig,client,vulkan-headers
 """Every shader record in the client's VulkanShaders/manifest.txt gets a Vulkan-layer draw class."""
 from pathlib import Path
 import subprocess
