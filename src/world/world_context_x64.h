@@ -64,6 +64,12 @@ inline bool readSky(unsigned char (&sky)[SkySize]){
     return readSkyWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(readFrame),worldImage(),sky);
 }
 
+inline bool readSkySelection(const float* camera,SkySelection& out){
+    const auto& layout=verifiedImage().skySelection;
+    unsigned char bytes[SkySize];
+    return layout.valid()&&readSky(bytes)&&decodeSkySelection(bytes,layout,camera,out);
+}
+
 struct RenderMatrices {float origin[3],view[16],projection[16];};
 inline bool readRenderMatrices(RenderMatrices& out){
     const auto& [base,layout]=worldImage();

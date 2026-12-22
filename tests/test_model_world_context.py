@@ -380,15 +380,26 @@ int main(){
 }
 '''
 
+def context_harness():
+    methods = {
+        'MODEL': MODEL, 'MENU': MENU, 'BEFORE': BEFORE, 'ORDINARY': ORDINARY,
+        'MATERIAL': MATERIAL, 'PROJECTION': PROJECTION, 'TERRAIN_DEPTH': TERRAIN_DEPTH,
+    }
+    source = HARNESS
+    for name, body in methods.items():
+        marker = '__' + name + '__'
+        assert source.count(marker) == 1, marker
+        source = source.replace(marker, body)
+    return source
+
+
 if __name__ == '__main__':
     includes = [v for p in sorted((ROOT / 'src').iterdir()) if p.is_dir() for v in ('-I', str(p))]
     zig = os.environ.get('NORTHLIGHT_ZIG') or str(fp.zig())
-    compiler = [zig, 'c++', '-target', 'x86-windows-gnu'] if zig else shlex.split(os.environ.get('CXX', 'c++'))
+    compiler = [zig, 'c++', '-target', fp.zig_target()] if zig else shlex.split(os.environ.get('CXX', 'c++'))
     with tempfile.TemporaryDirectory(prefix='model-context-', dir=fp.output_dir()) as tmp:
         source = Path(tmp) / 'test.cpp'
-        source.write_text(HARNESS.replace('__MODEL__', MODEL).replace('__MENU__', MENU).replace('__BEFORE__', BEFORE)
-                          .replace('__ORDINARY__', ORDINARY).replace('__MATERIAL__', MATERIAL)
-                          .replace('__PROJECTION__', PROJECTION).replace('__TERRAIN_DEPTH__', TERRAIN_DEPTH))
+        source.write_text(context_harness())
         binary = Path(tmp) / ('test.exe' if os.name == 'nt' else 'test')
         subprocess.run([*compiler, '-std=c++17', '-O2', '-UNDEBUG', *includes, str(source), '-luser32', '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True)

@@ -9,7 +9,7 @@ import struct
 import sys
 
 from capture_files import read_bytes
-from northrend_compat import pairwise, strict_zip
+from northrend_compat import pairwise, renderer_fields, strict_zip
 
 
 FRAME_COUNT = 2
@@ -521,8 +521,7 @@ def local_light_input_frames(lines, last_present):
     for line in lines:
         if not line.startswith('LOCAL_INPUTS '):
             continue
-        data = re.split(r' (\w+)=', line)
-        row = dict(strict_zip(data[1::2], data[2::2]))
+        row = renderer_fields(line)
         if not row.get('rendererFrame', '').isdecimal() or any(field not in row for field in LOCAL_LIGHT_INPUT_FIELDS):
             raise ValueError('Malformed local-light input audit')
         frame = int(row['rendererFrame'])

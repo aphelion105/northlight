@@ -21,12 +21,14 @@ with tempfile.TemporaryDirectory(prefix='mesh-pool-trim-') as temp:
 w = source_text(fp.src('world_renderer.h'))
 assert '#include "mesh_pool_trim.h"' in w
 commit = w[w.index('WORLD staged mesh committed'):]
-commit = commit[:commit.index('if(!vertices||!indices||uploadedMap!=active->map)return false;')]
+commit = commit[:commit.index('if((!menuDomain&&(!vertices||!indices))||uploadedMap!=active->map)return false;')]
 assert commit.count('trimMeshPoolAfterCommit(coldStart?0:stagedPages.uploadedCapacity);') == 1
 assert commit.index('pendingMesh.reset();') < commit.index('trimMeshPoolAfterCommit(coldStart?0:stagedPages.uploadedCapacity);')
-assert 'size_t trimMeshPools(uint64_t maxBytes=UINT64_MAX){\n        if(pendingMesh)return 0;' in w
+assert 'size_t trimMeshPools(uint64_t maxBytes=UINT64_MAX){\n        return pendingMesh?0:gpuScene->meshPages.trim(maxBytes);' in w
 # 0.3.216: only idle store buffers are released (the store skips active and claimed ones and refuses while a staging is open)
-assert 'meshStore.trimIdle(maxBytes,[&](uint32_t id){if(id<meshBuffers.size()){drop(meshBuffers[id].vb);drop(meshBuffers[id].ib);}})' in w
+pool=fp.src('world_mesh_pool.h').read_text()
+assert 'store.trimIdle(maxBytes,[&](uint32_t id){' in pool and 'if(id<buffers.size())release(buffers[id]);' in pool
+assert 'static void release(Buffers& slot){drop(slot.vb);drop(slot.ib);}' in pool
 assert 't.gpu+=trimMeshPools();' in fp.src('world_memory_guard.inl').read_text()
 assert 'trimMeshPools(request)' in w and 'meshPoolTrim.onCommit(pool,mesh,stagedCapacity)' in w and 'uint64_t maxBytes=UINT64_MAX' in w
 assert 'const uint64_t pool=meshStore.poolBytes(),mesh=meshStore.activeBytes();' in w # pool: all buffers; mesh: the active table's

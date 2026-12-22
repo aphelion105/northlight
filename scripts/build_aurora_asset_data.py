@@ -1,7 +1,8 @@
 """Curated native draw-to-asset binding; rejects ambiguous geometry signatures.
 
 No runtime VB identity is asserted. Runtime admission also requires the exact
-captured unskinned VS/PS, declaration and proven native constant semantics.
+captured VS/PS and declaration. Indexed matrices require an unambiguous SKIN
+palette for the whole family, in addition to the position and UV proof.
 """
 import hashlib
 import json
@@ -18,6 +19,7 @@ from build_sky_material_catalog import fnv
 
 assets = Assets()
 provenance, textures, candidates, families = {}, {}, {}, []
+palettes = {}
 def read(path):
     data = assets.read(path)
     provenance[path] = {'sha256': hashlib.sha256(data).hexdigest(), 'archive': assets.origin(path)}
@@ -33,6 +35,44 @@ def texture(path):
             textures[path] = fnv(blob[start:start+size])
             return textures[path]
     return None
+
+def skin_matrices(skin):
+    # The stream uses the index within the current SKIN palette. M2 vertices
+    # refer to global bones and can have different indices for the same pose.
+    count, triangles = struct.unpack_from('<II', skin, 12)
+    vertices, properties = struct.unpack_from('<II', skin, 20)
+    if triangles + 2 * count > len(skin) or properties + 4 * vertices > len(skin):
+        raise ValueError('Truncated SKIN indices or properties')
+    order = struct.unpack_from(f'<{count}H', skin, triangles)
+    if any(v >= vertices for v in order):
+        raise ValueError('SKIN vertex has no palette entry')
+    return bytes(skin[properties + 4 * v] for v in order)
+
+
+def indexed_matrices(keys, groups):
+    # Equal position/UV streams can come from different matrix palettes.
+    # Do not let a partial or ambiguous family claim an indexed sky draw.
+    complete = [g for g in groups if all(len(palettes[keys[i]]) == 1 for i in g)]
+    admitted = {i for g in complete for i in g}
+    offsets, stream, starts = [], bytearray(), {}
+    for i, key in enumerate(keys):
+        if i not in admitted:
+            offsets.append('~0u')
+            continue
+        indices, = palettes[key]
+        if len(indices) != 3 * key[-1] or any(31 + 3 * k + 2 >= 256 for k in indices):
+            raise ValueError('Invalid indexed sky matrix')
+        if indices not in starts:
+            starts[indices] = len(stream)
+            stream.extend(indices)
+        offsets.append(str(starts[indices]))
+    lines = ['#if defined(_WIN64)', 'inline constexpr unsigned AssetPaletteOffsets[]={']
+    lines += ['    ' + ','.join(offsets[i:i+16]) + ',' for i in range(0, len(offsets), 16)]
+    lines += ['};', 'inline constexpr std::uint8_t AssetMatrixIndices[]={']
+    lines += ['    ' + ','.join(map(str, stream[i:i+48])) + ',' for i in range(0, len(stream), 48)]
+    return lines + ['};', '#endif'], len(complete)
+
+
 try:
     dbc = read('dbfilesclient\\lightskybox.dbc')
     rows, fields, stride, _ = struct.unpack_from('<4I', dbc, 4)
@@ -53,6 +93,7 @@ try:
             n,off=struct.unpack_from('<II',skin,28);subsets=array(skin,off,n,'<10H7f')
             n,off=struct.unpack_from('<II',skin,36);batches=array(skin,off,n,'<2B11H')
             indices=skin_vertex_indices(model,skin);family=[]
+            matrices = skin_matrices(skin)
             for batch in batches:
                 if batch[8]!=2:continue
                 name=names[lookup[batch[9]]]
@@ -65,6 +106,7 @@ try:
                 packed=b''.join(struct.pack('<7f',*v) for v in data)
                 digest=hashlib.sha256(packed).hexdigest()
                 candidates.setdefault(key,{})[digest]=data
+                palettes.setdefault(key, set()).add(matrices[first:first+count])
                 family.append(key)
             if family:families.append((path,skin_id,family))
     good={key:next(iter(values.values())) for key,values in candidates.items() if len(values)==1}
@@ -97,10 +139,11 @@ try:
     lines+=['};','struct AssetFamily {unsigned offset,count;};','inline constexpr unsigned AssetFamilyBatches[]={']
     lines+=['    '+','.join(map(str,g))+',' for g in groups];lines+=['};','inline constexpr AssetFamily AssetFamilies[]={'];cursor=0
     for group in groups:lines.append(f'    {{{cursor},{len(group)}}},');cursor+=len(group)
-    lines+=['};','}']
+    matrix_lines, complete = indexed_matrices(keys, groups)
+    lines += ['};', *matrix_lines, '}']
     target=fp.GENERATED/'aurora_asset_data.h';target.write_text('\n'.join(lines)+'\n', encoding='utf-8', newline='\n')
     manifest={'inputs':provenance,'unique_batch_signatures':len(keys),'families':len(groups),'ambiguous_signatures':len(candidates)-len(good),
-              'header_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'models':[{'path':p,'skin':s,'emitter_batches':len(f)} for p,s,f in families]}
+              'indexed_matrix_families': complete, 'header_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'models':[{'path':p,'skin':s,'emitter_batches':len(f)} for p,s,f in families]}
     (ROOT/'src/sky/aurora-asset-build.json').write_text(json.dumps(manifest,indent=2)+'\n', encoding='utf-8', newline='\n')
     print({k:manifest[k] for k in ['unique_batch_signatures','families','ambiguous_signatures']},'header_bytes',target.stat().st_size)
 finally:

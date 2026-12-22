@@ -2,6 +2,7 @@
 #include <d3d9.h>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <vector>
 #include "stream_device.h"
@@ -9,7 +10,12 @@
 static void ok(HRESULT hr){if(FAILED(hr)){std::fprintf(stderr,"D3D failure %08lx\n",(unsigned long)hr);std::abort();}}
 struct Vertex {float x,y,z,w;DWORD color;};
 int main(int argc,char** argv){
-    assert(argc==3);
+#if defined(_WIN64)
+    assert(argc == 3 || (argc == 4 && std::strcmp(argv[3], "--oversized") == 0));
+    const bool oversized = argc == 4;
+#else
+    assert(argc == 3);
+#endif
     auto window=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,128,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(window);
     auto module=LoadLibraryA(argv[1]);assert(module);
     auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));assert(create);
@@ -21,26 +27,42 @@ int main(int argc,char** argv){
     const char* reason=nullptr;NorthlightStream::StreamDevice::Options options;
     auto* d=NorthlightStream::StreamDevice::make(raw,api,&pp,options,&reason);assert(d);
     IDirect3DVertexBuffer9* vb=nullptr;IDirect3DIndexBuffer9* ib=nullptr;
-#ifdef _WIN64
-    constexpr UINT length=53u<<20,spacing=5u<<20,vertexLockBytes=8192;
     using namespace NorthlightStream;
-    static_assert(kMaxLargeShadow==std::size_t(64)<<20);
-    static_assert(LargeShadowBudgetBytes==std::size_t(5126)<<20);
-    auto& queue=d->streamCore().q;
-    // Exercise admission above 4 GiB with accounting data only.
-    constexpr std::int64_t used=LargeShadowBudgetBytes-length;
-    queue.addLargeBytes(used);
-    assert(queue.largeAdmit(length)&&!queue.largeAdmit(length+1));
-    queue.addLargeBytes(-used);
-    assert(!queue.largeAdmit(kMaxLargeShadow+1));
+    auto& queue = d->streamCore().q;
+    constexpr UINT spacing = 5u << 20;
+#if defined(_WIN64)
+    // 53 MiB fits the current x64 full-buffer allowance. A second pair
+    // exceeds it so the same build must also retain sparse byte ranges.
+    const UINT length = (oversized ? 65u : 53u) << 20;
+    const UINT vertexLockBytes = oversized ? 3 * sizeof(Vertex) : 8192;
 #else
-    constexpr UINT length=40u<<20,spacing=5u<<20,vertexLockBytes=3*sizeof(Vertex);
+    constexpr UINT length = 40u << 20, vertexLockBytes = 3 * sizeof(Vertex);
 #endif
+#if defined(_WIN64) && NORTHLIGHT_EXPECT_SPARSE
+    static_assert(kMaxLargeShadow == std::size_t(64) << 20);
+    static_assert(LargeShadowBudgetBytes == std::size_t(5126) << 20);
+    constexpr std::size_t request = 53u << 20;
+    static_assert(LargeShadowBudgetBytes - request > (std::uint64_t(1) << 32));
+    const bool full = !oversized;
+#else
+    // Revision 43c9f510 predates both sparse retention and the x64 budget
+    // increase. Its x64 limits are the same as the current x86 limits.
+    static_assert(kMaxLargeShadow == std::size_t(24) << 20);
+    static_assert(LargeShadowBudgetBytes == std::size_t(36) << 20);
+    constexpr std::size_t request = kMaxLargeShadow - 1;
+    constexpr bool full = false;
+#endif
+    constexpr std::int64_t used = LargeShadowBudgetBytes - request;
+    assert(queue.largeBytes() == 0 && queue.largeAdmit(kMaxLargeShadow));
+    queue.addLargeBytes(used);
+    assert(queue.largeBytes() == std::size_t(used));
+    assert(queue.largeAdmit(request) && !queue.largeAdmit(request + 1));
+    queue.addLargeBytes(-used);
+    assert(queue.largeAdmit(length) == full && !queue.largeAdmit(kMaxLargeShadow + 1));
     ok(d->CreateVertexBuffer(length,D3DUSAGE_DYNAMIC,0,D3DPOOL_DEFAULT,&vb,nullptr));
     ok(d->CreateIndexBuffer(length,D3DUSAGE_DYNAMIC,D3DFMT_INDEX16,D3DPOOL_DEFAULT,&ib,nullptr));
-#ifdef _WIN64
-    assert(queue.largeBytes()==2*std::size_t(length)&&queue.stats.largeShadowGrants.load()==2);
-#endif
+    const auto fullBytes = full ? 2 * std::size_t(length) : 0;
+    assert(queue.largeBytes() == fullBytes && queue.stats.largeShadowGrants.load() == (full ? 2 : 0));
     for(unsigned region=0;region<8;++region){
         const float x=float(region%4)*32,y=float(region/4)*32;
         Vertex vertices[]={{x,y,.5f,1,0xff334455},{x+30,y,.5f,1,0xff334455},{x,y+30,.5f,1,0xff334455}};
@@ -48,6 +70,7 @@ int main(int argc,char** argv){
         const WORD indices[]={0,1,2};ok(ib->Lock(region*spacing,sizeof indices,&p,0));std::memcpy(p,indices,sizeof indices);ok(ib->Unlock());
     }
     auto& stats=d->streamCore().q.stats;const auto before=stats.syncCalls.load();
+    const auto hits = stats.rangeShadowHits.load();
     for(unsigned round=0;round<64;++round)for(unsigned region=0;region<8;++region){
         // Mutate only colors/indices; positions and all other bytes must survive.
         void* p=nullptr;ok(vb->Lock(region*spacing,vertexLockBytes,&p,D3DLOCK_NOOVERWRITE));
@@ -57,15 +80,20 @@ int main(int argc,char** argv){
         auto* indices=static_cast<WORD*>(p);assert(indices[2]==2);indices[0]=round%2;indices[1]=1-round%2;ok(ib->Unlock());
     }
     const auto syncs=stats.syncCalls.load()-before;
-#ifdef _WIN64
-    assert(queue.largeBytes()==2*std::size_t(length)&&stats.rangeShadowBytes.load()==0);
-    std::printf("LARGE_SHADOW_GPU_PASS length=%u budget=%zu syncs=%llu\n",
-                length,LargeShadowBudgetBytes,(unsigned long long)syncs);
-#endif
+    assert(queue.largeBytes() == fullBytes);
+    const auto rangeHits = stats.rangeShadowHits.load() - hits;
 #if NORTHLIGHT_EXPECT_SPARSE
-    assert(syncs==0);
+    assert(syncs == 0);
+    if (full) {
+        assert(stats.rangeShadowBytes.load() == 0 && rangeHits == 0);
+        std::printf("LARGE_SHADOW_GPU_PASS length=%u budget=%zu syncs=%llu\n",
+                    length, LargeShadowBudgetBytes, (unsigned long long)syncs);
+    } else {
+        assert(stats.rangeShadowBytes.load() > 0 && rangeHits == 1024);
+        std::printf("RANGE_SHADOW_GPU_PASS length=%u hits=1024\n", length);
+    }
 #else
-    assert(syncs==2048);
+    assert(syncs == 2048 && rangeHits == 0);
 #endif
     ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));
     ok(d->SetRenderState(D3DRS_LIGHTING,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));

@@ -8,6 +8,10 @@
 #include <memory>
 #include <new>
 #include "world_context_x64_layout.h"
+#include "x64_image_functions.h"
+#include "x64_client_controls.h"
+#include "x64_scene_matrices.h"
+#include "x64_sky_selection.h"
 
 namespace NorthlightX64World {
 inline bool read(uintptr_t address,void* output,size_t size){
@@ -32,7 +36,16 @@ template<class Proofs> bool verifyCode(uintptr_t base,const Proofs& proofs){
 
 struct WorldImage {uintptr_t base=0;Layout layout{};};
 // Other readers reuse the verified sections. A missing Vulkan type leaves its absolute vtable zero.
-struct VerifiedImage {WorldImage world{};ImageRange text{},data{},readOnly{};uintptr_t vulkanDeviceVtable=0;};
+struct VerifiedImage {
+    WorldImage world{};
+    ImageRange text{},data{},readOnly{};
+    uintptr_t vulkanDeviceVtable=0;
+    ShadowLayout shadow{};
+    FarClipLayout farClip{};
+    ImageRange exceptions{};
+    uintptr_t tlsIndex=0;
+    SkySelectionLayout skySelection{};
+};
 
 template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     const auto object=[&](uintptr_t address,auto& value){return get(address,&value,sizeof value);};
@@ -64,35 +77,45 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
         if(!std::memcmp(section.Name,".rdata\0",8)&&(flags&IMAGE_SCN_MEM_READ)&&!(flags&IMAGE_SCN_MEM_WRITE))readOnly=range;
     }
     if(!text.size||!data.size||!readOnly.size)return {};
+    const auto directory=[&](unsigned index)->ImageRange{
+        if(nt.OptionalHeader.NumberOfRvaAndSizes<=index)return {};
+        const auto dir=nt.OptionalHeader.DataDirectory[index];
+        if(!dir.VirtualAddress||!ImageRange{0,imageSize}.contains(dir.VirtualAddress,dir.Size))return {};
+        return {dir.VirtualAddress,dir.Size};
+    };
     // Inlining can move the flag stores far from the WDT formatter. Use the
     // containing x64 unwind entry to keep the search inside CMap::Load.
+    const ImageFunctions<Reader> function{base,text,readOnly,directory(IMAGE_DIRECTORY_ENTRY_EXCEPTION),get};
     const auto functionBytes=[&](uintptr_t rva)->size_t{
-        if(nt.OptionalHeader.NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_EXCEPTION)return nearbyMapLoadBytes(rva);
-        const auto dir=nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-        if(!dir.Size)return nearbyMapLoadBytes(rva);
-        if(dir.Size%sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY)||!ImageRange{0,imageSize}.contains(dir.VirtualAddress,dir.Size))return 0;
-        size_t first=0,end=dir.Size/sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
-        while(first<end){
-            const auto mid=first+(end-first)/2;
-            IMAGE_RUNTIME_FUNCTION_ENTRY entry{};
-            if(!object(base+dir.VirtualAddress+mid*sizeof(entry),entry))return 0;
-            if(rva<entry.BeginAddress)end=mid;
-            else if(rva>=entry.EndAddress)first=mid+1;
-            else return text.contains(entry.BeginAddress,entry.EndAddress-entry.BeginAddress)?entry.EndAddress-rva:0;
-        }
-        return nearbyMapLoadBytes(rva);
+        if(nt.OptionalHeader.NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_EXCEPTION||
+           !nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION].Size)return nearbyMapLoadBytes(rva);
+        const auto range=function(rva);
+        return range.size?range.rva+range.size-rva:0;
     };
     std::unique_ptr<char[]> code(new(std::nothrow) char[text.size]);
     std::unique_ptr<char[]> ro(new(std::nothrow) char[readOnly.size]);
     Layout layout{};
     if(!code||!ro||!get(base+text.rva,code.get(),text.size)||!get(base+readOnly.rva,ro.get(),readOnly.size)||
        !resolveLayout({code.get(),text.size},text.rva,data,layout,{ro.get(),readOnly.size},readOnly.rva,functionBytes))return {};
-    code.reset();
     std::unique_ptr<char[]> names(new(std::nothrow) char[initializedSize]);
     if(!names||!get(base+data.rva,names.get(),initializedSize))return {};
     resolveTypes({ro.get(),readOnly.size},readOnly.rva,{names.get(),initializedSize},data.rva,base,text,layout);
     if(!layout.worldFrameVtable||!layout.cameraVtable)return {};
-    return {{base,layout},text,data,readOnly,layout.vulkanVtable?base+layout.vulkanVtable:0};
+    VerifiedImage result{{base,layout},text,data,readOnly,layout.vulkanVtable?base+layout.vulkanVtable:0};
+    result.exceptions=function.table;
+    const auto tlsDir=directory(IMAGE_DIRECTORY_ENTRY_TLS);
+    IMAGE_TLS_DIRECTORY64 tls{};
+    if(tlsDir.size>=sizeof tls&&object(base+tlsDir.rva,tls)&&data.contains(tls.AddressOfIndex-base,4))
+        result.tlsIndex=tls.AddressOfIndex-base;
+    const CodeView instructions{{code.get(),text.size},text.rva},constants{{ro.get(),readOnly.size},readOnly.rva};
+    if(layout.d3dVtable||layout.d3dExVtable){
+        resolveRenderMatrices(instructions,data,function,result.world.layout);
+        result.skySelection=resolveSkySelection(instructions,constants,layout.sky,function);
+        const auto parsers=Controls::cvarParsers(instructions);
+        result.shadow=Controls::shadows(instructions,constants,data,layout.gxDevice,parsers,function);
+        result.farClip=Controls::farClip(instructions,constants,data,parsers,function);
+    }
+    return result;
 }
 inline const VerifiedImage& verifiedImage(){
     static const auto verified=inspectImage(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)),

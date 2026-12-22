@@ -72,12 +72,16 @@ int main(int argc,char** argv){
         // Current lights never enter directional history: a moving source and
         // an immediately retired flash must not leave either color behind.
         const auto moved=render(3,false,3.f),retiredBlue=render(1,false),retiredOrange=render(2,false),retiredBoth=render(0,false),returned=render(3,false);
+        // The current compositor removes up to 45% of the linear diffuse term.
+        // The archived counterexample removed it directly from the encoded surface.
+        const float linearHalf=std::pow((.5f+.055f)/1.055f,2.4f);
+        const float shadowed=legacy?.275f:1.055f*std::pow(.55f*linearHalf,1.f/2.4f)-.055f;
         // Central receivers face both sources; compare final production composite RGB.
         for(unsigned y=6;y<10;++y)for(unsigned x=6;x<10;++x){const unsigned at=(y*N+x)*4;
             if(legacy&&shadow){assert(orange[at]==dark[at]&&blue[at+2]==dark[at+2]&&both[at]==dark[at]&&both[at+2]==dark[at+2]);++hiddenReceivers;}
             else{assert(orange[at]>dark[at]+.002f&&blue[at+2]>dark[at+2]+.002f);assert(both[at]>blue[at]+.002f&&both[at+2]>orange[at+2]+.002f);}
             bool changed=false;
-            for(unsigned k=0;k<3;++k){assert(std::isfinite(both[at+k]));const float order=std::fabs(both[at+k]-reverse[at+k]),sum=std::fabs(both[at+k]-(orange[at+k]+blue[at+k]-dark[at+k]));maxOrder=std::max(maxOrder,order);maxSum=std::max(maxSum,sum);assert(order<=.001f&&sum<=.002f);assert(std::fabs(dark[at+k]-(shadow?.275f:.5f))<.002f);
+            for(unsigned k=0;k<3;++k){assert(std::isfinite(both[at+k]));const float order=std::fabs(both[at+k]-reverse[at+k]),sum=std::fabs(both[at+k]-(orange[at+k]+blue[at+k]-dark[at+k]));maxOrder=std::max(maxOrder,order);maxSum=std::max(maxSum,sum);assert(order<=.001f&&sum<=.002f);assert(std::fabs(dark[at+k]-(shadow?shadowed:.5f))<.002f);
                 const float trail=std::max({std::fabs(retiredBlue[at+k]-orange[at+k]),std::fabs(retiredOrange[at+k]-blue[at+k]),std::fabs(retiredBoth[at+k]-dark[at+k]),std::fabs(returned[at+k]-both[at+k])});maxTrail=std::max(maxTrail,trail);assert(trail==0);changed|=std::fabs(moved[at+k]-both[at+k])>.0002f;
             }movingReceivers+=changed;++receivers;}
         ++cases;

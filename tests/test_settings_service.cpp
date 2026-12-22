@@ -213,6 +213,27 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         const auto assets=std::filesystem::path(argv[2]);
+        // Remove the shipped overrides first so a no-op reset cannot pass.
+        auto shipped=factoryDocuments();
+        shipped[2]=Document(readImage(assets/FileNames[2]).raw);
+        const auto values=shipped[2].values();
+        const auto controls=schema(shipped,shipped,configOf(shipped,"",true),"");
+        std::string removals,resets;
+        for(const auto& f:controls)if(f.file==2&&explicitValue(values,f.section,f.key)!="~"){
+            assert(f.saved==f.factory);
+            removals+=f.id()+"\t~\n";
+            resets+=f.id()+"\t@factory\n";
+        }
+        assert(!resets.empty());
+        const auto cleared=applyChanges(shipped,controls,removals);
+        const auto pending=schema(cleared,shipped,configOf(shipped,"",true),"");
+        const auto restored=applyChanges(cleared,pending,resets);
+        const auto clearedValues=cleared[2].values();
+        const auto resetValues=restored[2].values();
+        for(const auto& f:controls)if(f.file==2&&explicitValue(values,f.section,f.key)!="~"){
+            assert(explicitValue(clearedValues,f.section,f.key)=="~");
+            assert(explicitValue(resetValues,f.section,f.key)==explicitValue(values,f.section,f.key));
+        }
         const auto docs=factoryDocuments();
         const auto original=configOf(docs,"");
         const auto fields=schema(docs,docs,original,"","native","",false,true,assets);

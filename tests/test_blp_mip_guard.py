@@ -14,6 +14,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
+# The optional client and its decoder oracle are always x86. An x64
+# rendering backend must not change the ABI of the original fixture.
+X86_TARGET = 'x86-windows-gnu'
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--client', type=Path, help='read-only local x86 12340 executable; never launched')
 parser.add_argument('--samples', type=Path, help='directory of local BLP samples')
@@ -40,7 +44,7 @@ report = {'client': str(args.client) if args.client else None, 'samples': len(sa
 env = os.environ.copy()
 if args.client:
     oracle = out / 'blp-guard-oracle.dll'
-    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
+    subprocess.run([str(fp.zig()), 'c++', '-target', X86_TARGET, '-std=c++17', '-O2',
                     '-shared', '-Wall', '-Wextra', '-Werror', *fp.include_flags(),
                     str(fp.TESTS / 'blp_mip_guard_module.cpp'), '-o', str(oracle)], env=fp.zig_env(), check=True)
     env['NORTHLIGHT_BLP_ORACLE_MODULE'] = str(oracle.resolve())
@@ -64,13 +68,24 @@ if args.dll:
 
 
 for mode in ['-O0', '-O2']:
+    if fp.test_arch() == 'x64':
+        check = out / ('blp-mip-guard-x64' + mode + '.exe')
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', mode,
+                        '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *fp.test_include_flags(),
+                        str(fp.TESTS / 'blp_mip_guard.cpp'), '-o', str(check)], env=fp.zig_env(), check=True)
+        assert fp.pe_arch(check) == 'x64'
+        result = subprocess.run([str(check)], capture_output=True, text=True, timeout=60, check=True)
+        assert result.stdout.strip() == 'BLP_GUARD_X64_PASS requires-x86'
+        report.setdefault('x64_rejections', []).append(mode)
+        print(mode, result.stdout.strip())
     exe = out / ('blp-mip-guard' + mode + '.exe')
-    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', mode,
+    subprocess.run([str(fp.zig()), 'c++', '-target', X86_TARGET, '-std=c++17', mode,
                     '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *fp.test_include_flags(),
                     str(fp.TESTS / 'blp_mip_guard.cpp'), '-Wl,--image-base,0x400000,--stack,1048576',
                     '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     # Our stand reserves scratch space at the audited VAs in its own PE image.
     # Disable ASLR on this freshly compiled test EXE only; Wow.exe stays read-only.
+    assert fp.pe_arch(exe) == 'x86'
     test_image = bytearray(exe.read_bytes())
     optional = struct.unpack_from('<I', test_image, 0x3c)[0] + 24
     flags = struct.unpack_from('<H', test_image, optional + 70)[0]
@@ -85,6 +100,7 @@ for mode in ['-O0', '-O2']:
     if result.stderr:
         print(result.stderr, file=sys.stderr)
     result.check_returncode()
+    assert 'BLP_GUARD_PASS gameLaunched=0 filesWritten=0' in result.stdout
     if args.dll:
         assert result.stdout.count('gpuReadbackExact=1') == 3
     if args.client:

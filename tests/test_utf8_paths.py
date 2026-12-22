@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-utf8-', dir=scratch) as fold
     with Archive(archive) as mpq:
         assert mpq.read('test.txt') == source.read_bytes()
     exe = root / 'test.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                     *fp.test_include_flags(), str(fp.TESTS / 'test_utf8_paths.cpp'), str(fp.src('world_gi.cpp')),
                     '-o', str(exe)], env=fp.zig_env(), check=True)
     subprocess.run([str(exe), str(root)], check=True)

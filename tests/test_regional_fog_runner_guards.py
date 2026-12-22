@@ -46,7 +46,7 @@ class Guards(unittest.TestCase):
             root = Path(tmp)
             (root / 'src').mkdir()
             names = ('northlight_paths.py', 'scripts/build_environment.py',
-                     'scripts/shaders/shader_compiler.py', 'scripts/shaders/compile_shaders.cpp',
+                     'scripts/shaders/shader_sources.py', 'scripts/shaders/shader_compiler.py', 'scripts/shaders/compile_shaders.cpp',
                      'tests/regional_fog_cache_gpu.cpp', 'tests/build_regional_fog_fixture.cpp',
                      'tests/removal_distance_gpu.cpp', 'tests/validate_regional_fog_cache_gpu.py')
             for name in names:

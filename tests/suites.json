@@ -3,6 +3,7 @@
     "description": "Repository structure, harness failure controls, capture wiring and generated shader consistency. No compiler, GPU or client.",
     "tests": [
       "test_project_harness.py",
+      "test_vk_validation.py",
       "test_scene_profile_analysis.py",
       "test_affected_tests.py",
       "test_build_source_identity.py",
@@ -61,6 +62,7 @@
       "test_canonical_gpu_scene.py",
       "test_tracked_uploads.py",
       "test_client_snapshot_read.py",
+      "test_x64_client_signatures.py",
       "test_stream_cache_placement.py",
       "test_rain_ring_order.py",
       "test_water_scene_copy.py",

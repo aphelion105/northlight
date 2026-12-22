@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-equipment-') as tmp:
         exe = Path(tmp)/('test.exe' if sys.platform == 'win32' else 'test')
         for source in ('test_equipment_lights.cpp', 'equipment_capture_mirror.cpp'):
             if source=='equipment_capture_mirror.cpp' and sys.platform!='win32':continue
-            target=['-target','x86-windows-gnu'] if sys.platform=='win32' else []
+            target=['-target',fp.zig_target()] if sys.platform=='win32' else []
             if source=='equipment_capture_mirror.cpp':target+=['-Wno-microsoft-exception-spec']
             subprocess.run([str(fp.zig()), 'c++', *target, '-std=c++17', *flags, '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
                             *fp.test_include_flags(), '-I'+tmp, str(fp.TESTS/source), '-o', str(exe)],
@@ -27,7 +27,9 @@ with tempfile.TemporaryDirectory(prefix='northlight-equipment-') as tmp:
 
 renderer = source_text(fp.src('renderer.cpp'))
 world = source_text(fp.src('world_renderer.h'))
-assert 'world->registerNativePointShader(*out,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.data():nullptr,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.size():0,m2ShaderFamily(h)==3)' in renderer
+assert 'const bool terrainLights=extraTerrain||contains(kTerrainVS,h);' in renderer
+assert 'const bool receiver=m2ShaderFamily(h)==3||world->recognizesWmo(*out)||terrainLights;' in renderer
+assert 'world->registerNativePointShader(*out,receiver?words.data():nullptr,receiver?words.size():0,m2ShaderFamily(h)==3,extraTerrain);' in renderer
 assert 'if(world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);' in renderer
 capture = world[world.index('    void captureEquipmentLights('):world.index('    unsigned spellLayerSetting()')]
 assert capture.index('equipmentCapture.take(actor,') < capture.index('GetVertexShaderConstantF(17,readBank,11)')

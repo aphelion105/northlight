@@ -29,7 +29,8 @@ using namespace NorthlightStream;
 
 // Refuse a specific allocation on the game thread without disturbing the fake replay device.
 static thread_local std::size_t refuseAllocationBytes=0;
-#if !__has_feature(thread_sanitizer) // The threads-only build uses TSan's allocator interposers.
+// The atlas harness has its own fault injector and TSan supplies allocator interposers.
+#if !__has_feature(thread_sanitizer) && !defined(NORTHLIGHT_STREAM_TEST_EXTERNAL_ALLOCATOR)
 void* operator new(std::size_t bytes){
     if(refuseAllocationBytes&&bytes==refuseAllocationBytes)throw std::bad_alloc();
     if(void* p=std::malloc(bytes?bytes:1))return p;
@@ -660,7 +661,8 @@ static void modelGroupPlan(){
     CHECK(!g.make(0,0,0,3)&&!g.make(0,5,0,3)&&!g.make(0,6,65535,2));
     CHECK(g.make(13,6,65534,2));
     NorthlightGx12340::Range out;
-    CHECK(!g.range([](auto){return 0u;},out));
+    volatile unsigned zeroStride=0;
+    CHECK(!g.range([&](auto){return zeroStride;},out));
     CHECK(g.range([](auto x){return x==0xc5df88?100u:x==100+0x28bc?200u:x==224?10u:1u;},out));
     CHECK(out.base==0&&out.start==18&&out.triangles==2&&out.minimum==65534&&out.vertices==2);
     for(unsigned i=0;i<128;++i)CHECK(candidate(i)==(i%64>=16&&i%64<48));

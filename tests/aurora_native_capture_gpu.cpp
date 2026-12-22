@@ -5,6 +5,50 @@
 #include "aurora_renderer.h"
 #include <chrono>
 
+// Scalar reference for the two captured Diffuse_T1_T2 layouts. It uses the
+// original upload order and declaration, independent of the generated tables
+// and of the shader interpreter used by the source worker.
+static unsigned verifyVertices(const NorthlightAuroraNative::Packet& packet, const std::string& path,
+                               const unsigned* args, bool indexed) {
+    const auto vb = read(path + "-vb-0.bin"), ib = read(path + "-ib.bin");
+    assert(vb.size() == 48 * args[3] && ib.size() == 6 * args[0]);
+    assert(packet.triangles.size() == args[0]);
+    const auto* c = packet.constants.data();
+    unsigned moved = 0;
+    for (unsigned i = 0; i < args[0] * 3; ++i) {
+        std::uint16_t index;
+        std::memcpy(&index, ib.data() + 2*i, 2);
+        assert(index >= args[2] && index - args[2] < args[3]);
+        const auto* data = vb.data() + 48 * (index - args[2]);
+        float pos[3], uv[2][2];
+        std::memcpy(pos, data, sizeof(pos));
+        std::memcpy(uv, data + 32, sizeof(uv));
+        const auto& vertex = packet.triangles[i/3].vertices[i%3];
+        const unsigned bone = indexed ? data[16] : 0;
+        assert(31 + 3*bone + 2 < 256);
+        moved += bone != 0;
+        float world[3]{};
+        for (unsigned k = 0; k < 3; ++k) {
+            const auto* row = c + 4*(31 + 3*bone + k);
+            const float view = pos[0]*row[0] + pos[1]*row[1] + pos[2]*row[2] + row[3];
+            for (unsigned j = 0; j < 3; ++j) world[j] += view*packet.inverse[4*k+j];
+        }
+        assert(std::fabs(vertex.position.x - world[0]) < .0001f);
+        assert(std::fabs(vertex.position.y - world[1]) < .0001f);
+        assert(std::fabs(vertex.position.z - world[2]) < .0001f);
+        for (unsigned t = 0; t < 2; ++t) for (unsigned j = 0; j < 2; ++j) {
+            const auto* row = c + 4*(6 + 2*t + j);
+            const float coord = row[0]*uv[t][0] + row[1]*uv[t][1] + row[3];
+            assert(std::fabs(vertex.uv[t][j] - coord) < .00001f);
+        }
+        for (unsigned j = 0; j < 4; ++j) {
+            const float color = std::clamp(c[4*28+j] + c[4*29+j], 0.f, 1.f);
+            assert(std::fabs(vertex.color[j] - color) < .00001f);
+        }
+    }
+    return moved;
+}
+
 // Replay curated native triangles with the captured material/animation state.
 // The 32x16 captured mip is deliberately retained: this validates transfer and
 // spatial placement, rather than claiming a full-resolution in-client image.
@@ -24,7 +68,12 @@ static void materialScene(DeviceMeter& d,const std::vector<NorthlightAuroraNativ
         ok(d.SetRenderState(D3DRS_CULLMODE,D3DCULL_CW));ok(d.SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d.SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));ok(d.SetRenderState(D3DRS_ALPHAREF,1));ok(d.SetRenderState(D3DRS_COLORWRITEENABLE,7));
         for(unsigned t=0;t<2;++t){ok(d.SetTexture(t,textures[t]));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSU,t?D3DTADDRESS_MIRROR:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSV,t?D3DTADDRESS_MIRROR:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d.SetSamplerState(t,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));}
         for(const auto& packet:packets){const auto& batch=AssetBatches[packet.assetBatch];std::vector<std::array<float,12>> vertices(batch.primitives*3);
-            for(unsigned i=0;i<vertices.size();++i){const auto& v=AssetVertices[AssetIndices[batch.offset+i]];auto& out=vertices[i];std::copy(v.position,v.position+3,out.begin());std::copy(v.uv[0],v.uv[0]+2,out.begin()+8);std::copy(v.uv[1],v.uv[1]+2,out.begin()+10);}
+            for(unsigned i=0;i<vertices.size();++i){const auto& v=AssetVertices[AssetIndices[batch.offset+i]];auto& out=vertices[i];std::copy(v.position,v.position+3,out.begin());
+#if defined(_WIN64)
+                if (packet.indexedMatrix)
+                    reinterpret_cast<unsigned char*>(out.data())[16] = AssetMatrixIndices[AssetPaletteOffsets[packet.assetBatch]+i];
+#endif
+                std::copy(v.uv[0],v.uv[0]+2,out.begin()+8);std::copy(v.uv[1],v.uv[1]+2,out.begin()+10);}
             ok(d.SetVertexShaderConstantF(0,packet.constants.data(),256));HRESULT result=E_FAIL;
             assert(renderer.draw(&d,true,{},[&]{return d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,batch.primitives,vertices.data(),48);},result,ev));ok(result);
         }
@@ -84,9 +133,29 @@ int main(int argc,char** argv){
     ok(d.CreateVertexShader(reinterpret_cast<const DWORD*>(v.data()),&vs));ok(d.CreatePixelShader(reinterpret_cast<const DWORD*>(p.data()),&ps));ok(d.CreateVertexDeclaration(reinterpret_cast<const D3DVERTEXELEMENT9*>(decl.data()),&declaration));ok(d.CreateVertexBuffer(256*1024,0,0,D3DPOOL_MANAGED,&vb,nullptr));
     ok(d.SetVertexShader(vs));ok(d.SetPixelShader(ps));ok(d.SetVertexDeclaration(declaration));ok(d.SetStreamSource(0,vb,0,48));
     NorthlightParticleTextures::enabled=true;IDirect3DTexture9* textures[2]{};
-    for(unsigned t=0;t<2;++t){auto bytes=read(folder+"/aurora-0-texture-"+std::to_string(t)+".bin");for(unsigned i=0;i<bytes.size();i+=4)std::swap(bytes[i],bytes[i+2]);textures[t]=texture(&d,{32,16,D3DFMT_A8R8G8B8,4,bytes});ok(d.SetTexture(t,textures[t]));
-        auto upload=read(folder+"/texture-upload-"+std::to_string(t)+".bin");NorthlightParticleTextures::cache().upload(textures[t],textures[t],32,16,5,D3DFMT_DXT5,upload.data(),upload.size(),128,true,true,1);
-        ok(d.SetSamplerState(t,D3DSAMP_ADDRESSU,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSV,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_MINFILTER,D3DTEXF_ANISOTROPIC));ok(d.SetSamplerState(t,D3DSAMP_MAGFILTER,D3DTEXF_ANISOTROPIC));ok(d.SetSamplerState(t,D3DSAMP_SRGBTEXTURE,FALSE));
+    const auto rigid = read(folder + "/program-8.bin"), palette = read(folder + "/program-18.bin");
+    const bool indexed = v == palette;
+    const auto filter = read(folder + "/mag-filter.bin");
+    assert(filter.size() == 1);
+    const DWORD mag = filter[0];
+    assert(mag == D3DTEXF_ANISOTROPIC || (indexed && mag == D3DTEXF_LINEAR));
+    assert(indexed || v == rigid);
+    const auto& otherProgram = indexed ? rigid : palette;
+    IDirect3DVertexShader9* alternate = nullptr;
+    ok(d.CreateVertexShader(reinterpret_cast<const DWORD*>(otherProgram.data()), &alternate));
+    assert(args.size() == 7 * 4 * sizeof(unsigned));
+    unsigned moved = 0, verticesChecked = 0;
+    for(unsigned t=0;t<2;++t){
+        auto upload=read(folder+"/texture-upload-"+std::to_string(t)+".bin");
+        std::vector<std::uint8_t> bytes;
+        assert(NorthlightActorTexture::decode(upload.data(),upload.size(),32,16,128,NorthlightActorTexture::Format::BC3,bytes));
+        std::uint64_t hash = 14695981039346656037ull;
+        for(auto byte:bytes)hash=(hash^byte)*1099511628211ull;
+        assert(bytes.size()==2048 && hash==(t ? 0x76c71a0890c3e283ull : 0x56f60a7a342f99a8ull));
+        for(unsigned i=0;i<bytes.size();i+=4)std::swap(bytes[i],bytes[i+2]);
+        textures[t]=texture(&d,{32,16,D3DFMT_A8R8G8B8,4,bytes});ok(d.SetTexture(t,textures[t]));
+        NorthlightParticleTextures::cache().upload(textures[t],textures[t],32,16,5,D3DFMT_DXT5,upload.data(),upload.size(),128,true,true,1);
+        ok(d.SetSamplerState(t,D3DSAMP_ADDRESSU,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSV,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_MINFILTER,D3DTEXF_ANISOTROPIC));ok(d.SetSamplerState(t,D3DSAMP_MAGFILTER,mag));ok(d.SetSamplerState(t,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR));ok(d.SetSamplerState(t,D3DSAMP_SRGBTEXTURE,FALSE));
     }
     ok(d.SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d.SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d.SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));ok(d.SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD));ok(d.SetRenderState(D3DRS_CULLMODE,D3DCULL_CW));ok(d.SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d.SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));ok(d.SetRenderState(D3DRS_ALPHAREF,1));
     Registry registry;registry.begin(1,17,true);unsigned admitted=0;std::vector<Packet> packets;double readMs=0;
@@ -98,11 +167,97 @@ int main(int argc,char** argv){
         const auto start=std::chrono::steady_clock::now();const bool accepted=Reader::read(&d,draw,inverse,packet);readMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         if(!accepted){std::fprintf(stderr,"AURORA_READER_REJECT draw=%u\n",n);return 2;}++admitted;
         Packet wrong;auto unknown=draw;++unknown.first;assert(!Reader::read(&d,unknown,inverse,wrong));
+        if (n == 0) {
+            const DWORD invalid[][2] = {
+                {D3DTEXF_POINT, D3DTEXF_LINEAR}, {D3DTEXF_LINEAR, D3DTEXF_POINT},
+                {D3DTEXF_POINT, D3DTEXF_ANISOTROPIC}, {D3DTEXF_ANISOTROPIC, D3DTEXF_POINT},
+                {D3DTEXF_LINEAR, D3DTEXF_ANISOTROPIC},
+            };
+            unsigned rejected = 0;
+            for (unsigned slot = 0; slot < 2; ++slot) {
+                for (const auto& pair : invalid) {
+                    ok(d.SetSamplerState(slot, D3DSAMP_MINFILTER, pair[0]));
+                    ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, pair[1]));
+                    assert(!Reader::read(&d,draw,inverse,wrong));
+                    assert(!Reader::read(&d,draw,inverse,wrong,false));
+                    ++rejected;
+                }
+                ok(d.SetSamplerState(slot, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC));
+                ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, mag));
+                assert(packet.material.textures[slot].linear);
+            }
+            assert(rejected == 10);
+            std::printf("AURORA_FILTER_PASS mag=%u mismatchesRejected=%u slots=2\n",
+                        static_cast<unsigned>(mag), rejected);
+            // One different DEF literal is still valid D3D9 bytecode. Neither
+            // variant may be reused for an unrecognised shader or texture pair.
+            auto badVS = v, badPS = p;
+            const float other = .125f;
+            std::memcpy(badVS.data()+12, &other, sizeof(other));
+            std::memcpy(badPS.data()+12, &other, sizeof(other));
+            IDirect3DVertexShader9* wrongVS = nullptr;
+            IDirect3DPixelShader9* wrongPS = nullptr;
+            ok(d.CreateVertexShader(reinterpret_cast<const DWORD*>(badVS.data()), &wrongVS));
+            ok(d.CreatePixelShader(reinterpret_cast<const DWORD*>(badPS.data()), &wrongPS));
+            ok(d.SetVertexShader(wrongVS));
+            assert(!Reader::read(&d,draw,inverse,wrong));
+            ok(d.SetVertexShader(vs));
+            ok(d.SetPixelShader(wrongPS));
+            assert(!Reader::read(&d,draw,inverse,wrong));
+            ok(d.SetPixelShader(ps));
+            wrongVS->Release();
+            wrongPS->Release();
+            ok(d.SetTexture(1,textures[0]));
+            assert(!Reader::read(&d,draw,inverse,wrong));
+            ok(d.SetTexture(1,textures[1]));
+        }
+        // Alternate bytecode on the same device before the worker expands the
+        // earlier packet. A singleton shader cache will now fail this check.
+        const auto path = folder + "/aurora-" + std::to_string(n);
+        // The HAL exception is specific to the captured indexed layout.
+        // The rigid control must still reject mixed filters on both targets.
+        ok(d.SetVertexShader(indexed ? alternate : vs));
+        for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR));
+        assert(!Reader::read(&d,draw,inverse,wrong));
+        for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, D3DTEXF_ANISOTROPIC));
+        ok(d.SetVertexShader(alternate));
+        Packet second;
+#if defined(_WIN64)
+        assert(Reader::read(&d,draw,inverse,second));
+        assert(second.indexedMatrix != packet.indexedMatrix && packet.indexedMatrix == indexed);
+        assert(Reader::expand(second));
+        moved += verifyVertices(second, path, a, !indexed);
+        if (!n) {
+            auto unsupported = indexed ? packet : second;
+            unsigned rejected = 0;
+            for (unsigned i = 0; i < std::size(AssetPaletteOffsets); ++i) {
+                if (AssetPaletteOffsets[i] != ~0u) continue;
+                unsupported.assetBatch = i;
+                assert(!Reader::expand(unsupported));
+                ++rejected;
+            }
+            assert(rejected != 0);
+        }
+#else
+        assert(!indexed && !Reader::read(&d,draw,inverse,second));
+#endif
+        ok(d.SetVertexShader(vs));
+        for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, mag));
+        Packet identity;
+        assert(Reader::read(&d,draw,inverse,identity,false));
+        assert(identity.assetBatch == packet.assetBatch && identity.drawGroup == packet.drawGroup);
         assert(Reader::expand(packet));
+        moved += verifyVertices(packet, path, a, indexed);
+        verticesChecked += 3*a[0];
         for(const auto& triangle:packet.triangles)for(const auto& vertex:triangle.vertices){assert(std::isfinite(vertex.position.x));}
         Packet rotated=packet;
         constexpr float cs=.764842187f,sn=.644217687f;
-        for(unsigned j=0;j<4;++j){rotated.constants[31*4+j]=cs*packet.constants[31*4+j]-sn*packet.constants[32*4+j];rotated.constants[32*4+j]=sn*packet.constants[31*4+j]+cs*packet.constants[32*4+j];}
+        // Rotate every view-space matrix. Relative reads can use c34..255.
+        for(unsigned row=31;row+2<256;row+=3)for(unsigned j=0;j<4;++j){
+            const auto idx=4*row+j;
+            rotated.constants[idx]=cs*packet.constants[idx]-sn*packet.constants[idx+4];
+            rotated.constants[idx+4]=sn*packet.constants[idx]+cs*packet.constants[idx+4];
+        }
         for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)rotated.inverse[i*4+j]=rotated.constants[(31+i)*4+j];
         assert(Reader::expand(rotated));
         for(unsigned i=0;i<packet.triangles.size();++i)for(unsigned j=0;j<3;++j){const auto a=packet.triangles[i].vertices[j].position,b=rotated.triangles[i].vertices[j].position;assert(std::fabs(a.x-b.x)<.0001f&&std::fabs(a.y-b.y)<.0001f&&std::fabs(a.z-b.z)<.0001f);}
@@ -111,6 +266,15 @@ int main(int argc,char** argv){
 
         packet.drawGroup=n<3?1:2;packets.push_back(packet);registry.observe(packet.drawGroup,std::move(packet));
     }
+    alternate->Release();
+    assert(verticesChecked == 6888);
+#if defined(_WIN64)
+    assert(moved == 2220);
+#else
+    assert(moved == 0);
+#endif
+    std::printf("AURORA_GEOMETRY_PASS vertices=%u nonzeroIndices=%u shadersRejected=2 swappedTextureRejected=1\n",
+                verticesChecked, moved);
     const NorthlightAurora::Style green{true,4,0,1},purple{true,4,1,2};assert(!registry.source(green));registry.end();
     std::shared_ptr<const NorthlightAuroraSource::Snapshot> source;
     for(unsigned tick=0;tick<5000;++tick){registry.begin(2+tick,17,false);source=registry.source(green);if(source){bool owns=true;for(const auto& packet:packets)owns&=registry.owns(packet.assetBatch,packet.drawGroup);if(owns)break;}Sleep(1);}

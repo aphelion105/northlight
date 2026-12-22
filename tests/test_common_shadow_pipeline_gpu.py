@@ -29,8 +29,8 @@ def overlay(sources):
         assert count==1,('Production hook changed',old,count)
         name=next(name for name,source in sources.items() if old in source)
         sources[name]=sources[name].replace(old,new)
-    replace('#pragma once\n#include "capture_work_audit.h"',
-            '#pragma once\n#include <cassert>\n#include "common_experiment_compiled.h"\n#include "capture_work_audit.h"')
+    replace('#include "capture_work_audit.h"',
+            '#include <cassert>\n#include "common_experiment_compiled.h"\n#include "capture_work_audit.h"')
     replace('#include "world_soft_shadows.inl"','#include "world_soft_shadows.inl"\n#include "common_shadow_renderer.inl"')
     replace('        if(!renderDirectional(sourceActive,directionalShadows,directionalReplayBounds,',
             '        commonExperiment.stamp(0);\n        if(!renderDirectional(sourceActive,directionalShadows,directionalReplayBounds,')

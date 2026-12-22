@@ -761,6 +761,7 @@ test_world_temporal_merge_gpu.py
 test_world_unshadowed_lighting_gpu.py
 test_world_update_profile.py
 test_world_upload_pixels.py
+test_x64_client_signatures.py
 test_zone_tuner.py
 test_zone_tuning.py
 test_zone_tuning_wiring.py

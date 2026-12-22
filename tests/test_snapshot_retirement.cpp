@@ -51,7 +51,7 @@ struct SnapshotTestAccess {
     static bool store(Frame& frame,IDirect3DVertexDeclaration9* declaration){
         Mesh mesh;mesh.streams[0].bytes.assign(48,17);mesh.streams[0].stride=16;mesh.vertexCount=3;mesh.primitiveCount=1;
         Frame::CacheKey key;key.vb[0]=123;key.declaration=declaration;uint64_t spans[4]={};std::shared_ptr<const Mesh> shared;
-        const bool accepted=frame.store(key,std::move(mesh),0,0,0,spans,spans,spans,&shared);
+        const bool accepted=frame.store(key,std::move(mesh),0,0,0,spans,spans,spans,&shared,nullptr,nullptr);
         assert(accepted?bool(shared):mesh.streams[0].bytes.size()==48);return accepted;
     }
     static void remember(Frame& frame){

@@ -152,6 +152,11 @@ def crowd_packets():
     names = [f'CROWD_NAME guid={guid}' for guid in roster]
     world = 'WORLD probe atlas ready map=Northrend frame=130 tick=10 staticMesh=0'
     lamps = [world, 'LOCAL_SOURCE frame=220 nativePublished=32 particleAccepted=9 particlePublished=8']
+    for logged in ('Stratholme Raid', '"Stratholme Raid"'):
+        instance = [world.replace('Northrend', logged), lamps[1]]
+        for name, match in (('Stratholme Raid', True), ('Stratholme', False)):
+            assert runner.scan(instance, world=name)['world_seen'] == match
+            assert runner.observe_crowd(instance, [spawn, *names], roster, spawn, name)['ready'] == match
     crowd = runner.observe_crowd(lamps, [spawn, *names, names[0]], roster, spawn)
     assert crowd['ready'] and crowd['client_name_requests'] == 128
     assert crowd['peak_lights'] == {'native_published': 32, 'particle_accepted': 9, 'particle_published': 8}

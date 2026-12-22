@@ -61,8 +61,10 @@ def summary(text):
 
 def from_knob(env, environ=None):
     """GPU test hook: with $VKLAYER_GPU_VALIDATION set, validate this child run and log into that folder."""
-    folder = (os.environ if environ is None else environ).get(KNOB)
+    environ = os.environ if environ is None else environ
+    folder = environ.get(KNOB)
     if folder:
+        bin_dir = sdk_bin(environ)
         Path(folder).mkdir(parents=True, exist_ok=True)
-        enable(env, Path(folder) / f'run-{os.getpid()}-{next(_runs)}.log')
+        enable(env, Path(folder) / f'run-{os.getpid()}-{next(_runs)}.log', bin_dir)
     return env

@@ -1,49 +1,15 @@
 #pragma once
 #include "tideglass_x64_inputs.h"
-#include "tideglass_x64_layout.h"
-#include "world_context_x64_image.h"
+#include "tideglass_x64_image.h"
 #include <algorithm>
 #include <intrin.h>
 
 namespace NorthlightTideglassX64 {
 using NorthlightX64World::read;
 
-// The ship type part's position (slot 22) and speed (slot 25) getters read the fields readShips uses.
-inline bool shipGetters(uintptr_t base,uintptr_t vtable){
-    uintptr_t position=0,speed=0;
-    unsigned char positionCode[19]={},speedCode[6]={};
-    static constexpr unsigned char positionGetter[19]={0x8b,0x41,0x40,0xf2,0x0f,0x10,0x41,0x38,0xf2,0x0f,0x11,0x02,0x89,0x42,0x08,0x48,0x8b,0xc2,0xc3};
-    static constexpr unsigned char speedGetter[6]={0xf3,0x0f,0x10,0x41,0x44,0xc3};
-    return read(base+vtable+22*sizeof(uintptr_t),position)&&read(base+vtable+25*sizeof(uintptr_t),speed)&&
-        read(position,positionCode)&&read(speed,speedCode)&&
-        !std::memcmp(positionCode,positionGetter,sizeof positionCode)&&!std::memcmp(speedCode,speedGetter,sizeof speedCode);
-}
-
 inline const WaterLayout& waterLayout(){
-    static const WaterLayout resolved=[]{
-        const auto& image=NorthlightX64World::verifiedImage();
-        const auto base=image.world.base;
-        if(!base)return WaterLayout{};
-        std::unique_ptr<char[]> code(new(std::nothrow) char[image.text.size]);
-        if(!code||!read(base+image.text.rva,code.get(),image.text.size))return WaterLayout{};
-        auto layout=resolveWaterLayout({code.get(),image.text.size},image.text.rva,image.data,image.readOnly);
-        layout.ships=layout.ships&&shipGetters(base,layout.shipVtable);
-        layout.poses=layout.poses&&layout.ships;
-        // GO type 11 transports share the ship getters and their Move writes the same pose.
-        uintptr_t move=0;
-        const CodeView view{{code.get(),image.text.size},image.text.rva};
-        layout.transports=layout.poses&&layout.transportVtable&&shipGetters(base,layout.transportVtable)&&
-            read(base+layout.transportVtable+35*sizeof(uintptr_t),move)&&move>base&&
-            view.matches(move-base+Signature::transportPoseOffset,Signature::transportPose);
-        // The object manager's TLS index must be the one the image's TLS directory names.
-        IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};IMAGE_TLS_DIRECTORY64 tls{};
-        layout.objects=layout.objects&&read(base,dos)&&read(base+dos.e_lfanew,nt)&&
-            nt.OptionalHeader.NumberOfRvaAndSizes>IMAGE_DIRECTORY_ENTRY_TLS&&
-            nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress&&
-            read(base+nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress,tls)&&
-            tls.AddressOfIndex==base+layout.tlsIndex;
-        return layout;
-    }();
+    static const auto resolved=inspectWaterLayout(NorthlightX64World::verifiedImage(),
+        static_cast<bool(*)(uintptr_t,void*,size_t)>(read));
     return resolved;
 }
 
@@ -61,10 +27,12 @@ struct Rows {
 
 inline Rows liquidTypes(uintptr_t base,const WaterLayout& layout){
     Rows result;
-    struct {unsigned max,min;std::byte gap[32];uintptr_t rows;} table{};
-    if(!read(base+layout.liquidTypes,table)||table.max<table.min||table.max-table.min>=std::size(result.records))return result;
+    struct {unsigned max,min;} table{};
+    uintptr_t rows=0;
+    if(!read(base+layout.liquidTypes,table)||table.max<table.min||table.max-table.min>=std::size(result.records)||
+       !layout.liquidRows||!read(base+layout.liquidRows,rows)||!rows)return result;
     const unsigned count=table.max-table.min+1;
-    if(table.rows&&read(table.rows,result.records,count*sizeof(uintptr_t))){result.minimum=table.min;result.count=count;}
+    if(read(rows,result.records,count*sizeof(uintptr_t))){result.minimum=table.min;result.count=count;}
     return result;
 }
 

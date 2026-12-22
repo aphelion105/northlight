@@ -22,7 +22,7 @@ int main(int argc,char** argv){
     const char* names[]={"WorldFog","FogClouds","WorldComposite"};
     for(unsigned pass=0;pass<3;++pass)for(unsigned scenario=0;scenario<4;++scenario){
         const unsigned FW=3840,FH=2160,W=pass<2?FW/2:FW,H=pass<2?FH/2:FH;
-        float c[80][4]{};c[0][0]=1.f/FW;c[0][1]=1.f/FH;c[0][2]=.2f;c[0][3]=1000;
+        float c[166][4]{};c[0][0]=1.f/FW;c[0][1]=1.f/FH;c[0][2]=.2f;c[0][3]=1000;
         c[1][0]=1.3f;c[1][1]=1.9f;c[1][2]=1;c[2][0]=1;c[2][1]=48;c[2][2]=192;c[2][3]=1.f/1024;
         c[3][0]=c[4][2]=c[5][1]=c[6][3]=1;c[6][2]=2;
         c[11][0]=c[12][1]=c[13][2]=1.f/384;c[14][2]=.5f;c[14][3]=1;
@@ -68,7 +68,9 @@ int main(int argc,char** argv){
         }
         IDirect3DPixelShader9* shaders[2]{};for(unsigned i=0;i<2;++i){auto b=read(std::string(argv[i+1])+"/"+names[pass]+".bin");ok(d->CreatePixelShader((const DWORD*)b.data(),&shaders[i]));}
         IDirect3DSurface9 *target=nullptr,*staging=nullptr;ok(d->CreateRenderTarget(W,H,D3DFMT_A32B32G32R32F,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));ok(d->CreateOffscreenPlainSurface(W,H,D3DFMT_A32B32G32R32F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
-        ok(d->SetRenderTarget(0,target));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->SetPixelShaderConstantF(0,c[0],80));D3DVIEWPORT9 vp={0,0,W,H,0,1};ok(d->SetViewport(&vp));
+        ok(d->SetRenderTarget(0,target));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));// Both reference specializations must match the settings actually sent to production.
+        for(unsigned reg:{79u,80u})for(float value:c[reg])assert(value==0);
+        ok(d->SetPixelShaderConstantF(0,c[0],166));D3DVIEWPORT9 vp={0,0,W,H,0,1};ok(d->SetViewport(&vp));
         const Vertex quad[]={{-.5f,-.5f,0,1,0,0},{float(W)-.5f,-.5f,0,1,1,0},{-.5f,float(H)-.5f,0,1,0,1},{float(W)-.5f,float(H)-.5f,0,1,1,1}};
         auto draw=[&](unsigned n){ok(d->BeginScene());for(unsigned j=0;j<n;++j)ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());};
         std::vector<float> pixels[2];std::vector<double> timings[2];

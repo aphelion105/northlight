@@ -1,0 +1,21 @@
+{
+  "optimized_source_sha256": "71202a8675c9a47295cc6514df64fdac6545641466d7de14acfc6271f2a25c65",
+  "baseline_source_sha256": "d4f2c0fc68367fb70b6c03e46b7a6214da3bc35c1f5d7ebad3ddb921ac520173",
+  "bump_include_sha256": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
+  "shaders": {
+    "WorldFog": {
+      "reference": "06da19f794431d2f85c0385c5aa42c7f8b597157578f941cfac4ec07295081aa",
+      "production": "87445f20da9a24b130ca0f12b95097d2586b123d287c787ec151fac995250730"
+    },
+    "FogClouds": {
+      "reference": "964c9d96914a65bf0d0b1190697b2fd7360d3f04c6fd01192b9c3b2687786cd3",
+      "production": "7895fb1684a1d2c5946e9cfaea5bd830563e0694126d6609b339d595f6e15180"
+    },
+    "WorldComposite": {
+      "reference": "142d7beb0d5a599a9482de82e6f703e12f930d6280effd6ac80aed76325b742f",
+      "production": "d3208f0b4336600d189eb68fffe61b7060ffcf41436a2feec620dcfbc8fcb53d"
+    }
+  },
+  "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
+  "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790"
+}

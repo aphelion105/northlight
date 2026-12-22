@@ -26,7 +26,14 @@ assert renderer.count('bool nativeSky=false,skyCaptured=false;') == 4
 assert renderer.count('return submitGameDraw(count,nativeSky,&skyCaptured,') == 4
 assert renderer.count('effectCoverageDraw(submit,false,nativeSky,skyCaptured);') == 1
 assert renderer.count('false,nativeSky,skyCaptured,(canOrder||indexedPairGate)?ordered:nullptr);') == 1
-assert renderer.count('},draw,&nativeSky,&skyCaptured,&geometry);') == 4
+assert renderer.count('},draw,&nativeSky,&skyCaptured,&geometry);') == 3
+profiled = '''},draw,&nativeSky,&skyCaptured,&geometry
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        ,&spellDeferred
+#endif
+        );'''
+assert renderer.count(profiled) == 1
+assert renderer.count('},draw,&nativeSky,&skyCaptured,&geometry') == 4
 assert renderer.count('claimed||mist||(skyCaptured&&*skyCaptured)') == 1  # Shared prepareDrawImpl for all four adapters.
 assert 'if(nativeSky)*nativeSky=linearSky;' in renderer
 assert 'sky&&skyCaptured&&hdrSkyHasEmission()&&hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE' in renderer

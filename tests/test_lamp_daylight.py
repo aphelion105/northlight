@@ -85,7 +85,9 @@ def main():
     assert cpu.index('if(!renderCelestialLighting(') < cpu.index('if(!renderLocalLighting(')
     assert 'd->SetTexture(12,baseline_.texture);' in fp.src('world_screen_lighting.h').read_text()
     # Lamp fog and the point-shadow lamp are pinned unchanged against 0.3.164 (live 7ba4d92).
-    assert 'std::memcpy(constants[8],pointSlot().selected.diffuse,12);constants[8][3]=pointSlot().selected.attenuationEnd;' in point
+    assert 'NorthlightPointShadow::receiverRows(constants,pointSlot().selected,pointSlot().selected.diffuse,PointResolution);' in point
+    receiver=fp.src('point_light_shadow.h').read_text()
+    assert 'const float range=light.attenuationEnd;' in receiver and 'std::copy_n(colour,3,rows[8]);rows[8][3]=range;' in receiver
     assert 'const float lampFogInfo[4]={worldFogInfo[0],worldFogInfo[1],worldFogInfo[2],localLights.fogDistance};' in lamp_owner
     result = dict(game_launched=False, gpu_tested=False, native_policy_passed=True, gains=values)
     (fp.output_dir()/'lamp-daylight-validation.json').write_text(json.dumps(result, indent=2)+'\n')

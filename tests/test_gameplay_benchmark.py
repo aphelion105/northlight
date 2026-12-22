@@ -499,6 +499,18 @@ class GameplayBenchmarkTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             bench.backend_evidence(args, output)
 
+    def test_x64_effects_reject_a_renderer_disabled_after_wrapping(self):
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            startup = 'D3D9 device wrapped.\nQUALITY preset=Quality Effects=1(file)\n'
+            for case in ('x64-native', 'x64-dxvk'):
+                for failure in ('DISABLED: native depth snapshot failed HRESULT=0x8876086c',
+                                'WORLD DISABLED: shadow map HRESULT=8876086c'):
+                    with self.subTest(case=case, failure=failure):
+                        (output / bench.live.LOG).write_text(startup + failure + '\n', encoding='ascii')
+                        with self.assertRaisesRegex(ValueError, failure):
+                            bench.backend_evidence(Namespace(case=case, effects=1), output)
+
     def test_native_sdr_reports_passthrough_and_hdr_requires_gpu_transfer(self):
         with TemporaryDirectory() as temporary:
             output = Path(temporary)
@@ -1994,6 +2006,11 @@ class StressRouteTests(unittest.TestCase):
         intervals = [(frame, 25.) for frame in range(100, 200)]
         eye = ','.join(map(str, fixture.spawn_for('crowd')[:3]))
         good = f'STRESS_RENDER frame=192 map=Northrend eye={eye} gi=1 shadows=1 actors=1'
+        self.assertEqual(measure([good.replace('Northrend', '"Northrend"')], intervals)['missing_at_end'], [])
+        for logged in ('Stratholme Raid', '"Stratholme Raid"'):
+            row = bench.stress_route.fields(good.replace('Northrend', logged))
+            self.assertTrue(bench.stress_route.at_scene(row, 'Stratholme Raid', fixture.spawn_for('crowd')))
+            self.assertFalse(bench.stress_route.at_scene(row, 'Stratholme', fixture.spawn_for('crowd')))
         old = good.replace('192 ', '104 ')
         ignored = [good.replace('Northrend', 'Azeroth'), good.replace(eye, '0,0,0'),
                    good.replace(eye, 'nan,0,0'), good.replace('192 ', '199 '), good.replace('192 ', '99 ')]

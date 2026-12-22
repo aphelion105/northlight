@@ -59,6 +59,9 @@ int main(int argc,char** argv){
         auto* ps=shader(gpu.d,dir+"/"+name+".bin");const bool hdr=std::string(name).find("Hdr")!=std::string::npos;
         for(float authored:{0.f,1.f})for(float ambient:{.25f,.5f})for(float resident:{0.f,1.f})for(float occlusion:{0.f,.5f,1.f})for(float lamp:{0.f,.08f}){
             Bank c=constants(8,8);c[81]={resident,authored,authored,0};c[80][1]=0;c[18]={ambient,ambient,ambient,0};
+            // Keep the outdoor reference at 0.5 while varying the ambient fraction.
+            c[28][2]=1;
+            for(int k=0;k<3;++k)c[29][k]=.5f-ambient;
             Pixel native{.4f,.3f,.2f,1},source=native;for(unsigned k=0;k<3;++k)source[k]=linear(source[k]);
             gpu.solid(0,native);gpu.solid(2,hdr?source:Pixel{});gpu.solid(8,{});
             gpu.solid(14,{0,0,0,occlusion});gpu.solid(12,{.5f,.5f,.5f,1});gpu.solid(3,{0,lamp,0,0});

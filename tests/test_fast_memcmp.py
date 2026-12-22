@@ -39,12 +39,24 @@ with tempfile.TemporaryDirectory(prefix='northlight-fast-memcmp-') as tmp:
 
 src={p.name:p.read_text() for d in fp.SRC_DIRS for p in Path(d).glob('*') if p.suffix in ('.h','.cpp','.inl')}
 definitions=[(n,m.group(0)) for n,t in src.items() for m in re.finditer(r'extern "C"[^;{]*\bint memcmp\(',t)]
+# Allow precisely one declaration in the isolated MSVC x86 translation unit.
+intrinsic='extern "C" void* __cdecl memcpy(void*, const void*, unsigned);'
+extern_mem=re.compile(r'extern "C"[^;{]*\b(?:bcmp|memcpy|memset|memmove)\s*\(')
+def other_symbols(filename, text):
+    if filename=='client_snapshot_copy.cpp':
+        text=text.replace(intrinsic,'',1)
+    return extern_mem.search(text)
+assert not other_symbols('client_snapshot_copy.cpp',intrinsic)
+assert other_symbols('other.cpp',intrinsic)
+assert other_symbols('client_snapshot_copy.cpp',intrinsic*2)
+for name in ('bcmp','memcpy','memset','memmove'):
+    assert other_symbols('client_snapshot_copy.cpp',f'extern "C" int {name}(void*, size_t) noexcept {{return 0;}}')
 renderer=src['renderer.cpp']
 checks={
  'exactly one strong memcmp, in renderer.cpp, with no_builtin':len(definitions)==1 and definitions[0][0]=='renderer.cpp'
    and 'no_builtin("memcmp")' in definitions[0][1] and 'no_builtin("bcmp")' in definitions[0][1]
    and 'int memcmp(const void* a,const void* b,size_t n){return NorthlightMem::compare(a,b,n);}' in renderer,
- 'no bcmp or other mem* override':not any(re.search(r'extern "C"[^;{]*\b(bcmp|memcpy|memset|memmove)\(',t) for t in src.values()),
+ 'no bcmp or other mem* override':not any(other_symbols(n,t) for n,t in src.items()),
  'memcmp is not exported':'memcmp' not in fp.src('frd9.def').read_text(),
  'the compare folds into memcmp (always_inline), the legacy loop is kept apart (noinline, no_builtin)':
    '#define NORTHLIGHT_MEM_INLINE inline __attribute__((always_inline))' in src['northlight_mem.h']

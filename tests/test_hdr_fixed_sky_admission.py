@@ -11,7 +11,7 @@ import northlight_paths as fp
 
 source = fp.src('renderer.cpp').read_text()
 start = source.index('    bool hdrFixedSkyPossible()const{')
-method = source[start:source.index('    template<class Draw> HRESULT effectCoverageDraw(', start)]
+method = source[start:source.index('    static HRESULT paintParticleCoverage(', start)]
 start = source.index('    template<size_t N> void maskRestore(')
 restore = source[start:source.index('    bool nameMaskFullViewport(', start)]
 harness = r'''

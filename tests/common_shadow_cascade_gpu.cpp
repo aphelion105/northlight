@@ -50,8 +50,11 @@ int main(int argc,char** argv){
     for(unsigned shape=0;shape<10;++shape)for(unsigned phase=0;phase<3;++phase){
         const bool benchmark=phase==0&&(shape==0||shape==1||shape==2||shape==3||shape==4||shape==8);
         const unsigned W=benchmark?960:257,H=benchmark?540:145,N=1024;
+        // A full-resolution depth/water grid feeds the half-resolution normal and
+        // visibility targets. The last phase also exercises the odd final row/column.
+        const unsigned FW=2*W+(phase==2),FH=2*H+(phase==2);
         const auto make=[](unsigned w,unsigned h,unsigned channels){return Image{w,h,channels==1?unsigned(D3DFMT_R32F):unsigned(D3DFMT_A32B32G32R32F),channels*4,std::vector<unsigned char>(size_t(w)*h*channels*4)};};
-        auto depth=make(W,H,1),normal=make(W,H,4),water=make(W,H,4),nearMap=make(N,N,1),farMap=make(N,N,1),actor=make(N,N,1),fine=make(N,N,1),fineWorld=make(N,N,1);
+        auto depth=make(FW,FH,1),normal=make(W,H,4),water=make(FW,FH,4),nearMap=make(N,N,1),farMap=make(N,N,1),actor=make(N,N,1),fine=make(N,N,1),fineWorld=make(N,N,1);
         auto actorTiles=make(64,64,1),tiles=make(64,64,4),blocks=make(256,256,4);
         auto set=[](Image& im,unsigned x,unsigned y,float v,unsigned channel=0){std::memcpy(im.pixels.data()+(size_t(y)*im.width+x)*im.bytes+channel*4,&v,4);};
         auto get=[](const Image& im,unsigned x,unsigned y){float v;std::memcpy(&v,im.pixels.data()+(size_t(y)*im.width+x)*im.bytes,4);return v;};
@@ -81,20 +84,23 @@ int main(int argc,char** argv){
             float alo=1;for(unsigned dy=0;dy<16;++dy)for(unsigned dx=0;dx<16;++dx)alo=std::min(alo,get(actor,x*16+dx,y*16+dy));set(actorTiles,x,y,alo);
             float lo=1,hi=0;for(int dy=-4;dy<8;++dy)for(int dx=-4;dx<8;++dx){const unsigned tx=std::clamp(int(x*4)+dx,0,255),ty=std::clamp(int(y*4)+dy,0,255);lo=std::min(lo,get(blocks,tx,ty));float z,count;std::memcpy(&z,blocks.pixels.data()+(size_t(ty)*256+tx)*16+4,4);std::memcpy(&count,blocks.pixels.data()+(size_t(ty)*256+tx)*16+8,4);hi=std::max(hi,count==2340?z:1.f);}set(tiles,x,y,lo);set(tiles,x,y,hi,1);
         }
-        for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+        for(unsigned y=0;y<FH;++y)for(unsigned x=0;x<FW;++x){
             set(depth,x,y,shape==9?1.f:(1000.f-.2f*1000.f/20.f)/(1000.f-.2f));
-            set(normal,x,y,0);set(normal,x,y,0,1);set(normal,x,y,1,2);set(normal,x,y,1,3);set(water,x,y,5.f);
+            set(water,x,y,5.f);
+        }
+        for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+            set(normal,x,y,0);set(normal,x,y,0,1);set(normal,x,y,1,2);set(normal,x,y,1,3);
         }
         const std::pair<unsigned,Image*> inputs[]={{1,&depth},{2,&nearMap},{3,&farMap},{11,&water},{14,&normal}};
         std::vector<IDirect3DTexture9*> textures;for(auto input:inputs){auto* t=texture(d,*input.second);textures.push_back(t);ok(d->SetTexture(input.first,t));}
         auto* actorTexture=texture(d,actor);auto* worldTexture=texture(d,fineWorld);
         Target fineTarget(d,1024,1),blockTarget(d,256,4),tileTarget(d,64,4),actorMid(d,256,1),actorTileTarget(d,64,1);
-        float c[96][4]={};c[0][0]=1.f/W;c[0][1]=1.f/H;c[0][2]=.2f;c[0][3]=1000;c[1][0]=c[1][1]=c[1][2]=1;
+        float c[96][4]={};c[0][0]=1.f/FW;c[0][1]=1.f/FH;c[0][2]=.2f;c[0][3]=1000;c[1][0]=c[1][1]=c[1][2]=1;
         c[2][0]=1;c[2][1]=48;c[2][2]=288;c[2][3]=1.f/N;
         for(unsigned k=0;k<4;++k)c[3+k][k]=1;
         c[7][0]=c[8][1]=1.f/48;c[9][2]=1.f/200;c[10][2]=.5f;c[10][3]=1;
         c[11][0]=c[12][1]=1.f/288;c[13][2]=1.f/200;c[14][2]=.5f;c[14][3]=1;
-        c[16][2]=c[74][2]=1;c[24][0]=.00025f;c[33][0]=float(W);c[33][1]=float(H);c[33][2]=float(W);c[33][3]=float(H);c[35][0]=1.f/200;
+        c[16][2]=c[74][2]=1;c[24][0]=.00025f;c[33][0]=float(FW);c[33][1]=float(FH);c[33][2]=float(W);c[33][3]=float(H);c[35][0]=1.f/200;
         c[68][0]=c[69][1]=1.f/12;c[70][2]=1.f/200;c[71][2]=.5f;c[71][3]=1;
         c[72][0]=1;c[72][1]=1.f/N;c[72][2]=12;c[72][3]=shape==8?.1f:4.25f*96.f/1024;
         ok(d->SetPixelShaderConstantF(0,c[0],96));

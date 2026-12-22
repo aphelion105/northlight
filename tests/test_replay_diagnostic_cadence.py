@@ -7,7 +7,7 @@ import subprocess, tempfile
 
 source=fp.src('world_shadow_bounds.inl').read_text()
 start=source.index('    unsigned replayBoundsLogFrame=')
-end=source.index('    // A metadata fallback',start)
+end=source.index('    void replayBoundsBegin(){',start)
 sampler=source[start:end]
 assert source.count('const bool diagnostics=replayBoundsDiagnosticSample();')==2
 harness='''#include <cassert>

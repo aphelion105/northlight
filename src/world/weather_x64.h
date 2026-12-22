@@ -11,7 +11,9 @@ inline bool plausibleStockWeatherPointer(uint64_t ptr) {
 // The caller verifies the slot and the field layout. Only inspect the
 // precipitation pointers for presence, never follow them.
 template<class Reader>
-NorthlightWeatherMemory::Reading readWeatherObject(Reader&& get, uintptr_t address, uint64_t& object) {
+NorthlightWeatherMemory::Reading readWeatherObject(Reader&& get, uintptr_t address, uint64_t& object,
+                                                   uintptr_t intensityField = StockStormIntensity,
+                                                   uintptr_t emittersField = StockRainPointer) {
     const auto read = [&](uintptr_t at, auto& value) { return get(at, &value, sizeof value); };
     uint64_t afterWeather = 0;
     NorthlightWeatherMemory::Reading sample;
@@ -19,8 +21,8 @@ NorthlightWeatherMemory::Reading readWeatherObject(Reader&& get, uintptr_t addre
 
     uint64_t precipitation[3]{}, afterPrecipitation[3]{};
     uint32_t raw = 0, afterRaw = 0;
-    if (!read(object + StockStormIntensity, raw) || !read(object + StockRainPointer, precipitation) ||
-        !read(object + StockRainPointer, afterPrecipitation) || !read(object + StockStormIntensity, afterRaw) ||
+    if (!read(object + intensityField, raw) || !read(object + emittersField, precipitation) ||
+        !read(object + emittersField, afterPrecipitation) || !read(object + intensityField, afterRaw) ||
         raw != afterRaw || std::memcmp(precipitation, afterPrecipitation, sizeof precipitation) ||
         !read(address, afterWeather) || afterWeather != object) return {};
     std::memcpy(&sample.stormIntensity, &raw, sizeof raw);
@@ -37,8 +39,9 @@ NorthlightWeatherMemory::Reading readWeatherObject(Reader&& get, uintptr_t addre
 
 template<class Reader, class Image>
 NorthlightWeatherMemory::Reading readWorldWeather(Reader&& get, const Image& image) {
-    if (!image.base || !image.layout.weather) return {};
+    const auto& layout = image.layout;
+    if (!image.base || !layout.weather || !layout.weatherIntensity || !layout.weatherEmitters) return {};
     uint64_t object = 0;
-    return readWeatherObject(get, image.base + image.layout.weather, object);
+    return readWeatherObject(get, image.base + layout.weather, object, layout.weatherIntensity, layout.weatherEmitters);
 }
 }

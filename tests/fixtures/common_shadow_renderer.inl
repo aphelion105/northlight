@@ -78,8 +78,8 @@ bool commonWorldCasters(const float* matrix,unsigned source,size_t& replayConsta
     }
     if(liveDirectionalIndexCount){
         const float opaque[]={1,1,1,-1};d->SetPixelShaderConstantF(0,opaque,1);d->SetTexture(0,nullptr);
-        d->SetVertexDeclaration(shadowPrograms.liveLayout());d->SetStreamSource(0,liveTerrainGPU.vertices(),0,sizeof(StaticShadow::Vertex));d->SetIndices(liveIndicesGPU);
-        if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,liveTerrainGPU.vertexCapacity(),UINT(liveIndexBase+liveTerrainIndexCount),UINT(liveDirectionalIndexCount/3))))return false;
+        d->SetVertexDeclaration(shadowPrograms.liveLayout());d->SetStreamSource(0,liveTerrainGPU.vertices(),0,sizeof(StaticShadow::Vertex));d->SetIndices(liveTerrainIndices.buffer());
+        if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,liveTerrainGPU.vertexCapacity(),UINT(liveTerrainIndices.base()+liveTerrainIndexCount),UINT(liveDirectionalIndexCount/3))))return false;
         ++experiment.worldDraws;
     }
     // Exact current fine projection: do not reuse a coarser plan that can omit
@@ -100,7 +100,7 @@ bool commonWorldCasters(const float* matrix,unsigned source,size_t& replayConsta
     for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})d->SetSamplerState(0,state,D3DTEXF_POINT);
     for(auto state:{D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV})d->SetSamplerState(0,state,D3DTADDRESS_CLAMP);
     d->SetStreamSourceFreq(0,1);d->SetStreamSourceFreq(1,1);
-    if(FAILED(quad(1024,1024)))return false;
+    if(FAILED(NorthlightScreen::drawQuad(d,1024,1024)))return false;
     d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
     for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})d->SetSamplerState(0,state,D3DTEXF_LINEAR);
     for(auto state:{D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV})d->SetSamplerState(0,state,D3DTADDRESS_WRAP);
@@ -125,10 +125,10 @@ bool commonPrepare(const bool* active){
         d->SetTexture(13,nullptr);d->SetTexture(10,nullptr);
         if(FAILED(d->SetRenderTarget(0,experiment.blockSurface[source])))return false;
         d->SetTexture(12,actorMaps.depth(source).texture);d->SetPixelShader(experiment.blocksPS);
-        if(FAILED(quad(256,256)))return false;
+        if(FAILED(NorthlightScreen::drawQuad(d,256,256)))return false;
         if(FAILED(d->SetRenderTarget(0,experiment.tileSurface[source])))return false;
         d->SetTexture(13,experiment.blocks[source]);d->SetPixelShader(experiment.tilesPS);
-        if(FAILED(quad(64,64)))return false;
+        if(FAILED(NorthlightScreen::drawQuad(d,64,64)))return false;
     }
     d->SetTexture(13,nullptr);return true;
 }

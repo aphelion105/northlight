@@ -8,6 +8,9 @@
 #include "hdr_sky_foreground.h"
 #include "effect_coverage.h"
 #include "world_draw_domain.h"
+#include "draw_world_state.h"
+#include "draw_snapshot.h"
+#include "hdr_sky_residual.h"
 #include "world_compiled_shaders.h"
 #include "compiled_shaders.h"
 #include "forwarders.h"
@@ -27,11 +30,29 @@ struct FaultDevice:ForwardIDirect3DDevice9 {
 namespace NorthlightBackend {static bool isPackagedDxvk(int){return true;}}
 namespace NorthlightSpellLayer {enum class Family {None,Particle,ParticleUnlit,Model,Projected,Ripples};}
 struct Fixture {
+    using Device=Fixture;
+    // The test draws native foreground over a lit sky with no queued draws or aurora.
+    bool hdrSkyEmission=true,hdrSkyRejected=false,auroraDrawProven=false,gateFrame=false;
+    bool questMarkerDraw=false,coverageNameDraw=false,rainColorBound=false,indexedPairGate=false,indexedCoverageDraw=false,particlePairGate=false;
+    unsigned effectCoverageShaderSkips=0,hdrSkyZeroSkips=0,auroraHdrDraws=0;
+    float auroraDrawScale=0,auroraDrawIntensity=0;
+    struct{float legacyExpansion=1;}hdrFrameSettings;
+    struct NoAurora {template<class...Args> bool draw(Args&&...){assert(false);return false;}}auroraRenderer;
+    bool canDeferIndexedCoverage(){assert(false);return false;}
+    struct NoPair {bool pendingCoverage(){assert(false);return false;}} noIndexedPair;
+    NoPair* gameIndexedPair=&noIndexedPair;
+    void flushIndexedPair(const char*){assert(false);}
+    struct ParticlePair{
+        struct Geo{INT base;UINT vertices,primitives;};
+        struct Paint{void* ctx; HRESULT (*call)(void*,unsigned,IDirect3DPixelShader9*,void*,HRESULT(*)(void*));unsigned mode;};
+        template<class F> HRESULT submit(Geo,bool,F,Paint){assert(false);return E_FAIL;}
+    } noParticlePair;
+    ParticlePair* gameParticlePair=&noParticlePair;
     DeviceMirror& mirrorState=mirror;
     DeviceMirror mirror;
     ExtensionDevice device;ExtensionDevice* ext;
     NorthlightHdr::Color hdrColor;
-    NorthlightHdr::SkyForeground hdrSkyForeground;
+    NorthlightHdr::SkyForeground hdrSkyForeground{true};
     NorthlightStateBlockPool stateBlocks;
     NorthlightEffectCoverage::Capture effectCoverage;
     struct {bool active=true;struct{D3DMULTISAMPLE_TYPE MultiSampleType=D3DMULTISAMPLE_NONE;} logical;} hdr;
@@ -47,7 +68,7 @@ struct Fixture {
     float worldMinDepth=0,worldMaxDepth=.94f;
     IDirect3DSurface9* hdrPresentBack;
     IDirect3DSurface9* hdrSkyTarget()const{return hdrPresentBack;}
-    struct Discs {bool cleared=false;void setHdrSkyTarget(void*){cleared=true;}} discs;
+    struct Discs {bool hasHdrSkyEmission()const{return false;}bool cleared=false;void setHdrSkyTarget(void*){cleared=true;}} discs;
     Discs* celestialDiscs=&discs;
     Fixture(IDirect3DDevice9* d,IDirect3DSurface9* sky):device(d,&mirror),ext(&device),stateBlocks(&device),hdrPresentBack(sky){D3DSURFACE_DESC desc{};ok(sky->GetDesc(&desc));width=desc.Width;height=desc.Height;vsTags[nullptr]=kUnlitTag;}
     template<class T> static void drop(T*& p){if(p)p->Release();p=nullptr;}
@@ -133,7 +154,7 @@ int main(int argc,char** argv){
             if(mode){assert(f.hdrSkyForeground.draws==before+1&&f.hdrColor.layers==0);}
             const auto pixels=nativePixels();if(!mode)reference=pixels;else{
                 assert(pixels==reference);const auto actual=rgba(linearSky);const unsigned at=(4*W+12)*4;const float alpha=source[at+3]/255.f;
-                for(unsigned c=0;c<3;++c){const float expected=base[c]*(1-alpha)+decode(source[at+2-c]/255.f)*alpha;
+                for(unsigned c=0;c<3;++c){const float expected=base[c]*(1-alpha);
                     const float error=std::fabs(actual[at+c]-expected);nativeWorst=std::max(nativeWorst,error);
                     if(error>=.012f){std::fprintf(stderr,"NATIVE_FOREGROUND_ERROR sm=%u variant=%u fog=%u channel=%u expected=%g actual=%g source=%u alpha=%g\n",program.major,program.index,unsigned(fogEnabled),c,expected,actual[at+c],unsigned(source[at+2-c]),alpha);std::abort();}
                 }
@@ -170,13 +191,14 @@ int main(int argc,char** argv){
             if(mode==2){
                 const auto actual=rgba(linearSky);const float a=control==2&&alpha<=128.f/255?0:alpha;
                 for(unsigned channel=0;channel<3;++channel){
-                    const float decoded=premult?decode(smoke[channel]/std::max(alpha,.000001f))*alpha:decode(smoke[channel]);
-                    const float expected=hdrBackground[channel]*(additive?1:1-a)+(control==2&&alpha<=128.f/255?0:decoded*(premult||blend==3?1:a));
+                    // Only the excess HDR sky survives here. The native foreground
+                    // enters the final image once, from the independently drawn SDR scene.
+                    const float expected=hdrBackground[channel]*(additive?1:1-a);
                     const auto index=(4*W+12)*4+channel;worst=std::max(worst,std::fabs(actual[index]-expected));assert(std::fabs(actual[index]-expected)<.004f);
                     if(std::fabs(expected-hdrBackground[channel])>.02f){assert(std::fabs(oldSky[index]-expected)>.02f);++negative;}
                 }
-                NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());ok(frame.prepareLegacy(d,scene,depth,linearSky,W,H,0,.94f,settings));ok(d->EndScene());final=rgba(frame.surface());
-                for(unsigned channel=0;channel<3;++channel){const auto i=(4*W+12)*4+channel;assert(std::fabs(final[i]-actual[i])<.001f);}
+                NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());frame.beginSkyResidual();ok(frame.prepareLegacy(d,scene,depth,linearSky,W,H,0,.94f,settings));ok(d->EndScene());final=rgba(frame.surface());
+                for(unsigned channel=0;channel<3;++channel){const auto i=(4*W+12)*4+channel;assert(std::fabs(final[i]-(actual[i]+decode(nativeReference[(4*W+12)*4+2-channel]/255.f)))<.001f);}
                 for(unsigned channel=0;channel<3;++channel){const auto i=(4*W+4)*4+channel,nativeIndex=(4*W+4)*4+(2-channel);assert(std::fabs(final[i]-decode(n[nativeIndex]/255.f))<.001f);}
                 if(control==3){
                     // Equality passes only if the native draw incremented stencil once.
@@ -191,7 +213,8 @@ int main(int argc,char** argv){
         ++cases;
     }
     // Exercise the actual wrapper's family admission, including model/projected
-    // ground effects. Lit alpha models, ripples and unknown shaders stay receivers.
+    // ground effects. Ordinary alpha updates opacity. Only native overlays
+    // own an emission plane. Additive receivers must leave both untouched.
     unsigned familyCases=0;
     for(unsigned family=0;family<7;++family)for(unsigned blend=0;blend<4;++blend)for(bool replay:{false,true}){
         Fixture f(d,linearSky);f.hdr.active=false;f.effectCoverageNative=!replay;
@@ -204,10 +227,11 @@ int main(int argc,char** argv){
         const D3DVIEWPORT9 vp={0,0,W,H,0,.94f};ok(d->SetViewport(&vp));
         const float color[]={.2f,.1f,.05f,.5f};ok(d->SetPixelShaderConstantF(0,color,1));
         unsigned submits=0;ok(d->BeginScene());ok(f.effectCoverageDraw([&]{++submits;return quad(.3f);},replay));f.effectCoverage.endBatch();ok(d->EndScene());
-        const bool expected=family==1||family==2||family==6||(blend>=2&&(family==3||family==4));
+        const bool nativeOverlay=family==1||family==2||family==6||(blend>=2&&(family==3||family==4));
+        const bool expected=blend<2||nativeOverlay;
         assert(submits==1&&f.effectCoverage.active()==expected);
         assert((f.effectCoverage.texture(d,native)!=nullptr)==expected);
-        assert(f.effectCoverage.hasEmission()==(expected&&blend>=2));++familyCases;
+        assert(f.effectCoverage.hasEmission()==nativeOverlay);++familyCases;
     }
     std::printf("SPELL_FAMILY_GPU_PASS cases=%u particle_model_projected_unlit=1 lit_alpha_ripple_unknown_controls=1\n",familyCases);
     // Admission guards keep native-only, UI, opaque and unrelated targets out of the saved sky.
@@ -227,7 +251,7 @@ int main(int argc,char** argv){
         if(fault==6)for(unsigned slot=1;slot<4;++slot){ok(d->CreateRenderTarget(W,H,D3DFMT_A16B16G16R16F,ms,0,FALSE,&occupied[slot-1],nullptr));ok(d->SetRenderTarget(slot,occupied[slot-1]));}
         for(auto key:{D3DRS_COLORWRITEENABLE1,D3DRS_COLORWRITEENABLE2,D3DRS_COLORWRITEENABLE3})ok(d->SetRenderState(key,2));
         ok(d->SetSamplerState(7,D3DSAMP_ADDRESSU,D3DTADDRESS_MIRROR));
-        SavedState before(d);FaultDevice meter(d);meter.fault=fault;meter.sky=linearSky;NorthlightHdr::SkyForeground capture;
+        SavedState before(d);FaultDevice meter(d);meter.fault=fault;meter.sky=linearSky;NorthlightHdr::SkyForeground capture{true};
         unsigned submits=0;HRESULT result=S_OK;
         ok(d->BeginScene());assert(!capture.draw(&meter,fault==4?alternate:linearSky,true,[&]{++submits;return S_OK;},result));ok(d->EndScene());assert(!submits);
         SavedState after(d);assert(after.depth==before.depth&&after.viewport.MinZ==before.viewport.MinZ&&after.viewport.MaxZ==before.viewport.MaxZ);
@@ -246,9 +270,9 @@ int main(int argc,char** argv){
         ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));ok(d->SetPixelShaderConstantF(0,smoke,1));
         unsigned submits=0;ok(f.effectCoverageDraw([&]{++submits;return quad(.3f);}));f.effectCoverage.endBatch();ok(d->EndScene());assert(submits==(fault>=4?1u:2u)&&!f.hdrSkyForeground.draws);
         if(fault>=4){
-            assert(!f.hdrSkyValid&&f.discs.cleared);const auto n=nativePixels();NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());ok(frame.prepareLegacy(d,scene,depth,nullptr,W,H,0,.94f,settings));ok(d->EndScene());const auto actual=rgba(frame.surface());
+            assert(!f.hdrSkyValid&&f.discs.cleared);const auto n=nativePixels();NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());frame.beginSkyResidual();ok(frame.prepareLegacy(d,scene,depth,nullptr,W,H,0,.94f,settings));ok(d->EndScene());const auto actual=rgba(frame.surface());
             for(unsigned c=0;c<3;++c)assert(std::fabs(actual[(4*W+12)*4+c]-decode(n[(4*W+12)*4+2-c]/255.f))<.001f);
-        }else{const auto actual=rgba(linearSky);for(unsigned c=0;c<3;++c)assert(std::fabs(actual[(4*W+12)*4+c]-(base[c]*.75f+decode(smoke[c])*.25f))<.002f);}
+        }else{const auto actual=rgba(linearSky);for(unsigned c=0;c<3;++c)assert(std::fabs(actual[(4*W+12)*4+c]-(base[c]*.75f))<.002f);}
     }
     // Exercise the production sky-MRT call site as well as the transfer helper.
     // Every rejected state and failed activation must still submit native once
@@ -269,8 +293,8 @@ int main(int argc,char** argv){
        const auto n=nativePixels();const auto h=rgba(linearSky);if(!mode){nativeBefore=n;hdrBefore=h;}else{assert(n==nativeBefore&&h==hdrBefore);}
       }++fixedSkyCases;
      }
-     {SavedState saved(d);ok(d->SetVertexShader(foregroundVs));ok(d->SetPixelShader(nullptr));NorthlightHdr::Color color;NorthlightHdr::SkyForeground capture;bool captured=false;unsigned submits=0;ok(color.fixedDraw(d,80,[&]{++submits;return S_OK;},nullptr,&capture,linearSky,&captured));assert(!captured&&!submits);}
-     {SavedState saved(d);ok(d->SetVertexShader(nullptr));ok(d->SetPixelShader(nullptr));ok(d->SetTexture(0,foregroundTexture));NorthlightHdr::Color color;NorthlightHdr::SkyForeground capture;bool captured=false;unsigned submits=0;ok(color.fixedDraw(d,80,[&]{++submits;return S_OK;},nullptr,&capture,linearSky,&captured));assert(!captured&&!submits);}
+     {SavedState saved(d);ok(d->SetVertexShader(foregroundVs));ok(d->SetPixelShader(nullptr));NorthlightHdr::Color color;NorthlightHdr::SkyForeground capture{true};bool captured=false;unsigned submits=0;ok(color.fixedDraw(d,80,[&]{++submits;return S_OK;},nullptr,&capture,linearSky,&captured));assert(!captured&&!submits);}
+     {SavedState saved(d);ok(d->SetVertexShader(nullptr));ok(d->SetPixelShader(nullptr));ok(d->SetTexture(0,foregroundTexture));NorthlightHdr::Color color;NorthlightHdr::SkyForeground capture{true};bool captured=false;unsigned submits=0;ok(color.fixedDraw(d,80,[&]{++submits;return S_OK;},nullptr,&capture,linearSky,&captured));assert(!captured&&!submits);}
      tex->Release();}
     std::printf("HDR_FIXED_SKY_WRAPPER_PASS cases=%u msaa=%u exactNative=1 exactHdr=1 unsupportedAndFaultFallback=9\n",fixedSkyCases,samples);
     // Rain combines a VS 1.x/2.x with fixed pixel stages. The mask is optional;
@@ -323,18 +347,15 @@ int main(int argc,char** argv){
                 const auto native=nativePixels();if(!mode){reference=native;referenceSamples=hits;}else{
                     assert(native==reference&&hits==referenceSamples);
                     const auto actual=rgba(linearSky);const float a=control==2&&source[3]<=128.f/255?0:source[3];
-                    // The fog compatibility layer stores premultiplied RGBA8
-                    // before the HDR transfer; include that quantization.
-                    const float transferAlpha=control==4?std::round(a*255)/255:a;
-                    for(unsigned c=0;c<3;++c){float encoded=control==4?source[c]*.35f+float(0x20+c*0x10)/255.f*.65f:source[c];
-                        if(control==4)encoded=transferAlpha>0?std::round(encoded*a*255)/(255*transferAlpha):0;
-                        const float expected=base[c]*(1-transferAlpha)+decode(encoded)*transferAlpha;
+                    // Fogged RGB is already present in the native reference draw.
+                    for(unsigned c=0;c<3;++c){
+                        const float expected=base[c]*(1-a);
                         if(std::fabs(actual[(4*W+12)*4+c]-expected)>=.003f){std::fprintf(stderr,"HDR_RAIN_MISSING mask=%u worldBand=%u depthTest=%u channel=%u actual=%g expected=%g\n",unsigned(mask),unsigned(worldBand),unsigned(depthTest),c,actual[(4*W+12)*4+c],expected);std::abort();}}
                     assert(submits==(control>=3?2u:1u)&&f.hdrSkyForeground.draws==(control>=3?0u:1u));
-                    NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());ok(frame.prepareLegacy(d,scene,depth,linearSky,W,H,0,.94f,settings));ok(d->EndScene());const auto final=rgba(frame.surface());
-                    for(unsigned c=0;c<3;++c){assert(std::fabs(final[(4*W+12)*4+c]-actual[(4*W+12)*4+c])<.001f);assert(std::fabs(final[(4*W+4)*4+c]-decode(native[(4*W+4)*4+2-c]/255.f))<.001f);}
+                    NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());frame.beginSkyResidual();ok(frame.prepareLegacy(d,scene,depth,linearSky,W,H,0,.94f,settings));ok(d->EndScene());const auto final=rgba(frame.surface());
+                    for(unsigned c=0;c<3;++c){assert(std::fabs(final[(4*W+12)*4+c]-(actual[(4*W+12)*4+c]+decode(reference[(4*W+12)*4+2-c]/255.f)))<.001f);assert(std::fabs(final[(4*W+4)*4+c]-decode(native[(4*W+4)*4+2-c]/255.f))<.001f);}
                     if(!mask&&worldBand&&depthTest&&control==0&&alpha==.75f)for(unsigned guard=0;guard<10;++guard){
-                        SavedState saved(d);NorthlightHdr::SkyForeground reject;unsigned submits=0;HRESULT result=S_OK;
+                        SavedState saved(d);NorthlightHdr::SkyForeground reject{true};unsigned submits=0;HRESULT result=S_OK;
                         if(guard==0)ok(d->SetRenderState(D3DRS_FOGENABLE,TRUE));
                         if(guard==1)ok(d->SetRenderState(D3DRS_SPECULARENABLE,TRUE));
                         if(guard==2)ok(d->SetVertexShader(foregroundVs));
@@ -390,9 +411,9 @@ int main(int argc,char** argv){
                 if(query){HRESULT status;while((status=query->GetData(&hits,sizeof hits,D3DGETDATA_FLUSH))==S_FALSE)SwitchToThread();ok(status);query->Release();}
                 const auto native=nativePixels();if(!mode){reference=native;referenceSamples=hits;}else{
                     assert(native==reference&&hits==referenceSamples);
-                    NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());ok(frame.prepareLegacy(d,scene,depth,f.hdrSkyValid?linearSky:nullptr,W,H,0,.94f,settings));ok(d->EndScene());const auto actual=rgba(frame.surface());
+                    NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;ok(d->BeginScene());frame.beginSkyResidual();ok(frame.prepareLegacy(d,scene,depth,f.hdrSkyValid?linearSky:nullptr,W,H,0,.94f,settings));ok(d->EndScene());const auto actual=rgba(frame.surface());
                     const float a=float(alpha)/255;
-                    for(unsigned c=0;c<3;++c){const unsigned at=(4*W+12)*4+c;const float expected=mrt||!zWrite?background[c]*(1-a)*(1-a)+(c<2?a:0):decode(native[(4*W+12)*4+2-c]/255.f);nameWorst=std::max(nameWorst,std::fabs(actual[at]-expected));
+                    for(unsigned c=0;c<3;++c){const unsigned at=(4*W+12)*4+c;const float expected=(mrt||!zWrite?background[c]*(1-a)*(1-a):0)+decode(native[(4*W+12)*4+2-c]/255.f);nameWorst=std::max(nameWorst,std::fabs(actual[at]-expected));
                         if(std::fabs(actual[at]-expected)>.003f){std::fprintf(stderr,"HDR_NAME_BLACK zWrite=%u worldBand=%u depthMode=%u mrt=%u actual=%g expected=%g\n",unsigned(zWrite),unsigned(worldBand),depthMode,unsigned(mrt),actual[at],expected);std::abort();}
                         assert(std::fabs(actual[(4*W+4)*4+c]-decode(native[(4*W+4)*4+2-c]/255.f))<.001f);}
                     assert(submits==(mrt||zWrite?1u:2u));if(mrt)assert(!f.hdrColor.layers&&f.hdrSkyValid);else assert(f.hdrSkyValid!=zWrite);
@@ -427,6 +448,7 @@ int main(int argc,char** argv){
         std::printf("SMOKE_SKY_PERF width=%u height=%u msaa=%u transparent_draws=%u native_gpu_ms=%.5f mrt_gpu_ms=%.5f paired_gpu_delta_ms=%.5f native_submit_ms=%.5f mrt_submit_ms=%.5f paired_submit_delta_ms=%.5f extra_draws=0 extra_images=0\n",BW,BH,samples,draws,gpu[0][3],gpu[1][3],pairedGpu[3],cpu[0][3],cpu[1][3],pairedCpu[3]);
         f.effectCoverage.reset();f.hdrSkyForeground.reset();bigNative->Release();bigSky->Release();bigDepth->Release();
     }
+    assert(negative>0&&mrt==cases&&familyCases==7*4*2);
     std::printf("SMOKE_SKY_GPU_PASS msaa=%u cases=%u admission_guards=16 negative_controls=%u max_linear_error=%.8g native_rgba_unchanged=1 early_spell_drains=1 same_draw_mrt=%u restoration=%u fallback=5\n",samples,cases,negative,worst,mrt,restoration);
     return 0;
 }

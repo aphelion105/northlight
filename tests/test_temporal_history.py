@@ -58,10 +58,10 @@ checks['A1 lines unchanged except the F2 gate (full to .25 px, none from .5)'] =
 host = fp.src('world_light_history.h').read_text()
 block = host[host.index('bool resolveLighting('):host.index('bool resolveDistance(')]
 normals = fp.src('world_normals_pass.h').read_text()
-normal_sampler = ('d->SetTexture(14,texture_);', 'd->SetSamplerState(14,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);',
-                  'd->SetSamplerState(14,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);',
-                  'd->SetSamplerState(14,D3DSAMP_MINFILTER,D3DTEXF_POINT);',
-                  'd->SetSamplerState(14,D3DSAMP_MAGFILTER,D3DTEXF_POINT);')
+normal_sampler = ('d->SetTexture(14,texture_);','pointClamp(d,14);')
+point=normals[normals.index('static void pointClamp('):normals.index('public:',normals.index('static void pointClamp('))]
+assert all(f'SetSamplerState(slot,D3DSAMP_{state},{value});' in point for state,value in (
+        ('ADDRESSU','D3DTADDRESS_CLAMP'),('ADDRESSV','D3DTADDRESS_CLAMP'),('MINFILTER','D3DTEXF_POINT'),('MAGFILTER','D3DTEXF_POINT')))
 samplers = host[host.index('static void bindHistorySampler('):host.index('void resetMerged(')]
 checks['light history is bilinear and distance stays POINT in both temporal paths'] = (
     all(normals.count(site)==1 for site in normal_sampler)

@@ -393,6 +393,9 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightHdr::Presentation hdr;NorthlightHdr::Color hdrColor;
     NorthlightHdr::OutputMonitor hdrMonitor;NorthlightHdr::OutputChain hdrOutput;
     const bool nativeDepthSampling;
+#if defined(_WIN64)
+    bool clientSceneOpen=false;
+#endif
     IDirect3DTexture9* nativeSceneDepth=nullptr;
     IDirect3DPixelShader9* nativeDepthCopy=nullptr;
     bool nativeHdrPresented=false,nativeHdrOccluded=false;
@@ -1533,6 +1536,13 @@ private:
         if (!terrain || !worldDepth || !target || !projectionValid) return false;
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
         if(nativeDepthSampling){
+#ifdef _WIN64
+            // Some clients submit the first menu boundary before BeginScene.
+            // Sampling INTZ is a draw. Outside a scene the native driver rejects
+            // it, which would disable every later world frame. The HDR present
+            // fallback opens its own scene through the extension device.
+            if(!clientSceneOpen&&!hdrPresentFallback)return false;
+#endif
             if(!nativeDepthCopy||worldDepthDesc.Format!=NorthlightSceneDepth::Intz)return false;
             const HRESULT hr=NorthlightSceneDepth::sample(ext,stateBlocks,worldDepth,target,nativeDepthCopy);
             return fatal?!error(hr,"native depth snapshot"):SUCCEEDED(hr);
@@ -3045,24 +3055,45 @@ private:
     bool auroraDrawProven=false,auroraCameraValid=false;
     unsigned auroraFrame=~0u,auroraNativeDraws=0,auroraHdrDraws=0;DWORD auroraCaptureAt=0;
     float auroraInverse[16]{};std::string auroraMap;
+    static bool auroraSky(const char* map,const NorthlightWorldCamera::Camera& camera,float& day,std::uint64_t& selection){
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
+        NorthlightX64World::SkySelection sky{};
+        if(std::strcmp(map,"Northrend")||!NorthlightX64World::readSkySelection(camera.camera,sky))return false;
+        day=sky.dayFraction;
+        selection=sky.identity;
+#else
+        (void)camera;
+        NorthlightCelestial::Snapshot sky{};
+        if(!NorthlightCelestial::skyboxVerified()||!NorthlightCelestial::readSnapshot(NorthlightWorldContext::readSelf,sky))return false;
+        day=sky.dayFraction;
+        // The native alpha in each observation carries the changing blend.
+        selection=14695981039346656037ull;
+        const auto mix=[&](std::uint32_t value){selection=(selection^value)*1099511628211ull;};
+        for(auto c=map;*c;++c)mix(static_cast<unsigned char>(*c));
+        mix(NorthlightCelestial::skyboxActive(sky.skybox,sky.skyboxWeight)&&sky.skyboxWeight>0?sky.skybox:0);
+        for(unsigned i=0;i<3;++i){
+            mix(NorthlightCelestial::skyboxActive(sky.blendSkybox[i],sky.blendWeight[i])&&sky.blendWeight[i]>0?sky.blendSkybox[i]:0);
+            mix(sky.blendFlags[i]);
+        }
+#endif
+        return true;
+    }
     void auroraBegin(){
         if(auroraFrame==frame)return;auroraFrame=frame;auroraStyle={};auroraCameraValid=false;
-        char map[64]{};NorthlightWorldCamera::Camera camera;NorthlightCelestial::Snapshot sky{};
-        if(world&&NorthlightWorldCamera::readSkyPhase(map,1.f,camera)&&NorthlightCelestial::skyboxVerified()&&
-           NorthlightCelestial::readSnapshot(NorthlightWorldContext::readSelf,sky)){
+        char map[64]{};NorthlightWorldCamera::Camera camera;float day=0;std::uint64_t selection=0;
+        if(world&&NorthlightWorldCamera::readSkyPhase(map,1.f,camera)&&auroraSky(map,camera,day,selection)){
             auroraMap=map;std::copy(camera.inverseView,camera.inverseView+16,auroraInverse);auroraCameraValid=true;
-            auroraStyle=NorthlightAurora::style(map,world->auroraStrength(),true,sky.dayFraction,NorthlightQuality::foreverCelestial(world->surfaceSettings()));
-            // Identity is independent of camera and animation. Native alpha in
-            // each bounded observation carries the current skybox blend.
-            std::uint64_t selection=14695981039346656037ull;
-            const auto mix=[&](std::uint32_t value){selection=(selection^value)*1099511628211ull;};
-            for(unsigned char c:auroraMap)mix(c);
-            mix(NorthlightCelestial::skyboxActive(sky.skybox,sky.skyboxWeight)&&sky.skyboxWeight>0?sky.skybox:0);
-            for(unsigned i=0;i<3;++i){mix(NorthlightCelestial::skyboxActive(sky.blendSkybox[i],sky.blendWeight[i])&&sky.blendWeight[i]>0?sky.blendSkybox[i]:0);mix(sky.blendFlags[i]);}
+            auroraStyle=NorthlightAurora::style(map,world->auroraStrength(),true,day,NorthlightQuality::foreverCelestial(world->surfaceSettings()));
             const DWORD now=GetTickCount();const bool collect=auroraStyle.enabled&&DWORD(now-auroraCaptureAt)>=125;
             if(collect)auroraCaptureAt=now;
             auroraSources.begin(frame,selection,collect);
-            world->setAuroraSource(auroraSources.source(auroraStyle),auroraMap);
+            auto source=auroraSources.source(auroraStyle);
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
+            if(diagnostics()&&frame%120==0)
+                logf("AURORA x64 sky frame=%u clock=%.5f gain=%.3f intensity=%.3f source=%u",frame,day,
+                     auroraStyle.gain,auroraStyle.intensity,unsigned(bool(source)));
+#endif
+            world->setAuroraSource(std::move(source),auroraMap);
         }else{
             auroraSources.begin(frame,0,false);if(world)world->setAuroraSource({},{});
         }
@@ -4748,6 +4779,9 @@ public:
 #endif
     }
     void releaseNativeDepth(){
+#ifdef _WIN64
+        clientSceneOpen=false;
+#endif
         if(nativeSceneDepth)ext->SetDepthStencilSurface(nullptr);
         drop(nativeSceneDepth);drop(nativeDepthCopy);
     }
@@ -5685,7 +5719,24 @@ public:
         if(world)world->beginUpdateProfileFrame(frame,diagnosticId);
         latchDrawGates(); /* 0.3.187: the next frame's draw gates, after every input above */
     }
-    HRESULT STDMETHODCALLTYPE EndScene() override { Guard mirrorLock(mirrorState.gate);nameMaskRunEnd();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */if(spellOn)spellFlush(NorthlightSpellLayer::Reason::Frame,false,NorthlightSpellLayer::InPlaceKind::None,"endscene");return GuardedMirrorDevice::EndScene(); }
+#ifdef _WIN64
+    HRESULT STDMETHODCALLTYPE BeginScene() override {
+        Guard mirrorLock(mirrorState.gate);
+        const auto hr=GuardedMirrorDevice::BeginScene();
+        if(SUCCEEDED(hr))clientSceneOpen=true;
+        return hr;
+    }
+#endif
+    HRESULT STDMETHODCALLTYPE EndScene() override {
+        Guard mirrorLock(mirrorState.gate);
+        nameMaskRunEnd();rainMrtUnbind();
+        if(spellOn)spellFlush(NorthlightSpellLayer::Reason::Frame,false,NorthlightSpellLayer::InPlaceKind::None,"endscene");
+        const auto hr=GuardedMirrorDevice::EndScene();
+#ifdef _WIN64
+        if(SUCCEEDED(hr))clientSceneOpen=false;
+#endif
+        return hr;
+    }
     HRESULT STDMETHODCALLTYPE Present(const RECT* src,const RECT* dst,HWND wnd,const RGNDATA* dirty) override { Guard mirrorLock(mirrorState.gate);mirrorState.gate.noteFirst(mirrorState.gate.presentTid);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */
         PresentTicks ticks;const unsigned markerFrame=frame;finishFrame();ticks.finish();
         if(!NorthlightStream::streamActive.load(std::memory_order_relaxed)){
@@ -6718,8 +6769,12 @@ public:
                 auto* device=new Device(*out,this,presentation,directDepth);
                 *out=device;
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
-                const auto& cameraLayout=NorthlightX64World::worldImage().layout;
-                logf("X64 camera layout %s",cameraLayout.d3dVtable||cameraLayout.d3dExVtable?"resolved":"unavailable");
+                const auto& image=NorthlightX64World::verifiedImage();
+                const auto& cameraLayout=image.world.layout;
+                logf("X64 camera layout %s sceneMatrices=%u sky=%u weather=%u shadows=%u farClip=%u",
+                     cameraLayout.d3dVtable||cameraLayout.d3dExVtable?"resolved":"unavailable",
+                     unsigned(cameraLayout.renderOrigin!=0),unsigned(cameraLayout.sky!=0),unsigned(cameraLayout.weather!=0),
+                     unsigned(image.shadow.quality!=0),unsigned(image.farClip.setter!=0));
 #endif
                 hr=device->warmPointPipelinesAtDeviceInit();
                 if(SUCCEEDED(hr))hr=device->initHdrTargets();

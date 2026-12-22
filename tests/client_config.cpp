@@ -4,7 +4,7 @@
 
 // Validate the actual runtime parsers; personal profiles may differ from factory defaults.
 static bool factoryMatches(const std::string& path,const char* embedded){
-    std::ifstream file(path,std::ios::binary);std::string text,error;
+    std::ifstream file(NorthlightFiles::pathFromUtf8(path),std::ios::binary);std::string text,error;
     if(!file||!NorthlightCelestialProfiles::readIniText(file,text,error))return false;
     std::istringstream input(text);std::string line,normalized;
     while(std::getline(input,line)){

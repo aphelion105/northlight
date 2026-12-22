@@ -30,8 +30,14 @@ reset=member(renderer,'HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pp
 assert reset.index('NorthlightWindowHook::invalidate(ext);')<reset.index('Guard mirrorLock')<reset.index('ext->Reset(pp)')
 assert reset.index('hdr.logical=*pp;')<reset.index('refreshWindowSize();')
 destructor=member(renderer,'~Device()')
-assert destructor.index('NorthlightWindowHook::detach(ext);')<destructor.index('overlay.reset();')<destructor.index('ext->Release();')
-constructor=member(renderer,'Device(IDirect3DDevice9* d,IDirect3D9* p,')
+assert destructor.index('NorthlightWindowHook::detach(ext);')<destructor.index('overlay.reset();')<destructor.index('drop(ownedExtension.p);')
+assert 'drop(ownedExtension.p);ext=nullptr;' in destructor
+assert 'void drop(T*& p) { if (p) { p->Release(); p = nullptr; } }' in renderer
+# The owned extension uses a braced initializer before the constructor body.
+init=renderer[renderer.index('Device(IDirect3DDevice9* d,IDirect3D9* p,'):]
+body='nativeDepthSampling(directDepth),stateBlocks(ext)'
+assert 'ownedExtension{new ExtensionDevice(d,&mirrorState)},ext(ownedExtension.p)' in init[:init.index(body)]
+constructor=member(init,body)
 assert constructor.index('NorthlightWindowHook::attach(ext,')<constructor.index('GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay"')
 create=member(overlay,'std::unique_ptr<Overlay> create(')
 assert create.index('if(!enabled)')<create.index('install(')

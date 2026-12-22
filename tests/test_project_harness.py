@@ -119,6 +119,8 @@ class ProjectHarness(unittest.TestCase):
             headers.assert_called_once_with(None)
         requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_logic.py'))
         self.assertEqual(requires, ['zig', 'vulkan-headers'])
+        requires, _ = runner.tags(Path(__file__).with_name('test_vklayer_manifest.py'))
+        self.assertEqual(requires, ['zig', 'client', 'vulkan-headers'])
 
     def test_longest_previous_tests_start_first_and_durations_are_recorded(self):
         self.add_test('test_other.py');started=[]

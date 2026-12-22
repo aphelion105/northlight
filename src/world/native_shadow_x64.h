@@ -9,7 +9,7 @@
 
 namespace NorthlightNativeShadowControl {
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-struct X64ShadowFields {std::uintptr_t quality=0,dirty=0,cvar=0;};
+struct X64ShadowFields {std::uintptr_t quality=0,dirty=0,cvar=0,integerField=0;};
 /// Returns the native x64 shadow fields for the running client build.
 /// 
 /// Resolves and caches the addresses of:
@@ -36,7 +36,7 @@ inline const X64ShadowFields& x64Fields(){
             for(const auto& part:proof)if(!image.text.contains(part.rva,part.size))return {};
             if(!NorthlightX64World::verifyCode(base,proof))return {};
 
-            return {base+rva.quality,base+rva.dirty, base+rva.cvar};
+            return {base+rva.quality,base+rva.dirty,base+rva.cvar,0x54};
         };
         // A build listed in the JSON beside this module is identified by the SHA-256 of its executable.
         if(const auto* listed=NorthlightClientBuilds::currentBuild()){
@@ -49,13 +49,13 @@ inline const X64ShadowFields& x64Fields(){
 }
 #endif
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-template<class Read> State sampleX64(Read read){
-    const auto& fields=x64Fields();
+// Vulkan uses its catalog by default. D3D9 supplies the verified registration and setter fields.
+template<class Read> State sampleX64(Read read,const X64ShadowFields& fields=x64Fields()){
     State result;
     uintptr_t cvar=0;
-    constexpr uintptr_t NumericValue=0x54;
-    if(!fields.quality||!read(fields.cvar,&cvar,sizeof cvar)||cvar<0x10000||cvar>UINTPTR_MAX-NumericValue-4||(cvar&7)||
-       !read(cvar+NumericValue,&result.configured,sizeof result.configured)||result.configured>5||
+    const auto numericValue=fields.integerField;
+    if(!numericValue||!fields.quality||!read(fields.cvar,&cvar,sizeof cvar)||cvar<0x10000||cvar>UINTPTR_MAX-numericValue-4||(cvar&7)||
+       !read(cvar+numericValue,&result.configured,sizeof result.configured)||result.configured>5||
        !read(fields.quality,&result.runtime,sizeof result.runtime)||result.runtime>5||
        !read(fields.dirty,&result.pending,sizeof result.pending)||result.pending>1)return {};
     result.readable=true;return result;
