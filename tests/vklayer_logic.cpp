@@ -210,6 +210,25 @@ static void prepassInjects(){
     CHECK(!nlvk::worldFramebuffer(world,0xa0));
     CHECK(!nlvk::worldFramebuffer({},0xf0));
 }
+// What a pass shows about being the world decides whether it is learned. A guess from an inline WMO or terrain draw must
+// give way to a pass with secondaries, or the real world pass would never be learned.
+static void worldProof(){
+    using P=nlvk::WorldProof;
+    CHECK(nlvk::worldProof(4,false,0)==P::Proven);
+    CHECK(nlvk::worldProof(1,true,0)==P::Secondaries);
+    CHECK(nlvk::worldProof(1,false,0)==P::None);
+    CHECK(nlvk::worldProof(0,true,3)==P::Surfaces);
+    CHECK(nlvk::worldProof(0,true,0)==P::None);     // a menu scene: models only
+    CHECK(nlvk::worldProof(0,false,3)==P::None);    // not a whole SDR colour + sampled depth framebuffer
+    CHECK(nlvk::worldSurfaceClass(DrawClass::Terrain)&&nlvk::worldSurfaceClass(DrawClass::Wmo));
+    CHECK(!nlvk::worldSurfaceClass(DrawClass::Model)&&!nlvk::worldSurfaceClass(DrawClass::Liquid));
+    CHECK(nlvk::learnsWorldPass(P::Surfaces,P::None)&&nlvk::learnsWorldPass(P::Secondaries,P::None));
+    CHECK(nlvk::learnsWorldPass(P::Secondaries,P::Surfaces));
+    CHECK(!nlvk::learnsWorldPass(P::Surfaces,P::Surfaces)&&!nlvk::learnsWorldPass(P::Surfaces,P::Secondaries));
+    CHECK(!nlvk::learnsWorldPass(P::Secondaries,P::Secondaries)&&!nlvk::learnsWorldPass(P::Secondaries,P::Proven));
+    CHECK(nlvk::learnsWorldPass(P::Proven,P::Proven));   // a frame can have several proven pairs
+    CHECK(!nlvk::learnsWorldPass(P::None,P::None));
+}
 // The world framebuffer gets several render passes a frame, all in one primary (log 2026-12-18): a clearing pass, world
 // passes that execute worker secondaries, often a world tail drawn inline (models, particles, sometimes the sky), then the
 // client's scene copy, glow passes and the UI pass. The layer's effects go in once per frame, after the last world pass,
@@ -2221,7 +2240,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

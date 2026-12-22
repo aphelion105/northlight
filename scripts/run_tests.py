@@ -138,7 +138,7 @@ def default_jobs(suite):
     return max(4, (os.cpu_count() or 4) // 2)
 
 
-HEARTBEAT_SECONDS = 30   # while tests run, list the ones still running this often
+HEARTBEAT_SECONDS = 60   # while tests run, list the ones still running this often
 
 
 def clock(seconds):
@@ -539,6 +539,12 @@ def main(argv=None):
     pool = [(i, False) for i in plan if not exclusive(i)] + [(i, True) for i in prebuild]
     pool.sort(key=lambda p: (-history.get(p[0][0].name + ('#build' if p[1] else ''), 1e9 if 'slow' in p[0][1] else 0.0),
                              p[0][0].name))
+    not_run = len(results)
+
+    def record_result(name, res):
+        results[name] = res
+        print(f'{res[0]:7} {name} ({len(results) - not_run}/{len(plan)})', flush=True)
+
     print(f'{len(plan)} to run ({len(serial)} timing tests serially at the end), '
           f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
     jobs = args.jobs or default_jobs(args.suite)
@@ -554,8 +560,7 @@ def main(argv=None):
                     if res[0] == 'PASS':
                         print(f'BUILT   {name}', flush=True)
                         continue
-                results[name] = res   # a failed build ends that test: no serial run
-                print(f'{res[0]:7} {name}', flush=True)
+                record_result(name, res)   # a failed build ends that test: no serial run
         except KeyboardInterrupt:
             ex.shutdown(wait=False, cancel_futures=True)
             for process in list(live):
@@ -565,8 +570,7 @@ def main(argv=None):
         if item[0].name in results:
             continue
         name, res = run(item)
-        results[name] = res
-        print(f'{res[0]:7} {name}', flush=True)
+        record_result(name, res)
     stop_heartbeat.set()
 
     save_durations({**history, **build_seconds, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})

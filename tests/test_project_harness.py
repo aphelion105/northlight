@@ -83,13 +83,16 @@ class ProjectHarness(unittest.TestCase):
             return subprocess.CompletedProcess([], 0)
         def report(message, **kwargs):
             print(message, **kwargs)
-            if str(message).split() == ['PASS', 'test_other.py']:
+            if str(message).split() == ['PASS', 'test_other.py', '(1/2)']:
                 reported.set()
         self.run.side_effect = run
         with mock.patch.object(runner, 'print', report, create=True):
             self.assertEqual(self.invoke('--suite', 'source', '-j', '2'), 0)
-        order=[l.split()[1] for l in self.stdout.getvalue().splitlines() if l.startswith('PASS ')]
-        self.assertEqual(order,['test_other.py','test_sample.py'])
+        progress = [line.split() for line in self.stdout.getvalue().splitlines() if line.startswith('PASS ')]
+        self.assertEqual(progress, [
+            ['PASS', 'test_other.py', '(1/2)'],
+            ['PASS', 'test_sample.py', '(2/2)'],
+        ])
 
     def test_run_time_is_recorded_and_printed_at_the_end(self):
         self.run.side_effect=lambda command,**kwargs:(time.sleep(0.2),subprocess.CompletedProcess([],0))[1]

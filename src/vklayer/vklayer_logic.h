@@ -491,6 +491,18 @@ inline bool sceneDrawClass(DrawClass c){
     return c==DrawClass::Terrain||c==DrawClass::Wmo||c==DrawClass::Model||c==DrawClass::Particle||
            c==DrawClass::ParticleUnlit||c==DrawClass::Liquid;
 }
+// Draws that only the world makes: menu scenes and portraits are models.
+inline bool worldSurfaceClass(DrawClass c){return c==DrawClass::Terrain||c==DrawClass::Wmo;}
+// How sure the layer is that a pass is the world, weakest first. fullTarget: it covers a whole SDR colour + sampled depth
+// framebuffer (shadow maps use another colour format).
+enum class WorldProof:uint8_t {None,Surfaces,Secondaries,Proven};
+inline WorldProof worldProof(unsigned executes,bool fullTarget,unsigned surfaceDraws){
+    if(executes>=4)return WorldProof::Proven;
+    if(!fullTarget)return WorldProof::None;
+    return executes?WorldProof::Secondaries:surfaceDraws?WorldProof::Surfaces:WorldProof::None;
+}
+// strongest: the best proof among the pairs already learned. A learned pass replaces every weaker one.
+inline bool learnsWorldPass(WorldProof proof,WorldProof strongest){return proof==WorldProof::Proven||proof>strongest;}
 inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){return !executes&&(models||actors);}
 
 // Where the layer's effects go in: once per frame, after the frame's last world pass. Every pass of a frame on the world

@@ -584,10 +584,10 @@ static void testDrawCamera(){
     s=c;   // the previous raw read is b, not the a used for it
     CHECK(hold.use(s,&rows)==0&&close(s.position[0],7));
     rowsOf(camera(-.5f,9),rows);
-    s=c;   // no read matches: keep this frame's
+    s=c;   // no read matches: the previous read, also c
     CHECK(hold.use(s,&rows)==DrawCameraHold::Unmatched&&close(s.position[0],7));
-    s=b;   // no draw read: keep this frame's, and it is no mismatch
-    CHECK(hold.use(s,nullptr)==DrawCameraHold::NoDraw&&close(s.position[0],6));
+    s=b;   // no draw read: the previous read, and it is no mismatch
+    CHECK(hold.use(s,nullptr)==DrawCameraHold::NoDraw&&close(s.position[0],7));
     s=a;s.camera=false;   // no camera read: nothing to pick, and it is not remembered
     CHECK(hold.use(s,&rows)==DrawCameraHold::NoDraw);
     s=c;rowsOf(b,rows);
@@ -612,6 +612,26 @@ static void testDrawCamera(){
     s=before;CHECK(strafe.use(s,&rows)==0);
     s=after;
     CHECK(strafe.use(s,&rows)==1&&close(s.position[0],7));
+    // WMO and M2 shaders never read c0 and c1, so their rows can hold an older draw's camera for as long as no other
+    // draw rewrites them. The read is still a frame ahead then.
+    DrawCameraHold stale;
+    float old[2][4];
+    rowsOf(camera(.8f,1),old);
+    s=a;CHECK(stale.use(s,&old)==DrawCameraHold::Unmatched&&close(s.position[0],5));   // no earlier read
+    s=b;
+    CHECK(stale.use(s,&old)==DrawCameraHold::Unmatched&&close(s.position[0],5));
+    CHECK(!std::memcmp(s.view,a.view,sizeof a.view)&&!std::memcmp(s.inverseView,a.inverseView,sizeof a.inverseView));
+    s=c;CHECK(stale.use(s,nullptr)==DrawCameraHold::NoDraw&&close(s.position[0],6));
+    s=c;rowsOf(c,rows);
+    CHECK(stale.use(s,&rows)==1);
+    s=a;rowsOf(a,rows);   // a matching current read beats the fallback
+    CHECK(stale.use(s,&rows)==0&&close(s.position[0],5));
+    // A read from another map, or from before a failed read, is not the previous frame's camera.
+    s=b;std::strcpy(s.map,"Kalimdor");
+    CHECK(stale.use(s,&old)==DrawCameraHold::Unmatched&&close(s.position[0],6));
+    s.camera=false;stale.use(s,nullptr);
+    s=c;std::strcpy(s.map,"Kalimdor");
+    CHECK(stale.use(s,&old)==DrawCameraHold::Unmatched&&close(s.position[0],7));
 }
 
 // A build without frame, precipitation or sky values verifies nothing, whatever the memory holds.

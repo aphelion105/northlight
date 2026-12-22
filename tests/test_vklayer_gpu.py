@@ -1619,6 +1619,19 @@ assert world_passes(log) == 2, 'the inline world pass did not get the world effe
 mark = [(x, y) for y in range(H * 5 // 100 + 2, H * 25 // 100 - 2) for x in range(W * 5 // 100 + 2, W * 25 // 100 - 2)]
 assert plain[mark[0][1]][mark[0][0]][:3] == (0, 255, 0), plain[mark[0][1]][mark[0][0]]
 assert all(pixels[y][x] == plain[y][x] for x, y in mark), 'the overlay after an inline world pass drew with the layer\'s state'
+# Inside Stormwind the client draws the whole world inline from the first frame on, so no pass with secondaries ever
+# shows which framebuffer is the world. An inline WMO or terrain draw has to do that. Models alone must not, since the
+# login and character screens draw those.
+world_manifest = shaders / 'manifest.txt'
+stock_manifest = world_manifest.read_bytes()
+try:
+    for name, expected in (('MapObjDiffuse_T1', 1), ('TerrainFixture', 1), ('Diffuse_T1', 0)):
+        world_manifest.write_bytes(stock_manifest + f'record abc vertex vs_3_0 quad.vert.spv\nname {name}:0\n'.encode('ascii'))
+        _, log = run(3, reuse_world='submitted-inline', world_inline=True, **options)
+        ran = world_passes(log) if 'world passes)' in log else 0   # the layer logs no total when its effects never ran
+        assert ran == expected, f'{name} drawn inline before any world pass was learned: {ran} world passes'
+finally:
+    world_manifest.write_bytes(stock_manifest)
 check_menu_weather_restore()
 
 # Bright-pixel spill from bloom alone on a target with non-opaque alpha.
