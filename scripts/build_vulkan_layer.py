@@ -319,9 +319,8 @@ vec4 nlSpellCurve(float u) {{
 def compile_spell_fog_donor(tool, generated, packed_kernel):
     """The donor module nlvk::foldSpellFog imports nlFogSpell from (src/vklayer/spell_fog_spirv.h).
 
-    Target vulkan1.0 (SPIR-V 1.0), the environment of Native Vulkan's stock shaders (build_vulkan_effects.py compiles
-    with --target-env vulkan1.0), so the rewriter never meets a stock module older than the donor. No -Os: the optimizer
-    would inline nlFogSpell, and the rewriter imports it as a function."""
+    Keep a SPIR-V 1.0 donor for stock shaders. SPIR-V 1.4+ forbids BufferBlock, so those modules
+    import the same function compiled with StorageBuffer and Block. Do not inline nlFogSpell with -Os."""
     template = northlight_paths.SRC / 'vklayer/spell_fog_donor.glsl'
     marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
     source = template.read_text(encoding='utf-8')
@@ -329,15 +328,17 @@ def compile_spell_fog_donor(tool, generated, packed_kernel):
         raise SystemExit(f'{template.name}: native shader marker changed')
     path = generated / 'SpellFogDonor.frag'
     path.write_text(source.replace(marker, packed_kernel), encoding='utf-8')
-    output = generated / 'SpellFogDonor_frag.h'
 
-    def build():
-        _run_glslang([str(tool), '-V', '--target-env', 'vulkan1.0', '--spirv-val', '--vn', 'SpellFogDonor_frag_spv',
-                      '-o', str(output), str(path)], 'SpellFogDonor')
+    def build(name, target):
+        output = generated / f'{name}_frag.h'
+        _run_glslang([str(tool), '-V', '--target-env', target, '--spirv-val', '--vn', f'{name}_frag_spv',
+                      '-o', str(output), str(path)], name)
         words = [int(w, 16) for w in re.findall(r'0x[0-9a-fA-F]{8}', output.read_text(encoding='ascii'))]
         if b'nlFogSpell(vf3;f1;\0' not in struct.pack(f'<{len(words)}I', *words):
-            raise SystemExit('SpellFogDonor: nlFogSpell was inlined or its OpName is missing')
-    _submit_shader(build)
+            raise SystemExit(f'{name}: nlFogSpell was inlined or its OpName is missing')
+
+    _submit_shader(build, 'SpellFogDonor', 'vulkan1.0')
+    _submit_shader(build, 'SpellFogDonor13', 'vulkan1.1')
 
 
 def compile_celestial_veil(tool, generated):

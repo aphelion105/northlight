@@ -66,6 +66,22 @@ VkRenderPass skyLayersRenderPass(Device* dev) {
     return rp;
 }
 
+// Both sky readbacks use host-coherent memory. A fence submitted after
+// the owning command buffer provides the host dependency for the copy.
+bool skyReadbackReady(Device* dev, SkyReadback& slot) {
+    if (!slot.pending || !slot.fence) return false;
+    if (dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, 0) != VK_SUCCESS) return false;
+    if (dev->ResetFences(dev->handle, 1, &slot.fence) != VK_SUCCESS) return false;
+    slot.pending = false;
+    return true;
+}
+
+void skyFreeReadbackFence(Device* dev, SkyReadback& slot) {
+    if (!slot.fence) return;
+    if (slot.pending) dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+    dev->DestroyFence(dev->handle, slot.fence, nullptr);
+}
+
 bool skyCreateVisReadback(Device* dev, SkyVisReadback& slot) {
     if (slot.buffer) return true;
     const VkDevice device = dev->handle;
@@ -80,14 +96,13 @@ bool skyCreateVisReadback(Device* dev, SkyVisReadback& slot) {
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = memType;
-    const VkEventCreateInfo ei{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    const VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     if (memType == ~0u ||
         dev->AllocateMemory(device, &ai, nullptr, &slot.memory) != VK_SUCCESS ||
         dev->BindBufferMemory(device, slot.buffer, slot.memory, 0) != VK_SUCCESS ||
         dev->MapMemory(device, slot.memory, 0, VK_WHOLE_SIZE, 0, &slot.mapped) != VK_SUCCESS ||
-        dev->CreateEvent(device, &ei, nullptr, &slot.done) != VK_SUCCESS) {
+        dev->CreateFence(device, &fi, nullptr, &slot.fence) != VK_SUCCESS) {
         if (slot.mapped) dev->UnmapMemory(device, slot.memory);
-        if (slot.done) dev->DestroyEvent(device, slot.done, nullptr);
         if (slot.buffer) dev->DestroyBuffer(device, slot.buffer, nullptr);
         if (slot.memory) dev->FreeMemory(device, slot.memory, nullptr);
         slot = {};
@@ -97,8 +112,8 @@ bool skyCreateVisReadback(Device* dev, SkyVisReadback& slot) {
 }
 
 void skyFreeVisReadback(Device* dev, SkyVisReadback& slot) {
+    skyFreeReadbackFence(dev, slot);
     if (slot.mapped) dev->UnmapMemory(dev->handle, slot.memory);
-    if (slot.done) dev->DestroyEvent(dev->handle, slot.done, nullptr);
     if (slot.buffer) dev->DestroyBuffer(dev->handle, slot.buffer, nullptr);
     if (slot.memory) dev->FreeMemory(dev->handle, slot.memory, nullptr);
     slot = {};
@@ -517,13 +532,13 @@ void skyRecordLayerDraw(VkCommandBuffer cb, VkPipeline effect, SkyDrawAction act
 
 // Polls async nativeSkyVisibility readbacks and advances per-body smoothers into SkyFrame.
 void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec, float storm) {
+    std::lock_guard<std::mutex> g(hostLock);
     auto& st = dev->skyTextures;
     for (unsigned body = 0; body < 2; ++body) {
         auto& slot = st.visReadback[body];
         bool sampled = false;
         float sampleValue = 1.f;
-        if (slot.pending && slot.done && dev->GetEventStatus(dev->handle, slot.done) == VK_EVENT_SET) {
-            slot.pending = false;
+        if (skyReadbackReady(dev, slot)) {
             if (slot.mapped) {
                 const uint8_t byte = static_cast<const uint8_t*>(slot.mapped)[0];
                 sampleValue = float(byte) * (1.f / 255.f);
@@ -648,7 +663,6 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
 #else
         const uint64_t minInterval = 3;
 #endif
-        if (slot.pending || (slot.submittedFrame && frameNow - slot.submittedFrame < minInterval)) continue;
         const auto& celBody = body == 0 ? sky.orbit.sun : sky.orbit.moon;
         if (celBody.alpha <= 0.f || celBody.direction[2] <= -std::sin(celBody.angularRadius)) continue;
         NorthlightCelestialDisc::Disc disc;
@@ -662,10 +676,13 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         const HostTarget* visTarget = nullptr;
         {
             std::lock_guard<std::mutex> g(hostLock);
+            if (slot.pending || slot.recordedCb ||
+                (slot.submittedFrame && frameNow - slot.submittedFrame < minInterval)) continue;
             visTarget = hostTarget(dev, f, body == 0 ? "sky vis 0" : "sky vis 1", 1, 1,
                                    VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+            if (!visTarget || !skyCreateVisReadback(dev, slot)) continue;
+            slot.recordedCb = cb;
         }
-        if (!visTarget || !skyCreateVisReadback(dev, slot)) continue;
         HostPass vp;
         vp.name = body == 0 ? "sky vis sun" : "sky vis moon";
         vp.code = moon_skybox_transmission_spv;
@@ -674,9 +691,12 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         vp.rows = taps;
         vp.rowCount = 45;
         vp.textures[6] = {layers->view, true};
-        if (!hostDraw(dev, cb, f, vp,nlvk::Family::Sky)) continue;
+        if (!hostDraw(dev, cb, f, vp,nlvk::Family::Sky)) {
+            std::lock_guard<std::mutex> g(hostLock);
+            slot.recordedCb = VK_NULL_HANDLE;
+            continue;
+        }
 
-        dev->CmdResetEvent(cb, slot.done, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         toSrc.srcQueueFamilyIndex = toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toSrc.image = visTarget->image;
@@ -704,8 +724,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
         hostReady.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
         dev->CmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                                 0, 1, &hostReady, 0, nullptr, 0, nullptr);
-        dev->CmdSetEvent(cb, slot.done, VK_PIPELINE_STAGE_TRANSFER_BIT);
-        slot.pending = true;
+        std::lock_guard<std::mutex> g(hostLock);
         slot.submittedFrame = frameNow;
     }
 

@@ -7,11 +7,8 @@ namespace {
 
 void skyFreeFlashSlot(Device* dev, SkyFlashSlot& slot) {
     const VkDevice d = dev->handle;
+    skyFreeReadbackFence(dev, slot);
     if (slot.mapped) dev->UnmapMemory(d, slot.stagingMemory);
-    if (slot.fence) {
-        if (slot.pending) dev->WaitForFences(d, 1, &slot.fence, VK_TRUE, UINT64_MAX);
-        dev->DestroyFence(d, slot.fence, nullptr);
-    }
     if (slot.staging) dev->DestroyBuffer(d, slot.staging, nullptr);
     if (slot.stagingMemory) dev->FreeMemory(d, slot.stagingMemory, nullptr);
     if (slot.framebuffer) dev->DestroyFramebuffer(d, slot.framebuffer, nullptr);
@@ -106,34 +103,39 @@ void skyFlashFree(Device* dev) {
     for (auto& slot : dev->skyTextures.flashSlots) skyFreeFlashSlot(dev, slot);
 }
 
-void skyFlashForgetCommands(Device* dev, VkCommandPool pool, uint32_t count, const VkCommandBuffer* list) {
-    std::lock_guard<std::mutex> g(hostLock);
-    for (auto& slot : dev->skyTextures.flashSlots) {
-        if (slot.pending || !slot.recordedCb) continue;
-        bool match = (pool && slot.recordedPool == pool);
-        for (uint32_t i = 0; !match && i < count; ++i) {
-            if (list[i] == slot.recordedCb) match = true;
-        }
-        if (match) {
-            slot.recordedCb = VK_NULL_HANDLE;
-            slot.recordedPool = VK_NULL_HANDLE;
-        }
+// Command buffers can be discarded without a submission. Release the
+// recording only. Pending copies still belong to their submission fence.
+void hostForgetReadbacks(Device* dev, VkCommandPool pool, uint32_t count, const VkCommandBuffer* list) {
+    std::vector<VkCommandBuffer> owned;
+    if (pool) {
+        std::lock_guard<std::mutex> g(replayLock);
+        for (const auto& [cb, owner] : dev->waterCommandPools) if (owner == pool) owned.push_back(cb);
+        list = owned.data();
+        count = uint32_t(owned.size());
     }
+    if (!count) return;
+    std::lock_guard<std::mutex> g(hostLock);
+    const auto forget = [&](VkCommandBuffer& cb) {
+        if (cb && std::find(list, list + count, cb) != list + count) cb = VK_NULL_HANDLE;
+    };
+    for (auto& owner : dev->host.timer.owner) forget(owner);
+    for (auto& slot : dev->skyTextures.flashSlots) forget(slot.recordedCb);
+    for (auto& slot : dev->skyTextures.visReadback) forget(slot.recordedCb);
 }
 
 template <typename HasCommand>
-void skyFlashOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasCommand, VkResult submitResult) {
+void skyReadbacksOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasCommand, VkResult submitResult) {
     if (submitResult != VK_SUCCESS) return;
     std::lock_guard<std::mutex> g(hostLock);
-    for (auto& slot : dev->skyTextures.flashSlots) {
-        if (slot.pending || !slot.recordedCb || !slot.fence) continue;
-        if (!hasCommand(slot.recordedCb)) continue;
+    const auto submit = [&](SkyReadback& slot) {
+        if (slot.pending || !slot.recordedCb || !slot.fence || !hasCommand(slot.recordedCb)) return;
         slot.recordedCb = VK_NULL_HANDLE;
-        slot.recordedPool = VK_NULL_HANDLE;
         if (dev->QueueSubmit(queue, 0, nullptr, slot.fence) == VK_SUCCESS) {
             slot.pending = true;
         }
-    }
+    };
+    for (auto& slot : dev->skyTextures.flashSlots) submit(slot);
+    for (auto& slot : dev->skyTextures.visReadback) submit(slot);
 }
 
 // Polls both ping-pong 80x45 readback slots without stalling and extracts the peak flash lobe.
@@ -142,10 +144,7 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
     std::lock_guard<std::mutex> g(hostLock);
     SkyFlashSlot* latest = nullptr;
     for (auto& slot : dev->skyTextures.flashSlots) {
-        if (!slot.pending || !slot.fence) continue;
-        if (dev->WaitForFences(dev->handle, 1, &slot.fence, VK_TRUE, 0) != VK_SUCCESS) continue;
-        if (dev->ResetFences(dev->handle, 1, &slot.fence) != VK_SUCCESS) continue;
-        slot.pending = false;
+        if (!skyReadbackReady(dev, slot)) continue;
         if (frameNow >= slot.submittedFrame && frameNow - slot.submittedFrame <= 2 &&
             (!latest || slot.submittedFrame > latest->submittedFrame)) {
             latest = &slot;
@@ -177,7 +176,6 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
 bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
                     const nlvk::FrameState& state, uint64_t frameNow) {
     bool hasFlash = false;
-    VkCommandPool cbPool = VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> g(replayLock);
         for (VkCommandBuffer sc : pass.secondaries) {
@@ -187,10 +185,6 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
                 hasFlash = true;
                 break;
             }
-        }
-        if (hasFlash) {
-            const auto pit = dev->waterCommandPools.find(cb);
-            if (pit != dev->waterCommandPools.end()) cbPool = pit->second;
         }
     }
     if (!hasFlash) return false;
@@ -208,7 +202,6 @@ bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
         }
         if (!slot || !skyCreateFlashSlot(dev, *slot, rp)) return false;
         slot->recordedCb = cb;
-        slot->recordedPool = cbPool;
     }
 
     constexpr uint32_t W = NorthlightNativeSkyFlashSample::Width;

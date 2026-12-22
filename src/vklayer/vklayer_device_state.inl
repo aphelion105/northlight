@@ -20,7 +20,11 @@ struct PassShape {
     std::vector<VkSubpassDependency> dependencies;
 };
 struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false;};
-struct FramebufferInfo {std::vector<VkImageView> views;uint32_t width,height;};
+struct FramebufferInfo {
+    std::vector<VkImageView> views;
+    uint32_t width,height,layers=1;
+    VkFramebuffer marker=VK_NULL_HANDLE;
+};
 // The client can finish writing uniform data between recording and submission.
 struct PendingRead {const float* ptr;bool full;int kind=0;const float* rows=nullptr;size_t rowCount=0;};
 struct TerrainWeatherBind {VkPipeline pipeline;NorthlightX64World::StockPrecipitationSample sample;};
@@ -276,7 +280,9 @@ inline VkPipelineColorBlendAttachmentState hostBlendPremultiplied(){
 struct HostTimer {
     static constexpr unsigned Slots=4,Stages=32,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
-    unsigned slot=0,used[Slots]={};bool written[Slots]={},overflow[Slots]={},open=false;
+    unsigned slot=0,used[Slots]={};bool overflow[Slots]={},open=false;
+    VkCommandBuffer owner[Slots]={};
+    VkEvent reset[Slots]={};
     const char* names[Slots][Stages]={};
     nlvk::Family families[Slots][Stages]={};
     struct Total {const char* name;double ms;unsigned long long n;};
@@ -414,15 +420,18 @@ struct SkyPipelineInfo {
     bool replayable=false;
     VkPipeline bgPipeline=VK_NULL_HANDLE,fgPipeline=VK_NULL_HANDLE;
 };
-struct SkyVisReadback {
-    VkBuffer buffer=VK_NULL_HANDLE;
-    VkDeviceMemory memory=VK_NULL_HANDLE;
-    VkEvent done=VK_NULL_HANDLE;
-    void* mapped=nullptr;
+struct SkyReadback {
+    VkFence fence=VK_NULL_HANDLE;
+    VkCommandBuffer recordedCb=VK_NULL_HANDLE;
     bool pending=false;
     uint64_t submittedFrame=0;
 };
-struct SkyFlashSlot {
+struct SkyVisReadback : SkyReadback {
+    VkBuffer buffer=VK_NULL_HANDLE;
+    VkDeviceMemory memory=VK_NULL_HANDLE;
+    void* mapped=nullptr;
+};
+struct SkyFlashSlot : SkyReadback {
     VkImage image=VK_NULL_HANDLE;
     VkDeviceMemory imageMemory=VK_NULL_HANDLE;
     VkImageView view=VK_NULL_HANDLE;
@@ -430,11 +439,6 @@ struct SkyFlashSlot {
     VkBuffer staging=VK_NULL_HANDLE;
     VkDeviceMemory stagingMemory=VK_NULL_HANDLE;
     void* mapped=nullptr;
-    VkFence fence=VK_NULL_HANDLE;
-    VkCommandBuffer recordedCb=VK_NULL_HANDLE;
-    VkCommandPool recordedPool=VK_NULL_HANDLE;
-    bool pending=false;
-    uint64_t submittedFrame=0;
     float projection[3]{};
 };
 struct SkyTexturesState {

@@ -16,14 +16,8 @@ HostTexture hostMenuSnowArt(Device* dev,VkCommandBuffer cb){
                 if(w==1&&h==1)break;
                 ptr+=size_t(w)*h;w=std::max(1u,w/2);h=std::max(1u,h/2);
             }
-            if(hostCreateImmutable(dev,state,levels.data(),uint32_t(levels.size()),kSnowWidth,kSnowHeight,1,VK_FORMAT_R8_UNORM,1,false)){
-                VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-                sc.minFilter=sc.magFilter=VK_FILTER_LINEAR;
-                sc.mipmapMode=levels.size()>1?VK_SAMPLER_MIPMAP_MODE_LINEAR:VK_SAMPLER_MIPMAP_MODE_NEAREST;
-                sc.addressModeU=sc.addressModeV=sc.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-                sc.maxLod=float(levels.size()-1);
-                if(dev->CreateSampler(dev->handle,&sc,nullptr,&state.wrap)!=VK_SUCCESS)state.wrap=VK_NULL_HANDLE;
-            }
+            // The immutable texture already owns the clamped trilinear sampler for its mip chain.
+            hostCreateImmutable(dev,state,levels.data(),uint32_t(levels.size()),kSnowWidth,kSnowHeight,1,VK_FORMAT_R8_UNORM,1,false);
         }
     }
     return hostImmutableTexture(dev,cb,state,nlvk::Family::ScreenWeather,"menu snow art upload");

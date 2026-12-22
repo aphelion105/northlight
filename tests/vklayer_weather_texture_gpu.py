@@ -14,6 +14,7 @@ import subprocess
 
 import build_vulkan_layer as layer
 import northlight_paths as fp
+import vk_validation
 
 W, H = 320, 180
 LEFT, RIGHT = (120 * W + 80) * 4, (120 * W + 240) * 4
@@ -28,7 +29,7 @@ def fnv1a64(data):
     return h
 
 
-def check_weather_textures(out, exe, runtime, *, dynamic_depth=False):
+def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=False):
     out.mkdir(exist_ok=True)
     shaders = out / 'weather-texture-shaders'
     shaders.mkdir(exist_ok=True)
@@ -82,6 +83,7 @@ def check_weather_textures(out, exe, runtime, *, dynamic_depth=False):
         keys.update(quality)
         (settings_root / 'northlight-quality.ini').write_text('[Quality]\n' + ''.join(f'{k}={v}\n' for k, v in keys.items()),
                                                               encoding='ascii')
+        vk_validation.from_knob(env, logs=validation_logs)
         run = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode == 0, (name, run.stdout, run.stderr)
         log = log_path.read_text(encoding='utf-8', errors='replace')

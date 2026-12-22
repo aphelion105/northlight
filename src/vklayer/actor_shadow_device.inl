@@ -24,10 +24,12 @@ bool actorShadowResources(Device* dev){
              VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
              VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
         const VkAttachmentReference depth{0,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
-        const VkAttachmentReference rgb{1,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        // The shared fragment shader still writes location 0 after its alpha test.
+        // Only the mirror needs storage for that output.
+        const VkAttachmentReference rgb{colour?1u:VK_ATTACHMENT_UNUSED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         VkSubpassDescription subpass{};
         subpass.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;subpass.pDepthStencilAttachment=&depth;
-        if(colour){subpass.colorAttachmentCount=1;subpass.pColorAttachments=&rgb;}
+        subpass.colorAttachmentCount=1;subpass.pColorAttachments=&rgb;
         constexpr auto writes=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|
                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         constexpr auto access=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -117,7 +119,9 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     depth.depthCompareOp=VK_COMPARE_OP_LESS;
     auto raster=*info.pRasterizationState;
     raster.depthBiasEnable=VK_FALSE;
+    const VkPipelineColorBlendAttachmentState unused{};
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount=1;blend.pAttachments=&unused;
     auto variant=info;
     variant.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;variant.basePipelineHandle=VK_NULL_HANDLE;variant.basePipelineIndex=-1;
     variant.pStages=stages;variant.layout=layout->second;variant.renderPass=state.pass;

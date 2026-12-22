@@ -1,4 +1,5 @@
 #include "SpellFogDonor_frag.h"
+#include "SpellFogDonor13_frag.h"
 
 using SpellState=SpellFogConsumerState;
 
@@ -106,7 +107,8 @@ void spellConsumerPipeline(Device* dev,VkPipeline original,const VkGraphicsPipel
     }
     auto& s=dev->spellConsumer;
     std::vector<uint32_t> folded;
-    bool built=nlvk::foldSpellFog(words->data(),words->size(),SpellFogDonor_frag_spv,std::size(SpellFogDonor_frag_spv),mode,folded);
+    bool built=nlvk::foldSpellFogForVersion(words->data(),words->size(),SpellFogDonor_frag_spv,
+                                            SpellFogDonor13_frag_spv,mode,folded);
     std::lock_guard<std::mutex> guard(s.lock);
     if(built){
         const auto layout=s.layouts.find(info.layout);

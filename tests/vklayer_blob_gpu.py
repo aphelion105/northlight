@@ -16,7 +16,7 @@ W, H = 320, 180
 LEFT, RIGHT = (120 * W + 80) * 4, (120 * W + 240) * 4
 
 
-def check_blob_decal(out, exe, runtime):
+def check_blob_decal(out, exe, runtime, *, validation_logs):
     out.mkdir(exist_ok=True)
     shaders = out / 'blob-shaders'
     shaders.mkdir(exist_ok=True)
@@ -40,7 +40,7 @@ def check_blob_decal(out, exe, runtime):
                    NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none', NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0',
                    NORTHLIGHT_TEST_REGIONAL_FOG='0')
-        vk_validation.from_knob(env)
+        vk_validation.from_knob(env, logs=validation_logs)
         if family:
             env['NORTHLIGHT_VKLAYER_EVIDENCE'] = 'Shadows'
         if terrain_shadow:
