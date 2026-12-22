@@ -13,7 +13,7 @@
 * **Ghost sailors stay translucent.** With Tideglass active, the sailors on the Wetlands wreck used to look like polished metal. You can now see the deck and water through them. This fix covers D3D9, D3D11 and Vulkan.
 * **Shadows flicker less.** Fixes cover camera turns near buildings and models, and scenes where several lamps compete to cast shadows.
 * **Presets scale more effects.** Changing the preset in the menu adjusts indirect lighting, surface detail and supported water reflections together. It keeps your sky style, display and engine settings.
-* **Windows x64.** Vulkan effects now start even when little geometry is visible. D3D9 detects the running client's camera, lighting and water data more reliably.
+* **Windows x64.** The Vulkan layer starts effects even when little geometry is visible. It also fixes how fog and lighting passes share GPU resources. D3D9 detects the running client's camera, lighting and water data more reliably.
 * **Source-linked D3D9Ex.** The command stream once again draws characters and their names correctly. This build also fixes a crash when closing the client.
 
 [Full December 22 changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#ghosts-and-lighting-2026-12-22) · [Compare with the December 21 build](https://github.com/aphelion105/northlight/compare/dddb6bfacf3e9cbb8090f78c0426c0a6c1ba330e...v0.4.1)
