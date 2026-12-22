@@ -837,11 +837,10 @@ NL_VertexOut main(uint id : SV_VertexID) {
     return o;
 }
 '''
-CASTER_PIXEL = '''struct NL_Out { float4 native : SV_Target0; float4 depth : SV_Target1; };
-NL_Out main([[vk::location(0)]] float2 uv : TEXCOORD0, [[vk::location(1)]] float4 clip : TEXCOORD7,
-            [[vk::location(2)]] float4 diffuse : COLOR0) {
-    LocalShadowOutput o = LocalShadowPS(uv, clip, diffuse);
-    NL_Out r; r.native = o.native; r.depth = o.depth; return r;
+# The cube pass stores only COLOR0. Keep LocalShadowPS's clip and material logic.
+CASTER_PIXEL = '''float4 main([[vk::location(0)]] float2 uv : TEXCOORD0, [[vk::location(1)]] float4 clip : TEXCOORD7,
+            [[vk::location(2)]] float4 diffuse : COLOR0) : SV_Target0 {
+    return LocalShadowPS(uv, clip, diffuse).native;
 }
 '''
 LIGHTING_MRT = ('LightingOutput', ('correction', 'baseline', 'daylight'))
@@ -852,6 +851,7 @@ WORLD_LIGHTING_ENTRIES = (
     ('WorldGI', 'WorldGI', 'Gi', mrt_wrapper('GIOutput', ('correction', 'prelit'))),
     ('RemovalSmooth', 'RemovalSmooth', 'RemovalSmooth', UV_ONLY),
     ('TemporalLight', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light', 'depth'))),
+    ('TemporalLightOnly', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light',))),
     ('WorldDistance', 'WorldDistance', 'Distance', UV_ONLY),
     ('FogTemporal', 'FogTemporal', 'FogTemporal', UV_ONLY),
     ('FogTemporalKeepAlpha', 'FogTemporalKeepAlpha', 'FogTemporal', UV_ONLY),

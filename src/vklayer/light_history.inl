@@ -140,7 +140,8 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         if(!hostDraw(dev,cb,frame,removal,nlvk::Family::Other))return history.valid=false;
     }
     HostPass pass;
-    pass.name="temporal light";pass.code=nlvk::temporalLight().code;pass.bytes=nlvk::temporalLight().bytes;
+    const auto temporal=distanceFromNormals?nlvk::temporalLightOnly():nlvk::temporalLight();
+    pass.name="temporal light";pass.code=temporal.code;pass.bytes=temporal.bytes;
     pass.target=&writeLight;
     // The distance MRT stays unbound when the distance pass ran (WorldNormals produced it); else TemporalLight writes it.
     if(!distanceFromNormals)pass.more[0]=&writeDistance;
