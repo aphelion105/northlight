@@ -115,7 +115,11 @@ struct WorldScreenEffectsTest {
   };
   d.real->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);d.real->SetVertexShader(nullptr);d.real->SetRenderState(D3DRS_ZENABLE,FALSE);d.real->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
   assert(SUCCEEDED(d.real->BeginScene()));
-  assert(SUCCEEDED(draw(false))&&d.drawn==baseline&&!floor.texture());
+  for(unsigned mode=0;mode<6;++mode){
+   const bool sunEligible=w->moonFloorSourceCurrent(0,true,true,"fixture");
+   assert(!sunEligible&&w->moonFloorSourceCurrent(1,true,true,"fixture"));
+   assert(SUCCEEDED(draw(sunEligible,mode%3!=0,mode%3==2,mode>=3))&&d.drawn==baseline&&!floor.texture());
+  }
   d.slots=512;for(unsigned mode=0;mode<6;++mode)assert(SUCCEEDED(draw(true,mode%3!=0,mode%3==2,mode>=3))&&d.drawn==baseline&&!floor.texture());d.slots=65535;w->releaseMoonFloor();
   d.failShader=true;assert(SUCCEEDED(draw(true))&&d.drawn==baseline);d.failShader=false;w->releaseMoonFloor();
   denyMoonMemory=true;assert(SUCCEEDED(draw(true))&&d.drawn==baseline&&!floor.texture());denyMoonMemory=false;floor.invalidateField();

@@ -27,6 +27,7 @@ before_fog = local[local.index('bool drawSurface('):local.index('bool drawDirect
 for state, value in (('D3DRS_ALPHABLENDENABLE', 'FALSE'), ('D3DRS_COLORWRITEENABLE', '15')):
     writes = re.findall(r'SetRenderState\(' + state + r',([^)]*)\)', before_fog)
     assert writes and writes[-1].strip() == value
-assert 'c[67][2]=haze.sun[0];c[67][3]=haze.sun[1]' in (root / 'src/world/world_frame_constants.inl').read_text()
+assert 'std::copy_n(c.sun,2,rows[67]+2);' in (root / 'src/sky/horizon_haze.h').read_text()
+assert 'NorthlightHorizonHaze::writeShapeRows(c,haze);' in (root / 'src/world/world_frame_constants.inl').read_text()
 assert (root / 'src/sky/celestial_disc_renderer.h').exists()
 print('source-visibility dataflow and state contract PASS')

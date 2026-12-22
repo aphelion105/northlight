@@ -51,8 +51,9 @@ float2 commonMinMax(float2 pixel,float reach,float texel) {
     return float2(min(min(a.x,b.x),min(c.x,d.x)),max(max(a.y,b.y),max(c.y,d.y)));
 }
 
-float finePCF(float2 pixel,float2 mapUV,float receiver,float2 gradient,float reach,bool blocks) {
-    float visibility=0,total=0;
+float finePCF(float2 pixel,float2 mapUV,float receiver,float2 gradient,float reach,bool blocks,float contact=0) {
+    float visibility=0,total=0,core=0;
+    float2 moment=0;
     float2 first=floor(pixel-reach)+1;
     float extent=floor(2*reach)+1;
     if(!blocks||reach<=4.25) {
@@ -63,7 +64,13 @@ float finePCF(float2 pixel,float2 mapUV,float receiver,float2 gradient,float rea
                 float2 tap=float2(first.x+x,row),uv=(tap+.5)*FineInfo.y;
                 float w=max(reach-abs(tap.x-pixel.x),0)*wy;
                 float expected=receiver+dot(gradient,uv-mapUV);
-                visibility+=(expected<=abs(tex2Dlod(ActorMap,float4(uv,0,0)).r)?1:0)*w;total+=w;
+                float lit=expected<=abs(tex2Dlod(ActorMap,float4(uv,0,0)).r)?1:0;
+                visibility+=lit*w;total+=w;
+                // The two-texel contact footprint always uses this scalar path.
+                // Keep its centroid and bilinear core independent of the shipped kernel.
+                float2 inner=saturate(1-abs(tap-pixel));
+                moment+=(tap-pixel)*(lit*w);
+                core+=lit*(inner.x*inner.y);
             }
         }
     } else {
@@ -97,11 +104,18 @@ float finePCF(float2 pixel,float2 mapUV,float receiver,float2 gradient,float rea
             }
         }
     }
-    return visibility/max(total,.0001);
+    float scale=1/max(total,.0001);
+    float broad=visibility*scale;
+    if(contact<=0)return broad;
+    float minority=min(broad,1-broad);
+    float area2=minority*minority;
+    float edge=saturate((dot(moment*scale,moment*scale)-.25*area2)/(.125*area2+.01));
+    float ramp=saturate(.5+1.875*(broad-.5));
+    return lerp(broad,lerp(core,ramp,edge),contact);
 }
 
 float2 commonFine(float2 uv,bool blocks) {
-    float2 screen=uv;uv=depthUV(uv);float d=normalizedDepth(uv);
+    float2 screen=uv;uv=halfDepthUV(uv);float d=normalizedDepth(uv);
     if(FineInfo.x<.5||d>=.99999||waterDistance(uv,d)>0)return float2(1,0);
     float3 p=worldPosition(uv,d),coarse=affinePoint(p,FineMatrix);
     if(max(abs(coarse.x),abs(coarse.y))>=1.01)return float2(1,0);
@@ -124,7 +138,7 @@ float2 commonFine(float2 uv,bool blocks) {
     float pad=(abs(gradient.x)+abs(gradient.y))*searchReach*FineInfo.y+1e-5;
     if(blocks&&range.x>=receiver+pad)return float2(1,coverage);
     if(blocks&&range.y<receiver-pad)return float2(0,coverage);
-    float reach=ActorPenumbraMin/texelWorld;
+    float reach=ActorPenumbraMin/texelWorld,contact=maxWidth==ActorPenumbraMax?1:0;
     if(shadowParameters().y>0){
         float2 nearest=floor(pixel+.5);float gaps=0,count=0,worldCount=0;
         [loop]for(int grid=0;grid<3;++grid)
@@ -140,9 +154,11 @@ float2 commonFine(float2 uv,bool blocks) {
         }
         if(count<1)return float2(1,coverage);
         float cap=lerp(ActorPenumbraMax,maxWidth,worldCount/count);
-        reach=clamp(.04*shadowParameters().y*gaps/count/ShadowRange.x,ActorPenumbraMin,cap)/texelWorld;
+        float width=.04*shadowParameters().y*(gaps/count)/ShadowRange.x;
+        contact=worldCount==0?saturate((ActorPenumbraMin-width)/texelWorld):0;
+        reach=clamp(width,ActorPenumbraMin,cap)/texelWorld;
     }
-    return float2(finePCF(pixel,mapUV,receiver,gradient,reach,blocks),coverage);
+    return float2(finePCF(pixel,mapUV,receiver,gradient,reach,blocks,contact),coverage);
 }
 
 float4 CommonDirectional(float2 uv:TEXCOORD0):COLOR0 {

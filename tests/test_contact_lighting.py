@@ -8,7 +8,7 @@ from pathlib import Path
 r=Path(__file__).resolve().parent
 shader=world_source_text(fp.src('world_effects.hlsl'))
 assert 'correction=min(correction,0)+max(correction,0)*smoothNormal.w;' in shader
-assert 'directionalShadow(p+n*(.08*smoothNormal.w),n,smoothNormal.w)' in shader
+assert 'directionalShadowFiltered(p+n*(.08*saturate(receiver.w)),n,saturate(receiver.w),false,receiver.w)' in shader
 
 def dot(a,b):return sum(x*y for x,y in zip(a,b))
 def sub(a,b):return tuple(x-y for x,y in zip(a,b))

@@ -29,7 +29,9 @@ int main(int argc,char** argv){
    bind(0,solid(native[0],native[1],native[2],.8f));bind(1,solid(.5f));bind(2,hdr?solid(hdrBase[0],hdrBase[1],hdrBase[2]):solid(0));bind(3,solid(local[0],local[1],local[2]));
    bind(4,solid(0,0,0,1));bind(5,solid(native[0],native[1],native[2]));bind(9,solid(0,0,0,1));bind(10,solid(0,0,0,1));bind(12,solid(.5f,.5f,.5f,1));bind(15,solid(.2f*10/(10+.2f)));
    float c[80][4]{};c[0][0]=c[0][1]=1.f/N;c[0][2]=.1f;c[0][3]=10;c[1][0]=c[1][1]=c[1][2]=c[2][0]=1;
-   for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[25][1]=c[25][2]=1;for(unsigned i=0;i<4;++i)c[33][i]=N;
+   for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[25][1]=c[25][2]=1;
+   for(int k=0;k<3;++k)c[18][k]=.5f;
+   for(unsigned i=0;i<4;++i)c[33][i]=N;
    ok(d->SetPixelShaderConstantF(0,c[0],80));ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());ok(d->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock;ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));const auto* actual=static_cast<const float*>(lock.pBits);
    // The baseline light is .5 in all channels and the brightest decoded
    // channel is below .5, so the common albedo bound is inactive.

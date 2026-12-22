@@ -55,20 +55,29 @@ int main(int argc,char** argv){
             for(unsigned slot=0;slot<16;++slot)bind(slot,solid(0));
             bind(0,solid(source[0],source[1],source[2],.8f));bind(1,solid(1));bind(2,solid(hdr?base[0]:0,hdr?base[1]:0,hdr?base[2]:0));
             bind(4,solid(lampFog[0],lampFog[1],lampFog[2],transmission));bind(9,solid(lampFog[0],lampFog[1],lampFog[2],transmission));bind(10,solid(0,0,0,1));bind(13,solid(rain));bind(15,solid(1277));
-            bind(7,legacy?solid(alpha):solid(emission?source[0]:0,emission?source[1]*.2f:0,0,alpha));
+            // Slot 7 holds the premultiplied foreground, including opacity.
+            float foreground[3]{};
+            for(unsigned k=0;k<3;++k)foreground[k]=source[k]*(alpha+(1-alpha)*(emission?(k==0?1.f:k==1?.2f:0.f):0.f));
+            bind(7,legacy?solid(alpha):solid(foreground[0],foreground[1],foreground[2],alpha));
             float c[80][4]{};c[0][0]=c[0][1]=1.f/N;c[0][2]=.2f;c[0][3]=1277;c[1][0]=c[1][1]=c[1][2]=c[2][0]=1;
             for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[25][1]=c[25][2]=1;for(unsigned i=0;i<4;++i)c[33][i]=N;
             std::memcpy(c[34],haze,sizeof haze);c[34][3]=horizon?1.f:0.f;c[24][2]=float(debug);c[79][0]=enabled?1.f:0.f;c[79][1]=legacy?0.f:1.f;
             Check check{{0,0,0,.8f},spectrum,control,emission,horizon,alpha,transmission,rain};auto* expected=check.analytic;
             ok(d->SetPixelShaderConstantF(0,c[0],80));render(ps,unsigned(checks.size()),false);
             for(unsigned k=0;k<3;++k){
-                const float native=hdr?base[k]:source[k],encodedEmission=emission?(k==0?source[k]:k==1?source[k]*.2f:0):0;
-                const float s=hdr?linear(source[k]):source[k],remaining=hdr?linear(source[k]-encodedEmission):source[k]-encodedEmission;
-                const float fraction=std::clamp((s-remaining)/std::max(s,.000001f),0.f,1.f);
-                const float effectiveAlpha=enabled&&!debug?alpha:0,protectedShare=enabled&&!debug?(legacy?alpha:alpha+(1-alpha)*fraction):0;
-                const float hazeAmount=horizon?.5f:0,scatter=(lampFog[k]+(hdr?linear(haze[k]):haze[k])*hazeAmount*transmission)*(1-rain);
-                const float t=rain+(1-rain)*transmission*(1-hazeAmount);
-                expected[k]=debug?(debug==3?lampFog[k]:native):t*native*(1-protectedShare)+native*protectedShare+scatter*(1-effectiveAlpha);
+                const float background=hdr?base[k]:linear(source[k]);
+                const float clearAlpha=enabled&&!debug?1-alpha:1;
+                float sceneShare=clearAlpha;
+                if(enabled&&!debug&&!legacy){
+                    const float complete=hdr?linear(source[k]):source[k];
+                    const float clear=hdr?linear(std::max(source[k]-foreground[k],0.f)):std::max(source[k]-foreground[k],0.f);
+                    sceneShare=1-(complete-clear)/std::max(complete,.000001f);
+                }
+                // The native rain plane does not replace atmospheric extinction.
+                const float air=horizon?.5f:0.f;
+                const float sky=linear(haze[k])*air;
+                const float out=background*(1-sceneShare)+((1-air)*background*sceneShare+sky*clearAlpha)*transmission+lampFog[k]*clearAlpha;
+                expected[k]=debug?(debug==3?lampFog[k]:background):hdr?out:(out<.0031308f?12.92f*out:1.055f*std::pow(out,1.f/2.4f)-.055f);
             }
             // Quantize the independent analytic oracle through a constant-only
             // shader on the identical native target and MSAA resolve. Retain

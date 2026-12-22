@@ -23,17 +23,23 @@ args = parser.parse_args()
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 renderer = args.renderer.read_text()
-scope_source = source_text(fp.src('renderer.cpp'))
+scope_source = source_text(args.renderer)
 start = scope_source.index('    template<class Draw> HRESULT nativeEffectDraw(')
 scope = scope_source[start:scope_source.index('    bool hdrWorldAlphaDraw(', start)]
 start = renderer.index('    bool hdrWorldAlphaDraw(')
 end = renderer.index('    template<class Draw> HRESULT projectedDraw(', start)
-methods = scope+renderer[start:end]
+# These draws are submitted immediately. Keep the actual paint and coverage
+# methods, with fail-fast mocks for the unrelated deferred queue and aurora.
+queue = renderer.index('    static HRESULT paintIndexedCoverage(', start)
+coverage = renderer.index('    template<class Draw> HRESULT effectCoverageDraw(', queue)
+assert start < queue < coverage < end
+methods = scope + renderer[start:queue] + renderer[coverage:end]
 start = renderer.index('    template<class Draw> HRESULT rainMrtDraw(')
 end = renderer.index('    // renderEffects: the mask', start)
 methods += renderer[start:end]
 start = renderer.index('    template<class Draw> void hdrReplaySky(')
-end = renderer.index('    template<class Capture,class Draw> HRESULT drawHook(', start)
+end = renderer.index('#include "device_draw_submission.inl"', start)
+assert 'template<class Capture,class Draw> HRESULT drawHook(' in scope_source
 (out/'smoke_sky_methods.inc').write_text(methods+renderer[start:end])
 fp.use_source_modules()
 from world_scene_builder import Assets
@@ -77,8 +83,11 @@ for entry in ('DrawPrimitive(', 'DrawIndexedPrimitive(', 'DrawPrimitiveUP(', 'Dr
     draw=renderer[renderer.index('HRESULT STDMETHODCALLTYPE '+entry,renderer.index('class Device final')):]
     draw=draw[:draw.index('\n    HRESULT STDMETHODCALLTYPE ',1)]
     assert 'materialNativeDraw(' in draw or 'submitGameDraw(' in draw
-assert renderer.count('effectCoverageDraw([&]{return nativeLocalSubmit(submit);},false,nativeSky,skyCaptured)') == 1
+assert renderer.count('effectCoverageDraw([&]{return auroraNativeDraw([&]{return nativeLocalSubmit([&]{return skyPlanetNativeDraw(final);});});},') == 1
+assert renderer.count('false,nativeSky,skyCaptured,(canOrder||indexedPairGate)?ordered:nullptr);') == 1
 assert 'owner.effectCoverageDraw([&]{return args.submit(device);},true)' in renderer
+assert 'NorthlightHdr::SkyForeground hdrSkyForeground{true};' in renderer
+assert 'hdrFrame.beginSkyResidual();' in renderer
 exe = out/'smoke-sky.exe'
 subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', '-Wno-microsoft-exception-spec', *fp.include_flags(), '-I'+str(out), str(fp.TESTS/'smoke_sky_gpu.cpp'),
@@ -99,5 +108,6 @@ for index, backend in enumerate(backends):
             print(backend, run.stdout+run.stderr, end='', flush=True)
             run.check_returncode()
             assert 'SMOKE_SKY_GPU_PASS' in run.stdout
+            assert 'SPELL_FAMILY_GPU_PASS cases=56 ' in run.stdout
             assert 'HDR_RAIN_SKY_PASS' in run.stdout
             assert 'HDR_NAME_SKY_PASS' in run.stdout

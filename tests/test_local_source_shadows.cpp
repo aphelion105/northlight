@@ -125,7 +125,10 @@ int main(){
     auto moved=lights[0];moved.position[0]+=.1f;
     assert(a.due(101,moved,1,300,false));assert(!b.due(101,lights[1],1,300,false));a.invalidate();assert(b.usable);
     const auto defaults=NorthlightQuality::Settings{};assert(defaults.pointShadows==1&&defaults.pointShadowLimit==64);
-    for(auto preset:{NorthlightQuality::Preset::Quality,NorthlightQuality::Preset::Balanced,NorthlightQuality::Preset::Performance})assert(NorthlightQuality::preset(preset).pointShadowLimit==64);
+    using NorthlightQuality::Preset;
+    assert(NorthlightQuality::preset(Preset::Quality).pointShadowLimit==64);
+    assert(NorthlightQuality::preset(Preset::Balanced).pointShadowLimit==40);
+    assert(NorthlightQuality::preset(Preset::Performance).pointShadowLimit==16);
     std::istringstream input("[Quality]\nPointShadowLimit=16\n");std::vector<std::string> problems;
     auto config=NorthlightQuality::load(&input,nullptr,problems);assert(problems.empty()&&config.pointShadowLimit==16);
     assert(NorthlightSettings::liveQuality("PointShadowLimit")&&NorthlightSettings::liveQuality("PointShadows"));

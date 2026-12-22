@@ -26,6 +26,9 @@ for entry in entries:
   assert sha(fp.COMPILED/(name+'.bin'))==manifest['shaders'][name]['sha256']
 owned=['src/sky/regional_fog.h','src/world/world_renderer.h','src/world/world_moon_floor_fog.h','src/world/world_fog_field.h','src/world/world_atmospheric_fog.inl','src/generated/world_compiled_shaders.h','src/generated/shadow_transition_compiled_shaders.h','tests/moon_floor_field.cpp','tests/moon_floor_gpu.cpp','tests/moon_floor_host_gpu.cpp']
 owned.extend('shaders/'+name for name in sorted(world['sources'].keys() | transition['sources'].keys()))
+fog_host=fp.src('world_atmospheric_fog.inl').read_text(encoding='utf-8')
+assert 'floorEligible=!in.imported.valid&&moonFloorSourceCurrent(source,geometryReady,!fogAmbientOnlyCurrent,frameMap)' in fog_host
+assert 'drawFogVolume(w/2,h/2,volumeShader,floorEligible,fogActorCurrent,fogActorTiledCurrent,fading,textures[0],c[65])' in fog_host
 inputs={name:sha(fp.REPO/name) for name in owned}
 report={'game_control':False,'timings_measured':False,'actual_renderer':True,'allow_game_process':args.allow_game_process,'inputs':inputs,'runs':[]}
 env={k:v for k,v in os.environ.items() if not k.startswith(('NORTHLIGHT_','DXVK_','TRACE_','RETRACE_','APITRACE_'))};env['DXVK_LOG_PATH']=str(out)

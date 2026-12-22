@@ -115,7 +115,7 @@ int main(){
 
 with tempfile.TemporaryDirectory(prefix='northlight-translucent-depth-') as tmp:
     (Path(tmp)/'t.cpp').write_text(HARNESS)
-    compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
+    compiler=[str(fp.zig()),'c++','-target',fp.zig_target()] if os.name=='nt' else ['clang++']
     modes=[('O2',['-O2']),('O0',['-O0'])] if os.name=='nt' else [('O2',['-O2']),('asan',['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all'])]
     for label,flags in modes:
         exe=Path(tmp)/('test-'+label+('.exe' if os.name=='nt' else ''))
@@ -151,8 +151,8 @@ fin=r[r.index('void finishFrameImpl() {'):r.index('++frame;mirrorState.gate.fram
 checks['TRANSLUCENT logged before clearFrame in finishFrameImpl']=fin.index('TRANSLUCENT frame=')<fin.index('clearFrame();')
 terr=r[r.index('void beginTerrainDepth()'):r.index('void beforeDraw(')]
 checks['terrain draw undo uses earlyCaptured, counted before captured=false']=terr.index('captured&&earlyDepth.earlyCaptured')<terr.index('++earlyResolveUndone')<terr.index('terrain=true;captured=false;')
-admission=r[r.index('if(!bindWorldDepth(desc))return;'):r.index('if(resources(desc.Width,desc.Height')]
-checks['terrain admission reopens depth only after a successful bind']=admission.index('if(!bindWorldDepth(desc))return;')<admission.index('beginTerrainDepth();')
+admission=r[r.index('bool depthChecked=false,depthAccepted=false;'):r.index('if(resources(desc.Width,desc.Height')]
+checks['terrain admission reopens depth only after a successful bind']=admission.index('const auto admitDepth=[&]{')<admission.index('if(!depthChecked){depthChecked=true;depthAccepted=bindWorldDepth(desc);}')<admission.index('return depthAccepted;')<admission.index('if(!admitDepth())return;')<admission.index('beginTerrainDepth();')
 clr=r[r.index('HRESULT STDMETHODCALLTYPE Clear('):];clr=clr[:clr.index('\n    }')+6]
 checks['Clear(Z) after the early resolve freezes it instead of resolving']='earlyDepth.earlyCaptured' in clr and 'earlyDepth.freeze()' in clr and 'resolveDepth()' in clr
 checks['state reads cached per draw']=('NorthlightDrawPreparation::lazyState(readState,type)' in impl and 'known=true' in fp.src('draw_world_state.h').read_text())

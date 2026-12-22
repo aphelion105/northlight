@@ -23,7 +23,7 @@ static void settingsCheck(){
         std::istringstream in(std::string("[Quality]\nAOMethod=")+value+"\nAOStrength=201\nAORadius=0\n");
         std::vector<std::string> problems;assert(load(&in,nullptr,problems)==Settings{}&&problems.size()==3);
     }
-    assert(preset(Preset::Quality).aoMethod==0&&preset(Preset::Balanced).aoMethod==0&&preset(Preset::Performance).aoMethod==0);
+    assert(preset(Preset::Quality).aoMethod==4&&preset(Preset::Balanced).aoMethod==2&&preset(Preset::Performance).aoMethod==0);
 }
 int main(int argc,char** argv){
     assert(argc==4||argc==5);settingsCheck();
