@@ -1029,7 +1029,9 @@ it read their camera, projection and fog from there.
     moves without turning (its position is the drawn one);
   - otherwise the current read is used when it matches;
   - when neither matches (`unmatched`), or no world draw was read (`none`), the
-    current read stays.
+    previous read is used if it is from the last frame and the same map. WMO and
+    M2 shaders never read `c0` and `c1`, so those rows can hold an older draw's
+    camera (in Stormwind, every frame was `unmatched`).
 
   A match allows 0.002 per rotation term. Earlier reads never matched (checked
   over thousands of frames), so only one is kept. The tie rule is why strafing

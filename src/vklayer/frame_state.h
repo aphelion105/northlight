@@ -95,12 +95,14 @@ class DrawCameraHold {
 public:
     static constexpr int Unmatched=-1,NoDraw=-2;
     // Call once per world read, after the projection: rows are this frame's c0 and c1, or null when no draw was read.
-    // Returns 1 when they match the previous read (its camera then goes into s), else 0 when they match this one, Unmatched when
-    // they match neither (the depth was drawn with a camera no read holds), NoDraw when there is nothing to compare.
+    // Returns 1 when they match the previous read, else 0 when they match this one, Unmatched when they match neither (WMO and M2
+    // shaders never read c0 and c1, so their rows can hold an older draw's camera), NoDraw when there is nothing to compare.
+    // Without a match the previous read is used too: the render thread runs a frame behind the memory read.
     int use(FrameState& s,const float (*rows)[2][4],const Projection* drawProjection=nullptr){
         const Projection& projection=drawProjection?*drawProjection:s.projection;
-        if(!s.camera)return NoDraw;
-        Read now{s.source,{},{},{}};
+        if(!s.camera){consecutive_=false;return NoDraw;}
+        Read now{s.source,{},{},{},{}};
+        std::memcpy(now.map,s.map,sizeof now.map);
         std::memcpy(now.view,s.view,sizeof now.view);std::memcpy(now.inverseView,s.inverseView,sizeof now.inverseView);
         std::memcpy(now.position,s.position,sizeof now.position);
         int age=NoDraw;
@@ -111,7 +113,7 @@ public:
             else if(viewMatchesDrawRows(s.view,*rows,projection))age=0;
             else age=Unmatched;
         }
-        if(age==1){
+        if(age==1||(age<0&&consecutive_&&!std::strncmp(previous_.map,s.map,sizeof s.map))){
             s.source=previous_.source;
             std::memcpy(s.view,previous_.view,sizeof s.view);std::memcpy(s.inverseView,previous_.inverseView,sizeof s.inverseView);
             std::memcpy(s.position,previous_.position,sizeof s.position);
@@ -120,13 +122,13 @@ public:
             s.projection=*drawProjection;
             s.projectionLive=true;
         }
-        previous_=now;held_=true;
+        previous_=now;held_=consecutive_=true;
         return age;
     }
 private:
-    struct Read {FrameState::Source source;float view[16],inverseView[16],position[3];};
+    struct Read {FrameState::Source source;float view[16],inverseView[16],position[3];char map[64];};
     Read previous_{};   // the previous raw read
-    bool held_=false;
+    bool held_=false,consecutive_=false;   // consecutive_: previous_ is from the last call
 };
 
 enum class WorldRead {Ok,NoClient,NoVulkanDevice,Scene,AttachedCamera,View};
