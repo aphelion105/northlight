@@ -3,7 +3,20 @@
 #include "actor_shadow_spirv.h"
 
 namespace nlvk::actor_shadow {
-struct Variant {VkPipeline pipeline{};VkPipelineLayout layout{};VkPipeline indirect{};bool rigid=false;};
+struct Variant {
+    VkPipeline pipeline{};
+    VkPipelineLayout layout{};
+    VkPipeline indirect{};
+    bool rigid=false;
+    // For the lamp cubes, whose faces are mirrored to the camera: the same handles when the original culls nothing.
+    VkPipeline unculled{},unculledIndirect{};
+};
+template<class Destroy> void destroyPipelines(const Variant& variant,Destroy&& destroy){
+    destroy(variant.pipeline);
+    if(variant.indirect)destroy(variant.indirect);
+    if(variant.unculled&&variant.unculled!=variant.pipeline)destroy(variant.unculled);
+    if(variant.unculledIndirect&&variant.unculledIndirect!=variant.indirect)destroy(variant.unculledIndirect);
+}
 struct State {
     bool enabled=false,shadows=false,mirror=false;
     VkRenderPass pass{};

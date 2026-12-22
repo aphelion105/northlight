@@ -634,6 +634,73 @@ static void testDrawCamera(){
     CHECK(stale.use(s,&old)==DrawCameraHold::Unmatched&&close(s.position[0],7));
 }
 
+// A building's c31 to c33 hold its world x view matrix, and a placed building never moves. That tells which read drew the frame
+// when c0 and c1 are stale.
+static void testBuildingCamera(){
+    using namespace nlvk;
+    // An orbit around a point 15 yards ahead, far from the world origin.
+    const auto camera=[](float yaw){
+        FrameState s;s.camera=true;s.source=FrameState::Source::Basis;s.projectionLive=true;s.projection={1.104f,1.9626f,.2f,2478.f};
+        std::strcpy(s.map,"Azeroth");
+        const float c=std::cos(yaw),sn=std::sin(yaw);
+        const float axes[3][3]={{sn,-c,0},{0,0,1},{c,sn,0}},at[3]={-8828.f-15.f*c,596.f-15.f*sn,96.5f};
+        for(unsigned k=0;k<3;++k){
+            float moved=0;
+            for(unsigned i=0;i<3;++i){s.view[4*i+k]=s.inverseView[4*k+i]=axes[k][i];moved-=at[i]*axes[k][i];}
+            s.view[12+k]=moved;s.inverseView[12+k]=s.position[k]=at[k];
+        }
+        s.view[15]=s.inverseView[15]=1;
+        return s;
+    };
+    const auto building=[](const FrameState& s,float yaw,float x,float y,float z){
+        const float c=std::cos(yaw),sn=std::sin(yaw);
+        const double world[4][3]={{c,sn,0},{-sn,c,0},{0,0,1},{x,y,z}};
+        BuildingRows out;
+        for(unsigned axis=0;axis<3;++axis)for(unsigned column=0;column<4;++column){
+            double value=0;
+            for(unsigned i=0;i<3;++i)value+=(world[column][i]-(column==3?double(s.position[i]):0.))*s.view[4*i+axis];
+            out.m[axis][column]=float(value);
+        }
+        return out;
+    };
+    const auto city=[&](const FrameState& s){return building(s,.7f,-8900.f,620.f,80.f);};
+    const auto turn=[&](float step,bool learn){
+        DrawCameraHold hold;
+        FrameState s;
+        const FrameState still=camera(0);
+        for(unsigned i=0;learn&&i<6;++i){const auto rows=city(still);s=still;hold.use(s,nullptr,nullptr,&rows,1);}
+        // The read normally runs a frame ahead of the draws. Now and then it is level, or two frames ahead.
+        const int ages[]={1,1,0,1,1,2,1,0,1,1};
+        FrameState reads[13];
+        for(unsigned i=0;i<13;++i)reads[i]=camera(step*float(i));
+        for(unsigned i=0;i<3;++i){const auto rows=city(i?reads[i-1]:still);s=reads[i];hold.use(s,nullptr,nullptr,&rows,1);}
+        unsigned right=0;
+        for(unsigned i=0;i<10;++i){
+            const auto& drawn=reads[i+3-ages[i]];
+            const BuildingRows rows[2]={building(drawn,.1f*float(i),-8800.f,600.f+float(i),90.f),city(drawn)};   // a lift, then the city
+            s=reads[i+3];
+            const int age=hold.use(s,nullptr,nullptr,rows,2);
+            if(!std::memcmp(s.view,drawn.view,sizeof s.view)&&!std::memcmp(s.position,drawn.position,sizeof s.position)&&age==(learn?ages[i]:DrawCameraHold::NoDraw))++right;
+        }
+        return right;
+    };
+    CHECK(turn(.0157f,true)==10);   // 180 degrees a second at 200 frames
+    CHECK(turn(.0009f,true)==10);
+    CHECK(turn(.0157f,false)==7);   // nothing learned while turning: the previous read
+    // Stale c0 and c1 that happen to match one read lose to the building.
+    DrawCameraHold hold;
+    const auto a=camera(0),b=camera(.02f);
+    FrameState s;
+    for(unsigned i=0;i<6;++i){const auto rows=city(a);s=a;hold.use(s,nullptr,nullptr,&rows,1);}
+    float stale[2][4];
+    for(unsigned r=0;r<2;++r){const float* v=b.view+4*r;stale[r][0]=v[0]*b.projection.px;stale[r][1]=v[1]*b.projection.py;stale[r][2]=stale[r][3]=v[2];}
+    const auto drawn=city(a);
+    s=b;CHECK(hold.use(s,&stale,nullptr,&drawn,1)==1&&!std::memcmp(s.view,a.view,sizeof s.view));
+    // Another map's buildings say nothing.
+    s=b;std::strcpy(s.map,"Kalimdor");
+    CHECK(hold.use(s,nullptr,nullptr,&drawn,1)==DrawCameraHold::NoDraw);
+}
+
 // A build without frame, precipitation or sky values verifies nothing, whatever the memory holds.
 static void testUnlistedSections(){
     const auto anything=[](uintptr_t,void* out,size_t n){std::memset(out,0,n);return true;};
@@ -661,7 +728,7 @@ int main(int argc,char** argv){
     else if(argc==3&&!std::strcmp(argv[1],"--stock-frame"))CHECK(checkClient(argv[2],false,true));
     else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
     testTypes();testOffsets();testSkyHold();
-    testFrameState();testWorldRenderCamera();testDrawCamera();
+    testFrameState();testWorldRenderCamera();testDrawCamera();testBuildingCamera();
     testStockPrecipitation();
     testStockCloudInputs();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}

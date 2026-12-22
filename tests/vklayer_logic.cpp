@@ -1253,6 +1253,11 @@ static void actorSelection(){
     float world[3];
     CHECK(A::paletteRoot(bytes,identity,world)&&nearly(world[0],102,1e-4f)&&nearly(world[1],203,1e-4f)&&nearly(world[2],305,1e-4f));
     CHECK(!A::paletteRoot(nullptr,identity,world));
+    // Each axis is a column of the rows, turned to the world by a view that looks along +X.
+    const float axisRows[12]={1,2,3,0, 4,5,6,0, 7,8,9,0},alongX[16]={0,1,0,0, 0,0,1,0, 1,0,0,0, 0,0,0,1};
+    const float expected[9]={7,1,4, 8,2,5, 9,3,6};
+    float axes[9];std::memcpy(bytes,axisRows,48);A::paletteAxes(bytes,alongX,axes);
+    CHECK(!std::memcmp(axes,expected,sizeof axes));
     const std::uint32_t t1[4]={1,2,3,4},t2[4]={1,2,3,5};
     CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
     // Indirect draw commands: instanceCount at +4; firstInstance at +16 (indexed, 20 bytes) or +12 (16 bytes).

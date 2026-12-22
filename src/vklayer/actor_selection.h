@@ -48,6 +48,13 @@ inline bool paletteRoot(const unsigned char* rows,const float* inverseView,float
     std::memcpy(values,rows,sizeof values);
     return NorthlightPaletteRoot::worldFromRows(values,inverseView,world);
 }
+// The world directions of bone 0's x, y and z axes, one after the other, from the same registers.
+inline void paletteAxes(const unsigned char* rows,const float* inverseView,float* axes){
+    float values[12];
+    std::memcpy(values,rows,sizeof values);
+    for(unsigned axis=0;axis<3;++axis)for(unsigned w=0;w<3;++w)
+        axes[3*axis+w]=values[axis]*inverseView[w]+values[4+axis]*inverseView[4+w]+values[8+axis]*inverseView[8+w];
+}
 // D3D9 tests each caster's bounds against Inset and Stay of the actor map; the stream carries only the palette root, so the
 // root is tested against those limits minus DetailRootMargin yards of body (decisions log, task 4.2).
 constexpr float DetailRootMargin=2.f;

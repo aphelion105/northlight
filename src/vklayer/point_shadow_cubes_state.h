@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 namespace nlvk {
 // Each slot has a worker. Share decoded positions and UVs, without a
@@ -55,7 +56,13 @@ struct PointShadowCubes {
     std::shared_ptr<PointCasterGeometry> geometry;
     // Every slot's uploads by lamp (under hostLock), so a lamp rebound to any slot skips its rebuild.
     PointCasterLibrary<CataloguePointCasters::Key,static_mirror::DeviceArena> library{64ull*1024*1024};
+    // Loads for lamps in shadow distance that have no slot yet, so their casters are ready when they turn into view.
+    std::array<CataloguePointCasters,2> ahead;
+    std::vector<CataloguePointCasters::Key> aheadRejected;
     std::atomic<int> logged{-1};   // the last logged refresh kind (0 full, 1 partial): a change of kind is logged
     uint32_t frame=0;
+    std::vector<bool> actorsDrawn;   // per slot: actors joined its last refresh
+    std::atomic<bool> actorsLogged{false};
+    std::vector<VkDescriptorSet> cullSets;   // sets of the game's culling shader seen so far
 };
 }

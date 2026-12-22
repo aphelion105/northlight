@@ -4,6 +4,7 @@
 #include "../lights/local_light_batches.h"
 #include "../lights/equipment_lights.h"
 #include "../lights/particle_lights.h"
+#include "lamp_arrivals.h"
 #include "tideglass_static_mirror_state.h"
 #include <algorithm>
 #include <chrono>
@@ -46,6 +47,7 @@ struct CatalogueLamps {
     bool logged=false;
     std::string missingMap;   // the map whose missing cache was logged (once per map)
     NorthlightLocalLightSelection::Tracker tracker;
+    LampArrivals arrivals;
     // D3D9's equipment flow state (step 10): the bank tracker and the stage that orders its output.
     NorthlightEquipmentLights::Tracker equipment;
     NorthlightParticleLights::Frame particles;

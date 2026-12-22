@@ -31,6 +31,7 @@ from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
 from vklayer_fog_gpu import check_fog_gpu, compile_spell_fog_consumer, check_spell_fog_gpu, check_spell_fog_rows, check_spell_fog_composite, check_spell_fog_flame  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
+from vklayer_lamp_shadow_gpu import check_lamp_shadows  # noqa: E402
 
 W, H = 320, 180
 BOX = (W * 3 // 8, H * 3 // 8, W * 3 // 8 + W // 4, H * 3 // 8 + H // 3)   # x0, y0, x1, y1 (exclusive)
@@ -434,14 +435,14 @@ def check_menu_weather_restore(test_env={}):
 
 
 def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1), untextured_cutoff=0, cache_root=None,
-                         tile='32_32', category=2, scene_hash='0' * 64):
-    # The fixture camera is at (0, 0, 0) in Kalimdor.
+                         tile='32_32', category=2, scene_hash='0' * 64, translation=(0, 0, 0)):
+    # The fixture camera is at (0, 0, 0) in Kalimdor. The vertices are world positions, also with a translation.
     cache = cache_root if cache_root is not None else out / 'world-cache'
     for subdir in ('Kalimdor', 'models', 'lights'):
         (cache / subdir).mkdir(parents=True, exist_ok=True)
     scene = struct.pack('<4s4I', b'FGS2', 2, len(vertices), len(triangles), 1)
     uv = [(0, 0), (.999, 0), (.999, .999), (0, .999)]
-    scene += b''.join(struct.pack('<8f', *point, *normal, *uv[i % 4]) for i, point in enumerate(vertices))
+    scene += b''.join(struct.pack('<8f', *(v - t for v, t in zip(point, translation)), *normal, *uv[i % 4]) for i, point in enumerate(vertices))
     scene += b''.join(struct.pack('<4I', *triangle) for triangle in triangles)
     pixels = bytes((255, 255, 255, 0))*2 + bytes((255, 255, 255, 255))*2 if cutout else b''
     scene += struct.pack('<3fIIfI', 1, 1, 1, 4 if cutout else 0, int(cutout),
@@ -450,7 +451,7 @@ def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1),
     (cache / 'models' / (scene_hash + '.fgs')).write_bytes(scene)
     bounds = [fn(point[axis] for point in vertices) for fn in (min, max) for axis in range(3)]
     placement = struct.pack('<32s3I18f', bytes.fromhex(scene_hash), 1, 0, category, *bounds,
-                            1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+                            1, 0, 0, 0, 1, 0, 0, 0, 1, *translation)
     (cache / 'Kalimdor' / (tile + '.fg3')).write_bytes(struct.pack('<4s2I', b'FGS3', 3, 1) + placement)
     return cache
 
@@ -2516,6 +2517,7 @@ assert held_shaded > 100, f'the attached light cast no shadow: {held_shaded}'
 assert held_inner == held_plain, 'a caster inside AttachedShadowInner still shaded the receiver'
 assert held_wide == held_cast, 'AttachedShadowInner at or past the light range changed the shadow'
 print(f'attached light: {held_shaded} receiver pixels shaded by a caster; the inner sphere removes it')
+check_lamp_shadows(run, write_world_geometry, fixture_dir, out)
 
 # The reflector is offscreen and present only in the world cache. The GPU sees
 # its bounced light through the CPU-solved probes surrounding the receiver.

@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -65,6 +66,7 @@
 #include "terrain_shadow_spirv.h"
 #include "actor_shadow_state.h"
 #include "actor_selection.h"
+#include "lamp_actor_casters.h"
 #include "equipment_fog.h"
 #include "tideglass_actor_mirror_matrix.h"
 #include "spell_fog_admission.h"
@@ -796,6 +798,7 @@ void restoreEffectBind(Device* dev,VkCommandBuffer cb,VkPipeline fallback);
 
 void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
+void logFrameStats(const Device* dev);
 namespace receivermarks{bool canWriteMarks(const VkGraphicsPipelineCreateInfo&);void drawWithStencil(Device*,VkPipeline);bool checkClientWriter(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&);void pipeline(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&,nlvk::DrawClass);void forget(Device*,VkPipeline);void gone(Device*);void endFrame(unsigned long long);}   // receiver_marks.inl
 void terrainAutoFree(Device* dev);
 void terrainShadowFree(Device* dev);
@@ -1077,7 +1080,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);drainDynamicDepth(dev);auroraFreeDevice(dev);skyTexturesFree(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);lightprobe::gone(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);drainDynamicDepth(dev);if(dev->frameState.serial)logFrameStats(dev);auroraFreeDevice(dev);skyTexturesFree(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);lightprobe::gone(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -1840,7 +1843,7 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid
 // The rows are a ring rewritten every frame, so a fixed address does not work and scanning the 8 MiB ring
 // (device-local, host-visible: slow CPU reads) costs far too much. Instead the draw hooks remember the last
 // set 3 bound and the last few firstInstance values, and the injected pass reads 4 + 64 bytes per candidate.
-constexpr uint32_t ProjectionRow=19;
+constexpr uint32_t ProjectionRow=19,BuildingRow=17+31;
 void noteDraw(Device* dev,uint32_t firstInstance){
     if(firstInstance)dev->recentInstances[dev->recentInstanceAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
 }
@@ -1860,6 +1863,7 @@ const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset
     return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
 }
 #include "blob_shadow.inl"
+#include "culled_draws.inl"
 
 // Called once per world pass (under frameLock). Returns the projection read this frame, or the last one read;
 // false until one has been read. drawn receives the same draw's view rows c0 and c1 (nlvk::DrawCameraHold); null when not read.
@@ -1995,6 +1999,7 @@ struct OpaqueDrawCamera {
     bool valid=false;
 };
 bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,OpaqueDrawCamera* camera=nullptr);
+unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&out)[8]);
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in);
 
 void requireDryFogCamera(nlvk::FrameState& state){
@@ -2006,6 +2011,11 @@ void requireDryFogCamera(nlvk::FrameState& state){
     state.outdoorFog=layout.cameraType&&NorthlightX64World::read(base+layout.cameraType,liquid)&&liquid==0;
 }
 
+void logFrameStats(const Device* dev){
+    const auto& st=dev->frameStats;
+    logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu older=%llu unmatched=%llu none=%llu buildings=%llu",
+         dev->frameState.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawAge[2],st.drawUnmatched,st.drawNone,st.buildings);
+}
 nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueInputs,bool worldFog,bool cloudInputs){
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
@@ -2027,9 +2037,14 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     nlvk::HazeInputs found;
     const bool attempted=opaqueInputs&&next.camera&&next.sky;
     const bool read=attempted&&readHazeCandidate(dev,pass,found,&opaqueCamera);
+    nlvk::BuildingRows buildings[8];
+    const unsigned buildingCount=next.camera?readBuildingRows(dev,pass,buildings):0;
     const int drawAge=opaqueCamera.valid
-        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection)
-        :dev->drawCamera.use(next,drawn);
+        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection,buildings,buildingCount)
+        :dev->drawCamera.use(next,drawn,nullptr,buildings,buildingCount);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(getenv("NORTHLIGHT_TEST_BUILDING"))logf("FRAMESTATE fixture buildings=%u picked=%d",buildingCount,int(dev->drawCamera.byBuilding()));
+#endif
     updateLiveFog(dev,next.fog);
     next.serial=dev->frameState.serial+1;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -2040,10 +2055,11 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     // rather than switch off every effect gated on it.
     const auto drawProjection=next.projection;
     if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.serial))useHazeInputs(next,*use);
-    if(drawAge>=0)next.projection=drawProjection;
+    if(dev->drawCamera.byRows())next.projection=drawProjection;
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
+        if(dev->drawCamera.byBuilding())++st.buildings;
         if(drawAge>=0)++st.drawAge[drawAge];
         else if(drawAge==nlvk::DrawCameraHold::NoDraw)++st.drawNone;
         else ++st.drawUnmatched;
@@ -2067,10 +2083,8 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
         }
         st.logged=true;st.last=r;
     }
-    if(next.serial%3600==0)
-        logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu unmatched=%llu none=%llu",
-             next.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawUnmatched,st.drawNone);
     dev->frameState=next;
+    if(next.serial%3600==0)logFrameStats(dev);
     return next;
 }
 
@@ -2190,7 +2204,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->skySuppressedMask=0;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
-    l->set3=VK_NULL_HANDLE;l->modelCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
+    l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
     const auto* inherited=l->active?info->pInheritanceInfo:nullptr;
     const bool legacy=inherited&&inherited->renderPass&&!inherited->pNext&&inherited->subpass==0;
@@ -2271,6 +2285,53 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,
         }
     }
     return hasFog;
+}
+// The world x view rows of recent building draws in this pass.
+unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&out)[8]){
+    unsigned count=0;
+    std::scoped_lock guard(replayLock,objectLock);
+    const auto add=[&](VkDescriptorSet handle,uint32_t instance){
+        const auto set=dev->sets.find(handle);
+        if(count==std::size(out)||!instance||set==dev->sets.end())return;
+        const SetBinding *records=nullptr,*rows=nullptr;
+        for(const auto& b:set->second)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER){
+            if(b.binding==0)records=&b;
+            if(b.binding==1)rows=&b;
+        }
+        if(!records||!rows)return;
+        uint32_t blocks[2];   // bone palette, registers
+        const auto* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+148,sizeof blocks);
+        if(!record)return;
+        std::memcpy(blocks,record,sizeof blocks);
+        if(blocks[0]||!blocks[1])return;   // with a palette, c31 and up are bones
+        const auto* matrix=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(blocks[1])+BuildingRow)*16,sizeof out[0]);
+        if(matrix)std::memcpy(&out[count++],matrix,sizeof out[0]);
+    };
+    constexpr uint32_t BatchDraws=2;
+    std::vector<CulledDraws> culled;
+    std::vector<VkDescriptorSet> culledSets;
+    for(VkCommandBuffer cb:pass.secondaries){
+        const auto it=dev->replayLists.find(cb);
+        if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
+        const auto& list=*it->second;
+        for(unsigned n=0;n<std::min(list.buildingCount,4u);++n)add(list.buildings[n].set,list.buildings[n].instance);
+        for(unsigned n=0;n<list.buildingBatchCount;++n){
+            const auto& [set,call]=list.buildingBatches[n];
+            if(culledOnGpu(dev,call)){culled.push_back({&call,BatchDraws});culledSets.push_back(set);continue;}
+            for(uint32_t i=0;i<std::min(call.max,BatchDraws);++i){
+                VkDrawIndexedIndirectCommand draw;
+                const auto* bytes=bufferBytes(dev,call.args,call.argsOffset+VkDeviceSize(i)*call.stride,sizeof draw);
+                if(!bytes)break;
+                std::memcpy(&draw,bytes,sizeof draw);
+                if(draw.indexCount&&draw.instanceCount)add(set,draw.firstInstance);
+            }
+        }
+    }
+    for(size_t i=0;i<culled.size()&&count<std::size(out);++i){
+        if(!culled[i].searched)readCulledDraws(dev,culled,i);
+        for(const auto& draw:culled[i].draws)add(culledSets[i],draw.firstInstance);
+    }
+    return count;
 }
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in){
     state.hazeInputs=true;state.projectionLive=true;state.projection=in.projection;state.fog=in.fog;
@@ -2727,8 +2788,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
         spellConsumerForgetPipeline(dev,pipeline);
         if(dev->actorSun.enabled){
             const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
-                dev->DestroyPipeline(device,variant.pipeline,nullptr);
-                if(variant.indirect)dev->DestroyPipeline(device,variant.indirect,nullptr);
+                nlvk::actor_shadow::destroyPipelines(variant,[&](VkPipeline derived){dev->DestroyPipeline(device,derived,nullptr);});
             };
             forgetActorShadow(dev->actorSun.variants,pipeline,destroy);
             forgetActorShadow(dev->actorSun.mirrorVariants,pipeline,destroy);
@@ -2901,6 +2961,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 }
 
 #include "actor_shadow_draw.inl"
+#include "lamp_actor_shadow.inl"
 #include "actor_probe_roots.inl"
 #include "equipment_fog.inl"
 #include "equipment_lights.inl"
@@ -4189,7 +4250,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(localLighting){
             if((lighting.local=drawLocalLighting(dev,cb,*f,state,s,skyFrame,localLamps,lighting))){
                 record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
-                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,state,s,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
+                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,pass,state,s,skyFrame,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
                 if(!localView&&getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
 #endif
@@ -4437,7 +4498,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }
@@ -5172,6 +5233,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         noteFogDraw(dev,finst);
         if(keep&&n&&inst)if(auto* l=replayOf(cb);l&&l->set3)l->models[l->modelCount++%4]={l->set3,finst};
     }
+    if(keep&&n&&inst&&finst&&boundCb==cb&&boundClass==nlvk::DrawClass::Wmo)
+        if(auto* l=replayOf(cb);l&&l->set3)l->buildings[l->buildingCount++%4]={l->set3,finst};
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
     BlobDraw blob;
@@ -5188,6 +5251,11 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
         }
     }
+}
+// The first batches are enough: a placed building in any of them gives the camera away.
+void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
+    if(!call.max||cls!=nlvk::DrawClass::Wmo||boundCb!=cb)return;
+    if(auto* l=replayOf(cb);l&&l->set3&&l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
@@ -5207,6 +5275,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
         auto* dev=deviceOf(cb);
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexedIndirect(cb,b,o,n,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);};
+        noteBuildingBatch(cb,cls,{b,VK_NULL_HANDLE,o,0,n,s,true});
         replayDraw(cb,cls,draw);
         if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
     }
@@ -5217,6 +5286,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);};
+        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         auto* dev=deviceOf(cb);
         const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb,boundEffectPipeline):VK_NULL_HANDLE;
         drawWithSpellFog(dev,cb,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s},draw);});
@@ -5229,6 +5299,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);};
+        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         auto* dev=deviceOf(cb);
         const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb,boundEffectPipeline):VK_NULL_HANDLE;
         drawWithSpellFog(dev,cb,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s,VK_NULL_HANDLE,true},draw);});

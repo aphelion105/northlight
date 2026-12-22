@@ -2,7 +2,11 @@
 // read from client memory with the backend-neutral readers in src/world, plus the projection and fog the
 // layer reads from the draw rows. vk_layer_northlight.cpp fills one FrameState per world pass.
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <vector>
 #include "../world/world_context_x64_image.h"
 #include "../world/world_camera_decode.h"
 #include "../world/sky_lighting_decode.h"
@@ -91,6 +95,59 @@ inline bool drawRowsHoldCamera(const float (&rows)[2][4],const Projection& p){
     }
     return true;
 }
+// Vertex registers c31 to c33 of a building (WMO) draw: its world x view matrix, one row per view axis.
+struct BuildingRows {float m[3][4];};
+// A placed building never moves, so the world matrix its draws give back is right only under the camera they were drawn with.
+// Placements are learned from frames whose camera is certain. A steady turn makes every wrong camera look consistent too.
+class BuildingPlacements {
+public:
+    static constexpr float Tolerance=.02f;
+    void clear(){known_.clear();pending_.clear();}
+    // How far the draws are from a known placement under this camera, infinity when none is known.
+    float error(const BuildingRows* rows,unsigned count,const float* inverseView)const{
+        float best=std::numeric_limits<float>::infinity();
+        World world;
+        for(unsigned i=0;i<count;++i)if(resolve(rows[i],inverseView,world))for(const auto& known:known_)best=std::min(best,difference(world,known));
+        return best;
+    }
+    void learn(const BuildingRows* rows,unsigned count,const float* inverseView){
+        std::vector<World> seen;
+        for(unsigned i=0;i<count;++i){
+            World world;
+            if(!resolve(rows[i],inverseView,world)||contains(known_,world))continue;
+            // A lift or a ship gives a new matrix every frame.
+            if(!contains(pending_,world)){seen.push_back(world);continue;}
+            if(known_.size()==MaxKnown)known_.erase(known_.begin());
+            known_.push_back(world);
+        }
+        pending_=std::move(seen);
+    }
+private:
+    static constexpr size_t MaxKnown=16;
+    struct World {float m[4][3];};   // the building's axes and origin in world space
+    static bool resolve(const BuildingRows& rows,const float* inverseView,World& out){
+        for(unsigned column=0;column<4;++column){
+            float length=0;
+            for(unsigned i=0;i<3;++i){
+                float value=column==3?inverseView[12+i]:0.f;
+                for(unsigned k=0;k<3;++k)value+=rows.m[k][column]*inverseView[4*k+i];
+                out.m[column][i]=value;length+=value*value;
+            }
+            if(column<3&&!(std::fabs(length-1.f)<=.01f))return false;
+        }
+        return true;
+    }
+    static float difference(const World& a,const World& b){
+        float most=0;
+        for(unsigned column=0;column<4;++column)for(unsigned i=0;i<3;++i)
+            most=std::max(most,std::fabs(a.m[column][i]-b.m[column][i])*(column<3?10.f:1.f));
+        return most;
+    }
+    static bool contains(const std::vector<World>& list,const World& world){
+        return std::any_of(list.begin(),list.end(),[&](const World& item){return difference(item,world)<=Tolerance;});
+    }
+    std::vector<World> known_,pending_;
+};
 class DrawCameraHold {
 public:
     static constexpr int Unmatched=-1,NoDraw=-2;
@@ -98,9 +155,11 @@ public:
     // Returns 1 when they match the previous read, else 0 when they match this one, Unmatched when they match neither (WMO and M2
     // shaders never read c0 and c1, so their rows can hold an older draw's camera), NoDraw when there is nothing to compare.
     // Without a match the previous read is used too: the render thread runs a frame behind the memory read.
-    int use(FrameState& s,const float (*rows)[2][4],const Projection* drawProjection=nullptr){
+    // Building draws at a known placement decide before c0 and c1 do. They also recognise the read before the previous one (2).
+    int use(FrameState& s,const float (*rows)[2][4],const Projection* drawProjection=nullptr,const BuildingRows* buildings=nullptr,unsigned buildingCount=0){
         const Projection& projection=drawProjection?*drawProjection:s.projection;
-        if(!s.camera){consecutive_=false;return NoDraw;}
+        byRows_=byBuilding_=false;
+        if(!s.camera){consecutive_=older_=false;still_=0;return NoDraw;}
         Read now{s.source,{},{},{},{}};
         std::memcpy(now.map,s.map,sizeof now.map);
         std::memcpy(now.view,s.view,sizeof now.view);std::memcpy(now.inverseView,s.inverseView,sizeof now.inverseView);
@@ -113,22 +172,45 @@ public:
             else if(viewMatchesDrawRows(s.view,*rows,projection))age=0;
             else age=Unmatched;
         }
-        if(age==1||(age<0&&consecutive_&&!std::strncmp(previous_.map,s.map,sizeof s.map))){
-            s.source=previous_.source;
-            std::memcpy(s.view,previous_.view,sizeof s.view);std::memcpy(s.inverseView,previous_.inverseView,sizeof s.inverseView);
-            std::memcpy(s.position,previous_.position,sizeof s.position);
-        }
-        if(age>=0&&drawProjection){
+        byRows_=age>=0;
+        const bool follows=consecutive_&&!std::strncmp(previous_.map,s.map,sizeof s.map);
+        if(!follows){placements_.clear();older_=false;}
+        still_=follows&&!std::memcmp(previous_.view,now.view,sizeof now.view)?still_+1:0;
+        if(const int building=buildingAge(now,follows,buildings,buildingCount);building>=0){age=building;byBuilding_=true;}
+        const Read& drawn=age==2?beforePrevious_:age==1||(age<0&&follows)?previous_:now;
+        // Reads that stayed equal for this long cover the render thread's lag.
+        if(byBuilding_||still_>=3)placements_.learn(buildings,buildingCount,drawn.inverseView);
+        s.source=drawn.source;
+        std::memcpy(s.view,drawn.view,sizeof s.view);std::memcpy(s.inverseView,drawn.inverseView,sizeof s.inverseView);
+        std::memcpy(s.position,drawn.position,sizeof s.position);
+        if(byRows_&&drawProjection){
             s.projection=*drawProjection;
             s.projectionLive=true;
         }
+        beforePrevious_=previous_;older_=follows;
         previous_=now;held_=consecutive_=true;
         return age;
     }
+    bool byRows()const{return byRows_;}           // c0 and c1 matched a read in the last call
+    bool byBuilding()const{return byBuilding_;}   // building draws picked the read in the last call
 private:
     struct Read {FrameState::Source source;float view[16],inverseView[16],position[3];char map[64];};
-    Read previous_{};   // the previous raw read
-    bool held_=false,consecutive_=false;   // consecutive_: previous_ is from the last call
+    int buildingAge(const Read& now,bool follows,const BuildingRows* rows,unsigned count)const{
+        const Read* reads[3]={&now,follows?&previous_:nullptr,follows&&older_?&beforePrevious_:nullptr};
+        int best=-1;
+        float least=BuildingPlacements::Tolerance;
+        for(const int age:{1,0,2})if(reads[age]){
+            const float error=placements_.error(rows,count,reads[age]->inverseView);
+            // Reads this close are the same camera as far as rounding can tell, and the previous one is the usual one.
+            if(error<least-(best<0?0.f:.002f)){least=error;best=age;}
+        }
+        return best;
+    }
+    Read previous_{},beforePrevious_{};   // the last two raw reads
+    BuildingPlacements placements_;
+    unsigned still_=0;   // calls in a row that read the same view
+    bool held_=false,consecutive_=false,older_=false;   // consecutive_: previous_ is from the last call; older_: beforePrevious_ from the one before
+    bool byRows_=false,byBuilding_=false;
 };
 
 enum class WorldRead {Ok,NoClient,NoVulkanDevice,Scene,AttachedCamera,View};

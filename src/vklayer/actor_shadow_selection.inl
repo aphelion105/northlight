@@ -60,11 +60,12 @@ struct IndirectRead {
     size_t command=0;
     std::vector<IndirectSub> subs;
     std::vector<float> roots;
+    std::vector<float> axes; // nine per root, on request
 };
 
 // Reads the commands an indirect actor op will execute (count, args, records, rows are host-mapped). False when any
 // read fails: the op then replays whole, as before. Takes objectLock; the caller must not hold hostLock.
-bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,IndirectRead& out){
+bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,IndirectRead& out,bool axes=false){
     namespace A=nlvk::actor_selection;
     const auto& in=op.indirect;
     std::lock_guard<std::mutex> guard(objectLock);
@@ -78,7 +79,7 @@ bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,I
     if(!records||!rows)return false;
     const uint32_t size=in.indexed?20u:16u,stride=in.stride?in.stride:size;
     out.subs.assign(n,{});
-    out.roots.clear();
+    out.roots.clear();out.axes.clear();
     out.roots.reserve(3*size_t(n));
     for(uint32_t i=0;i<n;++i){
         const unsigned char* cmd=bufferBytes(dev,in.args,in.argsOffset+VkDeviceSize(i)*stride,size);
@@ -89,9 +90,13 @@ bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,I
         for(uint32_t k=0;k<command.instances;++k){
             uint32_t bone=0;float root[3];
             if(const auto* b=actorBinding(dev,*records,(VkDeviceSize(command.firstInstance)+k)*160+148,4))std::memcpy(&bone,b,4);
-            if(!bone||!A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(bone)*16,48),state.inverseView,root)){
-                out.roots.resize(sub.first);break;
+            const auto* palette=bone?actorBinding(dev,*rows,VkDeviceSize(bone)*16,48):nullptr;
+            if(!A::paletteRoot(palette,state.inverseView,root)){
+                out.roots.resize(sub.first);
+                if(axes)out.axes.resize(3*sub.first);
+                break;
             }
+            if(axes){out.axes.resize(out.axes.size()+9);A::paletteAxes(palette,state.inverseView,out.axes.data()+out.axes.size()-9);}
             if(!k)sub.bone=bone;
             out.roots.insert(out.roots.end(),root,root+3);
         }

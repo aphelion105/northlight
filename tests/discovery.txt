@@ -245,6 +245,8 @@ test_instance_maps.py
 test_instance_scene.py
 test_interval_temporaries.py
 test_job_system.py
+test_lamp_actor_casters.py
+test_lamp_arrivals.py
 test_lamp_capture_inputs.py
 test_lamp_capture_replay.py
 test_lamp_daylight.py

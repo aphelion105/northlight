@@ -60,6 +60,7 @@ struct ActorCommand {
     VkPipelineLayout layout{};
     uint32_t split=0; // 1-based index for a mixed indirect op, otherwise zero
     ActorRegion region=ActorRegion::Near;
+    VkPipeline unculled{};
 };
 struct ActorFunnel {
     uint32_t lists=0,skipped=0,actors=0,notCast=0,noGeometry=0,badProjection=0,indirect=0;
@@ -99,7 +100,9 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
                 const auto [records,rows]=actorRows(dev,op);
                 if(!records||!rows)continue;
             }
-            emit(ActorCommand{&op,op.instances?variant.pipeline:variant.indirect,variant.layout},current,variant.rigid);
+            ActorCommand command{&op,op.instances?variant.pipeline:variant.indirect,variant.layout};
+            command.unculled=op.instances?variant.unculled:variant.unculledIndirect;
+            emit(command,current,variant.rigid);
         }
     }
 }

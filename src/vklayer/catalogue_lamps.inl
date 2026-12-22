@@ -52,7 +52,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     const auto now=std::chrono::steady_clock::now();
     const bool continuous=lamps.trackerMap==state.map&&lamps.lastUpdate.time_since_epoch().count()!=0;
     const float dt=continuous?std::chrono::duration<float>(now-lamps.lastUpdate).count():0.f;
-    if(!continuous){lamps.tracker.reset();lamps.equipment.reset();lamps.particles.reset();}
+    if(!continuous){lamps.tracker.reset();lamps.arrivals.reset();lamps.equipment.reset();lamps.particles.reset();}
     lamps.particles.nextFrame();
     lamps.trackerMap=state.map;lamps.lastUpdate=now;
     const auto view=catalogueLampView(state,width,height);
@@ -70,9 +70,16 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
         lamps.equipmentOn=true;
     }else if(lamps.equipmentOn){lamps.equipment.reset();lamps.particles.reset();lamps.equipmentOn=false;}
     const bool published=lamps.equipmentOn;
+    auto& arrivals=lamps.arrivals;
+    arrivals.begin(view);
+    arrivals.add(fixed.data(),fixed.size());
+    if(published){
+        arrivals.add(lamps.particles.output.data(),lamps.particles.outputCount);
+        arrivals.ids.insert(arrivals.ids.end(),lamps.particles.immediate.begin(),lamps.particles.immediate.begin()+lamps.particles.immediateCount);
+    }
     auto selection=lamps.tracker.update(fixed,state.position,limit,dt,continuous,&view,
                                         published?lamps.particles.output.data():nullptr,published?lamps.particles.outputCount:0,
-                                        published?lamps.particles.immediate.data():nullptr,published?lamps.particles.immediateCount:0,tick);
+                                        arrivals.ids.data(),unsigned(arrivals.ids.size()),tick);
     NorthlightLocalLightBatches::arrange(selection,view);
     return selection;
 }

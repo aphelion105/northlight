@@ -407,7 +407,15 @@ Working:
   cube shares an 8 MiB geometry budget. Empty faces still clear to full
   visibility. Each shadowed light gets its own `LocalLighting*` pass in the
   half-resolution local-lighting buffer.
-  Skinned and rigid actors cast no lamp shadows, and static casters have no alpha test.
+  Every lamp in view with loaded static casters draws its cube the same frame:
+  a skipped cube leaves the lamp unshadowed.
+  With `ActorShadows`, compatible M2 draws also cast from lamps, in up to 48 cube
+  faces per frame. Models placed in the static crop are left out, so a lantern
+  cannot block its own lamp. Static casters have no alpha test.
+  Opaque M2 batches are GPU-culled by default: at record time their count is zero
+  and their commands are unwritten. `readCulledDraws` reads the client's
+  `GpuCullItem` list instead; an item with `indexCount` 0 is free, its other
+  fields stale.
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
   same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does, plus sun and moon irradiance with native sky visibility, 2D cloud shadows and 6-face Aurora angular radiance from Sky.
   With `GIDynamicProbes` the final publish adds a moving-actor correction from up to 128 actor roots (1x1x2 yd boxes).
@@ -1022,9 +1030,17 @@ it read their camera, projection and fog from there.
   sit slightly behind themselves, and they shadow themselves. Panning at night
   gave one-frame dark patches over whole floors; walking past a wall torch gave
   a black rectangle around it that grew as the camera came closer.
-  `nlvk::DrawCameraHold` (`frame_state.h`) fixes this. It keeps the previous raw
-  read and compares both reads with vertex `c0` and `c1` of a recent world draw
-  (see "Per-draw data"). Those rows hold only the camera's rotation, so:
+  `nlvk::DrawCameraHold` (`frame_state.h`) fixes this by keeping the last two raw
+  reads and matching them to recent world draws (see "Per-draw data").
+
+  Building (WMO) draws decide first, GPU-culled ones included. Their `c31` to
+  `c33` hold world x view and a placed building never moves, so the read that
+  gives back a known placement is the drawn one, even the read before the
+  previous one (`older`). Placements are learned only after several equal reads
+  or when a known building picked the read: in a steady turn a wrong camera
+  looks consistent too.
+
+  Otherwise vertex `c0` and `c1` decide. They hold only the camera's rotation, so:
   - the previous read wins when it matches, including a tie while the camera
     moves without turning (its position is the drawn one);
   - otherwise the current read is used when it matches;
@@ -1033,8 +1049,8 @@ it read their camera, projection and fog from there.
     M2 shaders never read `c0` and `c1`, so those rows can hold an older draw's
     camera (in Stormwind, every frame was `unmatched`).
 
-  A match allows 0.002 per rotation term. Earlier reads never matched (checked
-  over thousands of frames), so only one is kept. The tie rule is why strafing
+  A `c0`/`c1` match allows 0.002 per rotation term and never tries `older`: it
+  never matched over thousands of frames. The tie rule is why strafing
   works: the rotation cannot tell the reads apart, and the logs showed the draws
   matching the previous read in 1,338 of 1,349 turning frames. Shadows were the
   visible symptom; shadow settings, cascades and lamp cube refreshes were all
@@ -1047,7 +1063,9 @@ it read their camera, projection and fog from there.
   changes; `FRAMESTATE not read: <reason>` when it stops; `FRAMESTATE view
   diagnostics` (the device, the stack and the pose) when the view is rejected;
   and stats every 3600 passes. The stats count the reads by source and the draw
-  camera results: `drawCamera current=... previous=... unmatched=... none=...`.
+  camera results: `drawCamera current=... previous=... older=... unmatched=...
+  none=... buildings=...`. `buildings` is how many of the first three were picked
+  by building draws.
 - **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
   `frameState`. Wrong views make them swim.
 
