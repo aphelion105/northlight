@@ -138,7 +138,7 @@ def default_jobs(suite):
     return max(4, (os.cpu_count() or 4) // 2)
 
 
-HEARTBEAT_SECONDS = 30   # while tests run, list the ones still running this often
+HEARTBEAT_SECONDS = 60   # while tests run, list the ones still running this often
 
 
 def clock(seconds):
