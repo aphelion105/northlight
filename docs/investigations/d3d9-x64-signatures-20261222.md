@@ -256,6 +256,39 @@ The CPU, material and integrated shader tests need the relevant Git history.
 Their pinned revisions are ancestors of the target branch. A shallow clone
 may lack those objects. A missing reference fails the comparison.
 
+### Vulkan checks and full Windows run
+
+The validation launcher read the log directory from the supplied environment
+but looked for the Vulkan SDK in the parent process. It now resolves both
+from the same environment. The test supplies two distinct SDK directories,
+checks which one the loader will use and checks the exact layer and path order.
+The source suite checks both SDK selection and the platform path separator.
+
+The other original Vulkan failure was the bloom and ambient occlusion
+image comparison. Upstream commit `34bd32fa` explicitly selected
+`ao_method=0` for that scene. The original image digest was retained.
+
+The loader and image tests passed. A separate run with Khronos validation
+1.4.372 reported Vulkan API errors, including a depth/stencil hazard when
+restoring the attachment layout. Passing the image comparisons alone
+does not establish that the Vulkan command stream is valid.
+
+The full Windows run with x64 selected exposed three additional failures.
+
+- The manifest test needs a copy of `VulkanShaders/manifest.txt` and the
+  Vulkan headers. Both tests that build `vklayer_logic.cpp` now get the
+  header path from the same helper. The local manifest contained 1,580
+  shader records, including six weather and five shadow records.
+- Revision `43c9f510` had a 24 MiB per-buffer limit and a 36 MiB total
+  allowance even on x64. The current x64 limits are 64 MiB and 5,126 MiB.
+  The stream test now checks each revision's limits, tests accounting
+  beyond 4 GiB and compares every pixel produced with 53 and 65 MiB
+  buffers. For 1,024 updates the archived version synchronized 2,048 times.
+  The current version synchronized zero times in both cases.
+- The BLP decoder guard is specific to x86. Its 374 original cases still
+  run in both optimization modes with x64 selected. The x64 executable
+  separately checks that both installation calls return `requires-x86`.
+
 ### Native Aurora on x64
 
 The November recording was missing. Fresh seven-draw recordings from
@@ -326,11 +359,12 @@ if present at its original location. Replay writes only to test output.
 
 ## Updated local package
 
-The final D3D9 build includes the sky, profile and logging changes. Its source identity is
-`e7ece7a7d8614b16824f53536ee2a48fe89c47c630f29aa53afd117efc576ea9`.
+The D3D9 build with upstream changes through `0bceb502` includes the sky, profile
+and logging changes. Its source identity is
+`edb08581047ae7bc88556874a565d98eecee6e9d8af352a9caea264e7704f144`.
 The regular DLL and its resource bundle have SHA-256 prefixes
-`2ea0087ed4934d31` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
-`c1defd5b1a85632416cff7d58a1503cfdb6d0ed6576d83e794379d824cb583b0`.
+`766a58fdecf45995` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
+`5a9dbe9e02bdcac6bca109ea62d7417f02c4bc92fc95c2816e1bb9882323805c`.
 
 The updated package passed verification of all 15 payload files, installer
 preflight on the eleven EXE copies and device tests with the packaged DLL.
