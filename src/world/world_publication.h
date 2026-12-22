@@ -90,7 +90,8 @@ protected:
     template<class Built>
     bool takeRequest(Request& next,std::unique_ptr<Built>& built,std::unique_ptr<Built>& adopted,bool& geometryWanted){
         std::unique_lock<std::mutex> lock(mutex);
-        wake.wait(lock,[&]{return stopping||pending||(request.enabled&&built);});
+        // Retargeting can clear pending while a committed mesh still needs a rebuild.
+        wake.wait(lock,[&]{return stopping||pending||(request.enabled&&(built||geometryRebuild));});
         if(stopping)return false;
         next=request;
         pending=false;
@@ -98,6 +99,16 @@ protected:
         if(next.enabled)adopted=std::move(built);
         if(next.enabled&&geometryRebuild){geometryRebuild=false;geometryWanted=true;}
         return true;
+    }
+    // Only the current, successfully committed entry may request its full
+    // replacement. A stationary camera does not generate another request.
+    void refineCommittedMesh(const NorthlightWorldMesh::WorldMeshUploadPlan& plan){
+        if(!plan.refineAfterCommit)return;
+        {std::lock_guard<std::mutex> lock(mutex);
+         if(stopping||!request.enabled||request.menu||!published||published->meshPlan.get()!=&plan||
+            !NorthlightWorldStreaming::applicable(published->map,published->center,request.map,request.camera))return;
+         geometryRebuild=true;}
+        wake.notify_one();
     }
     void finishRequest(bool fixed){
         if(!fixed){workerBusy=false;return;}

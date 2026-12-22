@@ -263,6 +263,7 @@
         publishResidentPages(uploadedMap);
         ++meshGeneration;rebuildTerrainLists();
         committedBuildId=next.buildId;
+        refineCommittedMesh(plan);
         if(updateFrame){
             ++updateFrame->n[Updates::Commits];
             updateProfile->event({"MESH","commit",0,0,next.buildId,meshGeneration,0,0,0,GetTickCount()-next.started},updateFrame);

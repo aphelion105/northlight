@@ -12,6 +12,7 @@
 
 * **Ghost sailors stay translucent.** With Tideglass active, the sailors on the Wetlands wreck used to look like polished metal. You can now see the deck and water through them. This fix covers D3D9, D3D11 and Vulkan.
 * **Shadows flicker less.** Fixes cover camera turns near buildings and models, and scenes where several lamps compete to cast shadows.
+* **Lighting after travel.** On the 32-bit Windows client, indirect lighting and shadows return sooner after a teleport or a map change.
 * **Presets scale more effects.** Changing the preset in the menu adjusts indirect lighting, surface detail and supported water reflections together. It keeps your sky style, display and engine settings.
 * **Windows x64.** The Vulkan layer starts effects even when little geometry is visible. It also fixes how fog and lighting passes share GPU resources. D3D9 detects the running client's camera, lighting and water data more reliably.
 * **Source-linked D3D9Ex.** The command stream once again draws characters and their names correctly. This build also fixes a crash when closing the client.

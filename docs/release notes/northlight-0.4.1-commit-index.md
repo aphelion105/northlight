@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,645 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,646 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,645 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,646 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,645 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,646 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,8 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Include the Vulkan validation fix in the 0.4.1 release notes
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Restore GI and shadows sooner after x86 scene changes
+- [4d5cb424](https://github.com/aphelion105/northlight/commit/4d5cb42475eb9dca753a18c862b8c2c0ed946f17) Include the Vulkan validation fix in the 0.4.1 release notes (#128)
 - [cc2eeed9](https://github.com/aphelion105/northlight/commit/cc2eeed98125f58f68dc7c7fcb61925f8847a082) Document the December 22 Northlight 0.4.1 update (#127)
 - [14c21966](https://github.com/aphelion105/northlight/commit/14c219663be7eeace5464870df5057ff977e4998) Fix Vulkan validation in the renderer and offscreen GPU tests (#125)
 - [57576fb1](https://github.com/aphelion105/northlight/commit/57576fb1d97019e89e8d7bdf8a3b87c6c0e5580c) Merge pull request #126 from aphelion105/codex/ghost-sailors-and-linked-stream
