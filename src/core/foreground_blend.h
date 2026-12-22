@@ -5,6 +5,13 @@
 namespace NorthlightForeground {
 enum class Blend { Other, Straight, Premultiplied, Additive };
 
+// Ghosts and stealth can still write Z. Preserve their native source-over
+// colour and alpha when compositing the surface behind them.
+constexpr bool fadedModel(bool depthWrite, unsigned colorWrite, Blend blend) {
+    return depthWrite && (colorWrite & 7) == 7 &&
+           (blend == Blend::Straight || blend == Blend::Premultiplied);
+}
+
 struct Factors {
     unsigned one, sourceAlpha, inverseSourceAlpha;
 

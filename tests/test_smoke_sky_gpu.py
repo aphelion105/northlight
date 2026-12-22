@@ -109,5 +109,6 @@ for index, backend in enumerate(backends):
             run.check_returncode()
             assert 'SMOKE_SKY_GPU_PASS' in run.stdout
             assert 'SPELL_FAMILY_GPU_PASS cases=56 ' in run.stdout
+            assert 'FADED_MODEL_GPU_PASS cases=24 ' in run.stdout
             assert 'HDR_RAIN_SKY_PASS' in run.stdout
             assert 'HDR_NAME_SKY_PASS' in run.stdout

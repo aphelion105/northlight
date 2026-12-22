@@ -48,6 +48,15 @@ struct DrawCall {
     }
 };
 
+inline D3D11_RENDER_TARGET_BLEND_DESC actorBlend(ID3D11DeviceContext *ctx) {
+    ComPtr<ID3D11BlendState> state;
+    ctx->OMGetBlendState(&state,nullptr,nullptr);
+    D3D11_BLEND_DESC desc{};
+    if (state) state->GetDesc(&desc);
+    else desc.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    return desc.RenderTarget[0];
+}
+
 inline bool opaqueActorDraw(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *color,ID3D11DepthStencilView *worldDepth,
                             const float (*rows)[4],D3D11_VIEWPORT &viewport,ComPtr<ID3D11DepthStencilState> &z,UINT &ref,
                             bool tessellation=false,bool *grassBlended=nullptr,D3D11_PRIMITIVE_TOPOLOGY *primitive=nullptr) {
@@ -65,19 +74,11 @@ inline bool opaqueActorDraw(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *col
             if (bound[i]) bound[i]->Release();
         }
         if (!singleTarget) return false;
-        ComPtr<ID3D11BlendState> blend;
-        ctx->OMGetBlendState(&blend,nullptr,nullptr);
-        if (grassBlended) *grassBlended=false;
-        if (blend) {
-            D3D11_BLEND_DESC desc; blend->GetDesc(&desc);
-            const auto &rt=desc.RenderTarget[0];
-            if (grassBlended && !(rt.RenderTargetWriteMask&7)) return false;
-            if (rt.BlendEnable) {
-                if (!grassBlended || rt.SrcBlend!=D3D11_BLEND_SRC_ALPHA || rt.DestBlend!=D3D11_BLEND_INV_SRC_ALPHA ||
-                    rt.BlendOp!=D3D11_BLEND_OP_ADD) return false;
-                *grassBlended=true;
-            }
-        }
+        const auto rt=actorBlend(ctx);
+        const bool grassFade=grassBlended && rt.BlendEnable && (rt.RenderTargetWriteMask&7) &&
+            rt.SrcBlend==D3D11_BLEND_SRC_ALPHA && rt.DestBlend==D3D11_BLEND_INV_SRC_ALPHA && rt.BlendOp==D3D11_BLEND_OP_ADD;
+        if (grassBlended) *grassBlended=grassFade;
+        if (rt.BlendEnable && !grassFade) return false;
         ComPtr<ID3D11GeometryShader> gs;
         ctx->GSGetShader(&gs,nullptr,nullptr);
         if (gs) return false;
@@ -88,8 +89,7 @@ inline bool opaqueActorDraw(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *col
             if (!desc.DepthEnable) return false;
             depthWrite=desc.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO;
         }
-        const bool grassFade=grassBlended && *grassBlended;
-        if (NorthlightActorDraw::surface(depthWrite,grassFade)!=NorthlightActorDraw::Surface::Opaque && !grassFade) return false;
+        if (!grassFade && NorthlightActorDraw::surface(depthWrite,rt.BlendEnable,rt.RenderTargetWriteMask)!=NorthlightActorDraw::Surface::Opaque) return false;
         UINT count=1;
         ctx->RSGetViewports(&count,&viewport);
         if (count!=1 || viewport.TopLeftX || viewport.TopLeftY || viewport.Width!=rows[33][0] || viewport.Height!=rows[33][1]) return false;

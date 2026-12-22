@@ -107,6 +107,9 @@ public:
         std::function<std::shared_ptr<const NorthlightTideglassX64::Inputs>()> captureWater64;
 #endif
 #endif
+#ifdef NORTHLIGHT_NATIVE_GX
+        bool exFactory=false;
+#endif
         bool creatorLifecycle=false;
         // Owner-affine extension resources must bracket a creator-thread Reset
         // on replay. The callback also runs after a failed Reset.
@@ -769,6 +772,12 @@ public:
         m2Grouped={};
         worldBatches={};
         policy.onPresent();takeReplayFailure();
+#ifdef NORTHLIGHT_NATIVE_GX
+        // Device::Present runs on replay. Retire the producer's publication
+        // here too, before another frame can enter a menu or loading screen.
+        publishedScene.publish(nullptr,nullptr);
+        drawLiquid=recordedLiquid={};
+#endif
 #ifdef NORTHLIGHT_WATER
         worldWaterFrame={};
 #ifdef _WIN64
@@ -931,6 +940,13 @@ public:
         return pressureCreateCount<64&&bytes<=(4u<<20)-pressureCreateBytes;
     }
     template<class P> HRESULT finishCreate(P* proxy,Cmd id,CreateArgs& a,const void* extra,UINT extraBytes,bool forceSync,void** out){
+#ifdef NORTHLIGHT_NATIVE_GX
+        // Gx retries managed buffers in the default pool on INVALIDCALL.
+        // An asynchronous success would leave a proxy without a backing buffer.
+        if(exFactory&&proxy->info.pool==D3::kPoolManaged){
+            discard(proxy);*out=nullptr;return D3DERR_INVALIDCALL;
+        }
+#endif
         Queue& q=streamQueue();
         const bool pressure=q.pressure();
         const unsigned charge=pressure?streamingBytes(id,a):0;
@@ -1086,6 +1102,10 @@ private:
     StreamSwapChain* sc0=nullptr;std::atomic<LONG> refs{1};
     bool recording=false,pressureApplied=false,filter=true;std::uint64_t stormStartNs_=0,stormSyncAt_=0,stormWaitAt_=0,stormFrameAt_=0,stormKindsAt_[6]{};bool stormSeen_=false;BOOL cursorVisible=0;void* hCursor=nullptr;std::mutex cursorMutex;CursorApi cursor=CursorApi::native();unsigned getsSincePublish=0;std::uint64_t frameEnd=0,waitsAtFrameEnd=0;std::uint64_t drawOrdinal=0;
     unsigned framesAhead_=1;PresentMark presentHist[kMaxFramesAhead];   // 0.3.200 (pipeline): see presentCommon
+#ifdef NORTHLIGHT_NATIVE_GX
+    bool exFactory=false;
+    LinkedLiquid recordedLiquid;
+#endif
     std::thread::id gameThread=std::this_thread::get_id();
     PoolTuner tuner;TriggerPolicy policy;bool (*capture)(GameSnapshot&,Trigger,std::uint64_t)=nullptr;
     SnapshotCompleted snapshotCompleted=nullptr;void* snapshotSink=nullptr;
@@ -1117,6 +1137,9 @@ private:
 #ifdef _WIN64
         captureWater64 = std::move(opt.captureWater64);
 #endif
+#endif
+#ifdef NORTHLIGHT_NATIVE_GX
+        exFactory=opt.exFactory;
 #endif
         core.creatorLifecycle=opt.creatorLifecycle;
         if(core.creatorLifecycle){
@@ -1218,6 +1241,15 @@ private:
     NorthlightWorldBatch12340::Stats worldBatches;
     bool nativeM2Requested=false;
     void onDraw(unsigned){
+#ifdef NORTHLIGHT_NATIVE_GX
+        // Coalesce the engine's set/reset pairs across adjacent liquid tiles.
+        const auto liquid=drawLiquid;
+        if(liquid.bank!=recordedLiquid.bank||liquid.id!=recordedLiquid.id){
+            auto& q=core.q;
+            auto* p=static_cast<LinkedLiquid*>(q.reserve(std::uint16_t(Cmd::LinkedLiquid),sizeof(LinkedLiquid)));
+            *p=recordedLiquid=liquid;q.commit();
+        }
+#endif
         ++drawOrdinal;if(!capture)return;
         const StreamVertexShader* v=st.vs?static_cast<StreamVertexShader*>(st.vs):nullptr;
         const unsigned tags=v?drawTags(v->tags,v->hash,learnedUiVsHash.load(std::memory_order_relaxed)):0;

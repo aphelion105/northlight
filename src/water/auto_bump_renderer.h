@@ -1,5 +1,6 @@
 #pragma once
 #include "shader_lookup_table.h"
+#include "actor_draw_policy.h"
 #include "../core/material_relief_parameters.h"
 #include "auto_bump_compiled_shaders.h"
 #include "auto_bump_identities.h"
@@ -1373,6 +1374,9 @@ public:
             if(saved.states[5].value){const unsigned blendIndices[]={7,8};if(!readReplayStates(saved,blendIndices))return;}
         }
         const auto& s=saved.states;
+        // A ghost's colour pass can write Z. Its private normal, height and
+        // occlusion would overwrite the opaque surface visible through it.
+        if(domain==4&&NorthlightActorDraw::surface(depthWrite!=0,s[5].value!=0,colorWrite)!=NorthlightActorDraw::Surface::Opaque)return;
         const bool alpha=s[1].value!=0;
         const bool coverageAlpha=domain==4?alpha:alpha||s[5].value!=0;
         // These capture programs produce alpha exactly one. Their normal,

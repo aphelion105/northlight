@@ -824,7 +824,10 @@ private:
                 (unsigned long long)t.large,(unsigned long long)t.invalidations,(unsigned long long)t.evictions,(unsigned long long)t.releases);log(line);
         }
         clearTouched();
-#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifdef NORTHLIGHT_NATIVE_GX
+        drawLiquid={};
+#endif
+#if (defined(_WIN64) || defined(NORTHLIGHT_NATIVE_GX)) && !defined(NORTHLIGHT_REPLAY_STAND)
         clearFrameSnapshot();
 #endif
     }
@@ -1152,6 +1155,9 @@ private:
         case Cmd::Destroy:{ProxyBase* p;std::memcpy(&p,h+1,sizeof p);destroy(p);return;}
         case Cmd::Derive:derive(*reinterpret_cast<const DeriveArgs*>(h+1));return;
         case Cmd::Snapshot:{GameSnapshot* s;std::memcpy(&s,h+1,sizeof s);activateSnapshot(s);return;}
+#ifdef NORTHLIGHT_NATIVE_GX
+        case Cmd::LinkedLiquid:std::memcpy(&drawLiquid,h+1,sizeof drawLiquid);return;
+#endif
         case Cmd::Present:present(h,false);return;
         case Cmd::SwapPresent:present(h,true);return;
         case Cmd::BeginStateBlock:{
@@ -1544,7 +1550,7 @@ private:
         }
     }
 public:
-#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if (defined(_WIN64) || defined(NORTHLIGHT_NATIVE_GX)) && !defined(NORTHLIGHT_REPLAY_STAND)
     // Replay owner only. Device Reset and Present end the snapshot's frame.
     void clearFrameSnapshot(){activateSnapshot(nullptr);}
 #endif

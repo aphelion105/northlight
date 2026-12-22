@@ -573,6 +573,14 @@ button to the in-game video settings. Both modes can present scRGB through
 D3D9On12. The installed x64 client also selects `-d3d11`, `-opengl` and
 `-vulkan`. These options select the corresponding engine renderer.
 
+With `CommandStream=1`, source-linked D3D9 and D3D9Ex copy the engine's
+world and sky into each frame snapshot. Liquid type changes travel with the
+draws that use them. An actual D3D9Ex factory rejects managed resources
+at creation time so the engine can retry vertex and index buffers in the
+default pool. The runtime unit outline shader belongs to the Gx pixel shader
+list so shutdown releases it before unloading D3D9. Use `CommandStream=0`
+to compare the same scene directly.
+
 In source-linked D3D9 and D3D9Ex, the engine hands off its directional maps
 once Northlight's cascades are ready. The world frame reports who owns the
 maps. When Northlight relinquishes them, the engine rebuilds its own maps

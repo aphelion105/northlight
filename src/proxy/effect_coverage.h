@@ -15,14 +15,17 @@
 // ordinary translucent models still receive lighting/fog; green keeps AO behind them.
 namespace NorthlightEffectCoverage {
 enum class Write { None, Alpha, Premultiplied, Replace, Clear, Additive, Modulate, LitAlpha, LitPremultiplied };
+inline NorthlightForeground::Blend foregroundBlend(bool blend,unsigned src,unsigned dst,unsigned op){
+    constexpr NorthlightForeground::Factors factors{D3DBLEND_ONE,D3DBLEND_SRCALPHA,D3DBLEND_INVSRCALPHA};
+    return factors.classify(blend,op==D3DBLENDOP_ADD,src,dst);
+}
 inline Write classify(bool active,bool zWrite,bool blend,unsigned src,unsigned dst,unsigned op,unsigned rgb,bool nativeOverlay){
     if((rgb&7)!=7)return Write::None;
     const bool protect=nativeOverlay&&!zWrite;
     if(!blend||(src==D3DBLEND_ONE&&dst==D3DBLEND_ZERO&&op==D3DBLENDOP_ADD))
         return protect?Write::Replace:(active?Write::Clear:Write::None);
-    constexpr NorthlightForeground::Factors factors{D3DBLEND_ONE,D3DBLEND_SRCALPHA,D3DBLEND_INVSRCALPHA};
     using NorthlightForeground::Blend;
-    switch(factors.classify(blend,op==D3DBLENDOP_ADD,src,dst)){
+    switch(foregroundBlend(blend,src,dst,op)){
     case Blend::Straight: return protect?Write::Alpha:!zWrite?Write::LitAlpha:(active?Write::Clear:Write::None);
     case Blend::Premultiplied: return protect?Write::Premultiplied:!zWrite?Write::LitPremultiplied:(active?Write::Clear:Write::None);
     case Blend::Additive: return protect?Write::Additive:Write::None;

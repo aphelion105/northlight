@@ -656,9 +656,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VkShaderModule stockQuad;
             if(!module("quad.frag.spv",stockQuad))FAIL("fixed-function fixture shader in %s",shaderDir);
             stages[1].module=stockQuad;ds.depthWriteEnable=VK_FALSE;
-            // Exercise the same post-water blend as fixed function, a model attachment and a ripple.
+            // Test the same post-water blend with a depth-writing ghost too.
+            const bool faded=!std::strcmp(waterScene,"surface-ghost");
+            if(faded)ds.depthWriteEnable=VK_TRUE;
             VkShaderModule overlayVs=VK_NULL_HANDLE;
-            const char* overlayName=!std::strcmp(waterScene,"surface-mixed")?"model.vert.spv":
+            const char* overlayName=faded||!std::strcmp(waterScene,"surface-mixed")?"model.vert.spv":
                                     !std::strcmp(waterScene,"surface-subpixel")?"ripples.vert.spv":nullptr;
             if(overlayName){
                 if(!module(overlayName,overlayVs))FAIL("water overlay shader %s",overlayName);

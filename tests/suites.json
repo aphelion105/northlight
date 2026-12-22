@@ -64,6 +64,7 @@
       "test_client_snapshot_read.py",
       "test_x64_client_signatures.py",
       "test_stream_cache_placement.py",
+      "test_linked_stream.py",
       "test_rain_ring_order.py",
       "test_water_scene_copy.py",
       "test_position_bounds.py",

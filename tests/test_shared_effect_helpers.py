@@ -119,6 +119,9 @@ addon = "d3d11_addon.cpp"
 layer = "vk_layer_northlight.cpp"
 consumers("NorthlightActorDraw::surface(", "renderer.cpp", "d3d11_actor.h",
           "actor_shadow_device.inl", "CGxDeviceVulkanDraw.cpp")
+consumers("NorthlightActorDraw::surface(", "auto_bump_renderer.h", "auto_parallax_renderer.h")
+consumers("NorthlightActorDraw::opaqueColor(", "device_draw_preparation.inl", "d3d11_materials.h")
+consumers("NorthlightForeground::fadedModel(", "renderer.cpp", "vklayer_logic.h")
 consumers("CameraDepth depth", "early_crowd_probe.h", "d3d11_materials.h", "camera_pipeline_vulkan.h")
 consumers("NorthlightActorDraw::cameraModule(", layer, "Shaders.cpp")
 consumers("NorthlightActorDraw::cameraStages(", "material_relief.inl", "Build.cpp")

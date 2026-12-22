@@ -1,13 +1,17 @@
 #pragma once
 #include <cstdlib>
 
-// Use only after the backend has established both states. Alpha testing
-// (cutouts) does not enable blending. Grass coverage is a separate pass.
+// A faded actor can write depth both in a colourless prepass and in its
+// blended colour pass. Neither supplies an opaque material or a caster.
+// Alpha testing (cutouts) does not enable blending. Grass has its own pass.
 namespace NorthlightActorDraw {
 enum class Surface : unsigned char { Opaque, Overlay, Other };
-constexpr Surface surface(bool depthWrite,bool blend){
-    if(depthWrite==blend)return Surface::Other;
-    return depthWrite?Surface::Opaque:Surface::Overlay;
+constexpr bool opaqueColor(bool blend,unsigned colorWrite){
+    return !blend&&(colorWrite&7)!=0;
+}
+constexpr Surface surface(bool depthWrite,bool blend,unsigned colorWrite){
+    if(depthWrite)return opaqueColor(blend,colorWrite)?Surface::Opaque:Surface::Other;
+    return blend&&(colorWrite&7)?Surface::Overlay:Surface::Other;
 }
 // Visibility belongs to the camera pass. A shadow, reflection or emitter
 // must still consume the original geometry. A missing proof always draws.

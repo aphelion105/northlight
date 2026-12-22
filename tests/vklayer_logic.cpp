@@ -500,11 +500,23 @@ static void masks(){
     Blend rain=make(b::DstColor,b::SrcColor);
     CHECK(nlvk::blendRain(rain)&&is(rain,b::SrcAlpha,b::OneMinusSrcAlpha,b::SrcAlpha,b::OneMinusSrcAlpha));
     CHECK(nlvk::effectBlend(rain,false,o)&&o.srcAlpha==b::One);
-    CHECK(nlvk::modelOverlay(make(b::SrcAlpha,b::OneMinusSrcAlpha)));
-    CHECK(nlvk::modelOverlay(make(b::One,b::OneMinusSrcAlpha)));
-    CHECK(nlvk::modelOverlay(make(b::SrcAlpha,b::One)));
-    CHECK(!nlvk::modelOverlay(make(b::One,b::Zero)));
-    CHECK(!nlvk::modelOverlay(make(b::DstColor,b::SrcColor)));
+    CHECK(nlvk::modelOverlay(make(b::SrcAlpha,b::OneMinusSrcAlpha),false));
+    CHECK(nlvk::modelOverlay(make(b::One,b::OneMinusSrcAlpha),false));
+    CHECK(nlvk::modelOverlay(make(b::SrcAlpha,b::One),false));
+    CHECK(!nlvk::modelOverlay(make(b::One,b::Zero),false));
+    CHECK(!nlvk::modelOverlay(make(b::DstColor,b::SrcColor),false));
+    for(auto src:{b::SrcAlpha,b::One}){
+        auto faded=make(src,b::OneMinusSrcAlpha);
+        CHECK(nlvk::modelOverlay(faded,true));
+        CHECK(!nlvk::effectSurface(DrawClass::Model,faded,true));
+        CHECK(nlvk::effectBlend(faded,nlvk::effectSurface(DrawClass::Model,faded,true),o)&&
+              is(o,b::Zero,b::OneMinusSrcAlpha,b::One,b::OneMinusSrcAlpha));
+        faded.writeMask=8;
+        CHECK(!nlvk::modelOverlay(faded,true));
+    }
+    CHECK(!nlvk::modelOverlay(make(b::SrcAlpha,b::One),true));
+    CHECK(!nlvk::modelOverlay(make(b::One,b::Zero),true));
+    CHECK(nlvk::effectSurface(DrawClass::Model,Blend{},true));
     Blend separate=make(b::DstColor,b::SrcColor);separate.srcAlpha=b::One;separate.dstAlpha=b::Zero;
     CHECK(nlvk::blendRain(separate)&&is(separate,b::SrcAlpha,b::OneMinusSrcAlpha,b::One,b::Zero));
     Blend additive=make(b::SrcAlpha,b::One);

@@ -807,6 +807,23 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
         check(SUCCEEDED(dev->CreateBlendState(&bs,&straight)),"Grass straight-alpha state");
         target.DestBlend=D3D11_BLEND_ONE;
         check(SUCCEEDED(dev->CreateBlendState(&bs,&additive)),"Grass additive rejection state");
+        target.BlendEnable=FALSE;target.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALPHA;
+        ComPtr<ID3D11BlendState> depthOnly;
+        check(SUCCEEDED(dev->CreateBlendState(&bs,&depthOnly)),"Faded actor prepass state");
+        ctx->ClearState();
+        D3D11_VIEWPORT vp{0,0,64,64,0,1};ctx->RSSetViewports(1,&vp);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
+        const auto actorEligible=[&](ID3D11BlendState *blend) {
+            ctx->OMSetBlendState(blend,nullptr,~0u);
+            ActorDrawState actor{ctx,f.scene.rtv.Get(),f.depth.Get(),f.world};
+            const auto rt=actorBlend(ctx);
+            check(actor.eligible()==NorthlightActorDraw::opaqueColor(rt.BlendEnable,rt.RenderTargetWriteMask),
+                  "Depth-writing actor material and caster admission agree");
+            return actor.eligible();
+        };
+        check(!actorEligible(depthOnly.Get()) && !actorEligible(straight.Get()) && actorEligible(nullptr),
+              "Faded actor prepass and colour pass must leave the opaque receiver intact");
         D3D11_TEXTURE2D_DESC cubeDesc=fogDesc;
         cubeDesc.Width=cubeDesc.Height=ActorCasters::CubeSize;cubeDesc.Format=DXGI_FORMAT_R16_TYPELESS;
         ComPtr<ID3D11Texture2D> cubeRead;
