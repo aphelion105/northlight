@@ -15,6 +15,11 @@
 #include <vector>
 #include "native_light_snapshot.h"
 #include "menu_scene.h"
+#ifdef NORTHLIGHT_NATIVE_GX
+#include <optional>
+#include "native_client.h"
+#include "celestial_snapshot.h"
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -27,6 +32,23 @@
 #endif
 
 namespace NorthlightStream {
+#ifdef NORTHLIGHT_NATIVE_GX
+// Gx publishes these values on the device owner thread, before drawing the
+// world. Keep both parts together even if the next frame has no sky.
+struct LinkedScene {
+    std::optional<NorthlightNativeClient::Frame> frame;
+    std::optional<NorthlightCelestial::Snapshot> sky;
+    void publish(const NorthlightNativeClient::Frame* world,const NorthlightCelestial::Snapshot* celestial) noexcept{
+        if(world&&world->map[0])frame=*world;else frame.reset();
+        if(frame&&celestial)sky=*celestial;else sky.reset();
+    }
+};
+inline thread_local LinkedScene publishedScene;
+
+// A liquid material can change between draws of the same world snapshot.
+struct LinkedLiquid {int bank=-1;unsigned id=0;};
+inline thread_local LinkedLiquid drawLiquid;
+#endif
 #ifdef NORTHLIGHT_REPLAY_STAND
 namespace StandInputs {class Session;}
 #endif
@@ -108,6 +130,9 @@ public:
     Mode mode=Mode::Idle;
     // Which trigger took it and the draw ordinal of that draw; the consumer's age is its own draw ordinal minus this.
     std::uint32_t triggerKind=0;std::uint64_t triggerDraw=0;
+#ifdef NORTHLIGHT_NATIVE_GX
+    LinkedScene linked;
+#endif
     NorthlightNativeLights::Snapshot nativeLights;
     NorthlightMenu::Snapshot menu;
     unsigned menuCaptureReject=0;
@@ -129,11 +154,20 @@ public:
 #endif
         keyCount_=copyCount_=0;used_=0;overflowed_=false;mode=Mode::Idle;triggerKind=0;triggerDraw=0;hits=misses=0;
         nativeLights.clear();menu.clear();menuCaptureReject=0;
+#ifdef NORTHLIGHT_NATIVE_GX
+        linked.publish(nullptr,nullptr);
+#endif
 #ifdef NORTHLIGHT_REPLAY_STAND
         aliases_={};
 #endif
     }
-    bool usable()const{return !overflowed_&&copyCount_>0;}
+    bool usable()const{
+#ifdef NORTHLIGHT_NATIVE_GX
+        // A linked world snapshot needs no raw client memory reads.
+        if(linked.frame)return !overflowed_;
+#endif
+        return !overflowed_&&copyCount_>0;
+    }
     bool overflowed()const{return overflowed_;}
     std::size_t keys()const{return keyCount_;}
     std::size_t copies()const{return copyCount_;}
@@ -197,6 +231,11 @@ private:
 // The snapshot this thread reads through: set while capturing (game thread) or while a snapshot command replays
 // (replay thread). Null everywhere else, and always on the direct path: readSelf then costs one null check.
 inline thread_local GameSnapshot* activeSnapshot=nullptr;
+#ifdef NORTHLIGHT_NATIVE_GX
+inline const LinkedScene& linkedScene() noexcept{
+    return activeSnapshot&&activeSnapshot->mode==GameSnapshot::Mode::Playing?activeSnapshot->linked:publishedScene;
+}
+#endif
 
 // The whole readSelf policy, with the live read as a parameter. Code-range addresses are always live and never
 // recorded. Recording: live read, then append. Playing: a hit is served from the snapshot, a miss reads live.
@@ -214,7 +253,13 @@ template<class Live> inline bool snapshotRead(GameSnapshot& s,std::uintptr_t add
 class ScopedRecording {
     GameSnapshot* previous_;GameSnapshot& s_;
 public:
-    explicit ScopedRecording(GameSnapshot& s):previous_(activeSnapshot),s_(s){s.clear();s.mode=GameSnapshot::Mode::Recording;activeSnapshot=&s;}
+    explicit ScopedRecording(GameSnapshot& s):previous_(activeSnapshot),s_(s){
+        s.clear();
+#ifdef NORTHLIGHT_NATIVE_GX
+        s.linked=publishedScene;
+#endif
+        s.mode=GameSnapshot::Mode::Recording;activeSnapshot=&s;
+    }
     ~ScopedRecording(){s_.mode=GameSnapshot::Mode::Idle;activeSnapshot=previous_;}
     ScopedRecording(const ScopedRecording&)=delete;ScopedRecording& operator=(const ScopedRecording&)=delete;
 };

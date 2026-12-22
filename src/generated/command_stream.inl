@@ -68,6 +68,9 @@ enum class Cmd : std::uint16_t {
     VertexShader_GetDevice, VertexShader_GetFunction, PixelShader_GetDevice, PixelShader_GetFunction, VertexDeclaration_GetDevice, VertexDeclaration_GetDeclaration,
     StateBlock_GetDevice, StateBlock_Capture, StateBlock_Apply, Query_GetDevice, Query_GetType, Query_GetDataSize,
     Query_Issue,
+#ifdef NORTHLIGHT_NATIVE_GX
+    LinkedLiquid,
+#endif
     Count
 };
 constexpr bool kDirectReplay=NORTHLIGHT_STREAM_DIRECT!=0;   // replay the DIRECT methods on the extension device (see DIRECT in the generator)
@@ -311,6 +314,9 @@ inline const char* cmdName(Cmd c) {
     case Cmd::Query_GetType: return "Query::GetType";
     case Cmd::Query_GetDataSize: return "Query::GetDataSize";
     case Cmd::Query_Issue: return "Query::Issue";
+#ifdef NORTHLIGHT_NATIVE_GX
+    case Cmd::LinkedLiquid: return "LinkedLiquid";
+#endif
     default: return "?";
     }
 }

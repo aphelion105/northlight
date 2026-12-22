@@ -80,7 +80,7 @@ template<class Extra> inline bool capture(GameSnapshot& s,Trigger trigger,std::u
     {
         ScopedRecording recording(s);
         mapped=NorthlightWorldContext::readMapAndCamera(map,camera); // the independent map/camera read the sky and WMO paths pair with readCurrent
-#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
         float view[16];
         unsigned char sky[NorthlightX64World::SkySize];
         NorthlightX64World::readView(view);
@@ -89,10 +89,8 @@ template<class Extra> inline bool capture(GameSnapshot& s,Trigger trigger,std::u
             NorthlightX64World::readRenderMatrices(matrices);
         }
         NorthlightX64World::readSky(sky);
-#ifndef NORTHLIGHT_NATIVE_GX
         if(NorthlightWeatherMemory::enabled())NorthlightX64World::readWeather();
-#endif
-#else
+#elif !defined(NORTHLIGHT_NATIVE_GX)
         captureReaders(NorthlightWorldContext::readSelf);
 #endif
         captureExtra(s);

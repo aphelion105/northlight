@@ -466,11 +466,14 @@ def stream_text(text):
     assert len(set(ids)) == len(ids)
     out.append('enum class Cmd : std::uint16_t {')
     out += ['    ' + ', '.join(ids[i:i + 6]) + ',' for i in range(0, len(ids), 6)]
+    # Append client-only commands without renumbering the proxy/stand stream.
+    out += ['#ifdef NORTHLIGHT_NATIVE_GX', '    LinkedLiquid,', '#endif']
     out += ['    Count', '};', 'constexpr bool kDirectReplay=NORTHLIGHT_STREAM_DIRECT!=0;   // replay the DIRECT methods on the extension device (see DIRECT in the generator)', f'constexpr std::uint16_t kFirstGeneratedCmd={len(CUSTOM_IDS)};',
             'static_assert((std::size_t)Cmd::Count<=kMaxCmdIds,"grow kMaxCmdIds in stream_stats.h");',
             'template<Cmd C> struct CmdTag {};', 'inline const char* cmdName(Cmd c) {', '    switch(c) {']
     out += [f'    case Cmd::{n}: return "{n}";' for n in CUSTOM_IDS]
     out += [f'    case Cmd::{m.enum}: return "{m.short}::{m.name}";' for m in ided]
+    out += ['#ifdef NORTHLIGHT_NATIVE_GX', '    case Cmd::LinkedLiquid: return "LinkedLiquid";', '#endif']
     out += ['    default: return "?";', '    }', '}']
     sets = [m for m in ided if m.cls == 'state' and (m.name.startswith('Set') or m.name in ('LightEnable', 'MultiplyTransform'))]
     out += ['// A failed replay of one of these leaves the game thread\'s StreamState wrong: it invalidates itself.', 'inline bool cmdSetsState(Cmd c) {', '    switch(c) {']

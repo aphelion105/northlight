@@ -8498,6 +8498,24 @@ index 55d1df7..4c25748 100644
      static void Init();
      static int32_t Initialize();
      static void InitPcfOffsets();
+diff --git a/Engine/Source/UnitOutline/UnitOutline.cpp b/Engine/Source/UnitOutline/UnitOutline.cpp
+index edaf1e9..c889658 100644
+--- a/Engine/Source/UnitOutline/UnitOutline.cpp
++++ b/Engine/Source/UnitOutline/UnitOutline.cpp
+@@ -216,6 +216,13 @@
+         return false;
+     }
+
++#ifdef WOWDECOMP_NORTHLIGHT
++    // Gx releases registered shaders before it unloads D3D9. Leaving this
++    // runtime-compiled shader outside the list keeps the device alive.
++    if (api == GxApi_D3d9 || api == GxApi_D3d9Ex) {
++        g_theGxDevicePtr->m_shaderList[GxSh_Pixel].Insert(shader, "UnitOutlineEdge");
++    }
++#endif
+     s_edgeShader = shader;
+     s_edgeFailed = false;
+     return true;
 diff --git a/Tools/VulkanShaders/bls/emitter.py b/Tools/VulkanShaders/bls/emitter.py
 index 4cad735..11ab285 100644
 --- a/Tools/VulkanShaders/bls/emitter.py
