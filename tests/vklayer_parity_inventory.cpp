@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
@@ -75,8 +76,32 @@ std::string unquote(std::string s) {
 struct Row { std::vector<std::string> cells; };
 struct Section { std::vector<std::string> lines; std::vector<Row> header, rows; };
 
-std::map<std::string, Section> parse(const std::string& path) {
+// The key table lives in a sibling document. Expand only its link in Settings keys
+// so the same schema, receipt and wording checks cover both parts of the tracker.
+std::string readTracker(const std::filesystem::path& path) {
     std::ifstream in(path);
+    if (!in) { FAIL("cannot open %s", path.string().c_str()); return {}; }
+    std::ostringstream text;
+    bool settings = false;
+    for (std::string line; std::getline(in, line);) {
+        text << line << '\n';
+        if (line.rfind("## ", 0) == 0) settings = trim(line.substr(3)) == "Settings keys";
+        if (!settings || line.empty() || line.front() != '[') continue;
+        const auto dest = line.find("](");
+        if (dest == std::string::npos || trim(line.substr(dest)) != "](vulkan.parity.keys.md)") {
+            FAIL("unexpected settings key table link: %s", line.c_str());
+            continue;
+        }
+        const auto file = path.parent_path() / "vulkan.parity.keys.md";
+        std::ifstream keys(file);
+        if (!keys) { FAIL("cannot open %s", file.string().c_str()); continue; }
+        text << keys.rdbuf() << '\n';
+    }
+    return text.str();
+}
+
+std::map<std::string, Section> parse(const std::string& text) {
+    std::istringstream in(text);
     std::map<std::string, Section> out;
     std::string line, current;
     while (std::getline(in, line)) {
@@ -154,11 +179,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc < 2) { std::printf("usage: vklayer-parity-inventory <tracker.md> | --dump\n"); return 2; }
-    std::ifstream probe(argv[1]);
-    if (!probe) { std::printf("FAIL: cannot open %s\n", argv[1]); return 1; }
-    std::stringstream whole; whole << probe.rdbuf();
-    const std::string text = whole.str();
-    const auto doc = parse(argv[1]);
+    const std::string text = readTracker(argv[1]);
+    if (failures) return 1;
+    const auto doc = parse(text);
     auto need = [&](const char* heading) -> const Section* {
         auto it = doc.find(heading);
         if (it == doc.end()) { FAIL("tracker has no '## %s' section", heading); return nullptr; }

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # northlight-test: requires=zig
-"""docs/x64-vulkan-parity.md lists every D3D9 settings key the Vulkan layer follows, each layer extra and each keyless
+"""The Vulkan tracker and its linked table list every D3D9 settings key the layer follows, each layer extra and each keyless
 family, with a known family and status (tests/vklayer_parity_inventory.cpp)."""
 from pathlib import Path
+import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-import re
 
 exe = fp.output_dir() / ('vklayer-parity-inventory' + ('.exe' if sys.platform == 'win32' else ''))
 includes = []
@@ -26,6 +27,22 @@ print(result.stderr, end='', file=sys.stderr)
 if result.returncode:
     sys.exit(result.returncode)
 
+
+# A linked row must participate in the schema comparison just as an inline row did.
+with TemporaryDirectory(dir=fp.output_dir()) as folder:
+    control = Path(folder) / tracker.name
+    control.write_bytes(tracker.read_bytes())
+    table = tracker.with_name('vulkan.parity.keys.md')
+    contents = table.read_text(encoding='utf-8')
+    row = re.search(r'^\| `([^`]+)` \|', contents, re.M)
+    if not row:
+        sys.exit('FAIL: no settings row available for the inventory control')
+    changed = contents[:row.start(1)] + 'UnexpectedInventoryKey' + contents[row.end(1):]
+    control.with_name(table.name).write_text(changed, encoding='utf-8')
+    bad = subprocess.run([str(exe), str(control)], capture_output=True, text=True)
+    if (bad.returncode != 1 or f'key table is missing `{row[1]}`' not in bad.stdout or
+            'key table has unexpected `UnexpectedInventoryKey`' not in bad.stdout):
+        sys.exit('FAIL: the key inventory did not detect the changed row in the linked table')
 
 # Every key the layer marks "running" must be read somewhere in the layer: the key name (case-insensitive, so `aoStrength` counts for
 # `AOStrength`) appears in a src/vklayer source other than the allow-list itself. A key that nothing reads would show a live toggle
