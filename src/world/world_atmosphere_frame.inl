@@ -29,7 +29,7 @@
         selected.add(lights.fog.data(),lights.count);
         view.add(context.inverseView,16);view.add(context.camera,3);view.add(projection,3);
         const auto* snapshot=NorthlightStream::activeSnapshot;
-        logf("LOCAL_INPUTS rendererFrame=%u worldFrame=%u ready=%u map=%s clock=%u dt=%.9g continuous=%u trigger=%u draw=%llu view=%016llx authored=%016llx native=%016llx nativeCount=%u nativeTime=%u banks=%016llx bankCount=%u drawLights=%016llx decoded=%u equipment=%016llx equipmentCount=%u particles=%016llx immediate=%016llx selected=%016llx selectedCount=%u",
+        logf("LOCAL_INPUTS rendererFrame=%u worldFrame=%u ready=%u map=\"%s\" clock=%u dt=%.9g continuous=%u trigger=%u draw=%llu view=%016llx authored=%016llx native=%016llx nativeCount=%u nativeTime=%u banks=%016llx bankCount=%u drawLights=%016llx decoded=%u equipment=%016llx equipmentCount=%u particles=%016llx immediate=%016llx selected=%016llx selectedCount=%u",
              rendererFrame,frames,unsigned(geometryReady),active?active->map.c_str():"-",unsigned(visualTime()),atmosphere.lightAuditDelta,unsigned(atmosphere.lightAuditContinuous),
              snapshot?snapshot->triggerKind:0u,snapshot?static_cast<unsigned long long>(snapshot->triggerDraw):0ull,view.value,atmosphere.authoredLightAudit.value,
              native.value,nativeSceneFrame.count,nativeSceneFrame.time,equipmentBankAudit.value,equipmentLights.banks,equipmentDrawAudit.value,equipmentCapture.decoded,

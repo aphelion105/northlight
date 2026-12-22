@@ -517,6 +517,8 @@ def check_local_light_inputs():
                 f'drawLights=15 decoded=2 equipment=16 equipmentCount=2 particles=17 immediate=18 selected={selected} selectedCount=2')
 
     live = [row(2), row(3), row(4), row(4), row(5)]
+    quoted = [line.replace('Test Map', '"Test Map"') for line in live]
+    assert parity.local_light_input_frames(live, 5) == parity.local_light_input_frames(quoted, 5)
     stand = [row(3, '02'), row(4), row(4, '02'), row(6)]
     comparison = parity.compare_local_light_inputs(live, stand, [3, 4, 5])
     assert comparison == dict(shared_presents=2, live_only=[2, 5], stand_only=[], certified_presents_covered=False,

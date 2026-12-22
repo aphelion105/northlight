@@ -1,4 +1,4 @@
-#include "world_context_x64_image.h"
+#include "world_context.h"
 #include "tideglass_x64_image.h"
 #include "weather_x64.h"
 #include <cassert>
@@ -343,7 +343,46 @@ static bool inspectClient(const wchar_t* path){
     return isolated;
 }
 
+static void testMapPublication(){
+    char name[64]={};
+    float candidate[3]={100000.f,-100000.f,.5f};
+    const auto check=[&](bool accepted){
+        char map[64]="stable",original[64];
+        std::memcpy(original,map,sizeof map);
+        const float initial[3]={12.f,34.f,56.f};
+        float camera[3];
+        std::memcpy(camera,initial,sizeof camera);
+        assert(NorthlightWorldContext::publishMapAndCamera(name,candidate,map,camera)==accepted);
+        if(accepted)assert(!std::strcmp(map,name));
+        else assert(!std::memcmp(map,original,sizeof map));
+        assert(!std::memcmp(camera,accepted?candidate:initial,sizeof camera));
+    };
+    check(false);
+    for(const char* instance:{"Zul'gurub","Stratholme Raid","_X4"}){
+        std::strcpy(name,instance);
+        check(true);
+    }
+    std::strcpy(name,"X?");
+    for(int i=1;i<=255;++i){
+        name[1]=char(i);
+        check((i>='a'&&i<='z')||(i>='A'&&i<='Z')||(i>='0'&&i<='9')||i==' '||i=='_'||i=='\'');
+    }
+    std::memset(name,'A',sizeof name);
+    check(false);
+    name[63]=0;
+    check(true);
+    for(auto& coordinate:candidate){
+        const float saved=coordinate;
+        for(float invalid:{100001.f,-100001.f,NAN,INFINITY,-INFINITY}){
+            coordinate=invalid;
+            check(false);
+        }
+        coordinate=saved;
+    }
+}
+
 int wmain(int argc,wchar_t** argv){
+    testMapPublication();
     testBounds();
     testWeather();
     testShadow();

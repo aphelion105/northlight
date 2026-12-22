@@ -360,6 +360,6 @@
             if(NorthlightDiagnostics::enabled())logf("GI_PROBE_UPLOAD entries=%zu rgb=%u previous=%u blendTexture=%u",
                     active->atlas.size()*NorthlightGI::ProbeCascadeCount,unsigned(work.current),unsigned(work.previous),unsigned(probeAtlas.previous()!=nullptr));
 #endif
-            if(first&&NorthlightDiagnostics::enabled())deferLogf("WORLD probe atlas ready map=%s frame=%u tick=%lu staticMesh=%u",uploadedProbeMap.c_str(),unsigned(frames),(unsigned long)GetTickCount(),unsigned(uploaded.lock()==active->bvh));
+            if(first&&NorthlightDiagnostics::enabled())deferLogf("WORLD probe atlas ready map=\"%s\" frame=%u tick=%lu staticMesh=%u",uploadedProbeMap.c_str(),unsigned(frames),(unsigned long)GetTickCount(),unsigned(uploaded.lock()==active->bvh));
         }return true;
     }

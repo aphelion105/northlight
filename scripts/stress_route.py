@@ -11,6 +11,7 @@ import struct
 import sys
 
 import northrend_fixture_server as fixture
+from northrend_compat import renderer_fields
 
 SCENE = 'stress-route'
 COUNT = 128
@@ -387,6 +388,8 @@ def frame_stats(samples):
 
 
 def fields(line):
+    if line.startswith('STRESS_RENDER '):
+        return renderer_fields(line)
     return dict(word.split('=', 1) for word in line.split() if '=' in word)
 
 

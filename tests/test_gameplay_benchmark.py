@@ -2006,6 +2006,11 @@ class StressRouteTests(unittest.TestCase):
         intervals = [(frame, 25.) for frame in range(100, 200)]
         eye = ','.join(map(str, fixture.spawn_for('crowd')[:3]))
         good = f'STRESS_RENDER frame=192 map=Northrend eye={eye} gi=1 shadows=1 actors=1'
+        self.assertEqual(measure([good.replace('Northrend', '"Northrend"')], intervals)['missing_at_end'], [])
+        for logged in ('Stratholme Raid', '"Stratholme Raid"'):
+            row = bench.stress_route.fields(good.replace('Northrend', logged))
+            self.assertTrue(bench.stress_route.at_scene(row, 'Stratholme Raid', fixture.spawn_for('crowd')))
+            self.assertFalse(bench.stress_route.at_scene(row, 'Stratholme', fixture.spawn_for('crowd')))
         old = good.replace('192 ', '104 ')
         ignored = [good.replace('Northrend', 'Azeroth'), good.replace(eye, '0,0,0'),
                    good.replace(eye, 'nan,0,0'), good.replace('192 ', '199 '), good.replace('192 ', '99 ')]

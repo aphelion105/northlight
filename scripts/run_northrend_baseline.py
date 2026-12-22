@@ -28,7 +28,7 @@ import northrend_camera_pan as camera_pan
 import northrend_point_shadows as point_shadows
 import northrend_capture_work as capture_work
 import northrend_native_batches as native_batches
-from northrend_compat import strict_zip
+from northrend_compat import renderer_fields, strict_zip
 
 
 SPAWN = fixture.SPAWN
@@ -480,7 +480,7 @@ def scan(lines, spawn=SPAWN, world=SCENE, *, camera_history=False):
             result['output'] = {'resolution': line.split()[3], 'msaa': int(fields['msaa']) or 1}
         elif line.startswith('SDR primary target ') and fields.get('format') in ('21', '22'):
             result['sdr_output'] = {'resolution': line.split()[3], 'msaa': int(fields['msaa']) or 1}
-        elif line.startswith(f'WORLD probe atlas ready map={world} '):
+        elif line.startswith('WORLD probe atlas ready map=') and renderer_fields(line).get('map') == world:
             result['world_seen'] = True
             result['gi_tick'] = int(fields['tick'])
         elif line.startswith('WORLD context validated: map="Menu:'):
@@ -611,7 +611,7 @@ def observe_crowd(lines, events, roster, expected_spawn, map_name=SCENE):
     world = False
     for line in lines:
         if line.startswith('WORLD probe atlas ready map='):
-            world = line.startswith(f'WORLD probe atlas ready map={map_name} ')
+            world = renderer_fields(line).get('map') == map_name
         if not world:
             continue
         if line.startswith('LOCAL_SOURCE frame='):

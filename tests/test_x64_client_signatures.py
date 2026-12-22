@@ -10,7 +10,7 @@ import northlight_paths as fp
 
 exe = fp.output_dir() / 'x64-client-signatures.exe'
 command = [fp.zig(), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
-           '-Wall', '-Wextra', '-Werror', '-municode', '-I', fp.SRC / 'world',
+           '-Wall', '-Wextra', '-Werror', '-municode', *fp.test_include_flags(),
            fp.TESTS / 'test_x64_client_signatures.cpp', '-o', exe]
 subprocess.run(list(map(str, command)), env=fp.zig_env(), check=True)
 subprocess.run([str(exe), *sys.argv[1:]], check=True, timeout=90)

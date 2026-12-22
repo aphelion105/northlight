@@ -3407,7 +3407,7 @@ public:
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestial);
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestialLight);
             continuousCelestialShadows=false; // Native-speed orbit: ordinary cache policy, no accelerated phases.
-            if(++celestialOrbitReports%600==1&&(celestialOrbitReports==1||NorthlightDiagnostics::enabled()))logf("CELESTIAL orbit gameDay=%.6f sun=%.2f->%.2f moon=%.2f->%.2f schedule=%s weights=%.3f/%.3f nativeAlpha=%.3f/%.3f rendererAlpha=%.3f/%.3f map=%s nativePlanets=%u skyboxCover=%.3f",celestial.dayFraction,nativeSun,orbit.sun.elevation,nativeMoon,orbit.moon.elevation,NorthlightQuality::celestialStyleName(foreverOrbit),celestial.sunWeight,celestial.moonWeight,nativeSunAlpha,nativeMoonAlpha,celestial.sun.alpha,celestial.moon.alpha,map,unsigned(celestial.nativePlanets),celestial.skyboxCover);
+            if(++celestialOrbitReports%600==1&&(celestialOrbitReports==1||NorthlightDiagnostics::enabled()))logf("CELESTIAL orbit gameDay=%.6f sun=%.2f->%.2f moon=%.2f->%.2f schedule=%s weights=%.3f/%.3f nativeAlpha=%.3f/%.3f rendererAlpha=%.3f/%.3f map=\"%s\" nativePlanets=%u skyboxCover=%.3f",celestial.dayFraction,nativeSun,orbit.sun.elevation,nativeMoon,orbit.moon.elevation,NorthlightQuality::celestialStyleName(foreverOrbit),celestial.sunWeight,celestial.moonWeight,nativeSunAlpha,nativeMoonAlpha,celestial.sun.alpha,celestial.moon.alpha,map,unsigned(celestial.nativePlanets),celestial.skyboxCover);
         }
         if(!celestialValid){celestialLightMotion.reset();continuousCelestialShadows=false;}
         // glow hue: the light slots of this frame's proven read, else held for 2 s on the same map.
@@ -5321,7 +5321,7 @@ public:
         // The stress route samples consumed state after a successful composite.
         static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
         if(stressRoute&&rendererFrame%8==0){
-            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu clockOnly=%u skyValid=%u sunWeight=%.5f moonWeight=%.5f fill=%.5f below=%.5f direct=%.5f,%.5f,%.5f",
+            logf("STRESS_RENDER frame=%u tick=%lu map=\"%s\" eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu clockOnly=%u skyValid=%u sunWeight=%.5f moonWeight=%.5f fill=%.5f below=%.5f direct=%.5f,%.5f,%.5f",
                 rendererFrame,(unsigned long)GetTickCount(),frameMap.c_str(),context.camera[0],context.camera[1],context.camera[2],
                 std::atan2(context.inverseView[9],context.inverseView[8]),context.ambient[0],context.ambient[1],context.ambient[2],
                 context.lightDirection[2],horizonHazeState.end,haze.haze[3]/NorthlightHorizonHaze::Log2e,wx.rain,
