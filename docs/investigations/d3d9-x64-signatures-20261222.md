@@ -273,6 +273,11 @@ The loader and image tests passed. A separate run with Khronos validation
 restoring the attachment layout. Passing the image comparisons alone
 does not establish that the Vulkan command stream is valid.
 
+The settings inventory reads the linked table introduced in `31253539`.
+The checker verified all 359 D3D9 keys and the 36 keys marked as running.
+A control renames a row in a disposable copy and requires the checker to
+report both the missing original and the unexpected replacement.
+
 The full Windows run with x64 selected exposed three additional failures.
 
 - The manifest test needs a copy of `VulkanShaders/manifest.txt` and the
@@ -359,12 +364,12 @@ if present at its original location. Replay writes only to test output.
 
 ## Updated local package
 
-The D3D9 build with upstream changes through `0bceb502` includes the sky, profile
+The D3D9 build with upstream changes through `fc53567b` includes the sky, profile
 and logging changes. Its source identity is
-`edb08581047ae7bc88556874a565d98eecee6e9d8af352a9caea264e7704f144`.
+`08f2672ef686e38edff5695a90a91be1b8a2a13c1125285bcc5aec700744671f`.
 The regular DLL and its resource bundle have SHA-256 prefixes
-`766a58fdecf45995` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
-`5a9dbe9e02bdcac6bca109ea62d7417f02c4bc92fc95c2816e1bb9882323805c`.
+`e2672d363051d15c` and `fea88ed699d14dee`. The Windows x64 ZIP has SHA-256
+`5654a142047fcf90978a79bea7b448e3ce4f529b66abf4782f29207e0761d316`.
 
 The updated package passed verification of all 15 payload files, installer
 preflight on the eleven EXE copies and device tests with the packaged DLL.
