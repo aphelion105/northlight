@@ -1947,6 +1947,12 @@ def backend_evidence(args, output, scene=None):
         if args.case not in NORTHLIGHT_D3D9_CASES or not (active and master and observed == effects):
             raise ValueError(f'Expected a healthy wrapped Northlight D3D9 device with Effects={effects} '
                              f'in {live.LOG} (observed Effects={observed})')
+        # A successful wrap and an Effects=1 setting can precede a permanent
+        # failure on the first depth snapshot, before the world even loads.
+        if effects and args.case in ('x64-native', 'x64-dxvk'):
+            failure = next((line for line in lines if line.startswith(('DISABLED:', 'WORLD DISABLED:'))), None)
+            if failure:
+                raise ValueError(f'Northlight x64 failed with Effects=1 in {live.LOG} ({failure})')
     if getattr(args, 'render_profile', False) and args.case in NORTHLIGHT_D3D9_CASES:
         profile = next((line for line in reversed(lines) if line.startswith('PROFILE effective ')), '')
         if not (active and profile.startswith('PROFILE effective diagnostics=1 renderProfile=1 replayProbe=0 ')):

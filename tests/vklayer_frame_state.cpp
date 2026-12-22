@@ -312,6 +312,8 @@ static void testStockPrecipitation(){
     WorldImage image{base,{}};
     CHECK(!readWorldWeather(get,image).valid);
     image.layout.weather=stockBuild().precipitation.weatherSlot;
+    image.layout.weatherIntensity=StockStormIntensity;
+    image.layout.weatherEmitters=StockRainPointer;
     memory.put(base+stockBuild().frame.open,uint8_t(0));
     for(unsigned type=0;type<=3;++type){
         weather(.85f,type==1?0x6260001000:0,type==2?0x6260002000:0,type==3?0x6260003000:0);

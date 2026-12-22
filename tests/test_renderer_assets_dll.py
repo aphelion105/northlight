@@ -59,8 +59,13 @@ if dll.name.lower() == 'd3d9.dll' and not bundle_path.is_file():
     bundle_path = dll.with_name(assets.FILENAME)
 bundle = bundle_path.read_bytes()
 assets.verify_pair(dll.read_bytes(), bundle)
-for name, content in [('valid', bundle), ('missing', None), ('damaged', bundle[:-1]+bytes([bundle[-1]^1]))]:
-    folder = out/name
+cases = [('valid', bundle, out/'valid'), ('missing', None, out/'missing'),
+         ('damaged', bundle[:-1]+bytes([bundle[-1]^1]), out/'damaged')]
+if x64:
+    # Keep the installer marker even though actual startup messages now use UTF-8.
+    assert b'PROXY module=%ls root=%ls' in dll.read_bytes()
+    cases.append(('valid', bundle, out/'valid-\u0416\u6d77'))
+for name, content, folder in cases:
     folder.mkdir(exist_ok=True)
     shutil.copy2(exe, folder/'host.exe')
     shutil.copy2(dll, folder/'d3d9.dll')
@@ -91,7 +96,11 @@ for name, content in [('valid', bundle), ('missing', None), ('damaged', bundle[:
     if args.factory_only:
         command.append('--factory-only')
     subprocess.run(command, cwd=folder, check=True, timeout=60)
-    log = (folder/'northlight-renderer.log').read_text(errors='replace')
+    log = (folder/'northlight-renderer.log').read_text(encoding='utf-8', errors='replace')
+    if x64:
+        host, proxy = folder.resolve()/'host.exe', folder.resolve()/'d3d9.dll'
+        assert f'HOST exe={host} module={proxy}'.casefold() in log.casefold()
+        assert f'PROXY module={proxy} root={folder.resolve()}'.casefold() in log.casefold()
     line = next(line for line in log.splitlines() if 'RESOURCES NORTHLIGHT_ASSETS_V1:' in line)
     assert ('loaded=1' in line) == (name == 'valid'), line
     backend = next(line for line in log.splitlines() if line.startswith('BACKEND selected='))

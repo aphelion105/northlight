@@ -19,7 +19,8 @@ inline size_t find(const unsigned char* d,size_t n,const void* s,size_t m,size_t
 }
 // Byte scan of the candidate file (no code runs). Every build of ours logs
 // "Northlight renderer <version>;", and every proxy build also carries its
-// PROXY log format, which holds no product name. DXVK logs "DXVK: \0v<version>" and names itself
+// historical PROXY format below as a binary marker for installers. Keep it
+// when changing the actual startup log. DXVK logs "DXVK: \0v<version>" and names itself
 // in the version resource; DXVK_CONFIG (env) exists from DXVK 2.x, not in 1.10.x.
 inline Inspection inspect(const unsigned char* d,size_t n){
     Inspection r;r.read=true;

@@ -192,7 +192,7 @@ frameEnd=r[r.index('void finishFrameImpl() {'):r.index('const auto frameEffects=
 checks['run ends before anything that could draw or clear with stencil on: prepareDrawImpl (any non-UI-hash draw), nameMaskDraw (non-name), Clear, EndScene, Reset, renderEffects, finishFrameImpl']=(
     '++drawCalls;maskKind=0;nativeLocalDomain=false;if(nameRun)nameMaskRunBreak();' in impl and 'if(kind!=1)nameMaskRunEnd();' in r
     and 'nameMaskRunEnd(); /* 0.3.212 (task 32): a run of names never spans a Clear */' in r[r.index('HRESULT STDMETHODCALLTYPE Clear('):][:700]
-    and 'override { Guard mirrorLock(mirrorState.gate);nameMaskRunEnd();' in r
+    and re.search(r'\bEndScene\(\)\s+override\s*\{\s*Guard mirrorLock\(mirrorState\.gate\);\s*nameMaskRunEnd\(\);',r) is not None
     and effectRun.index('nameMaskRunEnd();')<effectRun.index('SavedState saved(')
     and 'if(hdr.active&&(!hdrAtUiBoundary||!hdrBackTarget()))return;' in effectRun
     and frameEnd.index('nameMaskRunEnd();')<frameEnd.index('captureEffectDiagnostics();')

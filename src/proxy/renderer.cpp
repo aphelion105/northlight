@@ -393,6 +393,9 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightHdr::Presentation hdr;NorthlightHdr::Color hdrColor;
     NorthlightHdr::OutputMonitor hdrMonitor;NorthlightHdr::OutputChain hdrOutput;
     const bool nativeDepthSampling;
+#if defined(_WIN64)
+    bool clientSceneOpen=false;
+#endif
     IDirect3DTexture9* nativeSceneDepth=nullptr;
     IDirect3DPixelShader9* nativeDepthCopy=nullptr;
     bool nativeHdrPresented=false,nativeHdrOccluded=false;
@@ -1533,6 +1536,13 @@ private:
         if (!terrain || !worldDepth || !target || !projectionValid) return false;
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
         if(nativeDepthSampling){
+#ifdef _WIN64
+            // Some clients submit the first menu boundary before BeginScene.
+            // Sampling INTZ is a draw. Outside a scene the native driver rejects
+            // it, which would disable every later world frame. The HDR present
+            // fallback opens its own scene through the extension device.
+            if(!clientSceneOpen&&!hdrPresentFallback)return false;
+#endif
             if(!nativeDepthCopy||worldDepthDesc.Format!=NorthlightSceneDepth::Intz)return false;
             const HRESULT hr=NorthlightSceneDepth::sample(ext,stateBlocks,worldDepth,target,nativeDepthCopy);
             return fatal?!error(hr,"native depth snapshot"):SUCCEEDED(hr);
@@ -4748,6 +4758,9 @@ public:
 #endif
     }
     void releaseNativeDepth(){
+#ifdef _WIN64
+        clientSceneOpen=false;
+#endif
         if(nativeSceneDepth)ext->SetDepthStencilSurface(nullptr);
         drop(nativeSceneDepth);drop(nativeDepthCopy);
     }
@@ -5685,7 +5698,24 @@ public:
         if(world)world->beginUpdateProfileFrame(frame,diagnosticId);
         latchDrawGates(); /* 0.3.187: the next frame's draw gates, after every input above */
     }
-    HRESULT STDMETHODCALLTYPE EndScene() override { Guard mirrorLock(mirrorState.gate);nameMaskRunEnd();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */if(spellOn)spellFlush(NorthlightSpellLayer::Reason::Frame,false,NorthlightSpellLayer::InPlaceKind::None,"endscene");return GuardedMirrorDevice::EndScene(); }
+#ifdef _WIN64
+    HRESULT STDMETHODCALLTYPE BeginScene() override {
+        Guard mirrorLock(mirrorState.gate);
+        const auto hr=GuardedMirrorDevice::BeginScene();
+        if(SUCCEEDED(hr))clientSceneOpen=true;
+        return hr;
+    }
+#endif
+    HRESULT STDMETHODCALLTYPE EndScene() override {
+        Guard mirrorLock(mirrorState.gate);
+        nameMaskRunEnd();rainMrtUnbind();
+        if(spellOn)spellFlush(NorthlightSpellLayer::Reason::Frame,false,NorthlightSpellLayer::InPlaceKind::None,"endscene");
+        const auto hr=GuardedMirrorDevice::EndScene();
+#ifdef _WIN64
+        if(SUCCEEDED(hr))clientSceneOpen=false;
+#endif
+        return hr;
+    }
     HRESULT STDMETHODCALLTYPE Present(const RECT* src,const RECT* dst,HWND wnd,const RGNDATA* dirty) override { Guard mirrorLock(mirrorState.gate);mirrorState.gate.noteFirst(mirrorState.gate.presentTid);rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */
         PresentTicks ticks;const unsigned markerFrame=frame;finishFrame();ticks.finish();
         if(!NorthlightStream::streamActive.load(std::memory_order_relaxed)){
@@ -6718,8 +6748,12 @@ public:
                 auto* device=new Device(*out,this,presentation,directDepth);
                 *out=device;
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
-                const auto& cameraLayout=NorthlightX64World::worldImage().layout;
-                logf("X64 camera layout %s",cameraLayout.d3dVtable||cameraLayout.d3dExVtable?"resolved":"unavailable");
+                const auto& image=NorthlightX64World::verifiedImage();
+                const auto& cameraLayout=image.world.layout;
+                logf("X64 camera layout %s sceneMatrices=%u sky=%u weather=%u shadows=%u farClip=%u",
+                     cameraLayout.d3dVtable||cameraLayout.d3dExVtable?"resolved":"unavailable",
+                     unsigned(cameraLayout.renderOrigin!=0),unsigned(cameraLayout.sky!=0),unsigned(cameraLayout.weather!=0),
+                     unsigned(image.shadow.quality!=0),unsigned(image.farClip.setter!=0));
 #endif
                 hr=device->warmPointPipelinesAtDeviceInit();
                 if(SUCCEEDED(hr))hr=device->initHdrTargets();

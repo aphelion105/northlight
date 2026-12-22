@@ -17,7 +17,11 @@ struct Code {
         std::memcpy(&bytes[at+displacement],&delta,sizeof delta);
     }
     void u32(size_t at,uint32_t value){std::memcpy(&bytes[at],&value,sizeof value);}
-    WaterLayout resolve() const {return resolveWaterLayout(bytes,Rva,{0x100000,0x10000},{0x80000,0x1000});}
+    WaterLayout resolve() const {
+        return resolveWaterLayout(bytes,Rva,{0x100000,0x10000},{0x80000,0x1000},[](uintptr_t at){
+            return at==Rva+0x1000?ImageRange{at,0x80}:ImageRange{};
+        });
+    }
 };
 
 Code client(){
@@ -88,6 +92,10 @@ int main(){
     {auto c=client();c.u32(0xd9a,0x71358);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0xd80,2,6,0x105008);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0xdab,1,5,Code::Rva+0x1008);assert(!c.resolve().objects);}
+    {auto c=client();c.put(0x1040,S::objectLookup);assert(!c.resolve().objects);
+     c.bytes[0x100e]=0;
+     c.rel(0x104e,1,5,Code::Rva+0x1080);c.rel(0x1059,1,5,Code::Rva+0x900);c.rel(0x106a,1,5,Code::Rva+0x920);
+     assert(c.resolve().objects);}
     {auto c=client();c.bytes[0x100e + 2]=0x48;assert(!c.resolve().objects);}
     {auto c=client();c.rel(0x101c,1,5,Code::Rva+0x900);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0x1027,1,5,Code::Rva+0x980);assert(!c.resolve().objects);}
@@ -98,8 +106,12 @@ int main(){
     {auto c=client();c.rel(0xd00,2,6,0x90000);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0xd41,1,5,Code::Rva+0x920);assert(!c.resolve().objects);}
     {auto c=client();c.put(0xe00,S::objects);assert(!c.resolve().objects);}
-    // The Move proof matches the pose rebuild at its fixed offset only.
-    {Code c;c.put(0x100+S::transportPoseOffset,S::transportPose);const CodeView view{c.bytes,Code::Rva};
-     assert(view.matches(Code::Rva+0x100+S::transportPoseOffset,S::transportPose));
-     assert(!view.matches(Code::Rva+0x101+S::transportPoseOffset,S::transportPose));}
+    // A rebuild can move inside Move, but needs the owner and both field stores.
+    {Code c;c.put(0x10,"\x41\x03\xdf\x44\x8b\xc3\x89\x5f\x48\xe8????\x66\x0f\x6f\x05");
+     c.put(0x80,"\xf2\x0f\x11\x47\x38\x48\x8d\x8b\x98\x01\x00\x00\x89\x47\x40\xe8????");
+     c.put(0x310,"\x48\x8b\x5f\x08\x48\x8b\xcb");c.put(0x317,S::transportPose);
+     const CodeView view{c.bytes,Code::Rva};
+     assert(transportPose(view));
+     assert(!transportPose(view.slice({Code::Rva,0x310})));
+     c.bytes[0x313]=0;assert(!transportPose(view));}
 }

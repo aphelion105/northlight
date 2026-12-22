@@ -499,6 +499,18 @@ class GameplayBenchmarkTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             bench.backend_evidence(args, output)
 
+    def test_x64_effects_reject_a_renderer_disabled_after_wrapping(self):
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            startup = 'D3D9 device wrapped.\nQUALITY preset=Quality Effects=1(file)\n'
+            for case in ('x64-native', 'x64-dxvk'):
+                for failure in ('DISABLED: native depth snapshot failed HRESULT=0x8876086c',
+                                'WORLD DISABLED: shadow map HRESULT=8876086c'):
+                    with self.subTest(case=case, failure=failure):
+                        (output / bench.live.LOG).write_text(startup + failure + '\n', encoding='ascii')
+                        with self.assertRaisesRegex(ValueError, failure):
+                            bench.backend_evidence(Namespace(case=case, effects=1), output)
+
     def test_native_sdr_reports_passthrough_and_hdr_requires_gpu_transfer(self):
         with TemporaryDirectory() as temporary:
             output = Path(temporary)

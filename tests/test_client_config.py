@@ -13,6 +13,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from scripts.generate_settings_defaults import HEADER, factory_header
 fp.use_source_modules()
 import build_packages
 
@@ -21,6 +22,7 @@ FILES = ('celestial-profiles.ini', 'shadow-range-profiles.ini')
 
 def run(validator):
     client, factory = fp.client_root(), fp.REPO / 'client-config'
+    assert HEADER.read_bytes() == factory_header(), 'Regenerate factory settings with scripts/generate_settings_defaults.py'
     before = {root / name: (root / name).read_bytes() for root in (client, factory) for name in FILES}
     for name in FILES:
         assert build_packages.PAYLOAD_COMMON[name] == 'client-config/' + name, name
@@ -46,7 +48,7 @@ def run(validator):
             # An omitted regional override uses the renderer's built-in fallback.
             for encoding in ('utf-8', 'utf-8-sig', 'utf-16'):
                 pair(encoding=encoding)
-                assert 'Elwynn terrain radius=928' in check(root)
+                assert 'Elwynn terrain radius=1120' in check(root)
                 check(root, '--factory', False)
             pair(celestial='', shadow='')
             check(root)
@@ -68,7 +70,10 @@ def run(validator):
                     pair()
                     (root / name).write_bytes(bad.encode('utf-8'))
                     check(root, expected=False)
-                for bad in (b'\xfe\xff\x00x', b'\xff\xfex', b'#' * 524289):
+                pair()
+                (root / name).write_bytes(b'#' * (4 * 1024 * 1024))
+                check(root)
+                for bad in (b'\xfe\xff\x00x', b'\xff\xfex', b'#' * (4 * 1024 * 1024 + 1)):
                     pair()
                     (root / name).write_bytes(bad)
                     check(root, expected=False)
@@ -90,13 +95,13 @@ def run(validator):
                 check(root, '--factory', False)
     finally:
         assert all(path.read_bytes() == data for path, data in before.items()), 'Profile input modified'
-    print('PASS: valid personal overrides, strict factory/reset/package contract, 24 malformed/missing cases; inputs unchanged')
+    print('PASS factory and personal profiles, reset defaults, size limits and malformed inputs. Inputs unchanged.')
 
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='northlight-profile-validator-') as temporary:
         validator = Path(temporary) / ('profiles.exe' if os.name == 'nt' else 'profiles')
-        target = ['-target', 'x86-windows-gnu'] if os.name == 'nt' else []
+        target = ['-target', fp.zig_target()] if os.name == 'nt' else []
         subprocess.run([str(fp.zig()), 'c++', *target, '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
                         *fp.test_include_flags(), str(Path(__file__).with_name('client_config.cpp')),
                         '-o', str(validator)], env=fp.zig_env(), check=True)

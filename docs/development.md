@@ -181,13 +181,25 @@ For private desktop timing on native x86, use `python scripts/build_renderer.py 
 Stage `renderer/frd9-offscreen.dll` and `renderer/frd9-offscreen.assets.bin` as
 `d3d9.dll` and `northlight-assets.bin` in the benchmark runtime. For x64,
 use `python scripts/build_renderer.py --x64 --offscreen` and stage the pair
-from `out/x64-offscreen-proxy/` with the x64 client build catalog.
+from `out/x64-offscreen-proxy/`. The x64 D3D9 proxy resolves client fields
+from the loaded EXE and can run without `northlight-client-builds.json`.
+The Vulkan layer still uses its build catalog.
 See the [stress route](stress-route.md) for private desktop settings,
 recovery checks and the separate Dalaran measurement. This variant
 keeps the hidden HAL host needed by `--desktop private` and the normal
 Present timing code. It omits the per-draw profiling probes. Use
 `--profile-symbols` for diagnostic trials. The package check rejects both
 variants. Use the same build mode for both sides of a comparison.
+
+On Windows, run `python tests/test_x64_client_signatures.py path/to/WowClient64.exe`
+to check a new D3D9 client before launch. Supply more paths to check several
+builds together. The test maps each EXE as data, exercises the production
+resolvers and simulates damaged references without modifying the files.
+It requires the camera, matrices, sky, weather, native shadows, far clip and
+Tideglass inputs to resolve. At runtime a missing optional signature disables
+only the corresponding integration. Check the
+[compatibility results](investigations/d3d9-x64-signatures-20261222.md)
+for the additional in-game checks.
 
 The default x86 tests (for example `tests/test_renderer_assets_dll.py`) load
 `renderer/frd9.dll` and do not rebuild it. If one fails at startup (for example

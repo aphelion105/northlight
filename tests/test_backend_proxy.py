@@ -45,13 +45,18 @@ def native():
 
 def audit():
     src=source_text(fp.src('renderer.cpp'))
-    exports=re.findall(r'extern "C" [^(]*?\bWINAPI (\w+)\(([^)]*)\)\s*\{(.{0,40})',src,re.S)
-    names={n for n,_,_ in exports}
+    exports=re.findall(r'extern "C" [^(]*?\bWINAPI (\w+)\(([^)]*)\)\s*\{\s*'
+                       r'(#ifdef NORTHLIGHT_LIVE_QA\n[^#]*#endif\n)?\s*(.{0,40})',src,re.S)
+    names={n for n,_,_,_ in exports}
     assert names==set(D3D9),sorted(names^set(D3D9))
-    for n,params,body in exports:
-        assert body.lstrip().startswith('NORTHLIGHT_EXPORT;'),n   # every export tracks re-entry
+    for n,params,capture,body in exports:
+        # Only the x86 capture wrapper may re-enter before common export tracking.
+        if capture:
+            assert n=='Direct3DCreate9' and 'if(!NorthlightLiveQa::inside)' in capture
+            assert capture.index('NorthlightLiveQa::Reentry guard;') < capture.index('return captureFactory(sdk);')
+        assert body.startswith('NORTHLIGHT_EXPORT;'),n
     # .def: same names, real ordinals, stdcall bytes = 4 per parameter (x86).
-    arity={n:0 if not p.strip() else p.count(',')+1 for n,p,_ in exports}
+    arity={n:0 if not p.strip() else p.count(',')+1 for n,p,_,_ in exports}
     defs=re.findall(r'^\s+(\w+)=(\w+)@(\d+) @(\d+)$',fp.src('frd9.def').read_text(),re.M)
     assert {n:int(o) for n,_,_,o in defs}==D3D9
     for n,alias,size,_ in defs:assert alias==n and int(size)==4*arity[n],(n,size,arity[n])
@@ -110,12 +115,12 @@ def audit():
     assert 'NorthlightBackendLoader::ExportScope::reentered()?recursionBackend():backend()' in src
     # Nothing depends on the host exe: its path is logged, it is never read or hashed.
     host=src[src.index('static void logHostExecutable'):];host=host[:host.index('\n}\n')]
-    assert 'logHostExecutable(sys.selfPath);' in src and 'HOST exe=%ls module=%ls' in host
+    assert 'logHostExecutable(sys.selfPath);' in src and 'HOST exe=%s module=%s' in host
     for forbidden in ['CreateFileW','ReadFile','Sha256','sha256']:assert forbidden not in host,forbidden
     assert 'BACKEND SELF-LOAD REFUSED' in src and 'BACKEND RECURSION' in src and 'system d3d9 fallback FAILED too' in src
     # Only ever a d3d9.dll proxy: the policy never derives a d3d9.dll path from the root.
     assert 'root+L"d3d9.dll"' not in policy
-    assert 'GAME WARNING: the game-folder d3d9.dll differs from the backend copy' in src and 'PROXY module=%ls root=%ls' in src
+    assert 'GAME WARNING: the game-folder d3d9.dll differs from the backend copy' in src and 'PROXY module=%s root=%s' in src
     print('audit: exports/ordinals/stdcall sizes = d3d9.dll, every export re-entry scoped, trivial DllMain, root = exe dir, renamed backends, loader read-only, 0.3.147 DXVK rules, d3d9.dll-only proxy')
 
 if __name__=='__main__':

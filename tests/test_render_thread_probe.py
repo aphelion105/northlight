@@ -110,7 +110,7 @@ checks={
  'probe failures counted, disabled after 8':'ReplayProbeFailureLimit=8' in probe and 'if(++replayProbeFailures<ReplayProbeFailureLimit&&hr!=E_OUTOFMEMORY)return;' in probe,
  'sample lines tag the mirror audit frame (no skipping)':'mirrorAudit=%u counted=%d' in r and 'CPU timers frame=%u mirrorAudit=%u' in r and r.count('unsigned(sampleFrame%120==60)')==2,
  'startup log records the renderer version and selected backend':
-   re.search(r'logf\("Northlight renderer \d+\.\d+\.\d+;[^"\n]*backend=%s path=%ls loaded=%d error=%lu"', r) is not None,
+   re.search(r'logf\("Northlight renderer \d+\.\d+\.\d+;[^"\n]*backend=%s path=%s loaded=%d error=%lu"', r) is not None,
 }
 for name,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+name)
 assert all(checks.values())

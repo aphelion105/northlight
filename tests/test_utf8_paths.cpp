@@ -32,8 +32,9 @@ int main(int argc,char** argv){
     NorthlightCelestialDisc::Texture texture;assert(NorthlightCelestialDisc::loadTexture(path("sun.fct"),texture));
     words(path("sun.fcm"),{0x314d4346,1,1,1,1,21,4,0xffffffff});
     std::vector<NorthlightCelestialDisc::MatchMip> match;assert(NorthlightCelestialDisc::loadMatch(path("sun.fcm"),match));
-    {std::ofstream f(fs::u8path(path("profile.ini")));f<<"[default]\n";}
+    {std::ofstream f(fs::u8path(path("profile.ini")));f<<"[default]\n[Kalimdor:440]\nlocal_surface_specular=0.25\n";}
     NorthlightCelestialProfiles::Table profiles;assert(NorthlightCelestialProfiles::load(path("profile.ini"),profiles,error));
+    assert(profiles.zones.size()==1&&profiles.at("Kalimdor",440).localSurfaceSpecular==.25f);
     {std::ofstream f(fs::u8path(path("range.ini")));f<<"[Kalimdor:440]\nterrain_radius=4096\n";}
     NorthlightRegionalShadow::Table ranges;assert(NorthlightRegionalShadow::load(path("range.ini"),ranges,error));
     {FILE* f=NorthlightFiles::open(path("fog.frf").c_str(),"wb");assert(f);

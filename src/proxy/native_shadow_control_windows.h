@@ -9,6 +9,16 @@
 #include "native_shadow_x64.h"
 
 namespace NorthlightNativeShadowControl {
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+inline X64ShadowFields proxyShadowFields(){
+    const auto& image=NorthlightX64World::verifiedImage();
+    const auto base=image.world.base;
+    const auto& fields=image.shadow;
+    if(!base||!fields.quality||!fields.dirty||!fields.cvar||!fields.integerField)return {};
+    return {base+fields.quality,base+fields.dirty,base+fields.cvar,fields.integerField};
+}
+#else
+// Only the x86 client and its recorded snapshots use the 12340 byte proofs.
 template<class Read> bool verifyCode(Read read){
     struct Proof {std::uintptr_t address;unsigned size;const char* sha;};
     const Proof proof[]={
@@ -25,6 +35,7 @@ template<class Read> bool verifyCode(Read read){
     }
     return true;
 }
+#endif
 inline bool verified(){
 #ifdef NORTHLIGHT_REPLAY_STAND
     auto* context=NorthlightStream::StandInputs::currentContext();
@@ -37,7 +48,7 @@ inline bool verified(){
     }
     return supported;
 #elif defined(_WIN64)
-    return x64Fields().quality!=0;
+    return proxyShadowFields().quality!=0;
 #else
 #if defined(__i386__) && !defined(NORTHLIGHT_NATIVE_GX)
     if(!NorthlightEngine::enabled())return false;
@@ -50,7 +61,7 @@ inline bool verified(){
 template<class Snapshot> State sampleRendererFrame(Snapshot* snapshot,bool streamed){
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
     if(streamed&&!snapshot)return {};
-    return sampleX64(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::readFrame));
+    return sampleX64(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::readFrame),proxyShadowFields());
 #else
     return sampleFrame(snapshot,streamed,NorthlightWorldContext::readSelf);
 #endif
@@ -81,8 +92,8 @@ inline void producerPresent(){
     const bool replace=replacementRequested();
     if((!replace&&!controller.leased())||!verified())return;
 #ifdef _WIN64
-    const State state=sampleX64(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read));
-    const auto& fields=x64Fields();
+    const auto fields=proxyShadowFields();
+    const State state=sampleX64(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read),fields);
     controller.update(state,replace,[&](std::uintptr_t slot,unsigned value){
         const auto address=slot==Quality?fields.quality:fields.dirty;
         SIZE_T written=0;

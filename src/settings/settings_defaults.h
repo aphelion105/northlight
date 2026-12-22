@@ -19,6 +19,9 @@ moon_fog_gain = 2.5
 sun_horizon_haze = 1
 moon_horizon_haze = 1
 [Azeroth:12]
+sun_foliage_transmission = 0.22
+moon_foliage_transmission = 0.27
+local_surface_specular = 0.28
 sun_disc = 1.00, 0.95, 0.83
 sun_light = 0.6784, 0.4627, 0.00
 sun_light_mix = 0.25
@@ -78,6 +81,9 @@ moon_disc = 0.84, 0.95, 0.94
 moon_light = 0.80, 0.94, 0.96
 moon_light_mix = 0.35
 [Kalimdor:331]
+sun_foliage_transmission = 0.22
+moon_foliage_transmission = 0.27
+local_surface_specular = 0.28
 sun_disc = 1.00, 0.94, 0.88
 sun_light = 1.00, 0.94, 0.91
 sun_light_mix = 0.25
@@ -85,7 +91,12 @@ sun_light_strength = 1.00
 moon_disc = 0.92, 0.85, 1.00
 moon_light = 0.89, 0.83, 1.00
 moon_light_mix = 0.40
+[Kalimdor:141]
+local_surface_specular = 0.28
+[Kalimdor:1657]
+local_surface_specular = 0.28
 [Kalimdor:148]
+local_surface_specular = 0.28
 sun_disc = 0.97, 0.97, 0.92
 sun_light = 0.90, 0.94, 1.00
 sun_light_mix = 0.25
@@ -95,6 +106,7 @@ moon_disc = 0.78, 0.91, 0.98
 moon_light = 0.76, 0.90, 1.00
 moon_light_mix = 0.45
 [Kalimdor:357]
+local_surface_specular = 0.28
 sun_disc = 1.00, 0.91, 0.75
 sun_light = 1.00, 0.94, 0.85
 sun_light_mix = 0.30
@@ -129,8 +141,10 @@ moon_light_mix = 0.35
 sun_glow_strength = 0.65
 sun_glow = 1.00, 0.8745, 0.6588
 sun_glow_mix = 0.11
-moon_disc_gain = 1.19
+moon_disc_gain = 0.95
 moon_glow_strength = 0.75
+moon_terrain_specular = 0.95
+sun_surface_specular = 0.42
 [Kalimdor:618]
 sun_disc = 1.00, 0.98, 0.94
 sun_light = 1.00, 0.98, 0.95
@@ -170,6 +184,7 @@ moon_light = 0.96, 0.94, 0.90
 moon_light_mix = 0.25
 moon_light_strength = 1.00
 [Kalimdor:1637]
+local_surface_specular = 0.28
 sun_disc = 1.00, 0.85, 0.67
 sun_light = 1.00, 0.91, 0.83
 sun_light_mix = 0.30
@@ -217,6 +232,8 @@ moon_light = 0.87, 0.93, 1.00
 moon_light_mix = 0.30
 moon_light_strength = 1.00
 [Northrend:65]
+sun_surface_specular = 0.34
+sun_terrain_snow = 1
 sun_disc = 0.96, 0.98, 1.00
 sun_light = 0.92, 0.96, 1.00
 sun_light_mix = 0.25
@@ -244,6 +261,8 @@ moon_light = 0.89, 0.91, 1.00
 moon_light_mix = 0.35
 moon_light_strength = 1.00
 [Northrend:210]
+sun_surface_specular = 0.45
+sun_terrain_ice = 1
 sun_disc = 0.94, 0.95, 0.96
 sun_light = 0.88, 0.93, 1.00
 sun_light_mix = 0.30
@@ -253,6 +272,7 @@ moon_light = 0.80, 0.88, 1.00
 moon_light_mix = 0.45
 moon_light_strength = 1.00
 [Azeroth:1519]
+local_surface_specular = 0.28
 moon_light = 0.80, 0.8078, 1.00
 moon_disc_gain = 1.2
 sun_light = 1.00, 0.7804, 0.40
@@ -262,6 +282,8 @@ sun_glow = 1.00, 0.6353, 0.1216
 sun_disc = 1.00, 0.9059, 0.702
 sun_glow_mix = 0.7
 [Northrend:2817]
+sun_wet_stone_specular = 0.42
+local_surface_specular = 0.32
 sun_horizon_haze = 2.46
 )NL";
 inline constexpr const char* kSettingsFactoryShadowRange = R"NL([Kalimdor:440]

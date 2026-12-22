@@ -104,15 +104,22 @@ static std::wstring systemDirectory(){
     return n&&n<MAX_PATH-10?std::wstring(dir):std::wstring();
 }
 static std::wstring systemD3d9(){return NorthlightBackend::defaultPath(NorthlightBackend::Kind::Native,L"",systemDirectory());}
+// The narrow CRT can reject a whole %ls log line in the default C locale.
+// Keep path conversion local to diagnostics. Never change the game locale.
+static std::string backendLogPath(std::wstring_view path) noexcept {
+    try{return NorthlightFiles::pathUtf8(path);}
+    catch(...){return {};}
+}
 static void logAttempts(const std::vector<NorthlightBackendLoader::Attempt>& attempts){
     for(const auto& a:attempts)
-        logf("BACKEND candidate=%ls result=%s error=%lu ours=%u dxvk=%s DXVK_CONFIG=%u scanned=%u",a.path.c_str(),NorthlightBackendLoader::name(a.outcome),
+        logf("BACKEND candidate=%s result=%s error=%lu ours=%u dxvk=%s DXVK_CONFIG=%u scanned=%u",backendLogPath(a.path).c_str(),NorthlightBackendLoader::name(a.outcome),
              a.error,unsigned(a.info.ours),a.info.dxvk?(a.info.dxvkVersion.empty()?"yes":a.info.dxvkVersion.c_str()):"no",unsigned(a.info.dxvkConfigEnv),unsigned(a.info.read));
 }
 // Host exe path only: nothing depends on which wow.exe runs (not read, not hashed).
 static void logHostExecutable(const std::wstring& selfPath){
     wchar_t exe[MAX_PATH*2]={};const DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
-    logf("HOST exe=%ls module=%ls; executable is never modified",n&&n<MAX_PATH*2?exe:L"(unknown)",selfPath.c_str());
+    logf("HOST exe=%s module=%s; executable is never modified",backendLogPath(n&&n<MAX_PATH*2?exe:L"(unknown)").c_str(),
+         backendLogPath(selfPath).c_str());
 }
 static std::string fileSha(const std::wstring& path){
     std::vector<unsigned char> bytes;Win32BackendSys sys(NorthlightBackend::Kind::Invalid);
@@ -124,12 +131,13 @@ static std::string fileSha(const std::wstring& path){
 static void logProxyPlacement(Win32BackendSys& sys,const std::wstring& root,const NorthlightBackendLoader::Attempt& backendAttempt,bool loaded){
 #ifdef NORTHLIGHT_REPLAY_STAND
     (void)backendAttempt;(void)loaded;
-    logf("PROXY module=%ls root=%ls (stand module directory)",sys.selfPath.c_str(),root.c_str());
+    logf("PROXY module=%s root=%s (stand module directory)",backendLogPath(sys.selfPath).c_str(),backendLogPath(root).c_str());
     return;
 #endif
     const auto where=NorthlightBackend::location(sys.selfPath,root);
     std::vector<unsigned char> dlls;const bool listed=sys.read(root+L"dlls.txt",dlls)&&NorthlightBackend::dllsListed(std::string(dlls.begin(),dlls.end()));
-    logf("PROXY module=%ls root=%ls (host exe directory) location=%s dlls.txt entry mods/d3d9.dll=%u",sys.selfPath.c_str(),root.c_str(),NorthlightBackend::name(where),unsigned(listed));
+    logf("PROXY module=%s root=%s (host exe directory) location=%s dlls.txt entry mods/d3d9.dll=%u",
+         backendLogPath(sys.selfPath).c_str(),backendLogPath(root).c_str(),NorthlightBackend::name(where),unsigned(listed));
     if(where==NorthlightBackend::Location::Other)logf("PROXY WARNING: this module is neither <game>\\d3d9.dll nor <game>\\mods\\d3d9.dll; config, logs and world-cache are read from the host exe directory");
     const std::wstring game=root+L"d3d9.dll";unsigned long error=0;const int id=sys.identity(game,error);
     if(id<0){logf("GAME d3d9.dll absent (error=%lu)",error);return;}
@@ -137,7 +145,7 @@ static void logProxyPlacement(Win32BackendSys& sys,const std::wstring& root,cons
     const std::string gameSha=fileSha(game);
     logf("GAME d3d9.dll sha256=%s backend sha256=%s match=%u",gameSha.c_str(),loaded?backendAttempt.info.sha256.c_str():"(none)",unsigned(loaded&&gameSha==backendAttempt.info.sha256));
     if(loaded&&gameSha!=backendAttempt.info.sha256)
-        logf("GAME WARNING: the game-folder d3d9.dll differs from the backend copy (launcher update or backend switch?). The renderer keeps using %ls.",backendAttempt.path.c_str());
+        logf("GAME WARNING: the game-folder d3d9.dll differs from the backend copy (launcher update or backend switch?). The renderer keeps using %s.",backendLogPath(backendAttempt.path).c_str());
 }
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
 static void configureClientEngine(const wchar_t* config){
@@ -277,7 +285,7 @@ static HMODULE backend() {
     }
 #elif !defined(NORTHLIGHT_REPLAY_STAND)
     const auto artInputs=NorthlightArtInputs::check(rootPath);
-    logf("ART INPUTS status=%s path=%ls",artInputs.status,artInputs.path.c_str());
+    logf("ART INPUTS status=%s path=%s",artInputs.status,backendLogPath(artInputs.path).c_str());
     if(artInputs.blocked){
         const auto text=NorthlightArtInputs::message(artInputs);
         MessageBoxW(nullptr,text.c_str(),L"Northlight - rebuild required",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
@@ -297,12 +305,14 @@ static HMODULE backend() {
     // Only DXVK keeps the legacy (unchecked, no RESZ dummy draw) rules; every
     // other runtime, including the system fallback, gets the native rules.
     if(module&&(result.fallback||(configured==NorthlightBackend::Kind::Legacy&&!last.info.dxvk)))selectedBackend=NorthlightBackend::Kind::Native;
-    logf("Northlight renderer 0.4.1; reference sun look (sun glow hue from native/sunHalo band, soft-shoulder glare, veil, sun-tinted haze), native sun/moon suppressed (F1b), lamps dimmed to 30 pct in direct sun, native moon02 skipped by texture identity, no game bytes in the DLL, MEMREAD self-read profile (RenderProfile), soft sun removal in shadow, jump-stable shadow anchor, geometry coverage hold with travel lead, steadier animated shadow edges (near 5x5 tent, still-camera shadow history), native blob shadows kept at BlobShadowStrength (faint texture under modulate blend), bilinear lighting history, near capture reserve for the player and companions, remembered rigid prop shadows (drawn-by-game states, windowed held), AO and bloom folded into the world composite, ground normals reject object tops, both wide samples, batched celestial terrain mask, DXVK async left to the runtime, render-thread terrain upload and rigid bookkeeping trims, moon without the horizon stall, art layer bands retimed to the sun and moon, actor prepare on a worker, trimmed prepare handoff, in-place capture constants, gate thread census, predicted snapshot lookups, word-wise memcmp, owner-thread gate elision; abandoned-frame prepare quarantine; removal smoothing on matching normals in its own pass (35/50 degree gate); per-frame draw gates; translucent depth census; early depth for translucent actors; DXVK 3.2 default, dxvk2 (2.7.1) by choice only, no automatic fallback; AO depth texel snap; shadow cascades follow camera zoom and collision; reduced terrain shadow reach under address-space pressure; command-stream replay thread; draw-hook lookup caches; lighter replay retire; fresh texture shadows evict only stale keeps; soft local-light cap with fades; blended GI re-publication; Forever-style rain (storm light bands, weather draw detection); moving fog clouds; GPU budget control; frames ahead and frame skipping in the command stream; replay jobs; AO denoise pass; rain mask (MRT, depth scrub), effect boundary at the UI in rain; UI boundary fallback for font mods; TestCooperativeLevel answered on the game thread; large buffer shadows; lamp fog glow capped once over all lamps; texture readback diagnostics, texture readbacks without a queue drain; sky light held across the weather rescale; colour-guided lighting upsample and colour-picked contact normals at wall and actor feet; actor shadow map with soft contact-hardening filter; uncached maps skip geometry builds; nearest-first actor capture (radius gate, distance cut), stride-aligned replay bulk; floating names keep the game's colour (stencil mask); instance map names with an apostrophe or a space reach the world context; lamps in view first, screen-coherent lamp batches (16-lamp passes); backend=%s path=%ls loaded=%d error=%lu",
-         NorthlightBackend::name(configured),last.path.c_str(),module!=nullptr,module?0ul:(last.error?last.error:(unsigned long)ERROR_INVALID_PARAMETER));
+    const auto selectedPath=backendLogPath(last.path);
+    logf("Northlight renderer 0.4.1; reference sun look (sun glow hue from native/sunHalo band, soft-shoulder glare, veil, sun-tinted haze), native sun/moon suppressed (F1b), lamps dimmed to 30 pct in direct sun, native moon02 skipped by texture identity, no game bytes in the DLL, MEMREAD self-read profile (RenderProfile), soft sun removal in shadow, jump-stable shadow anchor, geometry coverage hold with travel lead, steadier animated shadow edges (near 5x5 tent, still-camera shadow history), native blob shadows kept at BlobShadowStrength (faint texture under modulate blend), bilinear lighting history, near capture reserve for the player and companions, remembered rigid prop shadows (drawn-by-game states, windowed held), AO and bloom folded into the world composite, ground normals reject object tops, both wide samples, batched celestial terrain mask, DXVK async left to the runtime, render-thread terrain upload and rigid bookkeeping trims, moon without the horizon stall, art layer bands retimed to the sun and moon, actor prepare on a worker, trimmed prepare handoff, in-place capture constants, gate thread census, predicted snapshot lookups, word-wise memcmp, owner-thread gate elision; abandoned-frame prepare quarantine; removal smoothing on matching normals in its own pass (35/50 degree gate); per-frame draw gates; translucent depth census; early depth for translucent actors; DXVK 3.2 default, dxvk2 (2.7.1) by choice only, no automatic fallback; AO depth texel snap; shadow cascades follow camera zoom and collision; reduced terrain shadow reach under address-space pressure; command-stream replay thread; draw-hook lookup caches; lighter replay retire; fresh texture shadows evict only stale keeps; soft local-light cap with fades; blended GI re-publication; Forever-style rain (storm light bands, weather draw detection); moving fog clouds; GPU budget control; frames ahead and frame skipping in the command stream; replay jobs; AO denoise pass; rain mask (MRT, depth scrub), effect boundary at the UI in rain; UI boundary fallback for font mods; TestCooperativeLevel answered on the game thread; large buffer shadows; lamp fog glow capped once over all lamps; texture readback diagnostics, texture readbacks without a queue drain; sky light held across the weather rescale; colour-guided lighting upsample and colour-picked contact normals at wall and actor feet; actor shadow map with soft contact-hardening filter; uncached maps skip geometry builds; nearest-first actor capture (radius gate, distance cut), stride-aligned replay bulk; floating names keep the game's colour (stencil mask); instance map names with an apostrophe or a space reach the world context; lamps in view first, screen-coherent lamp batches (16-lamp passes); backend=%s path=%s loaded=%d error=%lu",
+         NorthlightBackend::name(configured),selectedPath.c_str(),module!=nullptr,module?0ul:(last.error?last.error:(unsigned long)ERROR_INVALID_PARAMETER));
     logAttempts(result.attempts);
     logHostExecutable(sys.selfPath);
-    logf("BACKEND selected=%ls runtime=%s rules=%s BackendPath=%ls fallback=%u",module?last.path.c_str():L"(none)",
-         last.info.dxvk?(last.info.dxvkVersion.empty()?"DXVK (unknown version)":last.info.dxvkVersion.c_str()):"non-DXVK",NorthlightBackend::name(selectedBackend),overridden.empty()?L"(default)":overridden.c_str(),unsigned(result.fallback));
+    logf("BACKEND selected=%s runtime=%s rules=%s BackendPath=%s fallback=%u",module?selectedPath.c_str():"(none)",
+         last.info.dxvk?(last.info.dxvkVersion.empty()?"DXVK (unknown version)":last.info.dxvkVersion.c_str()):"non-DXVK",NorthlightBackend::name(selectedBackend),
+         overridden.empty()?"(default)":backendLogPath(overridden).c_str(),unsigned(result.fallback));
     // 0.3.192 (DXVK3): the NOOVERWRITE read-back flag only for the backend that actually loaded and is DXVK >= 3 (see upload_lock.h).
     NorthlightReplayCopies::configureNativeReads(module&&!result.fallback&&!last.info.dxvk&&selectedBackend==NorthlightBackend::Kind::Native);
     materialCacheBackendIdentity=last.info.sha256;
@@ -355,7 +365,7 @@ static HMODULE recursionBackend() {
     static HMODULE cached=[]() -> HMODULE {
         Win32BackendSys sys(NorthlightBackend::Kind::Native);NorthlightBackendLoader::Attempt a;
         HMODULE module=NorthlightBackendLoader::attempt(sys,systemD3d9(),a);
-        logf("BACKEND RECURSION: the backend called back into this d3d9.dll; inner calls are forwarded unwrapped to %ls result=%s error=%lu",a.path.c_str(),NorthlightBackendLoader::name(a.outcome),a.error);
+        logf("BACKEND RECURSION: the backend called back into this d3d9.dll; inner calls are forwarded unwrapped to %s result=%s error=%lu",backendLogPath(a.path).c_str(),NorthlightBackendLoader::name(a.outcome),a.error);
         return module;
     }();
     return cached;

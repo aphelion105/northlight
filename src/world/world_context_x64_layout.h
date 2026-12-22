@@ -1,8 +1,5 @@
 #pragma once
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
-#include <string_view>
+#include "x64_code_view.h"
 
 namespace NorthlightX64World {
 inline constexpr unsigned SkyDirection=0x1c0, SkyDirect=0x1cc, SkyAmbient=0x1d0, SkySize=0x1d4;
@@ -13,40 +10,9 @@ struct Layout {
     uintptr_t cameraField{}, cameraPose{}, cameraTransform{}, viewSlot{}, viewStack{};
     uintptr_t worldFrameVtable{}, cameraVtable{}, d3dVtable{}, d3dExVtable{}, vulkanVtable{}, d3d11Vtable{};
     uintptr_t renderOrigin{}, renderView{}, renderProjection{};
-    uintptr_t weather{};
+    uintptr_t weather{},weatherIntensity{},weatherEmitters{};
+    uintptr_t shipVtable{},transportVtable{},liquidDbVtable{};
 };
-
-struct ImageRange {
-    uintptr_t rva=0, size=0;
-    bool contains(uintptr_t at, uintptr_t count) const {
-        return count<=size&&at>=rva&&at-rva<=size-count;
-    }
-};
-
-template<size_t N>
-size_t uniqueCode(std::string_view code,const char (&pattern)[N]) {
-    // '?' masks variable instruction operands.
-    const auto end=code.size()>=N-1?code.end()-(N-2):code.begin();
-    auto at=code.begin();
-    size_t found=code.size();
-    while((at=std::find(at,end,pattern[0]))!=end){
-        if(std::equal(pattern,pattern+N-1,at,[](char expected,char actual){
-            return expected=='?'||expected==actual;
-        })){
-            if(found!=code.size())return code.size();
-            found=at-code.begin();
-        }
-        ++at;
-    }
-    return found;
-}
-
-template<class T>
-inline T operand(std::string_view bytes,size_t at){
-    T value;
-    std::memcpy(&value,bytes.data()+at,sizeof value);
-    return value;
-}
 
 // A primary MSVC x64 vtable has a complete-object locator immediately before it.
 // The locator describes its own RVA and points to a named type descriptor.
@@ -55,7 +21,10 @@ inline void resolveTypes(std::string_view ro,uintptr_t roRva,std::string_view in
     struct Type {std::string_view name;uintptr_t& vtable;bool seen=false;};
     Type types[]={{".?AVCGWorldFrame@@",out.worldFrameVtable},{".?AVCGCamera@@",out.cameraVtable},
                   {".?AVCGxDeviceD3d@@",out.d3dVtable},{".?AVCGxDeviceD3d9Ex@@",out.d3dExVtable},
-                  {".?AVCGxDeviceVulkan@@",out.vulkanVtable},{".?AVCGxDeviceD3d11@@",out.d3d11Vtable}};
+                  {".?AVCGxDeviceVulkan@@",out.vulkanVtable},{".?AVCGxDeviceD3d11@@",out.d3d11Vtable},
+                  {".?AVCGGameObject_C_Type_MapObjTransport@@",out.shipVtable},
+                  {".?AVCGGameObject_C_Type_Transport@@",out.transportVtable},
+                  {".?AV?$WowClientDB@VLiquidTypeRec@@@@",out.liquidDbVtable}};
     const ImageRange descriptors{dataRva,initializedData.size()};
     const ImageRange readOnly{roRva,ro.size()};
     for(size_t i=0;i+16<=ro.size();i+=8){
@@ -270,40 +239,65 @@ inline uintptr_t mapLoadedFlag(std::string_view load,uintptr_t rva,ImageRange da
     return found;
 }
 
-inline size_t nearbyMapLoadBytes(uintptr_t){return 256;}
-
-inline void resolveRenderMatrices(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out){
-    // Audited WowClient64 CWorldScene::Update copies the world origin, the
-    // Gx view and the logical projection before building the main frustum.
-    // The view is translated by -origin later in the same function.
-    struct Proof{uintptr_t rva;size_t bytes;uint64_t hash;};
-    constexpr Proof proof[]={
-        {0x873388,41,UINT64_C(0x2b8c8f16eafc737e)},
-        {0x8735d2,94,UINT64_C(0x0c7f97116d487af85)},
-        {0x873630,62,UINT64_C(0xeba04cb80fa0cd32)},
-        {0x873808,42,UINT64_C(0xe98b0918ebc153b2)},
+inline void resolveWeather(CodeView view,CodeView ro,ImageRange data,Layout& out){
+    // Optional weather layout. The sky's density * fog and the weather update's
+    // wind vector must read the same slot. Check GetType and the storm remap
+    // independently so an unfamiliar client can still use native draw detection.
+    const auto density=view.unique("\x48\x8b\x05????\x48\x8b\x5c\x24\x60\x0f\x28\x74\x24\x40\x0f\x28\x7c\x24\x30\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14\xf3\x0f\x11\x47\x4c");
+    const auto alternate=view.unique("\x48\x8b\x05????\x48\x8b\x5c\x24\x70\x48\x8b\x74\x24\x78\x0f\x28\x74\x24\x50\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14\x0f\x28\x7c\x24\x40\xf3\x0f\x11\x47\x4c");
+    const auto wind=view.unique("\x48\x8b\x05????\xf3\x0f\x10\x80\x9c\x01\x00\x00\xf3\x0f\x10\x90\xa0\x01\x00\x00\xf3\x0f\x10\x88\xa4\x01\x00\x00");
+    const auto type=view.unique("\x48\x83\xb9????\x00\x74\x06\xb8\x01\x00\x00\x00\xc3"
+                                "\x48\x83\xb9????\x00\x74\x06\xb8\x02\x00\x00\x00\xc3"
+                                "\x48\x8b\x81????\x48\xf7\xd8\x1b\xc0\x83\xe0\x03\xc3");
+    // Optimized clients inline GetType in the weather transition. The compare
+    // against the rain pointer must feed the branch that selects 1, followed
+    // by the same snow and sand tests as the standalone getter.
+    const auto inlineType=view.unique(
+        "\x48\x83\xb9????\x00\x48\x89\x68\x08\x48\x89\x70\x10\xbe\x01\x00\x00\x00"
+        "\x4c\x89\x60\x18\x4c\x89\x68\xe0\x44\x0f\xb6\xac\x24\xa0\x00\x00\x00\x4c\x89\x70\xd8"
+        "\x41\xb6\x01\x44\x88\x69\x25\x0f\x29\x70\xc8\x74\x04\x8b\xc6\xeb\x20"
+        "\x48\x83\xb9????\x00\x74\x07\xb8\x02\x00\x00\x00\xeb\x0f"
+        "\x48\x8b\x81????\x48\xf7\xd8\x1b\xc0\x83\xe0\x03\x3b\xc7");
+    const auto storm=view.unique("\xf3\x0f\x11\x43?\xf3\x0f\x5c\x05????\xf3\x0f\x59\x05????\xf3\x0f\x5f?");
+    const auto reset=view.unique("\xf3\x0f\x11\x73?\xf3\x0f\x11?\x2c\xf3\x0f\x11?\x28\xc6\x43\x24\x01");
+    if(bool(density)==bool(alternate)||!wind||(!type&&!inlineType)||!storm||!reset)return;
+    const auto slot=view.rip(density?density:alternate,3,7);
+    const auto constant=[&](uintptr_t at,uint32_t bits){
+        return ImageRange{ro.rva,ro.bytes.size()}.contains(at,4)&&operand<uint32_t>(ro.bytes,at-ro.rva)==bits;
     };
-    const ImageRange text{textRva,code.size()};
-    for(const auto& part:proof){
-        if(!text.contains(part.rva,part.bytes))return;
-        uint64_t hash=UINT64_C(14695981039346656037);
-        for(unsigned char byte:code.substr(part.rva-textRva,part.bytes))hash=(hash^byte)*UINT64_C(1099511628211);
-        if(hash!=part.hash)return;
-    }
-    constexpr uintptr_t origin=0x1e59218,view=0x1e56e90,projection=0x1e54cf0;
-    if(out.gxDevice!=0x11c4380||out.viewSlot!=0x1b98||out.viewStack!=0x1ba0||
-       !data.contains(origin,12)||!data.contains(view,64)||!data.contains(projection,64))return;
-    out.renderOrigin=origin;out.renderView=view;out.renderProjection=projection;
+    if(!slot||(slot&7)||!data.contains(slot,8)||slot!=view.rip(wind,3,7)||
+       !constant(view.rip(storm+5,4,8),0x3e800000)||!constant(view.rip(storm+13,4,8),0x3faaaaab))return;
+
+    // The transition and the intensity remap must address the same members.
+    // The compiler either inlines the snow update or calls all three emitters.
+    const bool inlineSnow=
+        view.matches(storm-19,"\x48\x8b\x8b????\xf3\x0f\x59\xc7\x0f\x57\xff\xf3\x41\x0f\x58\xc1")&&
+        view.matches(storm+24,"\xf8\x48\x85\xc9\x74\x10\x0f\x28\xcf\xe8????\x66\x0f\x6f\x25????\x48\x8b\x83????\x48\x85\xc0");
+    const bool calledSnow=
+        view.matches(storm-19,"\x48\x8b\x8b????\xf3\x0f\x59\xc6\x0f\x57\xf6\xf3\x41\x0f\x58\xc2")&&
+        view.matches(storm+24,"\xf0\x48\x85\xc9\x74\x10\x0f\x28\xce\xe8????\x66\x0f\x6f\x0d????\x48\x8b\x8b????\x48\x85\xc9");
+    if(!inlineSnow&&!calledSnow)return;
+    const auto field=[&](uintptr_t address){return operand<uint32_t>(view.bytes,address-view.rva+3);};
+    const auto rain=field(storm-19);
+    if(rain<0x30||rain>=0x10000||(rain&7)||field(storm+46)!=rain+8||
+       (type&&(field(type)!=rain||field(type+16)!=rain+8||field(type+32)!=rain+16))||
+       (inlineType&&(field(inlineType)!=rain||field(inlineType+59)!=rain+8||field(inlineType+76)!=rain+16)))return;
+    const auto intensity=uint8_t(view.bytes[storm-view.rva+4]);
+    if(!intensity||intensity>=0x14||(intensity&3)||uint8_t(view.bytes[reset-view.rva+4])!=intensity||
+       (!view.matches(reset+5,"\xf3\x0f\x11\x4b\x2c\xf3\x0f\x11\x4b\x28")&&
+        !view.matches(reset+5,"\xf3\x0f\x11\x43\x2c\xf3\x0f\x11\x43\x28")))return;
+    out.weather=slot;
+    out.weatherIntensity=intensity;
+    out.weatherEmitters=rain;
 }
+
+inline size_t nearbyMapLoadBytes(uintptr_t){return 256;}
 
 template<class FunctionBytes=decltype(&nearbyMapLoadBytes)>
 inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out,
                           std::string_view ro={},uintptr_t roRva=0,FunctionBytes functionBytes=nearbyMapLoadBytes){
-    const auto rip=[&](size_t at,unsigned disp,unsigned length)->uintptr_t{
-        if(at>=code.size()||length>code.size()-at)return 0;
-        const int64_t target=int64_t(textRva)+int64_t(at)+length+operand<int32_t>(code,at+disp);
-        return target>0?uintptr_t(target):0;
-    };
+    const CodeView view{code,textRva};
+    const auto rip=[&](size_t at,unsigned disp,unsigned length){return view.target(at,disp,length);};
     Layout next{};
     // CMap::Load copies the map name and passes it to the WDT filename formatter.
     auto map=mapFromFormat(code,textRva,data,ro,roRva,next.mapName);
@@ -346,23 +340,7 @@ inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange dat
         const auto light=uniqueCode(code,"\x48\x8d\x8f\xec\x01\x00\x00\xe8????\xf3\x0f\x10\x0d????\x48\x8d\x97\xc0\x01\x00\x00\xf3\x0f\x5c\xce\xf3\x0f\x59\x0d????\xf3\x0f\x2d\xc1\x0f\xb6\xc8\x0f\xb6\x87\xd2\x01\x00\x00");
         if(rip(banks,3,7)==block&&light<code.size())next.sky=block;
     }
-    // Optional weather layout. The sky's density * fog and the weather update's
-    // wind vector must read the same slot. Check GetType and the storm remap
-    // independently so an unfamiliar client can still use native draw detection.
-    auto density=uniqueCode(code,"\x48\x8b\x05????\x48\x8b\x5c\x24\x60\x0f\x28\x74\x24\x40\x0f\x28\x7c\x24\x30\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14\xf3\x0f\x11\x47\x4c");
-    if(density==code.size())density=uniqueCode(code,"\x48\x8b\x05????\x48\x8b\x5c\x24\x70\x48\x8b\x74\x24\x78\x0f\x28\x74\x24\x50\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14\x0f\x28\x7c\x24\x40\xf3\x0f\x11\x47\x4c");
-    const auto wind=uniqueCode(code,"\x48\x8b\x05????\xf3\x0f\x10\x80\x9c\x01\x00\x00\xf3\x0f\x10\x90\xa0\x01\x00\x00\xf3\x0f\x10\x88\xa4\x01\x00\x00");
-    const auto type=uniqueCode(code,"\x48\x83\xb9\x40\x01\x00\x00\x00\x74\x06\xb8\x01\x00\x00\x00\xc3"
-                                    "\x48\x83\xb9\x48\x01\x00\x00\x00\x74\x06\xb8\x02\x00\x00\x00\xc3"
-                                    "\x48\x8b\x81\x50\x01\x00\x00\x48\xf7\xd8\x1b\xc0\x83\xe0\x03\xc3");
-    const auto storm=uniqueCode(code,"\xf3\x0f\x11\x43\x08\xf3\x0f\x5c\x05????\xf3\x0f\x59\x05????\xf3\x0f\x5f\xf8");
-    const auto slot=rip(density,3,7);
-    const auto constant=[&](uintptr_t at,uint32_t bits){
-        return ImageRange{roRva,ro.size()}.contains(at,4)&&operand<uint32_t>(ro,at-roRva)==bits;
-    };
-    if(slot&&!(slot&7)&&data.contains(slot,8)&&slot==rip(wind,3,7)&&type<code.size()&&storm<code.size()&&
-       constant(rip(storm+5,4,8),0x3e800000)&&constant(rip(storm+13,4,8),0x3faaaaab))next.weather=slot;
-    resolveRenderMatrices(code,textRva,data,next);
+    resolveWeather(view,{ro,roRva},data,next);
     out=next;
     return true;
 }
