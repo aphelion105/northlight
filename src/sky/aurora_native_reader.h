@@ -150,7 +150,15 @@ public:
             if(FAILED(d->GetTexture(sampler,&native.p))||!native.p||!NorthlightParticleTextures::cache().lookup(native.p,view)||
                FAILED(d->GetSamplerState(sampler,D3DSAMP_SRGBTEXTURE,&srgb))||FAILED(d->GetSamplerState(sampler,D3DSAMP_ADDRESSU,&u))||
                FAILED(d->GetSamplerState(sampler,D3DSAMP_ADDRESSV,&v))||FAILED(d->GetSamplerState(sampler,D3DSAMP_MAGFILTER,&mag))||
-               FAILED(d->GetSamplerState(sampler,D3DSAMP_MINFILTER,&min))||u<1||u>3||v<1||v>3||mag!=min||(mag!=D3DTEXF_POINT&&mag!=D3DTEXF_LINEAR&&!(curated&&mag==D3DTEXF_ANISOTROPIC)))return false;
+               FAILED(d->GetSamplerState(sampler,D3DSAMP_MINFILTER,&min))||u<1||u>3||v<1||v>3)return false;
+            bool matched = min == mag && (mag == D3DTEXF_POINT || mag == D3DTEXF_LINEAR ||
+                                          (curated && mag == D3DTEXF_ANISOTROPIC));
+#if defined(_WIN64)
+            // Native D3D9 uses linear magnification for the indexed sky shader.
+            // Both filters interpolate the cached mip, unlike mixed point modes.
+            matched |= output.indexedMatrix && min == D3DTEXF_ANISOTROPIC && mag == D3DTEXF_LINEAR;
+#endif
+            if (!matched) return false;
             textureHashes[i]=view.uploadHash;
             texture.width=view.width;texture.height=view.height;texture.addressU=u;texture.addressV=v;texture.srgb=srgb!=0;texture.linear=mag!=D3DTEXF_POINT;
             texture.rgba.assign(view.rgba,view.rgba+std::size_t(view.width)*view.height*4);

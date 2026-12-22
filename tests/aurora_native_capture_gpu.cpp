@@ -135,6 +135,10 @@ int main(int argc,char** argv){
     NorthlightParticleTextures::enabled=true;IDirect3DTexture9* textures[2]{};
     const auto rigid = read(folder + "/program-8.bin"), palette = read(folder + "/program-18.bin");
     const bool indexed = v == palette;
+    const auto filter = read(folder + "/mag-filter.bin");
+    assert(filter.size() == 1);
+    const DWORD mag = filter[0];
+    assert(mag == D3DTEXF_ANISOTROPIC || (indexed && mag == D3DTEXF_LINEAR));
     assert(indexed || v == rigid);
     const auto& otherProgram = indexed ? rigid : palette;
     IDirect3DVertexShader9* alternate = nullptr;
@@ -151,7 +155,7 @@ int main(int argc,char** argv){
         for(unsigned i=0;i<bytes.size();i+=4)std::swap(bytes[i],bytes[i+2]);
         textures[t]=texture(&d,{32,16,D3DFMT_A8R8G8B8,4,bytes});ok(d.SetTexture(t,textures[t]));
         NorthlightParticleTextures::cache().upload(textures[t],textures[t],32,16,5,D3DFMT_DXT5,upload.data(),upload.size(),128,true,true,1);
-        ok(d.SetSamplerState(t,D3DSAMP_ADDRESSU,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSV,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_MINFILTER,D3DTEXF_ANISOTROPIC));ok(d.SetSamplerState(t,D3DSAMP_MAGFILTER,D3DTEXF_ANISOTROPIC));ok(d.SetSamplerState(t,D3DSAMP_SRGBTEXTURE,FALSE));
+        ok(d.SetSamplerState(t,D3DSAMP_ADDRESSU,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_ADDRESSV,t?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP));ok(d.SetSamplerState(t,D3DSAMP_MINFILTER,D3DTEXF_ANISOTROPIC));ok(d.SetSamplerState(t,D3DSAMP_MAGFILTER,mag));ok(d.SetSamplerState(t,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR));ok(d.SetSamplerState(t,D3DSAMP_SRGBTEXTURE,FALSE));
     }
     ok(d.SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d.SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d.SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));ok(d.SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD));ok(d.SetRenderState(D3DRS_CULLMODE,D3DCULL_CW));ok(d.SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d.SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));ok(d.SetRenderState(D3DRS_ALPHAREF,1));
     Registry registry;registry.begin(1,17,true);unsigned admitted=0;std::vector<Packet> packets;double readMs=0;
@@ -164,6 +168,27 @@ int main(int argc,char** argv){
         if(!accepted){std::fprintf(stderr,"AURORA_READER_REJECT draw=%u\n",n);return 2;}++admitted;
         Packet wrong;auto unknown=draw;++unknown.first;assert(!Reader::read(&d,unknown,inverse,wrong));
         if (n == 0) {
+            const DWORD invalid[][2] = {
+                {D3DTEXF_POINT, D3DTEXF_LINEAR}, {D3DTEXF_LINEAR, D3DTEXF_POINT},
+                {D3DTEXF_POINT, D3DTEXF_ANISOTROPIC}, {D3DTEXF_ANISOTROPIC, D3DTEXF_POINT},
+                {D3DTEXF_LINEAR, D3DTEXF_ANISOTROPIC},
+            };
+            unsigned rejected = 0;
+            for (unsigned slot = 0; slot < 2; ++slot) {
+                for (const auto& pair : invalid) {
+                    ok(d.SetSamplerState(slot, D3DSAMP_MINFILTER, pair[0]));
+                    ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, pair[1]));
+                    assert(!Reader::read(&d,draw,inverse,wrong));
+                    assert(!Reader::read(&d,draw,inverse,wrong,false));
+                    ++rejected;
+                }
+                ok(d.SetSamplerState(slot, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC));
+                ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, mag));
+                assert(packet.material.textures[slot].linear);
+            }
+            assert(rejected == 10);
+            std::printf("AURORA_FILTER_PASS mag=%u mismatchesRejected=%u slots=2\n",
+                        static_cast<unsigned>(mag), rejected);
             // One different DEF literal is still valid D3D9 bytecode. Neither
             // variant may be reused for an unrecognised shader or texture pair.
             auto badVS = v, badPS = p;
@@ -189,6 +214,12 @@ int main(int argc,char** argv){
         // Alternate bytecode on the same device before the worker expands the
         // earlier packet. A singleton shader cache will now fail this check.
         const auto path = folder + "/aurora-" + std::to_string(n);
+        // The HAL exception is specific to the captured indexed layout.
+        // The rigid control must still reject mixed filters on both targets.
+        ok(d.SetVertexShader(indexed ? alternate : vs));
+        for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR));
+        assert(!Reader::read(&d,draw,inverse,wrong));
+        for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, D3DTEXF_ANISOTROPIC));
         ok(d.SetVertexShader(alternate));
         Packet second;
 #if defined(_WIN64)
@@ -211,6 +242,10 @@ int main(int argc,char** argv){
         assert(!indexed && !Reader::read(&d,draw,inverse,second));
 #endif
         ok(d.SetVertexShader(vs));
+        for (unsigned slot : {0u, 1u}) ok(d.SetSamplerState(slot, D3DSAMP_MAGFILTER, mag));
+        Packet identity;
+        assert(Reader::read(&d,draw,inverse,identity,false));
+        assert(identity.assetBatch == packet.assetBatch && identity.drawGroup == packet.drawGroup);
         assert(Reader::expand(packet));
         moved += verifyVertices(packet, path, a, indexed);
         verticesChecked += 3*a[0];

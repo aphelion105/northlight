@@ -29,6 +29,7 @@ SHADERS = {
 
 
 FIXTURE = Path(__file__).parent / 'fixtures/aurora-d3d9-20261222.json'
+HAL_FIXTURE = FIXTURE.with_name('aurora-hal-20261222.json')
 FIELDS = ('primitive_count', 'first', 'min_index', 'num_vertices')
 
 
@@ -69,10 +70,20 @@ def recording(directory):
     return rows
 
 
-def stage(assets, target, external):
+def stage(assets, target, external, hal):
     raw = FIXTURE.read_bytes()
     assert digest(raw) == '44bcdad9d69717862cd0dd6aa645b09eaf469df3aa25b41cd77654ca29c1e579'
     reference = json.loads(raw)
+    if hal:
+        raw = HAL_FIXTURE.read_bytes()
+        assert digest(raw) == '91452d8447354b0c425d1e8415fbcf1df006ee053eaff65d98a96f1d7b8fb90f'
+        reference = json.loads(raw)
+    # State 6 is MINFILTER, 5 is MAGFILTER. Both original samplers used
+    # anisotropic minification. Only the HAL recording used linear magnification.
+    mag = 2 if hal else 3
+    for sampler in reference['samplers']:
+        assert dict(sampler['states'])[6] == 3 and dict(sampler['states'])[5] == mag
+    (target / 'mag-filter.bin').write_bytes(bytes([mag]))
     draws = reference['draws']
     assert len(draws) == 7 and len({tuple(d['args']) for d in draws}) == 7
     rows = recording(external) if external else None
@@ -92,6 +103,8 @@ def stage(assets, target, external):
     if external:
         vertex = (external / 'aurora-0-vs.bin').read_bytes()
         assert vertex in programs.values()
+        if hal:
+            assert vertex == programs[18]
     shared = {'vs': vertex, 'ps': pixel, 'declaration': declaration}
     for kind, data in shared.items():
         (target / f'aurora-0-{kind}.bin').write_bytes(data)
@@ -128,6 +141,8 @@ def stage(assets, target, external):
             for t in (0, 1):
                 rgba = (external / f'aurora-{i}-texture-{t}.bin').read_bytes()
                 assert digest(rgba) == reference[f'texture-{t}_sha256']
+            if hal:
+                assert stream['saved'] and row['indices_saved']
             if stream['saved']:
                 assert (external / f'aurora-{i}-vb-0.bin').read_bytes() == vb
             if row['indices_saved']:
@@ -141,6 +156,7 @@ def stage(assets, target, external):
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--capture', type=Path, default=os.environ.get('NORTHLIGHT_AURORA_CAPTURE'))
+parser.add_argument('--hal-capture', type=Path, default=os.environ.get('NORTHLIGHT_AURORA_HAL_CAPTURE'))
 parser.add_argument('--scene', type=Path)
 parser.add_argument('--depth', type=Path)
 args = parser.parse_args()
@@ -158,9 +174,14 @@ if run.returncode:
     print(run.stderr[-2000:], flush=True)
 run.check_returncode()
 
-recordings = [('portable', None)]
+recordings = [('portable', None, False)]
+if fp.test_arch() == 'x64':
+    recordings.append(('portable-hal', None, True))
 if args.capture is not None or DEFAULT.is_dir():
-    recordings.append(('recorded', (args.capture or DEFAULT).resolve()))
+    recordings.append(('recorded', (args.capture or DEFAULT).resolve(), False))
+if args.hal_capture is not None:
+    assert fp.test_arch() == 'x64'
+    recordings.append(('recorded-hal', args.hal_capture.resolve(), True))
 backends = [
     ('native', fp.system_d3d9()),
     ('dxvk2', fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'),
@@ -170,9 +191,9 @@ scene = [str(args.scene.resolve()), str(args.depth.resolve())] if args.scene els
 results = []
 assets = Assets()
 try:
-    for label, external in recordings:
+    for label, external, hal in recordings:
         with tempfile.TemporaryDirectory(dir=out) as temp:
-            stage(assets, Path(temp), external)
+            stage(assets, Path(temp), external, hal)
             for name, backend in backends:
                 folder = out / label / name
                 folder.mkdir(parents=True, exist_ok=True)
@@ -184,12 +205,16 @@ try:
                 run.check_returncode()
                 n = 2220 if fp.test_arch() == 'x64' else 0
                 assert f'AURORA_GEOMETRY_PASS vertices=6888 nonzeroIndices={n} ' in run.stdout
+                assert f'AURORA_FILTER_PASS mag={2 if hal else 3} mismatchesRejected=10 ' in run.stdout
                 assert 'AURORA_PIXEL_PASS cases=1152 ' in run.stdout
                 assert 'AURORA_NATIVE_CAPTURE_PASS draws=7 families=2 ' in run.stdout
                 if not external:
                     # The exact indexed capture and the rigid control must stay distinct.
                     mean = float(re.search(r'greenHemisphereMean=(\S+)', run.stdout)[1])
-                    assert abs(mean - (.299668461 if n else .279004782)) < 1e-6
+                    # With the HAL constant banks and the original equal-filter
+                    # state the pre-fix reader produced .299659759 on all backends.
+                    expected = .299659759 if hal else .299668461 if n else .279004782
+                    assert abs(mean - expected) < 1e-6
                 results.append(dict(source=label, backend=name, result=run.stdout))
 finally:
     assets.close()
