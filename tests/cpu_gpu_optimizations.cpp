@@ -13,6 +13,7 @@
 #include "probe_activation.h"
 #include "static_shadow_dedup.h"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 #include <algorithm>
@@ -21,7 +22,16 @@
 static FILE* output=nullptr;
 template<class T> static void save(const T& value){assert(std::fwrite(&value,sizeof value,1,output)==1);}
 template<class T> static void save(const T* values,size_t count){assert(std::fwrite(values,sizeof(T),count,output)==count);}
+static void section(const char* name){
+    std::printf("SECTION %s %ld\n",name,std::ftell(output));
+}
 static void state(const NorthlightWeatherLens::State& s){
+    assert(s.count<=NorthlightWeatherLens::Capacity&&s.fadeCount<=NorthlightWeatherLens::MergeCapacity);
+    for(unsigned i=0;i<s.count;++i){
+        const auto& d=s.drops[i];
+        assert(std::isfinite(d.x)&&std::isfinite(d.y)&&std::isfinite(d.water)&&std::isfinite(d.snow));
+        assert(d.water>=0&&d.snow>=0);
+    }
     save(s.count);save(s.fadeCount);save(s.merges);save(s.random);save(s.aspect);save(s.spawnDebt);save(s.size);save(s.frost);
     save(s.drops.data(),s.count);save(s.mergeFades.data(),s.fadeCount);
     std::vector<NorthlightWeatherLens::Vertex> vertices(NorthlightWeatherLens::MaxVertices);
@@ -87,10 +97,15 @@ static void triangles(){
 }
 int main(int argc,char** argv){
     assert(argc==2);output=std::fopen(argv[1],"wb");assert(output);
-    scanPositions();replayAndIndices();probes();triangles();
+    section("positions");scanPositions();
+    section("replay");replayAndIndices();
+    section("probes");probes();
+    section("triangles");triangles();
+    section("dither");
     auto ranks=NorthlightDitherNoise::ranks();assert(ranks.size()==4096);auto ordered=ranks;std::sort(ordered.begin(),ordered.end());
     for(unsigned i=0;i<ordered.size();++i)assert(ordered[i]==i);save(ranks.data(),ranks.size());
     const auto first=NorthlightDitherNoise::offsets(),second=NorthlightDitherNoise::offsets();assert(first==second);save(first.data(),first.size());
+    section("weather");
     NorthlightWeatherLens::State lens;NorthlightWeatherMotion::Tracker wind;NorthlightSurfaceFrame frame{};
     frame.c[1][0]=1.3f;frame.c[1][1]=1.7f;frame.c[1][2]=-1;
     frame.c[4][0]=frame.c[5][1]=frame.c[6][2]=1;
@@ -100,6 +115,7 @@ int main(int argc,char** argv){
         lens.advance(time,.25f+float(i%60)/80,snow,float(i%47)/46,1.5f+float(i%3)*.125f,1.f,i%7!=0,wind.flow);
         assert(lens.count<=NorthlightWeatherLens::Capacity&&lens.fadeCount<=NorthlightWeatherLens::MergeCapacity);state(lens);
     }
+    section("merges");
     for(unsigned n:{0u,1u,2u,32u,192u})for(bool trails:{false,true}){
         NorthlightWeatherLens::State s;s.count=n;
         for(unsigned i=0;i<n;++i){auto& d=s.drops[i];d.x=float(i%9)*.002f;d.y=float(i/9)*.004f;
@@ -107,6 +123,7 @@ int main(int argc,char** argv){
             d.vx=.01f;d.vy=.03f;d.seed=float(i%17)/17;d.age=.5f;d.runLength=.04f;}
         s.merge(trails);state(s);
     }
+    section("scissor");
     const float inverse[16]={1,0,0,0,0,1,0,0,0,0,1,0,16,24,8,1},projection[3]={1.3f,1.7f,1};
     uint32_t rng=37;
     for(unsigned i=0;i<2000;++i){
@@ -114,7 +131,10 @@ int main(int argc,char** argv){
         NorthlightLocalLightScissor::Bounds bounds;
         for(unsigned j=0;j<1+i%9;++j){float light[4];for(float& v:light){rng=rng*1664525u+1013904223u;v=float(rng%30000)/100-100;}light[3]=1+float(rng%500)/100;
             NorthlightLocalLightScissor::add(view,light,bounds);}
-        const auto rect=NorthlightLocalLightScissor::rect(view,bounds);save(rect);
+        const auto rect=NorthlightLocalLightScissor::rect(view,bounds);
+        assert(rect.left>=0&&rect.top>=0&&rect.right>=rect.left&&rect.bottom>=rect.top);
+        assert(rect.right<=long(view.halfW)&&rect.bottom<=long(view.halfH));
+        save(rect);
     }
     assert(std::fclose(output)==0);std::puts("CPU_GPU_OPTIMIZATION_CPU_PASS weatherFrames=480 mergeCases=10 scissorCases=2000 ditherRanks=4096");
 }

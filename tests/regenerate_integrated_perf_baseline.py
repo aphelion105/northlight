@@ -1,59 +1,102 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Rebuild the combined-ABI performance baseline with only the fog/composition optimizations reverted."""
+"""Compile the integrated fog/composite reference in out. Keep the archived binaries intact."""
 from pathlib import Path
 import argparse
 import hashlib
 import json
 import re
-import shutil
 import sys
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1]/'scripts/shaders')]
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'scripts/shaders')]
 import northlight_paths as fp
-from scripts.shaders.shader_sources import world_source_bytes
+from scripts.shaders.shader_sources import copy_sources, source_hashes, world_source_bytes, world_source_text
 from shader_compiler import Compiler, validate_assembly
 
-parser = argparse.ArgumentParser(__doc__)
-parser.add_argument('--compatible-compiler', action='store_true')
-args = parser.parse_args()
-original = world_source_bytes(fp.SHADERS/'world_effects.hlsl')
-source = original.decode('utf-8')
-support = r'    // Skip whole world-grid intervals beyond the regional field support\.\n.*?\n    \[loop\]for\(int i=first;i<(\d+)&&max\(0,\(i-offset\)\*stepLength\)<marchEnd;\+\+i\)\{'
-source, count = re.subn(support, lambda m: '    [loop]for(int i=0;i<'+m[1]+'&&max(0,(i-offset)*stepLength)<surface;++i){', source, flags=re.S)
-assert count == 2
-for before, after in (
-    ('float transmittance=1,directWeight=0;', 'float transmittance=1;float3 directScatter=0;'),
-    ('directWeight+=transmittance*absorb*(', 'directScatter+=transmittance*absorb*sunSource*('),
-    ('    float3 directScatter=sunSource*directWeight;\n', ''),
-):
-    assert source.count(before) == 1, before
-    source = source.replace(before, after)
-flat = '[loop]for(int tap=0;tap<4;++tap){\n            float row=floor(tap*.5);\n            float2 bit=float2(tap-row*2,row);'
-assert source.count(flat) == 1
-source = source.replace(flat, '[loop]for(int pair=0;pair<2;++pair){\n        [unroll]for(int sub=0;sub<2;++sub){\n            float2 bit=float2(sub,pair);')
-end = '    // Retain only fallback coordinates across the loop; fetch colours only on fallback.'
-assert source.count(end) == 1
-source = source.replace(end, '        }\n'+end)
-out = fp.out()/'integrated-perf-baseline'
-out.mkdir(parents=True, exist_ok=True)
-for include in fp.SHADERS.glob('*.hlsl'):
-    shutil.copy2(include, out/include.name)
-path = out/'IntegratedBefore.hlsl'
-path.write_text(source, encoding='utf-8', newline='\n')
-compiler = Compiler(allow_compatible_binary=args.compatible_compiler)
-fixtures = fp.TESTS/'fixtures/performance-before'
-hashes = {}
-for entry in ('WorldFog', 'FogClouds', 'WorldComposite'):
-    data, _ = compiler.compile(path, entry, 'ps_3_0', out/(entry+'.bin'))
-    validate_assembly(out/(entry+'.bin.asm'), 'ps_3_0')
-    target = fixtures/('perf-before-'+entry+'.bin')
-    target.write_bytes(data)
-    hashes[target.name] = hashlib.sha256(data).hexdigest()
-(fixtures/'performance-before-sha256.json').write_text(json.dumps(hashes, indent=2)+'\n', newline='\n')
-(fixtures/'integrated-baseline.json').write_text(json.dumps({
-    'purpose': 'Current integrated shader ABI, with interval skipping, regional support clipping, scalar scattering and flattened composite taps reverted.',
-    'optimized_source_sha256': hashlib.sha256(original).hexdigest(),
-    'baseline_source_sha256': hashlib.sha256(source.encode()).hexdigest(),
-    'bump_include_sha256': hashlib.sha256((fp.SHADERS/'auto_bump_normal.hlsl').read_bytes()).hexdigest(),
-    **compiler.provenance,
-}, indent=2)+'\n', newline='\n')
+ENTRIES = ('WorldFog', 'FogClouds', 'WorldComposite')
+FIXTURES = fp.TESTS / 'fixtures/performance-before'
+REFERENCE = FIXTURES / 'integrated-current.json'
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def replace_once(source, old, new):
+    assert source.count(old) == 1, old
+    return source.replace(old, new)
+
+
+def before_optimizations(source):
+    # The lunar entry has its own interval clipping and scalar accumulator.
+    # Restrict the reversions to the exact functions exercised by this fixture.
+    support = (r'    // Skip whole world-grid intervals beyond the regional field support\.\n.*?\n'
+               r'    \[loop\]for\(int i=first;i<(\d+)&&max\(0,\(i-offset\)\*stepLength\)<marchEnd;\+\+i\)\{')
+    for name in ('worldFog', 'fogClouds'):
+        start = source.index('float4 ' + name + '(')
+        end = source.index('\n}', start)
+        body, count = re.subn(support, r'    [loop]for(int i=0;i<\1&&max(0,(i-offset)*stepLength)<surface;++i){',
+                              source[start:end], flags=re.S)
+        assert count == 1, name
+        if name == 'worldFog':
+            for old, new in (
+                ('float transmittance=1,directWeight=0;', 'float transmittance=1;float3 directScatter=0;'),
+                ('directWeight+=transmittance*absorb*(', 'directScatter+=transmittance*absorb*sunSource*('),
+                ('    float3 directScatter=sunSource*directWeight;\n', ''),
+            ):
+                body = replace_once(body, old, new)
+        source = source[:start] + body + source[end:]
+
+    # Restore paired taps, including the two extra rings on sky holes. Stop
+    # after either tap if a ring sample raised the accumulated fog weight.
+    source = replace_once(source, '[loop]for(int tap=0;tap<(searchSky&&fogTotal<=.00001?12:4);++tap){',
+                          '''[loop]for(int pair=0;pair<(searchSky&&fogTotal<=.00001?6:2);++pair){
+        [loop]for(int sub=0;sub<(pair<2||fogTotal<=.00001?2:0);++sub){
+            int tap=pair*2+sub;''')
+    source = replace_once(source,
+                          'float row=floor(tap*.5),ring=(!prelit&&!baseLighting)?floor(tap*.25):0;\n'
+                          '            float2 bit=float2(tap-row*2,row-ring*2);',
+                          'float ring=(!prelit&&!baseLighting)?floor(pair*.5):0;\n'
+                          '            float2 bit=float2(sub,pair-ring*2);')
+    end = '    // Retain only fallback coordinates across the loop; fetch colours only on fallback.'
+    source = replace_once(source, end, '        }\n' + end)
+
+    # The test binds zero to both registers in every scenario. Specialize only
+    # the reference to those exact values so nested loops fit the 512-slot limit.
+    for register, name in ((79, 'EffectCoverageInfo'), (80, 'CompositeWork')):
+        source = replace_once(source, f'float4 {name} : register(c{register});', f'static const float4 {name}=0;')
+    return source
+
+
+def compile_reference(out, compatible=False):
+    entry = fp.SHADERS / 'world_effects.hlsl'
+    manifest = json.loads((fp.SHADERS / 'world-shader-build.json').read_text())
+    inputs = source_hashes(entry)
+    assert inputs == manifest['sources']
+    assert sha(world_source_bytes(entry)) == manifest['source_sha256']
+    assert inputs['auto_bump_normal.hlsl'] == manifest['bump_include_sha256']
+    copy_sources(entry, out)
+    path = out / 'IntegratedBefore.hlsl'
+    path.write_bytes(before_optimizations(world_source_text(entry)).encode())
+    compiler = Compiler(allow_compatible_binary=compatible)
+    hashes = {}
+    for name in ENTRIES:
+        production = sha((fp.COMPILED / (name + '.bin')).read_bytes())
+        assert production == manifest['shaders'][name]['sha256'], name
+        binary = out / (name + '.bin')
+        data, _ = compiler.compile(path, name, 'ps_3_0', binary)
+        validate_assembly(binary.with_suffix('.bin.asm'), 'ps_3_0')
+        assert sha(data) != production, name
+        hashes[name] = dict(reference=sha(data), production=production)
+    assert source_hashes(entry) == inputs
+    return dict(optimized_source_sha256=manifest['source_sha256'], baseline_source_sha256=sha(path.read_bytes()),
+                bump_include_sha256=manifest['bump_include_sha256'], shaders=hashes, **compiler.provenance)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(__doc__)
+    parser.add_argument('--compatible-compiler', action='store_true')
+    args = parser.parse_args()
+    metadata = compile_reference(fp.out() / 'integrated-perf-baseline', args.compatible_compiler)
+    REFERENCE.write_bytes((json.dumps(metadata, indent=2) + '\n').encode())

@@ -13,8 +13,9 @@ helper=(fp.TESTS/'displacement_state_reuse.cpp').read_text().split('int main(')[
 helper=helper.replace('struct MaterialCaptureStateTestAccess {','struct MaterialCaptureStateTestAccess {\n static void replayBindings();static void replayConstantRanges();static void microPool();')
 (out/'material_bindings_reference.h').write_bytes(('#pragma once\n'+helper).encode())
 actor=fp.src('actor_deformation.h').read_text()
-poison=actor[actor.index('inline bool worldPositionsPrepared'):actor.index('// One currently referenced vertex')]
-for name in ['worldPositionsPrepared','textureUVsPrepared','worldPositions','textureUVs','transientBindings']:
+poison=actor[actor.index('inline bool worldPositionsPrepared'):actor.index('inline const D3DVERTEXELEMENT9* sampledInput(')]
+poison=re.sub(r'\bPositionRows\b','PositionRowsPoison',poison)
+for name in ['worldPositionsPrepared','textureUVsPrepared','worldPositions','textureUVs','transientBindings','worldPositionRows']:
     poison=re.sub(r'\b'+name+r'\(',name+'Poison(',poison)
 assert poison.count('Four inputs[16];if(clearInputs)')==4
 poison=poison.replace('Four inputs[16];if(clearInputs)','Four inputs[16];std::memset(inputs,0xa5,sizeof inputs);if(clearInputs)')
@@ -24,7 +25,7 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 inputs={str(p):sha(p) for p in watch};runs=[]
 for mode in ['O2','O0']:
     exe=out/(mode+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-'+mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-Wno-return-type','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'material_pipeline_cpu_micro.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-'+mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-Wno-return-type','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'material_pipeline_cpu_micro.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
     result=subprocess.run([str(exe)],text=True,capture_output=True)
     (out/(mode+'.log')).write_text(result.stdout+result.stderr)
     assert result.returncode==0 and 'MATERIAL_PIPELINE_MICRO_PASS groups=9' in result.stdout,result.stdout+result.stderr
