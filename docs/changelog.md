@@ -2,9 +2,20 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 22 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) keeps ghosts translucent near water, fixes flickering shadows and restores missing effects on some x64 clients. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) changes how indoor lighting reaches walls and water, improves lamp shadows and reduces memory work during loading. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Dalaran lighting, water and shadow updates (2026-12-24)
+
+* **Cache update.** Run the installer again, including if you installed the December 22 packages. It refreshes scene and lighting data and rebuilds your selected dungeons and raids. Leave the old cache in place so the installer can reuse unchanged data.
+* **Indoor lighting.** GI now reaches more walls and floors that already have lighting baked into their textures or vertex colors. In dark rooms, surfaces farther from an opening can stay darker. The default mix applies the full GI correction to recognized surfaces and retains 20% of the original room fill. Both controls remain adjustable.
+* **Tideglass.** Indoor water uses local lighting and indirect light. Detailed reflections can include nearby architecture. Under memory pressure the 32-bit client can reuse resident reflection geometry, pause updates and resume them as space returns.
+* **Lamp shadows.** D3D9 and D3D11 can reuse individual shadow faces when a change elsewhere leaves the light's casters intact. Vulkan refreshes the cube when a light gets a new set of casters, including when a light starts ignoring its own model. Distant sun and moon shadows share a small direction tolerance across the renderer paths.
+* **Travel and loading.** The 32-bit client keeps GI material texels in a bounded window. Optional geometry requests recheck candidate free blocks before allocating. The D3D9 command stream can start work before a world snapshot finishes and submit the scene while the previous frame is still running, with the latency limit in place.
+* **Vulkan layer.** Characters can cast shadows from lamps. The layer prepares nearby lights before they enter view, supports tuning individual emitters and reads the Water panel settings together with capture requirements. This update also includes fixes for sky flicker, clouds above fog, light from windows and missing lantern light.
+
+[Changes since the December 22 packages](https://github.com/aphelion105/northlight/compare/f600f5d126502bc7c11e2d556734bb8798d3e810...v0.4.1)
 
 ### Ghosts and lighting (2026-12-22)
 

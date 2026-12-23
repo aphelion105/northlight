@@ -2,7 +2,7 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,646 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,668 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,646 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,668 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,646 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,668 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,29 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Restore GI and shadows sooner after x86 scene changes
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Update the 0.4.1 release notes for Dalaran lighting, water and shadows
+- [12021bd3](https://github.com/aphelion105/northlight/commit/12021bd3b2f0e82d6e2c7e9922a1369a773bad1a) Merge aphelion105/main with the shared Dalaran renderer changes
+- [c25f9d41](https://github.com/aphelion105/northlight/commit/c25f9d41a9a677eb06a24b423d42d316b85f2bcf) Refresh Tideglass frame settings and capture demand together
+- [19de31dd](https://github.com/aphelion105/northlight/commit/19de31ddc2ab19cd648aa17dbb8c48792e0ecb54) Connect the Water panel to shared settings
+- [a8bbde74](https://github.com/aphelion105/northlight/commit/a8bbde74ae363e4e8e3eb9159dfd7bf23c480f70) Extend the Vulkan layer water settings schema
+- [d323b57a](https://github.com/aphelion105/northlight/commit/d323b57a3fc7d9c136ea192687b63b84b0c69b16) Added vulkan tideglass plan
+- [372d12c5](https://github.com/aphelion105/northlight/commit/372d12c53a9ffe40f70f833144ff54ce41c81969) Add in-game light emitter tuning to the Vulkan overlay
+- [0d4e3298](https://github.com/aphelion105/northlight/commit/0d4e329818cf92d0f3d9a34c561f55c7de9caa31) Made lit windows give off illumination
+- [e729ea3a](https://github.com/aphelion105/northlight/commit/e729ea3a02e53673bbcdd19f8266e379abce0389) Added --agent arg to run_test.py that reduces verbosity when running to just what an agent needs to see
+- [073efcdb](https://github.com/aphelion105/northlight/commit/073efcdb4a22191187f13db123658481c14be00f) Fix Stormwind lamp posts not lighting anything around them
+- [66c8f212](https://github.com/aphelion105/northlight/commit/66c8f212a34b7ddb8d3d218fb32d4942fbfe1e5d) Renamed UI text to improve clarity
+- [50c18571](https://github.com/aphelion105/northlight/commit/50c18571a4811875219d92d7c135297972e7a19a) Moved GPU tests into their own folder
+- [92444794](https://github.com/aphelion105/northlight/commit/9244479474e10545897d520ed9f4e76a1caed984) Added human readable names for vulkan debug views
+- [2f229479](https://github.com/aphelion105/northlight/commit/2f229479d35eb5aa3d6a53f6baef4261983d948c) Log heavy Vulkan diagnostics only when Diagnostic logging is on
+- [83b2e9fa](https://github.com/aphelion105/northlight/commit/83b2e9fa6fbfb05bd54acd7900900f4864d34087) Update client testing agent document
+- [404564c9](https://github.com/aphelion105/northlight/commit/404564c9ffd25d6198bc6601574c67f463c1f73d) Fix clouds showing through fog, clouds were drawn after the fog, so they stayed clear even in thick fog, now drawn first and fade like the rest of the sky
+- [54096f42](https://github.com/aphelion105/northlight/commit/54096f429a48bf5b139d24577af57e481b7f89a0) Fix missing lantern light, player lamp shadows and fog banks
+- [e0a3f877](https://github.com/aphelion105/northlight/commit/e0a3f877ec21b3a443b251f3cbe458fc5623d3ac) Fix sky flicker and fog loss when looking up at the sky
+- [b16d1163](https://github.com/aphelion105/northlight/commit/b16d116377362fe5ea6f1c355e04758db63895b9) Keep actors in the actor mask when the world is drawn inline
+- [f632285c](https://github.com/aphelion105/northlight/commit/f632285c9eeef19b99a98fd0f6e8d66c468d72f4) Improved shadow flickering from point lights
+- [bf08b7f2](https://github.com/aphelion105/northlight/commit/bf08b7f2f9c9015da9fec0e3e62fb1c127272182) Share point face dependencies, far shadow retention and streaming policies across renderer hosts
+- [41a6082f](https://github.com/aphelion105/northlight/commit/41a6082f27a9b98807e557fc8fb4063577a28702) Integrate Dalaran lighting, Tideglass, streaming and x86 pressure fixes
+- [f600f5d1](https://github.com/aphelion105/northlight/commit/f600f5d126502bc7c11e2d556734bb8798d3e810) Restore GI and shadows sooner after x86 scene changes (#129)
 - [4d5cb424](https://github.com/aphelion105/northlight/commit/4d5cb42475eb9dca753a18c862b8c2c0ed946f17) Include the Vulkan validation fix in the 0.4.1 release notes (#128)
 - [cc2eeed9](https://github.com/aphelion105/northlight/commit/cc2eeed98125f58f68dc7c7fcb61925f8847a082) Document the December 22 Northlight 0.4.1 update (#127)
 - [14c21966](https://github.com/aphelion105/northlight/commit/14c219663be7eeace5464870df5057ff977e4998) Fix Vulkan validation in the renderer and offscreen GPU tests (#125)
