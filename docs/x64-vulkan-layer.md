@@ -313,7 +313,8 @@ Working:
 - **Sky clouds.** Set `SkyClouds = 1` for sky clouds over clear outdoor sky; the
   layer keeps its 3D raymarched volumetric cloud pass as default when stock cloud
   bands are readable (falling back to D3D9's 2D `WorldMoonCloudSky` otherwise,
-  signed off as Approximated). `SkyCloudCoverage` sets coverage in percent and also
+  signed off as Approximated). Either pass draws before the fog passes, as on
+  D3D9, so fog covers the clouds. `SkyCloudCoverage` sets coverage in percent and also
   casts D3D9's 2D `NorthlightMoonClouds` cloud shadows into `WorldLighting` and
   probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
 - **Celestial discs, glare, Forever sky and regional appearance.** Set
@@ -691,7 +692,7 @@ files beside the DLL, in `out/vklayer/`:
 | --- | --- |
 | `northlight.vulkan.log` | The layer's log, rewritten at each start |
 | `northlight.debug.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `hide` (class names, comma-separated; `none` shows everything), `equipmentfogtrace` and `tideglassmagmabracket`. It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
-| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-worldfog.bmp` (after world fog) `shot-fogs.bmp` (after haze, regional fog, clouds and lamp fog), `shot-sky.bmp`, `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after sky clouds, solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
+| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-sky.bmp` (after sky clouds), `shot-worldfog.bmp` (after world fog), `shot-fogs.bmp` (after haze, regional fog, fog clouds and lamp fog), `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
 ### Frame pacing lines

@@ -4309,6 +4309,13 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         shafts.cloud={moonClouds.transmission(state.position,0),moonClouds.transmission(state.position,1)};
         shafts.underwater=(!underwater&&submerged.depth<=0.f)?1.f:0.f;
     }
+    // Every fog pass blends over the scene, so the clouds must already be in it.
+    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
+        if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
+            s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
+        record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
+    }
+    shotStage(3);
     if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,receivers,*effect,sunShadows,
                                                          climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
                                                          localFog?&lampField:nullptr,fog,&skyFrame,
@@ -4320,7 +4327,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    shotStage(3);
+    shotStage(4);
     if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f,
                                                                 !s.fogParity||(s.worldFog&&!atmosphere.valid))){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
@@ -4346,12 +4353,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
-    shotStage(4);
-    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
-        if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
-            s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
-        record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
-    }
     shotStage(5);
     if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,state,s,submerged,*effect);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){

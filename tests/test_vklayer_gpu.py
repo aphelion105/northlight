@@ -1548,6 +1548,26 @@ assert blue != overcast and red != blue
 assert sum(red[y][x][2] for y in range(SKY_ROWS) for x in range(W)) > sum(blue[y][x][2] for y in range(SKY_ROWS) for x in range(W))
 assert red[SKY_ROWS:] == blue[SKY_ROWS:] == overcast[SKY_ROWS:] == bare_sky[SKY_ROWS:]
 
+# World fog covers the clouds, so it lowers the contrast between two cloud colours. The thin fog leaves some of it.
+thin_fog = dict(enabled=1, sun_fog_density=.0005)
+((fogged_blue, fogged_log), (fogged_red, _), (fogged_bare, _), (clear_red, _)) = run_parallel([
+    (fog_frame, ('sky-clouds',), volume_options | thin_fog),
+    (fog_frame, ('sky-clouds',), volume_options | thin_fog | {'skycloud_source': 'red'}),
+    (fog_frame, ('sky-clouds',), thin_fog),
+    (fog_frame, ('sky-clouds',), dict(volume_options, skycloud_source='red')),
+])
+
+
+def sky_contrast(first, second):
+    return sum(abs(a - b) for line, other in zip(first[:SKY_ROWS], second) for p, q in zip(line, other)
+               for a, b in zip(p[:3], q))
+
+
+assert 'WORLDFOG active' in fogged_log and 'SKYCLOUDS volumetric active' in fogged_log
+assert sky_contrast(fogged_bare, bare_sky) > W * SKY_ROWS, 'the fixture fog does not reach the sky'
+clear_contrast, fogged_contrast = sky_contrast(clear_red, volume_sky), sky_contrast(fogged_red, fogged_blue)
+assert 0 < fogged_contrast < clear_contrast * .9, ('world fog does not cover the clouds', fogged_contrast, clear_contrast)
+
 # Test the shared solar shaders on both sides of the clear-sky depth boundary.
 sun_art = fixture_dir.parent / 'world-cache' / 'celestial' / 'sun.fct'
 sun_art.parent.mkdir(parents=True, exist_ok=True)

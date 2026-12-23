@@ -136,9 +136,9 @@ struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuf
 // shot.request also copies the world target between the layer's passes: the file written for each stage, and what it holds.
 struct ShotStage {const wchar_t* file;const char* what;};
 constexpr ShotStage ShotStages[]={{L"\\shot-pre.bmp","before any layer pass"},{L"\\shot-composite.bmp","after the lighting composite"},
-                                  {L"\\shot-aonight.bmp","after contact AO and night brightness"},{L"\\shot-worldfog.bmp","after world fog"},
-                                  {L"\\shot-fogs.bmp","after haze, regional fog, clouds and lamp fog"},
-                                    {L"\\shot-sky.bmp","after sky clouds"},{L"\\shot-veil.bmp","after solar veil"},
+                                  {L"\\shot-aonight.bmp","after contact AO and night brightness"},{L"\\shot-sky.bmp","after sky clouds"},
+                                  {L"\\shot-worldfog.bmp","after world fog"},{L"\\shot-fogs.bmp","after haze, regional fog, fog clouds and lamp fog"},
+                                    {L"\\shot-veil.bmp","after solar veil"},
                                     {L"\\shot-bloom.bmp","after contact bloom"},{L"\\shot-appear.bmp","after stock regional appearance"},
                                     {L"\\shot-names.bmp","after name restore"}};
 constexpr unsigned ShotStageCount=sizeof ShotStages/sizeof *ShotStages;
