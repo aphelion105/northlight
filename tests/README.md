@@ -64,6 +64,7 @@ Keep the GPU free of game processes during timing comparisons.
 ```sh
 python3 scripts/run_tests.py                     # all discovered tests, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
 python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
+python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
 ```
 

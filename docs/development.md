@@ -911,6 +911,7 @@ when the DLL is disabled, missing or incompatible. The verified vendored export 
 ```sh
 python3 scripts/affected_tests.py --run          # only the tests your change affects
 python3 scripts/run_tests.py test_replay_*       # by name pattern
+python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
 python3 scripts/run_tests.py                     # full test inventory; inspect skips and requirements
 ```
 
