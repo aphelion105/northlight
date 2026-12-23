@@ -267,7 +267,10 @@ void layerPanelGone(HWND window) {
 
 // The panel's "Vulkan layer" section of the Diagnostics page (called inside the panel's ImGui frame).
 void layerDiagnostics(float) {
-    static const char* const views[] = {"0 off", "1", "2", "3", "4", "5", "6", "7", "8 scene copy", "9 actor mask"};
+    static const char* const views[] = {
+        "Off", "AO", "Depth", "Normals", "Filtered AO",
+        "Raw AO", "Masks", "Fog share", "Scene copy", "Actor mask"
+    };
     static_assert(std::size(views) == size_t(nlvk::DebugViews) + 1, "one name per debug view");
     int view = layerDiag.debugApplied;
     if (ImGui::Combo("Debug view", &view, views, int(std::size(views)))) {
