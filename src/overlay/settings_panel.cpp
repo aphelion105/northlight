@@ -464,6 +464,7 @@ std::string optionLabel(const Field& f,const std::string& value){
         if(f.key=="ShortReflectionDistance")return value=="0"?"Standard":"Short";
         if(f.key=="ReflectionDistance")return value=="2"?"Far":value=="1"?"Short":"Standard";
         if(f.key=="ReflectionResolution")return value+"%";
+        if(f.key=="ReflectionProducer")return Index::reflectionSourceLabel(value);
     }
     if(f.file==D::Quality&&f.key=="AOMethod"&&value=="HBAOPlus")return "HBAO+";
     if(f.file==D::Quality&&f.key=="ShadowProvider")return value=="0"?"Game":"Northlight";

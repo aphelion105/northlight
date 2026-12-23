@@ -97,6 +97,19 @@ int main() {
     CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence{}));
     CHECK(!nlvk::availableLayerSetting(grass, shadows));
     CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence::all()));
+    // Slime areas are keyed by number, so they go by their section. The surface isn't drawn yet: greyed either way.
+    auto area = field(NorthlightSettings::WaterFile, "1497");
+    area.section = "RegionalSlime";
+    CHECK(nlvk::layer_fields::nameOf(area) == "RegionalSlime");
+    // An area id that happens to match a gated key must not borrow its family.
+    auto borrowed = field(NorthlightSettings::WaterFile, "Lava");
+    CHECK(nlvk::layer_fields::nameOf(borrowed) == "Lava");
+    CHECK(nlvk::availableLayerSetting(borrowed, nlvk::Evidence::all()));
+    borrowed.section = "RegionalSlime";
+    for (auto* f : {&area, &borrowed}) {
+        CHECK(!nlvk::availableLayerSetting(*f, nlvk::Evidence::all()));
+        CHECK(!f->hidden);
+    }
     auto unknown = field(0, "SomethingElse");
     CHECK(!nlvk::availableLayerSetting(unknown, nlvk::Evidence::all()));
     CHECK(!unknown.hidden); // greyed, not hidden

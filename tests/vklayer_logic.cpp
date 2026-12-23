@@ -853,6 +853,11 @@ static void sharedQuality(){
     nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
     nlvk::applySharedQuality(settings,quality,dry,nlvk::Evidence::all());
     CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
+    // ScreenReflections=0 leaves only the sky reflection, whatever the strength.
+    nlvk::SharedWater skyOnly;skyOnly.screenReflections=false;
+    nlvk::applySharedQuality(settings,quality,skyOnly,nlvk::Evidence::all());
+    CHECK(settings.tideglassSurface&&settings.tideglassUnderwater&&settings.tideglassMagma);
+    CHECK(!settings.tideglassReflections&&!settings.tideglassStaticMirror&&!settings.tideglassActorMirror);
     // Every combination must survive translation without borrowing another family's enable bit.
     for(unsigned mask=0;mask<1024;++mask){
         auto input=quality;

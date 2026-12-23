@@ -31,6 +31,7 @@ nlvk::SharedWater readSharedWater() {
     w.underwater = c.underwater;
     w.lava = c.lava;
     w.reflection = c.reflection;
+    w.screenReflections = c.screenReflections;
     return w;
 }
 

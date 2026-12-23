@@ -55,6 +55,10 @@ inline const std::set<std::string>& hidden() {
         "ShadowFateDiagnostics", "NativeGraphicsApi", "HDRColorSpace"};
     return keys;
 }
+// The name the sets above use. Slime areas have an area id as key, so their section names them all.
+inline const std::string& nameOf(const NorthlightSettings::Field& f) {
+    return f.file == NorthlightSettings::WaterFile && f.section == "RegionalSlime" ? f.section : f.key;
+}
 // The 7 per-zone fog medium keys of celestial-profiles.ini (Fog family).
 inline bool isFogCelestialKey(const std::string& k) {
     static const std::set<std::string> fog = {
@@ -82,8 +86,9 @@ inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidenc
         if (layer_fields::isFogCelestialKey(f.key)) return familyOn(Family::Fog, evidence);
         return layer_fields::isSkyCelestialKey(f.key) && familyOn(Family::Sky, evidence);
     }
-    if (layer_fields::running().count(f.key)) return true;
-    const auto g = layer_fields::gated().find(f.key);
+    const auto& name = layer_fields::nameOf(f);
+    if (layer_fields::running().count(name)) return true;
+    const auto g = layer_fields::gated().find(name);
     return g != layer_fields::gated().end() && familyOn(g->second, evidence);
 }
 } // namespace nlvk

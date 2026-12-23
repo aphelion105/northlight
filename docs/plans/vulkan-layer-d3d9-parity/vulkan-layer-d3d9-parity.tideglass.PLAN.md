@@ -222,7 +222,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-2, AC-4, AC-5, AC-6, AC-7, AC-10, AC-17
   - *Commit* `Extend the Vulkan layer water settings schema`
 
-- [ ] **1.2 Connect Water panel controls, persistence, and migrations** — step 3, panel and file handling
+- [x] **1.2 Connect Water panel controls, persistence, and migrations** — step 3, panel and file handling
   - *Done when* Check English labels (`Screen reflections`, `Reflection source` with Host view / Sky / World, `Regional slime strength`, `Rain ring strength`), neutral file-override display for producer `1`, hidden `WaterHostFile Enable`, and section-aware regional availability. Test canonical `ReflectionDistance` vs. `ShortReflectionDistance` edit orders, presets, and missing scenery. With producer `3`, `ReflectionScenery=1`, and `ScreenReflections=0`, confirm the panel, saved file, and reload retain both values while the renderer disables owned reflections and falls back to sky.
   - *Satisfies* AC-2, AC-4, AC-5, AC-6, AC-7, AC-10, AC-17
   - *Commit* `Connect the Water panel to shared settings`

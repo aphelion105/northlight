@@ -347,7 +347,8 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             };
             f.saved=value(savedValues[file]);f.factory=value(factoryValues[file]);
             f.active=file==WaterFile?f.saved:value(initialValues[file]);
-            const bool legacyOff=f.key=="ReflectionScenery" && explicitValue(savedValues[file],"Water","ScreenReflections")=="0";
+            // Hosts that list ScreenReflections as its own row show the scenery value as written.
+            const bool legacyOff=!extendedWaterControls && f.key=="ReflectionScenery" && explicitValue(savedValues[file],"Water","ScreenReflections")=="0";
             add(std::move(f));
             auto& row=out.back();
             if(file==WaterFile&&row.kind=="slider"&&row.overrideValue!="~"){
@@ -434,6 +435,7 @@ inline void validateValue(const Field& f,const std::string& value){
 inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,const std::string& changes){
     if(changes.size()>131072)throw std::runtime_error("Settings request exceeds 128 KiB");std::map<std::string,const Field*> known;for(const auto& f:fields)known[f.id()]=&f;
     upgradeLightLimits(docs[0]);
+    Values::mapped_type water; // requested [Water] edits
     std::set<std::string> changed;std::istringstream in(changes);std::string line;unsigned count=0;
     while(std::getline(in,line)){if(line.empty())continue;if(++count>1024)throw std::runtime_error("Too many settings changes");auto at=line.rfind('\t');if(at==line.npos)throw std::runtime_error("Malformed settings change");
         auto id=line.substr(0,at),value=line.substr(at+1);if(!known.count(id)||!changed.insert(id).second)throw std::runtime_error("Unknown or duplicate setting");const auto& f=*known.at(id);
@@ -459,16 +461,25 @@ inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,co
             if(before!=docs[2].lines.end())docs[2].lines.insert(before,{"["+f.section+"]",docs[2].newline});
         }
         docs[f.file].set(f.section,f.key,value=="~"?nullptr:&value);
-        if(f.file==WaterFile&&f.key=="ReflectionDistance")
-            docs[WaterFile].set("Water","ShortReflectionDistance",nullptr);
-        // A player who explicitly enables scenery can also restore it on older INIs
-        // whose master reflection switch was off. Leave that key alone on unrelated saves.
-        if(f.file==WaterFile && f.key=="ReflectionScenery" && (value=="1" || value=="~") &&
-           explicitValue(docs[WaterFile],"Water","ScreenReflections")=="0")
-            docs[WaterFile].set("Water","ScreenReflections",nullptr);
+        if(f.file==WaterFile&&f.section=="Water")water[f.key]=value;
         if(f.file==3&&value=="~"){
             auto values=docs[3].values();if(values[lower(f.section)].empty())for(auto i=docs[3].lines.begin();i!=docs[3].lines.end();++i)if(lower(Document::content(i->text))=="["+lower(f.section)+"]"){i->text.clear();break;}}
-    }return docs;
+    }
+    // These keys affect each other, so the order of the edits in the request must not matter.
+    if(water.count("ReflectionDistance"))
+        docs[WaterFile].set("Water","ShortReflectionDistance",nullptr);
+    else if(const auto edit=water.find("ShortReflectionDistance");edit!=water.end()&&edit->second!="~"){
+        // Readers of ReflectionDistance ignore the old switch when both keys are set.
+        const auto distance=known.find(std::string(1,FileIds[WaterFile])+"\tWater\tReflectionDistance");
+        if(distance!=known.end()&&distance->second->available)
+            docs[WaterFile].set("Water","ReflectionDistance",&edit->second);
+    }
+    // A player who explicitly enables scenery can also restore it on older INIs
+    // whose master reflection switch was off. Leave that key alone on unrelated saves.
+    if(const auto edit=water.find("ReflectionScenery");edit!=water.end()&&(edit->second=="1"||edit->second=="~")&&
+       !water.count("ScreenReflections")&&explicitValue(docs[WaterFile],"Water","ScreenReflections")=="0")
+        docs[WaterFile].set("Water","ScreenReflections",nullptr);
+    return docs;
 }
 inline std::string wire(const std::string& value){std::string out;for(auto c:value)switch(c){case '%':out+="%25";break;case '\t':out+="%09";break;case '\r':out+="%0d";break;case '\n':out+="%0a";break;default:out+=c;}return out;}
 inline std::string serialize(const std::vector<Field>& fields,const std::string& revision,const std::string& activeRevision){

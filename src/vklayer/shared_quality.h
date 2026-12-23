@@ -10,8 +10,8 @@ namespace nlvk {
 inline float fogStepsRegister(unsigned level){return float(NorthlightGpuBudget::fogSteps(level));}
 // GpuBudgetMs level -> whether the imported-fog froxel atlas keeps its history (the froxel analogue of fogSteps: level 3 builds the atlas every frame without reprojecting).
 inline bool fogFroxelHistory(unsigned level){return NorthlightGpuBudget::fogSteps(level)==NorthlightGpuBudget::fogSteps(0);}
-// The three water.ini [Water] controls the gated Tideglass switches need (defaults: settings_schema.h).
-struct SharedWater {bool underwater=true,lava=true;float reflection=.7f;};
+// The water.ini [Water] controls the gated Tideglass switches need (defaults: settings_schema.h).
+struct SharedWater {bool underwater=true,lava=true,screenReflections=true;float reflection=.7f;};
 
 enum class TerrainSheen {None,Auto};
 // Gated features that are not AoSettings fields.
@@ -160,9 +160,10 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     // Gated: Tideglass
     const bool tg=on(Family::Tideglass);
     s.tideglassSurface=tg;
-    s.tideglassReflections=tg&&w.reflection>0;
-    s.tideglassStaticMirror=tg&&w.reflection>0;
-    s.tideglassActorMirror=tg&&w.reflection>0;
+    const bool reflections=tg&&w.screenReflections&&w.reflection>0;   // off: the surface still reflects the sky
+    s.tideglassReflections=reflections;
+    s.tideglassStaticMirror=reflections;
+    s.tideglassActorMirror=reflections;
     s.tideglassWakes=tg;
     s.tideglassUnderwater=tg&&w.underwater;
     s.tideglassMagma=tg&&w.lava;

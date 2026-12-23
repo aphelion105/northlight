@@ -670,6 +670,103 @@ int main(int argc,char** argv){
         assert(find(clamped,"RainRingStrength")->saved=="10"&&find(clamped,"RegionalSlimeStrength")->saved=="0");
         assert(explicitValue(wide[WaterFile],"Water","RainRingStrength")=="25");
     }
+    // Scenery and the screen reflection switch are separate rows on the Vulkan layer.
+    {
+        const std::string prefix="W\tWater\t";
+        const auto parse=[](const std::string& text){auto docs=factoryDocuments();docs[WaterFile]=Document("[Water]\n"+text);return docs;};
+        const auto fieldsOf=[](const Documents& docs,bool extended=true){
+            return schema(docs,docs,configOf(docs,""),"","native","",true,true,{},true,nullptr,extended);
+        };
+        const auto field=[](const std::vector<Field>& fields,const char* key)->const Field&{
+            const auto found=std::find_if(fields.begin(),fields.end(),[&](const Field& f){return f.file==WaterFile&&f.section=="Water"&&f.key==key;});
+            assert(found!=fields.end());
+            return *found;
+        };
+        const auto edit=[&](const Documents& docs,std::initializer_list<const char*> changes){
+            std::string text;for(const auto* change:changes)text+=prefix+change+"\n";
+            return applyChanges(docs,fieldsOf(docs),text);
+        };
+        const auto stored=[](const Documents& docs,const char* key){return explicitValue(docs[WaterFile],"Water",key);};
+
+        const auto split=parse("ReflectionProducer=3\nReflectionScenery=1\nScreenReflections=0\n");
+        const auto shown=fieldsOf(split);
+        assert(field(shown,"ReflectionScenery").saved=="1"&&field(shown,"ScreenReflections").saved=="0");
+        assert(field(fieldsOf(split,false),"ReflectionScenery").saved=="0");
+        const auto unrelated=edit(split,{"WaveStrength\t2"});
+        assert(stored(unrelated,"ReflectionScenery")=="1"&&stored(unrelated,"ScreenReflections")=="0");
+
+        const auto off=parse("ReflectionScenery=0\nScreenReflections=0\n");
+        assert(stored(edit(off,{"ReflectionScenery\t1"}),"ScreenReflections")=="~");
+        for(const auto& both:{edit(off,{"ReflectionScenery\t1","ScreenReflections\t0"}),edit(off,{"ScreenReflections\t0","ReflectionScenery\t1"})})
+            assert(stored(both,"ReflectionScenery")=="1"&&stored(both,"ScreenReflections")=="0");
+        const auto on=parse("ReflectionScenery=0\nScreenReflections=1\n");
+        const auto sequence=edit(edit(on,{"ReflectionScenery\t1"}),{"ScreenReflections\t0"});
+        assert(stored(sequence,"ReflectionScenery")=="1"&&stored(sequence,"ScreenReflections")=="0");
+
+        // Without a scenery key the reference follows the reflection source.
+        for(const auto& [text,scenery]:{std::pair<const char*,const char*>{"ReflectionProducer=3\n","1"},{"ReflectionProducer=2\n","0"},{"","0"},
+                                       {"ReflectionProducer=3\nScreenReflections=0\n","1"}}){
+            const auto fields=fieldsOf(parse(text));
+            assert(field(fields,"ReflectionScenery").saved==scenery&&field(fields,"ReflectionScenery").origin=="inherited");
+        }
+
+        // ReflectionDistance outranks the old Short switch in a file. Within saves the latest edit counts.
+        const auto conflict=parse("ReflectionDistance=2\nShortReflectionDistance=1\n");
+        assert(field(fieldsOf(conflict),"ReflectionDistance").saved=="2");
+        assert(stored(edit(conflict,{"WaveStrength\t2"}),"ShortReflectionDistance")=="1");
+        const auto shortOn=edit(conflict,{"ShortReflectionDistance\t1"}),shortOff=edit(shortOn,{"ShortReflectionDistance\t0"});
+        assert(stored(shortOn,"ReflectionDistance")=="1"&&stored(shortOn,"ShortReflectionDistance")=="1");
+        assert(stored(shortOff,"ReflectionDistance")=="0"&&stored(shortOff,"ShortReflectionDistance")=="0");
+        const auto longest=edit(shortOn,{"ReflectionDistance\t2"});
+        assert(stored(longest,"ReflectionDistance")=="2"&&stored(longest,"ShortReflectionDistance")=="~");
+        for(const auto& both:{edit(conflict,{"ReflectionDistance\t0","ShortReflectionDistance\t1"}),edit(conflict,{"ShortReflectionDistance\t1","ReflectionDistance\t0"})})
+            assert(stored(both,"ReflectionDistance")=="0"&&stored(both,"ShortReflectionDistance")=="~");
+        const auto cleared=edit(conflict,{"ShortReflectionDistance\t~"});
+        assert(stored(cleared,"ReflectionDistance")=="2"&&stored(cleared,"ShortReflectionDistance")=="~");
+        // A host that only reads the old switch keeps the file free of the new key.
+        {
+            const auto old=parse("ShortReflectionDistance=0\n");
+            auto fields=fieldsOf(old,false);
+            for(auto& f:fields)if(f.key=="ReflectionDistance")f.available=false;
+            const auto updated=applyChanges(old,fields,prefix+"ShortReflectionDistance\t1\n");
+            assert(stored(updated,"ShortReflectionDistance")=="1"&&stored(updated,"ReflectionDistance")=="~");
+        }
+        for(const auto& tier:NorthlightSettingsDraft::WaterTiers){
+            const auto docs=parse("ReflectionProducer=3\nReflectionDistance=2\nShortReflectionDistance=1\nReflectionResolution=75\nReflectionScenery=1\n");
+            const auto fields=fieldsOf(docs);
+            NorthlightSettingsDraft::Draft draft;
+            draft.bind(&fields);
+            draft.waterTier(tier.name,[&](const Field& f,const char* value){draft.set(f,value);});
+            assert(!draft.edited(field(fields,"ShortReflectionDistance")));
+            std::string changes;
+            for(const auto& change:draft.changes())changes+=change.first+"\t"+change.second+"\n";
+            const auto saved=applyChanges(docs,fields,changes);
+            assert(stored(saved,"ReflectionDistance")==tier.distance&&stored(saved,"ReflectionScenery")==tier.scenery);
+            assert(tier.distance==std::string("2")||stored(saved,"ShortReflectionDistance")=="~");
+        }
+
+        const auto path=root/"split-reflections";
+        std::filesystem::create_directories(path);
+        writeImage(path/"northlight-quality.ini","[Quality]\nPreset=Quality\n");
+        writeImage(path/"water.ini","[Water]\nReflectionProducer=3\nReflectionScenery=1\nScreenReflections=1\n");
+        for(const bool reopened:{false,true}){
+            Service service(path,true,{},WaterSettings::Embedded,true,true);
+            const auto finish=[&]{
+                for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                return service.status().state;
+            };
+            assert(service.requestSnapshot());
+            assert(finish()==Status::State::Idle);
+            if(!reopened){
+                assert(service.commit(service.snapshot()->revision,{{prefix+"ScreenReflections","0"}}));
+                assert(finish()==Status::State::Saved);
+            }
+            const auto snap=service.snapshot();
+            assert(field(snap->fields,"ReflectionScenery").saved=="1"&&field(snap->fields,"ScreenReflections").saved=="0");
+            const Document file(readImage(path/"water.ini").raw);
+            assert(explicitValue(file,"Water","ReflectionScenery")=="1"&&explicitValue(file,"Water","ScreenReflections")=="0");
+        }
+    }
     // A hand-written ReflectionProducer=1 outlives saves of other settings.
     {
         const auto path=root/"extended-water";
