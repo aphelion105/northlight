@@ -610,6 +610,106 @@ int main(int argc,char** argv){
         assert(explicitValue(updated[WaterFile],"RegionalSlime","9999")=="~");
         fails([&]{applyChanges(docs,fields,child.id()+"\t1.25\n");});
     }
+    // Four more Tideglass keys, listed only for a host that asks for them.
+    {
+        const auto docs=factoryDocuments();
+        const auto config=configOf(docs,"");
+        const auto water=[&](const Documents& saved,bool extended,bool embedded=true){
+            return schema(saved,docs,config,"","native","",true,embedded,{},embedded,nullptr,extended);
+        };
+        const auto find=[](const std::vector<Field>& fields,const std::string& key)->const Field*{
+            const auto found=std::find_if(fields.begin(),fields.end(),[&](const Field& f){return f.file==WaterFile&&f.section=="Water"&&f.key==key;});
+            return found==fields.end()?nullptr:&*found;
+        };
+        struct Extra{const char *key,*kind,*low,*high,*step,*inherited,*factory,*options;};
+        const Extra extras[]={
+            {"ScreenReflections","check","0","1","1","1","1",""},
+            {"ReflectionProducer","enum","0","3","1","0","3","0,2,3"},
+            {"RainRingStrength","slider","0","10","0.05","1","1",""},
+            {"RegionalSlimeStrength","slider","0","1","0.01","1","1",""},
+        };
+        const auto fields=water(docs,true);
+        for(const bool embedded:{false,true}){
+            const auto plain=water(docs,false,embedded);
+            assert(water(docs,true,embedded).size()==plain.size()+std::size(extras));
+            for(const auto& extra:extras)assert(!find(plain,extra.key));
+        }
+        auto blank=docs;
+        blank[WaterFile]=Document("[Water]\n");
+        const auto unset=water(blank,true);
+        for(const auto& extra:extras){
+            const auto* f=find(fields,extra.key);
+            assert(f&&f->kind==extra.kind&&f->low==extra.low&&f->high==extra.high&&f->step==extra.step);
+            assert(f->inherited==extra.inherited&&f->factory==extra.factory&&f->saved==extra.factory&&f->options==extra.options);
+            assert(f->apply==ApplyMode::OnSave);
+            const auto* absent=find(unset,extra.key);
+            assert(absent&&absent->origin=="inherited"&&absent->saved==extra.inherited&&absent->factory==extra.factory);
+        }
+
+        const std::string prefix="W\tWater\t";
+        for(const char* bad:{"ScreenReflections\t2","ScreenReflections\ton","ReflectionProducer\t1","ReflectionProducer\t4","ReflectionProducer\tsky",
+                             "RainRingStrength\t10.05","RainRingStrength\t-0.05","RainRingStrength\tnan","RegionalSlimeStrength\t1.01","RegionalSlimeStrength\t-0.01"})
+            fails([&]{applyChanges(docs,fields,prefix+bad+"\n");});
+        const auto edited=applyChanges(docs,fields,prefix+"ScreenReflections\t0\n"+prefix+"ReflectionProducer\t2\n"+
+                                       prefix+"RainRingStrength\t10\n"+prefix+"RegionalSlimeStrength\t0.25\n");
+        const auto after=water(edited,true);
+        assert(find(after,"ScreenReflections")->saved=="0"&&find(after,"ReflectionProducer")->saved=="2");
+        assert(find(after,"RainRingStrength")->saved=="10"&&find(after,"RegionalSlimeStrength")->saved=="0.25");
+        std::string inherit,factory;
+        for(const auto& extra:extras){inherit+=prefix+extra.key+"\t~\n";factory+=prefix+extra.key+"\t@factory\n";}
+        const auto inherited=applyChanges(edited,after,inherit),reset=applyChanges(edited,after,factory);
+        for(const auto& extra:extras){
+            assert(explicitValue(inherited[WaterFile],"Water",extra.key)=="~");
+            assert(explicitValue(reset[WaterFile],"Water",extra.key)==explicitValue(docs[WaterFile],"Water",extra.key));
+        }
+        assert(explicitValue(reset[WaterFile],"Water","ReflectionProducer")=="3");
+
+        auto wide=docs;
+        wide[WaterFile]=Document("[Water]\nRainRingStrength=25\nRegionalSlimeStrength=-1\n");
+        const auto clamped=water(wide,true);
+        assert(find(clamped,"RainRingStrength")->saved=="10"&&find(clamped,"RegionalSlimeStrength")->saved=="0");
+        assert(explicitValue(wide[WaterFile],"Water","RainRingStrength")=="25");
+    }
+    // A hand-written ReflectionProducer=1 outlives saves of other settings.
+    {
+        const auto path=root/"extended-water";
+        std::filesystem::create_directories(path);
+        writeImage(path/"northlight-quality.ini","[Quality]\nPreset=Quality\n");
+        writeImage(path/"water.ini","[Water]\nReflectionProducer=1\nWaveStrength=1.5\n");
+        const std::string producer="W\tWater\tReflectionProducer",wave="W\tWater\tWaveStrength";
+        const auto saved=[&](const char* key){return explicitValue(Document(readImage(path/"water.ini").raw),"Water",key);};
+        for(const bool reopened:{false,true}){
+            Service service(path,true,{},WaterSettings::Embedded,true,true);
+            const auto finish=[&]{
+                for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                return service.status().state;
+            };
+            assert(service.requestSnapshot());
+            assert(finish()==Status::State::Idle);
+            auto snap=service.snapshot();
+            const auto shown=[&]{
+                const auto found=std::find_if(snap->fields.begin(),snap->fields.end(),[&](const Field& f){return f.id()==producer;});
+                assert(found!=snap->fields.end());
+                return found->saved;
+            };
+            assert(shown()=="1");
+            assert(service.commit(snap->revision,{{producer,"1"}}));
+            assert(finish()==Status::State::Error&&saved("ReflectionProducer")=="1");
+            const std::string next=reopened?"2.5":"2";
+            assert(service.commit(snap->revision,{{wave,next}}));
+            assert(finish()==Status::State::Saved);
+            snap=service.snapshot();
+            assert(shown()=="1"&&saved("ReflectionProducer")=="1"&&saved("WaveStrength")==next);
+            if(!reopened)continue;
+            assert(service.commit(snap->revision,{{producer,"2"}}));
+            assert(finish()==Status::State::Saved&&saved("ReflectionProducer")=="2");
+        }
+        Service plain(path,true,{},WaterSettings::Embedded,true);
+        assert(plain.requestSnapshot());
+        for(unsigned i=0;i<1500&&!plain.snapshot();++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto snap=plain.snapshot();
+        assert(snap&&std::none_of(snap->fields.begin(),snap->fields.end(),[&](const Field& f){return f.id()==producer;}));
+    }
     // HDR mode and grading both participate in live preview and Revert.
     {unsigned hdrFields=0;for(const auto& f:fields)if(f.file==1&&f.section=="Renderer"&&(f.key=="ExperimentalHDR"||f.key.rfind("HDR",0)==0)){++hdrFields;assert(f.available&&f.apply==ApplyMode::FrameBoundary);auto edited=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(edited,"").hdr.size()==NorthlightHdrSettingsContract::Count);}assert(hdrFields==NorthlightHdrSettingsContract::Count);
      auto unavailable=fields;for(auto& f:unavailable)if(f.key=="HDRMaxNits")f.available=false;fails([&]{applyChanges(docs,unavailable,"R\tRenderer\tHDRMaxNits\t600\n");});

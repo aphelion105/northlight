@@ -47,7 +47,7 @@ Expected expectedKeys() {
         target.emplace(name, where);
         if (!copy.hidden) e.today.emplace(name, layerToday(f));
     }
-    // The factory documents hold no liquid area, so the schema has no RegionalSlime field.
+    // A tracker unit even when the documents name no liquid area.
     e.inScope.emplace("RegionalSlime", "water.ini [RegionalSlime]");
     {NorthlightSettings::Field slime; slime.file = WaterFile; slime.section = "RegionalSlime"; slime.key = "RegionalSlime"; e.today.emplace("RegionalSlime", layerToday(slime));}
     // Layer extras (Native Vulkan is the reference for these only).
@@ -56,8 +56,43 @@ Expected expectedKeys() {
         e.inScope.emplace(extra, "water.ini [Water]");
         NorthlightSettings::Field x; x.file = WaterFile; x.section = "Water"; x.key = extra; e.today.emplace(extra, layerToday(x));
     }
+    // Keys the D3D9 water core reads from water.ini but the D3D9 panel leaves out.
+    for (const char* extra : {"ScreenReflections", "ReflectionProducer", "RainRingStrength", "RegionalSlimeStrength"})
+    {
+        if (!e.inScope.emplace(extra, "water.ini [Water]").second) FAIL("the D3D9 schema lists `%s`", extra);
+        NorthlightSettings::Field x; x.file = WaterFile; x.section = "Water"; x.key = extra; e.today.emplace(extra, layerToday(x));
+    }
     for (auto it = e.inScope.begin(); it != e.inScope.end();) it = e.outOfScope.count(it->first) ? e.inScope.erase(it) : std::next(it);
     return e;
+}
+
+// The water keys of the schema the layer opts in to must be exactly the expected ones, whatever liquid areas the files name.
+void checkLayerWater(const Expected& expected) {
+    using namespace NorthlightSettings;
+    auto docs = factoryDocuments();
+    docs[WaterFile] = Document(docs[WaterFile].bytes() + "[RegionalSlime]\ndefault=0.2\n1497=0.6\n990001=0.4\n");
+    const auto fields = schema(docs, docs, Config{}, "", "native", "", true, true, {}, true, nullptr, true);
+    std::map<std::string, std::string> layer, wanted;
+    std::set<std::string> areas;
+    for (auto f : fields) {
+        if (f.file != WaterFile) continue;
+        nlvk::availableLayerSetting(f, nlvk::Evidence{});
+        if (f.hidden) FAIL("the layer hides `%s`", f.key.c_str());
+        const bool area = f.section == "RegionalSlime";
+        if (area) areas.insert(f.key);
+        const std::string name = area ? "RegionalSlime" : f.key;
+        if (!layer.emplace(name, std::string(FileNames[f.file]) + " [" + f.section + "]").second && !area)
+            FAIL("the layer schema lists `%s` twice", name.c_str());
+        const auto today = expected.today.find(name);
+        if (today != expected.today.end() && today->second != layerToday(f))
+            FAIL("`%s` is '%s' in the layer schema, expected '%s'", name.c_str(), layerToday(f).c_str(), today->second.c_str());
+    }
+    for (const char* id : {"default", "1497", "990001"}) if (!areas.count(id)) FAIL("the layer schema has no slime area %s", id);
+    for (const auto& [k, v] : expected.inScope) if (v.rfind("water.ini ", 0) == 0) wanted.emplace(k, v);
+    for (const auto& [k, v] : wanted) if (!layer.count(k) || layer.at(k) != v) FAIL("the layer schema lacks `%s` (%s)", k.c_str(), v.c_str());
+    for (const auto& [k, v] : layer) if (!wanted.count(k)) FAIL("the layer schema has unexpected `%s` (%s)", k.c_str(), v.c_str());
+    std::printf("layer water settings: %zu\n", layer.size());
+    if (layer.size() != 33) FAIL("expected 33 water settings");
 }
 
 std::string trim(std::string s) {
@@ -179,6 +214,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc < 2) { std::printf("usage: vklayer-parity-inventory <tracker.md> | --dump\n"); return 2; }
+    checkLayerWater(expected);
     const std::string text = readTracker(argv[1]);
     if (failures) return 1;
     const auto doc = parse(text);

@@ -217,7 +217,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 - *Depends on* nothing
 - *Try it* Launch the installed x64 Vulkan client with `NORTHLIGHT_VKLAYER_EVIDENCE=Tideglass`. Open the Water tab in the English settings panel, change an available setting, save, reload, and confirm it persists. Test preset and reset behavior, and confirm unfinished controls stay unavailable.
 
-- [ ] **1.1 Verify the tracker check and model all 33 water settings** — steps 1–2
+- [x] **1.1 Verify the tracker check and model all 33 water settings** — steps 1–2
   - *Done when* Run `python scripts/run_tests.py test_vklayer_parity_inventory.py --strict` to confirm PR #124's `readTracker` passes on `docs/vulkan.parity.keys.md` and fails on malformed tables or a removed key (repair only if a regression reappeared). Both schemas pass range, default, invalid input, and reset checks, only the layer opts in to `extendedWaterControls`, the inventory counts `[RegionalSlime]` area IDs once and lists the four new Pending rows, and `ReflectionProducer=1` survives unrelated saves while being rejected by panel selection.
   - *Satisfies* AC-2, AC-4, AC-5, AC-6, AC-7, AC-10, AC-17
   - *Commit* `Extend the Vulkan layer water settings schema`

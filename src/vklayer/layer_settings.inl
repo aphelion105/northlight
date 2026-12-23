@@ -123,7 +123,7 @@ void layerSettingsCreateService() {
         L.service = std::make_shared<NorthlightSettings::Service>(
             settingsRoot(), true,
             [](NorthlightSettings::Field& f) { return nlvk::availableLayerSetting(f, layerSettings.evidence); },
-            NorthlightSettings::WaterSettings::Embedded, true);
+            NorthlightSettings::WaterSettings::Embedded, true, true);
         L.revision = L.service->revision();
     } catch (...) {
         logf("SETTINGS panel service unavailable");

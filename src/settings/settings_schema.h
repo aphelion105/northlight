@@ -180,7 +180,7 @@ inline std::string nativeGraphicsApi(const Values& values){
 }
 
 inline std::vector<Field> schema(const Documents& docs,const Documents& initial,const Config& active,const std::string& legacy,const std::string& backendOptions="native,dxvk,dxvk2,legacy",const std::string& hdrProfile="",bool waterInstalled=false,bool embeddedRenderer=false,const std::filesystem::path& directory={},bool waterPuddles=false,
-                                 const NorthlightAppearancePresets::Catalog* catalog=nullptr){
+                                 const NorthlightAppearancePresets::Catalog* catalog=nullptr,bool extendedWaterControls=false){
     auto factory=factoryDocuments();const auto available=","+backendOptions+",";
     const std::string factoryBackend=available.find(",dxvk,")!=available.npos?"dxvk":available.find(",dxvk2,")!=available.npos?"dxvk2":"native";factory[1].set("Renderer","Backend",&factoryBackend);
     const auto scanned=catalog||directory.empty()?NorthlightAppearancePresets::Catalog{}:NorthlightAppearancePresets::load(directory);
@@ -338,6 +338,8 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             if(f.key=="ReflectionResolution"){f.kind="enum";f.options="100,75,50";}
             if(f.key=="ReflectionDistance"){f.kind="enum";f.options="1,0,2";}
             if(f.key=="ReflectionScenery"||f.key=="ShortReflectionDistance"){f.kind="enum";f.options="0,1";}
+            // 1 is a fixed test scene: files may keep it, the panel can't pick it
+            if(f.key=="ReflectionProducer"){f.kind="enum";f.options="0,2,3";}
             if(f.key=="ReflectionScenery" && explicitValue(savedValues[file],"Water","ReflectionProducer")=="3")f.inherited="1";
             auto value=[&](const Values& values){
                 auto raw=explicitValue(values,f.section,f.key);
@@ -377,6 +379,12 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             addWater(WaterFile,{"Puddles",1,0,2,.05f});
             addWater(WaterFile,{"PuddleFillSeconds",90,1,3600,1});
             addWater(WaterFile,{"PuddleDrySeconds",240,1,3600,1});
+        }
+        if(extendedWaterControls){
+            addWater(WaterFile,{"ScreenReflections",1,0,1,1});
+            addWater(WaterFile,{"ReflectionProducer",0,0,3,1});
+            addWater(WaterFile,{"RainRingStrength",1,0,10,.05f});
+            addWater(WaterFile,{"RegionalSlimeStrength",1,0,1,.01f});
         }
         std::map<std::string,std::string> slimeParents;
         for(const auto& field:out){
