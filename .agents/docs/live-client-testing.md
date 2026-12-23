@@ -2,14 +2,12 @@
 
 ## Live client
 
-- The client overwrites `northlight-renderer.log` on launch; copy it after each
-  run you want to compare.
+- Each launch overwrites `northlight-renderer.log` and, with the Vulkan layer, `northlight.vulkan.log`; copy them after each run you want to compare.
 - Each relaunch needs a manual login, so batch changes before rebuilding.
-- Close the `WowClient64.exe` test client you launched without asking when
-  rebuilding or relaunching: stop that specific PID (`Stop-Process -Id <pid>`),
+- Close the `WowClient64.exe` test client you launched without asking when rebuilding or relaunching: stop that specific PID (`Stop-Process -Id <pid>`),
   never by process name, and report what you stopped.
-- Never scan the client's mapped GPU memory from the CPU unless necessary: it is
-  device-local and a scan can stall the client for many seconds.
+- Never scan the client's mapped GPU memory from the CPU unless necessary: it is device-local and a scan can stall the client for many seconds.
+- The client overwrites `northlight-renderer.log` on launch; copy it after each run you want to compare.
 
 ## Performance A/B
 
