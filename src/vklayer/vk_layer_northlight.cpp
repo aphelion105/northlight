@@ -4498,7 +4498,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }
@@ -5082,7 +5082,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBi
     if(first<=3&&3<first+count){
         dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
         if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)
-            if(auto* l=replayOf(cb))l->set3=list[3-first];
+            if(auto* l=replayListOf(cb))l->set3=list[3-first];
     }
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("SETS first=%u count=%u dynamic=%u",first,count,dynamicCount);
@@ -5413,6 +5413,7 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
     if(n)if(ReplayList* replay=replayListOf(cb)){
         if(replay->active)replay->primaryStateLost=true;
         else replay->primaryState.clear();
+        replay->set3=VK_NULL_HANDLE;
     }
     if(n&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed)))
         if(ReplayList* replay=replayOf(cb)){

@@ -848,6 +848,11 @@ assert mask[105][230] == BLACK, 'alpha-tested actor coverage escaped its materia
 assert mask[112][230] == BLACK, 'actor mask ignored the final depth'
 assert mask[96][48] == BLACK and mask[35][230] == BLACK, 'rigid or sky pixels entered the actor mask'
 assert 'actor mask view' in log, log[-1200:]
+# An inline world pass can rely on the draw records the primary bound before it began.
+inline_mask, log = run(3, actor_scene=True, ao_debug=9, reuse_world='submitted', world_inline=True)
+assert 'actor mask view' in log, log[-1200:]
+assert inline_mask[96][230] == WHITE and inline_mask[130][230] == WHITE, 'an inline world pass lost its actors from the mask'
+assert inline_mask[105][230] == BLACK and inline_mask[96][48] == BLACK, 'inline actor mask ignored its material or bounds'
 indirect, log = run(3, actor_scene='indirect', ao_debug=9, recreate=True)
 assert 'AOACTOR indirect replay batches=1' in log, log[-1200:]
 assert indirect[96][230] == WHITE and indirect[130][230] == WHITE, 'missing indirect actor'

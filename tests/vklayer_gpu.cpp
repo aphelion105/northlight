@@ -1288,9 +1288,23 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         setFixtureDepth(cb,VK_FALSE);
         const Quad mark{{-.9f,-.9f,-.5f,-.5f},{0.f,1.f,0.f,1.f},.5f};
         vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+        // The client can bind the draw records (set 3) before the pass and never again inside it.
+        if(actorScene)vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
         if(!unbound){
             vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
             if(depthlessRestore)vkCmdDraw(cb,4,1,0,0);
+            if(actorScene){
+                const Quad actor{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box};
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
+                setFixtureDepth(cb,VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
+                if(dynamicDepth)vkCmdSetCullModeEXT(cb,actorCull());
+                vkCmdBindIndexBuffer(cb,model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                vkCmdPushConstants(cb,model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof actor,&actor);
+                vkCmdDrawIndexed(cb,4,1,0,0,1);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                setFixtureDepth(cb,VK_FALSE);
+                vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+            }
             vkCmdEndRenderPass(cb);
         }
         if(depthlessRestore){
