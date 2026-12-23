@@ -6,7 +6,7 @@ struct LayerSettings {
     std::shared_ptr<NorthlightSettings::Service> service;
     std::string revision;
     NorthlightQuality::Settings quality;
-    nlvk::SharedWater water;
+    nlvk::WaterFrames water;   // guarded by aoLock after startup
     std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();
     std::mutex celestialLock;
     std::shared_ptr<const NorthlightCelestialProfiles::Table> celestial;
@@ -24,16 +24,7 @@ std::shared_ptr<const NorthlightCelestialProfiles::Table> layerCelestialTable() 
     return layerSettings.celestialValid ? layerSettings.celestial : nullptr;
 }
 
-nlvk::SharedWater readSharedWater() {
-    tideglassSurfaceConfigReload();
-    const auto& c = tideglassSurfaceConfig();
-    nlvk::SharedWater w;
-    w.underwater = c.underwater;
-    w.lava = c.lava;
-    w.reflection = c.reflection;
-    w.screenReflections = c.screenReflections;
-    return w;
-}
+std::string waterSettingsPath() { return (settingsRoot() / "water.ini").string(); }
 
 // The families whose evidence gate is open, comma separated (empty: none).
 std::string layerAcceptedFamilies() {
@@ -110,7 +101,11 @@ void layerSettingsStartup() {
         logf("SETTINGS failed, using built-in defaults");
     }
     NorthlightDiagnostics::configure(L.quality.diagnostics != 0);
-    L.water = readSharedWater();
+    try {
+        L.water.load(waterSettingsPath());
+    } catch (const std::exception& ex) {
+        logf("SETTINGS water.ini not read, using built-in defaults: %s", ex.what());
+    }
     const std::string accepted = layerAcceptedFamilies();
     logf("GATE evidence=%s accepted=%s", layerEvidenceFamilies().c_str(), accepted.empty() ? "none" : accepted.c_str());
 }
@@ -156,9 +151,9 @@ bool layerSettingsPoll() {
             L.celestial = std::make_shared<NorthlightCelestialProfiles::Table>(update->runtime->celestial);
             L.celestialValid = true;
         }
-        L.revision = update->revision;
+        const auto applied = std::exchange(L.revision, update->revision);
         L.service->acknowledge(*update);
-        L.water = readSharedWater();
+        L.water.update(waterSettingsPath(), applied, L.revision);
         logf("SETTINGS applied preset=%s", NorthlightQuality::name(L.quality.preset));
         return true;
     } catch (...) {
@@ -172,7 +167,8 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     NorthlightQuality::Settings quality = L.quality;
     if (layerMasterOff.load(std::memory_order_relaxed)) quality.effects = 0;   // Ctrl+Shift+F10: Effects=0 on top
     layerEffectsOn.store(quality.effects != 0, std::memory_order_relaxed);
-    nlvk::applySharedQuality(s, quality, L.water, L.evidence);
+    s.water = L.water.current();
+    nlvk::applySharedQuality(s, quality, s.water->shared, L.evidence);
     s.bloomStrength = L.hdr[NorthlightHdrSettingsContract::BloomStrength];
     s.wideBloom = NorthlightBloom::useWide(s.bloomStrength, L.hdr[NorthlightHdrSettingsContract::WideBloom]);
     const auto extras = nlvk::gatedExtras(quality, L.evidence);

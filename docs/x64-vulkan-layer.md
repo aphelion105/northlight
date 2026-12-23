@@ -349,6 +349,8 @@ Working:
   installed world cache. The layer prepares a 160-yard region asynchronously
   and falls back to the shared sky reflection when it cannot find scenery.
   The optional `water.ini` beside `WowClient64.exe` supplies Tideglass settings.
+  With the family open at startup, the layer prepares water capture and the actor
+  mirror even when their settings are off, so saving them on needs no restart.
   The experimental actor mirror, enabled with the other reflection passes, also replays supported
   moving skinned M2 draws. Set `ReflectionSurfaceFlat = 1` and
   `ReflectionResolution = 100` in `water.ini`. A matching water plane from
@@ -535,6 +537,9 @@ before you relaunch the client.
 - `test_vklayer_settings_fields.py` builds `tests/vklayer_settings_fields.cpp`
   against `layer_settings_fields.h` and checks which keys the panel hides,
   greys or enables.
+- `test_vklayer_water_settings.py` builds `tests/vklayer_water_settings.cpp`
+  against `water_frame_settings.h` and checks the `water.ini` snapshot each
+  frame holds, and which captures each setting and evidence value asks for.
 - `test_vklayer_parity_inventory.py` builds `tests/vklayer_parity_inventory.cpp`
   and checks that `docs/x64-vulkan-parity.md` has a row, with a known family and
   status, for every D3D9 settings key the layer follows, each layer extra and

@@ -43,7 +43,8 @@ TideglassCamera underwaterCamera(Device* dev,const nlvk::FrameState& frame,const
 
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                             const nlvk::AoSettings& settings,const TideglassCamera& camera,const HostTarget& effect){
-    static const Config config;
+    if(!settings.water)return false;
+    const auto& config=settings.water->config;
     const bool slime=camera.camera==WaterHostLiquidSlime;
     const auto& slimeStyle=config.slimeStyle;
     const auto& world=frame.world;

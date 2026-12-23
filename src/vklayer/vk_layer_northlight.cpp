@@ -156,6 +156,7 @@
 #include "shared_quality.h"
 #include "../settings/settings_service.h"
 #include "layer_settings_fields.h"
+#include "water_frame_settings.h"
 #include "layer_zone.h"
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
@@ -304,15 +305,15 @@ struct Instance {
     bool swapchainColorSpace=false;
 };
 
-bool waterSnapshotEnabled=false;
+bool waterSnapshotEnabled=false;   // the device can capture water; waterJournalWanted says whether it does
 bool actorSunStartup=false;
-bool actorMirrorStartup=false;
-bool waterSnapshotForced=false;
+bool actorMirrorStartup=false;     // the device can mirror actors; AoSettings::tideglassActorMirror says whether it does
+bool waterSnapshotForced=false,actorMirrorForced=false;
 int spellFogCurveMode();
 bool spellFogEarlyWanted();
 uint64_t spellFogOpenFrame(bool beginning,bool secondary=false);
 bool stockAppearanceEnabled();
-std::atomic<bool> waterSurfaceWanted{false},magmaBracketWanted{false};
+std::atomic<bool> waterSurfaceWanted{false},waterJournalWanted{false},magmaBracketWanted{false};
 std::atomic<bool> equipmentFogTraceWanted{false};
 
 #define NL_DEVICE_FUNCS(X) \
@@ -2213,12 +2214,13 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     const bool legacy=inherited&&inherited->renderPass&&!inherited->pNext&&inherited->subpass==0;
     l->inheritedPass=legacy?inherited->renderPass:VK_NULL_HANDLE;
     l->inheritedFramebuffer=legacy?inherited->framebuffer:VK_NULL_HANDLE;
-    l->waterJournal=legacy&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
+    const bool journalWater=waterJournalWanted.load(std::memory_order_relaxed);
+    l->waterJournal=legacy&&journalWater&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
     l->waterUnsupported=false;l->firstLiquid=0;
     l->viewport={};l->waterViewport={};l->waterDraw=false;l->waterViewportChanged=false;
     l->waterPrimaryGuard=(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;
     l->earlySpellStamp=legacy&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed))?spellFogOpenFrame(true,true):0;
-    l->liquidOrder=legacy&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))?nlvk::LiquidOrder::Empty:nlvk::LiquidOrder::Unclassified;
+    l->liquidOrder=legacy&&((waterSnapshotEnabled&&journalWater)||capturing.load(std::memory_order_relaxed))?nlvk::LiquidOrder::Empty:nlvk::LiquidOrder::Unclassified;
 }
 
 // Colour, fog and projection must describe the same opaque model in this world pass.
@@ -3018,8 +3020,15 @@ void readAoSettings(nlvk::AoSettings& s){
         if(nlvk::parseDrawClasses(h,mask))s.hideClasses=mask;
         else logf("DRAWCLASS NORTHLIGHT_VKLAYER_HIDE=%s has an unknown class",h);
     }
+}
+// Recordings read these flags without aoLock. Call it after every change to aoSettings.
+void refreshCaptureDemand(const nlvk::AoSettings& s){
+    const auto demand=nlvk::captureDemand(s,spellFogEarlyWanted());
+    waterSurfaceWanted.store(demand.waterScene,std::memory_order_relaxed);
+    waterJournalWanted.store(demand.waterJournal||waterSnapshotForced,std::memory_order_relaxed);
+    magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup||s.gi.dynamicProbes,std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes,std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -3087,13 +3096,7 @@ void readAoFile(Device* dev){
     }
     if(!changed)return;
     rebuildAoSettings();
-    const auto& s=aoSettings;
-    waterSurfaceWanted.store(s.tideglassSurface||s.wantsMagmaReceiver(),std::memory_order_relaxed);
-    magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
-    hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup||s.gi.dynamicProbes,std::memory_order_relaxed);
-    equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
-    equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
+    refreshCaptureDemand(aoSettings);
     logAoSettings();
 }
 
@@ -4563,7 +4566,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     {std::lock_guard<std::mutex> g(aoLock);settings=aoSettings;}
     const bool liveEffects=markerMode==3&&settings.live&&!settings.debug;
     const bool fogInputs=settings.haze||settings.worldFog||settings.regionalFog||(settings.fogClouds&&settings.fogCloudDensity)||
-                         settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||actorMirrorStartup;
+                         settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||settings.tideglassActorMirror||actorMirrorForced;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
     const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
@@ -6046,22 +6049,19 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         }
         layerTerrainWeatherFixture(startupWeather);
         logAoSettings();
-        hiddenClasses.store(aoSettings.hideClasses);
         actorSunStartup=replayEnabled&&aoSettings.actorShadows;
-        actorMirrorStartup=replayEnabled&&aoSettings.tideglassActorMirror;
+        const auto capability=nlvk::captureCapability(aoSettings,layerSettings.evidence,spellFogEarlyWanted());
+        actorMirrorStartup=replayEnabled&&capability.actorMirror;
         std::call_once(stockSurfaceStartupOnce,[startupWeather]{
             wmoCavityStartup.store(replayEnabled&&aoSettings.wmoCavity,std::memory_order_relaxed);
             configureTerrainWeatherStartup(startupWeather);
         });
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        actorMirrorStartup=actorMirrorStartup||(replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR"));
+        actorMirrorForced=replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR");
+        actorMirrorStartup=actorMirrorStartup||actorMirrorForced;
 #endif
-        actorReplayWanted.store(wantsActorMask(aoSettings)||actorSunStartup||actorMirrorStartup||aoSettings.gi.dynamicProbes,std::memory_order_relaxed);
-        equipmentFogWanted.store(aoSettings.wantsEquipmentBanks(),std::memory_order_relaxed);
-        equipmentFogTraceWanted.store(aoSettings.equipmentFog&&aoSettings.equipmentFogTrace,std::memory_order_relaxed);
-        waterSurfaceWanted.store(aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver(),std::memory_order_relaxed);
-        magmaBracketWanted.store(aoSettings.tideglassMagmaBracket,std::memory_order_relaxed);
-        waterSnapshotEnabled=replayEnabled&&(waterSnapshotForced||aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver()||spellFogEarlyWanted());
+        waterSnapshotEnabled=replayEnabled&&(waterSnapshotForced||capability.water);
+        refreshCaptureDemand(aoSettings);
         wchar_t exe[MAX_PATH*2]={};
         GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
         logf("LAYER VK_LAYER_NORTHLIGHT loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,ver,captureAt,markerMode);

@@ -1,0 +1,143 @@
+// water.ini snapshots and capture demand of the Vulkan layer (src/vklayer/water_frame_settings.h).
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include "../src/vklayer/water_frame_settings.h"
+
+using nlvk::AoSettings;
+using nlvk::Evidence;
+using nlvk::Family;
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+static void write(const std::string& path, const char* keys) {
+    std::ofstream(path, std::ios::trunc) << "[Water]\n" << keys;
+}
+
+static void snapshots(const std::string& path) {
+    nlvk::WaterFrames frames;
+    CHECK(frames.current() && frames.current()->shared.lava);
+
+    write(path, "WaveStrength=2\nLava=0\nSlime=0\nRipples=0\nPuddles=0.5\nUnderwaterVisibility=80\n");
+    frames.load(path);
+    const auto startup = frames.current();
+    CHECK(startup->config.waveStrength == 2.f && startup->config.underwaterVisibility == 80.f);
+    CHECK(!startup->shared.lava && !startup->shared.slime && !startup->shared.ripples && startup->shared.puddles == .5f);
+    CHECK(startup->shared.enable && startup->shared.surface);
+
+    // A save publishes a new snapshot. The frame that holds the old one keeps its values.
+    write(path, "WaveStrength=3\nLava=1\n");
+    CHECK(frames.update(path, "a", "b"));
+    const auto saved = frames.current();
+    CHECK(saved != startup && saved->config.waveStrength == 3.f && saved->shared.lava);
+    CHECK(startup->config.waveStrength == 2.f && !startup->shared.lava);
+
+    // Drafts change the revision's suffix but not the files.
+    write(path, "WaveStrength=1\n");
+    CHECK(!frames.update(path, "b", "b+preview1"));
+    CHECK(!frames.update(path, "b+preview1", "b+display:sdr"));
+    CHECK(!frames.update(path, "b+display:sdr", "b"));
+    CHECK(frames.current() == saved);
+    // A draft can replace a save that was never applied.
+    CHECK(frames.update(path, "b", "c+preview2"));
+    CHECK(frames.current()->config.waveStrength == 1.f);
+
+    // A file that can't be used keeps the last good values.
+    write(path, "WaveStrength=broken\nLava=0\n");
+    CHECK(frames.update(path, "c", "d"));
+    CHECK(frames.current()->config.waveStrength == 1.f && frames.current()->shared.lava);
+    std::remove(path.c_str());
+    CHECK(frames.update(path, "d", "e"));
+    CHECK(frames.current()->config.waveStrength == 1.f && frames.current()->shared.lava);
+    write(path, "WaveStrength=2.5\n");
+    CHECK(frames.update(path, "e", "f"));
+    CHECK(frames.current()->config.waveStrength == 2.5f);
+}
+
+static AoSettings settingsOf(const nlvk::SharedWater& water, Evidence evidence, unsigned effects = 1,
+                             NorthlightQuality::Preset preset = NorthlightQuality::Preset::Quality) {
+    NorthlightQuality::Settings q{};
+    q.effects = effects;
+    q.preset = preset;
+    AoSettings s;
+    nlvk::applySharedQuality(s, q, water, evidence);
+    return s;
+}
+
+static void independentWork() {
+    const Evidence tideglass{1u << unsigned(Family::Tideglass)};
+    const auto all = settingsOf({}, tideglass);
+    CHECK(all.tideglassSurface && all.tideglassSlime && all.tideglassMagma && all.tideglassUnderwater);
+    CHECK(all.tideglassReflections && all.tideglassRipples && all.tideglassWakes && all.tideglassGround);
+
+    nlvk::SharedWater w;
+    w.surface = false;
+    auto s = settingsOf(w, tideglass);
+    CHECK(!s.tideglassSurface && !s.tideglassWakes && !s.tideglassReflections && !s.tideglassStaticMirror && !s.tideglassActorMirror);
+    CHECK(s.tideglassSlime && s.tideglassMagma && s.tideglassUnderwater && s.tideglassRipples && s.tideglassGround);
+    w = {};
+    w.slime = false;
+    s = settingsOf(w, tideglass);
+    CHECK(!s.tideglassSlime && s.tideglassSurface && s.tideglassMagma && s.tideglassReflections);
+    w = {};
+    w.ripples = false;
+    s = settingsOf(w, tideglass);
+    CHECK(!s.tideglassRipples && s.tideglassWakes && s.tideglassSurface);
+    w = {};
+    w.puddles = 0;
+    s = settingsOf(w, tideglass);
+    CHECK(!s.tideglassGround && s.tideglassSurface && s.tideglassRipples);
+    w = {};
+    w.enable = false;
+    s = settingsOf(w, tideglass);
+    CHECK(!s.tideglassSurface && !s.tideglassSlime && !s.wantsMagmaReceiver() && !s.tideglassUnderwater);
+    CHECK(!s.tideglassReflections && !s.tideglassActorMirror && !s.tideglassRipples && !s.tideglassWakes && !s.tideglassGround);
+}
+
+static bool anyDemand(const nlvk::CaptureDemand& d) { return d.waterScene || d.waterJournal || d.actorMirror; }
+
+static void demand() {
+    using NorthlightQuality::Preset;
+    const Evidence none{}, fog{1u << unsigned(Family::Fog)}, tideglass{1u << unsigned(Family::Tideglass)};
+    for (const auto evidence : {none, fog}) {
+        const auto s = settingsOf({}, evidence);
+        CHECK(!anyDemand(nlvk::captureDemand(s, false)));
+        const auto ready = nlvk::captureCapability(s, evidence, false);
+        CHECK(!ready.water && !ready.actorMirror);
+        // Spell fog keeps its own claim on the journal.
+        CHECK(nlvk::captureCapability(s, evidence, true).water);
+        const auto spell = nlvk::captureDemand(s, true);
+        CHECK(spell.waterJournal && !spell.waterScene && !spell.actorMirror);
+    }
+    for (const auto evidence : {tideglass, Evidence::all()}) {
+        for (const auto preset : {Preset::Performance, Preset::Balanced, Preset::Quality}) {
+            const auto d = nlvk::captureDemand(settingsOf({}, evidence, 1, preset), false);
+            CHECK(d.waterScene && d.waterJournal && d.actorMirror);
+        }
+        // Everything off at startup: no work, but a later save must be able to turn it on.
+        nlvk::SharedWater dry;
+        dry.surface = dry.lava = false;
+        dry.reflection = 0;
+        for (const auto& s : {settingsOf(dry, evidence), settingsOf({}, evidence, 0)}) {
+            CHECK(!anyDemand(nlvk::captureDemand(s, false)));
+            const auto ready = nlvk::captureCapability(s, evidence, false);
+            CHECK(ready.water && ready.actorMirror);
+        }
+        nlvk::SharedWater lavaOnly;
+        lavaOnly.surface = false;
+        const auto lava = nlvk::captureDemand(settingsOf(lavaOnly, evidence), false);
+        CHECK(lava.waterScene && lava.waterJournal && !lava.actorMirror);
+        const auto fogOnly = nlvk::captureDemand(settingsOf(dry, evidence), true);
+        CHECK(!fogOnly.waterScene && fogOnly.waterJournal && !fogOnly.actorMirror);
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    snapshots(argv[1]);
+    independentWork();
+    demand();
+    std::printf(failures ? "vklayer water settings: %d failure(s)\n" : "vklayer water settings: all checks passed\n", failures);
+    return failures ? 1 : 0;
+}

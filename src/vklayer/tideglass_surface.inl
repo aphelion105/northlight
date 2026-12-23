@@ -17,29 +17,15 @@ void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkVi
     rows[8][3]=1;
 }
 
-Config loadTideglassSurfaceConfig(){
-    ConfigFile file;
-    try{file.Load((settingsRoot()/"water.ini").string());}
-    catch(const std::filesystem::filesystem_error&){}
-    return file.Get();
-}
-Config& tideglassSurfaceConfigStore(){
-    static Config config=loadTideglassSurfaceConfig();
-    return config;
-}
-const Config& tideglassSurfaceConfig(){return tideglassSurfaceConfigStore();}
-// water.ini is re-read when the panel changes settings.
-void tideglassSurfaceConfigReload(){tideglassSurfaceConfigStore()=loadTideglassSurfaceConfig();}
-
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
                          const VkViewport& liquidViewport,float trackedRain,const HostTarget*& fogSurface){
     const auto& world=frame.world;
     const auto& p=state.projection;
     const float depthMin=liquidViewport.minDepth,depthMax=liquidViewport.maxDepth;
-    if(world.key.owner!=cb||!state.camera||!state.sky||!state.projectionLive||
+    if(!settings.water||world.key.owner!=cb||!state.camera||!state.sky||!state.projectionLive||
        !(p.px>0&&p.py>0&&p.nearZ>0&&p.farZ>p.nearZ&&depthMax>depthMin&&depthMin>=0&&depthMax<=1))return false;
-    const auto& config=tideglassSurfaceConfig();
+    const auto& config=settings.water->config;
     if(!config.enable||!config.surface)return false;
     const auto style=ConfigFile::WaterStyle(config);
     const unsigned w=world.key.w,h=world.key.h;

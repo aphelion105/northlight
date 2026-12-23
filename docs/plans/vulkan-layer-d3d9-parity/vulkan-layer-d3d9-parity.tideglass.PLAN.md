@@ -187,7 +187,7 @@ These are the umbrella checks applied to this family. Prior accepted families re
 - [ ] AC-1 → steps 3–14. No new backend module exists. The package retains version.dll, northlight/northlight.vulkan.dll and northlight/northlight.vulkan.manifest.json and loads through the stub with no launcher. (manual — leave unticked, report as pending)
 - [ ] AC-2 → steps 1–3, 14. Every one of the 33 named controls has one Tideglass row with correct file, section, availability and final Matched, Approximated or Dropped (signed off) status. RegionalSlime counts once.
 - [ ] AC-3 → steps 13–14. Every Dropped entry carries a written reason and the user's sign-off. (manual — leave unticked, report as pending)
-- [ ] AC-4 → steps 1–3. Preserve out-of-scope entries and alternatives including water-host.ini [WaterIntegration] Enable.
+- [x] AC-4 → steps 1–3. Preserve out-of-scope entries and alternatives including water-host.ini [WaterIntegration] Enable.
 - [ ] AC-5 → steps 2–12. Each accepted setting from file and panel matches reference range, default, preset and effect. Producer 1 survives file load and unrelated saves and is absent from selectable options.
 - [ ] AC-6 → steps 2–4, 13. Feature control remains in shared settings. No new diagnostic or environment feature switches. Old debug feature entries cannot override defaults.
 - [ ] AC-7 → steps 2–4, 14. Existing files survive startup migrations and absent shared files retain the foundation's factory behavior.
@@ -227,7 +227,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-2, AC-4, AC-5, AC-6, AC-7, AC-10, AC-17
   - *Commit* `Connect the Water panel to shared settings`
 
-- [ ] **1.3 Publish immutable frame settings and refresh capture demand** — step 3, runtime and gating
+- [x] **1.3 Publish immutable frame settings and refresh capture demand** — step 3, runtime and gating
   - *Done when* Verify `ConfigFile` loads once per startup or reload, one immutable config + `SharedWater` snapshot is published per frame with no unsynchronized store reads, failed saves retain the previous snapshot, and independent capture demand refreshes on save (preserving `SpellFog`). Test absent, wrong, `Tideglass`, and `all` evidence, presets, and `Effects=0`. Update group availability as each functional increment lands.
   - *Satisfies* AC-1, AC-2, AC-4, AC-5, AC-6, AC-7, AC-8, AC-10, AC-17
   - *Commit* `Refresh Tideglass frame settings and capture demand together`

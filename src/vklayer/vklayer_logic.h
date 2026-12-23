@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -326,8 +327,11 @@ inline Evidence parseEvidence(const char* value,std::string* unknown){
 // Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
 // mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
 // effect masks (0 leaves them empty, for comparison).
+struct WaterFrame;   // water_frame_settings.h
 struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;unsigned haze=50;
                    bool tideglassUnderwater=false,tideglassSurface=false,tideglassReflections=false,tideglassStaticMirror=false,tideglassActorMirror=false,tideglassWakes=false;
+    bool tideglassSlime=false,tideglassRipples=false,tideglassGround=false;
+    std::shared_ptr<const WaterFrame> water;   // the water.ini values these switches came from
     unsigned method=0,quality=0,nightBrightness=50,aurora=0;
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;
     bool staticShadowFar=true;
