@@ -30,3 +30,5 @@ reports do not establish success. Component checks do not prove game FPS.
 - Read per-test reports on failure. Detailed logs are written to `out/test-output/<unique-run>/<test>/`. Inspect only the failing test's directory (and never scan all of `out/test-output/`).
 
 - Respect suite flags & known failures. Use `--require client` when testing client-dependent renderer paths so missing binaries fail loudly instead of silently `SKIP`ping. Do not remove `known-fail=...` tags from `tests/KNOWN_FAILURES.md` unless a test reports `XPASS`.
+
+- Run new or previously failing GPU tests one per invocation: a bad one can take down the display and force a reboot.

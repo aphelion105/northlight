@@ -14,18 +14,13 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         A::Config config;config.radius=settings.shadow.actorRadius;config.cpuMs=settings.shadow.actorCpuMs;
         radius=float(actorSelections[dev].selector.radius(config));
     }
-    const NorthlightGI::Vec3 eye(state.position[0],state.position[1],state.position[2]);
     const auto add=[&](size_t command,uint32_t sub,const float* roots,const float* axes,uint32_t count){
         const size_t first=out.roots.size();
-        bool inside=radius<=0;
         for(uint32_t i=0;i<count;++i){
-            const NorthlightGI::Vec3 root(roots[3*i],roots[3*i+1],roots[3*i+2]);
-            inside=inside||nlvk::lamp_actors::squaredDistance(root,eye)<=radius*radius;
-            out.roots.push_back(root);
+            out.roots.push_back({roots[3*i],roots[3*i+1],roots[3*i+2]});
             std::copy_n(axes+9*size_t(i),9,out.axes.emplace_back().begin());
         }
-        if(inside)out.draws.push_back({command,sub,first,count});
-        else{out.roots.resize(first);out.axes.resize(first);}
+        out.draws.push_back({command,sub,first,count});
     };
     IndirectRead read;
     std::vector<float> roots,axes;
@@ -96,6 +91,8 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         for(uint32_t i=0;i<read.subs.size();++i)
             if(const auto& sub=read.subs[i];sub.instances)add(index,i,&read.roots[sub.first],&read.axes[3*sub.first],sub.instances);
     }
+    nlvk::lamp_actors::limitRadius(out,{state.position[0],state.position[1],state.position[2]},
+                                   {state.inverseView[8],state.inverseView[9],state.inverseView[10]},radius);
     return out;
 }
 

@@ -2,6 +2,7 @@
 
 #include "../gi/world_gi.h"
 #include "../lights/point_light_shadow.h"
+#include "../shadows/actor_shadow_selection.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -29,6 +30,29 @@ struct Casters {std::vector<Caster> draws;std::vector<NorthlightGI::Vec3> roots;
 inline float squaredDistance(const NorthlightGI::Vec3& a,const NorthlightGI::Vec3& b){
     const float x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;
     return x*x+y*y+z*z;
+}
+// True for an upright body in the camera's line of sight. The camera orbits the player, so that includes the player.
+inline bool inSight(const NorthlightGI::Vec3& root,const NorthlightGI::Vec3& eye,const NorthlightGI::Vec3& forward){
+    namespace S=NorthlightActorShadowSelection;
+    for(unsigned step=0;step<=6;++step){
+        const NorthlightGI::Vec3 at(root.x,root.y,root.z+S::SelfAxis*float(step)/6);
+        const float along=(at.x-eye.x)*forward.x+(at.y-eye.y)*forward.y+(at.z-eye.z)*forward.z;
+        if(along>=S::SelfMinT&&along<=S::SelfMaxT&&squaredDistance(at,eye)-along*along<=S::SelfRay*S::SelfRay)return true;
+    }
+    return false;
+}
+// Keeps the draws within `radius` of the camera or of anyone in its line of sight. Counted from the camera alone, zooming out
+// drops the player. `forward` has unit length.
+inline void limitRadius(Casters& casters,const NorthlightGI::Vec3& eye,const NorthlightGI::Vec3& forward,float radius){
+    if(radius<=0)return;
+    std::vector<NorthlightGI::Vec3> centres{eye};
+    // One body has many draws with the same root.
+    for(const auto& root:casters.roots)if(squaredDistance(root,centres.back())>0&&inSight(root,eye,forward))centres.push_back(root);
+    casters.draws.erase(std::remove_if(casters.draws.begin(),casters.draws.end(),[&](const Caster& draw){
+        for(uint32_t k=0;k<draw.count;++k)for(const auto& centre:centres)
+            if(squaredDistance(casters.roots[draw.first+k],centre)<=radius*radius)return false;
+        return true;
+    }),casters.draws.end());
 }
 using Placements=std::vector<NorthlightGI::WorldPlacementCoverage>;
 inline bool placed(const Placements& models,const NorthlightGI::Vec3& root,const Axes& axes,const NorthlightGI::Vec3& lamp){

@@ -1489,8 +1489,13 @@ assert clouds != moving_clouds, 'advancing the wind left fog banks at the same p
 assert clouds[H // 2][W // 2] == clear_clouds[H // 2][W // 2], 'fog banks crossed the foreground receiver'
 assert all(a[3] == b[3] == 96 for first, second in zip(clouds, moving_clouds) for a, b in zip(first, second))
 assert fog_frame('rain-clouds', enabled=0, fogclouds=1, fogclouddensity=0)[0] == clear_clouds
-_, imported_log = fog_frame('rain-clouds', fogclouds=1, fogclouddensity=200)
-assert 'WORLDFOG active' in imported_log and 'FOGCLOUDS active' not in imported_log
+# Fog banks draw over the imported atmosphere, regional fog does not.
+imported_only, _ = fog_frame('rain-clouds', fogclouds=0, regionalfog=1, rainfog=2)
+imported_clouds, imported_log = fog_frame('rain-clouds', fogclouds=1, fogclouddensity=200, regionalfog=1, rainfog=2)
+assert 'WORLDFOG active' in imported_log and 'FOGCLOUDS active' in imported_log, 'the imported atmosphere suppressed the fog banks'
+assert 'REGIONALFOG active' not in imported_log, 'regional fog stacked with imported fog'
+assert sum(a != b for line, other in zip(imported_clouds, imported_only) for a, b in zip(line, other)) > W * H // 16
+assert fog_frame('rain-clouds', fogclouds=1, fogclouddensity=0, regionalfog=1, rainfog=2)[0] == imported_only
 
 # The independent sky-cloud pass shades clear-sky depth with the D3D11 atlas.
 sky_options = dict(enabled=0, skyclouds=1, skycloudcoverage=100)

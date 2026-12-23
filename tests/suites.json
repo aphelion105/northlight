@@ -58,6 +58,7 @@
   "architecture": {
     "description": "Compiled production contracts for frame demand, four Draw adapters, capture ownership and model-normal consumers. No game or GPU timings.",
     "tests": [
+      "test_swinging_lantern_owner.py",
       "test_frame_requirements.py",
       "test_canonical_gpu_scene.py",
       "test_tracked_uploads.py",

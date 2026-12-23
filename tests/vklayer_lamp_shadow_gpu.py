@@ -150,6 +150,9 @@ def check_actor_casters(run, write_world_geometry, fixture_dir, out):
     # Over its CPU target the layer lowers the actor radius below this actor's 27 yards within two seconds.
     limited, _ = render(1, (9.5, -6.7, 24), frames=60, cpu_ms=1)
     assert limited == plain, 'an actor past the lowered shadow radius still cast from a lamp'
+    # The camera looks at the player, who keeps the shadow however low the radius goes.
+    watched, _ = render(1, (1.5, -1, 28), frames=60, cpu_ms=1)
+    assert darker(watched, plain) > 50, 'the lowered shadow radius dropped the actor the camera looks at'
     # A model of the world cache is in the cube already. Drawn again as an actor, a lamp's own lantern would block all its light.
     scene(9.5, -3, category=1, translation=(24, 9.5, -6.7), scene_hash='2' * 64)
     placed, _ = render(1, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_TURNED': '0'})

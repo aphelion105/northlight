@@ -94,7 +94,8 @@ FORMAT = 'northlight-world-cache-install/1'
 # Scene v4 resolves reviewed native-anchor variants for the hanging lantern.
 # Fog v2 includes indoor exclusion bounds for the added expansion regions.
 # 0.4.1 (December 18) refreshes every stage, including independently reusable instance geometry.
-CACHE_VERSIONS = {'scene': 5, 'lights': 3, 'fog': 3, 'celestial': 2, 'instances': 2, 'validation': 2}
+# Scene v6 keeps swinging lantern housings from blocking their own lamp.
+CACHE_VERSIONS = {'scene': 6, 'lights': 3, 'fog': 3, 'celestial': 2, 'instances': 3, 'validation': 2}
 
 
 def stale_cache_steps(manifest):

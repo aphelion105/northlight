@@ -55,6 +55,32 @@ static void reaching(){
     swinging.axes[0]=Turned;
     assert(!reach(light,swinging,model({0,0,2.5f}),256).faces);
 }
+static void radius(){
+    // The camera at the origin looks along +X and slightly down at a player 15 yards away.
+    const Vec3 eye(0,0,6),forward(.95f,0,-.3122f);
+    const auto kept=[&](std::initializer_list<Vec3> roots,float yards){
+        auto casters=at(roots);
+        limitRadius(casters,eye,forward,yards);
+        std::vector<size_t> commands;
+        for(const auto& draw:casters.draws)commands.push_back(draw.command);
+        return commands;
+    };
+    using Kept=std::vector<size_t>;
+    const Vec3 player(14.25f,0,0),beside(14.25f,8,0),close(3,6,0),distant(20,30,0);
+    // The radius counts from the player: zooming out past it must not drop the player or whoever stands close by.
+    assert((kept({player,beside,close,distant},12)==Kept{0,1,2}));
+    assert((kept({distant,player},12)==Kept{1}));
+    assert((kept({player,distant},0)==Kept{0,1}));
+    // Someone behind the camera is not the player.
+    assert(kept({Vec3(-14.25f,0,10)},12).empty());
+    // The camera may look up past a player it stands close to.
+    assert((kept({Vec3(2,3,2)},12)==Kept{0}));
+    // One instance inside keeps the whole draw.
+    Casters instanced;
+    instanced.roots={distant,player};instanced.axes={Upright,Upright};instanced.draws={{0,0,0,2}};
+    limitRadius(instanced,eye,forward,12);
+    assert(instanced.draws.size()==1);
+}
 static void budget(){
     const auto make=[](unsigned slot,unsigned faces,float score){Lamp l;l.slot=slot;l.faces=faces;l.score=score;return l;};
     std::vector<Lamp> lamps={make(0,63,1),make(1,3,10),make(2,7,1.1f)};
@@ -91,4 +117,4 @@ static void projection(){
         }
     }
 }
-int main(){reaching();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, face budget, projection");}
+int main(){reaching();radius();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, face budget, projection");}

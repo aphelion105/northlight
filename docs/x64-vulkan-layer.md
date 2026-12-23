@@ -577,9 +577,10 @@ Debug views and `masks = 0` suspend haze. Haze requires mask evidence to protect
 already-composited water, particles and world text.
 
 `RainFog` controls the rain and snow contribution to haze and regional fog
-from 0 to 2. `FogClouds` enables moving ground fog banks when the imported
-atmosphere is inactive. The banks use the local terrain field, shared wind
-and 3D noise. `FogCloudDensity` sets coverage from 0 to 200 percent.
+from 0 to 2. `FogClouds` enables moving ground fog banks, over the imported
+atmosphere too (D3D9 draws them only without it). The banks use the local
+terrain field, shared wind and 3D noise. `FogCloudDensity` sets coverage from
+0 to 200 percent.
 
 The 1 December harbour fixtures exercised the 26 November `WowClient64.exe`
 (`d2d45cda…`) with its matching shader distribution, and the installed
@@ -1303,6 +1304,14 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **An actor radius counted from the camera drops the player.** `ActorShadowCpuMs`
+  can lower the radius to 12 yards, less than the camera's usual distance, and takes
+  2 to 32 seconds per step to raise it. Lamp shadows therefore also count it from
+  whoever is in the camera's line of sight (`limitRadius`).
+- **A lamp whose housing has no owner tag lights nothing.** Its static shadow cube
+  sees the housing on every side, so the lamp works only with `PointShadows = 0`.
+  The world cache builder sets the tag (`renderer/m2_light_geometry.py`), so a fix
+  there needs a higher scene revision in `CACHE_VERSIONS` and a cache rebuild.
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
 - **Scanning mapped memory freezes the client.** The client's host-visible

@@ -40,8 +40,12 @@ def encloses(vertices,triangles,group,point,extent,visible=None):
     return hits>=56 and outward*16>=hits*15
 
 
-def source_components(vertices,triangles,materials,lights,static_vertex,alpha_at=None):
-    """Return triangle -> source index; preserve the surrounding fixture."""
+def source_components(vertices,triangles,materials,lights,static_vertex,alpha_at=None,rigid_bone=None):
+    """Return triangle -> source index; preserve the surrounding fixture.
+
+    rigid_bone(v) is the single bone vertex v hangs from, or None. A swinging housing
+    still belongs to a renderer-owned source (kind 3), that light never moves.
+    """
     if not triangles or len(triangles)>65536 or not 1<=len(lights)<=64:return {}
     referenced={v for t in triangles for v in t[:3]}
     low=[min(vertices[v][k] for v in referenced) for k in range(3)]
@@ -78,7 +82,9 @@ def source_components(vertices,triangles,materials,lights,static_vertex,alpha_at
         if len(inside)!=1:continue
         light=inside[0]
         if not light[6]&2 or max(span)>light[3]*.25:continue
-        if not all(static_vertex(v) for v in ids):continue
+        if not all(static_vertex(v) for v in ids):
+            bones={rigid_bone(v) for v in ids} if rigid_bone and light[5]==3 else {None}
+            if len(bones)!=1 or None in bones:continue
         if encloses(vertices,triangles,group,light[0],max(span),alpha_at if materials[triangles[group[0]][3]][1]==1 else None):
             result.update((i,light[4]) for i in group)
     return result

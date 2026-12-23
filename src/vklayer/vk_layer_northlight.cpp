@@ -4031,11 +4031,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // D3D9 has no outdoor, underwater or sky condition on GI: only the input guards of the lighting frame.
     const bool probeGiEnabled=s.gi.on&&s.gi.strength&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
-    const bool cloudFallback=s.fogClouds&&s.fogCloudDensity;
+    const bool cloudsWanted=s.fogClouds&&s.fogCloudDensity;
     const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
     const bool celestial=s.celestialEffects&&outdoorSky&&submerged.depth<=0.f;
-    const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
-    const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
+    const bool regionalWanted=s.regionalFog&&!atmosphere.valid;
+    const auto local=(regionalWanted||cloudsWanted)&&outdoorFog?fogTerrain(dev,state):nullptr;
+    const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
     // Equipment lights (step 10) and sky lightning flashes (sky slice step 8): read outside hostLock before selection.
     nlvk::EquipmentBanks equipmentBanks;
@@ -4107,7 +4108,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }
     const bool skyLayersWanted=skyLayersRecorded&&(s.foreverCelestial||s.celestialEffects);
-    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudsWanted&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!(namesRecorded&&(bloom||appearanceWanted))){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);

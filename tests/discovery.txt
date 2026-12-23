@@ -637,6 +637,7 @@ test_stream_idle_attribution.py
 test_sun_hue.py
 test_sun_rim.py
 test_surface_memory_admission.py
+test_swinging_lantern_owner.py
 test_synced_slots_wiring.py
 test_temporal_history.py
 test_temporary_geometry.py
