@@ -22,7 +22,7 @@ import northlight_paths as fp
 from world_scene_builder import Assets,InstancedBuilder
 from world_lights_builder import RECORD,extract_m2,m2_sources,instance_lights
 from world_emitter_index import Index
-from test_m2_lamp_self_shadow_gpu import compile_gpu
+from gpu.test_m2_lamp_self_shadow_gpu import compile_gpu
 
 
 def header(path):

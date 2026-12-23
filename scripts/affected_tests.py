@@ -76,7 +76,7 @@ def relative(arg):
 class Graph:
     def __init__(self):
         self.index = fp._build_index()
-        self.tests = sorted(fp.TESTS.glob('test_*.py'))
+        self.tests = sorted(fp.test_scripts(), key=lambda p: p.name)
         self.cache = {}
 
     def children(self, name):
@@ -147,7 +147,7 @@ class Graph:
             parts.add(Path(path).stem)
         hits = []
         for t in self.tests:
-            if path == f'tests/{t.name}':
+            if path == t.relative_to(fp.REPO).as_posix():
                 hits.append((t.name, 'is the changed test'))
                 continue
             found, scans = self.reach(t)
@@ -187,7 +187,7 @@ def main():
     for n in names:
         print(f'{n}  ({selected[n]})' if args.why else n)
     if args.run:
-        runnable = [n for n in names if not re.search(r'^#\s*northlight-test:.*\bmanual\b', (fp.TESTS / n).read_text(
+        runnable = [n for n in names if not re.search(r'^#\s*northlight-test:.*\bmanual\b', fp.tracked(n).read_text(
             encoding='utf-8', errors='replace'), re.M)]
         if len(runnable) < len(names):
             print(f'skipping manual tests: {", ".join(sorted(set(names) - set(runnable)))}', file=sys.stderr)

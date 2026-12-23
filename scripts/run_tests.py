@@ -297,7 +297,7 @@ def tags(path):
 
 
 def all_tests():
-    return sorted(p for g in ('test_*.py', 'validate_*.py', 'verify_*.py') for p in fp.TESTS.glob(g))
+    return sorted((p for g in ('test_*.py', 'validate_*.py', 'verify_*.py') for p in fp.test_scripts(g)), key=lambda p: p.name)
 
 
 def discover(patterns, everything=None):
@@ -361,6 +361,7 @@ def main(argv=None):
         except (OSError, ValueError, KeyError, TypeError) as e:
             ap.error(f'Invalid report: {e}')
     everything = all_tests()
+    paths_by_name = {p.name: p for p in everything}
     names = [t.name for t in discover([], everything)]
     if args.update_discovery:
         DISCOVERY.write_bytes(''.join(n + '\n' for n in names).encode('utf-8'))
@@ -598,7 +599,7 @@ def main(argv=None):
                   requirements=probes, counts=counts, tests={
                       name: dict(status=result[0], seconds=result[1], note=result[2],
                                  **builds.get(name, dict(build_seconds=0.0, fixture_cache_hits=0, fixture_cache_misses=0)),
-                                 command=prefix + [sys.executable, '-u', str(fp.TESTS / name)] if (out_root / 'logs' / (Path(name).stem + '.log')).is_file() else None)
+                                 command=prefix + [sys.executable, '-u', str(paths_by_name[name])] if (out_root / 'logs' / (Path(name).stem + '.log')).is_file() else None)
                       for name, result in sorted(results.items())})
     (out_root / 'results.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     for name in sorted(results):

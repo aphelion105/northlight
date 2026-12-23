@@ -38,7 +38,7 @@ python scripts/render_house_gi.py --rays 1024 --reference --reference-phase nigh
 python scripts/compare_house_gi.py --prototype out/house-local --day-reference out/house-day-reference --night-reference out/house-night-reference
 python scripts/render_house_gi.py --benchmark --rays 32 --output out/house-timing
 python scripts/run_tests.py test_probe_local_visibility.py test_probe_local_visibility_gpu.py --strict
-python tests/test_probe_local_visibility_gpu.py --timing
+python tests/gpu/test_probe_local_visibility_gpu.py --timing
 ```
 
 Rendering requires the already-used NumPy and Pillow packages. Images use fixed

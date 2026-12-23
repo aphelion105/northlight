@@ -10,7 +10,7 @@ Cut the compile time of the GPU suite's D3D9 fixtures by building them at a lowe
 - The suite is **compile-bound**. For `test_reset_world_refs_gpu.py` and `test_rain_mrt_target_change_gpu.py` the compile took ~111–114 s and the device run under 2 s (artifact timestamps in `out/test-output/<run>/<test>/`).
 - 22 fixtures in `tests/*_gpu.cpp` `#include "../src/proxy/renderer.cpp"` (unity build). Find them with `grep -l 'renderer.cpp' tests/*_gpu.cpp`. That TU preprocesses to ~334k lines / 20 MB.
 - Single-TU timings of `tests/reset_world_refs_gpu.cpp`, measured while 13 compiles ran at once (so absolute numbers are inflated, ratios are what matter): `-O2` 137 s, `-O1` 137 s, `-O0` 73 s. So `-O1` gives nothing; only `-O0` roughly halves it. Re-measure on an idle machine before deciding.
-- Each GPU test script builds its own command. Typical shape (`tests/test_reset_world_refs_gpu.py:14`):
+- Each GPU test script builds its own command. Typical shape (`tests/gpu/test_reset_world_refs_gpu.py:14`):
   `[fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17', ..., *fp.test_include_flags(), fixture.cpp, *shared_sources, '-luser32', '-luuid', '-o', exe]`
   The `-O2` is a literal in each script; there is no shared helper yet. Helpers live in `northlight_paths.py` (repo root; `fp.zig()`, `fp.zig_env()`, `fp.test_include_flags()`).
 

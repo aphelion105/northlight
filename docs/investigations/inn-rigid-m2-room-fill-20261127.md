@@ -45,7 +45,7 @@ on rigid M2s according to the baked lighting blend. The setting applies live
 and uses the resident probes.
 
 `tests/test_unlit_receiver.py` checks the gate.
-`tests/test_prelit_receiver_gpu.py` runs the production draw admission on D3D9,
+`tests/gpu/test_prelit_receiver_gpu.py` runs the production draw admission on D3D9,
 DXVK 2 and DXVK with a lit rigid client program (vs_3_0 `Diffuse_T1` #1,
 `0x9a566cccdd77ebf7`) and the tower player program. Without the change, the
 rigid program received `RoomSharedTint`.

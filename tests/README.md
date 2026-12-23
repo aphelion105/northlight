@@ -1,12 +1,17 @@
 # Tests
 
+The Python entry points for `--suite gpu` live in [gpu/](gpu/). Keep their
+native sources and shared helpers in this directory. Use bare filenames in
+`suites.json`, `discovery.txt` and runner commands. For example, run
+`python scripts/run_tests.py test_water_distance_gpu.py` from the repository root.
+
 Start with [the validation harness](../docs/development.md#validation-harness).
 Named `source`, `architecture`, `gpu` and `packaging` suites are defined in
 [suites.json](suites.json). Use `--strict` for acceptance and `--list` to inspect
 prerequisites without running tools. JSON results bind coverage to the input tree;
 STALE and INCOMPLETE reports do not establish a passing gate.
 
-About 180 `tests/test_*.py` files. Each is a plain script that exits non-zero on failure. Many build
+The runner discovers `tests/test_*.py` and `tests/gpu/test_*.py`. Each is a plain script that exits non-zero on failure. Many build
 a native C++ harness (`tests/test_<name>.cpp`, `tests/*.h` or an inline string) against the
 production headers in `src/` and `shaders/`. The whole suite takes about 13 minutes: run it for a
 release or to verify main, not after every edit.
@@ -57,7 +62,7 @@ Keep the GPU free of game processes during timing comparisons.
 ## The full suite
 
 ```sh
-python3 scripts/run_tests.py                     # all tests/test_*.py, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
+python3 scripts/run_tests.py                     # all discovered tests, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
 python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
 ```
@@ -218,7 +223,7 @@ the native animated draw stream or measure game FPS. The selected map needs scen
 
 ## Adding a test
 
-1. Create `tests/test_<name>.py` with `#!/usr/bin/env python3`, a `# northlight-test:` line, a
+1. Create `tests/gpu/test_<name>.py` for the GPU suite or `tests/test_<name>.py` otherwise, with `#!/usr/bin/env python3`, a `# northlight-test:` line, a
    docstring saying what it protects, then
    `import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root`
    and `import northlight_paths as fp`. Find sources with `fp.src('name.h')`, native harness flags

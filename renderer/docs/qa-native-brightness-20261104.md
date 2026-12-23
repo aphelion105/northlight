@@ -47,7 +47,7 @@ fail the unknown-probe controls.
 
 ## Validation
 
-`python tests/test_gi_fallback_gpu.py --baseline-ref 6c746ad89a06e7205a224286092275e99554da4e`
+`python tests/gpu/test_gi_fallback_gpu.py --baseline-ref 6c746ad89a06e7205a224286092275e99554da4e`
 reconstructs the prior bytecode directly from Git. `--benchmark` additionally
 runs alternating timing blocks; supplying a baseline alone runs correctness
 and negative controls at the small fixture size.

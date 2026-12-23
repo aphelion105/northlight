@@ -147,7 +147,9 @@ def build(inventory, registry=None):
         tests = []
         for name in info['tests']:
             path = fp.TESTS / name
-            must(path.is_file() and path.resolve().parent == fp.TESTS, f'{pass_id}: missing test {name}')
+            if not path.is_file():
+                path = fp.TESTS / 'gpu' / name
+            must(path.is_file() and path.resolve().parent in (fp.TESTS, fp.TESTS / 'gpu'), f'{pass_id}: missing test {name}')
             tests.append(relative(path))
         entries = info.get('entries', {})
         entry_sources = info.get('entry_sources', {})

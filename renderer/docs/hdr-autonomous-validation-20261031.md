@@ -54,7 +54,7 @@ Two new performance mechanisms are implemented here: null-stage termination and 
 
 ## Reproduction without the game
 
-Run `python tests/verify_hdr_pipeline.py --output <isolated-output>` for the production build, composition graph, Frame/sun oracles and proxy matrix. Use `python tests/verify_hdr_frame_gpu.py --dxvk2 <dll> --dxvk3 <dll> --benchmark --output <isolated-output>` for component timestamps. Run `python tests/test_celestial_composition_gpu.py` once per backend using `NORTHLIGHT_TEST_D3D9`. GPU tests require WoW to be closed.
+Run `python tests/verify_hdr_pipeline.py --output <isolated-output>` for the production build, composition graph, Frame/sun oracles and proxy matrix. Use `python tests/verify_hdr_frame_gpu.py --dxvk2 <dll> --dxvk3 <dll> --benchmark --output <isolated-output>` for component timestamps. Run `python tests/gpu/test_celestial_composition_gpu.py` once per backend using `NORTHLIGHT_TEST_D3D9`. GPU tests require WoW to be closed.
 
 For an existing log, use `python scripts/analyze_hdr_log.py <log> --window HDR_A1:11400:14400 --window SDR_B1:21434:26594 --window SDR_B2:26595:31754 --window HDR_A2:36578:44978 --output <summary.json>`. Choose frame bounds from the actual run; do not reuse these numbers for another session. The parser rejects ambiguous windows, insufficient complete intervals and counter resets; `python tests/test_hdr_log_summary.py` validates these safeguards. Independent stage medians must not be summed.
 

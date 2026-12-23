@@ -207,6 +207,20 @@ class ProjectHarness(unittest.TestCase):
     def test_timing_tests_stay_alone_whatever_the_job_count(self):
         self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu timing\n','-j','2'),1)
 
+    def test_gpu_script_is_shared_by_name_across_suites(self):
+        gpu = self.tests / 'gpu'
+        gpu.mkdir()
+        script = self.test.rename(gpu / self.test.name)
+        suites = json.loads(self.suites.read_text())
+        suites['gpu'] = suites['source']
+        self.suites.write_text(json.dumps(suites))
+        for suite in ('gpu', 'source'):
+            self.assertEqual(runner.discover([script.name]), [script])
+            self.output = self.root / 'out' / suite
+            self.assertEqual(self.invoke('--suite', suite, '--strict'), 0)
+            self.assertEqual(self.run.call_args.args[0][-1], str(script))
+            self.assertEqual(self.report()['tests'][script.name]['command'][-1], str(script))
+
     def test_pass_report_binds_selection_commands_and_inputs(self):
         self.assertEqual(self.invoke('--suite','source','--strict'),0)
         report=self.report()

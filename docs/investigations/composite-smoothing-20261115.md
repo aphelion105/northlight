@@ -114,8 +114,8 @@ shader and actual-renderer image contracts plus existing screen/capture/assets
 GPU checks. The source and architecture suites are also required for this change.
 New tests are in the `gpu` suite and discovery inventory.
 
-For component timings use `tests/test_world_composite_inputs_gpu.py --benchmark`
-and `tests/test_removal_temporal_merge_gpu.py --benchmark`, then repeat each with
+For component timings use `tests/gpu/test_world_composite_inputs_gpu.py --benchmark`
+and `tests/gpu/test_removal_temporal_merge_gpu.py --benchmark`, then repeat each with
 `--control`. Optional `--capture-prefix` requires the specified saved inputs;
 the smoothing runner accepts `--backend`. Run Windows compilation/GPU tools
 outside the restricted sandbox and explicitly allow the background game with
