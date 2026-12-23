@@ -220,6 +220,13 @@
       "test_reset_world_refs_gpu.py"
     ]
   },
+  "gpu_vulkan": {
+    "description": "Vulkan GPU device tests for the Vulkan layer (no D3D9 or D3D11 tests). Requires Windows with the Vulkan loader, a Vulkan device, Zig, Vulkan headers and glslang; does not establish game FPS.",
+    "tests": [
+      "test_vklayer_gpu.py",
+      "test_vklayer_dynamic_depth.py"
+    ]
+  },
   "shadow-experiments": {
     "description": "Experimental common near-cascade depth union, summaries, CPU/GPU filter oracles and component timings. Does not enable or accept a production renderer path.",
     "tests": [

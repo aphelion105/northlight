@@ -1319,6 +1319,11 @@ family that gets no class.
   sees the housing on every side, so the lamp works only with `PointShadows = 0`.
   The world cache builder sets the tag (`renderer/m2_light_geometry.py`), so a fix
   there needs a higher scene revision in `CACHE_VERSIONS` and a cache rebuild.
+- **Some lamp posts are part of the building, not separate models.** The Trade
+  District posts in Stormwind are in group 257 of `stormwind.wmo`. The builder
+  (`renderer/wmo_lamp_emission.py`) once skipped groups from 128 up, so those posts
+  had no light at all, while `LOCALLIGHTS active` still counted other lamps. Check
+  the lamp's own position in the `.fgl` file, not the light count.
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
 - **Scanning mapped memory freezes the client.** The client's host-visible

@@ -95,7 +95,8 @@ FORMAT = 'northlight-world-cache-install/1'
 # Fog v2 includes indoor exclusion bounds for the added expansion regions.
 # 0.4.1 (December 18) refreshes every stage, including independently reusable instance geometry.
 # Scene v6 keeps swinging lantern housings from blocking their own lamp.
-CACHE_VERSIONS = {'scene': 6, 'lights': 3, 'fog': 3, 'celestial': 2, 'instances': 3, 'validation': 2}
+# Scene v7 and lights v5 light the lamp posts built into WMO groups from 128 up, and brighten all of them.
+CACHE_VERSIONS = {'scene': 7, 'lights': 5, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
 
 
 def stale_cache_steps(manifest):
