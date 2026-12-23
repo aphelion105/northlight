@@ -90,7 +90,7 @@ Read at `main` = `8876163c` (equal to `upstream/main`; `origin/main` is behind a
 
 ## Acceptance criteria
 
-- [ ] No new backend module exists; code changes other than tools, tests and docs (requirements 8b, 15) are in `src/vklayer/` and shared modules; the package from `python scripts/package_vulkan_layer.py` still contains `version.dll`, `northlight/VkLayer_northlight.dll|.json` and loads through the stub with no launcher.
+- [ ] No new backend module exists; code changes other than tools, tests and docs (requirements 8b, 15) are in `src/vklayer/` and shared modules; the package from `python scripts/package_vulkan_layer.py` still contains `version.dll`, `northlight/northlight.vulkan.dll` and `northlight/northlight.vulkan.manifest.json` and loads through the stub with no launcher.
 - [ ] For every key name in requirement 3(a)'s inventory and each layer extra in requirement 3a, and for each keyless family in requirement 3(b), the parity tracker has a row that names its family and states Matched, Approximated or Dropped (signed off).
 - [ ] Every Dropped entry carries a written reason and the user's sign-off.
 - [ ] The out-of-scope keys from requirement 6 are listed in the parity tracker as "out of scope, revisit later" with their alternatives.
