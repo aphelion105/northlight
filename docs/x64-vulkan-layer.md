@@ -1330,6 +1330,14 @@ family that gets no class.
   `NightOnly` in the `.fgl` file. Only the layer's lamp selection loads these. A DLL
   without that flag rejects the whole file, so every lamp goes out: update the DLL
   before the cache.
+- **In-game light emitter tuning needs the `.fgm` metadata sidecar.**
+  `renderer/world_lights_builder.py` writes `<map>.fgm` (`FGM1`) next to `<map>.fgl`
+  so the **Light & shadows -> Light emitters** section in the Vulkan overlay (shown
+  when **Advanced** is checked) can show object names and categories. Edits adjust
+  absolute intensity, distance, and own-model self-shadow exclusion (for M2 models)
+  live (per object type or per instance) and persist to
+  `northlight-light-overrides.json` in the game folder. Without `<map>.fgm`,
+  lights can still be tuned by hex ID until the lights cache is rebuilt.
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
 - **Scanning mapped memory freezes the client.** The client's host-visible

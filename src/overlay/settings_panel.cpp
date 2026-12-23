@@ -524,6 +524,7 @@ struct SettingsPanel::State : Index::PanelUI {
     std::string graphicsApi;                     // header label; empty = VULKAN/D3D9 from `vulkan`
     std::string hostUnavailableReason;           // layer host: replaces the generic Vulkan sentence
     void (*hostDiagnostics)(float scale)=nullptr; // layer host: extra section on the Diagnostics page
+    void (*hostLightEmitters)(float scale)=nullptr; // layer host: Light emitters tuner on the Lighting page
     bool calibrationBackendReady=true;
     struct Patch{State* owner;float rect[4],color[4];};std::deque<Patch> calibrationPatches;
     bool calibrationOpen=false,calibrationLarge=false;float calibrationPeak=1000;
@@ -1609,6 +1610,10 @@ struct SettingsPanel::State : Index::PanelUI {
         case Page::Overview:overviewPage();break;
         case Page::Lighting:
             qualityPage(*qualitySection("lighting"),false);
+            if(navigation.advanced&&hostLightEmitters){
+                ImGui::Spacing();
+                if(ImGui::CollapsingHeader("Light emitters"))hostLightEmitters(scale);
+            }
             if(const auto* range=draft.field(D::ShadowRange,"default","terrain_radius");navigation.advanced&&range&&range->available){
                 ImGui::Spacing();ImGui::TextColored(Index::Ice,"Terrain shadow range");
                 groups().destination("Terrain shadow range");
@@ -2425,7 +2430,7 @@ struct SettingsPanel::State : Index::PanelUI {
     }
 };
 
-SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan,const char* unavailableReason,void (*diagnostics)(float scale)):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;if(unavailableReason)s->hostUnavailableReason=unavailableReason;s->hostDiagnostics=diagnostics;}
+SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan,const char* unavailableReason,void (*diagnostics)(float scale),void (*lightEmitters)(float scale)):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;if(unavailableReason)s->hostUnavailableReason=unavailableReason;s->hostDiagnostics=diagnostics;s->hostLightEmitters=lightEmitters;}
 SettingsPanel::~SettingsPanel(){s->cancelIntroductionPreview();}
 void SettingsPanel::opened(){s->cancelIntroductionPreview();s->wantSnapshot=true;}
 bool SettingsPanel::needsWelcomeFont()const{return s->service&&s->service->needsIntroduction();}

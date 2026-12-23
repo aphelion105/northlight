@@ -4,13 +4,16 @@
 #include "../lights/local_light_batches.h"
 #include "../lights/equipment_lights.h"
 #include "../lights/particle_lights.h"
+#include "../lights/light_emitter_overrides.h"
 #include "lamp_arrivals.h"
 #include "tideglass_static_mirror_state.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <future>
 #include <memory>
+#include <mutex>
 
 namespace nlvk {
 // The decoded equipment light banks one world pass read (equipment_lights.inl).
@@ -29,10 +32,22 @@ struct CatalogueLamps {
     struct Region {
         std::string map;
         std::array<float,3> eye{};
-        std::vector<NorthlightLocalLights::Light> all;      // everything in the region, with the windows at full night
+        std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> baseAll; // unmodified region lights
+        std::shared_ptr<const NorthlightLightOverrides::Metadata> metadata;
+        bool metadataMissing=false;
+        std::vector<NorthlightLocalLights::Light> all;      // everything in the region after overrides, with windows at full night
         std::vector<NorthlightLocalLights::Light> lights;   // what is lit at the current hour
+        uint64_t overrideRevision=UINT64_MAX;
         float night=-1.f;
         bool missing=false;   // the world cache has no lights file for the map
+
+        void applyOverrides(const NorthlightLightOverrides::Store& store){
+            if(overrideRevision==store.revision)return;
+            overrideRevision=store.revision;
+            if(baseAll)store.apply(*baseAll,metadata.get(),all);
+            else all.clear();
+            night=-1.f;
+        }
 
         // Dusk takes two game hours, so 64 steps are too small to see and rebuild the list rarely.
         void setNight(float value){
@@ -52,6 +67,9 @@ struct CatalogueLamps {
         }
     };
     std::shared_ptr<NorthlightLocalLights::Cache> cache;
+    std::string metadataMap;
+    std::shared_ptr<const NorthlightLightOverrides::Metadata> metadataCache;
+    bool metadataCacheMissing=false;
     std::future<Region> pending;
     Region resident;
     bool logged=false;
@@ -71,8 +89,14 @@ struct CataloguePointCasters {
         std::string map;
         uint64_t source=0;
         std::array<float,4> pose{};
+        bool skipOwnModel=false;
+        uint64_t skipUid=0;
+        std::string skipModelKey;
         friend uint64_t casterTag(const Key& key){return key.source;}
-        bool operator==(const Key& other)const{return source==other.source&&pose==other.pose&&map==other.map;}
+        bool operator==(const Key& other)const{
+            return source==other.source&&pose==other.pose&&map==other.map&&
+                   skipOwnModel==other.skipOwnModel&&skipUid==other.skipUid&&skipModelKey==other.skipModelKey;
+        }
     };
     struct Build {static_mirror::Arena arena;std::string rejection;uint32_t triangles=0;};
     Key pendingKey,residentKey,rejectedKey;
@@ -82,4 +106,73 @@ struct CataloguePointCasters {
     std::atomic<bool> drew{false};
     std::atomic<bool> noEligible{false};
 };
+
+// Shared state between the Vulkan layer's catalogueLamps and the in-game Light Emitters UI.
+struct LightEmitterControlState {
+    std::mutex mutex;
+    NorthlightLightOverrides::Store store;
+    bool loaded=false;
+    bool dirty=false;
+    std::string loadError;
+    std::string map;
+    std::array<float,3> camera{};
+    bool hasCamera=false;
+    std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> baseLights;
+    std::shared_ptr<const NorthlightLightOverrides::Metadata> metadata;
+    bool metadataMissing=false;
+
+    void ensureLoadedLocked(const std::filesystem::path& file){
+        if(loaded)return;
+        loaded=true;
+        std::string err;
+        if(!store.loadJson(file,&err))loadError=std::move(err);
+        else loadError.clear();
+        dirty=false;
+    }
+
+    uint64_t ensureLoadedAndRevision(const std::filesystem::path& file){
+        std::lock_guard<std::mutex> lock(mutex);
+        ensureLoadedLocked(file);
+        return store.revision;
+    }
+
+    void applyToRegion(const std::filesystem::path& file,CatalogueLamps::Region& region){
+        std::lock_guard<std::mutex> lock(mutex);
+        ensureLoadedLocked(file);
+        region.applyOverrides(store);
+    }
+
+    void publishRegion(const CatalogueLamps::Region& region){
+        std::lock_guard<std::mutex> lock(mutex);
+        map=region.map;
+        baseLights=region.baseAll;
+        metadata=region.metadata;
+        metadataMissing=region.metadataMissing;
+    }
+
+    void publishCamera(const char* currentMap,const float* pos){
+        std::lock_guard<std::mutex> lock(mutex);
+        if(currentMap&&*currentMap&&map.empty())map=currentMap;
+        std::copy_n(pos,3,camera.begin());
+        hasCamera=true;
+    }
+
+    bool resolveSkipOwnModel(uint64_t sourceId,uint64_t& uidOut,std::string& modelKeyOut){
+        std::lock_guard<std::mutex> lock(mutex);
+        if(!metadata||store.empty())return false;
+        uint64_t uid=0;
+        const auto* entry=metadata->find(sourceId,&uid);
+        if(!entry||!NorthlightLightOverrides::isM2Category(entry->category))return false;
+        NorthlightLightOverrides::Override ov;
+        if(!store.resolve(sourceId,metadata.get(),ov)||!ov.hasSkipOwnShadow||!ov.skipOwnShadow)return false;
+        uidOut=uid;
+        modelKeyOut=NorthlightLightOverrides::modelKeyForType(entry->id);
+        return true;
+    }
+};
+
+inline LightEmitterControlState& lightEmitterControl(){
+    static LightEmitterControlState state;
+    return state;
+}
 }

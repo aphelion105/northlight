@@ -193,7 +193,8 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
                 for(unsigned axis=0;axis<3;++axis){const float d=light.position[axis]-state.position[axis];d2+=d*d;}
                 const float reach=distance+light.attenuationEnd;
                 if(d2>reach*reach||(nearest&&d2>=best))continue;
-                const Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
+                Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
+                key.skipOwnModel=nlvk::lightEmitterControl().resolveSkipOwnModel(light.sourceId,key.skipUid,key.skipModelKey);
                 const auto loading=[&](const nlvk::CataloguePointCasters& item){return item.pending.valid()&&item.pendingKey==key;};
                 if(c.library.has(key)||std::any_of(c.ahead.begin(),c.ahead.end(),loading)||
                    std::find(c.aheadRejected.begin(),c.aheadRejected.end(),key)!=c.aheadRejected.end()||
@@ -251,6 +252,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         }
         // The static casters, cropped to this light's range around it.
         nlvk::CataloguePointCasters::Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
+        key.skipOwnModel=nlvk::lightEmitterControl().resolveSkipOwnModel(light.sourceId,key.skipUid,key.skipModelKey);
         const auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,key);
         const bool ready=casters&&casters->faceCount;
         const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;

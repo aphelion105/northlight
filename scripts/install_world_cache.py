@@ -97,7 +97,8 @@ FORMAT = 'northlight-world-cache-install/1'
 # Scene v6 keeps swinging lantern housings from blocking their own lamp.
 # Scene v7 and lights v5 light the lamp posts built into WMO groups from 128 up, and brighten all of them.
 # Lights v6 adds night lights in front of building windows.
-CACHE_VERSIONS = {'scene': 7, 'lights': 6, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
+# Lights v7 writes <map>.fgm light emitter metadata alongside <map>.fgl for in-game tuning.
+CACHE_VERSIONS = {'scene': 7, 'lights': 7, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
 
 
 def stale_cache_steps(manifest):
@@ -1038,7 +1039,7 @@ def carry_instances(old_root, new_root):
 
 def carry_instance_lights(old, new):
     """Move the instance .fgl files and their lights manifest from one lights/ folder to another."""
-    for name in [f'{m}.{extension}' for m in instance_maps.ALL_MAPS for extension in ('fgl','fga')] + [INSTANCE_MANIFEST]:
+    for name in [f'{m}.{extension}' for m in instance_maps.ALL_MAPS for extension in ('fgl','fga','fgm')] + [INSTANCE_MANIFEST]:
         if (old / name).is_file() and not (new / name).exists():
             new.mkdir(parents=True, exist_ok=True)
             retry(os.replace, old / name, new / name)
@@ -1187,6 +1188,7 @@ def apply_instances(staging, output):
             retry(shutil.rmtree, output / m)
         (lights / f'{m}.fgl').unlink(missing_ok=True)
         (lights / f'{m}.fga').unlink(missing_ok=True)
+        (lights / f'{m}.fgm').unlink(missing_ok=True)
     for m in ready['built_maps']:
         if m not in ready.get('reused_maps', []) and (staging / m).is_dir():
             if (output / m).exists():
@@ -1198,6 +1200,8 @@ def apply_instances(staging, output):
             retry(os.replace, staging / 'lights' / f'{m}.fgl', lights / f'{m}.fgl')
         if (staging / 'lights' / f'{m}.fga').is_file():
             retry(os.replace, staging / 'lights' / f'{m}.fga', lights / f'{m}.fga')
+        if (staging / 'lights' / f'{m}.fgm').is_file():
+            retry(os.replace, staging / 'lights' / f'{m}.fgm', lights / f'{m}.fgm')
     catalog = staging / 'lights/native-fixtures.bin'
     if catalog.is_file():
         retry(os.replace, catalog, lights / catalog.name)

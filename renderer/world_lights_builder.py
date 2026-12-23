@@ -21,7 +21,9 @@ import wmo_lamp_emission
 import wmo_window_emission
 
 RECORD=struct.Struct('<8fQII')
+META_RECORD=struct.Struct('<QIQ')
 VERSION=2
+META_VERSION=1
 MOONWELL=256
 INSTANCE=struct.Struct('<32sQI18f')
 MAPS=['Azeroth','Kalimdor','Expansion01','Northrend']
@@ -254,6 +256,35 @@ def reviewed_native_range(lights, reviewed, sha, stats):
     return adjusted
 
 
+def emitter_identity(path,source,flags):
+    """Canonical (type_id, display_name, category) for the .fgm light metadata sidecar."""
+    canonical=path.lower().replace('/','\\')
+    leaf=canonical.rsplit('\\',1)[-1]
+    stem=leaf[:-3] if leaf.endswith('.m2') else (leaf[:-4] if leaf.endswith('.wmo') else leaf)
+    if canonical.endswith('.wmo'):
+        if flags&wmo_window_emission.NIGHT_ONLY:return canonical+'#window',f'{stem} (window)',3
+        if flags&wmo_lamp_emission.GLASS_EMITTER:return canonical+'#lamp',f'{stem} (lamp)',2
+        return canonical+'#molt',f'{stem} (WMO light)',1
+    return canonical,stem,5 if source==3 else 4
+
+
+def write_metadata(destination,rows):
+    """Write FGM1 light emitter metadata sidecar sorted by sourceId."""
+    types=[];type_index={}
+    for _,type_id,display_name,category,_ in rows:
+        if type_id not in type_index:
+            type_index[type_id]=len(types)
+            types.append((type_id,display_name,category))
+    with destination.open('wb') as f:
+        f.write(struct.pack('<4sIII',b'FGM1',META_VERSION,len(types),len(rows)))
+        for type_id,display_name,category in types:
+            id_bytes=type_id.encode('utf-8');name_bytes=display_name.encode('utf-8')
+            f.write(struct.pack('<IIB',len(id_bytes),len(name_bytes),category))
+            f.write(id_bytes);f.write(name_bytes)
+        for source_id,type_id,_,_,uid in rows:
+            f.write(META_RECORD.pack(source_id,type_index[type_id],uid))
+
+
 def reviewed_world_range(profile, sha):
     if not profile:
         return None
@@ -281,7 +312,7 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
     try:
         names={hashlib.sha256(('FGS3-v1:'+name).encode()).digest():name for name in assets.providers if name.endswith(('.m2','.wmo'))}
         for mapname in maps:
-            records=[];attachments=[];owners={};profile_counts=collections.Counter();seen=set();tiles=sorted((cache/mapname).glob('*.fg3'));inputs=hashlib.sha256()
+            records=[];attachments=[];owners={};light_meta={};profile_counts=collections.Counter();seen=set();tiles=sorted((cache/mapname).glob('*.fg3'));inputs=hashlib.sha256()
             if not tiles:raise ValueError('No FGS3 tiles for '+mapname)
             missing_mesh_lights=0;missing_mesh_instances=0;adt_count=0
             def consume(r,path=None,missing_mesh=False):
@@ -366,6 +397,8 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
                         [(source[4],light) for source,light in zip(sources,placed)]))
                     for light in placed:
                         owners[light[8]]=(kind,uid)
+                        type_id,display_name,category=emitter_identity(path,light[9],light[10])
+                        light_meta[light[8]]=(type_id,display_name,category,uid)
                         if light[9]==3:profile_counts[path]+=1
                     if missing_mesh:missing_mesh_lights+=len(placed)
                 except Unsupported as exc:stats['unsupported_'+str(exc)]+=1
@@ -411,6 +444,9 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
             attachment_path=output/(mapname+'.fga');attachment_temp=attachment_path.with_suffix(f'.{os.getpid()}.tmp')
             light_attachments.write(attachment_temp,[a for a in attachments if a[0] in retained])
             retry(attachment_temp.replace,attachment_path)
+            meta_path=output/(mapname+'.fgm');meta_temp=meta_path.with_suffix(f'.{os.getpid()}.tmp')
+            write_metadata(meta_temp,[(r[8],*light_meta[r[8]]) for r in records if r[8] in light_meta])
+            retry(meta_temp.replace,meta_path)
             report={'map':mapname,'tiles':len(tiles),'unique_instances':len(seen),'lights':len(records),
                     'attached_sources':len({a[0] for a in attachments if a[0] in retained}),
                     'kinds':dict(collections.Counter(r[9] for r in records)),

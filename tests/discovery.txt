@@ -254,6 +254,7 @@ test_legacy_fog_hold.py
 test_legacy_fog_wmo.py
 test_lens_wiring.py
 test_light_direct_constants.py
+test_light_emitter_overrides.py
 test_light_retirement.py
 test_light_scissor_pairs.py
 test_linked_stream.py

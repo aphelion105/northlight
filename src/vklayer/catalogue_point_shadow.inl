@@ -66,7 +66,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,delay,geometry,reference,source=wanted.source]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,delay,geometry,reference,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
                 nlvk::CataloguePointCasters::Build built;
                 if(delay)Sleep(delay);
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
@@ -97,10 +97,24 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                         if(NorthlightPointShadow::ownEmitter(source,scene.materials[m].lampSourceId))owners.add(source,m);
                     owners.seal();
                     const auto owned=owners.find(source);
+                    std::vector<std::pair<uint32_t,uint32_t>> skippedRanges;
+                    if(skipOwnModel&&!skipModelKey.empty()){
+                        for(const auto& piece:scene.sourcePieces){
+                            if((piece.placement.category==1||piece.placement.category==3)&&
+                               piece.placement.uid==skipUid&&piece.placement.modelKey==skipModelKey&&piece.triangleCount){
+                                skippedRanges.emplace_back(piece.triangleBase,piece.triangleBase+piece.triangleCount);
+                            }
+                        }
+                    }
                     CubeLists lists;
                     for(uint32_t i=0;i<built.triangles;++i){
                         const auto& t=scene.triangles[i];
                         if(owned.contains(t.material))continue;
+                        if(!skippedRanges.empty()){
+                            bool skip=false;
+                            for(const auto& span:skippedRanges)if(i>=span.first&&i<span.second){skip=true;break;}
+                            if(skip)continue;
+                        }
                         const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
                         const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
                         const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};

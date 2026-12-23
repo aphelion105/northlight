@@ -303,6 +303,461 @@ void layerDiagnostics(float) {
     if (layerMasterOff.load()) ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Layer effects are OFF (Ctrl+Shift+F10)");
 }
 
+bool containsCaseInsensitive(const std::string& haystack, const std::string& needle) {
+    if (needle.empty()) return true;
+    if (needle.size() > haystack.size()) return false;
+    for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+        size_t j = 0;
+        while (j < needle.size() &&
+               std::tolower(static_cast<unsigned char>(haystack[i + j])) ==
+               std::tolower(static_cast<unsigned char>(needle[j])))
+            ++j;
+        if (j == needle.size()) return true;
+    }
+    return false;
+}
+
+void layerLightEmitters(float scale) {
+    using namespace NorthlightLightOverrides;
+    static int mode = 0; // 0 = by object type, 1 = by individual instance
+    static char filterText[128] = {};
+    static bool nearbyOnly = true;
+    static float nearbyRadius = 40.f;
+    static bool modifiedOnly = false;
+    static std::string statusLine;
+    static bool statusError = false;
+
+    const auto overridesFile = settingsRoot() / L"northlight-light-overrides.json";
+    auto& control = nlvk::lightEmitterControl();
+
+    std::string map;
+    std::array<float, 3> camera{};
+    bool hasCamera = false;
+    std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> baseLights;
+    std::shared_ptr<const Metadata> meta;
+    bool metaMissing = false;
+    bool dirty = false;
+    std::string loadError;
+    Store storeCopy;
+    {
+        std::lock_guard<std::mutex> lock(control.mutex);
+        control.ensureLoadedLocked(overridesFile);
+        map = control.map;
+        camera = control.camera;
+        hasCamera = control.hasCamera;
+        baseLights = control.baseLights;
+        meta = control.metadata;
+        metaMissing = control.metadataMissing;
+        dirty = control.dirty;
+        loadError = control.loadError;
+        storeCopy = control.store;
+    }
+
+    ImGui::PushID("northlight-light-emitters");
+    if (ImGui::Button(dirty ? "Save JSON*" : "Save JSON")) {
+        std::string err;
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> lock(control.mutex);
+            ok = control.store.saveJson(overridesFile, &err);
+            if (ok) control.dirty = false;
+        }
+        statusError = !ok;
+        statusLine = ok ? "Saved to northlight-light-overrides.json." : ("Save failed: " + err);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reload")) {
+        std::string err;
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> lock(control.mutex);
+            ok = control.store.loadJson(overridesFile, &err);
+            if (ok) {
+                control.dirty = false;
+                control.loadError.clear();
+                storeCopy = control.store;
+            }
+        }
+        statusError = !ok;
+        statusLine = ok ? "Reloaded northlight-light-overrides.json." : ("Reload failed: " + err);
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(storeCopy.empty());
+    if (ImGui::Button("Reset all")) {
+        {
+            std::lock_guard<std::mutex> lock(control.mutex);
+            control.store.clear();
+            control.dirty = true;
+            storeCopy = control.store;
+        }
+        statusError = false;
+        statusLine = "Cleared all overrides (press Save JSON to persist).";
+    }
+    ImGui::EndDisabled();
+    if (!statusLine.empty()) {
+        ImGui::SameLine();
+        if (statusError) ImGui::TextColored(ImVec4(1.f, .45f, .45f, 1.f), "%s", statusLine.c_str());
+        else ImGui::TextDisabled("%s", statusLine.c_str());
+    }
+    if (!loadError.empty())
+        ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Load warning: %s", loadError.c_str());
+
+    ImGui::RadioButton("By object type", &mode, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("By instance", &mode, 1);
+    ImGui::SameLine();
+    ImGui::Checkbox("Nearby only", &nearbyOnly);
+    if (nearbyOnly) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(76.f * scale);
+        ImGui::DragFloat("##nearby-radius", &nearbyRadius, 1.f, 5.f, 160.f, "%.0f yd");
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Modified only", &modifiedOnly);
+
+    ImGui::SetNextItemWidth(std::max(180.f * scale, ImGui::GetContentRegionAvail().x - 54.f * scale));
+    ImGui::InputTextWithHint("##light-filter", "Filter by name, path, UID, or hex ID...", filterText, sizeof filterText);
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) filterText[0] = '\0';
+
+    if (!baseLights || baseLights->empty()) {
+        ImGui::TextDisabled("Enter the world to inspect and adjust nearby light emitters.");
+        ImGui::PopID();
+        return;
+    }
+    if (metaMissing) {
+        ImGui::TextColored(ImVec4(1.f, .78f, .35f, 1.f),
+            "Light metadata (.fgm) not found for %s. Rebuild the lights cache to show object names.",
+            map.empty() ? "this map" : map.c_str());
+    }
+
+    const std::string query(filterText);
+    const auto distToCamera = [&](const NorthlightLocalLights::Light& l) -> float {
+        if (!hasCamera) return 0.f;
+        const float dx = l.position[0] - camera[0];
+        const float dy = l.position[1] - camera[1];
+        const float dz = l.position[2] - camera[2];
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    const ImGuiTableFlags tableFlags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg |
+                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+    const float tableHeight = std::clamp(240.f * scale, 160.f, 360.f);
+
+    if (mode == 0) {
+        struct TypeRow {
+            std::string typeId;
+            std::string displayName;
+            uint8_t category = 0;
+            unsigned count = 0;
+            float nearest = 1e9f;
+            float sampleIntensity = 0.f;
+            float sampleDistance = 0.f;
+            bool overridden = false;
+            Override ov;
+        };
+        std::map<std::string, TypeRow> grouped;
+        for (const auto& l : *baseLights) {
+            const float d = distToCamera(l);
+            if (nearbyOnly && hasCamera && d > nearbyRadius) continue;
+            uint64_t uid = 0;
+            const TypeEntry* entry = meta ? meta->find(l.sourceId, &uid) : nullptr;
+            std::string typeId;
+            std::string displayName;
+            uint8_t category = 0;
+            if (entry) {
+                typeId = entry->id;
+                displayName = entry->name.empty() ? entry->id : entry->name;
+                category = entry->category;
+            } else {
+                typeId = formatSourceId(l.sourceId);
+                displayName = "id:" + typeId;
+            }
+            auto& row = grouped[typeId];
+            if (row.count == 0) {
+                row.typeId = typeId;
+                row.displayName = displayName;
+                row.category = category;
+                row.sampleIntensity = baseIntensity(l);
+                row.sampleDistance = l.attenuationEnd;
+                const auto it = storeCopy.byType.find(typeId);
+                if (it != storeCopy.byType.end()) {
+                    row.overridden = true;
+                    row.ov = it->second;
+                }
+            }
+            ++row.count;
+            if (d < row.nearest) {
+                row.nearest = d;
+                row.sampleIntensity = baseIntensity(l);
+                row.sampleDistance = l.attenuationEnd;
+            }
+        }
+        std::vector<TypeRow> rows;
+        rows.reserve(grouped.size());
+        for (auto& kv : grouped) {
+            auto& r = kv.second;
+            if (modifiedOnly && !r.overridden) continue;
+            if (!query.empty() &&
+                !containsCaseInsensitive(r.displayName, query) &&
+                !containsCaseInsensitive(r.typeId, query) &&
+                !containsCaseInsensitive(categoryName(r.category), query))
+                continue;
+            rows.push_back(std::move(r));
+        }
+        std::sort(rows.begin(), rows.end(), [](const TypeRow& a, const TypeRow& b) {
+            return a.nearest != b.nearest ? a.nearest < b.nearest : a.displayName < b.displayName;
+        });
+
+        ImGui::TextDisabled("%s: showing %zu object types (%zu saved type / %zu instance overrides)",
+            map.empty() ? "World" : map.c_str(), rows.size(), storeCopy.byType.size(), storeCopy.byInstance.size());
+
+        if (ImGui::BeginTable("light-types-table", 6, tableFlags, ImVec2(0.f, tableHeight))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Object type", ImGuiTableColumnFlags_WidthStretch, 2.2f);
+            ImGui::TableSetupColumn("Nearest", ImGuiTableColumnFlags_WidthFixed, 74.f * scale);
+            ImGui::TableSetupColumn("Intensity", ImGuiTableColumnFlags_WidthFixed, 76.f * scale);
+            ImGui::TableSetupColumn("Distance", ImGuiTableColumnFlags_WidthFixed, 78.f * scale);
+            ImGui::TableSetupColumn("No self shadow", ImGuiTableColumnFlags_WidthFixed, 92.f * scale);
+            ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, 46.f * scale);
+            ImGui::TableHeadersRow();
+
+            ImGuiListClipper clipper;
+            clipper.Begin(int(rows.size()));
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    const auto& r = rows[i];
+                    ImGui::TableNextRow();
+                    ImGui::PushID(i);
+
+                    ImGui::TableSetColumnIndex(0);
+                    if (r.overridden) ImGui::TextColored(ImVec4(.55f, .88f, 1.f, 1.f), "%s", r.displayName.c_str());
+                    else ImGui::TextUnformatted(r.displayName.c_str());
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::BeginTooltip();
+                        ImGui::TextUnformatted(r.typeId.c_str());
+                        ImGui::Text("Category: %s | Instances in range: %u", categoryName(r.category), r.count);
+                        ImGui::Text("Base intensity: %.2f | Base distance: %.1f yd", r.sampleIntensity, r.sampleDistance);
+                        ImGui::EndTooltip();
+                    }
+
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::Text("%.0f yd (x%u)", r.nearest, r.count);
+
+                    float intensityVal = r.ov.hasIntensity ? r.ov.intensity : r.sampleIntensity;
+                    float distanceVal = r.ov.hasDistance ? r.ov.distance : r.sampleDistance;
+                    bool skipSelf = r.ov.hasSkipOwnShadow && r.ov.skipOwnShadow;
+                    const bool canSkipSelf = isM2Category(r.category);
+                    bool changed = false;
+                    Override nextOv = r.ov;
+
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::DragFloat("##int", &intensityVal, 0.05f, MinIntensity, MaxIntensity, "%.2f")) {
+                        nextOv.hasIntensity = true;
+                        nextOv.intensity = clampIntensity(intensityVal);
+                        changed = true;
+                    }
+
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::DragFloat("##dist", &distanceVal, 0.25f, MinDistance, MaxDistance, "%.1f yd")) {
+                        nextOv.hasDistance = true;
+                        nextOv.distance = clampDistance(distanceVal);
+                        changed = true;
+                    }
+
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::BeginDisabled(!canSkipSelf);
+                    if (ImGui::Checkbox("##noself", &skipSelf)) {
+                        nextOv.hasSkipOwnShadow = skipSelf;
+                        nextOv.skipOwnShadow = skipSelf;
+                        changed = true;
+                    }
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("%s", canSkipSelf
+                            ? "Stop this M2 model from casting shadows into its own light."
+                            : "Only available for M2 models (WMO lights share the building mesh).");
+                    }
+
+                    ImGui::TableSetColumnIndex(5);
+                    ImGui::BeginDisabled(!r.overridden);
+                    if (ImGui::SmallButton("Reset")) {
+                        nextOv = {};
+                        changed = true;
+                    }
+                    ImGui::EndDisabled();
+
+                    if (changed) {
+                        std::lock_guard<std::mutex> lock(control.mutex);
+                        control.store.setType(r.typeId, nextOv);
+                        control.dirty = true;
+                    }
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndTable();
+        }
+    } else {
+        struct InstanceRow {
+            uint64_t sourceId = 0;
+            uint64_t placementUid = 0;
+            std::string hexId;
+            std::string typeId;
+            std::string displayName;
+            uint8_t category = 0;
+            float distance = 0.f;
+            float baseInt = 0.f;
+            float baseDist = 0.f;
+            bool hasInstanceOverride = false;
+            bool hasTypeOverride = false;
+            Override effective;
+            Override instanceOv;
+        };
+        std::vector<InstanceRow> rows;
+        rows.reserve(baseLights->size());
+        for (const auto& l : *baseLights) {
+            const float d = distToCamera(l);
+            if (nearbyOnly && hasCamera && d > nearbyRadius) continue;
+            uint64_t uid = 0;
+            const TypeEntry* entry = meta ? meta->find(l.sourceId, &uid) : nullptr;
+            InstanceRow r{};
+            r.sourceId = l.sourceId;
+            r.placementUid = uid;
+            r.hexId = formatSourceId(l.sourceId);
+            if (entry) {
+                r.typeId = entry->id;
+                r.displayName = entry->name.empty() ? entry->id : entry->name;
+                r.category = entry->category;
+            } else {
+                r.displayName = "id:" + r.hexId;
+            }
+            r.distance = d;
+            r.baseInt = baseIntensity(l);
+            r.baseDist = l.attenuationEnd;
+            const auto instIt = storeCopy.byInstance.find(l.sourceId);
+            if (instIt != storeCopy.byInstance.end()) {
+                r.hasInstanceOverride = true;
+                r.instanceOv = instIt->second;
+            }
+            r.hasTypeOverride = !r.typeId.empty() && storeCopy.byType.count(r.typeId) != 0;
+            storeCopy.resolve(l.sourceId, meta.get(), r.effective);
+            if (modifiedOnly && !r.hasInstanceOverride && !r.hasTypeOverride) continue;
+            if (!query.empty()) {
+                const std::string uidStr = uid ? std::to_string(uid) : std::string();
+                if (!containsCaseInsensitive(r.displayName, query) &&
+                    !containsCaseInsensitive(r.typeId, query) &&
+                    !containsCaseInsensitive(r.hexId, query) &&
+                    !containsCaseInsensitive(uidStr, query))
+                    continue;
+            }
+            rows.push_back(std::move(r));
+        }
+        std::sort(rows.begin(), rows.end(), [](const InstanceRow& a, const InstanceRow& b) {
+            return a.distance != b.distance ? a.distance < b.distance : a.sourceId < b.sourceId;
+        });
+
+        ImGui::TextDisabled("%s: showing %zu instances (%zu saved type / %zu instance overrides)",
+            map.empty() ? "World" : map.c_str(), rows.size(), storeCopy.byType.size(), storeCopy.byInstance.size());
+
+        if (ImGui::BeginTable("light-instances-table", 6, tableFlags, ImVec2(0.f, tableHeight))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Instance / ID", ImGuiTableColumnFlags_WidthStretch, 2.2f);
+            ImGui::TableSetupColumn("Dist", ImGuiTableColumnFlags_WidthFixed, 60.f * scale);
+            ImGui::TableSetupColumn("Intensity", ImGuiTableColumnFlags_WidthFixed, 76.f * scale);
+            ImGui::TableSetupColumn("Distance", ImGuiTableColumnFlags_WidthFixed, 78.f * scale);
+            ImGui::TableSetupColumn("No self shadow", ImGuiTableColumnFlags_WidthFixed, 92.f * scale);
+            ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, 46.f * scale);
+            ImGui::TableHeadersRow();
+
+            ImGuiListClipper clipper;
+            clipper.Begin(int(rows.size()));
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    const auto& r = rows[i];
+                    ImGui::TableNextRow();
+                    ImGui::PushID(i);
+
+                    ImGui::TableSetColumnIndex(0);
+                    if (r.hasInstanceOverride)
+                        ImGui::TextColored(ImVec4(.55f, .88f, 1.f, 1.f), "%s [%s]", r.displayName.c_str(), r.hexId.substr(0, 8).c_str());
+                    else if (r.hasTypeOverride)
+                        ImGui::TextColored(ImVec4(.78f, .92f, .72f, 1.f), "%s [%s]", r.displayName.c_str(), r.hexId.substr(0, 8).c_str());
+                    else
+                        ImGui::Text("%s [%s]", r.displayName.c_str(), r.hexId.substr(0, 8).c_str());
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::BeginTooltip();
+                        if (!r.typeId.empty()) ImGui::TextUnformatted(r.typeId.c_str());
+                        ImGui::Text("Source ID: %s | UID: %llu | Category: %s", r.hexId.c_str(), static_cast<unsigned long long>(r.placementUid), categoryName(r.category));
+                        ImGui::Text("Base intensity: %.2f | Base distance: %.1f yd", r.baseInt, r.baseDist);
+                        if (r.hasInstanceOverride) ImGui::TextUnformatted("Active override: Instance");
+                        else if (r.hasTypeOverride) ImGui::TextUnformatted("Active override: Object type");
+                        ImGui::EndTooltip();
+                    }
+
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::Text("%.1f yd", r.distance);
+
+                    float intensityVal = r.effective.hasIntensity ? r.effective.intensity : r.baseInt;
+                    float distanceVal = r.effective.hasDistance ? r.effective.distance : r.baseDist;
+                    bool skipSelf = r.effective.hasSkipOwnShadow && r.effective.skipOwnShadow;
+                    const bool canSkipSelf = isM2Category(r.category);
+                    bool changed = false;
+                    Override nextOv = r.instanceOv;
+
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::DragFloat("##int", &intensityVal, 0.05f, MinIntensity, MaxIntensity, "%.2f")) {
+                        nextOv.hasIntensity = true;
+                        nextOv.intensity = clampIntensity(intensityVal);
+                        changed = true;
+                    }
+
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::DragFloat("##dist", &distanceVal, 0.25f, MinDistance, MaxDistance, "%.1f yd")) {
+                        nextOv.hasDistance = true;
+                        nextOv.distance = clampDistance(distanceVal);
+                        changed = true;
+                    }
+
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::BeginDisabled(!canSkipSelf);
+                    if (ImGui::Checkbox("##noself", &skipSelf)) {
+                        nextOv.hasSkipOwnShadow = true;
+                        nextOv.skipOwnShadow = skipSelf;
+                        changed = true;
+                    }
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("%s", canSkipSelf
+                            ? "Stop this M2 model from casting shadows into its own light."
+                            : "Only available for M2 models (WMO lights share the building mesh).");
+                    }
+
+                    ImGui::TableSetColumnIndex(5);
+                    ImGui::BeginDisabled(!r.hasInstanceOverride);
+                    if (ImGui::SmallButton("Reset")) {
+                        nextOv = {};
+                        changed = true;
+                    }
+                    ImGui::EndDisabled();
+
+                    if (changed) {
+                        std::lock_guard<std::mutex> lock(control.mutex);
+                        control.store.setInstance(r.sourceId, nextOv);
+                        control.dirty = true;
+                    }
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndTable();
+        }
+    }
+    ImGui::PopID();
+}
+
 // Once per present, before overlayPresent: creates the panel session, polls the hotkeys, feeds the performance monitor.
 // Returns the draw callback when the panel is open (an empty one leaves the present untouched).
 OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, NorthlightPerformance::Frame sample) {
@@ -326,6 +781,7 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info, Northli
             auto host = overlayHost(dev);
             host.unavailableReason = "Not active on the Vulkan layer yet.";
             host.diagnostics = &layerDiagnostics;
+            host.lightEmitters = &layerLightEmitters;
             try {
                 p.overlay = NorthlightOverlay::createVulkan(hwnd, host, config.hotkey, layerSettings.service,
                                                             [](const char* line) { logf("%s", line); }, settingsInput).release();
