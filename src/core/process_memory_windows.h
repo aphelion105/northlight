@@ -20,9 +20,9 @@ inline uint64_t locateFreeBlock(uint64_t bytes){
 inline NorthlightGeometryMemory::Sample processSample(Probe& probe,NorthlightGeometryMemory::Budget budget,bool* exact=nullptr,uint64_t optionalTick=0){
     // Remember only candidate addresses. Every admission gets current
     // aggregate availability and a fresh query of the candidate free block.
-    // Only retryable x86 resources use bounded fallback. No page is committed.
+    // Only retryable resources use bounded fallback. No page is committed.
     Hints hints;
-    const bool bounded=sizeof(void*)==4&&optionalTick;
+    const bool bounded=optionalTick!=0;
     if(bounded)hints={hintFirst.load(std::memory_order_relaxed),hintLast.load(std::memory_order_relaxed),locateFreeBlock};
     const auto result=probe.sample(budget,
         [](uint64_t& available){MEMORYSTATUSEX info={};info.dwLength=sizeof info;

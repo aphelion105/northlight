@@ -123,7 +123,6 @@
             const bool travel=key.valid&&(!NorthlightWorldMath::cacheOffset(sameBasis,key.frame,ox,oy,dz)||std::labs(ox)>long(ShadowCacheMargin)||std::labs(oy)>long(ShadowCacheMargin));
             const bool jump=key.valid&&different(key.direction,sourceDirections[source],.002f);
             V desired=sourceDirections[source];
-#if defined(_WIN32) && !defined(_WIN64)
             if(cascade==1&&directionalShadows&&sourceActive[source]&&key.valid&&replaysComplete&&
                !anchorNewMap&&!handover&&!teleported&&!travel&&!jump&&!continuousCelestialShadows&&
                !shadowDiagnosticCapture&&!NorthlightFrameParityClock::fixedGiPublication()&&
@@ -131,7 +130,6 @@
                NorthlightWorldMath::retainFarDirection(key.direction,rawSourceDirections[source],desired,sameBasis.texel)){
                 desired=key.direction;farDirectionHeld[source]=true;
             }
-#endif
             f.state.request({desired.x,desired.y,desired.z},transitionNow,
                 anchorNewMap||handover||teleported||travel||jump||!directionalShadows||!sourceActive[source]||!key.valid||!replaysComplete||shadowTransition.failed()||memoryPressure);
             const auto direction=f.state.renderDirection();slotDirections[slot]=V(direction.x,direction.y,direction.z);

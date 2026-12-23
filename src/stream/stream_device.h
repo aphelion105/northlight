@@ -1160,9 +1160,7 @@ private:
         legacyTarget=opt.legacyTarget;
 #endif
         core.target=target;core.game=this;core.framesAhead=framesAhead_;core.logLine=nullptr;core.callerModule=opt.callerModule;core.queryCaller=opt.queryCaller;core.occlusionLocal=opt.occlusionLocal;callerLog=opt.log;callerDiag=opt.diagnostics;core.readBackLock=opt.readBackLock;st.core=&core;
-#if defined(_WIN32) && !defined(_WIN64)
         core.q.responsivePublication(true);
-#endif
         core.allowSurfaceLock=opt.allowSurfaceLock;
         if(opt.cursorApi)cursor=*opt.cursorApi;
 #ifdef NORTHLIGHT_WATER

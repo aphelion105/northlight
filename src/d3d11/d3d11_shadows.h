@@ -42,7 +42,7 @@ class StaticShadows {
         Cascade maps[2];
         NorthlightShadowTransition::Slot step;
         std::string scene;
-        Vec3 center{},desired{},fadeOrigin{};
+        Vec3 center{},raw{},desired{},fadeOrigin{};
         uint32_t now=0;
         bool primary=false;
     };
@@ -142,6 +142,8 @@ class StaticShadows {
     struct PointSlot {
         bool valid=false;
         uint64_t revision=0,transmissionRevision=0;
+        NorthlightPointShadow::FaceDigests content{},transmission{};
+        bool known=false;
         NorthlightLocalLights::Light light{};
         ComPtr<ID3D11DepthStencilView> faces[6];
     };
@@ -197,6 +199,30 @@ class StaticShadows {
                 masks[i]=uint8_t(clip.mask(lo,hi,true));
             }
         });
+    }
+
+    // Use the same placement masks, upload revisions and emitter exclusions
+    // as drawMeshes. A failed classification must never certify an empty face.
+    static bool pointContent(const StaticShadow::Snapshot &scene,const std::vector<uint8_t> &masks,
+                             uint64_t source,NorthlightPointShadow::FaceDigests &out) {
+        if (masks.size()!=scene.placements.size()) return false;
+        const auto owners=scene.lampOwners.find(source);
+        for (const auto &group:scene.placementGroups) {
+            const auto &model=*scene.models.at(group.first);
+            if (!model.contentRevision) return false;
+            for (auto index:group.second) {
+                if (!masks[index]) continue;
+                const auto &p=scene.placements[index];
+                NorthlightLocalShadowSignature::Hasher h;
+                h.word(uint32_t(model.contentRevision));h.word(uint32_t(model.contentRevision>>32));
+                for (auto v:p.matrix) h.scalar(v);
+                h.scalar(p.translation.x);h.scalar(p.translation.y);h.scalar(p.translation.z);
+                for (const auto &b:model.batches) h.word(owners.contains({index,b.material})?1u:0u);
+                const auto key=h.finish(1);
+                for (unsigned f=0;f<6;++f) if (masks[index]&(1u<<f)) out[f].add(key);
+            }
+        }
+        return true;
     }
 
     unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[7][4],
@@ -288,18 +314,16 @@ public:
         const uint64_t filterRevision=filters && !filters->placements.empty()?filters->geometryRevision:0;
         const auto bindings=NorthlightPointShadow::bindCubes(picks.count,unsigned(slots.size()),[&](unsigned pick,unsigned index){
             const auto &slot=slots[index];
-            return slot.valid && slot.revision==snapshot.geometryRevision && slot.transmissionRevision==filterRevision &&
-                   NorthlightPointShadow::sameCube(slot.light,lights[picks.index[pick]]);
+            return slot.valid && NorthlightPointShadow::sameCube(slot.light,lights[picks.index[pick]]);
         });
         unsigned ready=0,updates=0;
         for (unsigned i=0;i<picks.count;++i) {
             const unsigned index=picks.index[i];
             const auto &light=lights[index];
             auto &slot=slots[bindings.slot[i]];
-            if (!bindings.hit[i]) {
+            if (!bindings.hit[i] || slot.revision!=snapshot.geometryRevision || slot.transmissionRevision!=filterRevision) {
                 if (updates>=2) continue;
                 float values[7][4]{};
-                slot.valid=false;
                 float matrices[6][16];
                 if (!NorthlightPointShadow::centeredCube(light.position,.1f,light.attenuationEnd,CubeSize,
                         NorthlightPointShadow::CenteredProjection::Forward,matrices)) continue;
@@ -313,17 +337,24 @@ public:
                 const NorthlightPointShadow::FaceClip clip(matrices);
                 classifyPoints(snapshot,clip,pointMasks);
                 if (filterRevision) classifyPoints(*filters,clip,transmissionMasks);
+                using namespace NorthlightPointShadow;
+                FaceDigests content{},transmission{};
+                const bool known=pointContent(snapshot,pointMasks,light.sourceId,content) &&
+                    (!filterRevision || pointContent(*filters,transmissionMasks,light.sourceId,transmission));
+                const auto kept=matchingFaces(bindings.hit[i]&&slot.known&&known,
+                    equalFaces(slot.content,content),63,equalFaces(slot.transmission,transmission));
+                slot.valid=false;
                 for (unsigned face=0;face<6;++face) {
+                    if (kept&(1u<<face)) continue;
                     std::memcpy(values,matrices[face],sizeof matrices[face]);
                     ctx->OMSetRenderTargets(0,nullptr,slot.faces[face].Get());
                     ctx->ClearDepthStencilView(slot.faces[face].Get(),D3D11_CLEAR_DEPTH,1,0);
                     drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,&pointMasks,face,light.sourceId);
                     if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,&transmissionMasks,face,light.sourceId);
-                    if (face==5) {
-                        slot.valid=true; slot.light=light; slot.revision=snapshot.geometryRevision; slot.transmissionRevision=filterRevision;
-                    }
                 }
-                ++updates;
+                slot.known=known;slot.content=content;slot.transmission=transmission;
+                slot.valid=true;slot.light=light;slot.revision=snapshot.geometryRevision;slot.transmissionRevision=filterRevision;
+                if (kept!=63) ++updates;
             }
             if (slot.valid) { binding[index]=bindings.slot[i]+1; ++ready; }
         }
@@ -351,7 +382,7 @@ public:
             source.step.reset(); source.scene=mapName;source.primary=alias;
             for (auto &cascade:source.maps) cascade.revision=0;
         }
-        source.desired=desired;
+        source.raw=raw;source.desired=desired;
         auto &owner=alias?directions[0]:source;
         if (!alias) {
             const auto committed=source.step.current();
@@ -369,6 +400,17 @@ public:
                        unsigned level,Vec3 center,Vec3 direction,float radius,float (*matrix)[4]) {
         auto &cascade=source.maps[level];
         if (!cascade.view && !createCascade(d,cascade)) return false;
+        // The near cascade owns the transition. A far hit must preserve the
+        // actual projection, including its snapped centre and depth origin.
+        if (level==1 && cascade.revision && cascade.revision==snapshot.geometryRevision && !source.step.fading() &&
+            NorthlightWorldMath::retainFarDirection(cascade.frame.z,source.raw,direction,cascade.frame.texel)) {
+            float retained[16];
+            NorthlightWorldMath::shadowMatrixFrom(NorthlightWorldMath::shadowFrame(center,cascade.frame.z,radius),radius,retained);
+            if (!std::memcmp(retained,cascade.matrix,sizeof retained)) {
+                std::memcpy(matrix,retained,sizeof retained);
+                return true;
+            }
+        }
         const auto frame=NorthlightWorldMath::shadowFrame(center,direction,radius);
         float values[7][4]{};
         NorthlightWorldMath::shadowMatrixFrom(frame,radius,values[0]);

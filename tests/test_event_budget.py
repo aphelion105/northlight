@@ -81,6 +81,9 @@ int main(){
     {Submission s;s.earlySceneSubmit=true;s.nativeLightingSubmit=false;
         s.submitSceneBeforeEffects(Submission::SceneBoundary::Terrain);s.submitSceneBeforeEffects();
         assert(s.query.flushes==1&&s.terrainSubmitFrame==s.frame&&s.terrainSceneSubmits==1&&!s.earlySceneSubmits);}
+    {Submission s;s.overlapScene=true;s.query.ready=1;s.lighting();assert(!s.scene.issues);
+        s.run(1000000,1000000);s.lighting();s.lighting();
+        assert(s.scene.issues==1&&s.latencyPending&&!s.query.issues&&!s.overlapErrors);}
     {Submission s;s.earlySceneSubmit=true;s.query.ready=1;
         s.submitSceneBeforeEffects();assert(!s.scene.issues&&s.latencyPending);
         s.overlapScene=true;s.submitSceneBeforeEffects(Submission::SceneBoundary::Terrain);

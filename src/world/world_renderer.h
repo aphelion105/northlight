@@ -1290,8 +1290,8 @@ private:
         const bool measure=sizeof(void*)==4&&NorthlightDiagnostics::enabled();
         const auto before=admissionProbe.stats();
         const auto start=measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
-        // Only retryable x86 resources can use short-total rejection and a delayed rescan.
-        const auto tick=sizeof(void*)==4&&site!=AdmissionSite::Required?GetTickCount64():0;
+        // Only retryable resources can use short-total rejection and a delayed rescan.
+        const auto tick=site!=AdmissionSite::Required?GetTickCount64():0;
         const auto result=NorthlightMemoryAdmission::processSample(admissionProbe,budget,exact,tick);
         if(measure&&admissionProbe.stats().fullScans!=before.fullScans){
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();

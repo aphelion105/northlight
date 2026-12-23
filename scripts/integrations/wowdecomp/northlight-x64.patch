@@ -26663,10 +26663,10 @@ index 0000000..3af1305
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
 new file mode 100644
-index 0000000..cece3e1
+index 0000000..638be6d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
-@@ -0,0 +1,906 @@
+@@ -0,0 +1,914 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
 +
@@ -26693,6 +26693,7 @@ index 0000000..cece3e1
 +#include "src/shadows/caster_texture_layout.h"
 +#include "src/lights/point_shadow_spans.h"
 +#include "src/shadows/shadow_pivot.h"
++#include "src/world/world_math.h"
 +
 +namespace {
 +using NorthlightGI::Vec3;
@@ -27547,6 +27548,7 @@ index 0000000..cece3e1
 +    if (!vertex || !fragment) return {Unavailable("shadow raster unavailable"), {}};
 +    auto sun = NorthlightGI::normalized({-ray.x, -ray.y, -ray.z});
 +    if (!(sun.z > 0.025f)) return {Unavailable("sun unavailable"), {}};
++    const auto rawSun = sun;
 +    const float steps = float(std::max(directionSteps, 1u));
 +    sun = NorthlightGI::normalized({std::round(sun.x * steps), std::round(sun.y * steps), std::round(sun.z * steps)});
 +    ++directionalFrame[moon];
@@ -27568,8 +27570,14 @@ index 0000000..cece3e1
 +    }
 +    auto& regional = regionalBanks[moon];
 +    const auto regionalGeometry = UpdateCasters(device, map, focus, regional, regionalConfig, terrainReach, sun);
++    const auto& prior = farBank.rasters[moon];
++    auto farSun = sun;
++    if (prior.rendered.map && !prior.nextSlice &&
++        std::abs(prior.renderedSun.z) < 0.99f && std::abs(sun.z) < 0.99f &&
++        NorthlightWorldMath::retainFarDirection(prior.renderedSun, rawSun, sun, 2.0f * farConfig.mapRadius / mapSize))
++        farSun = prior.renderedSun;
 +    return {DrawCascade(device, nearGeometry, nearBank, nearConfig, sun, nearInterval, cacheSlices, moon, vertex, fragment, doodads),
-+            DrawCascade(device, farGeometry, farBank, farConfig, sun, farInterval, cacheSlices, moon, vertex, fragment, doodads, outerTerrain),
++            DrawCascade(device, farGeometry, farBank, farConfig, farSun, farInterval, cacheSlices, moon, vertex, fragment, doodads, outerTerrain),
 +            DrawCascade(device, regionalGeometry, regional, regionalConfig, sun, farInterval, cacheSlices, moon, vertex, fragment)};
 +}
 +#endif

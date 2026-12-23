@@ -162,13 +162,15 @@ inline SunStep beginSunCascade(SunCascadeState& s,SunCascadeInput in,uint32_t no
     using namespace NorthlightGI;
     auto& c=s.cascade[in.cascade&1];
     auto& slot=s.fade[in.cascade&1].slot;
-    const Vec3 desired=NorthlightWorldMath::quantizeDirection(in.rawSun,float(in.directionSteps));
+    Vec3 desired=NorthlightWorldMath::quantizeDirection(in.rawSun,float(in.directionSteps));
     bool cancel=!(c.valid&&in.mapUsable);
     if(!cancel){
         long ox=0,oy=0;float dz=0;
         const auto basis=NorthlightWorldMath::shadowFrame(in.center,c.direction,in.radius);
         cancel=sunDirectionJumped(c.direction,desired,.002f)||!NorthlightWorldMath::cacheOffset(basis,c.frame,ox,oy,dz)||
                std::labs(ox)>SunCascadeMargin||std::labs(oy)>SunCascadeMargin;
+        if(!cancel&&in.cascade==1&&!in.fading&&!slot.fading()&&
+           NorthlightWorldMath::retainFarDirection(c.direction,in.rawSun,desired,basis.texel))desired=c.direction;
     }
     slot.request(sunSlotDirection(desired),nowMs,cancel);
     const auto render=slot.renderDirection();

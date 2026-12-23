@@ -34,6 +34,18 @@ int main(){
         faceContent(records,light,matrices,prior,ground);
         for(unsigned f=0;f<6;++f)assert(prior[f]==next[f]&&ground[f]==after[f]);
     }
+    {
+        FaceDigests a{},b{};b[2].triangles=1;
+        assert(matchingFaces(true,63,equalFaces(a,b),63)==59);
+        assert(!matchingFaces(false,63,63,63));
+        assert(matchingFaces(true,62,61,59)==56);
+        LiveFace deps;auto capture=std::make_shared<int>(7);
+        std::vector<unsigned> list{0};auto owner=[&](unsigned){return capture;};
+        assert(!deps.matches(list,owner));deps.remember(list,owner);
+        assert(deps.matches(list,owner)&&capture.use_count()==1);
+        capture.reset();capture=std::make_shared<int>(7);assert(!deps.matches(list,owner));
+        list.resize(LiveFace::Limit+1);deps.remember(list,owner);assert(!deps.matches(list,owner));
+    }
     RefreshSchedule schedule;
     assert(schedule.due(100,light,7,1000,false));
     schedule.commit(100,light,7);

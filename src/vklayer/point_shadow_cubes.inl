@@ -196,7 +196,15 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         const bool ready=casters&&casters->faceCount;
         const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;
         if(!ready){slot.schedule.invalidate();c.tracker.defer(slotIndex);continue;}
-        const bool changed=!NorthlightPointShadow::sameCube(slot.schedule.light,light);
+        const bool sameLight=NorthlightPointShadow::sameCube(slot.schedule.light,light);
+        const bool sameCasters=slot.scheduledCasters.lock()==casters;
+        // A new crop, source or transmission geometry needs six fresh faces.
+        // Never defer an old shadow or mix a cycle across two caster sets.
+        const bool changed=!NorthlightPointShadow::matchingFaces(sameLight,sameCasters?63u:0u,63,63);
+        if(changed){
+            slot.schedule.invalidate();slot.cycle.reset();slot.heldLastTime=false;
+            slot.scheduledCasters=casters;
+        }
         if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){slot.heldLastTime=false;continue;}
         if(slot.schedule.usable&&slot.schedule.complete){
             NorthlightPointShadow::HoldInput input;

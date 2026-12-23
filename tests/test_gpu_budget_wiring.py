@@ -52,7 +52,7 @@ def in_order(text,*tokens):
 early=rc[rc.index('void submitSceneBeforeEffects('):rc.index('void waitPreviousFrameGpu()')]
 checks['renderer: scene submit reuses the pacing query only after the previous frame completed']=(
     in_order(early,'const auto previous=latencyQuery->GetData(nullptr,0,0);',
-             'previous==S_FALSE&&overlapScene&&boundary==SceneBoundary::Depth','if(previous!=S_OK)return;',
+             'previous==S_FALSE&&overlapScene&&boundary!=SceneBoundary::Terrain','if(previous!=S_OK)return;',
              'latencyPending=false;', 'latencyQuery->Issue(D3DISSUE_END)',
              'latencyQuery->GetData(nullptr,0,D3DGETDATA_FLUSH)')
     and early.count('D3DGETDATA_FLUSH')==1
@@ -65,7 +65,7 @@ checks['renderer: independent nonblocking DXVK scene event survives no device re
     'latencyQuery' not in kick and 'latencyPending' not in kick and 'while(' not in kick
     and kick.count('D3DGETDATA_FLUSH')==1 and 'sceneEvent->Issue(D3DISSUE_END)' in kick
     and 'drop(sceneEvent);' in reset and 'drop(sceneEvent);' in destructor
-    and in_order(constructor,'if(dxvkX86){','NORTHLIGHT_DXVK_SCENE_OVERLAP','overlapScene='))
+    and in_order(constructor,'if(earlySceneSubmit||nativeLightingSubmit){','NORTHLIGHT_SCENE_OVERLAP','NORTHLIGHT_DXVK_SCENE_OVERLAP','overlapScene='))
 # Intervening profiler cleanup is valid; query owners must still retire before the device.
 checks['renderer: the timer is created, reset before a device Reset and destroyed with the profiler']=(
     'gpuTimer=std::make_unique<NorthlightGpuFrameTimer>(ext);' in constructor

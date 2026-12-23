@@ -464,7 +464,7 @@
             for(unsigned f=0;f<6;++f)if(pointSlot().liveFaces[f].matches(pointLiveCandidates[f],liveOwner))liveMatch|=1u<<f;
             pointLiveMatched+=__builtin_popcount(liveMatch);pointLiveChanged+=6-__builtin_popcount(liveMatch);
         }
-        const unsigned localMatch=compareLocal?liveMatch&meshMatch:0;
+        const unsigned localMatch=NorthlightPointShadow::matchingFaces(compareLocal,~rebuildMask,meshMatch,liveMatch);
         // All six faces already contain this exact committed geometry, and
         // there are no current actor replays to add. Do not classify thousands
         // of terrain batches just to rediscover the same six reuse decisions.
@@ -500,11 +500,9 @@
             in.adaptiveMotionEnabled=pointAdaptiveMotionEnabled();
             const auto hold=NorthlightPointShadow::holdDecision(in,*budget);
             bool defer=hold.hold;
-#if defined(_WIN32) && !defined(_WIN64)
             if(!defer && staggerColdCaptures)
                 defer=NorthlightPointShadow::spreadRefresh(quality.shadowRefreshCpuMs,pointWork.replay,
                     pointWork.triangles,previouslyHeld,lightChanged,hold.age,hold.period);
-#endif
             pointRefreshReason=defer?(!hold.hold?"spread-hold":hold.adaptive?"adaptive-hold":"schedule-hold"):
                 !staggerColdCaptures?"spread-disabled":!quality.shadowRefreshCpuMs?"budget-disabled":
                 previouslyHeld?"prior-hold":lightChanged?"light-change":hold.age>=hold.period+33u?"age-limit":"within-budget";

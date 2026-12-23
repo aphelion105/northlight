@@ -637,12 +637,10 @@
                 auto progress=std::make_shared<Snapshot>(*result);
                 progress->atlas=probeCache.atlas();progress->dynamicReused=progress->dynamicSolved=0;
                 bool movingSlice=false;
-#if (defined(_WIN32) && !defined(_WIN64)) || defined(NORTHLIGHT_TEST_PROGRESS_SLICE)
                 if(actors&&!r.menu&&movingRemaining&&!replaced){
                     std::lock_guard<std::mutex> lock(mutex);
                     movingSlice=!stopping&&compatibleTransport();
                 }
-#endif
                 if(movingSlice){
                     const bool ready=dynamicProbes.applyNear(progress->atlas,r.dynamicCenter,solveMoving,
                         [&](){std::lock_guard<std::mutex> lock(mutex);return stopping||!compatibleTransport();},

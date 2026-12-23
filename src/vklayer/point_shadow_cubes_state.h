@@ -45,6 +45,8 @@ struct PointShadowCubes {
     struct Slot {
         uint64_t source=0;bool bound=false;
         CataloguePointCasters casters;
+        // A raw allocation address can be recycled while the slot survives.
+        std::weak_ptr<const static_mirror::DeviceArena> scheduledCasters;
         NorthlightPointShadow::RefreshSchedule schedule;
         NorthlightPointShadow::FaceCycle cycle;
         bool heldLastTime=false;

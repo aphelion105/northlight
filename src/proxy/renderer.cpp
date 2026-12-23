@@ -188,7 +188,7 @@ static NorthlightMemoryDiagnostics::Sample queryMemoryDiagnostic(void*) {
             const std::uint64_t next=std::uint64_t(reinterpret_cast<uintptr_t>(region.BaseAddress))+region.RegionSize;
             if(next<=address||next>UINTPTR_MAX)break;address=uintptr_t(next);
         }
-        if(sizeof(void*)==4&&sample.largestFree)
+        if(sample.largestFree)
             NorthlightMemoryAdmission::publishHint(largestBase,largestBase+uintptr_t(sample.largestFree-1));
         sample.availableVirtual=NorthlightGeometryMemory::noteWalk(sample.availableVirtual,sample.totalFree,useWineVirtualMemoryBias());
         sample.valid=true;
@@ -721,7 +721,7 @@ private:
         }else if(!earlySceneSubmit)return;
         if(terrainSubmitFrame==frame||!latencyPending||!latencyQuery)return;
         const auto previous=latencyQuery->GetData(nullptr,0,0);
-        if(previous==S_FALSE&&overlapScene&&boundary==SceneBoundary::Depth)submitPendingScene();
+        if(previous==S_FALSE&&overlapScene&&boundary!=SceneBoundary::Terrain)submitPendingScene();
         if(previous!=S_OK)return;
         // Previous-frame pacing is complete. Submit once without polling.
         // The game's own EVENT/FLUSH still waits for the entire frame.
@@ -4601,14 +4601,15 @@ public:
 #ifndef NORTHLIGHT_REPLAY_STAND
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
         gpuScene->native.deferMaterialTail(native&&presentation.stream&&!presentation.dxvk);
-        world->setStaggerColdCaptures(dxvkWindowsStream||native);
+        world->setStaggerColdCaptures(presentation.stream||native);
         if(dxvkX64)terrainSubmitDraw=256;
-        earlySceneSubmit=dxvkX86||dxvkX64;
-        if(dxvkX86){
-            const char* mode=std::getenv("NORTHLIGHT_DXVK_SCENE_OVERLAP");
+        earlySceneSubmit=presentation.stream&&presentation.dxvk;
+        nativeLightingSubmit=native&&presentation.stream&&!presentation.dxvk;
+        if(earlySceneSubmit||nativeLightingSubmit){
+            const char* mode=std::getenv("NORTHLIGHT_SCENE_OVERLAP");
+            if(!mode&&presentation.dxvk)mode=std::getenv("NORTHLIGHT_DXVK_SCENE_OVERLAP");
             overlapScene=!mode||std::strcmp(mode,"0")!=0;
         }
-        nativeLightingSubmit=native&&presentation.stream&&!presentation.dxvk;
         retainM2MaterialTargets=dxvkWindowsStream||native;
         mirrorState.dxvkResolvePointSize=dxvkX86;
         // DXVK's command thread can wait in convertIr() when the first draw

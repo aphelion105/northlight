@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <memory>
 #include <vector>
 namespace NorthlightPointShadow {
 // LocalLighting c7-c9. The host supplies the colour used by its direct pass.
@@ -40,6 +41,42 @@ inline bool smallNativeCubeMotion(const NorthlightLocalLights::Light& previous,
     const float dz=current.position[2]-previous.position[2];
     const float limit=std::min(.125f,current.attenuationEnd/128.f);
     return dx*dx+dy*dy+dz*dz<=limit*limit;
+}
+// Exact ordered membership of immutable live terrain. Weak references prevent
+// address reuse from matching an expired capture without retaining its payload.
+struct LiveFace {
+    static constexpr unsigned Limit=8;
+    std::weak_ptr<const void> owners[Limit];
+    unsigned count=Limit+1;
+    template<class List,class Owner>
+    bool matches(const List& list,Owner owner)const{
+        if(count>Limit||list.size()!=count)return false;
+        for(unsigned i=0;i<count;++i){
+            const auto prior=owners[i].lock();
+            if(!prior||prior.get()!=owner(list[i]).get())return false;
+        }
+        return true;
+    }
+    template<class List,class Owner>
+    void remember(const List& list,Owner owner){
+        const unsigned used=count<=Limit?count:0;
+        count=list.size()>Limit?Limit+1:unsigned(list.size());
+        const unsigned next=count<=Limit?count:0;
+        for(unsigned i=0;i<next;++i)owners[i]=owner(list[i]);
+        for(unsigned i=next;i<used;++i)owners[i].reset();
+    }
+};
+
+// A revision may cover a much larger region than the lamp. Reuse a face
+// only after its complete set of contributing layers has been proved.
+inline unsigned matchingFaces(bool compatible,unsigned staticMask,unsigned terrainMask,unsigned liveMask){
+    return compatible?(staticMask&terrainMask&liveMask&63u):0u;
+}
+using FaceDigests=std::array<NorthlightLocalShadowSignature::Digest,6>;
+inline unsigned equalFaces(const FaceDigests& a,const FaceDigests& b){
+    unsigned mask=0;
+    for(unsigned f=0;f<6;++f)if(a[f]==b[f])mask|=1u<<f;
+    return mask;
 }
 struct RefreshSchedule {
     bool complete=false;
