@@ -18,6 +18,7 @@ from world_light_placements import discover as discover_placements,discover_glob
 
 import outdoor_light_profiles
 import wmo_lamp_emission
+import wmo_window_emission
 
 RECORD=struct.Struct('<8fQII')
 VERSION=2
@@ -139,6 +140,21 @@ def extract_wmo(b,stats):
         if not valid_light(position,color,start,end):stats['unsupported_wmo_value_range']+=1;continue
         result.append((position,color,start,end,index,1,3))
     return result
+
+def wmo_window_lights(assets,path,blob):
+    """(lights, errors) of the windows of one WMO that glow at night. A bad group loses only its own windows."""
+    unreadable=(ValueError,IndexError,KeyError,struct.error);lights=[];errors=[]
+    try:
+        materials=wmo_window_emission.candidates(blob)
+        groups=unpack('<I',dict(chunks(blob))['MOHD'],4)[0] if materials else 0
+        if groups>4096:raise ValueError('WMO group count')
+    except unreadable as exc:return [],[{'asset':path,'window_evidence_error':str(exc)}]
+    for group in range(groups):
+        group_path=path[:-4]+f'_{group:03d}.wmo'
+        try:lights.extend(wmo_window_emission.analyze(blob,assets.read(group_path),assets.read,group,materials))
+        except FileNotFoundError:continue
+        except unreadable as exc:errors.append({'asset':group_path,'window_error':str(exc)})
+    return lights,errors
 
 def extract_m2(b,stats):
     if b[:4]!=b'MD20' or unpack('<I',b,4)[0]!=264:raise Unsupported('m2_version')
@@ -312,6 +328,9 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
                             native_templates[path]=light_attachments.native_proofs(blob,extracted[path],offsets)
                         else:
                             extracted[path]=outdoor_light_profiles.fallback(catalog,path,blob,extracted[path])
+                            windows,window_errors=wmo_window_lights(assets,path,blob)
+                            extracted[path]=extracted[path]+windows;errors.extend(window_errors)
+                            stats['wmo_window_lights']+=len(windows)
                         if path.endswith('.m2'):
                             try:attachment_templates[path]=light_attachments.templates(assets,path,blob,extracted[path]) if extracted[path] else []
                             except (ValueError,FileNotFoundError,IndexError,struct.error) as exc:
@@ -332,7 +351,7 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
                                 world_end_limits[path]=limit
                             provenance[path]={'archive':assets.origin(path),
                                 'asset_sha256':asset_sha,'light_records':[x[4] for x in extracted[path]],
-                                'kind':('WMO MOLT and/or enclosed lamp' if path.endswith('.wmo') else ('Authored model emitter' if extracted[path][0][5]==3 else 'M2 constant default tracks'))}
+                                'kind':('WMO MOLT, enclosed lamp and/or window' if path.endswith('.wmo') else ('Authored model emitter' if extracted[path][0][5]==3 else 'M2 constant default tracks'))}
                     except (ValueError,FileNotFoundError,IndexError,KeyError,struct.error) as exc:
                         extracted[path]=[];errors.append({'asset':path,'error':str(exc)})
                 try:

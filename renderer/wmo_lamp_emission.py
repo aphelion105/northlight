@@ -5,7 +5,7 @@ import re
 GLASS = re.compile(r'(?:lamp|lantern).*glass|glass.*(?:lamp|lantern)', re.I)
 GLASS_EMITTER = 16
 # No dimmer than stormwindstreetlamp01.m2 in outdoor-light-profiles.json. Stormwind uses both kinds of lamp post.
-LAMP_INTENSITY = 1.15
+LAMP_INTENSITY = 2.5
 LAMP_RANGE = 12.
 MAX_GROUPS = 1024
 MAX_GROUP_LAMPS = 4096

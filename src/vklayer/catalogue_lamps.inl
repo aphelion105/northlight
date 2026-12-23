@@ -26,8 +26,8 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
             std::copy_n(state.position,3,region.eye.begin());
             lamps.pending=std::async(std::launch::async,[cache=lamps.cache,region=std::move(region)]() mutable {
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                region.missing=!cache->loadLights(region.map,region.eye.data(),NorthlightLocalLightSelection::VisibilityEnd+MaxDistance,region.lights);
-                nlvk::CatalogueLamps::admit(region.lights);
+                region.missing=!cache->loadLights(region.map,region.eye.data(),NorthlightLocalLightSelection::VisibilityEnd+MaxDistance,region.all,true);
+                nlvk::CatalogueLamps::admit(region.all);
                 return std::move(region);
             });
         }
@@ -46,6 +46,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     }catch(const std::exception&){return {};}
     const bool residentReady=lamps.resident.covers(state.map,state.position,MaxDistance);
     if(!residentReady&&!skyFlash&&!equipment)return {};
+    lamps.resident.setNight(NorthlightRegionalFog::nightFactor(state.dayFraction));
     static const std::vector<NorthlightLocalLights::Light> emptyFixed;
     const auto& fixed=residentReady?lamps.resident.lights:emptyFixed;
     // D3D9's per-frame selection: the shared Tracker (fades, incumbents, view preference), then screen-coherent batches.

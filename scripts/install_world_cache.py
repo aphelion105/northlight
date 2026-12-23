@@ -96,7 +96,8 @@ FORMAT = 'northlight-world-cache-install/1'
 # 0.4.1 (December 18) refreshes every stage, including independently reusable instance geometry.
 # Scene v6 keeps swinging lantern housings from blocking their own lamp.
 # Scene v7 and lights v5 light the lamp posts built into WMO groups from 128 up, and brighten all of them.
-CACHE_VERSIONS = {'scene': 7, 'lights': 5, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
+# Lights v6 adds night lights in front of building windows.
+CACHE_VERSIONS = {'scene': 7, 'lights': 6, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
 
 
 def stale_cache_steps(manifest):
@@ -116,7 +117,7 @@ STEP_SOURCES = {
               'world_lights_builder.py', 'world_emitter_index.py', 'outdoor_light_profiles.py',
               'outdoor-light-profiles.json', 'wotlk-emitter-profiles.json',
               'point_transmission_builder.py', 'm2_visibility.py', 'mpq.py', 'client_archives.py'],
-    'lights': ['world_lights_builder.py', 'light_attachments.py', 'wmo_lamp_emission.py', 'world_light_placements.py', 'outdoor_light_profiles.py',
+    'lights': ['world_lights_builder.py', 'light_attachments.py', 'wmo_lamp_emission.py', 'wmo_window_emission.py', 'world_light_placements.py', 'outdoor_light_profiles.py',
                'world_emitter_coverage.py', 'world_fixture_emission.py', 'native_fixture_catalog.py', 'world_emitter_index.py', 'build_equipment_emitters.py', 'emitter_pin_report.py',
                  'attached_emitter_sources.py', 'emitter_tracks.py', 'equipment_emitter_patch.py', 'point_transmission_builder.py', 'build_glue_emitters.py',
                'outdoor-light-profiles.json', 'wotlk-emitter-profiles.json'],

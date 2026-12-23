@@ -738,6 +738,7 @@ test_wmo_lamp_emission.py
 test_wmo_lamp_runtime.py
 test_wmo_vertex_color.py
 test_wmo_vertex_color_gpu.py
+test_wmo_window_emission.py
 test_world_cache_diff.py
 test_world_composite_inputs_gpu.py
 test_world_emitter_coverage.py

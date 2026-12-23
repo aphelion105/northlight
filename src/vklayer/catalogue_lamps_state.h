@@ -8,6 +8,7 @@
 #include "tideglass_static_mirror_state.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <memory>
 
@@ -28,8 +29,17 @@ struct CatalogueLamps {
     struct Region {
         std::string map;
         std::array<float,3> eye{};
-        std::vector<NorthlightLocalLights::Light> lights;
+        std::vector<NorthlightLocalLights::Light> all;      // everything in the region, with the windows at full night
+        std::vector<NorthlightLocalLights::Light> lights;   // what is lit at the current hour
+        float night=-1.f;
         bool missing=false;   // the world cache has no lights file for the map
+
+        // Dusk takes two game hours, so 64 steps are too small to see and rebuild the list rarely.
+        void setNight(float value){
+            const float step=std::round(std::clamp(value,0.f,1.f)*64.f)/64.f;
+            if(step==night)return;
+            night=step;NorthlightLocalLights::lightsAt(all,night,lights);
+        }
 
         bool covers(const char* nextMap,const float* nextEye,float radius)const{
             if(map!=nextMap)return false;

@@ -15,6 +15,22 @@ int main(int argc,char** argv) {
     assert(!valid(well));
     well.flags=Moonwell;well.kind=2;
     assert(!valid(well));
+    Light window=lights[0];window.kind=3;window.flags=CastShadow|NightOnly;
+    assert(valid(window));
+    window.kind=2;assert(!valid(window));
+    window.kind=3;window.flags=NightOnly;assert(!valid(window));
+    window.flags=CastShadow|NightOnly;
+    {
+        std::vector<Light> all={lights[0],window},lit;all[1].sourceId=2;
+        lightsAt(all,0.f,lit);assert(lit.size()==1&&lit[0].sourceId==1);
+        lightsAt(all,1.f,lit);assert(lit.size()==2&&lit[1].diffuse[0]==window.diffuse[0]);
+        lightsAt(all,.5f,lit);assert(lit.size()==2&&lit[0].diffuse[0]==lights[0].diffuse[0]&&lit[1].diffuse[0]==window.diffuse[0]*.5f);
+        std::ofstream f(fixture+"/Windows.fgl",std::ios::binary);const uint32_t h[]={2,sizeof(Light),2};
+        f.write("FGL1",4);f.write(reinterpret_cast<const char*>(h),sizeof h);f.write(reinterpret_cast<const char*>(all.data()),2*sizeof(Light));f.close();
+        Cache windows(fixture);const float eye[3]={};
+        assert(windows.loadLights("Windows",eye,20,lit)&&lit.size()==1);
+        assert(windows.loadLights("Windows",eye,20,lit,true)&&lit.size()==2);
+    }
     for(int i=0;i<10;++i) {
         std::vector<Light> preserved=lights;
         assert(!readFile(fixture+"/bad"+std::to_string(i)+".fgl",preserved));

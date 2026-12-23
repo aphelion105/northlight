@@ -1324,6 +1324,12 @@ family that gets no class.
   (`renderer/wmo_lamp_emission.py`) once skipped groups from 128 up, so those posts
   had no light at all, while `LOCALLIGHTS active` still counted other lamps. Check
   the lamp's own position in the `.fgl` file, not the light count.
+- **A glowing window is only a texture until the cache lights it.** The client
+  brightens WMO window materials (flag 0x10) at night.
+  `renderer/wmo_window_emission.py` adds one light per group of panes, flagged
+  `NightOnly` in the `.fgl` file. Only the layer's lamp selection loads these. A DLL
+  without that flag rejects the whole file, so every lamp goes out: update the DLL
+  before the cache.
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
 - **Scanning mapped memory freezes the client.** The client's host-visible

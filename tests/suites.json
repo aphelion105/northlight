@@ -323,6 +323,7 @@
       "test_vklayer_logic.py",
       "test_lamp_actor_casters.py",
       "test_lamp_arrivals.py",
+      "test_wmo_window_emission.py",
       "test_texture_identity.py",
       "test_stock_weather_art.py",
       "test_vklayer_settings_fields.py",
