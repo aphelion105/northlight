@@ -1,0 +1,171 @@
+"""Check which visible liquid pixels the Tideglass passes may treat as water, slime or magma."""
+import re
+from shutil import copy2
+import struct
+import zlib
+
+W, H = 320, 180
+WATER, MAGMA, SLIME = 1, 2, 3
+SURFACE_INI = '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n'
+# The camera looks along world X from the map origin. Every cell spans the visible part of the pools.
+POOLS = ((WATER, -1), (SLIME, -3))
+ALL_LIQUIDS = POOLS + ((MAGMA, -2), (SLIME, -2.5))
+
+
+def write_liquids(path, cells):
+    """Each cell is (kind, height[, height at the far edge[, x range[, y range]]])."""
+    raw = b''
+    for kind, near, *rest in cells:
+        far = rest[0] if rest else near
+        x0, x1 = rest[1] if len(rest) > 1 else (.5, 90)
+        y0, y1 = rest[2] if len(rest) > 2 else (-90, 90)
+        raw += struct.pack('<BB13f', 255, kind, -60, x0, y0, near, x1, y0, far, x0, y1, near, x1, y1, far)
+    packed = zlib.compress(raw)
+    header = struct.pack('<8sQI', b'NLLIQ12', 20 + len(packed), 2)
+    directory = b''.join(struct.pack('<BBBQII', 8, x, 31, 20, len(packed), len(raw)) + b'kalimdor' for x in (31, 32))
+    path.write_bytes(header + packed + directory)
+
+
+def check_tideglass_liquids(run, fixture_dir, root):
+    layer = root / 'layer'
+    layer.mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, layer / name)
+    archive = root / 'northlight-liquids-d3d11.bin'
+    (root / 'water.ini').write_text(SURFACE_INI, encoding='ascii')
+    archive.unlink(missing_ok=True)
+    pools, liquids = 'reflection-pools', 'reflection-pools-liquids'
+    wait = {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000'}
+
+    def frame(scene, surface=1, magma=0, env=None, **options):
+        options = dict(directory=layer, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1) | options
+        return run(3, water_scene=scene, tideglass_surface=surface, tideglass_magma=magma,
+                   test_env=wait | (env or {}), **options)
+
+    def view(scene, surface=1):
+        return frame(scene, surface, 1, {'NORTHLIGHT_TEST_LIQUID_MEDIUM_VIEW': '1'})
+
+    def changed(a, b, box=(0, 0, W, H)):
+        return sum(a[y][x] != b[y][x] for y in range(box[1], box[3]) for x in range(box[0], box[2]))
+
+    def share(image, box, colour):
+        pixels = [image[y][x][:3] for y in range(box[1], box[3]) for x in range(box[0], box[2])]
+        return pixels.count(colour) / len(pixels)
+
+    # Pixel boxes inside the pools and clear of the scenery, and the inspection colours as BGR.
+    left, far, slime_front, magma_front = (15, 150, 140, 174), (180, 122, 300, 132), (176, 140, 204, 174), (245, 140, 305, 174)
+    half = (W // 2, 0, W, H)
+    water_seen, slime_seen, magma_seen, refused = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)
+
+    # Without an archive the water shaders still prove water, but magma and slime share one pair of shaders.
+    absent = {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '300'}
+    bare, _ = frame(liquids, 0)
+    image, log = frame(liquids, env=absent)
+    assert 'TIDEGLASS liquid archive unavailable' in log, log[-2400:]
+    assert 'TIDEGLASS surface active' in log and changed(bare, image, left) > 2000, log[-2400:]
+    image, log = frame(liquids, 0, 1, absent, magma_receiver_view=1)
+    unloaded = 'TIDEGLASS surface skipped: liquid heights are still loading or unavailable for this map'
+    unlisted = 'TIDEGLASS surface skipped: no liquid archive entry separates magma from slime here'
+    assert unloaded in log and unlisted not in log, log[-2400:]
+    assert 'TIDEGLASS magma receiver active' not in log and image == bare
+
+    write_liquids(archive, ((WATER, -1),))
+    image, log = frame(liquids, 0, 1, magma_receiver_view=1)
+    assert unlisted in log and unloaded not in log, log[-2400:]
+    assert 'TIDEGLASS magma receiver active' not in log and image == bare
+
+    write_liquids(archive, POOLS)
+    stock, _ = frame(pools, 0)
+    surfaced, log = frame(pools)
+    assert 'TIDEGLASS surface active material=water' in log, log[-2400:]
+    assert changed(stock, surfaced, left) > 2000, 'the water pool lost its surface'
+    wrong = changed(stock, surfaced, half)
+    assert not wrong, f'{wrong} slime pixels were painted as water'
+    assert all(a[3] == b[3] for x, y in zip(stock, surfaced) for a, b in zip(x, y))
+    print('Tideglass surface: water is painted and the slime pool beside it keeps its native pixels')
+
+    # The fog must reach the slime with and without a Tideglass surface in the frame.
+    fogged_stock, _ = frame(pools, 0, worldfog=1)
+    fogged, log = frame(pools, worldfog=1)
+    assert 'WORLDFOG active' in log, log[-1500:]
+    assert changed(stock, fogged_stock, far) > 1000
+    assert not changed(fogged_stock, fogged, half), 'the slime pool lost its fog beside a Tideglass surface'
+
+    # Real settings, loading the archive in the background over several frames.
+    def real(surface, family):
+        (root / 'water.ini').write_text(SURFACE_INI.replace('Surface = 1', f'Surface = {surface}'), encoding='ascii')
+        return run(3, directory=layer, water_scene=pools, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1,
+                   extra_frames=12, test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': family})
+
+    off, off_log = real(0, 'Tideglass')
+    on, log = real(1, 'Tideglass')
+    closed, closed_log = real(1, 'Settings')
+    assert 'TIDEGLASS surface active' in log and 'TIDEGLASS liquid medium active map=' in log, log[-2400:]
+    assert changed(off, on, left) > 2000 and not changed(off, on, half), 'saved settings painted the wrong pool'
+    assert 'TIDEGLASS surface active' not in off_log + closed_log and closed == off
+    (root / 'water.ini').write_text(SURFACE_INI, encoding='ascii')
+    print('Tideglass surface: water.ini and the family switch select the same water pixels as the forced pass')
+
+    write_liquids(archive, ALL_LIQUIDS)
+    for scene in (liquids, liquids + '-subpixel'):
+        image, log = view(scene, 0)
+        assert re.search(r'TIDEGLASS liquid medium active map=\w+ slime=1 magma=1', log), log[-2400:]
+        for name, box, colour in (('water', left, water_seen), ('far slime', far, slime_seen),
+                                  ('front slime', slime_front, slime_seen), ('magma', magma_front, magma_seen)):
+            assert share(image, box, colour) == 1, (scene, name, share(image, box, colour), image[box[1]][box[0]])
+    native, _ = frame(liquids, 0)
+    surfaced, _ = frame(liquids)
+    assert changed(native, surfaced, left) > 2000 and not changed(native, surfaced, half)
+    receiver, log = frame(liquids, 0, 1, magma_receiver_view=1)
+    assert 'TIDEGLASS magma receiver active' in log, log[-2400:]
+    x0, y0, x1, y1 = magma_front
+    assert all(pixel[:2] == (255, 0) for row in receiver[y0:y1] for pixel in row[x0:x1]), receiver[150][270]
+    assert not changed(native, receiver, (0, 0, 238, H)), 'slime or water entered the magma receiver'
+    for snapshot in ('color', 'depth'):
+        before, _ = frame(pools, 0, water_view=snapshot, water_snapshot=1)
+        after, _ = frame(liquids, 0, water_view=snapshot, water_snapshot=1)
+        assert before == after, f'{snapshot}: a liquid entered the scene behind the liquids'
+    print('Tideglass liquids: water, slime and magma keep separate coverage in one frame')
+
+    # Two liquids at the same height, and a pool the archive does not know at that height.
+    write_liquids(archive, ALL_LIQUIDS + ((WATER, -3), (WATER, -2)))
+    image, _ = view(liquids, 0)
+    assert share(image, far, refused) == share(image, magma_front, refused) == 1, (image[120][200], image[150][270])
+    assert share(image, left, water_seen) == 1
+    surfaced, _ = frame(liquids)
+    assert not changed(native, surfaced, half), 'conflicting liquids were painted'
+    write_liquids(archive, ((SLIME, -40),))
+    image, _ = view(liquids, 0)
+    assert share(image, far, water_seen) == share(image, left, water_seen) == share(image, magma_front, refused) == 1
+
+    write_liquids(archive, ALL_LIQUIDS)
+    unknown, _ = frame(liquids + '-unknown', 0)
+    image, log = frame(liquids + '-unknown')
+    assert image == unknown and 'TIDEGLASS surface skipped' in log, log[-2400:]
+
+    # An upright liquid with a shader discard, opaque scenery and a blended overlay in front of it.
+    upright = -50, 50, (-8, 90)
+    native, _ = frame('surface', 0)
+    for kind in (WATER, SLIME):
+        write_liquids(archive, ((kind, *upright), (MAGMA, -90)))
+        surfaced, log = frame('surface')
+        assert (surfaced[165][242] != native[165][242]) == (kind == WATER), (kind, surfaced[165][242])
+        for name, x, y in (('sky', 252, 22), ('dry', 56, 156), ('discard', 221, 130), ('opaque', 204, 148), ('overlay', 270, 139)):
+            assert surfaced[y][x] == native[y][x], (kind, name)
+        assert kind == WATER or surfaced == native, 'slime was painted as water'
+    print('Tideglass liquids: conflicts, unknown shaders and missing evidence keep the native pixels')
+
+    # Magma glow lights solid surfaces only. The archive knows the lower part of the pool, so the magma above it
+    # and the water in front of it have no matching entry.
+    scene = 'magma-receiver-mixed'
+    write_liquids(archive, ((MAGMA, -50, -.15, (-8, 90)),))
+    native, _ = frame(scene, 0)
+    glow, log = frame(scene, 0, tideglass_magma_glow=1)
+    assert 'TIDEGLASS magma glow active' in log and changed(native, glow), log[-2400:]
+    bracketed, log = frame(scene, 0, tideglass_magma_glow=1, tideglass_magma_bracket=1)
+    assert 'TIDEGLASS magma native depth bracket captured' in log and 'TIDEGLASS magma glow active' in log, log[-2400:]
+    for name, box in (('water', (162, 114, 193, 145)), ('magma', (124, 114, 158, 134))):
+        lit = changed(native, bracketed, box)
+        assert not lit, f'magma glow painted {lit} visible {name} pixels the archive does not know'
+    assert bracketed == glow, f'{changed(glow, bracketed)} pixels depend on the depth bracket'
+    print('Tideglass liquids: magma glow leaves visible liquids without archive evidence native in both depth modes')

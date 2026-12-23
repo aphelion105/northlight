@@ -236,7 +236,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Group 1
 
-- [ ] **2.1 Extend the offscreen GPU harness and separate visible liquid types** — steps 4–5
+- [x] **2.1 Extend the offscreen GPU harness and separate visible liquid types** — steps 4–5
   - *Done when* Reproduce mixed-liquid misclassification first. Run `python scripts/run_tests.py test_vklayer_gpu.py --strict` covering real settings and forced cases separately via `tests/vklayer_tideglass_gpu.py`. Verify paired images, pass activity, protected foreground/actor/UI regions, separate water/slime/magma coverage, shared fog coverage, original pre-liquid scene color, and safe refusals for ambiguous or missing inputs.
   - *Satisfies* AC-1, AC-5, AC-6, AC-7, AC-8, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Separate visible water, slime and magma coverage`

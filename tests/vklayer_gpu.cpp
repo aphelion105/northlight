@@ -280,6 +280,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool distantWater=waterScene&&!std::strcmp(waterScene,"surface-distant");
     const bool receiverPools=waterScene&&!std::strncmp(waterScene,"reflection-pools",16);
     const bool biasedViewport=(surface||receiverPools)&&std::strstr(waterScene,"subpixel");
+    const bool mixedPools=receiverPools&&std::strstr(waterScene,"-liquids");
     const bool reflectionFullOccluder=receiverPools&&std::strstr(waterScene,"-screen");
     const bool reflectionScene=receiverPools||(waterScene&&std::strcmp(waterScene,"reflection")==0);
     const bool missingResume=waterScene&&std::strstr(waterScene,"no-resume");
@@ -698,9 +699,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         }
         if(!materialShader)VKCHECK(createQuadPipeline(&liquidPipe));
         if(reflectionWater)vkDestroyShaderModule(device,reflectionWater,nullptr);
-        if(magmaScene){
+        if(magmaScene||mixedPools){
             VkShaderModule magmaVs,magmaFs;
-            if(!module("magma.vert.spv",magmaVs)||!module("magma.frag.spv",magmaFs))FAIL("magma fixture shaders");
+            const bool unknownPair=mixedPools&&std::strstr(waterScene,"-unknown");
+            if(!module(mixedPools?"magma_pool.vert.spv":"magma.vert.spv",magmaVs)||
+               !module(unknownPair?"liquid.frag.spv":"magma.frag.spv",magmaFs))FAIL("magma fixture shaders");
             stages[0].module=magmaVs;stages[1].module=magmaFs;
             const auto priorBlend=blend.blendEnable;
             const auto priorCompare=ds.depthCompareOp;
@@ -1024,6 +1027,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     const Quad lower{{.08f,.18f,.94f,.98f},{.12f,.4f,.42f,.625f},3.f};
                     vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lower,&lower);
                     vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+                }
+                if(mixedPools){
+                    // The magma shaders draw a magma pool and a slime pool, both in front of the deepest pool.
+                    const Quad pools[]={{{.5f,.5f,.94f,.98f},{.9f,.12f,.03f,.625f},2.f},
+                                        {{.08f,.5f,.3f,.98f},{.2f,.7f,.1f,.625f},2.5f}};
+                    vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,magmaPipe);
+                    for(const auto& pool:pools){
+                        vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof pool,&pool);
+                        vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+                    }
                 }
                 if(magmaScene){
                     const bool equalDepth=std::strstr(waterScene,"equal-colour")!=nullptr;

@@ -343,7 +343,9 @@ Working:
 - **Tideglass surface.** Tideglass is gated, so set `NORTHLIGHT_VKLAYER_EVIDENCE=1` and restart the client.
   The shared water shader uses the color and depth captured before the first
   liquid draw. It applies to verified ordinary-water draws seen from above
-  and preserves later effects, dry pixels, and destination alpha. A `Reflection`
+  and preserves later effects, dry pixels, and destination alpha.
+  When `northlight-liquids-d3d11.bin` is present, pixels it identifies as slime
+  or magma, or where liquids conflict, keep their native look. A `Reflection`
   above 0 in `water.ini` adds screen-space reflections of visible scenery and
   also reflects nearby static scenery from the
   installed world cache. The layer prepares a 160-yard region asynchronously
@@ -359,7 +361,9 @@ Working:
   the screen-space and static hits.
 - **Tideglass magma.** With `Lava` on in `water.ini`, the layer shades the
   verified ordinary-magma receiver with the Native patterns and screen-space
-  shorelines. Patterns bake once and are reused across frames on devices with
+  shorelines. Magma and slime share the same stock shaders, so this needs
+  `northlight-liquids-d3d11.bin`. Without it, or where it has no matching liquid,
+  magma keeps its native look. Patterns bake once and are reused across frames on devices with
   one graphics queue family. Multiple graphics queues share the patterns when
   timeline semaphores are enabled. The magma shader preserves water, transparent
   coverage and destination alpha. The layer also uses the Native screen-space glow on nearby opaque surfaces with a mipmapped

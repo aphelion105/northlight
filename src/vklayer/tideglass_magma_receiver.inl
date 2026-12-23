@@ -148,8 +148,8 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
 }
 
 const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
-                                           const nlvk::AoSettings& settings,const VkViewport& viewport,const HostTarget& magma,const HostTarget& water,
-                                           const HostTarget& effect,unsigned draws,bool bracket,[[maybe_unused]] bool colourBracket){
+                                           const nlvk::AoSettings& settings,const VkViewport& viewport,[[maybe_unused]] const HostTarget& replayed,
+                                           const HostTarget& magma,const HostTarget& water,const HostTarget& effect,unsigned draws,bool bracket,[[maybe_unused]] bool colourBracket){
     if(frame.world.key.owner!=cb)return nullptr;
     const HostTarget *prefix=nullptr,*magmaBefore=nullptr,*magmaAfter=nullptr,*target;
     {
@@ -214,7 +214,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
         view.textures[1]={inspectHalo?halo->view:target->view};
         view.textures[2]={after?before->view:target->view};
         view.textures[3]={after?after->view:target->view};
-        view.textures[4]={magma.view};view.textures[5]={water.view};view.textures[6]={effect.view};
+        view.textures[4]={replayed.view};view.textures[5]={water.view};view.textures[6]={effect.view};
         view.textures[7]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         view.textures[8]=pass.textures[3];view.textures[9]=pass.textures[5];
         view.textures[10]={colourBefore?colourBefore->view:target->view};
