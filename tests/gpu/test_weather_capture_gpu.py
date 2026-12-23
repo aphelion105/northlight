@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# northlight-test: requires=windows-gpu,zig
+"""One-shot weather depth/stencil/context capture using the real GPU export helper."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
+import northlight_paths as fp
+sys.path.insert(0, str(fp.SCRIPTS))
+from shader_pipeline_map import rain_scrub_bindings
+
+parser = argparse.ArgumentParser(__doc__)
+parser.add_argument('--backend', type=Path)
+args = parser.parse_args()
+if os.name != 'nt':
+    raise SystemExit('Windows required')
+out = Path(tempfile.mkdtemp(prefix='weather-capture-', dir=fp.output_dir()))
+backend = args.backend or fp.system_d3d9()
+exe = out / 'weather-capture.exe'
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
+                *fp.test_include_flags(), str(fp.TESTS / 'weather_capture_gpu.cpp'), '-luser32', '-o', str(exe)])
+import windows_gpu_guard
+windows_gpu_guard.processes()
+
+subprocess.run([str(exe), str(backend.resolve()), str(out), '1' if args.backend else '0'], cwd=out, check=True, timeout=180)
+bindings = rain_scrub_bindings(out / 'case-0-21', 42, 37, 23)
+assert bindings['state'] == 'executed'
+assert {sample['format'] for sample in bindings['samplers']} == {int.from_bytes(b'INTZ', 'little')}
+for folder in out.glob('case-*'):
+    metadata = json.loads((folder / 'capture-1-weather.json').read_text())
+    assert metadata['schema'] == 'northlight-weather-capture-v1'
+    if not args.backend and metadata['source_samples']:
+        assert not metadata['complete'] and metadata['reason'] == 'multisample-capture-not-verified'
+        assert metadata['depth_file'] is None and metadata['name_mask_file'] is None
+        continue
+    assert metadata['complete']
+    assert metadata['renderer_frame'] == 123 and (metadata['width'], metadata['height']) == (37, 23)
+    assert [metadata['quality'][key] for key in ('WeatherWindDirection', 'WeatherWindStrength', 'WeatherCameraMotion')] == [270, 175, 0]
+    assert len(metadata['constants']) == 10 and all(len(row) == 4 for row in metadata['constants'])
+    assert metadata['constants'][1][3] == 7.25 and metadata['constants'][0][3] == 1277
+    assert metadata['name_mask_required'] and metadata['stencil_exported']
+    assert metadata['kind'] == 'rain' and not metadata['depth_reconstructed'] and not metadata['per_sample']
+    assert metadata['roof_required'] and metadata['roof']['origin'] == [-48, 24, 3]
+    assert metadata['roof']['size'] == 128 and metadata['roof']['span'] == 96
+    assert metadata['roof']['height'] == [5] * 16384
+    for key in ('depth_file', 'scene_file', 'name_mask_file'):
+        assert (folder / metadata[key]).is_file()
+for name in ('missing-mask', 'failed-mask', 'skipped', 'invalid-context'):
+    metadata = json.loads((out / name / 'capture-1-weather.json').read_text())
+    assert not metadata['complete']
+    if name in ('skipped', 'invalid-context'):
+        assert metadata['status'] == 'unavailable' and metadata['constants'] is None and not metadata['depth_file']
+    else:
+        assert metadata['name_mask_required'] and not metadata['stencil_exported'] and metadata['name_mask_file'] is None
+print('PASS weather capture metadata and incomplete exports:', out)

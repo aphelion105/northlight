@@ -8,13 +8,17 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
     constexpr uint32_t FaceLimit=16384;
     constexpr uint64_t ByteLimit=8ull*1024*1024;
     bool wait=false,reference=false;
-    uint32_t faceLimit=FaceLimit;
+    uint32_t faceLimit=FaceLimit,delay=0;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* fixture=getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW")){
         wait=true;
         reference=!std::strcmp(fixture,"unclipped");
         if(!std::strcmp(fixture,"budget"))faceLimit=1;
     }
+    const auto& ahead=dev->pointCubes.ahead;
+    const char* slow=getenv("NORTHLIGHT_TEST_CASTERS_AHEAD");   // a lamp id, or "duplicate" for every lamp
+    if(slow&&std::any_of(ahead.begin(),ahead.end(),[&](const auto& load){return &load==&cache;})&&
+       (!std::strcmp(slow,"duplicate")||std::strtoull(slow,nullptr,10)==wanted.source))delay=300;
 #endif
     std::lock_guard<std::mutex> guard(hostLock);
     if(cache.resident&&cache.residentKey==wanted)return cache.resident;
@@ -62,8 +66,9 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,geometry,reference,source=wanted.source]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,delay,geometry,reference,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
                 nlvk::CataloguePointCasters::Build built;
+                if(delay)Sleep(delay);
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
                 const auto low=here.eye-extent,high=here.eye+extent;
                 const auto files=casterTileFiles(root,here,low,high,true);
@@ -92,10 +97,24 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                         if(NorthlightPointShadow::ownEmitter(source,scene.materials[m].lampSourceId))owners.add(source,m);
                     owners.seal();
                     const auto owned=owners.find(source);
+                    std::vector<std::pair<uint32_t,uint32_t>> skippedRanges;
+                    if(skipOwnModel&&!skipModelKey.empty()){
+                        for(const auto& piece:scene.sourcePieces){
+                            if((piece.placement.category==1||piece.placement.category==3)&&
+                               piece.placement.uid==skipUid&&piece.placement.modelKey==skipModelKey&&piece.triangleCount){
+                                skippedRanges.emplace_back(piece.triangleBase,piece.triangleBase+piece.triangleCount);
+                            }
+                        }
+                    }
                     CubeLists lists;
                     for(uint32_t i=0;i<built.triangles;++i){
                         const auto& t=scene.triangles[i];
                         if(owned.contains(t.material))continue;
+                        if(!skippedRanges.empty()){
+                            bool skip=false;
+                            for(const auto& span:skippedRanges)if(i>=span.first&&i<span.second){skip=true;break;}
+                            if(skip)continue;
+                        }
                         const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
                         const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
                         const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};
@@ -107,6 +126,11 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                         }
                     }
                     built.arena=packRasterCasters(here,scene,nullptr,extent.x,ByteLimit,built.rejection,&lists);
+                    const auto placedModel=[&](const NorthlightGI::WorldPlacementCoverage& placement){
+                        if(placement.category==1||placement.category==3)built.arena.placedModels.push_back(placement);
+                    };
+                    for(const auto& piece:scene.sourcePieces)placedModel(piece.placement);
+                    for(const auto& placement:scene.completePlacements)placedModel(placement);
                 }
                 return built;
             });

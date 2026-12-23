@@ -47,6 +47,7 @@ struct Arena {
     float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f;
     bool overBudget=false,reuseBase=false;
     CubeOffsets cubeOffsets{};
+    std::vector<NorthlightGI::WorldPlacementCoverage> placedModels;   // lamp crops only: the M2 models in it
 };
 
 struct DeviceArena {
@@ -62,6 +63,7 @@ struct DeviceArena {
     VkDeviceSize bytes=0;
     uint32_t faceCount=0;
     CubeOffsets cubeOffsets{};
+    std::vector<NorthlightGI::WorldPlacementCoverage> placedModels;
 
     ~DeviceArena(){
         if(pool)destroyPool(device,pool,nullptr);

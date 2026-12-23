@@ -45,7 +45,7 @@ does not certify native-D3D9 MSAA portal composition.
 
 ## Verification
 
-`tests/test_effect_coverage_gpu.py` exercises real GPU draws and all nine changed
+`tests/gpu/test_effect_coverage_gpu.py` exercises real GPU draws and all nine changed
 production shader entries. It checks SM2/SM3, straight/premultiplied alpha,
 three-layer accumulation, depth rejection, alpha-test rejection, later opaque
 overwrite, coexistence with an existing MRT, state restoration, target overwrite
@@ -60,7 +60,7 @@ Run on a free GPU (these are correctness checks, not timings):
 $env:NORTHLIGHT_TEST_OUTPUT_DIR = 'D:/dev/Projects/Northlight/.local/portal-pipeline-20261103/dxvk3'
 $env:NORTHLIGHT_TEST_D3D9 = 'D:/Games/335_engb_mod/renderer-backends/dxvk/dxvk_d3d9.dll'
 $env:NORTHLIGHT_TEST_MRT_MSAA = '1'
-python tests/test_effect_coverage_gpu.py
+python tests/gpu/test_effect_coverage_gpu.py
 ```
 
 For DXVK 2 use `renderer-backends/dxvk2/dxvk2_d3d9.dll`. For native D3D9 use

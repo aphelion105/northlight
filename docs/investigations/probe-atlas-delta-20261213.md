@@ -58,7 +58,7 @@ The reference uses independent activation and blend histories with the same inpu
 
 After the measured runs, main advanced to `96d16d94` (PR #77, weather camera motion). No source files in `src/gi` or `src/world` changed in that merge. Use renderer source ID `d01bfeeea409` for the integrated builds. Keep the compatibility runs separate from the timing comparison.
 
-For AMD64 use `python scripts/build_renderer.py --x64` and the matching 64-bit DXVK. The x64 D3D9 proxy shares the patch implementation with x86. Repeat `tests/test_gi_residency_gpu.py` with `--arch x64` and specify the matching backends explicitly. The source-linked library uses `--native-static`. The timings above predate the other backend integrations.
+For AMD64 use `python scripts/build_renderer.py --x64` and the matching 64-bit DXVK. The x64 D3D9 proxy shares the patch implementation with x86. Repeat `tests/gpu/test_gi_residency_gpu.py` with `--arch x64` and specify the matching backends explicitly. The source-linked library uses `--native-static`. The timings above predate the other backend integrations.
 
 ## Shared host integration
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -326,8 +327,11 @@ inline Evidence parseEvidence(const char* value,std::string* unknown){
 // Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
 // mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
 // effect masks (0 leaves them empty, for comparison).
+struct WaterFrame;   // water_frame_settings.h
 struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;unsigned haze=50;
                    bool tideglassUnderwater=false,tideglassSurface=false,tideglassReflections=false,tideglassStaticMirror=false,tideglassActorMirror=false,tideglassWakes=false;
+    bool tideglassSlime=false,tideglassRipples=false,tideglassGround=false;
+    std::shared_ptr<const WaterFrame> water;   // the water.ini values these switches came from
     unsigned method=0,quality=0,nightBrightness=50,aurora=0;
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;
     bool staticShadowFar=true;
@@ -455,25 +459,33 @@ inline float fogVisibility(const Fog& f,float z){
 // The projection, fog and projection rows read from one opaque model draw.
 struct HazeInputs {Projection projection;Fog fog;float rows[16]={};};
 // A frame whose world passes draw no usable model (nothing in view, or only draws whose rows are rejected) reads no
-// haze inputs, and that would turn off every effect gated on them. This holds the last reading for a bounded
-// number of frames (1800: about 15 s at 120 frames/s) while the map is unchanged and the camera and sky are read.
+// haze inputs, and that would turn off every effect gated on them. This holds the last reading while the map is unchanged
+// and the camera and sky are read: for HoldFrames anywhere, and with no time limit while the camera stays within
+// HoldRange of where it was read, since a camera left on the sky never draws a model.
 class HazeInputsHold {
 public:
     static constexpr unsigned long long HoldFrames=1800;
+    static constexpr float HoldRange=40.f;
     // candidate: this pass's reading or null. world: the camera and sky were read this pass. Returns the inputs to
     // use for this pass (valid until the next call), or null.
-    const HazeInputs* use(const HazeInputs* candidate,bool world,const char* map,unsigned long long serial){
+    const HazeInputs* use(const HazeInputs* candidate,bool world,const char* map,const float (&position)[3],unsigned long long serial){
         if(!world){valid_=false;return nullptr;}
         if(valid_&&std::strncmp(map_,map,sizeof map_)!=0)valid_=false;
         if(candidate){
             held_=*candidate;seen_=serial;valid_=true;
+            std::copy_n(position,3,position_);
             std::strncpy(map_,map,sizeof map_-1);map_[sizeof map_-1]=0;
-        }else if(valid_&&serial-seen_>HoldFrames)valid_=false;
+        }else if(valid_&&serial-seen_>HoldFrames){
+            float away=0;
+            for(unsigned i=0;i<3;++i){const float d=position[i]-position_[i];away+=d*d;}
+            valid_=away<=HoldRange*HoldRange;
+        }
         return valid_?&held_:nullptr;
     }
 private:
     HazeInputs held_;
     unsigned long long seen_=0;
+    float position_[3]={};
     char map_[64]={};
     bool valid_=false;
 };

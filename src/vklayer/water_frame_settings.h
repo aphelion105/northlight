@@ -1,0 +1,72 @@
+#pragma once
+// The water.ini settings of one frame, and the capture work they ask for.
+#include <memory>
+#include <string>
+#include "shared_quality.h"
+#include "../../tideglass/src/settings/config.h"
+
+namespace nlvk {
+
+inline SharedWater sharedWater(const Config& c) {
+    SharedWater w;
+    w.underwater = c.underwater;
+    w.lava = c.lava;
+    w.reflection = c.reflection;
+    w.screenReflections = c.screenReflections;
+    w.enable = c.enable;
+    w.surface = c.surface;
+    w.slime = c.slime;
+    w.ripples = c.ripples;
+    w.puddles = c.puddles;
+    return w;
+}
+
+struct WaterFrame {
+    Config config;
+    SharedWater shared;
+};
+
+// Written at startup and at present only. Readers hold the snapshot they were given, never the store.
+class WaterFrames {
+public:
+    const std::shared_ptr<const WaterFrame>& current() const { return frame; }
+    // A file that can't be used keeps the last good values.
+    void load(const std::string& path) {
+        file.Load(path);
+        frame = std::make_shared<const WaterFrame>(WaterFrame{file.Get(), sharedWater(file.Get())});
+    }
+    // Takes the settings revision in use and the new one. Drafts only add a "+..." suffix and never touch the file.
+    // Returns whether the file was read.
+    bool update(const std::string& path, const std::string& applied, const std::string& next) {
+        if (applied.substr(0, applied.find('+')) == next.substr(0, next.find('+'))) return false;
+        load(path);
+        return true;
+    }
+
+private:
+    ConfigFile file;
+    std::shared_ptr<const WaterFrame> frame = std::make_shared<const WaterFrame>();
+};
+
+// What device creation has to prepare. Pipelines are only seen once, so this can't follow the settings later.
+struct CaptureCapability {
+    bool water = false, actorMirror = false;
+};
+inline CaptureCapability captureCapability(const AoSettings& s, Evidence evidence, bool spellFog) {
+    const bool tideglass = familyOn(Family::Tideglass, evidence);
+    return {tideglass || s.tideglassSurface || s.wantsMagmaReceiver() || spellFog, tideglass || s.tideglassActorMirror};
+}
+
+// What the recordings capture right now.
+struct CaptureDemand {
+    bool waterScene = false, waterJournal = false, actorMirror = false;
+};
+inline CaptureDemand captureDemand(const AoSettings& s, bool spellFog) {
+    CaptureDemand d;
+    d.waterScene = s.tideglassSurface || s.wantsMagmaReceiver();
+    d.waterJournal = d.waterScene || spellFog;
+    d.actorMirror = s.tideglassActorMirror;
+    return d;
+}
+
+} // namespace nlvk

@@ -97,7 +97,7 @@ pairs. The results do not isolate the cause of the slower frames.
 
 ## Isolated resident geometry test
 
-`tests/test_range_capture_gpu.py` compares the regular D3D9 device query
+`tests/gpu/test_range_capture_gpu.py` compares the regular D3D9 device query
 with `readBoundIndexed` once the caller knows the current bindings.
 The test uses the same device, draw order and resident snapshots in each
 pair. It checks mesh identity and byte charges, alternates the order, drops

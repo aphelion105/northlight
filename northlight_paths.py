@@ -361,10 +361,16 @@ def _walk(d):
                   and '__pycache__' not in p.parts and '.zig-cache' not in p.parts)
 
 
+def test_scripts(pattern='test_*.py'):
+    # Suite manifests and reports identify scripts by unique basename.
+    for directory in (TESTS, TESTS / 'gpu'):
+        yield from directory.glob(pattern)
+
+
 def _build_index():
     global _index
     index, owners = {}, {}
-    for d in [*SRC_DIRS, *SHADER_DIRS, *SCRIPT_DIRS, *LEGACY_DIRS, TESTS]:
+    for d in [*SRC_DIRS, *SHADER_DIRS, *SCRIPT_DIRS, *LEGACY_DIRS, TESTS, TESTS / 'gpu']:
         if not d.is_dir():
             continue
         for rel in _listing(d):
@@ -397,7 +403,7 @@ def src(name):
 
 def tracked(name):
     """A source, shader, script or test file by exact name; for hash lists that mix them."""
-    return _lookup(name, [*SRC_DIRS, *SHADER_DIRS, *SCRIPT_DIRS, *LEGACY_DIRS, TESTS])
+    return _lookup(name, [*SRC_DIRS, *SHADER_DIRS, *SCRIPT_DIRS, *LEGACY_DIRS, TESTS, TESTS / 'gpu'])
 
 
 def sources(suffixes):

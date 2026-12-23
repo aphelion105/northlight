@@ -509,6 +509,9 @@ class Builder:
                         except Unsupported:static[bone]=False
                     if not static[bone]:return False
                 return True
+            def rigid_bone(i):
+                bones={bone for weight,bone in zip(data[i][3:7],data[i][7:11]) if weight}
+                return bones.pop() if len(bones)==1 else None
             def alpha_at(index,u,v):
                 triangle=triangles[index];texture=materials[triangle[3]][0]
                 if texture not in self.textures:
@@ -521,7 +524,7 @@ class Builder:
                 alpha=sum(wx*wy*rgba[(((iy+dy)%height)*width+(ix+dx)%width)*4+3]
                           for dx,wx in ((0,1-fx),(1,fx)) for dy,wy in ((0,1-fy),(1,fy)))
                 return alpha>=255*ALPHA_KEY_CUTOFF
-            owned=source_components(vertices,triangles,materials,lights,static_vertex,alpha_at)
+            owned=source_components(vertices,triangles,materials,lights,static_vertex,alpha_at,rigid_bone)
             owned.update(paired_source_layers(vertices,triangles,materials,lights,static_vertex,owned))
             for source,bone in moving.items():
                 if len(candidates[source])!=1:continue

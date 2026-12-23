@@ -10,13 +10,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parents[1]/'renderer')]
-import client_archives,mpq,northlight_paths as fp,wmo_lamp_emission as lamps
+import client_archives,mpq,northlight_paths as fp,outdoor_light_profiles,wmo_lamp_emission as lamps
 from world_scene_builder import Builder,array,chunks,wmo_group
 from world_emitter_coverage import triangle_area
 from world_lights_builder import extract_wmo,instance_lights
 
 ROOT='world/wmo/azeroth/buildings/stormwind/stormwind.wmo'.replace('/',chr(92))
 GROUP=ROOT[:-4]+'_094.wmo'
+TRADE_DISTRICT=ROOT[:-4]+'_257.wmo'
+STREET_LAMP='world/generic/human/passive doodads/lamps/stormwindstreetlamp01.m2'.replace('/',chr(92))
 TEXTURE='dungeons/textures/doodads/stormwindlampglass.blp'.replace('/',chr(92))
 
 class Assets:
@@ -27,12 +29,12 @@ class Assets:
         return self.files[path]
 
 
-def fixture_files(view):
+def fixture_files(view,group=GROUP):
     client=fp.client_root();winners={}
     for path in client_archives.chain(client,view,client_archives.detect_locale(client)):
         try:
             with mpq.Archive(path) as archive:
-                for name in (ROOT,GROUP,TEXTURE):
+                for name in (ROOT,group,TEXTURE):
                     if archive.has(name):winners[name]=archive.read(name)
         except OSError:
             if not client_archives.is_custom_patch(path):raise
@@ -54,7 +56,7 @@ class WmoLamps(unittest.TestCase):
         self.assertEqual(len(set(faces.values())),27)
         self.assertTrue(all(sum(v==s[4] for v in faces.values())==8 for s in lights))
         self.assertTrue(all(s[5:]==(3,18) and .1<s[2]<s[3]<24 for s in lights))
-        self.assertTrue(all(.20<s[1][0]<.4 and s[1][0]>s[1][1]>s[1][2]>0 for s in lights))
+        self.assertTrue(all(s[1][0]>s[1][1]>s[1][2]>0 for s in lights))
         changed=bytearray(self.root);changed[changed.index(b'TMOM')+8]^=1
         self.assertEqual(self.detect(bytes(changed)),(lights,faces))
         candidate=next(iter(lamps.candidates(self.root)));changed=bytearray(self.root);changed[changed.index(b'TMOM')+8+64*candidate]&=~0x10
@@ -85,6 +87,31 @@ class WmoLamps(unittest.TestCase):
         record=(bytes(32),10047,2,*([0.]*6),*matrix,*translation);placed=instance_lights(sources,record,ROOT)
         for point in ((-8743.35,404.60,103.60),(-8737.11,396.75,103.60)):
             self.assertLess(min(math.dist(point,p[:3]) for p in placed),.08)
+    def test_lamps_in_high_groups_light_and_own_their_glass(self):
+        files=fixture_files('stock',TRADE_DISTRICT);assets=Assets(files)
+        lights,faces=lamps.analyze(files[ROOT],files[TRADE_DISTRICT],assets.read,257)
+        self.assertEqual((len(lights),len(faces)),(27,216))
+        self.assertTrue(all(sum(v==s[4] for v in faces.values())==8 for s in lights))
+        mesh=Builder(assets).wmo(ROOT)
+        tagged=collections.Counter(mesh[2][t[3]][3] for t in mesh[1] if len(mesh[2][t[3]])==4)
+        self.assertEqual(tagged,{s[4]:8 for s in lights})
+        builder=Builder(assets);builder.add_mesh(mesh[:3],((1,0,0),(0,1,0),(0,0,1)),(0,0,0),'wmo')
+        self.assertEqual({-m[3] for m in builder.materials if m[3]<0},{float(s[4]-0x90000000+1) for s in lights})
+    def test_building_lamps_are_no_dimmer_than_the_street_lamp_model(self):
+        profile=outdoor_light_profiles.load()[STREET_LAMP]
+        lights,_=self.detect();self.assertEqual(len(lights),27)
+        for s in lights:
+            self.assertGreaterEqual(max(s[1]),profile['intensity'])
+            self.assertGreaterEqual(s[3],profile['end'])
+    def test_fixture_identities_are_unique_and_stable(self):
+        self.assertEqual(lamps.fixture_identity(94,26),0x90000000+(94<<16)+26)
+        # The tag is identity-0x90000000+1. It must stay below the M2 tags at 0x800000.
+        edges=[lamps.fixture_identity(g,i) for g in range(lamps.MAX_GROUPS) for i in (0,1,lamps.MAX_GROUP_LAMPS-1)]
+        self.assertEqual(len(set(edges)),len(edges))
+        self.assertTrue(all(0<=e-0x90000000<0x7fffff for e in edges))
+        # Slots do not overlap: sorted by start, each group ends before the next one begins.
+        spans=sorted((lamps.fixture_identity(g,0),lamps.fixture_identity(g,lamps.MAX_GROUP_LAMPS-1)) for g in range(lamps.MAX_GROUPS))
+        self.assertTrue(all(a[1]<b[0] for a,b in zip(spans,spans[1:])))
     def test_shared_geometry_remains_intact_and_tags_are_per_fixture(self):
         assets=Assets(self.files);normal=Builder(assets).wmo(ROOT)
         with mock.patch.object(lamps,'candidates',return_value={}):baseline=Builder(Assets(self.files)).wmo(ROOT)

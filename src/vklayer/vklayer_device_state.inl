@@ -47,10 +47,11 @@ struct LiveProjection {
     bool reportedMiss=false;
 };
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;};
-struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0,drawAge[2]={},drawUnmatched=0,drawNone=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
+struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0,drawAge[5]={},buildings=0,drawUnmatched=0,drawNone=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
 struct HazeDraw {VkDescriptorSet set{};uint32_t instance=0;};
 // An indirect actor draw's command source: the host reads its draws to split them between the near and detail maps.
 struct ReplayIndirect {VkBuffer args=VK_NULL_HANDLE,count=VK_NULL_HANDLE;VkDeviceSize argsOffset=0,countOffset=0;uint32_t max=0,stride=0;bool indexed=false;};
+struct BuildingBatch {VkDescriptorSet set{};ReplayIndirect call;};
 // A journaled command. Descriptor-set binds and push constants, which every command buffer journals, are kept inline
 // (no heap); anything larger or rarer goes through the callable.
 struct ReplayRun {
@@ -108,7 +109,7 @@ struct ReplayList {
     uint32_t skySuppressedMask=0;
     unsigned activeQueries=0;
     VkPrimitiveTopology dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
-    VkDescriptorSet set3{};HazeDraw models[4]{};unsigned modelCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
+    VkDescriptorSet set3{};HazeDraw models[4]{},buildings[4]{};BuildingBatch buildingBatches[4]{};unsigned modelCount=0,buildingCount=0,buildingBatchCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
     nlvk::LiquidOrder liquidOrder=nlvk::LiquidOrder::Unclassified;
     size_t firstLiquid=0;
     VkViewport viewport{},waterViewport{};
@@ -135,9 +136,9 @@ struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuf
 // shot.request also copies the world target between the layer's passes: the file written for each stage, and what it holds.
 struct ShotStage {const wchar_t* file;const char* what;};
 constexpr ShotStage ShotStages[]={{L"\\shot-pre.bmp","before any layer pass"},{L"\\shot-composite.bmp","after the lighting composite"},
-                                  {L"\\shot-aonight.bmp","after contact AO and night brightness"},{L"\\shot-worldfog.bmp","after world fog"},
-                                  {L"\\shot-fogs.bmp","after haze, regional fog, clouds and lamp fog"},
-                                    {L"\\shot-sky.bmp","after sky clouds"},{L"\\shot-veil.bmp","after solar veil"},
+                                  {L"\\shot-aonight.bmp","after contact AO and night brightness"},{L"\\shot-sky.bmp","after sky clouds"},
+                                  {L"\\shot-worldfog.bmp","after world fog"},{L"\\shot-fogs.bmp","after haze, regional fog, fog clouds and lamp fog"},
+                                    {L"\\shot-veil.bmp","after solar veil"},
                                     {L"\\shot-bloom.bmp","after contact bloom"},{L"\\shot-appear.bmp","after stock regional appearance"},
                                     {L"\\shot-names.bmp","after name restore"}};
 constexpr unsigned ShotStageCount=sizeof ShotStages/sizeof *ShotStages;
@@ -208,9 +209,9 @@ struct HostFrame {
     } appearance;
     struct Fb {VkRenderPass pass;std::vector<VkImageView> views;VkFramebuffer fb;};
     std::vector<Fb> framebuffers;
-    struct Set {HostTexture t[HostTextures];VkDescriptorSet set;bool weatherArt;};
+    struct Set {HostTexture t[HostTextures];VkDescriptorSet set;VkDescriptorPool pool;bool weatherArt;};
     std::vector<Set> sets;
-    struct ComputeSet {HostTexture t[HostTextures];VkImageView storage;VkDescriptorSet set;};
+    struct ComputeSet {HostTexture t[HostTextures];VkImageView storage;VkDescriptorSet set;VkDescriptorPool pool;};
     std::vector<ComputeSet> computeSets;
     std::vector<std::shared_ptr<const nlvk::static_mirror::DeviceArena>> staticMirrorPins;
     std::shared_ptr<MagmaBakeRecording> magmaBake;
@@ -299,7 +300,7 @@ struct HostState {
     VkSampler nearest=VK_NULL_HANDLE,linear=VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
     VkPipelineLayout layout=VK_NULL_HANDLE;
-    VkDescriptorPool pool=VK_NULL_HANDLE;
+    std::vector<VkDescriptorPool> pools;
     VkShaderModule vertex=VK_NULL_HANDLE;
     VkBuffer weatherArt=VK_NULL_HANDLE;VkDeviceMemory weatherArtMemory=VK_NULL_HANDLE;
     VkBuffer regs=VK_NULL_HANDLE;VkDeviceMemory regsMemory=VK_NULL_HANDLE;

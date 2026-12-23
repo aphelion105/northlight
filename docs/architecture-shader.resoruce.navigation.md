@@ -471,7 +471,7 @@ offset, source matrices, and memory admission. The owner records the crop
 only after draw and state restoration succeed. Reset and pressure release
 the optional targets. Allocation failure cancels active fades and leaves
 the ordinary cascade schedule available.
-[Transition owner](../src/world/world_shadow_transition.h) · [GPU crop and Reset test](../tests/test_shadow_history_state_gpu.py)
+[Transition owner](../src/world/world_shadow_transition.h) · [GPU crop and Reset test](../tests/gpu/test_shadow_history_state_gpu.py)
 
 `NorthlightWorldNormalsPass` owns the half-resolution normal target and
 shader variants. The coordinator passes the pending distance surface from
@@ -536,8 +536,8 @@ on the static-base route that already uses MIN blending.
 Allocation or bake failure leaves the finished cube face available.
 A refused copy refreshes the face with all current casters. Reset and
 memory trimming release the cached images.
-[Mixed point faces](../src/shadows/point_mixed_face_cache.h) · [GPU checks](../tests/test_point_palette_gpu.py)
-[Lighting history owner](../src/world/world_light_history.h) · [GPU temporal oracle](../tests/test_world_temporal_merge_gpu.py)
+[Mixed point faces](../src/shadows/point_mixed_face_cache.h) · [GPU checks](../tests/gpu/test_point_palette_gpu.py)
+[Lighting history owner](../src/world/world_light_history.h) · [GPU temporal oracle](../tests/gpu/test_world_temporal_merge_gpu.py)
 
 `NorthlightWorldFlashShadows` owns both cascades for each active flash, the
 correction shader, and retries after partial allocation. It borrows the
@@ -547,7 +547,7 @@ shader for actor replay. `WorldRenderer` selects caster ranges and requests
 current-pose bounds after resources are ready.
 Local lighting consumes a pair only after both cascades finish. Geometry
 trim and Reset release the owned resources.
-[Flash pass owner](../src/world/world_flash_shadows.h) · [Flash GPU oracle](../tests/test_flash_shadow_gpu.py)
+[Flash pass owner](../src/world/world_flash_shadows.h) · [Flash GPU oracle](../tests/gpu/test_flash_shadow_gpu.py)
 
 `NorthlightWorldFogField` uploads the published regional field to a managed
 density texture and derives a second texture of height bounds. The atmospheric

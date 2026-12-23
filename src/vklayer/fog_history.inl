@@ -115,6 +115,7 @@ const HostTarget* drawFogTemporal(Device* dev,VkCommandBuffer cb,HostFrame& f,Fo
     std::snprintf(history.map,sizeof history.map,"%s",state.map);
     static std::atomic<int> lastKey{-1};
     const int key=int(kind)|int(accepted)<<1;
-    if(lastKey.exchange(key)!=key)logf("FOGTEMPORAL %s kind=%s",accepted?"accepted":"reset",kind==FogHistoryKind::Regional?"regional":"imported");
+    const int before=lastKey.exchange(key);
+    if(before<0||(before!=key&&NorthlightDiagnostics::enabled()))logf("FOGTEMPORAL %s kind=%s",accepted?"accepted":"reset",kind==FogHistoryKind::Regional?"regional":"imported");
     return &write;
 }

@@ -28,8 +28,9 @@ static void catalogCoverage(){
     const auto docs=factoryDocuments();
     const auto active=configOf(docs,"");
     std::set<std::string> seen;
-    for(bool linked:{false,true}){
-        const auto fields=schema(docs,docs,active,"","native,dxvk,dxvk2,legacy","",true,linked,{},true);
+    struct Host{bool linked,extendedWater;};
+    for(const auto host:{Host{false,false},Host{true,false},Host{true,true}}){
+        const auto fields=schema(docs,docs,active,"","native,dxvk,dxvk2,legacy","",true,host.linked,{},true,nullptr,host.extendedWater);
         for(const auto& f:fields){
             const auto key=f.section=="RegionalSlime"?std::string("RegionalSlime"):f.key;
             if(!seen.insert(key).second)continue;
@@ -47,6 +48,14 @@ static void catalogCoverage(){
     }
     CHECK(seen.count("Backend")&&seen.count("NativeGraphicsApi")&&seen.count("night_blue_curve"));
     CHECK(seen.count("ReflectionDistance")&&seen.count("ShortReflectionDistance"));
+    const std::pair<const char*,const char*> extended[]={{"ScreenReflections","Screen reflections"},{"ReflectionProducer","Reflection source"},
+        {"RainRingStrength","Rain ring strength"},{"RegionalSlimeStrength","Regional slime strength"}};
+    for(const auto& [key,label]:extended){
+        const auto found=I::Labels.find(key);
+        CHECK(seen.count(key)&&found!=I::Labels.end()&&found->second==std::string(label));
+    }
+    CHECK(I::reflectionSourceLabel("0")=="Host view"&&I::reflectionSourceLabel("2")=="Sky"&&I::reflectionSourceLabel("3")=="World");
+    CHECK(I::reflectionSourceLabel("1")=="Set in file (1)");
     for(const auto& k:I::words(I::QuickKeys))CHECK(seen.count(k));
 }
 static void indexNavigation(){

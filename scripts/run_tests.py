@@ -5,6 +5,7 @@
     python3 scripts/run_tests.py test_replay_*       # by name pattern (validate_*/verify_* only when named)
     python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
     python3 scripts/run_tests.py --record 0.3.158    # reports go to renderer/records/validation-0.3.158
+    python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
 
 Each test declares what it needs on one line near the top:
     # northlight-test: requires=client,cxx timing slow
@@ -297,7 +298,7 @@ def tags(path):
 
 
 def all_tests():
-    return sorted(p for g in ('test_*.py', 'validate_*.py', 'verify_*.py') for p in fp.TESTS.glob(g))
+    return sorted((p for g in ('test_*.py', 'validate_*.py', 'verify_*.py') for p in fp.test_scripts(g)), key=lambda p: p.name)
 
 
 def discover(patterns, everything=None):
@@ -323,6 +324,7 @@ def main(argv=None):
     ap.add_argument('--record', metavar='VERSION', help='write reports to renderer/records/validation-VERSION')
     ap.add_argument('--timeout', type=int, default=1800, help='per-test timeout in seconds')
     ap.add_argument('--no-nice', action='store_true', help='do not lower the CPU priority')
+    ap.add_argument('--agent', action='store_true', help='compact output for AI agents: suppress progress noise, print only non-passing tests and summary')
     ap.add_argument('--update-discovery', action='store_true', help=f'rewrite {DISCOVERY.relative_to(fp.REPO)}')
     args = ap.parse_args(argv)
     if args.suite and args.patterns:
@@ -338,7 +340,7 @@ def main(argv=None):
     if args.record and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.record):
         ap.error('--record must be a version name, not a path.')
 
-    quiet = bool(args.list or args.verify_report or args.update_discovery)   # their output is the result
+    quiet = bool(args.list or args.verify_report or args.update_discovery or args.agent)   # suppress setup step chatter
 
     def step(label):
         """Announce a setup step on one line; the returned function ends the line with its duration."""
@@ -361,6 +363,7 @@ def main(argv=None):
         except (OSError, ValueError, KeyError, TypeError) as e:
             ap.error(f'Invalid report: {e}')
     everything = all_tests()
+    paths_by_name = {p.name: p for p in everything}
     names = [t.name for t in discover([], everything)]
     if args.update_discovery:
         DISCOVERY.write_bytes(''.join(n + '\n' for n in names).encode('utf-8'))
@@ -433,10 +436,11 @@ def main(argv=None):
             why = probe(requirement)
         except (fp.Missing, OSError, subprocess.SubprocessError) as e:
             why = f'prerequisite probe failed: {e}'
-        print(f'  {requirement}: {"unavailable: " + why if why else "available"} ({time.perf_counter() - begun:.1f}s)', flush=True)
+        if not args.agent:
+            print(f'  {requirement}: {"unavailable: " + why if why else "available"} ({time.perf_counter() - begun:.1f}s)', flush=True)
         return why
     wanted = list(dict.fromkeys(r for t in tests for r in info[t][0]))
-    if wanted:
+    if wanted and not args.agent:
         print(f'Checking requirements: {", ".join(wanted)}', flush=True)
     with cf.ThreadPoolExecutor(max_workers=max(1, len(wanted))) as ex:
         probes = dict(zip(wanted, ex.map(safe_probe, wanted)))
@@ -543,13 +547,16 @@ def main(argv=None):
 
     def record_result(name, res):
         results[name] = res
-        print(f'{res[0]:7} {name} ({len(results) - not_run}/{len(plan)})', flush=True)
+        if not args.agent:
+            print(f'{res[0]:7} {name} ({len(results) - not_run}/{len(plan)})', flush=True)
 
-    print(f'{len(plan)} to run ({len(serial)} timing tests serially at the end), '
-          f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
+    if not args.agent:
+        print(f'{len(plan)} to run ({len(serial)} timing tests serially at the end), '
+              f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
     jobs = args.jobs or default_jobs(args.suite)
     build_seconds = {}
-    threading.Thread(target=heartbeat, daemon=True).start()
+    if not args.agent:
+        threading.Thread(target=heartbeat, daemon=True).start()
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
         try:
             submitted = {ex.submit(run, item, build_only): build_only for item, build_only in pool}
@@ -558,7 +565,8 @@ def main(argv=None):
                 if submitted[future]:
                     build_seconds[name + '#build'] = round(res[1], 2)
                     if res[0] == 'PASS':
-                        print(f'BUILT   {name}', flush=True)
+                        if not args.agent:
+                            print(f'BUILT   {name}', flush=True)
                         continue
                 record_result(name, res)   # a failed build ends that test: no serial run
         except KeyboardInterrupt:
@@ -598,15 +606,36 @@ def main(argv=None):
                   requirements=probes, counts=counts, tests={
                       name: dict(status=result[0], seconds=result[1], note=result[2],
                                  **builds.get(name, dict(build_seconds=0.0, fixture_cache_hits=0, fixture_cache_misses=0)),
-                                 command=prefix + [sys.executable, '-u', str(fp.TESTS / name)] if (out_root / 'logs' / (Path(name).stem + '.log')).is_file() else None)
+                                 command=prefix + [sys.executable, '-u', str(paths_by_name[name])] if (out_root / 'logs' / (Path(name).stem + '.log')).is_file() else None)
                       for name, result in sorted(results.items())})
     (out_root / 'results.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    def display_path(path):
+        return path.relative_to(fp.REPO) if fp.REPO in path.parents else path
+
+    def test_log(name):
+        stem = Path(name).stem
+        for suffix in ('.log', '.build.log'):
+            candidate = out_root / 'logs' / (stem + suffix)
+            if candidate.is_file():
+                return display_path(candidate)
+        return None
+
     for name in sorted(results):
         status, _, note = results[name]
         if status != 'PASS':
-            print(f'{status:7} {name}: {note}')
-    print(' '.join(f'{k}={v}' for k, v in counts.items()) + f' in {clock(seconds)}  ({out_root / "results.tsv"})')
-    print(f'{overall}: {out_root / "results.json"}' + (f'; inputs changed: {changed}' if stale else ''))
+            log_suffix = ''
+            if args.agent and status in ('FAIL', 'TIMEOUT'):
+                log_path = test_log(name)
+                if log_path is not None:
+                    log_suffix = f' (log: {log_path})'
+            print(f'{status:7} {name}: {note}{log_suffix}')
+    if args.agent:
+        summary = ' '.join(f'{k}={v}' for k, v in counts.items() if v)
+        print(f'{overall}: {summary} in {clock(seconds)} ({display_path(out_root / "results.json")})'
+              + (f'; inputs changed: {changed}' if stale else ''))
+    else:
+        print(' '.join(f'{k}={v}' for k, v in counts.items()) + f' in {clock(seconds)}  ({out_root / "results.tsv"})')
+        print(f'{overall}: {out_root / "results.json"}' + (f'; inputs changed: {changed}' if stale else ''))
     return exit_code
 
 

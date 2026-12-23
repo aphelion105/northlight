@@ -42,5 +42,6 @@ struct VulkanSettingsHost {
     // Optional, appended last so positional initializers keep compiling (layer host).
     const char* unavailableReason = nullptr;
     void (*diagnostics)(float scale) = nullptr;
+    void (*lightEmitters)(float scale) = nullptr;
 };
 } // namespace NorthlightNativeClient

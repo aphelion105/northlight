@@ -24,8 +24,8 @@ class Enclosure(unittest.TestCase):
         cube(self.vertices,self.triangles,(0,0,-2),.5)
         self.light=((0,0,2),(1,.5,.2),1,8,7,2,2)
 
-    def detect(self,lights=None,static=lambda _:True):
-        return source_components(self.vertices,self.triangles,self.materials,[self.light] if lights is None else lights,static)
+    def detect(self,lights=None,static=lambda _:True,**rules):
+        return source_components(self.vertices,self.triangles,self.materials,[self.light] if lights is None else lights,static,**rules)
 
     def test_shared_material_keeps_the_frame(self):
         self.assertEqual(self.detect(),dict.fromkeys(range(12),7))
@@ -51,6 +51,13 @@ class Enclosure(unittest.TestCase):
         self.materials=[('cutout',1,False)];self.assertFalse(self.detect())
         self.assertEqual(source_components(self.vertices,self.triangles,self.materials,[self.light],lambda _:True,lambda *_:True),dict.fromkeys(range(12),7))
         self.assertFalse(source_components(self.vertices,self.triangles,self.materials,[self.light],lambda _:True,lambda *_:False))
+
+    def test_swinging_housing_belongs_to_its_renderer_owned_source(self):
+        authored=(*self.light[:4],0x80000000,3,2);swinging=lambda _:False
+        self.assertEqual(self.detect([authored],swinging,rigid_bone=lambda _:3),dict.fromkeys(range(12),0x80000000))
+        self.assertFalse(self.detect([authored],swinging,rigid_bone=lambda _:None))
+        self.assertFalse(self.detect([authored],swinging,rigid_bone=lambda v:v%2))
+        self.assertFalse(self.detect([self.light],swinging,rigid_bone=lambda _:3))
 
     def test_room_and_whole_model_are_not_emitter_cores(self):
         self.triangles=self.triangles[:12];self.assertFalse(self.detect())

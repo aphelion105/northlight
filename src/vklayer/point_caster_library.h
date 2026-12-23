@@ -30,6 +30,9 @@ template<class Key,class Arena> struct PointCasterLibrary {
         entry->arena=std::move(arena);entry->bytes=bytes;entry->used=++clock;
         trim();
     }
+    bool has(const Key& key){return lookup(key)!=nullptr;}
+    // Past this, loading lamps nobody sees yet could push out one that is about to return.
+    bool roomAhead()const{return total<budget/4*3;}
     void clear(){entries.clear();tags.clear();total=0;}
 private:
     struct Entry {Key key;std::shared_ptr<const Arena> arena;uint64_t bytes=0,used=0;};

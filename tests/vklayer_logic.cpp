@@ -379,45 +379,55 @@ static void hazeHold(){
     a.fog.on=true;a.fog.y=1.28f;a.fog.r=.3f;a.projection.nearZ=.2f;a.rows[3]=1.f;
     b.fog.on=true;b.fog.y=1.5f;b.fog.r=.1f;b.projection.nearZ=.3f;b.rows[3]=2.f;
     const auto Hold=nlvk::HazeInputsHold::HoldFrames;
+    const float here[3]={-8821,617,95},nearby[3]={-8821,647,95},away[3]={-8821,667,95};
     {   // A pass with no candidate keeps the last reading (a camera angle that draws no usable model).
         nlvk::HazeInputsHold hold;
-        const auto* got=hold.use(&a,true,"Azeroth",1);
+        const auto* got=hold.use(&a,true,"Azeroth",here,1);
         CHECK(got&&got->fog.y==1.28f&&got->rows[3]==1.f);
-        got=hold.use(nullptr,true,"Azeroth",2);
+        got=hold.use(nullptr,true,"Azeroth",here,2);
         CHECK(got&&got->fog.on&&got->fog.y==1.28f&&got->fog.r==.3f&&got->projection.nearZ==.2f&&got->rows[3]==1.f);
-        got=hold.use(nullptr,true,"Azeroth",1+Hold);
+        got=hold.use(nullptr,true,"Azeroth",here,1+Hold);
         CHECK(got&&got->fog.y==1.28f);                  // the last pass inside the hold
-        CHECK(!hold.use(nullptr,true,"Azeroth",2+Hold));   // past it
-        CHECK(!hold.use(nullptr,true,"Azeroth",3+Hold));   // and it stays gone
-        CHECK(hold.use(&b,true,"Azeroth",4+Hold));         // until a new reading
+        CHECK(!hold.use(nullptr,true,"Azeroth",away,2+Hold));   // past it
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,3+Hold));   // and it stays gone
+        CHECK(hold.use(&b,true,"Azeroth",here,4+Hold));         // until a new reading
+    }
+    {   // A camera left pointing at the sky draws no model for as long as it stays there.
+        nlvk::HazeInputsHold hold;
+        hold.use(&a,true,"Azeroth",here,1);
+        const auto* got=hold.use(nullptr,true,"Azeroth",here,2+Hold);
+        CHECK(got&&got->fog.y==1.28f);
+        CHECK(hold.use(nullptr,true,"Azeroth",nearby,1+100*Hold));
+        CHECK(!hold.use(nullptr,true,"Azeroth",away,2+100*Hold));   // the fog there can differ
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,3+100*Hold));
     }
     {   // Nothing was ever read: nothing to hold.
         nlvk::HazeInputsHold hold;
-        CHECK(!hold.use(nullptr,true,"Azeroth",1));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,1));
     }
     {   // A fresh reading always replaces the held one, and restarts the hold.
         nlvk::HazeInputsHold hold;
-        hold.use(&a,true,"Azeroth",1);
-        const auto* got=hold.use(&b,true,"Azeroth",5);
+        hold.use(&a,true,"Azeroth",here,1);
+        const auto* got=hold.use(&b,true,"Azeroth",here,5);
         CHECK(got&&got->fog.y==1.5f&&got->rows[3]==2.f);
-        got=hold.use(nullptr,true,"Azeroth",5+Hold);
+        got=hold.use(nullptr,true,"Azeroth",here,5+Hold);
         CHECK(got&&got->fog.y==1.5f);
-        CHECK(!hold.use(nullptr,true,"Azeroth",6+Hold));
+        CHECK(!hold.use(nullptr,true,"Azeroth",away,6+Hold));
     }
     {   // A map change, or no camera/sky read, ends the hold at once.
         nlvk::HazeInputsHold hold;
-        hold.use(&a,true,"Azeroth",1);
-        CHECK(!hold.use(nullptr,true,"Kalimdor",2));
-        CHECK(!hold.use(nullptr,true,"Azeroth",3));        // the old reading is gone, not parked
-        hold.use(&a,true,"Azeroth",4);
-        CHECK(!hold.use(nullptr,false,"Azeroth",5));
-        CHECK(!hold.use(nullptr,true,"Azeroth",6));
-        CHECK(!hold.use(&a,false,"Azeroth",7));            // no world read: even a fresh reading is not used
-        hold.use(&a,true,"Azeroth",8);
-        const auto* got=hold.use(&b,true,"Kalimdor",9);    // a reading on the new map is used at once
+        hold.use(&a,true,"Azeroth",here,1);
+        CHECK(!hold.use(nullptr,true,"Kalimdor",here,2));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,3));        // the old reading is gone, not parked
+        hold.use(&a,true,"Azeroth",here,4);
+        CHECK(!hold.use(nullptr,false,"Azeroth",here,5));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,6));
+        CHECK(!hold.use(&a,false,"Azeroth",here,7));            // no world read: even a fresh reading is not used
+        hold.use(&a,true,"Azeroth",here,8);
+        const auto* got=hold.use(&b,true,"Kalimdor",here,9);    // a reading on the new map is used at once
         CHECK(got&&got->fog.y==1.5f);
-        CHECK(hold.use(nullptr,true,"Kalimdor",10));
-        CHECK(!hold.use(nullptr,true,"Azeroth",11));
+        CHECK(hold.use(nullptr,true,"Kalimdor",here,10));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,11));
     }
 }
 
@@ -705,6 +715,17 @@ static void framePacing(){
     for(int i=0;i<300;++i)lines+=!step(60).spike.empty();
     CHECK(lines>0&&lines<40);
     CHECK(step(60).spike.empty());
+    // Time spent paused is not a spike, and hook time from the pause is dropped.
+    pacing.pause();
+    pacing.add(P::PresentCall,100*Ms);
+    CHECK(step(5000).spike.empty());
+    for(int i=0;i<10;++i)CHECK(step(16.7).spike.empty());
+    const auto resumed=step(120).spike;
+    CHECK(resumed.find("interval=120.0 ms")!=std::string::npos&&resumed.find("call 0.00 ms")!=std::string::npos);
+    NorthlightDiagnostics::configure(false);
+    {nlvk::PacingScope off(pacing,P::SubmitHook);}
+    NorthlightDiagnostics::configure(true);
+    CHECK(step(120).spike.find("0 calls")!=std::string::npos);
 
     P capped;
     uint64_t at=1000*Ms;
@@ -832,6 +853,11 @@ static void sharedQuality(){
     nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
     nlvk::applySharedQuality(settings,quality,dry,nlvk::Evidence::all());
     CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
+    // ScreenReflections=0 leaves only the sky reflection, whatever the strength.
+    nlvk::SharedWater skyOnly;skyOnly.screenReflections=false;
+    nlvk::applySharedQuality(settings,quality,skyOnly,nlvk::Evidence::all());
+    CHECK(settings.tideglassSurface&&settings.tideglassUnderwater&&settings.tideglassMagma);
+    CHECK(!settings.tideglassReflections&&!settings.tideglassStaticMirror&&!settings.tideglassActorMirror);
     // Every combination must survive translation without borrowing another family's enable bit.
     for(unsigned mask=0;mask<1024;++mask){
         auto input=quality;
@@ -1253,6 +1279,11 @@ static void actorSelection(){
     float world[3];
     CHECK(A::paletteRoot(bytes,identity,world)&&nearly(world[0],102,1e-4f)&&nearly(world[1],203,1e-4f)&&nearly(world[2],305,1e-4f));
     CHECK(!A::paletteRoot(nullptr,identity,world));
+    // Each axis is a column of the rows, turned to the world by a view that looks along +X.
+    const float axisRows[12]={1,2,3,0, 4,5,6,0, 7,8,9,0},alongX[16]={0,1,0,0, 0,0,1,0, 1,0,0,0, 0,0,0,1};
+    const float expected[9]={7,1,4, 8,2,5, 9,3,6};
+    float axes[9];std::memcpy(bytes,axisRows,48);A::paletteAxes(bytes,alongX,axes);
+    CHECK(!std::memcmp(axes,expected,sizeof axes));
     const std::uint32_t t1[4]={1,2,3,4},t2[4]={1,2,3,5};
     CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
     // Indirect draw commands: instanceCount at +4; firstInstance at +16 (indexed, 20 bytes) or +12 (16 bytes).

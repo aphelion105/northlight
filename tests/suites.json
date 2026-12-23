@@ -58,6 +58,7 @@
   "architecture": {
     "description": "Compiled production contracts for frame demand, four Draw adapters, capture ownership and model-normal consumers. No game or GPU timings.",
     "tests": [
+      "test_swinging_lantern_owner.py",
       "test_frame_requirements.py",
       "test_x86_memory_window.py",
       "test_canonical_gpu_scene.py",
@@ -223,6 +224,13 @@
       "test_reset_world_refs_gpu.py"
     ]
   },
+  "gpu_vulkan": {
+    "description": "Vulkan GPU device tests for the Vulkan layer (no D3D9 or D3D11 tests). Requires Windows with the Vulkan loader, a Vulkan device, Zig, Vulkan headers and glslang; does not establish game FPS.",
+    "tests": [
+      "test_vklayer_gpu.py",
+      "test_vklayer_dynamic_depth.py"
+    ]
+  },
   "shadow-experiments": {
     "description": "Experimental common near-cascade depth union, summaries, CPU/GPU filter oracles and component timings. Does not enable or accept a production renderer path.",
     "tests": [
@@ -317,9 +325,14 @@
     "description": "The Vulkan layer for the stock x64 client (src/vklayer): its pure helpers and the effect rows it shares with the other backends, its frame state over the x64 world readers, and the injected passes on a real Vulkan device, without the game; the version.dll loader stub and its installer.",
     "tests": [
       "test_vklayer_logic.py",
+      "test_lamp_actor_casters.py",
+      "test_lamp_arrivals.py",
+      "test_wmo_window_emission.py",
+      "test_light_emitter_overrides.py",
       "test_texture_identity.py",
       "test_stock_weather_art.py",
       "test_vklayer_settings_fields.py",
+      "test_vklayer_water_settings.py",
       "test_menu_backdrop.py",
       "test_vklayer_switches.py",
       "test_vklayer_capture_format.py",

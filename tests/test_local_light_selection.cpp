@@ -26,6 +26,15 @@ static Light lampScore(unsigned id,float score){
     Light l{};l.position[0]=score+10;l.position[1]=float(id)*.01f;l.diffuse[0]=1;l.diffuse[1]=.5f;l.diffuse[2]=.25f;
     l.attenuationStart=1;l.attenuationEnd=10;l.sourceId=id;l.kind=2;return l;
 }
+// A lit window ranks behind a lamp at about the same distance, but a much closer window still gets a slot.
+static void windowsYieldToLamps(){
+    const float camera[3]={};
+    const auto window=[](unsigned id,float score){Light l=lampScore(id,score);l.kind=3;l.flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::NightOnly;return l;};
+    Tracker t;auto out=t.update({window(1,20),lampScore(2,25)},camera,1,1.f/60,false);
+    assert(out.count==1&&out.sources[0].sourceId==2);
+    t.reset();out=t.update({window(1,5),lampScore(2,25)},camera,1,1.f/60,false);
+    assert(out.count==1&&out.sources[0].sourceId==1);
+}
 static float shownOf(const Tracker& t,std::uint64_t id){for(unsigned i=0;i<t.count;++i)if(t.entries[i].id==id)return t.entries[i].shown;return 0.f;}
 static bool selectedOf(const Tracker& t,std::uint64_t id){for(unsigned i=0;i<t.count;++i)if(t.entries[i].id==id)return t.entries[i].selected;return false;}
 static float scoreOf(const Light& l,const float* camera){float d2=0;for(int i=0;i<3;++i){const float d=l.position[i]-camera[i];d2+=d*d;}return std::sqrt(d2)-l.attenuationEnd;}
@@ -200,6 +209,6 @@ int main(int argc,char** argv){
         const double day=energy*25*.3/(.3+energy*25),night=energy*20*.24/(.24+energy*20);
         assert(std::fabs(night-day*.8)<1e-10);
     }
-    trackerTests();if(argc==2&&!std::strcmp(argv[1],"--benchmark"))benchmark();
+    windowsYieldToLamps();trackerTests();if(argc==2&&!std::strcmp(argv[1],"--benchmark"))benchmark();
     std::puts("PASS local lights: 0..64 candidates, nearest 32, stable ties/order, partial 8/4 batches zero-filled with no dropped/duplicated lights, out-of-range/invalid rejection, smooth 20% night dimming including saturated fog glow; tracker: soft cap continuity, linear time fades, resets, gaps keep incumbents, under-cap identity with select(), tie determinism, fog over fading lamps");
 }

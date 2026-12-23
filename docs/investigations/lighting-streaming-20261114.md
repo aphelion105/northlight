@@ -132,7 +132,7 @@ early foreground draw lacked world context. It now exercises both production
 methods and passes: current-camera movement, map/cold-start/fault rejection,
 unchanged world admission, and foreground/scene-grading preservation. Evidence
 is under `.local/out/test-output/sky-background-20261114/{before,after}`.
-`tests/test_sky_environment_gpu.py` also passes all 96 shader cases and 16
+`tests/gpu/test_sky_environment_gpu.py` also passes all 96 shader cases and 16
 production-boundary cases on system D3D9, DXVK 2.7.1 and DXVK 3.1.1, including
 SDR/HDR, supported MSAA modes, geometry preservation and device-state restore.
 The adjacent sky-only recovery test had stale extraction boundaries and a host

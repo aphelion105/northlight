@@ -459,7 +459,7 @@ class Impl final : public Overlay {
         else if(vulkan.calibration)calibration=vulkan.calibration;
 #endif
         #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
-        panel=std::make_unique<SettingsPanel>(service,hotkeyName,std::move(calibration),!device,device?nullptr:vulkan.unavailableReason,device?nullptr:vulkan.diagnostics);
+        panel=std::make_unique<SettingsPanel>(service,hotkeyName,std::move(calibration),!device,device?nullptr:vulkan.unavailableReason,device?nullptr:vulkan.diagnostics,device?nullptr:vulkan.lightEmitters);
 #else
         panel=std::make_unique<SettingsPanel>(service,hotkeyName,std::move(calibration),!device);
 #endif

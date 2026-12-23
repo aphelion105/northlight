@@ -88,7 +88,7 @@ equality and package verification. No client files were changed.
 
 ```powershell
 python tests/benchmark_upstream_pipeline.py --upstream $upstream --baseline $r79Checkout --capture $capture --backend $backend --output $newOutput --rounds 3
-python tests/test_world_lighting_gi_gpu.py --output $newOracleOutput
+python tests/gpu/test_world_lighting_gi_gpu.py --output $newOracleOutput
 ```
 
 Receipts: ignored `out/optimization-20261110-r80/`, particularly

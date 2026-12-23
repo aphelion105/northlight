@@ -106,7 +106,12 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
   frame from a GPU-bound one and has no reflection-source cut, so the tracker
   lists this key as Approximated.
-- **Diagnostics.** `northlight/northlight.debug.ini` keeps only `near`, `far`, `fov`,
+- **`Diagnostics`.** At 0 (default) the log keeps startup, settings, error and
+  first-use lines. Per-object traces (`PIPELINE`, `IMAGE`, …), repeated and
+  periodic lines, and `PACING` need 1 (**Diagnostic logging** in the panel).
+  It applies live, but `PIPELINE` lines are logged at creation: before a
+  `capture.request`, set it before launch.
+- **Debug file.** `northlight/northlight.debug.ini` keeps only `near`, `far`, `fov`,
   `depthmax`, `live`, `debug`, `masks`, `hide`, `equipmentfogtrace` and
   `tideglassmagmabracket`. Any other key is logged once as `northlight.debug.ini: ignored (not
   a diagnostic setting): <key>`; old effect values are not migrated. The
@@ -313,7 +318,8 @@ Working:
 - **Sky clouds.** Set `SkyClouds = 1` for sky clouds over clear outdoor sky; the
   layer keeps its 3D raymarched volumetric cloud pass as default when stock cloud
   bands are readable (falling back to D3D9's 2D `WorldMoonCloudSky` otherwise,
-  signed off as Approximated). `SkyCloudCoverage` sets coverage in percent and also
+  signed off as Approximated). Either pass draws before the fog passes, as on
+  D3D9, so fog covers the clouds. `SkyCloudCoverage` sets coverage in percent and also
   casts D3D9's 2D `NorthlightMoonClouds` cloud shadows into `WorldLighting` and
   probe GI. `CelestialStyle = 1` selects the Forever orbit and sky dome.
 - **Celestial discs, glare, Forever sky and regional appearance.** Set
@@ -343,6 +349,8 @@ Working:
   installed world cache. The layer prepares a 160-yard region asynchronously
   and falls back to the shared sky reflection when it cannot find scenery.
   The optional `water.ini` beside `WowClient64.exe` supplies Tideglass settings.
+  With the family open at startup, the layer prepares water capture and the actor
+  mirror even when their settings are off, so saving them on needs no restart.
   The experimental actor mirror, enabled with the other reflection passes, also replays supported
   moving skinned M2 draws. Set `ReflectionSurfaceFlat = 1` and
   `ReflectionResolution = 100` in `water.ini`. A matching water plane from
@@ -407,7 +415,15 @@ Working:
   cube shares an 8 MiB geometry budget. Empty faces still clear to full
   visibility. Each shadowed light gets its own `LocalLighting*` pass in the
   half-resolution local-lighting buffer.
-  Skinned and rigid actors cast no lamp shadows, and static casters have no alpha test.
+  Every lamp in view with loaded static casters draws its cube the same frame:
+  a skipped cube leaves the lamp unshadowed.
+  With `ActorShadows`, compatible M2 draws also cast from lamps, in up to 48 cube
+  faces per frame. Models placed in the static crop are left out, so a lantern
+  cannot block its own lamp. Static casters have no alpha test.
+  Opaque M2 batches are GPU-culled by default: at record time their count is zero
+  and their commands are unwritten. `readCulledDraws` reads the client's
+  `GpuCullItem` list instead; an item with `indexCount` 0 is free, its other
+  fields stale.
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
   same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does, plus sun and moon irradiance with native sky visibility, 2D cloud shadows and 6-face Aurora angular radiance from Sky.
   With `GIDynamicProbes` the final publish adds a moving-actor correction from up to 128 actor roots (1x1x2 yd boxes).
@@ -521,6 +537,9 @@ before you relaunch the client.
 - `test_vklayer_settings_fields.py` builds `tests/vklayer_settings_fields.cpp`
   against `layer_settings_fields.h` and checks which keys the panel hides,
   greys or enables.
+- `test_vklayer_water_settings.py` builds `tests/vklayer_water_settings.cpp`
+  against `water_frame_settings.h` and checks the `water.ini` snapshot each
+  frame holds, and which captures each setting and evidence value asks for.
 - `test_vklayer_parity_inventory.py` builds `tests/vklayer_parity_inventory.cpp`
   and checks that `docs/x64-vulkan-parity.md` has a row, with a known family and
   status, for every D3D9 settings key the layer follows, each layer extra and
@@ -569,9 +588,10 @@ Debug views and `masks = 0` suspend haze. Haze requires mask evidence to protect
 already-composited water, particles and world text.
 
 `RainFog` controls the rain and snow contribution to haze and regional fog
-from 0 to 2. `FogClouds` enables moving ground fog banks when the imported
-atmosphere is inactive. The banks use the local terrain field, shared wind
-and 3D noise. `FogCloudDensity` sets coverage from 0 to 200 percent.
+from 0 to 2. `FogClouds` enables moving ground fog banks, over the imported
+atmosphere too (D3D9 draws them only without it). The banks use the local
+terrain field, shared wind and 3D noise. `FogCloudDensity` sets coverage from
+0 to 200 percent.
 
 The 1 December harbour fixtures exercised the 26 November `WowClient64.exe`
 (`d2d45cda…`) with its matching shader distribution, and the installed
@@ -682,7 +702,7 @@ files beside the DLL, in `out/vklayer/`:
 | --- | --- |
 | `northlight.vulkan.log` | The layer's log, rewritten at each start |
 | `northlight.debug.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `hide` (class names, comma-separated; `none` shows everything), `equipmentfogtrace` and `tideglassmagmabracket`. It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
-| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-worldfog.bmp` (after world fog) `shot-fogs.bmp` (after haze, regional fog, clouds and lamp fog), `shot-sky.bmp`, `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after sky clouds, solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
+| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only). The same target is also written between the layer's passes: `shot-pre.bmp` (before any layer pass, so only what the client's own draws wrote), `shot-composite.bmp` (after the lighting composite), `shot-aonight.bmp` (after contact AO and night brightness), `shot-sky.bmp` (after sky clouds), `shot-worldfog.bmp` (after world fog), `shot-fogs.bmp` (after haze, regional fog, fog clouds and lamp fog), `shot-veil.bmp`, `shot-bloom.bmp`, `shot-appear.bmp` and `shot-names.bmp` (after solar veil, contact bloom, stock regional appearance and name restore). All come from one frame. A stage the frame did not reach has its file deleted. Compare neighbours to find the pass that changed a pixel |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
 ### Frame pacing lines
@@ -864,7 +884,8 @@ it.
   back, so the frame shows no AO when the copy works.
 - **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
   replay), in four slots read back without waiting. The averages are logged
-  every 3600 effect runs (one per frame; the log still says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) and
+  every 3600 effect runs (one per frame; the log still says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) with
+  `Diagnostics=1` or that variable set, and
   when the device is destroyed:
   `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
   Timing is off when a queue family the client uses has no timestamps.
@@ -1022,9 +1043,17 @@ it read their camera, projection and fog from there.
   sit slightly behind themselves, and they shadow themselves. Panning at night
   gave one-frame dark patches over whole floors; walking past a wall torch gave
   a black rectangle around it that grew as the camera came closer.
-  `nlvk::DrawCameraHold` (`frame_state.h`) fixes this. It keeps the previous raw
-  read and compares both reads with vertex `c0` and `c1` of a recent world draw
-  (see "Per-draw data"). Those rows hold only the camera's rotation, so:
+  `nlvk::DrawCameraHold` (`frame_state.h`) fixes this by keeping the last two raw
+  reads and matching them to recent world draws (see "Per-draw data").
+
+  Building (WMO) draws decide first, GPU-culled ones included. Their `c31` to
+  `c33` hold world x view and a placed building never moves, so the read that
+  gives back a known placement is the drawn one, even the read before the
+  previous one (`older`). Placements are learned only after several equal reads
+  or when a known building picked the read: in a steady turn a wrong camera
+  looks consistent too.
+
+  Otherwise vertex `c0` and `c1` decide. They hold only the camera's rotation, so:
   - the previous read wins when it matches, including a tie while the camera
     moves without turning (its position is the drawn one);
   - otherwise the current read is used when it matches;
@@ -1033,8 +1062,8 @@ it read their camera, projection and fog from there.
     M2 shaders never read `c0` and `c1`, so those rows can hold an older draw's
     camera (in Stormwind, every frame was `unmatched`).
 
-  A match allows 0.002 per rotation term. Earlier reads never matched (checked
-  over thousands of frames), so only one is kept. The tie rule is why strafing
+  A `c0`/`c1` match allows 0.002 per rotation term and never tries `older`: it
+  never matched over thousands of frames. The tie rule is why strafing
   works: the rotation cannot tell the reads apart, and the logs showed the draws
   matching the previous read in 1,338 of 1,349 turning frames. Shadows were the
   visible symptom; shadow settings, cascades and lamp cube refreshes were all
@@ -1047,7 +1076,11 @@ it read their camera, projection and fog from there.
   changes; `FRAMESTATE not read: <reason>` when it stops; `FRAMESTATE view
   diagnostics` (the device, the stack and the pose) when the view is rejected;
   and stats every 3600 passes. The stats count the reads by source and the draw
-  camera results: `drawCamera current=... previous=... unmatched=... none=...`.
+  camera results: `drawCamera current=... previous=... older=... held=...
+  solved=... unmatched=... none=... buildings=...`. `held` is the last camera
+  that building draws picked. `solved` is a camera worked out from a building
+  because no read fitted. `buildings` is how many of the first four were picked
+  by building draws.
 - **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
   `frameState`. Wrong views make them swim.
 
@@ -1070,7 +1103,7 @@ same with the game's own constants:
   the frame becomes `c keep + (e + F)(1 - keep)`. The proxy's `min(F, c)`
   is left out because the blend cannot read `c`. A fogged surface has
   `c = T X + (1 - T) fogColor >= F` anyway.
-- **Log.** A `FOG` line on each change gives the ramp, the colour and the
+- **Log.** With `Diagnostics=1`, a `FOG` line on each change gives the ramp, the colour and the
   distances where the fog starts and is complete. A `FOG stats` line comes
   every 3,600 frames.
 
@@ -1283,6 +1316,33 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **An actor radius counted from the camera drops the player.** `ActorShadowCpuMs`
+  can lower the radius to 12 yards, less than the camera's usual distance, and takes
+  2 to 32 seconds per step to raise it. Lamp shadows therefore also count it from
+  whoever is in the camera's line of sight (`limitRadius`).
+- **A lamp whose housing has no owner tag lights nothing.** Its static shadow cube
+  sees the housing on every side, so the lamp works only with `PointShadows = 0`.
+  The world cache builder sets the tag (`renderer/m2_light_geometry.py`), so a fix
+  there needs a higher scene revision in `CACHE_VERSIONS` and a cache rebuild.
+- **Some lamp posts are part of the building, not separate models.** The Trade
+  District posts in Stormwind are in group 257 of `stormwind.wmo`. The builder
+  (`renderer/wmo_lamp_emission.py`) once skipped groups from 128 up, so those posts
+  had no light at all, while `LOCALLIGHTS active` still counted other lamps. Check
+  the lamp's own position in the `.fgl` file, not the light count.
+- **A glowing window is only a texture until the cache lights it.** The client
+  brightens WMO window materials (flag 0x10) at night.
+  `renderer/wmo_window_emission.py` adds one light per group of panes, flagged
+  `NightOnly` in the `.fgl` file. Only the layer's lamp selection loads these. A DLL
+  without that flag rejects the whole file, so every lamp goes out: update the DLL
+  before the cache.
+- **In-game light emitter tuning needs the `.fgm` metadata sidecar.**
+  `renderer/world_lights_builder.py` writes `<map>.fgm` (`FGM1`) next to `<map>.fgl`
+  so the **Light & shadows -> Light emitters** section in the Vulkan overlay (shown
+  when **Advanced** is checked) can show object names and categories. Edits adjust
+  absolute intensity, distance, and own-model self-shadow exclusion (for M2 models)
+  live (per object type or per instance) and persist to
+  `northlight-light-overrides.json` in the game folder. Without `<map>.fgm`,
+  lights can still be tuned by hex ID until the lights cache is rebuilt.
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
 - **Scanning mapped memory freezes the client.** The client's host-visible

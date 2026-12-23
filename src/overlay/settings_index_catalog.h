@@ -10,7 +10,7 @@ namespace NorthlightIndex {
 inline const std::map<std::string,const char*> Labels={
     {"Palette","Whole-world appearance"},{"day_vibrance","Vibrance"},{"dusk_vibrance","Vibrance"},{"night_vibrance","Vibrance"},{"tone_curve_strength","Tone curve strength"},{"day_shadow_level","Shadows (25%)"},{"day_midtone_level","Midtones (50%)"},{"day_highlight_level","Highlights (75%)"},
     {"night_shadow_level","Shadows (25%)"},{"night_midtone_level","Midtones (50%)"},{"night_highlight_level","Highlights (75%)"},{"day_fog_tint","Fog colour"},{"day_fog_tint_strength","Fog tint strength"},{"day_fog_brightness","Fog brightness"},{"dusk_fog_tint","Fog colour"},{"dusk_fog_tint_strength","Fog tint strength"},{"dusk_fog_brightness","Fog brightness"},{"night_fog_tint","Fog colour"},{"night_fog_tint_strength","Fog tint strength"},{"night_fog_brightness","Fog brightness"},{"shadow_contrast","Shadow contrast"},{"fog_strength","Fog strength"},
-    {"RainRingStrength","Rain ring strength"},{"WaveStrength","Wave strength"},{"WaveSpeed","Wave speed"},{"WaveCrestShape","Crest shape"},
+    {"RainRingStrength","Rain ring strength"},{"ScreenReflections","Screen reflections"},{"ReflectionProducer","Reflection source"},{"RegionalSlimeStrength","Regional slime strength"},{"WaveStrength","Wave strength"},{"WaveSpeed","Wave speed"},{"WaveCrestShape","Crest shape"},
     {"Enable","Use Tideglass"},{"Ripples","Contact ripples"},
     {"WaveCrestSharpness","Crest sharpness"},{"RippleStrength","Ripple strength"},
     {"FoamStrength","Foam strength"},{"OpenWaterCrestFoam","Foam on open-water crests"},
@@ -51,7 +51,7 @@ inline const std::map<std::string,const char*> Labels={
     {"CaptureBudgetMiB","Capture memory (MiB)"},{"ActorShadowBudgetMiB","Character shadow memory (MiB)"},{"MinSkinnedTriangles","Minimum character triangles"},{"LocalLightLimit","Total local lights (0 = off)"},{"GpuBudgetMs","GPU effect budget (ms)"},{"ActorShadowCpuMs","Shadow CPU budget (ms)"},
     {"CommandStream","Separate render thread"},{"StreamFramesAhead","Buffered frames"},{"StreamFrameSkip","Skip delayed frames"},{"StreamOcclusionLocal","Local occlusion results"},{"ReplayJobs","Parallel effect preparation"},{"FrameDrawGates","Skip inactive draw work"},{"ColdLampBounds","Experimental lamp-shadow warm-up"},
     {"ModelNormalSampleGrid","Skip unused model-normal pixels"},
-    {"PointShadowLimit","Maximum shadowed lights"},{"PointShadowDistance","Shadow distance (yd)"},{"PointShadows","Local light shadows"},{"PointShadowRefreshMs","Shadow update interval (ms)"},{"PointShadowFacesPerFrame","Faces updated per light"},{"PointShadowAdaptiveRefresh","Adaptive lamp shadow updates"},{"AttachedLightShadows","Held light shadows"},{"AttachedShadowInner","Held light caster gap (cyd)"},{"BlobShadows","Round ground shadows"},{"ShadowProvider","Directional shadow renderer"},{"DisableOriginalTerrainShadows","Disable original terrain shadows"},{"BlobShadowStrength","Ground shadow strength (%)"},
+    {"PointShadowLimit","Maximum shadowed lights"},{"PointShadowDistance","Shadow distance (yd)"},{"PointShadows","Local light shadows"},{"PointShadowRefreshMs","Shadow update interval (ms)"},{"PointShadowFacesPerFrame","Faces updated per light"},{"PointShadowAdaptiveRefresh","Adaptive lamp shadow updates"},{"AttachedLightShadows","Held light shadows"},{"AttachedShadowInner","Held light caster gap (cyd)"},{"BlobShadows","Round ground shadows"},{"ShadowProvider","Directional shadow renderer"},{"DisableOriginalTerrainShadows","Disable original terrain shadows"},{"BlobShadowStrength","Round shadow strength (%)"},
     {"FarShadowInterval","Distant shadow interval (frames)"},{"NearShadowInterval","Near environment shadow interval (frames)"},{"StaticCacheSlices","Static cache update slices"},{"ShadowDirectionSteps","Shadow direction precision"},{"ShadowPivotCorrection","Correct shadow pivot"},
     {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
     {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
@@ -112,11 +112,15 @@ inline const std::vector<Group> CelestialGroups={
 inline const std::vector<Group> WaterGroups={
     {"surface","Water surface",nullptr,"Enable Ripples WaveStrength FoamStrength Puddles",
             "FineHighlights AntiAliasing RainRingStrength WaveSpeed RippleStrength WaveCrestShape WaveCrestSharpness OpenWaterCrestFoam PuddleFillSeconds PuddleDrySeconds"},
-    {"reflections","Reflections",nullptr,"ReflectionScenery ReflectionResolution",
-            "ReflectionSceneryDetails ReflectionDistance ShortReflectionDistance Reflection NearReflection"},
+    {"reflections","Reflections",nullptr,"ScreenReflections ReflectionScenery ReflectionResolution",
+            "ReflectionProducer ReflectionSceneryDetails ReflectionDistance ShortReflectionDistance Reflection NearReflection"},
     {"liquids","Underwater and other liquids",nullptr,"Underwater Clarity",
-            "UnderwaterScenery UnderwaterDaylight Slime Lava UnderwaterVisibility SurfaceBlur"}
+            "UnderwaterScenery UnderwaterDaylight Slime RegionalSlimeStrength Lava UnderwaterVisibility SurfaceBlur"}
 };
+// A water.ini may hold a source the panel does not offer. Show it without making it a choice.
+inline std::string reflectionSourceLabel(const std::string& value){
+    return value=="0"?"Host view":value=="2"?"Sky":value=="3"?"World":"Set in file ("+value+")";
+}
 inline constexpr const char* LocalHighlight="local_surface_specular";
 inline constexpr const char* QuickKeys="GI WorldShadows ContactAO Enable Weather";
 // Keep implementation switches in the INI schema, including the QA launcher flag.

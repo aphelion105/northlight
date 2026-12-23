@@ -239,7 +239,7 @@ Commands, two indexed draw for a couple of maps and one draw correction
 The Hash cards and the result of the correction match.
 The Dalaranas were matched by ten raw boobs of color, depth, normality and HDR,
 as well as the tested edges of point cubes.
-[Owner of shadow flashes](../src/world/world_flash_shadows.h) · [GPU Fixture](../tests/test_flash_shadow_gpu.py)
+[Owner of shadow flashes](../src/world/world_flash_shadows.h) · [GPU Fixture](../tests/gpu/test_flash_shadow_gpu.py)
 
 `NorthlightWorldShadowTransition` Maintains maps of the previous static
 Cascade, current dynamic castes and transition sheikers.
@@ -256,7 +256,7 @@ The block of copies and the time-frame for re-allocation.
 And they drop their caches and the constant after an in-formed draw.
 The GPU DXVK and D3D9 system fitters, behaviors
 In the case of caster closures, 14 failures and post-dump recovery.
-[Owner of the pill](../src/shadows/shadow_palette_pass.h) · [GPU Fixture](../tests/test_point_palette_gpu.py)
+[Owner of the pill](../src/shadows/shadow_palette_pass.h) · [GPU Fixture](../tests/gpu/test_point_palette_gpu.py)
 
 `NorthlightPointShadow::FacePass` Adhesives and cleans one
 A series of cubes, caches of material and depth combinations.
@@ -638,7 +638,7 @@ GPU was +0,71 and -0,14 ms. In the normal DLL, instansing is activated.
 the variable `NORTHLIGHT_NORMAL_PALETTE=1` before starting the client.
 The bar includes it by default and accepts
 `NORTHLIGHT_RETRACE_NO_NORMAL_PALETTE=1` for a test run.
-[Bytecode Check](../src/proxy/model_normal_palette_shader.h) · [Delivery of copies](../src/proxy/model_normal_instancing.inl) · [GPU Test](../tests/test_model_normal_palette_gpu.py)
+[Bytecode Check](../src/proxy/model_normal_palette_shader.h) · [Delivery of copies](../src/proxy/model_normal_instancing.inl) · [GPU Test](../tests/gpu/test_model_normal_palette_gpu.py)
 
 On the same SDR profile, Radeon 22 ModelNormals pairs kept the same
 Induction packages and number of models dropped across borders.

@@ -126,7 +126,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
             if(gi.published&&gi.published->map==r.map)w.fallback=gi.published->atlas;
             heldNs=nlvk::FramePacing::nowNs()-copyStart;
         }
-        if(heldNs>=1000000)logf("LOCALPROBEGI fallback copy held the render thread's lock for %.2f ms",double(heldNs)/1e6);
+        if(heldNs>=1000000&&NorthlightDiagnostics::enabled())logf("LOCALPROBEGI fallback copy held the render thread's lock for %.2f ms",double(heldNs)/1e6);
     }
     if(!w.prepared.valid())return false;
     if(r.threads!=w.poolThreads){
@@ -218,7 +218,7 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
         try{ok=solve(*gi,worker,request,*stop);}
         catch(const std::exception& error){logf("LOCALPROBEGI solve failed: %s",error.what());}
         gi->solving.store(false,std::memory_order_relaxed);
-        logf("LOCALPROBEGI solve %s in %.1f ms map=%s threads=%u",ok?"finished":"needs retry",double(nlvk::FramePacing::nowNs()-solveStart)/1e6,
+        if(NorthlightDiagnostics::enabled())logf("LOCALPROBEGI solve %s in %.1f ms map=%s threads=%u",ok?"finished":"needs retry",double(nlvk::FramePacing::nowNs()-solveStart)/1e6,
              request.map.c_str(),request.threads);
         if(ok)continue;
         // Geometry unavailable (not streamed to the world cache yet): retry in 3 s unless a newer request arrives.
@@ -432,7 +432,7 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
     a.uploadedCoarse=snapshot.coarse;a.uploadedMap=map;
     {
         const double packMs=double(nlvk::FramePacing::nowNs()-packStart)/1e6;
-        if(!patch||packMs>=1.0)
+        if((!patch||packMs>=1.0)&&NorthlightDiagnostics::enabled())
             logf("LOCALPROBEGI upload %s in %.2f ms serial=%llu uploaded=%llu images=%u complete=%d%s",patch?"patch":"full repack",packMs,
                  (unsigned long long)job.serial,(unsigned long long)a.uploadedSerial,count,int(snapshot.complete),
                  patch?"":!hadAtlas?" (no atlas uploaded yet)":mapChanged?" (map changed)":" (patch base lost: serial gap)");

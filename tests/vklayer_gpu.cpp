@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -63,6 +64,11 @@ bool dynamicDepthFixture(){
     return enabled&&std::strcmp(enabled,"1")==0;
 }
 
+// NORTHLIGHT_TEST_ACTOR_CULL: the side the actor pipeline culls, "front" or "back".
+VkCullModeFlags actorCull(){
+    const char* side=std::getenv("NORTHLIGHT_TEST_ACTOR_CULL");
+    return !side?VK_CULL_MODE_NONE:std::strcmp(side,"front")?VK_CULL_MODE_BACK_BIT:VK_CULL_MODE_FRONT_BIT;
+}
 void setFixtureDepth(VkCommandBuffer cb,VkBool32 write,VkCompareOp compare=VK_COMPARE_OP_LESS,VkBool32 test=VK_TRUE){
     if(!dynamicDepthFixture())return;
     const float constants[4]={};
@@ -88,11 +94,36 @@ struct ModelData {
     VkPipeline pipeline{};VkPipelineLayout layout{};
     VkDescriptorSetLayout emptyLayout{},dataLayout{};VkDescriptorPool pool{};VkDescriptorSet set{};
     VkBuffer buffer{};VkDeviceMemory memory{};
-    static constexpr VkDeviceSize RowOffset=768,IndexOffset=1664,IndirectOffset=1728,CountOffset=1824;
+    static constexpr VkDeviceSize RowOffset=768,IndexOffset=1664,IndirectOffset=1728,CountOffset=1824,CullOffset=2048;
+    VkDescriptorSetLayout cullLayout{};VkDescriptorPool cullPool{};
 
+    // The bindings of the game's culling shader: 0 the draws, 1 the commands, 2 the counts.
+    int createCullSet(VkDevice device){
+        VkDescriptorSetLayoutBinding bindings[3]{};
+        for(uint32_t i=0;i<3;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+        VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        sl.bindingCount=3;sl.pBindings=bindings;
+        VKCHECK(vkCreateDescriptorSetLayout(device,&sl,nullptr,&cullLayout));
+        const VkDescriptorPoolSize buffers{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,3};
+        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pc.maxSets=1;pc.poolSizeCount=1;pc.pPoolSizes=&buffers;
+        VKCHECK(vkCreateDescriptorPool(device,&pc,nullptr,&cullPool));
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool=cullPool;ai.descriptorSetCount=1;ai.pSetLayouts=&cullLayout;
+        VkDescriptorSet cull;VKCHECK(vkAllocateDescriptorSets(device,&ai,&cull));
+        const VkDescriptorBufferInfo ranges[3]={{buffer,CullOffset,VK_WHOLE_SIZE},{buffer,IndirectOffset,80},{buffer,CountOffset,4}};
+        VkWriteDescriptorSet writes[3]{};
+        for(uint32_t i=0;i<3;++i){
+            writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet=cull;writes[i].dstBinding=i;writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].descriptorCount=1;writes[i].pBufferInfo=&ranges[i];
+        }
+        vkUpdateDescriptorSets(device,3,writes,0,nullptr);
+        return 0;
+    }
     int create(VkDevice device,bool actor,bool indirect,int mirrorPose=0,bool indirectShadow=false){
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size=2048;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        bi.size=4096;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         if(indirect)bi.usage|=VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         VKCHECK(vkCreateBuffer(device,&bi,nullptr,&buffer));
         VkMemoryRequirements req;vkGetBufferMemoryRequirements(device,buffer,&req);
@@ -129,6 +160,24 @@ struct ModelData {
         std::memcpy(bytes+RowOffset+16*(block+19),projection,sizeof projection);
         std::memcpy(bytes+RowOffset+16*(block+47),fog,sizeof fog);
         std::memcpy(bytes+RowOffset+16*(block+2),rgb,sizeof rgb);
+        if(const char* root=std::getenv("NORTHLIGHT_TEST_ACTOR_ROOT")){
+            // Bone 0's origin in view space (right, up, forward), the .w of the palette's first three rows.
+            float at[3]={};std::sscanf(root,"%f,%f,%f",at,at+1,at+2);
+            for(unsigned row=0;row<3;++row)std::memcpy(bytes+RowOffset+16*(block+row)+12,at+row,sizeof at[row]);
+            if(const char* turned=std::getenv("NORTHLIGHT_TEST_ACTOR_TURNED")){
+                // Along the world axes, or turned. Both without negative terms: the fog colour shares the third row.
+                const float axes[2][3][3]={{{0,1,0},{0,0,1},{1,0,0}},{{1,0,0},{0,1,0},{0,0,1}}};
+                for(unsigned row=0;row<3;++row)std::memcpy(bytes+RowOffset+16*(block+row),axes[*turned=='1'][row],sizeof axes[0][row]);
+            }
+        }
+        if(std::getenv("NORTHLIGHT_TEST_BUILDING")){
+            // A building has no bones. Its c31 to c33 hold world x view, here along the world axes.
+            // Draw 2 keeps bones: the batched scenes also draw it directly, and only the batch may show a building.
+            const uint32_t bones[]={0,1,0};
+            for(unsigned draw=1;draw<4;++draw)std::memcpy(bytes+160*draw+148,&bones[draw-1],sizeof bones[0]);
+            const float rows[3][4]={{0,1,0,5},{0,0,1,-3},{1,0,0,40}};
+            std::memcpy(bytes+RowOffset+16*(block+17+31),rows,sizeof rows);
+        }
         if(const char* bank=std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
             // The WMO bank of draw 1: row 27 = native ambient rgb (the test's value), row 28 = the direct row, always (0,0,0,.5) like stock draws.
             float ambient[4]={0,0,0,0};std::sscanf(bank,"%f,%f,%f",ambient,ambient+1,ambient+2);
@@ -158,14 +207,20 @@ struct ModelData {
             // host while recording its passes, before the GPU upload has run (the game's command buffers are written by the CPU).
             const char* scene=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
             const uint32_t valid=std::strstr(scene,"-rejected")?0:4,count=4;
-            if(std::strstr(scene,"-nonindexed")){
+            if(std::strstr(scene,"-culled")){
+                // The game's compute culling writes the commands and the count on the GPU. On the host the count stays zero, and the
+                // draws are only in the culling input, between leftovers of older frames.
+                const uint32_t items[][8]={{0,1,0,0,2,0,0,0},{4,1,0,0,1,0,0,0},{4,1,0,0,2,0,0,0},{4,1,0,0,0,0,0,0},{4,1,0,0,3,0,0,0},{4,1,0,0,2,0,0,0}};
+                for(size_t i=0;i<std::size(items);++i)std::memcpy(bytes+CullOffset+64*i+32,items[i],sizeof items[i]);
+                if(createCullSet(device))return 1;
+            }else if(std::strstr(scene,"-nonindexed")){
                 const VkDrawIndirectCommand draws[]={{valid,1,0,1},{4,1,0,2},{4,1,0,0},{4,1,0,3}};
                 std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
             }else{
                 const VkDrawIndexedIndirectCommand draws[]={{valid,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}};
                 std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
             }
-            std::memcpy(bytes+CountOffset,&count,sizeof count);
+            if(!std::strstr(scene,"-culled"))std::memcpy(bytes+CountOffset,&count,sizeof count);
         }
         const uint16_t indices[]={0,1,2,3};
         std::memcpy(bytes+IndexOffset,indices,sizeof indices);
@@ -198,6 +253,7 @@ struct ModelData {
     void destroy(VkDevice device){
         vkDestroyPipeline(device,pipeline,nullptr);vkDestroyPipelineLayout(device,layout,nullptr);
         vkDestroyDescriptorPool(device,pool,nullptr);
+        vkDestroyDescriptorPool(device,cullPool,nullptr);vkDestroyDescriptorSetLayout(device,cullLayout,nullptr);
         vkDestroyDescriptorSetLayout(device,emptyLayout,nullptr);vkDestroyDescriptorSetLayout(device,dataLayout,nullptr);
         vkUnmapMemory(device,memory);vkDestroyBuffer(device,buffer,nullptr);vkFreeMemory(device,memory,nullptr);
     }
@@ -721,7 +777,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }
             // Stencil stays disabled in the game pipeline, so the masks are never set.
             const bool dynamicStencilMasks=receiverFixture&&!std::strcmp(receiverFixture,"dynamic-masks");
+            rs.cullMode=actorCull();
             VKCHECK(createQuadPipeline(&model.pipeline,dynamicStencilMasks,stencilToggle));
+            rs.cullMode=VK_CULL_MODE_NONE;
             ds.stencilTestEnable=VK_FALSE;
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
             vkDestroyShaderModule(device,modelVs,nullptr);
@@ -1040,6 +1098,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
             setFixtureDepth(secondaries[i],VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
+            if(dynamicDepth)vkCmdSetCullModeEXT(secondaries[i],actorCull());
             if(stencilToggle)vkCmdSetStencilTestEnableEXT(secondaries[i],!std::strcmp(receiverFixture,"stencil-toggle-on"));
             vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
             vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
@@ -1229,9 +1288,23 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         setFixtureDepth(cb,VK_FALSE);
         const Quad mark{{-.9f,-.9f,-.5f,-.5f},{0.f,1.f,0.f,1.f},.5f};
         vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+        // The client can bind the draw records (set 3) before the pass and never again inside it.
+        if(actorScene)vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
         if(!unbound){
             vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
             if(depthlessRestore)vkCmdDraw(cb,4,1,0,0);
+            if(actorScene){
+                const Quad actor{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box};
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
+                setFixtureDepth(cb,VK_TRUE,VK_COMPARE_OP_LESS_OR_EQUAL);
+                if(dynamicDepth)vkCmdSetCullModeEXT(cb,actorCull());
+                vkCmdBindIndexBuffer(cb,model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                vkCmdPushConstants(cb,model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof actor,&actor);
+                vkCmdDrawIndexed(cb,4,1,0,0,1);
+                vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                setFixtureDepth(cb,VK_FALSE);
+                vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+            }
             vkCmdEndRenderPass(cb);
         }
         if(depthlessRestore){

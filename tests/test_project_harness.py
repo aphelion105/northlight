@@ -207,6 +207,20 @@ class ProjectHarness(unittest.TestCase):
     def test_timing_tests_stay_alone_whatever_the_job_count(self):
         self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu timing\n','-j','2'),1)
 
+    def test_gpu_script_is_shared_by_name_across_suites(self):
+        gpu = self.tests / 'gpu'
+        gpu.mkdir()
+        script = self.test.rename(gpu / self.test.name)
+        suites = json.loads(self.suites.read_text())
+        suites['gpu'] = suites['source']
+        self.suites.write_text(json.dumps(suites))
+        for suite in ('gpu', 'source'):
+            self.assertEqual(runner.discover([script.name]), [script])
+            self.output = self.root / 'out' / suite
+            self.assertEqual(self.invoke('--suite', suite, '--strict'), 0)
+            self.assertEqual(self.run.call_args.args[0][-1], str(script))
+            self.assertEqual(self.report()['tests'][script.name]['command'][-1], str(script))
+
     def test_pass_report_binds_selection_commands_and_inputs(self):
         self.assertEqual(self.invoke('--suite','source','--strict'),0)
         report=self.report()
@@ -450,6 +464,47 @@ class ProjectHarness(unittest.TestCase):
             runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
             self.assertEqual(self.invoke('--suite','source'),0)
         self.assertFalse((self.output/'.build/test_sample').exists())
+
+    def test_agent_mode_prints_only_summary_on_pass(self):
+        self.test.write_text('# northlight-test: requires=zig timing prebuild\n')
+        self.add_test('test_other.py', '# northlight-test: requires=zig\n')
+        self.run.side_effect = lambda command, **kwargs: (time.sleep(0.1), subprocess.CompletedProcess([], 0))[1]
+        with mock.patch.dict(runner.os.environ), mock.patch.object(runner, 'HEARTBEAT_SECONDS', 0.03):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE', None)
+            self.assertEqual(self.invoke('--suite', 'source', '--agent'), 0)
+        lines = self.stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r'^PASS: PASS=2 in \d+m \d\ds \(.*results\.json\)$')
+
+    def test_agent_mode_reports_non_passing_tests_with_log_paths(self):
+        self.add_test('test_fail.py')
+        self.add_test('test_skip.py', '# northlight-test: requires=client\n')
+        self.probe.side_effect = lambda name: 'no client' if name == 'client' else None
+        def run(command, stdout, **kwargs):
+            if Path(command[-1]).name == 'test_fail.py':
+                stdout.write(b'detail line\nassertion failed\n')
+                return subprocess.CompletedProcess([], 1)
+            return subprocess.CompletedProcess([], 0)
+        self.run.side_effect = run
+        self.assertEqual(self.invoke('--suite', 'source', '--agent'), 1)
+        lines = self.stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith('FAIL    test_fail.py: assertion failed (log: '))
+        self.assertIn('test_fail.log)', lines[0])
+        self.assertEqual(lines[1], 'SKIP    test_skip.py: requires client: no client')
+        self.assertRegex(lines[2], r'^FAIL: PASS=1 FAIL=1 SKIP=1 in \d+m \d\ds \(.*results\.json\)$')
+        self.assertNotIn(self.test.name, self.stdout.getvalue())
+
+    def test_agent_mode_reports_stale_inputs(self):
+        def change(*args, **kwargs):
+            self.source.write_text('after\n')
+            return subprocess.CompletedProcess([], 0)
+        self.run.side_effect = change
+        self.assertEqual(self.invoke('--strict', '--agent'), 1)
+        lines = self.stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('STALE: PASS=1 in '))
+        self.assertIn("inputs changed: ['src/core/input.h']", lines[0])
 
 
 class TestClientInputs(unittest.TestCase):

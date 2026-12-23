@@ -90,7 +90,7 @@ unproven and is not claimed here.
 
 ## Checks and reproduction
 
-- `tests/test_point_shadow_stutter_gpu.py --benchmark-preparation-from 2d97abd9 --output <fresh-folder>`:
+- `tests/gpu/test_point_shadow_stutter_gpu.py --benchmark-preparation-from 2d97abd9 --output <fresh-folder>`:
   native D3D9, DXVK 2 and DXVK 3 pass. Six cube faces remain exact, including
   source/map/limit/pressure changes, partial cycles, stale capture, failed
   draws, recovery, prewarming, static retention, replay bounds and skinning.

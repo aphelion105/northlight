@@ -15,6 +15,7 @@ namespace NorthlightLocalLights {
 inline constexpr uint32_t Baked=1,CastShadow=2,FirePulse=4,CandlePulse=8,GlassEmitter=16,Flash=32,RequiresNative=64;
 inline constexpr uint32_t NativeSceneEmitter=128; // Runtime provenance for unshadowed, identified M2 emitters.
 inline constexpr uint32_t Moonwell=256; // Reviewed unshadowed blue source above a stone rim.
+inline constexpr uint32_t NightOnly=1024; // A window that glows after dark. Only callers that follow the clock may load these.
 inline constexpr uint32_t Attached=512; // Runtime: a held/attached M2 emitter (not a world fixture) given a cube by AttachedLightShadows.
 struct Light {
     float position[3],diffuse[3],attenuationStart,attenuationEnd;
@@ -28,8 +29,9 @@ inline bool valid(const Light& l) {
     for(float x:l.diffuse) {if(!std::isfinite(x)||x<0||x>10000)return false;peak=std::max(peak,x);}
     return peak>0&&std::isfinite(l.attenuationStart)&&std::isfinite(l.attenuationEnd)&&
         l.attenuationStart>=0&&l.attenuationStart<l.attenuationEnd&&l.attenuationEnd<=2000&&
-        (l.kind==1||l.kind==2||l.kind==3)&&(l.flags&~(CastShadow|FirePulse|CandlePulse|GlassEmitter|Flash|RequiresNative|NativeSceneEmitter|Moonwell|Attached))==(l.kind==1?Baked:0u)&&
+        (l.kind==1||l.kind==2||l.kind==3)&&(l.flags&~(CastShadow|FirePulse|CandlePulse|GlassEmitter|Flash|RequiresNative|NativeSceneEmitter|Moonwell|Attached|NightOnly))==(l.kind==1?Baked:0u)&&
         (!(l.flags&Moonwell)||(l.kind==3&&l.flags==Moonwell))&&
+        (!(l.flags&NightOnly)||(l.kind==3&&l.flags==(CastShadow|NightOnly)))&&
         (!(l.flags&NativeSceneEmitter)||(l.kind==2&&l.flags==NativeSceneEmitter&&(l.sourceId>>52)==0xfec))&&
         (!(l.flags&Attached)||(l.kind==2&&l.flags==(CastShadow|Attached)&&(l.sourceId>>52)==0xfec))&&
         (!(l.flags&RequiresNative)||(l.kind==2&&l.flags==(CastShadow|RequiresNative)))&&
@@ -72,6 +74,15 @@ inline float attenuation(const Light& l,float distance) {
     if(distance<=l.attenuationStart)return 1;
     return std::max(0.f,(l.attenuationEnd-distance)/(l.attenuationEnd-l.attenuationStart));
 }
+// `night` is 0 by day and 1 at night. Keeps the source order, which callers rely on.
+inline void lightsAt(const std::vector<Light>& all,float night,std::vector<Light>& output){
+    output.clear();output.reserve(all.size());
+    for(const auto& l:all){
+        if(!(l.flags&NightOnly)){output.push_back(l);continue;}
+        if(!(night>0))continue;
+        output.push_back(l);for(float& c:output.back().diffuse)c*=std::min(night,1.f);
+    }
+}
 inline bool safeMap(const std::string& map) {
     if(map.empty()||map.size()>63)return false;
     for(char c:map)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='\''||c==' '))return false;
@@ -107,7 +118,7 @@ public:
     // Worker-thread API. Own one Cache per worker, or synchronize the caller.
     // Radius-intersection selection includes sources just outside maxDistance
     // whose authored influence extends into the requested region.
-    bool loadLights(const std::string& map,const float* camera,float maxDistance,std::vector<Light>& output) {
+    bool loadLights(const std::string& map,const float* camera,float maxDistance,std::vector<Light>& output,bool nightOnly=false) {
         output.clear();
         if(!safeMap(map)||!camera||!std::isfinite(maxDistance)||maxDistance<0||maxDistance>100000)return false;
         for(int i=0;i<3;++i)if(!std::isfinite(camera[i])||std::fabs(camera[i])>=100000)return false;
@@ -117,6 +128,7 @@ public:
             lights_.swap(candidate);map_=map;
         }
         for(const auto& l:lights_) {
+            if((l.flags&NightOnly)&&!nightOnly)continue;
             const double radius=double(maxDistance)+l.attenuationEnd;
             const double dx=l.position[0]-camera[0];
             if(std::fabs(dx)>radius)continue;

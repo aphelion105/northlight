@@ -234,7 +234,7 @@ std::shared_ptr<const NorthlightAuroraSource::Snapshot> auroraRadiancePoll(Devic
                 dev->aurora.giSource=std::move(snap);
                 a.sampledMs=nowMs;
                 const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-                if(!a.logged||(present&&present%600==0)){
+                if(!a.logged||(present&&present%600==0&&NorthlightDiagnostics::enabled())){
                     a.logged=true;
                     logf("AURORAGI snapshot active map=%s peak=%.4f",currentMap.c_str(),peak);
                 }

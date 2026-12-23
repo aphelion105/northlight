@@ -167,7 +167,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
 
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     const int key=int(accepted)|int(distanceFromNormals)<<1;
-    if(!history.logged||key!=history.logKey||(present&&present%600==0)){
+    if(!history.logged||(NorthlightDiagnostics::enabled()&&(key!=history.logKey||(present&&present%600==0)))){
         history.logged=true;history.logKey=key;
         logf("LIGHTHISTORY %s removal=%d distance=%s",accepted?"accepted":"reset",int(distanceFromNormals),
              distanceFromNormals?"normals":"temporal");

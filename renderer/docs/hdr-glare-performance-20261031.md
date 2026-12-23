@@ -37,6 +37,6 @@ These are composition workloads with controlled inputs, not client FPS. The comp
 - HDR Frame acceptance passes 36 numerical cases per backend. Production proxy acceptance passes 1,468 checks across HDR, SDR and MSAA8/triple-buffer modes.
 - CPU HDR/UI, NameMask, celestial veil, sun hue and command-stream checks pass; portable sanitizer suites run under Ubuntu WSL. No game launch or client modification is required.
 
-Reproduce with `python tests/verify_hdr_pipeline.py --output <private-output>`, `python tests/test_world_screen_effects_gpu.py`, and `python tests/test_celestial_composition_gpu.py`. Backend selection for the last two uses `NORTHLIGHT_TEST_D3D9`. The acceptance runner guards against a running WoW process. Local evidence is retained under `.local/hdr-glare-20261031`; private game captures are not distributed.
+Reproduce with `python tests/verify_hdr_pipeline.py --output <private-output>`, `python tests/gpu/test_world_screen_effects_gpu.py`, and `python tests/gpu/test_celestial_composition_gpu.py`. Backend selection for the last two uses `NORTHLIGHT_TEST_D3D9`. The acceptance runner guards against a running WoW process. Local evidence is retained under `.local/hdr-glare-20261031`; private game captures are not distributed.
 
 Whole-client day/night/interior tuning, the full-frame HDR overhead target and physical two-monitor migration still require in-game verification. The complete installer retains the previously integrated actor AO, persistent material maps, herb/prop emission and all earlier feature work.

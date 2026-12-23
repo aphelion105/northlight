@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -65,6 +66,7 @@
 #include "terrain_shadow_spirv.h"
 #include "actor_shadow_state.h"
 #include "actor_selection.h"
+#include "lamp_actor_casters.h"
 #include "equipment_fog.h"
 #include "tideglass_actor_mirror_matrix.h"
 #include "spell_fog_admission.h"
@@ -154,6 +156,7 @@
 #include "shared_quality.h"
 #include "../settings/settings_service.h"
 #include "layer_settings_fields.h"
+#include "water_frame_settings.h"
 #include "layer_zone.h"
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
@@ -302,15 +305,15 @@ struct Instance {
     bool swapchainColorSpace=false;
 };
 
-bool waterSnapshotEnabled=false;
+bool waterSnapshotEnabled=false;   // the device can capture water; waterJournalWanted says whether it does
 bool actorSunStartup=false;
-bool actorMirrorStartup=false;
-bool waterSnapshotForced=false;
+bool actorMirrorStartup=false;     // the device can mirror actors; AoSettings::tideglassActorMirror says whether it does
+bool waterSnapshotForced=false,actorMirrorForced=false;
 int spellFogCurveMode();
 bool spellFogEarlyWanted();
 uint64_t spellFogOpenFrame(bool beginning,bool secondary=false);
 bool stockAppearanceEnabled();
-std::atomic<bool> waterSurfaceWanted{false},magmaBracketWanted{false};
+std::atomic<bool> waterSurfaceWanted{false},waterJournalWanted{false},magmaBracketWanted{false};
 std::atomic<bool> equipmentFogTraceWanted{false};
 
 #define NL_DEVICE_FUNCS(X) \
@@ -796,6 +799,7 @@ void restoreEffectBind(Device* dev,VkCommandBuffer cb,VkPipeline fallback);
 
 void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
+void logFrameStats(const Device* dev);
 namespace receivermarks{bool canWriteMarks(const VkGraphicsPipelineCreateInfo&);void drawWithStencil(Device*,VkPipeline);bool checkClientWriter(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&);void pipeline(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&,nlvk::DrawClass);void forget(Device*,VkPipeline);void gone(Device*);void endFrame(unsigned long long);}   // receiver_marks.inl
 void terrainAutoFree(Device* dev);
 void terrainShadowFree(Device* dev);
@@ -1077,7 +1081,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);drainDynamicDepth(dev);auroraFreeDevice(dev);skyTexturesFree(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);lightprobe::gone(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);drainDynamicDepth(dev);if(dev->frameState.serial)logFrameStats(dev);auroraFreeDevice(dev);skyTexturesFree(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);lightprobe::gone(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -1333,7 +1337,7 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
                     logf("SPELLFOG additive candidate pipeline=%llx medium=unpublished",hid(out[i]));
             }
         }
-        if(logged.fetch_add(1)<4000)
+        if(NorthlightDiagnostics::enabled()&&logged.fetch_add(1)<4000)
             logf("PIPELINE %llx layout=%llx rp=%llx/%u depth=%d/%d/op%d stencil=%d blend0=%d(%d,%d,%d/%d,%d,%d w%x) attachments=%u flags=%x dyn=%s dyndepth=%x [%s]",
                  hid(out[i]),hid(c.layout),hid(c.renderPass),c.subpass,
                  ds?int(ds->depthTestEnable):-1,ds?int(ds->depthWriteEnable):-1,ds?int(ds->depthCompareOp):-1,ds?int(ds->stencilTestEnable):-1,
@@ -1439,6 +1443,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device,const VkPipe
         std::unique_lock<std::shared_mutex> guard(registry.objects);
         registry.layouts.insert_or_assign(*out,++registry.nextIdentity);
     }
+    if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->setLayoutCount;++i)s+=fmt(" set%u=%llx",i,hid(info->pSetLayouts[i]));
     for(uint32_t i=0;i<info->pushConstantRangeCount;++i)
@@ -1467,6 +1472,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device,VkPipelineLayou
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,const VkDescriptorSetLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkDescriptorSetLayout* out){
     const VkResult r=deviceOf(device)->CreateDescriptorSetLayout(device,info,alloc,out);
+    if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->bindingCount;++i)
         s+=fmt(" b%u(type=%d n=%u stages=%x)",info->pBindings[i].binding,int(info->pBindings[i].descriptorType),info->pBindings[i].descriptorCount,info->pBindings[i].stageFlags);
@@ -1507,7 +1513,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPa
         }
         dev->passShapes[*out]=std::move(shape);
     }
-    logf("RENDER_PASS %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
+    if(NorthlightDiagnostics::enabled())logf("RENDER_PASS %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
     return r;
 }
 
@@ -1543,7 +1549,7 @@ VkResult renderPass2(PFN_vkCreateRenderPass2 next,VkDevice device,const VkRender
         std::lock_guard<std::mutex> g(objectLock);
         dev->renderPasses[*out]=s;
     }
-    logf("RENDER_PASS2 %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
+    if(NorthlightDiagnostics::enabled())logf("RENDER_PASS2 %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice d,const VkRenderPassCreateInfo2* i,const VkAllocationCallbacks* a,VkRenderPass* o){return renderPass2(deviceOf(d)->CreateRenderPass2,d,i,a,o);}
@@ -1556,6 +1562,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebu
         std::lock_guard<std::mutex> g(objectLock);
         dev->framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height,info->layers};
     }
+    if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i)s+=fmt(" %llx",hid(info->pAttachments?info->pAttachments[i]:VK_NULL_HANDLE));
     logf("FRAMEBUFFER %llx rp=%llx %ux%u views:%s",r==VK_SUCCESS?hid(*out):0ull,hid(info->renderPass),info->width,info->height,s.c_str());
@@ -1572,7 +1579,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
-        logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
+        if(NorthlightDiagnostics::enabled())logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
              int(info->format),int(info->samples),info->mipLevels,info->usage);
     }
     return r;
@@ -1616,7 +1623,7 @@ VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device,VkDeviceMemory memory,V
         Memory& m=dev->memories[memory];
         m.mapped=*data;m.mapOffset=offset;m.size=size;
         static unsigned logged=0;
-        if(logged++<200)logf("MAP memory=%llx offset=%llu size=%lld type=%u flags=%x",hid(memory),(unsigned long long)offset,(long long)size,m.type,m.flags);
+        if(NorthlightDiagnostics::enabled()&&logged++<200)logf("MAP memory=%llx offset=%llu size=%lld type=%u flags=%x",hid(memory),(unsigned long long)offset,(long long)size,m.type,m.flags);
     }
     return r;
 }
@@ -1644,7 +1651,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device,const VkBufferCreate
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
         dev->buffers[*out]=Buffer{VK_NULL_HANDLE,0,info->size,info->usage};
-        if(info->usage&VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)logf("BUFFER %llx uniform size=%llu usage=%x",hid(*out),(unsigned long long)info->size,info->usage);
+        if((info->usage&VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)&&NorthlightDiagnostics::enabled())logf("BUFFER %llx uniform size=%llu usage=%x",hid(*out),(unsigned long long)info->size,info->usage);
     }
     return r;
 }
@@ -1840,7 +1847,7 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid
 // The rows are a ring rewritten every frame, so a fixed address does not work and scanning the 8 MiB ring
 // (device-local, host-visible: slow CPU reads) costs far too much. Instead the draw hooks remember the last
 // set 3 bound and the last few firstInstance values, and the injected pass reads 4 + 64 bytes per candidate.
-constexpr uint32_t ProjectionRow=19;
+constexpr uint32_t ProjectionRow=19,BuildingRow=17+31;
 void noteDraw(Device* dev,uint32_t firstInstance){
     if(firstInstance)dev->recentInstances[dev->recentInstanceAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
 }
@@ -1860,6 +1867,7 @@ const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset
     return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
 }
 #include "blob_shadow.inl"
+#include "culled_draws.inl"
 
 // Called once per world pass (under frameLock). Returns the projection read this frame, or the last one read;
 // false until one has been read. drawn receives the same draw's view rows c0 and c1 (nlvk::DrawCameraHold); null when not read.
@@ -1902,12 +1910,12 @@ bool updateLiveProjection(Device* dev,Projection& out,float (&viewRows)[2][4],co
         if(!l.reportedMiss){l.reportedMiss=true;logf("PROJECTION not read this frame: %s",why);}
     }
     if(l.hits)out=l.value;
-    if(found&&(std::fabs(l.value.px-l.logged.px)>1e-5f||std::fabs(l.value.py-l.logged.py)>1e-5f||
+    if(found&&(l.hits==1||NorthlightDiagnostics::enabled())&&(std::fabs(l.value.px-l.logged.px)>1e-5f||std::fabs(l.value.py-l.logged.py)>1e-5f||
                std::fabs(l.value.nearZ-l.logged.nearZ)>1e-5f||std::fabs(l.value.farZ-l.logged.farZ)>1e-2f)){
         l.logged=l.value;
         logf("PROJECTION px=%.5f py=%.5f near=%.4f far=%.1f",l.value.px,l.value.py,l.value.nearZ,l.value.farZ);
     }
-    if(l.frames%3600==0)logf("PROJECTION stats frames=%llu hits=%llu misses=%llu",l.frames,l.hits,l.misses);
+    if(l.frames%3600==0&&NorthlightDiagnostics::enabled())logf("PROJECTION stats frames=%llu hits=%llu misses=%llu",l.frames,l.hits,l.misses);
     return l.hits>0;
 }
 
@@ -1953,13 +1961,13 @@ void updateLiveFog(Device* dev,nlvk::Fog& out){
     if(found){l.has=true;++l.hits;}
     if(l.has)out=l.value;
     const auto& v=l.value;const auto& o=l.logged;
-    if(found&&(v.on!=o.on||std::fabs(v.x-o.x)>1e-6f||std::fabs(v.y-o.y)>1e-4f||std::fabs(v.power-o.power)>1e-4f||
+    if(found&&(l.hits==1||NorthlightDiagnostics::enabled())&&(v.on!=o.on||std::fabs(v.x-o.x)>1e-6f||std::fabs(v.y-o.y)>1e-4f||std::fabs(v.power-o.power)>1e-4f||
                std::fabs(v.r-o.r)>2e-3f||std::fabs(v.g-o.g)>2e-3f||std::fabs(v.b-o.b)>2e-3f)){
         l.logged=v;
         logf("FOG on=%d ramp=(%.6g %.5g %.4g) colour=(%.4f %.4f %.4f)%s",int(v.on),v.x,v.y,v.power,v.r,v.g,v.b,
              v.on&&v.x<0.f?fmt(" clear to %.1f, fogged at %.1f",(1.f-v.y)/v.x,-v.y/v.x).c_str():"");
     }
-    if(l.frames%3600==0)logf("FOG stats frames=%llu hits=%llu",l.frames,l.hits);
+    if(l.frames%3600==0&&NorthlightDiagnostics::enabled())logf("FOG stats frames=%llu hits=%llu",l.frames,l.hits);
 }
 
 // ---- frame state ---------------------------------------------------------------------------------------
@@ -1995,6 +2003,7 @@ struct OpaqueDrawCamera {
     bool valid=false;
 };
 bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,OpaqueDrawCamera* camera=nullptr);
+unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&out)[8]);
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in);
 
 void requireDryFogCamera(nlvk::FrameState& state){
@@ -2006,6 +2015,11 @@ void requireDryFogCamera(nlvk::FrameState& state){
     state.outdoorFog=layout.cameraType&&NorthlightX64World::read(base+layout.cameraType,liquid)&&liquid==0;
 }
 
+void logFrameStats(const Device* dev){
+    const auto& st=dev->frameStats;
+    logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu older=%llu held=%llu solved=%llu unmatched=%llu none=%llu buildings=%llu",
+         dev->frameState.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawAge[2],st.drawAge[3],st.drawAge[4],st.drawUnmatched,st.drawNone,st.buildings);
+}
 nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueInputs,bool worldFog,bool cloudInputs){
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
@@ -2027,9 +2041,14 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     nlvk::HazeInputs found;
     const bool attempted=opaqueInputs&&next.camera&&next.sky;
     const bool read=attempted&&readHazeCandidate(dev,pass,found,&opaqueCamera);
+    nlvk::BuildingRows buildings[8];
+    const unsigned buildingCount=next.camera?readBuildingRows(dev,pass,buildings):0;
     const int drawAge=opaqueCamera.valid
-        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection)
-        :dev->drawCamera.use(next,drawn);
+        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection,buildings,buildingCount)
+        :dev->drawCamera.use(next,drawn,nullptr,buildings,buildingCount);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(getenv("NORTHLIGHT_TEST_BUILDING"))logf("FRAMESTATE fixture buildings=%u picked=%d",buildingCount,int(dev->drawCamera.byBuilding()));
+#endif
     updateLiveFog(dev,next.fog);
     next.serial=dev->frameState.serial+1;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -2039,11 +2058,12 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     // A pass that draws no usable model (a camera angle onto sky or empty ground) reads nothing; hold the last reading
     // rather than switch off every effect gated on it.
     const auto drawProjection=next.projection;
-    if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.serial))useHazeInputs(next,*use);
-    if(drawAge>=0)next.projection=drawProjection;
+    if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.position,next.serial))useHazeInputs(next,*use);
+    if(dev->drawCamera.byRows())next.projection=drawProjection;
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
+        if(dev->drawCamera.byBuilding())++st.buildings;
         if(drawAge>=0)++st.drawAge[drawAge];
         else if(drawAge==nlvk::DrawCameraHold::NoDraw)++st.drawNone;
         else ++st.drawUnmatched;
@@ -2067,10 +2087,8 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
         }
         st.logged=true;st.last=r;
     }
-    if(next.serial%3600==0)
-        logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu unmatched=%llu none=%llu",
-             next.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawUnmatched,st.drawNone);
     dev->frameState=next;
+    if(next.serial%3600==0&&NorthlightDiagnostics::enabled())logFrameStats(dev);
     return next;
 }
 
@@ -2126,7 +2144,7 @@ std::string classCounts(const unsigned long long* calls){
 void endFrameClasses(unsigned long long frame){
     for(unsigned i=0;i<nlvk::DrawClassCount;++i)lastFrameCalls[i]=classCalls[i].exchange(0,std::memory_order_relaxed);
     receivermarks::endFrame(frame);
-    if(frame%3600==0)logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
+    if(frame%3600==0&&NorthlightDiagnostics::enabled())logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
 }
 std::string hiddenText(uint32_t mask){
     std::string s;
@@ -2190,18 +2208,19 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->skySuppressedMask=0;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
     l->aurora={};
-    l->set3=VK_NULL_HANDLE;l->modelCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
+    l->set3=VK_NULL_HANDLE;l->modelCount=l->buildingCount=l->buildingBatchCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
     const auto* inherited=l->active?info->pInheritanceInfo:nullptr;
     const bool legacy=inherited&&inherited->renderPass&&!inherited->pNext&&inherited->subpass==0;
     l->inheritedPass=legacy?inherited->renderPass:VK_NULL_HANDLE;
     l->inheritedFramebuffer=legacy?inherited->framebuffer:VK_NULL_HANDLE;
-    l->waterJournal=legacy&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
+    const bool journalWater=waterJournalWanted.load(std::memory_order_relaxed);
+    l->waterJournal=legacy&&journalWater&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
     l->waterUnsupported=false;l->firstLiquid=0;
     l->viewport={};l->waterViewport={};l->waterDraw=false;l->waterViewportChanged=false;
     l->waterPrimaryGuard=(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;
     l->earlySpellStamp=legacy&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed))?spellFogOpenFrame(true,true):0;
-    l->liquidOrder=legacy&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))?nlvk::LiquidOrder::Empty:nlvk::LiquidOrder::Unclassified;
+    l->liquidOrder=legacy&&((waterSnapshotEnabled&&journalWater)||capturing.load(std::memory_order_relaxed))?nlvk::LiquidOrder::Empty:nlvk::LiquidOrder::Unclassified;
 }
 
 // Colour, fog and projection must describe the same opaque model in this world pass.
@@ -2271,6 +2290,53 @@ bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found,
         }
     }
     return hasFog;
+}
+// The world x view rows of recent building draws in this pass.
+unsigned readBuildingRows(Device* dev,const OpenPass& pass,nlvk::BuildingRows (&out)[8]){
+    unsigned count=0;
+    std::scoped_lock guard(replayLock,objectLock);
+    const auto add=[&](VkDescriptorSet handle,uint32_t instance){
+        const auto set=dev->sets.find(handle);
+        if(count==std::size(out)||!instance||set==dev->sets.end())return;
+        const SetBinding *records=nullptr,*rows=nullptr;
+        for(const auto& b:set->second)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER){
+            if(b.binding==0)records=&b;
+            if(b.binding==1)rows=&b;
+        }
+        if(!records||!rows)return;
+        uint32_t blocks[2];   // bone palette, registers
+        const auto* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+148,sizeof blocks);
+        if(!record)return;
+        std::memcpy(blocks,record,sizeof blocks);
+        if(blocks[0]||!blocks[1])return;   // with a palette, c31 and up are bones
+        const auto* matrix=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(blocks[1])+BuildingRow)*16,sizeof out[0]);
+        if(matrix)std::memcpy(&out[count++],matrix,sizeof out[0]);
+    };
+    constexpr uint32_t BatchDraws=2;
+    std::vector<CulledDraws> culled;
+    std::vector<VkDescriptorSet> culledSets;
+    for(VkCommandBuffer cb:pass.secondaries){
+        const auto it=dev->replayLists.find(cb);
+        if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
+        const auto& list=*it->second;
+        for(unsigned n=0;n<std::min(list.buildingCount,4u);++n)add(list.buildings[n].set,list.buildings[n].instance);
+        for(unsigned n=0;n<list.buildingBatchCount;++n){
+            const auto& [set,call]=list.buildingBatches[n];
+            if(culledOnGpu(dev,call)){culled.push_back({&call,BatchDraws});culledSets.push_back(set);continue;}
+            for(uint32_t i=0;i<std::min(call.max,BatchDraws);++i){
+                VkDrawIndexedIndirectCommand draw;
+                const auto* bytes=bufferBytes(dev,call.args,call.argsOffset+VkDeviceSize(i)*call.stride,sizeof draw);
+                if(!bytes)break;
+                std::memcpy(&draw,bytes,sizeof draw);
+                if(draw.indexCount&&draw.instanceCount)add(set,draw.firstInstance);
+            }
+        }
+    }
+    for(size_t i=0;i<culled.size()&&count<std::size(out);++i){
+        if(!culled[i].searched)readCulledDraws(dev,culled,i);
+        for(const auto& draw:culled[i].draws)add(culledSets[i],draw.firstInstance);
+    }
+    return count;
 }
 void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in){
     state.hazeInputs=true;state.projectionLive=true;state.projection=in.projection;state.fog=in.fog;
@@ -2727,8 +2793,7 @@ void destroyGraphicsPipeline(Device* dev,VkPipeline pipeline,const VkAllocationC
         spellConsumerForgetPipeline(dev,pipeline);
         if(dev->actorSun.enabled){
             const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
-                dev->DestroyPipeline(device,variant.pipeline,nullptr);
-                if(variant.indirect)dev->DestroyPipeline(device,variant.indirect,nullptr);
+                nlvk::actor_shadow::destroyPipelines(variant,[&](VkPipeline derived){dev->DestroyPipeline(device,derived,nullptr);});
             };
             forgetActorShadow(dev->actorSun.variants,pipeline,destroy);
             forgetActorShadow(dev->actorSun.mirrorVariants,pipeline,destroy);
@@ -2901,6 +2966,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 }
 
 #include "actor_shadow_draw.inl"
+#include "lamp_actor_shadow.inl"
 #include "actor_probe_roots.inl"
 #include "equipment_fog.inl"
 #include "equipment_lights.inl"
@@ -2954,8 +3020,15 @@ void readAoSettings(nlvk::AoSettings& s){
         if(nlvk::parseDrawClasses(h,mask))s.hideClasses=mask;
         else logf("DRAWCLASS NORTHLIGHT_VKLAYER_HIDE=%s has an unknown class",h);
     }
+}
+// Recordings read these flags without aoLock. Call it after every change to aoSettings.
+void refreshCaptureDemand(const nlvk::AoSettings& s){
+    const auto demand=nlvk::captureDemand(s,spellFogEarlyWanted());
+    waterSurfaceWanted.store(demand.waterScene,std::memory_order_relaxed);
+    waterJournalWanted.store(demand.waterJournal||waterSnapshotForced,std::memory_order_relaxed);
+    magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup||s.gi.dynamicProbes,std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes,std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -3023,13 +3096,7 @@ void readAoFile(Device* dev){
     }
     if(!changed)return;
     rebuildAoSettings();
-    const auto& s=aoSettings;
-    waterSurfaceWanted.store(s.tideglassSurface||s.wantsMagmaReceiver(),std::memory_order_relaxed);
-    magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
-    hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup||s.gi.dynamicProbes,std::memory_order_relaxed);
-    equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
-    equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
+    refreshCaptureDemand(aoSettings);
     logAoSettings();
 }
 
@@ -3970,11 +4037,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // D3D9 has no outdoor, underwater or sky condition on GI: only the input guards of the lighting frame.
     const bool probeGiEnabled=s.gi.on&&s.gi.strength&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
-    const bool cloudFallback=s.fogClouds&&s.fogCloudDensity;
+    const bool cloudsWanted=s.fogClouds&&s.fogCloudDensity;
     const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
     const bool celestial=s.celestialEffects&&outdoorSky&&submerged.depth<=0.f;
-    const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
-    const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
+    const bool regionalWanted=s.regionalFog&&!atmosphere.valid;
+    const auto local=(regionalWanted||cloudsWanted)&&outdoorFog?fogTerrain(dev,state):nullptr;
+    const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
     // Equipment lights (step 10) and sky lightning flashes (sky slice step 8): read outside hostLock before selection.
     nlvk::EquipmentBanks equipmentBanks;
@@ -4046,7 +4114,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }
     const bool skyLayersWanted=skyLayersRecorded&&(s.foreverCelestial||s.celestialEffects);
-    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudsWanted&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!(namesRecorded&&(bloom||appearanceWanted))){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
@@ -4102,7 +4170,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             if(!nameMask&&!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
         }
     }
-    if(s.masks&&state.serial%3600==1)
+    if(s.masks&&(state.serial==1||(state.serial%3600==1&&NorthlightDiagnostics::enabled())))
         logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u name=%u noVariant=%u variants=%u skipped=%u",
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
     WorldLightingFrame lighting;
@@ -4189,7 +4257,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(localLighting){
             if((lighting.local=drawLocalLighting(dev,cb,*f,state,s,skyFrame,localLamps,lighting))){
                 record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
-                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,state,s,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
+                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,pass,state,s,skyFrame,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
                 if(!localView&&getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
 #endif
@@ -4247,6 +4315,13 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         shafts.cloud={moonClouds.transmission(state.position,0),moonClouds.transmission(state.position,1)};
         shafts.underwater=(!underwater&&submerged.depth<=0.f)?1.f:0.f;
     }
+    // Every fog pass blends over the scene, so the clouds must already be in it.
+    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
+        if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
+            s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
+        record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
+    }
+    shotStage(3);
     if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,receivers,*effect,sunShadows,
                                                          climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
                                                          localFog?&lampField:nullptr,fog,&skyFrame,
@@ -4258,7 +4333,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    shotStage(3);
+    shotStage(4);
     if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,receivers,*effect,skyFrame,belowSurface?0.f:1.f,
                                                                 !s.fogParity||(s.worldFog&&!atmosphere.valid))){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
@@ -4284,12 +4359,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
-    shotStage(4);
-    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
-        if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
-            s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
-        record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
-    }
     shotStage(5);
     if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,state,s,submerged,*effect);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
@@ -4437,7 +4506,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->set3=VK_NULL_HANDLE;l->modelCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }
@@ -4497,7 +4566,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     {std::lock_guard<std::mutex> g(aoLock);settings=aoSettings;}
     const bool liveEffects=markerMode==3&&settings.live&&!settings.debug;
     const bool fogInputs=settings.haze||settings.worldFog||settings.regionalFog||(settings.fogClouds&&settings.fogCloudDensity)||
-                         settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||actorMirrorStartup;
+                         settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||settings.tideglassActorMirror||actorMirrorForced;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
     const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
@@ -5021,7 +5090,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBi
     if(first<=3&&3<first+count){
         dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
         if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)
-            if(auto* l=replayOf(cb))l->set3=list[3-first];
+            if(auto* l=replayListOf(cb))l->set3=list[3-first];
     }
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("SETS first=%u count=%u dynamic=%u",first,count,dynamicCount);
@@ -5172,6 +5241,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         noteFogDraw(dev,finst);
         if(keep&&n&&inst)if(auto* l=replayOf(cb);l&&l->set3)l->models[l->modelCount++%4]={l->set3,finst};
     }
+    if(keep&&n&&inst&&finst&&boundCb==cb&&boundClass==nlvk::DrawClass::Wmo)
+        if(auto* l=replayOf(cb);l&&l->set3)l->buildings[l->buildingCount++%4]={l->set3,finst};
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
     BlobDraw blob;
@@ -5188,6 +5259,11 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
         }
     }
+}
+// The first batches are enough: a placed building in any of them gives the camera away.
+void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndirect& call){
+    if(!call.max||cls!=nlvk::DrawClass::Wmo||boundCb!=cb)return;
+    if(auto* l=replayOf(cb);l&&l->set3&&l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
@@ -5207,6 +5283,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
         auto* dev=deviceOf(cb);
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexedIndirect(cb,b,o,n,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);};
+        noteBuildingBatch(cb,cls,{b,VK_NULL_HANDLE,o,0,n,s,true});
         replayDraw(cb,cls,draw);
         if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
     }
@@ -5217,6 +5294,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);};
+        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         auto* dev=deviceOf(cb);
         const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb,boundEffectPipeline):VK_NULL_HANDLE;
         drawWithSpellFog(dev,cb,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s},draw);});
@@ -5229,6 +5307,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
     if(keep){
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);};
+        noteBuildingBatch(cb,cls,{b,cbuf,o,co,max,s,true});
         auto* dev=deviceOf(cb);
         const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb,boundEffectPipeline):VK_NULL_HANDLE;
         drawWithSpellFog(dev,cb,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s,VK_NULL_HANDLE,true},draw);});
@@ -5342,6 +5421,7 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
     if(n)if(ReplayList* replay=replayListOf(cb)){
         if(replay->active)replay->primaryStateLost=true;
         else replay->primaryState.clear();
+        replay->set3=VK_NULL_HANDLE;
     }
     if(n&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed)))
         if(ReplayList* replay=replayOf(cb)){
@@ -5625,7 +5705,7 @@ VkResult bindBufferMemory2(PFN_vkBindBufferMemory2 next,VkDevice device,uint32_t
         for(uint32_t i=0;i<n;++i){auto& b=dev->buffers[infos[i].buffer];b.memory=infos[i].memory;b.memoryOffset=infos[i].memoryOffset;}
     }
     static std::atomic<unsigned> logged{0};
-    if(logged.fetch_add(1)<20)logf("BIND_BUFFER_MEMORY2 count=%u r=%d",n,int(r));
+    if(NorthlightDiagnostics::enabled()&&logged.fetch_add(1)<20)logf("BIND_BUFFER_MEMORY2 count=%u r=%d",n,int(r));
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice d,uint32_t n,const VkBindBufferMemoryInfo* i){return bindBufferMemory2(deviceOf(d)->BindBufferMemory2,d,n,i);}
@@ -5637,7 +5717,7 @@ VkResult mapMemory2(PFN_vkMapMemory2 next,VkDevice device,const VkMemoryMapInfo*
         std::lock_guard<std::mutex> g(objectLock);
         Memory& m=dev->memories[info->memory];
         m.mapped=*data;m.mapOffset=info->offset;m.size=info->size;
-        logf("MAP2 memory=%llx offset=%llu size=%lld flags=%x",hid(info->memory),(unsigned long long)info->offset,(long long)info->size,m.flags);
+        if(NorthlightDiagnostics::enabled())logf("MAP2 memory=%llx offset=%llu size=%lld flags=%x",hid(info->memory),(unsigned long long)info->offset,(long long)info->size,m.flags);
     }
     return r;
 }
@@ -5835,11 +5915,13 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
     if(NorthlightBenchmark::enabled()&&info->swapchainCount)NorthlightBenchmark::trace().present(dev);
     static thread_local unsigned long long lastWrites=0;
     const unsigned long long frame=presents.fetch_add(1)+1;
-    const auto pacing=framePacing.present(nlvk::FramePacing::nowNs(),frame,gpuBudgetLastMs.load(std::memory_order_relaxed));
-    if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
-    if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
+    if(NorthlightDiagnostics::enabled()){
+        const auto pacing=framePacing.present(nlvk::FramePacing::nowNs(),frame,gpuBudgetLastMs.load(std::memory_order_relaxed));
+        if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
+        if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
+    }else framePacing.pause();
     const uint64_t prepStart=nlvk::FramePacing::nowNs();
-    if(frame==1||frame%3600==0){
+    if(frame==1||(frame%3600==0&&NorthlightDiagnostics::enabled())){
         const auto writes=descriptorWrites.load();
         logf("PRESENT %llu queue=%llx swapchains=%u descriptorWritesSinceLast=%llu",frame,hid(queue),info->swapchainCount,writes-lastWrites);
         lastWrites=writes;
@@ -5967,22 +6049,19 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         }
         layerTerrainWeatherFixture(startupWeather);
         logAoSettings();
-        hiddenClasses.store(aoSettings.hideClasses);
         actorSunStartup=replayEnabled&&aoSettings.actorShadows;
-        actorMirrorStartup=replayEnabled&&aoSettings.tideglassActorMirror;
+        const auto capability=nlvk::captureCapability(aoSettings,layerSettings.evidence,spellFogEarlyWanted());
+        actorMirrorStartup=replayEnabled&&capability.actorMirror;
         std::call_once(stockSurfaceStartupOnce,[startupWeather]{
             wmoCavityStartup.store(replayEnabled&&aoSettings.wmoCavity,std::memory_order_relaxed);
             configureTerrainWeatherStartup(startupWeather);
         });
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        actorMirrorStartup=actorMirrorStartup||(replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR"));
+        actorMirrorForced=replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR");
+        actorMirrorStartup=actorMirrorStartup||actorMirrorForced;
 #endif
-        actorReplayWanted.store(wantsActorMask(aoSettings)||actorSunStartup||actorMirrorStartup||aoSettings.gi.dynamicProbes,std::memory_order_relaxed);
-        equipmentFogWanted.store(aoSettings.wantsEquipmentBanks(),std::memory_order_relaxed);
-        equipmentFogTraceWanted.store(aoSettings.equipmentFog&&aoSettings.equipmentFogTrace,std::memory_order_relaxed);
-        waterSurfaceWanted.store(aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver(),std::memory_order_relaxed);
-        magmaBracketWanted.store(aoSettings.tideglassMagmaBracket,std::memory_order_relaxed);
-        waterSnapshotEnabled=replayEnabled&&(waterSnapshotForced||aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver()||spellFogEarlyWanted());
+        waterSnapshotEnabled=replayEnabled&&(waterSnapshotForced||capability.water);
+        refreshCaptureDemand(aoSettings);
         wchar_t exe[MAX_PATH*2]={};
         GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
         logf("LAYER VK_LAYER_NORTHLIGHT loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,ver,captureAt,markerMode);

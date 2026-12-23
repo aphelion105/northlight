@@ -133,13 +133,13 @@ void pipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo
         ++stats.pipelines;stats.twins+=twin;++stats.byClass[wmo?0:1][twin?0:1];
         if(!twin)++stats.reasons[why.substr(9)];
     }
-    logf("RECEIVERMARK pipeline=%llx class=%s renderpass=%llx depthFormat=%d hasStencil=%d stencilLoad=%d stencilStore=%d decision=%s",
+    if(NorthlightDiagnostics::enabled())logf("RECEIVERMARK pipeline=%llx class=%s renderpass=%llx depthFormat=%d hasStencil=%d stencilLoad=%d stencilStore=%d decision=%s",
          hid(original),wmo?"wmo":"model",hid(c.renderPass),int(format),int(hasStencil(format)),load,store,why.c_str());
 }
 // At each present (endFrameClasses): every 600 presents, the summary line.
 void endFrame(unsigned long long frame){
     const unsigned marks=stats.marksNow.exchange(0,std::memory_order_relaxed);
-    if(frame%600||!evidence())return;
+    if(frame%600||!evidence()||!NorthlightDiagnostics::enabled())return;
     std::string reasons;
     std::lock_guard<std::mutex> g(stats.lock);
     for(const auto& e:stats.reasons)reasons+=fmt("%s%s=%u",reasons.empty()?"":",",e.first.c_str(),e.second);

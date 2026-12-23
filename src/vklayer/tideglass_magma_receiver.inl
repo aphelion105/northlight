@@ -79,9 +79,8 @@ void tideglassMagmaFogRows(const nlvk::FrameState& state,float (*rows)[4]){
     rows[15][0]=fogStart;rows[15][1]=fogEnd;
 }
 
-void drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+void drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const Config& config,
                             const VkViewport& viewport,const HostTarget& receiver,const HostTarget& halo){
-    const auto& config=tideglassSurfaceConfig();
     if(!config.enable||!config.lava||!state.hazeInputs)return;
     const auto* patterns=magmaPatterns(dev,cb,frame);
     if(!patterns)return;
@@ -119,10 +118,9 @@ void drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     record(cb,"NORTHLIGHT_TIDEGLASS_MAGMA_SHADE");
 }
 
-void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const Config& config,
                            const VkViewport& viewport,const HostTarget& receiver,const HostTarget& halo,
                            const HostTarget& water,const HostTarget& effect){
-    const auto& config=tideglassSurfaceConfig();
     if(!config.enable||!config.lava||!state.hazeInputs||&halo!=&frame.magmaGlowHalo||!frame.magmaGlowMips)return;
     const auto* neutral=tideglassMagmaNeutral(dev,cb,frame);
     const auto* scene=neutral?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
@@ -192,8 +190,8 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
 #else
     constexpr bool projectedOnly=false,nativeColour=false;
 #endif
-    if(halo&&settings.tideglassMagmaShade&&!projectedOnly&&!nativeColour)drawTideglassMagmaShade(dev,cb,frame,state,viewport,*target,*halo);
-    if(halo&&settings.tideglassMagmaGlow&&!projectedOnly&&!nativeColour)drawTideglassMagmaGlow(dev,cb,frame,state,viewport,*target,*halo,water,effect);
+    if(halo&&settings.water&&settings.tideglassMagmaShade&&!projectedOnly&&!nativeColour)drawTideglassMagmaShade(dev,cb,frame,state,settings.water->config,viewport,*target,*halo);
+    if(halo&&settings.water&&settings.tideglassMagmaGlow&&!projectedOnly&&!nativeColour)drawTideglassMagmaGlow(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,water,effect);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(viewMode){
         const HostTarget *colourBefore=nullptr,*colourAfter=nullptr,*colourFinal=nullptr;

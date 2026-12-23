@@ -96,7 +96,7 @@ Set both `NORTHLIGHT_PROFILE_UPDATES=1` and `NORTHLIGHT_PROFILE_GI_CHANNELS=1` b
 
 `writtenBytes` counts the marked area of each managed texture in bytes. `fineChangedTexelBytes` and `coarseChangedTexelBytes` count whole texels whose packed contents differ from the previous observed publication. The analyzer reports null for a first observation or failed read. A comparable zero means every texel in that cascade matched. An equal replacement visibility tile can therefore have zero changed bytes even when its source allocation changed. The profile reads managed resources after upload and holds a copy of their logical rows. Disable `NORTHLIGHT_PROFILE_GI_CHANNELS` for device-thread and first-use timings. Driver transfer volume is a separate measurement.
 
-Run `python tests/test_gi_residency_gpu.py --arch x64` or `--arch x86` for the device sampling comparison. `--backend-root` selects the directory with the matching dxvk and dxvk2 binaries. Each run also checks the native D3D9 runtime.
+Run `python tests/gpu/test_gi_residency_gpu.py --arch x64` or `--arch x86` for the device sampling comparison. `--backend-root` selects the directory with the matching dxvk and dxvk2 binaries. Each run also checks the native D3D9 runtime.
 
 Remove the profiling environment variables when returning to ordinary play. Use separate processes for foreground performance comparisons and diagnostic captures.
 

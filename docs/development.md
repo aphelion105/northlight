@@ -63,6 +63,7 @@ or select 250 to 10,000 yards in steps of 250. Save to keep the distance in
 | `shaders/` | `*.hlsl` and their `*-shader-build.json` manifests; `shaders/compiled/` holds the compiled `<Entry>.bin` and `.bin.asm` |
 | `scripts/` | `build_renderer.py`, `build_environment.py`, `generate_*.py`, `run_tests.py`, `check_layout.py`, `pe_normalized_hash.py`; `scripts/shaders/` holds the shader compilers (`compile_*_shaders.py`, `compile_shaders.cpp`, `disassemble_*.cpp`) |
 | `renderer/` | `windows-package/`, `mac-package/`, `linux-package/`, the player installer `northlight_install.py`, the pipeline and packaging tools (`world_*_builder.py`, `extract_*.py`, `migrate_mac_proxy.py`, `build_packages.py`, `package-pins.json`, ...) and the built `frd9.dll` |
+| `tests/gpu/` | Python entry points for `python scripts/run_tests.py --suite gpu` |
 | `tests/` | test runners (`test_*.py`), native tests (`test_*.cpp/.h`), release validators (`validate_*.py`, `verify_*.py`) |
 | `tests/support/`, `tests/fixtures/` | d3d9.h/windows.h shims for native builds; the archived baselines (old sources of this project, digests) that tests compare against. Real client data (shaders, doodad placements) is read from your client by `tests/client_fixtures.py`, never stored |
 | `northlight_paths.py` | the only place that knows where the client, toolchain and outputs are |
@@ -910,6 +911,7 @@ when the DLL is disabled, missing or incompatible. The verified vendored export 
 ```sh
 python3 scripts/affected_tests.py --run          # only the tests your change affects
 python3 scripts/run_tests.py test_replay_*       # by name pattern
+python3 scripts/run_tests.py --agent             # compact output for AI agents (non-passing tests and summary)
 python3 scripts/run_tests.py                     # full test inventory; inspect skips and requirements
 ```
 

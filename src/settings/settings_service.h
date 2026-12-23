@@ -34,6 +34,7 @@ class Service {
     const std::function<bool(Field&)> availableOnBackend;
     const bool embeddedRenderer;
     const bool waterPuddles;
+    const bool extendedWaterControls;
     std::string legacy;HdrStatus hdr;
     mutable std::mutex mutex;std::condition_variable wake;bool stopping=false,busy=false,snapshotJob=false;
     std::optional<Commit> commitJob;std::optional<PresetSave> presetSaveJob;std::optional<PresetDelete> presetDeleteJob;
@@ -52,7 +53,7 @@ class Service {
     }
     std::vector<Field> fieldsOf(const Documents& docs,const Documents& base,const Config& runtime,const std::string& profile,
                                 const NorthlightAppearancePresets::Catalog& presets)const{
-        auto fields=schema(docs,base,runtime,legacy,backends(),profile,store.hasWaterSettings(),embeddedRenderer,directory,waterPuddles,&presets);
+        auto fields=schema(docs,base,runtime,legacy,backends(),profile,store.hasWaterSettings(),embeddedRenderer,directory,waterPuddles,&presets,extendedWaterControls);
         if(availableOnBackend){
             for(auto& field:fields)field.available=field.available&&availableOnBackend(field);
             fields.erase(std::remove_if(fields.begin(),fields.end(),[](const Field& field){return field.hidden;}),fields.end());
@@ -215,8 +216,8 @@ class Service {
 public:
     // No file access that can fail for good: the creation-time snapshot is read unlocked (the renderer's own loaders do the same).
     explicit Service(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,
-                     std::function<bool(Field&)> backendAvailability={},WaterSettings waterMode=WaterSettings::External,bool embedded=false)
-        :directory(root),store(root,2000,water.has_value()||waterMode==WaterSettings::Embedded?waterMode:WaterSettings::Disabled),waterAtStartup(water),availableOnBackend(std::move(backendAvailability)),embeddedRenderer(embedded),waterPuddles(waterMode==WaterSettings::Embedded){
+                     std::function<bool(Field&)> backendAvailability={},WaterSettings waterMode=WaterSettings::External,bool embedded=false,bool extendedWater=false)
+        :directory(root),store(root,2000,water.has_value()||waterMode==WaterSettings::Embedded?waterMode:WaterSettings::Disabled),waterAtStartup(water),availableOnBackend(std::move(backendAvailability)),embeddedRenderer(embedded),waterPuddles(waterMode==WaterSettings::Embedded),extendedWaterControls(extendedWater){
         attach();introductionDone.store(Introduction::seen(directory));
         worker=std::thread([this]{work();});
     }

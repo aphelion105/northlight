@@ -4,6 +4,18 @@ import re
 
 GLASS = re.compile(r'(?:lamp|lantern).*glass|glass.*(?:lamp|lantern)', re.I)
 GLASS_EMITTER = 16
+# No dimmer than stormwindstreetlamp01.m2 in outdoor-light-profiles.json. Stormwind uses both kinds of lamp post.
+LAMP_INTENSITY = 2.5
+LAMP_RANGE = 12.
+MAX_GROUPS = 1024
+MAX_GROUP_LAMPS = 4096
+
+
+def fixture_identity(group, lamp):
+    """Pack group and lamp into the 23-bit fixture tag, which must stay below the M2 tags at 0x800000."""
+    if not 0 <= group < MAX_GROUPS or not 0 <= lamp < MAX_GROUP_LAMPS:
+        raise ValueError('Lamp source limit')
+    return 0x90000000 + ((group & 127) << 16) + (group >> 7)*MAX_GROUP_LAMPS + lamp
 
 
 def candidates(root):
@@ -22,13 +34,12 @@ def analyze(root, group, read_texture, group_index=0, material_names=None):
     is required. Unsupported or ambiguous geometry produces no source and no tag.
     """
     from world_scene_builder import array, chunks, decode_blp, srgb_to_linear, wmo_group
-    from world_emitter_coverage import calibrated_intensity, triangle_area
     from point_transmission_builder import uv_texels
     material_names = candidates(root) if material_names is None else material_names
     if not material_names:
         return [], {}
-    if not 0 <= group_index < 128:
-        return [], {} # FGS2's bounded fixture tag cannot encode this group.
+    if not 0 <= group_index < MAX_GROUPS:
+        return [], {}
     sub = {}
     for tag,payload in chunks(wmo_group(group)[0]['MOGP'], 68):sub.setdefault(tag,payload)
     vertices = array(sub['MOVT'], 0, len(sub['MOVT']) // 12, '<3f')
@@ -68,15 +79,15 @@ def analyze(root, group, read_texture, group_index=0, material_names=None):
             if len(ids) != 4 or len(tris) != 2:
                 continue
             center = tuple(sum(vertices[i][k] for i in ids)/4 for k in range(3))
-            normals, area = [], 0.
+            normals = []
             for _, tri in tris:
                 p, q, r = (vertices[i] for i in tri); u = [q[k]-p[k] for k in range(3)]; v = [r[k]-p[k] for k in range(3)]
                 n = (u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]); length = math.sqrt(sum(x*x for x in n))
                 if length <= 1e-8:break
-                normals.append(tuple(x/length for x in n));area += triangle_area(p,q,r)
+                normals.append(tuple(x/length for x in n))
             if len(normals)!=2 or sum(normals[0][k]*normals[1][k] for k in range(3)) < .95:
                 continue
-            faces.append((center, normals[0], ids, tris, area))
+            faces.append((center, normals[0], ids, tris))
         groups = []
         for face in sorted(faces):
             cluster = next((g for g in groups if all(math.dist(face[0], other[0]) < 1.3 for other in g)), None)
@@ -103,18 +114,15 @@ def analyze(root, group, read_texture, group_index=0, material_names=None):
             if not used:
                 continue
             rgb = tuple(sum(srgb_to_linear(rgba[i*4+k]/255.)*(rgba[i*4+3]/255.) for i in used)/len(used) for k in range(3))
-            peak = max(rgb);area = sum(face[4] for face in cluster)
-            if peak < .02 or not math.isfinite(area) or area <= 0:
+            peak = max(rgb)
+            if peak < .02:
                 continue
-            power = calibrated_intensity(peak*area*.35)
-            start = bound*1.05;end = min(24.,max(2.,10.*math.sqrt(power),start+.25))
-            fixtures.append((position, tuple(c/peak*power for c in rgb), start, end, cluster))
+            fixtures.append((position, tuple(c/peak*LAMP_INTENSITY for c in rgb), bound*1.05, LAMP_RANGE, cluster))
         for fixture in fixtures:
             if any(other is not fixture and math.dist(fixture[0],other[0]) <= fixture[2]+other[2] for other in fixtures):
                 continue
             position,color,start,end,cluster = fixture
-            if len(lights) >= 65536:raise ValueError('Lamp source limit')
-            identity=0x90000000+(group_index<<16)+len(lights)
+            identity=fixture_identity(group_index,len(lights))
             lights.append((position,color,start,end,identity,3,2|GLASS_EMITTER))
             for face in cluster:
                 for offset,_ in face[3]:accepted[offset]=identity

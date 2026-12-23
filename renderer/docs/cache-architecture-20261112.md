@@ -155,7 +155,7 @@ Run native Windows builds/tests outside the restricted sandbox as required by
 
 ```powershell
 python tests/test_probe_cache_recycling.py
-python tests/test_point_shadow_stutter_gpu.py --backend C:/Windows/SysWOW64/d3d9.dll --backend D:/Games/335_engb_mod/renderer-backends/dxvk/dxvk_d3d9.dll --output out/cache-audit-new
+python tests/gpu/test_point_shadow_stutter_gpu.py --backend C:/Windows/SysWOW64/d3d9.dll --backend D:/Games/335_engb_mod/renderer-backends/dxvk/dxvk_d3d9.dll --output out/cache-audit-new
 python scripts/build_renderer.py
 ```
 

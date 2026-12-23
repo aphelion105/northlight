@@ -31,6 +31,7 @@ from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
 from vklayer_fog_gpu import check_fog_gpu, compile_spell_fog_consumer, check_spell_fog_gpu, check_spell_fog_rows, check_spell_fog_composite, check_spell_fog_flame  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
+from vklayer_lamp_shadow_gpu import check_lamp_shadows  # noqa: E402
 
 W, H = 320, 180
 BOX = (W * 3 // 8, H * 3 // 8, W * 3 // 8 + W // 4, H * 3 // 8 + H // 3)   # x0, y0, x1, y1 (exclusive)
@@ -314,6 +315,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     quality_keys.setdefault('SkyClouds', 0)
     quality_keys.setdefault('CelestialEffects', 0)
     quality_keys.setdefault('AuroraStrength', 0)
+    quality_keys.setdefault('Diagnostics', 1)   # many cases read trace lines from the log
     quality_keys.update(quality or {})
     if write_quality:
         write_quality_ini(root, quality_keys)
@@ -434,14 +436,14 @@ def check_menu_weather_restore(test_env={}):
 
 
 def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1), untextured_cutoff=0, cache_root=None,
-                         tile='32_32', category=2, scene_hash='0' * 64):
-    # The fixture camera is at (0, 0, 0) in Kalimdor.
+                         tile='32_32', category=2, scene_hash='0' * 64, translation=(0, 0, 0)):
+    # The fixture camera is at (0, 0, 0) in Kalimdor. The vertices are world positions, also with a translation.
     cache = cache_root if cache_root is not None else out / 'world-cache'
     for subdir in ('Kalimdor', 'models', 'lights'):
         (cache / subdir).mkdir(parents=True, exist_ok=True)
     scene = struct.pack('<4s4I', b'FGS2', 2, len(vertices), len(triangles), 1)
     uv = [(0, 0), (.999, 0), (.999, .999), (0, .999)]
-    scene += b''.join(struct.pack('<8f', *point, *normal, *uv[i % 4]) for i, point in enumerate(vertices))
+    scene += b''.join(struct.pack('<8f', *(v - t for v, t in zip(point, translation)), *normal, *uv[i % 4]) for i, point in enumerate(vertices))
     scene += b''.join(struct.pack('<4I', *triangle) for triangle in triangles)
     pixels = bytes((255, 255, 255, 0))*2 + bytes((255, 255, 255, 255))*2 if cutout else b''
     scene += struct.pack('<3fIIfI', 1, 1, 1, 4 if cutout else 0, int(cutout),
@@ -450,7 +452,7 @@ def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1),
     (cache / 'models' / (scene_hash + '.fgs')).write_bytes(scene)
     bounds = [fn(point[axis] for point in vertices) for fn in (min, max) for axis in range(3)]
     placement = struct.pack('<32s3I18f', bytes.fromhex(scene_hash), 1, 0, category, *bounds,
-                            1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+                            1, 0, 0, 0, 1, 0, 0, 0, 1, *translation)
     (cache / 'Kalimdor' / (tile + '.fg3')).write_bytes(struct.pack('<4s2I', b'FGS3', 3, 1) + placement)
     return cache
 
@@ -662,6 +664,17 @@ assert (fresh_root / 'northlight-renderer.ini').is_file()
 assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
+# Diagnostics=0 leaves the per-object and repeated trace lines out of the log. Startup, settings and one-off lines stay.
+TRACES = ('PIPELINE ', 'PIPELINE_LAYOUT ', 'RENDER_PASS ', 'FRAMEBUFFER ', 'IMAGE ')
+_, quiet_log = run(3, True, quality={'Diagnostics': 0})
+_, traced_log = run(3, True, quality={'Diagnostics': 1})
+quiet, traced = ([line.split('] ', 1)[-1] for line in text.splitlines()] for text in (quiet_log, traced_log))
+for prefix in TRACES:
+    assert any(line.startswith(prefix) for line in traced), f'Diagnostics=1 lost the {prefix}lines'
+    assert not any(line.startswith(prefix) for line in quiet), f'Diagnostics=0 still logs {prefix}lines'
+for text in ('LAYER VK_LAYER_NORTHLIGHT loaded', 'QUALITY shared profile', 'CONTACTAO first injection', 'DEVICE destroy'):
+    assert text in quiet_log, f'Diagnostics=0 dropped {text}'
+
 # An old northlight.debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.
 old_root = out / 'old-ao-ini'
 if old_root.exists():
@@ -847,6 +860,11 @@ assert mask[105][230] == BLACK, 'alpha-tested actor coverage escaped its materia
 assert mask[112][230] == BLACK, 'actor mask ignored the final depth'
 assert mask[96][48] == BLACK and mask[35][230] == BLACK, 'rigid or sky pixels entered the actor mask'
 assert 'actor mask view' in log, log[-1200:]
+# An inline world pass can rely on the draw records the primary bound before it began.
+inline_mask, log = run(3, actor_scene=True, ao_debug=9, reuse_world='submitted', world_inline=True)
+assert 'actor mask view' in log, log[-1200:]
+assert inline_mask[96][230] == WHITE and inline_mask[130][230] == WHITE, 'an inline world pass lost its actors from the mask'
+assert inline_mask[105][230] == BLACK and inline_mask[96][48] == BLACK, 'inline actor mask ignored its material or bounds'
 indirect, log = run(3, actor_scene='indirect', ao_debug=9, recreate=True)
 assert 'AOACTOR indirect replay batches=1' in log, log[-1200:]
 assert indirect[96][230] == WHITE and indirect[130][230] == WHITE, 'missing indirect actor'
@@ -1483,8 +1501,13 @@ assert clouds != moving_clouds, 'advancing the wind left fog banks at the same p
 assert clouds[H // 2][W // 2] == clear_clouds[H // 2][W // 2], 'fog banks crossed the foreground receiver'
 assert all(a[3] == b[3] == 96 for first, second in zip(clouds, moving_clouds) for a, b in zip(first, second))
 assert fog_frame('rain-clouds', enabled=0, fogclouds=1, fogclouddensity=0)[0] == clear_clouds
-_, imported_log = fog_frame('rain-clouds', fogclouds=1, fogclouddensity=200)
-assert 'WORLDFOG active' in imported_log and 'FOGCLOUDS active' not in imported_log
+# Fog banks draw over the imported atmosphere, regional fog does not.
+imported_only, _ = fog_frame('rain-clouds', fogclouds=0, regionalfog=1, rainfog=2)
+imported_clouds, imported_log = fog_frame('rain-clouds', fogclouds=1, fogclouddensity=200, regionalfog=1, rainfog=2)
+assert 'WORLDFOG active' in imported_log and 'FOGCLOUDS active' in imported_log, 'the imported atmosphere suppressed the fog banks'
+assert 'REGIONALFOG active' not in imported_log, 'regional fog stacked with imported fog'
+assert sum(a != b for line, other in zip(imported_clouds, imported_only) for a, b in zip(line, other)) > W * H // 16
+assert fog_frame('rain-clouds', fogclouds=1, fogclouddensity=0, regionalfog=1, rainfog=2)[0] == imported_only
 
 # The independent sky-cloud pass shades clear-sky depth with the D3D11 atlas.
 sky_options = dict(enabled=0, skyclouds=1, skycloudcoverage=100)
@@ -1536,6 +1559,26 @@ assert 'authored=1 weather=rain cover=0.8125' in overcast_log
 assert blue != overcast and red != blue
 assert sum(red[y][x][2] for y in range(SKY_ROWS) for x in range(W)) > sum(blue[y][x][2] for y in range(SKY_ROWS) for x in range(W))
 assert red[SKY_ROWS:] == blue[SKY_ROWS:] == overcast[SKY_ROWS:] == bare_sky[SKY_ROWS:]
+
+# World fog covers the clouds, so it lowers the contrast between two cloud colours. The thin fog leaves some of it.
+thin_fog = dict(enabled=1, sun_fog_density=.0005)
+((fogged_blue, fogged_log), (fogged_red, _), (fogged_bare, _), (clear_red, _)) = run_parallel([
+    (fog_frame, ('sky-clouds',), volume_options | thin_fog),
+    (fog_frame, ('sky-clouds',), volume_options | thin_fog | {'skycloud_source': 'red'}),
+    (fog_frame, ('sky-clouds',), thin_fog),
+    (fog_frame, ('sky-clouds',), dict(volume_options, skycloud_source='red')),
+])
+
+
+def sky_contrast(first, second):
+    return sum(abs(a - b) for line, other in zip(first[:SKY_ROWS], second) for p, q in zip(line, other)
+               for a, b in zip(p[:3], q))
+
+
+assert 'WORLDFOG active' in fogged_log and 'SKYCLOUDS volumetric active' in fogged_log
+assert sky_contrast(fogged_bare, bare_sky) > W * SKY_ROWS, 'the fixture fog does not reach the sky'
+clear_contrast, fogged_contrast = sky_contrast(clear_red, volume_sky), sky_contrast(fogged_red, fogged_blue)
+assert 0 < fogged_contrast < clear_contrast * .9, ('world fog does not cover the clouds', fogged_contrast, clear_contrast)
 
 # Test the shared solar shaders on both sides of the clear-sky depth boundary.
 sun_art = fixture_dir.parent / 'world-cache' / 'celestial' / 'sun.fct'
@@ -2516,6 +2559,7 @@ assert held_shaded > 100, f'the attached light cast no shadow: {held_shaded}'
 assert held_inner == held_plain, 'a caster inside AttachedShadowInner still shaded the receiver'
 assert held_wide == held_cast, 'AttachedShadowInner at or past the light range changed the shadow'
 print(f'attached light: {held_shaded} receiver pixels shaded by a caster; the inner sphere removes it')
+check_lamp_shadows(run, write_world_geometry, fixture_dir, out)
 
 # The reflector is offscreen and present only in the world cache. The GPU sees
 # its bounced light through the CPU-solved probes surrounding the receiver.

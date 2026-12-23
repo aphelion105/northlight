@@ -244,6 +244,11 @@ inline float resolveShadowSoften(const AoSettings& s, float rainShadowSoften, fl
     return std::max(rainShadowSoften, 1.f - underwaterScale);
 }
 
+// The sun's share of the daylight that dims a lamp. A lamp's light and its shadow must use the same one.
+inline float lampSunWeight(const AoSettings& s, const SkyFrame& sky) {
+    return s.skyParity && sky.valid ? sky.sourceWeights[0] : 1.f;
+}
+
 // Primary directional lighting source index (0 = sun, 1 = moon), matching D3D9 world_screen_lighting.h.
 inline unsigned resolveFirstLightSource(const SkyFrame& sky) {
     return sky.sourceActive[0] || !sky.sourceActive[1] ? 0u : 1u;

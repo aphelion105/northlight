@@ -35,6 +35,35 @@ bool hostCreateRegs(Device* dev,VkBuffer& buffer,VkDeviceMemory& memory){
         dev->BindBufferMemory(device,buffer,memory,0)==VK_SUCCESS;
 }
 
+// Under hostLock.
+bool hostAddPool(Device* dev){
+    uint32_t MaxSets=256;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* sets=std::getenv("NORTHLIGHT_TEST_HOST_POOL_SETS"))MaxSets=uint32_t(std::atoi(sets));
+#endif
+    // The compute sets (hostComputeSet) draw their combined image samplers, Regs buffer and storage image from these pools too.
+    VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxSets},
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,MaxSets}};
+    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=4;pc.pPoolSizes=sizes;
+    VkDescriptorPool pool=VK_NULL_HANDLE;
+    if(dev->CreateDescriptorPool(dev->handle,&pc,nullptr,&pool)!=VK_SUCCESS)return false;
+    dev->host.pools.push_back(pool);
+    return true;
+}
+// A frame that shadows many lamps needs a set per lamp, and several frames are in flight. Under hostLock.
+VkDescriptorSet hostAllocateSet(Device* dev,VkDescriptorSetLayout layout,VkDescriptorPool& owner){
+    constexpr size_t MaxPools=32;
+    auto& pools=dev->host.pools;
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorSetCount=1;ai.pSetLayouts=&layout;
+    VkDescriptorSet set=VK_NULL_HANDLE;
+    for(size_t i=0;i<pools.size()||(pools.size()<MaxPools&&hostAddPool(dev));++i){
+        ai.descriptorPool=owner=pools[i];
+        if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)==VK_SUCCESS)return set;
+    }
+    return VK_NULL_HANDLE;
+}
+
 // The shared objects. Under hostLock.
 bool hostInit(Device* dev){
     auto& s=dev->host;
@@ -50,14 +79,8 @@ bool hostInit(Device* dev){
     bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     bindings[HostTextures+1]={WeatherArtBinding,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+2;dl.pBindings=bindings;
-    constexpr uint32_t MaxSets=256;
-    // The compute sets (hostComputeSet) draw their combined image samplers, Regs buffer and storage image from this pool too.
-    VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxSets},
-                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,MaxSets}};
-    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=4;pc.pPoolSizes=sizes;
     if(dev->CreateSampler(h,&sc,nullptr,&s.nearest)!=VK_SUCCESS||dev->CreateSampler(h,&lc,nullptr,&s.linear)!=VK_SUCCESS||
-       dev->CreateDescriptorSetLayout(h,&dl,nullptr,&s.setLayout)!=VK_SUCCESS||dev->CreateDescriptorPool(h,&pc,nullptr,&s.pool)!=VK_SUCCESS){
+       dev->CreateDescriptorSetLayout(h,&dl,nullptr,&s.setLayout)!=VK_SUCCESS||!hostAddPool(dev)){
         logf("EFFECTHOST descriptor objects failed");return false;}
     VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=1;plc.pSetLayouts=&s.setLayout;
     if(dev->CreatePipelineLayout(h,&plc,nullptr,&s.layout)!=VK_SUCCESS){logf("EFFECTHOST pipeline layout failed");return false;}
@@ -386,9 +409,9 @@ bool hostWeatherArt(Device* dev){
 VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],bool weatherArt){
     for(const auto& e:f.sets)if(e.weatherArt==weatherArt&&std::equal(t,t+HostTextures,e.t))return e.set;
     if(weatherArt&&!hostWeatherArt(dev))return VK_NULL_HANDLE;
-    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=dev->host.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&dev->host.setLayout;
-    VkDescriptorSet set=VK_NULL_HANDLE;
-    if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)!=VK_SUCCESS){logf("EFFECTHOST descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
+    VkDescriptorPool pool=VK_NULL_HANDLE;
+    const VkDescriptorSet set=hostAllocateSet(dev,dev->host.setLayout,pool);
+    if(!set){logf("EFFECTHOST descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
     VkDescriptorImageInfo ii[HostTextures];VkWriteDescriptorSet w[HostTextures+2];uint32_t n=0;
     for(uint32_t i=0;i<HostTextures;++i){
         if(!t[i].view)continue;   // a binding the shader does not use may stay unwritten
@@ -410,7 +433,7 @@ VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostText
     }
     dev->UpdateDescriptorSets(dev->handle,n,w,0,nullptr);
     f.sets.push_back({});
-    std::copy(t,t+HostTextures,f.sets.back().t);f.sets.back().set=set;f.sets.back().weatherArt=weatherArt;
+    std::copy(t,t+HostTextures,f.sets.back().t);f.sets.back().set=set;f.sets.back().pool=pool;f.sets.back().weatherArt=weatherArt;
     return set;
 }
 
@@ -438,6 +461,11 @@ bool hostHarvest(Device* dev,unsigned slot){
     }
     t.used[slot]=0;
     return true;
+}
+// Naming a period asks for the lines even with Diagnostics=0.
+bool hostTimingRequested(){
+    static const bool requested=getenv("NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD")!=nullptr;
+    return requested;
 }
 // World passes between timing lines: LogFrames unless NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD names a positive count.
 unsigned hostTimingPeriod(){
@@ -547,7 +575,10 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
     dev->CmdSetEvent(cb,reset,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     t.used[t.slot]=0;t.overflow[t.slot]=false;t.open=true;
-    if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
+    if(++t.frames>=hostTimingPeriod()){
+        if(NorthlightDiagnostics::enabled()||hostTimingRequested())hostLogTiming(dev,"periodic");
+        else{t.totals.clear();t.frames=0;}
+    }
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){
@@ -568,9 +599,9 @@ void hostStageEnd(Device* dev,VkCommandBuffer cb,int q){
     if(q>=0)dev->CmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,dev->host.timer.pool,uint32_t(q)+1);
 }
 // Times work the host does not draw itself (the mask replay).
-struct HostStage {
+struct HostStage {   // no name: the caller's stage times it
     Device* dev;VkCommandBuffer cb;int q;
-    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):dev(d),cb(c){std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
+    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):dev(d),cb(c){if(!name){q=-1;return;}std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
     ~HostStage(){hostStageEnd(dev,cb,q);}
 };
 
@@ -909,10 +940,9 @@ VkPipeline hostComputePipeline(Device* dev,const HostCompute& c){
 // A compute descriptor set of the frame, made on first use. Under hostLock.
 VkDescriptorSet hostComputeSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],VkImageView storage){
     for(const auto& e:f.computeSets)if(e.storage==storage&&std::equal(t,t+HostTextures,e.t))return e.set;
-    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=dev->host.pool;ai.descriptorSetCount=1;
-    ai.pSetLayouts=&dev->host.compute.setLayout;
-    VkDescriptorSet set=VK_NULL_HANDLE;
-    if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)!=VK_SUCCESS){logf("EFFECTHOST compute descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
+    VkDescriptorPool pool=VK_NULL_HANDLE;
+    const VkDescriptorSet set=hostAllocateSet(dev,dev->host.compute.setLayout,pool);
+    if(!set){logf("EFFECTHOST compute descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
     VkDescriptorImageInfo ii[HostTextures+1];VkWriteDescriptorSet w[HostTextures+2];uint32_t n=0;
     for(uint32_t i=0;i<HostTextures;++i){
         if(!t[i].view)continue;
@@ -932,7 +962,7 @@ VkDescriptorSet hostComputeSet(Device* dev,HostFrame& f,const HostTexture (&t)[H
     ++n;
     dev->UpdateDescriptorSets(dev->handle,n,w,0,nullptr);
     f.computeSets.push_back({});
-    std::copy(t,t+HostTextures,f.computeSets.back().t);f.computeSets.back().storage=storage;f.computeSets.back().set=set;
+    std::copy(t,t+HostTextures,f.computeSets.back().t);f.computeSets.back().storage=storage;f.computeSets.back().set=set;f.computeSets.back().pool=pool;
     return set;
 }
 
@@ -1046,10 +1076,8 @@ void freeStockAppearanceUpload(Device* dev,HostFrame::AppearanceUpload& upload){
 
 void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.actorSunSet)dev->FreeDescriptorSets(dev->handle,dev->actorSun.pool,1,&f.actorSunSet);
-    std::vector<VkDescriptorSet> sets;
-    for(const auto& s:f.sets)if(s.set)sets.push_back(s.set);
-    for(const auto& s:f.computeSets)if(s.set)sets.push_back(s.set);
-    if(!sets.empty())dev->FreeDescriptorSets(dev->handle,dev->host.pool,uint32_t(sets.size()),sets.data());
+    for(const auto& s:f.sets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
+    for(const auto& s:f.computeSets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
     if(f.magmaGlowMips)dev->DestroyImageView(dev->handle,f.magmaGlowMips,nullptr);
     hostFreeImage(dev,f.magmaGlowHalo);
@@ -1155,6 +1183,8 @@ void hostDeviceGone(Device* dev){
     {
         auto& cubes=dev->pointCubes;
         for(auto& slot:cubes.perSlot){slot.casters.pending={};slot.casters.resident.reset();}
+        for(auto& load:cubes.ahead){load.pending={};load.resident.reset();}
+        cubes.aheadRejected.clear();
         cubes.library.clear();
         const VkDevice vk=dev->handle;
         for(auto framebuffer:cubes.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
@@ -1211,7 +1241,7 @@ void hostDeviceGone(Device* dev){
     dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
     for(auto reset:host.timer.reset)if(reset)dev->DestroyEvent(device,reset,nullptr);
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);
-    dev->DestroyDescriptorPool(device,host.pool,nullptr);
+    for(const auto pool:host.pools)dev->DestroyDescriptorPool(device,pool,nullptr);
     dev->DestroyPipelineLayout(device,host.staticMirror.pipelineLayout,nullptr);
     dev->DestroyDescriptorSetLayout(device,host.staticMirror.setLayout,nullptr);
     dev->DestroyPipelineLayout(device,host.layout,nullptr);

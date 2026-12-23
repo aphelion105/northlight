@@ -18,9 +18,12 @@ from world_light_placements import discover as discover_placements,discover_glob
 
 import outdoor_light_profiles
 import wmo_lamp_emission
+import wmo_window_emission
 
 RECORD=struct.Struct('<8fQII')
+META_RECORD=struct.Struct('<QIQ')
 VERSION=2
+META_VERSION=1
 MOONWELL=256
 INSTANCE=struct.Struct('<32sQI18f')
 MAPS=['Azeroth','Kalimdor','Expansion01','Northrend']
@@ -140,6 +143,21 @@ def extract_wmo(b,stats):
         result.append((position,color,start,end,index,1,3))
     return result
 
+def wmo_window_lights(assets,path,blob):
+    """(lights, errors) of the windows of one WMO that glow at night. A bad group loses only its own windows."""
+    unreadable=(ValueError,IndexError,KeyError,struct.error);lights=[];errors=[]
+    try:
+        materials=wmo_window_emission.candidates(blob)
+        groups=unpack('<I',dict(chunks(blob))['MOHD'],4)[0] if materials else 0
+        if groups>4096:raise ValueError('WMO group count')
+    except unreadable as exc:return [],[{'asset':path,'window_evidence_error':str(exc)}]
+    for group in range(groups):
+        group_path=path[:-4]+f'_{group:03d}.wmo'
+        try:lights.extend(wmo_window_emission.analyze(blob,assets.read(group_path),assets.read,group,materials))
+        except FileNotFoundError:continue
+        except unreadable as exc:errors.append({'asset':group_path,'window_error':str(exc)})
+    return lights,errors
+
 def extract_m2(b,stats):
     if b[:4]!=b'MD20' or unpack('<I',b,4)[0]!=264:raise Unsupported('m2_version')
     count,offset=unpack('<II',b,264)
@@ -238,6 +256,35 @@ def reviewed_native_range(lights, reviewed, sha, stats):
     return adjusted
 
 
+def emitter_identity(path,source,flags):
+    """Canonical (type_id, display_name, category) for the .fgm light metadata sidecar."""
+    canonical=path.lower().replace('/','\\')
+    leaf=canonical.rsplit('\\',1)[-1]
+    stem=leaf[:-3] if leaf.endswith('.m2') else (leaf[:-4] if leaf.endswith('.wmo') else leaf)
+    if canonical.endswith('.wmo'):
+        if flags&wmo_window_emission.NIGHT_ONLY:return canonical+'#window',f'{stem} (window)',3
+        if flags&wmo_lamp_emission.GLASS_EMITTER:return canonical+'#lamp',f'{stem} (lamp)',2
+        return canonical+'#molt',f'{stem} (WMO light)',1
+    return canonical,stem,5 if source==3 else 4
+
+
+def write_metadata(destination,rows):
+    """Write FGM1 light emitter metadata sidecar sorted by sourceId."""
+    types=[];type_index={}
+    for _,type_id,display_name,category,_ in rows:
+        if type_id not in type_index:
+            type_index[type_id]=len(types)
+            types.append((type_id,display_name,category))
+    with destination.open('wb') as f:
+        f.write(struct.pack('<4sIII',b'FGM1',META_VERSION,len(types),len(rows)))
+        for type_id,display_name,category in types:
+            id_bytes=type_id.encode('utf-8');name_bytes=display_name.encode('utf-8')
+            f.write(struct.pack('<IIB',len(id_bytes),len(name_bytes),category))
+            f.write(id_bytes);f.write(name_bytes)
+        for source_id,type_id,_,_,uid in rows:
+            f.write(META_RECORD.pack(source_id,type_index[type_id],uid))
+
+
 def reviewed_world_range(profile, sha):
     if not profile:
         return None
@@ -265,7 +312,7 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
     try:
         names={hashlib.sha256(('FGS3-v1:'+name).encode()).digest():name for name in assets.providers if name.endswith(('.m2','.wmo'))}
         for mapname in maps:
-            records=[];attachments=[];owners={};profile_counts=collections.Counter();seen=set();tiles=sorted((cache/mapname).glob('*.fg3'));inputs=hashlib.sha256()
+            records=[];attachments=[];owners={};light_meta={};profile_counts=collections.Counter();seen=set();tiles=sorted((cache/mapname).glob('*.fg3'));inputs=hashlib.sha256()
             if not tiles:raise ValueError('No FGS3 tiles for '+mapname)
             missing_mesh_lights=0;missing_mesh_instances=0;adt_count=0
             def consume(r,path=None,missing_mesh=False):
@@ -312,6 +359,9 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
                             native_templates[path]=light_attachments.native_proofs(blob,extracted[path],offsets)
                         else:
                             extracted[path]=outdoor_light_profiles.fallback(catalog,path,blob,extracted[path])
+                            windows,window_errors=wmo_window_lights(assets,path,blob)
+                            extracted[path]=extracted[path]+windows;errors.extend(window_errors)
+                            stats['wmo_window_lights']+=len(windows)
                         if path.endswith('.m2'):
                             try:attachment_templates[path]=light_attachments.templates(assets,path,blob,extracted[path]) if extracted[path] else []
                             except (ValueError,FileNotFoundError,IndexError,struct.error) as exc:
@@ -332,7 +382,7 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
                                 world_end_limits[path]=limit
                             provenance[path]={'archive':assets.origin(path),
                                 'asset_sha256':asset_sha,'light_records':[x[4] for x in extracted[path]],
-                                'kind':('WMO MOLT and/or enclosed lamp' if path.endswith('.wmo') else ('Authored model emitter' if extracted[path][0][5]==3 else 'M2 constant default tracks'))}
+                                'kind':('WMO MOLT, enclosed lamp and/or window' if path.endswith('.wmo') else ('Authored model emitter' if extracted[path][0][5]==3 else 'M2 constant default tracks'))}
                     except (ValueError,FileNotFoundError,IndexError,KeyError,struct.error) as exc:
                         extracted[path]=[];errors.append({'asset':path,'error':str(exc)})
                 try:
@@ -347,6 +397,8 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
                         [(source[4],light) for source,light in zip(sources,placed)]))
                     for light in placed:
                         owners[light[8]]=(kind,uid)
+                        type_id,display_name,category=emitter_identity(path,light[9],light[10])
+                        light_meta[light[8]]=(type_id,display_name,category,uid)
                         if light[9]==3:profile_counts[path]+=1
                     if missing_mesh:missing_mesh_lights+=len(placed)
                 except Unsupported as exc:stats['unsupported_'+str(exc)]+=1
@@ -392,6 +444,9 @@ def build(cache,output,maps,assets=None,manifest='manifest.json'):
             attachment_path=output/(mapname+'.fga');attachment_temp=attachment_path.with_suffix(f'.{os.getpid()}.tmp')
             light_attachments.write(attachment_temp,[a for a in attachments if a[0] in retained])
             retry(attachment_temp.replace,attachment_path)
+            meta_path=output/(mapname+'.fgm');meta_temp=meta_path.with_suffix(f'.{os.getpid()}.tmp')
+            write_metadata(meta_temp,[(r[8],*light_meta[r[8]]) for r in records if r[8] in light_meta])
+            retry(meta_temp.replace,meta_path)
             report={'map':mapname,'tiles':len(tiles),'unique_instances':len(seen),'lights':len(records),
                     'attached_sources':len({a[0] for a in attachments if a[0] in retained}),
                     'kinds':dict(collections.Counter(r[9] for r in records)),

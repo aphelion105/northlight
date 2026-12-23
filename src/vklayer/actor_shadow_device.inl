@@ -136,13 +136,28 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
         VkPipeline pipeline=VK_NULL_HANDLE;
         return dev->createNorthlightPipeline(variant,&pipeline)==VK_SUCCESS?pipeline:VK_NULL_HANDLE;
     };
+    const auto makeGuarded=[&]()->VkPipeline{
+        if(!guardedVertex||!vertexStage)return VK_NULL_HANDLE;
+        const auto ordinary=vertexStage->module;
+        vertexStage->module=guardedVertex;
+        const auto pipeline=make();
+        vertexStage->module=ordinary;
+        return pipeline;
+    };
     if(state.pass)if(const auto depthPipeline=make()){
-        VkPipeline indirect=VK_NULL_HANDLE;
-        if(guardedVertex&&vertexStage){
-            const auto ordinary=vertexStage->module;
-            vertexStage->module=guardedVertex;
-            indirect=make();
-            vertexStage->module=ordinary;
+        const auto indirect=makeGuarded();
+        auto unculled=depthPipeline,unculledIndirect=indirect;
+        const bool dynamicCull=std::find(dynamic,end,VK_DYNAMIC_STATE_CULL_MODE)!=end;
+        if(dynamicCull||raster.cullMode!=VK_CULL_MODE_NONE){
+            std::vector<VkDynamicState> kept;
+            std::copy_if(dynamic,end,std::back_inserter(kept),[](VkDynamicState value){return value!=VK_DYNAMIC_STATE_CULL_MODE;});
+            auto keptInfo=*info.pDynamicState;
+            keptInfo.dynamicStateCount=uint32_t(kept.size());keptInfo.pDynamicStates=kept.data();
+            const auto cullMode=raster.cullMode;
+            raster.cullMode=VK_CULL_MODE_NONE;variant.pDynamicState=&keptInfo;
+            unculled=make();
+            unculledIndirect=indirect?makeGuarded():VK_NULL_HANDLE;
+            raster.cullMode=cullMode;variant.pDynamicState=info.pDynamicState;
         }
         bool rigid=false;
         if(info.pVertexInputState){
@@ -150,7 +165,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
             for(uint32_t k=0;k<info.pVertexInputState->vertexAttributeDescriptionCount;++k)locations.push_back(info.pVertexInputState->pVertexAttributeDescriptions[k].location);
             rigid=nlvk::rigidVertexInputs(locations.data(),locations.size());
         }
-        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid});
+        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid,unculled,unculledIndirect});
     }
     if(state.mirrorPass&&std::none_of(dynamic,end,[](VkDynamicState value){
            return value==VK_DYNAMIC_STATE_FRONT_FACE||value==VK_DYNAMIC_STATE_CULL_MODE;
@@ -174,11 +189,9 @@ template<class Map,class Key,class Destroy> void forgetActorShadow(Map& map,Key 
 
 void actorShadowDeviceGone(Device* dev){
     auto& state=dev->actorSun;
-    for(const auto& item:state.variants){
-        dev->DestroyPipeline(dev->handle,item.second.pipeline,nullptr);
-        if(item.second.indirect)dev->DestroyPipeline(dev->handle,item.second.indirect,nullptr);
-    }
-    for(const auto& item:state.mirrorVariants)dev->DestroyPipeline(dev->handle,item.second.pipeline,nullptr);
+    const auto destroy=[&](VkPipeline pipeline){dev->DestroyPipeline(dev->handle,pipeline,nullptr);};
+    for(const auto& item:state.variants)nlvk::actor_shadow::destroyPipelines(item.second,destroy);
+    for(const auto& item:state.mirrorVariants)nlvk::actor_shadow::destroyPipelines(item.second,destroy);
     for(const auto& item:state.layouts)dev->DestroyPipelineLayout(dev->handle,item.second,nullptr);
     for(const auto layout:state.retiredLayouts)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
     for(const auto& item:state.vertex)dev->DestroyShaderModule(dev->handle,item.second,nullptr);

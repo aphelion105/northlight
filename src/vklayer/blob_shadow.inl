@@ -398,7 +398,7 @@ void blobShadowUpdate(const nlvk::AoSettings& s){
     blobshadow::strength.store(effective,std::memory_order_relaxed);
     blobshadow::filtering.store(active,std::memory_order_relaxed);
     static unsigned frames=0;
-    if(on&&++frames%600==0){
+    if(on&&++frames%600==0&&NorthlightDiagnostics::enabled()){
         unsigned images;
         {std::lock_guard<std::mutex> g(objectLock);images=blobshadow::state().blobImages;}
         const unsigned skipped=blobshadow::skipped.exchange(0),faded=blobshadow::faded.exchange(0),seen=blobshadow::seen.exchange(0),

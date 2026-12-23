@@ -140,7 +140,7 @@ These are component measurements, not an in-game city-frame/FPS guarantee.
 
 Raw correctness and timing records are under `out/lamp-shadow-fix-20261104/`.
 Reproduce the discovered city integration suite with
-`python tests/test_city_lamp_regression.py`; it generates its seven fixtures from
+`python tests/gpu/test_city_lamp_regression.py`; it generates its seven fixtures from
 the configured client and needs no files from this investigation's output folder.
 
 ## Regression coverage

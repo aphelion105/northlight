@@ -24,7 +24,7 @@ def main():
     fixture.mkdir(exist_ok=True)
     env = {**fp.zig_env(), 'NORTHLIGHT_TEST_OUTPUT_DIR': str(fixture), 'DISABLE_VULKAN_OBS_CAPTURE': '1'}
     with (out / 'fixture.log').open('w') as log:
-        subprocess.run([sys.executable, str(fp.TESTS / 'test_native_more_lights_gpu.py')], env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+        subprocess.run([sys.executable, str(fp.TESTS / 'gpu/test_native_more_lights_gpu.py')], env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
     records, cache, digests = [], [], []
     backends = [('d3d9', Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll'),
                 ('dxvk', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll')]

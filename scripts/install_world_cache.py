@@ -94,7 +94,11 @@ FORMAT = 'northlight-world-cache-install/1'
 # Scene v4 resolves reviewed native-anchor variants for the hanging lantern.
 # Fog v2 includes indoor exclusion bounds for the added expansion regions.
 # 0.4.1 (December 18) refreshes every stage, including independently reusable instance geometry.
-CACHE_VERSIONS = {'scene': 5, 'lights': 3, 'fog': 3, 'celestial': 2, 'instances': 2, 'validation': 2}
+# Scene v6 keeps swinging lantern housings from blocking their own lamp.
+# Scene v7 and lights v5 light the lamp posts built into WMO groups from 128 up, and brighten all of them.
+# Lights v6 adds night lights in front of building windows.
+# Lights v7 writes <map>.fgm light emitter metadata alongside <map>.fgl for in-game tuning.
+CACHE_VERSIONS = {'scene': 7, 'lights': 7, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
 
 
 def stale_cache_steps(manifest):
@@ -114,7 +118,7 @@ STEP_SOURCES = {
               'world_lights_builder.py', 'world_emitter_index.py', 'outdoor_light_profiles.py',
               'outdoor-light-profiles.json', 'wotlk-emitter-profiles.json',
               'point_transmission_builder.py', 'm2_visibility.py', 'mpq.py', 'client_archives.py'],
-    'lights': ['world_lights_builder.py', 'light_attachments.py', 'wmo_lamp_emission.py', 'world_light_placements.py', 'outdoor_light_profiles.py',
+    'lights': ['world_lights_builder.py', 'light_attachments.py', 'wmo_lamp_emission.py', 'wmo_window_emission.py', 'world_light_placements.py', 'outdoor_light_profiles.py',
                'world_emitter_coverage.py', 'world_fixture_emission.py', 'native_fixture_catalog.py', 'world_emitter_index.py', 'build_equipment_emitters.py', 'emitter_pin_report.py',
                  'attached_emitter_sources.py', 'emitter_tracks.py', 'equipment_emitter_patch.py', 'point_transmission_builder.py', 'build_glue_emitters.py',
                'outdoor-light-profiles.json', 'wotlk-emitter-profiles.json'],
@@ -1035,7 +1039,7 @@ def carry_instances(old_root, new_root):
 
 def carry_instance_lights(old, new):
     """Move the instance .fgl files and their lights manifest from one lights/ folder to another."""
-    for name in [f'{m}.{extension}' for m in instance_maps.ALL_MAPS for extension in ('fgl','fga')] + [INSTANCE_MANIFEST]:
+    for name in [f'{m}.{extension}' for m in instance_maps.ALL_MAPS for extension in ('fgl','fga','fgm')] + [INSTANCE_MANIFEST]:
         if (old / name).is_file() and not (new / name).exists():
             new.mkdir(parents=True, exist_ok=True)
             retry(os.replace, old / name, new / name)
@@ -1184,6 +1188,7 @@ def apply_instances(staging, output):
             retry(shutil.rmtree, output / m)
         (lights / f'{m}.fgl').unlink(missing_ok=True)
         (lights / f'{m}.fga').unlink(missing_ok=True)
+        (lights / f'{m}.fgm').unlink(missing_ok=True)
     for m in ready['built_maps']:
         if m not in ready.get('reused_maps', []) and (staging / m).is_dir():
             if (output / m).exists():
@@ -1195,6 +1200,8 @@ def apply_instances(staging, output):
             retry(os.replace, staging / 'lights' / f'{m}.fgl', lights / f'{m}.fgl')
         if (staging / 'lights' / f'{m}.fga').is_file():
             retry(os.replace, staging / 'lights' / f'{m}.fga', lights / f'{m}.fga')
+        if (staging / 'lights' / f'{m}.fgm').is_file():
+            retry(os.replace, staging / 'lights' / f'{m}.fgm', lights / f'{m}.fgm')
     catalog = staging / 'lights/native-fixtures.bin'
     if catalog.is_file():
         retry(os.replace, catalog, lights / catalog.name)

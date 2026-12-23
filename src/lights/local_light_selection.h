@@ -24,6 +24,7 @@ inline constexpr unsigned Spare=8,Slots=Capacity+Spare;       // 136: whole 8-/4
 static_assert(Slots%DirectBatchSize==0&&Slots%FogBatchSize==0,"whole batches");
 inline constexpr float FadeSeconds=.4f;    // full 0<->1 change
 inline constexpr float StickyBias=4.f;     // world units subtracted from an incumbent's score
+inline constexpr float WindowPenalty=12.f;  // world units; a facade has many windows, so nearby lamps keep their slots
 inline constexpr float MinBandWidth=1.f;   // score width guard for exact ties
 inline constexpr float MaxGapSeconds=.25f; // a longer gap (F10 off, loading, hitch) snaps the factors to their targets
 inline unsigned capBand(unsigned limit){return std::max(1u,limit/4);}  // 32->8, 64->16, 8->2
@@ -181,7 +182,7 @@ struct Tracker {
             const float score=std::sqrt(d2)-l.attenuationEnd;if(!(score<VisibilityEnd))return;
             if(n==cap&&!better(Pick{score,score-StickyBias,&l},heap[0]))return; // not even as an incumbent in view
             const bool inc=count&&incumbent(l.sourceId);
-            float biased=score-(inc?StickyBias:0.f);
+            float biased=score-(inc?StickyBias:0.f)+((l.flags&NorthlightLocalLights::NightOnly)?WindowPenalty:0.f);
             if(view&&view->valid){
               if(!planesReady){
                 planes[0]=1/std::fabs(view->projX);planes[1]=1/std::fabs(view->projY);

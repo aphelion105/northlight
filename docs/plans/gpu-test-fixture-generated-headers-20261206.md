@@ -7,7 +7,7 @@ Reduce the compile time of every GPU fixture that `#include`s `src/proxy/rendere
 ## 2. Context (measured 2026-12-06, main = `174594dd`, Windows, 16 cores)
 
 - The GPU suite is compile-bound: each renderer.cpp fixture takes ~110 s to compile and <2 s to run. An uncommitted (check `git log`/`git status`) change already runs the suite in parallel (~36 min → ~10.5 min). Shorter fixture compiles now cut wall time directly, because the slowest compiles form the critical path.
-- 22 fixtures include renderer.cpp: `grep -l 'renderer.cpp' tests/*_gpu.cpp`. Example compile command: `tests/test_reset_world_refs_gpu.py:14`. The fixture TU preprocesses to ~334k lines / 20 MB. Largest contributors (preprocessed lines, from `zig c++ -E tests/reset_world_refs_gpu.cpp` with the test's flags):
+- 22 fixtures include renderer.cpp: `grep -l 'renderer.cpp' tests/*_gpu.cpp`. Example compile command: `tests/gpu/test_reset_world_refs_gpu.py:14`. The fixture TU preprocesses to ~334k lines / 20 MB. Largest contributors (preprocessed lines, from `zig c++ -E tests/reset_world_refs_gpu.cpp` with the test's flags):
 
   | lines | file |
   |---|---|
@@ -28,7 +28,7 @@ Reduce the compile time of every GPU fixture that `#include`s `src/proxy/rendere
 
 ## 3. Steps
 
-1. **Profile.** Compile one fixture (e.g. `tests/reset_world_refs_gpu.cpp`, with the exact flags of `tests/test_reset_world_refs_gpu.py`, `-c` only) with `-ftime-trace` (clang via `zig c++`; check the `.json` lands next to the `-o` object). Also take one `-O0` trace. Summarise the top 15 entries by total time for: frontend per header (`Source`), template instantiation, and backend/optimizer (`OptModule`, `CodeGen`). Record them in section 5. Run on an idle machine.
+1. **Profile.** Compile one fixture (e.g. `tests/reset_world_refs_gpu.cpp`, with the exact flags of `tests/gpu/test_reset_world_refs_gpu.py`, `-c` only) with `-ftime-trace` (clang via `zig c++`; check the `.json` lands next to the `-o` object). Also take one `-O0` trace. Summarise the top 15 entries by total time for: frontend per header (`Source`), template instantiation, and backend/optimizer (`OptModule`, `CodeGen`). Record them in section 5. Run on an idle machine.
 2. **Decide scope.** Classify each top-cost item:
    - *Data header* (arrays of bytes/structs, shader blobs, catalog tables) → candidate for its own TU.
    - *Code header* (`world_renderer.h`, `world_shader_signatures.h`, ...) → out of scope here; note it.
@@ -36,7 +36,7 @@ Reduce the compile time of every GPU fixture that `#include`s `src/proxy/rendere
 3. **Read how each candidate is consumed.** For each data header: how it is generated (search `scripts/` for its file name; generators must change, never hand-edit `src/generated/`), whether symbols are `static`/`inline`/`constexpr`, and whether any consumer needs them at compile time (`constexpr` use, `sizeof` of the array, `static_assert`, template arguments). Data used only at run time can move behind `extern` declarations; compile-time uses must keep a header-visible size/constant.
 4. **Split, one header at a time**, starting with the most expensive:
    - Generator emits a small header (`extern const` declarations, sizes as `constexpr` if needed) and a `.cpp` with the definitions.
-   - Add the new `.cpp` to every build that links renderer code: the shipped builds (`scripts/build_renderer.py`, and the D3D11 / native Vulkan / Vulkan-layer builds if they include the header — grep for it), and each GPU test script whose fixture includes renderer.cpp (their `sources=[...]` lists, e.g. `tests/test_reset_world_refs_gpu.py:13`). Prefer one shared list in `northlight_paths.py` (e.g. `fp.renderer_data_sources()`) over editing 22 lists by hand.
+   - Add the new `.cpp` to every build that links renderer code: the shipped builds (`scripts/build_renderer.py`, and the D3D11 / native Vulkan / Vulkan-layer builds if they include the header — grep for it), and each GPU test script whose fixture includes renderer.cpp (their `sources=[...]` lists, e.g. `tests/gpu/test_reset_world_refs_gpu.py:13`). Prefer one shared list in `northlight_paths.py` (e.g. `fp.renderer_data_sources()`) over editing 22 lists by hand.
    - Keep internal linkage problems in mind: a unity build may rely on `static` data being visible; moving it behind `extern` changes the name's linkage — check for ODR clashes with other TUs (e.g. `world_gi.cpp`, `settings_panel.cpp`) that also include the header.
 5. **Compile the data TUs once per run.** Fixtures should not each recompile the new `.cpp` files. Either rely on zig's cache if it caches these objects (check: compile the same `.cpp` twice and time it), or build them once into a content-addressed object/lib under `out/` with the same stamp + temp + `os.replace` pattern now used in `scripts/shaders/shader_compiler.py` (safe under parallel tests). Key the cache on the full preprocessed input plus flags plus zig path, so a stale object can never be linked.
 6. **Measure again** with `-ftime-trace` and the full suite, both on an idle machine.
