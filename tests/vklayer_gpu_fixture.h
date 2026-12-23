@@ -13,6 +13,7 @@ inline void applyGpuFixture(FrameState& frame) {
     if (!pose) return;
 
     frame.camera = std::strcmp(pose, "no-camera") != 0;
+    frame.source = FrameState::Source::Stack;
     frame.sky = std::strcmp(pose, "no-sky") != 0;
     frame.dayFraction = std::strcmp(pose, "haze-solar") == 0 ? .82f : (std::strcmp(pose, "night-day") == 0 ? .5f : 0.f);
     if(std::strncmp(pose,"sky-clouds",10)==0){

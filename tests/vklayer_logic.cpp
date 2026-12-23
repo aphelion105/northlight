@@ -379,45 +379,55 @@ static void hazeHold(){
     a.fog.on=true;a.fog.y=1.28f;a.fog.r=.3f;a.projection.nearZ=.2f;a.rows[3]=1.f;
     b.fog.on=true;b.fog.y=1.5f;b.fog.r=.1f;b.projection.nearZ=.3f;b.rows[3]=2.f;
     const auto Hold=nlvk::HazeInputsHold::HoldFrames;
+    const float here[3]={-8821,617,95},nearby[3]={-8821,647,95},away[3]={-8821,667,95};
     {   // A pass with no candidate keeps the last reading (a camera angle that draws no usable model).
         nlvk::HazeInputsHold hold;
-        const auto* got=hold.use(&a,true,"Azeroth",1);
+        const auto* got=hold.use(&a,true,"Azeroth",here,1);
         CHECK(got&&got->fog.y==1.28f&&got->rows[3]==1.f);
-        got=hold.use(nullptr,true,"Azeroth",2);
+        got=hold.use(nullptr,true,"Azeroth",here,2);
         CHECK(got&&got->fog.on&&got->fog.y==1.28f&&got->fog.r==.3f&&got->projection.nearZ==.2f&&got->rows[3]==1.f);
-        got=hold.use(nullptr,true,"Azeroth",1+Hold);
+        got=hold.use(nullptr,true,"Azeroth",here,1+Hold);
         CHECK(got&&got->fog.y==1.28f);                  // the last pass inside the hold
-        CHECK(!hold.use(nullptr,true,"Azeroth",2+Hold));   // past it
-        CHECK(!hold.use(nullptr,true,"Azeroth",3+Hold));   // and it stays gone
-        CHECK(hold.use(&b,true,"Azeroth",4+Hold));         // until a new reading
+        CHECK(!hold.use(nullptr,true,"Azeroth",away,2+Hold));   // past it
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,3+Hold));   // and it stays gone
+        CHECK(hold.use(&b,true,"Azeroth",here,4+Hold));         // until a new reading
+    }
+    {   // A camera left pointing at the sky draws no model for as long as it stays there.
+        nlvk::HazeInputsHold hold;
+        hold.use(&a,true,"Azeroth",here,1);
+        const auto* got=hold.use(nullptr,true,"Azeroth",here,2+Hold);
+        CHECK(got&&got->fog.y==1.28f);
+        CHECK(hold.use(nullptr,true,"Azeroth",nearby,1+100*Hold));
+        CHECK(!hold.use(nullptr,true,"Azeroth",away,2+100*Hold));   // the fog there can differ
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,3+100*Hold));
     }
     {   // Nothing was ever read: nothing to hold.
         nlvk::HazeInputsHold hold;
-        CHECK(!hold.use(nullptr,true,"Azeroth",1));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,1));
     }
     {   // A fresh reading always replaces the held one, and restarts the hold.
         nlvk::HazeInputsHold hold;
-        hold.use(&a,true,"Azeroth",1);
-        const auto* got=hold.use(&b,true,"Azeroth",5);
+        hold.use(&a,true,"Azeroth",here,1);
+        const auto* got=hold.use(&b,true,"Azeroth",here,5);
         CHECK(got&&got->fog.y==1.5f&&got->rows[3]==2.f);
-        got=hold.use(nullptr,true,"Azeroth",5+Hold);
+        got=hold.use(nullptr,true,"Azeroth",here,5+Hold);
         CHECK(got&&got->fog.y==1.5f);
-        CHECK(!hold.use(nullptr,true,"Azeroth",6+Hold));
+        CHECK(!hold.use(nullptr,true,"Azeroth",away,6+Hold));
     }
     {   // A map change, or no camera/sky read, ends the hold at once.
         nlvk::HazeInputsHold hold;
-        hold.use(&a,true,"Azeroth",1);
-        CHECK(!hold.use(nullptr,true,"Kalimdor",2));
-        CHECK(!hold.use(nullptr,true,"Azeroth",3));        // the old reading is gone, not parked
-        hold.use(&a,true,"Azeroth",4);
-        CHECK(!hold.use(nullptr,false,"Azeroth",5));
-        CHECK(!hold.use(nullptr,true,"Azeroth",6));
-        CHECK(!hold.use(&a,false,"Azeroth",7));            // no world read: even a fresh reading is not used
-        hold.use(&a,true,"Azeroth",8);
-        const auto* got=hold.use(&b,true,"Kalimdor",9);    // a reading on the new map is used at once
+        hold.use(&a,true,"Azeroth",here,1);
+        CHECK(!hold.use(nullptr,true,"Kalimdor",here,2));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,3));        // the old reading is gone, not parked
+        hold.use(&a,true,"Azeroth",here,4);
+        CHECK(!hold.use(nullptr,false,"Azeroth",here,5));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,6));
+        CHECK(!hold.use(&a,false,"Azeroth",here,7));            // no world read: even a fresh reading is not used
+        hold.use(&a,true,"Azeroth",here,8);
+        const auto* got=hold.use(&b,true,"Kalimdor",here,9);    // a reading on the new map is used at once
         CHECK(got&&got->fog.y==1.5f);
-        CHECK(hold.use(nullptr,true,"Kalimdor",10));
-        CHECK(!hold.use(nullptr,true,"Azeroth",11));
+        CHECK(hold.use(nullptr,true,"Kalimdor",here,10));
+        CHECK(!hold.use(nullptr,true,"Azeroth",here,11));
     }
 }
 

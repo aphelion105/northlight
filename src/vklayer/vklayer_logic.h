@@ -455,25 +455,33 @@ inline float fogVisibility(const Fog& f,float z){
 // The projection, fog and projection rows read from one opaque model draw.
 struct HazeInputs {Projection projection;Fog fog;float rows[16]={};};
 // A frame whose world passes draw no usable model (nothing in view, or only draws whose rows are rejected) reads no
-// haze inputs, and that would turn off every effect gated on them. This holds the last reading for a bounded
-// number of frames (1800: about 15 s at 120 frames/s) while the map is unchanged and the camera and sky are read.
+// haze inputs, and that would turn off every effect gated on them. This holds the last reading while the map is unchanged
+// and the camera and sky are read: for HoldFrames anywhere, and with no time limit while the camera stays within
+// HoldRange of where it was read, since a camera left on the sky never draws a model.
 class HazeInputsHold {
 public:
     static constexpr unsigned long long HoldFrames=1800;
+    static constexpr float HoldRange=40.f;
     // candidate: this pass's reading or null. world: the camera and sky were read this pass. Returns the inputs to
     // use for this pass (valid until the next call), or null.
-    const HazeInputs* use(const HazeInputs* candidate,bool world,const char* map,unsigned long long serial){
+    const HazeInputs* use(const HazeInputs* candidate,bool world,const char* map,const float (&position)[3],unsigned long long serial){
         if(!world){valid_=false;return nullptr;}
         if(valid_&&std::strncmp(map_,map,sizeof map_)!=0)valid_=false;
         if(candidate){
             held_=*candidate;seen_=serial;valid_=true;
+            std::copy_n(position,3,position_);
             std::strncpy(map_,map,sizeof map_-1);map_[sizeof map_-1]=0;
-        }else if(valid_&&serial-seen_>HoldFrames)valid_=false;
+        }else if(valid_&&serial-seen_>HoldFrames){
+            float away=0;
+            for(unsigned i=0;i<3;++i){const float d=position[i]-position_[i];away+=d*d;}
+            valid_=away<=HoldRange*HoldRange;
+        }
         return valid_?&held_:nullptr;
     }
 private:
     HazeInputs held_;
     unsigned long long seen_=0;
+    float position_[3]={};
     char map_[64]={};
     bool valid_=false;
 };

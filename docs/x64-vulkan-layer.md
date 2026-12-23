@@ -1063,8 +1063,10 @@ it read their camera, projection and fog from there.
   changes; `FRAMESTATE not read: <reason>` when it stops; `FRAMESTATE view
   diagnostics` (the device, the stack and the pose) when the view is rejected;
   and stats every 3600 passes. The stats count the reads by source and the draw
-  camera results: `drawCamera current=... previous=... older=... unmatched=...
-  none=... buildings=...`. `buildings` is how many of the first three were picked
+  camera results: `drawCamera current=... previous=... older=... held=...
+  solved=... unmatched=... none=... buildings=...`. `held` is the last camera
+  that building draws picked. `solved` is a camera worked out from a building
+  because no read fitted. `buildings` is how many of the first four were picked
   by building draws.
 - **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
   `frameState`. Wrong views make them swim.

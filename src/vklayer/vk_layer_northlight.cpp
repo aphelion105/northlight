@@ -2013,8 +2013,8 @@ void requireDryFogCamera(nlvk::FrameState& state){
 
 void logFrameStats(const Device* dev){
     const auto& st=dev->frameStats;
-    logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu older=%llu unmatched=%llu none=%llu buildings=%llu",
-         dev->frameState.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawAge[2],st.drawUnmatched,st.drawNone,st.buildings);
+    logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu older=%llu held=%llu solved=%llu unmatched=%llu none=%llu buildings=%llu",
+         dev->frameState.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawAge[2],st.drawAge[3],st.drawAge[4],st.drawUnmatched,st.drawNone,st.buildings);
 }
 nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueInputs,bool worldFog,bool cloudInputs){
     nlvk::FrameState next;
@@ -2054,7 +2054,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     // A pass that draws no usable model (a camera angle onto sky or empty ground) reads nothing; hold the last reading
     // rather than switch off every effect gated on it.
     const auto drawProjection=next.projection;
-    if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.serial))useHazeInputs(next,*use);
+    if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.position,next.serial))useHazeInputs(next,*use);
     if(dev->drawCamera.byRows())next.projection=drawProjection;
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
