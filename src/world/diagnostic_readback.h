@@ -1,11 +1,12 @@
 #pragma once
 #include "diagnostic_files.h"
+#include "capture_readback_budget.h"
 #include <d3d9.h>
 
 namespace NorthlightDiagnosticReadback {
 // Large 4K targets cannot depend on a contiguous 32-64 MiB system-memory
 // surface in the 32-bit client. Copy exact rows without binding a render target.
-inline constexpr unsigned StripBytes=2u*1024*1024,DirectLimit=8u*1024*1024;
+inline constexpr unsigned StripBytes=NorthlightReadbackBudget::WorldStripBytes,DirectLimit=StripBytes;
 inline HRESULT strips(IDirect3DDevice9* device,IDirect3DSurface9* source,const D3DSURFACE_DESC& desc,
                       unsigned stride,const std::string& path){
     struct Surface {IDirect3DSurface9* p=nullptr;~Surface(){if(p)p->Release();}};

@@ -98,6 +98,21 @@ struct WaterHostFogResources
     WaterHostResources base;
     water::SurfaceFog fog;
 };
+// Optional liquid ABI 13 tail for CompositeWater. The host built base.depth
+// from nativeWater and this exact opaque depth. Both are read-only and
+// borrowed through the call. Other hosts retain the pre-liquid comparison.
+struct WaterHostSurfaceResources
+{
+    WaterHostFogResources terrain;
+    IDirect3DTexture9* opaqueDepth;
+};
+// Liquid ABI 14. The host can request the encoded diffuse contribution
+// from this draw. The returned texture is borrowed until end_frame/lost.
+struct WaterHostLightingResources
+{
+    WaterHostSurfaceResources surface;
+    IDirect3DTexture9** diffuse;
+};
 struct WaterHostAPI
 {
     uint32_t abi, size;

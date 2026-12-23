@@ -33,6 +33,8 @@ struct Device {
     NorthlightGpuBudget::Controller gpuBudget,cpuBudget;
     bool enabled=true,limitGpuLatency=true,latencyFailed=false,boundKnown=false,gpuLimited=false,replayKnown=false,cpuLimited=false;
     unsigned clockReads=0,terrainSceneSubmits=0,earlySceneSubmits=0;
+    bool overlapScene=false;
+    unsigned overlapSubmits=0,overlapBusy=0,overlapErrors=0;
     struct {std::int64_t QuadPart=1000000;}cpuFrequency;
     std::int64_t tick=1,boundQpc=0,gpuBudgetQpc=0,cpuBudgetQpc=0,cpuEffectsQpc=0;
     std::uint64_t eventGpuWaitPrevNs=0,replayWaitPrevNs=0,replaySkipPrev=0,latencyWaits=0;
@@ -47,7 +49,7 @@ struct Device {
     void run(std::uint64_t gpu,std::uint64_t replay){frame();for(unsigned i=0;i<240;++i)frame(gpu,replay);}
 };
 struct Submission : Device {
-    enum { S_OK=0,D3DISSUE_END=1,D3DGETDATA_FLUSH=2 };
+    enum { S_OK=0,S_FALSE=1,D3DISSUE_END=1,D3DGETDATA_FLUSH=2 };
     static bool SUCCEEDED(int value){return value>=0;}
     struct Query {
         int ready=0,result=0,probes=0,issues=0,flushes=0;
@@ -56,7 +58,8 @@ struct Submission : Device {
             assert(flags==D3DGETDATA_FLUSH&&issues==flushes+1);++flushes;return 1;
         }
         int Issue(unsigned flags){assert(flags==D3DISSUE_END);++issues;return result;}
-    } query,*latencyQuery=&query;
+    } query,*latencyQuery=&query,scene,*sceneEvent=&scene;
+    bool scenePending=false,sceneFailed=false;
     struct {bool active=false;} hdr;
     bool latencyPending=true,earlySceneSubmit=false,nativeLightingSubmit=true;
     unsigned frame=7,terrainSubmitFrame=0,frameStartDrawCalls=100,drawCalls=4196;
@@ -78,6 +81,20 @@ int main(){
     {Submission s;s.earlySceneSubmit=true;s.nativeLightingSubmit=false;
         s.submitSceneBeforeEffects(Submission::SceneBoundary::Terrain);s.submitSceneBeforeEffects();
         assert(s.query.flushes==1&&s.terrainSubmitFrame==s.frame&&s.terrainSceneSubmits==1&&!s.earlySceneSubmits);}
+    {Submission s;s.earlySceneSubmit=true;s.query.ready=1;
+        s.submitSceneBeforeEffects();assert(!s.scene.issues&&s.latencyPending);
+        s.overlapScene=true;s.submitSceneBeforeEffects(Submission::SceneBoundary::Terrain);
+        assert(!s.scene.issues);s.submitSceneBeforeEffects();s.submitSceneBeforeEffects();
+        assert(s.scene.issues==1&&s.scene.flushes==1&&s.overlapSubmits==1&&!s.query.issues&&s.latencyPending);
+        ++s.frame;s.scene.ready=1;s.submitSceneBeforeEffects();
+        assert(s.overlapBusy==1&&s.scene.flushes==1&&s.latencyPending);
+        ++s.frame;s.scene.ready=0;s.submitSceneBeforeEffects();
+        assert(s.scene.flushes==2&&s.scene.probes==2&&s.latencyPending);
+        ++s.frame;s.query.ready=-1;s.submitSceneBeforeEffects();assert(s.scene.flushes==2&&s.latencyPending);
+        ++s.frame;s.scene.result=-1;s.query.ready=1;s.submitSceneBeforeEffects();s.submitSceneBeforeEffects();
+        assert(s.sceneFailed&&s.overlapErrors==1&&s.scene.issues==3&&s.scene.flushes==2&&s.latencyPending);
+        ++s.frame;s.query.ready=0;s.submitSceneBeforeEffects();
+        assert(s.query.flushes==1&&!s.latencyPending&&s.earlySceneSubmits==1);}
     {Device d;d.enabled=false;d.run(1000000,1000000);assert(!d.timer.polls&&!d.clockReads&&!d.settings.gl&&!d.settings.cl);
         d.enabled=true;d.run(1000000,0);assert(d.timer.polls&&d.clockReads&&d.settings.gl==3);}
     {Device d;d.run(1000000,0);assert(d.gpuBound.bound()&&d.settings.gl==3&&!d.settings.cl);

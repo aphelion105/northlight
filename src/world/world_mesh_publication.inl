@@ -4,11 +4,22 @@
         return pages.temporary&&gpuScene->meshPages.staticDefaultPages()&&
                meshStore.table().empty()&&!resetReplayScoped;
     }
+    bool stagingCompactReplacement()const{
+        return boundedSceneEntry&&active&&active->meshPlan&&active->meshPlan->compactReplacement&&!resetReplayScoped;
+    }
+    NorthlightGeometryMemory::Budget stagingGrowthBudget(uint64_t bytes)const{
+        if(stagingCompactReplacement())return NorthlightGeometryMemory::replacementBudget(bytes,false,true);
+        return NorthlightGeometryMemory::nativeColdUploadBudget(bytes,recoveringRetiredRegion());
+    }
     bool nativeColdMeshUpload(const NorthlightWorldMeshPages::Plan& pages)const{
-        return recoveryCacheLimits&&nativeColdCandidate(pages);
+        return (recoveryCacheLimits&&nativeColdCandidate(pages))||
+               (stagingCompactReplacement()&&pages.temporary&&gpuScene->meshPages.staticDefaultPages());
+    }
+    bool recoveringRetiredRegion()const{
+        return boundedSceneEntry&&active&&active->meshPlan&&active->meshPlan->retiredRegionRecovery&&!resetReplayScoped;
     }
     bool admitsNativeColdGrowth(uint64_t bytes,bool* canWait=nullptr){
-        const auto budget=NorthlightGeometryMemory::nativeColdUploadBudget(bytes);
+        const auto budget=stagingGrowthBudget(bytes);
         const auto memory=geometryAdmission(budget);
         if(canWait)*canWait=memory.valid&&memory.available>=budget.available;
         return NorthlightGeometryMemory::admits(memory,budget);
@@ -59,7 +70,7 @@
             auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Admission);
             memory=geometryAdmission(budget,&exact);
             if(nativeCold&&!NorthlightGeometryMemory::admits(memory,budget)){
-                usedNativeBudget=true;budget=NorthlightGeometryMemory::nativeColdUploadBudget(largestTexture);
+                usedNativeBudget=true;budget=stagingGrowthBudget(largestTexture);
                 memory=geometryAdmission(budget,&exact);
             }
         }
@@ -242,7 +253,7 @@
         auto previousPixels=std::move(uploadedMaterialPixels);
         const size_t previousPixelBytes=materialReuseBytes;
         if(nativeColdMeshUpload(*payload.pages)&&NorthlightDiagnostics::enabled()){
-            const auto budget=NorthlightGeometryMemory::nativeColdUploadBudget();
+            const auto budget=stagingGrowthBudget(0);
             bool exact=true;const auto memory=geometryAdmission(budget,&exact);
             logGeometryMemory("after-native-cold-upload",memory,0,exact,&budget);
         }
@@ -259,7 +270,7 @@
          std::swap(fixedTerrain,committedFixed);std::swap(uploadedStaticOwners,committedOwners);fixedTerrainBits.assign(fixedTerrain.get());
          if(committedFixed)retirementBacklog.retire(reaper,committedFixed,committedFixed->size()*48);
          if(committedOwners)retirementBacklog.retire(reaper,committedOwners,committedOwners->placements*(sizeof(StaticShadow::Placement)+64));}
-        uploaded=next.bvh;uploadedMeshPlan=next.plan;uploadedMap=std::move(committedMap);
+        uploaded=next.bvh;bindMeshPlan(next.plan);uploadedMap=std::move(committedMap);
         publishResidentPages(uploadedMap);
         ++meshGeneration;rebuildTerrainLists();
         committedBuildId=next.buildId;
@@ -286,7 +297,7 @@
         releaseOrphanedPending("upload");pressureReplayAllocation();
         if(menuDomain){
             if(uploadedMap!=active->map){pendingMesh.reset();clearMesh();releaseMeshPool();uploadedMap=active->map;++meshGeneration;}
-            uploaded=active->bvh;uploadedMeshPlan=active->meshPlan;
+            uploaded=active->bvh;bindMeshPlan(active->meshPlan);
         }else if(uploaded.lock()!=active->bvh&&!pendingMesh&&streamBudget.available()){
             if(const auto outcome=beginMeshStaging())return *outcome;
         }
@@ -337,6 +348,10 @@
             NorthlightWorldProbeAtlas::UploadWork work;
             const bool complete=probeAtlas.upload(active->map,active->atlas,active->coarseAtlas,activationNow,work,
                 [&](HRESULT hr,const char* name){return check(hr,name);},updateFrame!=nullptr,active->serial,&active->atlasDelta);
+            if(complete)work.uploadBytes+=probeAtlas.uploadDetail(d,active->detailAtlas,activationNow,[&](uint64_t bytes){
+                const auto budget=NorthlightGeometryMemory::dynamicBudget(bytes);
+                return optionalGeometryFits(budget,"probe-detail");
+            });
             if(updateFrame){
                 updateFrame->n[Updates::Uploads]+=complete;
                 updateFrame->n[Updates::AtlasBytes]+=work.uploadBytes;

@@ -35,6 +35,24 @@ int main(){float matrix[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
  auto newMap=std::make_shared<Snapshot>();newMap->map="other";newMap->mapGeneration=2;gpu.update(&d,newMap,91);assert(gpu.stats().readyModels==0&&!gpu.coverage(0,1,"one"));gpu.reset();assert(FakeResource::alive==0);
  }
  {IDirect3DDevice9 d;d.maxStreams=1;GpuCache gpu(lifecycleLimits());auto s=snapshot(model("fallback"),3);gpu.update(&d,s,1);gpu.update(&d,s,2);assert(gpu.draw(&d,matrix));assert(gpu.stats().drawCalls==3&&!gpu.stats().instancing);gpu.reset();assert(FakeResource::alive==0);}
+ // A refusal after the upload deadline is still a memory refusal. Exercise
+ // both initial geometry and a texture allocation after geometry was staged.
+ for(unsigned refused:{1u,2u}){
+  IDirect3DDevice9 d;GpuCache gpu(lifecycleLimits());auto s=snapshot(model("backoff"));
+  bool recovered=false;unsigned calls=0;NorthlightStreaming::Budget* current=nullptr;
+  gpu.setAdmission([&](size_t){
+    ++calls;if(calls!=refused)return true;
+    current->consume(current->remainingBytes());return false;
+  },[&]{return recovered;});
+  for(unsigned f=1;f<=120;++f){
+    NorthlightStreaming::Budget budget(1u<<20,1000);current=&budget;
+    assert(gpu.update(&d,s,f,true,&budget));assert(!gpu.stats().readyModels&&!gpu.stats().failures);
+  }
+  assert(calls==refused);recovered=true;
+  NorthlightStreaming::Budget budget(1u<<20,1000);current=&budget;
+  assert(gpu.update(&d,s,121,true,&budget));assert(gpu.stats().readyModels==1&&!gpu.stats().failures);
+  gpu.reset();assert(FakeResource::alive==0);
+ }
  {IDirect3DDevice9 d;GpuCache gpu(lifecycleLimits());gpu.setAdmission([](size_t){return false;});gpu.update(&d,snapshot(model("refused")),1);assert(gpu.stats().readyModels==0&&d.indexBuffers==0);gpu.reset();assert(FakeResource::alive==0);}
 
  {IDirect3DDevice9 d;GpuCache gpu(lifecycleLimits());auto old=model("same");auto initial=snapshot(old);gpu.update(&d,initial,1);const auto signature=gpu.signature(matrix);auto newer=model("same");newer->contentRevision+=1;auto next=snapshot(newer);d.failAllocation=true;assert(!gpu.update(&d,next,2));assert(!gpu.coverage(next->placements[0],newer->contentRevision));assert(gpu.signature(matrix)==signature);assert(gpu.draw(&d,matrix));d.failAllocation=false;gpu.update(&d,next,62);assert(gpu.coverage(next->placements[0],newer->contentRevision));assert(gpu.signature(matrix)!=signature);auto moved=next->placements[0];moved.translation.x=1;assert(!gpu.coverage(moved,newer->contentRevision));gpu.update(&d,next,63);assert(gpu.stats().readyModels==1);gpu.reset();assert(FakeResource::alive==0);}

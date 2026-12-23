@@ -22,6 +22,7 @@
 #endif
 #include "world_batch_12340.h"
 #include "replay_constants.h"
+#include "dxvk_legacy_target.h"
 
 // Redundant-state filtering (a repeated Set of the value the game last set is not recorded) can be compiled out for the tests that need
 // the exact backend trace: -DNORTHLIGHT_STREAM_FILTER=0.
@@ -101,6 +102,9 @@ public:
     // here. This is outside the allocation/IO/wait-free completion contract.
     using SnapshotObserved=SnapshotCompleted;
     struct Options {
+#if defined(_WIN32) && !defined(_WIN64)
+        NorthlightLegacyTarget legacyTarget;
+#endif
 #ifdef NORTHLIGHT_WATER
         std::function<WaterHostFrameRef(const D3DVIEWPORT9&)> captureWater;
 #ifdef _WIN64
@@ -976,9 +980,28 @@ public:
 
     HRESULT STDMETHODCALLTYPE CreateTexture(UINT w,UINT h,UINT levels,DWORD usage,D3DFORMAT fmt,D3DPOOL pool,IDirect3DTexture9** out,HANDLE* shared) override{
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!w||!h)return D3DERR_INVALIDCALL;
+        bool synchronous=shared&&(*shared||streamQueue().pressure());
+#if defined(_WIN32) && !defined(_WIN64)
+        // Choose before constructing the proxy so GetLevelDesc, pitch and
+        // the replay command all describe the same texture. Propagate a real
+        // allocation failure synchronously instead of returning a dead proxy.
+        const bool promoted=legacyTarget.matches(w,h,levels,usage,fmt,pool,shared);
+        if(promoted){fmt=D3DFMT_A8R8G8B8;synchronous=true;}
+#endif
         StreamTexture* p;try{p=new StreamTexture(&core,w,h,levels,usage,unsigned(fmt),DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
         CreateArgs a{p,{w,h,levels,usage,unsigned(fmt),unsigned(pool),0,0},0};void* o=nullptr;
-        const HRESULT hr=finishCreate(p,Cmd::CreateTexture,a,nullptr,0,shared&&(*shared||streamQueue().pressure()),&o);*out=static_cast<IDirect3DTexture9*>(o);return hr;}
+        const HRESULT hr=finishCreate(p,Cmd::CreateTexture,a,nullptr,0,synchronous,&o);
+#if defined(_WIN32) && !defined(_WIN64)
+        if(promoted&&callerLog&&callerDiag&&callerDiag()){
+            ++legacyTargets;
+            if((legacyTargets&(legacyTargets-1))==0){
+                char text[512];std::snprintf(text,sizeof text,"CSTREAM DXVK target 2048x2048 A4R4G4B4 -> A8R8G8B8 count=%u hr=0x%08lx caller=%s",
+                    legacyTargets,(unsigned long)hr,core.callerModule?core.callerModule(__builtin_return_address(0)):"unknown");
+                callerLog(text);
+            }
+        }
+#endif
+        *out=static_cast<IDirect3DTexture9*>(o);return hr;}
     HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT w,UINT h,UINT d,UINT levels,DWORD usage,D3DFORMAT fmt,D3DPOOL pool,IDirect3DVolumeTexture9** out,HANDLE* shared) override{
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!w||!h||!d)return D3DERR_INVALIDCALL;
         StreamVolumeTexture* p;try{p=new StreamVolumeTexture(&core,w,h,d,levels,usage,unsigned(fmt),DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
@@ -1099,6 +1122,10 @@ private:
     std::function<void(HRESULT)> afterCreatorReset;
     std::function<void()> beforeCreatorRelease;
     IDirect3D9* parent;D3DCAPS9 caps{};D3DDEVICE_CREATION_PARAMETERS creation{};D3DPRESENT_PARAMETERS pp{};
+#if defined(_WIN32) && !defined(_WIN64)
+    NorthlightLegacyTarget legacyTarget;
+    unsigned legacyTargets=0;
+#endif
     StreamSwapChain* sc0=nullptr;std::atomic<LONG> refs{1};
     bool recording=false,pressureApplied=false,filter=true;std::uint64_t stormStartNs_=0,stormSyncAt_=0,stormWaitAt_=0,stormFrameAt_=0,stormKindsAt_[6]{};bool stormSeen_=false;BOOL cursorVisible=0;void* hCursor=nullptr;std::mutex cursorMutex;CursorApi cursor=CursorApi::native();unsigned getsSincePublish=0;std::uint64_t frameEnd=0,waitsAtFrameEnd=0;std::uint64_t drawOrdinal=0;
     unsigned framesAhead_=1;PresentMark presentHist[kMaxFramesAhead];   // 0.3.200 (pipeline): see presentCommon
@@ -1129,7 +1156,13 @@ private:
 #endif
     StreamDevice(IDirect3DDevice9* target,IDirect3D9* par,const D3DPRESENT_PARAMETERS* p,Options opt)
         :coreOwner(new StreamCore(opt.budget)),core(*coreOwner),replayer(core,SnapshotPool::capFor(clampFramesAhead(opt.framesAhead))),parent(par),framesAhead_(clampFramesAhead(opt.framesAhead)),capture(opt.capture),snapshotCompleted(opt.snapshotCompleted),snapshotSink(opt.snapshotSink),snapshotObserved(opt.snapshotObserved){
+#if defined(_WIN32) && !defined(_WIN64)
+        legacyTarget=opt.legacyTarget;
+#endif
         core.target=target;core.game=this;core.framesAhead=framesAhead_;core.logLine=nullptr;core.callerModule=opt.callerModule;core.queryCaller=opt.queryCaller;core.occlusionLocal=opt.occlusionLocal;callerLog=opt.log;callerDiag=opt.diagnostics;core.readBackLock=opt.readBackLock;st.core=&core;
+#if defined(_WIN32) && !defined(_WIN64)
+        core.q.responsivePublication(true);
+#endif
         core.allowSurfaceLock=opt.allowSurfaceLock;
         if(opt.cursorApi)cursor=*opt.cursorApi;
 #ifdef NORTHLIGHT_WATER
@@ -1277,9 +1310,38 @@ private:
     }
     void takeSnapshot(Trigger t){
         if(t==Trigger::None||!capture)return;
-        const std::uint64_t t0=core.timing?nowNs():0;   // 0.3.204 (task 21): snapshot capture time (acquire + capture + record), Diagnostics only
-        GameSnapshot* s=replayer.snapshots.acquire();if(!s)return;
-        if(!capture(*s,t,drawOrdinal)){replayer.snapshots.release(s);if(t0)own(core.q.stats.snapNs,nowNs()-t0);return;}
+        Queue& q=core.q;
+        const bool detail=core.idleLog&&*core.idleLog;
+        const std::uint64_t t0=core.timing||detail?nowNs():0;
+        const auto stamp=[&](){return detail?nowNs():std::uint64_t(0);};
+        const auto depth=detail?q.recordedSeq()-q.replayedSeq():0;
+        // A short published backlog can drain during world capture. Release
+        // the sealed prefix now, keeping normal draw batching elsewhere.
+        const auto prefix=q.publishBeforeWork(kAutoPublishCommands);
+        const auto prefixed=stamp();
+        GameSnapshot* s=replayer.snapshots.acquire();
+        const auto acquired=stamp();
+        auto captured=acquired,water=acquired,observed=acquired;
+        auto finish=[&](const char* result,unsigned published){
+            if(!t0)return;
+            const auto end=nowNs();
+            if(core.timing)own(q.stats.snapNs,end-t0);
+            if(!detail||end<t0||(end-t0<8000000&&core.frameNo%120!=0))return;
+            try{
+                char line[640];
+                std::snprintf(line,sizeof line,"CSTREAM SNAPSHOT_PHASE producerFrame=%llu trigger=%s result=%s startNs=%llu endNs=%llu depth=%llu prefix=%u published=%u prefixMs=%.3f acquireMs=%.3f captureMs=%.3f waterMs=%.3f observersMs=%.3f publishMs=%.3f wallMs=%.3f",
+                    (unsigned long long)core.frameNo,triggerName(t),result,(unsigned long long)t0,(unsigned long long)end,
+                    (unsigned long long)depth,prefix,published,double(prefixed-t0)/1e6,double(acquired-prefixed)/1e6,
+                    double(captured-acquired)/1e6,double(water-captured)/1e6,double(observed-water)/1e6,
+                    double(end-observed)/1e6,double(end-t0)/1e6);
+                (*core.idleLog)(line);
+            }catch(...){}
+        };
+        if(!s){finish("no-slot",0);return;}
+        if(!capture(*s,t,drawOrdinal)){
+            captured=water=observed=stamp();replayer.snapshots.release(s);finish("skipped",0);return;
+        }
+        captured=stamp();
 #ifdef NORTHLIGHT_WATER
         if(t==Trigger::World&&captureWaterFrame&&st.viewport.known){
             const auto start=t0?nowNs():0;
@@ -1292,10 +1354,12 @@ private:
         if(t==Trigger::World||t==Trigger::Ui)s->water64=worldWater64;
 #endif
 #endif
+        water=stamp();
         if(snapshotCompleted)snapshotCompleted(snapshotSink,*s,reinterpret_cast<std::uintptr_t>(this),core.presentsRecorded.load(std::memory_order_relaxed),core.queryEpoch.load(std::memory_order_acquire),Replayer::currentTid());
         if(snapshotObserved)snapshotObserved(snapshotSink,*s,reinterpret_cast<std::uintptr_t>(this),core.presentsRecorded.load(std::memory_order_relaxed),core.queryEpoch.load(std::memory_order_acquire),Replayer::currentTid());
-        Queue& q=core.q;auto* p=static_cast<GameSnapshot**>(q.reserve((std::uint16_t)Cmd::Snapshot,sizeof(GameSnapshot*)));*p=s;q.commit();
-        if(t0)own(q.stats.snapNs,nowNs()-t0);
+        observed=stamp();
+        auto* p=static_cast<GameSnapshot**>(q.reserve((std::uint16_t)Cmd::Snapshot,sizeof(GameSnapshot*)));*p=s;q.commit();
+        finish("ok",q.publishBeforeWork(kAutoPublishCommands));
     }
     void written(ProxyBase* p){
         if(!p)return;

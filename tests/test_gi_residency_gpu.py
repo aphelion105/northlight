@@ -37,6 +37,13 @@ compiler = Compiler(allow_compatible_binary=True)
 copy_source = out/'copy.hlsl'
 copy_source.write_text('sampler2D image:register(s0); float4 Copy(float2 uv:TEXCOORD0):COLOR0{return tex2D(image,uv);}')
 compiler.compile(copy_source, 'Copy', 'ps_3_0', out/'copy.bin')
+detail_source = out/'covered.hlsl'
+detail_source.write_text(world+query+'''
+float4 CoveredQuery(float2 uv:TEXCOORD0):COLOR0 {
+    return coveredProbeIrradiance(ReceiverPosition.xyz,ReceiverNormal.xyz);
+}
+''')
+compiler.compile(detail_source, 'CoveredQuery', 'ps_3_0', out/'covered.bin')
 broken = world.replace('metadata.w!=-1', 'metadata.w>=0').replace(
     'float skyView=saturate(.5+.5*n.z);', 'float skyView=lerp(1,saturate(.5+.5*n.z),smoothNormal.w);')
 assert broken != world
@@ -69,11 +76,12 @@ for i, backend in enumerate(backends):
     print(result.stdout, flush=True)
     result.check_returncode()
     assert 'GI_RESIDENCY_PASS' in result.stdout
+    assert 'GI_DETAIL_PASS' in result.stdout
     assert result.stdout.count('GI_ATLAS_UPLOAD_PASS') == 2 and 'sparse=1' in result.stdout
     runs.append(dict(backend=str(backend), sha256=hashlib.sha256(backend.read_bytes()).hexdigest(), result=result.stdout))
 inputs = [Path(__file__), fp.TESTS/'gi_residency_gpu.cpp', *source_files(fp.SHADERS/'world_effects.hlsl'),
           fp.src('probe_activation.h'), fp.src('probe_texture_upload.h'), fp.src('world_probe_atlas.h'), fp.src('probe_atlas_delta.h'),
-          fp.src('probe_atlas_patch.h'), fp.src('probe_texels.h'),
+          fp.src('probe_atlas_patch.h'), fp.src('probe_texels.h'), fp.src('probe_detail_volume.h'),
           fp.src('world_probe_atlas_profile.h'), fp.src('probe_atlas_layout.h'), fp.src('probe_blend.h'), fp.src('world_gi.h')]
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, arch=args.arch, timing_valid=False, runs=runs,
     sha256={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}), indent=2)+'\n')

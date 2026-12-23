@@ -292,6 +292,22 @@ static HMODULE backend() {
         ExitProcess(ERROR_BAD_ENVIRONMENT);
     }
     configureClientEngine(config);
+#if defined(NORTHLIGHT_MEMMAP_SITES) && defined(__i386__)
+    if(memmapEnabled()&&GetModuleHandleW(nullptr)==reinterpret_cast<HMODULE>(0x400000)){
+        // Build 12340's static CRT saves HeapCreate's result in this global.
+        // Verify both its initialization and a HeapAlloc consumer before
+        // sampling the handle once. The sampler only compares enumerated roots.
+        unsigned char bytes[64];HANDLE heap=nullptr;
+        const auto verified=[&](uintptr_t address,const char* hash){
+            return NorthlightBlpMipGuard::read(address,bytes,sizeof bytes)&&NorthlightBlpMipGuard::digest(bytes,sizeof bytes,hash);
+        };
+        if(verified(0x40e310,"a45d3b3135c973bdda905de2fbc202d1f522e8cdf976361c8fb638e238a19340")&&
+           verified(0x413350,"8286c28e98f910fa9b41a3813d5a2b72756fa32ec5df5a4baafd0b8ff83bfd38")&&
+           NorthlightBlpMipGuard::read(0xb31684,&heap,sizeof heap)&&heap&&heap!=GetProcessHeap())
+            NorthlightMemMap::Detail::clientRuntimeHeap=heap;
+        logf("MEMMAP client-runtime module=Wow.exe heap=%p verified=%u",NorthlightMemMap::Detail::clientRuntimeHeap,unsigned(NorthlightMemMap::Detail::clientRuntimeHeap!=nullptr));
+    }
+#endif
 #else
     logf("BLP mip guard status=disabled-imported-replay runtime-only=1 files-written=0");
 #endif

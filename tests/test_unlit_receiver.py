@@ -116,7 +116,11 @@ int main(){
  for(unsigned level=0;level<RoomLevelCount;++level){
      float row[4];
      assert(roomComposite(level,true,row)==RoomRef[level]);
-     assert(row[0]==1&&row[1]==1-RoomAmbientShare[level]&&row[3]==0);
+     assert(row[0]==1&&std::fabs(row[1]-(1-RoomAmbientShare[level]))<.00001f&&row[3]==float(level==RoomSharedTint));
+     for(unsigned percent:{0u,20u,50u,100u}){
+         assert(roomComposite(level,true,row,percent)==RoomRef[level]);
+         assert(std::fabs(row[1]-(level==RoomSharedTint?float(percent)/100.f:1-RoomAmbientShare[level]))<.00001f);
+     }
      assert(row[2]==float(level!=2&&level!=3));
      assert(roomComposite(level,false,row)==RoomRef[level]&&row[0]==0);
  }

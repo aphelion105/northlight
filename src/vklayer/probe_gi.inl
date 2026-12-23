@@ -25,6 +25,7 @@ struct Worker {
     NorthlightGI::PreparedLighting prepared;
     bool haveLight=false;
     uint64_t generation=0;
+    NorthlightGI::DetailProbeLayer detail;
     std::unique_ptr<NorthlightGI::SolvePool> pool;
     unsigned poolThreads=0;
     nlvk::ProbeGi::Atlas fallback;
@@ -141,6 +142,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     const auto publish=[&](bool complete,std::shared_ptr<const nlvk::ProbeGi::Atlas> coarse){
         auto snapshot=std::make_shared<nlvk::ProbeGi::Snapshot>();
         snapshot->map=r.map;snapshot->origin=origin;
+        snapshot->detail=w.detail.atlas(r.map);
         if(haveCorrected)snapshot->atlas=corrected;
         else{
             snapshot->atlas=w.probeCache.atlas();
@@ -189,6 +191,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         dynamicReused,dynamicSolved);
     if(!applied){publish(false,w.coarse.atlas(r.map));return true;}   // the newer request solves the corrections it needs
     haveCorrected=true;
+    w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),w.geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
     publish(true,w.coarse.atlas(r.map));
     w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
                  [&](auto atlas){publish(true,atlas);},[]{return uint32_t(GetTickCount());});
@@ -309,7 +312,7 @@ void probeGiFree(Device* dev){
         image=nlvk::ProbeGi::Image{};
     };
     for(auto& image:a.channel)free(image);
-    free(a.previous);free(a.local);
+    free(a.previous);free(a.local);free(a.detail);a.detailAvailable=a.detailReady=false;a.uploadedDetail.reset();
     if(a.uploaded)dev->DestroyEvent(vk,a.uploaded,nullptr);
     for(VkEvent ev:a.retiredEvents)if(ev)dev->DestroyEvent(vk,ev,nullptr);
     a.retiredEvents.clear();
@@ -367,7 +370,8 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
     const auto& delta=snapshot.delta;
     const bool patch=a.ready&&delta.matches(a.uploadedSerial)&&a.uploadedMap==map;
     if(fine.size()!=probeLayout().atlasSize()||(snapshot.coarse&&snapshot.coarse->size()!=fine.size()))return;
-    if(patch&&delta.empty()&&!delta.visibility){
+    job.changeDetail=a.detailAvailable&&snapshot.detail&&(!patch||!a.detailReady||a.uploadedDetail.lock()!=snapshot.detail);
+    if(patch&&delta.empty()&&!delta.visibility&&!job.changeDetail){
         a.uploadedCoarse=snapshot.coarse;
         job.outcome=GI::Packed::Outcome::Unchanged;
         return;
@@ -420,6 +424,10 @@ void probeGiPack(nlvk::ProbeGi& gi,nlvk::ProbeGi::Packed& job){
         if(!patch)area={0,0,a.local.width,a.local.height};
         schedule(a.local,area,8);
     }
+    if(job.changeDetail){
+        std::memcpy(a.detail.mapped,snapshot.detail->pixels.data(),DetailProbeVolume::Bytes);
+        schedule(a.detail,{0,0,a.detail.width,a.detail.height},sizeof(DetailProbeVolume::Texel));
+    }
     for(const auto& layer:layers)layer.complete();
     a.uploadedCoarse=snapshot.coarse;a.uploadedMap=map;
     {
@@ -471,6 +479,8 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
         ok=ok&&probeGiImage(dev,a.previous,previous.width,previous.height,VK_FORMAT_R32G32B32A32_SFLOAT,16)&&
               probeGiImage(dev,a.local,local.width,local.height,VK_FORMAT_R16G16B16A16_SFLOAT,8);
         if(!ok){probeGiFree(dev);logf("LOCALPROBEGI atlas allocation failed n=%u",n);a.n=0;return false;}
+        a.detailAvailable=probeGiImage(dev,a.detail,DetailProbeVolume::Width,DetailProbeVolume::Height,
+                                        VK_FORMAT_R16G16B16A16_SFLOAT,sizeof(DetailProbeVolume::Texel));
         a.n=n;a.ready=false;a.uploadedSerial=0;
         a.blend.reset();a.coarseBlend.reset();a.activation.reset();a.coarseActivation.reset();a.localMirror.reset();
         logf("LOCALPROBEGI atlas n=%u cascades=%u channels=%ux%u previous=%ux%u local=%ux%u",n,GI::Layers,
@@ -520,22 +530,23 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     // A finished job: nothing to copy, or the copies of its staging writes.
     const auto discard=[&]{dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;};
     if(job.outcome==GI::Packed::Outcome::Skipped){discard();return a.ready;}
+    if(job.snapshot->map!=latest->map){discard();a.ready=false;return false;}
+    if(!job.snapshot->detail){a.detailReady=false;a.uploadedDetail.reset();}
     if(job.outcome==GI::Packed::Outcome::Unchanged){
         discard();
         a.uploadedSerial=job.serial;a.origin=job.snapshot->origin;
         return true;
     }
-    if(job.snapshot->map!=latest->map){discard();a.ready=false;return false;}   // the staging holds a map that is gone: the next job repacks in full
     const auto& snapshot=*job.snapshot;
     const std::string& map=snapshot.map;
     HostStage timing(dev,cb,"probe atlas upload",nlvk::Family::Gi);
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    VkImageMemoryBarrier barriers[GI::Channels+2]{};
+    VkImageMemoryBarrier barriers[GI::Channels+3]{};
     for(unsigned i=0;i<job.count;++i){
         auto& b=barriers[i];
         b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-        b.oldLayout=job.patch?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
+        b.oldLayout=job.patch&&job.images[i]!=&a.detail?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
         b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
         b.image=job.images[i]->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
@@ -549,6 +560,9 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
     dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,job.count,barriers);
     dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     a.uploadPending=true;a.pendingSince=presents.load(std::memory_order_relaxed);
+    if(job.changeDetail){
+        a.detailReady=true;a.detailWindow=snapshot.detail->window(now);a.uploadedDetail=snapshot.detail;
+    }
     a.ready=true;a.uploadedSerial=job.serial;a.origin=snapshot.origin;
     // A cold geometry build can trigger a publication before the first probe group.
     // Reserve the one-time activity report for an upload with usable probes.
@@ -564,6 +578,8 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
 struct ProbeGiFrame {
     bool ready=false;
     VkImageView channel[nlvk::ProbeGi::Channels]{},previous=VK_NULL_HANDLE,local=VK_NULL_HANDLE;
+    VkImageView detail=VK_NULL_HANDLE;
+    std::array<float,8> detailWindow{};
     float n=0,spacing=8.f,columns=0,width=1,height=1;
 };
 
@@ -595,6 +611,7 @@ ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState&
     if(!a.ready)return frame;
     for(unsigned i=0;i<nlvk::ProbeGi::Channels;++i)frame.channel[i]=a.channel[i].view;
     frame.previous=a.previous.view;frame.local=a.local.view;
+    if(a.detailReady){frame.detail=a.detail.view;frame.detailWindow=a.detailWindow;}
     frame.n=float(a.n);
     const auto layout=NorthlightGI::LocalProbeVisibility::atlas(a.n,nlvk::ProbeGi::Layers);
     frame.columns=float(layout.columns);frame.width=float(layout.width);frame.height=float(layout.height);

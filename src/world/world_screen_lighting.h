@@ -6,6 +6,7 @@
 #include "world_compiled_shaders.h"
 #include "world_diagnostics.h"
 #include "world_lighting_capture.h"
+#include <array>
 #include <optional>
 
 // Direct light and GI write raw_. Temporal resolve consumes it before local
@@ -23,6 +24,8 @@ public:
         bool requested;
         float gridActive;
         IDirect3DTexture9 *visibility,*previous,*current,*regionalFog;
+        IDirect3DTexture9* detail=nullptr;
+        std::array<float,8> detailWindow{};
     };
     struct Input {
         UINT width,height;
@@ -38,6 +41,7 @@ public:
         const float (&materialLight)[4][4];
         bool probeLamps=false;
         bool lunarRelighting=false;
+        bool submergedReceivers=false;
     };
     struct Audit {
         const std::string* directory;
@@ -160,6 +164,7 @@ public:
         drop(unshadowedGi_);
         unshadowedGiRefused_=false;
         drop(gi_);
+        drop(giDetail_);giDetailRefused_=false;
     }
 
     template<class Check,class BindSource,class Report>
@@ -175,7 +180,7 @@ public:
         if(unshadowedLighting&&giRequested)
             createOptional(d,kWorldLightingUnshadowedGIShader,unshadowedGi_,unshadowedGiRefused_);
         // The fused fallback has no packed cascade reads.
-        const bool mergedGI=unshadowedLighting&&giRequested&&unshadowedGi_&&in.probes.gridActive<.5f&&!in.probeLamps&&!in.lunarRelighting;
+        const bool mergedGI=unshadowedLighting&&giRequested&&unshadowedGi_&&in.probes.gridActive<.5f&&!in.probeLamps&&!in.lunarRelighting&&!in.submergedReceivers;
         std::optional<NorthlightLightingCapture::Capture> giAudit;
         if(audit.directory)giAudit.emplace(d,*audit.directory,in.rendererFrame,audit.worldFrame,
             in.rendererFrame,in.width,in.height,"frame-parity-gi-inputs");
@@ -256,14 +261,24 @@ public:
         if(giRequested&&!mergedGI){
             d->SetRenderState(D3DRS_ALPHABLENDENABLE,!in.probeLamps);
             d->SetRenderState(D3DRS_COLORWRITEENABLE,7);
-            d->SetPixelShader(gi_);
+            const bool detailRequested=in.probes.gridActive>.5f&&in.probes.detail;
+            if(detailRequested)createOptional(d,kWorldGIDetailShader,giDetail_,giDetailRefused_);
             // RGB carries added bounce; alpha carries resident-probe occlusion.
             if(!check(d->SetRenderTarget(1,prelitSurface),"prelit GI MRT"))return false;
             d->SetRenderState(D3DRS_COLORWRITEENABLE1,15);
             d->SetTexture(8,in.probes.previous);
+            const bool detailed=detailRequested&&giDetail_&&
+                SUCCEEDED(d->SetPixelShaderConstantF(84,in.probes.detailWindow.data(),2))&&
+                SUCCEEDED(d->SetPixelShader(giDetail_))&&SUCCEEDED(d->SetTexture(9,in.probes.detail));
+            if(detailed){
+                if(audit.lighting)audit.lighting->inputs(5,1u<<9);
+                if(giAudit)giAudit->inputs(5,1u<<9);
+            }else d->SetPixelShader(gi_);
             if(audit.lighting)audit.lighting->giProbeInputs();
             captureGiInputs();
-            if(!check(quad(),"world GI pass"))return false;
+            const auto result=quad();
+            if(detailed)d->SetTexture(9,in.material);
+            if(!check(result,"world GI pass"))return false;
             d->SetRenderTarget(1,nullptr);
             d->SetTexture(8,in.probes.current);
         }
@@ -277,6 +292,8 @@ public:
 private:
     Image raw_,baseline_,prelit_;
     IDirect3DPixelShader9 *directional_=nullptr,*unshadowed_=nullptr,*unshadowedGi_=nullptr,*gi_=nullptr;
+    IDirect3DPixelShader9* giDetail_=nullptr;
+    bool giDetailRefused_=false;
     IDirect3DPixelShader9* directionalMoonCloud_=nullptr;
     bool directionalMoonCloudRefused_=false;
     bool unshadowedRefused_=false,unshadowedGiRefused_=false;

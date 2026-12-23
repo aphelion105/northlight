@@ -768,7 +768,7 @@ WORLD_LIGHTING_TABLES = {
                        'LocalVisibility', 'ProbeMetadata', 'ProbeVisibility', 'ProbeR', 'ProbeG', 'ProbeB',
                        'ProbePrevious', 'DirectionalVisibility', 'ActorVisibility', 'SurfaceMoonCloudAtlas'),
     'Gi': _table('Depth', 'WaterMask', 'LocalVisibility', 'ProbeMetadata', 'ProbeVisibility', 'ProbeR', 'ProbeG',
-                 'ProbeB', 'ProbePrevious', 'NormalBuffer'),
+                 'ProbeB', 'ProbePrevious', 'NormalBuffer', 'DetailProbes'),
     'RemovalSmooth': _table('Depth', 'BaselineLighting', 'Scene', 'AmbientOcclusion', 'NormalBuffer',
                             'LightingBuffer', 'CurrentDistance'),
     'TemporalLight': _table('Depth', 'WaterMask', 'LightingBuffer', 'BaselineLighting', 'Scene', 'AmbientOcclusion',
@@ -781,7 +781,7 @@ WORLD_LIGHTING_TABLES = {
     'Caster': {'LocalAlpha': 0},
     'Composite': _table('Depth', 'WaterMask', 'EffectCoverage', 'Scene', 'CurrentDistance', 'LightingBuffer',
                         'BaselineLighting', 'AmbientOcclusion', 'PrelitDaylight', 'CurrentLocalLighting',
-                        'HdrLinearBase', 'DitherNoise', 'FogBuffer'),
+                        'HdrLinearBase', 'DitherNoise', 'FogBuffer', 'WaterDiffuse', 'WaterBounce'),
 }
 # Constants one local-light pass reads. They share rows c0-c13 with each other (own Regs upload per pass),
 # so each pass declares only its own; LocalShadowVS gets a separate vertex-stage buffer at binding 18.
@@ -849,6 +849,7 @@ WORLD_LIGHTING_ENTRIES = (
     *((name, name, 'Lighting', mrt_wrapper(*LIGHTING_MRT)) for name in (
         'WorldLightingSoft', 'WorldLightingShared', 'WorldLightingUnshadowed', 'WorldLightingUnshadowedGI')),
     ('WorldGI', 'WorldGI', 'Gi', mrt_wrapper('GIOutput', ('correction', 'prelit'))),
+    ('WorldGIDetail', 'WorldGIDetail', 'Gi', mrt_wrapper('GIOutput', ('correction', 'prelit'))),
     ('RemovalSmooth', 'RemovalSmooth', 'RemovalSmooth', UV_ONLY),
     ('TemporalLight', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light', 'depth'))),
     ('TemporalLightOnly', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light',))),
@@ -860,7 +861,7 @@ WORLD_LIGHTING_ENTRIES = (
     *((name, name, 'LocalDirect', WIDE) for name in ('LocalDirect16', 'LocalDirect16Glint')),
     *((name, name, 'Composite', VPOS) for name in (
         'WorldComposite', 'WorldCompositeDistance', 'WorldPrelitComposite', 'WorldPrelitCompositeDistance',
-        'WorldUnlitComposite', 'WorldProbeLamps')),
+        'WorldUnlitComposite', 'WorldProbeLamps', 'WorldWaterComposite', 'WorldWaterPrelitComposite')),
 )
 LOCAL_LIGHTING_ENTRIES = ('LocalLighting', 'LocalLightingSoft', 'LocalLightingPcss', 'LocalLightingGlint',
                           'LocalLightingGlintPcss')
@@ -949,6 +950,19 @@ def compile_world_lighting(tool, generated):
         if entry == 'WorldPrelitCompositeDistance':
             source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
         if table == 'Composite':
+            # The depth pass packs opaque depth and water surface depth into one image.
+            # Adapt this host's mask layout once. D3D9 supplies distance and coverage directly.
+            for coord, count in (('uv', 1), ('tapUV', 2)):
+                read = f'tex2Dlod(WaterMask,float4({coord},0,0)).rg'
+                if source.count(read) < count:
+                    raise SystemExit('world composite: water mask read changed')
+                source = source.replace(read, f'packedWaterMask({coord})')
+            marker = 'float waterDistance('
+            source = source.replace(marker, """float2 packedWaterMask(float2 uv) {
+    float z=tex2Dlod(WaterMask,float4(uv,0,0)).g;
+    return z>0?float2(viewDistance(saturate((z-Projection.w)*DepthParams.x)),1):float2(0,0);
+}
+""" + marker, 1)
             # The layer's effect mask keeps coverage in .a (rgb is additive light); D3D9's composite reads coverage from .r.
             old = 'coverageTransmission=1-saturate(effect.r);'
             if source.count(old) != 1:

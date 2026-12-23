@@ -189,8 +189,8 @@ Choice choose(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
     }
     const unsigned kind=nlvk::receiverKind(nlvk::DrawClass::Wmo,bank,ambient,direct,false,false,true);
     if(kind<3)return none;
-    // Kind 3 would be unlit (none live here), 4 prelit (room level 3), 5+i authored level i.
-    const unsigned level=kind==4?3u:kind-5;
+    // Kind 4 here is an authored WMO bank. This path never marks posed models.
+    const unsigned level=kind==4?NorthlightUnlitReceiver::authoredLevel(true):kind-5;
     if(kind==3||level>=NorthlightUnlitReceiver::RoomLevelCount)return none;
     {std::lock_guard<std::mutex> g(m.lock);m.marked[cb]|=1u<<level;}
     return {twin,uint32_t(RoomRef[level])};

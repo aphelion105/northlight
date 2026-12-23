@@ -51,7 +51,8 @@ def in_order(text,*tokens):
     return all(pos>=0 for pos in positions) and all(a<b for a,b in zip(positions,positions[1:]))
 early=rc[rc.index('void submitSceneBeforeEffects('):rc.index('void waitPreviousFrameGpu()')]
 checks['renderer: scene submit reuses the pacing query only after the previous frame completed']=(
-    in_order(early,'latencyQuery->GetData(nullptr,0,0)!=S_OK)return;',
+    in_order(early,'const auto previous=latencyQuery->GetData(nullptr,0,0);',
+             'previous==S_FALSE&&overlapScene&&boundary==SceneBoundary::Depth','if(previous!=S_OK)return;',
              'latencyPending=false;', 'latencyQuery->Issue(D3DISSUE_END)',
              'latencyQuery->GetData(nullptr,0,D3DGETDATA_FLUSH)')
     and early.count('D3DGETDATA_FLUSH')==1
@@ -59,6 +60,12 @@ checks['renderer: scene submit reuses the pacing query only after the previous f
 constructor=rc[rc.index('Device(IDirect3DDevice9* d,'):rc.index('~Device() {')]
 destructor=rc[rc.index('~Device() {'):rc.index('bool gamePresentation(')]
 reset=rc[rc.index('HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pp)'):rc.index('void trimMemory(')]
+kick=rc[rc.index('void submitPendingScene()'):rc.index('void submitSceneBeforeEffects(')]
+checks['renderer: independent nonblocking DXVK scene event survives no device reset']=(
+    'latencyQuery' not in kick and 'latencyPending' not in kick and 'while(' not in kick
+    and kick.count('D3DGETDATA_FLUSH')==1 and 'sceneEvent->Issue(D3DISSUE_END)' in kick
+    and 'drop(sceneEvent);' in reset and 'drop(sceneEvent);' in destructor
+    and in_order(constructor,'if(dxvkX86){','NORTHLIGHT_DXVK_SCENE_OVERLAP','overlapScene='))
 # Intervening profiler cleanup is valid; query owners must still retire before the device.
 checks['renderer: the timer is created, reset before a device Reset and destroyed with the profiler']=(
     'gpuTimer=std::make_unique<NorthlightGpuFrameTimer>(ext);' in constructor

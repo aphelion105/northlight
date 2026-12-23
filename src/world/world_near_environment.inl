@@ -6,7 +6,7 @@
     bool nearEnvironmentResources(unsigned source){
         return directionalMaps.prepareNear(d,source,[&]{
             const auto budget=NorthlightGeometryMemory::defaultTargetBudget();
-            return NorthlightGeometryMemory::admits(geometryAdmission(budget),budget);
+            return optionalGeometryFits(budget,"near-environment");
         },[&]{nearShadow[source].invalidate();});
     }
     bool unionShadow(IDirect3DSurface9* target,IDirect3DTexture9* live,IDirect3DTexture9* cached,float x,float y,float dz,UINT size){

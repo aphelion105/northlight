@@ -13,7 +13,8 @@
 #include <cmath>
 using Kind=NorthlightNativeMoreLightShader::Kind;
 static void must(HRESULT hr){if(FAILED(hr)){std::printf("HRESULT=%08lx\n",(unsigned long)hr);std::abort();}}
-struct Mirror {IDirect3DVertexShader9* vertexShader=nullptr;bool vertexShaderKnown=false;float vsFloat[256][4]{};bool vsFloatKnown[256]{};bool enabled=false;bool heldByThisThread()const{return enabled;}bool active()const{return enabled;}};
+struct Mirror {IDirect3DVertexShader9* vertexShader=nullptr;bool vertexShaderKnown=false;float vsFloat[256][4]{};bool vsFloatKnown[256]{};bool enabled=false;bool heldByThisThread()const{return enabled;}bool active()const{return enabled;}
+    IDirect3DPixelShader9* pixelShader=nullptr;bool pixelShaderKnown=false;};
 struct FaultDevice:ForwardIDirect3DDevice9 {
     using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;
     unsigned creates=0,sets=0,failAt=0,failAfterAt=0,failFrom=0,shaderReads=0,constantReads=0,shaderWrites=0,constantWrites=0;
@@ -143,6 +144,33 @@ static float numeric(IDirect3DDevice9* d,IDirect3DSurface9* target,const std::ve
         must(d->SetVertexShader(eight));
         assert(renderer.keepsModelState(eight,&mirror,unchanged,false));
         assert(!renderer.keepsModelState(eight,&mirror,clear,true));
+        // A pre-expanded eight-light shader can arrive with the material
+        // factory's position forwarding already installed. Mask only the
+        // owned fifth light and leave the private pair bound for this draw.
+        std::vector<std::uint32_t> forwarded;
+        assert(!NorthlightWaterShaderPatch::patch(expanded.data(),expanded.size(),forwarded));
+        IDirect3DVertexShader9* material=nullptr;
+        must(d->CreateVertexShader(reinterpret_cast<const DWORD*>(forwarded.data()),&material));
+        NorthlightNativePOM pom{eight,material,ps,ps,0,2};
+        assert(renderer.kind(material)==Kind::None);
+        assert(renderer.kind(material,nullptr,&pom)==Kind::None);
+        assert(renderer.kind(material,ps,&pom)==Kind::Model);
+        must(d->SetVertexShader(material));must(d->SetVertexShaderConstantF(0,values[0],256));
+        must(d->SetPixelShader(nullptr));
+        must(renderer.draw(Kind::Model,&mirror,[](bool,float*){assert(false);},[]{return S_OK;},true,&pom));
+        must(d->SetPixelShader(ps));
+        must(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));must(d->BeginScene());
+        must(renderer.draw(renderer.kind(material,ps,&pom),&mirror,[](bool t,float* rgb){
+            assert(!t);std::fill_n(rgb,3,0.f);
+        },[&]{
+            IDirect3DVertexShader9* bound=nullptr;must(d->GetVertexShader(&bound));assert(bound==material);bound->Release();
+            return draw();
+        },true,&pom));
+        must(d->EndScene());compare(image(d,target),expected);
+        float restored[256][4];must(d->GetVertexShaderConstantF(0,restored[0],256));
+        assert(!std::memcmp(values,restored,sizeof values));
+        must(d->SetVertexShader(eight));material->Release();
+        std::puts("MORE_LIGHTS_POM_PASS owned fifth light removed, other slots and material preserved");
         renderer.limits(7,8);
         bank[12]=1.f;
         must(d->SetVertexShaderConstantF(236,bank,11));

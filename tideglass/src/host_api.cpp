@@ -328,7 +328,8 @@ bool ResourcesSize(const WaterHostResources* resources)
     return resources && (resources->size == offsetof(WaterHostResources, nativeWater) ||
         resources->size == offsetof(WaterHostResources, refractionScene) ||
         resources->size == offsetof(WaterHostResources, surfaceVisibility) || resources->size == sizeof(*resources) ||
-        resources->size == sizeof(WaterHostFogResources));
+        resources->size == sizeof(WaterHostFogResources) || resources->size == sizeof(WaterHostSurfaceResources) ||
+        resources->size == sizeof(WaterHostLightingResources));
 }
 bool LiquidResources(WaterHostContext* context, WaterHostStamp stamp, const WaterHostResources* resources)
 {
@@ -545,7 +546,7 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
         case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
         case WaterHostCompositeWater:
-            if (resources->size == sizeof(WaterHostFogResources)) {
+            if (resources->size >= sizeof(WaterHostFogResources)) {
                 const auto& fog = reinterpret_cast<const WaterHostFogResources*>(resources)->fog;
                 if (fog.valid()) {
                     input.fogStart = fog.start;
@@ -563,7 +564,11 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
             result = session.CompositeWater(d, t, z, input, cfg, shade != 0,
             resources->size >= offsetof(WaterHostResources, refractionScene) ? resources->nativeWater : nullptr,
             resources->size >= offsetof(WaterHostResources, surfaceVisibility) ? resources->refractionScene : nullptr,
-            resources->size >= sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit); break;
+            resources->size >= sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit,
+            resources->size >= sizeof(WaterHostSurfaceResources) ?
+                reinterpret_cast<const WaterHostSurfaceResources*>(resources)->opaqueDepth : nullptr,
+            resources->size == sizeof(WaterHostLightingResources) ?
+                reinterpret_cast<const WaterHostLightingResources*>(resources)->diffuse : nullptr); break;
         case WaterHostWorldDone: result = session.Render(d, t, z, input, cfg, stencilBit); session.CaptureFinished(d); break;
         default: break;
         }
@@ -648,6 +653,17 @@ extern "C" __declspec(dllexport) WaterHostFrame* __cdecl WaterHostCaptureInputsV
 {
     return WaterHostCaptureInputsV2(camera,map,context,read,0);
 }
+// Optional Win32 extension. No change to the versioned API table. The
+// process host owns the admission function until context teardown joins the worker.
+extern "C" __declspec(dllexport) int __cdecl WaterHostRegionBudgetV1(
+    WaterHostContext* context,unsigned (__cdecl* gate)(unsigned),unsigned mode)
+{
+    return Boundary([&]{
+        if(!context||!context->Owner()||context->frame||mode>2)return 0;
+        context->session.SetRegionBudget(gate,mode);
+        return 1;
+    });
+}
 extern "C" __declspec(dllexport) void __cdecl WaterHostTrimSuspendedV1(WaterHostContext* context)
 {
     Boundary([&]{
@@ -674,6 +690,10 @@ extern "C" __declspec(dllexport) const WaterHostLiquidAPI* __cdecl WaterHostGetL
     if(abi==10 && size==previous10.size)return &previous10;
     static const WaterHostLiquidAPI previous11 = [] { auto api = liquid; api.abi = 11; return api; }();
     if(abi==11 && size==sizeof(WaterHostLiquidAPI))return &previous11;
+    static const WaterHostLiquidAPI previous12 = [] { auto api = liquid; api.abi = 12; return api; }();
+    if(abi==12 && size==sizeof(WaterHostLiquidAPI))return &previous12;
+    static const WaterHostLiquidAPI previous13 = [] { auto api = liquid; api.abi = 13; return api; }();
+    if(abi==13 && size==sizeof(WaterHostLiquidAPI))return &previous13;
     return abi==kWaterLiquidABI && size==sizeof(WaterHostLiquidAPI)?&liquid:nullptr;
 }
 #endif

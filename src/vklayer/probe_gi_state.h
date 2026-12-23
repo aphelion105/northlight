@@ -11,6 +11,7 @@
 #include "../gi/scene_source_cache.h"
 #include "../gi/world_dynamic_probes.h"
 #include "../gi/world_probe_cache.h"
+#include "../gi/probe_detail_volume.h"
 #include "../lights/world_local_lights.h"
 #include <atomic>
 #include <chrono>
@@ -32,6 +33,7 @@ struct ProbeGi {
         Atlas atlas;
         NorthlightGI::ProbeAtlasDelta delta;
         std::shared_ptr<const Atlas> coarse;
+        std::shared_ptr<const NorthlightGI::DetailProbeVolume> detail;
         unsigned valid=0;
         bool complete=false;
     };
@@ -58,7 +60,10 @@ struct ProbeGi {
     };
     static constexpr unsigned Channels=NorthlightGI::ProbeAtlasChannels,Layers=NorthlightGI::ProbeCascadeCount;
     struct Atlas3 {
-        Image channel[Channels],previous,local;
+        Image channel[Channels],previous,local,detail;
+        bool detailAvailable=false,detailReady=false;
+        std::weak_ptr<const NorthlightGI::DetailProbeVolume> uploadedDetail;
+        std::array<float,8> detailWindow{};
         VkEvent uploaded=VK_NULL_HANDLE;bool uploadPending=false;uint64_t pendingSince=0;
         std::vector<VkEvent> retiredEvents;
         uint32_t n=0;bool ready=false,hasPrevious=false;
@@ -81,8 +86,9 @@ struct ProbeGi {
         Outcome outcome=Outcome::Skipped;
         bool patch=false;
         unsigned count=0;
-        Image* images[Channels+2]{};
-        VkBufferImageCopy copies[Channels+2]{};
+        bool changeDetail=false;
+        Image* images[Channels+3]{};
+        VkBufferImageCopy copies[Channels+3]{};
     };
     struct Pack {
         std::mutex mutex;

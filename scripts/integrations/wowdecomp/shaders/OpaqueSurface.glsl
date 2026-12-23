@@ -64,7 +64,7 @@ AuthoredSurface authoredSurface(uint receiver, float z, vec3 encoded, vec3 ambie
     vec3 fog = regs.c[24].rgb;
     vec3 baseline = bakedLightingReference(ambient, regs.c[17].rgb, regs.c[16].z);
     vec3 materialLight = ambient;
-    float occlusionShare = 1.0;
+    float occlusionShare = regs.c[27].z; // WMO fill from the shared room policy.
     float transmission = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
     if (material >= 4u) {
         uint grade = material - 4u;
@@ -89,9 +89,8 @@ AuthoredSurface authoredSurface(uint receiver, float z, vec3 encoded, vec3 ambie
     }
     vec3 transported = transportedSurface(encoded, fog, transmission);
     vec3 albedo = boundedLightingAlbedo(transported, materialLight, transmission);
-    // Probe visibility can remove only the ambient fraction of the native
-    // baked lighting. The room grade further limits that fraction.
-    float ambientShare = ambientLightingShare(ambient, baseline);
+    // WMO room banks and the shared-tint grade contain no regional sun.
+    float ambientShare = material < 4u || material == 9u ? 1.0 : ambientLightingShare(ambient, baseline);
     return AuthoredSurface(transported, albedo, occlusionShare * ambientShare);
 }
 #endif

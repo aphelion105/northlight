@@ -30,10 +30,10 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     assert any('twins active' in m for m in marks(ordinary_log)), marks(ordinary_log)
     assert not any('composite' in m or 'fallback' in m for m in marks(ordinary_log)), 'an ordinary WMO was marked'
     marked, marked_log = frame(OVERRIDE)
-    assert any('RECEIVERMARK composite rooms=8 unlit=0 ok=1' in m for m in marks(marked_log)), marks(marked_log)
+    assert any('RECEIVERMARK composite rooms=20 unlit=0 ok=1' in m for m in marks(marked_log)), marks(marked_log)
     assert not any('fallback' in m for m in marks(marked_log)), marks(marked_log)
     # The marks themselves: with the layer's reset skipped (NORTHLIGHT_TEST_RECEIVER_KEEP_MARKS) the stencil still holds them, so the
-    # override WMO's quad reads 0x20 (the prelit reference, write mask 0x70) and nothing else is touched; an ordinary WMO marks nothing.
+    # override WMO's quad reads 0x60 (shared room tint, level 5, write mask 0x70) and nothing else is touched; an ordinary WMO marks nothing.
     def stencil(bank, keep, **extra):
         path = manifest.parent.parent / 'frame-mode3.bgra.stencil'
         path.unlink(missing_ok=True)
@@ -43,10 +43,10 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     kept = stencil(OVERRIDE, True)
     assert kept is not None and len(kept) == W * H, 'the fixture wrote no stencil readback'
     marked_texels = [i for i, s in enumerate(kept) if s & 0x70]
-    assert marked_texels and all(kept[i] & 0x70 == 0x20 for i in marked_texels), set(kept[i] for i in marked_texels)
+    assert marked_texels and all(kept[i] & 0x70 == 0x60 for i in marked_texels), set(kept[i] for i in marked_texels)
     xs, ys = [i % W for i in marked_texels], [i // W for i in marked_texels]
     assert 142 <= min(xs) and max(xs) <= 178 and 106 <= min(ys) and max(ys) <= 164, (min(xs), max(xs), min(ys), max(ys))
-    print(f'receiver marks: {len(marked_texels)} stencil texels hold 0x20 in x {min(xs)}-{max(xs)} y {min(ys)}-{max(ys)}')
+    print(f'receiver marks: {len(marked_texels)} stencil texels hold 0x60 in x {min(xs)}-{max(xs)} y {min(ys)}-{max(ys)}')
     assert not any(s & 0x70 for s in stencil(ORDINARY, True)), 'an ordinary WMO wrote marks'
     assert not any(s & 0x70 for s in stencil(OVERRIDE, False)), 'the layer left marks in the stencil after the world pass'
     # The room passes redraw only the marked pixels: nothing outside the draw's quad may differ from the ordinary frame. The fixture's

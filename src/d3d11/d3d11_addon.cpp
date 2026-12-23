@@ -431,6 +431,8 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     if (s->enabled) s->appearance=std::make_unique<Appearance>(root);
     NorthlightQuality::Settings quality;
     quality.giStrength=std::clamp(setting(L"GIStrength",quality.giStrength),0,240);
+    quality.giPrelitMix=std::clamp(setting(L"GIPrelitMix",quality.giPrelitMix),0,100);
+    quality.giRoomLightRetention=std::clamp(setting(L"GIRoomLightRetention",quality.giRoomLightRetention),0,100);
     quality.giBrightness=std::clamp(setting(L"GIBrightness",quality.giBrightness),-100,200);
     quality.giDistance=std::clamp(setting(L"GIDistance",quality.giDistance),36,156);
     quality.giThreads=std::clamp(setting(L"GIThreads",quality.giThreads),1,4);

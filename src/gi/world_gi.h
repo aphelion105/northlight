@@ -12,6 +12,7 @@
 #include <atomic>
 #include <array>
 #include "memory_footprint.h"
+#include "gi_texel_window.h"
 
 // Independent, portable world-geometry transport. No D3D or game addresses.
 namespace NorthlightGI {
@@ -36,6 +37,9 @@ Vec3 normalized(Vec3 a);
 struct WorldVertex { Vec3 position, normal; float u = 0, v = 0; };
 struct TexelView {
     const uint8_t* pointer=nullptr;size_t count=0;
+#if defined(_WIN32) && !defined(_WIN64)
+    TexelWindow::Pin pin{};
+#endif
     const uint8_t* data()const{return pointer;}size_t size()const{return count;}bool empty()const{return !count;}
     const uint8_t* begin()const{return pointer;}const uint8_t* end()const{return count?pointer+count:pointer;}
     const uint8_t& operator[](size_t i)const{return pointer[i];}
@@ -69,19 +73,57 @@ struct WorldMaterial {
     std::vector<uint8_t> rgba;
     // Pressure builds share only completed, byte-identical immutable texels.
     std::shared_ptr<const uint8_t> sharedTexels;size_t sharedTexelBytes=0;
-    TexelView texels()const{return {sharedTexels?sharedTexels.get():rgba.data(),sharedTexels?sharedTexelBytes:rgba.size()};}
-    size_t texelCapacity()const{return sharedTexels?sharedTexelBytes:rgba.capacity();}
+#if defined(_WIN32) && !defined(_WIN64)
+    std::shared_ptr<const TexelWindow::Slice> window;
+#endif
+    bool windowed()const{
+#if defined(_WIN32) && !defined(_WIN64)
+        return bool(window);
+#else
+        return false;
+#endif
+    }
+    size_t texelBytes()const{return sharedTexels||windowed()?sharedTexelBytes:rgba.size();}
+    TexelView texels()const{
+#if defined(_WIN32) && !defined(_WIN64)
+        if(window){
+            TexelWindow::Pin pin(window->section->acquire(0,true));
+            return {pin.view->address+window->offset,sharedTexelBytes,std::move(pin)};
+        }
+#endif
+        return {sharedTexels?sharedTexels.get():rgba.data(),texelBytes()};
+    }
+    size_t texelCapacity()const{return sharedTexels||windowed()?sharedTexelBytes:rgba.capacity();}
     // Identity of the allocation containing an immutable slice. sharedTexels
     // owns the allocation; the base is used only for footprint accounting.
     const uint8_t* texelSlab=nullptr;
     void shareTexelsFrom(const WorldMaterial& other){
         sharedTexels=other.sharedTexels;sharedTexelBytes=other.sharedTexelBytes;texelSlab=other.texelSlab;
+#if defined(_WIN32) && !defined(_WIN64)
+        window=other.window;
+#endif
     }
-    const void* texelStorage()const{return sharedTexels&&texelSlab?texelSlab:sharedTexels.get();}
-    size_t texelStorageCapacity()const{return sharedTexels&&texelSlab?MaterialTexelSlab::Capacity:texelCapacity();}
+    const void* texelIdentity()const{
+#if defined(_WIN32) && !defined(_WIN64)
+        if(window)return window.get();
+#endif
+        return sharedTexels.get();
+    }
+    const void* texelStorage()const{
+#if defined(_WIN32) && !defined(_WIN64)
+        if(window)return window->section.get();
+#endif
+        return sharedTexels&&texelSlab?texelSlab:sharedTexels.get();
+    }
+    size_t texelStorageCapacity()const{
+#if defined(_WIN32) && !defined(_WIN64)
+        if(window)return window->section->size;
+#endif
+        return sharedTexels&&texelSlab?MaterialTexelSlab::Capacity:texelCapacity();
+    }
     void accountTexels(NorthlightMemoryFootprint::Counter& memory)const{
         using namespace NorthlightMemoryFootprint;
-        if(!sharedTexels){memory.vector(Texels,rgba);return;}
+        if(!texelIdentity()){memory.vector(Texels,rgba);return;}
         if(memory.visit(texelStorage())){memory.add(Texels,texelStorageCapacity());memory.add(Metadata,64);}
     }
     float alphaCutoff = .5f;

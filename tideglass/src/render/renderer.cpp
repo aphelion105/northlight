@@ -182,6 +182,8 @@ bool Renderer::EnsureSceneTargets(IDirect3DDevice9* dev, const D3DSURFACE_DESC& 
     }
     SafeRelease(m_sceneBefore);
     SafeRelease(m_sceneWithWater);
+    SafeRelease(m_diffuseWater);
+    m_diffuseRetry=0;
     if (FAILED(dev->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, desc.Format, D3DPOOL_DEFAULT,
                                   &m_sceneBefore, nullptr)) ||
         FAILED(dev->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, desc.Format, D3DPOOL_DEFAULT,
@@ -474,8 +476,10 @@ static bool BindForegroundStencil(IDirect3DDevice9* dev, IDirect3DSurface9* dept
 
 bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
                               const FrameInputs& in, const Config& cfg, bool shadeSurface, IDirect3DTexture9* nativeWater,
-                              IDirect3DTexture9* refractionScene, IDirect3DTexture9* surfaceVisibility, uint32_t stencilBit)
+                              IDirect3DTexture9* refractionScene, IDirect3DTexture9* surfaceVisibility, uint32_t stencilBit,
+                              IDirect3DTexture9* opaqueDepth, IDirect3DTexture9** diffuse)
 {
+    if(diffuse)*diffuse=nullptr;
     m_distanceAtmosphereShaded=false;
     if(m_surfaceResult==SurfaceResult::AbortFrame)return Skip("water frame already abandoned after unrecoverable failure");
     m_surfaceResult=SurfaceResult::Unchanged;
@@ -493,10 +497,10 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     // A host's material lighting belongs in the refraction source, not on the
     // completed water. Borrow its matching copy for this call; preserve the
     // original scene for underwater, later liquids, failures and the next frame.
-    struct RefractionColourScope {
+    struct BorrowedTextureScope {
         IDirect3DTexture9*& current; IDirect3DTexture9* original;
-        ~RefractionColourScope() { current = original; }
-    } colourScope{m_sceneBefore, m_sceneBefore};
+        ~BorrowedTextureScope() { current = original; }
+    } colourScope{m_sceneBefore, m_sceneBefore}, depthScope{m_snapshot, m_snapshot};
     if (refractionScene) {
         D3DSURFACE_DESC supplied = {};
         const bool matching = SUCCEEDED(refractionScene->GetLevelDesc(0, &supplied)) &&
@@ -521,6 +525,17 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     // From below, the underwater view draws the surface itself from the scene captured before the liquid pass;
     // shading the client's surface as seen from above would only put a wrong layer over it.
     const bool seenFromBelow = cfg.underwater && in.cameraInWater;
+    // SurfaceDepth merges the mask with the final scene depth. Comparing it
+    // with an earlier snapshot would turn every late depth writer (including
+    // a fading model) into water. Use the same input for all surface passes,
+    // including the host's repaired tile joins and shoreline bias.
+    if (!seenFromBelow && nativeWater && opaqueDepth) {
+        D3DSURFACE_DESC supplied = {};
+        if (opaqueDepth == depthTexture || FAILED(opaqueDepth->GetLevelDesc(0, &supplied)) ||
+            supplied.Width != m_snapshotWidth || supplied.Height != m_snapshotHeight)
+            return Skip("invalid host opaque depth");
+        m_snapshot = opaqueDepth;
+    }
     if (seenFromBelow) {
         // Northlight supplies its water-only mask; standalone reaches this boundary before later models.
         // Keep the actual liquid geometry for the underside, not the camera's single horizontal plane.
@@ -542,7 +557,7 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         if(m_passRestoreFailed)m_surfaceResult=SurfaceResult::AbortFrame;
         return false;
     }
-    bool attempted=false,shaded=false;
+    bool attempted=false,shaded=false,exported=false;
     IDirect3DSurface9* rollback=nullptr;
     // The original native colour is retained until the surface transaction ends.
     // A failed draw may have written part of its target despite returning failure.
@@ -561,6 +576,7 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         else if(shaded)m_surfaceResult=SurfaceResult::Shaded;
         else if(attempted)m_surfaceResult=SurfaceResult::Recovered;
         const bool surfaceOutput=cfg.reflectionView==0&&cfg.refractionDebug==0&&cfg.seabedDebug==0&&cfg.reflectionDebug==0;
+        if(exported&&success&&restored&&recovered&&shaded&&surfaceOutput)*diffuse=m_diffuseWater;
         m_distanceAtmosphereShaded=success&&restored&&recovered&&shaded&&m_usingEnvironment&&surfaceOutput&&cfg.waterAtmosphere==1;
         return success&&restored&&recovered;
     };
@@ -633,7 +649,26 @@ bool Renderer::CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
             rollback=m_multisampleRollback;
         }
         if(bound && stencilBit)bound=BindForegroundStencil(dev,boundDepth,stencilBit);
+        // Export the transmission during the only water draw. A cleared
+        // alpha rejects clipped pixels, including late actors and shores.
+        if(m_diffuseRetry) --m_diffuseRetry;
+        if(bound && diffuse && !m_diffuseRetry && m_sceneDesc.MultiSampleType==D3DMULTISAMPLE_NONE &&
+           !cfg.reflectionView && !cfg.refractionDebug && !cfg.seabedDebug && !cfg.reflectionDebug){
+            if(!m_diffuseWater)
+                dev->CreateTexture(m_sceneDesc.Width,m_sceneDesc.Height,1,D3DUSAGE_RENDERTARGET,
+                                   D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&m_diffuseWater,nullptr);
+            IDirect3DSurface9* target=nullptr;
+            exported=m_diffuseWater && SUCCEEDED(m_diffuseWater->GetSurfaceLevel(0,&target)) &&
+                     SUCCEEDED(dev->ColorFill(target,nullptr,0)) &&
+                     SUCCEEDED(dev->SetRenderState(D3DRS_COLORWRITEENABLE1,15)) &&
+                     SUCCEEDED(dev->SetRenderTarget(1,target));
+            SafeRelease(target);
+            // Allow recovery from transient allocation failures without
+            // retrying a refused MRT on every water draw.
+            if(!exported)m_diffuseRetry=120;
+        }
         if(bound){attempted=true;shaded=SUCCEEDED(DrawScreenTriangle(dev));}
+        if(exported && FAILED(dev->SetRenderTarget(1,nullptr)))shaded=false;
         if(shaded && cfg.fineHighlights && cfg.specular>0 && in.lamps.positions[0][3]>0 &&
            !cfg.reflectionView && !cfg.refractionDebug && !cfg.seabedDebug && !cfg.reflectionDebug)
             shaded=DrawLampGlints(dev,in);
@@ -871,6 +906,8 @@ void Renderer::ReleaseDefaultPool()
     EndReflectionCapture(true);
     m_reflectionCaptureRemaining = 0;
     SafeRelease(m_snapshot);
+    SafeRelease(m_diffuseWater);
+    m_diffuseRetry=0;
     SafeRelease(m_sceneBefore);
     SafeRelease(m_sceneWithWater);
     SafeRelease(m_multisampleRollback);

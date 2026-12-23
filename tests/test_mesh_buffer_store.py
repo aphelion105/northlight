@@ -122,5 +122,5 @@ assert upload.index("reusableMaterial(m,") < upload.index('admitsGrowth("pressur
 assert 'const bool continuing=pressureReplayAllocation();' in reset_mesh
 assert 'if(continuing){keepPressureProbes=true;resetReplayPending=true;}' in reset_mesh
 assert 'if(!anyDefault&&!continuing)return;' in reset_mesh
-assert 'uploaded=next.bvh;uploadedMeshPlan=next.plan;' in commit
-assert 'uploaded.reset();uploadedMeshPlan.reset();' in w
+assert 'uploaded=next.bvh;bindMeshPlan(next.plan);' in commit and 'uploadedMeshPlan=plan;' in w
+assert 'uploaded.reset();bindMeshPlan({});' in w and 'committedGround=plan?plan->shadowGround:' in w

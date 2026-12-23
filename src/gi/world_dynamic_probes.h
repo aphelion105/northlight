@@ -115,7 +115,8 @@ class DynamicProbeLayer {
     struct Path { StaticPathRecord record;uint32_t usedGeneration=0; };
     std::unordered_map<ProbeGridKey,Path,Hash> paths_;
     size_t pathBytes_=0;
-    uint32_t generation_=0;
+    uint32_t generation_=0,lastSolveTick_=0;
+    bool hasSolve_=false;
     static uint32_t mix(uint32_t h){h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;return h;}
     static uint32_t cell(float v){return uint32_t(int32_t(std::floor(std::max(-1e9f,std::min(1e9f,v)))));}
     static float span(const Bounds& a,Vec3 low,Vec3 high) {
@@ -178,7 +179,7 @@ class DynamicProbeLayer {
 public:
     // Static world/light generation changed: every correction is stale.
     void reset(const WorldScene* actors,const std::vector<uint32_t>& materialKeys={}) {
-        solved_.clear();paths_.clear();pathBytes_=0;generation_=0;bounds_.clear();previousBounds_.clear();rebuild(actors,materialKeys);
+        solved_.clear();paths_.clear();pathBytes_=0;generation_=0;hasSolve_=false;bounds_.clear();previousBounds_.clear();rebuild(actors,materialKeys);
     }
     // Only the observed actor packet changed. Corrections whose nearby actor
     // bounds are unchanged stay valid; the others are refreshed by budget.
@@ -222,13 +223,21 @@ public:
     // Retained solved corrections remain reusable after a camera-only cancel.
     template<class Solve,class Cancel>
     bool apply(std::vector<ProbeAtlasEntry>& atlas,Solve solve,Cancel cancel,
-               unsigned& reused,unsigned& computed) {
-        return applyBudget<true>(atlas,solve,cancel,reused,computed,DynamicSolveBudget);
+               unsigned& reused,unsigned& computed,unsigned budget=DynamicSolveBudget) {
+        return applyBudget<true>(atlas,solve,cancel,reused,computed,std::min(budget,DynamicSolveBudget));
     }
-    // Progressive static publication must not erase previously solved moving
-    // contributions or spend another dynamic solve budget on every batch.
-    // Use the same full-key, signature, age, selection and blending policy;
-    // only the final request publication computes new moving contributions.
+    // A partial export spends a slice of this request's existing budget.
+    // Keep the full pass's actor support, signature and candidate ceiling.
+    // Only the order of outstanding solves inside that set changes.
+    static constexpr unsigned ProgressSlice=8;
+    template<class Solve,class Cancel>
+    bool applyNear(std::vector<ProbeAtlasEntry>& atlas,Vec3 center,Solve solve,Cancel cancel,
+                   unsigned& reused,unsigned& computed,unsigned remaining) {
+        return applyBudget<true>(atlas,solve,cancel,reused,computed,std::min(ProgressSlice,remaining),&center);
+    }
+    void noteSolve(uint32_t tick){lastSolveTick_=tick;hasSolve_=true;}
+    bool lastSolve(uint32_t& tick)const{tick=lastSolveTick_;return hasSolve_;}
+    // A cached export never starts new work.
     template<class Cancel>
     bool applyCached(std::vector<ProbeAtlasEntry>& atlas,Cancel cancel,unsigned& reused) {
         unsigned computed=0;
@@ -251,7 +260,7 @@ private:
     }
     template<bool WithBudget,class Solve,class Cancel>
     bool applyBudget(std::vector<ProbeAtlasEntry>& atlas,Solve solve,Cancel cancel,
-                     unsigned& reused,unsigned& computed,unsigned budget) {
+                     unsigned& reused,unsigned& computed,unsigned budget,const Vec3* center=nullptr) {
         // Without valid actor bounds, every probe has zero dynamic weight.
         if(bounds_.empty())return !cancel();
         struct Candidate {ProbeAtlasEntry* entry;float distance,amount;uint32_t signature,solvedGeneration;bool fresh,chosen;Solved* solved=nullptr;};
@@ -286,6 +295,18 @@ private:
             auto found=solved_.find(c.entry->key);
             if(found!=solved_.end()){c.solved=&found->second;c.solvedGeneration=found->second.solvedGeneration+1;c.fresh=found->second.signature==c.signature;}
             if constexpr(WithBudget)if(!c.fresh)mismatched.push_back(&c);
+        }
+        if constexpr(WithBudget)if(center&&budget){
+            const auto distance=[&](const Candidate* c){
+                const auto d=c->entry->probe.position-*center;return dot(d,d);
+            };
+            // Only reorder the bounded prefix. Equal distances keep the
+            // deterministic actor-distance and world-key tie break.
+            std::partial_sort(mismatched.begin(),mismatched.begin()+std::min<size_t>(budget,mismatched.size()),mismatched.end(),
+                [&](const Candidate* a,const Candidate* b){
+                    const float x=distance(a),y=distance(b);
+                    return x==y?nearer(*a,*b):x<y;
+                });
         }
         for(size_t i=0;i<mismatched.size()&&i<DynamicNearestTier&&budget;++i){mismatched[i]->chosen=true;--budget;}
         // Cached-only publication cannot choose a solve, so ordering is unused.

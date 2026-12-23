@@ -4,9 +4,23 @@
                 const auto memoryBefore=workerAdmissionProbe.stats();const double memoryMsBefore=workerMemoryMs;
                 auto phaseStart=std::chrono::steady_clock::now();double previousProfileMs=memoryProfileMs;
                 auto phaseElapsed=[&](){const auto now=std::chrono::steady_clock::now();const double ms=std::chrono::duration<double,std::milli>(now-phaseStart).count()-(memoryProfileMs-previousProfileMs);phaseStart=now;previousProfileMs=memoryProfileMs;return std::max(0.,ms);};
+                // Prefer normal quality when it fits. A single same-map publication
+                // can remain drawable during a smaller, separately budgeted build.
+                if(boundedSceneEntry&&!nativeColdBuild&&!restore&&generations.live()==1&&!NorthlightFrameParityClock::enabled()){
+                    const auto normal=NorthlightGeometryMemory::coldChunkBuildBudget();
+                    if(!NorthlightGeometryMemory::admits(workerMemory(normal),normal)){
+                        std::lock_guard<std::mutex> lock(mutex);
+                        compactReplacement=!builtGeometry&&published&&published->bvh&&published->meshPlan&&published->map==r.map;
+                    }
+                }
+                if(replacementLift!=compactReplacement){
+                    coldLift.clear();terrainSizeHint={};replacementLift=compactReplacement;
+                }
+                if(compactReplacement)chunkedLocal=coldRecovery=true;
                 // Probe with the lifted budget: a witness block below its contiguous floor falls back to a full walk.
                 const auto plainEntry=restore?NorthlightGeometryMemory::coldInBuildBudget():
-                    nativeColdBuild?NorthlightGeometryMemory::nativeColdBuildBudget(0,true):
+                    compactReplacement?NorthlightGeometryMemory::replacementBudget(0,true):
+                    nativeColdBuild?NorthlightGeometryMemory::nativeColdBuildBudget(0,true,missingRegion):
                     coldRecovery?NorthlightGeometryMemory::coldChunkBuildBudget():NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB);
                 auto& initialLift=coldRecovery?coldLift:entryLift;
                 auto entryBudget=restore?plainEntry:initialLift.apply(plainEntry,GetTickCount());
@@ -22,6 +36,11 @@
                 }
                 if(!restore&&!generations.canAdmit()){++generationDeferrals;{std::lock_guard<std::mutex> lock(mutex);generationStall.deferred(GetTickCount());}deferBuild("generation-deferred",memory,100);continue;}
                 {std::lock_guard<std::mutex> lock(mutex);generationStall.admitted();}
+                if(boundedSceneEntry&&!restore&&!regionClaim.acquire(memory.available)){
+                    // Only the geometry worker backs off. Continue serving the
+                    // last publication and wake promptly on retarget or shutdown.
+                    deferBuild("reflection-preparing",memory,80);continue;
+                }
                 // Reclaim optional caches against the same budget used to admit the build,
                 // including any temporary increase after a previous allocation refusal.
                 profileMemory("before-entry-reclaim");
@@ -55,20 +74,21 @@
                 // END CHUNKED ENTRY SELECTION
                 if(!NorthlightGeometryMemory::admits(memory,entryBudget)){stallBegin("build-deferred",memory,entryBudget.available,entryBudget.largest);deferBuild("build-deferred",memory,1000,&entryBudget);continue;}
                 const auto geometryBudget=[&](uint64_t bytes=0){
-                    if(nativeColdBuild)return NorthlightGeometryMemory::nativeColdBuildBudget(bytes);
+                    if(compactReplacement)return NorthlightGeometryMemory::replacementBudget(bytes);
+                    if(nativeColdBuild)return NorthlightGeometryMemory::nativeColdBuildBudget(bytes,false,missingRegion);
                     return (coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):NorthlightGeometryMemory::inBuildBudget(bytes);
                 };
                 const uint64_t entryAvailable=memory.available,entryLargest=memory.largest;
 #if defined(_WIN32) && !defined(_WIN64)
                 // Streaming can consume hundreds of MiB between entry and the
                 // shadow plan. Preserve large spans from the first cold block.
-                NorthlightGI::GeometryPlacement placement(nativeColdBuild);
+                NorthlightGI::GeometryPlacement placement(nativeColdBuild||compactReplacement,compactReplacement?NorthlightGeometryMemory::ReplacementGap:missingRegion?NorthlightGeometryMemory::RecoveryContiguous:NorthlightGeometryMemory::NativeColdContiguous);
 #endif
                 geometryMemoryDemand.store(0,std::memory_order_relaxed); // admitted: the build's own use is not a demand (the episode stays open)
                 // A memory refusal after entry: the next entry waits for what this attempt lacked.
                 auto liftEntry=[&](const char* stage,uint64_t required,uint64_t observed,uint64_t requiredLargest){
                     entryLiftMap=r.map;entryLiftCenter=r.geometryCenter;
-                    const uint64_t anchor=coldRecovery?NorthlightGeometryMemory::coldRefusalEntry(entryAvailable,observed,required,nativeColdBuild?plainEntry.available:NorthlightGeometryMemory::coldChunkBuildBudget().available):entryAvailable;
+                    const uint64_t anchor=coldRecovery?NorthlightGeometryMemory::coldRefusalEntry(entryAvailable,observed,required,(nativeColdBuild||compactReplacement)?plainEntry.available:NorthlightGeometryMemory::coldChunkBuildBudget().available):entryAvailable;
                     auto& lift=coldRecovery?coldLift:chunkedLocal?chunkLift:entryLift;lift.refused(anchor,required,observed,GetTickCount(),requiredLargest);
                     logf("WORLD geometry entry raised stage=%s requiredAvailableMiB=%llu requiredLargestMiB=%llu entryMiB=%llu refusedMiB=%llu stageRequiredMiB=%llu holdMs=%u",
                         stage,(unsigned long long)(lift.available>>20),(unsigned long long)(lift.largest>>20),(unsigned long long)(entryAvailable>>20),
@@ -110,6 +130,7 @@
                     giGeometryRadius=NorthlightGeometryMemory::localBuildRadius(requestedRadius,boundedCold,available,
                         nativeColdBuild?NorthlightGeometryMemory::NativeColdReserve:NorthlightGeometryMemory::ProcessReserve,
                         coldLift.active(GetTickCount()));
+                    if(compactReplacement)giGeometryRadius=std::min(giGeometryRadius,64.f);
                     if(nearFirst)giGeometryRadius=std::min(giGeometryRadius,NorthlightWorldStreaming::GeometryRetainDistance);
                     if(giGeometryRadius<requestedRadius&&NorthlightDiagnostics::enabled())
                         logf("WORLD compact geometry buildId=%llu availableMiB=%llu radius=%.0f requested=%.0f",
@@ -138,9 +159,9 @@
                 }
                 if(localBuilt)localDeferred=false;
 #if defined(_WIN32) && !defined(_WIN64)
-                if(nativeColdBuild&&NorthlightDiagnostics::enabled())
-                    logf("WORLD cold geometry buildId=%llu smallGapKiB=%zu localBuilt=%u reusedGapKiB=%zu fallbackKiB=%zu",
-                         (unsigned long long)r.id,placement.placed>>10,unsigned(localBuilt),placement.reused>>10,placement.fallback>>10);
+                if((nativeColdBuild||compactReplacement)&&NorthlightDiagnostics::enabled())
+                    logf("WORLD cold geometry buildId=%llu smallGapKiB=%zu localBuilt=%u reusedGapKiB=%zu fallbackKiB=%zu replacement=%u",
+                         (unsigned long long)r.id,placement.placed>>10,unsigned(localBuilt),placement.reused>>10,placement.fallback>>10,unsigned(compactReplacement));
 #endif
                 if(!localBuilt){
                     replacement.reset();
@@ -148,6 +169,14 @@
                     result->message=error.empty()?"No cached geometry for "+r.map:error;publishError();continue;
                 }
                 if(coldRecovery&&!restore)replacement->shareMaterialTexels();
+#if defined(_WIN32) && !defined(_WIN64)
+                if(NorthlightDiagnostics::enabled()){
+                    const auto w=NorthlightGI::TexelWindow::stats();
+                    logf("WORLD GI texel window buildId=%llu limitMiB=32 backingMiB=%.2f mappedMiB=%.2f peakMiB=%.2f maps=%u evictions=%u failures=%u timedMisses=%u lockWaitMs=%.3f serviceMs=%.3f peakMissMs=%.3f",
+                        (unsigned long long)r.id,w.backing/1048576.,w.mapped/1048576.,w.peak/1048576.,w.maps,w.evictions,w.failures,
+                        w.timedMisses,w.waitNs/1e6,w.serviceNs/1e6,w.maxMissNs/1e6);
+                }
+#endif
                 if(restore)logf("WORLD reset rebuild reused local BVH triangles=%zu cpuMiB=%.2f",replacement->triangleCount(),double(replacement->retainedBytes())/1048576);
                 const auto localStats=(coldRecovery?pressureGeometry:localGeometry).stats();
                 if(NorthlightDiagnostics::enabled())logf("WORLD local incremental: reads=%llu built=%llu reused=%llu reusedTriangles=%llu builtTriangles=%llu retainedMiB=%.2f flatMiB=%.2f bvhMiB=%.2f loadMs=%.3f pieceMs=%.3f assembleMs=%.3f bvhMs=%.3f totalMs=%.3f",
@@ -205,7 +234,7 @@
                     }
                     if(NorthlightGeometryMemory::admits(sample,budget))return true;
                     terrainDeferred=true;terrainSample=sample;terrainRequired=budget.available;terrainRequiredLargest=budget.largest;logGeometryMemory("shadow-terrain-allocation-deferred",sample,generations.live(),workerMemoryExact,&budget);
-                    logf("WORLD terrain allocation requestMiB=%.2f requiredContiguousMiB=%.2f",double(bytes)/1048576,double(bytes+NorthlightGeometryMemory::ContiguousMargin)/1048576);
+                    logf("WORLD terrain allocation requestMiB=%.2f requiredContiguousMiB=%.2f",double(bytes)/1048576,double(budget.largest)/1048576);
                     return false;
                 };
 #if NORTHLIGHT_DEV_TUNING
@@ -216,7 +245,7 @@
 #endif
                 const auto reachChoice=NorthlightTerrainReach::choose(reachState,std::max(profileReach,flightReach),GetTickCount(),entryAvailable,entryLargest);
                 reach=reachChoice.reach;
-                if(nearFirst)reach=std::min(reach,NorthlightShadowCascades::StaticRadius+NorthlightWorldStreaming::GeometryRetainDistance);
+                if(nearFirst||compactReplacement)reach=std::min(reach,NorthlightShadowCascades::StaticRadius+NorthlightWorldStreaming::GeometryRetainDistance);
 #if NORTHLIGHT_DEV_TUNING
                 devTerrainReach.store(reach);
 #endif
@@ -254,7 +283,7 @@
                 const bool terrainLoaded=NorthlightGI::loadInstancedScenes(shadowTiles,root+"world-cache/models",V(center.x-reach,center.y-reach,-100000),V(center.x+reach,center.y+reach,center.z+reach),shadowTerrain,error,1,terrainAdmission,terrainFilter,terrainChunkFilter,&terrainSizeHint,spoolTerrain?NorthlightGI::SceneSourceProvider{}:sceneSource,true,chunkedLocal||spoolTerrain,spoolTerrain);
                 if(terrainLoaded)terrainDeferred=false; // Optional reserve/provenance refusals preserve all accepted geometry.
                 const float shadowGround=terrainLoaded?NorthlightFlightShadow::ground(shadowTerrain,center):std::numeric_limits<float>::quiet_NaN();
-                if(!nearFirst&&!flightReach&&std::isfinite(shadowGround)&&center.z-shadowGround>128){
+                if(!nearFirst&&!compactReplacement&&!flightReach&&std::isfinite(shadowGround)&&center.z-shadowGround>128){
                     const auto coverage=NorthlightFlightShadow::coverage(center,shadowGround,4096);
                     flightReach=NorthlightFlightShadow::terrainReach(coverage.radius);
                     if(flightReach>NorthlightRegionalShadow::DefaultRadius)goto terrainStage;
@@ -318,6 +347,11 @@
                 }
                 plan->shadowGround=shadowGround;plan->shadowTerrainReach=reach;
                 plan->refineAfterCommit=nearFirst;
+                plan->retiredRegionRecovery=missingRegion;
+                plan->compactReplacement=compactReplacement;
+                if(missingRegion&&NorthlightDiagnostics::enabled())
+                    logf("WORLD geometry recovery buildId=%llu entryMiB=%llu largestMiB=%llu radius=%.0f",
+                         (unsigned long long)r.id,(unsigned long long)(entryAvailable>>20),(unsigned long long)(entryLargest>>20),giGeometryRadius);
                 const double shadowPlanMs=phaseElapsed();
                 profileMemory("after-shadow-plan",plan.get(),&shadowTerrain);
                 if(NorthlightDiagnostics::enabled())logf("WORLD terrain allocation largestMiB=%.2f checks=%u hinted=%u",double(terrainLargest)/1048576,terrainChecks,terrainSizeHint.hinted?1u:0u);

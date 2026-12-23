@@ -270,6 +270,14 @@ def conditions(s,pos):
             else:depth-=1
     return out
 def indirect_gate(file,source,position,fmt):
+    if file=='gpu_profile.h' and fmt.startswith(('GPU detail frame=','GPU cube frame=')):
+        renderer=fp.src('renderer.cpp').read_text()
+        return ('profile->watchSlowFrames(t.on&&diagnostics());' in renderer
+                and 'if(!watchSlow_||!timing()||!detailClock_)return;' in source
+                and 'if(!a.complete||!a.count)return;' in source
+                and 'if(gpuMs<4&&cpuMs<4)return;' in source
+                and 'if(!s.pending||s.undecided)continue;' in source)
+
     if file=='renderer.cpp' and fmt.startswith('logf(format,args...);});'):
         site='#if !defined(_WIN64)\n            modelPackets.report(frame,[](const char* format,auto... args){'
         if source[:position].endswith(site):
@@ -286,6 +294,12 @@ def indirect_gate(file,source,position,fmt):
         assert calls==['quality.diagnostics ? quality.spellTrace : 0']*2
         assert 'if (!g_spellTrace.remaining && !capture) return;' in patch
         assert 'g_spellTrace.configured && DiagnosticsRequested(NorthlightDiagnosticCapture::Fog)' in patch
+        return True
+    if file=='world_renderer.h' and fmt.startswith('WORLD memory scan '):
+        probe=source[source.rindex('NorthlightGeometryMemory::Sample probeGeometry(',0,position):position]
+        assert 'const bool measure=sizeof(void*)==4&&NorthlightDiagnostics::enabled();' in probe
+        assert any('if(measure&&admissionProbe.stats().fullScans!=before.fullScans)' in cond
+                   for cond in conditions(source,position))
         return True
     if file=='world_renderer.h' and fmt.startswith('WORLD live terrain slow '):
         upload=source[source.rindex('NorthlightLiveTerrainGPU::DriverTiming driverTiming;',0,position):position]
@@ -487,7 +501,7 @@ checks={
    contact.count('const bool timeAOBlur=gpuProfile->recording()&&cpuClockAvailable;')==1
    and re.findall(r'CpuScope timing\(([^;]+)\);',contact)==['timeAOBlur?&aoBlurSetup:nullptr','timeAOBlur?&aoBlurSubmit:nullptr']
    and '{width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,contact[1][3],contact[2][0]}' in r
-   and 'bool recording()const {return active_>=0&&!disabled_;}' in fp.src('gpu_profile.h').read_text(),
+   and 'bool recording()const {return timing()&&!slots_[active_].candidate;}' in fp.src('gpu_profile.h').read_text(),
  'world capture: raw sample frame in, diagnostics gated inside':(lambda route:
    len(re.findall(r'world->capture(?:UP)?\([^;]+;',route))==2
    and all(re.search(r',vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame\(frame\)(?:,bounds,&source\.mesh,source\.declaration,&source\.pose,&source\.bank)?\);$',call) for call in re.findall(r'world->capture(?:UP)?\([^;]+;',route))

@@ -70,7 +70,7 @@
             const float sunEnergy=in.sunActive?std::max({sourceColors[0].x,sourceColors[0].y,sourceColors[0].z}):0.f;
             bool pointStatePrepared=false;
             for(pointIndex=0;pointReady&&pointIndex<pointTargets.slots().size();++pointIndex)if(pointSlot().ready)
-                renderPointLighting(in.depth,in.waterMask,w,h,in.nearZ,in.farZ,in.minZ,in.maxZ,c[52][1],lampSunlitCut,c[20][2],sunEnergy,lightingCapture,lightingCapture?nullptr:&pointStatePrepared,pointInputs,int(pointIndex)==reflectedPoint?reflectionGain:0.f);
+                renderPointLighting(in.depth,in.waterMask,w,h,in.nearZ,in.farZ,in.minZ,in.maxZ,c[52][1],lampSunlitCut,c[20][2],sunEnergy,lightingCapture,lightingCapture?nullptr:&pointStatePrepared,pointInputs,int(pointIndex)==reflectedPoint?reflectionGain:0.f,c[30][0]>1.5f);
             pointIndex=0;
         };
         return localLighting.drawSurface(d,pass,localLights,profile,effectsBuckets,lightingCapture,pointInputs,

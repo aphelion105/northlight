@@ -112,6 +112,19 @@ int main(int argc,char** argv){
          const Document reloaded(changed[0].bytes());assert(qualityOf(reloaded,"").giPrelitMix==next.quality.giPrelitMix);}
      fails([&]{applyChanges(docs,fields,f->id()+"\t101\n");});fails([&]{applyChanges(docs,fields,f->id()+"\t-1\n");});}
     {const auto docs=factoryDocuments();const auto config=configOf(docs,"");const auto fields=schema(docs,docs,config,"");
+     const auto f=std::find_if(fields.begin(),fields.end(),[](const Field& value){return value.key=="GIRoomLightRetention";});
+     assert(f!=fields.end()&&f->low=="0"&&f->high=="100"&&f->saved=="20"&&f->apply==ApplyMode::FrameBoundary);
+     for(const char* value:{"0","10","20","100"}){
+         const auto changed=applyChanges(docs,fields,f->id()+"\t"+value+"\n");
+         const auto next=configOf(changed,"");
+         const auto live=liveQualityUpdate(config.quality,next.quality);
+         assert(live.giRoomLightRetention==unsigned(std::stoul(value))&&live.giPrelitMix==config.quality.giPrelitMix);
+         assert(!giRequestChanged(config.quality,next.quality,config.celestial,next.celestial));
+         assert(qualityOf(Document(changed[0].bytes()),"").giRoomLightRetention==live.giRoomLightRetention);
+     }
+     fails([&]{applyChanges(docs,fields,f->id()+"\t101\n");});
+     fails([&]{applyChanges(docs,fields,f->id()+"\t-1\n");});}
+    {const auto docs=factoryDocuments();const auto config=configOf(docs,"");const auto fields=schema(docs,docs,config,"");
      const auto f=std::find_if(fields.begin(),fields.end(),[](const Field& value){return value.key=="GIPreserveRigidRoomLight";});
      assert(f!=fields.end()&&f->kind=="check"&&f->saved=="1"&&f->apply==ApplyMode::FrameBoundary);
      const auto changed=applyChanges(docs,fields,f->id()+"\t0\n");const auto next=configOf(changed,"");

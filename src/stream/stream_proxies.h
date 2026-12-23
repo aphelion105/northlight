@@ -18,12 +18,14 @@
 #include <cstring>
 #include <functional>
 #include "replay_mapped_read.h"
+#include "transient_storage.h"
 #include "geometry_handoff.h"
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 #include "command_queue.h"
@@ -95,6 +97,9 @@ struct Task {void (*fn)(void*,StreamCore&);void* arg;Cmd diagnosticLabel=Cmd::Qu
 struct SliceMem {
     struct Header {
         unsigned char* allocation;
+#if defined(_WIN32) && !defined(_WIN64)
+        std::size_t reserved=0;
+#endif
 #ifdef NORTHLIGHT_GEOMETRY_HANDOFF
         NorthlightGeometry::Loan loan{};
 #endif
@@ -110,6 +115,10 @@ struct SliceMem {
 #ifdef NORTHLIGHT_GEOMETRY_HANDOFF
                 node->loan.release();
 #endif
+#if defined(_WIN32) && !defined(_WIN64)
+                if(node->reserved)NorthlightTransient::release(node->allocation,node->reserved);
+                else
+#endif
                 delete[] node->allocation;
                 node=next;
             }
@@ -119,6 +128,13 @@ struct SliceMem {
     Storage storage;
     void allocate(std::size_t size,bool zero){
         if(size>SIZE_MAX-sizeof(Header))throw std::bad_alloc();
+#if defined(_WIN32) && !defined(_WIN64)
+        if(size>=NorthlightTransient::Minimum){
+            auto* allocation=static_cast<unsigned char*>(NorthlightTransient::reserve(sizeof(Header)+size));
+            storage.reset(::new(static_cast<void*>(allocation)) Header{allocation,sizeof(Header)+size});
+            return; // Newly committed pages are already zeroed.
+        }
+#endif
         auto* allocation=new unsigned char[sizeof(Header)+size];
         storage.reset(::new(static_cast<void*>(allocation)) Header{allocation});
         if(zero)std::memset(data(),0,size);
@@ -349,6 +365,20 @@ struct StreamCore {
     TexReadbackDiag texDiag;   // 0.3.206 (task 31): per-level texture readback report (game thread; recorded only while timing)
     IdleImageLocks idleImages; // bounded RenderProfile-only Lock entry/return/fill provenance; atomic replay observations
     const std::function<void(const char*)>* idleLog=nullptr; // existing Replayer sink, producer-only use; cleared after join
+    // Producer only. Measure the gap after a scene opens without timing
+    // every draw. Unwrapped calls may also occur between these boundaries.
+    std::uint64_t sceneReturnedNs=0,sceneGapFrame=~std::uint64_t(0);
+    void nextSceneCall(std::uint16_t cmd) noexcept {
+        const auto start=std::exchange(sceneReturnedNs,std::uint64_t(0)),end=nowNs();
+        if(end<=start||end-start<8000000||sceneGapFrame==frameNo||!idleLog||!*idleLog)return;
+        sceneGapFrame=frameNo;
+        try{
+            char line[320];
+            std::snprintf(line,sizeof line,"CSTREAM API_GAP producerFrame=%llu before=Device::BeginScene nextGenerated=%s startNs=%llu endNs=%llu wallMs=%.3f",
+                (unsigned long long)frameNo,cmdName((Cmd)cmd),(unsigned long long)start,(unsigned long long)end,double(end-start)/1e6);
+            (*idleLog)(line);
+        }catch(...){}
+    }
     std::uint64_t idleLogWindow=0;unsigned idleLogCount=0;
     void reportIdleImage(const IdleImageLock& p){
         if(!idleImages.enabled()||!p.id||!idleLog||!*idleLog||!callerModule)return;
@@ -462,9 +492,13 @@ inline Queue& ProxyBase::streamQueue(){return core->q;}
 inline std::uint64_t gameWaitsNs(const Counters& s){return get(s.syncNs)+get(s.backpressureNs)+get(s.presentNs);}
 struct CallScope {   // 1 in 16 generated method bodies: 16 x (elapsed - waits - snapshot capture) into recordSampledNs
     Counters* st=nullptr;std::uint64_t t0=0,w0=0,clock=0;std::uint16_t id=0;
-    CallScope(StreamCore& c,std::uint16_t cmd){if(c.timing&&(++c.timingN&15)==0){st=&c.q.stats;clock=c.clockNs;id=cmd<kMaxCmdIds?cmd:0;w0=gameWaitsNs(*st)+get(st->snapNs);t0=nowNs();}}
+    StreamCore* scene=nullptr;
+    CallScope(StreamCore& c,std::uint16_t cmd){
+        if(c.sceneReturnedNs)c.nextSceneCall(cmd);
+        if(cmd==std::uint16_t(Cmd::Device_BeginScene)&&c.idleImages.enabled())scene=&c;
+        if(c.timing&&(++c.timingN&15)==0){st=&c.q.stats;clock=c.clockNs;id=cmd<kMaxCmdIds?cmd:0;w0=gameWaitsNs(*st)+get(st->snapNs);t0=nowNs();}}
     CallScope(const CallScope&)=delete;CallScope& operator=(const CallScope&)=delete;
-    ~CallScope(){if(st){const std::uint64_t e0=nowNs()-t0,e=e0>clock?e0-clock:0,w=gameWaitsNs(*st)+get(st->snapNs)-w0,ns=(e>w?e-w:0)*16;own(st->recordSampledNs,ns);own(st->cmdSampledNs[id],ns);own(st->cmdSamples[id]);}}
+    ~CallScope(){if(st){const std::uint64_t e0=nowNs()-t0,e=e0>clock?e0-clock:0,w=gameWaitsNs(*st)+get(st->snapNs)-w0,ns=(e>w?e-w:0)*16;own(st->recordSampledNs,ns);own(st->cmdSampledNs[id],ns);own(st->cmdSamples[id]);}if(scene)scene->sceneReturnedNs=nowNs();}
 };
 struct LockScope {   // every buffer/image Lock or Unlock: elapsed minus the waits inside into lockNs
     Counters* st=nullptr;std::uint64_t t0=0,w0=0,clock=0;

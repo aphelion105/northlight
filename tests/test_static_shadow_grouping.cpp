@@ -23,7 +23,14 @@ static uint64_t digest(const Model& m){
     for(const auto& v:m.vertices){word(v.x);word(v.y);word(v.z);word(v.u);word(v.v);}
     for(size_t i=0;i<m.indexCount();++i)word(m.indexAt(i));
     for(const auto& b:m.batches){word(b.firstIndex);word(b.indexCount);word(b.material);word(b.low.x);word(b.low.y);word(b.low.z);word(b.high.x);word(b.high.y);word(b.high.z);}
-    for(size_t i=0;i<m.materials.size();++i){const auto& x=m.materials[i];word(x.alphaCutoff);word(x.width);word(x.height);word(x.addressU);word(x.addressV);word(m.materialKeys[i]);for(auto alpha:*m.uploadAlpha[i])word(alpha);}
+    for(size_t i=0;i<m.materials.size();++i){const auto& x=m.materials[i];word(x.alphaCutoff);word(x.width);word(x.height);word(x.addressU);word(x.addressV);word(m.materialKeys[i]);
+#if defined(_WIN32) && !defined(_WIN64) && defined(NORTHLIGHT_STATIC_ALPHA_VIEW)
+        AlphaRead read(m.uploadAlpha[i].get());assert(read.data);
+        for(size_t j=0;j<m.uploadAlpha[i]->size();++j)word(read.data[j]);
+#else
+        for(auto alpha:*m.uploadAlpha[i])word(alpha);
+#endif
+    }
     assert(m.drawModel&&m.drawModel->batches.size()==m.batches.size());
     return hash;
 }

@@ -203,7 +203,7 @@ public:
                    float dt,bool validWorld,bool sceneCut,float reference=Pipeline::ReferenceGrey,NorthlightStateBlockPool* pool=nullptr,
                    IDirect3DTexture9* firstBloom=nullptr,IDirect3DSurface9* firstBloomSurface=nullptr,
                    IDirect3DTexture9* secondBloom=nullptr,IDirect3DSurface9* secondBloomSurface=nullptr,IDirect3DSurface9* legacyDestination=nullptr,
-                   void (*mark)(void*,const char*)=nullptr,void* profile=nullptr){
+                   void (*mark)(void*,const char*)=nullptr,void* profile=nullptr,void (*part)(void*,const char*)=nullptr){
         // Optional asynchronous stage boundaries. The owner supplies a callback only on sampled frames.
         SavedState saved(device,pool);if(!saved.ok||!linear.texture)return E_FAIL;
         HRESULT hr=S_OK;bool prepared=false;
@@ -221,22 +221,27 @@ public:
             historyIndex=next;historyReady=true;
         }
         if(mark)mark(profile,"HDRExposure");
+        if(part)part(profile,"begin");
         worldWasValid=useExposure;
         IDirect3DTexture9* bloomTexture=nullptr;
         NorthlightBloom::Layout halo;
         if(!NorthlightBloom::useWide(settings.bloom,settings.wideBloom))resetWide();
         else if(ensureWide(device)){
+            if(part)part(profile,"WideSetup");
             const auto layout=NorthlightBloom::Layout::reduced(width,height);
             const auto [bw,bh]=layout;
             const unsigned hw=widePaired?(bw+1)/2:bw;
             float parameters[4];layout.reduction(parameters,width,height);
             hr=pass(device,wideTargets[0].surface,wideHorizontal,hw,height,linear.texture,nullptr,nullptr,parameters,prepared,wideCompanion.surface);
+            if(part)part(profile,"WideHorizontal");
             const float vertical[]={parameters[0],parameters[1],widePaired?float(hw):parameters[2],parameters[3]};
             if(SUCCEEDED(hr))hr=pass(device,wideTargets[1].surface,wideVertical,bw,bh,wideTargets[0].texture,wideCompanion.texture,nullptr,vertical,true);
+            if(part)part(profile,"WideVertical");
             layout.resolve(parameters);
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
             if(SUCCEEDED(hr))hr=pass(device,wideTargets[2].surface,wideResolve,bw,bh,wideTargets[1].texture,nullptr,nullptr,parameters,true);
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+            if(part)part(profile,"WideResolve");
             if(SUCCEEDED(hr)){
                 bloomTexture=wideTargets[2].texture;prepared=true;
                 halo=layout;
@@ -250,15 +255,19 @@ public:
                 firstBloom=bloomTargets[0].texture;firstBloomSurface=bloomTargets[0].surface;
                 secondBloom=bloomTargets[1].texture;secondBloomSurface=bloomTargets[1].surface;
             }
+            if(part)part(profile,"BloomSetup");
             float parameters[]={2.f/width,0,0,0};
             hr=pass(device,firstBloomSurface,bloom,bw,bh,linear.texture,nullptr,nullptr,parameters,prepared);if(FAILED(hr))return hr;
+            if(part)part(profile,"Horizontal");
             parameters[0]=0;parameters[1]=1.f/bh;parameters[2]=1;
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
             hr=pass(device,secondBloomSurface,bloomVertical,bw,bh,firstBloom,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+            if(part)part(profile,"Vertical");
             prepared=true;
             bloomTexture=secondBloom;
         }
+        if(part)part(profile,"end");
         if(mark)mark(profile,"HDRBloom");
         hr=prepared?quadTarget(device,destination,width,height,3):quadState(device,destination,width,height,3);if(FAILED(hr))return hr;
         if(legacyDestination){hr=device->SetRenderTarget(1,legacyDestination);if(FAILED(hr))return hr;device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}

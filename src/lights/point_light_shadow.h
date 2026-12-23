@@ -157,14 +157,17 @@ inline unsigned staticCasterFaces(const FaceClip& clip,const NorthlightLocalLigh
     return clip.mask(lo,hi,true);
 }
 inline void faceContent(const NorthlightLocalShadowSignature::Records& records,const NorthlightLocalLights::Light& l,
-                        const float (&matrices)[6][16],NorthlightLocalShadowSignature::Digest (&out)[6]){
+                        const float (&matrices)[6][16],NorthlightLocalShadowSignature::Digest (&out)[6],
+                        NorthlightLocalShadowSignature::Digest* terrain=nullptr){
     for(auto& digest:out)digest={};
+    if(terrain)for(unsigned face=0;face<6;++face)terrain[face]={};
     if(records.empty())return;
     const FaceClip clip(matrices);
     for(const auto& r:records){
-        if(r.terrain)continue;
+        if(r.terrain&&!terrain)continue;
         const unsigned mask=staticCasterFaces(clip,l,r.low,r.high);
-        for(unsigned face=0;face<6;++face)if(mask&(1u<<face))out[face].add(r.content);
+        auto* target=r.terrain?terrain:out;
+        for(unsigned face=0;face<6;++face)if(mask&(1u<<face))target[face].add(r.content);
     }
 }
 // Faces whose recorded static content (digest, known, generation) differs from

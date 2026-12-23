@@ -4,6 +4,7 @@
 #include "scene_source_cache.h"
 #include "world_dynamic_probes.h"
 #include "quality_settings.h"
+#include "../world/receiver_light_bank.h"
 #include "utf8_path.h"
 #include <future>
 
@@ -34,6 +35,7 @@ private:
         unsigned size=0;
         unsigned movingProbes=0;
         ProbeTextures::Layers layers;
+        std::shared_ptr<const NorthlightGI::DetailProbeVolume> detail;
         NorthlightGI::ProbeAtlasDelta delta;
     };
     std::filesystem::path root;
@@ -53,6 +55,7 @@ private:
     std::array<std::vector<NorthlightGI::AngularSkyResponse>,NorthlightGI::ProbeCascadeCount> angularResponses;
     NorthlightGI::DynamicProbeLayer dynamic;
     uint64_t generation=0;
+    NorthlightGI::DetailProbeLayer detailProbes;
     unsigned residentMoving=0;
     std::atomic<bool> stop{false};
     std::future<Bank> pending;
@@ -139,6 +142,9 @@ private:
                     solveProbePrepared(*geometry,position,prepared,settings.giRays,probeSeed(key));
             });
         }
+        if (!stop.load() && !r.aurora)
+            result.detail=detailProbes.refine(r.eye,generation+1,r.map,&pool,*geometry,prepared,settings.giRays,
+                [&]{return stop.load();},DetailProbeVolume::Count);
         if (!stop.load()) result.size=n;
         return result;
     }
@@ -213,6 +219,7 @@ public:
                 residentGeometry=bank.geometry; residentMap=map;
                 failed=!bank.geometry || (settings.giStrength && (!bank.size || !atlas.upload(d,map,bank.size,std::move(bank.layers),seconds,bank.delta)));
                 if (!failed) {
+                    atlas.uploadDetail(d,bank.detail,seconds);
                     resident=std::move(bank.request); residentMoving=bank.movingProbes;
                     publishedGeometryBuild=bank.geometryBuild; publishedGeometryBuild.atlasSize=bank.size;
                 }
@@ -237,6 +244,9 @@ public:
         rows[83][3]=float(NorthlightGI::ProbeCascadeCount-1);
         rows[66][0]=.01f*settings.giPrelitMix;
         rows[66][1]=.01f*settings.giBrightness;
+        rows[66][2]=NorthlightUnlitReceiver::removableFill(settings.giRoomLightRetention);
+        rows[66][3]=atlas.maps[6]?1.f:0.f;
+        if(atlas.maps[6])std::memcpy(rows[84],atlas.detailWindow.data(),sizeof(atlas.detailWindow));
         return atlas.maps;
     }
 };

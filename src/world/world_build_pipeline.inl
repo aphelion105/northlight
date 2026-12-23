@@ -69,6 +69,7 @@
 #endif
           NorthlightTerrainReach::State reachState;NorthlightGI::SceneSizeHint terrainSizeHint; /* terrain scene counts of the last build; keyed by reach, reset per map */NorthlightTerrainReach::Episode memoryStall;
           NorthlightGeometryMemory::EntryLift entryLift,chunkLift,coldLift;
+          bool recoveryLift=false,replacementLift=false;
           std::string entryLiftMap;V entryLiftCenter;
           // Episode logs (begin on the first memory refusal, end when the build is delivered or dropped).
           // `required` is the refused check's aggregate floor: published (at most the plain entry floor)
@@ -166,7 +167,16 @@
                 }catch(const std::bad_alloc&){logf("FOG FIELD deferred map=\"%s\" reason=allocation; previous field retained",r.map.c_str());}
             }
             // END FOG FIELD BUILD
-            if(!wanted&&builtValid&&!NorthlightWorldStreaming::needsGeometry(builtMap,builtCenter,r.map,r.geometryCenter))continue;
+            // A successful build is not proof of residency. The render thread
+            // can retire that publication and the camera can turn back before
+            // the next region is admitted. Never borrow the recovery budget
+            // while a generation is pending, published, or being retired.
+            bool missingRegion=false;
+            if(boundedSceneEntry&&!restore&&builtMap==r.map&&!generations.live()){
+                std::lock_guard<std::mutex> lock(mutex);
+                missingRegion=!builtGeometry&&(!published||!published->bvh);
+            }
+            if(!wanted&&builtValid&&!missingRegion&&!NorthlightWorldStreaming::needsGeometry(builtMap,builtCenter,r.map,r.geometryCenter))continue;
             builtValid=false;
             auto result=std::make_shared<Snapshot>();result->map=r.map;result->center=r.geometryCenter;
             DWORD started=GetTickCount();result->requestId=r.id;result->requestedAt=r.queuedAt;result->queueMs=started-r.queuedAt;
@@ -176,7 +186,10 @@
             if(profileThisBuild)memoryFootprintReportAt=started;
             // A hard scene change overlaps the stock client's asset load. Use bounded
             // staging immediately, before the transient free VA can admit a large build.
-            const bool boundedEntry=boundedSceneEntry&&!NorthlightWorldStreaming::retained(builtMap,builtCenter,r.map,r.camera);
+            const bool boundedEntry=missingRegion||(boundedSceneEntry&&!NorthlightWorldStreaming::retained(builtMap,builtCenter,r.map,r.camera));
+            if(recoveryLift!=missingRegion){
+                coldLift.clear();terrainSizeHint={};recoveryLift=missingRegion;
+            }
             // Without a usable previous region both GI and shadows wait for this
             // build. Match the game and replay threads only for that x86 handoff.
             struct EntryPriority {
@@ -184,6 +197,7 @@
                 ~EntryPriority(){if(raised)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);}
             } entryPriority{boundedEntry&&SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL)};
             const bool nativeColdBuild=boundedEntry&&!restore;
+            bool compactReplacement=false;
             // The replacement overlaps the first drawable generation. Keep the
             // bounded staging path and the larger reserve for retained scenes.
             bool chunkedLocal=bool(restore)||boundedEntry||entryMesh,coldRecovery=chunkedLocal,spoolTerrain=false;
@@ -207,11 +221,11 @@
                 if(fogRegion&&fogRegion->field)memory.allocation(Fog,fogRegion->field.get(),sizeof(*fogRegion->field));
                 maximumObservedCapacity=std::max(maximumObservedCapacity,memory.total());
                 logCpuFootprint("builder-reachable",stage,r.id,memory);
-                const auto entryBudget=coldRecovery?coldLift.apply(nativeColdBuild?NorthlightGeometryMemory::nativeColdBuildBudget(0,true):NorthlightGeometryMemory::coldChunkBuildBudget(),GetTickCount()):chunkedLocal?chunkLift.apply(NorthlightGeometryMemory::chunkBuildBudget(),GetTickCount()):entryLift.apply(NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB),GetTickCount());
+                const auto entryBudget=coldRecovery?coldLift.apply(compactReplacement?NorthlightGeometryMemory::replacementBudget(0,true):nativeColdBuild?NorthlightGeometryMemory::nativeColdBuildBudget(0,true,missingRegion):NorthlightGeometryMemory::coldChunkBuildBudget(),GetTickCount()):chunkedLocal?chunkLift.apply(NorthlightGeometryMemory::chunkBuildBudget(),GetTickCount()):entryLift.apply(NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB),GetTickCount());
                 NorthlightMemoryProfile::Admission admission;
                 admission.available=lastWorkerMemory.available;admission.largest=lastWorkerMemory.largest;admission.valid=lastWorkerMemory.valid;admission.largestExact=workerMemoryExact;
                 admission.entryRequired=entryBudget.available;admission.largestRequired=entryBudget.largest;
-                admission.reserve=nativeColdBuild?NorthlightGeometryMemory::NativeColdReserve:NorthlightGeometryMemory::ProcessReserve;admission.entryHeadroom=coldRecovery?NorthlightGeometryMemory::ColdEntryHeadroom:chunkedLocal?NorthlightGeometryMemory::EntryHeadroom-32*NorthlightGeometryMemory::MiB:NorthlightGeometryMemory::EntryHeadroom;admission.interiorHeadroom=(coldRecovery||spoolTerrain)?NorthlightGeometryMemory::ColdInBuildHeadroom:NorthlightGeometryMemory::InBuildHeadroom;
+                admission.reserve=compactReplacement?NorthlightGeometryMemory::ReplacementReserve:nativeColdBuild?NorthlightGeometryMemory::NativeColdReserve:NorthlightGeometryMemory::ProcessReserve;admission.entryHeadroom=compactReplacement?NorthlightGeometryMemory::ReplacementEntry:coldRecovery?NorthlightGeometryMemory::ColdEntryHeadroom:chunkedLocal?NorthlightGeometryMemory::EntryHeadroom-32*NorthlightGeometryMemory::MiB:NorthlightGeometryMemory::EntryHeadroom;admission.interiorHeadroom=(coldRecovery||spoolTerrain)?NorthlightGeometryMemory::ColdInBuildHeadroom:NorthlightGeometryMemory::InBuildHeadroom;
                 admission.minimumAvailable=minimumBuildAvailable==UINT64_MAX?0:minimumBuildAvailable;admission.maximumKnownCapacity=maximumObservedCapacity;
                 std::strncpy(admission.stage,stage,sizeof(admission.stage)-1);NorthlightMemoryProfile::store().admission(admission);
                 logf("WORLD MEMORY admission stage=%s buildId=%llu processReserveMiB=%llu entryHeadroomMiB=%llu interiorHeadroomMiB=%llu entryRequiredMiB=%llu availableMiB=%llu minObservedAvailableMiB=%llu maxObservedCapacityMiB=%.3f sampleAgeMs=%lu sampleValid=%u sourceChargedInclusiveMiB=%.3f sourceDecodedInclusiveMiB=%.3f sourceUncachedLeaseMiB=%.3f preparationChargedInclusiveMiB=%.3f ledgersNotAdditive=1 peaksAreSampled=1",
@@ -235,7 +249,9 @@
             // Geometry validity is spatial, independent of the latest GI
             // request ID. A camera retarget must not discard a usable build.
             auto currentGeometry=[&](){std::lock_guard<std::mutex> lock(mutex);return !stopping&&request.enabled&&NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);};
+            NorthlightGeometryMemory::GeometryClaim regionClaim;
             auto deferBuild=[&](const char* stage,NorthlightGeometryMemory::Sample sample,unsigned delay,const NorthlightGeometryMemory::Budget* budget=nullptr){
+                regionClaim.release();
                 DWORD now=GetTickCount();if(!memoryReportAt||now-memoryReportAt>=1000){memoryReportAt=now;logGeometryMemory(stage,sample,generations.live(),workerMemoryExact,budget);}
                 profileMemory(stage);
                 // GI retargets inside this region cannot make a failed memory
@@ -307,8 +323,10 @@
         if(solveRetries&&NorthlightDiagnostics::enabled())logf("WORLD allocation retry worker=solve attempt=%u",solveRetries);
         std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> scenePlan;std::shared_ptr<const PreparedCommit> scenePrepared;V sceneCenter;float sceneRadius=0;std::shared_ptr<const NorthlightRegionalFog::Field> sceneFog;std::string sceneMap;uint64_t sceneBuild=0;
         std::shared_ptr<Snapshot> previousLighting;
+        std::weak_ptr<NorthlightGI::BVH> releasedGeometry;
         NorthlightGI::ProbeCache probeCache;
         NorthlightGI::CoarseProbeLayer coarseProbes;
+        NorthlightGI::DetailProbeLayer detailProbes;
         NorthlightGI::ProbeVisibilityCache visibilityCache;
         NorthlightGI::ProbeRelightCache relightCache;std::string relightMap;
         NorthlightGI::DynamicProbeLayer dynamicProbes;
@@ -335,6 +353,8 @@
             if(bvh)bvh->accountMemory(memory);if(actors)actors->accountMemory(memory);if(probeCacheGeometry)probeCacheGeometry->accountMemory(memory);
             if(scenePlan)scenePlan->accountMemory(memory);
             coarseProbes.accountMemory(memory);probeCache.accountMemory(memory);relightCache.accountMemory(memory);dynamicProbes.accountMemory(memory);visibilityCache.accountMemory(memory);
+            detailProbes.accountMemory(memory);
+            if(previousLighting&&previousLighting->detailAtlas)previousLighting->detailAtlas->accountMemory(memory);
             NorthlightGI::accountProbeAtlas(memory,displayFallback);memory.vector(Metadata,sceneLights);memory.vector(Metadata,rawSceneLights);memory.vector(Metadata,actorTexelKeys);
             if(sceneLightIndex)memory.vector(Metadata,*sceneLightIndex);
             if(sceneFog)memory.allocation(Fog,sceneFog.get(),sizeof(*sceneFog));
@@ -386,6 +406,26 @@
                 if(!r.actorJob)r.giEnabled=false;
             }
             if(!r.menu)menuActorMemo={};
+            // The camera can return before the renderer retires the region.
+            // Reuse only the exact generation whose lights and centre we kept.
+            if(boundedSceneEntry&&!r.menu&&!adopted&&!bvh&&previousLighting&&sceneMap==r.map&&
+               NorthlightWorldStreaming::within(sceneCenter,r.camera,64)){
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if(!builtGeometry&&published&&published->map==sceneMap&&published->buildId==sceneBuild&&
+                       published->bvh&&published->meshPlan&&published->bvh==releasedGeometry.lock()){
+                        bvh=published->bvh;scenePlan=published->meshPlan;
+                        scenePrepared=published->prepared;sceneFog=published->fogField;
+                    }
+                }
+                if(bvh){
+                    previousLighting.reset();releasedGeometry.reset();
+                    const DWORD elapsed=stalled&&stallMap==sceneMap?started-stallStart:0;
+                    stalled=false;
+                    if(NorthlightDiagnostics::enabled())logf("WORLD GI reattached buildId=%llu request=%llu stallMs=%lu",
+                        (unsigned long long)sceneBuild,(unsigned long long)r.id,(unsigned long)elapsed);
+                }
+            }
             if(adopted){
                 bvh=std::move(adopted->bvh);scenePlan=std::move(adopted->plan);scenePrepared=std::move(adopted->prepared);sceneFog=std::move(adopted->fog);
                 sceneLights=std::move(adopted->lights);rawSceneLights=std::move(adopted->rawLights);sceneLightAttachments=std::move(adopted->lightAttachments);sceneMap=std::move(adopted->map);sceneCenter=adopted->center;sceneRadius=adopted->radius;
@@ -403,7 +443,7 @@
                  serve=bvh&&sceneMap==r.map&&NorthlightWorldStreaming::within(sceneCenter,r.camera,64)&&published&&published->bvh==bvh;
                  if(!serve){
                      if(published&&published->bvh==bvh&&bvh){
-                         previousLighting=std::make_shared<Snapshot>(*published);
+                         releasedGeometry=bvh;previousLighting=std::make_shared<Snapshot>(*published);
                          previousLighting->bvh.reset();previousLighting->meshPlan.reset();
                      }
                      geometryWanted=true;
@@ -536,6 +576,7 @@
                 result->probeRadiance={light.sunDirection,light.sunIrradiance,light.skyRadiance,true};
             }
             result->coarseAtlas=coarseProbes.atlas(r.map);
+            result->detailAtlas=detailProbes.atlas(r.map);
             DWORD solveStart=GetTickCount();bool obsolete=false,replaced=false;
             const auto solveWorkStart=std::chrono::steady_clock::now();
             // Called with mutex held. A camera-only request may consume this
@@ -563,6 +604,19 @@
                 else next.atlasDelta={};
             };
             const float coarseRadius=result->geometryRadius>0?result->geometryRadius:NorthlightQuality::giGeometryRadius(quality);
+            const auto refineCovered=[&](unsigned budget){
+                if(r.menu)return;
+                result->detailAtlas=detailProbes.refine(r.camera,lightingGeneration,r.map,solvePool.get(),
+                    *bvh,preparedLight,quality.giRays,[&](){
+                        std::lock_guard<std::mutex> lock(mutex);
+                        return stopping||(!fixedGi&&builtGeometry!=nullptr)||!compatiblePublication();
+                    },budget);
+            };
+            unsigned movingRemaining=NorthlightGI::DynamicSolveBudget;
+            movingStats={};
+            const auto solveMoving=[&](NorthlightGI::ProbeGridKey key,V p,NorthlightGI::StaticPathRecord* paths){
+                    if(paths&&actors)return NorthlightGI::solveProbeMoving(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),*actors,*paths,lightingGeneration,&movingStats);
+                    return NorthlightGI::solveProbePrepared(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),actors.get());};
             auto publishProgress=[&](){
                 if(fixedGi||!publicationCadence.due(GetTickCount(),result->processedProbes))return;
                 {std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;}
@@ -570,6 +624,7 @@
                 // solve. Reserve a small slice for the static cascade at the
                 // existing publication cadence. Never export stale actor work.
                 if(result->processedProbes>=64){
+                    refineCovered(128);
                     coarseProbes.run(r.probeCenter,sceneCenter,coarseRadius,*bvh,preparedLight,quality.giRays,
                         lightingGeneration,r.map,[&](){
                             std::lock_guard<std::mutex> lock(mutex);
@@ -581,17 +636,34 @@
                 // cancellation can modify an atlas already seen by rendering.
                 auto progress=std::make_shared<Snapshot>(*result);
                 progress->atlas=probeCache.atlas();progress->dynamicReused=progress->dynamicSolved=0;
-                if(!dynamicProbes.applyCached(progress->atlas,
+                bool movingSlice=false;
+#if (defined(_WIN32) && !defined(_WIN64)) || defined(NORTHLIGHT_TEST_PROGRESS_SLICE)
+                if(actors&&!r.menu&&movingRemaining&&!replaced){
+                    std::lock_guard<std::mutex> lock(mutex);
+                    movingSlice=!stopping&&compatibleTransport();
+                }
+#endif
+                if(movingSlice){
+                    const bool ready=dynamicProbes.applyNear(progress->atlas,r.dynamicCenter,solveMoving,
+                        [&](){std::lock_guard<std::mutex> lock(mutex);return stopping||!compatibleTransport();},
+                        progress->dynamicReused,progress->dynamicSolved,movingRemaining);
+                    movingRemaining-=progress->dynamicSolved;
+                    if(progress->dynamicSolved)dynamicProbes.noteSolve(GetTickCount());
+                    if(!ready)return;
+                    progress->movingStats=movingStats;progress->pathRecordBytes=dynamicProbes.pathBytes();
+                }else if(!dynamicProbes.applyCached(progress->atlas,
                     [&](){std::lock_guard<std::mutex> lock(mutex);return stopping||!compatiblePublication();},
                     progress->dynamicReused))return;
                 NorthlightGI::retainProbeDisplayFallback(progress->atlas,displayFallback);
                 prepareDelta(*progress);
                 progress->solveMs=GetTickCount()-solveStart;progress->superseded=superseded;
                 progress->solveWorkMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-solveWorkStart).count();
-                progress->retargeted=retargeted;progress->partial=true;progress->staticOnly=progress->dynamicReused==0;
+                progress->retargeted=retargeted;progress->partial=true;progress->staticOnly=progress->dynamicReused==0&&progress->dynamicSolved==0;
+                progress->dynamicSolveKnown=dynamicProbes.lastSolve(progress->dynamicSolveTick);
                 progress->relightStats=relightCache.stats();
                 progress->visibilityStats=visibilityCache.stats();
                 std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;
+                if(movingSlice&&request.actorJob!=r.actorJob)return;
                 publishProbesLocked(std::move(progress),serial);publicationCadence.published(GetTickCount());
             };
             auto noteSuperseded=[&](){
@@ -623,17 +695,18 @@
                 // survive camera-only retargeting; no completed probe is lost.
                 continue;
             }
-            result->atlas=probeCache.atlas();movingStats={};
+            refineCovered(NorthlightGI::DetailProbeVolume::Count);
+            result->atlas=probeCache.atlas();
             // Preserve all static world slots across pose/culling changes. The
             // observed actor scene only supplies a local radiance correction.
             if(!dynamicProbes.apply(result->atlas,
-                [&](NorthlightGI::ProbeGridKey key,V p,NorthlightGI::StaticPathRecord* paths){
-                    if(paths&&actors)return NorthlightGI::solveProbeMoving(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),*actors,*paths,lightingGeneration,&movingStats);
-                    return NorthlightGI::solveProbePrepared(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),actors.get());},
+                solveMoving,
                 [&](){std::lock_guard<std::mutex> lock(mutex);return stopping||!compatibleTransport();},
-                result->dynamicReused,result->dynamicSolved)){
+                result->dynamicReused,result->dynamicSolved,movingRemaining)){
                 noteSuperseded();result->atlas.clear();publishProgress();continue;
             }
+            if(result->dynamicSolved)dynamicProbes.noteSolve(GetTickCount());
+            result->dynamicSolveKnown=dynamicProbes.lastSolve(result->dynamicSolveTick);
             result->solveMs=GetTickCount()-solveStart;result->superseded=superseded;result->retargeted=retargeted;
             result->solveWorkMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-solveWorkStart).count();
             result->movingStats=movingStats;result->pathRecordBytes=dynamicProbes.pathBytes();

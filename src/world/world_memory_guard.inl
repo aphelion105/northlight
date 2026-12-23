@@ -53,9 +53,13 @@
         // A map transition or a rejected upload can precede the periodic
         // pressure signal. Still require a measured shortage below and
         // leave all per-page and contiguous allocation checks in place.
+        // A retained region can still draw while the builder repeatedly
+        // fails to fit its replacement. Start bounding spare CPU storage
+        // on the first measured refusal instead of waiting for expiry.
+        const bool blockedReplacement=geometryMemoryDemand.load(std::memory_order_relaxed)!=0;
         const bool waiting=sizeof(void*)==4&&retainSceneTargets&&
-            (memoryPressure||staticRecoveryPaused||meshRetry.waiting)&&!worldMeshDrawable();
-        bool on=waiting&&recoveryCacheLimits;
+            (blockedReplacement||((memoryPressure||staticRecoveryPaused||meshRetry.waiting)&&!worldMeshDrawable()));
+        bool on=waiting&&(blockedReplacement||recoveryCacheLimits);
         if(!waiting)recoveryCacheSampleAt=0;
         else if(!on){
             const auto now=GetTickCount();
@@ -69,7 +73,7 @@
             }
         }
         bool retain=false;
-        if(on&&gpuScene->meshPages.staticDefaultPages()){
+        if(on&&!blockedReplacement&&gpuScene->meshPages.staticDefaultPages()){
             const auto now=GetTickCount();
             retain=coldSourcesRetained;
             if(!coldSourceSampleAt||DWORD(now-coldSourceSampleAt)>=100){
@@ -85,7 +89,7 @@
             coldSourcesRetained=retain;
             replaySnapshots.setSharedSourceCeiling(on?(retain?24u:8u)<<20:std::numeric_limits<size_t>::max());
             replaySnapshots.setIndexCacheLimit(on?(retain?8u:4u)<<20:std::numeric_limits<size_t>::max());
-            if(NorthlightDiagnostics::enabled())logf("WORLD recovery cache limits active=%u retained=%u",unsigned(on),unsigned(retain));
+            if(NorthlightDiagnostics::enabled())logf("WORLD recovery cache limits active=%u retained=%u builderBlocked=%u",unsigned(on),unsigned(retain),unsigned(blockedReplacement));
         }
         const uint64_t terrainLimit=uint64_t(on?4:memoryTerrainHalved?16:32)<<20;
         if(terrainBoundsCache.persistentByteLimit()!=terrainLimit)terrainBoundsCache.setPersistentByteLimit(terrainLimit);

@@ -454,6 +454,7 @@ test_probe_blend_equivalence.py
 test_probe_cache_recycling.py
 test_probe_cascade.py
 test_probe_centre.py
+test_probe_detail_volume.py
 test_probe_grid_math.py
 test_probe_local_visibility.py
 test_probe_local_visibility_gpu.py
@@ -669,7 +670,9 @@ test_test_arch.py
 test_texture_identity.py
 test_texture_reset_gpu.py
 test_tideglass_adt_shadows.py
+test_tideglass_indoor_gpu.py
 test_tideglass_native_shaders.py
+test_tideglass_texture_blp.py
 test_tideglass_wmo_openings.py
 test_tideglass_x64_inputs.py
 test_tideglass_x64_layout.py
@@ -763,6 +766,7 @@ test_world_unshadowed_lighting_gpu.py
 test_world_update_profile.py
 test_world_upload_pixels.py
 test_x64_client_signatures.py
+test_x86_memory_window.py
 test_zone_tuner.py
 test_zone_tuning.py
 test_zone_tuning_wiring.py

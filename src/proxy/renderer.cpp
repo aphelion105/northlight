@@ -110,6 +110,11 @@
 #include "log_rotation.h"
 #include "memory_guard.h"
 #include "address_space_snapshot.h"
+#include "gi_texel_window.h"
+#if defined(NORTHLIGHT_MEMMAP_SITES)
+#include "static_shadow_alpha.h"
+#include "transient_storage.h"
+#endif
 #include "memory_switches.h"
 #include "northlight_mem.h"
 #include "m2_shader_families.h"
@@ -173,13 +178,18 @@ static NorthlightMemoryDiagnostics::Sample queryMemoryDiagnostic(void*) {
     if(GlobalMemoryStatusEx(&memory)){
         sample.availableVirtual=memory.ullAvailVirtual;sample.totalVirtual=memory.ullTotalVirtual;
         sample.availablePhysical=memory.ullAvailPhys;
-        uintptr_t address=0;MEMORY_BASIC_INFORMATION region={};
+        uintptr_t address=0,largestBase=0;MEMORY_BASIC_INFORMATION region={};
         while(VirtualQuery(reinterpret_cast<const void*>(address),&region,sizeof region)==sizeof region){
             ++sample.regions;
-            if(region.State==MEM_FREE){sample.totalFree+=region.RegionSize;sample.largestFree=std::max(sample.largestFree,std::uint64_t(region.RegionSize));}
+            if(region.State==MEM_FREE){
+                sample.totalFree+=region.RegionSize;
+                if(region.RegionSize>sample.largestFree){sample.largestFree=region.RegionSize;largestBase=reinterpret_cast<uintptr_t>(region.BaseAddress);}
+            }
             const std::uint64_t next=std::uint64_t(reinterpret_cast<uintptr_t>(region.BaseAddress))+region.RegionSize;
             if(next<=address||next>UINTPTR_MAX)break;address=uintptr_t(next);
         }
+        if(sizeof(void*)==4&&sample.largestFree)
+            NorthlightMemoryAdmission::publishHint(largestBase,largestBase+uintptr_t(sample.largestFree-1));
         sample.availableVirtual=NorthlightGeometryMemory::noteWalk(sample.availableVirtual,sample.totalFree,useWineVirtualMemoryBias());
         sample.valid=true;
     }
@@ -192,6 +202,23 @@ template<class T> static void drop(T*& p) { if (p) { p->Release(); p = nullptr; 
 static void memmapSink(const char* line){logf("%s",line);}
 static void memmapJob(void*,const void* data,std::size_t size){
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL); // idempotent; the first job may precede the first query
+#if defined(_WIN32) && !defined(_WIN64)
+    if(size==sizeof(NorthlightMemMap::Job)){
+        const auto w=NorthlightGI::TexelWindow::stats();
+        NorthlightMemMap::Job job{};std::memcpy(&job,data,sizeof job);
+        char line[384];
+        std::snprintf(line,sizeof line,"MEMMAP gi-window %.127s limitMiB=32 backingMiB=%.2f mappedMiB=%.2f peakMiB=%.2f maps=%u evictions=%u failures=%u",
+             job.label,w.backing/1048576.,w.mapped/1048576.,w.peak/1048576.,w.maps,w.evictions,w.failures);
+        memmapSink(line);
+#if defined(NORTHLIGHT_MEMMAP_SITES)
+        const auto& a=StaticShadow::alphaMemory;
+        std::snprintf(line,sizeof line,"MEMMAP transient %.127s alphaBackingMiB=%.2f alphaMappedMiB=%.2f alphaMaps=%u alphaFailures=%u alphaFallbacks=%u privateMiB=%.2f privateBlocks=%u",
+             job.label,a.backing.load()/1048576.,a.mapped.load()/1048576.,a.maps.load(),a.failures.load(),a.fallbacks.load(),
+             NorthlightTransient::liveBytes.load()/1048576.,NorthlightTransient::liveBlocks.load());
+        memmapSink(line);
+#endif
+    }
+#endif
     NorthlightMemMap::runJob(&memmapSink,data,size);
 }
 // task 42: MemMap=0 (default) = no walk. The process-level points precede WorldRenderer::loadQuality, so the first one reads the ini itself.
@@ -459,7 +486,24 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
 #ifndef _WIN64
     // The guard belongs to replay. Only this hint crosses to the game thread.
     std::atomic<bool> deferWaterInputs{false};
+    NorthlightGeometryMemory::ReflectionPressure reflectionPressure;
+    uint64_t lastWaterGap=0;
+    DWORD waterBudgetAt=0;
+    bool coordinatedWater=false;
+    static unsigned __cdecl admitWaterRegion(unsigned enter) noexcept {
+        using namespace NorthlightGeometryMemory;
+        if(!enter){regionBudget.release(RegionBudget::Reflection);return 1;}
+        MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+        return GlobalMemoryStatusEx(&m)&&regionBudget.acquire(RegionBudget::Reflection,corrected(m.ullAvailVirtual));
+    }
 #endif
+    bool waterSurfacePaused()const{
+#ifndef _WIN64
+        if(coordinatedWater&&cooperativeWater.RegionBudgetReady())
+            return reflectionPressure.mode==NorthlightGeometryMemory::ReflectionPressure::Paused;
+#endif
+        return memoryGuard.surfacesSuspended();
+    }
     bool waterResetOnReplay=false;
 #ifdef NORTHLIGHT_NATIVE_GX
     bool tideglassDaylightSetting=false;
@@ -644,13 +688,30 @@ public:
 private:
     std::unique_ptr<BufferedRendererLog> bufferedLog;
     IDirect3DQuery9* latencyQuery=nullptr;bool latencyPending=false,latencyFailed=false;std::uint64_t latencyWaits=0;double latencyWaitMs=0;double latencyLastMs=0; /* task 45: the last Present's wait, not reset by logging */
-    bool earlySceneSubmit=false;
+    bool earlySceneSubmit=false,overlapScene=false;
+    IDirect3DQuery9* sceneEvent=nullptr;
+    bool scenePending=false,sceneFailed=false;
+    unsigned overlapSubmits=0,overlapBusy=0,overlapErrors=0;
     bool nativeLightingSubmit=false;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0;
     bool retainM2MaterialTargets=false;
     unsigned terrainSubmitFrame=~0u;
     unsigned earlySceneSubmits=0,terrainSceneSubmits=0;
     enum class SceneBoundary {Terrain,Depth,Lighting};
+    // A flush hint only. Never replace, retire or wait on the pacing fence here.
+    void submitPendingScene(){
+        if(!sceneEvent||sceneFailed)return;
+        if(scenePending){
+            const auto state=sceneEvent->GetData(nullptr,0,0);
+            if(state==S_FALSE){++overlapBusy;return;}
+            if(state!=S_OK){sceneFailed=true;++overlapErrors;return;}
+        }
+        if(!SUCCEEDED(sceneEvent->Issue(D3DISSUE_END))){sceneFailed=true;++overlapErrors;return;}
+        const auto flushed=sceneEvent->GetData(nullptr,0,D3DGETDATA_FLUSH);
+        if(!SUCCEEDED(flushed)){sceneFailed=true;++overlapErrors;return;}
+        scenePending=flushed==S_FALSE;
+        terrainSubmitFrame=frame;++overlapSubmits;
+    }
     void submitSceneBeforeEffects(SceneBoundary boundary=SceneBoundary::Depth){
         if(boundary==SceneBoundary::Lighting){
             // In dense native scenes overlap AO with CPU shadow setup. Both
@@ -658,7 +719,10 @@ private:
             if(!nativeLightingSubmit||hdr.active||drawCalls-frameStartDrawCalls<4096||
                !gpuBound.bound()||!replayWait.bound())return;
         }else if(!earlySceneSubmit)return;
-        if(terrainSubmitFrame==frame||!latencyPending||!latencyQuery||latencyQuery->GetData(nullptr,0,0)!=S_OK)return;
+        if(terrainSubmitFrame==frame||!latencyPending||!latencyQuery)return;
+        const auto previous=latencyQuery->GetData(nullptr,0,0);
+        if(previous==S_FALSE&&overlapScene&&boundary==SceneBoundary::Depth)submitPendingScene();
+        if(previous!=S_OK)return;
         // Previous-frame pacing is complete. Submit once without polling.
         // The game's own EVENT/FLUSH still waits for the entire frame.
         latencyPending=false;
@@ -679,6 +743,10 @@ private:
     void markFrameGpu(){
         if(!latencyQuery&&!latencyFailed&&(FAILED(ext->CreateQuery(D3DQUERYTYPE_EVENT,&latencyQuery))||!latencyQuery)){latencyQuery=nullptr;latencyFailed=true;logf("CSTREAM GPU latency limit unavailable: no event query");}
         if(latencyQuery&&SUCCEEDED(latencyQuery->Issue(D3DISSUE_END)))latencyPending=true;
+        if(latencyPending&&overlapScene&&!sceneEvent&&!sceneFailed&&
+           (FAILED(ext->CreateQuery(D3DQUERYTYPE_EVENT,&sceneEvent))||!sceneEvent)){
+            sceneFailed=true;++overlapErrors;
+        }
     }
     void frameMarker(unsigned slot,unsigned n){
         IDirect3DSurface9* bb=nullptr;if(FAILED(ext->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&bb))||!bb)return;
@@ -859,7 +927,7 @@ private:
     HRESULT hdrBegin(bool present,const char* boundary="present"){
         if(!hdr.active||hdrUiPhase)return S_FALSE;
         const bool sampledHdr=gateFrame;CpuScope hdrTimer(sampledHdr?&cpuHdrFinish:nullptr);
-        auto* const hdrProfile=gpuSceneProfile&&gpuSceneProfile->recording()?gpuSceneProfile.get():nullptr;
+        auto* const hdrProfile=gpuSceneProfile&&gpuSceneProfile->timing()?gpuSceneProfile.get():nullptr;
         if(hdrProfile)hdrProfile->mark("LateScene");
         if(!hdrLegacyBack||!hdrPresentBack)return E_FAIL;
         D3DSURFACE_DESC desc{};HRESULT hr=hdrLegacyBack->GetDesc(&desc);
@@ -898,7 +966,13 @@ private:
                         "hdr-before-finish",1,true,desc.Width,desc.Height,D3DFMT_A16B16G16R16F,frame);
             }
             if(SUCCEEDED(hr))hr=hdrFrame.finish(ext,hdrSceneReady?hdrPresentBack:nullptr,hdrPresentBack,hdrFrameSettings,dt,validWorld,cut,reference,&stateBlocks,aoRaw,aoRawSurface,ao,aoSurface,hdr.logical.SwapEffect==D3DSWAPEFFECT_DISCARD?nullptr:hdrLegacyBack,
-                hdrProfile?+[](void* context,const char* stage){static_cast<NorthlightGpuProfile*>(context)->mark(stage);}:nullptr,hdrProfile);
+                hdrProfile?+[](void* context,const char* stage){static_cast<NorthlightGpuProfile*>(context)->mark(stage);}:nullptr,hdrProfile,
+                sizeof(void*)==4&&hdrProfile?+[](void* context,const char* stage){
+                    auto& trace=*static_cast<NorthlightGpuProfile*>(context);
+                    if(!std::strcmp(stage,"begin"))trace.beginDetail("HDRBloom");
+                    else if(!std::strcmp(stage,"end"))trace.endDetail("Finish");
+                    else trace.detailStep(stage);
+                }:nullptr);
             if(SUCCEEDED(hr))hdrCamera.accept(view);
         }
         if(ownScene)ext->EndScene();
@@ -4289,7 +4363,21 @@ public:
     bool setExclusiveOwner(bool on){if(!on){Guard mirrorLock(mirrorState.gate);mirrorState.finishDeferredTargets();if(modelNormals)modelNormals->setDeferredCapture(false);if(autoBump)autoBump->setTextureWriteGuard(false);}return mirrorState.gate.setExclusive(on);} /* 0.3.192 (CS): one thread makes every Device call (mirror_guard.h) */
     HRESULT STDMETHODCALLTYPE SetCursorProperties(UINT XHotSpot, UINT YHotSpot, IDirect3DSurface9* pCursorBitmap) override{Guard mirrorLock(mirrorState.gate);return ext->SetCursorProperties(XHotSpot, YHotSpot, mirrorResources.unwrap(pCursorBitmap));}
     HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=iSwapChain==0&&Type==D3DBACKBUFFER_TYPE_MONO&&ppBackBuffer&&gameBackBuffer(iBackBuffer,ppBackBuffer)?S_OK:ext->GetBackBuffer(iSwapChain, iBackBuffer, Type, ppBackBuffer);if(SUCCEEDED(hr)){mirrorResources.wrap(ppBackBuffer);}return hr;}
-    HRESULT STDMETHODCALLTYPE CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle);if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.noteCreate(static_cast<IDirect3DBaseTexture9*>(*ppTexture),Width,Height,Levels,Format); /* 0.3.198 (rain): the raw pointer, before wrap */mirrorResources.wrap(ppTexture);}return hr;}
+#if defined(_WIN32) && !defined(_WIN64)
+    NorthlightLegacyTarget legacyTarget;
+    unsigned directLegacyTargets=0;
+#endif
+    HRESULT STDMETHODCALLTYPE CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle) override{
+        Guard mirrorLock(mirrorState.gate);
+#if defined(_WIN32) && !defined(_WIN64)
+        const bool promoted=legacyTarget.matches(Width,Height,Levels,Usage,Format,Pool,pSharedHandle);
+        if(promoted)Format=D3DFMT_A8R8G8B8;
+#endif
+        HRESULT hr=ext->CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle);
+#if defined(_WIN32) && !defined(_WIN64)
+        if(promoted&&diagnostics()&&++directLegacyTargets==1)logf("DXVK target 2048x2048 A4R4G4B4 -> A8R8G8B8 direct hr=0x%08lx",(unsigned long)hr);
+#endif
+        if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.noteCreate(static_cast<IDirect3DBaseTexture9*>(*ppTexture),Width,Height,Levels,Format); /* 0.3.198 (rain): the raw pointer, before wrap */mirrorResources.wrap(ppTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle);if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.forget(static_cast<IDirect3DBaseTexture9*>(*ppVolumeTexture)); /* 0.3.198 (rain): address reuse */mirrorResources.wrap(ppVolumeTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle);if(SUCCEEDED(hr)){NorthlightReplayDrawState::noteTextureFormat(Format);weatherDetect.forget(static_cast<IDirect3DBaseTexture9*>(*ppCubeTexture)); /* 0.3.198 (rain): address reuse */mirrorResources.wrap(ppCubeTexture);}return hr;}
     HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, WINBOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle);if(SUCCEEDED(hr)){mirrorResources.wrap(ppSurface);}return hr;}
@@ -4389,8 +4477,22 @@ public:
         if(deferred&&(!memmapDeferredSeen||now-memmapDeferredAt>=600000)){point="memory-deferred";memmapDeferredSeen=true;memmapDeferredAt=now;}
         else if(!memmapEntryDone){if(frame-worldDrawFrame>=600){point="world-entry";memmapEntryDone=true;memmapPeriodicAt=now+600000;}}
         else if(int(now-memmapPeriodicAt)>=0){point="periodic";memmapPeriodicAt=now+600000;}
+#ifdef NORTHLIGHT_MEMMAP_SITES
+        if(memmapEntryDone&&world){
+            const bool enabled=world->surfaceSettings().autoBump!=0;
+            if(siteStarted&&enabled!=siteMaterials){sitePending=true;siteSwitchAt=now;}
+            siteMaterials=enabled;siteStarted=true;
+            if(!point&&sitePending&&now-siteSwitchAt>=1000)point=enabled?"materials-on":"materials-off";
+            if(!point&&now-siteSnapshotAt>=45000)point="site-sample";
+            if(point){siteSnapshotAt=now;sitePending=false;}
+        }
+#endif
         if(point)memmapAsync(point);
     }
+#ifdef NORTHLIGHT_MEMMAP_SITES
+    bool siteStarted=false,siteMaterials=false,sitePending=false;
+    DWORD siteSnapshotAt=0,siteSwitchAt=0;
+#endif
     bool worldDrawSeen=false,memmapEntryDone=false,memmapDeferredSeen=false;unsigned worldDrawFrame=0;DWORD memmapPeriodicAt=0,memmapDeferredAt=0;
     void refreshWindowSize(){
         sizeGuardWindow=hdr.logical.hDeviceWindow;sizeGuardWindowed=hdr.logical.Windowed!=FALSE;sizeGuardWidth=sizeGuardHeight=0;
@@ -4416,6 +4518,9 @@ public:
         nativeCaptureDiagnostic=NorthlightNativeCapture::Session::requested();
 #endif
         mirrorState.gate.ownerTid=MirrorGuard::threadId(); /* 0.3.180 (D0): the CreateDevice caller */
+#if defined(_WIN32) && !defined(_WIN64)
+        if(NorthlightBackend::isPackagedDxvk(selectedBackend))legacyTarget.configure(p,d);
+#endif
         mirrorState.gate.reportContext=this;mirrorState.gate.report=&gateForeignReport;
         QueryPerformanceFrequency(&cpuFrequency);
         {const bool loaded=particleCapture.catalog.read(std::filesystem::path(rootPath)/L"northlight-emission.bin");
@@ -4454,6 +4559,10 @@ public:
         }
         catch(const std::exception& e){logf("SETTINGS unavailable: %s",e.what());}
         gpuProfile=std::make_unique<NorthlightGpuProfile>(ext);gpuSceneProfile=std::make_unique<NorthlightGpuProfile>(ext,"GPU frame",12);materialProfile=std::make_unique<NorthlightMaterialProfile>(ext);gpuTimer=std::make_unique<NorthlightGpuFrameTimer>(ext);
+#ifndef _WIN64
+        gpuProfile->setDetailClock(NorthlightStream::nowNs);
+        gpuSceneProfile->setDetailClock(NorthlightStream::nowNs);
+#endif
         if(materialProfile->deepSceneRequested())gpuProfile->setSubmissionClock(NorthlightStream::nowNs);
         const bool native=selectedBackend==NorthlightBackend::Kind::Native;
         bool shareMaterialCapacity=false;
@@ -4485,12 +4594,20 @@ public:
         // Use bounded staging from the first allocation on a hard map change.
         world=std::make_unique<WorldRenderer>(ext,gpuScene,(sizeof(void*)==4&&native)||dxvkX86);world->setEffectsBuckets(&effectsBuckets);world->setMaterialProfiler(materialProfile.get());
         if(dxvkX86)world->configureBoundedWorldUploads();
+#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+        coordinatedWater=cooperativeWaterEnabled&&(dxvkX86||native)&&!useWineVirtualMemoryBias();
+        if(coordinatedWater)cooperativeWater.RegionBudget(&admitWaterRegion,reflectionPressure.mode);
+#endif
 #ifndef NORTHLIGHT_REPLAY_STAND
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
         gpuScene->native.deferMaterialTail(native&&presentation.stream&&!presentation.dxvk);
         world->setStaggerColdCaptures(dxvkWindowsStream||native);
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
+        if(dxvkX86){
+            const char* mode=std::getenv("NORTHLIGHT_DXVK_SCENE_OVERLAP");
+            overlapScene=!mode||std::strcmp(mode,"0")!=0;
+        }
         nativeLightingSubmit=native&&presentation.stream&&!presentation.dxvk;
         retainM2MaterialTargets=dxvkWindowsStream||native;
         mirrorState.dxvkResolvePointSize=dxvkX86;
@@ -4600,10 +4717,11 @@ public:
 #ifndef NORTHLIGHT_REPLAY_STAND
         modelNormals->enablePairReuse(presentation.stream&&NorthlightBackend::supportsStreamedDraws(selectedBackend)&&
                                       !useWineVirtualMemoryBias());
-        if(native&&presentation.stream){
 #ifndef _WIN64
+        if((native&&presentation.stream)||dxvkX86)
             modelNormals->keepLiveTargetOnTrim(!useWineVirtualMemoryBias());
 #endif
+        if(native&&presentation.stream){
             // Both native process architectures can write eligible opaque
             // normals with the original indexed draw. The shader/target and
             // depth proofs in beginHybridMrt/hybridDraw own admission.
@@ -4737,7 +4855,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
         crowdVisibility.reset();crowdMovie.reset();
 #endif
-        dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
+        dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(sceneEvent);drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
         // Release cached aurora shader references before the device's last
         // backend Release, just as on Reset. The member destructor runs later.
         auroraRenderer.reset();
@@ -4898,6 +5016,7 @@ public:
         crowdVisibility.reset();crowdMovie.reset();
 #endif
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
+        drop(sceneEvent);scenePending=sceneFailed=false;terrainSubmitFrame=~0u;
         terrainSubmitFrame=~0u;resetMark(2);
         releaseResources(true);resetMark(3);
         if(world)world->reset(true);skyProjectionWidth=skyProjectionHeight=0;resetMark(4);
@@ -5178,7 +5297,9 @@ public:
             const unsigned before=gpuBudget.level;world->setGpuBudgetLevel(gpuBudget.update(float(budget),float(ms),dt,gpuLimited));
             if(gpuBudget.level!=before&&(gpuBudget.changes<=32||diagnostics()))
                 logf("GPUBUDGET level %u -> %u smoothed=%.3f budget=%u changes=%u",before,gpuBudget.level,double(gpuBudget.smoothed),budget,gpuBudget.changes);}
-        if(limitGpuLatency&&sampled()&&NorthlightRenderThreadProbe::profiling()){logf("CSTREAM GPU latency waits=%llu waitMs=%.1f earlySceneSubmits=%u terrainSceneSubmits=%u",(unsigned long long)latencyWaits,latencyWaitMs,earlySceneSubmits,terrainSceneSubmits);latencyWaits=0;latencyWaitMs=0;earlySceneSubmits=terrainSceneSubmits=0;}
+        if(limitGpuLatency&&sampled()&&NorthlightRenderThreadProbe::profiling()){logf("CSTREAM GPU latency waits=%llu waitMs=%.1f earlySceneSubmits=%u terrainSceneSubmits=%u overlap=%u overlapSubmits=%u overlapBusy=%u overlapErrors=%u",
+            (unsigned long long)latencyWaits,latencyWaitMs,earlySceneSubmits,terrainSceneSubmits,unsigned(overlapScene),overlapSubmits,overlapBusy,overlapErrors);
+            latencyWaits=0;latencyWaitMs=0;earlySceneSubmits=terrainSceneSubmits=overlapSubmits=overlapBusy=overlapErrors=0;}
         if(sampled()&&NorthlightRenderThreadProbe::profiling())logf("GPUBUDGET ms=%.3f smoothed=%.3f budget=%.1f level=%u gpuWait=%.2f gpuBound=%d eventWait=%.2f scope=deferred-captures-and-effects inSceneCaptureIncluded=0 cpuGpuAdditive=0",gpuBudgetLastMs,double(gpuBudget.smoothed),double(budget),gpuBudget.level,double(gpuBound.smoothed),boundKnown?int(gpuBound.bound()):-1,double(eventGpuMs));
     }
     // task 45: ActorShadowCpuMs. The effects span of this frame (renderEffects from the applied check to its return: the world render incl. the actor shadow replay,
@@ -5340,9 +5461,11 @@ public:
                             logf("MEMORY surfaces suspended=%u availableMiB=%llu largestMiB=%llu",unsigned(memoryGuard.surfacesSuspended()),
                                  (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+                        lastWaterGap=sample.largestFree;
+                        waterBudgetAt=0;
                         trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.surfacesSuspended()&&memoryGuard.canDeferInputs()&&
                             selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias();
-                        deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
+                        if(!coordinatedWater)deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
 #endif
                         if(world)world->coldLargestFree=sample.largestFree;
                         memoryTrim=decision.trim;
@@ -5535,6 +5658,29 @@ public:
         effectsBucketed=false;
         {CpuScope cpu(sampledFrame?&cleanup:nullptr);clearFrame();}
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+        // Change policy only between water frames. Reuse the last complete gap walk.
+        if(coordinatedWater){
+            using Pressure=NorthlightGeometryMemory::ReflectionPressure;
+            const DWORD tick=GetTickCount();
+            if(!waterBudgetAt||DWORD(tick-waterBudgetAt)>=200){
+                MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+                if(GlobalMemoryStatusEx(&m)){
+                    waterBudgetAt=tick;
+                    const auto available=NorthlightGeometryMemory::corrected(m.ullAvailVirtual);
+                    const auto before=reflectionPressure.mode;
+                    const auto mode=reflectionPressure.update(available,lastWaterGap,memoryGuard.surfacesSuspended());
+                    if(before!=mode||!cooperativeWater.RegionBudgetReady())
+                        cooperativeWater.RegionBudget(&admitWaterRegion,mode);
+                    if(before!=mode&&diagnostics())
+                        logf("MEMORY reflection frame=%u mode=%s availableMiB=%llu largestMiB=%llu coordinated=%u",
+                             sampleFrame,mode==Pressure::Full?"full":mode==Pressure::Resident?"resident":"paused",
+                             (unsigned long long)(available>>20),(unsigned long long)(lastWaterGap>>20),
+                             unsigned(cooperativeWater.RegionBudgetReady()));
+                    if(cooperativeWater.RegionBudgetReady())trimSuspendedWater=mode==Pressure::Paused;
+                    deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
+                }
+            }
+        }
         if(trimSuspendedWater)cooperativeWater.TrimSuspended();
 #endif
         if(settingsService)if(auto update=settingsService->after(settingsRevision)){
@@ -5782,6 +5928,13 @@ public:
                 }
             }
         }else stallFrames.reset();
+#ifndef _WIN64
+        // Use the closed frame's id, not the next frame already assigned by finishFrame.
+        for(auto* profile:{gpuProfile.get(),gpuSceneProfile.get()})if(profile){
+            profile->resolveSlowFrame(stallFrame.id,t.on&&stallFrames.latestSlow());
+            profile->watchSlowFrames(t.on&&diagnostics());
+        }
+#endif
         mirrorResources.queryProfile={};gateSceneEnd={};
         if(t.on)gatePresentDone=t.done.QuadPart; /* 0.3.154: sceneMs start of the next frame */
     }
@@ -6014,13 +6167,14 @@ public:
     // Keep native and prepared material submissions in one ordering for all Draw* forms.
     template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw submit,
                                                const NorthlightDrawSnapshot::Draw* ordered=nullptr){
-        const auto kind=nativeMoreLights?nativeMoreLights->kind(mirrorState.vertexShader):NorthlightNativeMoreLightShader::Kind::None;
+        const auto* lightPOM=autoBump?autoBump->nativePOM():nullptr;
+        const auto kind=nativeMoreLights?nativeMoreLights->kind(mirrorState.vertexShader,mirrorState.pixelShader,lightPOM):NorthlightNativeMoreLightShader::Kind::None;
         if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None,
             kind==NorthlightNativeMoreLightShader::Kind::Model&&nativeMoreLights->modelLimit==8&&
             NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats)));
         const auto handoff=[&](bool terrain,float* bank){if(world)world->nativeExtraRgb(terrain,bank);};
         const auto expanded=[&](auto draw)->HRESULT{if(!nativeMoreLights)return draw();
-            const HRESULT result=nativeMoreLights->draw(kind,&mirrorState,handoff,draw,world&&world->ownsNativeExtra());
+            const HRESULT result=nativeMoreLights->draw(kind,&mirrorState,handoff,draw,world&&world->ownsNativeExtra(),lightPOM);
             if(nativeMoreLights->restoreFailed)failed=true;return result;};
         const auto final=[&]()->HRESULT{return expanded([&]{
             const auto expandedMaterial=[&](auto* original,auto* bound){
@@ -6516,6 +6670,9 @@ public:
     ){
         Device* target=static_cast<Device*>(device);const char* reason="unknown";
         NorthlightStream::StreamDevice::Options options;
+#if defined(_WIN32) && !defined(_WIN64)
+        options.legacyTarget=target->legacyTarget;
+#endif
 #ifdef NORTHLIGHT_NATIVE_GX
         options.exFactory=exFactory;
 #endif
@@ -6899,10 +7056,12 @@ int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* d
         static_cast<int>(NorthlightUnlitReceiver::roomAmbientLevel(bank)) : -1;
 }
 
-VulkanRoomGI vulkanRoomGI() noexcept {
+VulkanRoomGI vulkanRoomGI(unsigned retention) noexcept {
     VulkanRoomGI result{};
-    static_assert(sizeof result.ambientShare == sizeof NorthlightUnlitReceiver::RoomAmbientShare);
-    std::memcpy(result.ambientShare, NorthlightUnlitReceiver::RoomAmbientShare, sizeof result.ambientShare);
+    namespace R=NorthlightUnlitReceiver;
+    static_assert(sizeof result.ambientShare == sizeof R::RoomAmbientShare + sizeof(float));
+    std::memcpy(result.ambientShare, R::RoomAmbientShare, sizeof R::RoomAmbientShare);
+    result.ambientShare[R::RoomSharedTint]=result.ambientShare[R::RoomLevelCount]=R::removableFill(retention);
     return result;
 }
 

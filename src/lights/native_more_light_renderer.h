@@ -1,5 +1,6 @@
 #pragma once
 #include "native_more_light_shader.h"
+#include "native_local_pom.h"
 #include "water_shader_patch.h"
 #include <d3d9.h>
 #include <unordered_map>
@@ -68,6 +69,12 @@ public:
         const auto i=kinds.find(shader);lastShader=shader;
         return lastKind=i==kinds.end()?Kind::None:i->second;
     }
+    Kind kind(IDirect3DVertexShader9* vertex,IDirect3DPixelShader9* pixel,const NorthlightNativePOM* pom)const{
+        // POM forwards clip position through a temporary. Its private vertex
+        // program is absent from the game's shader registry. Only the material
+        // factory's live pair can inherit the original light layout.
+        return kind(pom&&pom->matches(vertex,pixel)?pom->originalVS:vertex);
+    }
     void limits(unsigned models,unsigned terrain){modelLimit=std::clamp(models,4u,8u);terrainLimit=std::clamp(terrain,3u,8u);}
     void deviceReset(){restoreFailed=false;}
     bool alreadyExpandedModel(IDirect3DVertexShader9* original,IDirect3DVertexShader9* variant)const{
@@ -114,7 +121,8 @@ public:
         prepareBank(false,after,allowed,4,handoff,handoffActive);
         return expanded?!extraRgb(false,after,allowed):std::memcmp(bank,after,sizeof after)==0;
     }
-    template<class Mirror,class Handoff,class Draw> HRESULT draw(Kind expected,const Mirror* mirror,Handoff handoff,Draw submit,bool handoffActive=true){
+    template<class Mirror,class Handoff,class Draw> HRESULT draw(Kind expected,const Mirror* mirror,Handoff handoff,Draw submit,bool handoffActive=true,
+                                                                const NorthlightNativePOM* pom=nullptr){
         if(restoreFailed)return E_FAIL;
         if(expected==Kind::None)return submit();
         // The current binding is stable under the mirror gate. Borrow only
@@ -124,7 +132,24 @@ public:
         if(!known&&FAILED(device->GetVertexShader(&current)))return submit();
         if(!current)return submit();
         struct Hold {IDirect3DVertexShader9* value;~Hold(){if(value)value->Release();}} held{known?nullptr:current};
-        Entry* entry=nullptr;try{entry=prepare(current,expected==Kind::Terrain);}catch(const std::bad_alloc&){return submit();}
+        Entry* entry=nullptr;
+        try{
+            if(pom&&pom->vs==current){
+                // A draw wrapper may replace one program after classification.
+                // Check the effective pair again at the actual submission.
+                const bool cached=known&&mirror->pixelShaderKnown;
+                IDirect3DPixelShader9* pixel=cached?mirror->pixelShader:nullptr;
+                if(!cached&&FAILED(device->GetPixelShader(&pixel)))return submit();
+                const bool matched=pom->matches(current,pixel);
+                if(!cached&&pixel)pixel->Release();
+                if(!matched)return submit();
+                // A pre-expanded client shader still reads c236+ under POM.
+                // Apply the same ownership and slot limit to that bank without
+                // swapping out the material shader or losing its varyings.
+                entry=prepare(pom->originalVS,expected==Kind::Terrain);
+                if(entry&&entry->expanded)return submit();
+            }else entry=prepare(current,expected==Kind::Terrain);
+        }catch(const std::bad_alloc&){return submit();}
         if(!entry||entry->kind!=expected)return submit();
         const unsigned registers=expected==Kind::Terrain?15:11,count=expected==Kind::Terrain?5:4;
         const unsigned allowed=expected==Kind::Terrain?terrainLimit-3:modelLimit-4;

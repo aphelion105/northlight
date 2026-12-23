@@ -15,7 +15,10 @@ source = source_text(fp.src('renderer.cpp'), encoding='utf-8')
 weather = source[source.index('    void surfaceWeather()'):source.index('    void renderEffects()')]
 predicates = re.findall(r'!?memoryGuard\.(?:pressure|capsHalved|surfacesSuspended)\(\)', weather)
 assert predicates == ['memoryGuard.surfacesSuspended()'], 'Review the supplemental weather memory gate'
-assert 'debugMode||worldDebug||memoryGuard.surfacesSuspended()' in fp.src('device_tideglass.inl').read_text()
+assert 'debugMode||worldDebug||waterSurfacePaused()' in fp.src('device_tideglass.inl').read_text()
+assert 'if(coordinatedWater&&cooperativeWater.RegionBudgetReady())' in source
+assert 'reflectionPressure.update(available,lastWaterGap,memoryGuard.surfacesSuspended())' in source
+assert 'if((native&&presentation.stream)||dxvkX86)' in source and 'modelNormals->keepLiveTargetOnTrim(!useWineVirtualMemoryBias())' in source
 assert 'trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.surfacesSuspended()&&' in source
 allowed = ['!(' + p + ')' for p in predicates]
 harness = r'''

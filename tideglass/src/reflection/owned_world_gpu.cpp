@@ -117,7 +117,7 @@ bool OwnedWorldGpu::Initialize(const world::WorldScene& scene,const OwnedWorldRe
             const auto& old=resident->m_terrain[i];
             mesh.vertexCount=old.vertexCount;mesh.indexCount=old.indexCount;
             const auto bytes=std::size_t(mesh.vertexCount)*(sizeof(OwnedWorldVertex)+kTerrainAlphaStride)+
-                std::size_t(mesh.indexCount)*2+render.alphaAtlas.size();
+                std::size_t(mesh.indexCount)*2+render.AlphaSize();
             if (!add(bytes,1)) return Fail("shared terrain over budget");
             mesh.layout=old.layout;
             mesh.ShareBuffers(old);
@@ -128,16 +128,18 @@ bool OwnedWorldGpu::Initialize(const world::WorldScene& scene,const OwnedWorldRe
         if(tile.cells.empty()||tile.cells.size()>256||render.vertexOffsets.size()!=tile.cells.size()+1||render.vertexOffsets[0]!=0||
            render.waterHeights.size()!=render.vertexOffsets.back()||render.reflectedBounds.size()!=tile.cells.size()||render.alphaRects.size()!=tile.cells.size()||
            !render.alphaWidth||!render.alphaHeight||render.alphaWidth>1024||render.alphaHeight>2048||
-           render.alphaAtlas.size()!=std::size_t(render.alphaWidth)*render.alphaHeight*4)return Fail("terrain data");
+           render.AlphaSize()!=std::size_t(render.alphaWidth)*render.alphaHeight*4)return Fail("terrain data");
         auto layout=std::make_shared<TerrainLayout>();
         layout->cells.resize(tile.cells.size());
         for (unsigned c=0;c<tile.cells.size();++c) {
             const auto& cell=tile.cells[c];
             if (cell.x>=16 || cell.y>=16 || cell.indices.size()%3 || cell.indices.size()>768 || cell.layers.empty() || cell.layers.size()>4) return Fail("terrain cell");
-            if(cell.vertices.empty()||cell.vertices.size()>145||render.vertexOffsets[c]!=mesh.vertexCount||render.vertexOffsets[c+1]!=mesh.vertexCount+cell.vertices.size())return Fail("terrain cell");
-            layout->cells[c]={0,static_cast<unsigned>(cell.indices.size()),mesh.vertexCount,static_cast<unsigned>(cell.vertices.size())};
-            mesh.indexCount+=static_cast<unsigned>(cell.indices.size());mesh.vertexCount+=static_cast<unsigned>(cell.vertices.size());
-            for (auto index : cell.indices) if (index>=cell.vertices.size()) return Fail("terrain index");
+            const auto vertices=render.vertexOffsets[c+1]-render.vertexOffsets[c];
+            if(!vertices||vertices>145||render.vertexOffsets[c]!=mesh.vertexCount||
+               (render.Packed()?!cell.vertices.empty():vertices!=cell.vertices.size()))return Fail("terrain cell");
+            layout->cells[c]={0,static_cast<unsigned>(cell.indices.size()),mesh.vertexCount,vertices};
+            mesh.indexCount+=static_cast<unsigned>(cell.indices.size());mesh.vertexCount+=vertices;
+            for (auto index : cell.indices) if (index>=vertices) return Fail("terrain index");
             if(!cell.indices.empty())for (const auto& layer : cell.layers)
                 if (layer.texture>=scene.region->terrain[i].textures.size() || scene.region->terrain[i].textures[layer.texture]>=scene.textures.size()) return Fail("terrain layer");
         }
@@ -163,7 +165,7 @@ bool OwnedWorldGpu::Initialize(const world::WorldScene& scene,const OwnedWorldRe
             layout->sets[c]=set;layout->cells[c].first=first;first+=layout->cells[c].count;
         }
         mesh.layout=std::move(layout);
-        if (!add(mesh.vertexCount,sizeof(OwnedWorldVertex)+kTerrainAlphaStride) || !add(mesh.indexCount,2) || !add(render.alphaAtlas.size(),1)) return Fail("terrain over budget");
+        if (!add(mesh.vertexCount,sizeof(OwnedWorldVertex)+kTerrainAlphaStride) || !add(mesh.indexCount,2) || !add(render.AlphaSize(),1)) return Fail("terrain over budget");
     }
     for (unsigned i=0;i<scene.models.size();++i) {
         const auto& model=scene.models[i];auto& mesh=m_models[i];
@@ -328,17 +330,25 @@ bool OwnedWorldGpu::Buffer(IDirect3DDevice9* device,const world::WorldScene& sce
     }
     void* target=nullptr;
     if (vertices) {
-        if (FAILED(m_result=mesh.vertices->Lock(m_offset*stride,amount*stride,&target,0))) return false;
-        auto* output=static_cast<OwnedWorldVertex*>(target);
+        OwnedTerrainView view;
+        const uint8_t* packed=nullptr;
+        if(terrain&&data.terrain[m_item].Packed()){
+            packed=data.terrain[m_item].Vertices(view,m_offset,amount);
+            if(!packed)return false;
+        }
         struct TerrainExtra {float alpha[2];uint32_t colour;};
         static_assert(sizeof(TerrainExtra)==kTerrainAlphaStride,"stream 1 of terrain");
         std::vector<TerrainExtra> alpha(terrain ? amount : 0);
+        if (FAILED(m_result=mesh.vertices->Lock(m_offset*stride,amount*stride,&target,0))) return false;
+        auto* output=static_cast<OwnedWorldVertex*>(target);
         for (unsigned v=0;v<amount;++v) {
             const unsigned at=m_offset+v;
             if (terrain) {
                 const auto& offsets=data.terrain[m_item].vertexOffsets;
                 const auto cell=static_cast<unsigned>(std::upper_bound(offsets.begin(),offsets.end(),at)-offsets.begin()-1);
-                const auto& source=scene.region->terrain[m_item].tile.cells[cell].vertices[at-offsets[cell]];
+                world::TerrainVertex mapped;
+                if(packed)std::memcpy(&mapped,packed+v*sizeof(mapped),sizeof(mapped));
+                const auto& source=packed?mapped:scene.region->terrain[m_item].tile.cells[cell].vertices[at-offsets[cell]];
                 std::memcpy(output[v].position,source.position.data(),12);std::memcpy(output[v].normal,source.normal.data(),12);
                 std::memcpy(output[v].uv,source.uv.data(),8);output[v].water=data.terrain[m_item].waterHeights[at];
                 const auto& rect=data.terrain[m_item].alphaRects[cell];
@@ -391,16 +401,20 @@ bool OwnedWorldGpu::Texture(IDirect3DDevice9* device,const world::WorldScene& sc
     const unsigned levels=alpha ? 1 : static_cast<unsigned>(texture->mips.size())-first;
     const unsigned baseWidth=alpha ? data.terrain[m_item].alphaWidth : texture->mips[first].width,baseHeight=alpha ? data.terrain[m_item].alphaHeight : texture->mips[first].height;
     const unsigned width=alpha ? baseWidth : texture->mips[first+m_level].width,height=alpha ? baseHeight : texture->mips[first+m_level].height;
-    const auto& pixels=alpha ? data.terrain[m_item].alphaAtlas : texture->mips[first+m_level].bytes;
     world::MipLayout layout;
     if (!world::GetMipLayout(alpha?world::TextureFormat::Bgra8:texture->format,width,height,layout)) return false;
     const unsigned rowBytes=layout.rowBytes,rows=layout.rows;
     const unsigned count=std::min(rows-m_row,budget/rowBytes);
     if (!count) return true;
+    OwnedTerrainView view;
+    const auto offset=std::size_t(m_row)*rowBytes;
+    const auto* pixels=alpha?data.terrain[m_item].Alpha(view,offset,std::size_t(count)*rowBytes):
+                             texture->mips[first+m_level].bytes.data()+offset;
+    if(!pixels)return false;
     if (!resources[m_item]) {
         if (FAILED(m_result=device->CreateTexture(baseWidth,baseHeight,levels,0,format,D3DPOOL_DEFAULT,&resources[m_item],nullptr)) ||
             resources[m_item]->GetLevelCount()!=levels) return false;
-        if (alpha) m_bytes+=data.terrain[m_item].alphaAtlas.size();
+        if (alpha) m_bytes+=data.terrain[m_item].AlphaSize();
         else for (unsigned i=first;i<texture->mips.size();++i) m_bytes+=texture->mips[i].bytes.size();
     }
     if (m_stageWidth!=baseWidth || m_stageHeight!=baseHeight || m_stageLevels!=levels || m_stageFormat!=format) {
@@ -409,7 +423,7 @@ bool OwnedWorldGpu::Texture(IDirect3DDevice9* device,const world::WorldScene& sc
     if (!m_staging) {
         if (FAILED(m_result=device->CreateTexture(baseWidth,baseHeight,levels,0,format,D3DPOOL_SYSTEMMEM,&m_staging,nullptr))) return false;
         m_stageWidth=baseWidth;m_stageHeight=baseHeight;m_stageLevels=levels;m_stageFormat=format;
-        if (alpha) m_stagingBytes=data.terrain[m_item].alphaAtlas.size();
+        if (alpha) m_stagingBytes=data.terrain[m_item].AlphaSize();
         else for (unsigned i=first;i<texture->mips.size();++i) m_stagingBytes+=texture->mips[i].bytes.size();
     }
     const unsigned unit=layout.blockHeight;
@@ -418,7 +432,7 @@ bool OwnedWorldGpu::Texture(IDirect3DDevice9* device,const world::WorldScene& sc
     if (FAILED(m_result=m_staging->LockRect(m_level,&lock,&rectangle,0))) return false;
     bool ok=lock.Pitch>=static_cast<INT>(rowBytes);
     if (ok) for (unsigned row=0;row<count;++row)
-        std::memcpy(static_cast<uint8_t*>(lock.pBits)+std::size_t(row)*lock.Pitch,pixels.data()+std::size_t(m_row+row)*rowBytes,rowBytes);
+        std::memcpy(static_cast<uint8_t*>(lock.pBits)+std::size_t(row)*lock.Pitch,pixels+std::size_t(row)*rowBytes,rowBytes);
     ok=SUCCEEDED(m_staging->UnlockRect(m_level)) && ok;
     IDirect3DSurface9 *source=nullptr,*target=nullptr;
     if (ok) ok=SUCCEEDED(m_staging->GetSurfaceLevel(m_level,&source)) && SUCCEEDED(resources[m_item]->GetSurfaceLevel(m_level,&target));

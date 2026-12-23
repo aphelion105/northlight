@@ -131,6 +131,12 @@ bool OwnedScenePreparation::Retire()
     std::unique_lock<std::mutex> lock(m_mutex, std::try_to_lock);
     if (!lock || m_phase != Phase::Complete) return false;
     // The slot stays occupied until disposal, including upload/publish time above us.
+#if defined(_WIN32) && !defined(_WIN64)
+    if(m_current.world&&m_current.world->regionGate&&m_result){
+        // A single producer retires this before starting the next request.
+        assert(!m_discard);m_discard=std::move(m_result);
+    }
+#endif
     m_result.reset();m_bakeCancelled.store(true);
     m_current.world.reset();
     m_phase = Phase::Idle;
@@ -221,6 +227,13 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
         const auto deriveWhole=[&]{
             auto data=std::make_shared<OwnedWorldRenderData>();
             const auto status=PrepareOwnedWorldRenderData(*worldScene,m_cancelled,*data,request.world->sceneBytes,world::SceneWorkspaceBytes,request.world->selectReceiver?request.world->receiver.data():nullptr);
+#if defined(_WIN32) && !defined(_WIN64)
+            if(status==OwnedWorldDataResult::Ready&&options.streaming&&!m_cancelled.load()){
+                scene.terrainBackingBytes=CompactOwnedTerrain(*worldScene,*data);
+                if(auto seed=request.world->textureSeed.lock();seed&&seed->worldScene)
+                    scene.sharedTextureBytes=ShareOwnedTexturePixels(*worldScene,*seed->worldScene);
+            }
+#endif
             renderData=std::move(data);
             return status;
         };
@@ -347,7 +360,19 @@ void OwnedScenePreparation::Run()
 {
     std::unique_lock<std::mutex> lock(m_mutex);
     for (;;) {
-        m_wake.wait(lock, [&] { return m_stop || m_previous || (m_phase == Phase::Idle && m_pending) || bool(m_bake); });
+        m_wake.wait(lock, [&] {
+#if defined(_WIN32) && !defined(_WIN64)
+            if(m_discard)return true;
+#endif
+            return m_stop || m_previous || (m_phase == Phase::Idle && m_pending) || bool(m_bake);
+        });
+#if defined(_WIN32) && !defined(_WIN64)
+        if(m_discard){
+            auto discarded=std::move(m_discard);
+            lock.unlock();discarded.reset();lock.lock();
+            continue;
+        }
+#endif
         if (m_previous) {
             auto previous = std::move(m_previous);
             lock.unlock();
@@ -358,7 +383,10 @@ void OwnedScenePreparation::Run()
         }
         if (m_stop) return;
         if(m_bake && (m_pending || m_bakeCancelled.load())) {
-            ++m_bakeStats.cancelled;m_bake.reset(); // release shared scene before any next source preparation
+            ++m_bakeStats.cancelled;
+            auto cancelled=std::move(m_bake);
+            lock.unlock();cancelled.reset();lock.lock();
+            continue;
         }
         if(m_bake) {
             auto& job=*m_bake;
@@ -387,6 +415,19 @@ void OwnedScenePreparation::Run()
             continue;
         }
         if(m_phase!=Phase::Idle || !m_pending)continue;
+#if defined(_WIN32) && !defined(_WIN64)
+        // The pending descriptor is immutable. Retry without reserving the
+        // workspace or holding the mutex while waiting for GI to finish.
+        const auto gate=m_pending->world?m_pending->world->regionGate:nullptr;
+        if(gate&&!gate(1)){
+            m_wake.wait_for(lock,std::chrono::milliseconds(50));
+            continue;
+        }
+        struct Claim {
+            unsigned (__cdecl* release)(unsigned);
+            ~Claim(){if(release)release(0);}
+        } claim{gate};
+#endif
         m_current = *m_pending;
         m_pending.reset();
         m_phase = Phase::Building;
@@ -414,6 +455,11 @@ void OwnedScenePreparation::Run()
         if(success && !m_pending && m_enabled && request.epoch==m_epoch) {
             m_bake=std::move(bake);m_bakeCancelled.store(false);
         }
+#if defined(_WIN32) && !defined(_WIN64)
+        if(gate&&request.epoch!=m_epoch){
+            lock.unlock();bake.reset();result.reset();lock.lock();
+        }
+#endif
         m_result = std::move(result);
         m_success = success;
         m_preparedOn = std::this_thread::get_id();

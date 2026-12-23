@@ -176,7 +176,18 @@ sampler2D sSurfaceVisibility : WATER_S_REGISTER(WATER_SLOT_sSurfaceVisibility);
 float4 cSurfaceVisibility : WATER_C_REGISTER(WATER_SLOT_cSurfaceVisibility); // x: current sun/moon map; y: the resolved mirror includes an enclosed water receiver
 #endif
 
-float DirectLightVisibility(float2 pixel)
+// The indoor bit belongs to the actual wet pixel. A single level may contain
+// both open and enclosed water, and a bent reflection lookup may cross a wall.
+float ExteriorWater(float2 pixel)
+{
+#if !defined(DEFERRED_SLIME) && defined(READS_SURFACE_DETAIL)
+    [branch] if (cSurfaceVisibility.y > 0.5)
+        return 1.0 - tex2Dlod(sReflectionHit, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).b;
+#endif
+    return 1.0;
+}
+
+float DirectLightVisibility(float2 pixel, float exterior)
 {
     float visibility = 1.0;
 #if !defined(DEFERRED_SLIME) && defined(READS_SURFACE_DETAIL)
@@ -185,10 +196,8 @@ float DirectLightVisibility(float2 pixel)
         float2 sources = tex2Dlod(sSurfaceVisibility, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).rg;
         visibility = saturate(lerp(sources.r, sources.g, cSurface.y));
     }
-    [branch] if (cSurfaceVisibility.y > 0.5)
-        visibility *= 1.0 - tex2Dlod(sReflectionHit, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).b;
 #endif
-    return visibility;
+    return visibility * exterior;
 }
 
 float3 FoamLight(float visibility)
@@ -256,7 +265,7 @@ float3 Refracted(float2 pixel, float3 world, float3 normal, float thickness, flo
         // Bent onto nothing (dry land along the shore with no water near to fill it from): the foam's colour rather
         // than dark.
         if (bentHit.r < 1.5)
-            colour = FoamLight(DirectLightVisibility(pixel)) * cFoamColor.rgb;
+            colour = FoamLight(DirectLightVisibility(pixel, ExteriorWater(pixel))) * cFoamColor.rgb;
     }
 #endif
     float bentDepth = SampleRawDepth(sOpaqueDepth, bent);
@@ -1009,6 +1018,9 @@ float3 HighlightNormal(float3 normal, float3 world, float distance, float3 toCam
 }
 #endif
 
+// The optional second target carries the part of the encoded water colour
+// that can receive diffuse light. Glints, foam and reflections stay in COLOR0.
+static float4 diffuseWater = 0;
 float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 {
     LiquidSurface surface = SurfaceAt(pixel, surfaceDepth, thickness);
@@ -1042,13 +1054,16 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
             shown = saturate(tex2Dlod(sUnderwaterThickness, float4(here, 0, 0)).g / 5.0).xxx;
         if (refractionDebug > 3.5)
             shown = saturate(thickness / 5.0).xxx;
-        return float4(shown, 1.0);
+        refracted = shown;
     }
     if (refractionDebug > 5.5)
         refracted = 0.5;
 
 #endif
-    refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness);
+#ifndef DEFERRED_SLIME
+    [branch] if (!(refractionDebug > 0.5 && refractionDebug < 4.5))
+#endif
+        refracted = WithCaustics(refracted, world, toCamera, bentThickness, thickness);
     float sceneExposure=1;
 #ifndef DEFERRED_SLIME
     sceneExposure=cWaterDebug.y>0?cWaterDebug.y:1;
@@ -1072,7 +1087,12 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
     float3 reflected = surface.reflected;
     float3 sky = MissedReflection(reflected, light);
     float skyWeight = 1.0;
+    float exterior = ExteriorWater(pixel);
 #ifndef DEFERRED_SLIME
+    // Missing mirror samples inside a building retain the transmitted water
+    // colour. Keep them out of the horizon and filtered sky terms as well.
+    sky = lerp(underwater, sky, exterior);
+    skyWeight = exterior;
     float4 mirrored = 0.0;
 #endif
     [branch] if (ScreenReflectionsOn())
@@ -1085,7 +1105,7 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 #endif
 #ifndef DEFERRED_SLIME
         // A gap between mirrored scenery takes the fog colour as if mirrored, so later sky handling leaves it alone.
-        float gap = ReflectionGap(pixel, reflected) * (1.0 - screen.a);
+        float gap = ReflectionGap(pixel, reflected) * (1.0 - screen.a) * exterior;
         screen.rgb = (screen.rgb * screen.a + cFogColor.rgb * gap) / max(screen.a + gap, 1.0e-4);
         screen.a += gap;
         mirrored = screen;
@@ -1093,9 +1113,9 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 #ifndef DEFERRED_SLIME
         screen.rgb*=sceneExposure;
 #endif
-        // Where the mirror shows nothing, the sky. Mirrored scenery already carries native fog over its mirrored path.
+        // Mirrored scenery already carries native fog over its mirrored path.
         sky = lerp(sky, screen.rgb, screen.a);
-        skyWeight = 1.0 - screen.a;
+        skyWeight *= 1.0 - screen.a;
     }
 #ifndef DEFERRED_SLIME
     // Reflection lighting alone, before Fresnel, glints, foam, refraction and water-distance fade (ReflectionView).
@@ -1115,7 +1135,12 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
     sky = lerp(sky, dot(sky, kLuma) * cShallowColor.rgb / max(dot(cShallowColor.rgb, kLuma), 0.01), kSlimeReflectionPigment);
 #endif
     float3 color = lerp(underwater, sky, fresnel);
-
+#ifndef DEFERRED_SLIME
+    // An indoor mirror miss returns transmitted radiance, not sky.
+    float diffuseWeight = 1 - fresnel * lerp(mirrored.a, 1, exterior);
+    // Resolve the shore fade before the filtered loops to stay within the SM3 register limit.
+    float shown = LiquidShown(pixel, thickness);
+#endif
     float3 glintNormal = normal;
 #ifdef FINE_HIGHLIGHTS
     glintNormal = HighlightNormal(normal, world, distance, toCamera, surface.baseNormal);
@@ -1160,9 +1185,13 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
     [branch] if (cReflectionGrid.w > 0.5)
         sun *= 1.0 - tex2Dlod(sReflectionHit, float4(uv, 0, 0)).b;
 #endif
-    float directVisibility = DirectLightVisibility(pixel);
+    float directVisibility = DirectLightVisibility(pixel, exterior);
     color += sun * directVisibility;
-    color += Scattered(normal, toCamera, light) * (1.0 - fresnel) * (1.0 - Overcast() * kOvercastScatterLoss);
+    float3 scatter = Scattered(normal, toCamera, light) * (1.0 - fresnel) * (1.0 - Overcast() * kOvercastScatterLoss);
+#ifndef DEFERRED_SLIME
+    scatter *= exterior;
+#endif
+    color += scatter;
 
     float3 foamColour = cFoamColor.rgb;
 #ifndef DEFERRED_SLIME
@@ -1181,7 +1210,19 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
 #endif
     color = lerp(color, foamLit, foam) + cFoamColor.rgb * foam * FoamGlow() * kGlowSpill;
 
+#if defined(WATER_WAVE_MOMENT_MATERIAL) && defined(FINE_HIGHLIGHTS)
+    // Re-read the indoor marker after the fine-highlight loop to keep the SM3 register limit.
+    float openWater = ExteriorWater(pixel);
+#else
+    float openWater = exterior;
+#endif
+    // The horizon belongs to open water. Enclosed surfaces still receive
+    // the same native distance fog as the objects around them.
+#ifdef DEFERRED_SLIME
     [flatten]if(cEnvironment.x>.5&&cSkyLayout.x>1.5){
+#else
+    [flatten]if(openWater>.5&&cEnvironment.x>.5&&cSkyLayout.x>1.5){
+#endif
         // Analytic horizontal-plane footprint, evaluated after material work to keep ps_3_0 temporaries short-lived.
         float viewDepth=ViewZ(surfaceDepth);
         float pixelSpan=cEnvironmentLight.y*viewDepth*viewDepth/max(abs(drawnHeight-cViewToWorld3.z),1.0e-4);
@@ -1190,7 +1231,13 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
         // Reflections follow the mirrored ray; the intervening air follows the viewing ray.
         float3 atmosphere=SurfaceEnvironmentColor(-toCamera);
         color=lerp(atmosphere,color,transmission);
-    }else if(cSkyLayout.x<1.5 && cGameFog.x<.5) color=lerp(color,BeyondWaterColor(world,toCamera),DistanceFade(distance));
+    }
+#ifdef DEFERRED_SLIME
+    else if(cSkyLayout.x<1.5 && cGameFog.x<.5)
+#else
+    else if(openWater>.5 && cSkyLayout.x<1.5 && cGameFog.x<.5)
+#endif
+        color=lerp(color,BeyondWaterColor(world,toCamera),DistanceFade(distance));
     // WaterGameFog: the whole surface behind the same air as the land beside it, fogged as the game fogs its own
     // surfaces. Mirrored scenery already carries fog over its mirrored path, so it fades a little sooner than exact.
     color=lerp(color,cFogColor.rgb,GameFog(surfaceDepth));
@@ -1201,7 +1248,7 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
     float belowEdge=(cViewToWorld3.z-drawnHeight)*(1.0/ViewZ(surfaceDepth)-1.0/FarClip());
     float edgePixels=max(0,belowEdge)/max(cEnvironmentLight.y,1e-6);
     float edgeWidth=max(2.0,.012*cViewportPx.w);
-    [branch] if(cEnvironmentLight.w>.5 && cEnvironment.y>.5 && toCamera.z>0 && edgePixels<edgeWidth && cViewToWorld1.z>.5){
+    [branch] if(openWater>.5 && cEnvironmentLight.w>.5 && cEnvironment.y>.5 && toCamera.z>0 && edgePixels<edgeWidth && cViewToWorld1.z>.5){
         float2 tap=pixel-float2(0,edgePixels+3);
         [branch] if(InsideViewport(tap) && IsTrueSky(SampleRawDepth(sOpaqueDepth,pixel)) &&
                     IsTrueSky(SampleRawDepth(sOpaqueDepth,tap)) && IsTrueSky(SampleRawDepth(sDepth,tap))){
@@ -1217,7 +1264,16 @@ float4 ShadeLiquid(float2 pixel, float surfaceDepth, float thickness)
     float4 reflectionDebug;
     bool seabedShown = DebugColour(world, drawnHeight, foam, seabedDebug);
     bool reflectionShown = ReflectionDebugColour(pixel, surface, reflectionDebug);
-    float4 shaded = float4(lerp(refracted, color, LiquidShown(pixel, thickness)), 1.0);
+#ifndef DEFERRED_SLIME
+    float through = diffuseWeight * (1 - foam) * (1 - GameFog(surfaceDepth));
+    diffuseWater = float4(lerp(refracted, underwater * through, shown), 1);
+#else
+    float shown = LiquidShown(pixel, thickness);
+#endif
+    float4 shaded = float4(lerp(refracted, color, shown), 1.0);
+#ifndef DEFERRED_SLIME
+    if (refractionDebug > 0.5 && refractionDebug < 4.5) return float4(refracted, 1);
+#endif
     return seabedShown ? seabedDebug : reflectionShown ? reflectionDebug : shaded;
 }
 
@@ -1443,7 +1499,8 @@ ReflectionOutput main(float2 pixel : VPOS)
         // As scenery loses coverage, let the wave distortion resolve toward
         // the undistorted bank. Actual misses still carry zero colour and alpha.
         float2 lookup=lerp(pixel,ReflectionLookupPixel(pixel,surface),coverage);
-        result=SceneryReflection(lookup, pixel, surface);
+        result=SceneryReflection(lookup, pixel, surface,
+                                  indoors && abs(surface.world.z - cReceiverContinuation.w) < kSameWaterBody);
 #ifndef DEFERRED_SLIME
         // The foreground leg already receives host fog. Only the far part of
         // the water-to-scenery path borrows the colour of the lower sky.
@@ -1460,11 +1517,15 @@ ReflectionOutput main(float2 pixel : VPOS)
     return result;
 }
 #else
-float4 main(float2 pixel : VPOS) : COLOR0
+struct SurfaceOutput { float4 color : COLOR0; float4 diffuse : COLOR1; };
+SurfaceOutput main(float2 pixel : VPOS)
 {
     float surfaceDepth = SampleRawDepth(sDepth, pixel);
     float thickness = WaterThickness(pixel, surfaceDepth);
     clip(thickness);
-    return ShadeLiquid(pixel, surfaceDepth, thickness);
+    SurfaceOutput result;
+    result.color = ShadeLiquid(pixel, surfaceDepth, thickness);
+    result.diffuse = diffuseWater;
+    return result;
 }
 #endif

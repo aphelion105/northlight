@@ -17,6 +17,13 @@ inline uint64_t surfaceLockBytes(uint64_t bytes){
     if(!bytes||bytes>std::numeric_limits<uint64_t>::max()-64-mask)return 0;
     return (bytes+64+mask)&~mask;
 }
+// World diagnostics stream one strip at a time. Reserve a second strip for
+// driver staging. This limit must never apply to a whole-surface lock.
+inline constexpr unsigned WorldStripBytes=2u*1024*1024;
+inline uint64_t worldStagingBytes(uint32_t w,uint32_t h){
+    if(!imageBytes(w,h,8)||imageBytes(w,1,8)>WorldStripBytes)return 0;
+    return 2ull*WorldStripBytes;
+}
 struct Decision {
     NorthlightGeometryMemory::Sample memory{};
     bool exact=false,allowed=false;

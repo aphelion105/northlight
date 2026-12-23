@@ -17,12 +17,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--factory-only', action='store_true',
                     help='Verify backend selection and asset loading without creating a display device')
 parser.add_argument('--x64', action='store_true')
+parser.add_argument('--legacy-target', action='store_true', help='Exercise the x86 DXVK legacy render target before and after Reset')
 parser.add_argument('--x86-on12', action='store_true', help='Use the 32-bit D3D9On12 comparison build')
 backends = parser.add_mutually_exclusive_group()
 backends.add_argument('--dxvk', type=Path, help='DXVK d3d9.dll matching the host architecture')
 backends.add_argument('--dxvk2', type=Path, help='DXVK 2 d3d9.dll matching the host architecture')
 parser.add_argument('--classic-hdr', action='store_true', help='Use classic D3D9 and the DXGI readback path for HDR')
-parser.add_argument('--direct', action='store_true', help='Exercise native direct submission with CommandStream disabled')
+parser.add_argument('--direct', action='store_true', help='Disable CommandStream for native D3D9 or the legacy target test')
 parser.add_argument('--hdr', action='store_true', help='Verify direct scRGB output on the current Windows HDR display')
 parser.add_argument('--hdr10', action='store_true', help='With --hdr, require HDR10 Rec.2020/PQ presentation')
 parser.add_argument('--gpu-transfer', action='store_true', help='Require native D3D9On12 HDR presentation without CPU readback')
@@ -32,11 +33,13 @@ dxvk_path = args.dxvk or args.dxvk2
 backend_name = 'dxvk2' if args.dxvk2 else 'dxvk'
 backend_dll = backend_name + '_d3d9.dll'
 x64 = args.x64
+if args.legacy_target and (x64 or not args.dxvk or args.factory_only or args.hdr):
+    parser.error('--legacy-target requires an x86 SDR device and --dxvk')
 if x64 and args.x86_on12:
     parser.error('Choose one standalone build')
 if args.classic_hdr and (not args.hdr or dxvk_path or args.gpu_transfer):
     parser.error('--classic-hdr requires native --hdr with CPU transfer')
-if args.direct and dxvk_path:
+if args.direct and dxvk_path and not args.legacy_target:
     parser.error('--direct requires native D3D9')
 if dxvk_path and args.x86_on12:
     parser.error('--x86-on12 requires native D3D9')
@@ -77,7 +80,7 @@ for name, content, folder in cases:
         config += 'Backend=native\n'
     if args.dxvk_engine_workaround:
         config += 'DxvkEngineNameWorkaround=1\n'
-    (folder/'northlight-quality.ini').write_text(f'[Quality]\nCommandStream={int(not args.direct)}\nDiagnostics=1\n')
+    (folder/'northlight-quality.ini').write_text(f'[Quality]\nCommandStream={int(not args.direct)}\nDiagnostics=1\nMemMap={int(args.legacy_target)}\n')
     if args.hdr:
         config += 'ExperimentalHDR=1\nHDRPipelineVersion=2\n'
         if args.classic_hdr:
@@ -95,8 +98,14 @@ for name, content, folder in cases:
     command = [str(folder/'host.exe')]
     if args.factory_only:
         command.append('--factory-only')
+    elif name == 'valid' and args.legacy_target:
+        command.append('--legacy-target')
     subprocess.run(command, cwd=folder, check=True, timeout=60)
     log = (folder/'northlight-renderer.log').read_text(encoding='utf-8', errors='replace')
+    if name == 'valid' and args.legacy_target:
+        assert 'A4R4G4B4 -> A8R8G8B8' in log and 'dead create CreateTexture' not in log
+        assert 'MEMMAP summary ' in log
+        assert 'Cannot create texture' not in (folder/'host_d3d9.log').read_text(errors='replace')
     if x64:
         host, proxy = folder.resolve()/'host.exe', folder.resolve()/'d3d9.dll'
         assert f'HOST exe={host} module={proxy}'.casefold() in log.casefold()

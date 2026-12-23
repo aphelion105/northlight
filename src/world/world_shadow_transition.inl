@@ -6,7 +6,7 @@
     bool shadowTransitionResources(int slot){
         return shadowTransition.prepare(d,slot,memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed),[&]{
             const auto budget=NorthlightGeometryMemory::dynamicBudget(8ull<<20);
-            return NorthlightGeometryMemory::admits(geometryAdmission(budget),budget);
+            return optionalGeometryFits(budget,"shadow-transition");
         },[&]{logf("WORLD shadow transition unavailable: retaining instantaneous cache updates");});
     }
     bool preserveShadowStatic(int slot){

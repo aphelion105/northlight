@@ -152,6 +152,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.threads=NorthlightQuality::giSolverThreads(q,NorthlightStream::cores());
         d.brightness=q.giBrightness;
         d.prelitMix=q.giPrelitMix;
+        d.roomLightRetention=q.giRoomLightRetention;
         d.dynamicProbes=q.giDynamicProbes!=0;
         d.preserveRigidRoomLight=q.giPreserveRigidRoomLight!=0;
     }

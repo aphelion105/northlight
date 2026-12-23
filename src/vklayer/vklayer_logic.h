@@ -355,7 +355,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool wantsEquipmentBanks() const {return equipmentFog||(lights.on&&lights.equipment);}
     struct GiSettings {
         bool on=false,fastBvh=false,dynamicProbes=false,preserveRigidRoomLight=false;
-        unsigned strength=0,rays=0,bounces=0,distance=0,chunkRadius=0,moveStep=0,ahead=0,threads=0,prelitMix=0;
+        unsigned strength=0,rays=0,bounces=0,distance=0,chunkRadius=0,moveStep=0,ahead=0,threads=0,prelitMix=0,roomLightRetention=20;
         int brightness=0;
     } gi;
     unsigned hazeStart=75,hazeBand=6,rainFog=1,fogCloudDensity=100;

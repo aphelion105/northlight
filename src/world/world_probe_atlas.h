@@ -2,12 +2,14 @@
 #include <d3d9.h>
 #include <memory>
 #include "probe_atlas_layout.h"
+#include "probe_detail_volume.h"
 #include "probe_texture_upload.h"
 #include "probe_atlas_patch.h"
 #include "world_probe_atlas_profile.h"
 
 class NorthlightWorldProbeAtlas {
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
+    using Detail=NorthlightGI::DetailProbeVolume;
     static constexpr unsigned Layers=NorthlightGI::ProbeCascadeCount;
     static constexpr unsigned Channels=NorthlightGI::ProbeAtlasChannels;
 
@@ -27,11 +29,35 @@ public:
     IDirect3DTexture9* channel(unsigned i)const{return current_[i];}
     IDirect3DTexture9* previous()const{return previous_;}
     IDirect3DTexture9* localVisibility()const{return local_;}
+    IDirect3DTexture9* detail()const{return detailReady_?detail_:nullptr;}
+    std::array<float,8> detailWindow()const{return detailWindow_;}
+
+    // Optional on low-memory devices. A lost or refused texture leaves both
+    // regular probe cascades usable and never displays an old window.
+    template<class Permit>
+    uint64_t uploadDetail(IDirect3DDevice9* d,const std::shared_ptr<const Detail>& bank,float now,const Permit& permit){
+        if(detailReady_&&bank&&uploadedDetail_.lock()==bank)return 0;
+        detailReady_=false;
+        uploadedDetail_.reset();
+        if(!bank){drop(detail_);return 0;}
+        if(!detail_&&(!permit(Detail::Bytes)||FAILED(allocate(d,Detail::Width,Detail::Height,D3DFMT_A16B16G16R16F,detail_))))return 0;
+        D3DLOCKED_RECT lock{};
+        if(FAILED(detail_->LockRect(0,&lock,nullptr,0)))return 0;
+        const auto row=Detail::Width*sizeof(Detail::Texel);
+        for(unsigned y=0;y<Detail::Height;++y)
+            std::memcpy(static_cast<uint8_t*>(lock.pBits)+size_t(y)*lock.Pitch,bank->pixels.data()+size_t(y)*Detail::Width,row);
+        if(FAILED(detail_->UnlockRect(0))){drop(detail_);return 0;}
+        detailWindow_=bank->window(now);
+        uploadedDetail_=bank;
+        detailReady_=true;
+        return Detail::Bytes;
+    }
 
     template<class Visit> void visitTextures(const Visit& visit)const{
         for(auto* texture:current_)visit(texture);
         visit(previous_);
         visit(local_);
+        if(detail_)visit(detail_);
     }
 
     void accountMirror(NorthlightMemoryFootprint::Counter& cpu)const{
@@ -41,6 +67,7 @@ public:
     }
 
     void releaseTextures(){
+        drop(detail_);detailReady_=false;uploadedDetail_.reset();
         uploadedCoarse_.reset();
         channelProfile_.reset();
         std::vector<float>().swap(metadataScratch_);
@@ -61,6 +88,7 @@ public:
 
     void resetVisibility(){patchBase_=0;localMirror_.reset();}
     void resetHistory(){
+        detailReady_=false;uploadedDetail_.reset();
         patchBase_=0;
         uploadedCoarse_.reset();
         activation_.reset();
@@ -70,6 +98,8 @@ public:
     }
 
     void validateRetained(){
+        if(detail_&&!matches(detail_,Detail::Width,Detail::Height,D3DFMT_A16B16G16R16F))drop(detail_);
+        detailReady_=false;uploadedDetail_.reset();
         patchBase_=0;
         uploadedCoarse_.reset();
         const unsigned n=NorthlightGI::probeLayout().atlas;
@@ -313,6 +343,10 @@ private:
     NorthlightProbeUpload::LocalVisibilityMirror localMirror_;
     NorthlightProbeAtlasProfile channelProfile_;
     std::weak_ptr<const Atlas> uploadedCoarse_;
+    IDirect3DTexture9* detail_=nullptr;
+    bool detailReady_=false;
+    std::array<float,8> detailWindow_{};
+    std::weak_ptr<const Detail> uploadedDetail_;
     uint64_t patchBase_=0;
     std::string uploadedMap_;
     bool metadataReady_[2]{};

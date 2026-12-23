@@ -1,5 +1,6 @@
 #pragma once
 #include "probe_atlas_delta.h"
+#include "probe_detail_volume.h"
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -23,6 +24,7 @@ protected:
         std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> meshPlan;
         std::vector<NorthlightGI::ProbeAtlasEntry> atlas;
         std::shared_ptr<const std::vector<NorthlightGI::ProbeAtlasEntry>> coarseAtlas;
+        std::shared_ptr<const NorthlightGI::DetailProbeVolume> detailAtlas;
         NorthlightGI::ProbeAtlasDelta atlasDelta;
         std::vector<NorthlightLocalLights::Light> localLights;
         std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> localLightIndex;
@@ -48,10 +50,11 @@ protected:
         NorthlightGI::ProbeRelightCache::Stats relightStats;
         NorthlightGI::ProbeVisibilityCache::Stats visibilityStats;
         bool staticOnly=false,partial=false;
+        bool dynamicSolveKnown=false;uint32_t dynamicSolveTick=0;
     };
     // probeCenter (0.3.153 GIProbeAhead): probe window origin, solve order and move trigger; geometryCenter (orbit pivot + bounded travel lead):
     // the region build centre and its refresh trigger; camera (eye) for everything else, including every coverage check.
-    struct Request { std::shared_ptr<const NorthlightActorGeometry::ActorJob> actorJob;uint64_t actorSerial=0; V camera,probeCenter,geometryCenter; NorthlightGI::Lighting light; std::string map; uint64_t id=0,baseId=0;DWORD queuedAt=0;unsigned reason=0;bool enabled=true,giEnabled=true,fogEnabled=true,auroraActive=false,menu=false;NorthlightNativeLights::Snapshot menuLights; };
+    struct Request { std::shared_ptr<const NorthlightActorGeometry::ActorJob> actorJob;uint64_t actorSerial=0; V camera,probeCenter,geometryCenter,dynamicCenter; NorthlightGI::Lighting light; std::string map; uint64_t id=0,baseId=0;DWORD queuedAt=0;unsigned reason=0;bool enabled=true,giEnabled=true,fogEnabled=true,auroraActive=false,menu=false;NorthlightNativeLights::Snapshot menuLights; };
     std::thread worker;
     std::mutex mutex;
     std::condition_variable wake;

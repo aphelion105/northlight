@@ -72,13 +72,18 @@ inline unsigned long roomStencilMask(unsigned levels,bool unlit=false){
     for(unsigned level=0;level<RoomLevelCount;++level)if(levels&(1u<<level))mask|=RoomRef[level];
     return mask;
 }
+// A WMO with its own light bank has no regional sun component to protect.
+// Posed models keep their own bank. Only eligible rigid models override level 0.
+inline constexpr unsigned authoredLevel(bool roomWmo){return roomWmo?RoomSharedTint:0;}
+inline constexpr float retainedFill(unsigned percent){return float(percent)*.01f;}
+inline constexpr float removableFill(unsigned percent){return 1.f-retainedFill(percent);}
 // WorldPrelitComposite c81 must use the same level as the stencil reference.
-inline unsigned long roomComposite(unsigned level,bool daylight,float (&row)[4]){
+inline unsigned long roomComposite(unsigned level,bool daylight,float (&row)[4],unsigned retention=20){
     const float share=RoomAmbientShare[level];
     row[0]=daylight?1.f:0.f;
-    row[1]=1.f-share;
+    row[1]=level==RoomSharedTint?retainedFill(retention):1.f-share;
     row[2]=share<.5f||level==RoomSharedTint?1.f:0.f;
-    row[3]=0.f;
+    row[3]=level==RoomSharedTint?1.f:0.f;
     return RoomRef[level];
 }
 inline unsigned roomAmbientLevel(const float* bank){

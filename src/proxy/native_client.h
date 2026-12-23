@@ -83,9 +83,9 @@ bool vulkanEmissionShader(const std::uint8_t* vertex, unsigned vertexBytes, cons
                           unsigned pixelBytes, VulkanEmissionShader& out) noexcept;
 int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct) noexcept;
 struct VulkanRoomGI {
-    float ambientShare[6];
+    float ambientShare[7];
 };
-VulkanRoomGI vulkanRoomGI() noexcept;
+VulkanRoomGI vulkanRoomGI(unsigned retention=20) noexcept;
 void loadVulkanQuality(NorthlightQuality::Settings& quality,
                        std::shared_ptr<const NorthlightCelestialProfiles::Table>& celestial,
                        NorthlightRegionalShadow::Table& shadowRanges) noexcept;

@@ -21,7 +21,10 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     rows[24][2]=0.f;                                   // PassInfo.z: the ordinary composite
     rows[25][0]=0.f;rows[25][1]=1.f;rows[25][2]=1.f;rows[25][3]=0.f;   // LegacyFog: D3D9's safe identity, T=1
     std::fill_n(rows[26],4,0.f);                       // LegacyFogColor
-    std::fill_n(rows[30],4,0.f);                       // WaterInfo: the cleared WaterMask is never read
+    const bool wet=lighting.bottom&&lighting.transmitted;
+    std::fill_n(rows[30],4,0.f);
+    rows[30][0]=wet?2.f:0.f;
+    rows[155][0]=NorthlightUnlitReceiver::removableFill(lighting.roomLightRetention);
     std::fill_n(rows[34],4,0.f);                       // HorizonHaze off
     std::fill_n(rows[78],4,0.f);std::fill_n(rows[79],4,0.f);   // MaterialOcclusionInfo, EffectCoverageInfo
     // Alpha effects (webs, smoke) are already in the scene copy, fog included. Without the effect mask the composite relights them
@@ -37,13 +40,18 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
         lighting.distance->h==lighting.light->h;
     const auto distance=NorthlightComposite::distancePasses(grid,false,false,true,true,
         NorthlightComposite::Fog::Separate,lighting.local!=nullptr);
-    const auto main=distance.main?nlvk::worldCompositeDistance():nlvk::worldComposite();
+    const auto main=wet?nlvk::worldWaterComposite():distance.main?nlvk::worldCompositeDistance():nlvk::worldComposite();
     pass.name="world composite";pass.code=main.code;pass.bytes=main.bytes;
     pass.rows=rows;pass.rowCount=166;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
-    pass.textures[slot::Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[slot::Depth]=lighting.receiverDepth(frame);
     pass.textures[slot::Scene]={scene.view};
+    if(wet){
+        pass.textures[slot::WaterMask]={lighting.bottom->view};
+        pass.textures[slot::WaterDiffuse]={lighting.transmitted->view};
+        pass.textures[slot::WaterBounce]={lighting.prelit->view};
+    }
     if(effect)pass.textures[slot::EffectCoverage]={effect->view};
     pass.textures[slot::CurrentDistance]={lighting.distance->view};
     pass.textures[slot::LightingBuffer]={lighting.light->view};
@@ -67,10 +75,10 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
         pass.stencil={true,maskBits,uint32_t(receiver::Bit)};
         ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
     }
-    const auto room=distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
+    const auto room=wet?nlvk::worldWaterPrelitComposite():distance.room?nlvk::worldPrelitCompositeDistance():nlvk::worldPrelitComposite();
     pass.name="world prelit composite";pass.code=room.code;pass.bytes=room.bytes;
     for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
-        pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81]))};
+        pass.stencil={true,maskBits,uint32_t(receiver::roomComposite(level,true,rows[81],lighting.roomLightRetention))};
         ok=hostDraw(dev,cb,frame,pass,nlvk::Family::Other);
     }
     if(!dev->marks.passLogged.exchange(true))logf("RECEIVERMARK composite rooms=%x unlit=%d ok=%d",rooms,int(unlit),int(ok));

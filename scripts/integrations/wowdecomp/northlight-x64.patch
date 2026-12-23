@@ -14645,7 +14645,7 @@ new file mode 100644
 index 0000000..d1d83a4
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6287 @@
+@@ -0,0 +1,6297 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -16086,6 +16086,16 @@ index 0000000..d1d83a4
 +    pass.textures[9].texture = probes.coarse.previousAtlas;
 +    pass.textures[10].texture = probes.coarse.visibility;
 +    pass.textures[11].texture = probes.coarse.previousVisibility;
++    pass.textures[12].texture = probes.local.detail;
++    // Keep probe-only constants out of subsequent lighting and shadow draws.
++    struct RestoreWindow {
++        float (*rows)[4];
++        float saved[2][4];
++        ~RestoreWindow() { std::memcpy(rows, saved, sizeof(saved)); }
++    } restore{constants + 84, {}};
++    std::memcpy(restore.saved, constants + 84, sizeof(restore.saved));
++    std::memcpy(constants + 84, probes.local.detailWindow, sizeof(probes.local.detailWindow));
++    constants[85][3] = probes.local.detail ? 1.0f : 0.0f;
 +    pass.textures[14].texture = state.normal;
 +    pass.constants = constants;
 +    pass.constantRows = std::size(constants);
@@ -16249,7 +16259,7 @@ index 0000000..d1d83a4
 +            rows[3][1] = surfaceWeather.ice;
 +            rows[3][2] = surfaceWeather.snow;
 +        }
-+        const auto room = NorthlightNativeClient::vulkanRoomGI();
++        const auto room = NorthlightNativeClient::vulkanRoomGI(quality.giRoomLightRetention);
 +        std::memcpy(&constants[26], room.ambientShare, sizeof room.ambientShare);
 +        constants[25][3] = fogRange(day.m_fogInterior, constants[23] + 2);
 +        const auto interior = day.m_fogInterior.m_color;
@@ -25422,7 +25432,7 @@ new file mode 100644
 index 0000000..e780038
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
-@@ -0,0 +1,729 @@
+@@ -0,0 +1,756 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbes.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAtmosphere.h"
@@ -25455,6 +25465,7 @@ index 0000000..e780038
 +#include "world_dynamic_probes.h"
 +#include "probe_cascade.h"
 +#include "probe_texels.h"
++#include "probe_detail_volume.h"
 +#include "forever_atmosphere.h"
 +
 +namespace {
@@ -25515,6 +25526,7 @@ index 0000000..e780038
 +    float step = spacing;
 +    std::array<int, 3> skyAmbientKey = {};
 +    std::array<int, 6> skyDirectKey = {};
++    Vec3 eye{};
 +
 +    bool sameSampling(const Region& other) const {
 +        return horizontal == other.horizontal && rays == other.rays && bounces == other.bounces &&
@@ -25578,6 +25590,7 @@ index 0000000..e780038
 +    unsigned reused = 0;
 +    std::shared_ptr<const VisibilityAtlas> visibility;
 +    std::shared_ptr<const StaticProbeSource> source;
++    std::shared_ptr<const NorthlightGI::DetailProbeVolume> detail;
 +};
 +
 +// Owned by the serial worker. Declare its state before the future, so the
@@ -25593,6 +25606,8 @@ index 0000000..e780038
 +    std::vector<NorthlightGI::ProbeAtlasEntry> dynamicAtlas;
 +    uint64_t actorRevision = 0;
 +    uint64_t staticGeneration = 0;
++    uint64_t detailGeneration = 0;
++    NorthlightGI::DetailProbeLayer detail;
 +    Region geometryRegion;
 +    Bank previous;
 +    NorthlightGI::Lighting lighting;
@@ -25632,7 +25647,8 @@ index 0000000..e780038
 +using ProbeClock = std::chrono::steady_clock;
 +struct ResidentCascade {
 +    Bank bank;
-+    ProbeTextures radiance, visibility;
++    ProbeTextures radiance, visibility, detail;
++    ProbeClock::time_point detailAt{};
 +    Vec3 previousOrigin;
 +    ProbeClock::time_point publishedAt;
 +    float transitionSeconds = 0.45f;
@@ -25640,6 +25656,7 @@ index 0000000..e780038
 +    void releaseTextures(GxEffects::Device& device) {
 +        radiance.replace(device, nullptr, false);
 +        visibility.replace(device, nullptr, false);
++        detail.replace(device, nullptr, false);
 +    }
 +
 +    bool upload(GxEffects::Device& device, const Bank& next, bool retainPrevious) {
@@ -25669,6 +25686,13 @@ index 0000000..e780038
 +        }
 +        radiance.replace(device, coefficients, retainPrevious);
 +        visibility.replace(device, image, retainPrevious);
++        if (!next.detail) detail.replace(device, nullptr, false);
++        else if (next.detail != bank.detail || !detail.current) {
++            using Volume = NorthlightGI::DetailProbeVolume;
++            const void* pixels = next.detail->pixels.data();
++            detail.replace(device, device.CreateFilled(Volume::Width, Volume::Height, 1, GxEffects::Format::RGBA16F, &pixels), false);
++            detailAt = ProbeClock::now();
++        }
 +        return true;
 +    }
 +
@@ -25700,9 +25724,15 @@ index 0000000..e780038
 +            radiance.dropPrevious(device);
 +            visibility.dropPrevious(device);
 +        }
-+        return {radiance.current, {origin.x, origin.y, origin.z},
++        NorthlightVulkan::ProbeCascade result{radiance.current, {origin.x, origin.y, origin.z},
 +                radiance.previous, {previousOrigin.x, previousOrigin.y, previousOrigin.z},
 +                fade * fade * (3.0f - 2.0f * fade), visibility.current, visibility.previous};
++        if (detail.current && bank.detail) {
++            result.detail = detail.current;
++            const auto window = bank.detail->window(std::clamp(std::chrono::duration<float>(now - detailAt).count() / 0.45f, 0.0f, 1.0f));
++            std::copy(window.begin(), window.end(), result.detailWindow);
++        }
++        return result;
 +    }
 +};
 +ResidentCascade nearCascade, coarseCascade;
@@ -25966,6 +25996,12 @@ index 0000000..e780038
 +        bank.source = carryRadiance ? worker.previous.source : nullptr;
 +        if (!bank.source) bank.source = std::make_shared<StaticProbeSource>(StaticProbeSource{worker.bvh, setup});
 +    }
++    if (!carryRadiance) ++worker.detailGeneration;
++    if (solved) {
++        bank.detail = worker.detail.refine(bank.region.eye, worker.detailGeneration, bank.region.map, worker.pool.get(),
++                                           *worker.bvh, setup, bank.region.rays, [] { return false; },
++                                           NorthlightGI::DetailProbeVolume::Count);
++    }
 +    worker.previous = bank;
 +    worker.lighting = std::move(lighting);
 +    worker.transfers = std::move(transfers);
@@ -26040,6 +26076,7 @@ index 0000000..e780038
 +                           {geometryAxis(x, focus.x, 0), geometryAxis(y, focus.y, 1),
 +                            geometryAxis(day.m_cameraPos.z, focus.z, 2)}, NorthlightQuality::giGeometryRadius(quality)};
 +    CelestialProbeLight sky[2];
++    requested.eye = Vec3(day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z);
 +    const bool celestial = ReadCelestialProbeLights(sky);
 +    constexpr float channel = 1.0f / 255.0f;
 +    const auto& light = day.m_light1;
@@ -26157,7 +26194,7 @@ new file mode 100644
 index 0000000..133c469
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.h
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,27 @@
 +#pragma once
 +
 +namespace GxEffects { class Device; struct Texture; }
@@ -26173,6 +26210,8 @@ index 0000000..133c469
 +    float blend = 1.0f;
 +    GxEffects::Texture* visibility = nullptr;
 +    GxEffects::Texture* previousVisibility = nullptr;
++    GxEffects::Texture* detail = nullptr;
++    float detailWindow[8] = {};
 +};
 +struct Probes {
 +    ProbeCascade local;

@@ -23,9 +23,11 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
         !input.U32(4, kind) || kind != 1) return TextureError::Header;
     input.U32(12, width); input.U32(16, height);
     const auto encoding = input.data[8], alphaDepth = input.data[9], alphaEncoding = input.data[10];
-    // A terrain cube map: six square faces in a row, for the game's shine on ice. Its first face serves as a plain layer here, and
-    // its chain ends for good at the first level a block no longer divides by faces.
-    const bool faces = encoding == 2 && width == height*6 && height >= 4 && !(height & (height-1)) && width <= 16384;
+    // Terrain cube maps store six square faces in one row. Validate the
+    // entire strip, then use its first face as the plain reflection layer.
+    const bool raw = encoding == 3;
+    const bool faces = (encoding == 2 || raw) && height >= (raw ? 1u : 4u) && height <= 16384/6 &&
+                       !(height & (height-1)) && width == height*6;
     if (!faces && (!width || !height || width > 16384 || height > 16384 || (width & (width-1)) || (height & (height-1))))
         return TextureError::Dimensions;
     const bool palette = encoding == 1;
@@ -33,6 +35,8 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
     if (palette) {
         if ((alphaDepth != 0 && alphaDepth != 1 && alphaDepth != 4 && alphaDepth != 8) ||
             !input.Contains(Header, 1024)) return TextureError::Format;
+    } else if (raw) {
+        if (alphaDepth != 0 && alphaDepth != 8) return TextureError::Format;
     } else if (encoding == 2) {
         switch (alphaEncoding) {
         case 0: candidate.format = TextureFormat::Bc1; break;
@@ -44,7 +48,7 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
     // The mip flag is a presence flag: shipped specular tilesets (e.g. stranglethorndirt03_s)
     // store 2 with a complete chain, and the client draws them. The chain itself is validated below.
     unsigned legalLevels = 1;
-    if (input.data[11]) for (auto edge = std::max(width, height); edge > 1; edge >>= 1) ++legalLevels;
+    if (input.data[11]) for (auto edge = faces ? height : std::max(width, height); edge > 1; edge >>= 1) ++legalLevels;
     unsigned levels = legalLevels;
     bool ended = false;
     struct Level { std::size_t offset = 0, encoded = 0, decoded = 0; uint32_t width = 0, height = 0; };
@@ -54,7 +58,7 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
         uint32_t offset = 0, size = 0;
         input.U32(20+i*4, offset); input.U32(84+i*4, size);
         if (i >= legalLevels) { if (size) ++candidate.ignoredMipEntries; continue; }
-        if (faces && (height>>i) < 4) {
+        if (faces && !raw && (height>>i) < 4) {
             if (!ended) { ended = true; levels = i; candidate.missingTailMips = legalLevels-i; }
             continue;
         }
@@ -85,10 +89,13 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
     }
     unsigned first=0;
     // If a valid authored chain stops early, keep its smallest available level.
-    while(maxDimension && first+1<levels && std::max(layout[first].width,layout[first].height)>maxDimension)++first;
+    while(maxDimension && first+1<levels &&
+          (faces ? layout[first].height : std::max(layout[first].width,layout[first].height))>maxDimension)++first;
     first=std::min(first+mipBias,levels-1);
     for(unsigned i=first;i<levels;++i){
-        if(layout[i].decoded>payloadLimit-total)return TextureError::Budget;total+=layout[i].decoded;
+        const auto bytes=faces ? layout[i].decoded/6 : layout[i].decoded;
+        if(bytes>payloadLimit-total)return TextureError::Budget;
+        total+=bytes;
     }
     candidate.mips.reserve(levels-first);
     for (unsigned i = first; i < levels; ++i) {
@@ -97,7 +104,7 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
         mip.width = level.width; mip.height = level.height;
         const auto* source = input.data+level.offset;
         if (faces) {
-            // Whole blocks, so the first face's are the first of each row.
+            // Block-compressed faces end before any block straddles two faces.
             MipLayout strip,face;
             mip.width=level.height;
             if (!GetMipLayout(candidate.format,level.width,level.height,strip) ||
@@ -124,6 +131,8 @@ TextureError DecodeBlp(world::Bytes input, std::size_t payloadLimit, Texture& ou
                 dest[3] = static_cast<uint8_t>(value);
             }
         }
+        if (raw && !alphaDepth)
+            for (std::size_t a=3; a<mip.bytes.size(); a+=4) mip.bytes[a]=255;
         candidate.mips.push_back(std::move(mip));
     }
     output = std::move(candidate);

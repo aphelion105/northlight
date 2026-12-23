@@ -71,10 +71,22 @@
                 (unsigned long long)replaySplitUploads,(unsigned long long)replayGrowthDenied,(unsigned long long)replayDroppedPackets,(unsigned long long)replayFallbacks,(unsigned long long)replayBudgetOverrides,liveTerrainGPU.rollovers,ownerChangesPeak,generationWaits.load(),generationWaitPeakUs.load()*.001);
             replayCreatedPeak=0;ownerChangesPeak=0;
             streamingPhases.clear();}
+        if(captureSampled&&sizeof(void*)==4&&NorthlightDiagnostics::enabled()){
+            const char* names[]={"required","static","growth","optional"};
+            for(unsigned i=0;i<unsigned(AdmissionSite::Count);++i){
+                auto& cost=admissionCosts[i];
+                if(cost.walks)logf("WORLD memory walks rendererFrame=%u site=%s scans=%llu queries=%llu sumMs=%.3f peakMs=%.3f",
+                    rendererFrame,names[i],(unsigned long long)cost.walks,(unsigned long long)cost.queries,cost.ms,cost.peak);
+                cost={};
+            }
+        }
         if(captureSampled){const auto& memory=admissionProbe.stats();
-            logf("WORLD memory admission requests=%llu witnessHits=%llu fullScans=%llu regionQueries=%llu statusFailures=%llu malformedRegions=%llu fresh=1",
+            logf("WORLD memory admission requests=%llu witnessHits=%llu fullScans=%llu regionQueries=%llu statusFailures=%llu malformedRegions=%llu fresh=1 shortTotals=%llu deferredScans=%llu hintHits=%llu reserveChecks=%llu reserveHits=%llu boundedMisses=%llu",
                 (unsigned long long)memory.requests,(unsigned long long)memory.witnessHits,(unsigned long long)memory.fullScans,
-                (unsigned long long)memory.regionQueries,(unsigned long long)memory.statusFailures,(unsigned long long)memory.malformedRegions);}
+                (unsigned long long)memory.regionQueries,(unsigned long long)memory.statusFailures,(unsigned long long)memory.malformedRegions,
+                (unsigned long long)memory.shortTotals,(unsigned long long)memory.deferredScans,
+                (unsigned long long)memory.hintHits,(unsigned long long)memory.reserveChecks,
+                (unsigned long long)memory.reserveHits,(unsigned long long)memory.boundedMisses);}
         const V pivot=staticPivotReady?staticFramePivot:shadowPivot();
         actorShadowOrigin[0]=pivot.x;actorShadowOrigin[1]=pivot.y;actorShadowOrigin[2]=pivot.z;actorShadowOriginValid=true;
         // Raw pivot above (ActorShadowRadius) and for the static caster request; the cascade frames,
@@ -93,6 +105,7 @@
             actorFrameOn[source]=NorthlightActorShadowMap::finiteMatrix(actorFrameMatrix[source]);if(!actorFrameOn[source])actorCenterValid[source]=false;
         }
         const uint32_t transitionNow=visualTime();V slotDirections[4];
+        bool farDirectionHeld[2]={};
         const int dominantSource=sourceWeights[1]>sourceWeights[0]?1:0;
         const bool handover=shadowTransitionSource>=0&&shadowTransitionSource!=dominantSource;shadowTransitionSource=dominantSource;
         const V frameCamera=vec(context.camera),travelCamera=frameCamera-V(cascadeAnchor.cameraX,cascadeAnchor.cameraY,cascadeAnchor.cameraZ);
@@ -109,7 +122,17 @@
             const auto sameBasis=NorthlightWorldMath::shadowFrame(cascade?farPivot:cascadePivot,key.direction,radius);
             const bool travel=key.valid&&(!NorthlightWorldMath::cacheOffset(sameBasis,key.frame,ox,oy,dz)||std::labs(ox)>long(ShadowCacheMargin)||std::labs(oy)>long(ShadowCacheMargin));
             const bool jump=key.valid&&different(key.direction,sourceDirections[source],.002f);
-            f.state.request({sourceDirections[source].x,sourceDirections[source].y,sourceDirections[source].z},transitionNow,
+            V desired=sourceDirections[source];
+#if defined(_WIN32) && !defined(_WIN64)
+            if(cascade==1&&directionalShadows&&sourceActive[source]&&key.valid&&replaysComplete&&
+               !anchorNewMap&&!handover&&!teleported&&!travel&&!jump&&!continuousCelestialShadows&&
+               !shadowDiagnosticCapture&&!NorthlightFrameParityClock::fixedGiPublication()&&
+               different(key.direction,desired,1e-6f)&&
+               NorthlightWorldMath::retainFarDirection(key.direction,rawSourceDirections[source],desired,sameBasis.texel)){
+                desired=key.direction;farDirectionHeld[source]=true;
+            }
+#endif
+            f.state.request({desired.x,desired.y,desired.z},transitionNow,
                 anchorNewMap||handover||teleported||travel||jump||!directionalShadows||!sourceActive[source]||!key.valid||!replaysComplete||shadowTransition.failed()||memoryPressure);
             const auto direction=f.state.renderDirection();slotDirections[slot]=V(direction.x,direction.y,direction.z);
         }
@@ -162,6 +185,7 @@
             unsigned localDraws=0;
             const int slot=source*2+cascade;
             ShadowCacheKey& key=shadowCacheKey[slot];
+            const float previousCacheZ=key.frame.cz;
             const auto& placement=slotPlacement[slot]; /* 0.3.152: placed once per frame, before the plan kick */
             long offX=placement.offX,offY=placement.offY;float dz=placement.dz;const char* reason=placement.reason;
             gpuPass.wrapCasterSampler();
@@ -492,11 +516,16 @@
                without any model draw (undecided) must not be reused for N frames either. */
             if(!environmentReuse){if(splitNear||captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}
             const double phaseMs=phaseNow();const DWORD phaseTick=GetTickCount();
-            if(captureSampled||(NorthlightDiagnostics::enabled()&&phaseMs>4.0&&(!shadowPhaseLogAt||phaseTick-shadowPhaseLogAt>=1000))){
+            bool slowFar=false;
+#if defined(_WIN32) && !defined(_WIN64)
+            slowFar=cascade==1&&NorthlightQuality::renderProfile(quality)&&phaseMs>=6.0;
+#endif
+            if(captureSampled||(NorthlightDiagnostics::enabled()&&phaseMs>4.0&&(slowFar||!shadowPhaseLogAt||phaseTick-shadowPhaseLogAt>=1000))){
                 shadowPhaseLogAt=phaseTick;
-                logf("WORLD shadow phase gpuFrame=%llu worldFrame=%u source=%d cascade=%d cache=%s cpuMs=%.3f selectMs=%.3f localMs=%.3f staticMs=%.3f dynamicMs=%.3f localDraws=%u staticDraws=%llu staticInstances=%llu replayDraws=%llu replayTriangles=%llu anchorRetained=%u offsetX=%ld offsetY=%ld depthDelta=%.9f selectPlanMs=%.3f planMs=%.3f",
+                logf("WORLD shadow phase gpuFrame=%llu worldFrame=%u source=%d cascade=%d cache=%s cpuMs=%.3f selectMs=%.3f localMs=%.3f staticMs=%.3f dynamicMs=%.3f localDraws=%u staticDraws=%llu staticInstances=%llu replayDraws=%llu replayTriangles=%llu anchorRetained=%u offsetX=%ld offsetY=%ld depthDelta=%.9f selectPlanMs=%.3f planMs=%.3f rendererFrame=%u mesh=%llu planExpired=%u pivotZ=%.2f farCenterZ=%.2f farRadius=%.2f oldCacheZ=%.2f newCacheZ=%.2f directionHeld=%u",
                     (unsigned long long)(profile?profile->sampledFrame():0),frames,source,cascade,reason?reason:sliceBand?"static-slice":"reuse",phaseMs,selectMs,localMs,staticMs,dynamicMs,localDraws,
-                    (unsigned long long)staticDraws,(unsigned long long)staticInstances,(unsigned long long)replayDraws,(unsigned long long)replayTriangles,unsigned(!placement.reason),offX,offY,dz,selectPlanMs,staticCasters.stats().planMs-planBefore);
+                    (unsigned long long)staticDraws,(unsigned long long)staticInstances,(unsigned long long)replayDraws,(unsigned long long)replayTriangles,unsigned(!placement.reason),offX,offY,dz,selectPlanMs,staticCasters.stats().planMs-planBefore,
+                    rendererFrame,(unsigned long long)meshGeneration,unsigned(uploadedMeshPlan.expired()),cascadePivot.z,farPivot.z,farRadius,previousCacheZ,placement.frame.cz,unsigned(cascade&&farDirectionHeld[source]));
             }
         }
         }

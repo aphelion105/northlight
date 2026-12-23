@@ -55,7 +55,8 @@ assert 'const auto choice=NorthlightPointShadow::chooseFaces(pointSlot().schedul
 assert 'lightChanged,pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId,updateAt,meshGeneration);' in body
 assert 'const bool cycling=choice.cycling;' in body and 'const unsigned faces=choice.faces;' in body
 sched=fp.src('point_shadow_schedule.h').read_text()
-assert 'const auto hold=NorthlightPointShadow::holdDecision(in,*budget);' in body and 'if(hold.hold){' in body
+assert 'const auto hold=NorthlightPointShadow::holdDecision(in,*budget);' in body and 'bool defer=hold.hold;' in body
+assert body.index('bool defer=hold.hold;')<body.index('if(!defer && staggerColdCaptures)')<body.index('defer=NorthlightPointShadow::spreadRefresh(')<body.index('if(defer){')<body.index('pointSlot().budgetHeld=true;')
 assert 'NorthlightPointShadow::deferCold(cold,coldCubes,coldCubeLimit)' in pt and 'NorthlightPointShadow::coldCubeLimit(withReplays,replays.size())' in pt
 assert 'NorthlightPointShadow::attachedInner(light,quality.attachedShadowInner)' in pt
 assert 'c.cycling=perFrame<6&&schedule.usable&&!lightChanged&&cacheMatches;' in sched

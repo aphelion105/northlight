@@ -22,7 +22,8 @@ def body(start, end='};'):
     i = w.index(start); return w[i:w.index(end, i)]
 budget = ''.join(body('const auto geometryBudget=').split())
 assert budget == ('constautogeometryBudget=[&](uint64_tbytes=0){'
-                  'if(nativeColdBuild)returnNorthlightGeometryMemory::nativeColdBuildBudget(bytes);'
+                  'if(compactReplacement)returnNorthlightGeometryMemory::replacementBudget(bytes);'
+                  'if(nativeColdBuild)returnNorthlightGeometryMemory::nativeColdBuildBudget(bytes,false,missingRegion);'
                   'return(coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):'
                   'NorthlightGeometryMemory::inBuildBudget(bytes);')
 assert 'constexpr uint64_t ColdInBuildHeadroom=2*MiB,ColdEntryHeadroom=48*MiB;' in g
@@ -42,7 +43,13 @@ assert 'coldLift.apply(NorthlightGeometryMemory::coldChunkBuildBudget(),GetTickC
 assert 'auto& initialLift=coldRecovery?coldLift:entryLift;' in entry
 assert 'auto entryBudget=restore?plainEntry:initialLift.apply(plainEntry,GetTickCount());' in entry
 assert 'coldRecovery?NorthlightGeometryMemory::coldChunkBuildBudget()' in entry
-assert 'boundedSceneEntry&&!NorthlightWorldStreaming::retained(builtMap,builtCenter,r.map,r.camera)' in w
+assert 'missingRegion||(boundedSceneEntry&&!NorthlightWorldStreaming::retained(builtMap,builtCenter,r.map,r.camera))' in w
+assert 'boundedSceneEntry&&!restore&&builtMap==r.map&&!generations.live()' in w
+assert 'missingRegion=!builtGeometry&&(!published||!published->bvh);' in w
+assert 'plan->retiredRegionRecovery=missingRegion;' in w and 'stagingGrowthBudget(largestTexture)' in w
+assert 'nativeColdUploadBudget(bytes,recoveringRetiredRegion())' in w
+assert 'plan->compactReplacement=compactReplacement;' in w and 'replacementBudget(bytes,false,true)' in w
+assert 'generations.live()==1' in w and 'stagingCompactReplacement()&&pages.temporary&&gpuScene->meshPages.staticDefaultPages()' in w
 assert 'sizeof(void*)==4&&native' in r
 # Small shortfalls may reclaim raw payloads first. Every step resamples the same
 # admission floor, including any lift; complete reset remains the final fallback.
@@ -106,4 +113,6 @@ assert 'refused=%s need=%llu' in w and w.count('refused=%s need=%llu') == 2
 assert 'inline Refusal refusal(Sample sample,Budget budget)' in g and '">=%llu"' in g
 
 # A valid empty local region (for example high above terrain) still reaches the distant shadow build.
-assert "if(!localBuilt){" in w and "!replacement->triangleCount()" not in w
+assert "if(!localBuilt){" in w and w.count("!replacement->triangleCount()")==1
+empty_retry=body("if(nearFirst&&localBuilt&&!replacement->triangleCount()&&giGeometryRadius<requestedRadius){")
+assert 'nearFirst=false;localDeferred=false;localBuilt=buildLocal();' in empty_retry and 'continue;' not in empty_retry

@@ -1,10 +1,10 @@
 // Committed mesh candidates and per-light terrain masks.
     NorthlightPointMesh::PreparedBounds pointMeshBounds;
 
-    void pointRecordTerrain(UINT start,UINT count,const NorthlightTerrainCapture::Bounds& bounds){
+    void pointRecordTerrain(UINT start,UINT count,const NorthlightTerrainCapture::Bounds& bounds,size_t owner){
         // Reuse the snapshot's already validated, referenced-triangle bounds;
         // do not rescan hundreds of thousands of terrain vertices each frame.
-        if(count)pointLiveBatches.push_back({start,count,vec(bounds.low),vec(bounds.high)});
+        if(count)pointLiveBatches.push_back({start,count,vec(bounds.low),vec(bounds.high),owner});
     }
     unsigned pointMask(V low,V high,const NorthlightPointShadow::FaceClip& clip,unsigned faces)const{
         float lo[]={low.x,low.y,low.z},hi[]={high.x,high.y,high.z};

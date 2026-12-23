@@ -53,7 +53,7 @@ private:
     template<class T> static void release(T*& p){if(p){p->Release();p=nullptr;}}
     struct Texture {
         IDirect3DTexture9* gpu=nullptr,*staging=nullptr;uint64_t key=0;size_t bytes=0;unsigned nextRow=0;
-        unsigned width=0,height=0;bool ready=false;std::shared_ptr<const Model> owner;size_t material=0;std::vector<uint8_t> alpha;std::shared_ptr<const std::vector<uint8_t>> preparedAlpha;
+        unsigned width=0,height=0;bool ready=false;std::shared_ptr<const Model> owner;size_t material=0;std::vector<uint8_t> alpha;std::shared_ptr<const AlphaMask> preparedAlpha;
         ~Texture(){release(staging);release(gpu);if(preparedAlpha)NorthlightStreaming::cpuRetirement().retire(preparedAlpha,preparedAlpha->capacity());if(accounted)*accounted-=bytes;}size_t* accounted=nullptr;
     };
     struct Resource {
@@ -67,6 +67,8 @@ private:
     NorthlightShadowAlphaTexture::Format alphaFormat_;
     Limits limits_;mutable Statistics stats_;size_t geometryBytes_=0,textureBytes_=0;
     std::function<bool(size_t)> admit_;
+    std::function<bool()> retryAdmission_;
+    bool memoryDenied_=false;
     std::map<std::string,std::unique_ptr<Resource>> resources_;
     std::multimap<uint64_t,std::weak_ptr<Texture>> textures_;
     decltype(textures_)::iterator textureSweep_=textures_.end();
@@ -351,7 +353,17 @@ private:
     static bool sameAlpha(const Texture& t,const Model& model,size_t material){
         const auto& m=model.materials[material];
         if(std::max(1u,m.width)!=t.width||std::max(1u,m.height)!=t.height)return false;
-        for(size_t i=0;i<size_t(t.width)*t.height;++i){unsigned a=t.owner?t.owner->alphaAt(t.material,i):(t.preparedAlpha?(*t.preparedAlpha)[i]:t.alpha[i]);if(a!=model.alphaAt(material,i))return false;}return true;
+        const auto* incoming=model.uploadPrepared?model.uploadAlpha[material].get():nullptr;
+        if(incoming&&incoming==t.preparedAlpha.get())return true;
+        AlphaRead left(t.preparedAlpha.get()),right(incoming);
+        if((t.preparedAlpha&&!left.data)||(incoming&&!right.data))return false;
+        const size_t count=size_t(t.width)*t.height;
+        if(left.data&&right.data)return !std::memcmp(left.data,right.data,count);
+        for(size_t i=0;i<count;++i){
+            const auto a=left.data?left.data[i]:t.owner?t.owner->alphaAt(t.material,i):t.alpha[i];
+            if(a!=(right.data?right.data[i]:model.alphaAt(material,i)))return false;
+        }
+        return true;
     }
     static uint64_t mix(uint64_t h,uint64_t v){return (h^v)*1099511628211ull;}
     static Instance transform(const Placement& p){Instance x{};for(unsigned r=0;r<3;++r){for(unsigned c=0;c<3;++c)x.row[r*4+c]=p.matrix[r*3+c];x.row[r*4+3]=r==0?p.translation.x:r==1?p.translation.y:p.translation.z;}return x;}
@@ -492,7 +504,13 @@ private:
         return out;
     }
     size_t memory()const {return geometryBytes_+textureBytes_;}
-    bool admission(size_t n)const {const size_t used=memory();return n<=limits_.residentBytes&&used<=limits_.residentBytes-n&&(!admit_||admit_(n*2));} // managed resources have a host copy
+    bool admission(size_t n){
+        const size_t used=memory();
+        if(n>limits_.residentBytes||used>limits_.residentBytes-n)return false;
+        if(!admit_||admit_(n*2))return true; // Managed resources have a host copy.
+        memoryDenied_=bool(retryAdmission_);
+        return false;
+    }
     bool shaders(IDirect3DDevice9* d){
         if(vs_&&ps_&&decl_)return true;
         D3DCAPS9 caps{};if(FAILED(d->GetDeviceCaps(&caps))||caps.VertexShaderVersion<D3DVS_VERSION(3,0))return false;
@@ -552,7 +570,7 @@ private:
                     if(!r.textures[i]){auto texture=std::make_shared<Texture>();texture->key=key;texture->owner=r.model;texture->material=i;texture->width=std::max(1u,mat.width);texture->height=std::max(1u,mat.height);texture->bytes=size_t(texture->width)*texture->height*alphaFormat_.stride;makeRoom(texture->bytes);
                         if(sharedBudget_&&!sharedBudget_->available())return true;
                         const bool admitted=admission(texture->bytes);
-                        if(!admitted&&sharedBudget_&&!maintenanceLeft_)return true;
+                        if(!admitted&&!memoryDenied_&&sharedBudget_&&!maintenanceLeft_)return true;
                         if(!admitted||FAILED(d->CreateTexture(texture->width,texture->height,1,0,alphaFormat_.value,D3DPOOL_DEFAULT,&texture->gpu,nullptr)))return false;
                         if(FAILED(d->CreateTexture(texture->width,texture->height,1,0,alphaFormat_.value,D3DPOOL_SYSTEMMEM,&texture->staging,nullptr)))return false;
                         texture->accounted=&textureBytes_;textureBytes_+=texture->bytes;if(m.uploadPrepared){texture->preparedAlpha=m.uploadAlpha[i];texture->owner.reset();}else texture->alpha.resize(size_t(texture->width)*texture->height);textures_.emplace(key,texture);r.textures[i]=std::move(texture);
@@ -561,10 +579,12 @@ private:
                 auto& t=*r.textures[i];if(t.ready)continue;all=false;const size_t rowBytes=size_t(t.width)*alphaFormat_.stride;
                 // This visit cannot make progress until the next byte budget.
                 if(rowBytes>budget)return true;
+                AlphaRead alpha(m.uploadPrepared?m.uploadAlpha[i].get():nullptr);
+                if(m.uploadPrepared&&!alpha.data)return false;
                 const unsigned rows=unsigned(std::min({size_t(t.height-t.nextRow),budget/rowBytes,size_t(64)}));
                 RECT rect{0,LONG(t.nextRow),LONG(t.width),LONG(t.nextRow+rows)};D3DLOCKED_RECT lock{};if(FAILED(t.staging->LockRect(0,&lock,&rect,0))||!lock.pBits)return false;const auto& mat=m.materials[i];
                 for(unsigned y=0;y<rows;++y){auto* dst=static_cast<char*>(lock.pBits)+y*lock.Pitch;const size_t offset=size_t(t.nextRow+y)*t.width*4;
-                    if(m.uploadPrepared){const auto& alpha=*m.uploadAlpha[i];const size_t first=size_t(t.nextRow+y)*t.width;for(unsigned x=0;x<t.width;++x)NorthlightShadowAlphaTexture::write(dst,x,alphaFormat_.stride,alpha[first+x]);}
+                    if(m.uploadPrepared){const size_t first=size_t(t.nextRow+y)*t.width;for(unsigned x=0;x<t.width;++x)NorthlightShadowAlphaTexture::write(dst,x,alphaFormat_.stride,alpha.data[first+x]);}
                     else for(unsigned x=0;x<t.width;++x){const size_t j=offset+x*4;const unsigned a=j+3<mat.texels().size()?mat.texels()[j+3]:255;NorthlightShadowAlphaTexture::write(dst,x,alphaFormat_.stride,uint8_t(a));t.alpha[size_t(t.nextRow+y)*t.width+x]=uint8_t(a);}}
                 if(FAILED(t.staging->UnlockRect(0)))return false;t.nextRow+=rows;t.ready=t.nextRow==t.height;if(t.ready){if(FAILED(d->UpdateTexture(t.staging,t.gpu)))return false;release(t.staging);t.owner.reset();}budget-=rows*rowBytes;if(sharedBudget_)sharedBudget_->consume(rows*rowBytes);break;
             }
@@ -610,7 +630,9 @@ public:
         auto old=std::move(covered_);covered_=std::move(next);coveredChanged();
         if(old)NorthlightStreaming::cpuRetirement().retire(old,old->size()*(sizeof(Placement)+128));
     }
-    void setAdmission(std::function<bool(size_t)> f){mutate();admit_=std::move(f);}
+    void setAdmission(std::function<bool(size_t)> f,std::function<bool()> retry={}){
+        mutate();admit_=std::move(f);retryAdmission_=std::move(retry);memoryDenied_=false;
+    }
     const Statistics& stats()const{return stats_;}
     uint64_t readyContentHash()const{
         uint64_t hash=14695981039346656037ull;
@@ -622,7 +644,7 @@ public:
         }
         return hash;
     }
-    void reset(){mutate(true);++epoch_;coveredChanged();changed();groups_=nullptr;fallbackGroups_.clear();covered_.reset();deferred_.clear();missing_.clear();expiry_.clear();readyByKey_.clear();lastUpdateFrame_=0;resources_.clear();drainRetired(true);textures_.clear();textureSweep_=textures_.end();scene_.reset();staging_.clear();release(vs_);release(instancedVS_);release(ps_);release(fastPS_);release(opaqueFastPS_);release(opaquePS_);release(decl_);release(instancedDecl_);release(instances_);device_=nullptr;map_.clear();generation_=0;canInstance_=false;instanceCapacity_=instanceCursor_=0;stats_.residentBytes=0;stats_.readyModels=0;stats_.pendingModels=0;}
+    void reset(){mutate(true);memoryDenied_=false;++epoch_;coveredChanged();changed();groups_=nullptr;fallbackGroups_.clear();covered_.reset();deferred_.clear();missing_.clear();expiry_.clear();readyByKey_.clear();lastUpdateFrame_=0;resources_.clear();drainRetired(true);textures_.clear();textureSweep_=textures_.end();scene_.reset();staging_.clear();release(vs_);release(instancedVS_);release(ps_);release(fastPS_);release(opaqueFastPS_);release(opaquePS_);release(decl_);release(instancedDecl_);release(instances_);device_=nullptr;map_.clear();generation_=0;canInstance_=false;instanceCapacity_=instanceCursor_=0;stats_.residentBytes=0;stats_.readyModels=0;stats_.pendingModels=0;}
     bool update(IDirect3DDevice9* d,std::shared_ptr<const Snapshot> scene,uint64_t frame,bool allowUploads=true,NorthlightStreaming::Budget* sharedBudget=nullptr,bool bytesOnly=false){
         mutate();sharedBudget_=sharedBudget;maintenanceLeft_=64;
         struct ResetBudget {NorthlightStreaming::Budget*& budget;~ResetBudget(){budget=nullptr;}} resetBudget{sharedBudget_};
@@ -635,16 +657,33 @@ public:
         if(scene_.get()!=scene.get()){publish(std::move(scene),frame);stats_.publishFrameMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();}else {expire(frame);drainRetired();if(textureSweep_!=textures_.end())pruneTextures();}
         lastUpdateFrame_=frame;
         // The warm path performs no model/material map walk and no allocations.
+        // Still publish new snapshots and retire obsolete resources during backoff.
+        // Leave the active draw set intact. A pressure refusal is not a GPU error.
+        if(allowUploads&&memoryDenied_){
+            if(retryAdmission_())memoryDenied_=false;
+            else allowUploads=false;
+        }
         if(!allowUploads||(sharedBudget_&&!sharedBudget_->available())||(staging_.empty()&&(missing_.empty()||missing_.begin()->first>frame))){stats_.residentBytes=memory();stats_.instancing=canInstance_;return true;}
         size_t budget=sharedBudget_?std::min(limits_.uploadBytes,sharedBudget_->remainingBytes()):limits_.uploadBytes;const size_t initialBudget=budget;bool ok=true;
         if(!shaders(d)){++stats_.failures;return false;}
         while(budget&&available()){
             if(staging_.empty()){
                 if(missing_.empty()||missing_.begin()->first>frame)break;const auto name=missing_.begin()->second;missing_.erase(missing_.begin());auto next=scene_->models.find(name);if(next==scene_->models.end())continue;
-                if(!begin(d,next->second,frame)){if(sharedBudget_&&(!sharedBudget_->available()||!maintenanceLeft_)){missing_.emplace(frame+1,name);break;}deferred_[name]=frame+60;missing_.emplace(frame+60,name);++stats_.failures;ok=false;break;}
+                if(!begin(d,next->second,frame)){
+                    if(memoryDenied_||(sharedBudget_&&(!sharedBudget_->available()||!maintenanceLeft_))){
+                        missing_.emplace(frame+1,name);break;
+                    }
+                    deferred_[name]=frame+60;missing_.emplace(frame+60,name);++stats_.failures;ok=false;break;
+                }
             }
             auto found=resources_.find(staging_);if(found==resources_.end()){staging_.clear();break;}
-            const size_t before=budget;if(!advance(d,*found->second,budget,available)){const auto name=found->second->model->key;deferred_[name]=frame+60;missing_.emplace(frame+60,name);eraseResource(found);++stats_.failures;ok=false;break;}
+            const size_t before=budget;
+            if(!advance(d,*found->second,budget,available)){
+                const auto name=found->second->model->key;
+                eraseResource(found);
+                if(memoryDenied_){missing_.emplace(frame+1,name);break;}
+                deferred_[name]=frame+60;missing_.emplace(frame+60,name);++stats_.failures;ok=false;break;
+            }
             if(found->second->ready){const auto name=found->second->model->key;modelChanged(*found->second);++stats_.uploads;++stats_.readyModels;--stats_.pendingModels;deferred_.erase(name);staging_.clear();refreshReady(name);
                 // A successfully uploaded revision replaces its old ready fallback.
                 const std::string prefix=name+"#";for(auto old=resources_.lower_bound(prefix);old!=resources_.end()&&old->first.compare(0,prefix.size(),prefix)==0;){if(old!=found&&!old->second->wanted){auto victim=old++;eraseResource(victim);}else ++old;}pruneTextures();

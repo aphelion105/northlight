@@ -61,7 +61,7 @@ inline bool availableVulkanSetting(Field& field, const NorthlightNativeClient::V
         "NearShadowInterval","FarShadowInterval","ShadowDirectionSteps","ShadowRefreshCpuMs","StaticCacheSlices","ShadowPivotCorrection",
         "ActorShadows","ActorShadowDetail","ActorShadowRadius","ActorShadowCpuMs","ActorShadowBudgetMiB","MinSkinnedTriangles","GrassShadows","CaptureBudgetMiB",
         "BlobShadows","BlobShadowStrength","DisableOriginalTerrainShadows",
-        "GI","GIStrength","GIBrightness","GIPrelitMix","GIPreserveRigidRoomLight","GIRays","GIBounces","GIThreads","GIFastBVH","GIDistance","GIProbeMoveStep","GIProbeAhead","GIChunkRadius","GIDynamicProbes",
+        "GI","GIStrength","GIBrightness","GIPrelitMix","GIRoomLightRetention","GIPreserveRigidRoomLight","GIRays","GIBounces","GIThreads","GIFastBVH","GIDistance","GIProbeMoveStep","GIProbeAhead","GIChunkRadius","GIDynamicProbes",
         "ContactAO","AOMethod","AOQuality","AOStrength","AORadius","NightBrightness","GpuBudgetMs",
         "HorizonHaze","HorizonHazeStart","HorizonHazeBand","HorizonHazeTerrain","CelestialEffects","CelestialStyle","AuroraStrength",
         "Diagnostics","RenderProfile","DiagReplayProbe","ShadowFateDiagnostics","SpellTrace","MemMap","FrameDrawGates",

@@ -6,6 +6,12 @@ struct WorldLightingFrame {
     const HostTarget *raw=nullptr,*baseline=nullptr,*prelit=nullptr;
     const HostTarget *zero=nullptr,*white=nullptr;   // 1x1 neutral inputs
     const HostTarget* normals=nullptr;
+    unsigned roomLightRetention=20;
+    // Borrowed from Tideglass for this recording, published as a pair after its draw.
+    const HostTarget *bottom=nullptr,*transmitted=nullptr;
+    HostTexture receiverDepth(const HostFrame& frame)const{
+        return bottom?HostTexture{bottom->view}:HostTexture{frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    }
     bool probes=false;                                // the GI draw succeeded with resident probes
     bool shadowed=false;                              // directional visibility was resolved this frame
     float rows[166][4]{};                             // the Regs rows the lighting pass used (light history extends them)
@@ -34,8 +40,8 @@ const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& f
 
 // The frame's world normals: slice 3's pass when it ran this frame, else the same pass over a fresh scene copy.
 const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
-                                       const nlvk::AoSettings& settings,const StaticSunFrame& sun){
-    if(sun.normalsDrawn&&sun.normals)return sun.normals;
+                                       const nlvk::AoSettings& settings,const StaticSunFrame& sun,const WorldLightingFrame& lighting){
+    if(!lighting.bottom&&sun.normalsDrawn&&sun.normals)return sun.normals;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     const HostTarget* normals;
     {
@@ -53,7 +59,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
     pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
     pass.target=normals;pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[0]={scene->view};
-    pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[1]=lighting.receiverDepth(frame);
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Other)?normals:nullptr;
 }
 
@@ -76,7 +82,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     }
     out.zero=worldLightingTexel(dev,cb,frame,"world lighting zero",0.f);
     out.white=worldLightingTexel(dev,cb,frame,"world lighting white",1.f);
-    out.normals=worldLightingNormals(dev,cb,frame,state,settings,sun);
+    out.normals=worldLightingNormals(dev,cb,frame,state,settings,sun,out);
     if(!out.zero||!out.white||!out.normals)return false;
     const bool skyDual=settings.skyParity&&sky.valid;
     // Entry by what this frame produced, never by the StaticShadows setting: D3D9 decides at runtime too.
@@ -107,6 +113,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     std::copy_n(legacyDir,3,rows[28]);std::copy_n(state.direct,3,rows[29]);
     rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
     rows[59][2]=nlvk::resolveShadowSoften(settings,climate.shadowSoften(),underwaterScale);
+    out.roomLightRetention=settings.gi.roomLightRetention;
     rows[66][0]=settings.gi.prelitMix*.01f;rows[66][1]=settings.gi.brightness*.01f;
     rows[83][3]=1.f;
     NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
@@ -167,7 +174,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         }
         // Every declared sampler needs a valid view; the entry reads only what its table names and the constants enable.
         for(auto& texture:pass.textures)texture={out.zero->view};
-        pass.textures[Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        pass.textures[Depth]=out.receiverDepth(frame);
         pass.textures[NormalBuffer]={out.normals->view};
         pass.textures[ActorVisibility]={out.white->view};
         pass.textures[DirectionalVisibility]={sourceShadowed?sun.visibility->view:out.white->view};
@@ -185,7 +192,8 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         // WorldGI (world_screen_lighting.h): a second pass over the same buffers, additive, RGB only; the prelit target takes its own
         // correction. Each entry reads only what its own table names, so the pass reuses this frame's rows and probe views.
         namespace gi=nlvk::worldlighting::gi;
-        const auto giEntry=nlvk::worldGI();
+        const auto giEntry=probes.detail?nlvk::worldGIDetail():nlvk::worldGI();
+        if(probes.detail)std::memcpy(rows[84],probes.detailWindow.data(),sizeof(probes.detailWindow));
         HostPass add;
         add.name="world GI";add.code=giEntry.code;add.bytes=giEntry.bytes;
         add.rows=rows;add.rowCount=165+1;
@@ -194,8 +202,9 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
                    VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT};
         add.moreBlend[0]={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
         for(auto& texture:add.textures)texture={out.zero->view};
-        add.textures[gi::Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        add.textures[gi::Depth]=out.receiverDepth(frame);
         add.textures[gi::NormalBuffer]={out.normals->view};
+        if(probes.detail)add.textures[gi::DetailProbes]={probes.detail};
         add.textures[gi::ProbeR]={probes.channel[0]};add.textures[gi::ProbeG]={probes.channel[1]};add.textures[gi::ProbeB]={probes.channel[2]};
         add.textures[gi::ProbeVisibility]={probes.channel[3]};add.textures[gi::ProbeMetadata]={probes.channel[4]};
         add.textures[gi::ProbePrevious]={probes.previous};add.textures[gi::LocalVisibility]={probes.local};

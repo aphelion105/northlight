@@ -12,6 +12,13 @@ struct HoldInput {
     long screenArea=0;uint64_t fullArea=0;
     bool previouslyHeld=false,smallMotion=false,lightChanged=false,adaptiveRefresh=false,adaptiveMotionEnabled=false;
 };
+// Charge completed submissions rather than guessing GPU cost from the
+// number of lights. A compatible refresh may move by one frame, never two.
+inline bool spreadRefresh(unsigned cpuBudgetMs,unsigned replays,uint64_t triangles,bool heldLastFrame,
+                          bool lightChanged,uint32_t age,uint32_t period){
+    if(!cpuBudgetMs||heldLastFrame||lightChanged||age>=period+33u)return false;
+    return replays>=2048u||triangles>=4000000ull;
+}
 struct Hold {bool hold=false,adaptive=false,adaptiveMotion=false;uint32_t age=0,period=0;};
 // A due, complete, compatible cube may keep its previous faces for one more frame.
 // The caller decides eligibility (D3D9 resources, replays, faces per frame) first.

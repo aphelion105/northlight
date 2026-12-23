@@ -61,8 +61,10 @@ public:
         if(m_environment&&((m_environment->abi!=kWaterEnvironmentABI&&m_environment->abi!=3&&m_environment->abi!=2)||m_environment->size!=sizeof(WaterHostEnvironmentAPI)||!m_environment->set_environment||!m_environment->surface_status))m_environment=nullptr;
         auto getLiquid=reinterpret_cast<WaterHostGetLiquidAPIFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostGetLiquidAPI")));
         m_liquid=getLiquid?getLiquid(kWaterLiquidABI,sizeof(WaterHostLiquidAPI)):nullptr;
+        if(!m_liquid&&getLiquid)m_liquid=getLiquid(13,sizeof(WaterHostLiquidAPI));
+        if(!m_liquid&&getLiquid)m_liquid=getLiquid(12,sizeof(WaterHostLiquidAPI));
         if(!m_liquid&&getLiquid)m_liquid=getLiquid(11,sizeof(WaterHostLiquidAPI));
-        if(m_liquid&&((m_liquid->abi!=kWaterLiquidABI&&m_liquid->abi!=11)||m_liquid->size!=sizeof(WaterHostLiquidAPI)||!m_liquid->finish_masked_world||!m_liquid->composite_masked_water))m_liquid=nullptr;
+        if(m_liquid&&(m_liquid->abi<11||m_liquid->abi>kWaterLiquidABI||m_liquid->size!=sizeof(WaterHostLiquidAPI)||!m_liquid->finish_masked_world||!m_liquid->composite_masked_water))m_liquid=nullptr;
         if(!m_liquid&&getLiquid){
             const auto prefix=offsetof(WaterHostLiquidAPI,finish_masked_world);
             m_liquid=getLiquid(10,prefix);
@@ -78,6 +80,7 @@ public:
 #ifndef _WIN64
         m_inputs=reinterpret_cast<WaterHostCaptureInputsFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostCaptureInputsV1")));
         m_inputsV2=reinterpret_cast<InputsV2Fn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostCaptureInputsV2")));
+        m_region=reinterpret_cast<RegionFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostRegionBudgetV1")));
         m_trim=reinterpret_cast<TrimFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostTrimSuspendedV1")));
 #endif
         m_module = module;
@@ -93,7 +96,7 @@ public:
         if (!FreeLibrary(m_module)) return false;
         m_module = nullptr;m_poseRequests=nullptr;
 #ifndef _WIN64
-        m_inputs=nullptr;m_inputsV2=nullptr;m_trim=nullptr;
+        m_inputs=nullptr;m_inputsV2=nullptr;m_trim=nullptr;m_region=nullptr;
 #endif
         m_api = nullptr;m_capture=nullptr;m_diagnostics=nullptr;m_trace=nullptr;m_environment=nullptr;m_liquid=nullptr;
         return true;
@@ -107,6 +110,10 @@ public:
     const WaterHostDiagnosticsAPI* Diagnostics() const {return m_diagnostics;}
     const WaterHostAPI* API() const { return m_api; }
 #ifndef _WIN64
+    using RegionGate=unsigned (__cdecl*)(unsigned);
+    bool RegionBudget(WaterHostContext* context,RegionGate gate,unsigned mode) const {
+        return context&&m_region&&m_region(context,gate,mode)!=0;
+    }
     void TrimSuspended(WaterHostContext* context) const { if(context&&m_trim)m_trim(context); }
 #endif
     WaterHostFrameRef Capture(const WaterHostCamera& camera,WaterHostTextureMap map=nullptr,void* context=nullptr,
@@ -137,6 +144,8 @@ private:
     using TrimFn=void (__cdecl*)(WaterHostContext*);
     InputsV2Fn m_inputsV2=nullptr;
     TrimFn m_trim=nullptr;
+    using RegionFn=int (__cdecl*)(WaterHostContext*,RegionGate,unsigned);
+    RegionFn m_region=nullptr;
 #endif
     PoseRequestsFn m_poseRequests=nullptr;
     HMODULE m_module = nullptr;

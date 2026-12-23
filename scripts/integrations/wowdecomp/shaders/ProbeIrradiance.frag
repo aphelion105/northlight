@@ -19,6 +19,7 @@ layout(set = 0, binding = 8) uniform sampler2D coarseProbes;
 layout(set = 0, binding = 9) uniform sampler2D previousCoarseProbes;
 layout(set = 0, binding = 10) uniform sampler2D coarseVisibility;
 layout(set = 0, binding = 11) uniform sampler2D previousCoarseVisibility;
+layout(set = 0, binding = 12) uniform sampler2D detailProbes;
 layout(set = 0, binding = 14) uniform sampler2D normals;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 #ifdef MATERIAL_IRRADIANCE
@@ -40,8 +41,7 @@ float planeVisibility(vec3 plane, vec3 delta) {
     return clamp((0.04 - distance) * 25.0, 0.0, 1.0);
 }
 
-float probeVisibility(sampler2D planes, int index, int columns, vec3 delta) {
-    ivec2 tile = ivec2(index % columns, index / columns) * tileSide;
+float tileVisibility(sampler2D planes, ivec2 tile, vec3 delta) {
     vec3 direction = delta / max(dot(abs(delta), vec3(1.0)), 1e-6);
     if (direction.z < 0.0) {
         direction.xy = (1.0 - abs(direction.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(direction.xy, vec2(0.0)));
@@ -62,6 +62,51 @@ float probeVisibility(sampler2D planes, int index, int columns, vec3 delta) {
     }
     v *= v;
     return v * v;
+}
+
+// Shared DetailProbeVolume packing: a 9x9 first-hit tile followed by
+// current SH, validity/coverage and the previous SH on row ten.
+vec3 detailLight(ivec2 row, vec4 basis) {
+    return vec3(dot(texelFetch(detailProbes, row, 0), basis),
+                dot(texelFetch(detailProbes, row + ivec2(1, 0), 0), basis),
+                dot(texelFetch(detailProbes, row + ivec2(2, 0), 0), basis));
+}
+float innerMargin(vec3 extent) { return min(extent.x, min(extent.y, extent.z)); }
+vec4 coveredIrradiance(vec3 p, vec3 normal, vec3 geometric) {
+    vec3 grid = p * 0.5 - regs.c[84].xyz;
+    vec3 edge = vec3(19, 19, 9);
+    float support = min(innerMargin(min(grid, edge - grid)),
+                        innerMargin(vec3(7, 7, 3) - 0.5 * abs(p - regs.c[6].xyz)));
+    if (support <= 0.0) return vec4(0.0);
+    float age = regs.c[84].w;
+    vec3 previous = p * 0.5 - regs.c[85].xyz;
+    support = min(support, max(0.0, innerMargin(min(previous, edge - previous))) + 1.5 * age);
+    vec4 basis = probeIrradianceBasis(normal);
+    vec3 f = fract(grid), light = vec3(0.0);
+    float sum = 0.0, resident = 0.0, valid = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        ivec3 bit = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        ivec3 cell = ivec3(floor(grid)) + bit;
+        ivec2 tile = ivec2((cell.x + cell.z * 20) * tileSide, cell.y * (tileSide + 1));
+        ivec2 row = tile + ivec2(0, tileSide);
+        vec4 flags = texelFetch(detailProbes, row + ivec2(3, 0), 0);
+        vec3 t = mix(1.0 - f, f, vec3(bit));
+        float w = t.x * t.y * t.z;
+        resident += w * mix(flags.w, flags.y, age);
+        w *= flags.x;
+        valid += w;
+        if (w <= 0.0) continue;
+        vec3 delta = 2.0 * (f - vec3(bit));
+        float facing = max(0.0, (dot(geometric, -delta) * inversesqrt(max(dot(delta, delta), 1e-10)) + 0.15) / 1.15);
+        w *= facing * tileVisibility(detailProbes, tile, delta);
+        if (w <= 0.0) continue;
+        vec3 value = detailLight(row, basis);
+        if (age < 1.0 && flags.z > 0.0) value = mix(detailLight(row + ivec2(4, 0), basis), value, age);
+        light += max(value, vec3(0.0)) * w;
+        sum += w;
+    }
+    float coverage = smoothstep(0.0, 1.5, support) * clamp(resident, 0.0, 1.0) * clamp(32.0 * valid, 0.0, 1.0);
+    return coverage * vec4(light / max(3.14159265 * sum, 1e-5), 1.0);
 }
 
 vec4 irradiance(sampler2D atlas, sampler2D planes, vec3 origin, float step, vec3 world, vec3 normal, vec3 geometric) {
@@ -93,7 +138,7 @@ vec4 irradiance(sampler2D atlas, sampler2D planes, vec3 origin, float step, vec3
         float facing = max(0.0, (dot(geometric, -delta) * inversesqrt(max(dot(delta, delta), 1e-10)) + 0.15) / 1.15);
         if (facing <= 0.0) continue;
         int index = cell.x + cell.z * side + cell.y * size.x;
-        float w = trilinear * facing * probeVisibility(planes, index, columns, delta);
+        float w = trilinear * facing * tileVisibility(planes, ivec2(index % columns, index / columns) * tileSide, delta);
         if (w <= 0.0) continue;
         light += max(vec3(dot(probeTexel(atlas, cell, side, 0), basis), dot(probeTexel(atlas, cell, side, 1), basis),
                           dot(probeTexel(atlas, cell, side, 2), basis)), vec3(0.0)) * w;
@@ -126,6 +171,10 @@ vec4 sampleTransport(vec2 uv, bool preview, out vec4 surfaceNormal) {
     vec4 previous = regs.c[21].w > 0.5
         ? irradiance(previousProbes, previousLocalVisibility, regs.c[20].xyz, spacing, world, normal, geometric) : vec4(0.0);
     vec4 transport = mix(previous, current, blend);
+    if (regs.c[85].w > 0.5) {
+        vec4 fine = coveredIrradiance(world + 0.25 * geometric, normal, geometric);
+        transport = fine + (1.0 - fine.a) * transport;
+    }
     if (regs.c[23].w > 0.5 && transport.a <= 0.9999) {
         vec4 far = irradiance(coarseProbes, coarseVisibility, regs.c[23].xyz, coarseSpacing, world, normal, geometric);
         vec4 farPrevious = regs.c[25].x > 0.5

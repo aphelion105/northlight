@@ -62,6 +62,8 @@ public:
         NorthlightHorizonHaze::Ridge ridge{};
         IDirect3DTexture9* currentDistance=nullptr;
         bool mainDistance=true,dryRoom=false;
+        unsigned roomLightRetention=20;
+        IDirect3DTexture9* waterDiffuse=nullptr;
     };
     struct Result {bool ok,base,aoBase,nativeSurfaceShared,roomDistance=false;};
 
@@ -190,6 +192,7 @@ public:
         for(unsigned i=0;i<3;++i){drop(ridgePS_[i]);ridgeTried_[i]=false;}
         for(unsigned i=0;i<2;++i){drop(distancePS_[i]);distanceTried_[i]=false;}
         drop(roomDistancePS_);roomDistanceTried_=false;
+        for(unsigned i=0;i<5;++i){drop(waterPS_[i]);waterTried_[i]=false;}
         for(auto*& shader:solarMaterialPS_)drop(shader);
         solarMaterialRefused_[0]=solarMaterialRefused_[1]=false;
         baseTried_=aoBaseTried_=combineTried_=unlitShaderRefused_=prelitShaderRefused_=false;
@@ -223,7 +226,27 @@ public:
             if(ridgeShader&&!check(d->SetPixelShaderConstantF(84,in.ridge.rows[0],4),"ridge atmosphere constants"))
                 return {false,false,false,false};
         }
-        const bool baseComposite=!ridgeShader&&baseAllowed_&&in.hdr&&!in.material.combined&&!in.fog&&!in.localLighting&&hdrBasePS_;
+        // Both stencil routes must support transmission. The material shader
+        // still needs normals at s14, so wet composites put prelit GI at s15.
+        const bool needsRoom=in.layers.prelit||in.layers.authored;
+        const unsigned mainIndex=in.material.combined?4u:unsigned(in.hdr),roomIndex=2u+unsigned(in.hdr);
+        bool waterActive=in.waterDiffuse&&!in.probeLamps&&!ridgeShader&&(in.localLighting||in.prelitDaylightCurrent)&&
+            waterShader(d,mainIndex)&&(!needsRoom||waterShader(d,roomIndex));
+        if(waterActive){
+            const float response[]={NorthlightUnlitReceiver::removableFill(in.roomLightRetention),0,0,0};
+            for(unsigned slot:{13u,15u}){
+                d->SetSamplerState(slot,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+                d->SetSamplerState(slot,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+                d->SetSamplerState(slot,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+                d->SetSamplerState(slot,D3DSAMP_SRGBTEXTURE,FALSE);
+                d->SetSamplerState(slot,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+                d->SetSamplerState(slot,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+            }
+            waterActive=SUCCEEDED(d->SetPixelShaderConstantF(155,response,1))&&
+                SUCCEEDED(d->SetTexture(13,in.waterDiffuse))&&
+                SUCCEEDED(d->SetTexture(15,in.prelitDaylightCurrent?in.prelitDaylight:in.neutralZero));
+        }
+        const bool baseComposite=!waterActive&&!ridgeShader&&baseAllowed_&&in.hdr&&!in.material.combined&&!in.fog&&!in.localLighting&&hdrBasePS_;
         const bool aoBaseComposite=baseComposite&&!in.lighting&&hdrAOBasePS_;
         const bool nativeSurfaceShared=baseComposite&&in.foldScene&&NorthlightLegacyFog::surfaceFogIsZero(
             in.nativeFog,in.format==D3DFMT_A8R8G8B8||in.format==D3DFMT_X8R8G8B8);
@@ -250,7 +273,8 @@ public:
             in.mainDistance,in.dryRoom,in.fog?NorthlightComposite::Fog::InComposite:NorthlightComposite::Fog::Missing,
             in.localLighting);
         bool distanceBound=false,roomDistance=false;
-        if(distance.main){
+        if(waterActive)mainShader=waterPS_[mainIndex];
+        else if(distance.main){
             const unsigned variant=unsigned(ridgeShader!=nullptr);
             if(!distanceTried_[variant]){
                 distanceTried_[variant]=true;
@@ -273,8 +297,8 @@ public:
         // texel at each surviving pixel. Keep the same stencil attached across
         // both targets so a rejected room pixel can never consume old color.
         D3DSURFACE_DESC depthDesc{};
-        const bool maskScratch=earlyRoomMask_&&separateMaterial&&roomPasses&&maskDepth&&
-            !in.hdr&&!in.lightingCapture&&SUCCEEDED(maskDepth->GetDesc(&depthDesc))&&
+        const bool maskScratch=(waterActive||(earlyRoomMask_&&!in.hdr))&&separateMaterial&&roomPasses&&maskDepth&&
+            !in.lightingCapture&&SUCCEEDED(maskDepth->GetDesc(&depthDesc))&&
             depthDesc.MultiSampleType==D3DMULTISAMPLE_NONE&&depthDesc.Width==in.width&&depthDesc.Height==in.height;
         NameMaskCompositeBind sharedMask(d,maskScratch?maskDepth:nullptr,maskBits);
         bool ok;
@@ -299,7 +323,8 @@ public:
                 auto* roomShader=in.hdr?hdrPrelitPS_:prelitPS_;
                 // The specialized loop reads the same four grid cells and
                 // assumes both light inputs are live and no water can intervene.
-                if(distance.room){
+                if(waterActive)roomShader=waterPS_[roomIndex];
+                else if(distance.room){
                     if(!roomDistanceTried_){
                         roomDistanceTried_=true;
                         d->CreatePixelShader(kWorldPrelitCompositeDistanceShader,&roomDistancePS_);
@@ -311,7 +336,7 @@ public:
                 d->SetPixelShader(roomShader);
                 for(unsigned level=0;level<NorthlightUnlitReceiver::RoomLevelCount&&ok;++level)if(roomPasses&(1u<<level)){
                     float daylightInfo[4];
-                    const auto ref=NorthlightUnlitReceiver::roomComposite(level,in.prelitDaylightCurrent,daylightInfo);
+                    const auto ref=NorthlightUnlitReceiver::roomComposite(level,in.prelitDaylightCurrent,daylightInfo,in.roomLightRetention);
                     d->SetPixelShaderConstantF(81,daylightInfo,1);
                     if(mask.bound||sharedMask.bound)d->SetRenderState(D3DRS_STENCILREF,ref);
                     ok=check(quad(),"prelit WMO composite");
@@ -361,6 +386,7 @@ public:
         }
         d->SetTexture(3,in.restoreFarShadow);
         d->SetTexture(7,in.restoreVisibility);
+        if(in.waterDiffuse)d->SetTexture(13,nullptr);
         d->SetTexture(15,nullptr);
         d->SetTexture(2,nullptr);
         d->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
@@ -381,6 +407,21 @@ private:
     bool ridgeTried_[3]={};
     IDirect3DPixelShader9* distancePS_[2]={};
     bool distanceTried_[2]={};
+    IDirect3DPixelShader9* waterPS_[5]={};
+    bool waterTried_[5]={};
+    IDirect3DPixelShader9* waterShader(IDirect3DDevice9* d,unsigned index){
+        if(!waterTried_[index]){
+            waterTried_[index]=true;
+            const DWORD* code[]={kWorldWaterCompositeShader,kWorldWaterCompositeHdrShader,
+                kWorldWaterPrelitCompositeShader,kWorldWaterPrelitCompositeHdrShader,kWorldWaterMaterialCompositeHdrShader};
+            const unsigned slots[]={kWorldWaterCompositeShaderSlots,kWorldWaterCompositeHdrShaderSlots,
+                kWorldWaterPrelitCompositeShaderSlots,kWorldWaterPrelitCompositeHdrShaderSlots,kWorldWaterMaterialCompositeHdrShaderSlots};
+            D3DCAPS9 caps{};
+            if(SUCCEEDED(d->GetDeviceCaps(&caps))&&caps.MaxPixelShader30InstructionSlots>=slots[index])
+                d->CreatePixelShader(code[index],&waterPS_[index]);
+        }
+        return waterPS_[index];
+    }
     IDirect3DPixelShader9* roomDistancePS_=nullptr;
     bool roomDistanceTried_=false;
     IDirect3DPixelShader9* solarMaterialPS_[2]={};

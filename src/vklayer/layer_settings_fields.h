@@ -37,7 +37,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"ShadowRefreshCpuMs", F::Lights},
         {"RainDropSize", F::ScreenWeather}, {"SnowFlakeSize", F::ScreenWeather},
         {"GI", F::Gi}, {"GIStrength", F::Gi}, {"GIRays", F::Gi}, {"GIBounces", F::Gi}, {"GIFastBVH", F::Gi}, {"GIBrightness", F::Gi},
-        {"GIChunkRadius", F::Gi}, {"GIDistance", F::Gi}, {"GIDynamicProbes", F::Gi}, {"GIPrelitMix", F::Gi}, {"GIPreserveRigidRoomLight", F::Gi},
+        {"GIChunkRadius", F::Gi}, {"GIDistance", F::Gi}, {"GIDynamicProbes", F::Gi}, {"GIPrelitMix", F::Gi}, {"GIRoomLightRetention", F::Gi}, {"GIPreserveRigidRoomLight", F::Gi},
         {"GIProbeAhead", F::Gi}, {"GIProbeMoveStep", F::Gi}, {"GIThreads", F::Gi},
         {"AutoCavity", F::Materials},
         {"SpellLayer", F::Fog}, {"SpellFog", F::Fog}, {"SpellLayerClasses", F::Fog}, {"SpellTrace", F::Fog},

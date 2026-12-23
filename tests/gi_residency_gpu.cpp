@@ -107,6 +107,59 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
     std::printf("GI_ATLAS_UPLOAD_PASS texels=%zu publications=17 channels=7 sparse=%d\n",checked,int(sparse));
 }
 
+static void checkDetail(GPU& gpu,IDirect3DPixelShader9* query){
+    using namespace NorthlightGI;
+    using Volume=DetailProbeVolume;
+    NorthlightWorldProbeAtlas atlas;
+    DetailProbeLayer layer;
+    Constants c{};
+    c[116]={0,0,1,1};c[117]={1,1,1,0};
+    float radiance=1;
+    bool blocked=false,solid=false;
+    auto publish=[&](unsigned generation){
+        return layer.run({},generation,"World",nullptr,[](Vec3 p){return p.x==0&&p.y==0&&p.z==0;},
+            [&](ProbeGridKey,Vec3){
+                Probe p;p.valid=!solid;
+                auto planes=std::make_shared<ProbeLocalVisibility>();
+                for(unsigned i=0;i<planes->Count;++i){
+                    planes->setUniform(i,true);
+                    if(blocked)planes->planes[i][2]=LocalProbeVisibility::half(-2);
+                }
+                p.localVisibility=planes;p.sh[0]=Vec3(radiance,.5f*radiance,0);
+                return p;
+            },[]{return false;});
+    };
+    auto permit=[](uint64_t bytes){assert(bytes==Volume::Bytes);return true;};
+    auto sample=[&](float age,float value,float coverage){
+        auto window=atlas.detailWindow();
+        std::copy_n(window.data(),4,c[84].data());std::copy_n(window.data()+4,4,c[85].data());
+        c[24][3]=window[3]+age;
+        gpu.bind(9,atlas.detail());
+        auto image=gpu.capture(query,c,2,2);
+        const float sh=.28209479f*3.14159265f*value;
+        const float expected[]={sh,sh*.5f,0,coverage};
+        for(unsigned i=0;i<16;++i)assert(std::abs(image[i]-expected[i%4])<5e-5f);
+    };
+    auto a=publish(1);
+    assert(!atlas.uploadDetail(gpu.d,a,5,[](uint64_t){return false;})&&!atlas.detail());
+    assert(atlas.uploadDetail(gpu.d,a,5,permit)==Volume::Bytes);
+    sample(0,1,0);sample(.225f,1,.5f);sample(1,1,1);
+    assert(!atlas.uploadDetail(gpu.d,a,9,permit)&&atlas.detailWindow()[3]==5);
+    radiance=2;
+    assert(atlas.uploadDetail(gpu.d,publish(2),9,permit)==Volume::Bytes);
+    sample(0,1,1);sample(.225f,1.5f,1);sample(1,2,1);
+    c[117][0]=42;sample(1,0,0);c[117][0]=1;
+    blocked=true;
+    assert(atlas.uploadDetail(gpu.d,publish(3),10,permit)==Volume::Bytes);
+    sample(1,0,1); // Blocked rays must not admit fallback sky.
+    solid=true;
+    assert(atlas.uploadDetail(gpu.d,publish(4),11,permit)==Volume::Bytes);
+    sample(1,0,0); // With no valid probes the regular cascades take over.
+    gpu.bind(9,nullptr);
+    assert(!atlas.uploadDetail(gpu.d,nullptr,12,permit)&&!atlas.detail());
+    std::puts("GI_DETAIL_PASS optional upload, activation, relight, visibility and fallback");
+}
+
 int main(int argc,char** argv){
     assert(argc==3);GPU gpu(argv[1]);const std::string dir=argv[2];
     auto current=gpu.shader(dir+"/current.bin"),negative=gpu.shader(dir+"/negative.bin");
@@ -197,4 +250,5 @@ int main(int argc,char** argv){
     auto copy=gpu.shader(dir+"/copy.bin");
     checkAtlasUploads(gpu,copy,false);
     checkAtlasUploads(gpu,copy,true);
+    checkDetail(gpu,gpu.shader(dir+"/covered.bin"));
 }

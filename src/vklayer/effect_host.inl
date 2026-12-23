@@ -131,9 +131,10 @@ VkRenderPass hostRenderPassStencil(Device* dev,VkFormat color,VkFormat depth,VkI
 
 // A multiple-render-target pass: `count` colour slots of these formats, all stored and left in SHADER_READ_ONLY.
 // When `skipSlot1` is true (count == 3), attachment 0 maps to slot 0, slot 1 is VK_ATTACHMENT_UNUSED, and attachment 1 maps to slot 2. Under hostLock.
-VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32_t count,VkAttachmentLoadOp load,VkImageLayout initial,bool skipSlot1=false){
+VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32_t count,VkAttachmentLoadOp load,VkImageLayout initial,bool skipSlot1=false,
+                                 VkImageLayout worldLayout=VK_IMAGE_LAYOUT_UNDEFINED){
     for(const auto& p:dev->host.multiPasses)
-        if(p.count==count&&p.skipSlot1==skipSlot1&&p.load==load&&p.initial==initial&&std::equal(formats,formats+3,p.format))return p.pass;
+        if(p.count==count&&p.worldLayout==worldLayout&&p.skipSlot1==skipSlot1&&p.load==load&&p.initial==initial&&std::equal(formats,formats+3,p.format))return p.pass;
     VkAttachmentDescription a[3];VkAttachmentReference ref[3];
     uint32_t descCount=count;
     if(skipSlot1){
@@ -152,6 +153,11 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
             ref[i]={i,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         }
     }
+    // The world attachment must survive discarded water pixels. Only the transmission target clears.
+    if(worldLayout!=VK_IMAGE_LAYOUT_UNDEFINED){
+        a[0].loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        a[0].initialLayout=a[0].finalLayout=worldLayout;
+    }
     VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.colorAttachmentCount=count;sp.pColorAttachments=ref;
     const VkPipelineStageFlags before=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     VkSubpassDependency deps[2]={
@@ -164,7 +170,7 @@ VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32
     rc.attachmentCount=descCount;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
     if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    HostState::MultiPassKey key{{formats[0],formats[1],formats[2]},count,load,initial,out,skipSlot1};
+    HostState::MultiPassKey key{{formats[0],formats[1],formats[2]},count,load,initial,out,skipSlot1,worldLayout};
     dev->host.multiPasses.push_back(key);
     return out;
 }
@@ -758,7 +764,8 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
         (!world&&p.more[0])?p.more[0]->format:VK_FORMAT_UNDEFINED,
         (!world&&p.more[1])?p.more[1]->format:VK_FORMAT_UNDEFINED};
     if(attachments>1){
-        draw.pass=hostRenderPassMulti(dev,targetFormats,attachments,loadOp,initialLayout,skipSlot1);
+        draw.pass=hostRenderPassMulti(dev,targetFormats,attachments,loadOp,initialLayout,skipSlot1,
+            p.target->view==w.key.color?w.colorLayout:VK_IMAGE_LAYOUT_UNDEFINED);
         draw.framebuffer=draw.pass?(skipSlot1?hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[1]->view},tw,th)
                                     :attachments==2?hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[0]->view},tw,th)
                                                    :hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[0]->view,p.more[1]->view},tw,th)):VK_NULL_HANDLE;

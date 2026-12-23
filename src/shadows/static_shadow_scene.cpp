@@ -40,11 +40,16 @@ void discardOpaqueTexture(NorthlightGI::WorldMaterial& material){
 // Run only on the loading thread. Keep original content hashes unchanged: RGB
 // does not affect shadows; alpha, addressing, cutoff and indices stay exact.
 void prepareUpload(Model& model,const std::vector<NorthlightGI::WorldMaterial>* sources=nullptr){
-    if(model.index16){model.uploadIndices16.reserve(model.indices.size());for(uint32_t i:model.indices)model.uploadIndices16.push_back(uint16_t(i));model.bytes+=model.uploadIndices16.capacity()*sizeof(uint16_t);model.bytes-=model.indices.capacity()*sizeof(uint32_t);std::vector<uint32_t>().swap(model.indices);}
+    if(model.index16){model.uploadIndices16.reserve(model.indices.size());for(uint32_t i:model.indices)model.uploadIndices16.push_back(uint16_t(i));model.bytes+=model.uploadIndices16.capacity()*sizeof(uint16_t);model.bytes-=model.indices.capacity()*sizeof(uint32_t);decltype(model.indices)().swap(model.indices);}
     auto compact=std::make_shared<Model>();compact->key=model.key;compact->contentRevision=model.contentRevision;compact->batches=model.batches;compact->index16=model.index16;
     for(size_t materialIndex=0;materialIndex<model.materials.size();++materialIndex){auto& material=model.materials[materialIndex];const auto& rgba=sources?(*sources)[materialIndex].texels():material.texels();
-        auto alpha=std::make_shared<std::vector<uint8_t>>(size_t(std::max(1u,material.width))*std::max(1u,material.height),255);
+        const auto count=size_t(std::max(1u,material.width))*std::max(1u,material.height);
+#if defined(_WIN32) && !defined(_WIN64)
+        auto alpha=std::make_shared<AlphaMask>(count,rgba);
+#else
+        auto alpha=std::make_shared<AlphaMask>(count,255);
         for(size_t i=0;i<alpha->size();++i){size_t j=i*4;if(j+3<rgba.size())(*alpha)[i]=rgba[j+3];}
+#endif
         // Only alpha reaches the shadow target. Expand to white RGB during the
         // bounded upload instead of retaining a second four-byte texel array.
         model.bytes-=material.texelCapacity();std::vector<uint8_t>().swap(material.rgba);material.sharedTexels.reset();material.sharedTexelBytes=0;

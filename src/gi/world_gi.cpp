@@ -123,7 +123,7 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
         if(!materialsOnly){
             auto resizeGeometry=[&](auto& values,size_t count){
                 using T=typename std::decay_t<decltype(values)>::value_type;
-                if(!allowed(uint64_t(count)*sizeof(T))){values.chunks(&admit);error.clear();}
+                if(!values.chunked()&&!allowed(uint64_t(count)*sizeof(T))){values.chunks(&admit);error.clear();}
                 try{values.resize(count);}catch(const std::bad_alloc&){if(values.chunked())throw;values.chunks(&admit);values.resize(count);}
             };
             resizeGeometry(s.vertices,nv);resizeGeometry(s.triangles,nt);
@@ -184,6 +184,19 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
         }
         if(admit&&!admit(bytes)){error="Geometry allocation deferred";return false;}
         try {
+#if defined(_WIN32) && !defined(_WIN64)
+            // A large WMO can carry more than 32 MiB of source images.
+            // Decode directly into the shared window before the region crop.
+            // Only selected images survive, with their original slice identity.
+            if(immutableTexels&&packSmallTexels&&bytes>=TexelWindow::Page&&bytes<=TexelWindow::MaxImage&&
+               uint64_t(nv)*32+uint64_t(nt)*16>=4u*1024u*1024u){
+                TexelWindow::Writer source;
+                m.window=source.reserve(bytes);m.sharedTexelBytes=bytes;
+                TexelWindow::Pin pin(m.window->section->acquire(0,true));
+                if(!r.bytes(pin.view->address+m.window->offset,bytes)){error="Truncated FGS2 texture";return false;}
+                continue;
+            }
+#endif
             if(immutableTexels&&bytes&&(!packSmallTexels||bytes>MaterialTexelSlab::MaxSlice)){auto pixels=geometryBlock<uint8_t>(bytes);
                 if(!r.bytes(pixels.get(),bytes)){error="Truncated FGS2 texture";return false;}
                 m.sharedTexels=std::shared_ptr<const uint8_t>(pixels.release(),GeometryBlockDelete<uint8_t>{});m.sharedTexelBytes=bytes;
@@ -553,7 +566,7 @@ bool loadPointTransmission(const std::vector<std::string>& tiles,const std::stri
 static bool alphaNeverCut(const WorldMaterial& m){
     if(m.alphaCutoff==0.f)return true; // Every texel alpha is nonnegative.
     if(m.probeCombiner)return false;
-    if(m.texels().empty())return true; /* materialSample returns alpha 1 >= cutoff (validated <= 1) */
+    if(!m.texelBytes())return true; /* materialSample returns alpha 1 >= cutoff (validated <= 1) */
     const auto texels=m.texels();const uint8_t low=NorthlightMaterialBytes::minimumAlpha(texels.data(),texels.size());
     return double(low)/255.0*(1.0-1e-5)>=double(m.alphaCutoff);
 }
@@ -575,7 +588,7 @@ static bool validateBVHScene(WorldScene& s,std::string& error){
             }
         }
         if(!finite(m.albedo)||!std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1||m.width>4096||m.height>4096||m.addressU<1||m.addressU>3||m.addressV<1||m.addressV>3||
-           uint64_t(m.width)*m.height*4!=m.texels().size()||((m.width==0)!=(m.height==0))){error="Scene contains invalid material";return false;}
+           uint64_t(m.width)*m.height*4!=m.texelBytes()||((m.width==0)!=(m.height==0))){error="Scene contains invalid material";return false;}
         m.albedo=reflectance(m.albedo);
     }
     for(const auto& t:s.triangles)if(t.v0>=s.vertices.size()||t.v1>=s.vertices.size()||t.v2>=s.vertices.size()||t.material>=s.materials.size()){
@@ -1078,9 +1091,23 @@ template<bool Color,typename Texture> Sample sampleTexture(const Texture& m,floa
     int ix=int(std::floor(x)),iy=int(std::floor(y));float fx=x-std::floor(x),fy=y-std::floor(y);
     Sample result{{0,0,0},0};
     const std::array<float,256>* lut=nullptr;if constexpr(Color)lut=&srgbTable();
+#if defined(_WIN32) && !defined(_WIN64)
+    TexelWindow::Pin pin;
+    const TexelWindow::Slice* slice=nullptr;
+    if constexpr(std::is_same_v<Texture,WorldMaterial>)slice=m.window.get();
+    const auto pixels=slice?TexelView{}:m.texels();
+#else
+    const auto pixels=m.texels();
+#endif
     for(int j=0;j<2;++j)for(int i=0;i<2;++i){
         unsigned tx=addressTexel(ix+i,m.width,m.addressU),ty=addressTexel(iy+j,m.height,m.addressV);
-        const uint8_t* p=&m.texels()[(size_t(ty)*m.width+tx)*4];float w=(i?fx:1-fx)*(j?fy:1-fy);
+        const auto offset=(size_t(ty)*m.width+tx)*4;
+#if defined(_WIN32) && !defined(_WIN64)
+        const uint8_t* p=slice?slice->sample(offset,pin):pixels.data()+offset;
+#else
+        const uint8_t* p=pixels.data()+offset;
+#endif
+        float w=(i?fx:1-fx)*(j?fy:1-fy);
         if constexpr(Color)result.color=result.color+Vec3((*lut)[p[0]],(*lut)[p[1]],(*lut)[p[2]])*w;
         result.alpha+=float(p[3])/255.f*w;
     }
@@ -1089,7 +1116,7 @@ template<bool Color,typename Texture> Sample sampleTexture(const Texture& m,floa
 
 template<bool Color> Sample materialSample(const WorldMaterial& material,float u,float v,
                                            const WorldScene& scene,const WorldTriangle& tri,float b,float c){
-    const auto first=material.texels().empty()?Sample{{1,1,1},1.f}:sampleTexture<Color>(material,u,v);
+    const auto first=!material.texelBytes()?Sample{{1,1,1},1.f}:sampleTexture<Color>(material,u,v);
     const auto* combiner=material.probeCombiner.get();
     if(!combiner)return {first.color*material.albedo,first.alpha};
 
@@ -1285,6 +1312,11 @@ size_t BVH::ownBytes()const{
 }
 void BVH::shareMaterialTexels(){
     if(materialBank_||region_)return;
+#if defined(_WIN32) && !defined(_WIN64)
+    // The local builder has already interned every image before writing it.
+    // Do not fault the whole section back in just to repeat that pass.
+    for(const auto& m:scene_.materials)if(m.windowed())return;
+#endif
     // ponytail: local material counts are small; compare hashes then exact bytes
     // instead of maintaining another retained texture cache.
     try{
@@ -1293,8 +1325,8 @@ void BVH::shareMaterialTexels(){
             keys.push_back(NorthlightMeshPageKey::keyOf(bytes.data(),bytes.size(),nullptr,0));
             if(bytes.empty())continue;
             for(size_t j=0;j<i;++j){auto& previous=scene_.materials[j];
-                if(keys[i]!=keys[j]||m.texels()!=previous.texels())continue;
-                if(!previous.sharedTexels){auto pixels=geometryBlock<uint8_t>(previous.rgba.size());std::memcpy(pixels.get(),previous.rgba.data(),previous.rgba.size());
+                if(keys[i]!=keys[j]||bytes!=previous.texels())continue;
+                if(!previous.texelIdentity()){auto pixels=geometryBlock<uint8_t>(previous.rgba.size());std::memcpy(pixels.get(),previous.rgba.data(),previous.rgba.size());
                     previous.sharedTexels=std::shared_ptr<const uint8_t>(pixels.release(),GeometryBlockDelete<uint8_t>{});previous.sharedTexelBytes=previous.rgba.size();std::vector<uint8_t>().swap(previous.rgba);}
                 m.shareTexelsFrom(previous);std::vector<uint8_t>().swap(m.rgba);break;
             }
@@ -1516,17 +1548,21 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
         uint64_t textureBytes=0;
         constexpr bool packSmallTexels=sizeof(void*)==4;
         SmallMaterialTexels smallTexels;
+#if defined(_WIN32) && !defined(_WIN64)
+        TexelWindow::Writer window;
+        const bool boundedTexels=chunked&&!cache.limits.retainedBytes&&!sourceProvider;
+#endif
         // Neighbouring regions retain their own geometry and material metadata,
         // but can share immutable pixels with the still-drawable generation.
         std::unordered_map<NorthlightMeshPageKey::Key,std::vector<const WorldMaterial*>,NorthlightMeshPageKey::KeyHash> retainedTexels;
-        if(reuseTexels){std::unordered_set<const uint8_t*> seen;
+        if(reuseTexels){std::unordered_set<const void*> seen;
             for(size_t i=0;i<reuseTexels->scene().materials.size();++i){const auto& m=reuseTexels->material(i);
-                if(m.sharedTexels&&seen.insert(m.sharedTexels.get()).second){const auto pixels=m.texels();
+                if(m.texelIdentity()&&seen.insert(m.texelIdentity()).second){const auto pixels=m.texels();
                     retainedTexels[NorthlightMeshPageKey::keyOf(pixels.data(),pixels.size(),nullptr,0)].push_back(&m);}
             }
         }
         auto retainedMaterial=[&](const WorldMaterial& m)->const WorldMaterial*{
-            if(retainedTexels.empty()||m.texels().empty())return nullptr;const auto pixels=m.texels();
+            if(retainedTexels.empty()||!m.texelBytes())return nullptr;const auto pixels=m.texels();
             auto found=retainedTexels.find(NorthlightMeshPageKey::keyOf(pixels.data(),pixels.size(),nullptr,0));
             if(found!=retainedTexels.end())for(const auto* previous:found->second)if(previous->texels()==pixels)return previous;
             return nullptr;
@@ -1561,11 +1597,16 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
             // decoded texels before copying placement materials, so duplicates
             // never raise the allocator's address-space high-water mark.
             if(chunked&&!cache.limits.retainedBytes&&!sharedSource){
-                for(size_t i=0;i<loaded.materials.size();++i){auto& m=loaded.materials[i];if(m.texels().empty())continue;
+                for(size_t i=0;i<loaded.materials.size();++i){auto& m=loaded.materials[i];if(!m.texelBytes())continue;
+                    // Windowed input is interned below, only for the material
+                    // slots actually referenced in the cropped region.
+#if defined(_WIN32) && !defined(_WIN64)
+                    if(boundedTexels&&m.texelBytes()<=TexelWindow::MaxImage)continue;
+#endif
                     const WorldMaterial* identical=retainedMaterial(m);
                     if(!identical)for(const auto& previous:next.materials)if(previous.sharedTexels&&m.texels()==previous.texels()){identical=&previous;break;}
                     if(!identical)for(size_t j=0;j<i;++j)if(loaded.materials[j].sharedTexels&&m.texels()==loaded.materials[j].texels()){identical=&loaded.materials[j];break;}
-                    if(identical){m.shareTexelsFrom(*identical);std::vector<uint8_t>().swap(m.rgba);}
+                    if(identical&&!identical->windowed()){m.shareTexelsFrom(*identical);std::vector<uint8_t>().swap(m.rgba);}
                 }
             }
             const WorldScene& source=sharedSource?*sharedSource:loaded;const auto& materials=warmBank?warmBank->values:source.materials;
@@ -1646,13 +1687,18 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                         const uint64_t bytes=identical==UINT32_MAX?pixels.size():0;
                         if(next.materials.size()>=65536||textureBytes+bytes>256ull*1024*1024){error="FGS3 local region material limit exceeded: materials="+std::to_string(next.materials.size())+" uniqueTexelBytes="+std::to_string(textureBytes)+" nextBytes="+std::to_string(bytes);return false;}
                         const auto* retained=identical==UINT32_MAX?retainedMaterial(m):nullptr;
-                        if(!reserve(next.materials,next.materials.size()+1)||!allowed(retained?0:bytes))return false;
+                        if(!reserve(next.materials,next.materials.size()+1)||!allowed(retained||m.windowed()?0:bytes))return false;
                         WorldMaterial dest;
                         dest.albedo=m.albedo;dest.roomDiffuse=m.roomDiffuse;dest.width=m.width;dest.height=m.height;dest.alphaCutoff=m.alphaCutoff;
                         dest.addressU=m.addressU;dest.addressV=m.addressV;dest.pointOnly=m.pointOnly;dest.lampLocalId=m.lampLocalId;
                         if(identical!=UINT32_MAX)dest.shareTexelsFrom(next.materials[identical]);
                         else if(!pixels.empty()){
                             if(retained)dest.shareTexelsFrom(*retained);
+#if defined(_WIN32) && !defined(_WIN64)
+                            else if(m.window)dest.shareTexelsFrom(m);
+                            else if(boundedTexels&&pixels.size()<=TexelWindow::MaxImage)
+                                dest.window=window.put(pixels.data(),unsigned(pixels.size()));
+#endif
                             else if(m.sharedTexels)dest.shareTexelsFrom(m);
                             else if(packSmallTexels&&pixels.size()<=MaterialTexelSlab::MaxSlice){
                                 if(!smallTexels.copy(pixels,dest,admit)){error="Geometry allocation deferred";return false;}

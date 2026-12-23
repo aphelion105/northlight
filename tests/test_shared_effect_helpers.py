@@ -174,7 +174,12 @@ for unit in ("OpaqueProbeLighting.glsl", "StaticSunComposite.frag", "LocalFogCom
     assert "continue;" not in source[setup:tap], unit
 consumers("foreverCoverage(", "world_effects_fog_atmosphere.hlsl", "fog_volume.hlsl")
 for helper in ("bakedLightingReference(", "ambientLightingShare("):
-    consumers(helper, "world_effects_composite.hlsl", "d3d11_world.hlsl")
+    consumers(helper, "world_effects_composite.hlsl")
+# D3D11's prelit inputs are explicit room banks. Their fill must not depend
+# on the outdoor sun. Test the common receiver policy and detail resolver.
+consumers("removableFill(", "d3d11_probes.h", "world_composite.inl", "renderer.cpp")
+consumers("DetailProbeLayer", "d3d11_probes.h", "probe_gi.inl", "world_build_pipeline.inl")
+consumers("worldGIValue(", "world_effects_local_lighting.hlsl", "d3d11_world.hlsl")
 for unit, helpers in (("AtmosphereVolume.frag", ("foreverCoverage(",)),
                       ("OpaqueSurface.glsl", ("bakedLightingReference(", "ambientLightingShare("))):
     source = (native_dir / "shaders" / unit).read_text(encoding="utf-8")

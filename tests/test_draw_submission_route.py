@@ -91,7 +91,7 @@ struct Model {
     bool sampledDrawTimers()const{return false;}
     template<class Work> void extensionWork(const char*,Work work){work();}
     template<class... Args> void captureModelNormals(Args&&...){assert(false);}
-    struct {int gate=0;IDirect3DVertexShader9* vertexShader=nullptr;} mirrorState;
+    struct {int gate=0;IDirect3DVertexShader9* vertexShader=nullptr;IDirect3DPixelShader9* pixelShader=nullptr;} mirrorState;
     struct Guard{explicit Guard(int){}};
     struct {bool active=true;} hdr;
     struct {bool ready()const{return false;}} skyPlanet;
@@ -101,11 +101,11 @@ struct Model {
     bool atlasEnabled()const{return true;}
     bool hdrSkyHasEmission()const{return false;}
     bool needsDiagnosticFallback()const{return false;}
-    bool nativePOM()const{return false;}
+    const void* nativePOM()const{return nullptr;}
     bool nativeDisplacement()const{return false;}
     bool ownsNativeExtra()const{return false;}
     bool peekVertexShader(IDirect3DVertexShader9*& out){out=&source;return true;}
-    auto kind(IDirect3DVertexShader9*){return NorthlightNativeMoreLightShader::Kind::Model;}
+    auto kind(IDirect3DVertexShader9*,IDirect3DPixelShader9*,const void*){return NorthlightNativeMoreLightShader::Kind::Model;}
     unsigned modelLimit=8;
     bool streamStats=true;
     NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Native;
@@ -113,7 +113,7 @@ struct Model {
     void nativeExtraRgb(bool,float*){}
     template<class... T> bool keepsModelState(T...){return true;}
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9*,IDirect3DVertexShader9*,IDirect3DVertexShader9*){return nullptr;}
-    template<class K,class M,class H,class F> HRESULT draw(K,M,H,F f,bool){return f();}
+    template<class K,class M,class H,class F> HRESULT draw(K,M,H,F f,bool,const void*){return f();}
     void beginIndexedPairDraw(){}
     template<class F> HRESULT submitIndexedPair(const NorthlightDrawSnapshot::Draw& geometry,F f){
         assert(geometry.indexed&&geometry.base==-2&&geometry.start==5);

@@ -88,7 +88,7 @@ struct Pass {
     int previousFog=-1,previousDistance=-1;
     int grade[3]={-1,-1,-1};
     int shadows[5]={-1,-1,-1,-1,-1};
-    int probes[6]={-1,-1,-1,-1,-1,-1};
+    int probes[7]={-1,-1,-1,-1,-1,-1,-1};
     int field=-1,cloud=-1,noise=-1;
 
     template<size_t N> bool create(ID3D11Device *d, const BYTE (&bytes)[N]) {
@@ -136,6 +136,7 @@ struct Pass {
             else if (!strcmp(bind.Name,"ProbeVisibility")) probes[3]=bind.BindPoint;
             else if (!strcmp(bind.Name,"ProbeMetadata")) probes[4]=bind.BindPoint;
             else if (!strcmp(bind.Name,"ProbePrevious")) probes[5]=bind.BindPoint;
+            else if (!strcmp(bind.Name,"DetailProbes")) probes[6]=bind.BindPoint;
             else if (!strcmp(bind.Name,"RegionalFog")) field=bind.BindPoint;
             else if (!strcmp(bind.Name,"CloudNoise") || !strcmp(bind.Name,"WeatherNoise")) noise=bind.BindPoint;
             else if (!strcmp(bind.Name,"SurfaceCloudField") || !strcmp(bind.Name,"FogMoonCloudAtlas") ||
@@ -157,7 +158,7 @@ struct Pass {
         if (ambient>=0) views[ambient]=ao;
         if (luts) for (unsigned i=0;i<3;++i) if (grade[i]>=0) views[grade[i]]=luts[i].Get();
         if (maps) for (unsigned i=0;i<5;++i) if (shadows[i]>=0) views[shadows[i]]=maps[i];
-        if (atlas) for (unsigned i=0;i<6;++i) if (probes[i]>=0) views[probes[i]]=atlas[i].Get();
+        if (atlas) for (unsigned i=0;i<7;++i) if (probes[i]>=0) views[probes[i]]=atlas[i].Get();
         if (field>=0) views[field]=fog;
         if (cloud>=0) views[cloud]=cloudField;
         if (noise>=0) views[noise]=bankNoise;

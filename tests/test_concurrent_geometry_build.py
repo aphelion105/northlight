@@ -37,6 +37,7 @@ work=work[:begin]+'''            // FIXTURE REGION BUILD
                 std::string error;if(!replacement->build(fixtureScene(r.geometryCenter),error))throw std::runtime_error(error);
                 built->plan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();built->prepared=std::make_shared<PreparedCommit>();
                 built->plan->refineAfterCommit=nativeColdBuild;
+                built->plan->retiredRegionRecovery=missingRegion;
                 built->bvh=replacement;built->map=r.map;built->center=r.geometryCenter;built->fog=std::make_shared<NorthlightRegionalFog::Field>();
                 {std::lock_guard<std::mutex> lock(mutex);centers[replacement.get()]=r.geometryCenter;history.push_back(r.geometryCenter);lastBuilt=replacement;++buildsDone;}
             }
@@ -61,6 +62,7 @@ fixture=r'''
 #include "world_probe_progress.h"
 #include "probe_atlas_delta.h"
 #include "probe_cascade.h"
+#include "probe_detail_volume.h"
 #include "equipment_lights.h"
 #include "world_dynamic_probes.h"
 #include "world_streaming.h"
@@ -241,6 +243,28 @@ int main(){
   h.stop();
   assert((h.f.buildPriorities==std::vector<int>{THREAD_PRIORITY_ABOVE_NORMAL,THREAD_PRIORITY_BELOW_NORMAL,THREAD_PRIORITY_ABOVE_NORMAL}));
   std::puts("geometry priority restored between cold entries");
+ }
+ {// Return while a replacement is still blocked. Only the renderer owns the BVH.
+  Harness h(1,30,0,true);h.issue({3,5,4});assert(h.settled());
+  auto old=h.f.lastBuilt;const auto first=h.f.published->serial;
+  h.f.fixtureDefers=1000;h.issue({85,5,4});
+  assert(h.waitFor([&]{return h.f.fixtureDefers<1000&&!h.f.workerBusy&&!h.f.pending;},3000));
+  h.issue({11,5,4});assert(h.settled(10000));
+  {std::lock_guard<std::mutex> lock(h.f.mutex);
+   assert(h.f.buildsDone==1&&h.f.published->bvh==old.lock()&&h.f.published->serial>first);}
+  h.stop();std::puts("GI resumed on the retained generation without another build");
+ }
+ {// Expiry followed by returning to the same centre must still use cold recovery.
+  Harness h(1,30,0,true);h.issue({3,5,4});assert(h.settled());
+  h.f.fixtureDefers=1000;h.issue({183,5,4});
+  assert(h.waitFor([&]{return h.f.fixtureDefers<1000;},3000));
+  {std::lock_guard<std::mutex> lock(h.f.mutex);
+   assert(!h.f.published->meshPlan->retiredRegionRecovery);h.f.published.reset();}
+  assert(h.waitFor([&]{return h.f.lastBuilt.expired();},3000));
+  h.issue({3,5,4});h.f.fixtureDefers=0;assert(h.settled());
+  {std::lock_guard<std::mutex> lock(h.f.mutex);
+   assert(h.f.buildsDone==2&&h.f.published->meshPlan->refineAfterCommit&&h.f.published->meshPlan->retiredRegionRecovery);}
+  h.stop();std::puts("retired same-map region rebuilt on return");
  }
  {// Committing the first drawable region starts exactly one background
   // replacement even if the request and camera never change.

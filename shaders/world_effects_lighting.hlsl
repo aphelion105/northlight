@@ -5,24 +5,27 @@ float4 LocalVisibilityInfo : register(c82); // columns, reciprocal width/height,
 float localPlaneVisibility(float3 plane,float3 delta){
     return saturate((.04-(dot(plane,delta)-1)*rsqrt(max(dot(plane,plane),1e-16)))*25);
 }
-float localProbeVisibility(float index,float3 delta){
-    float2 tile=float2(index-floor(index*LocalVisibilityInfo.w)*LocalVisibilityInfo.x,floor(index*LocalVisibilityInfo.w))*9;
+float probeTileVisibility(sampler2D planes,float2 tile,float2 texel,float3 delta){
     float3 d=delta/max(dot(abs(delta),1),1e-6);
     if(d.z<0)d.xy=(1-abs(d.yx))*float2(d.x>=0?1:-1,d.y>=0?1:-1);
     float2 q=saturate(d.xy*.5+.5)*8,base=floor(q),f=q-base;
-    float2 uv=(tile+base+.5)*LocalVisibilityInfo.yz;
-    float4 a=tex2Dlod(LocalVisibility,float4(uv,0,0));
+    float2 uv=(tile+base+.5)*texel;
+    float4 a=tex2Dlod(planes,float4(uv,0,0));
     [branch]if(a.w<-.5)return 0;
     float v=localPlaneVisibility(a.xyz,delta);
 #ifndef LOCAL_VISIBILITY_FOUR_READS
     [branch]if(a.w>.5){v*=v;return v*v;}
 #endif
     // Clamp within this probe's tile at the four octahedral vertices.
-    float2 step=min(1,8-base)*LocalVisibilityInfo.yz;
-    float b=localPlaneVisibility(tex2Dlod(LocalVisibility,float4(uv+float2(step.x,0),0,0)).xyz,delta);
-    float c=localPlaneVisibility(tex2Dlod(LocalVisibility,float4(uv+float2(0,step.y),0,0)).xyz,delta);
-    float e=localPlaneVisibility(tex2Dlod(LocalVisibility,float4(uv+step,0,0)).xyz,delta);
+    float2 step=min(1,8-base)*texel;
+    float b=localPlaneVisibility(tex2Dlod(planes,float4(uv+float2(step.x,0),0,0)).xyz,delta);
+    float c=localPlaneVisibility(tex2Dlod(planes,float4(uv+float2(0,step.y),0,0)).xyz,delta);
+    float e=localPlaneVisibility(tex2Dlod(planes,float4(uv+step,0,0)).xyz,delta);
     v=lerp(lerp(v,b,f.x),lerp(c,e,f.x),f.y);v*=v;return v*v;
+}
+float localProbeVisibility(float index,float3 delta){
+    float2 tile=float2(index-floor(index*LocalVisibilityInfo.w)*LocalVisibilityInfo.x,floor(index*LocalVisibilityInfo.w))*9;
+    return probeTileVisibility(LocalVisibility,tile,LocalVisibilityInfo.yz,delta);
 }
 float localProbeFacing(float3 normal,float3 delta){
     return max(0,(dot(normal,-delta)*rsqrt(max(dot(delta,delta),1e-10))+.15)*(1/1.15));
@@ -104,12 +107,68 @@ float4 probeCascadeIrradiance(float3 p,float3 n,uniform bool localOnly,float lev
     // Reach ordinary residency with 1/32 valid support to avoid grid seams.
     return float4(result/max(total,.00001),saturate(min(coverage,32*validSupport)));
 }
-float4 probeIrradiance(float3 p,float3 n,uniform bool localOnly){
+// The material sampler is idle in the separate GI pass. Each 9x10 tile in
+// DetailProbeVolume holds 9x9 first-hit planes and one coefficient row.
+sampler2D DetailProbes : register(s9);
+float4 DetailWindow : register(c84); // first world cell and publication time
+float4 PreviousWindow : register(c85);
+float3 detailIrradiance(float2 uv,float4 basis){
+    float2 step=float2(1./1800.,0);
+    return float3(dot(tex2Dlod(DetailProbes,float4(uv,0,0)),basis),
+                  dot(tex2Dlod(DetailProbes,float4(uv+step,0,0)),basis),
+                  dot(tex2Dlod(DetailProbes,float4(uv+2*step,0,0)),basis));
+}
+float4 coveredProbeIrradiance(float3 p,float3 n){
+    float3 grid=p*.5-DetailWindow.xyz;
+    float3 margin=min(grid,float3(19,19,9)-grid);
+    float support=min(margin.x,min(margin.y,margin.z));
+    // Keep the transition inside the overlap as the window changes cells.
+    float3 reach=float3(7,7,3)-.5*abs(p-Camera.xyz);
+    support=min(support,min(reach.x,min(reach.y,reach.z)));
+    [branch]if(support<=0)return 0;
+    float3 base=floor(grid),f=grid-base;
+    float2 texel=1./float2(1800,200);
+    float4 basis=float4(.28209479*3.14159265,n*(.48860251*2.0943951));
+    float age=saturate((PassInfo.w-DetailWindow.w)*(1/.45));
+    // The old edge may still be on screen when a worker finishes. Extend
+    // coverage gradually there even where the world probes were reused.
+    float3 prior=p*.5-PreviousWindow.xyz;
+    float3 overlap=min(prior,float3(19,19,9)-prior);
+    support=min(support,max(0,min(overlap.x,min(overlap.y,overlap.z)))+1.5*age);
+    float resident=0,valid=0,total=0;
+    float3 light=0;
+    [loop]for(int i=0;i<8;++i){
+        float3 bit=float3(i-floor(i/2.)*2,floor(i/2.)-floor(i/4.)*2,floor(i/4.));
+        float3 cell=base+bit,t=lerp(1-f,f,bit);
+        float2 tile=float2((cell.x+cell.z*20)*9,cell.y*10);
+        float2 row=(tile+float2(.5,9.5))*texel;
+        float4 flags=tex2Dlod(DetailProbes,float4(row+float2(3*texel.x,0),0,0));
+        float weight=t.x*t.y*t.z;
+        resident+=weight*lerp(flags.w,flags.y,age);
+        weight*=flags.x;
+        valid+=weight;
+        [branch]if(weight>0){
+            float3 delta=2*(f-bit);
+            weight*=localProbeFacing(n,delta)*probeTileVisibility(DetailProbes,tile,texel,delta);
+            [branch]if(weight>0){
+                float3 value=detailIrradiance(row,basis);
+                [branch]if(age<1&&flags.z>0)
+                    value=lerp(detailIrradiance(row+float2(4*texel.x,0),basis),value,age);
+                light+=max(value,0)*weight;
+                total+=weight;
+            }
+        }
+    }
+    float coverage=smoothstep(0,1.5,support)*saturate(resident)*saturate(32*valid);
+    return float4(light/max(total,.00001),coverage);
+}
+float4 probeIrradiance(float3 p,float3 n,uniform bool localOnly,uniform bool detail=false){
     if(localOnly)return probeCascadeIrradiance(p,n,true,0,1);
     float4 accumulated=0;float layers=1+GICascadeInfo.w;
+    if(detail)accumulated=coveredProbeIrradiance(p,n);
     [loop]for(int level=0;level<2&&level<layers&&accumulated.a<=.9999;++level){
         float4 sample=probeCascadeIrradiance(p,n,false,level,layers);
-        if(level==0)accumulated=sample;
+        if(!detail&&level==0)accumulated=sample;
         else {
             float contribution=sample.a*(1-accumulated.a);
             float coverage=accumulated.a+contribution;
@@ -120,9 +179,9 @@ float4 probeIrradiance(float3 p,float3 n,uniform bool localOnly){
 }
 
 struct LightingOutput {float4 correction:COLOR0;float4 baseline:COLOR1;float4 daylight:COLOR2;};
-float3 worldGIValue(float3 p,float4 smoothNormal,uniform bool localOnly,out float4 prelitGI) {
+float3 worldGIValue(float3 p,float4 smoothNormal,uniform bool localOnly,out float4 prelitGI,uniform bool detail=false) {
     float3 n=smoothNormal.xyz;
-    float4 probe=probeIrradiance(p+n*.25,n,localOnly);
+    float4 probe=probeIrradiance(p+n*.25,n,localOnly,detail);
     float3 ambient=max(AmbientLight.rgb,0);
     float3 measured=probe.rgb/3.14159265;
     float3 radiance=measured*max(1+GIResponse.y,0);
@@ -166,7 +225,10 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     float2 halfUV=uv;
     uv=halfDepthUV(uv);float d=normalizedDepth(uv);
     LightingOutput o;o.correction=float4(0,0,0,SourcePolicy.y);o.baseline=float4(max(AmbientLight.rgb,.15),1);o.daylight=0;
-    if(d>=.99999||waterDistance(uv,d)>0)return o;
+    if(d>=.99999||waterDistance(uv,d)>0){
+        if(!gi)o.baseline.a=saturate(2-WaterInfo.x);
+        return o;
+    }
     float4 smoothNormal=tex2Dlod(NormalBuffer,float4(halfUV,0,0));
     float3 p=worldPosition(uv,d);float3 n=smoothNormal.xyz;
     float4 prelitGI=0;float3 indirect=0;

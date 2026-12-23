@@ -2,6 +2,7 @@
 #include "point_light_shadow.h"
 #include <d3d9.h>
 #include <array>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,7 +16,32 @@ struct ContentMemo {
     uint64_t generation=0,source=0;
     float position[3]={},range=0;
     bool valid=false;
-    NorthlightLocalShadowSignature::Digest faces[6];
+    NorthlightLocalShadowSignature::Digest faces[6],terrain[6];
+};
+
+// Exact ordered membership of immutable live terrain. Weak references prevent
+// address reuse from matching an expired capture without retaining its payload.
+struct LiveFace {
+    static constexpr unsigned Limit=8;
+    std::weak_ptr<const void> owners[Limit];
+    unsigned count=Limit+1;
+    template<class List,class Owner>
+    bool matches(const List& list,Owner owner)const{
+        if(count>Limit||list.size()!=count)return false;
+        for(unsigned i=0;i<count;++i){
+            const auto prior=owners[i].lock();
+            if(!prior||prior.get()!=owner(list[i]).get())return false;
+        }
+        return true;
+    }
+    template<class List,class Owner>
+    void remember(const List& list,Owner owner){
+        const unsigned used=count<=Limit?count:0;
+        count=list.size()>Limit?Limit+1:unsigned(list.size());
+        const unsigned next=count<=Limit?count:0;
+        for(unsigned i=0;i<next;++i)owners[i]=owner(list[i]);
+        for(unsigned i=next;i<used;++i)owners[i].reset();
+    }
 };
 
 struct TerrainMemo {
@@ -43,6 +69,9 @@ struct CubeSlot {
     FaceCycle faceCycle;unsigned faceWeights[6]={};
     RefreshSchedule schedule;
     uint64_t completeTerrainRevision=0;
+    LiveFace liveFaces[6];
+    NorthlightLocalShadowSignature::Digest committedTerrain[6]{};
+    bool fullTerrainProof=false,committedTerrainKnown=false;
     bool budgetHeld=false;
     NorthlightLocalLights::Light selected{};std::string map;DWORD retryAt=0;
 

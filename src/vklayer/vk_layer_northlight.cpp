@@ -4105,6 +4105,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.masks&&state.serial%3600==1)
         logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u name=%u noVariant=%u variants=%u skipped=%u",
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
+    WorldLightingFrame lighting;
     FogReceivers receivers{*water,f->depth};
     if(liquidSurface){
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
@@ -4113,7 +4114,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaReceiver());
             if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
             else{
-                if(s.tideglassSurface&&waterDraws&&!drawTideglassSurface(dev,cb,*f,pass,state,s,*visible,*effect,surfaceViewport,waterRain,receivers.surface))
+                if(s.tideglassSurface&&waterDraws&&!drawTideglassSurface(dev,cb,*f,pass,state,s,*visible,*effect,surfaceViewport,waterRain,receivers.surface,worldLighting?&lighting:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.wantsMagmaReceiver()){
                     unsigned magmaDraws=0;
@@ -4172,7 +4173,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     };
     if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,sunShadows,sunWork);
     else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,skyFrame,climate,underwaterScale,*water,*effect,sunShadows))sunApplied();
-    WorldLightingFrame lighting;
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
     if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
                                                                    probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),

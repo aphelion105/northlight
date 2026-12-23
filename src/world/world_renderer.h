@@ -318,6 +318,7 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     }
 public:
     void beginUpdateProfileFrame(unsigned rendererFrame,uint64_t device){
+        admissionFrame=rendererFrame;
         if(updateProfile)updateFrame=updateProfile->begin(rendererFrame,device,NorthlightQuality::renderProfile(quality));
     }
     void reportUpdateProfile(unsigned rendererFrame){if(updateProfile)updateProfile->report(rendererFrame);}
@@ -409,6 +410,18 @@ private:
     std::string loggedCacheMessage; // last logged "WORLD cache" message: uncached maps republish the same error per GI request, log it once
     std::weak_ptr<NorthlightGI::BVH> uploaded; // GPU commit must not retain the CPU scene.
     std::weak_ptr<const NorthlightWorldMesh::WorldMeshUploadPlan> uploadedMeshPlan;
+#if defined(_WIN32) && !defined(_WIN64)
+    // The CPU plan can expire while its GPU mesh still covers the frame.
+    // Keep only its two projection inputs, tied to the committed mesh lifetime.
+    float committedGround=std::numeric_limits<float>::quiet_NaN(),committedReach=0;
+#endif
+    void bindMeshPlan(const std::shared_ptr<const NorthlightWorldMesh::WorldMeshUploadPlan>& plan){
+        uploadedMeshPlan=plan;
+#if defined(_WIN32) && !defined(_WIN64)
+        committedGround=plan?plan->shadowGround:std::numeric_limits<float>::quiet_NaN();
+        committedReach=plan?plan->shadowTerrainReach:0;
+#endif
+    }
     std::vector<float> uploadedAlphaCutoffs;
     uint64_t uploadedSerial=0;
     std::string uploadedProbeMap;
@@ -646,7 +659,7 @@ private:
         // Use the same VA admission as other post targets; a CPU-cache pressure
         // episode must not discard the current volume and select a slower grid.
         if(memoryPressure){const auto budget=NorthlightGeometryMemory::defaultTargetBudget();
-            if(!NorthlightGeometryMemory::admits(geometryAdmission(budget),budget))return false;}
+            if(!optionalGeometryFits(budget,"fog-volume"))return false;}
         return fogVolume.resources(d,w,h);
     }
     // 0.3.200 (gpu budget): the level the proxy's controller chose (0 = full, always with GpuBudgetMs=0).
@@ -663,7 +676,7 @@ private:
             constexpr unsigned n=NorthlightFogClouds::N;
             const auto budget=NorthlightGeometryMemory::dynamicBudget(uint64_t(n)*n*n*4);
             bool exact=true;
-            const auto memory=geometryAdmission(budget,&exact);
+            const auto memory=probeGeometry(budget,&exact,AdmissionSite::Optional,"cloud-noise");
             if(NorthlightGeometryMemory::admits(memory,budget))return true;
             if(report)logGeometryMemory("cloud-noise-deferred",memory,0,exact,&budget);
             return false;
@@ -761,7 +774,7 @@ private:
         if(memoryPressureUntil&&now<memoryPressureUntil)return false;
         const auto budget=NorthlightGeometryMemory::replayBudget(NorthlightGeometryMemory::dynamicBudget(capacityBytes),pressureReplay&&pressureReplayAllocation());
         bool exact=true;
-        auto memory=cachedSample?*cachedSample:geometryAdmission(budget,&exact);
+        auto memory=cachedSample?*cachedSample:probeGeometry(budget,&exact,pressureReplay?AdmissionSite::Required:AdmissionSite::Growth,stage);
         if(NorthlightGeometryMemory::admits(memory,budget))return true;
         memoryPressureUntil=now+1000;NorthlightMemMap::deferredRequest.store(true,std::memory_order_relaxed); /* task 42: MEMMAP memory-deferred request */
         if(!memoryPressureLogAt||now-memoryPressureLogAt>=60000){memoryPressureLogAt=now;logGeometryMemory(stage,memory,0,exact&&!cachedSample,&budget);}
@@ -1265,8 +1278,40 @@ private:
         WIN32_FIND_DATAW data;const HANDLE h=FindFirstFileW(NorthlightFiles::pathFromUtf8(root+"world-cache/"+map+"/*.fg3").c_str(),&data);
         if(h==INVALID_HANDLE_VALUE){const DWORD error=GetLastError();return error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND;}
         FindClose(h);return true;}
+    unsigned admissionFrame=0;
+    struct CubeScanContext {
+        unsigned frame=0;int slot=-1;uint64_t source=0;
+    } cubeScanContext;
+    enum class AdmissionSite : unsigned { Required,StaticCaster,Growth,Optional,Count };
+    struct AdmissionCost {uint64_t walks=0,queries=0;double ms=0,peak=0;};
+    AdmissionCost admissionCosts[unsigned(AdmissionSite::Count)]{};
+    NorthlightMemoryAdmission::Retry staticMemoryRetry;
+    NorthlightGeometryMemory::Sample probeGeometry(NorthlightGeometryMemory::Budget budget,bool* exact,AdmissionSite site,const char* operation="geometry"){
+        const bool measure=sizeof(void*)==4&&NorthlightDiagnostics::enabled();
+        const auto before=admissionProbe.stats();
+        const auto start=measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
+        // Only retryable x86 resources can use short-total rejection and a delayed rescan.
+        const auto tick=sizeof(void*)==4&&site!=AdmissionSite::Required?GetTickCount64():0;
+        const auto result=NorthlightMemoryAdmission::processSample(admissionProbe,budget,exact,tick);
+        if(measure&&admissionProbe.stats().fullScans!=before.fullScans){
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            auto& cost=admissionCosts[unsigned(site)];++cost.walks;
+            cost.queries+=admissionProbe.stats().regionQueries-before.regionQueries;
+            cost.ms+=ms;cost.peak=std::max(cost.peak,ms);
+            static constexpr const char* names[]={"required","static","growth","optional"};
+            logf("WORLD memory scan rendererFrame=%u site=%s operation=%s slot=%d source=%016llx queries=%llu ms=%.3f admitted=%u endNs=%llu",
+                cubeScanContext.slot>=0?cubeScanContext.frame:admissionFrame,names[unsigned(site)],operation,
+                cubeScanContext.slot,(unsigned long long)cubeScanContext.source,
+                (unsigned long long)(admissionProbe.stats().regionQueries-before.regionQueries),ms,
+                unsigned(NorthlightGeometryMemory::admits(result,budget)),(unsigned long long)NorthlightStream::nowNs());
+        }
+        return result;
+    }
     NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget budget,bool* exact=nullptr){
-        return geometryAdmissionFor(admissionProbe,budget,exact);
+        return probeGeometry(budget,exact,AdmissionSite::Required);
+    }
+    bool optionalGeometryFits(NorthlightGeometryMemory::Budget budget,const char* operation){
+        return NorthlightGeometryMemory::admits(probeGeometry(budget,nullptr,AdmissionSite::Optional,operation),budget);
     }
     // largestFreeMiB is ">=N" unless exact (a witnessed lower bound is not a measurement); refused= names the
     // limit of `budget` that failed (available/largest/...) or none, need= its requirement.
@@ -1292,18 +1337,30 @@ private:
         NorthlightGeometryMemory::Budget budget;
         budget.available=NorthlightGeometryMemory::ProcessReserve+64*NorthlightGeometryMemory::MiB+managedBytes+staticReservedBytes;
         budget.largest=managedBytes+NorthlightGeometryMemory::ChunkMargin;budget.valid=true;
-        if(first)staticMemorySample=geometryAdmission(budget,&staticMemoryExact);
+        if(first)staticMemorySample=probeGeometry(budget,&staticMemoryExact,AdmissionSite::StaticCaster);
         else if(!staticMemoryExact&&staticMemorySample.valid&&staticMemorySample.available>=budget.available&&staticMemorySample.largest<budget.largest){
-            auto current=geometryAdmission(budget,&staticMemoryExact);
+            auto current=probeGeometry(budget,&staticMemoryExact,AdmissionSite::StaticCaster);
             current.available=std::min(current.available,staticMemorySample.available);
             staticMemorySample=current;
         }
-        if(!NorthlightGeometryMemory::admits(staticMemorySample,budget))return false;
+        if(!NorthlightGeometryMemory::admits(staticMemorySample,budget)){
+            // Per-frame debits expire at the next transaction. Do not penalize a
+            // model which would fit on its own after earlier reservations expire.
+            if(sizeof(void*)==4){
+                if(staticReservedBytes)staticMemoryRetry={};
+                else staticMemoryRetry.denied(GetTickCount64(),budget,staticMemorySample,coldLargestFree);
+            }
+            return false;
+        }
         staticReservedBytes+=managedBytes;return true;
     }
     NorthlightFlightShadow::Coverage farShadowCoverage;
     NorthlightFlightShadow::Coverage flightCoverage(V pivot,const std::string& map)const{
         const auto plan=uploadedMap==map?uploadedMeshPlan.lock():nullptr;
+#if defined(_WIN32) && !defined(_WIN64)
+        if(!plan && uploadedMap==map && std::isfinite(committedGround))
+            return NorthlightFlightShadow::coverage(pivot,committedGround,committedReach,farShadowCoverage.radius);
+#endif
         return NorthlightFlightShadow::coverage(pivot,plan?plan->shadowGround:std::numeric_limits<float>::quiet_NaN(),
             plan?plan->shadowTerrainReach:0,farShadowCoverage.radius);
     }
@@ -1318,7 +1375,7 @@ private:
         if(!staticMemoryTick||DWORD(now-staticMemoryTick)>=1000){
             staticMemoryTick=now;
             const auto budget=NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB);
-            staticAllowLoads=NorthlightGeometryMemory::admits(geometryAdmission(budget),budget);
+            staticAllowLoads=optionalGeometryFits(budget,"static-loads");
         }
         const bool lit[2]={NorthlightGI::dot(sourceColors[0],sourceColors[0])>1e-10f,
                            NorthlightGI::dot(sourceColors[1],sourceColors[1])>1e-10f};
@@ -1397,7 +1454,7 @@ private:
     bool buildingScreenResources=false,screenResourceOom=false,screenResourceRetry=false,screenResourceReported=false;DWORD screenResourceRetryAt=0,screenResourceReportAt=0;
     bool check(HRESULT h,const char* s){if(SUCCEEDED(h))return true;if(buildingScreenResources&&(h==E_OUTOFMEMORY||h==D3DERR_OUTOFVIDEOMEMORY)){screenResourceOom=true;return false;}if(!failed)logf("WORLD DISABLED: %s HRESULT=%08lx",s,(unsigned long)h);failed=true;return false;}
     void clearMaterials(){for(auto& m:materials)drop(m);materials.clear();uploadedTextureBytes=0;uploadedMaterialPixels.reset();materialReuseBytes=0;}
-    void clearMesh(bool keepMaterials=false){committedBuildId=0;staticCasters.settle();dropStaticDirtyJobs();vertices=nullptr;indices=nullptr;if(!keepMaterials)clearMaterials();directionalCacheMesh.invalidate();batches.clear();pointSubBatches.clear();pointSubRanges.clear();pointTree.reset();pointMeshBounds.release();pointStaticList.clear();terrainBatchList.clear();shadowTerrainList.clear();terrainBatchListGeneration=UINT64_MAX;uploadedAlphaCutoffs.clear();uploadedLocalShadowRecords.reset();uploaded.reset();uploadedMeshPlan.reset();}
+    void clearMesh(bool keepMaterials=false){committedBuildId=0;staticCasters.settle();dropStaticDirtyJobs();vertices=nullptr;indices=nullptr;if(!keepMaterials)clearMaterials();directionalCacheMesh.invalidate();batches.clear();pointSubBatches.clear();pointSubRanges.clear();pointTree.reset();pointMeshBounds.release();pointStaticList.clear();terrainBatchList.clear();shadowTerrainList.clear();terrainBatchListGeneration=UINT64_MAX;uploadedAlphaCutoffs.clear();uploadedLocalShadowRecords.reset();uploaded.reset();bindMeshPlan({});}
     void prepareActorShaders(const D3DCAPS9& caps){
         if(!actorMaps.createShaders(d,caps,quality.actorShadows&&quality.actorShadowDetail,regionalFogGpu.actorVariants()))
             logf("WORLD actor shadow map disabled: shader creation failed");
@@ -1412,6 +1469,7 @@ private:
         size_t bytes=sizeof(Snapshot)+s.atlas.capacity()*sizeof(NorthlightGI::ProbeAtlasEntry)+s.atlasDelta.bytes();
         for(const auto& e:s.atlas)if(e.probe.localVisibility&&e.probe.localVisibility.use_count()==1)bytes+=sizeof(NorthlightGI::ProbeLocalVisibility);
         if(s.coarseAtlas&&s.coarseAtlas.use_count()==1){bytes+=s.coarseAtlas->capacity()*sizeof(NorthlightGI::ProbeAtlasEntry);for(const auto& e:*s.coarseAtlas)if(e.probe.localVisibility&&e.probe.localVisibility.use_count()==1)bytes+=sizeof(NorthlightGI::ProbeLocalVisibility);}
+        if(s.detailAtlas&&s.detailAtlas.use_count()==1)bytes+=NorthlightGI::DetailProbeVolume::Bytes;
         if(s.bvh&&s.bvh.use_count()==1)bytes+=s.bvh->retainedBytes();
         if(s.meshPlan&&s.meshPlan.use_count()==1)bytes+=size_t(s.meshPlan->cpuBytes());
         return bytes;
@@ -1533,7 +1591,7 @@ private:
     HRESULT drawFogVolume(unsigned w,unsigned h,IDirect3DPixelShader9* baseline,bool floorEligible,bool actor,bool tiled,bool fading,IDirect3DTexture9* scene,const float* bounds){
         const NorthlightWorldMoonFloorFog::Input input{baseline,scene,bounds,regionalFog.field(),regionalFog.map(),floorEligible,actor,tiled,fading};
         return moonFloorFog.draw(d,input,w,h,[&](const auto& budget){
-            return NorthlightGeometryMemory::admits(geometryAdmission(budget),budget);
+            return optionalGeometryFits(budget,"moon-floor-fog");
         });
     }
     bool uploadRegionalFog(const std::shared_ptr<const NorthlightRegionalFog::Field>& field,const std::string& map){
@@ -1594,7 +1652,11 @@ private:
            terrainBoundsCache.reuseDepthOwners(frameTerrain,uploadedTerrain))
             std::sort(frameTerrain.begin(),frameTerrain.end());
         pointLiveBatches.clear();UINT pointStart=0;
-        for(const auto& snapshot:frameTerrain){pointRecordTerrain(pointStart,UINT(snapshot->indices.size()/3),snapshot->bounds);pointStart+=UINT(snapshot->indices.size());}
+        for(size_t i=0;i<frameTerrain.size();++i){
+            const auto& snapshot=frameTerrain[i];
+            pointRecordTerrain(pointStart,UINT(snapshot->indices.size()/3),snapshot->bounds,i);
+            pointStart+=UINT(snapshot->indices.size());
+        }
         const bool timedParts=profileSampled();auto partStart=timedParts?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
         auto part=[&](int k){if(!timedParts)return;const auto now=std::chrono::steady_clock::now();terrainPartMs[k]=std::chrono::duration<double,std::milli>(now-partStart).count();partStart=now;};
         const bool reuse=liveTerrainGeneration==meshGeneration&&frameTerrain==uploadedTerrain && (frameTerrain.empty()||(liveTerrainGPU.vertices()&&liveTerrainIndices.buffer()));
@@ -1613,7 +1675,9 @@ private:
             [&](size_t bytes){
                 if(bytes>8*NorthlightGeometryMemory::MiB){
                     if(memoryPressureUntil&&GetTickCount()<memoryPressureUntil)return false;
-                    arenaMemory=geometryAdmission(NorthlightGeometryMemory::dynamicBudget(bytes));arenaSampled=true;
+                    arenaMemory=probeGeometry(NorthlightGeometryMemory::dynamicBudget(bytes),nullptr,AdmissionSite::Growth);
+                    // A deferred optional probe cannot veto the smaller active allocation.
+                    arenaSampled=arenaMemory.valid;
                     // Refusing optional retention capacity must not suppress
                     // the original 8 MiB active-set allocation for one second.
                     return NorthlightGeometryMemory::admits(arenaMemory,NorthlightGeometryMemory::dynamicBudget(bytes));
@@ -1764,7 +1828,14 @@ public:
         // straight to the bounded compact decoder, without another full decode.
         staticStream=std::make_unique<StaticShadow::Streamer>(root+"world-cache",StaticShadow::Limits{},
             [sources=sharedSceneSources](const std::string& path,std::string& error,const NorthlightGI::AllocationAdmission&){return sources->find(path,error);});
-        staticCasters.setAdmission([this](size_t bytes){return admitStaticAllocation(bytes);});
+        auto admitCaster=[this](size_t bytes){return admitStaticAllocation(bytes);};
+        if(sizeof(void*)==4)staticCasters.setAdmission(admitCaster,[this]{
+            return staticMemoryRetry.ready(GetTickCount64(),coldLargestFree,[]{
+                MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+                return GlobalMemoryStatusEx(&m)?NorthlightGeometryMemory::corrected(m.ullAvailVirtual):uint64_t(0);
+            });
+        });
+        else staticCasters.setAdmission(admitCaster);
         worker=std::thread([this]{work();});}
     ~WorldRenderer(){prepareWorker.join(); /* 0.3.179: first: an abandoned worker may still be inside a record */
         stopWorker();if(updateProfile)updateProfile->reset("shutdown");std::atomic_store(&gpuScene->workerPreparation,std::shared_ptr<void>{});releaseGPU();for(auto& p:captureShaders)drop(p.second.replacement);}
@@ -2293,7 +2364,7 @@ public:
     // writes. Decide before arming any producer, including the weather pass.
     bool captureLimitedDiagnostic(unsigned rendererFrame,UINT w,UINT h,bool current){
         using namespace NorthlightReadbackBudget;
-        const auto result=NorthlightReadbackBudget::check(imageBytes(w,h,4),[&](auto budget,bool* exact){return geometryAdmission(budget,exact);});
+        const auto result=NorthlightReadbackBudget::check(worldStagingBytes(w,h),[&](auto budget,bool* exact){return geometryAdmission(budget,exact);});
         if(result.allowed)return false;
         const auto& sample=result.memory;
         Summary summary{rendererFrame,w,h};
@@ -3473,6 +3544,7 @@ public:
         const bool fixedGi=NorthlightFrameParityClock::fixedGiPublication();
         {const V forward=V(context.inverseView[8],context.inverseView[9],context.inverseView[10])*projection[2];const float length=std::sqrt(NorthlightGI::dot(forward,forward));
          const V pivot=length>1e-6f?r.camera+forward*(pivotDistance/length):r.camera;
+         r.dynamicCenter=pivot;
          geometryMotion.update(r.map,r.camera,pivot,fixedGi?visualTime():GetTickCount());
          const float buildSeconds=fixedGi?1.f:float(geometryBuildEstimateMs.load(std::memory_order_relaxed))*.001f;
          r.geometryCenter=NorthlightWorldStreaming::anchoredCenter(r.camera,pivot,geometryMotion.velocity(),buildSeconds);
@@ -3516,7 +3588,7 @@ public:
                     updateProfile->event({"GI","activated",active->requestId,active->serial,active->buildId,active->lightingGeneration,
                         0,active->requestActorSerial,0,GetTickCount()-active->requestedAt,unsigned(active->partial)},updateFrame);
                 }
-                if(newGI&&NorthlightDiagnostics::enabled())logf("GI activated tick=%lu id=%llu ageMs=%lu queueMs=%lu geometryMs=%lu actorMs=%lu solveMs=%lu reused=%u solved=%u cancelled=%u origin=(%.1f %.1f %.1f) dynamicReused=%u dynamicSolved=%u staticOnly=%u partial=%u processed=%u generation=%llu retargeted=%u actorTextureDecode=worker actorTextures=%u actorTextureBytes=%zu pathRecorded=%llu pathReplayedRays=%llu pathRetracedRays=%llu pathRecordKB=%zu actorWorkMs=%.3f solveWorkMs=%.3f actorDecodeMs=%.3f actorPoseMs=%.3f actorHashMs=%.3f actorBvhMs=%.3f",(unsigned long)GetTickCount(),(unsigned long long)active->requestId,(unsigned long)(GetTickCount()-active->requestedAt),(unsigned long)active->queueMs,(unsigned long)active->geometryMs,(unsigned long)active->actorMs,(unsigned long)active->solveMs,active->reusedProbes,active->solvedProbes,active->superseded,active->origin.x,active->origin.y,active->origin.z,active->dynamicReused,active->dynamicSolved,unsigned(active->staticOnly),unsigned(active->partial),active->processedProbes,(unsigned long long)active->lightingGeneration,active->retargeted,active->actorTexturesDecoded,active->actorTextureEncodedBytes,(unsigned long long)active->movingStats.recorded,(unsigned long long)active->movingStats.replayed,(unsigned long long)active->movingStats.retraced,active->pathRecordBytes/1024,active->actorWorkMs,active->solveWorkMs,active->actorDecodeMs,active->actorPoseMs,active->actorHashMs,active->actorBvhMs);
+                if(newGI&&NorthlightDiagnostics::enabled())logf("GI activated tick=%lu id=%llu ageMs=%lu queueMs=%lu geometryMs=%lu actorMs=%lu solveMs=%lu reused=%u solved=%u cancelled=%u origin=(%.1f %.1f %.1f) dynamicReused=%u dynamicSolved=%u staticOnly=%u partial=%u processed=%u generation=%llu retargeted=%u actorTextureDecode=worker actorTextures=%u actorTextureBytes=%zu pathRecorded=%llu pathReplayedRays=%llu pathRetracedRays=%llu pathRecordKB=%zu actorWorkMs=%.3f solveWorkMs=%.3f actorDecodeMs=%.3f actorPoseMs=%.3f actorHashMs=%.3f actorBvhMs=%.3f dynamicAgeMs=%ld",(unsigned long)GetTickCount(),(unsigned long long)active->requestId,(unsigned long)(GetTickCount()-active->requestedAt),(unsigned long)active->queueMs,(unsigned long)active->geometryMs,(unsigned long)active->actorMs,(unsigned long)active->solveMs,active->reusedProbes,active->solvedProbes,active->superseded,active->origin.x,active->origin.y,active->origin.z,active->dynamicReused,active->dynamicSolved,unsigned(active->staticOnly),unsigned(active->partial),active->processedProbes,(unsigned long long)active->lightingGeneration,active->retargeted,active->actorTexturesDecoded,active->actorTextureEncodedBytes,(unsigned long long)active->movingStats.recorded,(unsigned long long)active->movingStats.replayed,(unsigned long long)active->movingStats.retraced,active->pathRecordBytes/1024,active->actorWorkMs,active->solveWorkMs,active->actorDecodeMs,active->actorPoseMs,active->actorHashMs,active->actorBvhMs,active->dynamicSolveKnown?long(uint32_t(GetTickCount()-active->dynamicSolveTick)):-1L);
             }
             r.reason=(settingsRequestDirty?256u:0u)|(lastRequest.map!=r.map?1u:0u)|(menu&&lastRequest.actorSerial!=r.actorSerial?64u:0u)|(different(quantize(lastRequest.probeCenter,float(quality.giProbeMoveStep)),quantize(r.probeCenter,float(quality.giProbeMoveStep)),.1f)?2u:0u)|
                 (different(lastRequest.light.sunDirection,r.light.sunDirection,.02f)?4u:0u)|(different(lastRequest.light.sunIrradiance,r.light.sunIrradiance,.03f)?8u:0u)|((!NorthlightGI::sameAngularSky(lastRequest.light,r.light)||different(lastRequest.light.skyRadiance,r.light.skyRadiance,.01f))?16u:0u)|
@@ -4644,7 +4716,7 @@ public:
     // foldScene/foldAO (0.3.174 FOLD): the proxy's pre-AO scene copy replaces the world colour
     // copy, and its AOContactBloom target (bloom rgb, AO alpha) is applied by TemporalLight's
     // removal smoothing and WorldComposite. Null: the proxy composited already (neutral s10).
-    bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr){
+    bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr,IDirect3DTexture9* waterDiffuse=nullptr){
         if(updateFrame)++updateFrame->n[Updates::WorldCalls];
         if(debug==NorthlightEffectSwitches::NormalsView||debug==NorthlightEffectSwitches::SsaoView){
             lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;gpuDiagnosticFrame=false;
@@ -4951,9 +5023,12 @@ public:
         if(geometryReady&&replayShadows&&profileSampled())
             logf("SHADOW_GPU_DEMAND frame=%u directional=%u local=%u packets=%zu",rendererFrame,
                 unsigned(directionalReplayBounds),unsigned(localReplayUpload),replays.size());
-        if(geometryReady&&effects.shadows&&debug==0&&quality.pointShadows)renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime);else pointReady=false;
+        if(profile&&geometryReady&&effects.shadows&&debug==0&&quality.pointShadows)profile->beginDetail("PointShadow");
+        if(geometryReady&&effects.shadows&&debug==0&&quality.pointShadows)renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime,profile);else pointReady=false;
+        if(profile)profile->detailStep("FinishCubes");
         if(lightingCapture)lightingCapture->pointSources(pointTargets.slots(),GetTickCount(),pointReady);
         if(geometryReady&&effects.shadows&&debug==0)renderFlashShadows(atmosphere.lights,replaysComplete,actorShadows);else flashShadows.invalidate();
+        if(profile)profile->endDetail("FlashAndFinish");
         if(profile)profile->mark("PointShadow");
         bucket(NorthlightEffectsBuckets::Point);
         double lightingSetupMs[4]={},spellFitMs=0,spellJoinMs=0;bool spellWorker=false;
@@ -5026,7 +5101,8 @@ public:
         const auto& uploadedFog=frameConstants.uploadedFog;
         lightingMark(2);
         IDirect3DTexture9* textures[]={foldScene?foldScene:composite.scratchTexture(),depth,directionalMaps.current(0).texture,directionalMaps.current(1).texture,probeAtlas.channel(0),probeAtlas.channel(1),probeAtlas.channel(2),probeAtlas.channel(3),nullptr,nullptr,probeAtlas.channel(4),waterMask,nullptr,regionalFog.texture()};
-        publishFrameShaderBank(frameConstants,waterMask!=nullptr,textures);
+        if(!waterMask)waterDiffuse=nullptr;
+        publishFrameShaderBank(frameConstants,waterMask?(waterDiffuse?2.f:1.f):0.f,textures);
         bindMoonCloudConstants();
         const auto& shadowTuning=frameConstants.shadowTuning;
         if(lightingCapture)lightingCapture->inputs(0,1u<<1,1u<<1); // Actual full-resolution sampled depth, before any post-process reuses its slot.
@@ -5084,14 +5160,14 @@ public:
         bucket(NorthlightEffectsBuckets::LightingSetup);
         // Smoothed normals for the lighting, GI and local light passes (s14).
         const bool lightingNeeded=requirements.lighting;
-        const bool wantsPrelit=(layers.prelit||layers.authored)&&lightingNeeded&&
+        const bool wantsPrelit=(layers.prelit||layers.authored||(waterDiffuse&&requirements.probes&&quality.giPrelitMix))&&lightingNeeded&&
             ((requirements.probes&&quality.giPrelitMix)||(geometryReady&&applyDirectionalShadows&&(sourceActive[0]||sourceActive[1])));
         const NorthlightWorldScreenLighting::FrameInput lightingFrame{
             w,h,wantsPrelit,materialOcclusion!=nullptr,materialOcclusionDistance,hdrMode&&hdrSkyBase,atmosphere.imported.valid
         };
         const bool prelitDaylightCurrent=screenLighting.prepareFrame(d,lightingFrame,[&]{
             const auto budget=NorthlightGeometryMemory::defaultTargetBudget();
-            return NorthlightGeometryMemory::admits(geometryAdmission(budget),budget);
+            return optionalGeometryFits(budget,"screen-lighting");
         });
         // Without shadow visibility changes, removal smoothing is a copy.
         // TemporalLight can consume raw light and produce distance itself.
@@ -5109,7 +5185,7 @@ public:
                                          [&](int source){setSource(source,false);},visibility))return false;
         const CelestialLightingInput celestialInputs{
             w,h,rendererFrame,firstSource,sourceActive,geometryReady,applyDirectionalShadows,requirements.probes,c[20][3],
-            prelitDaylightCurrent,fullMaterial,moonTerrainSpecular,sunSurfaceSpecular,textures[8],textures[13],geometrySkip,frameMap,probeLamps
+            prelitDaylightCurrent,fullMaterial,moonTerrainSpecular,sunSurfaceSpecular,textures[8],textures[13],geometrySkip,frameMap,probeLamps,waterDiffuse!=nullptr
         };
         if(moonClouds.layer[0]>0)bindMoonCloudAtlas(0);
         if(!renderCelestialLighting(celestialInputs,visibility,profile,lightingCapture?&*lightingCapture:nullptr,setSource,lightHistoryAudit))return false;
@@ -5200,7 +5276,7 @@ public:
             localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,
             {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps,frameConstants.ridge,
             requirements.distance&&!hdrMode&&!diagnosticCapture?history.produced().distance.texture:nullptr,
-            reuseCompositeDistance,waterMask==nullptr
+            reuseCompositeDistance,waterMask==nullptr,quality.giRoomLightRetention,waterDiffuse
         };
         const auto composition=composite.draw(d,compositeInputs,
              [&](HRESULT hr,const char* name){return check(hr,name);},[&]{

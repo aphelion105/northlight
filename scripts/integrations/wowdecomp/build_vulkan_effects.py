@@ -545,7 +545,9 @@ void main()
                                                        column_mask="water", clip_material=False)
     sources["TideglassUnderwaterScenery"] = tideglass_glsl("ps_underwater_scenery", "TideglassUnderwaterScenery",
                                                           column_mask="water", clip_material=False, mask_slot=10)
-    sources["TideglassWater"] = tideglass_glsl("ps_water", "TideglassWater", column_mask="water", ripple_plane=True)
+    # This host lights the opaque scene before refraction. COLOR1 is only
+    # needed by hosts that composite lighting after the water draw.
+    sources["TideglassWater"] = tideglass_glsl("ps_water", "TideglassWater", output=0, column_mask="water", ripple_plane=True)
     sources["TideglassSlime"] = tideglass_glsl("ps_slime_deferred", "TideglassSlime", output=0, column_mask="water",
                                               ripple_plane=True, late_scene_depth=True)
     sources["TideglassRipple"] = tideglass_glsl("ps_ripple", "TideglassRipple", output=0)
@@ -594,7 +596,7 @@ void main()""", 1)
         for name, export in (("TideglassWaterFine", "ps_water_fine"),
                              ("TideglassWaterMoments", "ps_water_moments"),
                              ("TideglassWaterMomentsFine", "ps_water_moments_fine")):
-            sources[name] = tideglass_glsl(export, name, column_mask="water", ripple_plane=True)
+            sources[name] = tideglass_glsl(export, name, output=0, column_mask="water", ripple_plane=True)
         sources["TideglassSlimeFine"] = tideglass_glsl("ps_slime_deferred_fine", "TideglassSlimeFine",
                                                         output=0, column_mask="water", ripple_plane=True, late_scene_depth=True)
         sources["TideglassSlimeReflectionView"] = tideglass_glsl(

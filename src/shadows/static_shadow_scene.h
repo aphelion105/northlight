@@ -1,5 +1,7 @@
 #pragma once
 #include "world_gi.h"
+#include "static_shadow_alpha.h"
+#include "transient_storage.h"
 #include "point_shadow_ownership.h"
 #include "shadow_cascades.h"
 #include <cstdint>
@@ -18,11 +20,11 @@ struct Batch { uint32_t firstIndex=0,indexCount=0,material=0; Vec3 low,high; };
 struct Model {
     std::string key;
     uint64_t contentRevision=0;
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
+    NorthlightTransient::Vector<Vertex> vertices;
+    NorthlightTransient::Vector<uint32_t> indices;
     // Indices and compact alpha masks are prepared by the file worker.
     std::vector<uint16_t> uploadIndices16;
-    std::vector<std::shared_ptr<const std::vector<uint8_t>>> uploadAlpha;
+    std::vector<std::shared_ptr<const AlphaMask>> uploadAlpha;
     std::shared_ptr<const Model> drawModel;
     bool uploadPrepared=false;
     std::vector<Batch> batches;
@@ -34,7 +36,9 @@ struct Model {
     uint32_t indexAt(size_t i)const{return uploadPrepared&&index16?uploadIndices16[i]:indices[i];}
     uint8_t alphaAt(size_t material,size_t pixel)const{
         if(uploadPrepared&&material<uploadAlpha.size()&&uploadAlpha[material]){
-            const auto& alpha=*uploadAlpha[material];return pixel<alpha.size()?alpha[pixel]:255;
+            const auto& alpha=*uploadAlpha[material];AlphaRead read(&alpha);
+            if(!read.data)throw std::bad_alloc();
+            return pixel<alpha.size()?read.data[pixel]:255;
         }
         const auto& rgba=materials[material].texels();
         return pixel<rgba.size()/4?rgba[pixel*4+3]:255;

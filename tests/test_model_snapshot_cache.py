@@ -61,6 +61,27 @@ int main(){
  for(unsigned i=0;i<2000;++i){frame.clearFrame();Draw variant=big;variant.primitives=n/3-(i%1000);
   std::shared_ptr<const Mesh> m;assert(frame.read(&d,&d.decl,variant,mesh,&why,false,&m));assert(m);peak=std::max(peak,frame.snapshotCacheBytes());assert(frame.snapshotCacheBytes()<=Frame::SnapshotCacheLimit);}
  assert(peak>Frame::SnapshotCacheLimit/2&&frame.snapshotCacheEntries()<2000);
+ // A scan larger than both pressure caches still produces exact draws.
+ {
+  Frame limited;limited.setIdentityProvider(&identity);limited.setSharedSourceCeiling(512u<<10);limited.setIndexCacheLimit(128u<<10);
+  unsigned transient=0,hits=0;
+  for(unsigned pass=0;pass<4;++pass){
+   limited.clearFrame();
+   for(unsigned i=0;i<128;++i){
+    Draw item{D3DPT_TRIANGLELIST,0,0,vertices,i*53,180+i,true};
+    Mesh plain,actual;std::shared_ptr<const Mesh> retained;
+    assert(limited.read(&d,&d.decl,item,actual,&why,false,&retained));
+    assert(frame.read(&d,&d.decl,item,plain,&why));
+    assert(digest(retained?*retained:actual)==digest(plain));
+    transient+=!retained;
+   }
+   hits+=limited.snapshotCacheHits();
+   assert(limited.maintenance().snapshotEvictedBytes<(128u<<10));
+   assert(limited.maintenance().indexEvictedBytes<(48u<<10));
+   assert(limited.snapshotCacheBytes()<=(512u<<10)&&limited.indexCacheBytes()<=(128u<<10));
+  }
+  assert(transient&&hits);
+ }
  // Timing: 900 static draws per frame, cached vs uncached, identical digests.
  frame.clearSnapshotCache();Draw bench{D3DPT_TRIANGLELIST,0,0,4096,0,256,true};std::vector<std::shared_ptr<const Mesh>> shares(900);std::vector<Mesh> plains(900);
  auto time=[&](bool cached){auto begin=std::chrono::steady_clock::now();

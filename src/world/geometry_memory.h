@@ -16,6 +16,49 @@ constexpr uint64_t MiB=1024ull*1024ull;
 // 256 MiB working allowance; interior/upload checks still re-sample current VA
 // and enforce request-sized headroom plus the unchanged contiguous margins.
 constexpr uint64_t ProcessReserve=256*MiB;
+
+// x86: both workers use one host-owned admission ledger. Above 512 MiB
+// independent builds may overlap. Under pressure keep only one transient
+// workspace live. Published scenes stay usable without holding a claim.
+class RegionBudget {
+    std::atomic<unsigned> owners{0};
+public:
+    enum Owner : unsigned { Geometry=1,Reflection=2 };
+    static constexpr uint64_t WaterEntry=320*MiB;
+    bool acquire(Owner owner,uint64_t available){
+        if(owner==Reflection&&available<WaterEntry)return false;
+        unsigned active=owners.load(std::memory_order_relaxed);
+        if((active&owner)||(active&&available<2*ProcessReserve))return false;
+        return owners.compare_exchange_strong(active,active|owner,std::memory_order_acq_rel);
+    }
+    void release(Owner owner){owners.fetch_and(~unsigned(owner),std::memory_order_release);}
+};
+inline RegionBudget regionBudget;
+class GeometryClaim {
+    bool held=false;
+public:
+    GeometryClaim()=default;
+    GeometryClaim(const GeometryClaim&)=delete;
+    GeometryClaim& operator=(const GeometryClaim&)=delete;
+    bool acquire(uint64_t bytes){return held||(held=regionBudget.acquire(RegionBudget::Geometry,bytes));}
+    void release(){if(held){regionBudget.release(RegionBudget::Geometry);held=false;}}
+    ~GeometryClaim(){release();}
+};
+
+// The ordinary surface guard also protects weather targets. Let water resume
+// with resident data before admitting another archive import. Never trigger a
+// new VirtualQuery walk here. A missing gap sample cannot override a pause.
+struct ReflectionPressure {
+    enum Mode : unsigned { Full,Resident,Paused };
+    Mode mode=Full;
+    Mode update(uint64_t available,uint64_t largest,bool surfacePause){
+        if(available<160*MiB||(largest&&largest<10*MiB)||
+           (mode==Paused&&(available<180*MiB||largest<12*MiB))||
+           (surfacePause&&(!largest||available<180*MiB||largest<12*MiB)))return mode=Paused;
+        if(surfacePause||available<(mode==Full?RegionBudget::WaterEntry:368*MiB))return mode=Resident;
+        return mode=Full;
+    }
+};
 // Recreating the same committed pressure payload after Reset may retain one
 // additional 16 MiB mapped allocator chunk on DXVK. Only that replay may spend
 // this allowance; CPU builds and new scene uploads keep ProcessReserve.
@@ -104,13 +147,29 @@ inline float localBuildRadius(float requested,bool boundedCold,uint64_t availabl
     // space while building. Do not retry the same large allocation in a loop.
     return std::min(requested,retry?std::max(64.f,radius-32.f):radius);
 }
+// A single published region can overlap one file-backed, 64-yard replacement.
+// Keep more aggregate headroom than first entry. The contiguous reserve is
+// independent of the actual allocation, including two driver copies at upload.
+constexpr uint64_t ReplacementReserve=136*MiB,ReplacementGap=8*MiB,ReplacementEntry=64*MiB;
+inline Budget replacementBudget(uint64_t bytes=0,bool entry=false,bool upload=false){
+    Budget b;uint64_t block=bytes,growth=bytes;
+    if(upload&&(!add(bytes,bytes,block)||!add(block,bytes,growth)))return {};
+    const auto headroom=entry?ReplacementEntry:ColdInBuildHeadroom;
+    b.valid=add(ReplacementReserve,std::max(headroom,growth),b.available)&&
+            add(ReplacementGap,std::max(MiB,block),b.largest);
+    return b;
+}
 inline Budget coldChunkBuildBudget(){return budgetWith(ColdEntryHeadroom,MiB);}
-inline Budget nativeColdBuildBudget(uint64_t request=0,bool entry=false){
+// A retired same-map region can leave no game-sized gap at all. Only
+// rebuild in small holes then, keeping the aggregate reserve unchanged.
+constexpr uint64_t RecoveryContiguous=16*MiB;
+inline Budget nativeColdBuildBudget(uint64_t request=0,bool entry=false,bool recovery=false){
     Budget b;
     const auto headroom=entry?ColdEntryHeadroom:std::max(request,ColdInBuildHeadroom);
     // Geometry chunks allocate top-down into available holes. Check the
     // requested size and the game's reserve independently before each block.
     b.largest=std::max(NativeColdContiguous,request);
+    if(recovery&&!add(RecoveryContiguous,request,b.largest))return {};
     b.valid=add(NativeColdReserve,headroom,b.available);
     return b;
 }
@@ -187,9 +246,13 @@ inline Budget uploadBudget(uint64_t vertexBytes,uint64_t indexBytes,
 // File-backed candidates upload bounded pages into DEFAULT resources; each
 // growth is rechecked, so admission need not reserve a second full CPU copy.
 inline Budget coldUploadBudget(uint64_t largestTexture=0){uint64_t twice=0;if(!add(largestTexture,largestTexture,twice))return {};return budgetWith((ColdInBuildHeadroom>twice?ColdInBuildHeadroom:twice),(MiB>largestTexture?MiB:largestTexture));}
-inline Budget nativeColdUploadBudget(uint64_t capacity=0){
+inline Budget nativeColdUploadBudget(uint64_t capacity=0,bool recovery=false){
     auto b=dynamicBudget(capacity);
-    if(b.valid){b.available=std::max(NativeColdReserve+2*MiB,b.available-(ProcessReserve-NativeColdReserve));b.largest=std::max(NativeColdContiguous+capacity,b.largest);}
+    if(b.valid){
+        b.available=std::max(NativeColdReserve+2*MiB,b.available-(ProcessReserve-NativeColdReserve));
+        // dynamicBudget still requires two capacities plus a 16 MiB margin.
+        if(!recovery)b.largest=std::max(NativeColdContiguous+capacity,b.largest);
+    }
     return b;
 }
 inline bool admits(Sample sample,Budget budget){

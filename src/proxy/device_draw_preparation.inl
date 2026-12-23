@@ -92,7 +92,9 @@
                     drawRenderState(D3DRS_ALPHATESTENABLE)&&sb()==D3DBLEND_SRCALPHA&&db()==D3DBLEND_INVSRCALPHA&&
                     drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD;
                 if(terrain&&!nameMask.disabled&&worldDebug==0){
-                unsigned roomLevel=0;
+                // An authored WMO uses the room light bank. Keep the protected
+                // stencil for characters and props that preserve native lighting.
+                unsigned roomLevel=NorthlightUnlitReceiver::authoredLevel(receiver.wmo&&receiver.family!=3);
                 const bool modelRoomOcclusion=NorthlightUnlitReceiver::modelRoomProbeOcclusion(
                     menuScene,receiver.family,receiver.skinned,world->surfaceSettings().giPreserveRigidRoomLight!=0);
                 const bool authoredReceiver=receiver.authoredLighting&&!(receiver.entry&(kUnlitTag|kPrelitTag))&&

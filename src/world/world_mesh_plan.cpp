@@ -54,9 +54,9 @@ NorthlightLocalShadowSignature::Digest materialIdentity(const NorthlightGI::Worl
     if(meta.lampSourceId){hash.word(uint32_t(meta.lampSourceId));hash.word(uint32_t(meta.lampSourceId>>32));}
     if(meta.pointOnly)hash.word(0x504f494e); // Nearest-sampled transmission has distinct coverage semantics.
     // This is the upload's actual coverage texture, including implicit white.
-    const bool cutout=meta.alphaCutoff>0&&!m.texels().empty();
+    const bool cutout=meta.alphaCutoff>0&&m.texelBytes()!=0;
     hash.word(cutout?m.width:1);hash.word(cutout?m.height:1);
-    if(cutout)for(size_t i=3;i<m.texels().size();i+=4)hash.word(m.texels()[i]);else hash.word(255);
+    if(cutout){const auto pixels=m.texels();for(size_t i=3;i<pixels.size();i+=4)hash.word(pixels[i]);}else hash.word(255);
     return hash.finish();
 }
 
@@ -108,6 +108,11 @@ bool prepareMaterials(const std::vector<NorthlightGI::WorldMaterial>& materials,
             }
             if(dest.textureOwner!=UINT32_MAX)continue;
             dest.sourceTexels=source.sharedTexels;
+#if defined(_WIN32) && !defined(_WIN64)
+            // The slice identity survives eviction. Never use a mapped
+            // address as the identity of an upload.
+            if(source.window)dest.sourceTexels=source.window;
+#endif
             candidates.push_back(uint32_t(i));
             if(alphaOnly){
                 if(spooled){
@@ -126,17 +131,17 @@ bool prepareMaterials(const std::vector<NorthlightGI::WorldMaterial>& materials,
                 dest.spooled=true;dest.fileOffset=next.temporary->size();
                 NorthlightLocalShadowSignature::Hasher hash;hash.word(dest.width);hash.word(dest.height);
                 std::array<uint8_t,65536> converted;
-                for(size_t offset=0;offset<source.texels().size();){
-                    const auto bytes=std::min(converted.size(),source.texels().size()-offset);
-                    NorthlightMaterialBytes::swapRedBlue(source.texels().data()+offset,converted.data(),bytes);
+                for(size_t offset=0;offset<pixels.size();){
+                    const auto bytes=std::min(converted.size(),pixels.size()-offset);
+                    NorthlightMaterialBytes::swapRedBlue(pixels.data()+offset,converted.data(),bytes);
                     for(size_t p=0;p<bytes;p+=4){uint32_t pixel;std::memcpy(&pixel,converted.data()+p,4);hash.word(pixel);}
                     next.temporary->append(converted.data(),bytes);offset+=bytes;
                 }
                 dest.textureIdentity=hash.finish();next.textureBytes+=dest.pixelBytes();continue;
             }
-            if(!allowed(source.texels().size()))return false;
-            dest.bgra.resize(source.texels().size());
-            NorthlightMaterialBytes::swapRedBlue(source.texels().data(),dest.bgra.data(),source.texels().size());
+            if(!allowed(pixels.size()))return false;
+            dest.bgra.resize(pixels.size());
+            NorthlightMaterialBytes::swapRedBlue(pixels.data(),dest.bgra.data(),pixels.size());
         }
         NorthlightLocalShadowSignature::Hasher hash;hash.word(dest.width);hash.word(dest.height);
         if(alphaOnly)hash.word(255);
@@ -269,7 +274,7 @@ template<class Scene> static bool buildCore(const Scene& scene,WorldMeshUploadPl
     for(size_t i=0;i<scene.materials.size();++i){
         const auto& m=scene.materials[i];const auto& x=texel(i);
         if(x.width>4096||x.height>4096||((x.width==0)!=(x.height==0))||
-           uint64_t(x.width)*x.height*4!=x.texels().size()||!std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1){
+           uint64_t(x.width)*x.height*4!=x.texelBytes()||!std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1){
             error="Invalid upload material";return false;
         }
     }
@@ -554,7 +559,7 @@ bool buildUploadPlan(const NorthlightGI::WorldScene& scene,WorldMeshUploadPlan& 
         std::vector<NorthlightLocalShadowSignature::Digest> identities;
         identities.reserve(scene.materials.size());
         for(size_t i=0;i<scene.materials.size();++i){const auto& m=scene.materials[i];const auto& x=textures&&i<textures->size()?(*textures)[i]:m;
-            if(x.width>4096||x.height>4096||((x.width==0)!=(x.height==0))||uint64_t(x.width)*x.height*4!=x.texels().size()||!std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1){error="Invalid upload material";return false;}
+            if(x.width>4096||x.height>4096||((x.width==0)!=(x.height==0))||uint64_t(x.width)*x.height*4!=x.texelBytes()||!std::isfinite(m.alphaCutoff)||m.alphaCutoff<0||m.alphaCutoff>1){error="Invalid upload material";return false;}
             identities.push_back(materialIdentity(m,x));}
         uint64_t end=0;
         for(const auto& p:*sources){if(!p.triangleCount||p.firstTriangle<end||uint64_t(p.firstTriangle)+p.triangleCount>scene.triangles.size())return buildCore(scene,output,error,admit,textures,order);end=uint64_t(p.firstTriangle)+p.triangleCount;

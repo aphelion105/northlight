@@ -25,7 +25,7 @@ private:
         // While the primary is empty this optional request repeats every frame.
         // Reject impossible totals before probing a fragmented 32-bit process.
         // A positive preflight still needs a fresh, contiguous region witness.
-        if(!replayAggregateFits(budget)||!admits(geometryAdmission(budget),budget))return;
+        if(!replayAggregateFits(budget)||!admits(probeGeometry(budget,nullptr,AdmissionSite::Growth),budget))return;
         if(replayBuffers.provision(d,fence())){
             replayGrowths+=2;
             if(NorthlightDiagnostics::enabled())logf("WORLD native replay provision vertexMiB=24 indexMiB=8");

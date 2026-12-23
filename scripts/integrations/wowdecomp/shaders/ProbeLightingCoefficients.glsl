@@ -11,5 +11,6 @@ void probeLightingCoefficients(vec4 transport, vec4 normal, vec3 ambient, vec3 c
 
     const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
     float occlusion = clamp(1.0 - dot(measured, luma) / max(dot(ambient, luma), 0.0001), 0.0, 1.0);
-    prelit = vec4(max(correction, 0.0), occlusion) * (coverage * controls.z);
+    vec3 shelteredBounce = measured * (controls.y * controls.x * normal.w * occlusion);
+    prelit = vec4(max(correction, shelteredBounce), clamp(occlusion * controls.x, 0.0, 1.0)) * (coverage * controls.z);
 }

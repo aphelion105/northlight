@@ -20,7 +20,29 @@ class NorthlightGpuProfile {
     static constexpr unsigned RingSize=6,MaxMarks=56,StampCount=MaxMarks+2;
     static constexpr uint64_t SamplePeriod=120;
     struct Aggregate { char label[40]={}; unsigned begin=0,end=0; };
+    // Independent inner timestamps preserve the original pass boundaries and
+    // aggregate totals. Saturation folds any extra work into the final interval.
+    // One slot per selectable cube, selection, the end of cube submission
+    // and flash shadows. Queries are created only as the high-water mark grows.
+    static constexpr unsigned MaxParts=131;
+    struct CubeWork {
+        uint64_t source=0,triangles=0;
+        unsigned slot=0,replays=0,rebuilt=0,held=0,packets=0,bounded=0;
+        bool valid=false;
+        const char* decision="none";
+        unsigned priorReplays=0;uint64_t priorTriangles=0;
+    };
+    struct Detail {
+        IDirect3DQuery9* stamps[MaxParts+1]={};
+        char pass[40]={},labels[MaxParts][40]={};
+        uint64_t cpu[MaxParts+1]={};
+        int ready[MaxParts]={};
+        CubeWork cube[MaxParts];
+        unsigned count=0;
+        bool open=false,complete=false,folded=false;
+    };
     struct Slot {
+        Detail detail;
         IDirect3DQuery9* stamps[StampCount]={};
         IDirect3DQuery9* frequency=nullptr;
         IDirect3DQuery9* disjoint=nullptr;
@@ -28,14 +50,15 @@ class NorthlightGpuProfile {
         Aggregate aggregates[2];
         uint64_t frame=0,submission[StampCount]={};
         unsigned marks=0,aggregateCount=0;
-        bool pending=false,overflow=false;
+        bool pending=false,overflow=false,candidate=false,undecided=false;
     };
     IDirect3DDevice9* device_=nullptr;
     Slot slots_[RingSize];
     uint64_t (*submissionClock_)()=nullptr;
+    uint64_t (*detailClock_)()=nullptr;
     int active_=-1;
     unsigned next_=0;
-    bool disabled_=false,hasSampleFrame_=false;
+    bool disabled_=false,hasSampleFrame_=false,watchSlow_=false;
     uint64_t lastSampleFrame_=0;
     unsigned maxMarks_=MaxMarks;char prefix_[32]="GPU profile";
 
@@ -44,8 +67,9 @@ class NorthlightGpuProfile {
         active_=-1;
         for(auto& s:slots_){
             for(auto& q:s.stamps)release(q);
+            for(auto& q:s.detail.stamps)release(q);
             release(s.frequency);release(s.disjoint);
-            s.pending=false;s.marks=0;s.overflow=false;
+            s.pending=s.undecided=false;s.marks=0;s.overflow=false;
         }
     }
     void disable(const char* operation,HRESULT hr){
@@ -77,6 +101,58 @@ class NorthlightGpuProfile {
         }
         out[i]=0;
     }
+    void part(const char* name,bool last){
+        if(!timing())return;
+        auto& a=slots_[active_].detail;
+        if(!a.open)return;
+        if(!last&&a.count==MaxParts-1){a.folded=true;return;}
+        const unsigned i=a.count;
+        if(!a.stamps[i+1]&&!create(D3DQUERYTYPE_TIMESTAMP,&a.stamps[i+1]))return;
+        a.cube[i]={};
+        a.cpu[i+1]=detailClock_();a.ready[i]=-1;
+        // A single flags=0 observation only when CPU submission itself was
+        // slow. Ready means the GPU reached this interval's starting marker
+        // before the CPU finished submitting it. This is not a GPU idle timer.
+        if(a.cpu[i+1]>=a.cpu[i]+5000000){
+            uint64_t tick=0;
+            const auto hr=a.stamps[i]->GetData(&tick,sizeof tick,0);
+            a.ready[i]=hr==S_OK?1:hr==S_FALSE?0:-2;
+        }
+        if(!issue(a.stamps[i+1],D3DISSUE_END,"detail timestamp"))return;
+        label(a.labels[i],name);++a.count;
+        if(last){a.open=false;a.complete=true;}
+    }
+    void reportDetail(const Slot& s,const uint64_t* ticks,uint64_t frequency){
+        const auto& a=s.detail;
+        if(!a.complete||!a.count)return;
+        for(unsigned i=0;i<a.count;++i)
+            if(ticks[i+1]<ticks[i]||a.cpu[i+1]<a.cpu[i])return;
+        const double gpuMs=double(ticks[a.count]-ticks[0])*1000./double(frequency);
+        const double cpuMs=double(a.cpu[a.count]-a.cpu[0])*1e-6;
+        if(gpuMs<4&&cpuMs<4)return;
+        char summary[1024]={};size_t used=0;
+        for(unsigned i=0;i<a.count;++i){
+            // Per-light data is emitted separately. Keep the end markers
+            // visible even for a frame with all 128 sources selected.
+            if(a.cube[i].valid)continue;
+            const int n=std::snprintf(summary+used,sizeof summary-used," %s%u=%.3f/%.3f/%d",a.labels[i],i,
+                double(ticks[i+1]-ticks[i])*1000./double(frequency),double(a.cpu[i+1]-a.cpu[i])*1e-6,a.ready[i]);
+            if(n<0||size_t(n)>=sizeof summary-used)break;
+            used+=size_t(n);
+        }
+        logf("GPU detail frame=%llu pass=%s gpuSpanMs=%.3f cpuSubmitMs=%.3f startNs=%llu endNs=%llu folded=%u parts=gpuMs/cpuMs/startReady%s",
+             (unsigned long long)s.frame,a.pass,gpuMs,cpuMs,(unsigned long long)a.cpu[0],
+             (unsigned long long)a.cpu[a.count],unsigned(a.folded),summary);
+        for(unsigned i=0;i<a.count;++i){
+            const auto& c=a.cube[i];if(!c.valid)continue;
+            const double gpu=double(ticks[i+1]-ticks[i])*1000./double(frequency);
+            const double cpu=double(a.cpu[i+1]-a.cpu[i])*1e-6;
+            if(!c.replays&&!c.triangles&&!c.rebuilt&&!c.held&&gpu<0.1&&cpu<0.1)continue;
+            logf("GPU cube frame=%llu part=%u kind=%s slot=%u source=%016llx gpuMs=%.3f cpuMs=%.3f startReady=%d replayDraws=%u casterTriangles=%llu staticRebuiltFaces=%u held=%u boundsValid=%u boundsTotal=%u decision=%s priorReplays=%u priorTriangles=%llu",
+                (unsigned long long)s.frame,i,a.labels[i],c.slot,(unsigned long long)c.source,gpu,cpu,a.ready[i],
+                c.replays,(unsigned long long)c.triangles,c.rebuilt,c.held,c.bounded,c.packets,c.decision,c.priorReplays,(unsigned long long)c.priorTriangles);
+        }
+    }
     void report(Slot& s,const uint64_t* ticks,uint64_t frequency){
         // Reject nonmonotonic/wrapped timestamps. Never turn them into enormous
         // unsigned durations that would incorrectly implicate a rendering pass.
@@ -86,7 +162,8 @@ class NorthlightGpuProfile {
         }
         char line[1536];
         int wrote=std::snprintf(line,sizeof line,"%s frame=%llu total=%.3fms",
-            prefix_,static_cast<unsigned long long>(s.frame),double(ticks[intervals]-ticks[0])*1000.0/double(frequency));
+            s.candidate?(std::strcmp(prefix_,"GPU frame")==0?"GPU slow scene":"GPU slow effects"):prefix_,
+            static_cast<unsigned long long>(s.frame),double(ticks[intervals]-ticks[0])*1000.0/double(frequency));
         size_t used=wrote>0?static_cast<size_t>(wrote):0;
         const auto append=[&](const char* name,uint64_t elapsed){
             wrote=std::snprintf(line+used,sizeof line-used," %s=%.3fms",name,double(elapsed)*1000.0/double(frequency));
@@ -105,7 +182,7 @@ class NorthlightGpuProfile {
         }
         if(s.overflow&&used+1<sizeof line)std::snprintf(line+used,sizeof line-used," marks_truncated=1");
         logf("%s",line);
-        if(submissionClock_&&!s.overflow){
+        if(submissionClock_&&!s.candidate&&!s.overflow){
             for(unsigned i=0;i<intervals;++i)
                 logf("EFFECT_SUBMISSION frame=%llu pass=%s startNs=%llu endNs=%llu",
                      (unsigned long long)s.frame,s.labels[i],(unsigned long long)s.submission[i],
@@ -120,10 +197,38 @@ public:
     NorthlightGpuProfile(const NorthlightGpuProfile&)=delete;
     NorthlightGpuProfile& operator=(const NorthlightGpuProfile&)=delete;
     void setSubmissionClock(uint64_t (*clock)()){submissionClock_=clock;}
+    void setDetailClock(uint64_t (*clock)()){detailClock_=clock;}
+    void beginDetail(const char* pass){
+        if(!watchSlow_||!timing()||!detailClock_)return;
+        auto& a=slots_[active_].detail;
+        if(a.open||a.complete)return;
+        if(!a.stamps[0]&&!create(D3DQUERYTYPE_TIMESTAMP,&a.stamps[0]))return;
+        if(!issue(a.stamps[0],D3DISSUE_END,"detail start"))return;
+        label(a.pass,pass);a.count=0;a.folded=false;a.open=true;a.cpu[0]=detailClock_();
+    }
+    void detailStep(const char* name){part(name,false);}
+    void detailCube(const char* name,unsigned slot,uint64_t source,unsigned replays,uint64_t triangles,
+                    unsigned rebuilt,bool held,size_t packets,unsigned bounded,
+                    const char* decision="none",unsigned priorReplays=0,uint64_t priorTriangles=0){
+        if(!timing())return;
+        auto& a=slots_[active_].detail;
+        if(!a.open)return;
+        const unsigned i=a.count;part(name,false);
+        if(i<a.count)a.cube[i]={source,triangles,slot,replays,rebuilt,unsigned(held),unsigned(packets),bounded,true,decision,priorReplays,priorTriangles};
+    }
+    void endDetail(const char* name){part(name,true);}
     ~NorthlightGpuProfile(){releaseAll();}
 
-    // Returns true only when a sampled interval was actually opened. Unsampled
-    // mark/end calls are cheap no-ops. A full ring drops the sample, never waits.
+    // A long frame is known only after Present. Issue provisional timestamps
+    // during profiling, but keep CPU tracing and draw audits at the normal rate.
+    void watchSlowFrames(bool value){watchSlow_=value;}
+    void resolveSlowFrame(uint64_t frame,bool slow){
+        for(auto& s:slots_)if(s.undecided&&s.frame==frame){
+            s.undecided=false;
+            s.pending=slow;
+        }
+    }
+    // A full ring drops the sample, never waits.
     bool beginFrame(uint64_t frameNumber){return beginFrame(frameNumber,frameNumber%SamplePeriod==0);}
     // 0.3.149: the caller chooses the sample frame (the renderer's rotating CPU sample).
     bool beginFrame(uint64_t frameNumber,bool sample){
@@ -131,22 +236,27 @@ public:
         // Balance a forgotten end before a subsequent begin; normal integration
         // should still end at the last desired boundary or before Present.
         if(active_>=0)endFrame();
-        if(disabled_||!sample||(hasSampleFrame_&&frameNumber==lastSampleFrame_))return false;
+        // A missing Present must not strand a slot or inherit the next frame's decision.
+        for(auto& s:slots_)if(s.undecided&&s.frame!=frameNumber)s.pending=s.undecided=false;
+        if(disabled_||(!sample&&!watchSlow_)||(hasSampleFrame_&&frameNumber==lastSampleFrame_))return false;
         hasSampleFrame_=true;lastSampleFrame_=frameNumber;
         for(unsigned offset=0;offset<RingSize;++offset){
             unsigned index=(next_+offset)%RingSize;Slot& s=slots_[index];
             if(s.pending)continue;
             if(!prepare(s))return false;
+            s.detail.open=s.detail.complete=false;
+            s.candidate=s.undecided=!sample;
             s.frame=frameNumber;s.marks=0;s.aggregateCount=0;s.overflow=false;
             active_=int(index);next_=(index+1)%RingSize;
             if(!issue(s.disjoint,D3DISSUE_BEGIN,"disjoint begin"))return false;
-            if(submissionClock_)s.submission[0]=submissionClock_();
+            if(submissionClock_&&!s.candidate)s.submission[0]=submissionClock_();
             return issue(s.stamps[0],D3DISSUE_END,"start timestamp");
         }
         return false;
     }
-    bool recording()const {return active_>=0&&!disabled_;} /* a sampled frame is open: marks issue timestamps */
-    uint64_t sampledFrame()const {return active_>=0&&!disabled_?slots_[active_].frame:0;}
+    bool timing()const {return active_>=0&&!disabled_;}
+    bool recording()const {return timing()&&!slots_[active_].candidate;}
+    uint64_t sampledFrame()const {return recording()?slots_[active_].frame:0;}
     // label names the interval ending here (e.g. mark("AO") after the AO draw).
     // An optional aggregate covers the last span intervals, including this one,
     // using their existing timestamps. The two aggregates cover fog and world composition.
@@ -157,7 +267,7 @@ public:
         label(s.labels[s.marks],name);
         if(!issue(s.stamps[s.marks+1],D3DISSUE_END,"stage timestamp"))return;
         ++s.marks;
-        if(submissionClock_)s.submission[s.marks]=submissionClock_();
+        if(submissionClock_&&!s.candidate)s.submission[s.marks]=submissionClock_();
         if(aggregate&&span&&span<=s.marks&&s.aggregateCount<2){
             auto& group=s.aggregates[s.aggregateCount++];
             label(group.label,aggregate);
@@ -171,7 +281,7 @@ public:
         if(!issue(s.stamps[s.marks+1],D3DISSUE_END,"end timestamp")||
            !issue(s.frequency,D3DISSUE_END,"frequency end")||
            !issue(s.disjoint,D3DISSUE_END,"disjoint end"))return;
-        if(submissionClock_)s.submission[s.marks+1]=submissionClock_();
+        if(submissionClock_&&!s.candidate)s.submission[s.marks+1]=submissionClock_();
         s.pending=true;active_=-1;
     }
     // Call once per frame (including effect-disabled frames). S_FALSE simply
@@ -180,7 +290,7 @@ public:
     void poll(){
         if(disabled_)return;
         for(auto& s:slots_){
-            if(!s.pending)continue;
+            if(!s.pending||s.undecided)continue;
             BOOL disjoint=FALSE;
             HRESULT hr=s.disjoint->GetData(&disjoint,sizeof disjoint,0);
             if(hr==S_FALSE)continue;
@@ -198,7 +308,14 @@ public:
                 if(FAILED(hr)){disable("timestamp read",hr);return;}
             }
             if(!complete)continue;
-            report(s,ticks,frequency);s.pending=false;
+            uint64_t parts[MaxParts+1]={};
+            if(s.detail.complete)for(unsigned i=0;i<=s.detail.count;++i){
+                hr=s.detail.stamps[i]->GetData(&parts[i],sizeof parts[i],0);
+                if(hr==S_FALSE){complete=false;break;}
+                if(FAILED(hr)){disable("detail read",hr);return;}
+            }
+            if(!complete)continue;
+            report(s,ticks,frequency);reportDetail(s,parts,frequency);s.pending=false;
         }
     }
     // Call before device Reset to release queries; next sample lazily recreates

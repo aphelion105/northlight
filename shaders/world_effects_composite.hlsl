@@ -95,7 +95,11 @@ float3 applyRidgeAtmosphere(float3 color,float3 fogPart,float2 centerUV,float2 r
     return color;
 }
 
-float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdrMode,sampler2D fogInput,out float3 effect,out float4 receiver,out float3 sourceColor,bool prelit=false,bool baseLighting=false,bool depthFromScene=true,bool noLighting=false,bool probeLamps=false,bool ridgeAtmosphere=false) {
+// These aliases are used only by the liquid variants (full depth, no distance texture).
+sampler2D WaterDiffuse : register(s13);
+sampler2D WaterBounce : register(s15);
+float4 WaterResponse : register(c155);
+float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdrMode,sampler2D fogInput,out float3 effect,out float4 receiver,out float3 sourceColor,bool prelit=false,bool baseLighting=false,bool depthFromScene=true,bool noLighting=false,bool probeLamps=false,bool ridgeAtmosphere=false,bool waterLight=false) {
     // Fetches before any flow control use texld (1 slot; tex2Dlod costs 3-4): Scene and Depth have one level and no mip filter, so texld reads what tex2Dlod(.,0) does.
     float4 original=tex2D(Scene,uv);sourceColor=original.rgb;
     effect=0;
@@ -118,7 +122,8 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     // Unknown fog uploads the safe identity (0,1,1,0), giving T=1 exactly.
     float legacyT=mad(LegacyFog.w,saturate(pow(max(mad(viewZ*Projection.z,LegacyFog.x,LegacyFog.y),0),LegacyFog.z))-1,1);
     receiver=float4(d,viewZ,liquid,legacyT);
-    bool relight=surfaceLighting&&d<.99999&&liquid<=0;
+    bool bottom=waterLight&&d<.99999&&liquid>0;
+    bool relight=surfaceLighting&&d<.99999&&(liquid<=0||bottom);
         float3 baseline=0;
         float3 bounce=0,local=0;float shadow=0,total=0,closest=1e20;
         float2 fallbackUV=0,fogFallbackUV=0;
@@ -133,7 +138,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         // no longer shows as blocks that crawl while the camera moves.
         float2 dimensions=ScreenSize.zw;
         float2 grid=uv*dimensions-.5,base=floor(grid),fraction=grid-base;
-        float center=viewZ;
+        float center=bottom?viewDistance(d):viewZ;
         float centreLuma=dot(original.rgb,float3(.299,.587,.114)),depthBits=1.4427/max(.15,center*.01);
         float fogDepthScale=1/max(.2,viewZ*.02);
         [branch]if(relight||!baseLighting){
@@ -159,7 +164,13 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             // The room stencil covers geometry. Gather all taps without a depth
             // branch, then apply AO and lighting only on relight as before.
             // Keep the select so FXC preserves the other variants' bytecode.
-            if(dryLitRoom?true:relight){
+            // Reuse the fog tent. Reject dry edges for the bottom and vice versa.
+            float waterZ=0;
+            if(waterLight){
+                float2 water=tex2Dlod(WaterMask,float4(tapUV,0,0)).rg;
+                if(water.x>ImageClip.z&&water.x<=sampleZ+max(.012,water.x*.0007)&&water.y>.003)waterZ=water.x;
+            }
+            if(dryLitRoom?true:(relight&&(!waterLight||(waterZ>0)==bottom))){
             float delta=abs(sampleZ-center);
             float tapLuma=dot(tex2Dlod(Scene,float4(tapUV,0,0)).rgb,float3(.299,.587,.114));
             float guide=abs(centreLuma-tapLuma)*rcp(mad(centreLuma+tapLuma,.0625,.00125)),bits=delta*depthBits;
@@ -167,10 +178,16 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             // The fallback ranks depth at a quarter: at a wall foot a top-row ground pixel is several depth tolerances from the
             // ground texels, and the full depth weight would pick a wall texel again (the light line; measured in test_colour_tent_2d).
             float score=mad(bits,.25,guide);
-            float4 light=noLighting?0:tex2Dlod(LightingBuffer,float4(q,0,0));
-            float3 lit=noLighting?0:tex2Dlod(BaselineLighting,float4(q,0,0)).rgb;
-            float occlusion=tex2Dlod(AmbientOcclusion,float4(q,0,0)).a;
-            if(prelit)light=tex2Dlod(PrelitDaylight,float4(q,0,0));
+            float4 light=0;float3 lit=0;float occlusion=1;
+            // Each tap samples one irradiance source. The bottom has no
+            // outdoor baseline or contact AO to fetch.
+            [branch]if(bottom)light=tex2Dlod(WaterBounce,float4(q,0,0));
+            else{
+                light=noLighting?0:tex2Dlod(LightingBuffer,float4(q,0,0));
+                lit=noLighting?0:tex2Dlod(BaselineLighting,float4(q,0,0)).rgb;
+                occlusion=tex2Dlod(AmbientOcclusion,float4(q,0,0)).a;
+                if(prelit)light=tex2Dlod(PrelitDaylight,float4(q,0,0));
+            }
             bounce=mad(light.rgb,weight,bounce);
             [branch]if(!baseLighting&&work.y<.5)local=mad(tex2Dlod(CurrentLocalLighting,float4(q,0,0)).rgb,weight,local);
             shadow=mad(light.a,weight,shadow);baseline=mad(lit,weight,baseline);ao=mad(occlusion,weight,ao);total+=weight;
@@ -178,7 +195,8 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             }
             if(!baseLighting){
             float receiverZ=sampleZ;
-            if(waterEnabled>=.5){
+            if(waterLight)receiverZ=waterZ>0?waterZ:sampleZ;
+            else if(waterEnabled>=.5){
                 float2 water=tex2Dlod(WaterMask,float4(tapUV,0,0)).rg;
                 if(water.x>ImageClip.z&&water.x<=sampleZ+max(.012,water.x*.0007)&&water.y>.003)receiverZ=water.x;
             }
@@ -197,15 +215,19 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     float4 fog=baseLighting?float4(0,0,0,1):fogTotal>.00001?fogSum*(1/fogTotal):fogFallback;
     float4 fallbackLight=0;float3 fallbackBase=0;float fallbackAO=1;
     [branch]if(relight&&total<.02&&closest<1e20){
-        fallbackLight=noLighting?0:tex2Dlod(LightingBuffer,float4(fallbackUV,0,0));
-        if(prelit)fallbackLight=tex2Dlod(PrelitDaylight,float4(fallbackUV,0,0));
-        fallbackBase=noLighting?0:tex2Dlod(BaselineLighting,float4(fallbackUV,0,0)).rgb;
-        fallbackAO=tex2Dlod(AmbientOcclusion,float4(fallbackUV,0,0)).a;
+        [branch]if(bottom)fallbackLight=tex2Dlod(WaterBounce,float4(fallbackUV,0,0));
+        else{
+            fallbackLight=noLighting?0:tex2Dlod(LightingBuffer,float4(fallbackUV,0,0));
+            if(prelit)fallbackLight=tex2Dlod(PrelitDaylight,float4(fallbackUV,0,0));
+            fallbackBase=noLighting?0:tex2Dlod(BaselineLighting,float4(fallbackUV,0,0)).rgb;
+            fallbackAO=tex2Dlod(AmbientOcclusion,float4(fallbackUV,0,0)).a;
+        }
     }
     // Native distance fog is already in Scene. AO belongs to its transported
     // surface term, never to atmospheric radiance in front of that surface.
     // Unknown fog is the identity. The same split also bounds relighting below.
-    ao=relight?(total<.02?fallbackAO:ao/total):1;
+    if(waterLight&&closest>=1e20)relight=false;
+    ao=relight&&!bottom?(total<.02?fallbackAO:ao/total):1;
     float3 fogPart=min((1-legacyT)*LegacyFogColor.rgb,original.rgb);
     float3 surfaceForLighting=0;
     if(hdrMode){
@@ -240,7 +262,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         // nearest-depth texel instead of losing their shadow and GI entirely.
         if(total<.02){bounce=fallbackLight.rgb;[branch]if(!baseLighting&&work.y<.5)local=tex2Dlod(CurrentLocalLighting,float4(fallbackUV,0,0)).rgb;shadow=fallbackLight.a;baseline=fallbackBase;total=1;}
         float inverseWeight=1/total; // The fallback above sets total to one when it is below .02.
-        bounce*=inverseWeight*(prelit?PrelitDaylightInfo.x:1);shadow*=inverseWeight;
+        bounce*=inverseWeight*(prelit&&!bottom?PrelitDaylightInfo.x:1);shadow*=inverseWeight;
 
         // The framebuffer already contains atmospheric fog. Relight only the
         // transported surface term: do not infer material albedo from fog RGB.
@@ -258,12 +280,20 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         // base. Including that light in the divisor suppresses lamp contrast.
         float3 ambientBase=min(oldLight,max(AmbientLight.rgb,.15));
         float3 materialLight=prelit&&PrelitDaylightInfo.z>.5?ambientBase:oldLight;
+        if(bottom){
+            // Only the transmitted colour receives diffuse light. The original
+            // already contains reflections, foam, lamp glints and surface fog.
+            float4 body=tex2Dlod(WaterDiffuse,float4(uv,0,0));
+            transported=min(transported,worldHdrDecode(body.rgb))*body.a;
+            surfaceForLighting=transported;
+            materialLight=max(AmbientLight.rgb,.15);
+        }
         float3 albedoT=boundedAlbedo(surfaceForLighting,materialLight,legacyT);
         // Prelit RGB retains authored illumination at zero GI blend. Resident
         // probes attenuate that layer and add bounce independently of daylight.
         // As for local lamps, native transported RGB supplies a bounded material
         // estimate; this is not an extraction of the original diffuse texture.
-        if(prelit&&!hdrMode){
+        if((prelit||bottom)&&!hdrMode){
             // The prelit buffer adds light on top of already lit SDR colours.
             // Leave low contributions linear and compress highlights together
             // before any one channel hits the display limit.
@@ -273,21 +303,21 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             bounce*=shoulder*(2-shoulder);
         }
         color=mad(albedoT,bounce,original.rgb);
-        // A proven room light bank includes authored fill, not just outdoor
-        // ambient. Preserve it: probe occlusion cannot identify its components.
-        // Baked receivers can blend measured occlusion; current shadowed lamps
-        // and incoming daylight remain independent of that ambient correction.
+        // A room override can replace the outdoor light bank entirely.
+        // Its ambient fraction is already known. Do not dilute it again
+        // using the sun above the roof. Local lighting is added below.
         float ambientShare=ambientLightingShare(AmbientLight.rgb,oldLight);
-        if(prelit){
-            // The probe measures ambient occlusion. The native baked surface
-            // also contains directional lighting; remove only its ambient share.
+        if(bottom)color=mad(-saturate(shadow)*WaterResponse.x,transported,color);
+        else if(prelit){
+            // Preserve the directional part of conventional baked lighting.
+            ambientShare=lerp(ambientShare,1,PrelitDaylightInfo.w);
             color=mad(-saturate(shadow)*PrelitDaylightInfo.x*(1-PrelitDaylightInfo.y)*ambientShare,transported,color);
         }
         // Bound combined GI/shadow darkening relative to the existing surface;
         // this preserves black and does not introduce an absolute exposure floor.
         // Prelit daylight and bounce are additive and its ambient subtraction
         // is already bounded above. Only signed outdoor correction needs this.
-        if(!prelit){
+        if(!prelit&&!bottom){
             // GI can replace the entire ambient share. The native directional
             // share keeps its own removal limit, including when GI is enabled.
             float limit=lerp(directRemovalLimit(),shadowRemovalLimit(),ambientShare);
@@ -309,7 +339,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         // NightBrightness: gives back a share of the art layer's darker night ambient (x .82 x cool tint) as light: albedoT times
         // share x ambient x (1/factor-1), the per-frame product computed on the CPU (night_floor.h nightAmbient). Added like
         // light, so shadows, GI and lamps keep their contrast. 0 = off (bit-identical).
-        if(!prelit)color=mad(albedoT,GridOrigin.rgb,color);
+        if(!prelit&&!bottom)color=mad(albedoT,GridOrigin.rgb,color);
         if(PassInfo.z==1)color=shadow.xxx;
         if(PassInfo.z==2)color=max(AmbientLight.rgb+bounce,0);
     }
@@ -427,7 +457,7 @@ float3 surfaceLightResponse(float4 capture,float distance,float3 position,float3
 // Full-resolution material relighting. The base composition has already handled
 // shadows, GI, AO and fog; only the normal-dependent directional difference is
 // added here. Both the inferred albedo and atmospheric transmission are bounded.
-float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool reuseInputs=false,float4 receiver=0,float3 sharedSource=0,bool solar=false) {
+float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool reuseInputs=false,float4 receiver=0,float3 sharedSource=0,bool solar=false,bool waterLight=false) {
     float2 q=depthUV(uv);float d=reuseInputs?receiver.x:normalizedDepth(q);float z=reuseInputs?receiver.y:viewDistance(d);
     // Use explicit level zero below the early exits. All four scene samplers
     // have mip filtering disabled. Implicit gradients would force the SM3
@@ -453,7 +483,7 @@ float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool 
         float2 cell=clamp(base+float2(frac(tap*.5)*2,row),0,ScreenSize.zw-1);
         float2 candidate=(cell+.5)/ScreenSize.zw;
         // The combined pass already binds this half-grid's canonical distance.
-        float candidateZ=reuseInputs?tex2Dlod(CurrentDistance,float4(candidate,0,0)).r:viewDistance(normalizedDepth(halfDepthTexelUV(cell)));
+        float candidateZ=reuseInputs&&!waterLight?tex2Dlod(CurrentDistance,float4(candidate,0,0)).r:viewDistance(normalizedDepth(halfDepthTexelUV(cell)));
         float gap=abs(candidateZ-z);
         // Among compatible receivers retain the nearest pixel, not a depth
         // minimum that would pull a grazing plane toward the camera.
@@ -519,6 +549,32 @@ float4 WorldMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     // read here to keep this combined SM3 entry below its device slot limit.
     float3 effect,source;float4 receiver;float4 color=worldCompositeInputs(uv,pixel,true,true,MaterialFog,effect,receiver,source,false,false,false);
     return materialComposite(uv,true,color,effect,true,receiver,source);
+}
+
+float4 WorldWaterComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    float4 color=worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,false,false,true,false,false,false,true);
+    return color;
+}
+float4 WorldWaterCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    float4 color=worldCompositeInputs(uv,pixel,true,true,FogBuffer,effect,receiver,source,false,false,true,false,false,false,true);
+    return color;
+}
+float4 WorldWaterPrelitComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    float4 color=worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,true,false,true,false,false,false,true);
+    return color;
+}
+float4 WorldWaterPrelitCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    float4 color=worldCompositeInputs(uv,pixel,true,true,FogBuffer,effect,receiver,source,true,false,true,false,false,false,true);
+    return color;
+}
+float4 WorldWaterMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    float4 color=worldCompositeInputs(uv,pixel,true,true,MaterialFog,effect,receiver,source,false,false,true,false,false,false,true);
+    return materialComposite(uv,true,color,effect,true,receiver,source,false,true);
 }
 
 float4 WorldRidgeComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {

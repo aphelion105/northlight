@@ -19,9 +19,11 @@ snapshot=source[start:end]
 publication=fp.src('world_publication.h').read_text()
 publish=publication[publication.index('    void publishProbesLocked('):publication.rindex('\n};')]
 fixture=r'''
+#define NORTHLIGHT_TEST_PROGRESS_SLICE 1
 #include "world_probe_progress.h"
 #include "probe_atlas_delta.h"
 #include "probe_cascade.h"
+#include "probe_detail_volume.h"
 #include "probe_local_visibility.h"
 #include "world_dynamic_probes.h"
 #include "gi_solve_pool.h"
@@ -58,7 +60,7 @@ struct Fixture {
  struct PreparedCommit {int tag=0;};
 SNAPSHOT
 PUBLISH_METHOD
- struct Request {std::shared_ptr<const int> actorJob;V camera,probeCenter;NorthlightGI::Lighting light;std::string map="Azeroth";uint64_t id=1,baseId=1;DWORD queuedAt=0;unsigned reason=1;bool enabled=true,giEnabled=true;};
+ struct Request {std::shared_ptr<const int> actorJob;V camera,probeCenter,dynamicCenter{};NorthlightGI::Lighting light;std::string map="Azeroth";uint64_t id=1,baseId=1;DWORD queuedAt=0;unsigned reason=1;bool enabled=true,giEnabled=true,menu=false;};
  // The production relight cache answers repeated keys without solving; this tail test counts every solve and advances its clock
  // per solve, so it uses a pass-through with the same interface (the cache itself: test_probe_blend_equivalence / world_probe_cache).
  struct PassThroughRelight {
@@ -79,6 +81,7 @@ PUBLISH_METHOD
  std::shared_ptr<Snapshot> published,previousLighting;
  V sceneCenter;std::string sceneMap="Azeroth";
  NorthlightGI::ProbeCache probeCache;NorthlightGI::DynamicProbeLayer dynamicProbes;NorthlightGI::CoarseProbeLayer coarseProbes;
+ NorthlightGI::DetailProbeLayer detailProbes;
  NorthlightGI::ProbeVisibilityCache visibilityCache;
  NorthlightQuality::Settings quality;std::unique_ptr<NorthlightGI::SolvePool> solvePool; /* 0.3.138 knobs at defaults: serial loop, 64 rays, 3 bounces */
  NorthlightGI::Lighting probeCacheLight;NorthlightGI::PreparedLighting preparedLight;
@@ -181,9 +184,21 @@ int main(){
  // longer cancelled by a camera retarget (compatibleTransport), so the pass finishes and the queued request still
  // produces a full final from the solved world points.
  reset();Fixture last;onTick=[&]{last.observe();};afterSolve=[&]{if(solveCalls==W)last.next({8,0,0});};last.run();assert(last.retargeted==0&&last.completedBaseId==2&&!last.published->partial&&last.published->processedProbes==W);last.immutable();
- // Cancellation during a dynamic overlay publishes only an independent
- // cached-only export; current atlas is never mutated after publication.
+ // Corrections arrive before the full pass and survive a compatible retarget.
+ // Each private export keeps its own copy and the request budget stays fixed.
  reset();Fixture dyn;NorthlightGI::WorldScene actor;actor.materials.push_back({});for(V p:{V{-4,-4,0},V{4,-4,0},V{0,4,0}})actor.vertices.push_back({p,{0,0,1}});actor.triangles.push_back({0,1,2,0});dyn.actors=std::make_shared<NorthlightGI::BVH>();std::string error;assert(dyn.actors->build(std::move(actor),error));onTick=[&]{dyn.observe();};afterSolve=[&]{if(solveCalls==W+6)dyn.next({8,0,0});};dyn.run();assert(dyn.completedBaseId==2&&!dyn.published->partial&&dyn.published->dynamicSolved<=128);dyn.immutable();
+ {
+  unsigned partialSolves=0;bool early=false;
+  for(const auto& o:dyn.observed){
+   const auto& v=*o.value;
+   if(v.requestId!=1||!v.partial||!v.dynamicSolved)continue;
+   assert(v.dynamicSolved<=NorthlightGI::DynamicProbeLayer::ProgressSlice);
+   assert(v.dynamicSolveKnown&&!v.staticOnly&&v.dynamicSolveTick<=o.at);
+   partialSolves+=v.dynamicSolved;early|=v.processedProbes<W;
+  }
+  assert(early&&partialSolves<=NorthlightGI::DynamicSolveBudget);
+  std::printf("GI_SLICE_PASS beforeCompletion=%u partialSolves=%u budget=%u\n",unsigned(early),partialSolves,NorthlightGI::DynamicSolveBudget);
+ }
  // Stop may happen during a batch; no final publication follows it.
  reset();Fixture stopped;onTick=[&]{stopped.observe();};afterSolve=[&]{if(solveCalls==9)stopped.stopping=true;};stopped.run();assert(stopped.completedBaseId==0&&stopped.published->partial);stopped.immutable();
  // 0.3.153: a finished geometry build stops a pass on the previous generation

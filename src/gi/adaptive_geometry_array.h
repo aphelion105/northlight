@@ -30,6 +30,7 @@ class GeometryPlacement {
     inline static thread_local GeometryPlacement* current_=nullptr;
     GeometryPlacement* previous_=current_;
     uint64_t cursor_=0,first_=0,end_=0;
+    const uint64_t preserve_;
     static constexpr uint64_t granularity=64u<<10;
     static constexpr uint64_t limit=uint64_t(1)<<32;
     static uint64_t align(uint64_t n){return (n+granularity-1)&~(granularity-1);}
@@ -47,7 +48,7 @@ class GeometryPlacement {
     }
 public:
     size_t placed=0,reused=0,fallback=0;
-    explicit GeometryPlacement(bool enabled){current_=enabled?this:nullptr;}
+    explicit GeometryPlacement(bool enabled,uint64_t preserve=30u<<20):preserve_(preserve){current_=enabled?this:nullptr;}
     ~GeometryPlacement(){current_=previous_;}
     GeometryPlacement(const GeometryPlacement&)=delete;
     GeometryPlacement& operator=(const GeometryPlacement&)=delete;
@@ -95,7 +96,7 @@ public:
             }
             const uint64_t next=uint64_t(uintptr_t(region.BaseAddress))+region.RegionSize;
             if(next<=p.cursor_){p.cursor_=limit;p.fallback+=bytes;return nullptr;}
-            if(region.State==MEM_FREE&&region.RegionSize<(30u<<20)){
+            if(region.State==MEM_FREE&&region.RegionSize<p.preserve_){
                 p.first_=align(std::max(p.cursor_,granularity));p.end_=next;
             }
             p.cursor_=next;

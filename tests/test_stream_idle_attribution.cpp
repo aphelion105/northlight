@@ -9,6 +9,31 @@ static void command(Queue& q,unsigned value=7,std::uint16_t flags=0){
     auto* payload=static_cast<unsigned*>(q.reserve(7,sizeof(unsigned),flags));*payload=value;q.commit();
 }
 static void retireOne(Queue& q){const auto* h=q.next(false);CHECK(h);q.retire(h);}
+static void responsivePublication(){
+    Queue q;q.trackIdlePublications(true);q.responsivePublication(true);
+    command(q);CHECK(q.idlePoint().pendingSinceNs!=0);
+    q.publishBeforeWork();auto p=q.idlePoint();
+    CHECK(p.lastPublishedNs&&p.earlyPublishes==1&&!p.pendingSinceNs&&p.published==1);
+    for(unsigned i=0;i<8;++i)command(q);
+    CHECK(q.idlePoint().published==1);retireOne(q);
+    q.publishBeforeWork();CHECK(q.idlePoint().published==9);
+    for(unsigned i=0;i<8;++i)retireOne(q);
+    for(unsigned i=0;i<8;++i)command(q);
+    CHECK(q.idlePoint().published==17&&q.idlePoint().earlyPublishes==3);
+    for(unsigned i=0;i<8;++i)retireOne(q);
+    command(q);q.publish();command(q);
+    CHECK(!q.publishBeforeWork()&&q.publishBeforeWork(kAutoPublishCommands)==1);
+    retireOne(q);retireOne(q);
+    for(unsigned i=0;i<kAutoPublishCommands+1;++i)command(q);
+    q.publish();command(q);CHECK(!q.publishBeforeWork(kAutoPublishCommands));
+    retireOne(q);CHECK(q.publishBeforeWork(kAutoPublishCommands)==1);
+    for(unsigned i=0;i<kAutoPublishCommands+1;++i)retireOne(q);
+    command(q);auto* open=static_cast<unsigned*>(q.reserve(7,sizeof(unsigned)));
+    CHECK(!q.publishBeforeWork(kAutoPublishCommands));*open=7;q.commit();
+    CHECK(q.publishBeforeWork(kAutoPublishCommands)==2);retireOne(q);retireOne(q);
+    q.responsivePublication(false);command(q);CHECK(!q.publishBeforeWork(kAutoPublishCommands));
+    CHECK(!q.next(false));q.publish();retireOne(q);
+}
 static void views(){
     Queue q;command(q);q.publish();CHECK(!q.idlePoint().known);retireOne(q);
     q.trackIdlePublications(true);auto p=q.idlePoint();CHECK(p.known&&p.consistent&&std::string(p.queueState())=="empty");
@@ -47,6 +72,17 @@ static void producerWaits(){
 static void boundedTracker(){
     IdlePoint a;a.known=a.consistent=true;IdlePoint b=a;b.syncNs=100;b.recordNs=200;
     IdleGapProfile off;off.wait(0,100000000,a,b,1);off.finish(100000000,b,2);CHECK(!off.presented()&&off.take().count==0);
+    IdleGapProfile split;split.enable(true);
+    a.recorded=4;a.published=4;a.replayed=4;b=a;b.recorded=6;b.lockNs=800;
+    split.wait(0,4000000,a,b,1);split.finish(4000000,b,2);CHECK(!split.pressured());
+    a=b;b.recorded=9;b.publishes=1;b.lockNs=1000;
+    split.wait(5000000,9000000,a,b,2);split.finish(9000000,b,3);
+    const auto* detail=split.pressured();CHECK(detail&&detail->gaps==2&&detail->producer.empty==4000000);
+    CHECK(detail->producer.unpublished==4000000&&detail->producer.lock==1000&&detail->producer.commands==5&&detail->producer.publications==1);
+    a=b;b.epoch=1;b.lockNs=0;split.wait(10000000,11000000,a,b,1);split.finish(11000000,b,2);
+    CHECK(split.pressured()->producer.resets==1&&split.pressured()->producer.lock==1000);
+    split.presented(8);CHECK(!split.pressured());split.enable(false);CHECK(!split.pressured());
+    a={};a.known=a.consistent=true;b=a;b.syncNs=100;b.recordNs=200;
     IdleGapProfile p;p.enable(true);
     p.wait(0,10000000,a,b,1);p.wait(15000000,25000000,b,b,1);p.finish(30000000,b,2);
     auto r=p.take();CHECK(r.count==1&&r.worst[0].wallNs()==30000000&&r.worst[0].waitNs==20000000&&r.worst[0].segments==2);
@@ -214,7 +250,7 @@ static void aggregateFrames(){
     profile.enable(true);CHECK(!profile.take().frameCount);++groups;
 }
 int main(){
-    views();publicationABA();producerWaits();boundedTracker();concurrentPublication();
+    responsivePublication();views();publicationABA();producerWaits();boundedTracker();concurrentPublication();
     replayerGap(false,false,false);replayerGap(true,false,false);replayerGap(true,true,false);replayerGap(true,false,true);
     cpuLifetime();imageLifecycle();imageBounds();imagePublicationRace();actualImageLocks();boundedProducerLog();aggregateFrames();
     std::printf("STREAM_IDLE_ATTRIBUTION_PASS groups=%u actualQueue=1 actualReplayer=1 noGame=1 noGPU=1\n",groups);

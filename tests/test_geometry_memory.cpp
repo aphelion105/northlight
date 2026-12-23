@@ -11,7 +11,49 @@ int main(){
     assert(retainColdSources(208*MiB,64*MiB,true)&&!retainColdSources(208*MiB-1,64*MiB,true));
     assert(!retainColdSources(512*MiB,0,false)&&!retainColdSources(512*MiB,37*MiB,true));
     assert(retainColdSources(512*MiB,38*MiB,true)&&!retainColdSources(512*MiB,38*MiB,false));
+    RegionBudget shared;
+    assert(!shared.acquire(RegionBudget::Reflection,319*MiB));
+    assert(shared.acquire(RegionBudget::Reflection,320*MiB));
+    assert(!shared.acquire(RegionBudget::Geometry,511*MiB));
+    assert(shared.acquire(RegionBudget::Geometry,512*MiB));
+    shared.release(RegionBudget::Reflection);
+    assert(!shared.acquire(RegionBudget::Reflection,380*MiB));
+    shared.release(RegionBudget::Geometry);
+    {GeometryClaim claim;assert(claim.acquire(220*MiB));assert(!regionBudget.acquire(RegionBudget::Reflection,350*MiB));}
+    assert(regionBudget.acquire(RegionBudget::Reflection,350*MiB));regionBudget.release(RegionBudget::Reflection);
+    ReflectionPressure pressure;
+    assert(pressure.update(370*MiB,114*MiB,false)==ReflectionPressure::Full);
+    assert(pressure.update(242*MiB,123*MiB,false)==ReflectionPressure::Resident);
+    assert(pressure.update(144*MiB,20*MiB,true)==ReflectionPressure::Paused);
+    assert(pressure.update(176*MiB,14*MiB,true)==ReflectionPressure::Paused);
+    assert(pressure.update(196*MiB,17*MiB,true)==ReflectionPressure::Resident);
+    assert(pressure.update(235*MiB,18*MiB,true)==ReflectionPressure::Resident);
+    assert(pressure.update(360*MiB,44*MiB,false)==ReflectionPressure::Resident);
+    assert(pressure.update(368*MiB,44*MiB,false)==ReflectionPressure::Full);
     auto build=buildBudget();
+    // Same-map replacement overlaps one published region.
+    const auto retainedEntry=replacementBudget(0,true);
+    assert(admits({200*MiB,9*MiB,true},retainedEntry));
+    assert(!admits({200*MiB-1,9*MiB,true},retainedEntry));
+    assert(!admits({200*MiB,9*MiB-1,true},retainedEntry));
+    assert(!admits({138*MiB,10*MiB,true},replacementBudget(3*MiB)));
+    assert(admits({142*MiB,12*MiB,true},replacementBudget(2*MiB,false,true)));
+    assert(!admits({142*MiB-1,12*MiB,true},replacementBudget(2*MiB,false,true)));
+    assert(!admits({142*MiB,12*MiB-1,true},replacementBudget(2*MiB,false,true)));
+    assert(!replacementBudget(UINT64_MAX).valid&&!replacementBudget(UINT64_MAX/2,false,true).valid);
+    // Same-map, no-live-generation recovery after Dalaran retirement.
+    const auto recovery=nativeColdBuildBudget(0,true,true);
+    assert(recovery.available==176*MiB&&recovery.largest==16*MiB);
+    assert(admits({208*MiB,17*MiB,true},recovery));
+    assert(!admits({208*MiB,17*MiB,true},nativeColdBuildBudget(0,true)));
+    assert(!admits({271*MiB,26*MiB,true},coldChunkBuildBudget()));
+    assert(!admits({176*MiB-1,26*MiB,true},recovery)&&!admits({271*MiB,16*MiB-1,true},recovery));
+    assert(admits({130*MiB,17*MiB,true},nativeColdBuildBudget(MiB,false,true)));
+    assert(!admits({130*MiB,17*MiB-1,true},nativeColdBuildBudget(MiB,false,true)));
+    assert(admits({130*MiB,17*MiB,true},nativeColdUploadBudget(MiB/2,true)));
+    assert(!admits({130*MiB,17*MiB,true},nativeColdUploadBudget(MiB/2)));
+    assert(!admits({130*MiB,17*MiB,true},nativeColdUploadBudget(MiB,true)));
+    assert(!nativeColdBuildBudget(UINT64_MAX,false,true).valid&&!nativeColdUploadBudget(UINT64_MAX,true).valid);
     const auto chunk=chunkBuildBudget();assert(chunk.valid&&chunk.available==480*MiB&&chunk.largest==33*MiB);
     assert(admits({500*MiB,120*MiB,true},chunk)&&!admits({479*MiB,120*MiB,true},chunk));
     // Real Dalaran entry and replacement budgets. A cold retry leaves

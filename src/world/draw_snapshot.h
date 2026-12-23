@@ -588,6 +588,10 @@ private:
     bool store(const CacheKey& key,Mesh&& mesh,std::uint64_t ibBegin,std::uint64_t ibBytes,UINT low,const std::uint64_t* begins,const std::uint64_t* lockBytes,const std::uint64_t* readBytes,std::shared_ptr<const Mesh>* shared,void* vertexKey,void* indexKey){
         // Detached bytes still occupy VA. Capture remains transient until freed.
         if(!sources_->retiring.expired())return false;
+        // A crowded camera can scan several times the recovery cache in one
+        // frame. Limit replacement traffic, not reads. The caller still owns
+        // this fully validated mesh and uses it for the current draw.
+        if(sources_->ceiling<SnapshotCacheLimit&&maintenance_.snapshotEvictedBytes>=sources_->limit/8)return false;
         try{
             replayContent(key,mesh);
             CacheEntry entry;entry.key=key;entry.producer=this;entry.compacted=compacted_;entry.low=low;
@@ -737,6 +741,7 @@ private:
     void rememberPlan(const void* data,size_t rawBytes,std::uint64_t hash,D3DFORMAT format,
                       const Draw& draw,const Mesh& mesh,UINT low,UINT high){
         if(!sources_->retiring.expired()||!retiringIndices_.expired())return;
+        if(decodedLimit_<IndexCacheLimit&&maintenance_.indexEvictedBytes>=decodedLimit_/8)return;
         try {
             const size_t estimate=sizeof(DecodedEntry)+128+rawBytes+mesh.indices.size()*sizeof(UINT)+copyRuns_.size()*sizeof(CopyRun);
             if(estimate>decodedLimit_-sizeof(decoded_))return;

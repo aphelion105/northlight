@@ -44,6 +44,42 @@ void OwnedReflection::RetireObsolete()
     if (complete && (result.state == OwnedPreparationState::Cancelled || !m_enabled || m_failed || m_replacementFailed || result.request != m_request))
         m_preparation.Retire();
 }
+#if defined(_WIN32) && !defined(_WIN64)
+void OwnedReflection::CancelReplacement()
+{
+    if(!m_streaming||!m_enabled)return;
+    if(m_request&&m_request!=m_activeRequest){
+        WATER_LOG_INFO("owned replacement cancelled request=%llu retained=%llu reason=address-space",
+            static_cast<unsigned long long>(m_request),static_cast<unsigned long long>(m_activeRequest));
+        m_waiting=nullptr;
+        if(m_active)ReplacementRenderer().ReleaseDefaultPool();
+        else ActiveRenderer().ReleaseDefaultPool();
+        m_preparation.SetContext(m_identity,false);
+        m_preparation.SetContext(m_identity,true);
+        m_request=m_active&&m_activeIdentity==m_identity?m_activeRequest:0;
+        m_failed=m_replacementFailed=false;
+    }
+    RetireObsolete();
+}
+bool OwnedReflection::FirstUploadReady()
+{
+    // Keep the worker slot occupied until the first successful draw. A completed
+    // upload has no second scene or staging work to fund. It is not published yet.
+    return m_enabled && m_streaming && !m_active && m_request && m_waiting &&
+        !m_failed && !m_replacementFailed && ActiveRenderer().HasGeometry() &&
+        m_readyUpload==m_request;
+}
+void OwnedReflection::SetRegionBudget(unsigned (__cdecl* gate)(unsigned),unsigned mode)
+{
+    m_regionGate=gate;m_residentOnly=mode!=0;
+    if(mode==1 && FirstUploadReady()){
+        WATER_LOG_INFO("owned first upload retained request=%llu awaiting=receiver",
+            static_cast<unsigned long long>(m_request));
+        return;
+    }
+    if(m_residentOnly)CancelReplacement();
+}
+#endif
 void OwnedReflection::Disable()
 {
     m_coverage={};
@@ -172,6 +208,24 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
     if (m_failDraw != settings.reflectionOwnedFailDraw) RetryFailure();
     m_failDraw = settings.reflectionOwnedFailDraw;
     RetireObsolete();
+#if defined(_WIN32) && !defined(_WIN64)
+    if(streaming&&m_residentOnly){
+        // Never start an import or restore lost GPU buffers in this mode.
+        // The ordinary retention checks still reject incompatible water.
+        m_reason="using host view under memory pressure";
+        // SelectRequest and the identity change above still invalidate a stale
+        // map, source or preparation. Do not start a new upload in this branch.
+        if(FirstUploadReady()){
+            if(m_waiting->worldRender && m_waiting->worldRender->views.empty() && !ReceiverMatches(*m_waiting,input)){
+                CancelReplacement();
+                return false;
+            }
+            return ReadyFrame(device,input,ActiveRenderer(),"using first resident upload under memory pressure");
+        }
+        if(!m_active||!ActiveRenderer().HasGeometry()||!CanRetain(input))return false;
+        return Retain(device,input,settings,"using resident scenery under memory pressure");
+    }
+#endif
     if (m_failed) return false;
     if (m_replacementFailed) {
         m_reason = "world replacement failed; active coverage unavailable";
@@ -193,6 +247,10 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
                m_activeIdentity.regionX==m_identity.regionX && m_activeIdentity.regionY==m_identity.regionY &&
                m_activeIdentity.receiver==m_identity.receiver && m_activeIdentity.preparation==m_identity.preparation)
                 description.reuse=m_active;
+#if defined(_WIN32) && !defined(_WIN64)
+            if(streaming)description.regionGate=m_regionGate;
+            if(streaming&&m_active&&m_activeIdentity.SameSource(m_identity))description.textureSeed=m_active;
+#endif
             m_request=m_preparation.SubmitWorld(description);
         }
         else m_request=m_preparation.Submit(Fixture(settings));
@@ -230,6 +288,11 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
             static_cast<unsigned long long>(m_request),prepared.worldResult?prepared.worldResult->textureMipBias:0u,unsigned(scene.models.size()),unsigned(scene.textures.size()),unsigned(scene.region->instances.size()),unsigned(scene.region->water.size()),
             scene.omittedModelReferences,scene.omittedWmoReferences,scene.omittedWaterSurfaces,static_cast<unsigned long long>(m_waiting->preparedBytes),
             prepared.worldResult?prepared.worldResult->archiveMilliseconds:0,prepared.worldResult?prepared.worldResult->assetMilliseconds:0,prepared.worldResult?prepared.worldResult->derivedMilliseconds:0);
+#if defined(_WIN32) && !defined(_WIN64)
+        WATER_LOG_INFO("owned CPU storage request=%llu terrain_backing=%llu shared_texture_bytes=%llu included_in_prepared=1",
+            static_cast<unsigned long long>(m_request),static_cast<unsigned long long>(m_waiting->terrainBackingBytes),
+            static_cast<unsigned long long>(m_waiting->sharedTextureBytes));
+#endif
         if(prepared.worldResult){const auto& r=*prepared.worldResult;
             WATER_LOG_INFO("owned world stages tiles_ms=%.1f live_ms=%.1f models_ms=%.1f buildings_ms=%.1f textures_ms=%.1f instances_ms=%.1f lookups=%u lookup_ms=%.1f reads=%u read_ms=%.1f file_checks=%u file_check_ms=%.1f",
                 r.stageMilliseconds[0],r.stageMilliseconds[1],r.stageMilliseconds[2],r.stageMilliseconds[3],r.stageMilliseconds[4],r.stageMilliseconds[5],
@@ -295,7 +358,11 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
         return Retain(device,input,settings,"retaining owned world during GPU upload");
     }
     m_drawReplacement = replacing;
-    if (ReadyFrame(device,input,renderer,m_world ? "partial owned world ready" : "owned geometry fixture ready")) return true;
+    const bool ready=ReadyFrame(device,input,renderer,m_world ? "partial owned world ready" : "owned geometry fixture ready");
+#if defined(_WIN32) && !defined(_WIN64)
+    m_readyUpload=ready && !m_active && m_waiting ? m_request : 0;
+#endif
+    if(ready)return true;
     return Retain(device,input,settings,"retaining owned world while replacement targets are unavailable");
 }
 
@@ -586,6 +653,10 @@ void OwnedReflection::LoseDevice()
     EndFrame();
     ActiveRenderer().ReleaseDefaultPool();
     ReplacementRenderer().ReleaseDefaultPool();
+#if defined(_WIN32) && !defined(_WIN64)
+    m_readyUpload=0;
+    if(m_residentOnly && !m_active)CancelReplacement();
+#endif
     RetryFailure(); // Compatible CPU data survives; GPU generation never does.
 }
 void OwnedReflection::ReleaseAll()

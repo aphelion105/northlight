@@ -10,7 +10,30 @@ float4 cReceiverContinuation : register(c77); // continuation interval (xy), cov
 float4 cReceiverCoverageFade : register(c78); // world XY centre, inner X reach, reciprocal fade width
 #include "reflection_scenery_raster.hlsli"
 #include "reflection_visibility.hlsli"
-ReflectionOutput SampleSceneryReflection(float2 pixel, LiquidSurface surface, out float excludedLand)
+#ifndef DEFERRED_SLIME
+// Undo the flat mirror transform in view space. The native colour contains
+// the room's local lights, which the independent static mesh does not have.
+// Keep the mirror's own material for off-screen or occluded surfaces.
+float3 IndoorHitColour(float3 mirroredView, float3 material)
+{
+    float3 up = float3(cViewToWorld0.z, cViewToWorld1.z, cViewToWorld2.z);
+    float height = cReceiverContinuation.w - cViewToWorld3.z - dot(mirroredView, up);
+    float3 view = mirroredView + (2.0 * height) * up;
+    if (view.z <= 1.0e-4) return material;
+    float2 pixel = floor(ViewToPixel(view) + 0.5);
+    if (!InsideViewport(pixel)) return material;
+    float raw = SampleRawDepth(sOpaqueDepth, pixel);
+    if (raw <= 0 || IsTrueSky(raw) || BeyondFarClip(raw) || SampleRawDepth(sDepth, pixel) < raw)
+        return material;
+    // One texel of tolerance widened for rasterisation at grazing angles.
+    float footprint = 2.0 * view.z / (abs(cViewToNdc.y) * cViewportPx.w);
+    float agreement = saturate(2.0 - abs(ViewZ(raw) - view.z) / max(0.02, 2.0 * footprint));
+    float3 local = tex2Dlod(sSceneBefore, float4((pixel + 0.5) * cTexelGrid.xy, 0, 0)).rgb;
+    return lerp(material, local, agreement);
+}
+#endif
+
+ReflectionOutput SampleSceneryReflection(float2 pixel, LiquidSurface surface, bool enclosed, out float excludedLand)
 {
     // D3D9 integer raster centres and the independently rendered view's FOV.
     float2 at=SceneryRaster(pixel);
@@ -52,6 +75,10 @@ ReflectionOutput SampleSceneryReflection(float2 pixel, LiquidSurface surface, ou
             bool dry=InsideViewport(guidePixel) && opaque>0 && !IsTrueSky(opaque) && !BeyondFarClip(opaque) && surfaceDepth>=opaque;
             excludedLand+=dry ? tapWeight:0;
         }
+#ifndef DEFERRED_SLIME
+        [branch] if (enclosed && valid)
+            contribution.rgb=IndoorHitColour(ViewPosition(sourcePixel,z), contribution.rgb);
+#endif
         float3 source=WorldPosition(ViewPosition(sourcePixel,z));
         // Flat views use their receiving height; sloped fields keep the established
         // warped geometry distance. The receiver mask separates independently drawn views.
@@ -67,10 +94,10 @@ ReflectionOutput SampleSceneryReflection(float2 pixel, LiquidSurface surface, ou
     return result;
 }
 
-ReflectionOutput SceneryReflection(float2 pixel, float2 unbentPixel, LiquidSurface surface)
+ReflectionOutput SceneryReflection(float2 pixel, float2 unbentPixel, LiquidSurface surface, bool enclosed)
 {
     float excludedLand;
-    ReflectionOutput result=SampleSceneryReflection(pixel,surface,excludedLand);
+    ReflectionOutput result=SampleSceneryReflection(pixel,surface,enclosed,excludedLand);
     // At contact the smaller mirror can straddle its plane cut while the native
     // pixel is still wet. Its surviving bank taps are colour evidence, not a
     // fractional hole showing sky. Ease that recovery out as the water deepens.
@@ -78,7 +105,7 @@ ReflectionOutput SceneryReflection(float2 pixel, float2 unbentPixel, LiquidSurfa
     // True empty scenery within water retains the ordinary sky fallback.
     [branch] if(result.colour.a<1 && (excludedLand>0 || contact>0) && any(abs(pixel-unbentPixel)>.01)){
         float unused;
-        ReflectionOutput fallback=SampleSceneryReflection(unbentPixel,surface,unused);
+        ReflectionOutput fallback=SampleSceneryReflection(unbentPixel,surface,enclosed,unused);
         float original=result.colour.a;
         float recovery=max(contact,excludedLand>0 ? 1:0);
         float recovered=fallback.colour.a>1e-5 ? (1-original)*recovery:0;

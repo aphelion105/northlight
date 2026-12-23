@@ -70,6 +70,19 @@ inline NorthlightGI::Vec3 quantizeDirection(NorthlightGI::Vec3 direction,float s
     if(dot(q,q)<1e-12f)return direction;
     return normalized(q);
 }
+// Keep the complete committed basis (including the dynamic overlay) until
+// the raw or quantized light drifts by one far texel at half depth range.
+// Compare to the last render, never to the previous request, so slow drift
+// cannot accumulate without a redraw. Never cross the basis switch at .95.
+inline bool retainFarDirection(NorthlightGI::Vec3 cached,NorthlightGI::Vec3 raw,
+                               NorthlightGI::Vec3 desired,float texel){
+    const float tolerance=std::min(1.f/1024.f,texel*(2.f*InverseShadowDepth));
+    const auto within=[&](NorthlightGI::Vec3 direction){
+        const auto d=direction-cached;
+        return (std::fabs(direction.z)>.95f)==(std::fabs(cached.z)>.95f)&&dot(d,d)<=tolerance*tolerance;
+    };
+    return texel>0&&cached.z>.05f&&within(raw)&&within(desired);
+}
 inline void replayProjection(const float* inverseView,const float* light,float* rows){
     std::memset(rows,0,64);
     for(int row=0;row<4;++row)for(int col=0;col<4;++col)for(int k=0;k<4;++k)

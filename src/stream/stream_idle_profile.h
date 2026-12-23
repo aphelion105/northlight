@@ -130,6 +130,7 @@ public:
 // Boundary observations, not an attribution of the entire interval to a thread
 // or a blocking call. Producer counters can include work outside the interval.
 struct IdlePoint {
+    std::uint64_t pendingSinceNs=0,lastBatchNs=0,lastPublishedNs=0,earlyPublishes=0;
     std::uint64_t recorded=0,published=0,replayed=0,waitSeq=0;
     std::uint64_t syncNs=0,presentNs=0,backpressureNs=0,recordNs=0,lockNs=0,snapshotNs=0,publishes=0;
     std::uint64_t frame=0,presents=0;std::uint32_t epoch=0;std::int32_t cooperative=0;
@@ -147,7 +148,29 @@ struct IdleGap {
     IdleCpuSample cpuFirst,cpuLast;IdleImageSelection image;
     std::uint64_t wallNs()const{return endNs>=startNs?endNs-startNs:0;}
 };
+// Group wait time by the queue state at gap entry. Producer counters
+// are non-exclusive boundary deltas, never a sum of time spent on the CPU.
+struct IdleWaitBreakdown {
+    std::uint64_t empty=0,unpublished=0,published=0,unknown=0;
+    std::uint64_t sync=0,present=0,backpressure=0,record=0,lock=0,snapshot=0,publications=0,commands=0;
+    unsigned resets=0;
+    void add(std::uint64_t ns,const IdlePoint& a,const IdlePoint& b){
+        if(!a.known||!a.consistent||a.replayed>a.published||a.published>a.recorded)unknown+=ns;
+        else if(a.published>a.replayed)published+=ns;
+        else if(a.recorded>a.published)unpublished+=ns;
+        else empty+=ns;
+        if(!a.known||!b.known||a.epoch!=b.epoch){++resets;return;}
+        const auto addDelta=[&](std::uint64_t& total,std::uint64_t first,std::uint64_t last){
+            if(last>=first)total+=last-first;else ++resets;
+        };
+        addDelta(sync,a.syncNs,b.syncNs);addDelta(present,a.presentNs,b.presentNs);
+        addDelta(backpressure,a.backpressureNs,b.backpressureNs);addDelta(record,a.recordNs,b.recordNs);
+        addDelta(lock,a.lockNs,b.lockNs);addDelta(snapshot,a.snapshotNs,b.snapshotNs);
+        addDelta(publications,a.publishes,b.publishes);addDelta(commands,a.recorded,b.recorded);
+    }
+};
 struct IdleFrame {
+    IdleWaitBreakdown producer;
     IdleGap largest;std::uint64_t waitNs=0,firstNs=0,lastNs=0,streamFrame=0;unsigned gaps=0,segments=0;
 };
 struct IdleReport {unsigned frames=0,gaps=0,count=0,slowFrames=0,frameCount=0;std::array<IdleGap,4> worst{};std::array<IdleFrame,4> worstFrames{};};
@@ -158,6 +181,7 @@ public:
     static constexpr unsigned WindowFrames=120;
     void enable(bool on){if(enabled_==on)return;enabled_=on;open_=false;current_={};window_={};frame_={};shortSamples_=0;}
     bool open()const{return enabled_&&open_;}
+    const IdleFrame* pressured()const{return enabled_&&frame_.waitNs>=8000000?&frame_:nullptr;}
     std::uint64_t startNs()const{return current_.startNs;}
     // Enrich at most four new subthreshold maxima per frame. A later unsampled
     // maximum replaces the complete record, retaining unknown optional fields.
@@ -181,6 +205,7 @@ public:
         current_.cpuLast=cpu;current_.image=image;current_.imageSampled=imageSampled;
         if(frame_.gaps&&current_.startNs<frame_.lastNs)frame_={};
         if(!frame_.gaps)frame_.firstNs=current_.startNs;
+        frame_.producer.add(current_.waitNs,current_.first,current_.last);
         frame_.lastNs=end;frame_.waitNs+=current_.waitNs;frame_.segments+=current_.segments;++frame_.gaps;
         if(current_.wallNs()>frame_.largest.wallNs())frame_.largest=current_;
         if(current_.wallNs()<ThresholdNs)return;

@@ -43,6 +43,29 @@ void parity(Space& space,Probe& probe,Budget budget){
 std::uint64_t randomState=0x4096a64fffull;
 unsigned randomWord(){randomState=randomState*6364136223846793005ull+1;return unsigned(randomState>>32);}
 int main(){
+    {
+        Space map;Probe bounded;Budget need{64*MiB,32*MiB,true};
+        Hints hints{128*MiB,256*MiB-1,[](std::uint64_t)->std::uint64_t{return 300*MiB;}};
+        auto request=[&](unsigned tick){
+            return bounded.sample(need,[&](auto& n){return map.status(n);},
+                [&](auto a,auto& r){return map.query(a,r);},AddressMaximum,tick,&hints);
+        };
+        map.set(128,256,true);
+        assert(admits(request(1).memory,need)&&bounded.stats().hintHits==1);
+        map.set(128,256,false);map.set(600,800,true);
+        const auto stale=request(2);
+        assert(!stale.memory.valid&&!stale.fullScan&&stale.regionQueries<=5&&bounded.stats().boundedMisses==1);
+        assert(!request(3).memory.valid&&bounded.stats().reserveChecks==1);
+        hints.first=600*MiB;
+        assert(admits(request(4).memory,need)&&bounded.stats().hintHits==2);
+        map.set(600,800,false);map.set(300,380,true);
+        assert(admits(request(105).memory,need)&&bounded.stats().reserveHits==1);
+        map.set(335,380,false);
+        assert(!request(106).memory.valid&&bounded.stats().shortTotals==1&&!bounded.stats().fullScans);
+        map.set(300,335,false);map.set(800,1000,true);
+        auto mandatory=request(0);assert(mandatory.fullScan&&admits(mandatory.memory,need));
+        std::puts("PASS bounded addresses, stale and raced reservations, cooldown, fresh recovery, mandatory fallback");
+    }
     namespace Readback=NorthlightReadbackBudget;
     const auto bytes=Readback::imageBytes(3840,2160,4);
     const auto surface=Readback::surfaceLockBytes(bytes);
@@ -70,6 +93,59 @@ int main(){
     state={512*MiB,43*MiB,true};assert(!Readback::check(bytes,current).allowed);
     state={surface+ProcessReserve,surface+ContiguousMargin,true};
     assert(Readback::check(bytes,current).allowed);
+    // Dalaran, frames 15455 and 15578: 4K full locks still fail. The
+    // bounded strip path fits while preserving both existing margins.
+    for(const auto available:{275480576ull,276226048ull}){
+        auto replay=[&](Budget,bool* exact){*exact=true;return Sample{available,65130496,true};};
+        assert(!Readback::check(bytes,replay).allowed);
+        assert(Readback::check(Readback::worldStagingBytes(3840,2160),replay).allowed);
+    }
+    assert(!Readback::worldStagingBytes(0,0)&&!Readback::worldStagingBytes(UINT32_MAX,UINT32_MAX));
+    auto critical=[](Budget,bool*){return Sample{231*MiB,13*MiB,true};};
+    assert(!Readback::check(Readback::worldStagingBytes(3840,2160),critical).allowed);
+    {
+        Space fragmented;Probe optional;
+        const auto need=NorthlightGeometryMemory::budgetWith(2*MiB,2*MiB);
+        auto ask=[&](uint64_t tick,Budget b){
+            return optional.sample(b,[&](auto& n){return fragmented.status(n);},
+                [&](auto address,auto& region){return fragmented.query(address,region);},AddressMaximum,tick);
+        };
+        fragmented.set(0,231,true);
+        assert(!admits(ask(1,need).memory,need)&&fragmented.queries==0);
+        for(unsigned i=0;i<4096;i+=16)fragmented.set(i,i+16,false);
+        for(unsigned i=0;i<4096;i+=16)fragmented.set(i,i+13,true);
+        for(unsigned i=0;i<120;++i)assert(!admits(ask(10+i*10,need).memory,need));
+        assert(optional.stats().fullScans==12&&optional.stats().deferredScans==108);
+        const Budget small{100*MiB,10*MiB,true};
+        assert(admits(ask(1201,small).memory,small));
+        fragmented.set(256,320,true);
+        assert(admits(ask(0,need).memory,need)); // required work sees recovery immediately
+        assert(admits(ask(1202,need).memory,need));
+        assert(fragmented.statusCalls==124);
+    }
+    {
+        Retry backoff;
+        const Budget need{321*MiB,17*MiB,true};
+        unsigned checks=0;
+        auto total=[&]{++checks;return 238*MiB;};
+        backoff.denied(100,need,{238*MiB,0,false},16*MiB);
+        assert(!backoff.ready(349,24*MiB,total)&&checks==1);
+        assert(backoff.ready(200,16*MiB,[]{return 321*MiB;})); // Early recovery.
+        assert(backoff.ready(350,16*MiB,total)&&checks==1);
+        backoff.denied(400,need,{500*MiB,16*MiB,true},16*MiB);
+        assert(!backoff.ready(401,16*MiB,total)&&checks==1);
+        assert(backoff.ready(402,17*MiB,total)&&checks==1);
+        Space fragmented;Probe staticCache;
+        for(unsigned i=0;i<238;i+=14)fragmented.set(i,i+13,true);
+        for(unsigned i=1;i<=120;++i){
+            const auto o=staticCache.sample(need,[&](auto& n){return fragmented.status(n);},
+                [&](auto address,auto& region){return fragmented.query(address,region);},AddressMaximum,i);
+            assert(!admits(o.memory,need)&&!o.fullScan);
+        }
+        assert(staticCache.stats().shortTotals==120&&fragmented.queries==0);
+        fragmented.set(512,1024,true);
+        assert(admits(fragmented.sample(staticCache,need).memory,need));
+    }
     Probe probe;Space space;space.set(32,2048,true);const auto budget=dynamicBudget(64*MiB);
     auto cold=space.sample(probe,budget);assert(cold.fullScan&&!cold.witnessOnly&&cold.regionQueries==3&&cold.memory.largest==2016*MiB&&admits(cold.memory,budget));
     auto warm=space.sample(probe,budget);assert(warm.witnessOnly&&!warm.fullScan&&warm.regionQueries==1&&warm.memory.largest==cold.memory.largest);

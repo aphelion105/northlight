@@ -45,6 +45,7 @@ inline const std::map<std::string,const char*> Labels={
     {"HDRColorSpace","HDR color space"},{"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
     {"HDRAutoMinEV","Auto exposure minimum (EV)"},{"HDRAutoMaxEV","Auto exposure maximum (EV)"},{"HDRLightAdaptation","Bright adaptation T90 (s)"},{"HDRDarkAdaptation","Dark adaptation T90 (s)"},
     {"NightBrightness","Night brightness (%)"},{"EquipmentLights","Equipment and effect lights"},
+    {"GIRoomLightRetention","Retained room light (%)"},
     {"GIPreserveRigidRoomLight","Preserve baked room light on static props"},
     {"ShadowRefreshCpuMs","Shadow map refresh target (ms)"},
     {"CaptureBudgetMiB","Capture memory (MiB)"},{"ActorShadowBudgetMiB","Character shadow memory (MiB)"},{"MinSkinnedTriangles","Minimum character triangles"},{"LocalLightLimit","Total local lights (0 = off)"},{"GpuBudgetMs","GPU effect budget (ms)"},{"ActorShadowCpuMs","Shadow CPU budget (ms)"},
@@ -63,7 +64,7 @@ struct Section { const char* id; std::vector<Group> groups; };
 inline const std::vector<Section> QualitySections={
     {"lighting",{
         {"gi","Global illumination","GI","GIStrength",
-            "GIBrightness GIPrelitMix GIBounces GIPreserveRigidRoomLight GIDistance GIChunkRadius GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIProbeAhead"},
+            "GIBrightness GIPrelitMix GIRoomLightRetention GIBounces GIPreserveRigidRoomLight GIDistance GIChunkRadius GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIProbeAhead"},
         {"ao","Ambient occlusion","ContactAO","AOStrength","AOMethod AOQuality AORadius"},
         {"local","Environment and local lights",nullptr,"NightBrightness LocalLights","LocalLightLimit EquipmentLights"},
         {"filter","World shadows","WorldShadows","SoftShadows ShadowStrength ShadowSoftness",

@@ -18,6 +18,7 @@ fixture = r'''
 #include "world_probe_cache.h"
 #include "probe_atlas_delta.h"
 #include "probe_local_visibility.h"
+#include "probe_detail_volume.h"
 #include "diagnostics_switch.h"
 #include <cassert>
 #include <limits>

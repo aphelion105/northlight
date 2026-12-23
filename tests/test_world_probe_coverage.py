@@ -90,6 +90,13 @@ def main():
     separate=renderer.split('if(giRequested&&!mergedGI){',1)[1].split('if(profile)profile->mark("GI")',1)[0]
     assert separate.index(previous)<separate.index('"world GI pass"')<separate.index(current)
     assert separate.split('"world GI pass"',1)[1].split(current,1)[0].count('\n')<=2
+    # The optional indoor grid borrows material sampler 9 for only this draw.
+    # Restore it before checking the result, including on the error path.
+    assert 'probeAtlas.detail(),probeAtlas.detailWindow()' in inputs
+    assert 'in.probes.gridActive>.5f&&in.probes.detail' in separate
+    assert separate.index('SetTexture(9,in.probes.detail)')<separate.index('const auto result=quad();') \
+        <separate.index('if(detailed)d->SetTexture(9,in.material)')<separate.index('"world GI pass"')
+    assert 'else d->SetPixelShader(gi_);' in separate
 
     atlas={}
     for key in itertools.product(range(-20,-12),range(-4,4),range(-2,6)):

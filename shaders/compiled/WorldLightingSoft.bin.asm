@@ -131,8 +131,8 @@
   41:     if_lt -r2.x, c7.y
   44:       mov r2.w, c8.w
   45:       max oC1.xyz, c18, r2.w
-  46:       mul oC0, r0_abs.yyyx, c27.y
-  47:       mov oC1.w, -c7.x
+  46:       add_sat oC1.w, r0.z, -c30.x
+  47:       mul oC0, r0_abs.yyyx, c27.y
   48:       mov r2.xzw, c7.y
   49:     else
   50:       add r3.x, -c0.z, c0.w

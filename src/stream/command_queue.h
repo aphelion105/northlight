@@ -141,6 +141,9 @@ class Queue {
     std::atomic<std::uint64_t> diagnosticPublished_{0},diagnosticPublishSerial_{0};
     Counter diagnosticHeldBatches_{0},diagnosticHeldCommands_{0},diagnosticHeldBytes_{0},diagnosticWakeSignals_{0};
     Counter diagnosticPartialBatches_{0},diagnosticPartialCommands_{0};
+    std::atomic<std::uint64_t> diagnosticPending_{0},diagnosticBatchNs_{0},diagnosticPublishedNs_{0};
+    Counter diagnosticEarly_{0};
+    bool responsive_=false;
     bool idleTracking_=false;   // configured by the producer before the consumer starts; immutable during replay
     // Consumer-private.
     alignas(kLine) Chunk* rchunk_;
@@ -251,7 +254,17 @@ class Queue {
         }
         wake();
     }
-    void beginDiagnosticPublish(){if(idleTracking_)diagnosticPublishSerial_.store(diagnosticPublishSerial_.load(std::memory_order_relaxed)+1,std::memory_order_release);}
+    void beginDiagnosticPublish(){
+        if(!idleTracking_)return;
+        diagnosticPublishSerial_.store(diagnosticPublishSerial_.load(std::memory_order_relaxed)+1,std::memory_order_release);
+        const auto first=diagnosticPending_.load(std::memory_order_relaxed);
+        if(first){
+            const auto time=nowNs();
+            diagnosticBatchNs_.store(time>=first?time-first:0,std::memory_order_relaxed);
+            diagnosticPublishedNs_.store(time,std::memory_order_relaxed);
+            diagnosticPending_.store(0,std::memory_order_relaxed);
+        }
+    }
     void endDiagnosticPublish(){if(idleTracking_){diagnosticPublished_.store(recorded_.load(std::memory_order_relaxed),std::memory_order_release);diagnosticPublishSerial_.store(diagnosticPublishSerial_.load(std::memory_order_relaxed)+1,std::memory_order_release);}}
     void recycle(Chunk* c){
         c->next.store(nullptr,std::memory_order_relaxed);c->published.store(0,std::memory_order_relaxed);c->end.store(0,std::memory_order_relaxed);
@@ -378,6 +391,7 @@ public:
     void commit(){
         assert(open_);
         wpos_+=openSize_;sinceCmds_+=1;sinceBytes_+=openSize_;open_=false;
+        if(idleTracking_&&sinceCmds_==1)diagnosticPending_.store(nowNs(),std::memory_order_relaxed);
         recorded_.store(recorded_.load(std::memory_order_relaxed)+1,std::memory_order_release);
 #ifdef NORTHLIGHT_STREAM_CHECK_WAIT
         if(openFlagged_)flaggedSeqs_.push_back(recorded_.load(std::memory_order_relaxed));
@@ -387,7 +401,24 @@ public:
         else if(sleeping_.load()){
             if(idleTracking_){own(diagnosticPartialBatches_);own(diagnosticPartialCommands_,sinceCmds_);}
             publishLazy(); // A sleeping replay needs the ready prefix, not a full batch.
+        }else if(responsive_&&sinceCmds_>=8&&(sinceCmds_&7u)==0){
+            // During the spin before sleep, expose a short ready prefix
+            // only if replay has already retired the prior publication.
+            publishBeforeWork();
         }
+    }
+    // Producer only, between recording operations. No extra waits, no
+    // mutation of published draw packets, normal batching under load.
+    void responsivePublication(bool enabled){responsive_=enabled;}
+    unsigned publishBeforeWork(unsigned backlog=0){
+        if(!responsive_||open_||!sinceCmds_)return 0;
+        const auto prior=recorded_.load(std::memory_order_relaxed)-sinceCmds_;
+        const auto done=replayed_.load(std::memory_order_acquire);
+        if(!sleeping_.load()&&done<prior&&prior-done>backlog)return 0;
+        const auto ready=sinceCmds_;
+        if(idleTracking_)own(diagnosticEarly_);
+        publishLazy();
+        return ready;
     }
     // Producer only. An inline run is a single sequence point. Extend it
     // only inside the unpublished suffix and finish writing before waking
@@ -467,7 +498,9 @@ public:
     }
     // Producer only, before start/restart of the consumer. No producer-private
     // queue cursor is read by the consumer or written by this diagnostic.
-    void trackIdlePublications(bool on){idleTracking_=on;if(on){diagnosticPublished_.store(recorded_.load(std::memory_order_relaxed)-sinceCmds_,std::memory_order_relaxed);diagnosticPublishSerial_.store(0,std::memory_order_relaxed);}}
+    void trackIdlePublications(bool on){idleTracking_=on;
+        diagnosticPending_.store(0);diagnosticBatchNs_.store(0);diagnosticPublishedNs_.store(0);
+        if(on){diagnosticPublished_.store(recorded_.load(std::memory_order_relaxed)-sinceCmds_,std::memory_order_relaxed);diagnosticPublishSerial_.store(0,std::memory_order_relaxed);}}
     IdlePoint idlePoint()const{
         IdlePoint p;if(!idleTracking_)return p;p.known=true;
         const auto serial=diagnosticPublishSerial_.load(std::memory_order_acquire);
@@ -475,6 +508,10 @@ public:
 #ifdef NORTHLIGHT_STREAM_CHECK_WAIT
         if(idleSnapshotHook_)idleSnapshotHook_(idleSnapshotContext_);
 #endif
+        p.pendingSinceNs=diagnosticPending_.load(std::memory_order_relaxed);
+        p.lastBatchNs=diagnosticBatchNs_.load(std::memory_order_relaxed);
+        p.lastPublishedNs=diagnosticPublishedNs_.load(std::memory_order_relaxed);
+        p.earlyPublishes=get(diagnosticEarly_);
         p.waitSeq=waitSeq_.load(std::memory_order_relaxed);p.backpressure=bpWaiting_.load(std::memory_order_relaxed);p.express=express_.load(std::memory_order_acquire)!=nullptr;
         p.consistent=!(serial&1)&&serial==diagnosticPublishSerial_.load(std::memory_order_acquire)&&p.recorded==recorded_.load(std::memory_order_acquire)&&p.replayed==replayed_.load(std::memory_order_acquire)&&p.replayed<=p.published&&p.published<=p.recorded;
         p.syncNs=get(stats.syncNs);p.presentNs=get(stats.presentNs);p.backpressureNs=get(stats.backpressureNs);

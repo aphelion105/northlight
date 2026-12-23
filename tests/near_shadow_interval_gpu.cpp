@@ -14,7 +14,14 @@ struct WorldScreenEffectsTest {
  }
  static void flightCoverage(IDirect3DDevice9* d,IDirect3DTexture9* depth,IDirect3DSurface9* target){
   WorldRenderer old(d),fixed(d);setup(old,1,0);setup(fixed,1,0);
-  auto plan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();plan->shadowGround=-2;plan->shadowTerrainReach=1792;fixed.uploadedMeshPlan=plan;
+  auto plan=std::make_shared<NorthlightWorldMesh::WorldMeshUploadPlan>();plan->shadowGround=-2;plan->shadowTerrainReach=1792;fixed.bindMeshPlan(plan);
+#if defined(_WIN32) && !defined(_WIN64)
+  const auto original=fixed.flightCoverage({0,0,1400},fixed.uploadedMap);
+  plan.reset();assert(fixed.uploadedMeshPlan.expired());
+  const auto retained=fixed.flightCoverage({0,0,1400},fixed.uploadedMap);
+  assert(retained.center.z==original.center.z&&retained.radius==original.radius);
+  assert(fixed.flightCoverage({0,0,1400},"different-map").center.z==1400);
+#endif
   for(auto* w:{&old,&fixed}){
    w->context.camera[2]=1400;w->context.inverseView[14]=1400;w->context.view[14]=-1400;
    must(d->BeginScene());assert(w->render(target,depth,64,64,D3DFMT_A8R8G8B8,1,2000,0,1,1,nullptr,nullptr));must(d->EndScene());
@@ -25,6 +32,8 @@ struct WorldScreenEffectsTest {
    assert(count(before)==0&&count(after)>100);
   }
   assert(fixed.farShadowCoverage.radius==768&&fixed.farShadowCoverage.center.z==126);
+  fixed.bindMeshPlan({});
+  assert(fixed.flightCoverage({0,0,1400},fixed.uploadedMap).center.z==1400);
   fixed.farShadowCoverage.radius=288;assert(fixed.farMapRadius(0)==768&&fixed.farMapRadius(1)==768); // Deferred maps retain their own scale.
   std::puts("FLIGHT_SHADOW_PASS altitude=1400 sources=2 oldEmpty=1 fixedGround=1");
  }
@@ -327,7 +336,34 @@ struct WorldScreenEffectsTest {
   std::printf("NEAR_INTERVAL_PASS cases=%u movingChanges=%u environmentReuses=%u sources=2 detailOnOff=1 fallback=1 liveIntervalChange=1\n",cases,changes,reuses);
  }
 };
+static void farDirectionDrift(){
+    using namespace NorthlightWorldMath;
+    using NorthlightGI::Vec3;
+    unsigned redraws=0,steps=0;
+    for(float side:{-1.f,1.f}){
+        Vec3 cached{0,0,1},prior=cached;
+        const float texel=shadowFrame({},cached,288).texel;
+        for(int i=1;i<=2000;++i){
+            const auto raw=normalized(Vec3(side*i*.00001f,0,1));
+            const auto q=quantizeDirection(raw);
+            if(dot(q-prior,q-prior)>0)++steps;
+            prior=q;
+            if(dot(q-cached,q-cached)>0&&!retainFarDirection(cached,raw,q,texel)){
+                ++redraws;cached=q;
+            }
+            assert(dot(raw-cached,raw-cached)<=std::pow(texel*2/ShadowDepthSpan,2));
+        }
+        assert(!retainFarDirection(cached,{0,1,0},cached,texel));
+        assert(!retainFarDirection(cached,cached,{0,1,0},texel));
+        assert(!retainFarDirection(cached,cached,cached,0));
+    }
+    assert(redraws>0&&redraws<steps);
+    assert(!retainFarDirection({0,0,1},{.0005f,0,1},{.0005f,0,1},.125f));
+    assert(!retainFarDirection({.31225f,0,.95f},{.31225f,0,.95001f},{.31225f,0,.95001f},.5625f));
+    std::printf("FAR_DIRECTION_PASS changes=%u redraws=%u maxHalfDepthTexels=1\n",steps,redraws);
+}
 int main(int argc,char** argv){
+    farDirectionDrift();
  assert(argc==2);WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"NearInterval";wc.hInstance=GetModuleHandleW(nullptr);assert(RegisterClassW(&wc));HWND window=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,wc.hInstance,nullptr);assert(window);
  HMODULE module=LoadLibraryA(argv[1]);assert(module);auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));assert(create);auto* api=create(D3D_SDK_VERSION);
  D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;IDirect3DDevice9* device=nullptr;must(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&device));

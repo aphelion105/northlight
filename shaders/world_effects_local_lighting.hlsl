@@ -3,11 +3,11 @@
 // Missing probes use the analytic upper-sky fallback; resident cells replace
 // it with measured GI, including cells with corners inside solid geometry.
 struct GIOutput {float4 correction:COLOR0;float4 prelit:COLOR1;};
-GIOutput WorldGI(float2 uv:TEXCOORD0) {
+GIOutput worldGIReceiver(float2 uv,uniform bool detail) {
     GIOutput o;o.correction=0;o.prelit=0;
     float2 screen=uv;
     uv=halfDepthUV(uv);
-    float d=normalizedDepth(uv);if(d>=.99999||waterDistance(uv,d)>0)return o;
+    float d=normalizedDepth(uv);if(d>=.99999||(WaterInfo.x<1.5&&waterDistance(uv,d)>0))return o;
     float4 smoothNormal=tex2Dlod(NormalBuffer,float4(screen,0,0));
     // Probe interpolation needs a stable receiver normal across terrain facets.
     // Limit the footprint to compatible slopes and keep geometric silhouettes.
@@ -26,9 +26,11 @@ GIOutput WorldGI(float2 uv:TEXCOORD0) {
         }
         smoothNormal.xyz=normalize(sum);
     }
-    float3 correction=worldGIValue(worldPosition(uv,d),smoothNormal,false,o.prelit);
+    float3 correction=worldGIValue(worldPosition(uv,d),smoothNormal,false,o.prelit,detail);
     o.correction=float4(correction,0);return o;
 }
+GIOutput WorldGI(float2 uv:TEXCOORD0) {return worldGIReceiver(uv,false);}
+GIOutput WorldGIDetail(float2 uv:TEXCOORD0) {return worldGIReceiver(uv,true);}
 // Four POINT reads work on float32 textures without optional linear filtering.
 // Empty metadata nodes must never interpolate their dummy ground=0 into real
 // terrain heights. Density still fades with the ordinary bilinear weights.
@@ -67,7 +69,8 @@ float4 localDirectValue(float2 uv,int lightCount,bool reflection) {
     float2 halfUV=uv;
     uv=depthUV(uv);
     float d=normalizedDepth(uv);
-    if(d>=.99999||waterDistance(uv,d)>0)return 0;
+    bool wet=waterDistance(uv,d)>0;
+    if(d>=.99999||(WaterInfo.x<1.5&&wet))return 0;
     float3 smoothNormal=tex2Dlod(NormalBuffer,float4(halfUV,0,0)).xyz;
     // r47 K4: lamps read weaker in direct sun (30%). The first lighting pass (the sun, by day) left
     // its visibility in the baseline alpha (s12); LocalLightInfo.z is the share removed in full sun,
@@ -85,7 +88,7 @@ float4 localDirectValue(float2 uv,int lightCount,bool reflection) {
         float lambert=saturate(dot(n,toLight)*inv);
         result+=LocalLightColor[i].rgb*(reach*reach*lambert);
     }
-    if(reflection)result+=directLampGlint(uv,p,n,viewDistance(d));
+    if(reflection&&!wet)result+=directLampGlint(uv,p,n,viewDistance(d));
     return float4(result*(LocalLightInfo.y*(1-LocalLightInfo.z*sunlit)),0);
 }
 float4 LocalDirect(float2 uv:TEXCOORD0):COLOR0{return localDirectValue(uv,8,false);}
@@ -98,7 +101,8 @@ float4 LocalDirect1Glint(float2 uv:TEXCOORD0):COLOR0{return localDirectValue(uv,
 float4 localDirectWide(float2 uv,float4 LampPos[16],float4 LampColor[16],bool reflection) {
     float2 halfUV=uv;
     uv=depthUV(uv);
-    float d=normalizedDepth(uv);if(d>=.99999||waterDistance(uv,d)>0)return 0;
+    float d=normalizedDepth(uv);bool wet=waterDistance(uv,d)>0;
+    if(d>=.99999||(WaterInfo.x<1.5&&wet))return 0;
     float3 smoothNormal=tex2Dlod(NormalBuffer,float4(halfUV,0,0)).xyz;
     float sunlit=saturate((tex2Dlod(BaselineLighting,float4(halfUV,0,0)).a-(1-GridInfo.z))/max(GridInfo.z,.001));
     float3 p=worldPosition(uv,d);float3 n=autoBumpNormal(uv,p,smoothNormal,viewDistance(d),InverseView[0].xyz,InverseView[1].xyz,InverseView[2].xyz);
@@ -110,7 +114,7 @@ float4 localDirectWide(float2 uv,float4 LampPos[16],float4 LampColor[16],bool re
         float lambert=saturate(dot(n,toLight)*inv);
         result+=LampColor[i].rgb*(reach*reach*lambert);
     }
-    if(reflection)result+=directLampGlint(uv,p,n,viewDistance(d));
+    if(reflection&&!wet)result+=directLampGlint(uv,p,n,viewDistance(d));
     return float4(result*(LocalLightInfo.y*(1-LocalLightInfo.z*sunlit)),0);
 }
 float4 LocalDirect16(float2 uv:TEXCOORD0,uniform float4 LampPos[16]:register(c84),uniform float4 LampColor[16]:register(c100)):COLOR0 {
@@ -124,7 +128,7 @@ float4 LocalFlash(float2 uv:TEXCOORD0):COLOR0 {
     float2 halfUV=uv;
     uv=depthUV(uv);
     float d=normalizedDepth(uv);
-    if(d>=.99999||waterDistance(uv,d)>0)return 0;
+    if(d>=.99999||(WaterInfo.x<1.5&&waterDistance(uv,d)>0))return 0;
     float3 smoothNormal=tex2Dlod(NormalBuffer,float4(halfUV,0,0)).xyz;
     // r47 K4: lamps read weaker in direct sun (30%). The first lighting pass (the sun, by day) left
     // its visibility in the baseline alpha (s12); LocalLightInfo.z is the share removed in full sun,
@@ -154,7 +158,7 @@ float4 LocalFlash(float2 uv:TEXCOORD0):COLOR0 {
 // Subtract only this source's occluded radiance; ambient/GI and other lamps stay.
 float4 FlashShadow(float2 uv:TEXCOORD0):COLOR0 {
     float2 screen=uv;uv=depthUV(uv);float d=normalizedDepth(uv);
-    if(d>=.99999||waterDistance(uv,d)>0)return 0;
+    if(d>=.99999||(WaterInfo.x<1.5&&waterDistance(uv,d)>0))return 0;
     float4 normal=tex2Dlod(NormalBuffer,float4(screen,0,0));
     float3 p=worldPosition(uv,d);
     float3 n=autoBumpNormal(uv,p,normal.xyz,viewDistance(d),InverseView[0].xyz,InverseView[1].xyz,InverseView[2].xyz);

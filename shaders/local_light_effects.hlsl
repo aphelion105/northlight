@@ -149,8 +149,12 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
         if(filter==2)clip(-1);
         return 0;
     }
-    if(LocalDepthInfo.y>.5){float2 w=tex2Dlod(LocalWater,float4(uv,0,0)).rg;
-        if(w.x>LocalImage.z&&w.x<=localDistance(depth)+max(.012,w.x*.0007)&&w.y>.003)return 0;}
+    bool submerged=false;
+    // A negative mask mode only excludes the material glint. The ordinary
+    // shadow shader also handles this mode when glint creation failed.
+    if((glint?abs(LocalDepthInfo.y):LocalDepthInfo.y)>.5){float2 w=tex2Dlod(LocalWater,float4(uv,0,0)).rg;
+        submerged=w.x>LocalImage.z&&w.x<=localDistance(depth)+max(.012,w.x*.0007)&&w.y>.003;
+        if(submerged&&(!glint||LocalDepthInfo.y>.5))return 0;}
     // Rejected receivers need neither material decoding nor lamp shading inputs.
     float3 n=tex2Dlod(LocalNormals,float4(screen,0,0)).xyz;
     float3 geometricNormal=n;
@@ -175,7 +179,7 @@ float4 localLightingValue(float2 uv,int filter,bool glint=false) {
     }
     float occlusion=1-visibility;
     float3 corrected=-contribution*(occlusion*relevance*LocalDepthInfo.z);
-    if(glint){
+    if(glint&&!submerged){
         const float response=materialLampResponse(uv,localDistance(depth),normalize(LocalInverseView[3].xyz-p),n,-delta*inv);
         const float visible=1-occlusion*saturate(LocalDepthInfo.z);
         corrected+=LocalColor.rgb*(atten*atten*LocalGain.x*(1-LocalGain.y*sunlit)*response*visible*LocalShadowOffset.w);

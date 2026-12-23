@@ -10,7 +10,7 @@
         IDirect3DTexture9 *probeBinding,*fogBinding;
         const char* geometryReason;
         const std::string& map;
-        bool probeLamps=false;
+        bool probeLamps=false,submergedReceivers=false;
     };
 
     // The current visibility and normals are bound. Write the raw light and
@@ -31,9 +31,10 @@
         const NorthlightWorldScreenLighting::Input pass{
             in.w,in.h,in.rendererFrame,in.firstSource,sourceWeights,in.applyDirectionalShadows,
             visibility.softResolved,in.prelitDaylight,directionalVisibility.lighting(visibility.sharedResolved),directionalVisibility.texture(),
-            {in.probes,in.probeGridActive,probeAtlas.localVisibility(),probeAtlas.previous(),in.probeBinding,in.fogBinding},
+            {in.probes,in.probeGridActive,probeAtlas.localVisibility(),probeAtlas.previous(),in.probeBinding,in.fogBinding,
+             probeAtlas.detail(),probeAtlas.detailWindow()},
             materialDetail,bumpControl,materialLight,in.probeLamps,moonClouds.layer[0]>0||moonClouds.moon[3]>0||
-                nativeSkyVisibility[0].gain()<1.f||nativeSkyVisibility[1].gain()<1.f
+                nativeSkyVisibility[0].gain()<1.f||nativeSkyVisibility[1].gain()<1.f,in.submergedReceivers
         };
         NorthlightWorldScreenLighting::Audit audit{lightHistoryAudit,lightingCapture,frames,
             active?active->serial:0,uploadedSerial,0,0,nullptr,nullptr,nullptr};

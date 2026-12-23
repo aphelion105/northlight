@@ -8,6 +8,32 @@
 using namespace NorthlightPointShadow;
 int main(){
     NorthlightLocalLights::Light light={{-9533,40,71},{1,.8f,.4f},1,12,123,1,1};
+    // A soft per-frame cap must not freeze a light or supersede invalidation.
+    assert(!spreadRefresh(0,8000,9000000,false,false,34,33));
+    assert(!spreadRefresh(3,2047,3999999,false,false,34,33));
+    assert(spreadRefresh(3,2048,0,false,false,33,33));
+    assert(spreadRefresh(3,0,4000000,false,false,65,33));
+    assert(!spreadRefresh(3,2048,0,false,false,66,33));
+    assert(!spreadRefresh(3,2048,0,false,true,33,33));
+    assert(!spreadRefresh(3,2048,0,true,false,33,33));
+    assert(spreadRefresh(3,2048,0,false,false,10,0));
+    {
+        float matrices[6][16];
+        for(unsigned f=0;f<6;++f)assert(faceMatrix(light.position,CubeNear,light.attenuationEnd,f,matrices[f],256));
+        using namespace NorthlightLocalShadowSignature;
+        Record item;item.low={-9530,40,71};item.high={-9529,40.5f,71.5f};item.content.triangles=1;
+        Records records{item};item.terrain=true;records.push_back(item);
+        Digest prior[6],ground[6],next[6],after[6];
+        faceContent(records,light,matrices,prior,ground);
+        records.back().content.triangles=2;
+        faceContent(records,light,matrices,next,after);
+        unsigned changed=0;
+        for(unsigned f=0;f<6;++f){assert(prior[f]==next[f]);changed+=ground[f]!=after[f];}
+        assert(changed==1);
+        item.low.x=1000;item.high.x=1001;records.push_back(item);
+        faceContent(records,light,matrices,prior,ground);
+        for(unsigned f=0;f<6;++f)assert(prior[f]==next[f]&&ground[f]==after[f]);
+    }
     RefreshSchedule schedule;
     assert(schedule.due(100,light,7,1000,false));
     schedule.commit(100,light,7);

@@ -76,7 +76,7 @@ struct MaterialUpload {
     std::shared_ptr<const std::vector<uint8_t>> sharedBgra;
     // The scene owns the immutable RGBA input. A weak reference lets the next
     // generation recognize the exact same texels without pinning scene data.
-    std::weak_ptr<const uint8_t> sourceTexels;
+    std::weak_ptr<const void> sourceTexels;
     // Earlier canonical material with identical pixels; draw metadata stays local.
     uint32_t textureOwner=UINT32_MAX;
     const std::vector<uint8_t>& pixels()const{return sharedBgra?*sharedBgra:bgra;}
@@ -149,6 +149,8 @@ using PreparationLayout=std::vector<PreparationIdentity>;
 struct WorldMeshUploadPlan {
     float shadowGround=std::numeric_limits<float>::quiet_NaN(),shadowTerrainReach=0;
     bool refineAfterCommit=false;
+    bool retiredRegionRecovery=false;
+    bool compactReplacement=false;
     // Private pressure preparation spool; ownership moves into sealed pages.
     std::shared_ptr<NorthlightGI::TemporaryGeometryFile> temporary;
     void accountMemory(NorthlightMemoryFootprint::Counter&,bool includeObject=true)const;

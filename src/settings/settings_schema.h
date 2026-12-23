@@ -293,11 +293,20 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             collect(active.celestial);
             if(presets)for(const auto& preset:presets->entries)collect(preset.table);
         }
+        std::vector<std::string> keys;
+        if(file==2){
+            keys=AppearanceKeys;
+            keys.insert(keys.end(),std::begin(CelestialMaterialKeys),std::end(CelestialMaterialKeys));
+            for(auto body:{"sun_","moon_"})for(auto name:CelestialNames)keys.emplace_back(std::string(body)+name);
+            // Size the dominant zone table once, allowing for the region and
+            // liquid controls that follow. Avoid doubling a near-full snapshot.
+            const auto extra=savedValues[WaterFile].find("regionalslime");
+            const size_t liquid=waterInstalled?sections.size()+32+(extra==savedValues[WaterFile].end()?0:extra->second.size()):0;
+            out.reserve(out.size()+sections.size()*keys.size()+std::size(Regions)+1+
+                        savedValues[3].size()+factoryValues[3].size()+liquid);
+        }
         for(const auto& section:sections){
             if(file==2&&section!="Appearance"){
-                auto keys=AppearanceKeys;
-                keys.insert(keys.end(),std::begin(CelestialMaterialKeys),std::end(CelestialMaterialKeys));
-                for(auto body:{"sun_","moon_"})for(auto name:CelestialNames)keys.emplace_back(std::string(body)+name);
                 for(const auto& key:keys){Field f;f.file=2;f.section=section;f.key=key;f.apply=ApplyMode::FrameBoundary;unsigned n=0;float lo=0,hi=0;NorthlightCelestialProfiles::Profile dummy;
                 NorthlightCelestialProfiles::keyTarget(dummy,f.key,n,lo,hi);f.kind=n==3?"rgb":n==NorthlightTone::CurveWords?"curve":"slider";f.low=number(lo);f.high=number(hi);f.step="0.01";
                 f.saved=profileValue(profile(saved.celestial,section),f.key);f.active=profileValue(profile(active.celestial,section),f.key);f.factory=profileValue(profile(defaults.celestial,section),f.key);

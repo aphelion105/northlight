@@ -17,6 +17,10 @@ using OwnedReflectionOutput=SceneryImage;
 class OwnedReflection : public SceneryViews
 {
 public:
+#if defined(_WIN32) && !defined(_WIN64)
+    void SetRegionBudget(unsigned (__cdecl* gate)(unsigned),unsigned mode);
+    void CancelReplacement();
+#endif
     bool Begin(IDirect3DDevice9* device, FrameStamp frame, const FrameInputs& input, const Config& settings);
     bool Draw(IDirect3DDevice9* device, FrameStamp frame, const FrameInputs& input, OwnedReflectionOutput& output,unsigned receiver=OwnedWaterReceivers::Missing);
     unsigned ViewCount()const override;
@@ -72,6 +76,12 @@ private:
     FrameDiagnostics* m_diagnostics=nullptr;
     bool m_drewScenery=false;
     OwnedPreparedScene m_diagnosticState{};
+#if defined(_WIN32) && !defined(_WIN64)
+    unsigned (__cdecl* m_regionGate)(unsigned)=nullptr;
+    bool m_residentOnly=false;
+    uint64_t m_readyUpload=0;
+    bool FirstUploadReady();
+#endif
     OwnedScenePreparation m_preparation;
     OwnedSceneRenderer m_renderers[2];
     unsigned m_currentRenderer = 0;

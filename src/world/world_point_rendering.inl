@@ -108,7 +108,8 @@
         const HRESULT hr=call();if(timed)pointCold.ticks+=QpcClock::now()-start;return hr;
     }
     size_t pointBoundVertices=0,pointBoundOperations=0;
-    struct PointLiveBatch {UINT start,count;V low,high;};std::vector<PointLiveBatch> pointLiveBatches;
+    unsigned pointLiveMatched=0,pointLiveChanged=0,pointMeshMatched=0,pointMeshChanged=0,pointLocalReuses=0;
+    struct PointLiveBatch {UINT start,count;V low,high;size_t owner;};std::vector<PointLiveBatch> pointLiveBatches;
 
     size_t clearPointKeeps(){
         clearPlacedLampMemos();
@@ -297,7 +298,7 @@
             float matrices[6][16];memo.valid=false;
             for(unsigned face=0;face<6;++face)if(!NorthlightPointShadow::faceMatrix(light.position,NorthlightPointShadow::CubeNear,light.attenuationEnd,face,matrices[face],PointResolution))return nullptr;
             ++pointCold.contentPasses;pointCold.contentRecords+=records->size();
-            NorthlightPointShadow::faceContent(*records,light,matrices,memo.faces);
+            NorthlightPointShadow::faceContent(*records,light,matrices,memo.faces,memo.terrain);
             // Shell ownership can depend on parts from several faces. A new
             // mesh generation must recheck the exclusion as a whole.
             if(light.sourceId){
@@ -323,11 +324,11 @@
         return NorthlightPointShadow::staleFaces(pointSlot().faceContent,pointSlot().faceKnown,pointSlot().faceSerial,pointFaceDigests(light),meshGeneration);
     }
     void pointRememberStaticFace(unsigned face,bool lightChanged){
-        // Moving lamps redraw all six static faces anyway. Hashing the
-        // whole scene for each intermediate position has no consumer.
-        // Unknown content remains reusable within this generation; its
-        // first generation change conservatively redraws it once.
-        const auto* digests=lightChanged?nullptr:pointFaceDigests(pointSlot().selected);
+        // Seed stationary cold lights on their first draw. A moving source
+        // still avoids hashing the whole scene for each intermediate pose.
+        const auto& light=pointSlot().selected;
+        const bool cold=!pointSlot().cacheValid&&light.sourceId&&!(light.flags&NorthlightLocalLights::Attached);
+        const auto* digests=lightChanged&&!cold?nullptr:pointFaceDigests(light);
         pointSlot().faceContent[face]=digests?digests[face]:NorthlightLocalShadowSignature::Digest{};
         pointSlot().faceKnown[face]=digests!=nullptr;pointSlot().faceSerial[face]=meshGeneration;
     }
@@ -336,7 +337,10 @@
             logf("POINT schedule updates=%u reuses=%u reused=%u crowd=%u periodMs=%u replayPackets=%zu draws=%u culled=%u",
                 pointUpdates,pointReuses,unsigned(reused),unsigned(pointReplayCount>=256),NorthlightPointShadow::RefreshSchedule::period(pointReplayCount,quality.pointShadowRefreshMs),replays.size(),pointDraws,pointCulled);
             pointUpdates=pointReuses=0;
-            if(NorthlightQuality::renderProfile(quality))logf("POINT static faces rebuilt=%u keptByContent=%u mergedBatches=%u worldFrame=%llu",pointFacesRebuilt,pointFacesKept,pointBatchesMerged,(unsigned long long)frames);
+            if(NorthlightQuality::renderProfile(quality))logf("POINT static faces rebuilt=%u keptByContent=%u mergedBatches=%u worldFrame=%llu liveMatched=%u liveChanged=%u meshMatched=%u meshChanged=%u localReuses=%u",
+                pointFacesRebuilt,pointFacesKept,pointBatchesMerged,(unsigned long long)frames,
+                pointLiveMatched,pointLiveChanged,pointMeshMatched,pointMeshChanged,pointLocalReuses);
+            pointLiveMatched=pointLiveChanged=pointMeshMatched=pointMeshChanged=pointLocalReuses=0;
             pointFacesRebuilt=pointFacesKept=pointBatchesMerged=0;
         }
     }
@@ -383,9 +387,12 @@
     // or defer; publishing a static-only cube would erase character shadows.
     // withReplays=false (0.3.158 ActorShadows=0): static cache, terrain and union only; the
     // cube is complete without replays (fresh=true) and the schedule sees none.
+    // Literal names outlive asynchronous GPU timestamp collection.
+    const char* pointRefreshReason="none";
     bool renderPointShadow(const NorthlightLocalLights::Light& light,bool fresh=true,bool withReplays=true,
                            const NorthlightShadowRefreshBudget* budget=nullptr,unsigned rendererFrame=0,PointWorldTriangles* world=nullptr,
                            unsigned* emptyAuxiliaryTargets=nullptr,NorthlightPointShadow::ReplacementTargets* replacements=nullptr){
+        pointRefreshReason="unavailable";
         const bool previouslyHeld=std::exchange(pointSlot().budgetHeld,false);
         pointSlot().prewarmed=false;pointSlot().ready=false;pointDraws=pointCulled=pointFacesReused=0;
         // Publication can lead the bounded upload. Its committed same-map
@@ -413,31 +420,78 @@
         const unsigned rebuildMask=pointStaticRebuild(pointSlot().selected,lightChanged);const bool rebuild=rebuildMask!=0;
         const DWORD updateAt=GetTickCount();if(fresh)pointReplayCount=withReplays?replays.size():0;
         if(!pointSlot().schedule.due(updateAt,pointSlot().selected,meshGeneration,pointReplayCount,rebuild,quality.pointShadowRefreshMs)){
-            pointSlot().ready=true;++pointReuses;return true;
+            pointRefreshReason="not-due";pointSlot().ready=true;++pointReuses;return true;
         }
         if(!fresh){
             captureDemand=true;++captureDeferrals;
             if(!pointSlot().schedule.usable||lightChanged)return false;
             pointSlot().ready=true;++pointReuses;return true;
         }
+        // Full updates can compare local contributors across a global change.
+        // A partial cycle can mix several publications, so retain its strict keys.
+        const auto& previous=pointSlot().schedule;
+        const bool compareLocal=previous.complete&&pointSlot().fullTerrainProof&&!lightChanged&&pointSlot().cacheValid&&
+            pointSlot().cacheSource==light.sourceId&&quality.pointShadowFacesPerFrame==6;
+        unsigned meshMatch=previous.generation==meshGeneration?63:0;
+        if(compareLocal&&!meshMatch){
+            if(pointSlot().committedTerrainKnown&&pointFaceDigests(light)){
+                for(unsigned f=0;f<6;++f)if(!(rebuildMask&(1u<<f))&&
+                    pointSlot().committedTerrain[f]==pointSlot().contentMemo.terrain[f])meshMatch|=1u<<f;
+            }
+            pointMeshMatched+=__builtin_popcount(meshMatch);pointMeshChanged+=6-__builtin_popcount(meshMatch);
+        }
+        float faceMatrices[6][16];
+        const auto project=[&](unsigned mask){
+            for(unsigned f=0;f<6;++f)if((mask&(1u<<f))&&!NorthlightPointShadow::faceMatrix(
+                light.position,NorthlightPointShadow::CubeNear,light.attenuationEnd,f,faceMatrices[f],PointResolution))return false;
+            return true;
+        };
+        const auto liveOwner=[&](size_t i)->const auto&{return frameTerrain[pointLiveBatches[i].owner];};
+        const auto classifyLive=[&](const NorthlightPointShadow::FaceClip& view,unsigned mask){
+            for(auto& list:pointLiveCandidates)list.clear();
+            if(liveTerrainIndexCount)for(size_t i=0;i<pointLiveBatches.size();++i){
+                const auto& batch=pointLiveBatches[i];
+                pointAppendCandidates(pointLiveCandidates,i,pointMask(batch.low,batch.high,view,mask),mask);
+            }
+        };
+        const bool liveChanged=pointSlot().completeTerrainRevision!=liveTerrainRevision;
+        const bool preclassify=compareLocal&&liveChanged;
+        unsigned liveMatch=liveChanged?0:63;
+        if(preclassify){
+            if(!project(63))return pointCheck(E_FAIL,"cube projection");
+            try{classifyLive(NorthlightPointShadow::FaceClip(faceMatrices,light,63),63);}
+            catch(...){return pointCheck(E_OUTOFMEMORY,"cube live candidates");}
+            for(unsigned f=0;f<6;++f)if(pointSlot().liveFaces[f].matches(pointLiveCandidates[f],liveOwner))liveMatch|=1u<<f;
+            pointLiveMatched+=__builtin_popcount(liveMatch);pointLiveChanged+=6-__builtin_popcount(liveMatch);
+        }
+        const unsigned localMatch=compareLocal?liveMatch&meshMatch:0;
         // All six faces already contain this exact committed geometry, and
         // there are no current actor replays to add. Do not classify thousands
         // of terrain batches just to rediscover the same six reuse decisions.
         bool geometryUnchanged=!rebuild&&!lightChanged&&pointSlot().schedule.complete&&
             pointSlot().geometryOnlyFaces==63&&(!withReplays||replays.empty());
         for(unsigned face=0;face<6&&geometryUnchanged;++face)
-            geometryUnchanged=pointSlot().geometrySerial[face]==meshGeneration&&pointSlot().terrainSerial[face]==liveTerrainRevision;
+            geometryUnchanged=(localMatch&(1u<<face))||(pointSlot().geometrySerial[face]==meshGeneration&&pointSlot().terrainSerial[face]==liveTerrainRevision);
         if(geometryUnchanged){
+            if(liveChanged||previous.generation!=meshGeneration)pointLocalReuses+=6;
+            for(unsigned f=0;f<6;++f){
+                pointSlot().geometrySerial[f]=pointSlot().faceSerial[f]=meshGeneration;
+                pointSlot().terrainSerial[f]=liveTerrainRevision;
+            }
+            pointSlot().completeTerrainRevision=liveTerrainRevision;
             pointSlot().schedule.commit(updateAt,pointSlot().selected,meshGeneration);
-            pointFacesReused=6;pointSlot().ready=true;++pointReuses;return true;
+            pointRefreshReason="geometry-reuse";pointFacesReused=6;pointSlot().ready=true;++pointReuses;return true;
         }
-        const auto& previous=pointSlot().schedule;
         const bool smallMotion=lightChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==light.sourceId&&
             NorthlightPointShadow::smallNativeCubeMotion(previous.light,light);
         const bool compatibleCube=(!rebuild&&!lightChanged)||smallMotion;
-        if(budget&&withReplays&&!replays.empty()&&compatibleCube&&previous.complete&&
-           pointSlot().geometryOnlyFaces!=63&&pointSlot().completeTerrainRevision==liveTerrainRevision&&
-           previous.generation==meshGeneration&&quality.pointShadowFacesPerFrame==6){
+        const char* required=!budget?"no-budget":!withReplays||replays.empty()?"no-replays":
+            !previous.complete?"incomplete":!compatibleCube?(lightChanged?"light-change":"static-rebuild"):
+            pointSlot().geometryOnlyFaces==63?"geometry-only":
+            liveMatch!=63?"terrain-change":
+            meshMatch!=63?"mesh-change":quality.pointShadowFacesPerFrame!=6?"face-cycle":nullptr;
+        if(required)pointRefreshReason=required;
+        else{
             NorthlightPointShadow::HoldInput in;
             in.previous=&previous;in.now=updateAt;in.refreshMs=quality.pointShadowRefreshMs;in.frame=rendererFrame;
             in.replayCount=pointReplayCount;in.slot=pointIndex;in.screenArea=screenArea;
@@ -445,7 +499,16 @@
             in.smallMotion=smallMotion;in.lightChanged=lightChanged;in.adaptiveRefresh=quality.pointShadowAdaptiveRefresh;
             in.adaptiveMotionEnabled=pointAdaptiveMotionEnabled();
             const auto hold=NorthlightPointShadow::holdDecision(in,*budget);
-            if(hold.hold){
+            bool defer=hold.hold;
+#if defined(_WIN32) && !defined(_WIN64)
+            if(!defer && staggerColdCaptures)
+                defer=NorthlightPointShadow::spreadRefresh(quality.shadowRefreshCpuMs,pointWork.replay,
+                    pointWork.triangles,previouslyHeld,lightChanged,hold.age,hold.period);
+#endif
+            pointRefreshReason=defer?(!hold.hold?"spread-hold":hold.adaptive?"adaptive-hold":"schedule-hold"):
+                !staggerColdCaptures?"spread-disabled":!quality.shadowRefreshCpuMs?"budget-disabled":
+                previouslyHeld?"prior-hold":lightChanged?"light-change":hold.age>=hold.period+33u?"age-limit":"within-budget";
+            if(defer){
                 pointSlot().budgetHeld=true;
                 pointSlot().ready=true;
                 pointWork.adaptiveHeld+=hold.adaptive;
@@ -465,15 +528,13 @@
             pointSlot().faceWeights,lightChanged,pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId,updateAt,meshGeneration);
         const bool cycling=choice.cycling;
         const unsigned faces=choice.faces;
-        float faceMatrices[6][16];
-        for(unsigned face=0;face<6;++face)
-            if((faces&(1u<<face))&&!NorthlightPointShadow::faceMatrix(pointSlot().selected.position,NorthlightPointShadow::CubeNear,pointSlot().selected.attenuationEnd,face,faceMatrices[face],PointResolution))return pointCheck(E_FAIL,"cube projection");
+        if(!preclassify&&!project(faces))return pointCheck(E_FAIL,"cube projection");
         const NorthlightPointShadow::FaceClip clip(faceMatrices,pointSlot().selected,faces);
         const bool pointTimed=NorthlightQuality::renderProfile(quality);
         const int64_t prepareStart=pointTimed?QpcClock::now():0;
         PointLampSplits lampSplits;
         try {
-            for(auto* lists:{&pointStaticCandidates,&pointTerrainCandidates,&pointLiveCandidates,&pointReplayCandidates})for(auto& list:*lists)list.clear();
+            for(auto* lists:{&pointStaticCandidates,&pointTerrainCandidates,&pointReplayCandidates})for(auto& list:*lists)list.clear();
             preparePointTerrain(clip,faces,rebuildMask&faces);
             std::vector<size_t> owned;
             if(light.sourceId&&((rebuildMask&faces)||withReplays)){
@@ -496,8 +557,7 @@
                 pointCold.staticEmptyCandidates+=outside;
                 pointCulled+=unsigned(outside)*unsigned(__builtin_popcount(staticFaces));
             }
-            for(size_t i=0;i<pointLiveBatches.size();++i){const auto& batch=pointLiveBatches[i];
-                pointAppendCandidates(pointLiveCandidates,i,pointMask(batch.low,batch.high,clip,faces),faces);}
+            if(!preclassify)classifyLive(clip,faces);
             const int64_t boundsStart=pointTimed?QpcClock::now():0;
             replayBoundsJoin();
             const int64_t candidatesStart=pointTimed?QpcClock::now():0;
@@ -612,7 +672,9 @@
                     pointSlot().faceWeights[face]=0;++pointFacesReused;continue;
                 }
                 if(geometryOnly&&(pointSlot().geometryOnlyFaces&bit)&&
-                   pointSlot().geometrySerial[face]==meshGeneration&&pointSlot().terrainSerial[face]==liveTerrainRevision){
+                   ((localMatch&bit)||(pointSlot().geometrySerial[face]==meshGeneration&&pointSlot().terrainSerial[face]==liveTerrainRevision))){
+                    if(pointSlot().geometrySerial[face]!=meshGeneration||pointSlot().terrainSerial[face]!=liveTerrainRevision)++pointLocalReuses;
+                    pointSlot().geometrySerial[face]=meshGeneration;pointSlot().terrainSerial[face]=liveTerrainRevision;
                     ++pointFacesReused;continue;
                 }
             }
@@ -734,6 +796,20 @@
         // The next lamp reuses these face lists. Record this update while its
         // candidates still describe the faces whose content was just proved.
         if(withReplays&&profileSampled())profilePointUsed();
+        // Publish proofs only after successful draws. Cycling can leave older
+        // contributions on earlier faces even after the last group finishes.
+        pointSlot().fullTerrainProof=!cycling;
+        pointSlot().committedTerrainKnown=false;
+        if(!cycling){
+            if(!compareLocal||liveChanged)for(unsigned f=0;f<6;++f)
+                pointSlot().liveFaces[f].remember(pointLiveCandidates[f],liveOwner);
+            const auto& memo=pointSlot().contentMemo;
+            if(memo.valid&&memo.records==uploadedLocalShadowRecords.get()&&memo.generation==meshGeneration&&
+               memo.source==light.sourceId&&memo.range==light.attenuationEnd&&!std::memcmp(memo.position,light.position,sizeof memo.position)){
+                for(unsigned f=0;f<6;++f)pointSlot().committedTerrain[f]=memo.terrain[f];
+                pointSlot().committedTerrainKnown=true;
+            }
+        }
         if(cycling&&!pointSlot().faceCycle.advance()){pointSlot().ready=true;++pointUpdates;return true;} /* stale until the last group */
         if(cycling)pointSlot().schedule.commit(pointSlot().faceCycle.startedAt,pointSlot().selected,pointSlot().faceCycle.generation);
         else pointSlot().schedule.commit(updateAt,pointSlot().selected,meshGeneration);
@@ -754,7 +830,7 @@
 #endif
     }
     void renderPointShadows(const NorthlightLocalLightSelection::Selection& lights,bool fresh,bool withReplays,unsigned rendererFrame=0,
-                            NorthlightShadowRefreshBudget::Clock::duration directionalTime={}){
+                            NorthlightShadowRefreshBudget::Clock::duration directionalTime={},NorthlightGpuProfile* trace=nullptr){
         ++nativeCubeRevision;
         pointReady=false;pointWork={};pointCold={};pointBaseCopies={};pointAdaptiveMotionHeld=pointAdaptiveMotionPeakAge=0;
         pointIndexedPairDraws=pointIndexedBatchDraws=pointIndexedBatchPackets=0;
@@ -806,6 +882,7 @@
         // A newly visible cube can replay the crowd on all six faces.
         // Keep the first render of two such lights out of the same crowded frame.
         const unsigned coldCubeLimit=NorthlightPointShadow::coldCubeLimit(withReplays,replays.size());
+        if(trace)trace->detailStep("Selection");
         for(pointIndex=0;pointIndex<pointTargets.slots().size();++pointIndex){const auto& pick=picks[pointIndex];if(pick.index<0)continue;
             ++selected;
             restorePointSlot(lights.sources[pick.index]);pointSlot().selectionGain=pick.gain;
@@ -813,8 +890,20 @@
             // Spread first renders across frames. Restored cubes and the refresh
             // of already usable cubes follow the ordinary scheduling rules.
             if(NorthlightPointShadow::deferCold(cold,coldCubes,coldCubeLimit)){pointSelection.defer(pointIndex);continue;}
-            const bool rendered=renderPointShadow(lights.sources[pick.index],fresh,withReplays,&refreshBudget,rendererFrame,
-                memoryPressure?nullptr:&world,&emptyAuxiliaryTargets,replacements);
+            const auto priorReplays=pointWork.replay,priorRebuilt=pointWork.rebuilt;
+            const auto priorTriangles=pointWork.triangles;
+            const bool rendered=[&]{
+                struct Scope {
+                    CubeScanContext& context;
+                    ~Scope(){context={};}
+                } scope{cubeScanContext};
+                cubeScanContext={rendererFrame,int(pointIndex),lights.sources[pick.index].sourceId};
+                return renderPointShadow(lights.sources[pick.index],fresh,withReplays,&refreshBudget,rendererFrame,
+                    memoryPressure?nullptr:&world,&emptyAuxiliaryTargets,replacements);
+            }();
+            if(trace)trace->detailCube(cold?"ColdCube":"Cube",pointIndex,lights.sources[pick.index].sourceId,
+                pointWork.replay-priorReplays,pointWork.triangles-priorTriangles,pointWork.rebuilt-priorRebuilt,
+                pointSlot().budgetHeld,replays.size(),pointBoundsValid,pointRefreshReason,priorReplays,priorTriangles);
             if(!rendered)emptyAuxiliaryTargets=0;
             pointReady|=pointSlot().ready;
             if(cold&&pointSlot().ready)++coldCubes;
@@ -897,7 +986,7 @@
     float pointAttachedInner(const NorthlightLocalLights::Light& light)const{
         return NorthlightPointShadow::attachedInner(light,quality.attachedShadowInner);
     }
-    bool renderPointLighting(IDirect3DTexture9* depth,IDirect3DTexture9* waterMask,UINT w,UINT h,float nearZ,float farZ,float minZ,float maxZ,float strength,float sunlitCut,float shadowStrength,float sunEnergy,NorthlightLightingCapture::Capture* capture=nullptr,bool* sharedState=nullptr,NorthlightLightingCapture::Capture* inputs=nullptr,float reflectionGain=0){
+    bool renderPointLighting(IDirect3DTexture9* depth,IDirect3DTexture9* waterMask,UINT w,UINT h,float nearZ,float farZ,float minZ,float maxZ,float strength,float sunlitCut,float shadowStrength,float sunEnergy,NorthlightLightingCapture::Capture* capture=nullptr,bool* sharedState=nullptr,NorthlightLightingCapture::Capture* inputs=nullptr,float reflectionGain=0,bool lightThroughWater=false){
         if(!pointSlot().ready)return false;
         if(pointCubeIsWhite(pointSlot())){++pointWork.whiteLightingSkipped;return true;}
         NorthlightWorldPointLighting::Inputs pass{depth,waterMask,worldNormals.texture(),screenLighting.baseline().texture,
@@ -905,7 +994,7 @@
         auto& constants=pass.constants;
         constants[0][0]=1.f/w;constants[0][1]=1.f/h;constants[0][2]=nearZ;constants[0][3]=farZ;
         constants[1][0]=projection[0];constants[1][1]=projection[1];constants[1][2]=projection[2];constants[1][3]=minZ;
-        constants[2][0]=1.f/(maxZ-minZ);constants[2][1]=waterMask?1.f:0.f;constants[2][2]=pointSlot().selectionGain;constants[2][3]=.025f;
+        constants[2][0]=1.f/(maxZ-minZ);constants[2][1]=waterMask?(lightThroughWater?-1.f:1.f):0.f;constants[2][2]=pointSlot().selectionGain;constants[2][3]=.025f;
         std::memcpy(constants[3],context.inverseView,64);
         NorthlightPointShadow::receiverRows(constants,pointSlot().selected,pointSlot().selected.diffuse,PointResolution);
         constants[10][0]=strength;constants[10][1]=sunlitCut;constants[10][2]=shadowStrength;constants[10][3]=sunEnergy;

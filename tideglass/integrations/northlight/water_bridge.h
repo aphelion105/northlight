@@ -68,6 +68,12 @@ public:
     void PresentEnd(HRESULT result){m_passes.PresentEnd(result);}
     bool Attempted() const { return m_attempted; }
 #ifndef _WIN64
+    bool RegionBudget(WaterHostModule::RegionGate gate,unsigned mode) {
+        m_gate=gate;m_mode=mode;
+        m_registered=m_passes.RegionBudget(northlightWaterSettings.Module(),gate,mode);
+        return m_registered;
+    }
+    bool RegionBudgetReady() const { return m_registered; }
     void TrimSuspended() { m_passes.TrimSuspended(northlightWaterSettings.Module()); }
 #endif
     bool Begin(IDirect3DDevice9* device, const WaterHostFrameRef& frame)
@@ -76,6 +82,9 @@ public:
         m_attempted = true;
         if (!frame || !Initialise(device)) return false;
         m_device = device;
+#ifndef _WIN64
+        if(m_gate&&!m_registered)m_registered=m_passes.RegionBudget(northlightWaterSettings.Module(),m_gate,m_mode);
+#endif
         return m_passes.Begin(frame);
     }
     WaterHostLiquidKind ClassifyLiquid(IDirect3DBaseTexture9* texture,const float* bounds=nullptr,int* ramp=nullptr) { return m_passes.ClassifyLiquid(texture,bounds,ramp); }
@@ -106,6 +115,7 @@ public:
         // Native depth now includes slime; ordinary water still comes from the
         // host mask. Reuse the existing minimum-depth conversion for both.
         m_frameDepth = waterMask ? m_depth.Build(m_device,resolvedDepth,waterMask,nearPlane,farPlane,minDepth,maxDepth) : resolvedDepth;
+        m_opaqueDepth = waterMask ? resolvedDepth : nullptr;
         return m_frameDepth != nullptr;
     }
     bool BeforeLiquid(IDirect3DTexture9* opaqueDepth, IDirect3DSurface9* boundDepth)
@@ -117,7 +127,7 @@ public:
     bool Composite(IDirect3DTexture9* opaqueDepth, IDirect3DTexture9* mask, IDirect3DSurface9* boundDepth,
                    float nearPlane, float farPlane, float minDepth, float maxDepth, bool enhancedFogReady,
                    IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, bool spatialFog = false, uint32_t stencilBit = 0,
-                   water::SurfaceFog fog = {})
+                   water::SurfaceFog fog = {}, IDirect3DTexture9** diffuse = nullptr)
     {
         if (!m_liquid) return false;
         m_liquid = false;
@@ -128,6 +138,7 @@ public:
             ReleaseColour(); m_passes.End(); return false;
         }
         m_nativeWater = mask;
+        m_opaqueDepth = opaqueDepth;
         m_frameDepth = m_depth.Build(m_device, opaqueDepth, mask, nearPlane, farPlane, minDepth, maxDepth);
         if (!m_frameDepth) { ReleaseColour(); m_passes.End(); return false; }
         m_passes.Fog(enhancedFogReady, spatialFog);
@@ -136,7 +147,7 @@ public:
             m_pendingComposite = true;
             return true;
         }
-        return m_passes.AfterLiquid({sizeof(WaterHostResources), m_frameDepth, boundDepth, mask, refractionScene, surfaceVisibility}, true, stencilBit, fog);
+        return m_passes.AfterLiquid({sizeof(WaterHostResources), m_frameDepth, boundDepth, mask, refractionScene, surfaceVisibility}, true, stencilBit, fog, m_opaqueDepth, diffuse);
     }
     // scene, sceneDepth and sceneViewport: the host's finished world colour, its resolved depth and viewport, used when
     // no liquid was drawn this frame. The camera can be under a surface it cannot see (looking down from under the sea,
@@ -171,7 +182,7 @@ public:
         bound = SUCCEEDED(m_device->SetDepthStencilSurface(boundDepth)) && bound;
         bound = SUCCEEDED(m_device->SetViewport(&m_frameViewport)) && bound;
         const WaterHostResources resources = {sizeof(WaterHostResources), m_frameDepth, boundDepth, m_nativeWater};
-        const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog);
+        const bool composed = pending && bound && m_passes.AfterLiquid(resources, true, stencilBit, m_pendingFog, m_opaqueDepth);
         // A memory-only WorldDone can succeed internally while reporting no
         // on-screen draw. Never use its result to skip restoration or composition.
         const bool drawn = bound && m_passes.FinishWorld(resources, stencilBit);
@@ -218,6 +229,9 @@ public:
         m_depth.ReleaseAll();
         m_device = nullptr;
         sceneryPoses=nullptr;m_poseConnected=false;
+#ifndef _WIN64
+        m_registered=false;
+#endif
         return m_passes.Shutdown();
     }
 private:
@@ -234,11 +248,17 @@ private:
         return ready;
     }
 
-    void ReleaseColour() { m_nativeWater = nullptr; if (m_frameColour) { m_frameColour->Release(); m_frameColour = nullptr; } }
+    void ReleaseColour() { m_nativeWater = m_opaqueDepth = nullptr; if (m_frameColour) { m_frameColour->Release(); m_frameColour = nullptr; } }
     bool m_poseConnected=false;
+#ifndef _WIN64
+    WaterHostModule::RegionGate m_gate=nullptr;
+    unsigned m_mode=0;
+    bool m_registered=false;
+#endif
     WaterHostPasses m_passes;
     water::SurfaceFog m_pendingFog{};
     IDirect3DTexture9* m_nativeWater = nullptr; // borrowed only while m_frameDepth/m_frameColour are valid
+    IDirect3DTexture9* m_opaqueDepth = nullptr; // input paired with m_frameDepth, same lifetime
     water::SurfaceDepth m_depth;
     IDirect3DDevice9* m_device = nullptr;
     IDirect3DTexture9* m_frameDepth = nullptr;

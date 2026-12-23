@@ -51,7 +51,12 @@ static void shadows(const WorldScene& raw,const WorldScene& shared){
         assert(own?StaticShadow::packModel(std::move(y),"fixture",b,error):StaticShadow::packSharedModel(y,"fixture",b,error));
         assert(a.contentRevision==b.contentRevision&&a.materialKeys==b.materialKeys&&a.uploadAlpha.size()==b.uploadAlpha.size());
         assert(a.bytes==b.bytes&&b.bytes<1000000);
-        for(size_t m=0;m<a.uploadAlpha.size();++m){assert(*a.uploadAlpha[m]==*b.uploadAlpha[m]);assert(b.materials[m].texels().empty()&&!b.materials[m].sharedTexels);}
+        for(size_t m=0;m<a.uploadAlpha.size();++m){
+            const auto& left=a.uploadAlpha[m];const auto& right=b.uploadAlpha[m];
+            StaticShadow::AlphaRead x(left.get()),y(right.get());
+            assert(x.data&&y.data&&left->size()==right->size()&&!std::memcmp(x.data,y.data,left->size()));
+            assert(b.materials[m].texels().empty()&&!b.materials[m].sharedTexels);
+        }
     }
 }
 int main(){

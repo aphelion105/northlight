@@ -56,9 +56,9 @@ checks['hlsl WorldLighting: correction.a and baseline.a keep the true visibility
     and 'o.baseline=float4(max(old+AmbientLight.rgb,.15),known?lerp(visibility,shadow,SunDirection.w):-1);' in lt and 'float visibility=lerp(1,shadow,GridInfo.z);' in lt)
 checks['hlsl: GridInfo.z still the divisor of the removal']=('/GridInfo.z' in h and 'max(GridInfo.z,.001)' in h)
 checks['hlsl: c24.y (softness) still unread']='PassInfo.y' not in h.replace('softness,debug','')
-# WorldGI carries no weather code (0.3.198 rebase onto task 13: it is at 31 temps)
-gi=h[h.index('float3 worldGIValue('):h.index('LightingOutput worldLightingValue(')]+h[h.index('GIOutput WorldGI('):h.index('// Four POINT reads work')]
-checks['hlsl WorldGI: no weather code (it is at 31 temps)']='WeatherInfo' not in gi
+# Include the common receiver and both separate GI entry points.
+gi=h[h.index('float4 coveredProbeIrradiance('):h.index('LightingOutput worldLightingValue(')]+h[h.index('GIOutput worldGIReceiver('):h.index('// Four POINT reads work')]
+checks['Both GI passes are independent of weather']='WeatherInfo' not in gi and 'GIOutput WorldGI(' in gi and 'GIOutput WorldGIDetail(' in gi
 checks['hlsl: no WorldWet shader; WeatherInfo.y only the fog clouds\' folded bank top (0.3.199 optimisation)']='WorldWet' not in h and h.count('WeatherInfo.y')==1 and 'mad(nL,CloudInfo[2].z,WeatherInfo.y)' in h
 checks['weather scalars remain CPU-only and precipitation stays native in the world']=(
     'quad(' not in we and 'CreatePixelShader' not in we and 'wetPS' not in w and 'precipitationRoof(' not in rc+w

@@ -1202,10 +1202,13 @@ static void testProbeLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     check(std::all_of(preserved.begin(),preserved.end(),[](int c){return std::abs(c-128)<=1;}),
           "Zero prelit GI mix preserves a positively identified baked surface");
     f.world[66][0]=1;
+    f.world[66][2]=NorthlightUnlitReceiver::removableFill(20);
     const auto bounced=sample(3.4f,mask.srv.Get());
     fill(0,{0,0,0});fill(1,{0,0,0});check(atlas.upload(dev,"fixture",2,banks,4),"Resident dark room probes");
     const auto occluded=sample(4.5f,mask.srv.Get());
     const auto protectedRoom=sample(4.5f,mask.srv.Get(),mask.srv.Get());
+    f.world[66][2]=NorthlightUnlitReceiver::removableFill(100);
+    check(sample(4.5f,mask.srv.Get())==preserved,"Full room retention preserves occluded fill");
     printf("Authored probe response: baked %d, green bounce %d, dark room %d, protected rigid %d\n",
            preserved[1],bounced[1],occluded[1],protectedRoom[1]);
     check(bounced[1]>preserved[1]+10 && occluded[1]<preserved[1]-10 && occluded[1]>5 && protectedRoom==preserved,

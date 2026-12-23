@@ -7,7 +7,7 @@
     bool softShadowResources(UINT w,UINT h){
         return directionalVisibility.prepare(d,w,h,[&]{
             const auto budget=NorthlightGeometryMemory::defaultTargetBudget();
-            return NorthlightGeometryMemory::admits(geometryAdmission(budget),budget);
+            return optionalGeometryFits(budget,"soft-shadows");
         },[&]{resetShadowTransitions();},[](HRESULT hr){
             logf("WORLD PCSS unavailable hr=%08lx; ordinary shadows retained",(unsigned long)hr);
         });

@@ -92,7 +92,7 @@
         if(lightAudit)atmosphereAudit.emplace(ext,*lightAudit,frame,frame,frame,width,height,"frame-parity-atmosphere");
         IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;
         IDirect3DTexture9* rainColorTex=resolveRainColor(rainMaskTex);
-        IDirect3DTexture9* waterMask=nullptr;
+        IDirect3DTexture9 *waterMask=nullptr,*waterDiffuse=nullptr;
         if(water&&water->maskRequested()&&debugMode==0&&!normalsView){
             if(atmosphereAudit){
                 bool recorded=false;
@@ -130,8 +130,11 @@
                     // The proxy observes the terrain bank after the producer captured the liquid frame.
                     const auto fog=world?world->legacyFogConstants():NorthlightLegacyFog::Constants{};
                     const auto surfaceFog=NorthlightWater::observedSurfaceFog(fog.parameters,fog.color,fogForward);
+                    const bool diffuse=liquidMask&&world&&world->screenReady()&&debugMode==0&&!normalsView&&!ssaoView&&
+                        ((world->surfaceSettings().gi&&world->surfaceSettings().giPrelitMix)||
+                         (world->surfaceSettings().localLights&&world->surfaceSettings().localLightLimit));
                     cooperativeWater.Composite(depthTex,liquidMask,worldDepth,nearZ,farZ,worldMinDepth,worldMaxDepth,
-                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog);
+                                               false,nullptr,nullptr,false,waterNameStencil,surfaceFog,diffuse?&waterDiffuse:nullptr);
                     WaterHostSurfaceStatus status{};
                     liquidShaded=cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded;
                     if(liquidShaded&&hdr.active&&cooperativeWater.SurfaceDepth()){
@@ -344,7 +347,7 @@
             const bool hdrMaterialCombine=hdrFrameSettings.legacyExpansion==0||backendHdrExpandedMaterial;
             // This is the terminal world pass inside saved. Fallback and later
             // celestial/mask passes bind their own state; saved restores the game.
-            const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit);
+            const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit,waterDiffuse);
             diagnosticWorld=rendered;
             if(world->diagnosticCaptureInLastRender()){
                 gpuDiagnosticFrame=true;

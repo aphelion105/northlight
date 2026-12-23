@@ -121,7 +121,7 @@ bool drawLightHistory(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     const auto bind=[&](HostPass& pass){
         pass.rows=rows;pass.rowCount=166;
         for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
-        pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};   // Depth is binding 0 in every table
+        pass.textures[0]=lighting.receiverDepth(frame);   // Depth is binding 0 in every table
     };
     if(distanceFromNormals){
         HostPass pass;

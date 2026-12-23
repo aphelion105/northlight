@@ -64,7 +64,7 @@ const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& fr
     pass.target=local;pass.loadTarget=true;pass.rows=rows;pass.rowCount=166;
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
     for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
-    pass.textures[Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[Depth]=lighting.receiverDepth(frame);
     pass.textures[NormalBuffer]={lighting.normals->view};
     pass.textures[BaselineLighting]={lighting.baseline->view};
     const Rect whole{0,0,long(half_w),long(half_h)};

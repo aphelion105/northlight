@@ -98,7 +98,8 @@ local_order=[surface.index(n) for n in ('if(!direct())',
     'if(profile)profile->mark("PointLight");')]
 checks['GPU marks close smoothing and temporal resolve before local and point passes']=(
     order==sorted(order) and local_order==sorted(local_order)
-    and lighting.index('quad(),"world GI pass"')<lighting.index('if(profile)profile->mark("GI");')
+    and lighting.index('const auto result=quad();')<lighting.index('check(result,"world GI pass")')
+        <lighting.index('if(profile)profile->mark("GI");')
     and tb.index(smoothdraw)<tb.index('profile->mark("RemovalSmooth")')<tb.index('"temporal light pass"')
     and 'direct,[&]{renderFlashLighting();},points' in local
     and all((w+history+local+local_owner+lighting).count('profile->mark("%s")'%m)==1 for m in ('GI','LocalLights','PointLight','RemovalSmooth','TemporalLight'))

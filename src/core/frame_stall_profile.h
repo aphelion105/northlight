@@ -33,11 +33,14 @@ class Tracker {
     int64_t previousDone=0;unsigned long long previousLogs=0;bool previousLogged=true,primed=false;
     std::uint64_t previousIdle=0,previousObservation=0;bool idlePrimed=false;
     Report window;
+    bool slow=false;
 public:
-    void reset(){previousDone=0;previousLogs=0;previousLogged=true;primed=false;previousIdle=0;previousObservation=0;idlePrimed=false;window={};}
+    bool latestSlow()const{return slow;}
+    void reset(){slow=false;previousDone=0;previousLogs=0;previousLogged=true;primed=false;previousIdle=0;previousObservation=0;idlePrimed=false;window={};}
     // Previous Present done -> current Present done, with non-overlapping phases.
     bool presented(Frame frame,int64_t entry,int64_t finished,int64_t done,int64_t frequency,
                    int64_t scene,unsigned long long logs,bool idleKnown=false,std::uint64_t sceneIdle=0,std::uint64_t doneIdle=0){
+        slow=false;
         if(frequency<=0||finished<entry||done<finished){reset();return false;}
         const bool logged=logs!=previousLogs;previousLogs=logs;
         frame.logged=logged||previousLogged;previousLogged=logged;
@@ -62,6 +65,7 @@ public:
             }
         }
         if(frame.totalMs>=20){
+            slow=true;
             ++window.slow;
             if(window.count<window.worst.size())window.worst[window.count++]=frame;
             else {

@@ -59,6 +59,17 @@ int main(int argc,char** argv){
     *static_cast<DWORD*>(pixels.pBits)=0xff285080;
     assert(SUCCEEDED(managed->UnlockRect(0)));
     for(unsigned frame=0;frame!=6;++frame){
+        if(argc==2&&std::strcmp(argv[1],"--legacy-target")==0){
+            IDirect3DTexture9* rt=nullptr;
+            assert(SUCCEEDED(device->CreateTexture(2048,2048,1,D3DUSAGE_RENDERTARGET,D3DFMT_A4R4G4B4,D3DPOOL_DEFAULT,&rt,nullptr)));
+            D3DSURFACE_DESC d{};assert(SUCCEEDED(rt->GetLevelDesc(0,&d)));
+            assert(d.Format==D3DFMT_A8R8G8B8&&d.Width==2048&&d.Height==2048);
+            IDirect3DSurface9* surface=nullptr;
+            assert(SUCCEEDED(rt->GetSurfaceLevel(0,&surface)));
+            assert(SUCCEEDED(surface->GetDesc(&d))&&d.Format==D3DFMT_A8R8G8B8);
+            assert(SUCCEEDED(device->ColorFill(surface,nullptr,0x44332211)));
+            surface->Release();rt->Release();
+        }
         assert(SUCCEEDED(device->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff285080,1.f,0)));
         assert(SUCCEEDED(device->BeginScene()));
         assert(SUCCEEDED(device->EndScene()));

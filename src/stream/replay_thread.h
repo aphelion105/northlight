@@ -813,7 +813,13 @@ private:
         avg_.depth+=double(depth);avg_.bytes+=double(bytes);++avg_.n;if(depth>avg_.maxDepth)avg_.maxDepth=depth;if(bytes>avg_.maxBytes)avg_.maxBytes=bytes;
         const bool diag=diagnostics&&diagnostics();
         const bool audit=diag_;diag_=diag;   // the next frame records the audit state iff diagnostics are on now; switched on mid-frame: starts clean next frame
-        if(idleTracking_){if(idleProfile_.presented(frames))logIdleGaps();idleProfile_.enable(diag);}
+        if(idleTracking_){
+#if defined(_WIN32) && defined(__i386__)
+            if(log&&audit&&diag)if(const auto* idle=idleProfile_.pressured())logProducerWait(frames,*idle);
+#endif
+            if(idleProfile_.presented(frames))logIdleGaps();
+            idleProfile_.enable(diag);
+        }
         if(audit&&diag&&frames%sampleEvery==1)runAudit();
         if(diag&&log&&frames%sampleEvery==0)cstreamLine(frames);
         if(log&&diag&&frames%sampleEvery==0){
@@ -845,6 +851,25 @@ private:
         if((end>=start&&end-start>=IdleGapProfile::ThresholdNs)||idleProfile_.sampleShortMaximum(end))
             idleProfile_.finish(end,last,after,interrupted,producerCpuSample(),core.idleImages.select(start,end),true);
         else idleProfile_.finish(end,last,after,interrupted);
+    }
+    void logProducerWait(std::uint64_t frames,const IdleFrame& f){
+        const auto& g=f.largest;const auto& p=f.producer;char line[1536];
+        const auto& a=g.first;const auto& b=g.last;
+        const bool pending=a.consistent&&a.recorded>a.published&&a.pendingSinceNs&&a.pendingSinceNs<=g.startNs;
+        const bool released=b.consistent&&b.lastPublishedNs>=g.startNs&&b.lastPublishedNs<=g.endNs;
+        const bool cpu=g.cpuFirst.known&&g.cpuLast.known;
+        const auto cpuStart=g.cpuFirst.kernelNs+g.cpuFirst.userNs,cpuEnd=g.cpuLast.kernelNs+g.cpuLast.userNs;
+        std::snprintf(line,sizeof line,"CSTREAM PRODUCER_WAIT streamFrameEnd=%llu firstNs=%llu lastNs=%llu waitMs=%.3f gaps=%u segments=%u emptyMs=%.3f unpublishedMs=%.3f publishedMs=%.3f unknownMs=%.3f commands=%llu publishes=%llu invalidDeltas=%u producerDeltaNonexclusiveMs[sync=%.3f present=%.3f backpressure=%.3f recordSampled=%.3f lock=%.3f snapshot=%.3f] largestStartNs=%llu largestEndNs=%llu largestWaitMs=%.3f before=%s after=%s queueStart=%s queueEnd=%s streamDomain=replay pendingAtGapMs=%.4f lastBatchMs=%.4f lastPublishNs=%llu earlyPublishesTotal=%llu largestProducerCpuMs=%.3f",
+            (unsigned long long)frames,(unsigned long long)f.firstNs,(unsigned long long)f.lastNs,double(f.waitNs)/1e6,f.gaps,f.segments,
+            double(p.empty)/1e6,double(p.unpublished)/1e6,double(p.published)/1e6,double(p.unknown)/1e6,
+            (unsigned long long)p.commands,(unsigned long long)p.publications,p.resets,double(p.sync)/1e6,double(p.present)/1e6,double(p.backpressure)/1e6,
+            double(p.record)/1e6,double(p.lock)/1e6,double(p.snapshot)/1e6,
+            (unsigned long long)g.startNs,(unsigned long long)g.endNs,double(g.waitNs)/1e6,
+            g.before==kExpressIdle?"idle":cmdName((Cmd)g.before),g.after==kExpressIdle?"none":cmdName((Cmd)g.after),g.first.queueState(),g.last.queueState(),
+            pending?double(g.startNs-a.pendingSinceNs)/1e6:-1.,released?double(b.lastBatchNs)/1e6:-1.,
+            (unsigned long long)b.lastPublishedNs,(unsigned long long)b.earlyPublishes,
+            cpu&&cpuEnd>=cpuStart?double(cpuEnd-cpuStart)/1e6:-1.);
+        log(line);
     }
     void logIdleGaps(){
         const auto report=idleProfile_.take();if(!log||!diag_)return;

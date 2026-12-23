@@ -133,10 +133,21 @@ public:
     void ConfigureDiagnostics(const Config& c,unsigned source){if(Owner())m_diagnostics.Configure(c,m_outputDirectory,source);}
     ReflectionProducer ConfigureReflection(const FrameInputs& input, const Config& settings);
     void DisableOwnedReflection() { if (Owner() && m_owned) m_owned->Disable(); }
+#if defined(_WIN32) && !defined(_WIN64)
+    void SetRegionBudget(unsigned (__cdecl* gate)(unsigned),unsigned mode) {
+        if(!Owner())return;
+        m_regionGate=gate;m_residentOnly=mode!=0;
+        if(m_owned)m_owned->SetRegionBudget(gate,mode);
+    }
+#endif
     // Cancel unpublished work only. Retain the last working reflection for
     // recovery. Repeat on later samples to retire any cancelled worker payload.
     void TrimSuspendedReflection() {
-        if (Owner() && m_owned && !m_owned->ActiveRequest()) m_owned->Disable();
+        if(!Owner()||!m_owned)return;
+#if defined(_WIN32) && !defined(_WIN64)
+        m_owned->CancelReplacement();
+#endif
+        if(!m_owned->ActiveRequest())m_owned->Disable();
     }
     ReflectionProducer Producer() const { return m_choice; }
     bool UpdateOwnedReflection(const FrameInputs& input);
@@ -165,7 +176,8 @@ public:
     { FrameDiagnostics::Scope profile(m_diagnostics,FrameDiagnostics::Slime);GpuScope gpu(m_externalTimer?nullptr:m_timer,GpuTimer::SlimeCapture);return t && z && Apply(d, &Renderer::CaptureAndUndoSurface, t, z, in, Effective(cfg), liquid, kind, undo, area, ramp); }
     bool CompositeWater(IDirect3DDevice9* d, IDirect3DTexture9* t, IDirect3DSurface9* z,
                         const FrameInputs& in, const Config& cfg, bool shade, IDirect3DTexture9* nativeWater = nullptr,
-                        IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, uint32_t stencilBit = 0)
+                        IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, uint32_t stencilBit = 0,
+                        IDirect3DTexture9* opaqueDepth = nullptr, IDirect3DTexture9** diffuse = nullptr)
     {
         FrameDiagnostics::Scope profile(m_diagnostics,FrameDiagnostics::Composite);
         GpuScope gpu(m_externalTimer?nullptr:m_timer,GpuTimer::Water);
@@ -173,7 +185,7 @@ public:
         if (!Owner() || !t || !z) return false;
         m_environment.Seal();
         if (shade && m_choice == ReflectionProducer::Owned) UpdateOwnedReflection(in);
-        return Apply(d, &Renderer::CompositeWater, t, z, in, Effective(cfg), shade, nativeWater, refractionScene, surfaceVisibility, stencilBit);
+        return Apply(d, &Renderer::CompositeWater, t, z, in, Effective(cfg), shade, nativeWater, refractionScene, surfaceVisibility, stencilBit, opaqueDepth, diffuse);
     }
     bool HasDeferredSurfaces() const { return m_effects.HasDeferredSlime() || m_effects.HasDeferredLava(); }
     bool CompositeDeferredSlime(IDirect3DDevice9* d, IDirect3DTexture9* t, IDirect3DSurface9* z,
@@ -244,6 +256,10 @@ private:
     GpuTimer m_profileTimer{8};
     std::string m_outputDirectory;
     bool m_externalTimer=false;
+#if defined(_WIN32) && !defined(_WIN64)
+    unsigned (__cdecl* m_regionGate)(unsigned)=nullptr;
+    bool m_residentOnly=false;
+#endif
     std::unique_ptr<OwnedReflection> m_owned;
     LiquidDrawCoverage m_liquidCoverage;
     LiquidDrawTransform m_liquidTransform;

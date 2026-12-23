@@ -70,7 +70,8 @@ public:
                               bool captureScene);
     bool CompositeWater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
                         const FrameInputs& in, const Config& cfg, bool shadeSurface, IDirect3DTexture9* nativeWater = nullptr,
-                        IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, uint32_t stencilBit = 0);
+                        IDirect3DTexture9* refractionScene = nullptr, IDirect3DTexture9* surfaceVisibility = nullptr, uint32_t stencilBit = 0,
+                        IDirect3DTexture9* opaqueDepth = nullptr, IDirect3DTexture9** diffuse = nullptr);
     // kind: the liquid drawn, slime or lava (each keeps its own surface).
     // undo: take the client's draw back out (false: standalone keeps a fade draw, its water is found by its depth).
     // area: where the draw lies on screen (LiquidScreenArea), or null for the whole viewport.
@@ -480,6 +481,8 @@ private:
     bool m_snapshotValid = false;
     IDirect3DTexture9* m_sceneBefore = nullptr;
     IDirect3DTexture9* m_sceneWithWater = nullptr;
+    IDirect3DTexture9* m_diffuseWater = nullptr;
+    unsigned m_diffuseRetry = 0;
     IDirect3DSurface9* m_multisampleRollback = nullptr;
     IDirect3DTexture9* m_compositeDepth = nullptr;
     IDirect3DTexture9* m_compositeScene = nullptr;

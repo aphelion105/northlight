@@ -7,12 +7,36 @@
 
 namespace water
 {
+// Only the preparation worker writes these sections. Draws use GPU buffers;
+// a partial upload or device reset borrows just the requested source range.
+struct OwnedTerrainView {
+    OwnedTerrainView()=default;
+    OwnedTerrainView(const OwnedTerrainView&)=delete;
+    OwnedTerrainView& operator=(const OwnedTerrainView&)=delete;
+    ~OwnedTerrainView();
+    const uint8_t* Read(void* section,std::size_t offset,std::size_t bytes);
+private:
+    const void* base=nullptr;
+};
 struct OwnedTerrainRenderData
 {
     std::vector<float> waterHeights; // one per retained vertex, established vertical warp
     std::vector<uint32_t> vertexOffsets; // cell starts plus terminal size
     std::vector<uint8_t> alphaAtlas; // BGRA: layer 3/2/1 and source shadow, packed admitted cells
     unsigned alphaWidth=0,alphaHeight=0;
+#if defined(_WIN32) && !defined(_WIN64)
+    std::shared_ptr<void> upload;
+    std::size_t packedAlpha=0,packedVertices=0;
+    std::size_t UploadBytes() const { return packedAlpha+packedVertices; }
+    std::size_t AlphaSize() const { return upload?packedAlpha:alphaAtlas.size(); }
+    bool Packed() const { return bool(upload); }
+#else
+    std::size_t UploadBytes() const { return 0; }
+    std::size_t AlphaSize() const { return alphaAtlas.size(); }
+    bool Packed() const { return false; }
+#endif
+    const uint8_t* Alpha(OwnedTerrainView& view,std::size_t offset,std::size_t bytes) const;
+    const uint8_t* Vertices(OwnedTerrainView& view,std::size_t first,std::size_t count) const;
     std::vector<std::array<float,4>> alphaRects; // UV origin and span to texel centres
     std::vector<std::array<float,6>> reflectedBounds,sourceBounds;
     std::array<float,6> sourceExtent={};
@@ -47,6 +71,9 @@ struct OwnedWorldRenderData
     }
     std::size_t Bytes() const;
 };
+// Called on a complete, exclusively owned candidate before publication.
+std::size_t CompactOwnedTerrain(world::WorldScene& scene,OwnedWorldRenderData& data);
+std::size_t ShareOwnedTexturePixels(world::WorldScene& scene,const world::WorldScene& previous);
 enum class OwnedWorldDataResult { Ready, Cancelled, Invalid, Budget };
 // CPU worker only. Optional SHA-256 identities never replace source validation;
 // missing crypto support leaves zero keys and the ordinary upload path intact.

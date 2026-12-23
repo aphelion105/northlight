@@ -53,13 +53,28 @@ ReflectionProducer RenderSession::ConfigureReflection(const FrameInputs& input, 
         ReportReflection("sky selected");
         return m_choice;
     }
-    if (!m_owned) m_owned = std::make_unique<OwnedReflection>();
+    if (!m_owned){
+        m_owned = std::make_unique<OwnedReflection>();
+#if defined(_WIN32) && !defined(_WIN64)
+        m_owned->SetRegionBudget(m_regionGate,m_residentOnly);
+#endif
+    }
     m_owned->SetDiagnostics(&m_diagnostics);
     if (m_owned->Begin(m_device, Frame(), input, settings)) {
         m_choice = ReflectionProducer::Owned;
         m_frameConfig.reflectionScenery = true;
         m_frameConfig.reflectionSceneryAlign = true;
-    } else SelectSky();
+    }
+#if defined(_WIN32) && !defined(_WIN64)
+    else if(m_residentOnly&&settings.reflectionProducer==3){
+        // Preserve the host colour/depth reflection path if the published
+        // region cannot cover the current receiver. No archive or sky-only override.
+        m_choice=ReflectionProducer::HostView;
+        m_frameConfig.reflectionProducer=0;
+        m_frameConfig.reflectionScenery=false;
+    }
+#endif
+    else SelectSky();
     ReportReflection(m_owned->Reason());
     return m_choice;
 }

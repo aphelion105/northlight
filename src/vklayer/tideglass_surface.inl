@@ -33,7 +33,7 @@ void tideglassSurfaceConfigReload(){tideglassSurfaceConfigStore()=loadTideglassS
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain,const HostTarget*& fogSurface){
+                         const VkViewport& liquidViewport,float trackedRain,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
     const auto& world=frame.world;
     const auto& p=state.projection;
     const float depthMin=liquidViewport.minDepth,depthMax=liquidViewport.maxDepth;
@@ -44,6 +44,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const auto style=ConfigFile::WaterStyle(config);
     const unsigned w=world.key.w,h=world.key.h;
 
+    const HostTarget *receiver=nullptr,*transmitted=nullptr;
     const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr,*surface,*neutral,*detail,*slopes;
     {
         std::lock_guard<std::mutex> g(hostLock);
@@ -52,6 +53,11 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             if(std::strcmp(name,WaterSceneDepth)==0)prefixDepth=&target;
         }
         if(!prefixColor||!prefixDepth)return false;
+        if(lighting&&dev->independentBlend&&world.area.offset.x==0&&world.area.offset.y==0&&
+           world.area.extent.width==w&&world.area.extent.height==h&&config.reflectionView==0){
+            receiver=hostTarget(dev,frame,"Tideglass lighting receiver",w,h,VK_FORMAT_R32G32_SFLOAT);
+            if(receiver)transmitted=hostTarget(dev,frame,"Tideglass transmitted",w,h,VK_FORMAT_R8G8B8A8_UNORM);
+        }
         surface=hostTarget(dev,frame,"Tideglass surface depth",w,h,VK_FORMAT_R32G32_SFLOAT);
         neutral=hostTarget(dev,frame,"Tideglass neutral",1,1,VK_FORMAT_R8_UNORM);
         detail=hostTarget(dev,frame,"Tideglass surface detail",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -72,7 +78,12 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     depth.textures[0]={strictWater.view};
     depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
-    if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
+    if(transmitted)depth.more[0]=receiver;
+    if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass)){
+        if(!depth.more[0])return false;
+        depth.more[0]=transmitted=nullptr;
+        if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
+    }
 
     float c[96][4]{};
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
@@ -137,7 +148,18 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     pass.name="Tideglass surface";pass.code=tideglass_surface_composite_spv;
     pass.bytes=sizeof tideglass_surface_composite_spv;pass.target=nullptr;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
+    HostTarget scene{};
+    if(transmitted){
+        scene.view=world.key.color;scene.w=w;scene.h=h;scene.format=world.colorFormat;
+        pass.target=&scene;pass.more[0]=transmitted;pass.clearTarget=true;
+    }
+    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass)){
+        if(!transmitted)return false;
+        pass.target=pass.more[0]=nullptr;pass.clearTarget=false;
+        if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
+    }else if(transmitted){
+        lighting->bottom=receiver;lighting->transmitted=transmitted;
+    }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);
 #endif

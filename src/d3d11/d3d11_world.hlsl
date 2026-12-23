@@ -183,7 +183,7 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     if (prelit && d<.99999 && (GridInfo.w>.5 || DirectLight.w>.5)) {
         float3 position=worldPosition(center,d);
         float4 response=0;
-        if (GridInfo.w>.5 && GIResponse.x>0) worldGIValue(position,normal,false,response);
+        if (GridInfo.w>.5 && GIResponse.x>0) worldGIValue(position,normal,false,response,GIResponse.w>.5);
         if (dual) response.rgb+=dualIrradiance;
         else if (DirectLight.w>.5) {
             // Same eligibility as worldLightingValue's separate prelit daylight.
@@ -197,17 +197,15 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
             }
         }
         float3 ambient=max(AmbientLight.rgb,0);
-        float3 baseline=bakedLightingReference(ambient,DirectLight.rgb,SunDirection.z);
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
         float3 transported=worldHdrDecode(max(color.rgb-(1-fog)*LegacyFogColor.rgb,0));
-        float3 material=boundedAlbedo(transported,rigid?max(.15,ambient):baseline,fog);
-        float ambientShare=ambientLightingShare(ambient,baseline);
+        float3 material=boundedAlbedo(transported,max(.15,ambient),fog);
         lit=mad(material,response.rgb,lit);
-        if (!rigid) lit-=.8*saturate(response.a)*ambientShare*transported;
+        if (!rigid) lit-=GIResponse.z*saturate(response.a)*transported;
     }
     if (!prelit && GridInfo.w>.5 && d<.99999) {
         float3 position=worldPosition(center,d);
-        float4 probe=probeIrradiance(position+normal.xyz*.25,normal.xyz,false);
+        float4 probe=probeIrradiance(position+normal.xyz*.25,normal.xyz,false,GIResponse.w>.5);
         float3 ambient=max(AmbientLight.rgb,0);
         float3 delta=max((probe.rgb*(max(1+GIResponse.y,0)/3.14159265)-ambient)*GridInfo.y,-ambient);
         delta=min(delta,0)+max(delta,0)*saturate(normal.w);
@@ -277,7 +275,7 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
                 glint+=LampColour[i].rgb*(energy*lobe*pointVisibility*lampScale*LocalLightInfo.y);
             }
         }
-        float3 baseline=max(.15,AmbientLight.rgb+(rigid?0:DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz))));
+        float3 baseline=max(.15,AmbientLight.rgb+(prelit?0:DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz))));
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
         lit+=worldHdrDecode(color.rgb)*incident*(LocalLightInfo.y*fog)/baseline;
     }

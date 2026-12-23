@@ -66,6 +66,11 @@ struct OwnedWorldDescription
     std::wstring textureCacheDirectory={};
     bool populateTextures=false;
     uint64_t textureCacheLimit=256ull*1024*1024;
+#if defined(_WIN32) && !defined(_WIN64)
+    // 1 requests a worker lease, 0 releases it. The game thread never waits.
+    unsigned (__cdecl* regionGate)(unsigned)=nullptr;
+    std::weak_ptr<const OwnedCpuScene> textureSeed{};
+#endif
     std::weak_ptr<const OwnedCpuScene> reuse{}; // optional same-region seed; never pins an obsolete scene in the queue
 };
 
@@ -88,6 +93,9 @@ struct OwnedCpuScene
     std::shared_ptr<const world::WorldScene> worldScene;
     std::shared_ptr<const OwnedWorldRenderData> worldRender;
     // The worker measures the finished payload before publishing it to the render thread.
+#if defined(_WIN32) && !defined(_WIN64)
+    std::size_t sharedTextureBytes=0,terrainBackingBytes=0;
+#endif
     std::size_t preparedBytes = 0;
     std::size_t Bytes() const
     { return sizeof(*this) + vertices.capacity() * sizeof(OwnedSceneVertex) + indices.capacity() * sizeof(uint16_t) + draws.capacity() * sizeof(Draw) + (worldScene ? worldScene->Bytes() : 0) + (worldRender ? worldRender->Bytes() : 0); }
@@ -186,6 +194,9 @@ private:
     std::optional<Request> m_pending;
     Request m_current;
     std::unique_ptr<OwnedCpuScene> m_result;
+#if defined(_WIN32) && !defined(_WIN64)
+    std::unique_ptr<OwnedCpuScene> m_discard;
+#endif
     std::shared_ptr<const OwnedCpuScene> m_previous;
     std::size_t m_previousBytes = 0; // includes disposal in progress outside the mutex
     world::SceneResult m_worldResult;

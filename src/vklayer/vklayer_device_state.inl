@@ -344,7 +344,7 @@ struct HostState {
     std::vector<StencilPassKey> stencilPasses;
     // Multiple-render-target passes: the formats of attachments 0..count-1, one load op, loaded layout as in PassKey.
     // skipSlot1: 3-slot subpass with attachment 0 at COLOR0, VK_ATTACHMENT_UNUSED at COLOR1, and attachment 1 at COLOR2.
-    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;bool skipSlot1=false;};
+    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;bool skipSlot1=false;VkImageLayout worldLayout=VK_IMAGE_LAYOUT_UNDEFINED;};
     std::vector<MultiPassKey> multiPasses;
     struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;
                  uint32_t count=1;VkFormat moreFormat[2]={};VkPipelineColorBlendAttachmentState moreBlend[2]={};

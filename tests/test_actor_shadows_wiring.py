@@ -94,9 +94,10 @@ consumers=['if(replayShadows)selectShadowReplays();','const bool directionalRepl
            'if(replayShadows)updateNativeShadowPromotions();',
            'if(geometryReady&&replayShadows&&!directionalReplayBounds&&debug==0)',
            'if(geometryReady&&replayShadows&&profileSampled())']
-schedules=['||!replaysComplete||shadowTransition.failed()||memoryPressure', 'refresh.replaysComplete=replaysComplete;','if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;',
+schedules=['if(cascade==1&&directionalShadows&&sourceActive[source]&&key.valid&&replaysComplete&&',
+           '||!replaysComplete||shadowTransition.failed()||memoryPressure', 'refresh.replaysComplete=replaysComplete;','if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;',
            'if(!environmentReuse){if(splitNear||captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}',
-           'renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime);else pointReady=false;',
+           'renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime,profile);else pointReady=false;',
            'renderFlashShadows(atmosphere.lights,replaysComplete,actorShadows);else flashShadows.invalidate();']
 def schedules_guarded(text):
     for needle in consumers+schedules:once(text,needle,'render()')
@@ -153,8 +154,12 @@ def point_replays_guarded(text):
                    '"cube animated draw"'):once(point_draws,needle,'point face submissions')
     empty='(!withReplays||replays.empty())'
     once(text,empty,'point geometry-only reuse guard')
-    refresh='budget&&withReplays&&!replays.empty()'
+    refresh='const char* required=!budget?"no-budget":!withReplays||replays.empty()?"no-replays":'
     once(text,refresh,'complete animated cube budget guard')
+    eligible=guarded_block(text,'if(required)pointRefreshReason=required;\n        else{')
+    for operation in ('holdDecision(in,*budget)','NorthlightPointShadow::spreadRefresh('):
+        once(text,operation,'cube scheduling')
+        once(eligible,operation,'scheduling requires replay work')
     outside=text.replace(candidates,'').replace(draw_head,'').replace(count,'').replace(replay_at,'').replace(empty,'').replace(refresh,'')
     return (text.index(candidates)+len(candidates)<=text.index(draw_head)
         and text.index(draw_head)+len(draw_head)<text.index('if(!facePass.resolve(staticOnly')
@@ -190,6 +195,7 @@ mutations=[
     (point_replays_guarded,pb.replace(draw_head,draw_head.replace('withReplays','true')),'unguarded point draws'),
     (point_replays_guarded,pb.replace(count,'if(fresh)pointReplayCount=replays.size();'),'unguarded replay count'),
     (point_replays_guarded,pb.replace(candidate_head,'consume(replays[0]->pointBounds);'+candidate_head),'unguarded bounds read'),
+    (point_replays_guarded,pb.replace('!withReplays||replays.empty()?"no-replays"','replays.empty()?"no-replays"'),'unguarded point budget'),
     (point_replays_guarded,pb+' for(const auto& p:replays)consume(p);','unguarded replay range'),
     (flash_replays_guarded,flash.replace('if(withReplays){','if(true){'),'unguarded flash actors'),
     (flash_replays_guarded,flash.replace('drawFlashCasters(matrix,withReplays,casters)','drawFlashCasters(matrix,true,casters)'),'flash switch bypass'),

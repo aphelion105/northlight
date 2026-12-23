@@ -61,7 +61,10 @@ inline bool dump(IDirect3DDevice9* device,IDirect3DSurface9* source,
     unsigned bytes=desc.Format==D3DFMT_A16B16G16R16F||desc.Format==D3DFMT_G32R32F?8:
         (desc.Format==D3DFMT_R32F||desc.Format==D3DFMT_A8R8G8B8||desc.Format==D3DFMT_X8R8G8B8?4:0);
     if(FAILED(hr)||!bytes||!desc.Width||!desc.Height||uint64_t(desc.Width)*desc.Height*bytes>64*1024*1024)return false;
-    if(uint64_t(desc.Width)*desc.Height*bytes>NorthlightDiagnosticReadback::DirectLimit&&desc.MultiSampleType==D3DMULTISAMPLE_NONE){
+    // Resolve multisample inputs before readback. A failed strip must never
+    // fall through to a full-size mapping in a fragmented 32-bit process.
+    if(desc.MultiSampleType!=D3DMULTISAMPLE_NONE)return false;
+    if(uint64_t(desc.Width)*desc.Height*bytes>NorthlightDiagnosticReadback::DirectLimit){
         hr=NorthlightDiagnosticReadback::strips(device,source,desc,bytes,directory+"/capture-"+std::to_string(capture)+"-"+name+".fgr");
         logf("WORLD GPU diagnostic capture=%u buffer=%s size=%ux%u format=%u saved=%d HRESULT=%08lx",capture,name,desc.Width,desc.Height,unsigned(desc.Format),SUCCEEDED(hr),(unsigned long)hr);
         return SUCCEEDED(hr);

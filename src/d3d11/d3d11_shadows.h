@@ -89,7 +89,9 @@ class StaticShadows {
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=m.width; desc.Height=m.height; desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
             desc.Format=DXGI_FORMAT_A8_UNORM; desc.BindFlags=D3D11_BIND_SHADER_RESOURCE; desc.Usage=D3D11_USAGE_IMMUTABLE;
-            D3D11_SUBRESOURCE_DATA data{model.uploadAlpha[i]->data(),m.width,0};
+            StaticShadow::AlphaRead alpha(model.uploadAlpha[i].get());
+            if(!alpha.data)return false;
+            D3D11_SUBRESOURCE_DATA data{alpha.data,m.width,0};
             ComPtr<ID3D11Texture2D> texture;
             D3D11_SAMPLER_DESC samp{};
             samp.AddressU=m.addressU==1?D3D11_TEXTURE_ADDRESS_WRAP:D3D11_TEXTURE_ADDRESS_CLAMP;

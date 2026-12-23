@@ -15,6 +15,49 @@ HRESULT IDirect3DQuery9::GetData(void* out,DWORD size,DWORD flags){assert(flags=
 unsigned IDirect3DQuery9::Release(){--d->live;delete this;return 0;}
 static void findLog(const char* s){bool found=false;for(auto& l:logs)if(l.find(s)!=std::string::npos)found=true;assert(found);}
 int main(){
+    {
+        IDirect3DDevice9 test;
+        NorthlightGpuProfile p(&test);
+        p.watchSlowFrames(true);
+        assert(p.beginFrame(9078,false)&&p.timing()&&!p.recording()&&!p.sampledFrame());
+        p.mark("GI");p.endFrame();p.poll();assert(!test.reads);
+        p.resolveSlowFrame(9078,false);p.poll();assert(!test.reads&&logs.empty());
+        assert(p.beginFrame(9079,false));p.mark("GI");p.mark("Tideglass");p.endFrame();
+        p.resolveSlowFrame(9080,true);p.poll();assert(!test.reads);
+        p.resolveSlowFrame(9079,true);p.poll();assert(test.reads==1&&logs.empty());
+        test.ready=true;p.poll();findLog("GPU slow effects frame=9079");findLog("Tideglass=1.000ms");
+        logs.clear();
+        for(unsigned f=9080;f<9092;++f){assert(p.beginFrame(f,false));p.endFrame();}
+        assert(p.beginFrame(9092,true)&&p.recording());p.endFrame();p.resolveSlowFrame(9092,false);
+        p.poll();assert(logs.size()==1);findLog("GPU profile frame=9092");
+        p.watchSlowFrames(false);assert(!p.beginFrame(9093,false));
+        logs.clear();p.reset();assert(!test.live);
+    }
+    {
+        IDirect3DDevice9 test;NorthlightGpuProfile p(&test);
+        p.setDetailClock([]()->uint64_t{static uint64_t stamp=0;return stamp+=6000000;});
+        p.watchSlowFrames(true);assert(p.beginFrame(13370,false));
+        p.beginDetail("HDRBloom");p.detailStep("Horizontal");
+        assert(test.reads==1);test.ready=true;p.endDetail("Vertical");assert(test.reads==2);
+        p.mark("HDRBloom");p.endFrame();p.poll();assert(test.reads==2&&logs.empty());
+        p.resolveSlowFrame(13370,true);test.ready=false;p.poll();assert(logs.empty());
+        test.ready=true;p.poll();findLog("GPU detail frame=13370 pass=HDRBloom");
+        findLog("Horizontal0=1.000/6.000/0");findLog("Vertical1=1.000/6.000/1");
+        findLog("cpuSubmitMs=12.000");logs.clear();
+        assert(p.beginFrame(13371,false));p.beginDetail("PointShadow");
+        p.detailStep("Selection");
+        for(unsigned i=0;i<128;++i)p.detailCube("Cube",i,100+i,i+1,5000,2,false,400,280,"age-limit",3072,6000000);
+        p.detailStep("FinishCubes");
+        p.endDetail("Tail");p.endFrame();p.resolveSlowFrame(13371,true);p.poll();
+        findLog("pass=PointShadow");findLog("folded=0");findLog("Tail130=1.000");
+        findLog("GPU cube frame=13371 part=128 kind=Cube slot=127 source=00000000000000e3");
+        findLog("replayDraws=128 casterTriangles=5000 staticRebuiltFaces=2 held=0 boundsValid=280 boundsTotal=400 decision=age-limit priorReplays=3072 priorTriangles=6000000");logs.clear();
+        assert(p.beginFrame(13373,false));p.beginDetail("PointShadow");
+        for(unsigned i=0;i<140;++i)p.detailStep("Cube");
+        p.endDetail("Tail");p.endFrame();p.resolveSlowFrame(13373,true);p.poll();findLog("folded=1");logs.clear();
+        assert(p.beginFrame(13372,false));p.beginDetail("HDRBloom");p.endFrame();
+        p.resolveSlowFrame(13372,false);p.poll();assert(logs.empty());p.reset();assert(!test.live);
+    }
     IDirect3DDevice9 d;
     {NorthlightGpuProfile p(&d);assert(!p.beginFrame(1)&&d.creates==0);assert(p.sampledFrame()==0);assert(p.beginFrame(120));assert(p.sampledFrame()==120);char label[]="AO";p.mark(label);label[0]='X';p.mark("worldComposite");p.endFrame();assert(p.sampledFrame()==0);unsigned before=d.reads;p.poll();assert(d.reads-before==1&&logs.empty());d.ready=true;p.poll();findLog("AO=1.000ms");findLog("worldComposite=1.000ms");findLog("total=3.000ms");assert(!p.beginFrame(120));
      assert(p.beginFrame(240));for(unsigned i=0;i<58;++i)p.mark("stage");p.endFrame();p.poll();findLog("marks_truncated=1"); /* Exceed the 56-mark effects cap. */

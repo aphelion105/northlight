@@ -1,5 +1,7 @@
 #include "reflection/owned_world_render_data.h"
 #include <map>
+#include <cstring>
+#include <type_traits>
 #include "reflection/water_height_field.h"
 #include <algorithm>
 #include <cmath>
@@ -8,6 +10,100 @@
 
 namespace water
 {
+OwnedTerrainView::~OwnedTerrainView(){if(base)UnmapViewOfFile(base);}
+const uint8_t* OwnedTerrainView::Read(void* section,std::size_t offset,std::size_t bytes)
+{
+    if(!section || base || !bytes)return nullptr;
+    // Windows mapping offsets must be allocation-granularity aligned.
+    static const auto granularity=[](){SYSTEM_INFO info{};GetSystemInfo(&info);return info.dwAllocationGranularity;}();
+    const auto skip=offset%granularity;
+    base=MapViewOfFile(section,FILE_MAP_READ,0,DWORD(offset-skip),skip+bytes);
+    return base?static_cast<const uint8_t*>(base)+skip:nullptr;
+}
+const uint8_t* OwnedTerrainRenderData::Alpha(OwnedTerrainView& view,std::size_t offset,std::size_t bytes) const
+{
+    if(!bytes||offset>AlphaSize()||bytes>AlphaSize()-offset)return nullptr;
+#if defined(_WIN32) && !defined(_WIN64)
+    if(upload)return view.Read(upload.get(),offset,bytes);
+#else
+    (void)view;
+#endif
+    return alphaAtlas.data()+offset;
+}
+const uint8_t* OwnedTerrainRenderData::Vertices(OwnedTerrainView& view,std::size_t first,std::size_t count) const
+{
+#if defined(_WIN32) && !defined(_WIN64)
+    constexpr auto stride=sizeof(world::TerrainVertex);
+    if(!upload||first>packedVertices/stride||count>packedVertices/stride-first)return nullptr;
+    return view.Read(upload.get(),packedAlpha+first*stride,count*stride);
+#else
+    (void)view;(void)first;(void)count;return nullptr;
+#endif
+}
+std::size_t CompactOwnedTerrain(world::WorldScene& scene,OwnedWorldRenderData& data)
+{
+    std::size_t total=0;
+#if defined(_WIN32) && !defined(_WIN64)
+    using Vertex=world::TerrainVertex;
+    static_assert(std::is_trivially_copyable<Vertex>::value,"terrain upload layout");
+    auto& terrain=scene.region.Edit().terrain;
+    if(terrain.size()!=data.terrain.size())return 0;
+    for(std::size_t i=0;i<terrain.size();++i){
+        auto& cells=terrain[i].tile.cells;auto& render=data.terrain[i];
+        if(render.Packed()||render.vertexOffsets.size()!=cells.size()+1||render.vertexOffsets.front())continue;
+        const auto alpha=render.alphaAtlas.size(),vertices=render.waterHeights.size();
+        if(!alpha||alpha>8*1024*1024||!vertices||vertices>256*145)continue;
+        const auto bytes=alpha+vertices*sizeof(Vertex);
+        if(bytes<64*1024)continue;
+        std::size_t count=0;
+        for(const auto& cell:cells){
+            if(cell.vertices.empty()||cell.vertices.size()>145||render.vertexOffsets[&cell-cells.data()]!=count){count=0;break;}
+            count+=cell.vertices.size();
+        }
+        if(count!=vertices||render.vertexOffsets.back()!=vertices)continue;
+        HANDLE handle=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,DWORD(bytes),nullptr);
+        if(!handle)continue;
+        std::shared_ptr<void> section;
+        try{section.reset(handle,CloseHandle);}catch(const std::bad_alloc&){continue;}
+        auto* p=static_cast<uint8_t*>(MapViewOfFile(handle,FILE_MAP_WRITE,0,0,bytes));
+        if(!p)continue;
+        std::memcpy(p,render.alphaAtlas.data(),alpha);
+        auto* dest=p+alpha;
+        for(const auto& cell:cells){
+            const auto size=cell.vertices.size()*sizeof(Vertex);
+            std::memcpy(dest,cell.vertices.data(),size);dest+=size;
+        }
+        UnmapViewOfFile(p);
+        render.upload=std::move(section);render.packedAlpha=alpha;render.packedVertices=bytes-alpha;
+        std::vector<uint8_t>().swap(render.alphaAtlas);
+        for(auto& cell:cells)std::vector<Vertex>().swap(cell.vertices);
+        total+=bytes;
+    }
+#else
+    (void)scene;(void)data;
+#endif
+    return total;
+}
+std::size_t ShareOwnedTexturePixels(world::WorldScene& scene,const world::WorldScene& previous)
+{
+    std::size_t shared=0;
+    try{
+        std::map<world::SceneTextureKey,const world::SceneTexture*> index;
+        for(const auto& t:previous.textures)if(t.contentKey!=world::SceneTextureKey{})index.emplace(t.contentKey,&t);
+        for(auto& t:scene.textures){
+            const auto match=index.find(t.contentKey);
+            if(match==index.end())continue;
+            const auto& src=match->second->pixels;
+            const auto& a=src.Read();const auto& b=t.pixels.Read();
+            if(src.SharesStorage(t.pixels)||a.format!=b.format||a.mips.size()!=b.mips.size()||
+               a.missingTailMips!=b.missingTailMips||a.rejectedMipLevel!=b.rejectedMipLevel||a.ignoredMipEntries!=b.ignoredMipEntries)continue;
+            if(!std::equal(a.mips.begin(),a.mips.end(),b.mips.begin(),[](const auto& x,const auto& y){
+                return x.width==y.width&&x.height==y.height&&x.bytes==y.bytes;}))continue;
+            shared+=b.Bytes();t.pixels=src;
+        }
+    }catch(const std::bad_alloc&){/* Sharing is optional. */}
+    return shared;
+}
 static std::array<float,2> ReceiverAnchor(const world::SceneInstance& instance)
 {
     if(instance.group!=0xffff)return world::PlacementOriginXY(instance.pose);
@@ -78,7 +174,7 @@ std::size_t OwnedWorldRenderData::Bytes() const
 {
     std::size_t bytes=sizeof(*this)+terrain.capacity()*sizeof(OwnedTerrainRenderData)+instanceHeights.capacity()*sizeof(float)+receivers.Bytes();
     for (const auto& tile : terrain)
-        bytes+=tile.waterHeights.capacity()*sizeof(float)+tile.vertexOffsets.capacity()*sizeof(uint32_t)+tile.alphaAtlas.capacity()+
+        bytes+=tile.waterHeights.capacity()*sizeof(float)+tile.vertexOffsets.capacity()*sizeof(uint32_t)+tile.alphaAtlas.capacity()+tile.UploadBytes()+
                tile.alphaRects.capacity()*sizeof(std::array<float,4>)+(tile.reflectedBounds.capacity()+tile.sourceBounds.capacity())*sizeof(std::array<float,6>);
     bytes+=views.capacity()*sizeof(OwnedReceiverView)+receiverVertices.capacity()*sizeof(OwnedReceiverVertex);
     for(const auto& view:views)bytes+=view.Bytes();

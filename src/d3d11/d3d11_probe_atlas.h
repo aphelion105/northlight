@@ -1,6 +1,7 @@
 #pragma once
 #include "probe_cascade.h"
 #include "probe_atlas_patch.h"
+#include "probe_detail_volume.h"
 
 namespace nl11 {
 struct ProbeTextures {
@@ -11,7 +12,24 @@ struct ProbeTextures {
     unsigned atlasSize=0;
     NorthlightProbeActivation activation[Levels];
     NorthlightProbeBlend::Mirror history[Levels];
-    ComPtr<ID3D11ShaderResourceView> maps[Channels+1];
+    ComPtr<ID3D11ShaderResourceView> maps[Channels+2];
+    using Detail=NorthlightGI::DetailProbeVolume;
+    std::weak_ptr<const Detail> lastDetail;
+    std::array<float,8> detailWindow{};
+    void uploadDetail(ID3D11Device* device,const std::shared_ptr<const Detail>& bank,float now){
+        auto& view=maps[Channels+1];
+        if(view&&bank&&bank==lastDetail.lock())return;
+        view.Reset();lastDetail.reset();
+        if(!bank)return;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=Detail::Width;desc.Height=Detail::Height;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+        desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.Usage=D3D11_USAGE_IMMUTABLE;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA data{bank->pixels.data(),UINT(Detail::Width*sizeof(Detail::Texel)),0};
+        ComPtr<ID3D11Texture2D> texture;
+        if(FAILED(device->CreateTexture2D(&desc,&data,&texture))||
+           FAILED(device->CreateShaderResourceView(texture.Get(),nullptr,&view)))return;
+        detailWindow=bank->window(now);lastDetail=bank;
+    }
     ComPtr<ID3D11Texture2D> textures[Channels+1];
     Layers uploaded;
     std::string uploadedMap;

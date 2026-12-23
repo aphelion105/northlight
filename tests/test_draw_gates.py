@@ -350,11 +350,11 @@ struct NorthlightEarlyCrowdProbe {};
 struct MirrorStateMock{Gate gate;bool pixelShaderKnown=false;IDirect3DPixelShader9* pixelShader=nullptr;IDirect3DVertexShader9* vertexShader=nullptr;std::uint64_t forwarded=0;bool textureKnown[1]={};void* textures[1]={};bool viewportKnown=false;struct{float MinZ=0,MaxZ=1;}viewport;};
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model,Terrain};}
 #include "backend_policy.h"
-struct MoreLightsMock {bool restoreFailed=false;unsigned draws=0;NorthlightNativeMoreLightShader::Kind kind(IDirect3DVertexShader9*)const{return NorthlightNativeMoreLightShader::Kind::Model;}
+struct MoreLightsMock {bool restoreFailed=false;unsigned draws=0;NorthlightNativeMoreLightShader::Kind kind(IDirect3DVertexShader9*,IDirect3DPixelShader9*,const void*)const{return NorthlightNativeMoreLightShader::Kind::Model;}
     unsigned modelLimit=8;
     template<class... Args> bool keepsModelState(Args&&...)const{return false;}
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9*,IDirect3DVertexShader9*,IDirect3DVertexShader9*){return nullptr;}
-    template<class Mirror,class Handoff,class Draw> HRESULT draw(NorthlightNativeMoreLightShader::Kind,const Mirror*,Handoff handoff,Draw submit,bool=false){++draws;float bank[60]{};handoff(false,bank);return submit();}};
+    template<class Mirror,class Handoff,class Draw> HRESULT draw(NorthlightNativeMoreLightShader::Kind,const Mirror*,Handoff handoff,Draw submit,bool,const void*){++draws;float bank[60]{};handoff(false,bank);return submit();}};
 struct WeatherDetectMock{const void* hot=nullptr;NorthlightWeather::Kind hotKind=NorthlightWeather::Kind::None;bool mistArmed=false;bool isMist(const void*)const{return false;}void proveMist(const void*){}};struct WeatherSampleMock{unsigned primitives=0,draws=0;}; /* 0.3.198 (rain): drawHook's one comparison; hot stays null here (test_weather_detect drives it) */
 struct Guard{explicit Guard(Gate&){}};
 namespace NorthlightRenderThreadProbe{inline bool sampleFrame(unsigned f){return f%3==0;}inline bool profiling(){return true;}}
@@ -370,7 +370,7 @@ struct ExtensionDevice{struct RawScope{explicit RawScope(MockExt&){}};};
 namespace NorthlightM2Draw {inline std::atomic<bool> requested{false};}
 struct BumpMock{bool nativeMaterialPending()const{return false;}bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
     void endNativeMaterialDraw(){}
-    bool nativePOM()const{return false;}bool nativeDisplacement()const{return false;}};
+    const void* nativePOM()const{return nullptr;}bool nativeDisplacement()const{return false;}};
 using NorthlightAutoBump=BumpMock;
 struct Base{
     template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand){return draw();}

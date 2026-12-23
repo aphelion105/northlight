@@ -27,7 +27,7 @@ inputs = [Path(__file__), fp.TESTS / 'lighting_gpu_support.h', fp.TESTS / 'world
           args.reference / 'WorldLightingUnshadowed.bin', args.reference / 'WorldGI.bin',
           fp.COMPILED / 'WorldGI.bin', fp.COMPILED / 'WorldLightingUnshadowedGI.bin', *backends]
 inputs += [fp.COMPILED / (name + suffix + '.bin') for name in
-           ('WorldPrelitComposite', 'WorldComposite', 'WorldUnlitComposite') for suffix in ('', 'Hdr')]
+           ('WorldPrelitComposite', 'WorldComposite', 'WorldUnlitComposite', 'WorldWaterComposite', 'WorldWaterPrelitComposite') for suffix in ('', 'Hdr')]
 inputs += [fp.COMPILED / (name + '.bin') for name in
            ('RemovalSmooth', 'TemporalLight', 'TemporalLightMerged', 'TemporalLightMergedZeroWeight')]
 hashes = {str(p): sha(p) for p in inputs}
@@ -46,6 +46,7 @@ for index, backend in enumerate(backends):
         print(index, timing, result.returncode, result.stdout[-1800:], flush=True)
         result.check_returncode();assert 'FUSED_GI_PASS' in result.stdout
         if not timing:
+            assert 'WATER_DIFFUSE_PASS' in result.stdout
             assert 'MOON_CLOUD_PASS' in result.stdout
             assert 'PRELIT_GI_INFLUENCE_PASS' in result.stdout
 assert all(sha(Path(p)) == value for p, value in hashes.items())

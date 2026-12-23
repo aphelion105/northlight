@@ -176,9 +176,9 @@
             c[15][3]=std::max(c[15][3],std::max({sourceColors[source].x,sourceColors[source].y,sourceColors[source].z})*drawnWeight/surfaceWeight(source));
     }
 
-    void publishFrameShaderBank(ScreenFrameConstants& frame,bool waterReady,IDirect3DTexture9* const (&textures)[14]){
+    void publishFrameShaderBank(ScreenFrameConstants& frame,float waterMode,IDirect3DTexture9* const (&textures)[14]){
         auto& c=frame.rows;
-        c[30][0]=waterReady?1.f:0.f;
+        c[30][0]=waterMode; // 0 absent, 1 surface only, 2 diffuse bottom in this frame
         auto& shadowTuning=frame.shadowTuning;
         NorthlightDirectionalShadow::Tuning(quality.shadowStrength,quality.shadowSoftness,quality.shadowContactRadius).write(shadowTuning);
         shadowTuning[3]=1.f;

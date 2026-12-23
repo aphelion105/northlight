@@ -169,12 +169,51 @@ int main(int argc,char** argv){
     };
     const auto shaded=facet(.15f);
     assert(shaded==facet(.57f));
+    // A room bank does not contain the regional sun. Darkening depends
+    // on resident probe occlusion, even at noon under a sealed roof.
+    c[81][1]=.2f;c[81][2]=c[81][3]=1;
+    for(float coverage:{0.f,.5f,1.f}){
+     solid(14,{0,0,0,coverage});
+     const auto indoor=facet(.15f);
+     for(unsigned k=0;k<3;++k){
+      const float encoded=half(indoor[4*(W*(H/2)+W/2)+k]);
+      const float linear=hdr?encoded:srgbToLinear(encoded);
+      assert(std::fabs(linear-sceneLinear[k]*(1-.8f*coverage))<.001f);
+     }
+    }
+    c[81][1]=c[81][2]=c[81][3]=0;
     c[28][2]=c[29][0]=c[29][1]=c[29][2]=0;
     solid(12,{.4f,.3f,.2f,1});
    }
    ps->Release();
   }
   printf("PRELIT_COMPOSITE_PASS cases=%u midpoint=1 skyUnlitOrdinaryExact=1 hdrDirectLampIndependent=1\n",consumerCases);
+  // The host may only relight the transmitted term. A zero or clipped
+  // second target protects the entire original, including lamp glints.
+  c[30][0]=2;solid(11,{.201f,1,0,0});solid(14,{1,1,1,1});
+  for(bool hdr:{false,true})for(const char* type:{"WorldWaterComposite","WorldWaterPrelitComposite"}){
+   auto ps=shader(d,proto+"/"+type+(hdr?"Hdr":"")+".bin");
+   solid(2,hdr?sceneLinear:std::array<float,4>{});
+   const float response[]={.8f,0,0,0};
+   ok(d->SetPixelShaderConstantF(155,response,1));
+   ok(d->SetPixelShaderConstantF(0,c[0],128));ok(d->SetPixelShader(ps));
+   auto bottom=[&](float body,float valid,float occlusion,float lamp){
+    solid(3,{lamp,0,0,0});solid(13,{body,0,0,valid});solid(15,{0,0,0,occlusion});
+    ok(d->BeginScene());quad();ok(d->EndScene());const auto values=image(light);
+    const auto at=4*(W*(H/2)+W/2);
+    const float r=half(values[at]),g=half(values[at+1]);
+    assert(std::fabs((hdr?g:srgbToLinear(g))-sceneLinear[1])<.001f);
+    return hdr?r:srgbToLinear(r);
+   };
+   const float base=bottom(.2f,1,0,0),masked=bottom(.2f,0,1,.05f),mirror=bottom(0,1,1,.05f);
+   const float dark=bottom(.2f,1,1,0),lit=bottom(.2f,1,1,.05f);
+   assert(base==masked&&base==mirror&&lit>dark);
+   assert(std::fabs((base-dark)-srgbToLinear(.2f)*.8f)<.001f);
+   if(hdr)assert(std::fabs((lit-dark)-srgbToLinear(.2f)*.05f/.4f)<.0002f);
+   ps->Release();
+  }
+  c[30][0]=0;solid(11,{});solid(13,{});solid(15,{});
+  std::puts("WATER_DIFFUSE_PASS reflection=1 clipped=1 singleLamp=1 retention=1");
   // Saturated daylight on a baked receiver must leave room in every SDR
   // channel while preserving the relative contribution of the sun colour.
   auto prelitSdr=shader(d,proto+"/WorldPrelitComposite.bin");

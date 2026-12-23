@@ -54,8 +54,24 @@ int main(){
  for(Vec3 camera:{Vec3{1,2,3},Vec3{9,2,3},Vec3{-7,2,3}}){origin=probeWindowOrigin(camera);for(unsigned i=0;i<probeLayout().count();++i){auto p=probeWindowPosition(origin,i);ProbeGridKey key;assert(probeGridKey(p,key));Probe probe;if(!lex.get(key,probe))lex.put(key,solveProbe(bvh,p,light,64,probeSeed(key)));}
   for(unsigned i:probeSolveOrder(camera)){auto p=probeWindowPosition(origin,i);ProbeGridKey key;assert(probeGridKey(p,key));Probe probe;if(!progressive.get(key,probe))progressive.put(key,solveProbePrepared(bvh,p,prepared,64,probeSeed(key)));}
   auto a=lex.atlas(),b=progressive.atlas();for(unsigned i=0;i<probeLayout().count();++i){ProbeGridKey key;assert(probeGridKey(probeWindowPosition(origin,i),key));const auto& x=a[probeAtlasIndex(key)];const auto& y=b[probeAtlasIndex(key)];assert(x.occupied&&y.occupied&&x.key==key&&y.key==key);same(x.probe,y.probe);}}
+ // Near-player slices carry exact world-key corrections across retargets.
  // Cached overlay preserves exact moving correction without spending solves.
  WorldScene actor;actor.materials.push_back({});for(Vec3 p:{Vec3{-4,-4,0},Vec3{4,-4,0},Vec3{0,4,0}})actor.vertices.push_back({p,{0,0,1}});actor.triangles.push_back({0,1,2,0});DynamicProbeLayer dynamic;dynamic.reset(&actor);ProbeCache base;for(int x=-2;x<=2;++x)base.put({x,0,0},tagged({x,0,0}));auto final=base.atlas();unsigned hits=0,solves=0,calls=0;
+ {
+  DynamicProbeLayer slices;slices.reset(&actor);uint32_t tick=0;assert(!slices.lastSolve(tick));
+  auto solve=[](ProbeGridKey key,Vec3){return tagged(key,2);};
+  auto partial=base.atlas();unsigned n=0,h=0;
+  assert(slices.applyNear(partial,{16,0,0},solve,[]{return false;},h,n,1)&&n==1&&h==0);
+  assert(partial[probeAtlasIndex({2,0,0})].probe.sh[0].x>1);
+  slices.noteSolve(27);assert(slices.lastSolve(tick)&&tick==27);
+  auto shifted=base.atlas();n=h=0;
+  assert(slices.applyNear(shifted,{-16,0,0},solve,[]{return false;},h,n,1)&&n==1&&h==1);
+  assert(shifted[probeAtlasIndex({-2,0,0})].probe.sh[0].x>1);
+  n=h=0;auto held=base.atlas();
+  assert(slices.apply(held,solve,[]{return false;},h,n,0)&&n==0&&h==2);
+  assert(!slices.applyNear(held,{},solve,[]{return true;},h,n,8)&&n==0);
+  slices.reset(&actor);assert(!slices.lastSolve(tick)&&!slices.retained());
+ }
  assert(dynamic.apply(final,[&](ProbeGridKey key,Vec3){++calls;return tagged(key,2);},[]{return false;},hits,solves));assert(calls>0);unsigned totalCalls=calls;auto generation=dynamic.generation();
  for(unsigned n=0;n<100;++n){auto cached=base.atlas();hits=0;assert(dynamic.applyCached(cached,[]{return false;},hits));assert(hits==totalCalls&&dynamic.generation()==generation&&calls==totalCalls);for(size_t i=0;i<cached.size();++i)if(cached[i].occupied)same(cached[i].probe,final[i].probe);}
  dynamic.observe(nullptr);auto departed=base.atlas();hits=0;assert(dynamic.applyCached(departed,[]{return false;},hits)&&hits==0);for(const auto& e:departed)if(e.occupied)assert(e.probe.sh[0].x==1);

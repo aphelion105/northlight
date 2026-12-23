@@ -30,6 +30,9 @@ public:
     }
     bool Current() const { return m_context && m_stamp.session; }
 #ifndef _WIN64
+    bool RegionBudget(const WaterHostModule& module,WaterHostModule::RegionGate gate,unsigned mode) {
+        return !Current()&&module.RegionBudget(m_context,gate,mode);
+    }
     void TrimSuspended(const WaterHostModule& module) { if(!Current())module.TrimSuspended(m_context); }
 #endif
     WaterHostLiquidKind ClassifyLiquid(IDirect3DBaseTexture9* texture,const float* bounds=nullptr,int* ramp=nullptr)
@@ -62,15 +65,22 @@ public:
         return m_liquid;
     }
     bool AfterLiquid(const WaterHostResources& resources, bool drewWater, uint32_t stencilBit = 0,
-                     water::SurfaceFog fog = {})
+                     water::SurfaceFog fog = {}, IDirect3DTexture9* opaqueDepth = nullptr,
+                     IDirect3DTexture9** diffuse = nullptr)
     {
         if (!m_liquid) return false;
         m_liquid = false;
-        WaterHostFogResources input{resources, fog};
-        if (m_liquidAPI && m_liquidAPI->abi >= 12 && fog.valid()) input.base.size = sizeof(input);
+        if (diffuse) *diffuse = nullptr;
+        WaterHostLightingResources lighting{{{resources, fog}, opaqueDepth}, diffuse};
+        auto& input = lighting.surface;
+        auto& base = input.terrain.base;
+        if (m_liquidAPI && m_liquidAPI->abi >= 13 && opaqueDepth && resources.nativeWater)
+            base.size = m_liquidAPI->abi >= 14 && diffuse ? sizeof(lighting) : sizeof(input);
+        else if (m_liquidAPI && m_liquidAPI->abi >= 12 && fog.valid())
+            base.size = sizeof(input.terrain);
         if(drewWater && stencilBit && Current() && m_liquidAPI && m_liquidAPI->abi>=10)
-            return m_liquidAPI->composite_masked_water(m_context,m_stamp,&input.base,stencilBit);
-        return Draw(WaterHostCompositeWater, input.base, drewWater);
+            return m_liquidAPI->composite_masked_water(m_context,m_stamp,&base,stencilBit);
+        return Draw(WaterHostCompositeWater, base, drewWater);
     }
     bool FinishWorld(const WaterHostResources& resources, uint32_t stencilBit)
     {

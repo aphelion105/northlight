@@ -23,8 +23,8 @@ assert set(manifest['shaders'])=={entry for entry,_ in ENTRIES}
 extended={'ForeverFogActor','ForeverFogActorNoNoise','WorldLightingMoonCloud','WorldFog','FogClouds',
           'TemporalLightMerged','TemporalLightMergedZeroWeight'}
 tiled={'WorldFogActor','FogCloudsActor','WorldFogActorTiled','FogCloudsActorTiled','WorldMaterialCompositeHdr','WorldRidgeMaterialCompositeHdr'}
-tiled.update(entry for entry,_ in ENTRIES if entry.startswith(('MoonFloorFog','ForeverFogActorTiled')))
-tiled.add('TemporalLightMergedNative')
+tiled.update(entry for entry,_ in ENTRIES if entry.startswith(('WorldWater','MoonFloorFog','ForeverFogActorTiled')))
+tiled.update({'TemporalLightMergedNative','WorldGIDetail'})
 
 def verify(entry,target,info,data,words):
     assert info['target']==target and info['bytes']==len(data)
@@ -36,7 +36,7 @@ def verify(entry,target,info,data,words):
     assert shipped==list(words),entry
     assert struct.pack('<'+'I'*len(words),*words)==data
     stats=validate_assembly(fp.COMPILED/(entry+'.bin.asm'),target,
-                            slot_limit=1024 if entry=='UnifiedDirectionalShadow' else 768 if entry in tiled else 600 if entry in extended else 512)
+                            slot_limit=1024 if entry in {'UnifiedDirectionalShadow','WorldWaterMaterialCompositeHdr'} else 768 if entry in tiled else 600 if entry in extended else 512)
     assert all(info[key]==value for key,value in stats.items()),entry
     if entry in extended|tiled or entry=='UnifiedDirectionalShadow':
         assert f'k{entry}ShaderSlots = {stats["static_instruction_slots"]};' in header

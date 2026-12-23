@@ -26,7 +26,11 @@ enum Type:unsigned {NoType=0,Image=1,Mapped=2,Private=3};
 struct Region {std::uint64_t base=0,allocBase=0,size=0;unsigned state=Free,type=NoType,protect=0;};
 enum Owner:unsigned {Unowned=0,Stack=1,Heap=2,Module=3};
 inline const char* ownerName(unsigned o){return o==Stack?"stack":o==Heap?"heap":o==Module?"module":"unknown";}
-struct Alloc {std::uint64_t base=0,total=0,committed=0;unsigned type=NoType,protect=0,owner=Unowned;};
+struct Alloc {std::uint64_t base=0,total=0,committed=0;unsigned type=NoType,protect=0,owner=Unowned;
+#if defined(NORTHLIGHT_MEMMAP_SITES) && !defined(_WIN64)
+    unsigned segmentHeap=0;
+#endif
+};
 struct Totals {std::uint64_t commit[4]={},reserve[4]={},freeBytes=0,largestFree=0,regions=0,allocations=0,dropped=0;};
 constexpr std::size_t MaxAllocs=4096,TopCount=12,DiffCap=48,HistLines=16,ModuleLines=20,MappedLines=12;
 // Lines per list: the game-thread points (backend-loaded .. destroy) keep the full lists; the async in-world points are tighter (task 42 review).
@@ -297,6 +301,77 @@ inline void nameOf(std::uint64_t base,unsigned type,char* out,std::size_t size){
 struct HeapSummaryT {DWORD cb;SIZE_T cbAllocated,cbCommitted,cbReserved,cbMaxReserve;};
 struct ThreadBasicT {LONG exitStatus;PVOID teb;PVOID processId,threadId;ULONG_PTR affinity;LONG priority,basePriority;};
 constexpr unsigned MaxThreads=512,MaxHeaps=256,HeapLines=64;
+// These structures belong to the OS. Threads or heaps can exit between
+// enumeration and inspection. Never dereference their metadata directly.
+template<class T> inline bool readMetadata(const void* address,T& out){
+    SIZE_T got=0;
+    return ReadProcessMemory(GetCurrentProcess(),address,&out,sizeof out,&got)&&got==sizeof out;
+}
+#if !defined(_WIN64)
+// Best effort on classic x86 NT heaps only. Follow the segment links from
+// an enumerated root, never scan payloads for a signature. Stop on any
+// disagreement with the VA census, including a concurrent list change.
+struct HeapSegment32 {
+    DWORD entry[2],signature,flags,next,previous,heap,base,pages,first,end;
+};
+#ifdef NORTHLIGHT_MEMMAP_SITES
+// Set once by the verified Win32 client adapter before the first census.
+inline HANDLE clientRuntimeHeap=nullptr;
+#endif
+inline bool targetSegment(const Alloc& a){
+    return a.type==Private&&round64k(a.total)==253u*65536u;
+}
+inline void segmentOwners(Collector& cur,Sink sink,const char* label,HANDLE* heaps,DWORD count){
+    char line[512];unsigned blocks=0,matched=0,roots=0,partial=0;
+    std::uint64_t total=0,covered=0;
+    for(const auto& a:cur.allocs())if(targetSegment(a)){++blocks;total+=a.total;}
+    if(!blocks)return;
+    unsigned remaining=MaxAllocs;
+    for(DWORD i=0;i<count&&remaining;++i){
+        const auto root=reinterpret_cast<std::uintptr_t>(heaps[i]);
+        unsigned hits=0,segments=0;std::uint64_t va=0,commit=0;
+        std::uintptr_t base=root,previous=0;
+        while(remaining){
+            --remaining;
+            auto* a=cur.find(base);
+            HeapSegment32 h{};
+            if(!a||a->base!=base||a->type!=Private||a->owner==Stack||!a->committed||
+               !readMetadata(reinterpret_cast<const void*>(base),h)||h.signature!=0xffeeffee||
+               h.heap!=root||h.base!=base||std::uint64_t(h.pages)*4096!=h.end-a->base||
+               (a->base+a->total!=h.end&&a->base+a->total!=h.end+4096ull)||h.first<=base||h.first>=h.end||
+               (previous&&h.previous!=previous+offsetof(HeapSegment32,next))){
+                if(segments)++partial;
+                break;
+            }
+            if(!previous)++roots;
+            ++segments;
+            if(targetSegment(*a)){
+                ++hits;++matched;va+=a->total;commit+=a->committed;covered+=a->total;
+                a->owner=Heap;
+#ifdef NORTHLIGHT_MEMMAP_SITES
+                a->segmentHeap=root;
+#endif
+            }
+            if(h.next>=root&&h.next-root<4096)break;
+            if((h.next&0xffff)!=offsetof(HeapSegment32,next)){++partial;break;}
+            previous=base;base=h.next-offsetof(HeapSegment32,next);
+        }
+        if(hits){
+            const char* owner=heaps[i]==GetProcessHeap()?"process":"unknown";
+#ifdef NORTHLIGHT_MEMMAP_SITES
+            if(heaps[i]==clientRuntimeHeap)owner="Wow.exe-CRT";
+#endif
+            std::snprintf(line,sizeof line,"MEMMAP segment-owner %s heap=%p default=%u segments=%u sizeMiB=15.81 count=%u vaMiB=%.2f commitMiB=%.2f reserveOnlyMiB=%.2f owner=%s",
+                label,heaps[i],unsigned(heaps[i]==GetProcessHeap()),segments,hits,mib(va),mib(commit),mib(va-commit),owner);sink(line);
+        }
+    }
+    std::snprintf(line,sizeof line,"MEMMAP segment-coverage %s sizeMiB=15.81 count=%u matched=%u totalMiB=%.2f matchedMiB=%.2f unknownMiB=%.2f heaps=%lu recognized=%u partial=%u budgetExhausted=%u",
+        label,blocks,matched,mib(total),mib(covered),mib(total-covered),(unsigned long)count,roots,partial,unsigned(!remaining));sink(line);
+}
+#ifdef NORTHLIGHT_MEMMAP_SITES
+void allocationSites(Collector&,Sink,const char*);
+#endif
+#endif
 // Stack extents of our own threads: NtQueryInformationThread(ThreadBasicInformation) -> TEB, whose NT_TIB holds StackBase/StackLimit
 // (read with ReadProcessMemory on our own process, which fails instead of faulting). Unreadable threads are counted, not fatal.
 inline unsigned collectStacks(const DWORD* tids,unsigned n,StackSpan* spans,unsigned& unreadable){
@@ -308,8 +383,8 @@ inline unsigned collectStacks(const DWORD* tids,unsigned n,StackSpan* spans,unsi
         HANDLE h=OpenThread(THREAD_QUERY_INFORMATION,FALSE,tids[i]);if(!h)h=OpenThread(0x0800/*THREAD_QUERY_LIMITED_INFORMATION*/,FALSE,tids[i]);
         if(!h){++unreadable;continue;}
         ThreadBasicT tb={};const LONG status=query(h,0/*ThreadBasicInformation*/,&tb,sizeof tb,nullptr);CloseHandle(h);
-        std::uintptr_t tib[3]={};SIZE_T got2=0;
-        if(status<0||!tb.teb||!ReadProcessMemory(GetCurrentProcess(),tb.teb,tib,sizeof tib,&got2)||got2!=sizeof tib||!tib[1]||tib[2]>=tib[1]){++unreadable;continue;}
+        std::uintptr_t tib[3]={};
+        if(status<0||!tb.teb||!readMetadata(tb.teb,tib)||!tib[1]||tib[2]>=tib[1]){++unreadable;continue;}
         StackSpan s;s.base=tib[1];s.limit=tib[2];spans[got++]=s;
     }
     return got;
@@ -351,6 +426,12 @@ inline void snapshot(Sink sink,const char* label,const char* northlight,bool asy
         std::uint64_t heapBases[MaxHeaps]={};
         for(DWORD i=0;i<heapHave;++i){MEMORY_BASIC_INFORMATION m={};if(VirtualQuery(heaps[i],&m,sizeof m)==sizeof m)heapBases[i]=std::uint64_t(reinterpret_cast<std::uintptr_t>(m.AllocationBase));}
         const unsigned heapTagged=tagHeaps(cur,heapBases,heapHave);
+#if !defined(_WIN64)
+        segmentOwners(cur,sink,label,heaps,heapHave);
+#ifdef NORTHLIGHT_MEMMAP_SITES
+        allocationSites(cur,sink,label);
+#endif
+#endif
         report(sink,label,cur,havePrevious()?&previous():nullptr,&nameOf,ms(t0,t1,freq),&scratch(),async?asyncLimits():Limits());
         // Process memory counters (psapi's K32 forwarders live in kernel32 on Windows 7+ and in Wine).
         {using Fn=BOOL(WINAPI*)(HANDLE,PROCESS_MEMORY_COUNTERS*,DWORD);

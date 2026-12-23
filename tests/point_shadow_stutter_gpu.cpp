@@ -381,6 +381,17 @@ struct PointTerrainCoverageTest {
    w.frameTerrain={live};assert(w.uploadLiveTerrain());const auto revision=w.liveTerrainRevision;
    refresh(true);assert(w.pointDraws>0&&image()!=ground);coldExact();refresh(true);assert(!w.pointDraws);
    assert(w.uploadLiveTerrain()&&w.terrainUploadReused&&w.liveTerrainRevision==revision);refresh(true);assert(!w.pointDraws);
+#ifdef NORTHLIGHT_POINT_OVERLAP_TEST
+   const auto beforeRemote=image();
+   auto distant=std::make_shared<NorthlightTerrainCapture::MeshSnapshot>(*live);
+   for(auto& p:distant->positions)p.x+=1000;
+   distant->bounds.low[0]+=1000;distant->bounds.high[0]+=1000;
+   w.frameTerrain={distant,live};assert(w.uploadLiveTerrain()&&w.liveTerrainRevision!=revision);
+   const auto kept=w.pointLocalReuses;refresh(true);
+   assert(!w.pointDraws&&w.pointLocalReuses==kept+6&&image()==beforeRemote);coldExact();
+   w.frameTerrain={live};assert(w.uploadLiveTerrain());refresh(true);assert(!w.pointDraws&&image()==beforeRemote);
+   std::printf("POINT_REMOTE_TERRAIN_PASS added=0 removed=0 faces=6 cold=exact\n");
+#endif
    auto moved=std::make_shared<NorthlightTerrainCapture::MeshSnapshot>(*live);for(auto& p:moved->positions)p.z=3;
    moved->bounds.low[2]=moved->bounds.high[2]=3;w.frameTerrain={moved};assert(w.uploadLiveTerrain()&&w.liveTerrainRevision!=revision);
    refresh(true);assert(w.pointDraws>0);coldExact();
@@ -624,6 +635,9 @@ struct PointTerrainCoverageTest {
      const auto draws=w.pointDraws;
      due(exhausted,80);assert(!w.pointSlot().budgetHeld&&w.pointDraws==draws);
      due(unlimited);assert(!w.pointSlot().budgetHeld&&w.pointDraws==draws);
+     ++w.liveTerrainRevision;due(exhausted);assert(w.pointSlot().budgetHeld&&!w.pointDraws&&image()==actorImage);
+     due(exhausted);assert(!w.pointSlot().budgetHeld&&w.pointDraws);
+     w.pointSlot().liveFaces[2]={}; // unknown previous membership cannot authorize a hold
      ++w.liveTerrainRevision;due(exhausted);assert(!w.pointSlot().budgetHeld&&w.pointDraws);
      ++w.meshGeneration;due(exhausted);assert(!w.pointSlot().budgetHeld&&w.pointDraws);
      light.position[0]+=.5f;due(exhausted);assert(!w.pointSlot().budgetHeld&&w.pointDraws);

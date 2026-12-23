@@ -128,7 +128,7 @@ struct PipelineOffTest {
             // shares the WMO INVSRCALPHA/ONE layer admission.
             assert(receiver.wmo==!skinned);worldBlendPair=receiver.wmo;
         }
-        const bool probeRoom=model&&!skinned&&!preserveRigidRoomLight;
+        const bool probeRoom=!model||(!skinned&&!preserveRigidRoomLight);
         D3DVIEWPORT9 vp{0,0,width,height,0,.94f};screenOk(device.SetViewport(&vp));
         screenOk(device.SetRenderState(D3DRS_ZENABLE,TRUE));screenOk(device.SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));
         screenOk(device.SetRenderState(D3DRS_STENCILENABLE,FALSE));
