@@ -276,7 +276,7 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     output.actorMatrix[12]-=texel;output.actorMatrix[13]+=texel;
     static unsigned lastLog=0;
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-    if(present-lastLog>=600u||!lastLog){
+    if(NorthlightDiagnostics::enabled()&&(present-lastLog>=600u||!lastLog)){
         lastLog=present;
         size_t inside=0,dropped=0;
         for(const auto& cmd:selection.commands){

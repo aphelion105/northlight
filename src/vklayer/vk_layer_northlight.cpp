@@ -1336,7 +1336,7 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
                     logf("SPELLFOG additive candidate pipeline=%llx medium=unpublished",hid(out[i]));
             }
         }
-        if(logged.fetch_add(1)<4000)
+        if(NorthlightDiagnostics::enabled()&&logged.fetch_add(1)<4000)
             logf("PIPELINE %llx layout=%llx rp=%llx/%u depth=%d/%d/op%d stencil=%d blend0=%d(%d,%d,%d/%d,%d,%d w%x) attachments=%u flags=%x dyn=%s dyndepth=%x [%s]",
                  hid(out[i]),hid(c.layout),hid(c.renderPass),c.subpass,
                  ds?int(ds->depthTestEnable):-1,ds?int(ds->depthWriteEnable):-1,ds?int(ds->depthCompareOp):-1,ds?int(ds->stencilTestEnable):-1,
@@ -1442,6 +1442,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device,const VkPipe
         std::unique_lock<std::shared_mutex> guard(registry.objects);
         registry.layouts.insert_or_assign(*out,++registry.nextIdentity);
     }
+    if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->setLayoutCount;++i)s+=fmt(" set%u=%llx",i,hid(info->pSetLayouts[i]));
     for(uint32_t i=0;i<info->pushConstantRangeCount;++i)
@@ -1470,6 +1471,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device,VkPipelineLayou
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,const VkDescriptorSetLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkDescriptorSetLayout* out){
     const VkResult r=deviceOf(device)->CreateDescriptorSetLayout(device,info,alloc,out);
+    if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->bindingCount;++i)
         s+=fmt(" b%u(type=%d n=%u stages=%x)",info->pBindings[i].binding,int(info->pBindings[i].descriptorType),info->pBindings[i].descriptorCount,info->pBindings[i].stageFlags);
@@ -1510,7 +1512,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPa
         }
         dev->passShapes[*out]=std::move(shape);
     }
-    logf("RENDER_PASS %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
+    if(NorthlightDiagnostics::enabled())logf("RENDER_PASS %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
     return r;
 }
 
@@ -1546,7 +1548,7 @@ VkResult renderPass2(PFN_vkCreateRenderPass2 next,VkDevice device,const VkRender
         std::lock_guard<std::mutex> g(objectLock);
         dev->renderPasses[*out]=s;
     }
-    logf("RENDER_PASS2 %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
+    if(NorthlightDiagnostics::enabled())logf("RENDER_PASS2 %llx%s",r==VK_SUCCESS?hid(*out):0ull,s.c_str());
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice d,const VkRenderPassCreateInfo2* i,const VkAllocationCallbacks* a,VkRenderPass* o){return renderPass2(deviceOf(d)->CreateRenderPass2,d,i,a,o);}
@@ -1559,6 +1561,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebu
         std::lock_guard<std::mutex> g(objectLock);
         dev->framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height,info->layers};
     }
+    if(!NorthlightDiagnostics::enabled())return r;
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i)s+=fmt(" %llx",hid(info->pAttachments?info->pAttachments[i]:VK_NULL_HANDLE));
     logf("FRAMEBUFFER %llx rp=%llx %ux%u views:%s",r==VK_SUCCESS?hid(*out):0ull,hid(info->renderPass),info->width,info->height,s.c_str());
@@ -1575,7 +1578,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
-        logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
+        if(NorthlightDiagnostics::enabled())logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
              int(info->format),int(info->samples),info->mipLevels,info->usage);
     }
     return r;
@@ -1619,7 +1622,7 @@ VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device,VkDeviceMemory memory,V
         Memory& m=dev->memories[memory];
         m.mapped=*data;m.mapOffset=offset;m.size=size;
         static unsigned logged=0;
-        if(logged++<200)logf("MAP memory=%llx offset=%llu size=%lld type=%u flags=%x",hid(memory),(unsigned long long)offset,(long long)size,m.type,m.flags);
+        if(NorthlightDiagnostics::enabled()&&logged++<200)logf("MAP memory=%llx offset=%llu size=%lld type=%u flags=%x",hid(memory),(unsigned long long)offset,(long long)size,m.type,m.flags);
     }
     return r;
 }
@@ -1647,7 +1650,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device,const VkBufferCreate
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
         dev->buffers[*out]=Buffer{VK_NULL_HANDLE,0,info->size,info->usage};
-        if(info->usage&VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)logf("BUFFER %llx uniform size=%llu usage=%x",hid(*out),(unsigned long long)info->size,info->usage);
+        if((info->usage&VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)&&NorthlightDiagnostics::enabled())logf("BUFFER %llx uniform size=%llu usage=%x",hid(*out),(unsigned long long)info->size,info->usage);
     }
     return r;
 }
@@ -1906,12 +1909,12 @@ bool updateLiveProjection(Device* dev,Projection& out,float (&viewRows)[2][4],co
         if(!l.reportedMiss){l.reportedMiss=true;logf("PROJECTION not read this frame: %s",why);}
     }
     if(l.hits)out=l.value;
-    if(found&&(std::fabs(l.value.px-l.logged.px)>1e-5f||std::fabs(l.value.py-l.logged.py)>1e-5f||
+    if(found&&(l.hits==1||NorthlightDiagnostics::enabled())&&(std::fabs(l.value.px-l.logged.px)>1e-5f||std::fabs(l.value.py-l.logged.py)>1e-5f||
                std::fabs(l.value.nearZ-l.logged.nearZ)>1e-5f||std::fabs(l.value.farZ-l.logged.farZ)>1e-2f)){
         l.logged=l.value;
         logf("PROJECTION px=%.5f py=%.5f near=%.4f far=%.1f",l.value.px,l.value.py,l.value.nearZ,l.value.farZ);
     }
-    if(l.frames%3600==0)logf("PROJECTION stats frames=%llu hits=%llu misses=%llu",l.frames,l.hits,l.misses);
+    if(l.frames%3600==0&&NorthlightDiagnostics::enabled())logf("PROJECTION stats frames=%llu hits=%llu misses=%llu",l.frames,l.hits,l.misses);
     return l.hits>0;
 }
 
@@ -1957,13 +1960,13 @@ void updateLiveFog(Device* dev,nlvk::Fog& out){
     if(found){l.has=true;++l.hits;}
     if(l.has)out=l.value;
     const auto& v=l.value;const auto& o=l.logged;
-    if(found&&(v.on!=o.on||std::fabs(v.x-o.x)>1e-6f||std::fabs(v.y-o.y)>1e-4f||std::fabs(v.power-o.power)>1e-4f||
+    if(found&&(l.hits==1||NorthlightDiagnostics::enabled())&&(v.on!=o.on||std::fabs(v.x-o.x)>1e-6f||std::fabs(v.y-o.y)>1e-4f||std::fabs(v.power-o.power)>1e-4f||
                std::fabs(v.r-o.r)>2e-3f||std::fabs(v.g-o.g)>2e-3f||std::fabs(v.b-o.b)>2e-3f)){
         l.logged=v;
         logf("FOG on=%d ramp=(%.6g %.5g %.4g) colour=(%.4f %.4f %.4f)%s",int(v.on),v.x,v.y,v.power,v.r,v.g,v.b,
              v.on&&v.x<0.f?fmt(" clear to %.1f, fogged at %.1f",(1.f-v.y)/v.x,-v.y/v.x).c_str():"");
     }
-    if(l.frames%3600==0)logf("FOG stats frames=%llu hits=%llu",l.frames,l.hits);
+    if(l.frames%3600==0&&NorthlightDiagnostics::enabled())logf("FOG stats frames=%llu hits=%llu",l.frames,l.hits);
 }
 
 // ---- frame state ---------------------------------------------------------------------------------------
@@ -2084,7 +2087,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
         st.logged=true;st.last=r;
     }
     dev->frameState=next;
-    if(next.serial%3600==0)logFrameStats(dev);
+    if(next.serial%3600==0&&NorthlightDiagnostics::enabled())logFrameStats(dev);
     return next;
 }
 
@@ -2140,7 +2143,7 @@ std::string classCounts(const unsigned long long* calls){
 void endFrameClasses(unsigned long long frame){
     for(unsigned i=0;i<nlvk::DrawClassCount;++i)lastFrameCalls[i]=classCalls[i].exchange(0,std::memory_order_relaxed);
     receivermarks::endFrame(frame);
-    if(frame%3600==0)logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
+    if(frame%3600==0&&NorthlightDiagnostics::enabled())logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
 }
 std::string hiddenText(uint32_t mask){
     std::string s;
@@ -4164,7 +4167,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             if(!nameMask&&!dev->nameMaskFailed.exchange(true))logf("NAMEMASK a pass could not be recorded path=matched");
         }
     }
-    if(s.masks&&state.serial%3600==1)
+    if(s.masks&&(state.serial==1||(state.serial%3600==1&&NorthlightDiagnostics::enabled())))
         logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u name=%u noVariant=%u variants=%u skipped=%u",
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
     FogReceivers receivers{*water,f->depth};
@@ -5699,7 +5702,7 @@ VkResult bindBufferMemory2(PFN_vkBindBufferMemory2 next,VkDevice device,uint32_t
         for(uint32_t i=0;i<n;++i){auto& b=dev->buffers[infos[i].buffer];b.memory=infos[i].memory;b.memoryOffset=infos[i].memoryOffset;}
     }
     static std::atomic<unsigned> logged{0};
-    if(logged.fetch_add(1)<20)logf("BIND_BUFFER_MEMORY2 count=%u r=%d",n,int(r));
+    if(NorthlightDiagnostics::enabled()&&logged.fetch_add(1)<20)logf("BIND_BUFFER_MEMORY2 count=%u r=%d",n,int(r));
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice d,uint32_t n,const VkBindBufferMemoryInfo* i){return bindBufferMemory2(deviceOf(d)->BindBufferMemory2,d,n,i);}
@@ -5711,7 +5714,7 @@ VkResult mapMemory2(PFN_vkMapMemory2 next,VkDevice device,const VkMemoryMapInfo*
         std::lock_guard<std::mutex> g(objectLock);
         Memory& m=dev->memories[info->memory];
         m.mapped=*data;m.mapOffset=info->offset;m.size=info->size;
-        logf("MAP2 memory=%llx offset=%llu size=%lld flags=%x",hid(info->memory),(unsigned long long)info->offset,(long long)info->size,m.flags);
+        if(NorthlightDiagnostics::enabled())logf("MAP2 memory=%llx offset=%llu size=%lld flags=%x",hid(info->memory),(unsigned long long)info->offset,(long long)info->size,m.flags);
     }
     return r;
 }
@@ -5909,11 +5912,13 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
     if(NorthlightBenchmark::enabled()&&info->swapchainCount)NorthlightBenchmark::trace().present(dev);
     static thread_local unsigned long long lastWrites=0;
     const unsigned long long frame=presents.fetch_add(1)+1;
-    const auto pacing=framePacing.present(nlvk::FramePacing::nowNs(),frame,gpuBudgetLastMs.load(std::memory_order_relaxed));
-    if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
-    if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
+    if(NorthlightDiagnostics::enabled()){
+        const auto pacing=framePacing.present(nlvk::FramePacing::nowNs(),frame,gpuBudgetLastMs.load(std::memory_order_relaxed));
+        if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
+        if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
+    }else framePacing.pause();
     const uint64_t prepStart=nlvk::FramePacing::nowNs();
-    if(frame==1||frame%3600==0){
+    if(frame==1||(frame%3600==0&&NorthlightDiagnostics::enabled())){
         const auto writes=descriptorWrites.load();
         logf("PRESENT %llu queue=%llx swapchains=%u descriptorWritesSinceLast=%llu",frame,hid(queue),info->swapchainCount,writes-lastWrites);
         lastWrites=writes;

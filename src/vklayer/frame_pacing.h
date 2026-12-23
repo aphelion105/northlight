@@ -1,6 +1,7 @@
 // Present-to-present pacing for northlight.vulkan.log: flags intervals far above the recent average and says how much of the
 // interval the layer's own hooks took. Timestamps use the log's wall-clock format, so a PACING line lines up with the host's log.
 #pragma once
+#include "diagnostics_switch.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -86,6 +87,14 @@ public:
         }
         return report;
     }
+    // The next present() starts the clock again and drops hook time from before it.
+    void pause(){
+        std::lock_guard<std::mutex> guard(lock_);
+        if(!last_)return;
+        last_=0;average_=0;lastSpikeNs_=0;spikes_=0;
+        samples_.clear();
+        sums_.fill(0.0);
+    }
 
 private:
     std::array<std::atomic<uint64_t>,Parts> ns_{},calls_{};
@@ -99,11 +108,11 @@ private:
     unsigned spikes_=0,lines_=0,suppressed_=0;   // spikes_ per summary window; lines_ and suppressed_ for the session
 };
 
-// Adds the time from construction to destruction to one part.
+// Adds the time from construction to destruction to one part. Off with Diagnostics=0.
 class PacingScope {
 public:
-    PacingScope(FramePacing& pacing,FramePacing::Part part):pacing_(pacing),part_(part),start_(FramePacing::nowNs()){}
-    ~PacingScope(){pacing_.add(part_,FramePacing::nowNs()-start_);}
+    PacingScope(FramePacing& pacing,FramePacing::Part part):pacing_(pacing),part_(part),start_(NorthlightDiagnostics::enabled()?FramePacing::nowNs():0){}
+    ~PacingScope(){if(start_)pacing_.add(part_,FramePacing::nowNs()-start_);}
     PacingScope(const PacingScope&)=delete;
     PacingScope& operator=(const PacingScope&)=delete;
 private:

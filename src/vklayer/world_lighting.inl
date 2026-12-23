@@ -204,7 +204,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     }
     std::memcpy(out.rows,rows,sizeof out.rows);
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-    if(!dev->worldLightingLogged.exchange(true)||present%600==0)
+    if(!dev->worldLightingLogged.exchange(true)||(present%600==0&&NorthlightDiagnostics::enabled()))
         logf("WORLDLIGHTING entry=%s sun=%d moon=%d sources=%u size=%ux%u",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",
              int(sun.sources[0].mapsReady&&sun.visibility),int(sun.sources[1].mapsReady&&sun.visibility),drawnSources,half_w,half_h);
     return true;

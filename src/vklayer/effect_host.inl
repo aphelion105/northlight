@@ -456,6 +456,11 @@ bool hostHarvest(Device* dev,unsigned slot){
     t.used[slot]=0;
     return true;
 }
+// Naming a period asks for the lines even with Diagnostics=0.
+bool hostTimingRequested(){
+    static const bool requested=getenv("NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD")!=nullptr;
+    return requested;
+}
 // World passes between timing lines: LogFrames unless NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD names a positive count.
 unsigned hostTimingPeriod(){
     static const unsigned period=[]{
@@ -564,7 +569,10 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
     dev->CmdSetEvent(cb,reset,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     t.used[t.slot]=0;t.overflow[t.slot]=false;t.open=true;
-    if(++t.frames>=hostTimingPeriod())hostLogTiming(dev,"periodic");
+    if(++t.frames>=hostTimingPeriod()){
+        if(NorthlightDiagnostics::enabled()||hostTimingRequested())hostLogTiming(dev,"periodic");
+        else{t.totals.clear();t.frames=0;}
+    }
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){

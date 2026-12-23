@@ -106,7 +106,12 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
   frame from a GPU-bound one and has no reflection-source cut, so the tracker
   lists this key as Approximated.
-- **Diagnostics.** `northlight/northlight.debug.ini` keeps only `near`, `far`, `fov`,
+- **`Diagnostics`.** At 0 (default) the log keeps startup, settings, error and
+  first-use lines. Per-object traces (`PIPELINE`, `IMAGE`, …), repeated and
+  periodic lines, and `PACING` need 1 (**Diagnostic logging** in the panel).
+  It applies live, but `PIPELINE` lines are logged at creation: before a
+  `capture.request`, set it before launch.
+- **Debug file.** `northlight/northlight.debug.ini` keeps only `near`, `far`, `fov`,
   `depthmax`, `live`, `debug`, `masks`, `hide`, `equipmentfogtrace` and
   `tideglassmagmabracket`. Any other key is logged once as `northlight.debug.ini: ignored (not
   a diagnostic setting): <key>`; old effect values are not migrated. The
@@ -874,7 +879,8 @@ it.
   back, so the frame shows no AO when the copy works.
 - **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
   replay), in four slots read back without waiting. The averages are logged
-  every 3600 effect runs (one per frame; the log still says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) and
+  every 3600 effect runs (one per frame; the log still says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) with
+  `Diagnostics=1` or that variable set, and
   when the device is destroyed:
   `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
   Timing is off when a queue family the client uses has no timestamps.
@@ -1092,7 +1098,7 @@ same with the game's own constants:
   the frame becomes `c keep + (e + F)(1 - keep)`. The proxy's `min(F, c)`
   is left out because the blend cannot read `c`. A fogged surface has
   `c = T X + (1 - T) fogColor >= F` anyway.
-- **Log.** A `FOG` line on each change gives the ramp, the colour and the
+- **Log.** With `Diagnostics=1`, a `FOG` line on each change gives the ramp, the colour and the
   distances where the fog starts and is complete. A `FOG stats` line comes
   every 3,600 frames.
 

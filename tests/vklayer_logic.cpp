@@ -715,6 +715,17 @@ static void framePacing(){
     for(int i=0;i<300;++i)lines+=!step(60).spike.empty();
     CHECK(lines>0&&lines<40);
     CHECK(step(60).spike.empty());
+    // Time spent paused is not a spike, and hook time from the pause is dropped.
+    pacing.pause();
+    pacing.add(P::PresentCall,100*Ms);
+    CHECK(step(5000).spike.empty());
+    for(int i=0;i<10;++i)CHECK(step(16.7).spike.empty());
+    const auto resumed=step(120).spike;
+    CHECK(resumed.find("interval=120.0 ms")!=std::string::npos&&resumed.find("call 0.00 ms")!=std::string::npos);
+    NorthlightDiagnostics::configure(false);
+    {nlvk::PacingScope off(pacing,P::SubmitHook);}
+    NorthlightDiagnostics::configure(true);
+    CHECK(step(120).spike.find("0 calls")!=std::string::npos);
 
     P capped;
     uint64_t at=1000*Ms;

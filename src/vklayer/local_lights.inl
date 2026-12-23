@@ -121,7 +121,8 @@ const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& fr
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     const int key=int(lamps.count)|int(batches)<<8|int(wide)<<16;
     auto& logged=dev->localLightsLogKey;
-    if(logged.exchange(key)!=key||(present&&present%600==0))
+    const int before=logged.exchange(key);
+    if(before<0||(NorthlightDiagnostics::enabled()&&(before!=key||(present&&present%600==0))))
         logf("LOCALLIGHTS active map=%s count=%u batches=%u wide=%u flash=%u glint=%u size=%ux%u",state.map,lamps.count,batches,wide,
              flash,glints,half_w,half_h);
     return local;

@@ -108,6 +108,7 @@ void layerSettingsStartup() {
     } catch (...) {
         logf("SETTINGS failed, using built-in defaults");
     }
+    NorthlightDiagnostics::configure(L.quality.diagnostics != 0);
     L.water = readSharedWater();
     const std::string accepted = layerAcceptedFamilies();
     logf("GATE evidence=%s accepted=%s", layerEvidenceFamilies().c_str(), accepted.empty() ? "none" : accepted.c_str());
@@ -147,6 +148,7 @@ bool layerSettingsPoll() {
         const auto update = L.service->after(L.revision);
         if (!update) return dirty;
         L.quality = update->runtime->quality;
+        NorthlightDiagnostics::configure(L.quality.diagnostics != 0);
         L.hdr = update->runtime->hdr;
         {
             std::lock_guard<std::mutex> guard(L.celestialLock);

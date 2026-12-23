@@ -190,7 +190,7 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
             device.inDetail.swap(now);
         }else device.inDetail.clear();
         const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-        if(!device.logged||present-device.lastLog>=600u){
+        if(!device.logged||(present-device.lastLog>=600u&&NorthlightDiagnostics::enabled())){
             device.logged=true;device.lastLog=present;
             logf("ACTORSHADOW selected=%zu radius=%u level=%u candidates=%zu small=%zu mode=%d",
                  report.selected,report.radius,report.level,report.candidates,report.small,int(report.mode));

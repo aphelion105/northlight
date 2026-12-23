@@ -164,7 +164,7 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
     }
     const unsigned present = unsigned(presents.load(std::memory_order_relaxed));
     if (!dev->skyTextures.flashLogged.exchange(true, std::memory_order_relaxed) ||
-        (present && present % 600 == 0)) {
+        (present && present % 600 == 0 && NorthlightDiagnostics::enabled())) {
         logf("SKYFLASH active frame=%llu rgb=%.3f,%.3f,%.3f",
              (unsigned long long)latest->submittedFrame, sample.rgb[0], sample.rgb[1], sample.rgb[2]);
     }

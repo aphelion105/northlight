@@ -173,7 +173,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         auto& sunState=cascades.state;
         const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,now,state.map);
         ++sunState.passes;
-        const bool logCascades=sunState.logDue(present);
+        const bool logCascades=NorthlightDiagnostics::enabled()&&sunState.logDue(present);
         nlvk::SunCascadeInput request;
         request.center=center;request.rawSun=dir;
         request.directionSteps=std::max(1u,unsigned(settings.shadow.directionSteps));

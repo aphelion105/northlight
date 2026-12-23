@@ -339,7 +339,8 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         }
         const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
         const int key=faces<work.size()*PointShadowCubes::Faces;   // a partial (cycling) refresh is logged once, like the first one
-        if(c.logged.exchange(key)!=key||(present&&present%600==0))
+        const int before=c.logged.exchange(key);
+        if(before<0||(NorthlightDiagnostics::enabled()&&(before!=key||(present&&present%600==0))))
             logf("POINTSHADOW refresh map=%s slots=%u faces=%u limit=%u",state.map,unsigned(work.size()),faces,config.shadowLimit);
     }
     if(!work.empty())drawLampActors(dev,cb,frame,world,state,settings,work);

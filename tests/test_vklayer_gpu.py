@@ -315,6 +315,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     quality_keys.setdefault('SkyClouds', 0)
     quality_keys.setdefault('CelestialEffects', 0)
     quality_keys.setdefault('AuroraStrength', 0)
+    quality_keys.setdefault('Diagnostics', 1)   # many cases read trace lines from the log
     quality_keys.update(quality or {})
     if write_quality:
         write_quality_ini(root, quality_keys)
@@ -662,6 +663,17 @@ assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count
 assert (fresh_root / 'northlight-renderer.ini').is_file()
 assert 'GATE evidence=none accepted=AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
+
+# Diagnostics=0 leaves the per-object and repeated trace lines out of the log. Startup, settings and one-off lines stay.
+TRACES = ('PIPELINE ', 'PIPELINE_LAYOUT ', 'RENDER_PASS ', 'FRAMEBUFFER ', 'IMAGE ')
+_, quiet_log = run(3, True, quality={'Diagnostics': 0})
+_, traced_log = run(3, True, quality={'Diagnostics': 1})
+quiet, traced = ([line.split('] ', 1)[-1] for line in text.splitlines()] for text in (quiet_log, traced_log))
+for prefix in TRACES:
+    assert any(line.startswith(prefix) for line in traced), f'Diagnostics=1 lost the {prefix}lines'
+    assert not any(line.startswith(prefix) for line in quiet), f'Diagnostics=0 still logs {prefix}lines'
+for text in ('LAYER VK_LAYER_NORTHLIGHT loaded', 'QUALITY shared profile', 'CONTACTAO first injection', 'DEVICE destroy'):
+    assert text in quiet_log, f'Diagnostics=0 dropped {text}'
 
 # An old northlight.debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.
 old_root = out / 'old-ao-ini'

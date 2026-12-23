@@ -1508,6 +1508,8 @@ def stage(args, scene, client, report):
             settings.update(Diagnostics=1, DiagReplayProbe=0)
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
+        if shared_layer and (getattr(args, 'spell_visual_kit', None) is not None or getattr(args, 'require_aurora', False)):
+            settings['Diagnostics'] = 1   # a command capture needs the PIPELINE lines logged since startup
         for key in settings:
             profile = re.sub(rf'(?im)^[;#]?[ \t]*{key}[ \t]*=[^\r\n]*(?:\r?\n|$)', '', profile)
         profile, count = re.subn(r'(?im)^\[Quality\][ \t]*$',
