@@ -13,7 +13,7 @@
 * **Shadows in Dalaran.** Large buildings load in smaller pieces. The 32-bit client can continue loading small shadow casters when a full scene would exceed its memory budget.
 * **Reflections and ripples.** Ships and characters reflect on moving water. Contact ripples persist as objects move. Tideglass updates scenery when you change world settings and can reuse nearby geometry under memory pressure on x86.
 * **Lighting near streams.** The D3D9 renderer preserves the lighting mask on more surfaces when turning the camera near water.
-* **Vulkan water.** Water, slime and magma have separate coverage. Regional slime colors, lamp highlights, improved sampling and smoother edges carry through to the Vulkan layer.
+* **Vulkan water.** Water, slime and magma have separate coverage. The Vulkan layer supports regional slime colors, lamp highlights, improved sampling and smoother water edges. The Lava setting controls both magma shading and its glow.
 * **Diagnostics.** Quick presses of Ctrl+Alt+Shift+F12 are easier to capture. With diagnostics enabled, the logs give more detail about slow frames, heap growth and capture requests.
 
 [Changelog for this refresh](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#dalaran-shadows-and-moving-water-2026-12-24) · [PR #132](https://github.com/aphelion105/northlight/pull/132)
