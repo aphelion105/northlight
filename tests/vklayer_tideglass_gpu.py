@@ -461,3 +461,96 @@ def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixtu
     assert 'source=fixture' in log['boxes'], log['boxes'][-2400:]
     assert len(column) > 200, f'{len(column)} of {len(boxes)} changed pixels show the box'
     print(f'Tideglass reflection sources: {len(visible)} host, {len(world)} world and {len(column)} fixture pixels; every sky choice matched the plain sky')
+
+
+def check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, root):
+    """How far reflections reach, how strongly they show, and which receiver a reduced reflection belongs to."""
+    layer = root / 'layer'
+    layer.mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, layer / name)
+    write_world_geometry([(38, -30, -.8), (38, 30, -.8), (38, 30, 30), (38, -30, 30)],
+                         [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=root / 'world-cache')
+
+    def case(scene='reflection-pools', wall=10, **settings):
+        """The water.ini settings alone decide what is drawn. The wall stands this many yards ahead."""
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, WaveStrength=0, ReflectionSurfaceFlat=1,
+                        ReflectionProducer=0) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        world = dict(actor_occlusion=False) if settings['ReflectionProducer'] == 3 else {}
+        return 3, dict(directory=layer, settings_root=home, water_scene=scene, haze_scene='tideglass-surface', ao_strength=0, haze=0,
+                       depth_max=1, test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': 'Tideglass', 'NORTHLIGHT_TEST_REFLECTION_WALL': str(wall)}, **world)
+    case.count = 0
+
+    state, distance, coverage = (dict(ReflectionDebug=view) for view in (1, 3, 4))
+    seams = ('reflection-pools-seam-reed', 'reflection-pools-seam-reed-subpixel')
+    cases = {(wall, reach): case(wall=wall, **state, ReflectionDistance=reach) for wall in (470, 520, 700) for reach in (0, 1, 2)}
+    cases |= {('legacy', keys): case(wall=520, **state, **dict(keys)) for keys in (
+        (('ShortReflectionDistance', 1),), (('ShortReflectionDistance', 0),),
+        (('ShortReflectionDistance', 1), ('ReflectionDistance', 0)))}
+    cases |= {('fog', wall): case(wall=wall, **coverage) for wall in (60, 200, 280)}
+    cases |= {(scene, name, percent): case(scene, **view, ReflectionResolution=percent)
+              for scene in seams for name, view in (('distance', distance), ('coverage', coverage), ('colour', {})) for percent in (50, 75, 100)}
+    cases |= {('dry', scene): case(scene, Surface=0) for scene in seams}
+    cases |= {('world', percent): case(ReflectionProducer=3, ReflectionScenery=1, ReflectionResolution=percent) for percent in (50, 75, 100)}
+    cases |= {('dry', 'world'): case(Surface=0)}
+    cases |= {(strength, producer): case(Reflection=strength, ReflectionProducer=producer) for strength in (0, 1) for producer in (0, 2)}
+    cases |= {('near', value): case(Reflection=1, NearReflection=value) for value in (0, 1)}
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+
+    def pixels(test):
+        return {(x, y) for y in range(H) for x in range(W) if test(x, y)}
+
+    def changed(a, b):
+        return pixels(lambda x, y: image[a][y][x] != image[b][y][x])
+
+    # Standard reaches 528 yards, Short 480 and Far 816.
+    def hits(name):
+        return len(pixels(lambda x, y: y > H // 2 and image[name][y][x][:3] == (0, 178, 0)))
+    for wall, reached in ((470, (True, True, True)), (520, (True, False, True)), (700, (False, False, True))):
+        found = [hits((wall, reach)) for reach in (0, 1, 2)]
+        assert all((count > 100) == near and (count == 0) != near for count, near in zip(found, reached)), (wall, found)
+    short, unset, explicit = (image[name] for name in cases if name[0] == 'legacy')
+    assert short == image[520, 1] and unset == explicit == image[520, 0], 'ShortReflectionDistance must only count without ReflectionDistance'
+
+    # The fixture's fog starts at 100 yards and ends at 300. Camera to water to wall is as deep as the wall itself.
+    for wall, expected in ((60, 1), (200, .5), (280, .1)):
+        seen = [image['fog', wall][y][x][0] for x, y in pixels(lambda x, y: 110 <= y < 176 and 90 <= x < 146) if image['fog', wall][y][x][0]
+                and len(set(image['fog', wall][y][x][:3])) == 1]
+        assert len(seen) > 200 and all(abs(value - 255 * expected) <= 3 for value in seen), (wall, len(seen), sorted(set(seen))[:9])
+
+    # A reduced reflection may only repeat what the same pool reflects close by.
+    def stray(full, reduced, dry, seam, colour):
+        water = changed(full, dry) | changed(reduced, dry)
+        wrong = []
+        for x, y in water:
+            if colour and any(abs(x - edge) < 5 for edge in (83, 236)):
+                continue   # the bed under the water also changes colour here, at the sides of the wall
+            near = [image[full][v][u] for v in range(max(y - 2, 0), min(y + 3, H)) for u in range(max(x - 2, 0), min(x + 3, W))
+                    if (u, v) in water and (u < seam) == (x < seam)]
+            if any(not min(p[i] for p in near) - 2 <= image[reduced][y][x][i] <= max(p[i] for p in near) + 2 for i in range(3)):
+                wrong.append((x, y))
+        return wrong, len(water)
+
+    for name in ('distance', 'coverage', 'colour'):
+        for scene in seams:
+            for percent in (50, 75):
+                wrong, water = stray((scene, name, 100), (scene, name, percent), ('dry', scene), 161, name == 'colour')
+                assert water > 5000 and not wrong, f'{scene} {name} at {percent}%: {len(wrong)} of {water} pixels leaked {sorted(wrong)[:12]}'
+                assert all(a[3] == b[3] for x, y in zip(image[scene, name, percent], image['dry', scene]) for a, b in zip(x, y))
+    for percent in (50, 75):
+        wrong, water = stray(('world', 100), ('world', percent), ('dry', 'world'), W // 2, True)
+        assert water > 5000 and not wrong, f'world at {percent}%: {len(wrong)} of {water} pixels leaked {sorted(wrong)[:12]}'
+        assert changed(('world', 100), ('world', percent)), f'{percent}% was drawn at full size'
+
+    # Reflection scales the view down into the water. Water seen at a glancing angle stays a mirror, as on D3D9.
+    grazing, full = changed((0, 0), (0, 2)), changed((1, 0), (1, 2))
+    assert len(grazing) > 50 and grazing < full, (len(grazing), len(full))
+    assert max(y for _, y in grazing) < max(y for _, y in full), 'Reflection = 0 left reflections straight below'
+    near = changed(('near', 0), ('near', 1))
+    assert len(near) > 200 and all(y > H // 2 for _, y in near), len(near)
+    print(f'Tideglass reflection sampling: three distances, fog on the whole path, {len(grazing)} of {len(full)} pixels at zero strength, no leak at 50% or 75%')

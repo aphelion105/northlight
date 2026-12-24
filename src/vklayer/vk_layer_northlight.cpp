@@ -186,6 +186,7 @@
 #include "../../tideglass/src/settings/config.h"
 #include "../../tideglass/src/render/underwater_lighting.h"
 #include "../../tideglass/src/world/owned_world_streaming.h"
+#include "../../tideglass/src/reflection/reflection_extent.h"
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "vklayer_gpu_fixture.h"
 #endif

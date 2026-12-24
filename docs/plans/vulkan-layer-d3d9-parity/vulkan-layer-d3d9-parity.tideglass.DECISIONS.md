@@ -23,3 +23,8 @@
 - Task 4.2: the fixed test scene's boxes moved to a shared `owned_fixture_scene.h` next to the shared decision header, so both renderers use one copy. On the layer that scene is unlit, reflects no actors, and appears only at its fixed river camera on Azeroth.
 - Task 4.2: while World or fixed scene geometry is unavailable, including while it loads, layer water shows only sky. It no longer falls back to visible scene hits.
 - Task 4.2: on D3D9, `ScreenReflections=0` with producer 1 or 3 now selects sky before trying to acquire geometry, so the logged reason differs. The picture should be the same but was not compared.
+- Task 4.3: `Reflection=0` no longer turns the layer's reflection passes off. D3D9 has no such gate, and its shader keeps water seen at a glancing angle a full mirror at any strength, so the layer showed sky there instead of scenery.
+- Task 4.3: `ReflectionResolution` reduces only the traced rays. The color and hit images are full size, and each water pixel blends only rays that started on its own surface. D3D9 stores both images reduced and reads one texel, which can take a neighbouring pool's reflection.
+- Task 4.3: the pixel search for reduced rays is built from D3D9's `reflection_resolve.hlsli` at build time, so the compiled D3D9 shaders and their recorded hashes stay unchanged.
+- Task 4.3: `ReflectionDistance` sets the reach for visible scenery only. World scenery off the screen still stops at 160 yards until task 5.1.
+- Task 4.3: odd sizes are checked in `test_vklayer_water_settings.py` and on the GPU through the 135 pixel height that 75 percent gives, because the GPU fixture has one fixed size. A water viewport offset by about half a pixel is covered, a larger offset is not.

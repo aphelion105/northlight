@@ -3,6 +3,7 @@
 #include <fstream>
 #include <string>
 #include "../src/vklayer/water_frame_settings.h"
+#include "../tideglass/src/reflection/reflection_extent.h"
 
 using nlvk::AoSettings;
 using nlvk::Evidence;
@@ -126,6 +127,35 @@ static void reflectionSources() {
     }
 }
 
+static void reflectionExtents(const std::string& path) {
+    using water::ReflectionDistance;
+    CHECK(water::ReflectionReach(ReflectionDistance::Short) == 480.f);
+    CHECK(water::ReflectionReach(ReflectionDistance::Standard) == 528.f);
+    CHECK(water::ReflectionReach(ReflectionDistance::Far) == 816.f);
+
+    CHECK(water::ReflectionExtent(1920, 100) == 1920 && water::ReflectionExtent(1919, 100) == 1919);
+    CHECK(water::ReflectionExtent(1920, 75) == 1440 && water::ReflectionExtent(1919, 75) == 1440 && water::ReflectionExtent(1081, 75) == 811);
+    CHECK(water::ReflectionExtent(1080, 50) == 540 && water::ReflectionExtent(1081, 50) == 541);
+    for (const unsigned percent : {50u, 75u, 100u}) CHECK(water::ReflectionExtent(1, percent) == 1);
+
+    // The old switch counts only while the new key is absent.
+    const struct { const char* keys; ReflectionDistance distance; } files[] = {
+        {"", ReflectionDistance::Standard}, {"ShortReflectionDistance=1\n", ReflectionDistance::Short},
+        {"ShortReflectionDistance=2\n", ReflectionDistance::Short}, {"ShortReflectionDistance=1\nReflectionDistance=0\n", ReflectionDistance::Standard},
+        {"ShortReflectionDistance=1\nReflectionDistance=2\n", ReflectionDistance::Far}, {"ReflectionDistance=1\n", ReflectionDistance::Short}};
+    for (const auto& file : files) {
+        nlvk::WaterFrames frames;
+        write(path, file.keys);
+        frames.load(path);
+        CHECK(frames.current()->config.reflectionDistance == file.distance);
+    }
+
+    // Water seen at a glancing angle still mirrors the scenery at zero strength, so the passes stay on.
+    Config still;
+    still.reflection = 0;
+    CHECK(settingsOf(nlvk::sharedWater(still), Evidence{1u << unsigned(Family::Tideglass)}).tideglassReflections);
+}
+
 static bool anyDemand(const nlvk::CaptureDemand& d) { return d.waterScene || d.waterJournal || d.actorMirror; }
 
 static void demand() {
@@ -149,7 +179,6 @@ static void demand() {
         // Everything off at startup: no work, but a later save must be able to turn it on.
         nlvk::SharedWater dry;
         dry.surface = dry.lava = false;
-        dry.reflection = 0;
         for (const auto& s : {settingsOf(dry, evidence), settingsOf({}, evidence, 0)}) {
             CHECK(!anyDemand(nlvk::captureDemand(s, false)));
             const auto ready = nlvk::captureCapability(s, evidence, false);
@@ -169,6 +198,7 @@ int main(int argc, char** argv) {
     snapshots(argv[1]);
     independentWork();
     reflectionSources();
+    reflectionExtents(argv[1]);
     demand();
     std::printf(failures ? "vklayer water settings: %d failure(s)\n" : "vklayer water settings: all checks passed\n", failures);
     return failures ? 1 : 0;

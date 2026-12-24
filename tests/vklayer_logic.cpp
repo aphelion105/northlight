@@ -871,7 +871,7 @@ static void sharedQuality(){
     CHECK(settings.lights.limit==quality.localLightLimit);
     CHECK(settings.tideglassUnderwater&&settings.tideglassMagma&&settings.tideglassReflections);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence::all()).terrainWeather==nlvk::TerrainSheen::Auto&&nlvk::gatedExtras(quality,nlvk::Evidence::all()).regionalAppearance);
-    nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
+    nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.screenReflections=false;
     nlvk::applySharedQuality(settings,quality,dry,nlvk::Evidence::all());
     CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
     // ScreenReflections=0 leaves only the sky reflection, whatever the strength.

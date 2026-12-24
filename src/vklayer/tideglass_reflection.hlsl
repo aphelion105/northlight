@@ -1,6 +1,7 @@
 #define main TideglassWaterPixel
 #include "water_ps.hlsl"
 #undef main
+#include "tideglass_reflection_cell.hlsli"
 #include "reflection_visibility.hlsli"
 #include "water_screen_reflection.hlsli"
 #ifdef NORTHLIGHT_STATIC_MIRROR
@@ -42,9 +43,11 @@ float4 packedReflection(float3 color, float producer, float distance, float visi
 
 float4 main(float4 raster : SV_Position) : SV_Target0
 {
-    float2 pixel = min(floor(raster.xy * cViewportPx.zw / cReflectionGrid.xy), cViewportPx.zw - 1.0);
+    const bool reduced = any(cResolvePixel.xy > 0);
+    float2 pixel = reduced ? ReflectionSourcePixel(raster.xy - .5) : floor(raster.xy);
     float2 water = tex2Dlod(sDepth, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).rg;
-    if (water.y > .5) return 0;
+    // Covered water is not drawn, but a reduced ray may serve the open water beside it.
+    if (!reduced && water.y > .5) return 0;
     float thickness = WaterThickness(pixel, water.x);
     if (thickness <= 0.0) return 0;
 

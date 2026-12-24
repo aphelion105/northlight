@@ -269,7 +269,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Share Tideglass reflection source selection`
 
-- [ ] **4.3 Complete reflection distances, resolution scaling, and hit validation** — step 8, reach and sampling
+- [x] **4.3 Complete reflection distances, resolution scaling, and hit validation** — step 8, reach and sampling
   - *Done when* Check Short/Standard/Far distances, legacy short fallback, rounded-up 50/75/100% sizes including odd sizes, near and zero intensity, fog along the reflected path, and screen misses. Verify scaled samples map back to full-resolution receiver depth without leaking across discontinuities or pools.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Match reflection reach and scaled sampling`

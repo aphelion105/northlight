@@ -282,6 +282,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool biasedViewport=(surface||receiverPools)&&std::strstr(waterScene,"subpixel");
     const bool mixedPools=receiverPools&&std::strstr(waterScene,"-liquids");
     const bool reflectionFullOccluder=receiverPools&&std::strstr(waterScene,"-screen");
+    // Pools of different heights that meet at an odd pixel column, and a thin post with odd edges in front of one.
+    const bool poolSeam=receiverPools&&std::strstr(waterScene,"-seam"),reed=receiverPools&&std::strstr(waterScene,"-reed");
+    const char* reflectionWall=std::getenv("NORTHLIGHT_TEST_REFLECTION_WALL");   // yards ahead of the camera
+    const float reflectionWallDepth=reflectionWall?2500.f/(2500.f-.2f)*(1.f-.2f/float(std::atof(reflectionWall))):.98008f;
     const bool reflectionScene=receiverPools||(waterScene&&std::strcmp(waterScene,"reflection")==0);
     const bool missingResume=waterScene&&std::strstr(waterScene,"no-resume");
     const bool mixedWater=missingResume||(waterScene&&std::strstr(waterScene,"mixed"));
@@ -993,7 +997,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             if(prefix){
                 const Quad q=reflectionScene?Quad{{reflectionFullOccluder?-.95f:-.48f,-.75f,
-                                                   reflectionFullOccluder?.95f:.48f,.32f},{.97f,.17f,.08f,1.f},.98008f}
+                                                   reflectionFullOccluder?.95f:.48f,.32f},{.97f,.17f,.08f,1.f},reflectionWallDepth}
                                             :Quad{{-1.f,-.5f,1.f,1.f},{.25f,.5f,.75f,1.f},distantWater?.9999f:LiquidPrefixDepth};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
                 setFixtureDepth(secondaries[i],VK_TRUE);
@@ -1006,6 +1010,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     const float red=std::strstr(waterScene,"-post-red")?1.f:0.f;
                     const Quad post{{-.4f,-.2f,-.3f,.98f},{red,1.f-red,0.f,1.f},.86673f};
                     vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof post,&post);
+                    vkCmdDraw(secondaries[i],4,1,0,0);
+                }
+                if(reed){
+                    const Quad stem{{-.39375f,-.2f,-.3125f,.98f},{0.f,1.f,0.f,1.f},.86673f};
+                    vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof stem,&stem);
                     vkCmdDraw(secondaries[i],4,1,0,0);
                 }
             }
@@ -1023,7 +1032,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     const VkViewport liquidViewport{.4921875f,.4921875f,float(W),float(H),0,1};
                     vkCmdSetViewport(secondaries[i],0,1,&liquidViewport);
                 }
-                const Quad q=reflectionScene?Quad{{-.94f,.18f,receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},1.f}
+                const Quad q=reflectionScene?Quad{{-.94f,.18f,poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},1.f}
                                             :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
                 setFixtureDepth(secondaries[i],VK_TRUE);
@@ -1031,7 +1040,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
                 vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
                 if(receiverPools){
-                    const Quad lower{{.08f,.18f,.94f,.98f},{.12f,.4f,.42f,.625f},3.f};
+                    const Quad lower{{poolSeam?.00625f:.08f,.18f,.94f,.98f},{.12f,.4f,.42f,.625f},3.f};
                     vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lower,&lower);
                     vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
                 }

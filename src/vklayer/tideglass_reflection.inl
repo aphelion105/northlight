@@ -1,8 +1,8 @@
 #include "tideglass_reflection.h"
 #include "tideglass_static_reflection.h"
 #include "tideglass_actor_reflection.h"
-#include "tideglass_reflection_color_frag.h"
-#include "tideglass_reflection_hit_frag.h"
+#include "tideglass_reflection_color.h"
+#include "tideglass_reflection_hit.h"
 
 int tideglassReflectionView(const Config& config){
     static const int view=[] {
@@ -32,6 +32,7 @@ std::shared_ptr<const DeviceArena> tideglassReflectedScene(Device* dev,HostFrame
 
 // Consumes the same surface inputs as the Tideglass composite. The screen-space ray pass runs
 // once; the two resolves publish the shared premultiplied and typed-hit textures at s12/s13.
+// ReflectionResolution reduces the rays only. The resolves give each full-size pixel the rays of its own water.
 bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostPass& surfaceInputs,
                               const OpenPass& world,const nlvk::FrameState& state,const Config& config,water::ReflectionChoice choice,bool useScenery,bool movingActor,
                               const TideglassReceiverOwnership* ownership,
@@ -43,40 +44,41 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
     }
     if(!choice.screen)return false;
     const unsigned percent=config.reflectionResolution;
-    const uint32_t width=std::max(1u,(frame.world.key.w*percent+99)/100);
-    const uint32_t height=std::max(1u,(frame.world.key.h*percent+99)/100);
+    const uint32_t w=frame.world.key.w,h=frame.world.key.h;
+    const uint32_t width=water::ReflectionExtent(w,percent),height=water::ReflectionExtent(h,percent);
     const HostTarget *rays,*colors,*hits;
     {
         std::lock_guard<std::mutex> g(hostLock);
-        rays=hostTarget(dev,frame,"Tideglass reflection rays",width,height,VK_FORMAT_R32G32B32A32_SFLOAT);
-        colors=hostTarget(dev,frame,"Tideglass reflection colors",width,height,VK_FORMAT_R16G16B16A16_SFLOAT);
-        hits=hostTarget(dev,frame,"Tideglass reflection hits",width,height,VK_FORMAT_R16G16B16A16_SFLOAT);
+        // A frame keeps the size of its targets, so they stay full size while the setting changes.
+        rays=hostTarget(dev,frame,"Tideglass reflection rays",w,h,VK_FORMAT_R32G32B32A32_SFLOAT);
+        colors=hostTarget(dev,frame,"Tideglass reflection colors",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        hits=hostTarget(dev,frame,"Tideglass reflection hits",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
     }
     if(!rays||!colors||!hits)return false;
 
     rows[46][0]=float(width);rows[46][1]=float(height);
     rows[48][1]=config.reflectionSurfaceFlat?1.f:0.f;
     rows[55][2]=1;
+    rows[79][0]=float(w)/width-1;rows[79][1]=float(h)/height-1;rows[79][2]=float(width);rows[79][3]=float(height);
     rows[56][1]=config.reflectionWarp;rows[56][2]=config.reflectionBendReach;
-    using Reach=water::world::OwnedWorldRegion;
-    rows[56][3]=config.reflectionDistance==water::ReflectionDistance::Far?Reach::ExtendedWaterReach:
-        config.reflectionDistance==water::ReflectionDistance::Short?Reach::ShortWaterFarReach:Reach::WaterFarReach;
+    rows[56][3]=water::ReflectionReach(config.reflectionDistance);
 
     HostPass trace;
     std::copy(std::begin(surfaceInputs.textures),std::end(surfaceInputs.textures),trace.textures);
     trace.name="Tideglass screen reflection";trace.code=tideglass_reflection_spv;trace.bytes=sizeof tideglass_reflection_spv;
-    trace.target=rays;trace.rows=rows;trace.rowCount=std::size(rows);
+    trace.target=rays;trace.viewport={{0,0},{width,height}};trace.rows=rows;trace.rowCount=std::size(rows);
 
     HostPass colorResolve;
+    std::copy(std::begin(surfaceInputs.textures),std::end(surfaceInputs.textures),colorResolve.textures);
     colorResolve.name="Tideglass reflection color";
-    colorResolve.code=tideglass_reflection_color_frag_spv;colorResolve.bytes=sizeof tideglass_reflection_color_frag_spv;
-    colorResolve.target=colors;colorResolve.textures[0]={rays->view};
-    colorResolve.textures[1]=surfaceInputs.textures[2];colorResolve.textures[1].linear=false;
+    colorResolve.code=tideglass_reflection_color_spv;colorResolve.bytes=sizeof tideglass_reflection_color_spv;
+    colorResolve.target=colors;colorResolve.rows=rows;colorResolve.rowCount=std::size(rows);
+    colorResolve.textures[2].linear=false;colorResolve.textures[12]={rays->view};
 
-    HostPass hitResolve;
+    HostPass hitResolve=colorResolve;
     hitResolve.name="Tideglass reflection hit";
-    hitResolve.code=tideglass_reflection_hit_frag_spv;hitResolve.bytes=sizeof tideglass_reflection_hit_frag_spv;
-    hitResolve.target=hits;hitResolve.textures[0]={rays->view};
+    hitResolve.code=tideglass_reflection_hit_spv;hitResolve.bytes=sizeof tideglass_reflection_hit_spv;
+    hitResolve.target=hits;
 
     bool actorDraw=false;
     if(scene){

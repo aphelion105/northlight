@@ -1,6 +1,7 @@
 #pragma once
 #include <d3d9.h>
 #include "../../shaders/water_registers.hlsli"
+#include "reflection/reflection_extent.h"
 
 namespace reflection
 {
@@ -19,7 +20,7 @@ inline RECT ScaleArea(RECT area,UINT fullWidth,UINT fullHeight,UINT width,UINT h
 }
 inline Layout ResolveLayout(UINT fullWidth,UINT fullHeight,D3DVIEWPORT9 vp,unsigned percent)
 {
-    const UINT width=(fullWidth*percent+99)/100,height=(fullHeight*percent+99)/100;
+    const UINT width=water::ReflectionExtent(fullWidth,percent),height=water::ReflectionExtent(fullHeight,percent);
     const RECT area=ScaleArea({LONG(vp.X),LONG(vp.Y),LONG(vp.X+vp.Width),LONG(vp.Y+vp.Height)},fullWidth,fullHeight,width,height);
     return {width,height,{DWORD(area.left),DWORD(area.top),DWORD(area.right-area.left),DWORD(area.bottom-area.top),0,1}};
 }

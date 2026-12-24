@@ -351,14 +351,19 @@ Working:
   `AntiAliasing = 1` smooths the edges of the painted water with the shared FXAA shader. Slime, magma,
   dry ground and anything drawn over the water stay as they were.
   When `northlight-liquids-d3d11.bin` is present, pixels it identifies as slime
-  or magma, or where liquids conflict, keep their native look. A `Reflection`
-  above 0 in `water.ini` adds reflections, and `ReflectionProducer` picks their source.
+  or magma, or where liquids conflict, keep their native look. `ReflectionProducer`
+  in `water.ini` picks what the water reflects.
   `3` (World) reflects visible scenery and nearby static scenery from the
   installed world cache. The layer prepares a 160-yard region asynchronously.
   `0` (Host view) reflects visible scenery only, and `2` (Sky) reflects the sky.
   `1`, a file-only test scene, adds two fixed boxes over a river in Elwynn Forest.
   The water also reflects only the sky with `ScreenReflections = 0`, with
   `ReflectionScenery = 0` under World, and while World or the test scene has no geometry to show.
+  `Reflection` and `NearReflection` set the strength when looking down. At a glancing angle the
+  water stays a mirror, even at 0. `ReflectionDistance` lets visible scenery reflect up to 528 yards
+  away (`0`, Standard), 480 (`1`, Short) or 816 (`2`, Far). `ReflectionResolution` traces the
+  reflections at 50, 75 or 100 percent of the screen size, and each water pixel uses only the
+  results that belong to its own surface.
   The optional `water.ini` beside `WowClient64.exe` supplies Tideglass settings.
   With the family open at startup, the layer prepares water capture and the actor
   mirror even when their settings are off, so saving them on needs no restart.

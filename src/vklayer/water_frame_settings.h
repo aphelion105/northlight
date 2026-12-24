@@ -12,7 +12,6 @@ inline SharedWater sharedWater(const Config& c) {
     SharedWater w;
     w.underwater = c.underwater;
     w.lava = c.lava;
-    w.reflection = c.reflection;
     // The layer's host view is the visible scene. It has no host scenery to add.
     const auto reflection = water::SelectReflection(c);
     w.screenReflections = reflection.screen;

@@ -8,6 +8,7 @@
 #include "world/world_texture_cache.h"
 #include "world/world_wmo.h"
 #include "world/world_horizon.h"
+#include "reflection/reflection_extent.h"
 #include "world/water_surface.h"
 #include <atomic>
 #include <limits>
@@ -163,10 +164,7 @@ struct SceneOptions {bool buildings=false, texturePrefix=false, lake=false, snap
     bool streaming=false;OwnedWorldRegion region;std::array<uint32_t,MaxLiveAssets> liveDisplays={};unsigned textureMipBias=0;std::wstring texturePack={};std::wstring textureCacheDirectory={};bool populateTextures=false;float modelReach=0,buildingReach=0;
     ReflectionDistance distance=ReflectionDistance::Standard;
     bool sceneryDetails=false;
-    float WaterReachLimit() const {
-        if(distance==ReflectionDistance::Far)return OwnedWorldRegion::ExtendedWaterReach;
-        return distance==ReflectionDistance::Short?OwnedWorldRegion::ShortWaterFarReach:OwnedWorldRegion::WaterFarReach;
-    }
+    float WaterReachLimit() const { return ReflectionReach(distance); }
     float SourceReachLimit() const { return distance==ReflectionDistance::Far?OwnedWorldRegion::ExtendedSourceReach:OwnedWorldRegion::SourceReach; }
     unsigned TileLimit() const { return distance==ReflectionDistance::Far?OwnedWorldRegion::MaxExtendedTiles:OwnedWorldRegion::MaxTiles; }
 };

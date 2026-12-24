@@ -10,7 +10,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  write_world_geometry,
                                  validation_logs, vk_validation)
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_liquids, check_tideglass_reflection_sources, check_tideglass_ripples,
+from vklayer_tideglass_gpu import (check_tideglass_liquids, check_tideglass_reflection_sampling, check_tideglass_reflection_sources, check_tideglass_ripples,
                                     check_tideglass_surface_controls, write_liquids)  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
@@ -333,6 +333,7 @@ check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
 check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
 check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples')
 check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources')
+check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling')
 
 
 def underwater_frame(medium, enabled):

@@ -1295,14 +1295,30 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 ''', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, surface_fxaa, 'tideglass_surface_fxaa')
 
+    # The trace and its resolves must agree on the pixel each reduced ray starts from.
+    cell = (source / 'reflection_resolve.hlsli').read_text(encoding='utf-8')
+    for text, replacement in (('#define main ResolveNativePixel\n#include "water_ps.hlsl"\n#undef main\n', ''),
+                              ('float4 cResolvePixel : register(c79);', 'static const float4 cResolvePixel = nlRegisters[79];'),
+                              ('ReflectionOutput main(float2 pixel : VPOS)', 'float2 ReflectionSourcePixel(float2 pixel)'),
+                              ('return ResolveNativePixel(samplePixel);', 'return samplePixel;')):
+        if cell.count(text) != 1:
+            raise SystemExit('Tideglass: reduced reflection pixel changed')
+        cell = cell.replace(text, replacement)
+    (water / 'tideglass_reflection_cell.hlsli').write_text(cell, encoding='utf-8')
+
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
                  northlight_paths.SHADERS / 'world_effects_transfer.hlsl',
                  northlight_paths.REPO / 'src' / 'water' / 'water_screen_reflection.hlsli'):
         (water / path.name).write_bytes(path.read_bytes())
     compile_tideglass_fragment(tool, generated, water / 'tideglass_receiver_plane.hlsl', 'tideglass_receiver_plane')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_reflection.hlsl', 'tideglass_reflection')
+    for shader, variant in (('tideglass_reflection_color', ''), ('tideglass_reflection_hit', '#define REFLECTION_HIT 1\n')):
+        wrapper = water / (shader + '.hlsl')
+        wrapper.write_text(variant + '#include "tideglass_reflection_resolve.hlsl"\n', encoding='utf-8')
+        compile_tideglass_fragment(tool, generated, wrapper, shader)
     static_reflection = water / 'tideglass_static_reflection.hlsl'
     static_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#include "tideglass_reflection.hlsl"\n', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, static_reflection, 'tideglass_static_reflection')
