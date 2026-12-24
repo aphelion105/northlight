@@ -151,6 +151,10 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     set(32,style.surfaceDeepness,0,rain,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
     c[45][3]=-1;set(47,float(config.refractionDebug),1,0,1+config.openWaterCrestFoam);
+    set(89,config.waterWaveMomentSamples*.5f,config.waveCrestShape,0,0);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES"))c[89][1]=0;
+#endif
 
     HostPass pass;
     pass.rows=c;pass.rowCount=std::size(c);
@@ -203,13 +207,13 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         }
     }
     if(!wroteTransmission&&!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
-    const bool inspecting=config.reflectionView||config.refractionDebug||config.seabedDebug||config.reflectionDebug;
+    const bool inspecting=config.refractionDebug||tideglassReflectionView(config);
     if(fine&&lampLimit&&!inspecting&&
        drawTideglassLampGlints(dev,cb,frame,pass,c,state,lampLimit)){
         static std::atomic<bool> glintsLogged{false};
         if(!glintsLogged.exchange(true))logf("TIDEGLASS lamp glints active map=%s",state.map);
     }
-    if(config.antiAliasing&&!inspecting&&!tideglassReflectionView(config)){
+    if(config.antiAliasing&&!inspecting){
         static std::atomic<bool> smoothingLogged{false},skipLogged{false};
         if(smoothTideglassSurface(dev,cb,frame,*surface,c)){
             if(!smoothingLogged.exchange(true))logf("TIDEGLASS edge smoothing active");

@@ -1250,7 +1250,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     if any(before.count(text) != 1 for text in (refracted_tap, blurred_tap, blur)):
         raise SystemExit('Tideglass: refraction taps changed')
     before = before.replace(refracted_tap, refracted_tap.replace('bent + 0.5', 'UnmixedTap(bent, surfaceDepth) + 0.5'))
-    before = before.replace(blurred_tap, blurred_tap.replace('tap + 0.5', 'floor(tap + 0.5) + 0.5'))
+    before = before.replace(blurred_tap, blurred_tap.replace('tap + 0.5', 'UnmixedTap(tap, surfaceDepth) + 0.5'))
     before = before.replace(blur, '''float2 UnmixedTap(float2 tap, float surfaceDepth)
 {
     float nearest = 1.0e4;

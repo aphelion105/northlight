@@ -254,6 +254,20 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
             # Only the wall just under the surface is near enough to blur differently from the deep water beside it.
             assert all(80 <= x < 147 and y < 119 for x, y in changed(*ends)), 'SurfaceBlur changed uniform deep water'
 
+    # WaveCrestShape stretches the swell and steepens the small ripples. The knob takes away the ripple half only.
+    flat = dict(test_env={'NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES': '1'})
+    steep, flattened = frame(WaveCrestShape=1)[0], frame(WaveCrestShape=1, options=flat)[0]
+    assert len(changed(steep, flattened)) > 500, 'WaveCrestShape left the small ripples alone'
+    assert frame(WaveCrestShape=0)[0] == frame(WaveCrestShape=0, options=flat)[0], 'ripples were steepened at 0'
+
+    # Samples snapped to whole texels can only mix the wall and the floor in ninths. Filtered ones land in between.
+    blurred, _ = frame(SurfaceBlur=4, RefractionDebug=1)
+    wall, floor = 20, 255
+    mixes = [(floor - blurred[y][x][0]) * 9 / (floor - wall) for y in range(106, 125) for x in range(75, 147)
+             if wall + 3 < blurred[y][x][0] < floor - 3]
+    between = sum(abs(mix - round(mix)) > .1 for mix in mixes)
+    assert len(mixes) > 200 and between > len(mixes) * .4, f'SurfaceBlur snapped open water: {between} of {len(mixes)} mixes are filtered'
+
     # Open crests need a stretch of swell that gathers foam, which this moment has in the far pool.
     crests = [frame(AnimationSeconds=3100, FoamStrength=2, OpenWaterFoam=1, OpenWaterCrestFoam=value)[0] for value in (0, 1)]
     foam = changed(*crests)
@@ -269,5 +283,22 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
     red = [[b[y][x][2] - a[y][x][2] for y in range(H) for x in range(W)] for a, b in (plain, (lit[0][0], lit[1][0]))]
     glint = [i for i, (without, with_lamp) in enumerate(zip(*red)) if with_lamp - without > 20]
     assert len(glint) > 20 and in_pools((i % W, i // W) for i in glint), f'lamp glint covers {len(glint)} pixels'
+
+    # The layer draws neither of these debug views, so they must not cost the water its glints or smoothing.
+    finished, _ = frame(options=dict(catalogue_lamps=1), FineHighlights=1, AntiAliasing=1)
+    for key in ('ReflectionView', 'SeabedDebug'):
+        ignored, _ = frame(options=dict(catalogue_lamps=1), FineHighlights=1, AntiAliasing=1, **{key: 1})
+        assert ignored == finished, f'{key} changed {len(changed(ignored, finished))} pixels without showing anything'
+    _, log = frame(options=dict(catalogue_lamps=1, tideglass_reflections=1, tideglass_reflection_view=1), FineHighlights=1, AntiAliasing=1)
+    assert 'TIDEGLASS lamp glints active' not in log and 'TIDEGLASS edge smoothing active' not in log, log[-2400:]
     lamps.unlink()
+
+    def underwater(medium, seconds):
+        (root / 'water.ini').write_text(f'[Water]\nEnable = 1\nWaveStrength = 4\nAnimationSeconds = {seconds}\n', encoding='ascii')
+        return run(3, directory=layer, haze_scene='underwater', quads=True, underwater_medium=medium,
+                   tideglass_underwater=1, ao_strength=0, haze=0)[0]
+    for medium in ('water', 'slime'):
+        still = underwater(medium, 2.75)
+        assert still == underwater(medium, 2.75), f'AnimationSeconds did not hold the {medium} still from below'
+        assert still != underwater(medium, 900), f'AnimationSeconds does nothing below {medium}'
     print(f'Tideglass surface controls: every control reaches its water, {len(glint)} lamp glint pixels, no post colour leaked')
