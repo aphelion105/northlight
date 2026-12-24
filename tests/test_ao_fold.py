@@ -199,7 +199,7 @@ checks['ordinary WorldComposite delegates to the shared AO/fog implementation'] 
 checks['WorldComposite: AO in the tent, native fog preserved before surface AO, bloom bilinear'] = (
     'sampler2D AmbientOcclusion : register(s10);' in world
     and 'ao=mad(occlusion,weight,ao);' in composite and 'fallbackAO=tex2Dlod(AmbientOcclusion,float4(fallbackUV,0,0)).a;' in composite  # gh#80: the nearest tap's AO is read once after the tent
-    and 'ao=relight?(total<.02?fallbackAO:ao/total):1;' in composite
+    and 'ao=relight&&!bottom?(total<.02?fallbackAO:ao/total):1;' in composite
     and 'float3 bloom=tex2D(AmbientOcclusion,uv).rgb;' in composite
     and composite.index('float3 fogPart=min((1-legacyT)*LegacyFogColor.rgb,original.rgb);')
     < composite.index('original.rgb=surfaceForLighting+fogPart;')
@@ -207,6 +207,12 @@ checks['WorldComposite: AO in the tent, native fog preserved before surface AO, 
     < composite.index('if(relight){\n        // Thin receivers')
     < composite.index('color=worldHdrEncode(color);')
     < composite.index('color=mad(bloom,1-saturate(color),color);'))
+checks['Water bottom uses bounce without applying dry contact AO to the transmitted light'] = (
+    'float occlusion=1;' in composite
+    and 'if(bottom)light=tex2Dlod(WaterBounce,float4(q,0,0));' in composite
+    and 'if(bottom)fallbackLight=tex2Dlod(WaterBounce,float4(fallbackUV,0,0));' in composite
+    and 'occlusion=tex2Dlod(AmbientOcclusion,float4(q,0,0)).a;' in composite
+    and 'float4 body=tex2Dlod(WaterDiffuse,float4(uv,0,0));' in composite)
 checks['smoothRemoval: centre and both compile-time tap variants multiply Scene by AO alpha; removalScale has no floor'] = (
     world.count('tex2Dlod(Scene,float4(q,0,0)).rgb*tex2Dlod(AmbientOcclusion,float4(q,0,0)).a') == 1
     and world.count('tex2Dlod(Scene,float4(tq,0,0)).rgb*tex2Dlod(AmbientOcclusion,float4(tq,0,0)).a') == 2

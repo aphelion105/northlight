@@ -181,9 +181,12 @@ checks['imported fog softens storm shadows and keeps cloud shading in sync with 
     and 'bank[11][3]*=transmission' in imported_bank
     and 'bank[9][layer]*=transmission' in imported_bank)
 compositor=fp.src('world_composite.h').read_text()
-checks['rain mask: WEATHER line carries the counters and the world composite leaves s13 free']=(
+checks['rain mask: WEATHER counters stay independent of the water-only s13 binding']=(
     'rainMask=%u rainMrtRuns=%u rainMaskSkips=%u' in r and 'rainMaskScrub' not in r
-    and 'SetTexture(13,' not in compositor and 'setRainMask' not in w)
+    and 'setRainMask' not in w
+    and re.findall(r'SetTexture\(\s*13\s*,\s*([^)]+)\)',compositor)==['in.waterDiffuse','nullptr']
+    and compositor.index('if(waterActive){') < compositor.index('SetTexture(13,in.waterDiffuse)')
+    < compositor.index('if(in.waterDiffuse)d->SetTexture(13,nullptr);'))
 st=r[r.index('bool rainMaskStart(IDirect3DSurface9* maskTarget){'):r.index('bool rainMrtBegin(){')]
 checks['rain mask: after the depth snapshot the mirror relearns stage 0 from the device, so the frame\'s later rain draws still match the rain texture']=(
     'snapped=resolveDepthInto(rainDepth,false);}' in st and st.index('resolveDepthInto(rainDepth,false)')<st.index('{IDirect3DBaseTexture9* stage0=nullptr;if(SUCCEEDED(ext->GetTexture(0,&stage0)))drop(stage0);}')<st.index('if(!snapped)return false;'))
