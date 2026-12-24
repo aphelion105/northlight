@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig
 '''Compare actual production material flush to its unelided bindings; no GPU/game.'''
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import hashlib,json,re,subprocess,sys
+import hashlib,json,os,re,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
@@ -40,21 +41,48 @@ placement='            if(packet.borrowPlacement()){++placementReuses;return tru
 assert old.count(placement)==1
 old=old.replace(placement,'')
 control=out/'control';control.mkdir(exist_ok=True);(control/'auto_bump_renderer.h').write_bytes(old.encode())
+neg_specs=[('up',header.replace('frequencyKnown=viewportKnown=auxiliaryKnown=false;','')),
+           ('viewport',header.replace('boundAuxiliary=attachAuxiliary;viewportKnown=false;','boundAuxiliary=attachAuxiliary;')),
+           ('constant-span',header.replace('data,end-begin','data,end-begin-(comparable&&end>begin?1:0)')),
+           ('constant-numeric',header.replace('!std::memcmp(before+begin*4,values+begin*4,4*sizeof(float))','std::equal(before+begin*4,before+(begin+1)*4,values+begin*4)'))]
+for name,text in neg_specs:
+    assert text!=header,name
+    folder=out/('negative-'+name);folder.mkdir(exist_ok=True);(folder/'auto_bump_renderer.h').write_bytes(text.encode())
+
+def run_pos(item):
+    optimization,name,folder=item
+    exe=out/f'fixture-{name}-{optimization[1:]}.exe'
+    command=[str(fp.zig()),'c++','-target','x86-windows-gnu',optimization,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_TEST_MATERIAL_PLACEMENT','-I',str(folder),'-I',str(out),*fp.test_include_flags(),str(source),'-luser32','-luuid','-o',str(exe)]
+    fp.build_fixture(command)
+    result=subprocess.run([str(exe)],capture_output=True,text=True)
+    (out/f'{name}-{optimization[1:]}.log').write_text(result.stdout+result.stderr,encoding='utf-8')
+    assert result.returncode==0,result.stdout+result.stderr
+    assert 'MATERIAL_BINDINGS_PASS cases=24' in result.stdout
+    assert 'MATERIAL_CONSTANTS_PASS cases=76' in result.stdout
+    rows=[dict(re.findall(r'(\w+)=([^\s]+)',line)) for line in result.stdout.splitlines() if line.startswith('MATERIAL_BINDINGS_CASE ')]
+    constants=[dict(re.findall(r'(\w+)=([^\s]+)',line)) for line in result.stdout.splitlines() if line.startswith('MATERIAL_CONSTANTS_CASE ')]
+    assert len(rows)==24 and len(constants)==76
+    return rows,constants,{'mode':optimization,'name':name,'command':command,'exe_sha256':sha(exe),'rows':rows,'constant_rows':constants}
+
+def run_neg(name):
+    folder=out/('negative-'+name);exe=folder/'fixture-unsafe.exe'
+    fp.build_fixture([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(folder),'-I',str(out),*fp.test_include_flags(),str(source),'-luser32','-luuid','-o',str(exe)])
+    result=subprocess.run([str(exe)],capture_output=True,text=True);(folder/'result.log').write_text(result.stdout+result.stderr,encoding='utf-8')
+    return name,result
+
+pos_specs=[(opt,name,folder) for opt in ['-O2','-O0'] for name,folder in [('control',control),('current',out)]]
+with ThreadPoolExecutor(max_workers=min(8,os.cpu_count() or 4)) as pool:
+    pos_futs=[pool.submit(run_pos,s) for s in pos_specs]
+    neg_futs=[pool.submit(run_neg,name) for name,_ in neg_specs]
+    pos_results=dict(zip([(opt,name) for opt,name,_ in pos_specs],[f.result() for f in pos_futs]))
+    neg_results=[f.result() for f in neg_futs]
+
 records=[]
 for optimization in ['-O2','-O0']:
     cells={};constant_cells={}
-    for name,folder in [('control',control),('current',out)]:
-        exe=out/f'fixture-{name}-{optimization[1:]}.exe'
-        command=[str(fp.zig()),'c++','-target','x86-windows-gnu',optimization,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_TEST_MATERIAL_PLACEMENT','-I',str(folder),'-I',str(out),*fp.test_include_flags(),str(source),'-luser32','-luuid','-o',str(exe)]
-        subprocess.run(command,env=fp.zig_env(),check=True)
-        result=subprocess.run([str(exe)],capture_output=True,text=True)
-        (out/f'{name}-{optimization[1:]}.log').write_text(result.stdout+result.stderr,encoding='utf-8')
-        assert result.returncode==0,result.stdout+result.stderr
-        assert 'MATERIAL_BINDINGS_PASS cases=24' in result.stdout
-        assert 'MATERIAL_CONSTANTS_PASS cases=76' in result.stdout
-        rows=[dict(re.findall(r'(\w+)=([^\s]+)',line)) for line in result.stdout.splitlines() if line.startswith('MATERIAL_BINDINGS_CASE ')]
-        constants=[dict(re.findall(r'(\w+)=([^\s]+)',line)) for line in result.stdout.splitlines() if line.startswith('MATERIAL_CONSTANTS_CASE ')]
-        assert len(rows)==24 and len(constants)==76;cells[name]=rows;constant_cells[name]=constants;records.append({'mode':optimization,'name':name,'command':command,'exe_sha256':sha(exe),'rows':rows,'constant_rows':constants})
+    for name in ['control','current']:
+        rows,constants,rec=pos_results[(optimization,name)]
+        cells[name]=rows;constant_cells[name]=constants;records.append(rec)
     for a,b in zip(cells['control'],cells['current']):
         for field in ['reset','shape','failure','success','draws','hash','resident','up','restored']:assert a[field]==b[field],(field,a,b)
         for field in ['viewportCalls','frequencyCalls','auxiliaryCalls']:assert int(b[field])<=int(a[field]),(field,a,b)
@@ -69,14 +97,7 @@ for optimization in ['-O2','-O0']:
             assert int(b['vertexRegisters'])<int(a['vertexRegisters']) and int(b['pixelRegisters'])<int(a['pixelRegisters']),(a,b)
 # Counterfactuals must fail the independent state oracle.
 negative_records=[]
-for name,text in [('up',header.replace('frequencyKnown=viewportKnown=auxiliaryKnown=false;','')),
-                  ('viewport',header.replace('boundAuxiliary=attachAuxiliary;viewportKnown=false;','boundAuxiliary=attachAuxiliary;')),
-                  ('constant-span',header.replace('data,end-begin','data,end-begin-(comparable&&end>begin?1:0)')),
-                  ('constant-numeric',header.replace('!std::memcmp(before+begin*4,values+begin*4,4*sizeof(float))','std::equal(before+begin*4,before+(begin+1)*4,values+begin*4)'))]:
-    assert text!=header,name
-    folder=out/('negative-'+name);folder.mkdir(exist_ok=True);(folder/'auto_bump_renderer.h').write_bytes(text.encode());exe=folder/'fixture-unsafe.exe'
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(folder),'-I',str(out),*fp.test_include_flags(),str(source),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
-    result=subprocess.run([str(exe)],capture_output=True,text=True);(folder/'result.log').write_text(result.stdout+result.stderr,encoding='utf-8')
+for name,result in neg_results:
     if name=='up':assert result.returncode!=0 and 'MATERIAL_BINDING_FREQUENCY_MISMATCH' in result.stderr,result.stdout+result.stderr
     elif name.startswith('constant-'):assert result.returncode!=0 and 'MATERIAL_CONSTANT_BANK_MISMATCH' in result.stderr,result.stdout+result.stderr
     else:

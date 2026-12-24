@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
 """Compare actual WorldRenderer history, fog and final images with/without fusion."""
 import hashlib
 import json
@@ -11,6 +11,7 @@ import sys
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 from scripts.capture_files import read_bytes
 from windows_gpu_guard import processes
 
@@ -81,7 +82,7 @@ try:
     fp.build_fixture([fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), '-I' + str(fp.TESTS), fp.TESTS / 'world_temporal_merge_gpu.cpp',
-                   *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
+                   *common_inputs(), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
     for name, backend in backends:
         modes = {'reference': 'r', 'merged': 'm', 'zero-weight': 'z'}
         if name == 'native' and fp.test_arch() == 'x86':

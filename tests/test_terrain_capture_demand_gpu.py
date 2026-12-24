@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
 """Consumer-free terrain capture skips D3D/CPU reads and retains warm shadow geometry."""
 import hashlib
 import json
@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 from validate_native_scene_trace import processes
 
 out = fp.output_dir()/'terrain-capture-demand'
@@ -31,9 +32,8 @@ def compile_test(label, includes):
     exe = out/(label+'.exe')
     command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
-               *includes, test, *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe]
-    with (out/('compile-'+label+'.log')).open('w') as log:
-        subprocess.run(list(map(str, command)), env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
+               *includes, test, *common_inputs(), '-luser32', '-luuid', '-o', exe]
+    fp.build_fixture(command, env=env, log=out/('compile-'+label+'.log'), timeout=300)
     return exe
 
 def run(exe, backend, label):

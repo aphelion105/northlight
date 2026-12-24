@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
 """Production fog/material screen passes without a geometry publication, without the game."""
 from pathlib import Path
 import hashlib,importlib.util,json,os,shutil,struct,subprocess,sys
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 repo=fp.REPO
 out=fp.output_dir()/'world-screen-gpu';out.mkdir(parents=True,exist_ok=False);(out/'settings').mkdir()
 spec=importlib.util.spec_from_file_location('screen_guard',repo/'tests/validate_native_scene_trace.py');guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
@@ -145,7 +146,9 @@ try:
     tree_menu = "quality.treeCanopy" in selected_text
     if tree_menu:includes+=["-DNORTHLIGHT_TREE_MENU_TEST=1"]
     if inspection_views:includes+=['-DNORTHLIGHT_INSPECTION_VIEW_GPU_TEST=1']
-    guard.processes();fp.build_fixture([fp.zig(),'c++','-target','x86_64-windows-gnu' if machine==0x8664 else 'x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*(sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe],env=env,log=out/'compile.log',timeout=240);report['commands'].append({'label':'compile','exit_code':0})
+    target='x86_64-windows-gnu' if machine==0x8664 else 'x86-windows-gnu'
+    common=[sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources] if baseline else common_inputs(target)
+    guard.processes();fp.build_fixture([fp.zig(),'c++','-target',target,'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*common,'-luser32','-luuid','-o',exe],env=env,log=out/'compile.log',timeout=240);report['commands'].append({'label':'compile','exit_code':0})
     for samples in [0,2]:
         settings=out/('settings-msaa'+str(samples));settings.mkdir()
         # Diagnostic captures are written below the executable's folder.

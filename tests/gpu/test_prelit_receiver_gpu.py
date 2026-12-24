@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib
+# northlight-test: requires=windows-gpu,zig,client,stormlib shared-build=d3d9_gpu_common_build.py
 """Edited interior shaders retain their mask and colour under directional removal."""
 import json
 import os
@@ -8,6 +8,7 @@ import sys
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 import windows_gpu_guard
 import asset_hashes
 
@@ -41,14 +42,11 @@ if os.environ.get('NORTHLIGHT_CAPTURE_VERTEX'):
     (out/'foreign.bin').write_bytes(Path(os.environ['NORTHLIGHT_CAPTURE_VERTEX']).read_bytes())
 else:
     (out/'foreign.bin').unlink(missing_ok=True)
-sources = ['world_gi.cpp', 'world_mesh_plan.cpp', 'static_shadow_scene.cpp',
-           'settings_overlay.cpp', 'settings_panel.cpp', 'imgui.cpp', 'imgui_draw.cpp',
-           'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
 exe = out/'prelit-receiver.exe'
 fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
                 '-std=c++17', '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                 *fp.test_include_flags(), '-I'+str(fp.TESTS), str(fp.TESTS/'prelit_receiver_gpu.cpp'),
-                *(str(fp.src(s)) for s in sources), '-luser32', '-luuid', '-o', str(exe)])
+                *(str(p) for p in common_inputs()), '-luser32', '-luuid', '-o', str(exe)])
 runs = []
 for index, backend in enumerate([fp.system_d3d9(),
                                 fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',

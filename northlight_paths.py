@@ -708,9 +708,10 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
         env['ZIG_GLOBAL_CACHE_DIR'] = zig_env()['ZIG_GLOBAL_CACHE_DIR']
     build = _Build(env, timeout)
     flags, sources, link_inputs, exe = _split_command(command[2:])
+    is_archive = Path(exe).suffix.lower() == '.a'
     failure = None
     try:
-        if cache is None:
+        if cache is None and not is_archive:
             build.run(command)
         else:
             compile_flags = _compile_flags(flags)
@@ -718,6 +719,10 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
             quiet = '-Wno-unused-command-line-argument'
 
             def compile_source(source):
+                if cache is None:
+                    obj = Path(exe).parent / (Path(source).stem + '-' + uuid.uuid4().hex[:8] + '.obj')
+                    build.run([command[0], 'c++', *compile_flags, quiet, '-c', '-o', obj, source])
+                    return obj
                 key = hashlib.sha256(json.dumps([ZIG_VERSION, _key_flags(compile_flags), _normalize(source)]).encode()).hexdigest()[:32]
                 return _cached_object(
                     build, cache, key,
@@ -727,7 +732,11 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
             # the first failure is raised, so no compiler is left running.
             with ThreadPoolExecutor(max_workers=max(1, min(len(sources), os.cpu_count() or 1))) as pool:
                 objects = list(pool.map(compile_source, sources))
-            build.run([command[0], 'c++', *flags, quiet, *objects, *link_inputs, '-o', exe])
+            if is_archive:
+                Path(exe).unlink(missing_ok=True)
+                build.run([command[0], 'ar', 'rcs', exe, *objects])
+            else:
+                build.run([command[0], 'c++', *flags, quiet, *objects, *link_inputs, '-o', exe])
     except subprocess.CalledProcessError as e:
         failure = e
     text = ''.join(build.output) if failure is None else failure.output

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig
 """Differential production packet capture/flush, unused VS banks only; no GPU/game."""
-import hashlib,json,re,subprocess,sys
+from concurrent.futures import ThreadPoolExecutor
+import hashlib,json,os,re,subprocess,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
@@ -25,24 +26,39 @@ assert unsafe_previous!=header
 unsafe_pixel=header.replace('packet->pixelFloatOnly=model.pixelFloatOnly;','packet->pixelFloatOnly=true;')
 unsafe_previous_pixel=header.replace('previous&&!previous->pixelFloatOnly&&','previous&&')
 assert unsafe_pixel!=header and unsafe_previous_pixel!=header
-records=[]
+jobs=[]
 for mode in ['-O2','-O0']:
-    cells={}
     for name,source in [('control',control),('current',header),*([('negative-used-bank',unsafe),('negative-previous-bank',unsafe_previous),('negative-used-pixel-bank',unsafe_pixel),('negative-previous-pixel-bank',unsafe_previous_pixel)] if mode=='-O2' else [])]:
         folder=out/(name+mode[1:]);folder.mkdir(exist_ok=True);(folder/'auto_bump_renderer.h').write_text(source)
-        exe=folder/'fixture.exe'
-        command=[str(fp.zig()),'c++','-target','x86-windows-gnu',mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(folder),'-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'test_material_packet_auxiliary.cpp'),'-luser32','-luuid','-o',str(exe)]
-        subprocess.run(command,env=fp.zig_env(),check=True)
-        result=subprocess.run([str(exe)],capture_output=True,text=True)
-        (folder/'run.log').write_text(result.stdout+result.stderr)
-        if name.startswith('negative'):
-            assert result.returncode!=0 and 'MATERIAL_AUXILIARY_BANK_MISMATCH' in result.stderr,result.stdout+result.stderr
-            records.append(dict(mode=mode,name=name,rejected=True,stderr=result.stderr));continue
-        assert result.returncode==0,result.stdout+result.stderr
-        assert 'MATERIAL_AUXILIARY_PASS cases=10 ' in result.stdout
-        rows=[dict(re.findall(r'(\w+)=([^\s]+)',line)) for line in result.stdout.splitlines() if line.startswith('MATERIAL_AUXILIARY_CASE ')]
-        assert len(rows)==10;cells[name]=rows
-        records.append(dict(mode=mode,name=name,command=command,exe_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),rows=rows))
+        jobs.append((mode,name,folder))
+
+def run_job(item):
+    mode,name,folder=item
+    exe=folder/'fixture.exe'
+    command=[str(fp.zig()),'c++','-target','x86-windows-gnu',mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(folder),'-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'test_material_packet_auxiliary.cpp'),'-luser32','-luuid','-o',str(exe)]
+    fp.build_fixture(command)
+    result=subprocess.run([str(exe)],capture_output=True,text=True)
+    (folder/'run.log').write_text(result.stdout+result.stderr)
+    if name.startswith('negative'):
+        assert result.returncode!=0 and 'MATERIAL_AUXILIARY_BANK_MISMATCH' in result.stderr,result.stdout+result.stderr
+        return mode,name,None,dict(mode=mode,name=name,rejected=True,stderr=result.stderr)
+    assert result.returncode==0,result.stdout+result.stderr
+    assert 'MATERIAL_AUXILIARY_PASS cases=10 ' in result.stdout
+    rows=[dict(re.findall(r'(\w+)=([^\s]+)',line)) for line in result.stdout.splitlines() if line.startswith('MATERIAL_AUXILIARY_CASE ')]
+    assert len(rows)==10
+    return mode,name,rows,dict(mode=mode,name=name,command=command,exe_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),rows=rows)
+
+with ThreadPoolExecutor(max_workers=min(8,os.cpu_count() or 4)) as pool:
+    job_results=list(pool.map(run_job,jobs))
+
+records=[]
+by_mode={'-O2':{},'-O0':{}}
+for mode,name,rows,rec in job_results:
+    records.append(rec)
+    if rows is not None:
+        by_mode[mode][name]=rows
+for mode in ['-O2','-O0']:
+    cells=by_mode[mode]
     for before,after in zip(cells['control'],cells['current']):
         for key in ['mixed','failure','success','queued','draws','hash','pixelGetInt','pixelGetBool','pixelSetInt','pixelSetBool','packetSize','restored']:assert before[key]==after[key],(key,before,after)
         for key in ['getInt','getBool','setInt','setBool']:assert int(after[key])<=int(before[key]),(key,before,after)

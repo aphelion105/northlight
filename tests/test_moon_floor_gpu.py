@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
 """Actual city field/renderer ownership and all optional moon fog variants. No timings/game control."""
 import argparse,hashlib,json,os,subprocess,sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 from scripts.shaders.shader_sources import source_hashes, world_source_bytes
 from windows_gpu_guard import processes
 parser=argparse.ArgumentParser(__doc__)
@@ -39,14 +41,17 @@ def run(label,command):
  (out/'validation.json').write_text(json.dumps(report,indent=2)+'\n')
  print(label,r.returncode,'\n'.join(line for line in r.stdout.splitlines() if 'PASS' in line or 'FLOOR_REFERENCE' in line),flush=True)
  assert r.returncode==0,r.stderr
-binaries={}
-for name in (['moon_floor_host_gpu'] if args.host_only else ['moon_floor_field','moon_floor_gpu','moon_floor_host_gpu']):
+def compile_bin(name):
  exe=out/(name+'.exe');extra=[];flags=[]
  if name=='moon_floor_host_gpu':
-  extra=[fp.src(s) for s in ['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']]
+  extra=common_inputs()
   flags=['-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-luuid']
  cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*flags,*fp.test_include_flags(),'-I'+str(fp.TESTS),fp.TESTS/(name+'.cpp'),*extra,'-luser32','-o',exe]
- r=subprocess.run(list(map(str,cmd)),env=fp.zig_env(),capture_output=True,text=True);(out/(name+'-compile.log')).write_text(r.stdout+r.stderr);assert r.returncode==0,r.stderr;binaries[name]=exe
+ fp.build_fixture(cmd,log=out/(name+'-compile.log'))
+ return name,exe
+names=['moon_floor_host_gpu'] if args.host_only else ['moon_floor_field','moon_floor_gpu','moon_floor_host_gpu']
+with ThreadPoolExecutor(max_workers=len(names)) as pool:
+ binaries=dict(pool.map(compile_bin,names))
 if not args.host_only:run('field',[binaries['moon_floor_field']])
 for backend,runtime in [('dxvk',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('native',fp.system_d3d9())]:
  report.setdefault('runtime_sha256',{})[backend]=sha(runtime)
