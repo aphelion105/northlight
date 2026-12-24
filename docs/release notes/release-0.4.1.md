@@ -6,7 +6,7 @@
 
 **Already using 0.4.1?** Close WoW and download your edition again, even if you installed the earlier December 24 build. Keep your settings and leave the existing cache in place. If you build your own client, use the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
 
-**Cache update.** The cache format is unchanged from the earlier December 24 packages. The installer can reuse current data. If you are upgrading from December 22 or earlier, allow time to refresh the scenes, lights and selected instances. A full outdoor build can take **20–40 minutes**, plus time for instances. Run the same installer again to resume an interrupted rebuild.
+**Cache update.** Run the installer again for ship and zeppelin reflections. If your locally generated cache is current, the installer adds just the missing transport models. If you use a prebuilt cache without transport data, get an updated archive or rebuild it locally. If you are upgrading from December 22 or earlier, allow time to refresh the scenes, lights and selected instances. A full outdoor build can take **20–40 minutes**, plus time for instances. Run the same installer again to resume an interrupted rebuild.
 
 ### New in this refresh
 

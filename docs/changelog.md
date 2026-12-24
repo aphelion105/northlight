@@ -10,6 +10,7 @@ The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/
 
 * **World shadows.** Large buildings load in smaller pieces. Nearby static geometry can keep casting shadows while the camera turns, and compatible shadow draws share work. The 32-bit client can load small models when there is too little free address space for a full region.
 * **Detailed reflections.** Tideglass tracks moving ships and characters, refreshes scenery after changes to world settings and handles the waterline on moving surfaces. The 32-bit client can reuse compatible textures and building geometry for a smaller nearby reflection scene under memory pressure.
+* **Transport cache.** The installer exports ship and zeppelin models for reflections. An otherwise current local cache only needs the new transport step. A prebuilt cache without that step needs an updated archive or a local rebuild.
 * **Water in motion.** Contact ripples persist as objects move. Updates also cover crest ripples, open-water blur, reflection distance, scaled sampling and debug views.
 * **Lighting near water.** More alpha-tested surfaces preserve the lighting mask when they cover an earlier effect. This addresses a source of brightness changes when turning near a stream.
 * **Vulkan layer.** Water, slime and magma use separate coverage. The layer applies regional slime styles, supports water controls and lamp highlights, and smooths liquid edges with FXAA.
