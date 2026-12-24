@@ -10,9 +10,10 @@ The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/
 
 * **World shadows.** Large buildings load in smaller pieces. Nearby static geometry can keep casting shadows while the camera turns, and compatible shadow draws share work. The 32-bit client can load small models when there is too little free address space for a full region.
 * **Detailed reflections.** Tideglass tracks moving ships and characters, refreshes scenery after changes to world settings and handles the waterline on moving surfaces. The 32-bit client can reuse compatible textures and building geometry for a smaller nearby reflection scene under memory pressure.
+* **Transport cache.** The installer exports ship and zeppelin models for reflections. An otherwise current local cache only needs the new transport step. A prebuilt cache without that step needs an updated archive or a local rebuild.
 * **Water in motion.** Contact ripples persist as objects move. Updates also cover crest ripples, open-water blur, reflection distance, scaled sampling and debug views.
 * **Lighting near water.** More alpha-tested surfaces preserve the lighting mask when they cover an earlier effect. This addresses a source of brightness changes when turning near a stream.
-* **Vulkan layer.** Water, slime and magma use separate coverage. The layer applies regional slime styles, supports water controls and lamp highlights, and smooths liquid edges with FXAA.
+* **Vulkan layer.** Water, slime and magma use separate coverage. The layer applies regional slime styles, supports water controls and lamp highlights, and smooths water edges with FXAA. Lava controls magma shading and glow independently of water. Glow only runs after successful magma shading.
 * **Captures and diagnostics.** The D3D9 overlay remembers short presses of Ctrl+Alt+Shift+F12. The log reports rejected capture requests and unsupported mask states. Profiling breaks down local lights, far shadow updates, Present and command queue waits. On x86, MemMap tracks new heap segments and identifies the client runtime heap when it can verify the allocator.
 
 [PR #132](https://github.com/aphelion105/northlight/pull/132) · [Changes since the earlier December 24 packages](https://github.com/aphelion105/northlight/compare/a16157555a3eae83ca61b420e93715c926bac257...v0.4.1)

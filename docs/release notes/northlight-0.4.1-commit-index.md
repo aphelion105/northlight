@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,698 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,700 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,698 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,700 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,698 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,700 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,8 +72,10 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Merge pull request #132 from aphelion105/codex/dalaran-shadow-streaming-041
-- [PR #132](https://github.com/aphelion105/northlight/pull/132/commits) Exercise the capture folder rename on Python 3.9 and newer
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Document the transport cache and Vulkan lava controls for 0.4.1
+- [9821634d](https://github.com/aphelion105/northlight/commit/9821634dbbfebaad7175d345e52ecc61bd2afa73) Isolate magma shading and glow under Lava
+- [b7ece4ea](https://github.com/aphelion105/northlight/commit/b7ece4eafc399a811944d4aca80a62556fd8bd50) Merge pull request #132 from aphelion105/codex/dalaran-shadow-streaming-041
+- [b1f65950](https://github.com/aphelion105/northlight/commit/b1f659504ac359d88307e5959a43c4a5200e1f37) Exercise the capture folder rename on Python 3.9 and newer
 - [a1755959](https://github.com/aphelion105/northlight/commit/a175595979d07289df6088ff769b6e89c6e36bea) Keep Tideglass foreground shaders within budget with one restore pass
 - [ed173e33](https://github.com/aphelion105/northlight/commit/ed173e331f5ea98ade1a7838c623acfef219d7ec) Refresh 0.4.1 release notes and commit index for Dalaran and Tideglass
 - [b6f6e839](https://github.com/aphelion105/northlight/commit/b6f6e839c8d1611d24569f7b80a31760648f3e03) Stream Dalaran shadow geometry under x86 pressure and preserve overlay lighting and reflections
