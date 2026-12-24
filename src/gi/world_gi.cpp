@@ -1523,11 +1523,11 @@ public:
     }
 };
 
-bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels){
+bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels,const SceneInstanceFilter& keep){
     const auto begin=CacheClock::now();error.clear();
     if(files.size()>64||!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z){error="Invalid incremental FGS3 region or tile count";return false;}
     try{
-    const bool accelerate=TraceSah&&fast&&bool(sourceProvider);
+    const bool accelerate=TraceSah&&fast&&bool(sourceProvider)&&!keep;   // the legacy fallback loads every instance
     if(impl_->map!=map||impl_->directory!=directory||impl_->accelerated!=accelerate){reset();impl_->map=map;impl_->directory=directory;impl_->accelerated=accelerate;}
     auto& cache=*impl_;cache.stats=Stats{};auto& stats=cache.stats;
     auto allowed=[&](uint64_t bytes){if(!admit||admit(bytes))return true;error="Geometry allocation deferred";return false;};
@@ -1538,6 +1538,11 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
     struct AccelerationUnavailable {};
     try {
         InstanceGroups groups;if(!selectInstances(files,low,high,15,groups,error))return false;
+        if(keep)for(auto group=groups.begin();group!=groups.end();){
+            auto& placed=group->second;
+            placed.erase(std::remove_if(placed.begin(),placed.end(),[&](const Instance& i){return !keep(i.category,i.low,i.high);}),placed.end());
+            group=placed.empty()?groups.erase(group):std::next(group);
+        }
         std::set<std::string> wanted;for(const auto& group:groups)for(const auto& instance:group.second)wanted.insert(pieceKey(group.first,instance));
         // Keep only useful pieces. Published flat snapshots independently own
         // their geometry; cache eviction cannot invalidate a GI solve.

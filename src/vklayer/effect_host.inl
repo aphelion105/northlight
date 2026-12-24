@@ -1207,6 +1207,7 @@ void hostDeviceGone(Device* dev){
         cubes.alphaUploaded=VK_NULL_HANDLE;cubes.alphaResident=false;
         cubes.tried=false;cubes.ok=false;
     }
+    host.staticMirror.cancel();
     host.staticMirror.active.reset();
     host.staticMirror.fixture.reset();
     host.staticSunNear.active.reset();

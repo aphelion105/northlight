@@ -218,6 +218,7 @@ struct WorldScene {
 // FGS2 little-endian binary produced by world_scene_builder.py. Failure leaves
 // output unchanged. Limits prevent corrupt counts from requesting unbounded RAM.
 using AllocationAdmission = std::function<bool(uint64_t)>;
+using SceneInstanceFilter = std::function<bool(uint32_t category,Vec3 low,Vec3 high)>;
 using SceneSourceRevision = std::function<uint64_t(const std::string&)>;
 using SceneSourceProvider = std::function<std::shared_ptr<const WorldScene>(const std::string&,std::string&,const AllocationAdmission&)>;
 // Optional stage-local guard immediately before actual large allocations.
@@ -435,7 +436,8 @@ public:
     bool build(const std::vector<std::string>& tiles,const std::string& modelDirectory,
                const std::string& map,Vec3 low,Vec3 high,BVH& output,
                std::string& error,const AllocationAdmission& admit={},bool fast=true,
-               const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr);
+               const SceneSourceProvider& sourceProvider={},const SceneSourceRevision& sourceRevision={},bool chunked=false,const BVH* reuseTexels=nullptr,
+               const SceneInstanceFilter& keep={});
     void reset();
     const Stats& stats() const;
 private:

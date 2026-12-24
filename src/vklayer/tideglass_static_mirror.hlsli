@@ -57,7 +57,7 @@ bool traceAuthoredMirror(float3 origin,float3 direction,inout float best,out flo
     float2 bary=0;
     uint found=0;
     [loop] for(uint node=0,visited=0;node<nodeCount;){
-        if(++visited>512){best=limit;return false;}
+        if(++visited>2048){best=limit;return false;}
         const uint base=offsets.x+9*node;
         const uint4 boxLo=reflectionBvh.Load4(4*base),boxHi=reflectionBvh.Load4(4*(base+4));
         const float3 a=(asfloat(boxLo.xyz)-origin)*inv,z=(asfloat(boxHi.xyz)-origin)*inv;

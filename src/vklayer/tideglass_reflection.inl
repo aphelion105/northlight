@@ -15,7 +15,7 @@ int tideglassReflectionView(const Config& config){
 // Geometry for an owned reflection, held by the frame until its recording retires. Empty when there is none to show.
 std::shared_ptr<const DeviceArena> tideglassReflectedScene(Device* dev,HostFrame& frame,const nlvk::FrameState& state,const Config& config){
     const bool fixed=config.reflectionProducer==1;
-    const auto scene=fixed?fixtureMirrorScene(dev,state):staticMirrorScene(dev,state);
+    const auto scene=fixed?fixtureMirrorScene(dev,state):staticMirrorScene(dev,state,config);
     if(scene){
         try {
             std::lock_guard<std::mutex> g(hostLock);

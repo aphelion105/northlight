@@ -71,6 +71,19 @@ int main(int argc,char** argv){std::setvbuf(stdout,nullptr,_IONBF,0);
  unsigned calls=0;SceneSourceProvider fail=[&](const std::string&,std::string& e,const AllocationAdmission&)->std::shared_ptr<const WorldScene>{++calls;e="expected provider failure";return {};};
  assert(!cache.build(files,(root/"models").string(),"test",{-288,-288,-320},{288,288,320},saved,error,{},true,fail)&&calls==1&&error=="expected provider failure"&&saved.triangleCount()==oldTriangles);
  std::vector<std::thread> readers;for(unsigned i=0;i<8;++i)readers.emplace_back([&]{for(unsigned k=0;k<1000;++k)held.trace({0,0,100},{0,0,-1},0,700);});cache.reset();for(auto& t:readers)t.join();
+ {
+  // The fixture's placements cycle through the four categories. A filtered build holds the others only, whichever path builds it.
+  LocalSceneCache filtered({16u*1024u*1024u});BVH all,some,none;
+  const auto place=[&](BVH& out,const SceneSourceProvider& source,const SceneInstanceFilter& keep){
+   return filtered.build(files,(root/"models").string(),"test",{-288,-288,-320},{288,288,320},out,error,{},true,source,{},false,nullptr,keep);};
+  WorldScene indoor;assert(loadInstancedScenes(files,(root/"models").string(),{-288,-288,-320},{288,288,320},indoor,error,8));
+  assert(place(all,{},{})&&indoor.triangles.size()&&indoor.triangles.size()<all.triangleCount());
+  for(const auto& source:{SceneSourceProvider{},provider}){
+   assert(place(some,source,[](uint32_t category,Vec3 low,Vec3 high){assert(low.x<=high.x);return category!=3;}));
+   assert(some.triangleCount()==all.triangleCount()-indoor.triangles.size());
+  }
+  const bool built=place(none,{},[](uint32_t,Vec3,Vec3){return false;});assert(!built||!none.triangleCount());
+ }
  fs::remove_all(root);
  if(argc>1){sources.clear();++revision;LocalSceneCache real({16u*1024u*1024u});
   for(unsigned step=0;step<5;++step){Vec3 center(5244+float(step<3?step:4-step)*16,-35,492);char name[32];snprintf(name,sizeof name,"Northrend shared%u",step);run(real,tiles(argv[1],"Northrend",center),(fs::path(argv[1])/"models").string(),"Northrend",center,name,12000);assert(real.stats().sharedLiveBytes<=16u*1024u*1024u&&!real.stats().legacyFallbacks&&real.stats().tlasPieces>0);}

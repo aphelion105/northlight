@@ -68,7 +68,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
         return float4((hit + .5) * cTexelGrid.xy, distance, ReflectionVisibility(surface, distance));
 #ifdef NORTHLIGHT_STATIC_MIRROR
     float3 cached;
-    const float sceneReach = min(cReflectionTuning.w, 160.0);
+    const float sceneReach = cReflectionTuning.w;
     float cachedDistance = sceneReach;
     bool complete;
     const bool staticHit = traceAuthoredMirror(origin, direction, cachedDistance, cached, complete);

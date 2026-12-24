@@ -28,3 +28,9 @@
 - Task 4.3: the pixel search for reduced rays is built from D3D9's `reflection_resolve.hlsli` at build time, so the compiled D3D9 shaders and their recorded hashes stay unchanged.
 - Task 4.3: `ReflectionDistance` sets the reach for visible scenery only. World scenery off the screen still stops at 160 yards until task 5.1.
 - Task 4.3: odd sizes are checked in `test_vklayer_water_settings.py` and on the GPU through the 135 pixel height that 75 percent gives, because the GPU fixture has one fixed size. A water viewport offset by about half a pixel is covered, a larger offset is not.
+- Task 5.1: `ReflectionSceneryDetails` adds every prop inside a building within 224 yards of the camera. D3D9 also wants them within 32 yards of water, which the cache builder does not know.
+- Task 5.1: past 224 yards, models smaller than 0.005 of their distance are left out, as on D3D9. Terrain is always kept.
+- Task 5.1: when a place does not fit the 192 MiB arena at the chosen distance, the build tries 672, 528, 480, 320 and 160 yards in turn and logs the reach it got. Dalaran, Howling Fjord and Grizzly Hills need this at Far.
+- Task 5.1: the near sun shadows no longer borrow the reflected scenery, because it now leaves out indoor props and small distant models. They always build their own 160 yard casters.
+- Task 5.1: the mirror shader may visit 2048 tree nodes per ray, up from 512. Real places need up to about 1360 at Far.
+- Task 5.1: disabling or changing settings during a build is tested on the scene state in `vklayer_logic.cpp`, because the GPU fixture cannot change `water.ini` while it runs.

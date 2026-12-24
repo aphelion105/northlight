@@ -32,6 +32,7 @@
 #include "../src/lights/local_light_selection.h"
 #include "../src/lights/local_light_batches.h"
 #include "point_caster_library.h"
+#include "tideglass_static_mirror_state.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -373,6 +374,123 @@ static void staticMirrorRange(){
     CHECK(StaticMirrorRange::serves(95.f*95.f));
     CHECK(!StaticMirrorRange::serves(97.f*97.f));     // far outside the built area: dropped
     CHECK(StaticMirrorRange::Serve>StaticMirrorRange::Rebuild);
+}
+
+// Which placed models the reflected world shows.
+static void mirrorModels(){
+    using nlvk::static_mirror::reflects;
+    const NorthlightGI::Vec3 eye{100,-50,20};
+    // A box of the given size whose near side is this many yards ahead of the eye.
+    const auto shown=[&](uint32_t category,float away,float size,bool details){
+        const NorthlightGI::Vec3 low{eye.x+away,eye.y-size/2,eye.z-size/2};
+        return reflects(category,low,low+NorthlightGI::Vec3{size,size,size},eye,details);
+    };
+    CHECK(!shown(3,10,2,false));CHECK(shown(3,10,2,true));
+    CHECK(shown(3,224,2,true));CHECK(!shown(3,225,200,true));
+    for(bool details:{false,true}){
+        CHECK(shown(0,800,.1f,details));                                  // terrain always
+        CHECK(shown(1,224,.1f,details)&&shown(2,224,.1f,details));        // close by, any size
+        CHECK(!shown(1,800,2,details)&&!shown(2,800,2,details));          // 3.5 yards across, below 4
+        CHECK(shown(1,800,2.5f,details)&&shown(2,800,2.5f,details));      // 4.3 yards across
+    }
+    CHECK(reflects(1,{0,-500,-500},{200,500,500},eye,false));             // around the eye
+}
+
+static void mirrorRequests(){
+    using nlvk::static_mirror::Request;
+    const Request base{{"Kalimdor",{0,0,0}},528.f,3,false};
+    CHECK(base.covers(base));
+    auto next=base;next.at.eye={47,0,0};CHECK(base.covers(next));
+    next.at.eye={49,0,0};CHECK(!base.covers(next)&&base.sameSettings(next));
+    next=base;next.at.map="Azeroth";CHECK(!base.covers(next));
+    next=base;next.reach=480.f;CHECK(!base.covers(next));
+    next=base;next.producer=1;CHECK(!base.covers(next));
+    next=base;next.details=true;CHECK(!base.covers(next));
+}
+
+// Reflected scenes with builds finished by hand and device memory that only counts its frees.
+static void mirrorBuilds(){
+    using namespace nlvk::static_mirror;
+    static int freed;
+    struct Rig {
+        State state;
+        std::vector<std::promise<Arena>> builds;
+        std::vector<std::shared_ptr<std::atomic<bool>>> flags;
+        int uploads=0;
+        bool uploadFails=false;
+        Request want{{"Kalimdor",{0,0,0}},528.f,3,false};
+        std::shared_ptr<const DeviceArena> scene(uint64_t now){
+            return state.scene(want,now,[&](const Request&,std::shared_ptr<std::atomic<bool>> cancelled){
+                flags.push_back(cancelled);builds.emplace_back();return builds.back().get_future();
+            },[&](const Arena& source)->std::shared_ptr<const DeviceArena>{
+                if(uploadFails)return {};
+                ++uploads;
+                auto next=std::make_shared<DeviceArena>();
+                next->buffer=(VkBuffer)(uintptr_t)1;next->faceCount=source.nodes;
+                next->destroyBuffer=[](VkDevice,VkBuffer,const VkAllocationCallbacks*){++freed;};
+                return next;
+            });
+        }
+        void finish(uint32_t id,bool good=true){Arena arena;if(good)arena.words={id};arena.nodes=id;builds.back().set_value(std::move(arena));}
+    };
+    {   // One build at a time, and one per cell.
+        freed=0;Rig r;
+        CHECK(!r.scene(0)&&r.builds.size()==1);CHECK(!r.scene(1)&&r.builds.size()==1);
+        r.finish(1);
+        auto shown=r.scene(2);CHECK(shown&&shown->faceCount==1&&r.uploads==1);
+        r.want.at.eye.x=47;CHECK(r.scene(3)==shown&&r.builds.size()==1);
+        r.want.at.eye.x=60;CHECK(r.scene(4)==shown&&r.builds.size()==2);
+        // The frame still holds the old scene when the new one is ready, and no third one starts meanwhile.
+        r.finish(2);const auto next=r.scene(5);
+        CHECK(next&&next->faceCount==2&&freed==0);
+        r.want.at.eye.x=120;CHECK(r.scene(6)==next&&r.builds.size()==2);
+        shown.reset();CHECK(freed==1);
+        CHECK(r.scene(7)==next&&r.builds.size()==3);
+        r.want.at.eye.x=300;CHECK(!r.scene(8)&&r.flags.back()->load());   // left the area being built
+        r.finish(3);
+    }
+    {   // A reach or details change shows the old scene until the new one is ready, and never a result for older settings.
+        freed=0;Rig r;
+        r.scene(0);r.finish(1);const auto standard=r.scene(1);
+        r.want.reach=816.f;CHECK(r.scene(2)==standard&&r.builds.size()==2);
+        r.want.details=true;CHECK(r.scene(3)==standard&&r.builds.size()==2&&r.flags[1]->load());
+        r.finish(2);
+        CHECK(r.scene(4)==standard&&r.uploads==1&&r.builds.size()==3&&!r.flags[2]->load());
+        r.finish(3);const auto detailed=r.scene(5);
+        CHECK(detailed&&detailed->faceCount==3&&r.state.built.details&&r.state.built.reach==816.f);
+    }
+    {   // Changed and changed back while it builds: the cancelled build may be cut short, so it doesn't count.
+        Rig r;r.scene(0);
+        r.want.reach=480.f;r.scene(1);r.want.reach=528.f;r.scene(2);
+        r.finish(1);CHECK(!r.scene(3)&&r.uploads==0&&r.builds.size()==2);
+        r.finish(2);CHECK(r.scene(4));
+    }
+    {   // Switched off during a build and while a frame uses the scene.
+        freed=0;Rig r;
+        r.scene(0);r.finish(1);auto frame=r.scene(1);
+        r.want.at.eye.x=60;r.scene(2);
+        r.state.disable();
+        CHECK(!r.state.active&&freed==0&&r.flags[1]->load());
+        r.finish(2);r.state.disable();CHECK(!r.state.pending.valid());
+        CHECK(!r.scene(3)&&r.uploads==1&&r.builds.size()==2);   // the frame's scene is still resident
+        frame.reset();CHECK(freed==1);
+        CHECK(!r.scene(4)&&r.builds.size()==3);
+        r.finish(3);CHECK(r.scene(5)&&r.uploads==2);
+        r.state.disable();CHECK(freed==2);
+    }
+    {   // Another map never shows the old one, and gives its memory back.
+        freed=0;Rig r;r.scene(0);r.finish(1);r.scene(1);
+        r.want.at.map="Azeroth";CHECK(!r.scene(2)&&freed==1&&r.builds.size()==2);
+        r.finish(2);CHECK(r.scene(3));
+    }
+    {   // A failed build waits before the next try, unless other settings are asked for.
+        Rig r;r.scene(0);r.finish(1,false);
+        CHECK(!r.scene(10)&&r.builds.size()==1);r.scene(3009);CHECK(r.builds.size()==1);
+        r.scene(3010);CHECK(r.builds.size()==2);
+        r.uploadFails=true;r.finish(2);r.scene(3020);CHECK(r.builds.size()==2);
+        r.uploadFails=false;r.want.details=true;r.scene(3021);CHECK(r.builds.size()==3);
+        r.finish(3);CHECK(r.scene(3022));
+    }
 }
 
 static void hazeHold(){
@@ -2325,7 +2443,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

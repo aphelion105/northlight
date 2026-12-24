@@ -48,8 +48,8 @@ The scene copy is refreshed after AO. The water and effect masks protect
 already-composited transparent surfaces, and the haze pass preserves world
 alpha. Tideglass surface copies, intermediate images and uniform data belong
 to the primary recording. Its static mirror and near sun cascade (gated until
-their family is accepted) pin
-the shared world-cache caster buffer through the recording's lifetime. A
+their family is accepted) each pin
+their own world-cache buffer through the recording's lifetime. A
 separate worker publishes a bounded far caster buffer with compact cutout
 alpha, leaving the mirror's region unchanged. The sun cascades write reversed
 depth and use the source-linked opaque shadow resolve with stock water and

@@ -4597,6 +4597,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
     const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
+        if(!settings.tideglassStaticMirror||(settings.water&&settings.water->config.reflectionProducer!=3))releaseStaticMirror(dev);
         auroraWorld(dev,state,settings);
         if(liveEffects&&settings.aurora&&pass.legacySecondary&&dev->aurora.maskResident.load(std::memory_order_acquire))
             auroraReplay(dev,cb,pass,waterResumePass(dev,pass.rp));

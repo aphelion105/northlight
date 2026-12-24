@@ -278,7 +278,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Group 4
 
-- [ ] **5.1 Complete static scenery selection, reach, and detail controls** — step 9, background scenery
+- [x] **5.1 Complete static scenery selection, reach, and detail controls** — step 9, background scenery
   - *Done when* Key scene requests by map, cell, reach, producer, and details; lift the 160 yd cap (`CoverageRadius` and `sceneReach`); ignore completed jobs for superseded settings; gate nearby detail geometry on `ReflectionSceneryDetails`; and verify distance boundaries, disable during a build, safe retention of in-use geometry, and preserved lamp edits.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Refresh reflected scenery when world settings change`

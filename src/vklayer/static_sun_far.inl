@@ -134,8 +134,7 @@ bool adoptSunArena(Device* dev,nlvk::static_mirror::FarState& state,const char* 
     return false;
 }
 
-// Near depth can use an existing full mirror. Never allocate its RGB textures
-// and ray tree just for a depth map. Raster arenas never serve reflections.
+// The reflected scenery can't stand in here, it leaves out small and indoor models.
 std::shared_ptr<const DeviceArena> staticSunNearCasters(Device* dev,const nlvk::FrameState& frame){
     if(!NorthlightLocalLights::safeMap(frame.map)||
        !std::all_of(frame.position,frame.position+3,[](float v){return std::isfinite(v)&&std::abs(v)<100000.f;}))return {};
@@ -151,8 +150,6 @@ std::shared_ptr<const DeviceArena> staticSunNearCasters(Device* dev,const nlvk::
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
     if(state.active&&state.active->location.covers(here))return state.active;
-    auto& mirror=dev->host.staticMirror;
-    if(mirror.active&&mirror.active->location.covers(here))return mirror.active;
     if(!state.pending.valid()&&state.retiring.expired()&&now>=state.retryAt){
         try {
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
@@ -163,7 +160,6 @@ std::shared_ptr<const DeviceArena> staticSunNearCasters(Device* dev,const nlvk::
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
     if(state.active&&state.active->location.serves(here))return state.active;
-    if(mirror.active&&mirror.active->location.serves(here))return mirror.active;
     return {};
 }
 

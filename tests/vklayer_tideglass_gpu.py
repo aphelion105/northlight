@@ -463,6 +463,43 @@ def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixtu
     print(f'Tideglass reflection sources: {len(visible)} host, {len(world)} world and {len(column)} fixture pixels; every sky choice matched the plain sky')
 
 
+def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_dir, root):
+    """Cached scenery off the screen: how far it reaches, and indoor models only on request."""
+    def case(name, wall, category=2, **settings):
+        """A cached wall this many yards ahead. The visible one stands too far off to reflect."""
+        home = root / name
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / file, home / 'layer' / file)
+        write_world_geometry([(wall, -wall, -.8), (wall, wall, -.8), (wall, wall, wall), (wall, -wall, wall)],
+                             [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache', category=category)
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, WaveStrength=0, ReflectionSurfaceFlat=1,
+                        ReflectionProducer=3, ReflectionScenery=1, ReflectionDebug=1) | settings
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        return 3, dict(directory=home / 'layer', settings_root=home, water_scene='reflection-pools', haze_scene='tideglass-surface', ao_strength=0,
+                       haze=0, depth_max=1, actor_occlusion=False,
+                       test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': 'Tideglass', 'NORTHLIGHT_TEST_REFLECTION_WALL': '900'})
+
+    reaches = {470: (True, True, True), 520: (True, False, True), 700: (False, False, True), 860: (False, False, False)}
+    cases = {(wall, reach): case(f'wall-{wall}-{reach}', wall, ReflectionDistance=reach) for wall in reaches for reach in (0, 1, 2)}
+    cases |= {('indoor', wall, details): case(f'indoor-{wall}-{details}', wall, category=3, ReflectionSceneryDetails=details)
+              for wall in (38, 240) for details in (0, 1)}
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+
+    def hits(name):   # ReflectionDebug=1 shows what a ray met in green
+        return sum(image[name][y][x][:3] == (0, 178, 0) for y in range(H // 2, H) for x in range(W))
+    for wall, reached in reaches.items():
+        found = [hits((wall, reach)) for reach in (0, 1, 2)]
+        assert all((count > 200) == near and (count == 0) != near for count, near in zip(found, reached)), (wall, found, results[wall, 2][1][-2400:])
+    for wall, details, shown in ((38, 0, False), (38, 1, True), (240, 0, False), (240, 1, False)):
+        count = hits(('indoor', wall, details))
+        assert (count > 200) == shown and (count == 0) != shown, (wall, details, count, results['indoor', wall, details][1][-2400:])
+    log = results[470, 1][1]
+    assert 'reach=480 of 480 details=0' in log and 'details=1' in results['indoor', 38, 1][1], log[-2400:]
+    print('Tideglass reflection scenery: cached walls reached to 480, 528 and 816 yards; indoor models only nearby and on request')
+
+
 def check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, root):
     """How far reflections reach, how strongly they show, and which receiver a reduced reflection belongs to."""
     layer = root / 'layer'
