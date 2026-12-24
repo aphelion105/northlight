@@ -23,32 +23,46 @@ def frame_bytes(pixels):
     return bytes(v for row in pixels for px in row for v in px)
 
 
+from vklayer_gpu_harness import private_layer, run_parallel
+
+
 def check_gates_off(run, write_world_geometry, fixture_dir):
-    sun = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0)
+    sun_layer, sun_cache = private_layer('golden-static-sun', source_dir=fixture_dir)
+    write_world_geometry(SUN_QUAD, FACES, cache_root=sun_cache)
+    actor_layer, actor_cache = private_layer('golden-actor-shadows', source_dir=fixture_dir)
+    write_world_geometry(ACTOR_QUAD, FACES, cache_root=actor_cache)
+    sun = dict(haze_scene='static-sun', ao_strength=0, haze=0)
     scenes = {
-        'static-sun': (SUN_QUAD, dict(sun, static_shadows=125)),
-        'ao-groove': (None, dict(directory=fixture_dir, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)),
-        'bloom-ao': (None, dict(directory=fixture_dir, bloom_scene=True, bloom=1, ao_method=0,
-                                ao_strength=100, haze=0, rain_lens=0, masks=0)),
-        'actor-shadows': (ACTOR_QUAD, dict(sun, haze_scene='static-sun-actor', static_shadows=125, static_shadow_far=0,
-                                           actor_shadows=1)),
+        'static-sun': dict(sun, directory=sun_layer, static_shadows=125),
+        'ao-groove': dict(directory=fixture_dir, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0),
+        'bloom-ao': dict(directory=fixture_dir, bloom_scene=True, bloom=1, ao_method=0,
+                         ao_strength=100, haze=0, rain_lens=0, masks=0),
+        'actor-shadows': dict(sun, directory=actor_layer, haze_scene='static-sun-actor', static_shadows=125,
+                              static_shadow_far=0, actor_shadows=1),
     }
     reference = os.environ.get('NORTHLIGHT_GATES_OFF_REFERENCE_LAYER')
-    if reference:   # a sibling of the fixture layer, so the old DLL reads the same world cache and settings
-        sibling = fixture_dir.parent / 'reference-layer'
-        sibling.mkdir(exist_ok=True)
-        for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(Path(reference) / name, sibling / name)
     digests = {} if reference else json.loads(DIGESTS.read_text(encoding='ascii'))['frames']
+    names = list(scenes)
+    calls = [(3, scenes[name]) for name in names]
+    if reference:
+        ref_layers = {}
+        for name in names:
+            base = scenes[name]['directory'].parent
+            sibling = base / 'reference-layer'
+            sibling.mkdir(exist_ok=True)
+            for fname in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+                copy2(Path(reference) / fname, sibling / fname)
+            ref_layers[name] = sibling
+        calls += [(3, dict(scenes[name], directory=ref_layers[name])) for name in names]
+    outputs = run_parallel(calls)
+    now_outputs = outputs[:len(names)]
+    old_outputs = outputs[len(names):] if reference else [None] * len(names)
     written = {}
-    for name, (quad, options) in scenes.items():
-        if quad:
-            write_world_geometry(quad, FACES)
-        now, log = run(3, **options)
+    for name, (now, log), old_pair in zip(names, now_outputs, old_outputs):
         assert 'LOCALLIGHTS' not in log and 'WORLDLIGHTING' not in log and 'WORLDCOMPOSITE' not in log and \
                'LOCALPROBEGI' not in log, f'{name}: a gated Lights/Gi pass ran with both gates off'
         if reference:
-            old, _ = run(3, **dict(options, directory=sibling))
+            old, _ = old_pair
             diff = [abs(a - b) for ra, rb in zip(now, old) for pa, pb in zip(ra, rb) for a, b in zip(pa, pb)]
             print(f'gates off {name}: current vs pre-split build max {max(diff)}, mean {sum(diff)/len(diff):.6f}, '
                   f'{sum(d > 0 for d in diff)} of {len(diff)} channels differ')

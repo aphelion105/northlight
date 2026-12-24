@@ -18,7 +18,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
     const auto& ahead=dev->pointCubes.ahead;
     const char* slow=getenv("NORTHLIGHT_TEST_CASTERS_AHEAD");   // a lamp id, or "duplicate" for every lamp
     if(slow&&std::any_of(ahead.begin(),ahead.end(),[&](const auto& load){return &load==&cache;})&&
-       (!std::strcmp(slow,"duplicate")||std::strtoull(slow,nullptr,10)==wanted.source))delay=300;
+       (!std::strcmp(slow,"duplicate")||std::strtoull(slow,nullptr,10)==wanted.source))delay=50;
 #endif
     std::lock_guard<std::mutex> guard(hostLock);
     if(cache.resident&&cache.residentKey==wanted)return cache.resident;

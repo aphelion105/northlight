@@ -95,7 +95,7 @@ def check_tideglass_liquids(run, fixture_dir, root):
     def real(surface, family):
         (root / 'water.ini').write_text(SURFACE_INI.replace('Surface = 1', f'Surface = {surface}'), encoding='ascii')
         return run(3, directory=layer, water_scene=pools, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1,
-                   extra_frames=12, test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': family})
+                   extra_frames=12, test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': family, 'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '10'})
 
     off, off_log = real(0, 'Tideglass')
     on, log = real(1, 'Tideglass')
@@ -498,6 +498,54 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
     log = results[470, 1][1]
     assert 'reach=480 of 480 details=0' in log and 'details=1' in results['indoor', 38, 1][1], log[-2400:]
     print('Tideglass reflection scenery: cached walls reached to 480, 528 and 816 yards; indoor models only nearby and on request')
+
+
+def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, root):
+    """A moving actor reflects in waves at every ReflectionResolution, also when that changes while the game runs."""
+    def case(wall=38, height=-1, percent=100, scene='reflection-pools', actors=1, switches=None):
+        """A cached wall this many yards ahead and an archive water plane at this height. The actor stands 24 yards away."""
+        home = root / f'case-{case.count}'
+        case.count += 1
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / file, home / 'layer' / file)
+        write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)],
+                             [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache')
+        receiver_archive(height, home)
+        (home / 'water.ini').write_text(SURFACE_INI + f'ReflectionProducer = 3\nReflectionResolution = {percent}\n', encoding='ascii')
+        return 3, dict(directory=home / 'layer', settings_root=home, water_scene=scene, haze_scene='static-sun-actor-mirror', ao_strength=0,
+                       haze=0, depth_max=1, actor_occlusion=False, tideglass_surface=1, tideglass_reflections=1, static_mirror=1,
+                       tideglass_actor_mirror=actors, tideglass_reflection_view=6,
+                       test_env={'NORTHLIGHT_TEST_REFLECTION_RESOLUTIONS': switches} if switches else {})
+    case.count = 0
+
+    sizes = (100, 75, 50)
+    hidden = dict(near_wall=dict(wall=10), screen=dict(scene='reflection-pools-screen'), other_plane=dict(height=-2))
+    cases = {(percent, actors): case(percent=percent, actors=actors) for percent in sizes for actors in (0, 1)}
+    cases |= {(name, percent, actors): case(percent=percent, actors=actors, **options)
+              for name, options in hidden.items() for percent in (100, 50) for actors in (0, 1)}
+    cases |= {('switched', percent): case(switches=switches) for percent, switches in ((100, '100,50,100'), (75, '100,50,75'), (50, '75,100,50'))}
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+
+    def actor(name, reference):   # ReflectionDebug=6 shows actor hits in magenta
+        seen = {(x, y) for y in range(H) for x in range(W) if image[name][y][x] != image[reference][y][x]}
+        return {(x, y) for x, y in seen if image[name][y][x][:3] == (255, 0, 255)}, seen
+
+    counts = []
+    for percent in sizes:
+        found, seen = actor((percent, 1), (percent, 0))
+        assert len(found) > 40, f'{percent}%: {len(found)} pixels reflect the actor ' + results[percent, 1][1][-2400:]
+        # A nearer wall on screen covers the actor from column 83 on. Waves shift that edge by up to 4 pixels.
+        assert found == seen and all(60 < x < 90 and y > H // 2 for x, y in found), (percent, sorted(seen - found)[:12], max(found))
+        # The test actor's material cuts window rows 103 to 106 out of it. At 75% they land in these rows.
+        counts.append(sum(y not in range(132, 147) for _, y in found))
+        assert image['switched', percent] == image[percent, 1], f'{percent}% differs after a live switch'
+    assert min(counts) > max(counts) * .7, counts
+    for name in hidden:
+        for percent in (100, 50):
+            assert image[name, percent, 1] == image[name, percent, 0], f'{name} at {percent}% shows the actor'
+    print(f'Tideglass actor reflections in waves: {counts} compared pixels at {sizes} percent, unchanged by live switches')
 
 
 def check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, root):

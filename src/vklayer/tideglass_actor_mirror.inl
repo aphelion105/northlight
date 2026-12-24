@@ -4,6 +4,21 @@ struct TideglassActorMirrorFrame {
     unsigned draws=0;
 };
 
+// ReflectionResolution can change while the game runs. A frame keeps one target per size, because its cached
+// descriptor sets and framebuffers still name the old views. They are all freed with the frame. Under hostLock.
+const HostTarget* actorMirrorTarget(Device* dev,HostFrame& frame,const char* name,uint32_t width,uint32_t height,VkFormat format,
+                                    VkImageUsageFlags usage,VkImageAspectFlags aspect){
+    for(const auto& [key,target]:frame.targets)
+        if(!std::strcmp(key,name)&&target.w==width&&target.h==height)return &target;
+    HostTarget target{};
+    if(!hostImage(dev,width,height,format,target,usage|VK_IMAGE_USAGE_SAMPLED_BIT,1,aspect)){
+        logf("EFFECTHOST target %s %ux%u format=%d failed",name,width,height,int(format));
+        hostFreeImage(dev,target);return nullptr;
+    }
+    frame.targets.emplace_back(name,target);
+    return &frame.targets.back().second;
+}
+
 // Produces a pair of sampled attachments in the current world recording. The
 // caller supplies the verified plane so no previous frame's water height can
 // be used after a map or camera change.
@@ -17,18 +32,11 @@ TideglassActorMirrorFrame drawTideglassActorMirror(Device* dev,VkCommandBuffer c
     VkFramebuffer framebuffer=VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        colour=hostTarget(dev,frame,"Tideglass reflected actor colour",width,heightPixels,VK_FORMAT_B8G8R8A8_UNORM);
-        for(const auto& item:frame.targets)if(!std::strcmp(item.first,"Tideglass reflected actor depth"))depth=&item.second;
-        if(!depth){
-            frame.targets.emplace_back("Tideglass reflected actor depth",HostTarget{});
-            auto& target=frame.targets.back().second;
-            if(!hostImage(dev,width,heightPixels,VK_FORMAT_D32_SFLOAT,target,
-                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,1,VK_IMAGE_ASPECT_DEPTH_BIT)){
-                hostFreeImage(dev,target);return {};
-            }
-            depth=&target;
-        }
-        if(!colour||!depth->view||depth->w!=width||depth->h!=heightPixels||!actorReplaySet(dev,frame))return {};
+        colour=actorMirrorTarget(dev,frame,"Tideglass reflected actor colour",width,heightPixels,VK_FORMAT_B8G8R8A8_UNORM,
+                                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
+        depth=actorMirrorTarget(dev,frame,"Tideglass reflected actor depth",width,heightPixels,VK_FORMAT_D32_SFLOAT,
+                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,VK_IMAGE_ASPECT_DEPTH_BIT);
+        if(!colour||!depth||!actorReplaySet(dev,frame))return {};
         framebuffer=hostFramebuffer(dev,frame,dev->actorSun.mirrorPass,{depth->view,colour->view},width,heightPixels);
     }
     if(!framebuffer)return {};

@@ -10,7 +10,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  write_world_geometry,
                                  validation_logs, vk_validation)
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_liquids, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
+from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_liquids, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples,
                                     check_tideglass_surface_controls, write_liquids)  # noqa: E402
 
@@ -300,7 +300,7 @@ for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n', encoding='ascii')
 
 
-def receiver_archive(height):
+def receiver_archive(height, root=plane_layer.parent):
     # The fixture camera faces world X from the map origin. A WMO water cell
     # eight yards ahead spans the boundary between the two map tiles.
     raw = struct.pack('<BB13f', 255, 1, -12, 4, -4, height, 14, -4, height,
@@ -308,7 +308,7 @@ def receiver_archive(height):
     packed = zlib.compress(raw)
     header = struct.pack('<8sQI', b'NLLIQ12', 20+len(packed), 2)
     directory = b''.join(struct.pack('<BBBQII', 8, x, 31, 20, len(packed), len(raw))+b'kalimdor' for x in (31, 32))
-    (plane_layer.parent / 'northlight-liquids-d3d11.bin').write_bytes(header+packed+directory)
+    (root / 'northlight-liquids-d3d11.bin').write_bytes(header+packed+directory)
 
 
 plane_options = dict(directory=plane_layer, water_scene='reflection-pools', haze_scene='tideglass-surface',
@@ -336,6 +336,7 @@ check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples
 check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-scenery')
 check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources')
 check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling')
+check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-actor-reflections')
 
 
 def underwater_frame(medium, enabled):

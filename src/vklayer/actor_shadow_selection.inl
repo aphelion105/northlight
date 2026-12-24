@@ -12,6 +12,9 @@ struct ActorSelectionDevice {
     nlvk::actor_selection::Selector selector;
     std::vector<char> keep;
     LARGE_INTEGER lastEnd{};
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    std::chrono::steady_clock::time_point lastSteady{};
+#endif
     bool logged=false;unsigned lastLog=0;
     std::unordered_set<uint32_t> inDetail; // palette groups whose caster is in the detail map (Stay hysteresis)
 };
@@ -30,8 +33,15 @@ struct ActorCpuTimer {
         std::lock_guard<std::mutex> guard(hostLock);
         try{
             auto& state=actorSelections[dev];
-            const float dt=state.lastEnd.QuadPart?float(double(end.QuadPart-state.lastEnd.QuadPart)/double(frequency.QuadPart)):0.f;
+            float dt=state.lastEnd.QuadPart?float(double(end.QuadPart-state.lastEnd.QuadPart)/double(frequency.QuadPart)):0.f;
             state.lastEnd=end;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS")){
+                const auto steady=fixtureSteadyNow();
+                dt=state.lastSteady.time_since_epoch().count()?std::chrono::duration<float>(steady-state.lastSteady).count():0.f;
+                state.lastSteady=steady;
+            }
+#endif
             state.selector.updateCpu(budget,ms,dt);
         }catch(const std::bad_alloc&){}
     }

@@ -12,6 +12,13 @@ int tideglassReflectionView(const Config& config){
     return view>=0?view:config.reflectionDebug;
 }
 
+unsigned tideglassReflectionPercent(const Config& config){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* value=getenv("NORTHLIGHT_TEST_REFLECTION_RESOLUTION"))return unsigned(std::atoi(value));
+#endif
+    return config.reflectionResolution;
+}
+
 // Geometry for an owned reflection, held by the frame until its recording retires. Empty when there is none to show.
 std::shared_ptr<const DeviceArena> tideglassReflectedScene(Device* dev,HostFrame& frame,const nlvk::FrameState& state,const Config& config){
     const bool fixed=config.reflectionProducer==1;
@@ -43,7 +50,7 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
         choice=water::ResolveReflection(choice,scene!=nullptr);
     }
     if(!choice.screen)return false;
-    const unsigned percent=config.reflectionResolution;
+    const unsigned percent=tideglassReflectionPercent(config);
     const uint32_t w=frame.world.key.w,h=frame.world.key.h;
     const uint32_t width=water::ReflectionExtent(w,percent),height=water::ReflectionExtent(h,percent);
     const HostTarget *rays,*colors,*hits;
@@ -86,10 +93,9 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
         trace.extraSet=scene->set;
         trace.name="Tideglass static mirror";
         trace.code=tideglass_static_reflection_spv;trace.bytes=sizeof tideglass_static_reflection_spv;
-        if(ownership&&movingActor&&config.reflectionSurfaceFlat&&percent==100&&
-           rows[0][2]==width&&rows[0][3]==height){
-            // Replay with the captured liquid viewport origin and use the actor pass's own D32 depth range.
-            const VkViewport viewport{rows[0][0],rows[0][1],float(width),float(height),0,1};
+        if(ownership&&movingActor&&rows[0][2]==w&&rows[0][3]==h){
+            // Replay with the captured liquid viewport origin, at the size of the rays, and use the actor pass's own D32 depth range.
+            const VkViewport viewport{rows[0][0]*width/w,rows[0][1]*height/h,float(width),float(height),0,1};
             const auto snapshot=drawTideglassActorMirror(dev,cb,frame,world,state,ownership->plane.height,width,height,&viewport);
             if(snapshot.draws){
                 const auto& p=state.projection;

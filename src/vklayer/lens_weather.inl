@@ -20,7 +20,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     const bool snowy=kind==Kind::Snow,sandy=kind==Kind::Sand;
     const float aspect=float(f.world.key.w)/f.world.key.h;
     const float exposure=.35f+.65f*intensity;
-    const double now=GetTickCount64()*.001;
+    const double now=fixtureClockMs()*.001;
     auto& weather=dev->weatherLens;
     std::lock_guard<std::mutex> guard(weather.lock);
     nlvk::LensEnvironment environment;
@@ -31,7 +31,17 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
             try{weather.world=std::make_unique<nlvk::LensWeatherWorld>(NorthlightFiles::pathUtf8(cache));}
             catch(const std::system_error&){logf("WEATHERLENS could not start the environment worker");}
         }
-        if(weather.world)environment=weather.world->update(state.map,state.position,uint64_t(now*1000.));
+        if(weather.world){
+            environment=weather.world->update(state.map,state.position,uint64_t(now*1000.));
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(environment.exposure==nlvk::LensExposure::Checking&&getenv("NORTHLIGHT_TEST_FROST_WARMUP")){
+                for(unsigned waited=0;waited<500&&environment.exposure==nlvk::LensExposure::Checking;++waited){
+                    Sleep(1);
+                    environment=weather.world->update(state.map,state.position,uint64_t(now*1000.));
+                }
+            }
+#endif
+        }
         using nlvk::LensExposure;
         if(environment.exposure!=LensExposure::Checking&&weather.exposure!=environment.exposure){
             weather.exposure=environment.exposure;

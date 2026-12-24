@@ -32,7 +32,7 @@ std::vector<NorthlightGI::Vec3> readActorRoots(Device* dev,const OpenPass& world
 const std::vector<NorthlightGI::Vec3>& actorProbeRoots(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings){
     auto& gi=dev->probeGi;
     if(!settings.gi.dynamicProbes){gi.roots.clear();gi.rootsAt={};return gi.roots;}
-    const auto now=std::chrono::steady_clock::now();
+    const auto now=fixtureSteadyNow();
     if(gi.rootsAt==std::chrono::steady_clock::time_point{}||now-gi.rootsAt>=std::chrono::milliseconds(200)){
         gi.rootsAt=now;
         gi.roots=readActorRoots(dev,world,state);

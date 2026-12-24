@@ -78,14 +78,14 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     static const std::vector<NorthlightLocalLights::Light> emptyFixed;
     const auto& fixed=residentReady?lamps.resident.lights:emptyFixed;
     // D3D9's per-frame selection: the shared Tracker (fades, incumbents, view preference), then screen-coherent batches.
-    const auto now=std::chrono::steady_clock::now();
+    const auto now=fixtureSteadyNow();
     const bool continuous=lamps.trackerMap==state.map&&lamps.lastUpdate.time_since_epoch().count()!=0;
     const float dt=continuous?std::chrono::duration<float>(now-lamps.lastUpdate).count():0.f;
     if(!continuous){lamps.tracker.reset();lamps.arrivals.reset();lamps.equipment.reset();lamps.particles.reset();}
     lamps.particles.nextFrame();
     lamps.trackerMap=state.map;lamps.lastUpdate=now;
     const auto view=catalogueLampView(state,width,height);
-    const uint32_t tick=uint32_t(GetTickCount64());
+    const uint32_t tick=uint32_t(fixtureClockMs());
     if(skyFlash){
         lamps.particles.observeSky(*skyFlash);
         lamps.particles.projectSky(state.inverseView,state.position);

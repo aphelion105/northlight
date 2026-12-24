@@ -1742,6 +1742,23 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "settings_overlay.inl"  // the settings panel drawn at present time
 #include "water_scene_copy.inl"
 #include "tideglass_static_mirror.inl"
+// Wall-clock milliseconds and steady time, optionally advanced by the offscreen GPU fixture instead of sleeping.
+inline uint64_t fixtureClockMs(){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* add=getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS"))
+        return GetTickCount64()+std::strtoull(add,nullptr,10);
+#endif
+    return GetTickCount64();
+}
+inline std::chrono::steady_clock::time_point fixtureSteadyNow(){
+    const auto now=std::chrono::steady_clock::now();
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* add=getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS"))
+        return now+std::chrono::milliseconds(std::strtoull(add,nullptr,10));
+#endif
+    return now;
+}
+
 #include "static_sun.inl"
 #include "probe_gi.inl"
 #include "world_lighting.inl"

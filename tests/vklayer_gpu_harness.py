@@ -191,14 +191,15 @@ _run_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4))
 validation_logs = []
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, test_env=None, _isolated=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, shaders_dir=None, sun_frames_out=None, stencil_out=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, sky_band=None, sun_hash=None, extra_frames=None, test_env=None, _isolated=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
+    active_shaders = Path(shaders_dir) if shaders_dir is not None else shaders
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('NORTHLIGHT_VKLAYER_', 'NORTHLIGHT_TEST_')) and k not in ('VK_INSTANCE_LAYERS', 'VK_LOADER_LAYERS_ENABLE')}
     env.update(VK_ADD_LAYER_PATH=str(directory), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
-               NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
+               NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(active_shaders))
     vk_validation.from_knob(env, logs=validation_logs)
     if _isolated:
         with _run_lock:
@@ -313,7 +314,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     if world_inline:
         env['NORTHLIGHT_TEST_WORLD_INLINE'] = '1'
     image = (slot_dir if slot_dir is not None else out) / (f'hdr-{hdr_presentation}.bgra' if hdr_presentation else f'frame-mode{mode}.bgra')
-    result = subprocess.run([str(exe), str(image)] + ([str(shaders)] if quads or haze_scene or actor_scene or water_scene or spell_fog or hdr_presentation else []), env=env,
+    result = subprocess.run([str(exe), str(image)] + ([str(active_shaders)] if quads or haze_scene or actor_scene or water_scene or spell_fog or hdr_presentation else []), env=env,
                             capture_output=True, text=True, timeout=60)
     print(f'mode {mode}: {result.stdout.strip()} {result.stderr.strip()}')
     assert result.returncode == 0, f'mode {mode} exited {result.returncode}'
@@ -327,11 +328,38 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     if catalogue_point_shadow == 'repeat':
         assert Path(str(image) + '.repeat').read_bytes() == data, 'reused point casters changed pixels'
     if sun_step:
-        sun_frames.update({suffix: Path(str(image) + suffix).read_bytes() for suffix in ('.sunstep', '.sunfade', '.sunend')})
+        target_frames = sun_frames_out if sun_frames_out is not None else sun_frames
+        target_frames.update({suffix: Path(str(image) + suffix).read_bytes() for suffix in ('.sunstep', '.sunfade', '.sunend')})
+    if stencil_out is not None:
+        stencil_path = Path(str(image) + '.stencil')
+        stencil_out['data'] = stencil_path.read_bytes() if stencil_path.exists() else None
     assert len(data) == W * H * 4
     flat = list(struct.iter_unpack('4B', data))
     pixels = [flat[y * W:(y + 1) * W] for y in range(H)]
     return pixels, log_path.read_text(encoding='utf-8', errors='replace')
+
+
+def manifest_shaders(name, manifest_bytes):
+    """Create a private shader directory sharing the compiled SPIR-V files with a custom manifest.txt."""
+    target = out / 'shader-variants' / name
+    target.mkdir(parents=True, exist_ok=True)
+    for spv in shaders.glob('*.spv'):
+        dst = target / spv.name
+        if not dst.exists():
+            copy2(spv, dst)
+    (target / 'manifest.txt').write_bytes(manifest_bytes)
+    return target
+
+
+def private_layer(name, *, source_dir=fixture_dir):
+    """Create a private copy of the fixture layer with its own world-cache directory."""
+    target = out / name / 'northlight'
+    target.mkdir(parents=True, exist_ok=True)
+    for item in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        dst = target / item
+        if not dst.exists():
+            copy2(source_dir / item, dst)
+    return target, target.parent / 'world-cache'
 
 
 def run_parallel(calls):

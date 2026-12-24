@@ -370,8 +370,7 @@ Working:
   With the family open at startup, the layer prepares water capture and the actor
   mirror even when their settings are off, so saving them on needs no restart.
   The experimental actor mirror, enabled with the other reflection passes, also replays supported
-  moving skinned M2 draws. Set `ReflectionSurfaceFlat = 1` and
-  `ReflectionResolution = 100` in `water.ini`. A matching water plane from
+  moving skinned M2 draws, on waves and at every `ReflectionResolution`. A matching water plane from
   `northlight-liquids-d3d11.bin` and the current static world cache are required.
   The actor pass contributes only where its reflected depth is nearer than
   the screen-space and static hits.

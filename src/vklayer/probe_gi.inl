@@ -223,7 +223,11 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
         if(ok)continue;
         // Geometry unavailable (not streamed to the world cache yet): retry in 3 s unless a newer request arrives.
         std::unique_lock<std::mutex> lock(gi->mutex);
-        if(gi->wake.wait_for(lock,std::chrono::seconds(3),[&]{return gi->stopping||gi->pending;}))continue;
+        auto retryWait=std::chrono::milliseconds(3000);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const char* ms=getenv("NORTHLIGHT_TEST_PROBE_RETRY_MS"))retryWait=std::chrono::milliseconds(std::strtoull(ms,nullptr,10));
+#endif
+        if(gi->wake.wait_for(lock,retryWait,[&]{return gi->stopping||gi->pending;}))continue;
         gi->request=request;gi->pending=true;
     }
 }
@@ -515,6 +519,11 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const std::shared_ptr<const nl
         if(dev->CreateEvent(dev->handle,&event,nullptr,&a.uploaded)!=VK_SUCCESS)return a.ready;
         job.snapshot=latest;job.serial=latestSerial;job.now=now;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        // Probes fade in over 0.45 s from their first upload; backdate the fixture upload instead of sleeping 550 ms.
+        if(const auto* scene=getenv("NORTHLIGHT_TEST_HAZE_SCENE");scene&&!std::strcmp(scene,"local-probe-gi")&&!dev->probeGi.faded){
+            dev->probeGi.faded=true;
+            job.now=now-0.55f;
+        }
         probeGiPack(dev->probeGi,job);   // the fixture renders a handful of frames: pack inline so they see the upload
 #else
         {
@@ -593,20 +602,13 @@ ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState&
         for(unsigned waited=0;waited<2000;++waited){
             {std::lock_guard<std::mutex> lock(dev->probeGi.mutex);
              if(dev->probeGi.published&&dev->probeGi.published->map==state.map&&dev->probeGi.published->complete&&!dev->probeGi.pending)break;}
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
 #endif
     uint64_t serial=0;
     const auto snapshot=probeGiLatest(dev,state,serial);
     if(!snapshot||!probeGiUpload(dev,cb,snapshot,serial,now))return frame;
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    // Probes fade in over 0.45 s from their first upload; the fixture's few frames would otherwise all see weight 0.
-    if(const auto* scene=getenv("NORTHLIGHT_TEST_HAZE_SCENE");scene&&!std::strcmp(scene,"local-probe-gi")&&!dev->probeGi.faded){
-        dev->probeGi.faded=true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(550));
-    }
-#endif
     auto& a=dev->probeGi.atlas;
     if(!a.ready)return frame;
     for(unsigned i=0;i<nlvk::ProbeGi::Channels;++i)frame.channel[i]=a.channel[i].view;

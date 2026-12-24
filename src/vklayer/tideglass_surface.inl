@@ -196,8 +196,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     if(settings.tideglassReflections&&reflection.screen){
         const bool scenery=settings.tideglassStaticMirror&&reflection.producer==water::ReflectionProducer::Owned;
         const bool movingActor=scenery&&config.reflectionProducer==3&&dev->actorSun.mirror&&settings.tideglassActorMirror;
-        bool needPlane=scenery&&(movingActor||tideglassReflectionView(config)==6)&&
-                        config.reflectionSurfaceFlat&&config.reflectionResolution==100;
+        bool needPlane=scenery&&(movingActor||tideglassReflectionView(config)==6);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         needPlane=needPlane||std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE");
 #endif

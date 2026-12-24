@@ -227,7 +227,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!pointCubesEnsure(dev,config.shadowLimit))return 0;
     }
     if(!c.ok)return 0;
-    const uint32_t now=uint32_t(GetTickCount64());
+    const uint32_t now=uint32_t(fixtureClockMs());
     const auto view=catalogueLampView(state,frame.world.key.w,frame.world.key.h);
     if(c.trackerMap!=state.map){
         c.tracker.reset();c.trackerMap=state.map;

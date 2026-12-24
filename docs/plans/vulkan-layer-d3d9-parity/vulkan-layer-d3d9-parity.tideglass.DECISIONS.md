@@ -34,3 +34,8 @@
 - Task 5.1: the near sun shadows no longer borrow the reflected scenery, because it now leaves out indoor props and small distant models. They always build their own 160 yard casters.
 - Task 5.1: the mirror shader may visit 2048 tree nodes per ray, up from 512. Real places need up to about 1360 at Far.
 - Task 5.1: disabling or changing settings during a build is tested on the scene state in `vklayer_logic.cpp`, because the GPU fixture cannot change `water.ini` while it runs.
+- Task 5.2: a live `ReflectionResolution` change keeps the actor mirror targets of each size used (at most three) in the frame until the frame itself is freed. Recreating one on every switch would need a second deferred-free path.
+- Task 5.2: live switches are tested with a fixture-only override that records the world once per resolution, because the GPU fixture cannot change `water.ini` while it runs.
+- Task 5.2: actor hits have their own on-screen cover test. The shared screen trace takes at most 64 samples and stepped over nearer surfaces on waves, so covered actors showed through in stripes. The shared trace is unchanged.
+- Task 5.2: the log line still says `flat-plane`, because `scripts/benchmark_gameplay.py` parses it. It means a level water plane, not `ReflectionSurfaceFlat`.
+- Task 5.2: the `gpu` suite and the five GPU tests in the `vklayer` suite were not run at handoff, because the user moved them to task 5.3. The actor reflection check itself passed on the final code.

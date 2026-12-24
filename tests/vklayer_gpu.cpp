@@ -24,6 +24,7 @@
 #include <cstring>
 #include <future>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -801,7 +802,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // faded frame), setting the fixture sun and the layer's fade clock for each; "step" moves the sun one lattice cell at the
     // second frame, "same" keeps it. The extra frames go to <output>.sunstep, .sunfade and .sunend.
     const char* sunStepMode=std::getenv("NORTHLIGHT_TEST_SUN_STEP");
-    const unsigned sunFrames=sunStepMode?4u:1u;
+    // NORTHLIGHT_TEST_REFLECTION_RESOLUTIONS (for example "100,50,75") also records the world over the same images, once at
+    // each ReflectionResolution. The output holds the last one.
+    std::vector<std::string> resolutions;
+    if(const char* list=std::getenv("NORTHLIGHT_TEST_REFLECTION_RESOLUTIONS")){
+        std::istringstream values(list);
+        for(std::string value;std::getline(values,value,',');)resolutions.push_back(value);
+    }
+    const unsigned sunFrames=sunStepMode?4u:std::max(1u,unsigned(resolutions.size()));
     const struct {const char* suffix;const char* direction;const char* clock;} sunSequence[4]={
         {"","-0.3,0,0.954","1000"},{".sunstep","-0.302,0,0.954","1100"},{".sunfade","-0.302,0,0.954","1600"},{".sunend","-0.302,0,0.954","2600"}};
     for(unsigned sunFrame=0;sunFrame<sunFrames;++sunFrame){
@@ -811,8 +819,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         _putenv_s("NORTHLIGHT_TEST_SUN_DIRECTION",std::strcmp(sunStepMode,"step")==0?at.direction:sunSequence[0].direction);
         _putenv_s("NORTHLIGHT_TEST_SUN_CLOCK_MS",at.clock);
         frameOutput+=at.suffix;
-        if(sunFrame)VKCHECK(vkResetCommandPool(device,pool,0));
-    }
+    }else if(!resolutions.empty())_putenv_s("NORTHLIGHT_TEST_REFLECTION_RESOLUTION",resolutions[sunFrame].c_str());
+    if(sunFrame)VKCHECK(vkResetCommandPool(device,pool,0));
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
@@ -1597,10 +1605,19 @@ int main(int argc,char** argv){
         const auto repeated=std::string(argv[1])+".repeat";
         if(render(device,family,repeated.c_str(),shaders,colorOnly))return 1;
     }
+    uint64_t clockOffsetMs=0;
+    const auto advanceClock=[&](uint64_t stepMs){
+        clockOffsetMs+=stepMs;
+        char buf[32];
+        std::snprintf(buf,sizeof buf,"%llu",(unsigned long long)clockOffsetMs);
+        _putenv_s("NORTHLIGHT_TEST_CLOCK_OFFSET_MS",buf);
+    };
     if(const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES")){
         // Time-based trackers (equipment lights fade in over several frames) need a running session.
+        const unsigned sleepMs=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS")?unsigned(std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS"))):0u;
         for(int frame=0;frame<std::atoi(frames);++frame){
-            Sleep(50);
+            advanceClock(50);
+            if(sleepMs)Sleep(sleepMs);
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
         }
     }
@@ -1621,7 +1638,7 @@ int main(int argc,char** argv){
     }
     if(std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")){
         for(unsigned frame=0;frame<30;++frame){
-            Sleep(50);
+            advanceClock(50);
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
         }
     }

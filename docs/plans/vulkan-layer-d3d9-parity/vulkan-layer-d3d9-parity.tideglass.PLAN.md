@@ -283,7 +283,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Refresh reflected scenery when world settings change`
 
-- [ ] **5.2 Restore actor reflections on normal waves at every resolution** — step 9, actors
+- [x] **5.2 Restore actor reflections on normal waves at every resolution** — step 9, actors
   - *Done when* Reproduce missing actor reflections first. Remove the flat-surface gate (`actorMirrorHit`), recreate `"Tideglass reflected actor depth"` with deferred free on live `ReflectionResolution` changes, and verify visible reflected actors at 50/75/100% (including live switches) with `ReflectionSurfaceFlat` omitted, correct occlusion, and rejection of unverified water planes.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Fix actor reflections on moving water`
