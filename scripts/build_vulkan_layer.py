@@ -1177,6 +1177,25 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 }
 ''', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, magma_halo, 'tideglass_magma_halo')
+    fel_halo = water / 'tideglass_magma_halo_fel.hlsl'
+    fel_halo.write_text('''#define main tideglassMagmaHalo
+#include "lava_halo_ps.hlsl"
+#undef main
+struct FelHalo
+{
+    float4 geometry : SV_Target0;
+    float4 colours : SV_Target1;
+};
+FelHalo main(float4 raster : SV_Position)
+{
+    const HaloOutput halo = tideglassMagmaHalo(raster.xy - 0.5);
+    FelHalo result;
+    result.geometry = halo.geometry;
+    result.colours = halo.colours;
+    return result;
+}
+''', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, fel_halo, 'tideglass_magma_halo_fel')
 
     for material in magma_bakes:
         compile_tideglass_fragment(tool, generated, water / f'lava_bake_{material}_ps.hlsl', f'tideglass_magma_{material}')
@@ -1188,7 +1207,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 {
     const float2 typed = tex2Dlod(sDepth, float4(raster.xy * cTexelGrid.xy, 0, 0)).rg;
     if (typed.y != 3.0) discard;
-    return Shade(raster.xy - 0.5, typed.x, 0.0).color;
+    return Shade(raster.xy - 0.5, abs(typed.x), typed.x < 0.0 ? 1.0 : 0.0).color;
 }
 ''', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, magma_shade, 'tideglass_magma_shade')

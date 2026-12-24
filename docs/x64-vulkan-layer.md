@@ -351,7 +351,7 @@ Working:
   `AntiAliasing = 1` smooths the edges of the painted water with the shared FXAA shader. Slime, magma,
   dry ground and anything drawn over the water stay as they were.
   When `northlight-liquids-d3d11.bin` is present, pixels it identifies as slime
-  or magma, or where liquids conflict, keep their native look. `ReflectionProducer`
+  or magma, or where liquids conflict, are not painted as water. `ReflectionProducer`
   in `water.ini` picks what the water reflects.
   `3` (World) reflects visible scenery and static scenery from the installed
   world cache, prepared in the background. Dense places may reach less far than
@@ -376,17 +376,24 @@ Working:
   `northlight-liquids-d3d11.bin` and the current static world cache are required.
   The actor pass contributes only where its reflected depth is nearer than
   the screen-space and static hits.
+- **Tideglass slime.** With `Slime` on in `water.ini`, the layer paints the slime that
+  `northlight-liquids-d3d11.bin` identifies, seen from above; without that file slime keeps
+  its native look. The color follows the player's area: its own `[RegionalSlime]` value, else
+  its zone's, else `Default`, else `RegionalSlimeStrength` in Undercity (1497). A new area
+  blends in over 2 seconds. Slime has its own ripples and reflections, without the
+  off-screen actor mirror. Shore folds need the ground height map. Gated (Tideglass).
 - **Tideglass magma.** With `Lava` on in `water.ini`, the layer shades the
-  verified ordinary-magma receiver with the Native patterns and screen-space
-  shorelines. Magma and slime share the same stock shaders, so this needs
+  verified magma receiver with the Native patterns and screen-space
+  shorelines. Fel magma turns green, told apart by its stock texture; unknown art keeps
+  the ordinary colors. Magma and slime share the same stock shaders, so this needs
   `northlight-liquids-d3d11.bin`. Without it, or where it has no matching liquid,
   magma keeps its native look. Patterns bake once and are reused across frames on devices with
   one graphics queue family. Multiple graphics queues share the patterns when
   timeline semaphores are enabled. The magma shader preserves water, transparent
   coverage and destination alpha. The layer also uses the Native screen-space glow on nearby opaque surfaces with a mipmapped
-  quarter-resolution halo. The `tideglassmagmabracket = 1` startup option in `northlight.debug.ini` tests
+  quarter-resolution halo, but only if the shading succeeded. The `tideglassmagmabracket = 1` startup option in `northlight.debug.ini` tests
   ownership using depth captured immediately before and after the stock magma
-  draws. It is limited to a contiguous verified magma block in a compatible
+  draws, and does nothing with `Lava` off. It is limited to a contiguous verified magma block in a compatible
   mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
   pending. The magma passes are gated (Tideglass).
 - **Tideglass ship wakes.** With the surface enabled, the layer uses verified ship motion and the shared analytic wake shader. The stock

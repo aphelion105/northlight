@@ -98,12 +98,13 @@ struct ReplayOp {
     VkPipeline livePipeline=VK_NULL_HANDLE; // driver-facing game bind, used for restore
     bool dynamicPipeline=false;
     bool usesDrawPipeline=false;
+    bool felMagma=false;       // a liquid draw that samples a fel magma texture (ReplayMask::FelMagma)
     bool skyFlashDraw=false;   // true when additive SkyLightning draw (ReplayMask::SkyFlash)
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
+    unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
     uint32_t skySuppressedMask=0;
@@ -222,6 +223,8 @@ struct HostFrame {
     bool usesMagmaPatterns=false;
     HostTarget magmaGlowHalo;
     VkImageView magmaGlowMips=VK_NULL_HANDLE;
+    HostTarget magmaGlowColours;   // the halo's ordinary and fel shares, only while both are drawn
+    VkImageView magmaGlowColourMips=VK_NULL_HANDLE;
     uint32_t magmaGlowLevels=1;
 };
 
@@ -480,6 +483,11 @@ struct SkyFlashSlot : SkyReadback {
     VkDeviceMemory stagingMemory=VK_NULL_HANDLE;
     void* mapped=nullptr;
     float projection[3]{};
+};
+struct LiquidImage {unsigned code=0;bool bgra=true;uint32_t level=0;bool fel=false;};
+struct LiquidTexturesState {
+    std::unordered_map<VkImage,LiquidImage> images;   // square sampled images with a 16x16 mip; guarded by objectLock
+    std::atomic<unsigned> fel{0};
 };
 struct SkyTexturesState {
     bool assetsLoaded=false;

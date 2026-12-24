@@ -10,7 +10,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  write_world_geometry,
                                  validation_logs, vk_validation)
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_liquids, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
+from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
                                     check_tideglass_surface_controls, write_liquids)  # noqa: E402
 
@@ -134,19 +134,19 @@ print('Tideglass magma receiver: typed depth passed; water, sky, native discard 
 
 mixed_magma_options = dict(magma_options, water_scene='magma-receiver-mixed')
 mixed_magma, _ = run(3, magma_receiver_view=1, tideglass_magma=1, **mixed_magma_options)
-bracketed_magma, bracket_log = run(3, magma_receiver_view=1, tideglass_magma_bracket=1, **mixed_magma_options)
+bracketed_magma, bracket_log = run(3, magma_receiver_view=1, tideglass_magma=1, tideglass_magma_bracket=1, **mixed_magma_options)
 assert 'TIDEGLASS magma native depth bracket captured draws=1' in bracket_log, bracket_log[-2400:]
 assert 'TIDEGLASS magma receiver validates causal depth and projected coverage' in bracket_log
 assert bracketed_magma == mixed_magma == magma, 'native depth bracket changed the visible typed receiver or admitted a foreground occluder'
 print('Tideglass magma bracket: exact projected raster and native depth-before/after recover only the visible receiver')
 
-native_colour, native_colour_log = run(3, magma_receiver_view=5, tideglass_magma_bracket=1, **mixed_magma_options)
+native_colour, native_colour_log = run(3, magma_receiver_view=5, tideglass_magma=1, tideglass_magma_bracket=1, **mixed_magma_options)
 assert 'TIDEGLASS magma witness active source=native-block-colour classification=full-frame' in native_colour_log
 assert native_colour[161][90][:2] == (255,255) and native_colour[161][90][2] > 16, native_colour[161][90]
 equal_magma_options = dict(magma_options, water_scene='magma-receiver-mixed-equal-colour')
-equal_colour, _ = run(3, magma_receiver_view=5, tideglass_magma_bracket=1, **equal_magma_options)
+equal_colour, _ = run(3, magma_receiver_view=5, tideglass_magma=1, tideglass_magma_bracket=1, **equal_magma_options)
 assert equal_colour[161][90][:2] == (255,0) and equal_colour[161][90][2] > 16, equal_colour[161][90]
-equal_owner, _ = run(3, magma_receiver_view=1, tideglass_magma_bracket=1, **equal_magma_options)
+equal_owner, _ = run(3, magma_receiver_view=1, tideglass_magma=1, tideglass_magma_bracket=1, **equal_magma_options)
 assert equal_owner[161][90][:3] != (255,0,115), equal_owner[161][90]
 print('Tideglass magma witness: visible native color writes can be identified without admitting equal-depth pixels')
 
@@ -331,6 +331,7 @@ print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; 
 
 
 check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
+check_tideglass_magma(run_parallel, fixture_dir, out / 'tideglass-magma-controls')
 check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
 check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples')
 check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-slime')

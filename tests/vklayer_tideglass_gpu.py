@@ -520,6 +520,91 @@ def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root)
           f'{len(glints)} glints, {len(seen)} screen and {len(world)} world reflections')
 
 
+def fixture_texture_identity():
+    """The 64-bit FNV-1a of the fixture's 16x16 BGRA texture, read as RGBA."""
+    pixels = bytes((k * 13 + 7) & 255 for k in range(16 * 16 * 4))
+    value = 14695981039346656037
+    for k in range(len(pixels)):
+        value = (value ^ pixels[k if k & 1 else k ^ 2]) * 1099511628211 & 0xffffffffffffffff
+    return f'{value:x}'
+
+
+def check_tideglass_magma(run_parallel, fixture_dir, root):
+    """Lava alone switches the shading, halo and glow of ordinary and fel magma."""
+    pool, textured, liquids = 'magma-receiver', 'magma-receiver-textured', 'reflection-pools-liquids'
+    upright = ((MAGMA, -50, 50, (-8, 90)),)
+    fel = {'NORTHLIGHT_TEST_FEL_TEXTURE': fixture_texture_identity()}
+
+    def case(lava, *, scene=pool, cells=upright, family='Tideglass', slime=0, env=None, **options):
+        home = root / f'case-{case.count}'
+        case.count += 1
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / name, home / 'layer' / name)
+        write_liquids(home / 'northlight-liquids-d3d11.bin', cells)
+        (home / 'water.ini').write_text(f'[Water]\nEnable = 1\nSurface = 0\nSlime = {slime}\nLava = {lava}\nUnderwater = 0\n'
+                                        'AnimationSeconds = 2.75\nTestRain = 0\nAntiAliasing = 0\n', encoding='ascii')
+        env = {'NORTHLIGHT_VKLAYER_EVIDENCE': family, 'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000'} | (env or {})
+        return 3, dict(directory=home / 'layer', settings_root=home, water_scene=scene, haze_scene='tideglass-surface',
+                       ao_strength=0, haze=0, depth_max=1, test_env=env) | options
+    case.count = 0
+
+    mixed = dict(scene=pool + '-mixed')
+    bracket = dict(mixed, env={'NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_BRACKET': '1'})
+    pools = dict(scene=liquids, cells=ALL_LIQUIDS)
+    cases = dict(
+        off=case(0), on=case(1), closed=case(1, family='Settings'),
+        bracket_stock=case(0, **mixed), bracket_off=case(0, **bracket),
+        bracket_plain=case(1, **mixed), bracket_on=case(1, **bracket),
+        unbaked=case(1, env={'NORTHLIGHT_TEST_NO_MAGMA_PATTERNS': '1'}),
+        neither=case(0, **pools), lava=case(1, **pools), slime=case(0, slime=1, **pools), both=case(1, slime=1, **pools),
+        ordinary_off=case(0, scene=textured), ordinary=case(1, scene=textured), fel=case(1, scene=textured, env=fel),
+        fel_whole=case(1, scene=textured + '-whole', env=fel), fel_off=case(0, scene=textured, env=fel))
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+    log = {name: result[1] for name, result in results.items()}
+    passes = 'magma receiver active', 'magma halo prepared', 'magma shade active', 'magma glow active'
+
+    def changed(a, b):
+        return {(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]}
+
+    for name in ('on', 'bracket_plain', 'bracket_on', 'lava', 'both', 'ordinary', 'fel', 'fel_whole'):
+        assert all('TIDEGLASS ' + p in log[name] for p in passes), (name, log[name][-2400:])
+    for name, base in (('closed', 'off'), ('bracket_off', 'bracket_stock'), ('unbaked', 'off'), ('fel_off', 'ordinary_off')):
+        assert image[name] == image[base], (name, len(changed(name, base)))
+    for name in ('off', 'closed', 'bracket_off', 'neither', 'slime', 'ordinary_off', 'fel_off'):
+        assert not any('TIDEGLASS ' + p in log[name] for p in passes) and 'native depth bracket captured' not in log[name], (name, log[name][-2400:])
+    assert 'native depth bracket captured' in log['bracket_on'] and image['bracket_on'] == image['bracket_plain']
+    assert 'magma glow active' not in log['unbaked'], log['unbaked'][-2400:]
+
+    magma, slime = changed('neither', 'lava'), changed('neither', 'slime')
+    assert len(magma) > 500 and len(slime) > 1000 and not magma & slime, (len(magma), len(slime), len(magma & slime))
+    assert changed('slime', 'both') == magma and changed('lava', 'both') == slime
+    print(f'Tideglass magma: Lava alone switches {len(magma)} pixels; the bracket, slime and a failed bake leave no partial result')
+
+    # The magma spans x 9 to 194; the part from x 96 binds the texture.
+    def pool_pixels(x0, x1):
+        return [(x, y) for y in range(H // 4 + 5, H) for x in range(x0, x1) if (x, y) in shaded]
+    shaded = {(x, y) for x, y in changed('ordinary_off', 'ordinary') if image['ordinary_off'][y][x][:3] == image['ordinary_off'][161][90][:3]}
+    left, right = pool_pixels(12, 94), pool_pixels(98, 192)
+    assert len(left) > 1500 and len(right) > 1500, (len(left), len(right))
+    assert all(image['fel'][y][x] == image['ordinary'][y][x] for x, y in left), 'fel magma recoloured ordinary magma'
+    for x, y in right:
+        (b0, g0, r0, a0), (b1, g1, r1, a1) = image['ordinary'][y][x], image['fel'][y][x]
+        assert r0 > g0 and g1 > r1 and a0 == a1, (x, y, image['ordinary'][y][x], image['fel'][y][x])
+
+    def green_share(name):
+        """How much of the red and green light that the glow adds to scenery is green."""
+        red, green = (sum(image[name][y][x][c] - image['ordinary_off'][y][x][c] for x, y in glow) for c in (2, 1))
+        return green / (red + green)
+    glow = changed('ordinary_off', 'fel') - shaded
+    # Both halves are within reach of all this scenery, so the mixed pool's glow is a blend.
+    shares = [green_share(name) for name in ('ordinary', 'fel', 'fel_whole')]
+    assert shares[0] < .4 and shares[2] > .55 and shares[0] + .05 < shares[1] < shares[2] - .05, shares
+    print(f'Tideglass fel magma: {len(right)} pixels and their glow turn green beside {len(left)} ordinary ones, '
+          f'green light {[round(s, 2) for s in shares]}')
+
+
 def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, root):
     """The pools can reflect the visible wall, a wider cached wall behind it, or the two boxes of the fixed scene."""
     layer = root / 'layer'

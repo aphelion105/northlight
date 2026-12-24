@@ -297,12 +297,12 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Group 5
 
-- [ ] **6.1 Implement regional slime rendering** — step 10, slime
+- [x] **6.1 Implement regional slime rendering** — step 10, slime
   - *Done when* Apply the shared regional resolver for explicit, parent, default, zone 1497, and missing areas. Verify smooth transitions, separate slime history and reflections, optional highlights, independent `Slime` toggle, and protected adjacent pools and foreground.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Apply regional slime styles in the Vulkan layer`
 
-- [ ] **6.2 Isolate magma shading and glow under Lava** — step 10, magma
+- [x] **6.2 Isolate magma shading and glow under Lava** — step 10, magma
   - *Done when* Verify `Lava` alone controls ordinary and fel magma shading, glow, and halo with no diagnostic bracketing dependency, independent toggles, and clean stock fallback.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Isolate magma shading and glow under Lava`

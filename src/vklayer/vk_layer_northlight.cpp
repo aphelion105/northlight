@@ -113,6 +113,7 @@
 #include "../sky/weather_lens.h"
 #include "../sky/weather_state.h"
 #include "weather_textures.h"
+#include "../core/liquid_texture_identity.h"
 #include "../generated/d3d11_menu_weather_catalog.h"
 #include "../sky/menu_weather.h"
 #include "../world/menu_backdrop.h"
@@ -322,7 +323,7 @@ int spellFogCurveMode();
 bool spellFogEarlyWanted();
 uint64_t spellFogOpenFrame(bool beginning,bool secondary=false);
 bool stockAppearanceEnabled();
-std::atomic<bool> waterSurfaceWanted{false},waterJournalWanted{false},magmaBracketWanted{false};
+std::atomic<bool> waterSurfaceWanted{false},waterJournalWanted{false},magmaBracketWanted{false},magmaProjectionWanted{false};
 std::atomic<bool> equipmentFogTraceWanted{false};
 
 #define NL_DEVICE_FUNCS(X) \
@@ -433,6 +434,7 @@ struct Device {
     nlvk::SkyDeviceState skyState;
     LayerZone skyZone;
     SkyTexturesState skyTextures;
+    LiquidTexturesState liquidTextures;
     AoShot aoShot;
     AoShot aoStages[ShotStageCount];   // the same target between the layer's passes (ShotStages); shot.request writes them all
     LiveProjection liveProjection;
@@ -859,6 +861,11 @@ void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,cons
 void weatherPipeline(Device* dev,VkPipeline pipeline,const VkGraphicsPipelineCreateInfo& info);
 void weatherPipelineGone(Device* dev,VkPipeline pipeline);
 bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance);
+// Fel magma textures (tideglass_magma_receiver.inl).
+void liquidImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info);
+void liquidImageGone(Device* dev,VkImage image);
+void liquidUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions);
+bool felMagmaDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance);
 // Sky-band texture hooks and skyLayers capture (sky_textures.inl, included after celestial_veil.inl).
 void skyImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info);
 void skyImageGone(Device* dev,VkImage image);
@@ -1083,6 +1090,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         dev->host.magmaGraphicsQueues=graphicsQueues;
         dev->host.magmaPatternsSupported=graphicsFamilies==1&&(graphicsQueues==1||timeline)&&mipSupport&&
             (format.optimalTilingFeatures&sampledColor)==sampledColor;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(getenv("NORTHLIGHT_TEST_NO_MAGMA_PATTERNS"))dev->host.magmaPatternsSupported=false;
+#endif
         constexpr VkFormatFeatureFlags auroraAngularFlags=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
         dev->aurora.geometryShader=geometryShader&&p.limits.maxBoundDescriptorSets>=5&&p.limits.maxFramebufferLayers>=6&&
             (format.optimalTilingFeatures&auroraAngularFlags)==auroraAngularFlags;
@@ -1184,6 +1194,7 @@ extern bool replayEnabled;
 bool shadowsFamilyOn();
 bool screenWeatherFamilyOn();
 bool skyFamilyOn();
+bool tideglassFamilyOn();
 void terrainShadowModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule original,uint64_t hash);
 void registerShaderModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule shader,
                           const ModuleClass* saved=nullptr){
@@ -1598,6 +1609,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     if(r==VK_SUCCESS)blobImageCreated(*out,*info);
     if(r==VK_SUCCESS)weatherImageCreated(dev,*out,*info);
     if(r==VK_SUCCESS)skyImageCreated(dev,*out,*info);
+    if(r==VK_SUCCESS)liquidImageCreated(dev,*out,*info);
     if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
@@ -2242,7 +2254,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
     l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
     l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-    l->actorDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=l->sceneDraws=l->surfaceDraws=0;
+    l->actorDraws=l->nameDraws=l->skyLayerDraws=l->skyFlashDraws=l->felDraws=l->sceneDraws=l->surfaceDraws=0;
     l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;
     l->skySuppressedMask=0;
     l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;
@@ -2433,7 +2445,7 @@ template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_
         ++l->actorDraws;
     }
 }
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct){
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct,bool felMagma){
     // Whether an inline pass on the world framebuffer drew scene (its world tail) or only overlays (nlvk::FrameWorldPasses).
     if(nlvk::sceneDrawClass(c))if(ReplayList* l=replayListOf(cb)){
         if(l->active)++l->sceneDraws;
@@ -2459,6 +2471,7 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
         l->ops.push_back({mask?ReplayOp::Draw:ReplayOp::SceneDraw,VK_NULL_HANDLE,std::forward<F>(f)});
         l->ops.back().pipeline=boundCb==cb?boundEffectPipeline:VK_NULL_HANDLE;
         l->ops.back().usesDrawPipeline=true;
+        if(felMagma){l->ops.back().felMagma=true;++l->felDraws;}
         if(mask&&c==nlvk::DrawClass::FixedFunction&&boundCb==cb&&boundEffectPipeline){
             Device* dev=deviceOf(cb);
             bool name=false;
@@ -2738,7 +2751,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         else if(!gpuSkinned&&dev->createNorthlightPipeline(v,&variant)!=VK_SUCCESS){
             variant=VK_NULL_HANDLE;why="variant creation failed";
         }
-        if(!why&&surface&&material==nlvk::LiquidSurface::Magma&&magmaBracketWanted.load(std::memory_order_relaxed)){
+        if(!why&&surface&&material==nlvk::LiquidSurface::Magma&&magmaProjectionWanted.load(std::memory_order_relaxed)){
             depth.depthCompareOp=VK_COMPARE_OP_ALWAYS;
             if(dev->createNorthlightPipeline(v,&projected)!=VK_SUCCESS)projected=VK_NULL_HANDLE;
         }
@@ -2899,8 +2912,8 @@ bool skinnedActor(Device* dev,const ReplayOp& op){
     return false;
 }
 
-struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,actor=0,indirectActor=0,name=0,skyLayers=0,skyFlash=0;};
-enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected,Name,SkyLayers,SkyFlash};
+struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,fel=0,actor=0,indirectActor=0,name=0,skyLayers=0,skyFlash=0;};
+enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected,FelMagma,Name,SkyLayers,SkyFlash};
 // Records the mask draws of these secondaries (in execution order) into cb, inside the mask pass.
 // Name replays only the world-name program's draws whose recorded viewport covers the w x h world (as the stock
 // world does, with an offset below half a pixel).
@@ -2910,15 +2923,15 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
     const bool name=mask==ReplayMask::Name;
     const bool skyLayers=mask==ReplayMask::SkyLayers;
     const bool skyFlash=mask==ReplayMask::SkyFlash;
-    const bool actor=mask==ReplayMask::Actor,projected=mask==ReplayMask::MagmaProjected;
-    const bool surface=mask==ReplayMask::Surface||mask==ReplayMask::Magma||projected;
-    const auto material=mask==ReplayMask::Magma||projected?nlvk::LiquidSurface::Magma:nlvk::LiquidSurface::Water;
+    const bool actor=mask==ReplayMask::Actor,projected=mask==ReplayMask::MagmaProjected,fel=mask==ReplayMask::FelMagma;
+    const bool surface=mask==ReplayMask::Surface||mask==ReplayMask::Magma||projected||fel;
+    const auto material=mask==ReplayMask::Magma||projected||fel?nlvk::LiquidSurface::Magma:nlvk::LiquidSurface::Water;
     for(VkCommandBuffer sc:secondaries){
         ReplayList* l=nullptr;
         {std::lock_guard<std::mutex> g(replayLock);auto i=dev->replayLists.find(sc);if(i!=dev->replayLists.end())l=i->second.get();}
-        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws)||(skyFlash&&!l->skyFlashDraws))continue;
+        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw)||(fel&&!l->felDraws)||(name&&!l->nameDraws)||(skyLayers&&!l->skyLayerDraws)||(skyFlash&&!l->skyFlashDraws))continue;
         if(l->broken){++s.broken;continue;}
-        ++s.secondaries;
+        ++s.secondaries;s.fel+=l->felDraws;
         VkPipeline current=VK_NULL_HANDLE,bound=VK_NULL_HANDLE;
         MaskVariant variant;bool looked=false,liquid=false;
         for(const auto& op:l->ops){
@@ -2991,7 +3004,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
                 }
                 looked=true;
             }
-            if(surface&&!liquid)continue;
+            if(surface&&(!liquid||(fel&&!op.felMagma)))continue;
             if(variant.kind==MaskKind::Inert)continue;
             if(actor&&!variant.gpuSkinned&&(!op.instances||!skinnedActor(dev,op)))continue;
             if(!variant.pipeline||(variant.kind==MaskKind::Actor)!=actor){++s.missing;continue;}
@@ -3068,7 +3081,9 @@ void refreshCaptureDemand(const nlvk::AoSettings& s){
     const auto demand=nlvk::captureDemand(s,spellFogEarlyWanted());
     waterSurfaceWanted.store(demand.waterScene,std::memory_order_relaxed);
     waterJournalWanted.store(demand.waterJournal||waterSnapshotForced,std::memory_order_relaxed);
-    magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
+    // pipelines are only built once and Lava can come on later, so the projected variants follow the bracket alone
+    magmaProjectionWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
+    magmaBracketWanted.store(s.tideglassMagmaBracket&&s.wantsMagmaReceiver(),std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
     actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime)&&s.tideglassRipples),std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
@@ -3161,6 +3176,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device,VkImage image,const VkAl
         if(const unsigned n=hostForget(dev,VK_NULL_HANDLE,image))logf("EFFECTHOST freed %u frame(s) with image %llx",n,hid(image));
         weatherImageGone(dev,image);
         skyImageGone(dev,image);
+        liquidImageGone(dev,image);
         std::lock_guard<std::mutex> g(objectLock);dev->aurora.images.erase(image);dev->aurora.shapes.erase(image);dev->targetUsage.erase(image);
     }
     dev->DestroyImage(device,image,alloc);
@@ -3937,7 +3953,7 @@ NorthlightWeather::State outdoorWeather(Device* dev,const nlvk::FrameState& stat
 
 const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
                                     ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false){
-    const char* name=kind==ReplayMask::Name?"name mask":kind==ReplayMask::Actor?"actor mask":(kind==ReplayMask::Magma||kind==ReplayMask::MagmaProjected)?"visible magma mask":"visible water mask";
+    const char* name=kind==ReplayMask::Name?"name mask":kind==ReplayMask::Actor?"actor mask":kind==ReplayMask::FelMagma?"visible fel magma mask":(kind==ReplayMask::Magma||kind==ReplayMask::MagmaProjected)?"visible magma mask":"visible water mask";
     const auto& world=frame.world;
     const auto rp=maskPass(dev,world.depthFormat,true);
     if(!rp)return nullptr;
@@ -4244,9 +4260,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                     rejectSurface(12,"slime inputs or render targets unavailable");
                 // The Tideglass surface depth covers water only. Fog also needs the slime, magma and rejected liquids.
                 if(resolved||magma)receivers.surface=nullptr;
-                if(magma&&resolved&&s.wantsMagmaReceiver())
+                if(magma&&resolved&&s.wantsMagmaReceiver()){
+                    unsigned felDraws=0;
+                    const auto* fel=r.fel?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::FelMagma,false,felDraws):nullptr;
                     drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*liquids.magma,*liquids.other,*effect,magmaDraws,
-                                               pass.magmaBracket,pass.magmaColourBracket);
+                                               pass.magmaBracket,pass.magmaColourBracket,fel,felDraws);
+                }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
                 if(resolved)inspectTideglassLiquids(dev,cb,*f,liquids);
 #endif
@@ -4565,7 +4584,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->felDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }
@@ -5293,7 +5312,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
         receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});},"draw",v);});
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
-            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
+            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true,cls==nlvk::DrawClass::Liquid&&felMagmaDraw(dev,cb,fi));
             replayActorDraw(cb,fi,inst,v/3,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
         }
@@ -5322,7 +5341,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});},"indexed",n);});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
-            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
+            if(skyAct==SkyDrawAction::None)replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true,cls==nlvk::DrawClass::Liquid&&felMagmaDraw(dev,cb,finst));
             replayActorDraw(cb,finst,inst,n/3,ReplayIndirect{},draw);
             skyRecordLayerDraw(cb,boundEffectPipeline,skyAct,draw);
         }
@@ -5451,6 +5470,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,Vk
     blobUpload(dev,s,d,n,r);
     weatherUpload(dev,s,d,n,r);
     skyUpload(dev,s,d,n,r);
+    liquidUpload(dev,s,d,n,r);
     dev->CmdCopyBufferToImage(cb,s,d,l,n,r);
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
