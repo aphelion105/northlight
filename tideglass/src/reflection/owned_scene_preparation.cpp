@@ -330,9 +330,6 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
         return true;
     }
     if (request.fixture.fail) return false;
-    // Eight shared corners and outward triangle winding for each box.
-    constexpr uint16_t triangles[] = {0,2,1,1,2,3,4,5,6,5,7,6,0,1,4,1,5,4,
-                                      2,6,3,3,6,7,0,4,2,2,4,6,1,3,5,3,7,5};
     scene.vertices.reserve(request.fixture.count * 8);
     scene.indices.reserve(request.fixture.count * 36);
     scene.draws.reserve(request.fixture.count);
@@ -347,11 +344,11 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
         scene.draws.push_back({static_cast<unsigned>(scene.indices.size()), 36, box.plane});
         for (unsigned corner = 0; corner < 8; ++corner) {
             OwnedSceneVertex vertex = {{}, box.colour};
-            for (unsigned axis = 0; axis < 3; ++axis)
-                vertex.position[axis] = box.centre[axis] + ((corner >> axis) & 1 ? 1.f : -1.f) * box.halfExtent[axis];
+            const auto position = box.Corner(corner);
+            for (unsigned axis = 0; axis < 3; ++axis) vertex.position[axis] = position[axis];
             scene.vertices.push_back(vertex);
         }
-        for (uint16_t index : triangles) scene.indices.push_back(base + index);
+        for (uint16_t index : OwnedFixtureTriangles) scene.indices.push_back(base + index);
     }
     return true;
 }

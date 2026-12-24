@@ -2,6 +2,7 @@
 #include "frame/frame_lifetime.h"
 #include "render/renderer.h"
 #include "reflection/owned_reflection.h"
+#include "reflection/reflection_selection.h"
 #include "frame/frame_diagnostics.h"
 #include "render/liquid_draw_transform.h"
 #include <utility>
@@ -19,10 +20,6 @@ struct ReflectionView
     const float* planes = nullptr;
     bool heights = false, underwater = false;
 };
-
-// HostView: nothing is produced here, and a host may supply a view through the Reflection call. The numbers are what
-// the frame profile records.
-enum class ReflectionProducer { HostView = 0, Owned = 1, Sky = 2 };
 
 // Common effect/lifecycle owner. The standalone proxy and cooperative hosts own
 // depth acquisition, native draw interception and the device submission schedule.
@@ -233,7 +230,8 @@ private:
     friend struct RenderSessionTestAccess;
     bool Owner() const { return GetCurrentThreadId() == m_thread; }
     const Config& Effective(const Config& settings) const { return m_useFrameConfig ? m_frameConfig : settings; }
-    void SelectSky();
+    void Choose(const ReflectionChoice& choice);
+    void SelectSky() { Choose({}); }
     void ReportReflection(const char* reason);
     template<class Method, class... Args> bool Apply(IDirect3DDevice9* device, Method method, Args&&... args)
     {

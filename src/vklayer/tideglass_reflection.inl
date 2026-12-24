@@ -12,12 +12,36 @@ int tideglassReflectionView(const Config& config){
     return view>=0?view:config.reflectionDebug;
 }
 
+// Geometry for an owned reflection, held by the frame until its recording retires. Empty when there is none to show.
+std::shared_ptr<const DeviceArena> tideglassReflectedScene(Device* dev,HostFrame& frame,const nlvk::FrameState& state,const Config& config){
+    const bool fixed=config.reflectionProducer==1;
+    const auto scene=fixed?fixtureMirrorScene(dev,state):staticMirrorScene(dev,state);
+    if(scene){
+        try {
+            std::lock_guard<std::mutex> g(hostLock);
+            auto& pins=frame.staticMirrorPins;
+            if(std::find(pins.begin(),pins.end(),scene)==pins.end())pins.push_back(scene);
+            return scene;
+        }catch(const std::bad_alloc&){}
+    }
+    static std::atomic<bool> logged[2]{};
+    if(!logged[fixed].exchange(true))
+        logf("TIDEGLASS reflections show the sky: %s map=%s",fixed?"the fixed scene is not available here":"world scenery is not loaded",state.map);
+    return {};
+}
+
 // Consumes the same surface inputs as the Tideglass composite. The screen-space ray pass runs
 // once; the two resolves publish the shared premultiplied and typed-hit textures at s12/s13.
 bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostPass& surfaceInputs,
-                              const OpenPass& world,const nlvk::FrameState& state,const Config& config,bool useStatic,bool movingActor,
+                              const OpenPass& world,const nlvk::FrameState& state,const Config& config,water::ReflectionChoice choice,bool useScenery,bool movingActor,
                               const TideglassReceiverOwnership* ownership,
                               float (&rows)[96][4],HostTexture& color,HostTexture& hit){
+    std::shared_ptr<const DeviceArena> scene;
+    if(choice.producer==water::ReflectionProducer::Owned){
+        if(useScenery)scene=tideglassReflectedScene(dev,frame,state,config);
+        choice=water::ResolveReflection(choice,scene!=nullptr);
+    }
+    if(!choice.screen)return false;
     const unsigned percent=config.reflectionResolution;
     const uint32_t width=std::max(1u,(frame.world.key.w*percent+99)/100);
     const uint32_t height=std::max(1u,(frame.world.key.h*percent+99)/100);
@@ -54,19 +78,13 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
     hitResolve.code=tideglass_reflection_hit_frag_spv;hitResolve.bytes=sizeof tideglass_reflection_hit_frag_spv;
     hitResolve.target=hits;hitResolve.textures[0]={rays->view};
 
-    bool staticDraw=false;
     bool actorDraw=false;
-    if(const auto scene=useStatic?staticMirrorScene(dev,state):nullptr){
-        try {
-            std::lock_guard<std::mutex> g(hostLock);
-            auto& pins=frame.staticMirrorPins;
-            if(std::find(pins.begin(),pins.end(),scene)==pins.end())pins.push_back(scene);
-            trace.extraLayout=dev->host.staticMirror.pipelineLayout;
-            trace.extraSet=scene->set;
-            trace.name="Tideglass static mirror";
-            trace.code=tideglass_static_reflection_spv;trace.bytes=sizeof tideglass_static_reflection_spv;
-        }catch(const std::bad_alloc&){}
-        if(trace.extraSet&&ownership&&movingActor&&config.reflectionSurfaceFlat&&percent==100&&
+    if(scene){
+        trace.extraLayout=dev->host.staticMirror.pipelineLayout;
+        trace.extraSet=scene->set;
+        trace.name="Tideglass static mirror";
+        trace.code=tideglass_static_reflection_spv;trace.bytes=sizeof tideglass_static_reflection_spv;
+        if(ownership&&movingActor&&config.reflectionSurfaceFlat&&percent==100&&
            rows[0][2]==width&&rows[0][3]==height){
             // Replay with the captured liquid viewport origin and use the actor pass's own D32 depth range.
             const VkViewport viewport{rows[0][0],rows[0][1],float(width),float(height),0,1};
@@ -89,23 +107,19 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                 }
             }
         }
-        staticDraw=actorDraw||(trace.extraSet&&hostDraw(dev,cb,frame,trace,nlvk::Family::Tideglass));
     }
-    if(!staticDraw){
-        trace.extraLayout=VK_NULL_HANDLE;trace.extraSet=VK_NULL_HANDLE;
-        trace.name="Tideglass screen reflection";
-        trace.code=tideglass_reflection_spv;trace.bytes=sizeof tideglass_reflection_spv;
-        if(!hostDraw(dev,cb,frame,trace,nlvk::Family::Tideglass))return false;
-    }
+    if(!actorDraw&&!hostDraw(dev,cb,frame,trace,nlvk::Family::Tideglass))return false;
     if(!hostDraw(dev,cb,frame,colorResolve,nlvk::Family::Tideglass)||!hostDraw(dev,cb,frame,hitResolve,nlvk::Family::Tideglass))return false;
     color={colors->view};hit={hits->view};rows[46][2]=1;rows[10][3]=1;
     rows[46][3]=float(tideglassReflectionView(config));
-    static std::atomic<bool> logged{false};
-    if(!logged.exchange(true))logf("TIDEGLASS reflections active mode=screen-space");
+    const unsigned source=!scene?0:config.reflectionProducer==1?1:2;
+    static std::atomic<bool> logged[3]{};
+    constexpr const char* sources[]{"host","fixture","world"};
+    if(!logged[source].exchange(true))logf("TIDEGLASS reflections active mode=screen-space source=%s",sources[source]);
     record(cb,"NORTHLIGHT_TIDEGLASS_REFLECTION_PASS");
-    if(staticDraw){
+    if(scene){
         static std::atomic<bool> staticLogged{false};
-        if(!staticLogged.exchange(true))logf("TIDEGLASS static mirror active source=world-cache");
+        if(source==2&&!staticLogged.exchange(true))logf("TIDEGLASS static mirror active source=world-cache");
         record(cb,"NORTHLIGHT_TIDEGLASS_STATIC_MIRROR_PASS");
     }
     if(actorDraw){

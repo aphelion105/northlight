@@ -22,11 +22,11 @@ bool RenderSession::DeferredSurfaceArea(const FrameInputs& frame, const float* b
     return LiquidScreenArea(frame, bounds, area, fadeRamp);
 }
 
-void RenderSession::SelectSky()
+void RenderSession::Choose(const ReflectionChoice& choice)
 {
-    m_choice = ReflectionProducer::Sky;
-    m_frameConfig.screenReflections = false;
-    m_frameConfig.reflectionScenery = false;
+    m_choice = choice.producer;
+    m_frameConfig.screenReflections = choice.screen;
+    m_frameConfig.reflectionScenery = choice.scenery;
 }
 
 ReflectionProducer RenderSession::ConfigureReflection(const FrameInputs& input, const Config& settings)
@@ -39,7 +39,8 @@ ReflectionProducer RenderSession::ConfigureReflection(const FrameInputs& input, 
     if (!Owner() || !m_lifetime.Accepts(Frame())) return ReflectionProducer::Sky;
     if(m_diagnostics.Bypass(settings)){if(m_owned)m_owned->Disable();SelectSky();return m_choice;}
     SetReflection(Frame(), {}); // producer selection comes first; retain no old borrowed source
-    m_useFrameConfig = settings.reflectionProducer != 0;
+    const auto wanted = SelectReflection(settings);
+    m_useFrameConfig = wanted.producer != ReflectionProducer::HostView;
     if (!m_useFrameConfig) {
         if (m_owned) m_owned->Disable();
         m_choice = ReflectionProducer::HostView;
@@ -47,7 +48,7 @@ ReflectionProducer RenderSession::ConfigureReflection(const FrameInputs& input, 
         return m_choice;
     }
     m_reportOwned = true;
-    if (settings.reflectionProducer == 2 || (settings.reflectionProducer == 3 && !settings.reflectionScenery)) {
+    if (wanted.producer == ReflectionProducer::Sky) {
         if (m_owned) m_owned->Disable();
         SelectSky();
         ReportReflection("sky selected");
@@ -60,21 +61,15 @@ ReflectionProducer RenderSession::ConfigureReflection(const FrameInputs& input, 
 #endif
     }
     m_owned->SetDiagnostics(&m_diagnostics);
-    if (m_owned->Begin(m_device, Frame(), input, settings)) {
-        m_choice = ReflectionProducer::Owned;
-        m_frameConfig.reflectionScenery = true;
-        m_frameConfig.reflectionSceneryAlign = true;
-    }
+    bool hostFallback = false;
 #if defined(_WIN32) && !defined(_WIN64)
-    else if(m_residentOnly&&settings.reflectionProducer==3){
-        // Preserve the host colour/depth reflection path if the published
-        // region cannot cover the current receiver. No archive or sky-only override.
-        m_choice=ReflectionProducer::HostView;
-        m_frameConfig.reflectionProducer=0;
-        m_frameConfig.reflectionScenery=false;
-    }
+    // Preserve the host colour/depth reflection path if the published
+    // region cannot cover the current receiver. No archive or sky-only override.
+    hostFallback = m_residentOnly && settings.reflectionProducer == 3;
 #endif
-    else SelectSky();
+    Choose(ResolveReflection(wanted, m_owned->Begin(m_device, Frame(), input, settings), hostFallback));
+    if (m_choice == ReflectionProducer::Owned) m_frameConfig.reflectionSceneryAlign = true;
+    if (m_choice == ReflectionProducer::HostView) m_frameConfig.reflectionProducer = 0;
     ReportReflection(m_owned->Reason());
     return m_choice;
 }

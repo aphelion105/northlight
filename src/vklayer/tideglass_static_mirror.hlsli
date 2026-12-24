@@ -87,7 +87,8 @@ bool traceAuthoredMirror(float3 origin,float3 direction,inout float best,out flo
     const MirrorMaterial m=loadMaterial(offsets.w+11*tri.w);
     float3 normal=a.normal+bary.x*(b.normal-a.normal)+bary.y*(c.normal-a.normal);
     if(dot(normal,normal)<.001)normal=cross(b.position-a.position,c.position-a.position);
-    const float3 light=cAmbientColor.rgb+cDirectColor.rgb*saturate(dot(normalize(normal),cToLight.xyz))+m.room;
+    // A negative cutoff marks an unlit material.
+    const float3 light=m.cutoff<0?1.:cAmbientColor.rgb+cDirectColor.rgb*saturate(dot(normalize(normal),cToLight.xyz))+m.room;
     color=hdrEncode(mirrorDiffuse(limits.x,m,a.uv+bary.x*(b.uv-a.uv)+bary.y*(c.uv-a.uv)).rgb*m.albedo)*light;
     return true;
 }

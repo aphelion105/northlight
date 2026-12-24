@@ -127,9 +127,9 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `RainRivulets` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `Reflection` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ReflectionDistance` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ReflectionProducer` | water.ini [Water] | Tideglass | not built | Pending | The D3D9 water core reads it from `water.ini`; the D3D9 panel does not list it. The layer panel offers 0, 2 and 3. A file may also hold 1, a fixed test scene. |
+| `ReflectionProducer` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. The panel offers 0, 2 and 3; a file may also hold 1, a fixed test scene. 0 reflects the visible scene only, because the layer has no host scenery. |
 | `ReflectionResolution` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ReflectionScenery` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `ReflectionScenery` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. At 0, the World source shows the sky, as on D3D9. |
 | `ReflectionSceneryDetails` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `RegionalSlime` | water.ini [RegionalSlime] | Tideglass | not built | Pending | Counted once; the per-area `[RegionalSlime]` entries share one row. |
 | `RegionalSlimeStrength` | water.ini [Water] | Tideglass | not built | Pending | The D3D9 water core reads it from `water.ini` for zone 1497 when no area value applies; the D3D9 panel does not list it. |
@@ -139,7 +139,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `SandLens` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
-| `ScreenReflections` | water.ini [Water] | Tideglass | not built | Pending | On/off switch the D3D9 water core reads from `water.ini`; the D3D9 panel does not list it. |
+| `ScreenReflections` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. At 0, every source shows the sky. The D3D9 panel does not list it. |
 | `ShadowContactRadius` | northlight-quality.ini [Quality] | Directional shadows | running | Matched | Feeds D3D9's `ShadowTuning` register c115 for the compiled receiver. |
 | `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: static sun occlusion crossfades over one second at a direction step as D3D9 does, but fog shafts snap at the step because D3D9's fade entry is its whole fog (Fog family). |
 | `ShadowPivotCorrection` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Uses the shared `shadow_pivot.h` `correct`. Approximated: `selfAt` is null (the layer has no captured self position). |

@@ -95,6 +95,37 @@ static void independentWork() {
     CHECK(!s.tideglassReflections && !s.tideglassActorMirror && !s.tideglassRipples && !s.tideglassWakes && !s.tideglassGround);
 }
 
+static void reflectionSources() {
+    using water::ReflectionProducer;
+    const Evidence tideglass{1u << unsigned(Family::Tideglass)};
+    for (int producer = 0; producer <= 3; ++producer) for (const bool scenery : {false, true}) for (const bool screen : {false, true}) {
+        Config c;
+        c.reflectionProducer = producer;
+        c.reflectionScenery = scenery;
+        c.screenReflections = screen;
+        const auto choice = water::SelectReflection(c);
+        const bool owned = screen && (producer == 1 || (producer == 3 && scenery));
+        CHECK((choice.producer == ReflectionProducer::Owned) == owned);
+        CHECK((choice.producer == ReflectionProducer::HostView) == (producer == 0));
+        CHECK(choice.screen == (owned || (producer == 0 && screen)));
+        CHECK(choice.scenery == (owned || (producer == 0 && screen && scenery)));
+
+        // Owned geometry that can't be had leaves the sky. Other choices don't depend on it.
+        const auto failed = water::ResolveReflection(choice, false);
+        CHECK(owned ? failed.producer == ReflectionProducer::Sky && !failed.screen && !failed.scenery
+                    : failed.producer == choice.producer && failed.screen == choice.screen && failed.scenery == choice.scenery);
+        const auto ready = water::ResolveReflection(choice, true);
+        CHECK(ready.producer == choice.producer && ready.screen == choice.screen && ready.scenery == choice.scenery);
+        const auto host = water::ResolveReflection(choice, false, true);
+        CHECK(!owned || (host.producer == ReflectionProducer::HostView && host.screen && !host.scenery));
+
+        const auto s = settingsOf(nlvk::sharedWater(c), tideglass);
+        CHECK(s.tideglassSurface && s.tideglassReflections == choice.screen);
+        CHECK(s.tideglassStaticMirror == owned);
+        CHECK(s.tideglassActorMirror == (owned && producer == 3));
+    }
+}
+
 static bool anyDemand(const nlvk::CaptureDemand& d) { return d.waterScene || d.waterJournal || d.actorMirror; }
 
 static void demand() {
@@ -137,6 +168,7 @@ int main(int argc, char** argv) {
     if (argc != 2) return 2;
     snapshots(argv[1]);
     independentWork();
+    reflectionSources();
     demand();
     std::printf(failures ? "vklayer water settings: %d failure(s)\n" : "vklayer water settings: all checks passed\n", failures);
     return failures ? 1 : 0;

@@ -10,8 +10,8 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  write_world_geometry,
                                  validation_logs, vk_validation)
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_liquids, check_tideglass_ripples, check_tideglass_surface_controls,
-                                    write_liquids)  # noqa: E402
+from vklayer_tideglass_gpu import (check_tideglass_liquids, check_tideglass_reflection_sources, check_tideglass_ripples,
+                                    check_tideglass_surface_controls, write_liquids)  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
     return run(3, directory=fixture_dir, water_scene=scene, water_view=view,
@@ -332,6 +332,7 @@ print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; 
 check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
 check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
 check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples')
+check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources')
 
 
 def underwater_frame(medium, enabled):
@@ -376,7 +377,7 @@ print(f'Tideglass reflected actor snapshot: {len(left_pixels)} colour and depth 
 # at 10 yards protects it, while a wall at 38 yards leaves the actor in front.
 (plane_layer.parent / 'water.ini').write_text(
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n'
-    'ReflectionSurfaceFlat = 1\nReflectionResolution = 100\n', encoding='ascii')
+    'ReflectionProducer = 3\nReflectionSurfaceFlat = 1\nReflectionResolution = 100\n', encoding='ascii')
 receiver_archive(-1)
 
 

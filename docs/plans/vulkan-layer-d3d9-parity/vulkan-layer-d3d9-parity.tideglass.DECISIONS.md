@@ -19,3 +19,7 @@
 - Task 4.1: the slime grid is built and tested through a fixture knob, but no player image uses it until task 6.1 draws slime.
 - Task 4.1: the grid waits until world passes are known to use one queue, and stays off when they use several, because submission order is what keeps its two textures consistent.
 - Task 4.1: map change, resize, long gaps, stale contacts and grid shifts are checked in `test_tideglass_x64_inputs.py`, not on the GPU, because the GPU fixture has one map, one size and a fixed camera. Movement, decay, dropped frames, rain and wakes are checked on the GPU.
+- Task 4.2: producer 0 (host view) on the layer reflects the visible scene only, because the layer has no host scenery. `ReflectionScenery=1` adds nothing there.
+- Task 4.2: the fixed test scene's boxes moved to a shared `owned_fixture_scene.h` next to the shared decision header, so both renderers use one copy. On the layer that scene is unlit, reflects no actors, and appears only at its fixed river camera on Azeroth.
+- Task 4.2: while World or fixed scene geometry is unavailable, including while it loads, layer water shows only sky. It no longer falls back to visible scene hits.
+- Task 4.2: on D3D9, `ScreenReflections=0` with producer 1 or 3 now selects sky before trying to acquire geometry, so the logged reason differs. The picture should be the same but was not compared.

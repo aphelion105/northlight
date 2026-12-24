@@ -264,7 +264,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Add persistent Tideglass contact ripples`
 
-- [ ] **4.2 Share reflection source selection and sky-only fallback** — step 8, producer and flags
+- [x] **4.2 Share reflection source selection and sky-only fallback** — step 8, producer and flags
   - *Done when* Extract the pure producer decision into `TG/src/reflection/` consumed by both D3D9 and the layer, and exercise every producer including file-only mode `1` geometry. For explicit sky, producer `3` with scenery off, `ScreenReflections=0`, and failed owned reflection acquisition, assert both screen and scenery flags are off even when the other flag is `1` and verify neither visible geometry nor extra scenery appears in sky reflections.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Share Tideglass reflection source selection`

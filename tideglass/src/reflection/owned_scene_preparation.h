@@ -1,4 +1,5 @@
 #pragma once
+#include "reflection/owned_fixture_scene.h"
 #include "reflection/owned_world_render_data.h"
 
 #include <array>
@@ -29,22 +30,6 @@ struct OwnedSceneIdentity
              regionX==other.regionX && regionY==other.regionY && liveAssets==other.liveAssets && receiver==other.receiver && preparation==other.preparation; }
 };
 
-struct OwnedFixtureBox
-{
-    std::array<float, 3> centre{}, halfExtent{};
-    uint32_t colour = 0xffffffff;
-    std::array<float, 4> plane{0, 0, 1, 0}; // unit world normal and plane distance
-};
-
-struct OwnedFixtureDescription
-{
-    static constexpr unsigned MaxBoxes = 8;
-    std::array<OwnedFixtureBox, MaxBoxes> boxes{};
-    unsigned count = 0;
-    // Diagnostic controls travel with the request; no live settings are read by the worker.
-    unsigned delayMilliseconds = 0;
-    bool fail = false;
-};
 struct OwnedWorldDescription
 {
     std::wstring archiveList;

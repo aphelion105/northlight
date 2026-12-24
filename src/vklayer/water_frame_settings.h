@@ -4,6 +4,7 @@
 #include <string>
 #include "shared_quality.h"
 #include "../../tideglass/src/settings/config.h"
+#include "../../tideglass/src/reflection/reflection_selection.h"
 
 namespace nlvk {
 
@@ -12,7 +13,11 @@ inline SharedWater sharedWater(const Config& c) {
     w.underwater = c.underwater;
     w.lava = c.lava;
     w.reflection = c.reflection;
-    w.screenReflections = c.screenReflections;
+    // The layer's host view is the visible scene. It has no host scenery to add.
+    const auto reflection = water::SelectReflection(c);
+    w.screenReflections = reflection.screen;
+    w.reflectionScenery = reflection.producer == water::ReflectionProducer::Owned;
+    w.reflectedActors = w.reflectionScenery && c.reflectionProducer == 3;
     w.enable = c.enable;
     w.surface = c.surface;
     w.slime = c.slime;

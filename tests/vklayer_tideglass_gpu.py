@@ -390,3 +390,74 @@ def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     assert len(repeated) == len(set(repeated)) + 1, repeated
     assert image['dropped'] == image['swim'], f"a dropped frame changed {len(changed(image['dropped'], image['swim']))} pixels"
     print(f"Tideglass contact ripples: {len(rings)} pixels, decay {strength('soon')} to {strength('late')}, dropped frame repeated")
+
+
+def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, root):
+    """The pools can reflect the visible wall, a wider cached wall behind it, or the two boxes of the fixed scene."""
+    layer = root / 'layer'
+    layer.mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, layer / name)
+    wall = 38
+    write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)],
+                         [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=root / 'world-cache')
+    empty = root / 'empty'
+    (empty / 'layer').mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, empty / 'layer' / name)
+
+    # One yard above the river, with the first box 20 yards ahead over the left pool and clear of the visible wall.
+    river = {'NORTHLIGHT_TEST_CAMERA_MAP': 'Azeroth', 'NORTHLIGHT_TEST_CAMERA_POSITION': '-9439.75,-147.717,58.631'}
+
+    def case(producer, scenery, screen, *, passes=1, directory=layer, env=None, **settings):
+        """passes=1 asks for every reflection pass, so only the settings can hold one back."""
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, WaveStrength=0, ReflectionSurfaceFlat=1,
+                        ReflectionProducer=producer, ReflectionScenery=scenery, ScreenReflections=screen) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        # An actor_occlusion value only asks for the extra frames that load the world cache.
+        return 3, dict(directory=directory, settings_root=home, water_scene='reflection-pools', haze_scene='tideglass-surface',
+                       tideglass_surface=1, tideglass_reflections=passes, static_mirror=passes, tideglass_actor_mirror=passes,
+                       actor_occlusion=False, ao_strength=0, haze=0, depth_max=1, test_env=env or {})
+    case.count = 0
+
+    cases = dict(
+        sky=case(3, 1, 1, passes=0), host=case(0, 0, 1), host_scenery=case(0, 1, 1), world=case(3, 1, 1),
+        river_sky=case(1, 1, 1, passes=0, env=river), boxes=case(1, 0, 1, env=river),
+        sky_selected=case(2, 1, 1), scenery_off=case(3, 0, 1), host_screen_off=case(0, 1, 0), world_screen_off=case(3, 1, 0),
+        no_cache=case(3, 1, 1, directory=empty / 'layer'), boxes_away=case(1, 1, 1), boxes_other_map=case(1, 1, 1, env=river | {'NORTHLIGHT_TEST_CAMERA_MAP': 'Kalimdor'}),
+        boxes_screen_off=case(1, 1, 0, env=river))
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+    log = {name: result[1] for name, result in results.items()}
+
+    def changed(a, b):
+        return {(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]}
+
+    for name in ('sky_selected', 'scenery_off', 'host_screen_off', 'world_screen_off', 'no_cache', 'boxes_away'):
+        assert 'TIDEGLASS surface active' in log[name], log[name][-2400:]
+        assert not changed('sky', name), f'{name}: {len(changed("sky", name))} pixels reflect more than the sky'
+        assert 'TIDEGLASS reflections active' not in log[name], log[name][-2400:]
+    for name in ('boxes_screen_off', 'boxes_other_map'):
+        assert not changed('river_sky', name), f'{name}: {len(changed("river_sky", name))} pixels reflect more than the sky'
+    for name in ('no_cache', 'boxes_away', 'boxes_other_map'):
+        assert 'TIDEGLASS reflections show the sky: ' in log[name], log[name][-2400:]
+
+    # The host view has the visible wall only. The world adds what the screen does not show, at both sides of that wall.
+    visible, world = changed('sky', 'host'), changed('sky', 'world')
+    assert len(visible) > 200 and 'source=host' in log['host'], (len(visible), log['host'][-2400:])
+    assert not changed('host', 'host_scenery'), 'the layer has no host scenery to add'
+    assert 'TIDEGLASS static mirror active' not in log['host'] + log['host_scenery']
+    assert visible < world and len(world - visible) > 200, (len(visible), len(world))
+    assert 'source=world' in log['world'] and 'TIDEGLASS static mirror active source=world-cache' in log['world'], log['world'][-2400:]
+
+    # Whatever else the river pools reflect, the box shows in its own colour, orange where the sky is blue.
+    boxes = changed('river_sky', 'boxes')
+    orange = {(x, y) for x, y in boxes if image['boxes'][y][x][2] - image['river_sky'][y][x][2] > 8
+              and image['boxes'][y][x][2] - image['boxes'][y][x][0] > image['river_sky'][y][x][2] - image['river_sky'][y][x][0]}
+    column = {(x, y) for x, y in orange if 30 <= x <= 75 and y >= 120}
+    assert 'source=fixture' in log['boxes'], log['boxes'][-2400:]
+    assert len(column) > 200, f'{len(column)} of {len(boxes)} changed pixels show the box'
+    print(f'Tideglass reflection sources: {len(visible)} host, {len(world)} world and {len(column)} fixture pixels; every sky choice matched the plain sky')

@@ -23,14 +23,7 @@ bool OwnedReflection::InCoverage(const FrameInputs& input,bool lake)
 
 OwnedFixtureDescription OwnedReflection::Fixture(const Config& settings) const
 {
-    // Source: the frozen October 22 ADT survey recorded in PLAN.md. Distinct
-    // colours make the two receiving planes recognisable before material import.
-    OwnedFixtureDescription fixture;
-    fixture.count = 2;
-    fixture.boxes[0] = {{{-9418.75f, -160.417318f, 63.631035f}}, {{1, 2, 3}}, 0xffff6030,
-                        {{0, 0, 1, 57.631035f}}};
-    fixture.boxes[1] = {{{-9285.416016f, -160.417318f, 68.967882f}}, {{1, 2, 3}}, 0xff30b0ff,
-                        {{-.0741011821f, .0038793515f, .9972431827f, 750.2322793f}}};
+    auto fixture = RiverFixture();
     fixture.delayMilliseconds = static_cast<unsigned>(settings.reflectionOwnedDelayMs);
     fixture.fail = settings.reflectionOwnedFail;
     return fixture;

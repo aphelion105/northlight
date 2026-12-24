@@ -1208,6 +1208,7 @@ void hostDeviceGone(Device* dev){
         cubes.tried=false;cubes.ok=false;
     }
     host.staticMirror.active.reset();
+    host.staticMirror.fixture.reset();
     host.staticSunNear.active.reset();
     host.staticSunFar.active.reset();
     host.staticSunTerrain.active.reset();

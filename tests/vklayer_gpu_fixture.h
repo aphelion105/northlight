@@ -67,6 +67,9 @@ inline void applyGpuFixture(FrameState& frame) {
     if (const char* df = std::getenv("NORTHLIGHT_TEST_DAY_FRACTION")) frame.dayFraction = float(std::atof(df));
     frame.outdoorFog = std::strcmp(pose, "indoors") != 0;
     std::strcpy(frame.map, "Kalimdor");
+    if (const char* map = std::getenv("NORTHLIGHT_TEST_CAMERA_MAP")) std::snprintf(frame.map, sizeof frame.map, "%s", map);
+    if (const char* at = std::getenv("NORTHLIGHT_TEST_CAMERA_POSITION"))
+        std::sscanf(at, "%f,%f,%f", &frame.position[0], &frame.position[1], &frame.position[2]);
 
     // Face along world X. Roll exchanges screen elevation for screen azimuth.
     const bool rolled = std::strcmp(pose, "roll") == 0;
@@ -76,6 +79,7 @@ inline void applyGpuFixture(FrameState& frame) {
     std::memcpy(frame.inverseView, right, sizeof right);
     std::memcpy(frame.inverseView + 4, up, sizeof up);
     frame.inverseView[8] = frame.inverseView[15] = 1.f;
+    std::memcpy(frame.inverseView + 12, frame.position, sizeof frame.position);
     const bool lunar = std::strncmp(pose, "lunar-", 6) == 0;
     if (lunar || std::strncmp(pose, "solar-", 6) == 0) {
         frame.dayFraction = lunar ? 0.f : .5f;

@@ -192,16 +192,18 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     pass.rows=c;pass.rowCount=std::size(c);
     pass.textures[10]={detail->view};pass.textures[11]={slopes->view};
     std::optional<TideglassReceiverOwnership> ownership;
-    if(settings.tideglassReflections&&config.screenReflections){
-        const bool movingActor=dev->actorSun.mirror&&settings.tideglassActorMirror;
-        bool needPlane=(movingActor||tideglassReflectionView(config)==6)&&settings.tideglassStaticMirror&&
+    const auto reflection=water::SelectReflection(config);
+    if(settings.tideglassReflections&&reflection.screen){
+        const bool scenery=settings.tideglassStaticMirror&&reflection.producer==water::ReflectionProducer::Owned;
+        const bool movingActor=scenery&&config.reflectionProducer==3&&dev->actorSun.mirror&&settings.tideglassActorMirror;
+        bool needPlane=scenery&&(movingActor||tideglassReflectionView(config)==6)&&
                         config.reflectionSurfaceFlat&&config.reflectionResolution==100;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         needPlane=needPlane||std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE");
 #endif
         if(needPlane)ownership=drawTideglassReceiverOwnership(dev,cb,frame,state,pass,c);
-        drawTideglassReflections(dev,cb,frame,pass,journal,state,config,settings.tideglassStaticMirror,movingActor,
-                                ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]);
+        if(!drawTideglassReflections(dev,cb,frame,pass,journal,state,config,reflection,scenery,movingActor,
+                                ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]))c[55][2]=0;
     }
     const bool fine=config.fineHighlights&&config.specular>0;
     pass.name="Tideglass surface";pass.target=nullptr;

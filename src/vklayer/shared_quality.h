@@ -12,7 +12,8 @@ inline float fogStepsRegister(unsigned level){return float(NorthlightGpuBudget::
 inline bool fogFroxelHistory(unsigned level){return NorthlightGpuBudget::fogSteps(level)==NorthlightGpuBudget::fogSteps(0);}
 // The water.ini [Water] controls the gated Tideglass switches need (defaults: settings_schema.h).
 struct SharedWater {bool underwater=true,lava=true,screenReflections=true;float reflection=.7f;
-    bool enable=true,surface=true,slime=true,ripples=true;float puddles=1.f;};
+    bool enable=true,surface=true,slime=true,ripples=true;float puddles=1.f;
+    bool reflectionScenery=true,reflectedActors=true;};
 
 enum class TerrainSheen {None,Auto};
 // Gated features that are not AoSettings fields.
@@ -167,8 +168,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.tideglassGround=tg&&w.puddles>0;
     const bool reflections=s.tideglassSurface&&w.screenReflections&&w.reflection>0;   // off: the surface still reflects the sky
     s.tideglassReflections=reflections;
-    s.tideglassStaticMirror=reflections;
-    s.tideglassActorMirror=reflections;
+    s.tideglassStaticMirror=reflections&&w.reflectionScenery;
+    s.tideglassActorMirror=s.tideglassStaticMirror&&w.reflectedActors;
     s.tideglassWakes=s.tideglassSurface;
     s.tideglassUnderwater=tg&&w.underwater;
     s.tideglassMagma=tg&&w.lava;

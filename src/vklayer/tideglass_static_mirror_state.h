@@ -77,6 +77,7 @@ struct State {
     std::future<Arena> pending;
     std::shared_ptr<const DeviceArena> active;
     std::weak_ptr<const DeviceArena> retiring;
+    std::shared_ptr<const DeviceArena> fixture;   // the fixed scene of ReflectionProducer=1
     VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout=VK_NULL_HANDLE;
     uint32_t maxRange=0;

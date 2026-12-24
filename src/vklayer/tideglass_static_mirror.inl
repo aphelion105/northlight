@@ -34,29 +34,37 @@ std::vector<std::string> casterTileFiles(const std::filesystem::path& root,const
     return files;
 }
 
+Arena refuseStaticMirror(const Location& here,const std::string& reason){
+    logf("TIDEGLASS static mirror refused map=%s reason=%s",here.map.c_str(),reason.c_str());
+    return {};
+}
+
+Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit=true);
+
 Arena buildStaticMirror(std::filesystem::path root,Location here,NorthlightGI::LocalSceneCache& cache){
     const NorthlightGI::Vec3 extent{CoverageRadius,CoverageRadius,220.f};
     using namespace NorthlightGI;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     const Vec3 low=here.eye-extent,high=here.eye+extent;
     const auto files=casterTileFiles(root,here,low,high);
-    auto reject=[&](const std::string& reason)->Arena{
-        logf("TIDEGLASS static mirror refused map=%s reason=%s",here.map.c_str(),reason.c_str());return {};
-    };
-    if(files.empty())return reject("missing required tiles");
+    if(files.empty())return refuseStaticMirror(here,"missing required tiles");
     BVH tree;
     std::string error;
     if(!cache.build(files,NorthlightFiles::pathUtf8(root/"models"),here.map,low,high,tree,error,
-                            [](uint64_t bytes){return bytes<=ResidentBudget;}))return reject(error);
+                            [](uint64_t bytes){return bytes<=ResidentBudget;}))return refuseStaticMirror(here,error);
+    return packStaticMirror(std::move(here),tree);
+}
 
+Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit){
+    using namespace NorthlightGI;
     const auto& scene=tree.scene();
     std::vector<BVH::RayNode> nodes;
     std::vector<uint32_t> order;
     tree.exportRayTree(nodes,order);
     const uint64_t fixed=sizeof(MirrorArenaHeader)+nodes.size()*sizeof(BVH::RayNode)+order.size()*sizeof(WorldTriangle)+
                          scene.vertices.size()*sizeof(WorldVertex)+scene.materials.size()*sizeof(MirrorArenaMaterial);
-    if(nodes.empty()||order.empty())return reject("no casters in range");
-    if(fixed+sizeof(uint32_t)>ArenaBudget)return reject("arena byte limit exceeded");
+    if(nodes.empty()||order.empty())return refuseStaticMirror(here,"no casters in range");
+    if(fixed+sizeof(uint32_t)>ArenaBudget)return refuseStaticMirror(here,"arena byte limit exceeded");
 
     Arena result{std::move(here),{},uint32_t(nodes.size())};
     auto& words=result.words;
@@ -77,7 +85,7 @@ Arena buildStaticMirror(std::filesystem::path root,Location here,NorthlightGI::L
     std::unordered_map<const uint8_t*,uint32_t> textureOffsets;
     for(size_t i=0;i<scene.materials.size();++i){
         const auto& material=tree.material(i);
-        MirrorArenaMaterial value{material.albedo,material.alphaCutoff,0,1,1,
+        MirrorArenaMaterial value{material.albedo,lit?material.alphaCutoff:-1.f,0,1,1,
                                   material.addressU|(material.addressV<<4),material.roomDiffuse};
         const auto bytes=material.texels();
         if(material.width&&material.height&&bytes.size()==uint64_t(material.width)*material.height*4){
@@ -85,7 +93,7 @@ Arena buildStaticMirror(std::filesystem::path root,Location here,NorthlightGI::L
             const auto prior=textureOffsets.emplace(bytes.data(),uint32_t(texels.size()));
             value.offset=prior.first->second;
             if(prior.second){
-                if(bytes.size()>ArenaBudget-fixed-texels.size()*4)return reject("arena byte limit exceeded");
+                if(bytes.size()>ArenaBudget-fixed-texels.size()*4)return refuseStaticMirror(result.location,"arena byte limit exceeded");
                 texels.resize(texels.size()+bytes.size()/4);
                 std::memcpy(texels.data()+value.offset,bytes.data(),bytes.size());
             }
@@ -193,4 +201,46 @@ std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::Fra
     // Reuse a matching mirror while the next cell is built.
     if(state.active&&state.active->location.serves(here))return state.active;
     return {};
+}
+
+// Two boxes over one river in Elwynn Forest, with the colours D3D9 gives them. Too small to need a worker.
+Arena buildFixtureMirror(){
+    using namespace NorthlightGI;
+    const auto fixture=water::RiverFixture();
+    WorldScene scene;
+    for(unsigned i=0;i<fixture.count;++i){
+        const auto& box=fixture.boxes[i];
+        const auto base=uint32_t(scene.vertices.size());
+        for(unsigned corner=0;corner<8;++corner){
+            const auto at=box.Corner(corner);
+            WorldVertex vertex{};
+            vertex.position={at[0],at[1],at[2]};
+            scene.vertices.push_back(vertex);
+        }
+        const auto& order=water::OwnedFixtureTriangles;
+        for(size_t j=0;j<order.size();j+=3)scene.triangles.push_back({base+order[j],base+order[j+1],base+order[j+2],i});
+        WorldMaterial material;
+        material.albedo={1,1,1};material.alphaCutoff=0;
+        material.width=material.height=1;
+        material.rgba={uint8_t(box.colour>>16),uint8_t(box.colour>>8),uint8_t(box.colour),255};
+        scene.materials.push_back(std::move(material));
+    }
+    const auto& centre=fixture.boxes[0].centre;
+    const Location here{"Azeroth",{centre[0],centre[1],centre[2]}};
+    BVH tree;
+    std::string error;
+    if(!tree.build(std::move(scene),error))return refuseStaticMirror(here,error);
+    return packStaticMirror(here,tree,false);
+}
+
+std::shared_ptr<const DeviceArena> fixtureMirrorScene(Device* dev,const nlvk::FrameState& frame){
+    if(_stricmp(frame.map,"Azeroth")||!water::world::OwnedRiverRegion::Camera(frame.position))return {};
+    std::lock_guard<std::mutex> g(hostLock);
+    auto& state=dev->host.staticMirror;
+    const auto now=GetTickCount64();
+    if(!state.fixture&&now>=state.retryAt){
+        try {state.fixture=uploadStaticMirror(dev,buildFixtureMirror());}catch(const std::exception&){}
+        if(!state.fixture)state.retryAt=now+3000;
+    }
+    return state.fixture;
 }

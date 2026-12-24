@@ -352,10 +352,13 @@ Working:
   dry ground and anything drawn over the water stay as they were.
   When `northlight-liquids-d3d11.bin` is present, pixels it identifies as slime
   or magma, or where liquids conflict, keep their native look. A `Reflection`
-  above 0 in `water.ini` adds screen-space reflections of visible scenery and
-  also reflects nearby static scenery from the
-  installed world cache. The layer prepares a 160-yard region asynchronously
-  and falls back to the shared sky reflection when it cannot find scenery.
+  above 0 in `water.ini` adds reflections, and `ReflectionProducer` picks their source.
+  `3` (World) reflects visible scenery and nearby static scenery from the
+  installed world cache. The layer prepares a 160-yard region asynchronously.
+  `0` (Host view) reflects visible scenery only, and `2` (Sky) reflects the sky.
+  `1`, a file-only test scene, adds two fixed boxes over a river in Elwynn Forest.
+  The water also reflects only the sky with `ScreenReflections = 0`, with
+  `ReflectionScenery = 0` under World, and while World or the test scene has no geometry to show.
   The optional `water.ini` beside `WowClient64.exe` supplies Tideglass settings.
   With the family open at startup, the layer prepares water capture and the actor
   mirror even when their settings are off, so saving them on needs no restart.
