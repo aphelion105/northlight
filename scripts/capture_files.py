@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import zipfile
 
 MAGIC = b'NLCREF1\n'
@@ -227,6 +228,21 @@ def pack(source, output):
             temporary.unlink()
 
 
+def rename_folder(source, target, patience=10):
+    """Rename a freshly written folder, for up to `patience` seconds on Windows.
+
+    Windows refuses while any program has a file in it open, as file watchers briefly do with new files."""
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if os.name != 'nt' or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.01)
+
+
 def unpack(source, output):
     output = destination(source, output)
     capture = CaptureInput(source)
@@ -253,7 +269,7 @@ def unpack(source, output):
             saved[digest] = path
         if output.exists():
             raise ValueError('Output appeared during unpacking')
-        temporary.rename(output)
+        rename_folder(temporary, output)
         return dict(files=len(capture.names), logical_bytes=total, unique_contents=len(saved))
     finally:
         capture.close()

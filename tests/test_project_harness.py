@@ -693,6 +693,46 @@ class FixtureBuild(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len([c for c in self.calls if '-c' in c]), 1)
 
+    def hold_until_a_rename_is_denied(self, path):
+        """Keep `path` open, as a file watcher would, until the cache fails to rename a folder; returns the denials."""
+        handle, denied, real = open(path), [], os.replace
+        self.addCleanup(handle.close)
+
+        def replace(source, target):
+            try:
+                real(source, target)
+            except PermissionError as e:
+                denied.append(e)
+                handle.close()
+                raise
+        patch = mock.patch.object(fp.os, 'replace', replace)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return denied
+
+    def test_new_entry_held_open_by_another_program_is_still_cached(self):
+        real, denied = self.fake_run, []
+
+        def watched(command, **kwargs):
+            result = real(command, **kwargs)
+            if '-c' in command:
+                denied.append(self.hold_until_a_rename_is_denied(command[command.index('-o') + 1]))
+            return result
+        with mock.patch.object(fp.subprocess, 'run', watched):
+            self.build(sources=('a.cpp',))
+        self.assertEqual(bool(denied[0]), os.name == 'nt')   # only Windows refuses the rename
+        self.assertEqual(self.build(sources=('a.cpp',))[1], [])
+
+    def test_stale_entry_held_open_by_another_program_is_replaced(self):
+        self.build(sources=('a.cpp',))
+        (self.src / 'h.h').write_text('H2')
+        denied = self.hold_until_a_rename_is_denied(next((self.root / 'cache').glob('*/o.obj')))
+        exe, compiles = self.build(sources=('a.cpp',))
+        self.assertEqual(bool(denied), os.name == 'nt')
+        self.assertEqual(len(compiles), 1)
+        self.assertIn('H2', exe.read_text())
+        self.assertEqual(self.build(sources=('a.cpp',))[1], [])
+
     def test_sources_compile_concurrently(self):
         both_running = threading.Barrier(2, timeout=5)   # a serial build never gets two compiles here
         real = self.fake_run

@@ -3,10 +3,12 @@
 """Compact archives preserve every byte and reject broken references/unsafe paths."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import sys
 import tempfile
+from unittest import mock
 import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
@@ -47,7 +49,18 @@ with tempfile.TemporaryDirectory(dir=fp.output_dir()) as folder:
     unpack(source, root / 'restored-raw')
     pack(root / 'compact.zip', root / 'repacked.zip')
     unpack(root / 'repacked.zip', root / 'restored-repacked')
-    for target in ('restored', 'restored-folder', 'restored-raw', 'restored-repacked'):
+    real_rename, held = os.rename, []
+
+    def rename_while_held(old, new):
+        if held:
+            return real_rename(old, new)
+        held.append(old)
+        with open(next(p for p in Path(old).rglob('*') if p.is_file())):   # as a file watcher would
+            return real_rename(old, new)
+    with mock.patch.object(os, 'rename', rename_while_held):
+        unpack(source, root / 'restored-held')
+    assert held
+    for target in ('restored', 'restored-folder', 'restored-raw', 'restored-repacked', 'restored-held'):
         assert {p.relative_to(root / target).as_posix(): p.read_bytes() for p in (root / target).rglob('*') if p.is_file()} == expected
     assert {p.name: p.read_bytes() for p in source.iterdir()} == before
     rejects(lambda: pack(source, source / 'inside.zip'))
