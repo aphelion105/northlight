@@ -26,6 +26,7 @@ using water::SafeRelease;
 using screen_pass::BindPointTexture;
 using screen_pass::BindLinearTexture;
 using screen_pass::SetTarget;
+using namespace ripples;
 
 constexpr DWORD kStages = 16;
 constexpr UINT kFrameConstants = WATER_SLOT_cWaterTimeWavesFoamClarity;
@@ -89,17 +90,6 @@ constexpr float kRingSurfaceHeight = 0.75f;
 constexpr float kRingExtent = kSplashQuadExtent;
 // Longer gaps than this (a loading screen, a pause) count as this long for the puddles' filling and drying.
 constexpr double kLongestWetnessStep = 1.0;
-constexpr UINT kRippleCells = 1024;
-constexpr float kRippleCellSize = 0.15f;
-constexpr float kRippleWaveSpeed = 2.8f;
-constexpr float kRippleStepSeconds = 1.0f / 60.0f;
-constexpr int kMaxRippleStepsPerFrame = 4;
-constexpr float kRippleDamping = 0.99f;
-// The foam where something stands in the water rises towards what is there now over about this long (seconds; see
-// contact_spread_ps).
-constexpr float kContactFoamRiseSeconds = 0.06f;
-// How much of the contact foam fades each ripple step (ripple_ps), so it lingers a moment behind something moving.
-constexpr float kContactFoamFade = 0.04f;
 // Slime's edge glow lies along walls that stay put: it eases to what is found, up or down, over about this long.
 constexpr float kSlimeEdgeEaseSeconds = 0.3f;
 constexpr UINT kLavaHaloScale = 4;
@@ -108,22 +98,11 @@ constexpr UINT kLavaHaloScale = 4;
 constexpr double kLavaStirStepSeconds = 1.0 / 75.0;
 constexpr double kLavaContactSeconds = 1.0 / 24.0;
 constexpr double kLavaContactRisePerSecond = 10.0;
-constexpr UINT kRippleMoverRegister = 4;
-constexpr UINT kRippleRadiusRegister = 20;
 constexpr UINT kRippleAreaRegister = WATER_SLOT_cRippleArea;
 // contact_ps: whether a ground map tells the ground from what stands on it (clear of the frame's and the water's own).
 constexpr UINT kContactOptionsRegister = 60;
 // (Above the water's own: c88 and c89 are WaterGameFog and the wave filter's, which stay set between its passes.)
 constexpr UINT kFarAreaRegister = 90;
-constexpr float kShoreWaveAmplitude = 0.002f;
-constexpr float kShoreWavesPerYard = 2.2f;
-constexpr float kShoreWaveSpeed = 1.65f;
-// Slime is thick: its waves spread slower than water's and die out sooner, and viscosity smooths away the small,
-// fast ripples first so it wobbles rather than splashes. (Much slower waves would turn a swimmer's wake into a
-// narrow, sharp chevron.)
-constexpr float kSlimeDamping = 0.97f;
-constexpr float kSlimeViscosity = 0.06f;
-constexpr UINT kRippleViscosityRegister = 36;
 constexpr UINT kBoatRow = WATER_SLOT_cBoat;
 static_assert(kBoatRow - kFrameConstants + 2 * kMaxBoats == kWaterConstants, "the ships fill the last water constants");
 // The ships' paths, a row of the texture each (see BoatPathTexture).

@@ -9,6 +9,7 @@
 #include "tideglass_surface_fxaa.h"
 #include "tideglass_smoothed_water_frag.h"
 #include "tideglass_wakes.inl"
+#include "tideglass_ripples.inl"
 
 void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkViewport& viewport,unsigned w,unsigned h){
     const auto& p=state.projection;
@@ -94,7 +95,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         }
         if(!prefixColor||!prefixDepth)return false;
         if(lighting&&dev->independentBlend&&world.area.offset.x==0&&world.area.offset.y==0&&
-           world.area.extent.width==w&&world.area.extent.height==h&&config.reflectionView==0){
+           world.area.extent.width==w&&world.area.extent.height==h&&tideglassReflectionView(config)==0){
             receiver=hostTarget(dev,frame,"Tideglass lighting receiver",w,h,VK_FORMAT_R32G32_SFLOAT);
             if(receiver)transmitted=hostTarget(dev,frame,"Tideglass transmitted",w,h,VK_FORMAT_R8G8B8A8_UNORM);
         }
@@ -125,6 +126,13 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
     }
 
+    TideglassRippleSurface ripple;
+    if(settings.tideglassRipples&&config.ripples)ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false);
+    else tideglassRipplesReset(dev);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_SLIME_RIPPLES"))advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,true);
+#endif
+
     float c[96][4]{};
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
@@ -146,7 +154,12 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     set(23,config.underwaterVisibility,style.foamDepth,style.stockRelief,1.f-NorthlightRegionalFog::nightFactor(state.dayFraction));
     color(24,style.foamColor,style.foamGlow);
     set(25,style.surfaceTransmission,style.insideBrightness,style.nearReflection,config.reflectionRamp);
-    set(27,1,1,config.scatter,style.waveCrestShape);color(28,style.abyssColor,style.abyssDepth);
+    set(27,1,1,config.scatter,style.waveCrestShape);
+    if(ripple.state){
+        std::copy_n(ripple.area,4,c[26]);
+        c[27][0]=1.f/ripples::kRippleCells;c[27][1]=ripples::kRippleCellSize;
+    }
+    color(28,style.abyssColor,style.abyssDepth);
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     set(32,style.surfaceDeepness,0,rain,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
@@ -161,6 +174,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
     pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
     pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
+    if(ripple.state)pass.textures[6]={ripple.state->view,true};
     float wakeRows[WakeRowCount][4]{};
     unsigned boats=0;
     if(settings.tideglassWakes){
@@ -230,6 +244,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!dev->wakeActive.exchange(true))logf("TIDEGLASS ship wakes active map=%s boats=%u",state.map,boats);
         record(cb,"NORTHLIGHT_TIDEGLASS_SHIP_WAKES_PASS");
     }
+    if(ripple.state)record(cb,"NORTHLIGHT_TIDEGLASS_CONTACT_RIPPLES_PASS");
     if(rain>0.f&&config.rainRingStrength>0.f){
         static std::atomic<bool> ringsLogged{false};
         if(!ringsLogged.exchange(true))logf("TIDEGLASS rain rings active model=analytic intensity=%.3f",rain);

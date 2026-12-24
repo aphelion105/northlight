@@ -215,6 +215,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_STATIC_MIRROR", s.tideglassStaticMirror);
     flag("NORTHLIGHT_TEST_TIDEGLASS_ACTOR_MIRROR", s.tideglassActorMirror);
     flag("NORTHLIGHT_TEST_TIDEGLASS_WAKES", s.tideglassWakes);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_RIPPLES", s.tideglassRipples);
     if (const char* v = getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE")) gatedRegionalAppearance.store(atoi(v) != 0);
 #endif
 }

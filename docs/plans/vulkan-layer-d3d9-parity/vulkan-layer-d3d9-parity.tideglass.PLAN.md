@@ -259,7 +259,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Group 3
 
-- [ ] **4.1 Add persistent contact ripples while preserving wakes and rain** — step 7
+- [x] **4.1 Add persistent contact ripples while preserving wakes and rain** — step 7
   - *Done when* Share the D3D9 grid helper in `TG/src/render/`. Test valid swimmer contacts, rejected airborne/stale/cross-map samples, stop and decay, independent ship wakes and rain rings, and resets on resize or discontinuity. Confirm wave history advances once per executed frame per medium.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Add persistent Tideglass contact ripples`

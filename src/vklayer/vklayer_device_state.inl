@@ -404,6 +404,31 @@ struct HostState {
     // change with the client's rotating command buffers, so FarShadowInterval could never reuse them.
     HostTarget sunFar[2],sunFarHistory[2];
     nlvk::WorldQueueWatch worldQueues;   // under hostLock
+    struct TideglassRipples {   // under hostLock
+        // Where the waves stand after the last step: which texture has them, and what that step was taken for.
+        struct History {
+            ripples::GridState state;
+            unsigned index=0;
+            NorthlightTideglassX64::RippleView view;
+            double clock=0;
+            float testSeconds=-1.f;
+            unsigned long long frame=0;
+        };
+        // Recorded but not submitted yet. A recording that is dropped changes nothing.
+        struct Recording {VkCommandBuffer cb=VK_NULL_HANDLE;unsigned long long frame=0;unsigned generation=0;History next;};
+        struct Grid {
+            HostTarget image[2];
+            History current;
+            Recording recording;
+            std::vector<VkCommandBuffer> superseded;   // recordings another one replaced before they were submitted
+            unsigned generation=0;   // counts submitted steps
+            bool logged=false;
+        } grids[2];                  // water, slime
+        NorthlightTideglassX64::Contacts contacts;
+        char contactMap[64]={};
+        unsigned long long contactFrame=0;
+        bool contactsSampled=false,supported=false,unavailableLogged=false;
+    } tideglassRipples;
     HostTimer timer;
     uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for
 };

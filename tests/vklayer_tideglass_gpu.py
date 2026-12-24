@@ -302,3 +302,91 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
         assert still == underwater(medium, 2.75), f'AnimationSeconds did not hold the {medium} still from below'
         assert still != underwater(medium, 900), f'AnimationSeconds does nothing below {medium}'
     print(f'Tideglass surface controls: every control reaches its water, {len(glint)} lamp glint pixels, no post colour leaked')
+
+
+def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
+    layer = root / 'layer'
+    layer.mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, layer / name)
+    write_liquids(root / 'northlight-liquids-d3d11.bin', POOLS)
+    away = (0, 0, 80)   # beyond the range of the contacts
+
+    def swim(count, up=-1, right=-2, start=5):
+        return [(right, up, start + .2 * i) for i in range(count)]
+
+    def case(path, ripples=1, scene='reflection-pools', actor='static-sun-actor-mirror', wakes=0, env=None, **settings):
+        """The settings of a run whose path is a list of actor roots (right, up, forward); None drops a recording."""
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        copy2(root / 'northlight-liquids-d3d11.bin', home)
+        steps = [('!' if i and path[i - 1] is None else '') + ','.join(map(str, at)) for i, at in enumerate(path) if at]
+        return 3, dict(directory=layer, settings_root=home, water_scene=scene, haze_scene=actor, tideglass_surface=1,
+                       tideglass_ripples=ripples, tideglass_wakes=wakes, ao_strength=0, haze=0, depth_max=1,
+                       test_env={'NORTHLIGHT_TEST_ACTOR_ROOT': ','.join(map(str, away)), 'NORTHLIGHT_TEST_ACTOR_PATH': ';'.join(steps),
+                                 'NORTHLIGHT_TEST_TIDEGLASS_RIPPLE_MS': '50', **(env or {})})
+    case.count = 0
+
+    def changed(a, b):
+        return [(x, y) for y in range(H) for x in range(W) if a[y][x] != b[y][x]]
+
+    def steps(log, liquid='water'):
+        found = re.findall(rf'TIDEGLASS ripple step liquid={liquid} frame=(\d+) clear=(\d) passes=(\d+) transport=(\d) movers=(\d+)', log)
+        return [tuple(map(int, step)) for step in found]
+
+    moving = swim(12)
+    # The same recording twice: the first is dropped, so the waves must not have moved on.
+    dropped = moving[:6] + [None, moving[6]] + moving[6:]
+    left = moving + [away] * 100
+    cases = dict(
+        off=case(moving, 0), swim=case(moving), weak=case(moving, RippleStrength=0), dropped=case(dropped),
+        idle=case([away] * 12), idle_off=case([away] * 12, 0),
+        air=case(swim(12, up=1)), air_off=case(swim(12, up=1), 0),
+        slime=case(swim(12, up=-3, right=2), env={'NORTHLIGHT_TEST_TIDEGLASS_SLIME_RIPPLES': '1'}),
+        slime_off=case(swim(12, up=-3, right=2), 0),
+        soon=case(moving + [away] * 10), soon_off=case(moving + [away] * 10, 0), late=case(left), late_off=case(left, 0),
+        rain=case(moving, RippleStrength=0, TestRain=1), rain_off=case(moving, 0, TestRain=1),
+        rain_swim=case(moving, TestRain=1), dry_rings=case(moving, TestRain=1, RainRingStrength=0),
+        ship=case([away] * 4, scene='reflection', wakes=1), ship_off=case([away] * 4, 0, scene='reflection', wakes=1),
+        culled=case(moving, actor='static-sun-actor-indirect-culled'))
+    seen = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in seen.items()}
+    log = {name: result[1] for name, result in seen.items()}
+
+    assert 'TIDEGLASS ripple step' not in log['off'], log['off'][-2400:]
+    assert 'TIDEGLASS contact ripples active liquid=water map=' in log['swim'], log['swim'][-2400:]
+    rings = changed(image['swim'], image['off'])
+    assert len(rings) > 200 and all(10 <= x < W // 2 and y > H // 2 for x, y in rings), f'a swimmer changed {len(rings)} pixels'
+    for still, reference in (('weak', 'off'), ('idle', 'idle_off'), ('air', 'air_off'), ('slime', 'slime_off'),
+                             ('rain', 'rain_off'), ('ship', 'ship_off')):
+        assert image[still] == image[reference], f'{still}: {len(changed(image[still], image[reference]))} pixels changed'
+    for name in ('idle', 'air', 'slime'):
+        assert steps(log[name]) and not any(step[4] for step in steps(log[name])), name
+    assert any(step[4] for step in steps(log['slime'], 'slime')), 'the slime grid missed a contact in slime'
+    assert not any(step[4] for step in steps(log['swim'], 'slime')), 'water contact reached slime'
+    assert any(step[4] for step in steps(log['culled'])), 'a draw culled on the GPU made no contact'
+
+    # Rain rings and ship wakes work without the grid, and the grid works without them.
+    assert 'TIDEGLASS rain rings active' in log['rain'] and 'TIDEGLASS ship wakes active' in log['ship']
+    assert changed(image['rain'], image['off']) and changed(image['rain_swim'], image['rain'])
+    assert 'TIDEGLASS rain rings active' not in log['dry_rings']
+
+    # A stopped disturbance fades away.
+    def strength(name):
+        a, b = image[name], image[name + '_off']
+        return sum(abs(p - q) for row_a, row_b in zip(a, b) for u, v in zip(row_a, row_b) for p, q in zip(u, v))
+    assert strength('late') < strength('soon') * .2, (strength('soon'), strength('late'))
+
+    # Every submitted frame steps each liquid once: only the first clears, and the recording that never ran is repeated.
+    history = steps(log['swim'])
+    assert len({step[0] for step in history}) == len(history), 'a liquid stepped twice in one frame'
+    assert [step[1] for step in history] == [1] + [0] * (len(history) - 1), history
+    # 50 ms are three steps of a sixtieth, give or take one that rounding moves to the next frame.
+    assert abs(sum(step[2] for step in history) - 3 * (len(history) - 1)) <= 1, history
+    repeated = [step[0] for step in steps(log['dropped'])]
+    assert len(repeated) == len(set(repeated)) + 1, repeated
+    assert image['dropped'] == image['swim'], f"a dropped frame changed {len(changed(image['dropped'], image['swim']))} pixels"
+    print(f"Tideglass contact ripples: {len(rings)} pixels, decay {strength('soon')} to {strength('late')}, dropped frame repeated")

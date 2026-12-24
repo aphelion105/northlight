@@ -134,8 +134,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `RegionalSlime` | water.ini [RegionalSlime] | Tideglass | not built | Pending | Counted once; the per-area `[RegionalSlime]` entries share one row. |
 | `RegionalSlimeStrength` | water.ini [Water] | Tideglass | not built | Pending | The D3D9 water core reads it from `water.ini` for zone 1497 when no area value applies; the D3D9 panel does not list it. |
 | `RenderProfile` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer `EFFECTS gpu ms per pass` sample log. |
-| `RippleStrength` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `Ripples` | water.ini [Water] | Tideglass | not built | Pending | Contact ripples are unavailable on the Vulkan layer. |
+| `RippleStrength` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `Ripples` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SandLens` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |
 | `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Matched | Drives a running layer feature through `applySharedQuality`. Reference: `x64-d3d11`. |

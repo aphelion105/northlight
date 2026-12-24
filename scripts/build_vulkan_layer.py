@@ -1136,7 +1136,7 @@ def compile_tideglass(tool, generated):
     inputs = ('underwater_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
               'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
-              'reflection_visibility.hlsli',
+              'reflection_visibility.hlsli', 'ripple_ps.hlsl',
               'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli')
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
     water = generated / 'tideglass'
@@ -1165,6 +1165,7 @@ def compile_tideglass(tool, generated):
                 '    if (any(tex2Dlod(standaloneEffectCoverage, float4((pixel + .5) * cTexelGrid.xy, 0, 0)) > 0)) discard;\n' + raw_depth)
         path.write_text(data, encoding='utf-8')
     compile_tideglass_fragment(tool, generated, water / 'underwater_ps.hlsl', 'tideglass_underwater')
+    compile_tideglass_fragment(tool, generated, water / 'ripple_ps.hlsl', 'tideglass_ripple_step')
 
     magma_halo = water / 'tideglass_magma_halo.hlsl'
     magma_halo.write_text('''#define main tideglassMagmaHalo

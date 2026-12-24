@@ -1,5 +1,6 @@
 #include "client/ground.h"
 #include "client/ground_shift.h"
+#include "render/ripple_grid.h"
 
 #include <chrono>
 #include <cmath>
@@ -153,7 +154,8 @@ void GroundMap::StopPreparation(){FinishPreparation();m_worker.reset();}
 
 float GroundMap::OriginFor(float cameraCoordinate)
 {
-    return std::floor((cameraCoordinate - kArea * 0.5f) / kCellSize) * kCellSize;
+    static_assert(kCellSize == ripples::kRippleOriginStep && kArea == ripples::kRippleArea, "the ripple grid covers the ground map");
+    return ripples::OriginFor(cameraCoordinate);
 }
 
 void GroundMap::Clear()

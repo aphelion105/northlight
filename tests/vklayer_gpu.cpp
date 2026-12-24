@@ -1595,6 +1595,21 @@ int main(int argc,char** argv){
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
         }
     }
+    if(const char* path=std::getenv("NORTHLIGHT_TEST_ACTOR_PATH")){
+        // One frame per actor root "right,up,forward", separated by ';'. A '!' in front records the frame and drops it.
+        const std::string roots=path;
+        for(unsigned frame=0;frame<10;++frame){   // the liquid tiles load asynchronously
+            Sleep(45);
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
+        for(size_t at=0;at<roots.size();){
+            const size_t end=std::min(roots.find(';',at),roots.size());
+            const bool dropped=roots[at]=='!';
+            _putenv_s("NORTHLIGHT_TEST_ACTOR_ROOT",roots.substr(at+dropped,end-at-dropped).c_str());
+            if(render(device,family,argv[1],shaders,colorOnly,!dropped))return 1;
+            at=end+1;
+        }
+    }
     if(std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")){
         for(unsigned frame=0;frame<30;++frame){
             Sleep(50);

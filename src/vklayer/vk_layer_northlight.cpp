@@ -160,11 +160,13 @@
 #include "layer_zone.h"
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
+#include "../water/tideglass_x64_inputs.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include "sky_state.h"       // unified per-frame SkyFrame resolver (sky parity slice)
 #include "fog_state.h"       // per-frame fog medium (fog parity slice)
 #include "sky_textures.h"    // pure sky-band texture classification & native sky visibility smoother
 #include "tideglass_underwater.h"
+#include "tideglass_ripple_step.h"
 #include "tideglass_static_mirror_state.h"
 #include "../shadows/caster_coverage.h"
 #include "catalogue_lamps_state.h"
@@ -1031,6 +1033,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         constexpr VkFormatFeatureFlags needed=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|
             VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         dev->staticSunFormat=(format.optimalTilingFeatures&needed)==needed;
+        formats(physical,VK_FORMAT_R32G32B32A32_SFLOAT,&format);
+        constexpr VkFormatFeatureFlags rippleFlags=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        dev->host.tideglassRipples.supported=graphicsFamilies==1&&(format.optimalTilingFeatures&rippleFlags)==rippleFlags;
         formats(physical,VK_FORMAT_D32_SFLOAT,&format);
         dev->depth32Format=(format.optimalTilingFeatures&VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)!=0;
         constexpr VkFormatFeatureFlags actorFlags=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
@@ -3030,7 +3036,7 @@ void refreshCaptureDemand(const nlvk::AoSettings& s){
     waterJournalWanted.store(demand.waterJournal||waterSnapshotForced,std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes,std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||(s.tideglassSurface&&s.tideglassRipples),std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -5858,6 +5864,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
+        tideglassRipplesOnSubmit(dev,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
@@ -5891,6 +5898,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         effectCpu.resume();
         terrainAutoSubmitResult(dev,activated,result);
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
+        tideglassRipplesOnSubmit(dev,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };

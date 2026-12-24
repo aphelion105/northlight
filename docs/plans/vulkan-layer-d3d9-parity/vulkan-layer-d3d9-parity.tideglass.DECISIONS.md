@@ -13,3 +13,9 @@
 - Task 3.2: edge smoothing covers only the water that the layer paints. Slime and magma stay unsmoothed, because step 6 names only the water surface files. D3D9 smooths the whole frame.
 - Task 3.2: edge smoothing and lamp glints are skipped while a `RefractionDebug` or reflection debug view is on, because those views show exact colors. `ReflectionView` and `SeabedDebug` do not count, because the layer does not draw them.
 - Task 3.2: the `gpu` suite was not completed, although §2 asks for it after each shared change. The user skipped it for this task. The `vklayer`, `source` and `architecture` suites passed.
+- Task 4.1: ships are not grid movers. D3D9 gives ships only analytic wakes, so their verified positions stay in `bindTideglassWakes` and the grid takes only actor contacts.
+- Task 4.1: a contact is matched to the nearest one of the frame before, because a draw carries no unit id. Roots within 1 yard count as one body, every body has the default contact size, and a body makes rings only after it has moved, which keeps static props silent. D3D9 knows each unit and its size.
+- Task 4.1: contact foam marks around bodies and shore forcing in the grid are left to task 7.1, which brings the ground height map they need. Their constants are already in the shared `ripple_grid.h`.
+- Task 4.1: the slime grid is built and tested through a fixture knob, but no player image uses it until task 6.1 draws slime.
+- Task 4.1: the grid waits until world passes are known to use one queue, and stays off when they use several, because submission order is what keeps its two textures consistent.
+- Task 4.1: map change, resize, long gaps, stale contacts and grid shifts are checked in `test_tideglass_x64_inputs.py`, not on the GPU, because the GPU fixture has one map, one size and a fixed camera. Movement, decay, dropped frames, rain and wakes are checked on the GPU.

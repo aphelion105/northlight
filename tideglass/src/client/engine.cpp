@@ -6,6 +6,7 @@
 #include "client/client_unit_size.h"
 #include "client/visual_time.h"
 #include "client/splash_order.h"
+#include "render/ripple_grid.h"
 #include <atomic>
 #include "settings/config.h"
 
@@ -58,7 +59,6 @@ constexpr uint32_t kUnitType = 3;
 constexpr uint32_t kPlayerType = 4;
 constexpr uint32_t kGameObjectType = 5;
 constexpr int kMaxObjectsWalked = 4096;
-constexpr float kMoverRange = 45.0f;
 constexpr float kBoatRange = 600.0f;
 // A ship that stops or is no longer reported leaves its wake to settle where it was: the foam at its hull eases out
 // over this long (sooner for a ship gone from view, whose hull is no longer there), and the wake behind it spreads and
@@ -70,7 +70,6 @@ constexpr DWORD kShipWakeSettleMs = 45000;
 // after a loading screen and is then set right): its path so far is dropped rather than taken for sailing.
 constexpr float kShipFastest = 40.0f;
 constexpr float kShipJumpMargin = 5.0f;
-constexpr float kMovingSpeed = 0.4f;
 constexpr float kBoatSpeed = 0.6f;
 constexpr float kBoatTrailStep = 8.0f;
 constexpr int kShipHistory = 16;
@@ -82,15 +81,6 @@ constexpr float kShipSmoothingSeconds = 0.6f;
 // A ship's model facing is matched to the way it sails once it goes this fast (yd/s) and the two agree this well.
 constexpr float kShipSignSpeed = 3.0f;
 constexpr float kShipSignAgreement = 0.8f;
-constexpr float kUnitRadius = 0.3f;
-constexpr float kUnitWakeStrength = 0.022f;
-constexpr float kIdleRingStrength = 0.06f;
-constexpr float kSplashStrength = 0.25f;
-constexpr DWORD kIdlePulseMs = 1100;
-constexpr DWORD kSplashPulseMs = 350;
-constexpr float kSplashVerticalSpeed = 3.0f;
-constexpr float kSplashFullSpeed = 12.0f;
-constexpr float kMaxWakeSpeed = 8.0f;
 constexpr DWORD kTrackForgetMs = 5000;
 constexpr DWORD kObjectLogIntervalMs = 15000;
 constexpr DWORD kCameraComparisonIntervalMs = 60000;
@@ -289,12 +279,8 @@ bool ReadLight(FrameInputs& out)
 
 struct Track
 {
-    float position[3];
-    DWORD seen;
-    float speed;
-    float verticalSpeed;
-    DWORD lastPulse;
-    DWORD lastSplash;
+    ripples::UnitMotion unit;
+    ripples::UnitPulses pulses;
     // Ships: the path behind them, newest first (see RecordTrail).
     struct TrailPoint
     {
@@ -321,8 +307,6 @@ struct Track
     float lastRead[2];
     int reads;
     int changes;
-    // Which way it has been moving across the water (smoothed, a unit vector once it has moved).
-    float heading[2];
 };
 
 struct Motion
@@ -423,39 +407,14 @@ Motion TrackMotion(const SeenObject& object, DWORD now)
     auto found = g_tracks.find(object.guid);
     if (found == g_tracks.end())
     {
-        Track& added = g_tracks
-                           .emplace(object.guid, Track{{object.position[0], object.position[1], object.position[2]},
-                                                       now, 0.0f, 0.0f, 0, 0, {}, 0, {}, {}, 0, 0, 0.0f, 0.0f, {}, 0, {}, 0, 0, {}})
-                           .first->second;
+        Track& added = g_tracks.emplace(object.guid, Track{}).first->second;
+        std::copy(object.position, object.position + 3, added.unit.position);
+        added.unit.seen = now;
         return {0.0f, 0.0f, {0.0f, 0.0f}, &added};
     }
     Track& track = found->second;
-    const DWORD elapsed = now - track.seen;
-    if (elapsed >= 30)
-    {
-        const float seconds = elapsed / 1000.0f;
-        const float dx = object.position[0] - track.position[0];
-        const float dy = object.position[1] - track.position[1];
-        const float dz = object.position[2] - track.position[2];
-        const float instant = std::sqrt(dx * dx + dy * dy) / seconds;
-        track.speed = track.speed * 0.6f + std::min(instant, 40.0f) * 0.4f;
-        const float moved = std::sqrt(dx * dx + dy * dy);
-        if (moved > 1.0e-3f)
-        {
-            const float hx = track.heading[0] * 0.6f + dx / moved * 0.4f;
-            const float hy = track.heading[1] * 0.6f + dy / moved * 0.4f;
-            const float length = std::sqrt(hx * hx + hy * hy);
-            if (length > 1.0e-3f)
-            {
-                track.heading[0] = hx / length;
-                track.heading[1] = hy / length;
-            }
-        }
-        track.verticalSpeed = std::clamp(dz / seconds, -40.0f, 40.0f);
-        std::memcpy(track.position, object.position, sizeof(track.position));
-        track.seen = now;
-    }
-    return {track.speed, track.verticalSpeed, {track.heading[0], track.heading[1]}, &track};
+    ripples::TrackUnit(track.unit, object.position, now);
+    return {track.unit.speed, track.unit.verticalSpeed, {track.unit.heading[0], track.unit.heading[1]}, &track};
 }
 
 // Keeps a point every kBoatTrailStep yards of a ship's path (with when it was there and how fast it went), so its wake
@@ -616,7 +575,7 @@ void SettleShips(const std::vector<uint64_t>& seenShips, const std::vector<uint6
 void ForgetStaleTracks(DWORD now)
 {
     for (auto it = g_tracks.begin(); it != g_tracks.end();)
-        it = now - it->second.seen > kTrackForgetMs ? g_tracks.erase(it) : std::next(it);
+        it = now - it->second.unit.seen > kTrackForgetMs ? g_tracks.erase(it) : std::next(it);
 }
 
 void LogObjects(int walked, const std::vector<SeenObject>& objects, uint64_t localGuid, const float* camera)
@@ -921,12 +880,11 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
         const bool boat = o.type == kGameObjectType && (o.guid >> 48) == kTransportGuidHigh;
         if (o.type == kGameObjectType && !boat)
             continue;
-        if (distance > (boat ? kBoatRange : kMoverRange))
+        if (distance > (boat ? kBoatRange : ripples::kMoverRange))
             continue;
         const Motion motion = TrackMotion(o, now);
         const float speed = motion.speed;
         Track& track = *motion.track;
-        Mover mover = {{o.position[0], o.position[1], o.position[2]}, kUnitRadius, 0.0f, false};
         if (boat)
         {
             // Transports: ships, and zeppelins, which the renderer leaves out as they are not on the water.
@@ -1009,35 +967,9 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
                     }
                 }
             }
-            mover.radius=size.radius;
         }
-        const float vertical = std::fabs(motion.verticalSpeed);
-        const bool moving = speed > kMovingSpeed;
-        if (vertical > kSplashVerticalSpeed && now - track.lastSplash >= kSplashPulseMs)
-        {
-            mover.radius = size.radius*2;
-            mover.strength = kSplashStrength * std::min(vertical / kSplashFullSpeed, 1.0f);
-            track.lastSplash = now;
-            track.lastPulse = now;
-        }
-        else if (moving)
-        {
-            const float wake = std::min(speed / kMaxWakeSpeed, 1.0f);
-            // Ahead of the position the game gives (about the hips) in the way it moves: a swimmer's head and shoulders
-            // lead, and at swimming speed its ripples started behind the body.
-            const float lead = std::min(speed * .05f, size.lead);
-            mover.position[0] += motion.heading[0] * lead;
-            mover.position[1] += motion.heading[1] * lead;
-            mover.radius = size.radius;
-            mover.strength = kUnitWakeStrength * (0.4f + 0.6f * wake);
-            mover.continuous = true;
-        }
-        else if (now - track.lastPulse >= kIdlePulseMs)
-        {
-            mover.strength = kIdleRingStrength;
-            track.lastPulse = now;
-        }
-        mover.strength*=size.strength;
+        const Mover mover = ripples::UnitMover(o.position, speed, motion.verticalSpeed, motion.heading,
+                                               {size.radius, size.strength, size.lead}, now, track.pulses);
         if (mover.strength != 0.0f)
             candidates.push_back({distance, mover});
     }

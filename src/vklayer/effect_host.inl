@@ -1167,6 +1167,7 @@ void hostDeviceGone(Device* dev){
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
     for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
     for(auto& image:host.sunFar)hostFreeImage(dev,image);
+    for(auto& grid:host.tideglassRipples.grids)for(auto& image:grid.image)hostFreeImage(dev,image);
     for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);

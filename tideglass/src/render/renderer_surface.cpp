@@ -23,14 +23,12 @@ bool Renderer::MeasureLevel(IDirect3DDevice9* dev, IDirect3DTexture9* surfaceDep
 
 Renderer::SurfacePhysics Renderer::WaterPhysics(const Config& cfg)
 {
-    return {kRippleWaveSpeed, kRippleDamping, cfg.shoreWaves, true, 0.0f, 1.0f, kContactFoamFade};
+    return ripples::WaterPhysics(cfg.shoreWaves);
 }
 
 Renderer::SurfacePhysics Renderer::SlimePhysics(const Config& cfg, float regionalStrength)
 {
-    // Slime lies over building floors as often as terrain, so it does not use the ground map: where it meets the world
-    // is found on screen (its depth, and the marks of contact_ps).
-    return {cfg.slimeRippleSpeed * (1.0f - 0.25f * regionalStrength), kSlimeDamping, 0.0f, false, kSlimeViscosity, cfg.slimeStyle.rippleResponse, 0.0f};
+    return ripples::SlimePhysics(cfg.slimeRippleSpeed, cfg.slimeStyle.rippleResponse, regionalStrength);
 }
 
 bool Renderer::EnsureRippleTargets(IDirect3DDevice9* dev, SurfaceSim& sim)
@@ -214,24 +212,17 @@ bool Renderer::AdvanceSurface(IDirect3DDevice9* dev, SurfaceSim& sim, IDirect3DT
         ~SimulationUpdate(){if(!complete){sim.valid=false;sim.advancedThisFrame=false;}}
     } update{sim};
     const long long now = Ticks();
-    // The harness sets the clock itself (testSeconds): the simulation goes on by as much as that clock moved, none while
-    // it is held.
-    const double frameSeconds = cfg.testSeconds >= 0.0f
-                                    ? (sim.lastTestSeconds >= 0.0f ? std::max(cfg.testSeconds - sim.lastTestSeconds, 0.0f)
-                                                                   : 0.0)
-                                : sim.lastTicks ? SecondsSince(sim.lastTicks)
-                                                : 0.0;
+    const double frameSeconds = FrameSeconds(cfg.testSeconds, sim.lastTestSeconds, sim.lastTicks ? SecondsSince(sim.lastTicks) : 0.0);
     sim.lastTestSeconds = cfg.testSeconds;
-    sim.backlog += frameSeconds;
     sim.lastTicks = now;
     // The same square as the ground map, so the two line up cell for cell.
-    static_assert(kRippleCells * kRippleCellSize == GroundMap::kArea, "the ripple grid covers the ground map");
     const float origin[2] = {in.ground ? in.ground->Origin()[0] : GroundMap::OriginFor(in.cameraPosition[0]),
                              in.ground ? in.ground->Origin()[1] : GroundMap::OriginFor(in.cameraPosition[1])};
-    float shift[2] = {(origin[0] - sim.origin[0]) / kRippleCellSize,
-                      (origin[1] - sim.origin[1]) / kRippleCellSize};
+    const bool pulsePending = std::any_of(in.movers, in.movers + in.moverCount,
+                                          [](const Mover& mover) { return !mover.continuous; });
+    const GridPlan plan = AdvanceGrid(sim, origin, frameSeconds, pulsePending);
     const D3DVIEWPORT9 grid = {0, 0, kRippleCells, kRippleCells, 0.0f, 1.0f};
-    if (!sim.valid || std::fabs(shift[0]) >= kRippleCells || std::fabs(shift[1]) >= kRippleCells)
+    if (plan.clear)
     {
         for (auto* target : {sim.ripples[0], sim.ripples[1]})
         {
@@ -239,12 +230,7 @@ bool Renderer::AdvanceSurface(IDirect3DDevice9* dev, SurfaceSim& sim, IDirect3DT
             if(FAILED(dev->SetViewport(&grid)))return false;
             if(FAILED(dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0)))return false;
         }
-        shift[0] = shift[1] = 0.0f;
-        sim.valid = true;
-        sim.backlog = 0.0;
     }
-    sim.origin[0] = origin[0];
-    sim.origin[1] = origin[1];
     rippleArea[0] = origin[0];
     rippleArea[1] = origin[1];
     rippleArea[3] = cfg.rippleStrength * physics.rippleResponse;
@@ -253,55 +239,21 @@ bool Renderer::AdvanceSurface(IDirect3DDevice9* dev, SurfaceSim& sim, IDirect3DT
     if(FAILED(dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants)))return false;
     if(FAILED(dev->SetPixelShaderConstantF(kFrameConstants, &constants[0][0], kWaterConstants)))return false;
 
-    int steps = static_cast<int>(sim.backlog / kRippleStepSeconds);
-    sim.backlog -= steps * kRippleStepSeconds;
-    steps = std::min(steps, kMaxRippleStepsPerFrame);
-    const bool pulsePending = std::any_of(in.movers, in.movers + in.moverCount,
-                                          [](const Mover& mover) { return !mover.continuous; });
-    // Grid transport and one-shot impulses do not spend simulation time. Borrowing
-    // a future tick here made the backlog negative at high frame rates; a later
-    // negative step count then moved the origin without shifting the history.
-    const bool transportOnly = steps == 0;
-    const int passes = steps ? steps : (shift[0] != 0.0f || shift[1] != 0.0f || pulsePending ? 1 : 0);
-
-    const float courant = std::pow(physics.waveSpeed * kRippleStepSeconds / kRippleCellSize, 2.0f);
-    float movers[kMaxMovers][4] = {};
-    float radii[kMaxMovers][4] = {};
-    for (int i = 0; i < in.moverCount; ++i)
-    {
-        const auto& mover=in.movers[i];
-        std::memcpy(movers[i], mover.position, sizeof(mover.position));
-        movers[i][3] = mover.strength;
-        radii[i][0] = mover.radius;
-        radii[i][1] = mover.continuous ? 1.0f : 0.0f;
-    }
     if(FAILED(BindPixelShader(dev, m_ripplePs)))return false;
-    if(FAILED(dev->SetPixelShaderConstantF(kRippleMoverRegister, &movers[0][0], kMaxMovers)))return false;
-    if(FAILED(dev->SetPixelShaderConstantF(kRippleRadiusRegister, &radii[0][0], kMaxMovers)))return false;
-    const float firstStep[4] = {static_cast<float>(in.moverCount), 1.0f, transportOnly ? 1.0f : 0.0f, 0.0f};
-    const float laterSteps[4] = {static_cast<float>(in.moverCount), 0.0f, 0.0f, 0.0f};
-    if(FAILED(dev->SetPixelShaderConstantF(2, firstStep, 1)))return false;
-    const float gridConstants[4] = {1.0f / kRippleCells, courant, physics.damping, kRippleCellSize};
-    if(FAILED(dev->SetPixelShaderConstantF(0, gridConstants, 1)))return false;
-    const float viscosity[4] = {physics.viscosity, physics.contactFade, 0.0f, 0.0f};
-    if(FAILED(dev->SetPixelShaderConstantF(kRippleViscosityRegister, viscosity, 1)))return false;
     if(!BindPointTexture(dev, 1, level))return false;
     if(!BindPointTexture(dev, 2, seabed))return false;
-    for (int step = 0; step < passes; ++step)
+    for (int pass = 0; pass < plan.passes; ++pass)
     {
-        const float seconds = LiquidSeconds(cfg) + step * kRippleStepSeconds;
-        const float shore[4] = {seconds, kShoreWaveAmplitude * physics.shoreWaves, kShoreWavesPerYard, kShoreWaveSpeed};
-        if(FAILED(dev->SetPixelShaderConstantF(3, shore, 1)))return false;
-        const float originConstants[4] = {origin[0], origin[1], step == 0 ? shift[0] : 0.0f,
-                                          step == 0 ? shift[1] : 0.0f};
-        if(FAILED(dev->SetPixelShaderConstantF(1, originConstants, 1)))return false;
+        float rows[kRippleRows][4];
+        StepRows(rows, physics, sim, plan, pass, LiquidSeconds(cfg), in.movers, in.moverCount);
+        // Only the rows before the movers change after the first pass.
+        if(FAILED(dev->SetPixelShaderConstantF(0, &rows[0][0], pass ? kRippleMoverRegister : kRippleRows)))return false;
         const int next = sim.rippleIndex ^ 1;
         if(!SetTarget(dev, sim.ripples[next]))return false;
         if(FAILED(dev->SetViewport(&grid)))return false;
         if(!BindPointTexture(dev, 0, sim.ripples[sim.rippleIndex]))return false;
         if(FAILED(DrawScreenTriangle(dev)))return false;
         sim.rippleIndex = next;
-        if(FAILED(dev->SetPixelShaderConstantF(2, laterSteps, 1)))return false;
     }
     if(!MarkContacts(dev,sim,level,seabed,physics.usesGround,static_cast<float>(frameSeconds),frame,constants))return false;
     sim.advancedThisFrame=true;

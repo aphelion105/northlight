@@ -9,6 +9,7 @@
 #include "frame/surface_environment.h"
 #include "client/ground.h"
 #include "client/native_liquid.h"
+#include "render/ripple_grid.h"
 #include "reflection/reflection_capture.h"
 #include "reflection/scenery_views.h"
 
@@ -147,30 +148,17 @@ private:
     bool m_sceneryPlanesActive=false,m_sceneryHeightsActive=false;
     // A liquid's ripple simulation, on a grid that follows the camera. Water and slime each have one, following
     // their own surface level.
-    struct SurfaceSim
+    struct SurfaceSim : ripples::GridState
     {
         IDirect3DTexture9* ripples[2] = {};
         int rippleIndex = 0;
-        bool valid = false;
         bool advancedThisFrame = false;
-        float origin[2] = {};
-        double backlog = 0.0;
         long long lastTicks = 0;
         // The harness's clock at the last step (see Config::testSeconds), -1 before any.
         float lastTestSeconds = -1.0f;
         IDirect3DTexture9* Ripples() const { return valid ? ripples[rippleIndex] : nullptr; }
     };
-    struct SurfacePhysics
-    {
-        float waveSpeed;
-        float damping;
-        float shoreWaves;
-        bool usesGround;
-        float viscosity;
-        float rippleResponse;
-        // How much of the contact foam fades each step; 0 where the marks are eased both ways instead (slime).
-        float contactFade;
-    };
+    using SurfacePhysics = ripples::SurfacePhysics;
 
     using SavedTargets = ScreenPassState;
 

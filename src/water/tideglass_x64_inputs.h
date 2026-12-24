@@ -1,9 +1,12 @@
 #pragma once
 #include "host_liquid.h"
 #include "frame/reflection_object.h"
+#include "render/ripple_grid.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <vector>
 
 namespace NorthlightTideglassX64 {
 inline float goldenHour(float dayFraction) {
@@ -69,6 +72,98 @@ struct Inputs {
             found=candidate;
         }
         return found;
+    }
+};
+
+// What disturbs the ripples, from where the model draws of a frame put their roots. A draw carries no unit id, so each
+// contact is matched to the nearest one of the frame before.
+class Contacts {
+    struct Track {
+        float at[3]={};
+        unsigned seen=0;
+        bool moved=false;
+        ripples::UnitMotion unit;
+        ripples::UnitPulses pulses;
+    };
+    struct Contact {unsigned liquid=0;float distance=0;WaterMover mover{};};
+    std::vector<Track> tracks;
+    std::vector<Contact> contacts;
+    static float flat(const float* a,const float* b){return std::hypot(a[0]-b[0],a[1]-b[1]);}
+public:
+    // A track without a draw for this long is gone.
+    static constexpr unsigned ForgetMs=500;
+    // Weapons, mounts and riders have roots of their own. The lowest one within this many yards stands for them all.
+    static constexpr float BodyRadius=1.f;
+    struct Surface {unsigned liquid=0;float height=0;};   // liquid: 0 none, otherwise the liquid archive's kind
+
+    void reset(){tracks.clear();contacts.clear();}
+
+    // surfaceAt(position) gives the liquid surface nearest to a position.
+    template<class SurfaceAt> void sample(const float* roots,std::size_t count,const float* camera,unsigned now,SurfaceAt surfaceAt){
+        contacts.clear();
+        std::vector<const float*> roundCamera;
+        for(std::size_t i=0;i<count;++i){
+            const float* root=roots+3*i;
+            if(std::all_of(root,root+3,[](float v){return std::isfinite(v);})&&flat(root,camera)<=ripples::kMoverRange)roundCamera.push_back(root);
+        }
+        std::sort(roundCamera.begin(),roundCamera.end(),[](const float* a,const float* b){return a[2]<b[2];});
+        std::vector<const float*> bodies;
+        for(const float* root:roundCamera)
+            if(std::none_of(bodies.begin(),bodies.end(),[&](const float* body){return flat(root,body)<BodyRadius;}))bodies.push_back(root);
+
+        tracks.erase(std::remove_if(tracks.begin(),tracks.end(),[&](const Track& t){return now-t.seen>ForgetMs;}),tracks.end());
+        struct Pair {float distance;std::size_t body,track;};
+        std::vector<Pair> pairs;
+        for(std::size_t b=0;b<bodies.size();++b)for(std::size_t t=0;t<tracks.size();++t){
+            const float distance=std::hypot(flat(bodies[b],tracks[t].at),bodies[b][2]-tracks[t].at[2]);
+            if(distance<=std::min(.5f+40.f*float(now-tracks[t].seen)*.001f,5.f))pairs.push_back({distance,b,t});
+        }
+        std::sort(pairs.begin(),pairs.end(),[](const Pair& a,const Pair& b){return a.distance<b.distance;});
+        constexpr std::size_t none=~std::size_t(0);
+        std::vector<std::size_t> matched(bodies.size(),none);
+        std::vector<char> taken(tracks.size());
+        for(const auto& pair:pairs)if(matched[pair.body]==none&&!taken[pair.track]){matched[pair.body]=pair.track;taken[pair.track]=1;}
+
+        for(std::size_t b=0;b<bodies.size();++b){
+            const float* body=bodies[b];
+            if(matched[b]==none){
+                matched[b]=tracks.size();
+                Track added;
+                std::copy(body,body+3,added.unit.position);
+                added.unit.seen=now;
+                tracks.push_back(added);
+            }
+            Track& track=tracks[matched[b]];
+            std::copy(body,body+3,track.at);
+            track.seen=now;
+            ripples::TrackUnit(track.unit,body,now);
+            // Posts, buoys and other props are drawn like units. Only what has moved makes rings.
+            track.moved=track.moved||track.unit.speed>ripples::kMovingSpeed;
+            if(!track.moved)continue;
+            const Surface surface=surfaceAt(body);
+            if(!surface.liquid||!(body[2]>surface.height-ripples::kContactBelow&&body[2]<surface.height+ripples::kContactAbove))continue;
+            const auto mover=ripples::UnitMover(body,track.unit.speed,track.unit.verticalSpeed,track.unit.heading,{},now,track.pulses);
+            if(mover.strength!=0.f)contacts.push_back({surface.liquid,flat(body,camera),mover});
+        }
+        std::sort(contacts.begin(),contacts.end(),[](const Contact& a,const Contact& b){return a.distance<b.distance;});
+    }
+    // The nearest contacts of the last sample in one liquid.
+    int movers(unsigned liquid,WaterMover (&out)[kWaterMaxMovers])const{
+        int count=0;
+        for(const auto& contact:contacts)if(contact.liquid==liquid&&count<kWaterMaxMovers)out[count++]=contact.mover;
+        return count;
+    }
+};
+
+// Where and over what a ripple grid was last stepped.
+struct RippleView {
+    char map[64]={};
+    unsigned width=0,height=0;
+    // Why the waves of an earlier view cannot go on in this one, or null when they can.
+    const char* breaks(const RippleView& earlier,double seconds)const{
+        if(std::strcmp(map,earlier.map))return "map";
+        if(width!=earlier.width||height!=earlier.height)return "resize";
+        return seconds>5.?"gap":nullptr;
     }
 };
 
