@@ -6,6 +6,7 @@ import os
 import re
 import struct
 
+from vklayer_receiver_gpu import OVERRIDE, ROOM_COMPOSITE
 from vklayer_gpu_harness import (H, W, WHITE, check_menu_weather_restore, exe, fixture_dir,
                                  out, run, shaders, write_world_geometry,
                                  validation_logs, vk_validation)
@@ -100,11 +101,11 @@ original = manifest.read_bytes()
 catalogue = out / 'world-cache/lights/Kalimdor.fgl'
 catalogue.write_bytes(b'FGL1' + struct.pack('<3I8fQII', 2, 48, 1, 24, 0, -4, .8, .2, .08, 1, 9, 1, 3, 0))
 receiver = dict(haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0,
-                catalogue_lamps=1, receiver_marks='.8,.2,.2')
+                catalogue_lamps=1, receiver_marks=OVERRIDE)
 inline = {'NORTHLIGHT_TEST_DYNAMIC_DEPTH_INLINE': '1'}
 manifest.write_bytes(original.replace(b'name Diffuse_T1:0', b'name MapObjFixture:0'))
 try:
-    static_inline, _ = run(3, test_env=static | inline, **receiver)
+    static_inline, static_log = run(3, test_env=static | inline, **receiver)
     dynamic_inline, inline_log = run(3, test_env=dynamic | inline, **receiver)
     unmarked, unmarked_log = run(3, test_env=dynamic | inline, receiver_fixture='dynamic-masks', **receiver)
     no_copy_env = dynamic | {'NORTHLIGHT_TEST_DYNAMIC_DEPTH_NO_COPY': '1'}
@@ -116,7 +117,8 @@ try:
                            for depth in (static, dynamic)]
 finally:
     manifest.write_bytes(original)
-assert 'RECEIVERMARK composite rooms=8 unlit=0 ok=1' in inline_log, inline_log[-3500:]
+assert ROOM_COMPOSITE in static_log, static_log[-3500:]
+assert ROOM_COMPOSITE in inline_log, inline_log[-3500:]
 assert static_inline[140][270] != static_inline[140][300], 'the draw after the inline effect did not render'
 assert dynamic_inline == static_inline, 'the draw after the receiver mark lost game depth state'
 assert 'DYNDEPTH clone' in unmarked_log, unmarked_log[-3500:]
@@ -125,10 +127,10 @@ assert unmarked[140][270] == static_inline[140][270], 'stencil mask fallback cha
 assert 'DYNDEPTH clone P=' not in writer_log, 'the writer case created an effect copy'
 assert 'RECEIVERMARK fallback=client-pipeline-writes-0x70' in writer_log, 'the game stencil writer went undetected'
 for mixed_log in mixed_receiver_logs:
-    assert 'RECEIVERMARK composite rooms=8 unlit=0 ok=1' in mixed_log, mixed_log[-3500:]
+    assert ROOM_COMPOSITE in mixed_log, mixed_log[-3500:]
     assert 'WATERSCENE captured prefix=mixed-secondary' in mixed_log, mixed_log[-3500:]
     assert 'WATERSCENE fallback' not in mixed_log, 'a marked receiver cost the water snapshot'
-assert 'RECEIVERMARK composite rooms=8 unlit=0 ok=1' in stencil_off_log, 'an unused stencil toggle switched the marks off'
+assert ROOM_COMPOSITE in stencil_off_log, 'an unused stencil toggle switched the marks off'
 assert 'RECEIVERMARK fallback' not in stencil_off_log, stencil_off_log[-3500:]
 assert 'DYNDEPTH clone P=' not in stencil_on_log, 'the stencil toggle case created an effect copy'
 assert 'RECEIVERMARK fallback=client-pipeline-writes-0x70' in stencil_on_log, 'a draw that enabled stencil writes went undetected'

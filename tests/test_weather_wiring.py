@@ -47,8 +47,11 @@ checks['RainBlend: on with Weather=1 (no key of its own)']='bool rainBlendSettin
 checks['drawHook: no Get*, peek, lock or lookup in the weather lines']=not re.search(r'weather[^\n]*(Get|peek|lock|find|unordered_map|CpuScope)',hook)
 checks['drawHook: no gateFrame weather branch; the probe sits in prepareDrawImpl\'s existing gateFrame branch']='weatherProbeDraw' not in hook and 'gateFrame' not in hook.split(cmp_line)[0] and 'if(gateFrame){++gateCounts.prep;weatherProbeDraw(count);}' in r
 
-ct=next(l for l in r.split('\n') if 'STDMETHODCALLTYPE CreateTexture(' in l)
-checks['CreateTexture: noteCreate with the raw pointer before wrap']=('weatherDetect.noteCreate(static_cast<IDirect3DBaseTexture9*>(*ppTexture),Width,Height,Levels,Format)' in ct and ct.index('noteCreate')<ct.index('mirrorResources.wrap(ppTexture)'))
+start=r.index('STDMETHODCALLTYPE CreateTexture(')
+ct=r[start:r.index('STDMETHODCALLTYPE CreateVolumeTexture(',start)]
+note='weatherDetect.noteCreate(static_cast<IDirect3DBaseTexture9*>(*ppTexture),Width,Height,Levels,Format)'
+checks['CreateTexture: noteCreate with the raw pointer before wrap']=(
+    ct.index('ext->CreateTexture(')<ct.index('if(SUCCEEDED(hr))')<ct.index(note)<ct.index('mirrorResources.wrap(ppTexture)'))
 for m,p in (('CreateVolumeTexture','ppVolumeTexture'),('CreateCubeTexture','ppCubeTexture')):
     l=next(l for l in r.split('\n') if f'STDMETHODCALLTYPE {m}(' in l)
     checks[f'{m}: forget before wrap']=f'weatherDetect.forget(static_cast<IDirect3DBaseTexture9*>(*{p}))' in l and l.index('forget')<l.index(f'mirrorResources.wrap({p})')

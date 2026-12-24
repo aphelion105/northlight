@@ -4,6 +4,8 @@ The fixture's model draw (firstInstance 1, set-3 rows 27/28 from NORTHLIGHT_TEST
 vertex shader MapObj*. The fixture renders twice because the layer reads the frame's ambient only after the first world pass."""
 ORDINARY = '.25,.35,.7'    # the frame ambient the fixture publishes: the bank equals it, so the draw is a stock WMO
 OVERRIDE = '.8,.2,.2'      # a room's own ambient: the baked light must survive the composite
+# RoomSharedTint is level 5. The log prints the level bit set in hex, distinct from stencil 0x60.
+ROOM_COMPOSITE = 'RECEIVERMARK composite rooms=20 unlit=0 ok=1'
 
 
 def check_receiver_marks(run, manifest, original, options, W, H):
@@ -30,7 +32,7 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     assert any('twins active' in m for m in marks(ordinary_log)), marks(ordinary_log)
     assert not any('composite' in m or 'fallback' in m for m in marks(ordinary_log)), 'an ordinary WMO was marked'
     marked, marked_log = frame(OVERRIDE)
-    assert any('RECEIVERMARK composite rooms=20 unlit=0 ok=1' in m for m in marks(marked_log)), marks(marked_log)
+    assert any(ROOM_COMPOSITE in m for m in marks(marked_log)), marks(marked_log)
     assert not any('fallback' in m for m in marks(marked_log)), marks(marked_log)
     # The marks themselves: with the layer's reset skipped (NORTHLIGHT_TEST_RECEIVER_KEEP_MARKS) the stencil still holds them, so the
     # override WMO's quad reads 0x60 (shared room tint, level 5, write mask 0x70) and nothing else is touched; an ordinary WMO marks nothing.
