@@ -110,6 +110,13 @@ int main() {
         CHECK(!nlvk::availableLayerSetting(*f, nlvk::Evidence::all()));
         CHECK(!f->hidden);
     }
+    const nlvk::Evidence tideglass{1u << unsigned(nlvk::Family::Tideglass)};
+    for (const char* key : {"WaveStrength", "WaveSpeed", "WaveCrestShape", "WaveCrestSharpness", "FineHighlights",
+                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur"}) {
+        auto f = field(NorthlightSettings::WaterFile, key);
+        CHECK(nlvk::availableLayerSetting(f, tideglass));
+        CHECK(!nlvk::availableLayerSetting(f, shadows));
+    }
     auto unknown = field(0, "SomethingElse");
     CHECK(!nlvk::availableLayerSetting(unknown, nlvk::Evidence::all()));
     CHECK(!unknown.hidden); // greyed, not hidden

@@ -812,6 +812,16 @@ static void froxelHistory(){
     CHECK(old.range==800.f&&old.camera[3][0]==100.f&&old.projection[1]==.75f);
 }
 
+static void liquidClock(){
+    CHECK(nlvk::liquidSeconds(2.75f,90000000)==2.75f&&nlvk::liquidSeconds(-1.f,1500)==1.5f);
+    // The fastest waves after 23 hours of uptime still advance by a whole frame each frame.
+    const uint64_t uptime=23ull*3600*1000+3599000;
+    for(unsigned frame=0;frame<20;++frame){
+        const float now=nlvk::liquidSeconds(-1.f,uptime+frame*16)*10.f,next=nlvk::liquidSeconds(-1.f,uptime+frame*16+16)*10.f;
+        CHECK(std::fabs(next-now-.16f)<.016f);
+    }
+}
+
 static void evidenceFamilies();
 static void shadowSettings();
 static void lightsGiSettings();
@@ -920,6 +930,7 @@ static void sharedQuality(){
         CHECK(!f.fogParity&&f.spellClasses==15&&f.spellTrace==0);
     }
     evidenceFamilies();
+    liquidClock();
     shadowSettings();lightsGiSettings();equipmentLights();
 }
 

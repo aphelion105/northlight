@@ -89,7 +89,7 @@ void drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
 
     float rows[96][4]{};
     tideglassViewRows(rows,state,viewport,frame.world.key.w,frame.world.key.h);
-    rows[9][0]=config.testSeconds>=0.f?config.testSeconds:float(std::fmod(GetTickCount64()*.001,86400.));
+    rows[9][0]=nlvk::liquidSeconds(config.testSeconds,GetTickCount64());
     tideglassMagmaFogRows(state,rows);
     // The Native shader uses the screen-measured halo at shores when terrain is absent.
     // No motion map has been captured for this pass, so agitation stays zero.

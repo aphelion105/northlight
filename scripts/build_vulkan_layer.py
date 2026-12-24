@@ -1121,7 +1121,7 @@ def compile_tideglass(tool, generated):
     magma_bakes = ('cells', 'slope', 'noise', 'foam', 'flow')
     inputs = ('underwater_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
-              'water_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
+              'water_ps.hlsl', 'water_lamps_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
               'reflection_visibility.hlsli',
               'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli')
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
@@ -1229,9 +1229,43 @@ float4 main(float4 raster : SV_Position) : SV_Target0
             state >= 2.5 ? float4(0, 0.7, 0, 1) : float4(1, 1, 0, 1);
         return true;
     }''')
-    wrapper = water / 'tideglass_surface_composite.hlsl'
-    wrapper.write_text(before + entry + after, encoding='utf-8')
-    compile_tideglass_fragment(tool, generated, wrapper, 'tideglass_surface_composite')
+    # Depth is read per texel but colour is filtered, so a tap beside something in front of the water would mix it in.
+    refracted_tap = 'colour = tex2Dlod(sSceneBefore, float4((bent + 0.5) * cTexelGrid.xy, 0, 0)).rgb;'
+    blurred_tap = 'float3 tapColour = tex2Dlod(sSceneBefore, float4((tap + 0.5) * cTexelGrid.xy, 0, 0)).rgb;'
+    blur = 'float3 BlurredBottom('
+    if any(before.count(text) != 1 for text in (refracted_tap, blurred_tap, blur)):
+        raise SystemExit('Tideglass: refraction taps changed')
+    before = before.replace(refracted_tap, refracted_tap.replace('bent + 0.5', 'UnmixedTap(bent, surfaceDepth) + 0.5'))
+    before = before.replace(blurred_tap, blurred_tap.replace('tap + 0.5', 'floor(tap + 0.5) + 0.5'))
+    before = before.replace(blur, '''float2 UnmixedTap(float2 tap, float surfaceDepth)
+{
+    float nearest = 1.0e4;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float depth = SampleRawDepth(sOpaqueDepth, floor(tap) + float2(i % 2, i / 2));
+        nearest = min(nearest, BeyondFarClip(depth) ? 1.0e4 : ViewZ(depth));
+    }
+    return nearest > ViewZ(surfaceDepth) + kRefractionEase ? tap : floor(tap + 0.5);
+}
+
+''' + blur)
+    for shader, variant in (('tideglass_surface_composite', ''),
+                            ('tideglass_surface_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
+        wrapper = water / (shader + '.hlsl')
+        wrapper.write_text(variant + before + entry + after, encoding='utf-8')
+        compile_tideglass_fragment(tool, generated, wrapper, shader)
+
+    lamp_glints = water / 'tideglass_lamp_glints.hlsl'
+    lamp_glints.write_text('''#define main tideglassLampGlints
+#include "water_lamps_ps.hlsl"
+#undef main
+float4 main(float4 raster : SV_Position) : SV_Target0
+{
+    if (tex2Dlod(sDepth, float4(raster.xy * cTexelGrid.xy, 0, 0)).g > .5) discard;
+    return tideglassLampGlints(raster.xy - 0.5);
+}
+''', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, lamp_glints, 'tideglass_lamp_glints')
 
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',

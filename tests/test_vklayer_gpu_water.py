@@ -10,7 +10,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  write_world_geometry,
                                  validation_logs, vk_validation)
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import check_tideglass_liquids, write_liquids  # noqa: E402
+from vklayer_tideglass_gpu import check_tideglass_liquids, check_tideglass_surface_controls, write_liquids  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
     return run(3, directory=fixture_dir, water_scene=scene, water_view=view,
@@ -329,6 +329,7 @@ print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; 
 
 
 check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
+check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
 
 
 def underwater_frame(medium, enabled):
