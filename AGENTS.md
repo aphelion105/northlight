@@ -56,7 +56,7 @@ Save working plans to `.agents/plans/` (gitignored). Shared plans go in
 - [Architecture](docs/architecture.md): read when changing runtime ownership or pass dependencies.
 - [Development](docs/development.md): read for the repository map and build and test commands. Check the [renderer integration paths](docs/development.md#renderer-integration-paths) before editing shared code and the [C++ conventions](docs/development.md#c-conventions) before editing C++.
 - [x64 Vulkan layer](docs/x64-vulkan-layer.md): read when working on `src/vklayer/`.
-- [Vulkan layer rules](.agents/docs/vulkan-layer-rules.md): read before adding or editing hooks, passes, resources, or SPIR-V rewriters in `src/vklayer/`.
+- [Vulkan layer rules](.agents/docs/vulkan-layer-rules.md): read before adding, editing, or reviewing hooks, passes, resources, or SPIR-V rewriters in `src/vklayer/`.
 - [x64 client identity](.agents/docs/x64-client-identity.md): read when an x64 effect is missing, or before any reverse engineering of `WowClient64.exe`.
 - [Testing rules](.agents/docs/testing-rules.md): read when running 1 or more tests, adding a test or judging acceptance reports.
 - [Live client testing](.agents/docs/live-client-testing.md): read before running the game client or measuring performance.

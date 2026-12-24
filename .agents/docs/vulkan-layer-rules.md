@@ -1,6 +1,11 @@
 # Vulkan layer rules
 
-Vulkan, loader, and SPIR-V rules for `src/vklayer/`.
+Vulkan, loader, SPIR-V, and D3D9 parity rules for `src/vklayer/`.
+
+## D3D9 parity
+
+- **Outcome, not implementation**: match or improve the picture, each setting's effect, and fallbacks. In reviews, flag a different technique only if it makes the outcome worse or is itself a defect.
+- **Improvements**: Vulkan has fewer technical limitations than D3D9, don't let it be held back. Propose visible or technical improvements and wait for approval.
 
 ## Loader and dispatch
 
