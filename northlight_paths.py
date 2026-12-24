@@ -613,6 +613,24 @@ def prune_fixture_cache(limit=FIXTURE_CACHE_LIMIT):
         total -= size
 
 
+def _publish_entry(scratch, entry, patience=10):
+    """Move the finished folder `scratch` to `entry`, replacing a stale one.
+
+    Windows refuses to rename a folder while any program has a file in it open, and file watchers and
+    indexers open new files for a few milliseconds, so there a refusal is retried for `patience` seconds."""
+    deadline = time.monotonic() + patience
+    while True:
+        if entry.exists():
+            shutil.rmtree(entry, ignore_errors=True)
+        try:
+            os.replace(scratch, entry)
+            return
+        except PermissionError:
+            if os.name != 'nt' or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.01)
+
+
 def _cached_object(build, cache, key, compile_command, system_root):
     """The object for `key`, compiled unless an entry exists whose every input file still matches.
 
@@ -661,9 +679,7 @@ def _cached_object(build, cache, key, compile_command, system_root):
                     if Path(p).is_file() and not (system_root and str(Path(p)).startswith(system_root))}
             (scratch / 'o.d').unlink()
             (scratch / 'deps.json').write_text(json.dumps(deps), encoding='utf-8')
-            if entry.exists():
-                shutil.rmtree(entry, ignore_errors=True)
-            os.replace(scratch, entry)
+            _publish_entry(scratch, entry)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return entry / 'o.obj'
