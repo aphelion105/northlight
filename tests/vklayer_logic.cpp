@@ -27,6 +27,7 @@
 #include "blob_shadow.h"
 #include "weather_textures.h"
 #include "../src/world/water_liquid_tiles.h"
+#include "../src/water/tideglass_liquid_media.h"
 #include "../src/core/key_edge.h"
 #include "../src/lights/local_light_selection.h"
 #include "../src/lights/local_light_batches.h"
@@ -676,6 +677,16 @@ static void liquidArchive(const char* path,bool indoors){
     const float wmo[]={-11,-11,4};
     CHECK(archive.sample("Kalimdor",wmo,depth)==(indoors?3u:0u));
     CHECK(depth==(indoors?3.f:0.f));
+
+    using NorthlightLiquidArchive::LiquidMedia;
+    const auto media=LiquidMedia::build(*archive.window.cells);
+    CHECK(media->startX==4096&&media->startY==4096&&media->slime==indoors&&!media->magma);
+    const auto texel=[&](int x,int y){return media->texels[size_t(y)*LiquidMedia::Width+size_t(x)];};
+    CHECK((texel(0,0)==std::array<float,4>{8,8,LiquidMedia::Empty,-LiquidMedia::Empty}));
+    const auto slime=texel(2,2);
+    CHECK(slime[2]==(indoors?5.f:LiquidMedia::Empty)&&slime[3]==(indoors?9.f:-LiquidMedia::Empty));
+    CHECK(texel(4,4)[3]==-LiquidMedia::Empty&&texel(LiquidMedia::Side,0)[0]==LiquidMedia::Empty);
+    CHECK(LiquidMedia::build({})->texels.empty());
 }
 
 static void gpuBudgetFogSteps(){

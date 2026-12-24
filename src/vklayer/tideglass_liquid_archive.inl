@@ -1,4 +1,4 @@
-// Both callers hold hostLock while publishing an archive and selecting its window.
+// Hold hostLock while publishing an archive and selecting its window.
 NorthlightLiquidArchive::LiquidTiles* tideglassLiquidArchive(Device* dev){
     auto& archive=dev->host.underwaterArchive;
     if(!archive.requested){

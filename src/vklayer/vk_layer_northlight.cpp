@@ -178,6 +178,7 @@
 #include "terrain_shadow_reach.h"
 #include "../world/tideglass_x64_liquid.h"
 #include "../world/water_liquid_tiles.h"
+#include "../water/tideglass_liquid_media.h"
 #include "../../tideglass/src/settings/config.h"
 #include "../../tideglass/src/render/underwater_lighting.h"
 #include "../../tideglass/src/world/owned_world_streaming.h"
@@ -2974,6 +2975,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_receiver_plane.inl"
 #include "tideglass_reflection.inl"
 #include "tideglass_surface.inl"
+#include "tideglass_liquid_medium.inl"
 #include "tideglass_magma_receiver.inl"
 #include "tideglass_underwater.inl"
 
@@ -4182,15 +4184,29 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaReceiver());
             if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
             else{
-                if(s.tideglassSurface&&waterDraws&&!drawTideglassSurface(dev,cb,*f,pass,state,s,*visible,*effect,surfaceViewport,waterRain,receivers.surface,worldLighting?&lighting:nullptr))
+                unsigned magmaDraws=0;
+                const HostTarget* magma=nullptr;
+                if(s.wantsMagmaReceiver())
+                    magma=drawExactDepthMask(dev,cb,*f,pass,pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma,false,magmaDraws);
+                const auto media=tideglassLiquidMedia(dev,state);
+                TideglassLiquids liquids;
+                const bool mixed=media&&(media->slime||media->magma);
+                const bool resolved=mixed&&drawTideglassLiquids(dev,cb,*f,state,surfaceViewport,media,*visible,magma,pass.magmaBracket,liquids);
+                if(magma&&!media)rejectSurface(11,"liquid heights are still loading or unavailable for this map");
+                else if(magma&&!mixed)rejectSurface(9,"no liquid archive entry separates magma from slime here");
+                if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
+                else if(s.tideglassSurface&&waterDraws&&
+                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,
+                                             receivers.surface,worldLighting?&lighting:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
-                if(s.wantsMagmaReceiver()){
-                    unsigned magmaDraws=0;
-                    const auto kind=pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma;
-                    if(const auto* magma=drawExactDepthMask(dev,cb,*f,pass,kind,false,magmaDraws))
-                        drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*visible,*effect,magmaDraws,pass.magmaBracket,
-                                                   pass.magmaColourBracket);
-                }
+                // The Tideglass surface depth covers water only. Fog also needs the slime, magma and rejected liquids.
+                if(resolved||magma)receivers.surface=nullptr;
+                if(magma&&resolved)
+                    drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*liquids.magma,*liquids.other,*effect,magmaDraws,
+                                               pass.magmaBracket,pass.magmaColourBracket);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+                if(resolved)inspectTideglassLiquids(dev,cb,*f,liquids);
+#endif
             }
         }
     }

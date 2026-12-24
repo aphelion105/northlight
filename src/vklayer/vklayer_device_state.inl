@@ -214,6 +214,10 @@ struct HostFrame {
     struct ComputeSet {HostTexture t[HostTextures];VkImageView storage;VkDescriptorSet set;VkDescriptorPool pool;};
     std::vector<ComputeSet> computeSets;
     std::vector<std::shared_ptr<const nlvk::static_mirror::DeviceArena>> staticMirrorPins;
+    struct LiquidMediaUpload {
+        HostImmutableTexture texture;
+        std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> source;
+    } liquidMedia;
     std::shared_ptr<MagmaBakeRecording> magmaBake;
     bool usesMagmaPatterns=false;
     HostTarget magmaGlowHalo;
@@ -333,6 +337,12 @@ struct HostState {
         bool requested=false;
         std::future<NorthlightLiquidArchive::LiquidTiles> pending;
         NorthlightLiquidArchive::LiquidTiles tiles;
+        struct Media {
+            std::string map,pendingMap;
+            std::shared_ptr<const NorthlightLiquidArchive::LiquidTiles::Region> source;
+            std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> ready;
+            std::future<std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia>> pending;
+        } media;
     } underwaterArchive;
     nlvk::static_mirror::State staticMirror;
     nlvk::static_mirror::FarState staticSunNear;

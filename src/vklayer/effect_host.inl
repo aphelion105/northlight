@@ -1083,6 +1083,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     hostFreeImage(dev,f.magmaGlowHalo);
     for(auto& t:f.targets)hostFreeImage(dev,t.second);
     freeStockAppearanceUpload(dev,f.appearance);
+    hostFreeImmutable(dev,f.liquidMedia.texture);
     hostFreeImage(dev,f.terrain.image);
     dev->DestroyBuffer(dev->handle,f.terrain.buffer,nullptr);
     dev->FreeMemory(dev->handle,f.terrain.memory,nullptr);

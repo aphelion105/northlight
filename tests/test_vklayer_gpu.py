@@ -29,6 +29,7 @@ from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
 from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
+from vklayer_tideglass_gpu import check_tideglass_liquids, write_liquids  # noqa: E402
 from vklayer_fog_gpu import check_fog_gpu, compile_spell_fog_consumer, check_spell_fog_gpu, check_spell_fog_rows, check_spell_fog_composite, check_spell_fog_flame  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
 from vklayer_lamp_shadow_gpu import check_lamp_shadows  # noqa: E402
@@ -78,6 +79,8 @@ _setup_commands = [
     *[([_glslang, '-V', '--target-env', 'vulkan1.2', '-DNORTHLIGHT_TEST_MAGMA=1',
         '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
       for source, name in (('vklayer_quad.vert', 'magma.vert.spv'), ('vklayer_liquid.frag', 'magma.frag.spv'))],
+    ([_glslang, '-V', '-g', '--target-env', 'vulkan1.2', '-o', str(shaders / 'magma_pool.vert.spv'),
+      str(fp.TESTS / 'vklayer_reflection_water.vert')], None, True),
     *[([_glslang, '-V', '--target-env', 'vulkan1.0', '-DNORTHLIGHT_TEST_INDIRECT_ACTOR=1',
         '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
       for source, name in (('vklayer_quad.vert', 'indirect.vert.spv'), ('vklayer_actor.frag', 'indirect.frag.spv'))],
@@ -92,6 +95,8 @@ with ThreadPoolExecutor(max_workers=min(len(_setup_commands), os.cpu_count() or 
                                       'record 123456789abcdef0123456789abcdef0 pixel ps_3_0 liquid_surface.frag.spv\n'
                                       'name psLiquidWater:0\n'
                                       'record 23456789abcdef0123456789abcdef01 vertex vs_3_0 magma.vert.spv\n'
+                                      'name vsLiquidMagma:0\n'
+                                      'record 2456789abcdef0123456789abcdef012 vertex vs_3_0 magma_pool.vert.spv\n'
                                       'name vsLiquidMagma:0\n'
                                       'record 3456789abcdef0123456789abcdef012 pixel ps_3_0 magma.frag.spv\n'
                                       'name psLiquidMagma:0\n'
@@ -1000,7 +1005,10 @@ for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
     copy2(fixture_dir/name, magma_layer/name)
 (magma_layer.parent/'water.ini').write_text(
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n', encoding='ascii')
+# The magma quad stands upright, so its archive cell slopes through the whole view.
+write_liquids(magma_layer.parent/'northlight-liquids-d3d11.bin', ((2, -50, 50, (-8, 90)),))
 magma_options = dict(directory=magma_layer, water_scene='magma-receiver', haze_scene='tideglass-surface',
+                     test_env={'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000'},
                      tideglass_surface=1, ao_strength=0, haze=0, depth_max=1)
 magma_off, _ = run(3, **magma_options)
 magma, magma_log = run(3, magma_receiver_view=1, tideglass_magma=1, **magma_options)
@@ -1209,6 +1217,9 @@ for height in (-1, -3, -2):
     assert all(picture[y][x] == (255,0,255,unchanged_pools[y][x][3]) for x,y in changed)
     coverage.append(len(changed))
 print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; the unmatched plane preserved every pixel')
+
+
+check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
 
 
 def underwater_frame(medium, enabled):

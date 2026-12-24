@@ -51,7 +51,9 @@ Vulkan, loader, and SPIR-V rules for `src/vklayer/`.
 - **Track on success**. Insert created/bound handles only on `VK_SUCCESS`. For application graphics-pipeline batches, track every non-null output even on an overall error. Preserve the result and output array.
 - **Paired hooks**: intercept destroy/unmap/KHR counterparts (`DestroyBuffer`, `DestroySurfaceKHR`, `UnmapMemory2`/`KHR`, `BindBufferMemory2KHR`) so handle reuse never aliases stale state or dangling pointers.
 - **Per-device maps**: scope handles per `Device*` (or check `entry.dev == dev` before destroying derived objects; `VUID-vkDestroyPipeline-pipeline-00766`).
-- **Defer in-use frees**: retire forgotten `VkPipelineLayout`s, resized shared images, and timed-out `VkEvent`s to device-owned lists freed on `DestroyDevice` (or once signaled), never while CBs or cached framebuffers/sets may reference them.
+- **Defer in-use frees**: retire forgotten `VkPipelineLayout`s, resized/versioned images, and timed-out `VkEvent`s to device-owned lists freed on `DestroyDevice` (or once signaled), never while CBs or `HostFrame::sets`/`framebuffers` (cached across CB resets until `hostFreeFrame`) may reference them.
+- **Per-CB pins**: wire pin tracking/release across `BeginCommandBuffer` (implicit primary reset), `ResetCommandBuffer`, `ResetCommandPool`, `FreeCommandBuffers`, `DestroyCommandPool`, `QueueSubmit`, `submit2` (`QueueSubmit2`/`KHR`), and `DestroyDevice` (unlike `hostResetStaticMirrorPins`, which omits explicit resets).
+- **Dynamic UBO pools**: `hostAddPool` has no `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC`; dynamic-UBO passes need a dedicated pool or an extended `hostAddPool` (honouring `NORTHLIGHT_TEST_HOST_POOL_SETS`).
 - **Complete teardown**: destroy every layer-created child object before forwarding `vkDestroyDevice` (`VUID-vkDestroyDevice-device-05137`).
 
 ## SPIR-V rewriters
