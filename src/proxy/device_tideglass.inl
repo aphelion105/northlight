@@ -1,6 +1,6 @@
 #ifdef NORTHLIGHT_WATER
     IDirect3DTexture9 *tideglassMask=nullptr,*tideglassBaseline=nullptr;
-    IDirect3DPixelShader9* tideglassForegroundPS=nullptr;
+    IDirect3DPixelShader9* tideglassForegroundPS=nullptr,*tideglassLitForegroundPS=nullptr;
     IDirect3DSurface9* tideglassBaselineTarget=nullptr;
     bool tideglassWaterDrawn=false,tideglassOverlayDrawn=false;
     IDirect3DTexture9* waterLayerCoverage=nullptr; // borrowed from the current coverage plane
@@ -90,7 +90,7 @@
         return legacy;
     }
     void releaseTideglassTargets(){
-        drop(tideglassBaselineTarget);drop(tideglassBaseline);drop(tideglassForegroundPS);
+        drop(tideglassBaselineTarget);drop(tideglassBaseline);drop(tideglassForegroundPS);drop(tideglassLitForegroundPS);
         drop(tideglassMaskSurface);drop(tideglassMask);drop(tideglassMaskPS);drop(tideglassRainPS);
 #ifdef _WIN64
         directTideglassFrame=~0u;
@@ -146,12 +146,13 @@
     }
     void restoreTideglassForeground(IDirect3DSurface9* target,IDirect3DTexture9* layer,IDirect3DTexture9* liquid,
                                      DWORD nameStencil){
-        if(!layer||!liquid||!depthTex||farZ<=nearZ||
-           (!tideglassForegroundPS&&FAILED(ext->CreatePixelShader(kTideglassForegroundShader,&tideglassForegroundPS))))return;
+        if(!layer||!liquid||!depthTex||farZ<=nearZ)return;
         const float scale=(worldMaxDepth-worldMinDepth)*farZ/(farZ-nearZ);
         const float mode=layer==tideglassBaseline?1.f:waterLayerCoverage?
             (effectCoverage.hasEmission()?3.f:4.f):effectCoverage.hasEmission()?0.f:2.f;
-        blendTideglassLayer(target,mode?scene.get():layer,depthTex,liquid,layer,tideglassForegroundPS,
+        auto& shader=mode>=3?tideglassLitForegroundPS:tideglassForegroundPS;
+        if(!shader&&FAILED(ext->CreatePixelShader(mode>=3?kTideglassLitForegroundShader:kTideglassForegroundShader,&shader)))return;
+        blendTideglassLayer(target,mode?scene.get():layer,depthTex,liquid,layer,shader,
                             nameStencil,worldMinDepth+scale,-nearZ*scale,mode);
     }
     void blendTideglassLayer(IDirect3DSurface9* target,IDirect3DTexture9* source,IDirect3DTexture9* mask,

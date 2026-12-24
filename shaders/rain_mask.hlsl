@@ -106,22 +106,30 @@ float4 TideglassRetainRain(float2 uv : TEXCOORD0) : COLOR0
 
 // Restore only wet pixels still in front of the final opaque scene. The
 // native water mask predates later depth writers (e.g. a nearby character).
-float4 TideglassForeground(float2 uv : TEXCOORD0) : COLOR0
+void ClipHiddenLiquid(float2 uv)
 {
     float distance = tex2D(RainWater, uv).r;
     float surfaceZ = ForegroundInfo.x + ForegroundInfo.y / max(distance, .001);
     clip(min(distance - .001, tex2D(Depth, uv).r - surfaceZ + 2.0e-7));
+}
+
+// Modes 3/4 use the blue coverage channel for visible water. Red already
+// protects particles, text and emission. Subtract it before adding diffuse.
+float4 TideglassLitForeground(float2 uv : TEXCOORD0) : COLOR0
+{
+    ClipHiddenLiquid(uv);
+    float3 native = tex2D(Scene, uv).rgb;
+    float3 coverage = tex2D(RainColor, uv).rgb;
+    if (ForegroundInfo.z > 3.5) return float4(native * coverage.b, coverage.b);
+    float3 layer = tex2D(Foreground, uv).rgb;
+    float lit = saturate(coverage.b - coverage.r);
+    return float4(layer + max(native - layer, 0) * (lit / max(1 - coverage.r, .0001)), coverage.b);
+}
+
+float4 TideglassForeground(float2 uv : TEXCOORD0) : COLOR0
+{
+    ClipHiddenLiquid(uv);
     float4 layer = tex2D(Foreground, uv);
-    // Modes 3/4 restore diffuse alpha only over real, visible liquid.
-    // The mask's blue channel contains protected + water-only alpha.
-    // Subtract red so particles, text and emission are never applied twice.
-    if (ForegroundInfo.z > 2.5) {
-        float3 native = tex2D(Scene, uv).rgb;
-        float3 coverage = tex2D(RainColor, uv).rgb;
-        float lit = saturate(coverage.b - coverage.r);
-        if (ForegroundInfo.z > 3.5) return float4(native * coverage.b, coverage.b);
-        return float4(layer.rgb + max(native - layer.rgb, 0) * (lit / max(1 - coverage.r, .0001)), coverage.b);
-    }
     // Classic D3D9 MSAA cannot safely attach the two auxiliary targets.
     // Compare resolved native colours across the translucent draws instead.
     if (ForegroundInfo.z > .5) {

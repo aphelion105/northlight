@@ -1,6 +1,6 @@
 {
   "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79",
-  "rain_source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba",
+  "rain_source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a",
   "actor_source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe",
   "water_distance_sha256": "6b41da3272f69d9b79964b6f5bbf3a8546b5e8d09ecf7a99d7b2d8f34fc77405",
   "target": "ps_3_0",
@@ -713,7 +713,7 @@
         "mul": 1,
         "mov": 3
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "RainColorMRT": {
       "bytes": 276,
@@ -730,7 +730,7 @@
         "mul": 1,
         "mov": 4
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "RainScrub": {
       "bytes": 348,
@@ -750,7 +750,7 @@
         "texkill": 1,
         "mov": 2
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "RainForeground": {
       "bytes": 1872,
@@ -783,7 +783,7 @@
         "dp3": 2,
         "min": 1
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "TideglassCoverage": {
       "bytes": 256,
@@ -800,7 +800,7 @@
         "mov": 3,
         "cmp": 1
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "TideglassRetainRain": {
       "bytes": 604,
@@ -822,15 +822,44 @@
         "min": 2,
         "texkill": 1
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "TideglassForeground": {
-      "bytes": 1308,
-      "sha256": "5b2fa6389ad1eb2b9b78d58a3c3992e51da603404c7c52d51c5e84df3b74cb6e",
+      "bytes": 932,
+      "sha256": "fe101843288f5f3a36a8c11c69636160311d76676ae0bde543cd4b8cf14bc494",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
       "target": "ps_3_0",
-      "static_instruction_slots": 58,
+      "static_instruction_slots": 38,
       "temporary_registers": 5,
+      "samplers": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "instructions": {
+        "texld": 4,
+        "rcp": 1,
+        "add": 9,
+        "cmp": 4,
+        "mul": 4,
+        "min": 1,
+        "texkill": 2,
+        "mov": 4,
+        "if": 1,
+        "max": 2,
+        "else": 1,
+        "endif": 1
+      },
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
+    },
+    "TideglassLitForeground": {
+      "bytes": 948,
+      "sha256": "49ee07ba376a08da3470494a910e7fdae26273887c88fad449cb1f073beb6e55",
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
+      "target": "ps_3_0",
+      "static_instruction_slots": 34,
+      "temporary_registers": 4,
       "samplers": [
         0,
         1,
@@ -839,20 +868,19 @@
         4
       ],
       "instructions": {
-        "texld": 6,
+        "texld": 5,
         "rcp": 2,
-        "add": 15,
-        "cmp": 7,
-        "mul": 7,
+        "add": 9,
+        "cmp": 3,
+        "mul": 4,
         "min": 1,
-        "texkill": 2,
-        "mov": 4,
-        "if": 2,
-        "else": 2,
-        "max": 2,
-        "endif": 2
+        "texkill": 1,
+        "mov": 3,
+        "if": 1,
+        "else": 1,
+        "endif": 1
       },
-      "source_sha256": "13ca1339cad13fbeab6d4f91e75412597e1b0f54f3c8bdae09349ff9819cabba"
+      "source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a"
     },
     "AOOnly": {
       "bytes": 5244,

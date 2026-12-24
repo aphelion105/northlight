@@ -57,6 +57,27 @@ int main(int argc,char** argv){
     auto pixels=[&](IDirect3DSurface9* from){ok(d->GetRenderTargetData(from,stage));D3DLOCKED_RECT lock{};ok(stage->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::vector<unsigned char> p(N*N*4);for(unsigned y=0;y<N;++y)std::memcpy(p.data()+y*N*4,static_cast<char*>(lock.pBits)+y*lock.Pitch,N*4);ok(stage->UnlockRect());return p;};
     auto quad=[&](float z,bool left=false,unsigned offsetX=0,unsigned offsetY=0){const float x=float(offsetX)-.5f,y=float(offsetY)-.5f,w=float(left?N/2:N);const Vertex v[]={{x,y,z,1,0,0},{x+w,y,z,1,1,0},{x,y+N,z,1,0,1},{x+w,y+N,z,1,1,1}};return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof(Vertex));};
     auto baseState=[&]{ok(d->SetVertexShader(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));for(auto k:{D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE,D3DRS_SEPARATEALPHABLENDENABLE})ok(d->SetRenderState(k,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));};
+    auto* fg=shader(std::string(argv[1])+"/TideglassLitForeground.bin");
+    for(int mode:{3,4})for(int kind:{0,1,2})for(bool glow:{false,true})for(bool lit:{false,true}){
+        const float red=glow?.25f:0.f,blue=red+(1-red)*(lit?.5f:0.f),em=glow?.125f:0.f;
+        auto* nativeColor=texture(d,solid(.625f,.625f,.625f,1));
+        auto* testDepth=texture(d,solid(kind==2?.25f:1.f));
+        auto* cov=texture(d,solid(red,blue,blue,0));
+        auto* layer=texture(d,solid(em,em,em,red));
+        auto* liquid=texture(d,solid(kind==0?0.f:1.f));
+        baseState();ok(d->SetRenderTarget(0,output));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetPixelShader(fg));
+        ok(d->SetTexture(0,nativeColor));ok(d->SetTexture(1,testDepth));ok(d->SetTexture(2,cov));ok(d->SetTexture(3,layer));ok(d->SetTexture(4,liquid));
+        const float info[]={.5f,0.f,float(mode),0.f};ok(d->SetPixelShaderConstantF(0,info,1));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->BeginScene());ok(quad(0));ok(d->EndScene());
+        ok(d->GetRenderTargetData(output,outputStage));D3DLOCKED_RECT lock{};ok(outputStage->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::uint16_t pix[4];std::memcpy(pix,lock.pBits,sizeof pix);ok(outputStage->UnlockRect());
+        const float expected=kind!=1?0.f:mode==4?.625f*blue:em+(.625f-em)*(lit?.5f:0.f);
+        for(unsigned c=0;c<3;c++)assert(std::fabs(half(pix[c])-expected)<.001f);
+        assert(std::fabs(half(pix[3])-(kind==1?blue:0.f))<.001f);
+        for(unsigned q=0;q<5;q++)ok(d->SetTexture(q,nullptr));for(auto* t:{nativeColor,testDepth,cov,layer,liquid})t->Release();
+    }
+    fg->Release();
+    puts("WATER_RESTORE_PASS visible dry occluded lit glow mixed modes=3,4 cases=24");
     auto* rainForeground=shader(std::string(argv[1])+"/RainForeground.bin");
     for(bool hdr:{false,true})for(bool packed:{false,true})for(float rain:{0.f,.5f,1.f})
     for(bool bright:{false,true})for(float background:{.4f,.9f}){
