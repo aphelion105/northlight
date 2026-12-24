@@ -71,7 +71,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         c[16+i][j]=state.inverseView[j*4+i];c[19][j]-=state.position[i]*c[16+i][j];
     }
     c[19][3]=1;
-    set(9,float(std::fmod(GetTickCount64()*.001,86400.0)),slime?slimeStyle.waveStrength:config.waveStrength,
+    set(9,nlvk::liquidSeconds(-1.f,GetTickCount64()),slime?slimeStyle.waveStrength:config.waveStrength,
         slime?slimeStyle.foamStrength:config.foamStrength,slime?slimeStyle.clarity:config.clarity);
     set(10,slime?slimeStyle.reflection:config.reflection,config.specular,slime?slimeStyle.stockTint:config.stockTint,0);
     rgb(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));

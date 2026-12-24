@@ -169,3 +169,105 @@ def check_tideglass_liquids(run, fixture_dir, root):
         assert not lit, f'magma glow painted {lit} visible {name} pixels the archive does not know'
     assert bracketed == glow, f'{changed(glow, bracketed)} pixels depend on the depth bracket'
     print('Tideglass liquids: magma glow leaves visible liquids without archive evidence native in both depth modes')
+
+
+def fxaa(image, x, y):
+    """The colour tideglass/shaders/fxaa_ps.hlsl gives this pixel, as (b, g, r)."""
+    def at(u, v):
+        u, v = min(max(u, 0), W - 1), min(max(v, 0), H - 1)
+        x0, y0 = int(u), int(v)
+        x1, y1, fx, fy = min(x0 + 1, W - 1), min(y0 + 1, H - 1), u - x0, v - y0
+        return [((image[y0][x0][i] * (1 - fx) + image[y0][x1][i] * fx) * (1 - fy) +
+                 (image[y1][x0][i] * (1 - fx) + image[y1][x1][i] * fx) * fy) / 255 for i in range(3)]
+
+    def luma(c):
+        return .114 * c[0] + .587 * c[1] + .299 * c[2]
+
+    centre = at(x, y)
+    nw, ne, sw, se = (luma(at(x + i, y + j)) for i, j in ((-1, -1), (1, -1), (-1, 1), (1, 1)))
+    low, high = min(luma(centre), nw, ne, sw, se), max(luma(centre), nw, ne, sw, se)
+    if high - low < max(.0312, high * .125):
+        return [c * 255 for c in centre]
+    dx, dy = sw + se - nw - ne, nw + sw - ne - se
+    scale = 1 / (min(abs(dx), abs(dy)) + max((nw + ne + sw + se) / 32, 1 / 128))
+    dx, dy = (min(max(d * scale, -8), 8) for d in (dx, dy))
+    near, wide = ([sum(c) / 2 for c in zip(*(at(x + dx * t, y + dy * t) for t in ends))] for ends in ((-1 / 6, 1 / 6), (-.5, .5)))
+    wide = [(a + b) / 2 for a, b in zip(near, wide)]
+    return [c * 255 for c in (wide if low <= luma(wide) <= high else near)]
+
+
+def check_tideglass_surface_controls(run, fixture_dir, root):
+    layer = root / 'layer'
+    layer.mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, layer / name)
+    lamps = root / 'world-cache/lights/Kalimdor.fgl'
+    lamps.parent.mkdir(parents=True, exist_ok=True)
+    lamps.unlink(missing_ok=True)
+
+    def frame(scene='reflection-pools', surface=1, options=None, **settings):
+        # Edge smoothing spreads a change to nearby water, so only its own check turns it on.
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0) | settings
+        (root / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items() if v is not None), encoding='ascii')
+        return run(3, directory=layer, water_scene=scene, haze_scene='tideglass-sun', tideglass_surface=surface,
+                   ao_strength=0, haze=0, depth_max=1, **(options or {}))
+
+    def changed(a, b):
+        return [(x, y) for y in range(H) for x in range(W) if a[y][x] != b[y][x]]
+
+    def in_pools(pixels):
+        return all(10 <= x < 310 and 106 <= y < 178 for x, y in pixels)
+
+    # A post stands in front of the left pool. Its colour may show on the post alone, never in the water beside it.
+    for blur in (0, 4):
+        green, _ = frame('reflection-pools-post', WaveStrength=4, SurfaceBlur=blur)
+        red, log = frame('reflection-pools-post-red', WaveStrength=4, SurfaceBlur=blur)
+        assert 'TIDEGLASS surface active' in log, log[-2400:]
+        post = [(x, y) for x, y in changed(green, red) if 96 <= x < 112]
+        leaked = [(x, y) for x, y in changed(green, red) if not 96 <= x < 112]
+        assert len(post) > 1000 and not leaked, f'SurfaceBlur {blur}: post colour in {len(leaked)} water pixels {leaked[:8]}'
+
+    # The post gives the water a hard edge. Smoothing may change water, never the post, dry ground or alpha.
+    for scene in ('reflection-pools-post', 'reflection-pools'):
+        native, _ = frame(scene, surface=0)
+        sharp, sharp_log = frame(scene, WaveStrength=4)
+        smooth, log = frame(scene, WaveStrength=4, AntiAliasing=1)
+        assert 'TIDEGLASS edge smoothing active' in log and 'TIDEGLASS edge smoothing' not in sharp_log, log[-2400:]
+        smoothed = changed(sharp, smooth)
+        painted = set(changed(native, sharp))
+        assert smoothed and painted.issuperset(smoothed), f'{scene}: {len(set(smoothed) - painted)} of {len(smoothed)} pixels were not water'
+        assert all(a[3] == b[3] for x, y in zip(sharp, smooth) for a, b in zip(x, y)), f'{scene}: smoothing changed alpha'
+        # The GPU rounds its filter positions, which can tip a rare pixel to the other sample pair.
+        wrong = [(x, y) for x, y in painted if any(abs(a - b) > 2 for a, b in zip(smooth[y][x], fxaa(sharp, x, y)))]
+        assert len(wrong) <= 5, f'{scene}: {len(wrong)} of {len(painted)} water pixels differ from the shared FXAA {wrong[:8]}'
+        print(f'Tideglass edge smoothing: {scene} changed {len(smoothed)} water pixels and nothing else')
+    unset, log = frame('reflection-pools', WaveStrength=4, AntiAliasing=None)
+    assert unset == smooth and 'TIDEGLASS edge smoothing active' in log, 'smoothing must be on when the file leaves it out'
+
+    factory, _ = frame()
+    for key, low, high in (('WaveStrength', 0, 4), ('WaveSpeed', 0, 10), ('WaveCrestShape', 0, 1), ('WaveCrestSharpness', 0, 1),
+                           ('FoamStrength', 0, 4), ('Clarity', .05, 10), ('SurfaceBlur', 0, 4), ('FineHighlights', 0, 1)):
+        ends = [frame(**{key: value})[0] for value in (low, high)]
+        assert changed(*ends), f'{key} does nothing'
+        assert all(in_pools(changed(factory, end)) for end in ends), f'{key} painted outside the water'
+        if key == 'SurfaceBlur':
+            # Only the wall just under the surface is near enough to blur differently from the deep water beside it.
+            assert all(80 <= x < 147 and y < 119 for x, y in changed(*ends)), 'SurfaceBlur changed uniform deep water'
+
+    # Open crests need a stretch of swell that gathers foam, which this moment has in the far pool.
+    crests = [frame(AnimationSeconds=3100, FoamStrength=2, OpenWaterFoam=1, OpenWaterCrestFoam=value)[0] for value in (0, 1)]
+    foam = changed(*crests)
+    assert len(foam) > 200 and in_pools(foam), f'open crest foam changed {len(foam)} pixels'
+    assert all(sum(crests[1][y][x][:3]) >= sum(crests[0][y][x][:3]) for x, y in foam), 'open crest foam darkened water'
+
+    # A lamp over the left pool leaves a glint, which belongs to the fine highlights.
+    plain = [frame(options=dict(catalogue_lamps=1), FineHighlights=value)[0] for value in (0, 1)]
+    lamps.write_bytes(b'FGL1' + struct.pack('<3I', 2, 48, 1) + struct.pack('<8fQII', 7, 1.5, .5, 1, .3, .1, 1, 9, 1, 3, 0))
+    lit = [frame(options=dict(catalogue_lamps=1), FineHighlights=value) for value in (0, 1)]
+    assert 'TIDEGLASS lamp glints active' in lit[1][1], lit[1][1][-2400:]
+    assert 'TIDEGLASS lamp glints active' not in lit[0][1], lit[0][1][-2400:]
+    red = [[b[y][x][2] - a[y][x][2] for y in range(H) for x in range(W)] for a, b in (plain, (lit[0][0], lit[1][0]))]
+    glint = [i for i, (without, with_lamp) in enumerate(zip(*red)) if with_lamp - without > 20]
+    assert len(glint) > 20 and in_pools((i % W, i // W) for i in glint), f'lamp glint covers {len(glint)} pixels'
+    lamps.unlink()
+    print(f'Tideglass surface controls: every control reaches its water, {len(glint)} lamp glint pixels, no post colour leaked')

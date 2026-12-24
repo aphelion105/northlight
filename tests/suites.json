@@ -228,6 +228,9 @@
     "description": "Vulkan GPU device tests for the Vulkan layer (no D3D9 or D3D11 tests). Requires Windows with the Vulkan loader, a Vulkan device, Zig, Vulkan headers and glslang; does not establish game FPS.",
     "tests": [
       "test_vklayer_gpu.py",
+      "test_vklayer_gpu_atmosphere.py",
+      "test_vklayer_gpu_lighting.py",
+      "test_vklayer_gpu_water.py",
       "test_vklayer_dynamic_depth.py"
     ]
   },
@@ -343,6 +346,9 @@
       "test_vklayer_frame_state.py",
       "test_vklayer_manifest.py",
       "test_vklayer_gpu.py",
+      "test_vklayer_gpu_atmosphere.py",
+      "test_vklayer_gpu_lighting.py",
+      "test_vklayer_gpu_water.py",
       "test_vklayer_dynamic_depth.py",
       "test_vklayer_loader.py"
     ]

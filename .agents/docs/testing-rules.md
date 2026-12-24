@@ -14,7 +14,10 @@ Suites for `python scripts/run_tests.py`:
 - Run targeted tests or suites first. Pass a test pattern or named suite from `tests/suites.json` instead of running all of `tests/test_*.py`:
   `python scripts/run_tests.py --agent test_<pattern>*`. Run the full suite once, at the end.
 
-- After adding a test, run `python scripts/run_tests.py --update-discovery` (updates
+- For a Vulkan layer GPU case, use the [file guide](../../tests/README.md#adding-a-vulkan-layer-gpu-case)
+  to choose the existing script by the behaviour under test. Set up its scene locally and run that script alone first.
+
+- After adding a new test script, run `python scripts/run_tests.py --agent --update-discovery` (updates
 the inventory, runs nothing) and add the test to the named suite whose contract it
 protects. Test artifacts belong in `fp.output_dir()`.
 

@@ -6,3 +6,9 @@
 - Task 2.1: the plan says slime arrives through the non-magma branch. `src/proxy/device_tideglass.inl` records that stock slime shares the magma shaders, so the liquid archive separates the medium per pixel for both verified shader pairs.
 - Task 2.1: a magma-shader pixel without matching archive evidence keeps its native look, because magma and slime cannot be told apart there. Water-shader pixels without evidence stay water.
 - Task 2.1: the `gpu_vulkan` suite was run instead of the `gpu` suite, although §2 asks for `gpu` after each shared change. The user asked for this.
+- Task 3.1: shore foam and shore waves were left to task 7.1, which must also connect its ground height map to the water shader and check them. The shader needs that map and the layer has none yet. The user chose this.
+- Task 3.1: the refraction fix lives in the layer's build-time copy of `water_ps.hlsl`, so D3D9's output is unchanged. Depth was read per texel but color was filtered, which mixed foreground color into water beside it.
+- Task 3.1: the liquid clock now wraps at 3600 seconds like D3D9's, in the magma and underwater passes too, because all three must show the same waves. The layer wrapped at 86400, which cost fast waves their float precision.
+- Task 3.2: edge smoothing covers only the water that the layer paints. Slime and magma stay unsmoothed, because step 6 names only the water surface files. D3D9 smooths the whole frame.
+- Task 3.2: edge smoothing is skipped while a reflection, refraction or seabed debug view is on, because those views show exact colors.
+- Task 3.2: the `gpu` suite was not completed, although §2 asks for it after each shared change. The user skipped it for this task. The `vklayer`, `source` and `architecture` suites passed.

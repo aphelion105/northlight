@@ -283,6 +283,9 @@ inline bool nameBlend(const Blend& n){
     return NorthlightNameBlend::name((n.writeMask&7u)!=0,n.enable,map(n.srcColor),map(n.dstColor));
 }
 
+// A negative fixed time follows the clock, which wraps like D3D9's: a larger value loses the float steps fast waves need.
+inline float liquidSeconds(float fixed,uint64_t milliseconds){return fixed>=0.f?fixed:float(std::fmod(double(milliseconds)*.001,3600.));}
+
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 using NorthlightPerformance::Family;

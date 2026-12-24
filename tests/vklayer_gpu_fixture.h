@@ -49,6 +49,13 @@ inline void applyGpuFixture(FrameState& frame) {
         if (const char* sun = std::getenv("NORTHLIGHT_TEST_SUN_DIRECTION"))
             std::sscanf(sun, "%f,%f,%f", &frame.lightDirection[0], &frame.lightDirection[1], &frame.lightDirection[2]);
     }
+    if (std::strcmp(pose, "tideglass-sun") == 0) {
+        // Low ahead of the camera, so the pools mirror it.
+        frame.dayFraction = .5f;
+        frame.lightDirection[0] = .92f;
+        frame.lightDirection[2] = .39f;
+        frame.direct[0] = frame.direct[1] = frame.direct[2] = .8f;
+    }
     if (std::strcmp(pose, "local-probe-gi") == 0) {
         frame.dayFraction = .84878f; // Both Forever discs below the horizon.
         frame.lightDirection[0] = .8f;

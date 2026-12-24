@@ -118,6 +118,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
 | `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
+| `shared-build=<script.py>` | Run a helper from `tests/` once in the job pool. Consumers get its completed output directory in `NORTHLIGHT_TEST_SHARED_BUILD` and must copy any mutable files into their own `fp.output_dir()`. A failed build fails all its consumers. |
 | `prebuild` | only with `timing`: the runner builds the test's fixtures earlier, in the parallel pool, by running the script with `NORTHLIGHT_TEST_BUILD_ONLY=1`. The script builds through `fp.build_fixture(...)` and calls `fp.build_only_done()` after its last build, before touching any device, client or timer; the measurement then runs alone and finds every object cached. A build failure FAILs the test without its serial run. With `NORTHLIGHT_FIXTURE_CACHE=0` there is no build phase |
 | `slow` | started first until the runner has a recorded duration for it |
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
@@ -125,6 +126,8 @@ A test declares what it needs on one line within its first 30 lines:
 
 GPU tests (`windows-gpu`, `vulkan`) overlap with the other tests at the default job count; pass `-j 1` to run everything serially.
 Timing tests always run alone, after the others.
+
+For Vulkan layer device checks, see [Adding a Vulkan layer GPU case](#adding-a-vulkan-layer-gpu-case).
 
 A test whose requirement is missing is reported SKIP with the reason; `--require <name>` turns that
 into a FAIL.
@@ -224,6 +227,8 @@ the native animated draw stream or measure game FPS. The selected map needs scen
 
 ## Adding a test
 
+For a new Vulkan layer GPU case, [choose an existing script](#adding-a-vulkan-layer-gpu-case) first.
+
 1. Create `tests/gpu/test_<name>.py` for the GPU suite or `tests/test_<name>.py` otherwise, with `#!/usr/bin/env python3`, a `# northlight-test:` line, a
    docstring saying what it protects, then
    `import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root`
@@ -237,6 +242,39 @@ the native animated draw stream or measure game FPS. The selected map needs scen
 
 About 50 `tests/test_*.cpp` files have no Python runner: they are built by hand as their docs
 describe (for example [support/gpu_profile/README.md](support/gpu_profile/README.md)).
+
+### Adding a Vulkan layer GPU case
+
+Choose the script by the behaviour the assertion protects. For example, a water mask that prevents
+ambient occlusion (contact darkening) belongs in the core test. A reflection on that water belongs
+in the water test.
+
+| Script in `tests/` | Add checks for |
+|---|---|
+| [test_vklayer_gpu.py](test_vklayer_gpu.py) | Loader and stub, settings, overlay, world pass detection, HDR, ambient occlusion, masks and bloom |
+| [test_vklayer_gpu_atmosphere.py](test_vklayer_gpu_atmosphere.py) | Haze, world and spell fog, regional appearance, sky, clouds, sun, moon and night brightness |
+| [test_vklayer_gpu_lighting.py](test_vklayer_gpu_lighting.py) | Terrain and building materials, weather textures and lens effects, decals, shadows, lamps, receiver marks and indirect lighting |
+| [test_vklayer_gpu_water.py](test_vklayer_gpu_water.py) | Water surfaces, magma, underwater effects, wakes, rain rings and reflections, including reflected actors |
+| [test_vklayer_dynamic_depth.py](test_vklayer_dynamic_depth.py) | Comparing depth settings changed during drawing with fixed settings, including restoration after a draw |
+
+Add the case beside related checks or in the feature helper they call. Keep it before the script's
+final `vk_validation.check_logs(validation_logs)`. Extending a script needs no discovery or suite changes.
+
+The runner builds the layer and test scene once per invocation through [vklayer_gpu_build.py](vklayer_gpu_build.py).
+[vklayer_gpu_harness.py](vklayer_gpu_harness.py) provides shared rendering helpers and a private working
+directory per script. Create settings, shader manifests, world data and frames under that script's `out`.
+If two scripts need the same scene, share a setup function and call it in each script. For example,
+atmosphere and lighting each call `write_probe_reflector()` and `write_probe_lamp()`.
+
+Run the changed script alone first. After it passes, check that the groups still work together.
+
+```sh
+python scripts/run_tests.py --agent test_vklayer_gpu_water.py
+python scripts/run_tests.py --agent "test_vklayer_gpu*" test_vklayer_dynamic_depth.py
+```
+
+If a separate script is warranted, use the same `shared-build=vklayer_gpu_build.py` tag and requirements
+as its siblings, update discovery and register it in both `gpu_vulkan` and `vklayer` in `tests/suites.json`.
 
 ## What a test may pin
 

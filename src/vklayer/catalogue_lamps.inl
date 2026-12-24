@@ -51,7 +51,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
         }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
         if(const auto* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");
-           lamps.pending.valid()&&pose&&(!std::strncmp(pose,"catalogue-",10)||!std::strcmp(pose,"local-probe-gi")))lamps.pending.wait();
+           lamps.pending.valid()&&pose&&(!std::strncmp(pose,"catalogue-",10)||!std::strcmp(pose,"tideglass-sun")||!std::strcmp(pose,"local-probe-gi")))lamps.pending.wait();
 #endif
         if(lamps.pending.valid()&&lamps.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             auto ready=lamps.pending.get();

@@ -4,6 +4,10 @@
 #include "tideglass_surface_detail.h"
 #include "tideglass_surface_slopes.h"
 #include "tideglass_surface_composite.h"
+#include "tideglass_surface_composite_fine.h"
+#include "tideglass_lamp_glints.h"
+#include "tideglass_surface_fxaa.h"
+#include "tideglass_smoothed_water_frag.h"
 #include "tideglass_wakes.inl"
 
 void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkViewport& viewport,unsigned w,unsigned h){
@@ -17,9 +21,59 @@ void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkVi
     rows[8][3]=1;
 }
 
+// At most four lamps, picked the way D3D9 picks them for its water glints.
+bool drawTideglassLampGlints(Device* dev,VkCommandBuffer cb,HostFrame& frame,HostPass pass,const float (&water)[96][4],
+                             const nlvk::FrameState& state,unsigned limit){
+    constexpr unsigned Count=4,Positions=91,Colours=Positions+Count;
+    NorthlightLocalLightSelection::Selection lamps;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        const auto& resident=dev->catalogueLamps.resident;
+        if(resident.map==state.map)
+            lamps=NorthlightLocalLightSelection::select(resident.lights,state.position,std::min(limit,Count));
+    }
+    if(!lamps.count)return false;
+    float rows[Colours+Count][4]{};
+    std::memcpy(rows,water,sizeof water);
+    for(unsigned i=0;i<Count;++i){
+        std::copy_n(lamps.position[i].data(),4,rows[Positions+i]);
+        std::copy_n(lamps.color[i].data(),4,rows[Colours+i]);
+    }
+    pass.rows=rows;pass.rowCount=std::size(rows);
+    pass.name="Tideglass lamp glints";pass.code=tideglass_lamp_glints_spv;pass.bytes=sizeof tideglass_lamp_glints_spv;
+    pass.blend.blendEnable=VK_TRUE;
+    pass.blend.srcColorBlendFactor=pass.blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
+    pass.blend.colorBlendOp=VK_BLEND_OP_ADD;
+    return hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass);
+}
+
+// A failed pass leaves the painted water as it was.
+bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& surface,const float (&water)[96][4]){
+    const auto& world=frame.world;
+    const HostTarget* smoothed;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        smoothed=hostTarget(dev,frame,"Tideglass smoothed water",world.key.w,world.key.h,world.colorFormat);
+    }
+    const auto* painted=smoothed?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
+    if(!painted)return false;
+    HostPass smooth;
+    smooth.name="Tideglass edge smoothing";smooth.target=smoothed;
+    smooth.code=tideglass_surface_fxaa_spv;smooth.bytes=sizeof tideglass_surface_fxaa_spv;
+    smooth.rows=water;smooth.rowCount=2;
+    smooth.textures[0]={surface.view};smooth.textures[2]={painted->view,true};
+    if(!hostDraw(dev,cb,frame,smooth,nlvk::Family::Tideglass))return false;
+    HostPass apply;
+    apply.name="Tideglass smoothed water";
+    apply.code=tideglass_smoothed_water_frag_spv;apply.bytes=sizeof tideglass_smoothed_water_frag_spv;
+    apply.textures[0]={surface.view};apply.textures[1]={smoothed->view};
+    apply.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    return hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass);
+}
+
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
+                         const VkViewport& liquidViewport,float trackedRain,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
     const auto& world=frame.world;
     const auto& p=state.projection;
     const float depthMin=liquidViewport.minDepth,depthMax=liquidViewport.maxDepth;
@@ -75,7 +129,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
     tideglassViewRows(c,state,liquidViewport,w,h);
-    const float time=config.testSeconds>=0.f?config.testSeconds:float(std::fmod(GetTickCount64()*.001,86400.));
+    const float time=nlvk::liquidSeconds(config.testSeconds,GetTickCount64());
     set(9,time,style.waveStrength,style.foamStrength,style.clarity);
     set(10,style.reflection,config.specular,style.stockTint,0);
     color(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));
@@ -131,20 +185,36 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         drawTideglassReflections(dev,cb,frame,pass,journal,state,config,settings.tideglassStaticMirror,movingActor,
                                 ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]);
     }
-    pass.name="Tideglass surface";pass.code=tideglass_surface_composite_spv;
-    pass.bytes=sizeof tideglass_surface_composite_spv;pass.target=nullptr;
+    const bool fine=config.fineHighlights&&config.specular>0;
+    pass.name="Tideglass surface";pass.target=nullptr;
+    pass.code=fine?tideglass_surface_composite_fine_spv:tideglass_surface_composite_spv;
+    pass.bytes=fine?sizeof tideglass_surface_composite_fine_spv:sizeof tideglass_surface_composite_spv;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    HostTarget scene{};
+    // Only the surface writes transmission. Lamp glints must leave the lighting inputs intact.
+    bool wroteTransmission=false;
     if(transmitted){
+        HostTarget scene{};
         scene.view=world.key.color;scene.w=w;scene.h=h;scene.format=world.colorFormat;
-        pass.target=&scene;pass.more[0]=transmitted;pass.clearTarget=true;
+        HostPass composite=pass;
+        composite.target=&scene;composite.more[0]=transmitted;composite.clearTarget=true;
+        wroteTransmission=hostDraw(dev,cb,frame,composite,nlvk::Family::Tideglass);
+        if(wroteTransmission){
+            lighting->bottom=receiver;lighting->transmitted=transmitted;
+        }
     }
-    if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass)){
-        if(!transmitted)return false;
-        pass.target=pass.more[0]=nullptr;pass.clearTarget=false;
-        if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
-    }else if(transmitted){
-        lighting->bottom=receiver;lighting->transmitted=transmitted;
+    if(!wroteTransmission&&!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
+    const bool inspecting=config.reflectionView||config.refractionDebug||config.seabedDebug||config.reflectionDebug;
+    if(fine&&lampLimit&&!inspecting&&
+       drawTideglassLampGlints(dev,cb,frame,pass,c,state,lampLimit)){
+        static std::atomic<bool> glintsLogged{false};
+        if(!glintsLogged.exchange(true))logf("TIDEGLASS lamp glints active map=%s",state.map);
+    }
+    if(config.antiAliasing&&!inspecting&&!tideglassReflectionView(config)){
+        static std::atomic<bool> smoothingLogged{false},skipLogged{false};
+        if(smoothTideglassSurface(dev,cb,frame,*surface,c)){
+            if(!smoothingLogged.exchange(true))logf("TIDEGLASS edge smoothing active");
+            record(cb,"NORTHLIGHT_TIDEGLASS_EDGE_SMOOTHING_PASS");
+        }else if(!skipLogged.exchange(true))logf("TIDEGLASS edge smoothing skipped: a pass or its target was unavailable");
     }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);

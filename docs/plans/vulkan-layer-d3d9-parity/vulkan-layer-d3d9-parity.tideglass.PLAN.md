@@ -245,12 +245,12 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Group 2
 
-- [ ] **3.1 Complete wave, foam, clarity, blur, and refraction controls** — step 6, surface shading
+- [x] **3.1 Complete wave, foam, clarity, blur, and refraction controls** — step 6, surface shading
   - *Done when* Compare minimum, factory, and maximum values against D3D9 at fixed lighting and time. Check wave speed, crest shape and sharpness, fine highlights, shore and open foam, shallow vs. deep blur and clarity, and refraction rejection across foreground edges. Preserve `fogSurface`.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Match Tideglass surface controls to D3D9`
 
-- [ ] **3.2 Add liquid-only edge smoothing** — step 6, anti-aliasing
+- [x] **3.2 Add liquid-only edge smoothing** — step 6, anti-aliasing
   - *Done when* Compile shared `fxaa_ps.hlsl` into a separate target and verify it blends only on qualified liquid pixels after shading. Zero bypasses it, and dry pixels and scene alpha stay unchanged.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Smooth liquid edges with shared FXAA`
