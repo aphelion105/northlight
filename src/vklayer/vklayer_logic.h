@@ -347,7 +347,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
         unsigned actorRadius=0,actorBudgetMiB=0,actorCpuMs=0,minSkinnedTriangles=0,blobStrength=0;
     } shadow;
     bool tideglassMagma=false,tideglassMagmaShade=false,tideglassMagmaGlow=false,tideglassMagmaBracket=false;
-    bool wantsMagmaReceiver() const {return tideglassMagma||tideglassMagmaShade||tideglassMagmaGlow||tideglassMagmaBracket;}
+    bool wantsMagmaReceiver() const {return tideglassMagma||tideglassMagmaShade||tideglassMagmaGlow;}
     // The client draws slime with the magma shaders.
     bool wantsMagmaShaders() const {return wantsMagmaReceiver()||tideglassSlime;}
     bool wantsLiquidSurface() const {return tideglassSurface||wantsMagmaShaders();}

@@ -18,6 +18,7 @@ LayerSettings layerSettings;
 bool fogFamilyOn() { return nlvk::familyOn(nlvk::Family::Fog, layerSettings.evidence); }
 bool skyFamilyOn() { return nlvk::familyOn(nlvk::Family::Sky, layerSettings.evidence); }
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
+bool tideglassFamilyOn() { return nlvk::familyOn(nlvk::Family::Tideglass, layerSettings.evidence); }
 bool screenWeatherFamilyOn() { return nlvk::familyOn(nlvk::Family::ScreenWeather, layerSettings.evidence); }
 std::shared_ptr<const NorthlightCelestialProfiles::Table> layerCelestialTable() {
     std::lock_guard<std::mutex> guard(layerSettings.celestialLock);

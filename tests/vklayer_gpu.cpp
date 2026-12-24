@@ -277,6 +277,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool frostWarmup=std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")!=nullptr;
     const char* waterScene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");
     const bool magmaScene=waterScene&&std::strncmp(waterScene,"magma-receiver",14)==0;
+    const bool texturedMagma=magmaScene&&std::strstr(waterScene,"-textured");
     const bool surface=magmaScene||(waterScene&&std::strncmp(waterScene,"surface",7)==0);
     const bool distantWater=waterScene&&!std::strcmp(waterScene,"surface-distant");
     const bool receiverPools=waterScene&&!std::strncmp(waterScene,"reflection-pools",16);
@@ -598,6 +599,81 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&namePipe));
             ds.depthWriteEnable=priorWrite;
         }
+        // Uploads before the secondaries are recorded, so the layer has hashed the texture when a draw binds it.
+        const auto sampledTexture=[&](uint32_t side)->int{
+            VkDescriptorSetLayoutBinding b{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+            VkDescriptorSetLayoutCreateInfo sli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            sli.bindingCount=1;sli.pBindings=&b;
+            VKCHECK(vkCreateDescriptorSetLayout(device,&sli,nullptr,&skyBillSetLayout));
+            VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
+            VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            pli.setLayoutCount=1;pli.pSetLayouts=&skyBillSetLayout;pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&pc;
+            VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&skyBillLayout));
+            VkImageCreateInfo ti{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            ti.imageType=VK_IMAGE_TYPE_2D;ti.format=VK_FORMAT_B8G8R8A8_UNORM;ti.extent={side,side,1};ti.mipLevels=1;ti.arrayLayers=1;
+            ti.samples=VK_SAMPLE_COUNT_1_BIT;ti.tiling=VK_IMAGE_TILING_OPTIMAL;
+            ti.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+            VKCHECK(vkCreateImage(device,&ti,nullptr,&skyTexImage));
+            VkMemoryRequirements treq{};vkGetImageMemoryRequirements(device,skyTexImage,&treq);
+            VkMemoryAllocateInfo tai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            tai.allocationSize=treq.size;tai.memoryTypeIndex=memoryType(treq.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            VKCHECK(vkAllocateMemory(device,&tai,nullptr,&skyTexMemory));
+            VKCHECK(vkBindImageMemory(device,skyTexImage,skyTexMemory,0));
+            VkImageViewCreateInfo tvi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            tvi.image=skyTexImage;tvi.viewType=VK_IMAGE_VIEW_TYPE_2D;tvi.format=VK_FORMAT_B8G8R8A8_UNORM;
+            tvi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+            VKCHECK(vkCreateImageView(device,&tvi,nullptr,&skyTexView));
+            VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+            VKCHECK(vkCreateSampler(device,&sci,nullptr,&skyTexSampler));
+            VkBufferCreateInfo sbi2{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            sbi2.size=side*side*4;sbi2.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            VKCHECK(vkCreateBuffer(device,&sbi2,nullptr,&skyStageBuffer));
+            VkMemoryRequirements sreq{};vkGetBufferMemoryRequirements(device,skyStageBuffer,&sreq);
+            VkMemoryAllocateInfo sai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            sai.allocationSize=sreq.size;sai.memoryTypeIndex=memoryType(sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            VKCHECK(vkAllocateMemory(device,&sai,nullptr,&skyStageMemory));
+            VKCHECK(vkBindBufferMemory(device,skyStageBuffer,skyStageMemory,0));
+            void* smap=nullptr;VKCHECK(vkMapMemory(device,skyStageMemory,0,side*side*4,0,&smap));
+            uint8_t* px=static_cast<uint8_t*>(smap);
+            for(unsigned k=0;k<side*side*4;++k)px[k]=uint8_t(k*13+7);
+            VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1};
+            VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            dpi.maxSets=1;dpi.poolSizeCount=1;dpi.pPoolSizes=&ps;
+            VKCHECK(vkCreateDescriptorPool(device,&dpi,nullptr,&skyBillPool));
+            VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            dsai.descriptorPool=skyBillPool;dsai.descriptorSetCount=1;dsai.pSetLayouts=&skyBillSetLayout;
+            VKCHECK(vkAllocateDescriptorSets(device,&dsai,&skyBillSet));
+            VkDescriptorImageInfo dii{skyTexSampler,skyTexView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet wds{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            wds.dstSet=skyBillSet;wds.dstBinding=0;wds.descriptorCount=1;
+            wds.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;wds.pImageInfo=&dii;
+            vkUpdateDescriptorSets(device,1,&wds,0,nullptr);
+            VkCommandBuffer upCb=VK_NULL_HANDLE;
+            VkCommandBufferAllocateInfo ucai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            ucai.commandPool=pool;ucai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ucai.commandBufferCount=1;
+            VKCHECK(vkAllocateCommandBuffers(device,&ucai,&upCb));
+            VkCommandBufferBeginInfo ubi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            ubi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            VKCHECK(vkBeginCommandBuffer(upCb,&ubi));
+            VkImageMemoryBarrier toDst{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            toDst.srcQueueFamilyIndex=toDst.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            toDst.image=skyTexImage;toDst.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+            toDst.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;toDst.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            toDst.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(upCb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&toDst);
+            VkBufferImageCopy reg{};reg.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};reg.imageExtent={side,side,1};
+            vkCmdCopyBufferToImage(upCb,skyStageBuffer,skyTexImage,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&reg);
+            VkImageMemoryBarrier toShader=toDst;
+            toShader.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;toShader.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            toShader.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;toShader.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(upCb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&toShader);
+            VKCHECK(vkEndCommandBuffer(upCb));
+            VkSubmitInfo usi{VK_STRUCTURE_TYPE_SUBMIT_INFO};usi.commandBufferCount=1;usi.pCommandBuffers=&upCb;
+            VKCHECK(vkQueueSubmit(queue,1,&usi,VK_NULL_HANDLE));
+            VKCHECK(vkQueueWaitIdle(queue));
+            vkUnmapMemory(device,skyStageMemory);
+            return 0;
+        };
         if(skyBand){
             // Sky-band pipelines: depth test/write disabled, opaque background + alpha foreground + textured billboard.
             auto skyDs=ds;skyDs.depthTestEnable=VK_FALSE;skyDs.depthWriteEnable=VK_FALSE;
@@ -615,80 +691,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     skyBlend.srcColorBlendFactor=skyBlend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
                     skyBlend.dstColorBlendFactor=skyBlend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
                 }
-                VkDescriptorSetLayoutBinding b{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-                VkDescriptorSetLayoutCreateInfo sli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-                sli.bindingCount=1;sli.pBindings=&b;
-                VKCHECK(vkCreateDescriptorSetLayout(device,&sli,nullptr,&skyBillSetLayout));
-                VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
-                VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-                pli.setLayoutCount=1;pli.pSetLayouts=&skyBillSetLayout;pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&pc;
-                VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&skyBillLayout));
+                if(sampledTexture(4))return 1;
                 skyGp.layout=skyBillLayout;
                 VKCHECK(createWorldPipeline(skyGp,&skyBillPipe));
-                VkImageCreateInfo ti{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-                ti.imageType=VK_IMAGE_TYPE_2D;ti.format=VK_FORMAT_B8G8R8A8_UNORM;ti.extent={4,4,1};ti.mipLevels=1;ti.arrayLayers=1;
-                ti.samples=VK_SAMPLE_COUNT_1_BIT;ti.tiling=VK_IMAGE_TILING_OPTIMAL;
-                ti.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
-                VKCHECK(vkCreateImage(device,&ti,nullptr,&skyTexImage));
-                VkMemoryRequirements treq{};vkGetImageMemoryRequirements(device,skyTexImage,&treq);
-                VkMemoryAllocateInfo tai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-                tai.allocationSize=treq.size;tai.memoryTypeIndex=memoryType(treq.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-                VKCHECK(vkAllocateMemory(device,&tai,nullptr,&skyTexMemory));
-                VKCHECK(vkBindImageMemory(device,skyTexImage,skyTexMemory,0));
-                VkImageViewCreateInfo tvi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-                tvi.image=skyTexImage;tvi.viewType=VK_IMAGE_VIEW_TYPE_2D;tvi.format=VK_FORMAT_B8G8R8A8_UNORM;
-                tvi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-                VKCHECK(vkCreateImageView(device,&tvi,nullptr,&skyTexView));
-                VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-                VKCHECK(vkCreateSampler(device,&sci,nullptr,&skyTexSampler));
-                VkBufferCreateInfo sbi2{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-                sbi2.size=4*4*4;sbi2.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-                VKCHECK(vkCreateBuffer(device,&sbi2,nullptr,&skyStageBuffer));
-                VkMemoryRequirements sreq{};vkGetBufferMemoryRequirements(device,skyStageBuffer,&sreq);
-                VkMemoryAllocateInfo sai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-                sai.allocationSize=sreq.size;sai.memoryTypeIndex=memoryType(sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-                VKCHECK(vkAllocateMemory(device,&sai,nullptr,&skyStageMemory));
-                VKCHECK(vkBindBufferMemory(device,skyStageBuffer,skyStageMemory,0));
-                void* smap=nullptr;VKCHECK(vkMapMemory(device,skyStageMemory,0,4*4*4,0,&smap));
-                uint8_t* px=static_cast<uint8_t*>(smap);
-                for(unsigned k=0;k<4*4*4;++k)px[k]=uint8_t(k*13+7);
-                VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1};
-                VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-                dpi.maxSets=1;dpi.poolSizeCount=1;dpi.pPoolSizes=&ps;
-                VKCHECK(vkCreateDescriptorPool(device,&dpi,nullptr,&skyBillPool));
-                VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-                dsai.descriptorPool=skyBillPool;dsai.descriptorSetCount=1;dsai.pSetLayouts=&skyBillSetLayout;
-                VKCHECK(vkAllocateDescriptorSets(device,&dsai,&skyBillSet));
-                VkDescriptorImageInfo dii{skyTexSampler,skyTexView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-                VkWriteDescriptorSet wds{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                wds.dstSet=skyBillSet;wds.dstBinding=0;wds.descriptorCount=1;
-                wds.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;wds.pImageInfo=&dii;
-                vkUpdateDescriptorSets(device,1,&wds,0,nullptr);
-                // Upload synchronously before recording secondaries so skyUpload hashes skyTexImage before CmdDraw.
-                VkCommandBuffer upCb=VK_NULL_HANDLE;
-                VkCommandBufferAllocateInfo ucai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-                ucai.commandPool=pool;ucai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ucai.commandBufferCount=1;
-                VKCHECK(vkAllocateCommandBuffers(device,&ucai,&upCb));
-                VkCommandBufferBeginInfo ubi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-                ubi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-                VKCHECK(vkBeginCommandBuffer(upCb,&ubi));
-                VkImageMemoryBarrier toDst{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-                toDst.srcQueueFamilyIndex=toDst.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-                toDst.image=skyTexImage;toDst.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-                toDst.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;toDst.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-                toDst.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-                vkCmdPipelineBarrier(upCb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&toDst);
-                VkBufferImageCopy reg{};reg.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};reg.imageExtent={4,4,1};
-                vkCmdCopyBufferToImage(upCb,skyStageBuffer,skyTexImage,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&reg);
-                VkImageMemoryBarrier toShader=toDst;
-                toShader.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;toShader.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                toShader.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;toShader.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-                vkCmdPipelineBarrier(upCb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&toShader);
-                VKCHECK(vkEndCommandBuffer(upCb));
-                VkSubmitInfo usi{VK_STRUCTURE_TYPE_SUBMIT_INFO};usi.commandBufferCount=1;usi.pCommandBuffers=&upCb;
-                VKCHECK(vkQueueSubmit(queue,1,&usi,VK_NULL_HANDLE));
-                VKCHECK(vkQueueWaitIdle(queue));
-                vkUnmapMemory(device,skyStageMemory);
             }
             if(std::strstr(skyBand,"query")){
                 VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -718,6 +723,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             blend.blendEnable=priorBlend;
             ds.depthCompareOp=priorCompare;
             vkDestroyShaderModule(device,magmaFs,nullptr);vkDestroyShaderModule(device,magmaVs,nullptr);
+            if(texturedMagma&&sampledTexture(16))return 1;
         }
         stages[0].module=vs;
         if(surface){
@@ -1075,8 +1081,18 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 if(magmaScene){
                     const bool equalDepth=std::strstr(waterScene,"equal-colour")!=nullptr;
                     // The fixture magma vertex program adds .0001 to clip depth.
-                    const Quad lava{{-.94f,-.5f,.22f,.98f},{.9f,.12f,.03f,.625f},equalDepth?LiquidPrefixDepth-.0001f:.45f};
+                    Quad lava{{-.94f,-.5f,.22f,.98f},{.9f,.12f,.03f,.625f},equalDepth?LiquidPrefixDepth-.0001f:.45f};
                     vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,magmaPipe);
+                    if(texturedMagma){
+                        if(!std::strstr(waterScene,"-whole")){
+                            // The left part binds no texture; the right part is a second draw with one.
+                            lava.rect[2]=-.4f;
+                            vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lava,&lava);
+                            vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+                            lava.rect[0]=-.4f;lava.rect[2]=.22f;
+                        }
+                        vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,skyBillLayout,0,1,&skyBillSet,0,nullptr);
+                    }
                     vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lava,&lava);
                     vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
                 }

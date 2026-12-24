@@ -4,6 +4,7 @@
 #include "dynamic_depth_key.h"
 #include "effect_row_reuse.h"
 #include "shared_quality.h"
+#include "liquid_texture_identity.h"
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
 #include "equipment_fog.h"
@@ -143,7 +144,9 @@ static void aoLines(){
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Unknown);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     CHECK(nlvk::applyAoLine(s,"equipmentfogtrace=1")&&s.equipmentFogTrace);
-    CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&s.wantsMagmaReceiver());
+    CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&!s.wantsLiquidSurface());
+    CHECK(NorthlightLiquidTexture::identifyLiquidMip(UINT64_C(0x006885f655d4efb6))==NorthlightLiquidTexture::LiquidSurface::Fel);
+    CHECK(NorthlightLiquidTexture::identifyLiquidMip(UINT64_C(0x009cd0ed06add046))==NorthlightLiquidTexture::LiquidSurface::Lava);
     CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=0")&&!s.tideglassMagmaBracket);
     // Feature keys are not northlight.debug.ini settings any more: rejected, and the settings stay as they were.
     for(const char* line:{"aomethod = 3","staticshadows = 125","radius=3","strength=50","haze=33","fog=0","tideglasssurface=1","bloom=0"})

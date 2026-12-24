@@ -7,7 +7,7 @@ extern std::mutex replayLock;
 ReplayList* replayOf(VkCommandBuffer cb);
 const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need);
 uint32_t deviceMemoryType(Device* dev,uint32_t bits,VkMemoryPropertyFlags flags);
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass cls,F&& draw,uint64_t primitives=1,bool direct=false);
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass cls,F&& draw,uint64_t primitives=1,bool direct=false,bool felMagma=false);
 template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,uint32_t primitives,const ReplayIndirect& indirect,F&& draw);
 
 void auroraShader(Device* dev,VkShaderModule shader,uint64_t hash){

@@ -1081,6 +1081,8 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
     if(f.magmaGlowMips)dev->DestroyImageView(dev->handle,f.magmaGlowMips,nullptr);
     hostFreeImage(dev,f.magmaGlowHalo);
+    if(f.magmaGlowColourMips)dev->DestroyImageView(dev->handle,f.magmaGlowColourMips,nullptr);
+    hostFreeImage(dev,f.magmaGlowColours);
     for(auto& t:f.targets)hostFreeImage(dev,t.second);
     freeStockAppearanceUpload(dev,f.appearance);
     hostFreeImmutable(dev,f.liquidMedia.texture);

@@ -79,7 +79,7 @@ std::atomic<unsigned> skipped{0},faded{0},seen{0},pushOther{0};
 
 // CreateImage hook; the caller holds no lock.
 void blobImageCreated(VkImage image,const VkImageCreateInfo& info){
-    if(!blobshadow::tracking.load(std::memory_order_relaxed)&&!shadowsFamilyOn()&&!screenWeatherFamilyOn()&&!skyFamilyOn())return;
+    if(!blobshadow::tracking.load(std::memory_order_relaxed)&&!shadowsFamilyOn()&&!screenWeatherFamilyOn()&&!skyFamilyOn()&&!tideglassFamilyOn())return;
     blobshadow::tracking.store(true,std::memory_order_relaxed);
     std::lock_guard<std::mutex> g(objectLock);
     auto& s=blobshadow::state();
@@ -120,7 +120,7 @@ void blobUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const V
 // UpdateDescriptorSets hook; the caller holds no lock. Tracks which (binding, element) of each set holds a candidate image.
 // Records, or clears, the candidate image behind `imageView` at (set, key). Lock held.
 // The descriptor tracker also keeps the images the weather tags may name (weather_textures.inl).
-bool blobTracked(Device* dev,const blobshadow::State& s,VkImage image){return s.images.count(image)||dev->weatherLens.textures.images.count(image)||dev->skyTextures.images.count(image);}
+bool blobTracked(Device* dev,const blobshadow::State& s,VkImage image){return s.images.count(image)||dev->weatherLens.textures.images.count(image)||dev->skyTextures.images.count(image)||dev->liquidTextures.images.count(image);}
 void blobPlace(Device* dev,blobshadow::State& s,VkDescriptorSet set,uint64_t key,VkImageView imageView,unsigned type){
     const auto view=dev->views.find(imageView);
     if(view!=dev->views.end()){
@@ -188,7 +188,7 @@ void blobTemplateUpdate(Device* dev,VkDescriptorSet set,VkDescriptorUpdateTempla
 
 // CreateShaderModule hook: keeps the code of fragments the fade can rewrite. The caller holds no lock.
 void blobModule(Device*,const VkShaderModuleCreateInfo* info,VkShaderModule module){
-    if(shadowsFamilyOn()||screenWeatherFamilyOn()||skyFamilyOn())blobshadow::tracking.store(true,std::memory_order_relaxed);   // weather & sky tags need the bind and descriptor tracking too
+    if(shadowsFamilyOn()||screenWeatherFamilyOn()||skyFamilyOn()||tideglassFamilyOn())blobshadow::tracking.store(true,std::memory_order_relaxed);   // weather, sky & liquid tags need the bind and descriptor tracking too
     if(!shadowsFamilyOn())return;
     const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
     if(!code.valid||!code.entry(4))return;   // fade() judges the shape when a modulate pipeline is built

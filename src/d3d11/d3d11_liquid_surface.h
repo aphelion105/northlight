@@ -1,5 +1,6 @@
 #pragma once
 #include "d3d11_material_cache.h"
+#include "liquid_texture_identity.h"
 #include "TideglassSlime.h"
 #include "TideglassLava.h"
 #include "TideglassCells.h"
@@ -12,7 +13,8 @@
 #include "TideglassLamps.h"
 
 namespace nl11 {
-enum class LiquidSurface {Unknown,Water,Slime,Lava,Fel};
+using NorthlightLiquidTexture::LiquidSurface;
+using NorthlightLiquidTexture::identifyLiquidMip;
 // Magma can arrive between terrain and the first opaque models. Save
 // its coverage until the world composite. Only a proven native depth
 // writer can own a tie with final world depth. Do not mix the two modes.
@@ -44,12 +46,6 @@ inline bool canDeferMagma(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *color
     return desc.MipLevels==1 && desc.ArraySize==1 && desc.Width==world.w && desc.Height==world.h &&
         view.Format==world.colorFormat && desc.SampleDesc.Count==world.samples.Count &&
         desc.SampleDesc.Quality==world.samples.Quality;
-}
-inline LiquidSurface identifyLiquidMip(uint64_t hash) {
-    switch(hash) {
-#include "d3d11_liquid_ids.inl"
-    default:return LiquidSurface::Unknown;
-    }
 }
 struct LiquidTextures {
     ComPtr<ID3D11Resource> source;

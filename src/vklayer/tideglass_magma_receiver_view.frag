@@ -66,6 +66,6 @@ void main() {
         vec4 halo = texelFetch(magmaHalo, cell, 0);
         colour = vec4(halo.r, halo.g, halo.a, 0);
     } else {
-        colour = vec4(receiver.x, 0, 1, 0);
+        colour = vec4(abs(receiver.x), 0, 1, 0);
     }
 }

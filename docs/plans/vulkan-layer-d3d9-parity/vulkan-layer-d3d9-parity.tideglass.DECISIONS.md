@@ -48,3 +48,8 @@
 - Task 6.1: slime reflects the screen, the cached scenery and the ships, but not the actor mirror, whose plane belongs to the water pool. Actors on screen still reflect through the screen trace.
 - Task 6.1: the shader rows and input checks of the water surface moved into helpers that slime shares. The fixture knob `NORTHLIGHT_TEST_TIDEGLASS_SLIME_RIPPLES` is gone, because slime now steps its own ripples.
 - Task 6.1: the `gpu` suite was not completed, although §2 asks for it after each shared change. The user skipped it for this task. The `vklayer` suite, with its GPU water tests, passed on the final code.
+- Task 6.2: fel magma is told from ordinary magma by the 16x16 mip of its stock texture, because the liquid archive only says "magma". A texture outside the table, or an indirect draw, keeps the ordinary colours. D3D9 uses the liquid type id instead.
+- Task 6.2: the D3D11 table of stock liquid textures moved from `src/d3d11/d3d11_liquid_ids.inl` to `src/core/liquid_texture_ids.inl`, with `src/core/liquid_texture_identity.h` around it, so that both backends share it. Its contents did not change.
+- Task 6.2: `tideglassmagmabracket` no longer turns the magma passes on by itself. It only adds its depth check while `Lava` is on. The GPU cases that relied on the bracket alone now also ask for magma.
+- Task 6.2: when magma shading is wanted but fails, the glow is skipped too, as on D3D9.
+- Task 6.2: GPU tests were not completed, although §2 asks for the `gpu` suite after each shared change. The user skipped them for this task. The new magma check passed on its own on the GPU; the edited bracket cases in `test_vklayer_gpu_water.py` were not run.
