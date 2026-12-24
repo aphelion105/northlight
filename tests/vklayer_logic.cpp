@@ -945,6 +945,20 @@ static void gpuBudgetFogSteps(){
     CHECK(!nlvk::fogFroxelHistory(3)&&!nlvk::fogFroxelHistory(NorthlightGpuBudget::MaxLevel));
 }
 
+static void submergedWeather(){
+    using NorthlightWeather::Kind;
+    nlvk::SubmergedWeather weather;
+    const NorthlightWeather::State drawn{Kind::Snow,.5f,1.f};
+    NorthlightX64World::StockPrecipitationSample rain;
+    rain.kind=Kind::Rain;rain.intensity=.75f;
+    CHECK(weather.update(nullptr,drawn,1000).kind==Kind::Snow);
+    const auto read=weather.update(&rain,{},1010);
+    CHECK(read.kind==Kind::Rain&&read.intensity==.75f&&NorthlightWeather::stormWeight(read,true)==.75f);
+    // The client can change its weather during a read. One failed read must not make the rings flicker.
+    CHECK(weather.update(nullptr,{},1500).kind==Kind::Rain);
+    CHECK(weather.update(nullptr,{},1011+nlvk::SubmergedWeather::HoldMs).kind==Kind::None);
+}
+
 static void framePacing(){
     using P=nlvk::FramePacing;
     constexpr uint64_t Ms=1000000;
@@ -2572,7 +2586,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

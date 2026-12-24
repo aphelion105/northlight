@@ -470,6 +470,7 @@ struct Device {
     NorthlightHorizonHaze::State horizon;
     NorthlightApparentHorizon::Smooth horizonEdge;
     NorthlightWeather::Tracker climate;
+    nlvk::SubmergedWeather submergedWeather;
     ULONGLONG climateTick=0;
     unsigned long long climateSerial=0;
     std::string climateMap;
@@ -2064,6 +2065,7 @@ void requireDryFogCamera(nlvk::FrameState& state){
     unsigned liquid=0;
     // The outdoor sky state can still be active while the camera is submerged.
     state.outdoorFog=layout.cameraType&&NorthlightX64World::read(base+layout.cameraType,liquid)&&liquid==0;
+    state.submergedOutdoors=!state.outdoorFog;
 }
 
 void logFrameStats(const Device* dev){
@@ -2111,6 +2113,9 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     const auto drawProjection=next.projection;
     if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.position,next.serial))useHazeInputs(next,*use);
     if(dev->drawCamera.byRows())next.projection=drawProjection;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(getenv("NORTHLIGHT_TEST_STALE_PROJECTION"))next.projectionLive=false;
+#endif
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
@@ -3085,7 +3090,7 @@ void refreshCaptureDemand(const nlvk::AoSettings& s){
     magmaProjectionWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket&&s.wantsMagmaReceiver(),std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime)&&s.tideglassRipples),std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime||s.tideglassUnderwater)&&s.tideglassRipples),std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -4043,21 +4048,23 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool bloom=s.bloom&&s.bloomStrength>0&&!s.noBloom&&!s.debug&&fullSdr;
     const auto submerged=fullSdr?underwaterCamera(dev,state,s):TideglassCamera{};
     const bool belowSurface=submerged.depth>0&&submerged.camera!=WaterHostLiquidUnknown;
-    const bool underwater=s.tideglassUnderwater&&belowSurface;
+    const bool underwater=belowSurface&&(submerged.camera==WaterHostLiquidSlime?s.tideglassSlime:s.tideglassUnderwater);
     const auto lens=belowSurface?LensWeather{}:lensWeather(weather,state,s,world.sampledColor);
     const float rain=s.rainLens&&s.rainLensStrength>0?lens.rain:0;
     const float snow=((s.snowLens&&s.snowLensStrength>0)||(s.snowFrost&&s.snowFrostStrength>0))?lens.snow:0;
     const float sand=s.sandLens&&s.sandLensStrength>0?lens.sand:0;
     auto rejectSurface=[&](unsigned reason,const char* why){
-        static std::atomic<unsigned> observed{0};
-        if(!(observed.fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))logf("TIDEGLASS surface skipped: %s",why);
+        static std::atomic<unsigned> observed[2]{};
+        if(!(observed[underwater].fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))
+            logf(underwater?"TIDEGLASS underwater keeps the basic view: %s":"TIDEGLASS surface skipped: %s",why);
         return VkViewport{};
     };
     const auto surfaceViewport=[&]{
         VkViewport viewport{};
-        if(!s.wantsLiquidSurface()||!pass.waterCaptured)return viewport;
+        if(!s.wantsLiquidSurface()&&!underwater)return viewport;
+        if(!pass.waterCaptured)return underwater?rejectSurface(13,"no scene was captured before the liquid"):viewport;
         if(!s.live||!s.masks||s.debug||!fullSdr||pass.waterBlocked)return rejectSurface(0,"world capture state is incompatible");
-        if(!submerged.dry)return rejectSurface(1,fmt("dry camera unavailable (camera=%d sky=%d projection=%d medium=%d)",
+        if(!submerged.dry&&!underwater)return rejectSurface(1,fmt("dry camera unavailable (camera=%d sky=%d projection=%d medium=%d)",
             int(state.camera),int(state.sky),int(state.projectionLive),int(submerged.camera)).c_str());
         std::lock_guard<std::mutex> guard(replayLock);
         for(const auto secondary:pass.secondaries){
@@ -4079,7 +4086,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(viewport.width==0)return rejectSurface(5,"no liquid viewport");
         return viewport;
     }();
-    const bool liquidSurface=surfaceViewport.width>0;
+    const bool liquidSurface=surfaceViewport.width>0&&!underwater;
+    const bool airView=surfaceViewport.width>0&&underwater;
     const bool haze=s.haze&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.hazeInputs&&state.projectionLive&&state.fog.on&&fullSdr;
     // masks=0 (northlight.debug.ini) turns every outdoor sky effect off, celestial bodies included: it cannot isolate a mask that
     // hides the moon. To test the masks, read them back at the pixel instead (docs/x64-vulkan-layer.md, "A sun or moon
@@ -4119,7 +4127,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
-    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid||
+    const auto trackedWeather=haze||regional||clouds||liquidSurface||underwater||catalogueMedium||atmosphere.valid||
         (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
@@ -4146,7 +4154,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto auroraGiSource=auroraRadiancePoll(dev,state,s);
     if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s),skyFrame,moonClouds,auroraGiSource);
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
-    const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
+    const auto waterWeather=underwater?underwaterWeather(dev,state,trackedWeather):trackedWeather;
+    const float waterRain=waterWeather.kind==NorthlightWeather::Kind::Rain?waterWeather.intensity:0.f;
     float nightAmbient[3]{};
     if(s.nightBrightness&&outdoorFog)nlvk::resolveNightAmbient(state,s,skyFrame,nightAmbient);
     const bool night=std::any_of(nightAmbient,nightAmbient+3,[](float light){return light>0.f;});
@@ -4183,7 +4192,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||staticSun||worldLighting||appearanceWanted;
+    const bool ownedFrame=liquidSurface||airView||(underwater&&s.tideglassUnderwaterScenery)||staticSun||worldLighting||appearanceWanted;
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -4438,7 +4447,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
     shotStage(5);
-    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,state,s,submerged,*effect);
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,
+                                                                     NorthlightWeather::stormWeight(waterWeather,true));
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }
@@ -4647,7 +4657,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
                          settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||settings.tideglassActorMirror||actorMirrorForced;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
-    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.wantsLiquidSurface()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
+    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.wantsWaterScene()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
         if(!settings.wantsStaticMirror()||(settings.water&&settings.water->config.reflectionProducer!=3)){
             releaseStaticMirror(dev);

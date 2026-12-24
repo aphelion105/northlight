@@ -21,12 +21,14 @@ unsigned bindTideglassWakes(Device* dev, const nlvk::FrameState& state, float (&
         dev->wakeTracks.sample(inputs, GetTickCount(), values);
     }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(const char* scene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");scene&&!std::strcmp(scene,"reflection")){
+    const char* scene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");
+    const bool overhead=scene&&!std::strcmp(scene,"reflection-ceiling-ship");
+    if(overhead||(scene&&!std::strcmp(scene,"reflection"))){
         values.boatCount=1;
         auto& boat=values.boats[0];
         boat.position[0]=state.position[0]+14.f;
         boat.position[1]=state.position[1];
-        boat.position[2]=state.position[2]-1.f;
+        boat.position[2]=state.position[2]+(overhead?4.f:-1.f);
         boat.direction[0]=1.f;
         boat.speed=8.f;
         boat.trailCount=kWaterBoatTrailPoints;

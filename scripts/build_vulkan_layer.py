@@ -1133,7 +1133,8 @@ def compile_tideglass(tool, generated):
 
     source = northlight_paths.REPO / 'tideglass' / 'shaders'
     magma_bakes = ('cells', 'slope', 'noise', 'foam', 'flow')
-    inputs = ('underwater_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
+    inputs = ('underwater_ps.hlsl', 'underwater_shared_ps.hlsl', 'underwater_scenery_ps.hlsl', 'slime_underwater_scenery_ps.hlsl',
+              'underwater_foam_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
               'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
               'reflection_visibility.hlsli', 'ripple_ps.hlsl', 'slime_fade.hlsli',
@@ -1163,8 +1164,14 @@ def compile_tideglass(tool, generated):
                 raise SystemExit('Tideglass: underwater pixel input changed')
             data = '[[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;\n' + data.replace(raw_depth,
                 '    if (any(tex2Dlod(standaloneEffectCoverage, float4((pixel + .5) * cTexelGrid.xy, 0, 0)) > 0)) discard;\n' + raw_depth)
+            # The layer's own addition: D3D9 has no rain rings on the surface seen from below.
+            slope = '-ShoreWaveSlope(hit.xy, hit.z, footprint) - wake.xy'
+            if data.count(slope) != 1:
+                raise SystemExit('Tideglass: underside slope changed')
+            data = data.replace(slope, slope + ' - RainRings(hit, nlRegisters[32].z, distance, nlRegisters[32].w)')
         path.write_text(data, encoding='utf-8')
-    compile_tideglass_fragment(tool, generated, water / 'underwater_ps.hlsl', 'tideglass_underwater')
+    for shader in ('underwater', 'underwater_shared', 'underwater_scenery', 'slime_underwater_scenery', 'underwater_foam'):
+        compile_tideglass_fragment(tool, generated, water / (shader + '_ps.hlsl'), 'tideglass_' + shader)
     compile_tideglass_fragment(tool, generated, water / 'ripple_ps.hlsl', 'tideglass_ripple_step')
 
     magma_halo = water / 'tideglass_magma_halo.hlsl'
@@ -1346,10 +1353,12 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_underwater_mirror.hlsl',
                  northlight_paths.SHADERS / 'world_effects_transfer.hlsl',
                  northlight_paths.REPO / 'src' / 'water' / 'water_screen_reflection.hlsli'):
         (water / path.name).write_bytes(path.read_bytes())
     compile_tideglass_fragment(tool, generated, water / 'tideglass_receiver_plane.hlsl', 'tideglass_receiver_plane')
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_underwater_mirror.hlsl', 'tideglass_underwater_mirror')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_reflection.hlsl', 'tideglass_reflection')
     for shader, variant in (('tideglass_reflection_color', ''), ('tideglass_reflection_hit', '#define REFLECTION_HIT 1\n')):
         wrapper = water / (shader + '.hlsl')

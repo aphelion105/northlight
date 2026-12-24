@@ -53,3 +53,14 @@
 - Task 6.2: `tideglassmagmabracket` no longer turns the magma passes on by itself. It only adds its depth check while `Lava` is on. The GPU cases that relied on the bracket alone now also ask for magma.
 - Task 6.2: when magma shading is wanted but fails, the glow is skipped too, as on D3D9.
 - Task 6.2: GPU tests were not completed, although §2 asks for the `gpu` suite after each shared change. The user skipped them for this task. The new magma check passed on its own on the GPU; the edited bracket cases in `test_vklayer_gpu_water.py` were not run.
+- Task 6.3: the camera immersion is read whatever the water settings say, also while Tideglass is gated off. Fog, sky bodies and lens weather have to know about it, as on D3D9.
+- Task 6.3: inside slime the view follows `Slime`, inside water `Underwater`, as on D3D9. Before this, `Underwater` alone turned on both. The slime GPU cases now also set the slime flag.
+- Task 6.3: the shader choice moved to `passes` and `shader` in `tideglass/src/render/underwater_lighting.h`, used by D3D9 and the layer. The two digests in `tideglass/source.json` changed with it. The D3D9 choices are the same as before.
+- Task 6.3: the scenery mirror traces the cached world and ships per pixel (`tideglass_underwater_mirror.hlsl`) instead of drawing a second view as D3D9 does, because the layer already has them as a ray-traced arena. Characters are not in it.
+- Task 6.3: when the cached world is not loaded or `ReflectionProducer` is not 3, the view uses the plain shader, except that producer 0 keeps the scenery shader without a mirror. Both match what D3D9 does with a missing owned scene and a host view.
+- Task 6.3: the remembered sky (`m_observedAir`) is not built in the layer, so its weight stays 0. Shore foam and seabed detail under water wait for the ground height of task 7.1. `AntiAliasing` does not smooth the underwater view, the same scope as task 3.2.
+- Task 6.3: the surface height under water always comes from the camera immersion, also without scenery. D3D9 measures it into a level texture that the layer does not have.
+- Task 6.3: ship wakes are now on with `Underwater` alone, not only with `Surface`, because the underside shows them on D3D9.
+- Task 6.3: rain rings also show on water seen from below, unlike on D3D9. The user asked for this in the Vulkan layer only.
+- Task 6.3: the text for `docs/x64-vulkan-layer.md` is shown to the user first and is not applied by the task run, because governing docs need approval of the wording.
+- Task 6.3: the full `gpu` suite was stopped partway, although §2 asks for it after each shared change. The user skipped it for this task. The `vklayer` suite, its GPU tests included, passed with `--strict`.

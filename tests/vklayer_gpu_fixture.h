@@ -12,6 +12,8 @@ inline void applyGpuFixture(FrameState& frame) {
     const char* pose = std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
     if (!pose) return;
 
+    // As in the game: the outdoor fog state is off while the camera is submerged.
+    frame.submergedOutdoors = std::getenv("NORTHLIGHT_TEST_CLIENT_RAIN") != nullptr;
     frame.camera = std::strcmp(pose, "no-camera") != 0;
     frame.source = FrameState::Source::Stack;
     frame.sky = std::strcmp(pose, "no-sky") != 0;
@@ -65,7 +67,7 @@ inline void applyGpuFixture(FrameState& frame) {
         frame.direct[2] = .15f;
     }
     if (const char* df = std::getenv("NORTHLIGHT_TEST_DAY_FRACTION")) frame.dayFraction = float(std::atof(df));
-    frame.outdoorFog = std::strcmp(pose, "indoors") != 0;
+    frame.outdoorFog = !frame.submergedOutdoors && std::strcmp(pose, "indoors") != 0;
     std::strcpy(frame.map, "Kalimdor");
     if (const char* map = std::getenv("NORTHLIGHT_TEST_CAMERA_MAP")) std::snprintf(frame.map, sizeof frame.map, "%s", map);
     if (const char* at = std::getenv("NORTHLIGHT_TEST_CAMERA_POSITION"))

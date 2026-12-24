@@ -13,7 +13,7 @@ inline bool fogFroxelHistory(unsigned level){return NorthlightGpuBudget::fogStep
 // The water.ini [Water] controls the gated Tideglass switches need (defaults: settings_schema.h).
 struct SharedWater {bool underwater=true,lava=true,screenReflections=true;
     bool enable=true,surface=true,slime=true,ripples=true;float puddles=1.f;
-    bool reflectionScenery=true,reflectedActors=true;};
+    bool reflectionScenery=true,reflectedActors=true,underwaterScenery=true;};
 
 enum class TerrainSheen {None,Auto};
 // Gated features that are not AoSettings fields.
@@ -170,10 +170,12 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.tideglassReflections=reflections;
     s.tideglassStaticMirror=reflections&&w.reflectionScenery;
     s.tideglassActorMirror=s.tideglassStaticMirror&&w.reflectedActors;
-    s.tideglassWakes=s.tideglassSurface;
     s.tideglassSlimeReflections=s.tideglassSlime&&w.screenReflections;
     s.tideglassSlimeMirror=s.tideglassSlimeReflections&&w.reflectionScenery;
     s.tideglassUnderwater=tg&&w.underwater;
+    s.tideglassWakes=s.tideglassSurface||s.tideglassUnderwater;
+    // Only the owned world has scenery below the surface, as on D3D9.
+    s.tideglassUnderwaterScenery=(s.tideglassUnderwater||s.tideglassSlime)&&w.underwaterScenery&&w.reflectionScenery&&w.reflectedActors;
     s.tideglassMagma=tg&&w.lava;
     s.tideglassMagmaShade=tg&&w.lava;
     s.tideglassMagmaGlow=tg&&w.lava;

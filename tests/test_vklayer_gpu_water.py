@@ -12,7 +12,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
 from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
-                                    check_tideglass_surface_controls, write_liquids)  # noqa: E402
+                                    check_tideglass_immersion, check_tideglass_surface_controls, check_tideglass_underwater, write_liquids)  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
     return run(3, directory=fixture_dir, water_scene=scene, water_view=view,
@@ -344,7 +344,7 @@ check_tideglass_ship_reflections(run_parallel, write_world_geometry, receiver_ar
 
 def underwater_frame(medium, enabled):
     return run(3, directory=fixture_dir, haze_scene='underwater', quads=True, underwater_medium=medium,
-               tideglass_underwater=int(enabled), ao_strength=0, haze=0)
+               tideglass_underwater=int(enabled), tideglass_slime=int(medium == 'slime'), ao_strength=0, haze=0)
 
 
 dry, dry_log = underwater_frame('dry', True)
@@ -360,6 +360,8 @@ for medium in ('water', 'slime'):
     assert submerged[y][W // 4] == dry[y][W // 4], (medium, 'effect mask')
     assert all(a[3] == b[3] for row_a, row_b in zip(submerged, dry) for a, b in zip(row_a, row_b)), medium
     print(f'Tideglass under {medium}: absorption, masks and alpha verified')
+check_tideglass_immersion(run_parallel, fixture_dir)
+check_tideglass_underwater(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-underwater')
 
 # Mirror the same recorded model through a known horizontal plane. The
 # inspector obtains occupancy from the reflected depth, not the RGB output.

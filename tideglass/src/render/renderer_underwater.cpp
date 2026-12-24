@@ -7,8 +7,7 @@ using namespace render_detail;
 void Renderer::PrepareUnderwaterShaders(IDirect3DDevice9* dev, const Config& cfg)
 {
     if (!cfg.enable || !cfg.underwater) return;
-    const bool scenery = cfg.underwaterScenery && cfg.screenReflections;
-    const bool foam = cfg.sharedUnderwaterFoam || scenery;
+    const auto [scenery, foam] = TideglassUnderwater::passes(false, cfg.sharedUnderwaterFoam, cfg.underwaterScenery, cfg.screenReflections);
     if (foam) EnsurePixelShader(dev, m_underwaterFoamPs);
     EnsurePixelShader(dev, scenery ? m_underwaterSceneryPs : (foam ? m_underwaterSharedPs : m_underwaterPs));
 }
@@ -112,7 +111,9 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
         return;
     }
     // Under slime as under water: the mirrored scene below the surface shows on its underside (2026-11-09).
-    const bool scenery=cfg.underwaterScenery && cfg.screenReflections && in.CameraUnderSurface();
+    const auto wanted=TideglassUnderwater::passes(slime,cfg.sharedUnderwaterFoam,
+        cfg.underwaterScenery && in.CameraUnderSurface(),cfg.screenReflections);
+    const bool scenery=wanted.scenery;
     const bool source=scenery && m_sceneryUnderwater && m_sceneryColour && m_sceneryDepth &&
         std::fabs(m_sceneryProjection[0]-frame[2][0])<=1e-5f &&
         std::fabs(m_sceneryProjection[5]-frame[2][1])<=1e-5f &&
@@ -129,7 +130,7 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     dev->SetPixelShaderConstantF(67,nativePlane,1);
     // Generate the lookup targets before selecting the foam target, including
     // on a first frame submerged or immediately after a device reset.
-    const bool foam = !slime && (cfg.sharedUnderwaterFoam || scenery) &&
+    const bool foam = wanted.foam &&
         EnsureNoiseLattice(dev) && DrawUnderwaterFoam(dev, depthTexture, desc, in, cfg, frame, water);
     dev->SetRenderTarget(0, target);
     BindPointTexture(dev, kUnderwaterFoamStage, foam ? m_surfaceDetail[0] : nullptr);
@@ -140,9 +141,11 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     dev->SetPixelShaderConstantF(kFrameConstants, &water[0][0], kWaterConstants);
     // Slime has its own absorption and no foam texture. The same shader can
     // show the ordinary underside while a new scene or device is warming up.
-    const bool slimeMirror = slime && scenery && EnsurePixelShader(dev, m_slimeUnderwaterSceneryPs);
+    using TideglassUnderwater::Shader;
+    const Shader shader = TideglassUnderwater::shader(slime, foam, scenery);
+    const bool slimeMirror = shader == Shader::SlimeScenery && EnsurePixelShader(dev, m_slimeUnderwaterSceneryPs);
     IDirect3DPixelShader9*& underside = slimeMirror ? m_slimeUnderwaterSceneryPs :
-        (foam ? (scenery ? m_underwaterSceneryPs : m_underwaterSharedPs) : m_underwaterPs);
+        shader == Shader::Scenery ? m_underwaterSceneryPs : shader == Shader::Foam ? m_underwaterSharedPs : m_underwaterPs;
     if (FAILED(BindPixelShader(dev, underside))) {
         dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
         if(cfg.waterWorkAudit)TimeEnd(GpuTimer::UnderwaterView);

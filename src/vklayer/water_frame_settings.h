@@ -17,6 +17,7 @@ inline SharedWater sharedWater(const Config& c) {
     w.screenReflections = reflection.screen;
     w.reflectionScenery = reflection.producer == water::ReflectionProducer::Owned;
     w.reflectedActors = w.reflectionScenery && c.reflectionProducer == 3;
+    w.underwaterScenery = c.underwaterScenery;
     w.enable = c.enable;
     w.surface = c.surface;
     w.slime = c.slime;
@@ -58,7 +59,7 @@ struct CaptureCapability {
 };
 inline CaptureCapability captureCapability(const AoSettings& s, Evidence evidence, bool spellFog) {
     const bool tideglass = familyOn(Family::Tideglass, evidence);
-    return {tideglass || s.wantsLiquidSurface() || spellFog, tideglass || s.tideglassActorMirror};
+    return {tideglass || s.wantsWaterScene() || spellFog, tideglass || s.tideglassActorMirror};
 }
 
 // What the recordings capture right now.
@@ -67,7 +68,7 @@ struct CaptureDemand {
 };
 inline CaptureDemand captureDemand(const AoSettings& s, bool spellFog) {
     CaptureDemand d;
-    d.waterScene = s.wantsLiquidSurface();
+    d.waterScene = s.wantsWaterScene();
     d.waterJournal = d.waterScene || spellFog;
     d.actorMirror = s.tideglassActorMirror;
     return d;

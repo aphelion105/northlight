@@ -146,7 +146,10 @@ consumers("NorthlightMaterialRelief::Parameters", "auto_bump_renderer.h", addon,
 consumers("NorthlightMaterialRelief::displacement", "auto_displacement_renderer.h", addon, native)
 consumers("TideglassUnderwater::lighting", "d3d11_water.h", "tideglass_underwater.inl", native)
 consumers("TideglassUnderwater::skyWeight", "d3d11_water_under.h", native)
-for file, symbol in (("renderer_sky.cpp", "skyWeight"), ("renderer_underwater.cpp", "lighting")):
+consumers("TideglassUnderwater::overcast", "tideglass_underwater.inl")
+consumers("TideglassUnderwater::weathered", "tideglass_underwater.inl")
+for file, symbol in (("renderer_sky.cpp", "skyWeight"), ("renderer_sky.cpp", "overcast"), ("renderer_sky.cpp", "weathered"),
+                     ("renderer_underwater.cpp", "lighting")):
     assert "TideglassUnderwater::" + symbol in (fp.REPO / "tideglass/src/render" / file).read_text(encoding="utf-8")
 
 manifest = json.loads((fp.SHADERS / "celestial-disc-shader-build.json").read_bytes())

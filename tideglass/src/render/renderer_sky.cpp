@@ -104,37 +104,16 @@ bool Renderer::BindSky(IDirect3DDevice9* dev, DWORD stage, const Config& cfg, fl
     return SUCCEEDED(dev->SetPixelShaderConstantF(kSkyLayoutRegister,layout,1))&&bound;
 }
 
-// Water under fog, cloud or rain: less light reaches the bottom and the grey sky's reflection dominates, so the
-// colours turn duller and greyer, shallow and deep closer together, tinted a little by the fog. How overcast it is
-// comes from the game's storm weight and how near its fog closes in.
 float Renderer::OvercastAmount(const FrameInputs& in, const Config& cfg)
 {
-    const float clearFog = std::clamp((in.fogEnd - kFoggiestFogEnd) / (kClearFogEnd - kFoggiestFogEnd), 0.0f, 1.0f);
-    const float overcast = 1.0f - (1.0f - std::clamp(in.stormWeight, 0.0f, 1.0f)) * clearFog;
-    return overcast * cfg.overcastWater;
+    return TideglassUnderwater::overcast(in.stormWeight, in.fogEnd, cfg.overcastWater);
 }
 
 LiquidStyle Renderer::Weathered(const LiquidStyle& style, const FrameInputs& in, const Config& cfg)
 {
-    const float amount = OvercastAmount(in, cfg);
-    if (amount <= 0.0f)
-        return style;
     float fog[4];
     ColorToFloat(in.fogColor, 1.0f, fog);
-    const float fogLuma = std::max(0.2126f * fog[0] + 0.7152f * fog[1] + 0.0722f * fog[2], 1.0e-3f);
-    auto weather = [&](const float* in3, float* out3) {
-        const float luma = 0.2126f * in3[0] + 0.7152f * in3[1] + 0.0722f * in3[2];
-        for (int i = 0; i < 3; ++i)
-        {
-            const float muted = luma + (fog[i] / fogLuma * luma - luma) * kOvercastFogTint;
-            out3[i] = (in3[i] + (muted - in3[i]) * amount) * (1.0f - kOvercastDimming * amount);
-        }
-    };
-    LiquidStyle weathered = style;
-    weather(style.shallowColor, weathered.shallowColor);
-    weather(style.deepColor, weathered.deepColor);
-    weather(style.abyssColor, weathered.abyssColor);
-    return weathered;
+    return TideglassUnderwater::weathered(style, fog, OvercastAmount(in, cfg));
 }
 
 WaterEnvironmentValues Renderer::NativeEnvironment(const FrameInputs& in)

@@ -209,6 +209,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_REGIONAL_FOG", s.regionalFog);
     flag("NORTHLIGHT_TEST_TIDEGLASS_SURFACE", s.tideglassSurface);
     flag("NORTHLIGHT_TEST_TIDEGLASS_UNDERWATER", s.tideglassUnderwater);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_UNDERWATER_SCENERY", s.tideglassUnderwaterScenery);
     flag("NORTHLIGHT_TEST_TIDEGLASS_MAGMA", s.tideglassMagma);
     flag("NORTHLIGHT_TEST_TIDEGLASS_MAGMA_SHADE", s.tideglassMagmaShade);
     flag("NORTHLIGHT_TEST_TIDEGLASS_MAGMA_GLOW", s.tideglassMagmaGlow);

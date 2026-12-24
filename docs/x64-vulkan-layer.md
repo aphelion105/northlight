@@ -333,8 +333,8 @@ Working:
   haze. Sky-band lightning draws (from `northlight-emission.bin` or Zul'Drak's DXT1
   hashes) are captured into an 80x45 target and feed `LocalFlash` when
   `EquipmentLights` is on.
-- **Tideglass underwater.** With `Underwater = 1` in `water.ini` (gated, Tideglass), the layer applies the shared
-  absorption and underside optics in water and slime. The layer uses the
+- **Tideglass underwater.** With `Underwater` (water) or `Slime` (slime) on in `water.ini` (gated, Tideglass), the layer applies the shared
+  absorption and underside optics. The layer uses the
   verified camera immersion depth to place the water plane and keeps world
   alpha and effect coverage. When the client cannot classify the liquid, the
   layer can read the optional `northlight-liquids-d3d11.bin` from the directory
@@ -396,15 +396,16 @@ Working:
   draws, and does nothing with `Lava` off. It is limited to a contiguous verified magma block in a compatible
   mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
   pending. The magma passes are gated (Tideglass).
-- **Tideglass ship wakes.** With the surface enabled, the layer uses verified ship motion and the shared analytic wake shader. The stock
+- **Tideglass ship wakes.** With `Surface` or `Underwater` on, the layer uses verified ship motion and the shared analytic wake shader. The stock
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
-  controlled by `RainRingStrength` in `[Water]`.
+  controlled by `RainRingStrength` in `[Water]`. On water seen from below, which has no rings
+  on D3D9 and D3D11, the client's own weather value drives them.
 - **Tideglass contact ripples.** Bodies moving through the water surface leave
   waves that spread and fade. `Ripples` in `[Water]` turns them on and
   `RippleStrength` scales them. Contacts come from model draws, so every body has
-  the same size, and need `northlight-liquids-d3d11.bin`. The underwater view does
-  not show them. They are off when the device lacks filtered 32-bit float targets,
+  the same size, and need `northlight-liquids-d3d11.bin`. They are off when the
+  device lacks filtered 32-bit float targets,
   has more than one graphics queue family or runs world passes on several queues.
   The log then gives the reason after `TIDEGLASS contact ripples unavailable`.
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)

@@ -29,6 +29,7 @@ struct FrameState {
     bool sky=false;
     float lightDirection[3]={},direct[3]={},ambient[3]={},dayFraction=0;
     bool outdoorFog=false;
+    bool submergedOutdoors=false;           // outdoorFog is off only because the camera is in a liquid
     float fogGround=0,storm=0;
     NorthlightX64World::StockSkyCloudBands cloudBands;
     NorthlightX64World::StockPrecipitationSample cloudWeather;
@@ -357,6 +358,21 @@ inline NorthlightX64World::StockPrecipitationStatus readStockWeather(NorthlightX
     }();
     return probeStockPrecipitation(get,source,sample);
 }
+
+// The weather for the view from below. The rain draws don't count there, so it comes from the client's own value.
+class SubmergedWeather {
+public:
+    static constexpr uint64_t HoldMs=2000;
+    // read: null if this frame's read failed. drawn: the weather seen in the draws, for clients whose value can't be read.
+    NorthlightWeather::State update(const NorthlightX64World::StockPrecipitationSample* read,const NorthlightWeather::State& drawn,uint64_t now){
+        if(read){last_={read->kind,read->intensity,1.f};readAt_=now;}
+        else if(!readAt_||now-readAt_>HoldMs)return drawn;
+        return last_;
+    }
+private:
+    NorthlightWeather::State last_;
+    uint64_t readAt_=0;
+};
 
 // Cloud bands and weather come from one open renderer frame and one game update.
 inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr,bool cloudInputs=false){

@@ -330,7 +330,6 @@ struct HostState {
     } skyCloudVolume;
     HostImmutableTexture celestialArt[2];
     unsigned celestialArtWidth[2]={};
-    HostImmutableTexture underwaterEmpty;
     bool magmaPatternsSupported=false,magmaGlowSupported=false;
     VkSampler magmaGlowSampler=VK_NULL_HANDLE;
     uint32_t magmaGraphicsQueues=0;

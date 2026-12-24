@@ -307,7 +307,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Isolate magma shading and glow under Lava`
 
-- [ ] **6.3 Complete underwater composition** — step 11
+- [x] **6.3 Complete underwater composition** — step 11
   - *Done when* Match D3D9 foam and scenery shader selection (`UnderwaterScenery`, `ScreenReflections`), validate same-view optional air color/depth/foam/scenery with fallback to the basic underwater path, test entering/leaving water and slime, sky, seabed, visibility, and daylight, keep physical immersion available to fog when `Underwater` is off, and verify no double fog or UI tint.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Complete underwater lighting and scenery composition`

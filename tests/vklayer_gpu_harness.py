@@ -81,7 +81,8 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'static_mirror': 'STATIC_MIRROR', 'tideglass_actor_mirror': 'TIDEGLASS_ACTOR_MIRROR',
                     'tideglass_wakes': 'TIDEGLASS_WAKES', 'tideglass_ripples': 'TIDEGLASS_RIPPLES',
                     'tideglass_slime': 'TIDEGLASS_SLIME', 'tideglass_slime_reflections': 'TIDEGLASS_SLIME_REFLECTIONS',
-                    'tideglass_slime_mirror': 'TIDEGLASS_SLIME_MIRROR'}
+                    'tideglass_slime_mirror': 'TIDEGLASS_SLIME_MIRROR',
+                    'tideglass_underwater_scenery': 'TIDEGLASS_UNDERWATER_SCENERY'}
 # Per-zone Fog medium keys: they live in celestial-profiles.ini, not [Quality]; run() writes them to the settings root.
 ZONE_KEYS = ('fog_strength', 'sun_fog_density', 'moon_fog_density', 'sun_fog_gain', 'moon_fog_gain',
              'sun_fog_height_scale', 'moon_fog_height_scale')
@@ -166,7 +167,8 @@ def shared_settings(settings, env, spell_fog_layer=False):
             tideglass = tideglass or kwarg.startswith(('tideglass', 'static_mirror'))
     if tideglass or 'tideglass_magma_bracket' in settings:
         for name in ('SURFACE', 'UNDERWATER', 'MAGMA', 'MAGMA_SHADE', 'MAGMA_GLOW', 'REFLECTIONS', 'STATIC_MIRROR',
-                     'ACTOR_MIRROR', 'WAKES', 'RIPPLES', 'SLIME', 'SLIME_REFLECTIONS', 'SLIME_MIRROR'):
+                     'ACTOR_MIRROR', 'WAKES', 'RIPPLES', 'SLIME', 'SLIME_REFLECTIONS', 'SLIME_MIRROR',
+                     'UNDERWATER_SCENERY'):
             env.setdefault('NORTHLIGHT_TEST_TIDEGLASS_' + name if name != 'STATIC_MIRROR' else 'NORTHLIGHT_TEST_STATIC_MIRROR', '0')
     # Fog is accepted, so its passes no longer wait for evidence: keep spell fog and regional fog off unless a case asks for them.
     quality.setdefault('SpellFog', 0)

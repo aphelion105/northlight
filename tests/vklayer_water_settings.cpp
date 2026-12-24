@@ -76,7 +76,7 @@ static void independentWork() {
     nlvk::SharedWater w;
     w.surface = false;
     auto s = settingsOf(w, tideglass);
-    CHECK(!s.tideglassSurface && !s.tideglassWakes && !s.tideglassReflections && !s.tideglassStaticMirror && !s.tideglassActorMirror);
+    CHECK(!s.tideglassSurface && s.tideglassWakes && !s.tideglassReflections && !s.tideglassStaticMirror && !s.tideglassActorMirror);
     CHECK(s.tideglassSlime && s.tideglassMagma && s.tideglassUnderwater && s.tideglassRipples && s.tideglassGround);
     w = {};
     w.slime = false;
@@ -93,6 +93,21 @@ static void independentWork() {
     CHECK(s.tideglassSlimeReflections && !s.tideglassSlimeMirror && !s.wantsStaticMirror());
     w.screenReflections = false;
     CHECK(!settingsOf(w, tideglass).tideglassSlimeReflections);
+    // The view from below stands on its own, and slime brings its own.
+    w = {};
+    w.surface = w.lava = w.slime = false;
+    s = settingsOf(w, tideglass);
+    CHECK(s.tideglassUnderwater && s.tideglassUnderwaterScenery && s.wantsStaticMirror() && s.wantsWaterScene() && !s.wantsLiquidSurface());
+    w.reflectedActors = false;
+    CHECK(!settingsOf(w, tideglass).tideglassUnderwaterScenery);
+    w.reflectedActors = true;
+    w.underwater = false;
+    s = settingsOf(w, tideglass);
+    CHECK(!s.tideglassUnderwaterScenery && !s.tideglassWakes && !s.wantsWaterScene());
+    w.slime = true;
+    CHECK(settingsOf(w, tideglass).tideglassUnderwaterScenery);
+    w.underwaterScenery = false;
+    CHECK(!settingsOf(w, tideglass).tideglassUnderwaterScenery);
     w = {};
     w.ripples = false;
     s = settingsOf(w, tideglass);
@@ -190,12 +205,16 @@ static void demand() {
         }
         // Everything off at startup: no work, but a later save must be able to turn it on.
         nlvk::SharedWater dry;
-        dry.surface = dry.lava = dry.slime = false;
+        dry.surface = dry.lava = dry.slime = dry.underwater = false;
         for (const auto& s : {settingsOf(dry, evidence), settingsOf({}, evidence, 0)}) {
             CHECK(!anyDemand(nlvk::captureDemand(s, false)));
             const auto ready = nlvk::captureCapability(s, evidence, false);
             CHECK(ready.water && ready.actorMirror);
         }
+        nlvk::SharedWater belowOnly = dry;
+        belowOnly.underwater = true;
+        const auto below = nlvk::captureDemand(settingsOf(belowOnly, evidence), false);
+        CHECK(below.waterScene && below.waterJournal && !below.actorMirror);
         nlvk::SharedWater lavaOnly;
         lavaOnly.surface = lavaOnly.slime = false;
         const auto lava = nlvk::captureDemand(settingsOf(lavaOnly, evidence), false);

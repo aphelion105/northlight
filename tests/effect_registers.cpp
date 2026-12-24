@@ -179,9 +179,29 @@ static void underwater(){
     CHECK(closeTo(shallow.daylight,.36f) && closeTo(shallow.distanceAsDepth,.15f));
     CHECK(deep.daylight==0 && deep.distanceAsDepth==.5f && slime.daylight==0 && slime.distanceAsDepth==.5f);
     CHECK(lighting(true,0,2,0).distanceAsDepth==shallow.distanceAsDepth);
+    for(const bool foam:{false,true})for(const bool scenery:{false,true})for(const bool screen:{false,true}){
+        const auto water=passes(false,foam,scenery,screen),below=passes(true,foam,scenery,screen);
+        CHECK(water.scenery==(scenery&&screen) && below.scenery==water.scenery);
+        CHECK(water.foam==(foam||water.scenery) && !below.foam);
+    }
+    CHECK(shader(false,true,true)==Shader::Scenery && shader(false,true,false)==Shader::Foam);
+    CHECK(shader(false,false,true)==Shader::Basic && shader(false,false,false)==Shader::Basic);
+    CHECK(shader(true,false,true)==Shader::SlimeScenery && shader(true,false,false)==Shader::Basic);
     CHECK(skyWeight(0,0,0,0)==1 && skyWeight(120,0,0,0)==0 && skyWeight(0,96,0,0)==0);
     CHECK(closeTo(skyWeight(90,0,0,0),.5f) && closeTo(skyWeight(0,0,.1f,0),.5f));
     CHECK(closeTo(skyWeight(0,0,0,-.2f),.5f) && skyWeight(0,0,0,.3f)==0);
+
+    CHECK(overcast(0,800,.75f)==0 && overcast(0,2000,.75f)==0 && overcast(1,800,0)==0);
+    CHECK(closeTo(overcast(0,500,.75f),.375f) && closeTo(overcast(0,50,.75f),.75f) && closeTo(overcast(1,2000,.75f),.75f));
+    CHECK(closeTo(overcast(.5f,500,1),.75f));
+    struct Style {float shallowColor[3],deepColor[3],abyssColor[3],waveSpeed;};
+    const Style clear{{.1f,.5f,.4f},{0,.2f,.3f},{0,.1f,.1f},2};
+    const float fog[4]={.5f,.5f,.5f,1};
+    const auto same=weathered(clear,fog,0),dull=weathered(clear,fog,1);
+    CHECK(same.shallowColor[1]==.5f && same.abyssColor[2]==.1f && dull.waveSpeed==2);
+    // A grey fog leaves only the brightness of each colour, 15% darker.
+    for(const auto* rgb:{dull.shallowColor,dull.deepColor,dull.abyssColor})CHECK(closeTo(rgb[0],rgb[1]) && closeTo(rgb[1],rgb[2]));
+    CHECK(closeTo(dull.shallowColor[0],(.2126f*.1f+.7152f*.5f+.0722f*.4f)*.85f));
 }
 
 int main(){

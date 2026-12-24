@@ -1221,7 +1221,6 @@ void hostDeviceGone(Device* dev){
     hostFreeImmutable(dev,host.skyCloudAtlas);
     for(auto& volume:host.skyCloudVolume.textures)hostFreeImmutable(dev,volume);
     for(auto& art:host.celestialArt)hostFreeImmutable(dev,art);
-    hostFreeImmutable(dev,host.underwaterEmpty);
     hostFreeImmutable(dev,host.menuSnowArt);
     hostFreeImmutable(dev,host.menuRoofArt);
     hostFreeImmutable(dev,host.menuZeroMask);

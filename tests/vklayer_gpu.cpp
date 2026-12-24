@@ -282,13 +282,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool distantWater=waterScene&&!std::strcmp(waterScene,"surface-distant");
     const bool receiverPools=waterScene&&!std::strncmp(waterScene,"reflection-pools",16);
     const bool biasedViewport=(surface||receiverPools)&&std::strstr(waterScene,"subpixel");
+    // The same liquid seen from below, four yards above the camera.
+    const bool ceiling=waterScene&&!std::strncmp(waterScene,"reflection-ceiling",18);
+    const bool insetViewport=ceiling&&std::strstr(waterScene,"-inset");
     const bool mixedPools=receiverPools&&std::strstr(waterScene,"-liquids");
     const bool reflectionFullOccluder=receiverPools&&std::strstr(waterScene,"-screen");
     // Pools of different heights that meet at an odd pixel column, and a thin post with odd edges in front of one.
     const bool poolSeam=receiverPools&&std::strstr(waterScene,"-seam"),reed=receiverPools&&std::strstr(waterScene,"-reed");
     const char* reflectionWall=std::getenv("NORTHLIGHT_TEST_REFLECTION_WALL");   // yards ahead of the camera
     const float reflectionWallDepth=reflectionWall?2500.f/(2500.f-.2f)*(1.f-.2f/float(std::atof(reflectionWall))):.98008f;
-    const bool reflectionScene=receiverPools||(waterScene&&std::strcmp(waterScene,"reflection")==0);
+    const bool reflectionScene=receiverPools||ceiling||(waterScene&&std::strcmp(waterScene,"reflection")==0);
     const bool missingResume=waterScene&&std::strstr(waterScene,"no-resume");
     const bool mixedWater=missingResume||(waterScene&&std::strstr(waterScene,"mixed"));
     const bool mixedReceiver=mixedWater&&std::getenv("NORTHLIGHT_TEST_MIXED_RECEIVER");
@@ -821,7 +824,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         std::istringstream values(list);
         for(std::string value;std::getline(values,value,'|');)shipFrames.push_back(value);
     }
-    const unsigned sunFrames=sunStepMode?4u:std::max({1u,unsigned(resolutions.size()),unsigned(shipFrames.size())});
+    // NORTHLIGHT_TEST_CAMERA_MAPS does the same with one map per frame, separated by ','. Frames are 100 ms apart so the world cache can load.
+    std::vector<std::string> cameraMaps;
+    if(const char* list=std::getenv("NORTHLIGHT_TEST_CAMERA_MAPS")){
+        std::istringstream values(list);
+        for(std::string value;std::getline(values,value,',');)cameraMaps.push_back(value);
+    }
+    const unsigned sunFrames=sunStepMode?4u:std::max({1u,unsigned(resolutions.size()),unsigned(shipFrames.size()),unsigned(cameraMaps.size())});
     const struct {const char* suffix;const char* direction;const char* clock;} sunSequence[4]={
         {"","-0.3,0,0.954","1000"},{".sunstep","-0.302,0,0.954","1100"},{".sunfade","-0.302,0,0.954","1600"},{".sunend","-0.302,0,0.954","2600"}};
     for(unsigned sunFrame=0;sunFrame<sunFrames;++sunFrame){
@@ -833,6 +842,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         frameOutput+=at.suffix;
     }else if(!resolutions.empty())_putenv_s("NORTHLIGHT_TEST_REFLECTION_RESOLUTION",resolutions[sunFrame].c_str());
     else if(!shipFrames.empty())_putenv_s("NORTHLIGHT_TEST_TIDEGLASS_SHIPS",shipFrames[sunFrame].c_str());
+    else if(!cameraMaps.empty()){
+        _putenv_s("NORTHLIGHT_TEST_CAMERA_MAP",cameraMaps[sunFrame].c_str());
+        if(sunFrame)Sleep(100);
+    }
     if(sunFrame)VKCHECK(vkResetCommandPool(device,pool,0));
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
@@ -1049,14 +1062,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof room,&room);
                     vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
                 }
-                if(biasedViewport){
-                    const VkViewport liquidViewport{.4921875f,.4921875f,float(W),float(H),0,1};
+                if(biasedViewport||insetViewport){
+                    const float offset=insetViewport?2.f:.4921875f;
+                    const VkViewport liquidViewport{offset,offset,float(W),float(H),0,1};
                     vkCmdSetViewport(secondaries[i],0,1,&liquidViewport);
                 }
                 // Column 75 starts the verified pool. Column 74 shares its half-size sample.
                 const bool boundary=receiverPools&&std::strstr(waterScene,"-boundary");
                 const float split=2.f*75.f/320.f-1.f;
-                const Quad q=reflectionScene?Quad{{-.94f,.18f,boundary?split:poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},boundary?.98f:1.f}
+                const Quad q=ceiling?Quad{{-.94f,-.98f,.94f,-.18f},{.12f,.4f,.42f,.625f},-4.f}
+                                            :reflectionScene?Quad{{-.94f,.18f,boundary?split:poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},boundary?.98f:1.f}
                                             :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
                 setFixtureDepth(secondaries[i],VK_TRUE);
@@ -1645,6 +1660,16 @@ int main(int argc,char** argv){
             advanceClock(50);
             if(sleepMs)Sleep(sleepMs);
             if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
+    }
+    if(const char* path=std::getenv("NORTHLIGHT_TEST_MEDIUM_PATH")){
+        // One frame with the camera in each of these, separated by ';'.
+        const std::string media=path;
+        for(size_t at=0;at<media.size();){
+            const size_t end=std::min(media.find(';',at),media.size());
+            _putenv_s("NORTHLIGHT_TEST_UNDERWATER",media.substr(at,end-at).c_str());
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+            at=end+1;
         }
     }
     if(const char* path=std::getenv("NORTHLIGHT_TEST_ACTOR_PATH")){

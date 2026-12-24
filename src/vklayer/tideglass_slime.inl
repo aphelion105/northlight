@@ -34,6 +34,17 @@ nlvk::SlimeArea tideglassSlimeArea(Device* dev,const nlvk::FrameState& state,con
     return area;
 }
 
+// The style of the area the player is in, on its way from the last one.
+nlvk::RegionalSlime tideglassRegionalSlime(Device* dev,const nlvk::FrameState& state,const Config& config,nlvk::SlimeArea& area,const char*& source){
+    area=tideglassSlimeArea(dev,state,source);
+    auto clock=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* step=std::getenv("NORTHLIGHT_TEST_SLIME_AREA_MS"))clock=double(worldFrame())*std::atof(step)*.001;
+#endif
+    std::lock_guard<std::mutex> guard(hostLock);
+    return dev->host.slimeTransition.update(config,state.map,area,clock);
+}
+
 // Paints the slime over its stock pixels. Until the last pass draws, the frame keeps its stock slime.
 bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,
@@ -61,16 +72,8 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
 
     const char* source="none";
-    const auto area=tideglassSlimeArea(dev,state,source);
-    auto clock=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(const char* step=std::getenv("NORTHLIGHT_TEST_SLIME_AREA_MS"))clock=double(worldFrame())*std::atof(step)*.001;
-#endif
-    nlvk::RegionalSlime region;
-    {
-        std::lock_guard<std::mutex> guard(hostLock);
-        region=dev->host.slimeTransition.update(config,state.map,area,clock);
-    }
+    nlvk::SlimeArea area;
+    const auto region=tideglassRegionalSlime(dev,state,config,area,source);
 
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)

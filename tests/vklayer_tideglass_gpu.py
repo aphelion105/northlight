@@ -296,7 +296,7 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
     def underwater(medium, seconds):
         (root / 'water.ini').write_text(f'[Water]\nEnable = 1\nWaveStrength = 4\nAnimationSeconds = {seconds}\n', encoding='ascii')
         return run(3, directory=layer, haze_scene='underwater', quads=True, underwater_medium=medium,
-                   tideglass_underwater=1, ao_strength=0, haze=0)[0]
+                   tideglass_underwater=1, tideglass_slime=int(medium == 'slime'), ao_strength=0, haze=0)[0]
     for medium in ('water', 'slime'):
         still = underwater(medium, 2.75)
         assert still == underwater(medium, 2.75), f'AnimationSeconds did not hold the {medium} still from below'
@@ -603,6 +603,198 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
     assert shares[0] < .4 and shares[2] > .55 and shares[0] + .05 < shares[1] < shares[2] - .05, shares
     print(f'Tideglass fel magma: {len(right)} pixels and their glow turn green beside {len(left)} ordinary ones, '
           f'green light {[round(s, 2) for s in shares]}')
+
+
+def check_tideglass_immersion(run_parallel, fixture_dir):
+    """Being under water matters to the fog and the names whether or not the underwater effect is on."""
+    # The fog on a night ridge is drawn above the surface only.
+    ridge = dict(directory=fixture_dir, haze_scene='night-ridge', worldfog=1, celestialeffects=1, celestialstyle=1, ao_strength=0, haze=0)
+    named = dict(directory=fixture_dir, haze_scene='underwater', quads=True, name_mask=True, ao_strength=0, haze=0)
+    air, below, plain_name, water_name = run_parallel([
+        (3, ridge | dict(underwater_medium='dry')), (3, ridge | dict(underwater_medium='water')),
+        (3, named | dict(underwater_medium='dry', tideglass_underwater=1)), (3, named | dict(underwater_medium='water', tideglass_underwater=1))])
+    assert 'WORLDFOG active' in air[1] and 'WORLDFOG active' in below[1], below[1][-2400:]
+    assert air[0] != below[0], 'the fog ignored the water around the camera because Underwater is off'
+    name_box = [(x, y) for y in range(H * 2 // 5 + 2, H * 103 // 180) for x in range(98, 118)]
+    assert 'NAMEMASK active' in water_name[1] and 'TIDEGLASS underwater active' in water_name[1], water_name[1][-2400:]
+    assert all(plain_name[0][y][x] == water_name[0][y][x] for x, y in name_box), 'the water tinted a name'
+    print('Tideglass underwater: fog follows the immersion without the effect, and names keep their colour')
+
+
+def check_tideglass_underwater(run_parallel, write_world_geometry, fixture_dir, root):
+    """The view from below a level surface, with a red wall and the sky beyond it."""
+    def client(name, scenery):
+        home = root / name
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / file, home / 'layer' / file)
+        write_liquids(home / 'northlight-liquids-d3d11.bin', ((SLIME, 4),) if name == 'slime' else ((WATER, 4),))
+        if scenery:
+            # Below the surface only, so nothing but the underside can show it.
+            write_world_geometry([(20, -40, -30), (20, 40, -30), (20, 40, 3.5), (20, -40, 3.5)],
+                                 [(0, 1, 2, 0), (0, 2, 3, 0)], normal=(-1, 0, 0), cache_root=home / 'world-cache')
+        return home / 'layer'
+    clients = {'water': client('water', True), 'slime': client('slime', True), 'empty': client('empty', False)}
+
+    def case(medium='water', *, on=1, directory=None, scene='reflection-ceiling', env=None, options=None, **settings):
+        settings = dict(Enable=1, AnimationSeconds=2.75, TestRain=0, WaveStrength=0, UnderwaterWindow=1, UnderwaterDaylight=0,
+                        ReflectionProducer=3, ReflectionScenery=1) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()) + '[RegionalSlime]\n10 = 1\n',
+                                        encoding='ascii')
+        env = {'NORTHLIGHT_TEST_REFLECTION_WALL': '60', 'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000'} | (env or {})
+        # An actor_occlusion value only asks for the extra frames that load the world cache.
+        return 3, dict(directory=directory or clients.get(medium, clients['water']), settings_root=home, water_scene=scene,
+                       haze_scene='tideglass-surface', underwater_medium=medium, tideglass_underwater=int(on and medium != 'slime'),
+                       tideglass_slime=int(on and medium == 'slime'), ao_strength=0, haze=0, depth_max=1, test_env=env) | (options or {})
+    case.count = 0
+
+    beyond = dict(UnderwaterDebug=1)
+    mirror = dict(options=dict(tideglass_underwater_scenery=1, actor_occlusion=False), UnderwaterScenery=1)
+    fog = dict(options=dict(worldfog=1))
+    noon = {'NORTHLIGHT_TEST_DAY_FRACTION': '.5'}
+    dusk = {'NORTHLIGHT_TEST_DAY_FRACTION': '.8816'}
+    red_dusk = dict(TwilightShallowColor='1 0 0')
+    storm = {'NORTHLIGHT_TEST_RAIN': '1'}
+    stale = {'NORTHLIGHT_TEST_STALE_PROJECTION': '1'}
+    inset = 'reflection-ceiling-inset'
+
+    def path(media):
+        return dict(env={'NORTHLIGHT_TEST_MEDIUM_PATH': media})
+
+    def swim(medium, ripples):
+        """Something swims away from the camera, just below the surface overhead."""
+        steps = ';'.join(f'0,3,{8 + .2 * i:.1f}' for i in range(12))
+        return case(medium, env={'NORTHLIGHT_TEST_ACTOR_ROOT': '0,0,80', 'NORTHLIGHT_TEST_ACTOR_PATH': steps, 'NORTHLIGHT_TEST_TIDEGLASS_RIPPLE_MS': '50'},
+                    options=dict(haze_scene='static-sun-actor-mirror', tideglass_ripples=ripples))
+
+    def ship(wakes, **settings):
+        return case(scene='reflection-ceiling-ship', options=dict(tideglass_wakes=wakes), **settings)
+
+    shared = dict(SharedUnderwaterFoam=1)
+    rain = dict(TestRain=1)
+    cases = dict(
+        rain=case(**rain), rain_off=case(**rain, RainRingStrength=0), rain_foam=case(**shared, **rain), rain_scenery=case(**mirror, **rain),
+        rain_slime=case('slime', **rain),
+        client_rain=case(env={'NORTHLIGHT_TEST_CLIENT_RAIN': '1'}, TestRain=-1), client_dry=case(env={'NORTHLIGHT_TEST_CLIENT_RAIN': '0'}, TestRain=-1),
+        ship=ship(1), ship_off=ship(0), ship_foam=ship(1, **shared), ship_foam_off=ship(0, **shared), foam_off=case(FoamStrength=0, **shared),
+        swim_water=swim('water', 1), swim_water_off=swim('water', 0), swim_slime=swim('slime', 1), swim_slime_off=swim('slime', 0),
+        stock=case(on=0), dry=case('dry'), water=case(), beyond=case(**beyond), paths=case(UnderwaterDebug=2),
+        stock_inset=case(on=0, scene=inset), basic=case(scene=inset, **beyond),
+        murky=case(UnderwaterVisibility=8), day=case(env=noon, UnderwaterDaylight=1), no_daylight=case(env=noon),
+        noon_red=case(env=noon, **red_dusk), dusk=case(env=dusk), dusk_red=case(env=dusk, **red_dusk),
+        vivid=case(OvercastWater=0), vivid_storm=case(env=storm, OvercastWater=0), storm=case(env=storm),
+        slime=case('slime'), slime_beyond=case('slime', **beyond), slime_off=case('slime', on=0),
+        slime_here=case('slime', env={'NORTHLIGHT_TEST_SLIME_AREA': '10,0'}),
+        foam=case(**shared), scenery=case(**mirror), bare=case(directory=clients['empty'], **mirror),
+        host=case(**mirror | dict(ReflectionProducer=0)),
+        inset_scenery=case(scene=inset, **mirror),
+        returned=case(scene=inset, env={'NORTHLIGHT_TEST_CAMERA_MAPS': ','.join(['Kalimdor'] * 6 + ['Azeroth'] + ['Kalimdor'] * 6)},
+                      **mirror | dict(options=dict(tideglass_underwater_scenery=1))),
+        sky_only=case(**mirror | dict(ScreenReflections=0)), slime_scenery=case('slime', **mirror),
+        fogged_stock=case(on=0, **fog), fogged=case(**fog), fogged_beyond=case(**fog, **beyond),
+        entered=case(**path('dry;dry;water')), left=case(**path('water;water;dry')), entered_slime=case('slime', **path('dry;dry;slime')),
+        surfaced_slime=case('slime', **path('slime;slime;dry')),
+        stale=case(env=stale), stale_stock=case(on=0, env=stale))
+    # The same choices from water.ini alone, behind the family's evidence.
+    for name, medium, family, on in (('saved', 'water', 'Tideglass', dict(Underwater=1)), ('saved_off', 'water', 'Tideglass', dict(Underwater=0)),
+                                     ('closed', 'water', 'Settings', dict(Underwater=1)),
+                                     ('saved_slime', 'slime', 'Tideglass', dict(Underwater=0, Slime=1))):
+        frames, options = case(medium, env={'NORTHLIGHT_VKLAYER_EVIDENCE': family}, Surface=0, Lava=0, **dict(Slime=0) | on)
+        options.pop('tideglass_underwater'), options.pop('tideglass_slime')
+        cases[name] = frames, options
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+    log = {name: result[1] for name, result in results.items()}
+
+    def changed(a, b):
+        return {(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]}
+
+    # Rows 2 to 73 and columns 10 to 309 show the liquid. Its lower rows are far away and nearly level.
+    through = [(x, y) for y in range(4, 60) for x in range(14, 306)]
+    wall = [(x, y) for x, y in through if 86 <= x < 234 and y >= 25]
+    sky = [(x, y) for x, y in through if x < 80 or x >= 240]
+    seabed = [(x, y) for y in range(95, 115) for x in range(90, 230)]
+    red, clear = (20, 43, 247), image['stock'][2][2][:3]
+
+    def shows(name, pixels, colour):
+        return all(max(abs(a - b) for a, b in zip(image[name][y][x], colour)) <= 1 for x, y in pixels)
+
+    for liquid in ('water', 'slime'):
+        name = f'swim_{liquid}'
+        rings = changed(name, f'{name}_off')
+        assert f'TIDEGLASS contact ripples active liquid={liquid}' in log[name] and len(rings) > 100, (name, len(rings), log[name][-2400:])
+        assert all(y < H // 2 for x, y in rings), f'{name}: the ripples left the surface'
+    drawn_pairs = [(name, f'{name}_off') for name in ('ship', 'ship_foam', 'foam')]
+    drawn_pairs += ('rain', 'water'), ('rain_foam', 'foam'), ('rain_scenery', 'scenery'), ('client_rain', 'client_dry')
+    for name, plain in drawn_pairs:
+        drawn = [(x, y) for x, y in changed(name, plain) if y < H // 2]
+        # Only the client's rain also dulls the water below the surface.
+        assert len(drawn) > 500 and (name == 'client_rain' or len(drawn) == len(changed(name, plain))), (name, len(drawn), log[name][-2400:])
+
+    for name in cases:
+        if name.startswith('swim'):
+            continue
+        base = 'stock_inset' if name in ('basic', 'stock_inset', 'inset_scenery', 'returned') else 'stale_stock' if name.startswith('stale') else 'stock'
+        assert all(a[3] == b[3] for p, q in zip(image[name], image[base]) for a, b in zip(p, q)), f'{name}: alpha changed'
+    for name in ('dry', 'saved_off', 'closed', 'slime_off'):
+        assert image[name] == image['stock'] and 'TIDEGLASS underwater active' not in log[name], (name, log[name][-2400:])
+
+    # The frame after a crossing is the same as one that never saw the other side.
+    for name, steady in (('entered', 'water'), ('left', 'stock'), ('entered_slime', 'slime'), ('surfaced_slime', 'stock')):
+        assert 'TIDEGLASS underwater active' in log[name] and not changed(name, steady), (name, len(changed(name, steady)), log[name][-2400:])
+    assert not changed('rain_off', 'water'), 'RainRingStrength = 0 must leave no rings'
+    assert not changed('rain_slime', 'slime'), 'slime has rings from splashes only'
+    assert not changed('stale', 'stale_stock') and 'TIDEGLASS underwater active' not in log['stale'], log['stale'][-2400:]
+
+    # Above the surface there is the wall and the sky as they were before the client drew its liquid.
+    assert not shows('stock', wall, red)
+    for name in ('beyond', 'slime_beyond'):
+        assert 'view=air' in log[name], log[name][-2400:]
+        assert shows(name, wall, red) and shows(name, sky, clear), (name, image[name][40][160], image[name][40][40])
+    assert 'view=scene' in log['basic'] and 'unconfirmed liquid viewport' in log['basic'], log['basic'][-2400:]
+    # The finished frame has the client's teal liquid here, the capture has the red wall.
+    assert all(p[2] <= p[0] for p in (image['basic'][y][x] for x, y in wall)), 'an unverified capture reached the basic view'
+    assert all(p[2] > p[1] and p[2] > p[0] for p in (image['paths'][y][x] for x, y in wall)), 'the surface was not found overhead'
+    assert all(p[0] > p[2] for p in (image['paths'][y][x] for x, y in seabed)), image['paths'][105][160]
+
+    assert len(changed('stock', 'water')) > W * H * .9
+    for name, medium in (('saved', 'water'), ('saved_slime', 'slime')):
+        assert not changed(name, medium), (name, len(changed(name, medium)), log[name][-2400:])
+    assert all(sum(image['murky'][y][x][:3]) != sum(image['water'][y][x][:3]) for x, y in seabed), 'UnderwaterVisibility does nothing'
+    assert changed('day', 'no_daylight'), 'UnderwaterDaylight does nothing'
+    assert not changed('noon_red', 'no_daylight') and changed('dusk_red', 'dusk'), 'TwilightShallowColor must colour the water at dusk only'
+
+    def vividness(name):
+        return sum(max(image[name][y][x][:3]) - min(image[name][y][x][:3]) for x, y in seabed)
+    # The fixture's fog ends at 317 yards, so the water is a little dull without rain as well.
+    assert vividness('client_rain') < vividness('client_dry'), "the client's rain must dull the water"
+    assert not changed('vivid', 'vivid_storm') and vividness('vivid') > vividness('water') > vividness('storm'), (
+        'fog and rain must dull the water by OvercastWater', len(changed('vivid', 'vivid_storm')), [vividness(name) for name in ('vivid', 'water', 'storm')])
+    assert all(image['slime'][y][x][1] > max(image['slime'][y][x][0], image['slime'][y][x][2]) for x, y in seabed[::50])
+    assert changed('slime', 'slime_here'), 'the area colour does not reach the underside of slime'
+
+    for name, shader in (('water', 'basic'), ('foam', 'foam'), ('scenery', 'scenery'), ('bare', 'basic'), ('host', 'scenery'), ('sky_only', 'basic'),
+                         ('slime', 'basic'), ('slime_scenery', 'slime-scenery')):
+        assert f'shader={shader} ' in log[name], (name, log[name][-2400:])
+    for name, plain in (('scenery', 'host'), ('slime_scenery', 'slime')):
+        mirrored = changed(name, plain)
+        assert 'mirror=world' in log[name] and len(mirrored) > 500, (name, len(mirrored), log[name][-2400:])
+        assert all(y < H // 2 for x, y in mirrored), f'{name}: the mirror left the surface'
+    assert 'mirror=none' in log['host'] and not changed('bare', 'water') and not changed('sky_only', 'water')
+
+    # No verified air view here either. A map change must still free the scenery, or none loads again.
+    assert 'mirror=world' in log['inset_scenery'], log['inset_scenery'][-2400:]
+    loads = log['returned'].count('TIDEGLASS static mirror ready')
+    assert loads == 2 and not changed('returned', 'inset_scenery'), (loads, len(changed('returned', 'inset_scenery')), log['returned'][-2400:])
+
+    # What lies above the surface must not collect the fog on both sides of it.
+    assert changed('stock', 'fogged_stock') and 'WORLDFOG active' in log['fogged']
+    assert shows('fogged_beyond', wall, red), image['fogged_beyond'][40][160]
+    print(f'Tideglass underwater: {len(wall)} pixels show the captured air view, {len(changed("scenery", "host"))} mirror the seabed, '
+          f'an unverified capture and a missing cache keep the basic view')
 
 
 def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, root):
