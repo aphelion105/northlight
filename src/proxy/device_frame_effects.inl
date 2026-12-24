@@ -123,9 +123,15 @@
                 if(liquidMask){
                     if(tideglassOverlayDrawn){
                         liquidForeground=tideglassBaselineTarget==saved.targets[0]?tideglassBaseline:coverage;
-                        if(liquidForeground&&!effectCoverage.hasEmission()&&!keepRain&&
-                           FAILED(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE)))
-                            liquidForeground=nullptr;
+                        // Reuse the existing scene target and rain copy. A lit
+                        // model only needs restoration where water passes depth.
+                        if(liquidForeground&&liquidForeground!=tideglassBaseline&&effectCoverage.waterDraws)
+                            waterLayerCoverage=effectCoverage.aoTexture(ext,saved.targets[0]);
+                        if(liquidForeground&&(!effectCoverage.hasEmission()||waterLayerCoverage)&&!keepRain&&
+                           FAILED(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE))){
+                            waterLayerCoverage=nullptr;
+                            if(!effectCoverage.hasEmission())liquidForeground=nullptr;
+                        }
                     }
                     // The proxy observes the terrain bank after the producer captured the liquid frame.
                     const auto fog=world?world->legacyFogConstants():NorthlightLegacyFog::Constants{};

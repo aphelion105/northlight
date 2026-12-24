@@ -26,6 +26,7 @@ public:
     // Returns whether the window hook owns F10; drains presses even without foreground focus.
     // A missing/failed hook leaves the renderer's polling fallback in charge.
     virtual bool masterHotkey(bool foreground,bool& pressed)=0;
+    virtual bool takeCaptureHotkey(bool){return false;}
     // Draws onto back buffer 0 of the implicit swap chain, in its own BeginScene/EndScene. Call only for a Present of that
     // swap chain. The caller holds a RawScope and a SavedState: state need not be restored.
     // uiWhite=0 uses SDR; positive nits select linear scRGB output.

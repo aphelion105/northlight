@@ -1,14 +1,24 @@
-# Indoor lighting, water reflections and steadier lamp shadows
+# Dalaran shadows, moving water and indoor lighting
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 24 update
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 24 refresh
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-**Already using 0.4.1?** Close WoW and download your edition again, even if you installed the December 22 build. Keep your settings and leave the existing cache in place. If you build your own client, use the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
+**Already using 0.4.1?** Close WoW and download your edition again, even if you installed the earlier December 24 build. Keep your settings and leave the existing cache in place. If you build your own client, use the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
 
-**Allow time for a cache update.** The December 24 installer refreshes scene and light data and rebuilds the selected dungeons and raids, even if you rebuilt the cache on December 18 or 22. A full outdoor build can take **20–40 minutes**, plus time for instances. Run the same installer again to resume an interrupted rebuild.
+**Cache update.** The cache format is unchanged from the earlier December 24 packages. The installer can reuse current data. If you are upgrading from December 22 or earlier, allow time to refresh the scenes, lights and selected instances. A full outdoor build can take **20–40 minutes**, plus time for instances. Run the same installer again to resume an interrupted rebuild.
 
-### What changed on December 24
+### New in this refresh
+
+* **Shadows in Dalaran.** Large buildings load in smaller pieces. The 32-bit client can continue loading small shadow casters when a full scene would exceed its memory budget.
+* **Reflections and ripples.** Ships and characters reflect on moving water. Contact ripples persist as objects move. Tideglass updates scenery when you change world settings and can reuse nearby geometry under memory pressure on x86.
+* **Lighting near streams.** The D3D9 renderer preserves the lighting mask on more surfaces when turning the camera near water.
+* **Vulkan water.** Water, slime and magma have separate coverage. Regional slime colors, lamp highlights, improved sampling and smoother edges carry through to the Vulkan layer.
+* **Diagnostics.** Quick presses of Ctrl+Alt+Shift+F12 are easier to capture. With diagnostics enabled, the logs give more detail about slow frames, heap growth and capture requests.
+
+[Changelog for this refresh](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#dalaran-shadows-and-moving-water-2026-12-24) · [PR #132](https://github.com/aphelion105/northlight/pull/132)
+
+### Earlier on December 24
 
 * **Dark rooms and passageways.** Indirect lighting now affects more surfaces with built-in lighting. The default settings apply the full GI correction and retain 20% of the original room light.
 * **Water underground.** Tideglass uses indirect light and nearby lamps when shading indoor water. Detailed reflections can show the surrounding room. Under memory pressure, the 32-bit client can temporarily reuse or pause reflection updates.

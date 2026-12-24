@@ -65,8 +65,10 @@ create = overlay[overlay.index('std::unique_ptr<Overlay> create('):]
 check(create.index('if(!enabled)') < create.index('install('), 'create(): SettingsOverlay=0 must return before install()')
 
 # Master effects: window events own edges while hooked; polling remains the disabled/failed-overlay fallback.
-check('hook.master.message(msg,wparam,lparam,mods,GetForegroundWindow()==window)' in overlay,
-      'master hotkey must retain foreground window events')
+check('const bool foreground=GetForegroundWindow()==window;' in overlay and
+      'hook.master.message(msg,wparam,lparam,mods,foreground);' in overlay and
+      'hook.captureKey.message(msg,wparam,lparam,mods,foreground);' in overlay,
+      'master and capture hotkeys must retain foreground window events')
 check('pressed=hook.master.take(foreground&&active)' in overlay and 'return active;' in overlay,
       'master hotkey drains even when inactive or unfocused')
 check('if(!overlay||!overlay->masterHotkey(focus,masterPressed))masterPressed=k10&&!key10;' in renderer,

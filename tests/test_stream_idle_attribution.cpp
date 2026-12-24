@@ -250,6 +250,21 @@ static void aggregateFrames(){
     profile.enable(true);CHECK(!profile.take().frameCount);++groups;
 }
 int main(){
+    {
+        Queue q;
+        std::string message;
+        const std::uint64_t frame=6548;
+        const std::function<void(const char*)> sink=[&](const char* s){message=s;};
+        q.syncFrame=&frame;
+        q.reportSync("Readback","fifo",1,10000000,3);CHECK(message.empty());
+        q.syncLog=&sink;
+        q.reportSync("Readback","fifo",1,7999999,3);CHECK(message.empty());
+        q.reportSync("Readback","fifo",1,8000000,3);
+        CHECK(message.find("SYNC_WAIT producerFrame=6548 operation=Readback route=fifo")!=std::string::npos);
+        ExpressTimes sample{};sample.seenNs=100;sample.startNs=120;
+        q.reportSync("Query","express",1,10000000,4,&sample);
+        CHECK(message.find("seenNs=100 serviceNs=120")!=std::string::npos);
+    }
     responsivePublication();views();publicationABA();producerWaits();boundedTracker();concurrentPublication();
     replayerGap(false,false,false);replayerGap(true,false,false);replayerGap(true,true,false);replayerGap(true,false,true);
     cpuLifetime();imageLifecycle();imageBounds();imagePublicationRace();actualImageLocks();boundedProducerLog();aggregateFrames();

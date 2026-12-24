@@ -41,7 +41,8 @@ checks['the effects manifest tracks the dedicated rain source'] = (
 for entry, samplers, target, slots in (('RainMaskMRT', [0], 'ps_2_0', 32),
         ('RainColorMRT', [0], 'ps_2_0', 32), ('RainScrub', [0, 1], 'ps_2_0', 32),
         ('RainForeground', [0, 1, 2, 3], 'ps_3_0', 96), ('TideglassRetainRain', [0, 1, 4], 'ps_2_0', 32),
-        ('TideglassForeground', [0, 1, 3, 4], 'ps_3_0', 48)):
+        ('TideglassForeground', [0, 1, 3, 4], 'ps_3_0', 48),
+        ('TideglassLitForeground', [0, 1, 2, 3, 4], 'ps_3_0', 48)):
     info = effects['shaders'][entry]
     binary = fp.COMPILED / (entry + '.bin')
     checks[f'{entry} keeps its shader budget, sampler slots and current bytecode'] = (

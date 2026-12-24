@@ -2063,7 +2063,7 @@ template<Cmd C, class... A> inline typename MethodTraits<C>::Ret runSync(Queue& 
     SyncCall* p = &sc;
     std::memcpy(q.reserve((std::uint16_t)Cmd::Sync, sizeof p, kFlagWaitTarget), &p, sizeof p);   // 0.3.196 (task 12): the wait below targets this command
     q.commit();
-    q.waitReplayed(q.recordedSeq(), WaitKind::Sync);
+    q.waitReplayed(q.recordedSeq(), WaitKind::Sync, cmdName(C));
     if constexpr(!std::is_void<Ret>::value) return r;
 }
 // Replay thread: runs the Target method of a get/sync call (the Cmd::Sync command's SyncCall). false = unknown id.

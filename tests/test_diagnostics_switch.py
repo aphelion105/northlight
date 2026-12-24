@@ -270,10 +270,16 @@ def conditions(s,pos):
             else:depth-=1
     return out
 def indirect_gate(file,source,position,fmt):
+    if file=='renderer.cpp' and fmt.startswith('EFFECT_COVERAGE_REJECT frame='):
+        return 'void logCoverageRejection(bool replay){\n        if(!diagnostics()||(coverageRejectLogs>=8&&!sampled()))return;' in source[:position]
+    if file=='renderer.cpp' and fmt.startswith('FRAME present detail frame='):
+        return 'void reportPresent(const PresentTicks& t){\n        if(!t.on||!diagnostics()||cpuFrequency.QuadPart<=0){lastSubmission={};return;}' in source[:position]
     if file=='gpu_profile.h' and fmt.startswith(('GPU detail frame=','GPU cube frame=')):
         renderer=fp.src('renderer.cpp').read_text()
         return ('profile->watchSlowFrames(t.on&&diagnostics());' in renderer
-                and 'if(!watchSlow_||!timing()||!detailClock_)return;' in source
+                and 'if(watchSlow_&&timing()&&detailClock_)startDetail(slots_[active_].detail,pass);' in source
+                and 'if(watchSlow_&&timing()&&detailClock_)startDetail(slots_[active_].localDetails,"LocalLights");' in source
+                and 'if(source<2&&watchSlow_&&timing()&&detailClock_)\n            startDetail(slots_[active_].farDetails[source]' in source
                 and 'if(!a.complete||!a.count)return;' in source
                 and 'if(gpuMs<4&&cpuMs<4)return;' in source
                 and 'if(!s.pending||s.undecided)continue;' in source)

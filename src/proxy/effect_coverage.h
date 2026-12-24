@@ -14,7 +14,18 @@
 // using the native blend. No geometry replay or change to native colour/depth;
 // ordinary translucent models still receive lighting/fog; green keeps AO behind them.
 namespace NorthlightEffectCoverage {
-enum class Write { None, Alpha, Premultiplied, Replace, Clear, Additive, Modulate, LitAlpha, LitPremultiplied };
+enum class Write { None, Alpha, Premultiplied, Replace, Clear, Additive, Modulate, LitAlpha, LitPremultiplied, WaterAlpha, WaterPremultiplied };
+constexpr bool waterOnly(Write w){return w==Write::WaterAlpha||w==Write::WaterPremultiplied;}
+constexpr bool litLayer(Write w){return w==Write::LitAlpha||w==Write::LitPremultiplied||waterOnly(w);}
+// A diffuse model stays in the room-lighting path even if some unrelated
+// tile of water has been submitted. B minus R tracks it only for liquid restoration.
+constexpr Write waterLayer(Write w,bool water,bool diffuse){
+    if(water&&diffuse){
+        if(w==Write::Alpha)return Write::WaterAlpha;
+        if(w==Write::Premultiplied)return Write::WaterPremultiplied;
+    }
+    return w;
+}
 inline NorthlightForeground::Blend foregroundBlend(bool blend,unsigned src,unsigned dst,unsigned op){
     constexpr NorthlightForeground::Factors factors{D3DBLEND_ONE,D3DBLEND_SRCALPHA,D3DBLEND_INVSRCALPHA};
     return factors.classify(blend,op==D3DBLENDOP_ADD,src,dst);
@@ -51,7 +62,7 @@ inline bool patch(const std::uint32_t* words,size_t count,Write write,std::vecto
         }
     }
     unsigned tmp=0,c=0;while(tmp<temps&&usedTemps[tmp])++tmp;while(c<constants&&usedConstants[c])++c;
-    const bool lit=write==Write::LitAlpha||write==Write::LitPremultiplied;
+    const bool lit=litLayer(write);
     if(mask!=15||tmp==temps||c==constants||slot<1||slot>3||(outputs&(1u<<slot))||cost+(lit?4:3)>(major==2?64u:512u))return false;
     out.assign(words,words+count-1);
     // def cN = (0,1,0,0), local to this shader; no game constants are changed.
@@ -65,8 +76,8 @@ inline bool patch(const std::uint32_t* words,size_t count,Write write,std::vecto
         out.insert(out.end(),{0x02000001u,reg(0x80070000u,0,tmp),value});
     // Red protects native overlays from relighting. Green includes every
     // no-depth alpha layer, so AO can stay behind lit translucent models too.
-    if(lit)out.insert(out.end(),{0x02000001u,reg(0x80020000u,0,tmp),
-        write==Write::LitPremultiplied?reg(0x80ff0000u,0,tmp):reg(0xa0550000u,2,c)});
+    if(lit)out.insert(out.end(),{0x02000001u,reg(waterOnly(write)?0x80060000u:0x80020000u,0,tmp),
+        (write==Write::LitPremultiplied||write==Write::WaterPremultiplied)?reg(0x80ff0000u,0,tmp):reg(0xa0550000u,2,c)});
     out.insert(out.end(),{0x02000001u,reg(0x800f0000u,8,slot),reg(0x80e40000u,0,tmp),0x0000ffffu});
     return true;
 }
@@ -83,7 +94,7 @@ struct NativePixel {
         for(unsigned i=0;i<count;++i){if(!patch(code.data(),code.size(),writes[i],next,slots[i]))return false;code.swap(next);}
         return true;
     }
-    unsigned addedSlots()const{unsigned cost=0;for(unsigned i=0;i<count;++i)cost+=writes[i]==Write::Additive||writes[i]==Write::Modulate?2:writes[i]==Write::LitAlpha||writes[i]==Write::LitPremultiplied?4:3;return cost;}
+    unsigned addedSlots()const{unsigned cost=0;for(unsigned i=0;i<count;++i)cost+=writes[i]==Write::Additive||writes[i]==Write::Modulate?2:litLayer(writes[i])?4:3;return cost;}
 };
 struct PixelSubmission {
     using ReleaseTarget=void(*)(IDirect3DDevice9*,unsigned,IDirect3DSurface9*);
@@ -113,17 +124,61 @@ struct PixelSubmission {
     }
 };
 class Plane {
-    struct Shaders {IDirect3DPixelShader9* shader[24]={};bool tried[24]={};};
+    static constexpr unsigned Writes=unsigned(Write::WaterPremultiplied);
+    struct Shaders {IDirect3DPixelShader9* shader[3*Writes]={};bool tried[3*Writes]={};};
     std::unordered_map<IDirect3DPixelShader9*,Shaders> shaders;
     IDirect3DTexture9* mask=nullptr;IDirect3DSurface9 *surface=nullptr,*msaa=nullptr,*target=nullptr;
     D3DSURFACE_DESC desc{};bool capsChecked=false,capsOk=false,valid=true,marked=false,multisample=false,resolved=false;unsigned targets=0,boundSlot=0;
     IDirect3DDevice9* boundDevice=nullptr;
     IDirect3DPixelShader9* fixedModulate=nullptr;
+    IDirect3DPixelShader9* fixedWorld[6]{};
+    // Only the alpha-tested XYZ world decal contract. Derive a PS 2.0
+    // equivalent for the exact stage combination, never replay the geometry.
+    IDirect3DPixelShader9* worldClearSource(IDirect3DDevice9* d){
+        DWORD fvf=0,value=0;
+        if(FAILED(d->GetFVF(&fvf))||fvf!=(D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_DIFFUSE|D3DFVF_TEX1)||
+           FAILED(d->GetRenderState(D3DRS_ALPHATESTENABLE,&value))||!value)return nullptr;
+        IDirect3DVertexShader9* vs=nullptr;
+        if(FAILED(d->GetVertexShader(&vs)))return nullptr;
+        if(vs){vs->Release();return nullptr;}
+        for(auto rs:{D3DRS_FOGENABLE,D3DRS_SPECULARENABLE})if(FAILED(d->GetRenderState(rs,&value))||value)return nullptr;
+        auto stage=[&](D3DTEXTURESTAGESTATETYPE key){
+            DWORD v=0;return SUCCEEDED(d->GetTextureStageState(0,key,&v))?v:DWORD(~0u);
+        };
+        if(FAILED(d->GetTextureStageState(1,D3DTSS_COLOROP,&value))||value!=D3DTOP_DISABLE||
+           stage(D3DTSS_TEXCOORDINDEX)!=0||stage(D3DTSS_TEXTURETRANSFORMFLAGS)!=D3DTTFF_DISABLE||
+           stage(D3DTSS_RESULTARG)!=D3DTA_CURRENT)return nullptr;
+        auto diffuse=[](DWORD v){return v==D3DTA_DIFFUSE||v==D3DTA_CURRENT;};
+        auto pair=[&](DWORD a,DWORD b){return (a==D3DTA_TEXTURE&&diffuse(b))||(b==D3DTA_TEXTURE&&diffuse(a));};
+        const auto color=stage(D3DTSS_COLOROP),alpha=stage(D3DTSS_ALPHAOP);
+        if((color!=D3DTOP_MODULATE&&color!=D3DTOP_MODULATE2X)||!pair(stage(D3DTSS_COLORARG1),stage(D3DTSS_COLORARG2)))return nullptr;
+        const auto a=stage(D3DTSS_ALPHAARG1),b=stage(D3DTSS_ALPHAARG2);
+        unsigned mode=0;
+        if(alpha==D3DTOP_SELECTARG1||alpha==D3DTOP_SELECTARG2){
+            const auto arg=alpha==D3DTOP_SELECTARG1?a:b;
+            if(arg!=D3DTA_TEXTURE&&!diffuse(arg))return nullptr;
+            mode=arg==D3DTA_TEXTURE?1:2;
+        }else if(alpha!=D3DTOP_MODULATE||!pair(a,b))return nullptr;
+        IDirect3DBaseTexture9* tx=nullptr;
+        if(FAILED(d->GetTexture(0,&tx))||!tx)return nullptr;
+        const auto type=tx->GetType();tx->Release();if(type!=D3DRTYPE_TEXTURE)return nullptr;
+        auto& shader=fixedWorld[(color==D3DTOP_MODULATE2X?3:0)+mode];
+        if(shader)return shader;
+        // dcl v0, t0.xy and s0 / texld r0,t0,s0 / mul_sat r0.rgb,r0,v0
+        DWORD code[36]={0xffff0200,0x0200001f,0x80000000,0x900f0000,0x0200001f,0x80000000,0xb0030000,
+            0x0200001f,0x90000000,0xa00f0800,0x03000042,0x800f0000,0xb0e40000,0xa0e40800,
+            0x03000005,mode?0x80170000u:0x801f0000u,0x80e40000,0x90e40000};
+        unsigned n=18;
+        if(mode==2){code[n++]=0x02000001;code[n++]=0x80080000;code[n++]=0x90ff0000;}
+        if(color==D3DTOP_MODULATE2X){code[n++]=0x03000002;code[n++]=0x80170000;code[n++]=0x80e40000;code[n++]=0x80e40000;}
+        code[n++]=0x02000001;code[n++]=0x800f0800;code[n++]=0x80e40000;code[n]=0x0000ffff;
+        return SUCCEEDED(d->CreatePixelShader(code,&shader))?shader:nullptr;
+    }
     template<class T> static void drop(T*& p){if(p){p->Release();p=nullptr;}}
     void releaseImage(){drop(msaa);drop(surface);drop(mask);desc={};}
     IDirect3DPixelShader9* replacement(IDirect3DDevice9* d,IDirect3DPixelShader9* original,Write write,unsigned slot)try{
         auto it=shaders.find(original);if(it==shaders.end()){if(shaders.size()>=256)return nullptr;it=shaders.emplace(original,Shaders{}).first;}
-        auto& bank=it->second;const unsigned index=(slot-1)*8+unsigned(write)-1;if(bank.tried[index])return bank.shader[index];bank.tried[index]=true;
+        auto& bank=it->second;const unsigned index=(slot-1)*Writes+unsigned(write)-1;if(bank.tried[index])return bank.shader[index];bank.tried[index]=true;
         UINT bytes=0;if(FAILED(original->GetFunction(nullptr,&bytes))||bytes<12||bytes>262144||bytes%4)return nullptr;
         std::vector<std::uint32_t> words(bytes/4),patched;
         if(FAILED(original->GetFunction(words.data(),&bytes))||!patch(words.data(),words.size(),write,patched,slot))return nullptr;
@@ -131,23 +186,24 @@ class Plane {
         return bank.shader[index];
     }catch(const std::bad_alloc&){return nullptr;}
 public:
-    unsigned draws=0,bindings=0,resolves=0,reusedResolves=0,maskOverrides=0;
+    unsigned draws=0,bindings=0,resolves=0,reusedResolves=0,maskOverrides=0,fixedClears=0,rejectedErases=0;
+    unsigned rejectedSlot=0;Write rejectedWrite=Write::None;const char* rejectedReason="none";
     ~Plane(){reset();}
     bool active()const{return marked&&valid;}
     // Native D3D9 does not guarantee MRT+MSAA. Enable only on validated backends.
     void allowMultisample(bool allow){multisample=allow;}
     void endBatch(){if(boundDevice){IDirect3DSurface9* current=nullptr;if(SUCCEEDED(boundDevice->GetRenderTarget(boundSlot,&current))&&current==(msaa?msaa:surface))boundDevice->SetRenderTarget(boundSlot,nullptr);drop(current);boundDevice=nullptr;boundSlot=0;}}
-    void endFrame(){endBatch();drop(target);marked=resolved=false;valid=true;draws=bindings=resolves=reusedResolves=maskOverrides=0;}
+    void endFrame(){endBatch();drop(target);marked=resolved=false;valid=true;draws=bindings=resolves=reusedResolves=maskOverrides=fixedClears=rejectedErases=0;}
     void colorWrite(IDirect3DSurface9* destination){if(destination&&destination==target)endFrame();}
     template<class Forget> void forget(IDirect3DPixelShader9* original,Forget derived){auto it=shaders.find(original);if(it!=shaders.end()){for(auto*& p:it->second.shader){if(p)derived(p);drop(p);}shaders.erase(it);}}
     void forget(IDirect3DPixelShader9* original){forget(original,[](IDirect3DPixelShader9*){});}
-    void reset(){endFrame();for(auto& entry:shaders)for(auto*& p:entry.second.shader)drop(p);shaders.clear();drop(fixedModulate);releaseImage();capsChecked=capsOk=false;}
+    void reset(){endFrame();for(auto& entry:shaders)for(auto*& p:entry.second.shader)drop(p);shaders.clear();drop(fixedModulate);for(auto*& p:fixedWorld)drop(p);releaseImage();capsChecked=capsOk=false;}
     void invalidate(){valid=false;endBatch();}
     template<class Draw> HRESULT prepare(PixelSubmission& submission,Write write,IDirect3DPixelShader9* ps,Draw submit,bool batch,bool rgb,const NativePixel** activePixel){
         auto* d=submission.device;
         auto fallback=[&]{endBatch();return submit(ps);};
         if(write==Write::None||!valid||(write==Write::Clear&&!marked))return fallback();
-        const bool erases=write==Write::Clear||write==Write::LitAlpha||write==Write::LitPremultiplied;
+        const bool erases=write==Write::Clear||litLayer(write);
         if(!capsChecked){D3DCAPS9 caps{};capsChecked=true;capsOk=SUCCEEDED(d->GetDeviceCaps(&caps))&&caps.NumSimultaneousRTs>=2&&
             (caps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING);targets=caps.NumSimultaneousRTs;}
         if(!capsOk)return fallback();
@@ -167,7 +223,15 @@ public:
         if(target&&submission.primary!=target)return fallback();
         if((target?desc:current).MultiSampleType&&!multisample)return fallback();
         auto* source=ps?ps:NorthlightHdr::fixedModulateSource(d,fixedModulate);
-        auto* patched=source?replacement(d,source,write,slot):nullptr;if(!patched){if(erases)valid=false;return fallback();}
+        if(!source&&write==Write::Clear&&!ps)source=worldClearSource(d);
+        auto* patched=source?replacement(d,source,write,slot):nullptr;if(!patched){
+            if(erases){
+                valid=false;++rejectedErases;rejectedSlot=slot;rejectedWrite=write;
+                rejectedReason=!source?"fixed-state":shaders.size()>=256&&!shaders.count(source)?"shader-cap":"shader-variant";
+            }
+            return fallback();
+        }
+        if(!ps&&write==Write::Clear)++fixedClears;
         if(!target){
             if(desc.Width!=current.Width||desc.Height!=current.Height||desc.Format!=current.Format||desc.MultiSampleType!=current.MultiSampleType||desc.MultiSampleQuality!=current.MultiSampleQuality)releaseImage();
             // Match RT0's bit depth, including MSAA. This also supports devices
@@ -184,8 +248,8 @@ public:
         }
         if(!already)++bindings;
         const bool attached=already||SUCCEEDED(d->SetRenderTarget(slot,msaa?msaa:surface));
-        const DWORD required=rgb?7:D3DCOLORWRITEENABLE_RED|D3DCOLORWRITEENABLE_GREEN;
-        // Coverage consumes RG and emission consumes RGB; packing overwrites
+        const DWORD required=7;
+        // Coverage consumes RGB and emission consumes RGB; packing overwrites
         // emission alpha. Other enabled channels need no mask transition.
         const bool changeMask=attached&&(color&required)!=required;
         if(!attached||(changeMask&&FAILED(d->SetRenderState(colorState,required)))){
@@ -237,7 +301,7 @@ class Capture {
     Write batchWrite=Write::None;
     PixelSubmission::ReleaseTarget releaseTarget=nullptr;
 public:
-    unsigned draws=0,bindings=0,pairedDraws=0;
+    unsigned draws=0,bindings=0,pairedDraws=0,waterDraws=0;
     ~Capture(){reset();}
     bool active()const{return coverage.active()||emission.active();}
     bool bothPlanesActive()const{return coverage.active()&&emission.active();}
@@ -246,12 +310,16 @@ public:
     unsigned writeMaskOverrides()const{return coverage.maskOverrides+emission.maskOverrides;}
     bool hasEmission()const{return packed;}
     unsigned alphaDraws()const{return coverage.draws;}
+    unsigned fixedClears()const{return coverage.fixedClears;}
+    unsigned rejectedErases()const{return coverage.rejectedErases+emission.rejectedErases;}
+    const Plane& rejectedPlane()const{return coverage.rejectedErases?coverage:emission;}
+    bool rejectedAlpha()const{return coverage.rejectedErases!=0;}
     const NativePixel* nativePixel()const{return activePixel;}
     void setTargetRelease(PixelSubmission::ReleaseTarget release){releaseTarget=release;}
     IDirect3DTexture9* aoTexture(IDirect3DDevice9* d,IDirect3DSurface9* scene){endBatch();return coverage.texture(d,scene);}
     void allowMultisample(bool allow){coverage.allowMultisample(allow);emission.allowMultisample(allow);}
     void endBatch(){emission.endBatch();coverage.endBatch();batchWrite=Write::None;}
-    void endFrame(){endBatch();coverage.endFrame();emission.endFrame();packed=false;draws=bindings=pairedDraws=0;}
+    void endFrame(){endBatch();coverage.endFrame();emission.endFrame();packed=false;draws=bindings=pairedDraws=waterDraws=0;}
     void colorWrite(IDirect3DSurface9* dst){coverage.colorWrite(dst);emission.colorWrite(dst);if(!active())packed=false;}
     void forget(IDirect3DPixelShader9* ps){coverage.forget(ps,[&](auto* derived){emission.forget(derived);});emission.forget(ps);}
     void reset(){endFrame();coverage.reset();emission.reset();if(pack){pack->Release();pack=nullptr;}states.reset();}
@@ -297,6 +365,7 @@ public:
             },batch,true,&activePixel);
         },batch,false,&activePixel);
         if(foreground&&emission.draws==emittedBefore)emission.invalidate();
+        if(waterOnly(write)&&coverage.active()&&SUCCEEDED(hr))++waterDraws;
         draws=coverage.draws+emission.draws;bindings=coverage.bindings+emission.bindings;
         if(pixel.restoreFailed)return E_FAIL;
         return pixel.failed?fallback():hr;

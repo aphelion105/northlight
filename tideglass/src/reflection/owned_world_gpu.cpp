@@ -283,6 +283,21 @@ void OwnedWorldGpu::ReuseTextures(const OwnedWorldGpu& source)
     // either one cannot invalidate the other; Reset releases both normally.
     // Count shared bytes in both slots conservatively under the existing caps.
     if(&source==this || source.m_owner!=m_owner || !source.m_ready || source.m_device!=m_device)return;
+#if defined(_WIN32) && !defined(_WIN64)
+    // WMO vertex and index streams contain no regional texture indices.
+    // Reuse only immutable payloads proven identical by the file worker.
+    if(!m_sharedRegion)for(size_t i=0;i<m_scene->models.size();++i){
+        const auto& model=m_scene->models[i];
+        const auto j=model.seedModel;
+        if(j>=source.m_scene->models.size()||model.geometry->motion.duration||
+            !model.geometry.SharesStorage(source.m_scene->models[j].geometry))continue;
+        auto& mesh=m_models[i];const auto& prior=source.m_models[j];
+        if(!prior.vertices||!prior.indices||prior.vertexCount!=mesh.vertexCount||prior.indexCount!=mesh.indexCount)continue;
+        mesh.ShareBuffers(prior);
+        const auto bytes=std::size_t(mesh.vertexCount)*sizeof(OwnedWorldVertex)+std::size_t(mesh.indexCount)*2;
+        m_reusedGeometryBytes+=bytes;m_bytes+=bytes;
+    }
+#endif
     std::map<world::SceneTextureKey,unsigned> available;
     const world::SceneTextureKey missing{};
     try {

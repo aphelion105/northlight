@@ -52,7 +52,8 @@ struct OwnedWorldDescription
     bool populateTextures=false;
     uint64_t textureCacheLimit=256ull*1024*1024;
 #if defined(_WIN32) && !defined(_WIN64)
-    // 1 requests a worker lease, 0 releases it. The game thread never waits.
+    bool compactRegion=false;
+    // 1 requests a full worker lease, 2 a compact lease, 0 releases either.
     unsigned (__cdecl* regionGate)(unsigned)=nullptr;
     std::weak_ptr<const OwnedCpuScene> textureSeed{};
 #endif

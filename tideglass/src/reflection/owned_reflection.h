@@ -78,7 +78,8 @@ private:
     OwnedPreparedScene m_diagnosticState{};
 #if defined(_WIN32) && !defined(_WIN64)
     unsigned (__cdecl* m_regionGate)(unsigned)=nullptr;
-    bool m_residentOnly=false;
+    bool m_residentOnly=false,m_compactAllowed=false;
+    static constexpr uint64_t CompactPreparation=uint64_t(1)<<63;
     uint64_t m_readyUpload=0;
     bool FirstUploadReady();
 #endif

@@ -51,6 +51,19 @@ inline std::string hotkeyName(const Hotkey& k){
 
 // Retain even a complete Ctrl+Shift+F10 press between two rendered frames.
 // Only the window thread produces edges; the render thread drains their parity.
+// Short capture chords can be released between consecutive Presents.
+// Coalesce requests within one frame. Never replay a press after focus loss.
+class CaptureHotkey {
+    std::atomic<bool> pending{false};
+public:
+    void message(unsigned msg,std::uintptr_t vk,std::intptr_t flags,Modifiers mods,bool foreground){
+        if(msg==Msg::KillFocus||(msg==Msg::ActivateApp&&!vk)){clear();return;}
+        if(foreground&&(msg==Msg::KeyDown||msg==Msg::SysKeyDown)&&vk==VkF1+11&&mods.ctrl&&mods.shift&&mods.alt&&
+           !(flags&(std::intptr_t(1)<<30)))pending.store(true,std::memory_order_relaxed);
+    }
+    bool take(bool foreground){return pending.exchange(false,std::memory_order_relaxed)&&foreground;}
+    void clear(){pending.store(false,std::memory_order_relaxed);}
+};
 class MasterHotkey {
     std::atomic<unsigned> presses{0};
 public:

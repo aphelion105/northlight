@@ -204,6 +204,14 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
         world::SceneOptions options{request.world->buildings,request.world->texturePrefix,request.world->lake,request.world->snapshotReads,request.world->streaming,request.world->region,request.world->liveDisplays,request.world->textureMipBias,request.world->texturePack,request.world->textureCacheDirectory,request.world->populateTextures};
         options.distance=request.world->distance;
         options.sceneryDetails=request.world->sceneryDetails;
+#if defined(_WIN32) && !defined(_WIN64)
+        // The worker alone pins the seed. A queued or cancelled request never
+        // extends the old region lifetime. Validate archive identity on import.
+        const auto seedScene=request.world->textureSeed.lock();
+        options.compactRegion=request.world->compactRegion;
+        if(seedScene&&seedScene->worldScene)options.seed=seedScene->worldScene.get();
+        if(options.compactRegion&&!options.seed){m_worldResult.error=world::SceneError::Budget;return false;}
+#endif
         world::SceneError reuseError=world::SceneError::None;
         const auto importWhole=[&]{
             worldScene=std::make_unique<world::WorldScene>();renderData.reset();
@@ -220,6 +228,9 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
         unsigned fit=minimumFit;
         const auto fitAt=[&](unsigned level){fit=level;if(fit)options.textureMipBias=1;options.modelReach=kFitModelReach[fit];options.buildingReach=kFitBuildingReach[fit];};
         fitAt(minimumFit);
+#if defined(_WIN32) && !defined(_WIN64)
+        if(options.compactRegion){fitAt(5);options.modelReach=options.buildingReach=288;}
+#endif
         const auto tighter=[&]{
             if(m_cancelled.load()||fit+1>=sizeof(kFitModelReach)/sizeof(kFitModelReach[0]))return false;
             fitAt(fit+1);return true;
@@ -289,7 +300,7 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
             prepared=deriveWhole();
         }
         m_worldResult.derivedMilliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-derivedAt).count();
-        if(prepared==OwnedWorldDataResult::Ready && !reuse){
+        if(prepared==OwnedWorldDataResult::Ready && !reuse && !options.compactRegion){
             m_fitMap=request.world->region.map;
             m_fitDistance=options.distance;
             m_fitLevel=options.distance==ReflectionDistance::Short?0:fit;
@@ -299,7 +310,7 @@ bool OwnedScenePreparation::Prepare(const Request& request, OwnedCpuScene& scene
                                   prepared == OwnedWorldDataResult::Budget ? world::SceneError::Budget : world::SceneError::Internal;
             return false;
         }
-        if(!reuse && options.streaming)PrepareOwnedWorldHorizon(archives,*worldScene,*renderData,m_cancelled,m_worldResult);
+        if(!reuse && options.streaming && !options.compactRegion)PrepareOwnedWorldHorizon(archives,*worldScene,*renderData,m_cancelled,m_worldResult);
         if(m_cancelled.load())return false;
         m_worldResult.archiveError=archives.Validate();
         if(m_worldResult.archiveError!=world::ArchiveError::None){m_worldResult.error=world::SceneError::Archive;return false;}
@@ -416,7 +427,7 @@ void OwnedScenePreparation::Run()
         // The pending descriptor is immutable. Retry without reserving the
         // workspace or holding the mutex while waiting for GI to finish.
         const auto gate=m_pending->world?m_pending->world->regionGate:nullptr;
-        if(gate&&!gate(1)){
+        if(gate&&!gate(m_pending->world->compactRegion?2:1)){
             m_wake.wait_for(lock,std::chrono::milliseconds(50));
             continue;
         }

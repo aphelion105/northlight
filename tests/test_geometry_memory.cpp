@@ -21,6 +21,26 @@ int main(){
     shared.release(RegionBudget::Geometry);
     {GeometryClaim claim;assert(claim.acquire(220*MiB));assert(!regionBudget.acquire(RegionBudget::Reflection,350*MiB));}
     assert(regionBudget.acquire(RegionBudget::Reflection,350*MiB));regionBudget.release(RegionBudget::Reflection);
+    assert(!shared.acquire(RegionBudget::Reflection,256*MiB-1,true));
+    assert(shared.acquire(RegionBudget::Reflection,256*MiB,true));
+    assert(!shared.acquire(RegionBudget::Geometry,300*MiB));
+    assert(!shared.acquire(RegionBudget::Reflection,512*MiB));
+    shared.release(RegionBudget::Reflection);
+    assert(shared.acquire(RegionBudget::Geometry,300*MiB));
+    assert(!shared.acquire(RegionBudget::Reflection,300*MiB,true));
+    shared.release(RegionBudget::Geometry);
+    assert(ReflectionPressure::compactReady(ReflectionPressure::Resident,264*MiB,16*MiB));
+    assert(!ReflectionPressure::compactReady(ReflectionPressure::Resident,255*MiB,16*MiB));
+    assert(!ReflectionPressure::compactReady(ReflectionPressure::Resident,310*MiB,12*MiB));
+    assert(!ReflectionPressure::compactReady(ReflectionPressure::Paused,310*MiB,48*MiB));
+    assert(admits({264*MiB,16*MiB,true},smallStaticBudget()));
+    assert(!admits({263*MiB,16*MiB,true},smallStaticBudget()));
+    assert(smallStaticJob(MiB,MiB,4*MiB,MiB));
+    assert(!smallStaticJob(MiB,MiB,4*MiB+1,MiB));
+    assert(!smallStaticJob(MiB,MiB,MiB,MiB+1));
+    assert(staticUploadBudget(MiB,MiB,true).available==266*MiB);
+    assert(staticUploadBudget(MiB,MiB,false).available==322*MiB);
+    assert(!staticUploadBudget(UINT64_MAX,MiB,true).valid);
     ReflectionPressure pressure;
     assert(pressure.update(370*MiB,114*MiB,false)==ReflectionPressure::Full);
     assert(pressure.update(242*MiB,123*MiB,false)==ReflectionPressure::Resident);
@@ -29,7 +49,18 @@ int main(){
     assert(pressure.update(196*MiB,17*MiB,true)==ReflectionPressure::Resident);
     assert(pressure.update(235*MiB,18*MiB,true)==ReflectionPressure::Resident);
     assert(pressure.update(360*MiB,44*MiB,false)==ReflectionPressure::Resident);
+    for(unsigned pulse=0;pulse<17;++pulse){
+        assert(pressure.update(372*MiB,128*MiB,false)==ReflectionPressure::Resident);
+        assert(pressure.update(303*MiB,128*MiB,false)==ReflectionPressure::Resident);
+    }
+    for(unsigned i=1;i<ReflectionPressure::RecoverySamples;++i)
+        assert(pressure.update(368*MiB,44*MiB,false)==ReflectionPressure::Resident);
+    assert(pressure.update(412*MiB,20*MiB,false)==ReflectionPressure::Resident);
+    assert(!pressure.healthy);
+    for(unsigned i=1;i<ReflectionPressure::RecoverySamples;++i)
+        assert(pressure.update(368*MiB,44*MiB,false)==ReflectionPressure::Resident);
     assert(pressure.update(368*MiB,44*MiB,false)==ReflectionPressure::Full);
+    assert(pressure.update(319*MiB,128*MiB,false)==ReflectionPressure::Resident);
     auto build=buildBudget();
     // Same-map replacement overlaps one published region.
     const auto retainedEntry=replacementBudget(0,true);

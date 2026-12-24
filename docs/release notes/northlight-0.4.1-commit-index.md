@@ -2,7 +2,7 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The latest December 24 packages include [Dalaran shadows, moving water and x86 memory changes](../changelog.md#dalaran-shadows-and-moving-water-2026-12-24). The earlier December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,668 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,698 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,668 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,698 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,668 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,698 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,37 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Update the 0.4.1 release notes for Dalaran lighting, water and shadows
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Merge pull request #132 from aphelion105/codex/dalaran-shadow-streaming-041
+- [PR #132](https://github.com/aphelion105/northlight/pull/132/commits) Exercise the capture folder rename on Python 3.9 and newer
+- [a1755959](https://github.com/aphelion105/northlight/commit/a175595979d07289df6088ff769b6e89c6e36bea) Keep Tideglass foreground shaders within budget with one restore pass
+- [ed173e33](https://github.com/aphelion105/northlight/commit/ed173e331f5ea98ade1a7838c623acfef219d7ec) Refresh 0.4.1 release notes and commit index for Dalaran and Tideglass
+- [b6f6e839](https://github.com/aphelion105/northlight/commit/b6f6e839c8d1611d24569f7b80a31760648f3e03) Stream Dalaran shadow geometry under x86 pressure and preserve overlay lighting and reflections
+- [7b87ce80](https://github.com/aphelion105/northlight/commit/7b87ce80e816dc6dc944b22bcddff6b70c0ce9b1) Apply regional slime styles in the Vulkan layer
+- [e73f13f0](https://github.com/aphelion105/northlight/commit/e73f13f0e480f5fbf082e3e2e51d4d5b96a81f9e) Fix reflected scenery lifetime, ship loading and actor water boundaries
+- [ac05fa25](https://github.com/aphelion105/northlight/commit/ac05fa258cfd43788c85cc6a2c9ceb2ab1f35e61) Improved 10 slowest gpu tests taking over 200 seconds
+- [2fdf9fe8](https://github.com/aphelion105/northlight/commit/2fdf9fe8ad468e0cc7513f8670a7fb9fb6638d93) Reflect moving ships alongside actors and scenery
+- [7314cce6](https://github.com/aphelion105/northlight/commit/7314cce675154c83f573650406e30642c730b247) Fix actor reflections on moving water
+- [96d66a99](https://github.com/aphelion105/northlight/commit/96d66a99b9fc788b2d9d4b64b3585dc48b32fa9a) Refresh reflected scenery when world settings change
+- [79eebf98](https://github.com/aphelion105/northlight/commit/79eebf9873c52db4f92d1f8f689f3f1e5f4e7151) updated test_memory_admission_probe.py to work on Windows too
+- [fb1100d2](https://github.com/aphelion105/northlight/commit/fb1100d24889a8a156a3d49348d3583a621b808d) Fixed architecture tests:
+- [7e39b225](https://github.com/aphelion105/northlight/commit/7e39b2252b07c63a5438c8d1268bb11e4953d8f8) Start contact ripples from a flat grid on every driver, with the body Also log why ripples are unavailable and document
+- [93832e1d](https://github.com/aphelion105/northlight/commit/93832e1d32215ce0fd202b68d54689242dd5bf87) Match reflection reach and scaled sampling
+- [e5661d77](https://github.com/aphelion105/northlight/commit/e5661d7727c38f62d1a75d8ecd0c7294a969df12) Merge pull request #131 from chompDev/main
+- [887abe6e](https://github.com/aphelion105/northlight/commit/887abe6eb9cf7609b3e0e0babc48b147d9bc57b3) Fix random access denied errors when renaming new folders on Windows
+- [11e46d9c](https://github.com/aphelion105/northlight/commit/11e46d9ccc25b326864bdac8fb00eab1c30b73da) Share Tideglass reflection source selection
+- [0a85efa3](https://github.com/aphelion105/northlight/commit/0a85efa381bc639c49311f1678693ec074ecbb56) Add plan to update to new wowclient64.exe
+- [9848d705](https://github.com/aphelion105/northlight/commit/9848d7059c14b675cd094dac6aabdcc639a5591a) Add persistent Tideglass contact ripples
+- [7983ab2f](https://github.com/aphelion105/northlight/commit/7983ab2fdce91d976d5a4eb1c67bca6a9aed98c2) Fix Tideglass crest ripples, open water blur and debug views
+- [4eb65d79](https://github.com/aphelion105/northlight/commit/4eb65d7959d1814cd9a9ad4605514178d6f60c37) Share the WMO room assertion across Vulkan fixtures and check the full texture creation method
+- [ffc56698](https://github.com/aphelion105/northlight/commit/ffc56698bc8fbb6aeb60657a3be5c5cc305b3ce5) Check submerged AO and water sampler ownership and document room lighting presets
+- [77d2f4d5](https://github.com/aphelion105/northlight/commit/77d2f4d5ae251d7b8c0a6f9729a5bae58bdbf997) Merge Vulkan lamp glints and FXAA without overwriting Tideglass lighting
+- [10f38468](https://github.com/aphelion105/northlight/commit/10f38468dd0a8b2fc0ba9e3e8f2ae3a23f8fafb9) Splt vklayer gpu test into smaller sections (#130)
+- [47d6b98f](https://github.com/aphelion105/northlight/commit/47d6b98f93b676306a195e79c2db8f8f742f8cca) Smooth liquid edges with shared FXAA
+- [229d8ffc](https://github.com/aphelion105/northlight/commit/229d8ffc0e4cd5f3cbc38e0fa21426e9c1491f9e) Match Tideglass surface controls to D3D9
+- [a82b73b7](https://github.com/aphelion105/northlight/commit/a82b73b7a1bca2e191f94fbab4296859d60615e2) Merge liquid coverage with Tideglass scene lighting
+- [3ff45e4f](https://github.com/aphelion105/northlight/commit/3ff45e4fd14c856eedd5b523701820b74e6b3843) Added new perf plan
+- [4357c872](https://github.com/aphelion105/northlight/commit/4357c8727f9a958b967ee37b437fef8e0a4bc969) Separate visible water, slime and magma coverage
+- [a1615755](https://github.com/aphelion105/northlight/commit/a16157555a3eae83ca61b420e93715c926bac257) Update the 0.4.1 release notes for Dalaran lighting, water and shadows
 - [12021bd3](https://github.com/aphelion105/northlight/commit/12021bd3b2f0e82d6e2c7e9922a1369a773bad1a) Merge aphelion105/main with the shared Dalaran renderer changes
 - [c25f9d41](https://github.com/aphelion105/northlight/commit/c25f9d41a9a677eb06a24b423d42d316b85f2bcf) Refresh Tideglass frame settings and capture demand together
 - [19de31dd](https://github.com/aphelion105/northlight/commit/19de31ddc2ab19cd648aa17dbb8c48792e0ecb54) Connect the Water panel to shared settings

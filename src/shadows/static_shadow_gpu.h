@@ -40,7 +40,7 @@ public:
     struct Limits { size_t residentBytes=128u<<20,uploadBytes=2u<<20;double uploadMs=1.0;unsigned retainFrames=1800;size_t planMetadataBytes=1024u<<10; };
     struct Statistics {
         uint64_t residentBytes=0,peakBytes=0,uploadedBytes=0,frameBytes=0,uploads=0,evictions=0,failures=0;
-        uint64_t drawCalls=0,instances=0,culled=0,maintenanceVisits=0,publications=0;unsigned readyModels=0,pendingModels=0;
+        uint64_t mergedDraws=0,drawCalls=0,instances=0,culled=0,maintenanceVisits=0,publications=0;unsigned readyModels=0,pendingModels=0;
         uint64_t instanceLocks=0,instanceDiscards=0,instanceBytes=0;
         uint64_t planBuilds=0,planHits=0,planInvalidations=0,placementTests=0,batchTests=0;
         uint64_t modelPlanBuilds=0,modelPlanReuses=0,modelPlanFallbacks=0,rectSkipped=0;
@@ -105,7 +105,17 @@ private:
     using OwnerKey=StaticShadow::OwnerKey;
     std::shared_ptr<const OwnerMap> covered_; /* immutable, usually prepared by the GI worker */
     static bool samePlacement(const Placement& a,const Placement& b){return StaticShadow::sameOwner(a,b);}
-    bool covered(const Placement& p)const {if(!covered_)return false;auto found=covered_->find(OwnerKey{p.category,p.uid,p.modelKey});if(found==covered_->end())return false;for(const auto& owner:found->second)if(samePlacement(owner,p))return true;return false;}
+    bool covered(const Placement& p)const {
+        if(!covered_)return false;
+        // Only a complete local placement can replace every page.
+        if(p.modelKey.size()>64&&p.modelKey[64]=='#'){
+            Placement parent=p;parent.modelKey.resize(64);return covered(parent);
+        }
+        const auto found=covered_->find(OwnerKey{p.category,p.uid,p.modelKey});
+        if(found==covered_->end())return false;
+        for(const auto& owner:found->second)if(samePlacement(owner,p))return true;
+        return false;
+    }
     // first counts drawn instances; packedFirst addresses their shared stream.
     struct Command {Resource* resource;size_t batch,first;unsigned count,path;CasterBounds bounds;const Instance* data;size_t packedFirst;};
     struct ModelSlice {
@@ -211,7 +221,14 @@ private:
             if(affects)invalidateModel(plan,resource.model->key);
         }
     }
+    void invalidatePages(const std::string& key){
+        if(!scene_||!scene_->stats.selectedPages||key.size()!=64)return;
+        const auto prefix=key+"#";
+        for(auto it=scene_->models.lower_bound(prefix);it!=scene_->models.end()&&it->first.compare(0,prefix.size(),prefix)==0;++it)
+            for(auto& plan:plans_)if(plan.occupied&&(plan.valid||!plan.fullRebuild))invalidateModel(plan,it->first);
+    }
     void ownerChanged(const Placement& placement){
+        invalidatePages(placement.modelKey);
         auto* resource=readyResource(placement.modelKey);if(!resource)return;
         for(auto& plan:plans_)if(plan.occupied&&(plan.valid||!plan.fullRebuild)){++stats_.ownerTests;if(coarseVisible(placement,*resource,plan.matrix))invalidateModel(plan,placement.modelKey);}
     }
@@ -222,6 +239,7 @@ private:
     void ownersChanged(const std::string& key,const Placement* const* first,const Placement* const* last){
         if(first==last)return;
         if(!groupedOwners_){for(auto p=first;p!=last;++p)ownerChanged(**p);return;}
+        invalidatePages(key);
         auto* resource=readyResource(key);if(!resource)return;
         for(auto& plan:plans_){const bool affine=NorthlightShadowBounds::affineLightMatrix(plan.matrix);
             for(auto p=first;p!=last&&plan.occupied&&(plan.valid||!plan.fullRebuild);++p){++stats_.ownerTests;if(coarseVisible(**p,*resource,plan.matrix,affine)){invalidateModel(plan,key);break;}}}
@@ -511,9 +529,11 @@ private:
         memoryDenied_=bool(retryAdmission_);
         return false;
     }
+    UINT maxPrimitives_=0;
     bool shaders(IDirect3DDevice9* d){
         if(vs_&&ps_&&decl_)return true;
         D3DCAPS9 caps{};if(FAILED(d->GetDeviceCaps(&caps))||caps.VertexShaderVersion<D3DVS_VERSION(3,0))return false;
+        maxPrimitives_=caps.MaxPrimitiveCount;
         const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},{0,12,D3DDECLTYPE_FLOAT2,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_TEXCOORD,0},D3DDECL_END()};
         if(FAILED(d->CreateVertexShader(kStaticCasterVSShader,&vs_))||FAILED(d->CreatePixelShader(kStaticCasterPSShader,&ps_))||FAILED(d->CreateVertexDeclaration(decl,&decl_))){release(vs_);release(ps_);release(decl_);return false;}
         // Optional performance variants: any creation failure keeps .95 path.
@@ -537,9 +557,9 @@ private:
     }
     bool begin(IDirect3DDevice9* d,const std::shared_ptr<const Model>& model,uint64_t frame){
         if(!alphaFormat_.probe(d))return false;
-        const size_t vb=model->vertices.size()*sizeof(Vertex),ib=model->indexCount()*(model->index16?2:4);
+        const size_t vb=model->vertexCount()*sizeof(Vertex),ib=model->indexCount()*(model->index16?2:4);
         makeRoom(vb+ib);if((sharedBudget_&&!sharedBudget_->available())||!vb||!ib||vb>UINT_MAX||ib>UINT_MAX||!admission(vb+ib))return false;
-        auto r=std::make_unique<Resource>();r->model=model;r->vertexCount=UINT(model->vertices.size());r->bytes=vb+ib;r->lastUsed=frame;r->wanted=true;
+        auto r=std::make_unique<Resource>();r->model=model;r->vertexCount=UINT(model->vertexCount());r->bytes=vb+ib;r->lastUsed=frame;r->wanted=true;
         r->boundsValid=!model->batches.empty();
         r->low={INFINITY,INFINITY,INFINITY};r->high={-INFINITY,-INFINITY,-INFINITY};
         for(const auto& b:model->batches){
@@ -559,13 +579,14 @@ private:
         const Model& m=*r.model;
         // Publication waits for all chunks: these ranges have never been drawn.
         while(budget&&available()){
-            size_t total=m.vertices.size()*sizeof(Vertex);
-            if(r.vertexDone<total){size_t n=std::min({budget,total-r.vertexDone,size_t(64u<<10)});void* out=nullptr;if(FAILED(r.vb->Lock(UINT(r.vertexDone),UINT(n),&out,NorthlightUpload::FreshBufferLock))||!out)return false;std::memcpy(out,reinterpret_cast<const char*>(m.vertices.data())+r.vertexDone,n);if(FAILED(r.vb->Unlock()))return false;r.vertexDone+=n;budget-=n;if(sharedBudget_)sharedBudget_->consume(n);continue;}
+            size_t total=m.vertexCount()*sizeof(Vertex);
+            if(r.vertexDone<total){size_t n=std::min({budget,total-r.vertexDone,size_t(64u<<10)});void* out=nullptr;if(FAILED(r.vb->Lock(UINT(r.vertexDone),UINT(n),&out,NorthlightUpload::FreshBufferLock))||!out)return false;m.copyVertices(out,r.vertexDone,n);if(FAILED(r.vb->Unlock()))return false;r.vertexDone+=n;budget-=n;if(sharedBudget_)sharedBudget_->consume(n);continue;}
             total=m.indexCount()*(m.index16?2:4);
             if(r.indexDone<total){const size_t stride=m.index16?2:4;size_t n=std::min({budget,total-r.indexDone,size_t(64u<<10)})/stride*stride;if(!n)break;void* out=nullptr;if(FAILED(r.ib->Lock(UINT(r.indexDone),UINT(n),&out,NorthlightUpload::FreshBufferLock))||!out)return false;if(m.uploadPrepared&&m.index16)std::memcpy(out,reinterpret_cast<const char*>(m.uploadIndices16.data())+r.indexDone,n);else if(m.index16){auto* dst=static_cast<uint16_t*>(out);for(size_t i=0;i<n/2;++i)dst[i]=uint16_t(m.indices[r.indexDone/2+i]);}else std::memcpy(out,m.indices.data()+r.indexDone/4,n);if(FAILED(r.ib->Unlock()))return false;r.indexDone+=n;budget-=n;if(sharedBudget_)sharedBudget_->consume(n);continue;}
             bool all=true;
             for(size_t i=0;i<r.textures.size();++i){
                 if(!available()){all=false;break;}
+                if(r.opaque[i]&&opaquePS_&&opaqueFastPS_)continue;
                 if(!r.textures[i]){const auto& mat=m.materials[i];uint64_t key=m.materialKeys[i];auto range=textures_.equal_range(key);for(auto it=range.first;it!=range.second;++it){auto candidate=it->second.lock();if(candidate&&sameAlpha(*candidate,m,i)){r.textures[i]=std::move(candidate);break;}}
                     if(!r.textures[i]){auto texture=std::make_shared<Texture>();texture->key=key;texture->owner=r.model;texture->material=i;texture->width=std::max(1u,mat.width);texture->height=std::max(1u,mat.height);texture->bytes=size_t(texture->width)*texture->height*alphaFormat_.stride;makeRoom(texture->bytes);
                         if(sharedBudget_&&!sharedBudget_->available())return true;
@@ -898,11 +919,25 @@ public:
             }
             const UINT instanceByteOffset=instanced?UINT((uploadedCursor+(command.packedFirst-window.first))*sizeof(Instance)):0;
             if(instanced&&!drawMode.apply(d,true,count,instanceByteOffset,instancedVS_,instancedDecl_,instances_,sizeof(Instance))){canInstance_=false;instanced=false;}
+            // Merge only contiguous indices with the identical instance span
+            // and opaque shader. Scissored repairs keep per-batch footprints.
+            UINT primitives=b.indexCount/3;
+            if(!rects&&opaque&&(pixel==opaqueFastPS_||pixel==opaquePS_)){
+                while(c+1<plan.commands.size()){
+                    const auto& next=plan.commands[c+1];
+                    if(next.resource!=&r||next.path!=command.path||next.count!=count||next.data!=command.data)break;
+                    const auto& section=m.batches[next.batch];
+                    if(!r.opaque[section.material]||section.firstIndex!=b.firstIndex+primitives*3||
+                       primitives>=maxPrimitives_||section.indexCount/3>maxPrimitives_-primitives)break;
+                    primitives+=section.indexCount/3;
+                    ++c;++stats_.mergedDraws;
+                }
+            }
             size_t done=0;
-            if(instanced)for(;done<passes;++done){pass(done);if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,r.vertexCount,b.firstIndex,b.indexCount/3))){drawMode.invalidate();canInstance_=false;instanced=false;break;}++stats_.drawCalls;stats_.instances+=count;}
+            if(instanced)for(;done<passes;++done){pass(done);if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,r.vertexCount,b.firstIndex,primitives))){drawMode.invalidate();canInstance_=false;instanced=false;break;}++stats_.drawCalls;stats_.instances+=count;}
             // A failed instanced pass is retried per instance, like the full path.
             if(!instanced){if(!drawMode.apply(d,false,1,0,vs_,decl_,instances_,sizeof(Instance)))return false;
-                for(;done<passes;++done){pass(done);for(unsigned n=0;n<count;++n){d->SetVertexShaderConstantF(4,command.data[n].row,3);if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,r.vertexCount,b.firstIndex,b.indexCount/3)))return false;++stats_.drawCalls;++stats_.instances;}}}
+                for(;done<passes;++done){pass(done);for(unsigned n=0;n<count;++n){d->SetVertexShaderConstantF(4,command.data[n].row,3);if(FAILED(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,r.vertexCount,b.firstIndex,primitives)))return false;++stats_.drawCalls;++stats_.instances;}}}
         }
         stats_.instancing=canInstance_;return true;
     }

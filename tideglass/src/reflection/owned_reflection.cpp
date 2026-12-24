@@ -65,12 +65,13 @@ bool OwnedReflection::FirstUploadReady()
 void OwnedReflection::SetRegionBudget(unsigned (__cdecl* gate)(unsigned),unsigned mode)
 {
     m_regionGate=gate;m_residentOnly=mode!=0;
+    m_compactAllowed=mode==1 && gate && m_active && ActiveRenderer().HasGeometry();
     if(mode==1 && FirstUploadReady()){
         WATER_LOG_INFO("owned first upload retained request=%llu awaiting=receiver",
             static_cast<unsigned long long>(m_request));
         return;
     }
-    if(m_residentOnly)CancelReplacement();
+    if(m_residentOnly&&!(m_compactAllowed&&(m_identity.preparation&CompactPreparation)))CancelReplacement();
 }
 #endif
 void OwnedReflection::Disable()
@@ -168,6 +169,14 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
         (uint64_t(settings.reflectionOwnedDelayMs) << 1) | uint64_t(settings.reflectionOwnedFail) |
         (m_world ? (uint64_t(1)<<32) | (uint64_t(1)<<33) | (uint64_t(1)<<35) : 0) | // buildings, mip prefix, read batch
         (streaming ? (uint64_t(1)<<36) : 0),streaming?region.x:0,streaming?region.y:0,liveKey,m_receiverRevision,m_preparationRevision};
+#if defined(_WIN32) && !defined(_WIN64)
+    // Only replace an already published compatible scene. Restore full quality
+    // on recovery through the ordinary asynchronous identity transition.
+    const bool compact=streaming&&m_compactAllowed&&m_active&&ActiveRenderer().HasGeometry()&&
+        m_activeIdentity.SameSource(identity)&&((m_activeIdentity.preparation&CompactPreparation)||
+        m_activeIdentity.regionX!=identity.regionX||m_activeIdentity.regionY!=identity.regionY);
+    if(compact)identity.preparation|=CompactPreparation;
+#endif
     identity=SelectRequest(identity,input);
     if (!m_enabled || !(identity == m_identity)) {
         WATER_LOG_INFO("owned request change old=%llu active=%llu map=%d->%d region=(%d,%d)->(%d,%d) live=%llu->%llu receiver=%llu->%llu camera=(%.3f %.3f %.3f)",
@@ -202,7 +211,7 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
     m_failDraw = settings.reflectionOwnedFailDraw;
     RetireObsolete();
 #if defined(_WIN32) && !defined(_WIN64)
-    if(streaming&&m_residentOnly){
+    if(streaming&&m_residentOnly&&!compact){
         // Never start an import or restore lost GPU buffers in this mode.
         // The ordinary retention checks still reject incompatible water.
         m_reason="using host view under memory pressure";
@@ -242,6 +251,13 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
                 description.reuse=m_active;
 #if defined(_WIN32) && !defined(_WIN64)
             if(streaming)description.regionGate=m_regionGate;
+            if(compact){
+                description.compactRegion=true;
+                description.populateTextures=false;
+                description.reuse.reset();
+                WATER_LOG_INFO("owned compact request active=%llu region=(%d,%d) reach=288",
+                    static_cast<unsigned long long>(m_activeRequest),m_identity.regionX,m_identity.regionY);
+            }
             if(streaming&&m_active&&m_activeIdentity.SameSource(m_identity))description.textureSeed=m_active;
 #endif
             m_request=m_preparation.SubmitWorld(description);
@@ -331,7 +347,11 @@ bool OwnedReflection::Begin(IDirect3DDevice9* device, FrameStamp frame, const Fr
     if (replacing && !ActiveRenderer().HasGeometry() && CanRetain(input))
         return Retain(device,input,settings,"retaining owned world after device restoration");
     auto& renderer = replacing ? ReplacementRenderer() : ActiveRenderer();
-    const bool uploadReady = renderer.HasGeometry() || Upload(device,renderer,*scene,input,settings.reflectionOwnedUploadBytes);
+    unsigned bytes=settings.reflectionOwnedUploadBytes;
+#if defined(_WIN32) && !defined(_WIN64)
+    if(compact&&replacing)bytes=std::min(bytes,512u*1024u);
+#endif
+    const bool uploadReady = renderer.HasGeometry() || Upload(device,renderer,*scene,input,bytes);
     if (!uploadReady) {
         if (m_world && renderer.UploadFailed()) {
             // Fit rather than fail: prepare the same scenery once more with half-resolution textures

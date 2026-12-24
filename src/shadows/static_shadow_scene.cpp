@@ -1,6 +1,7 @@
 #include "utf8_path.h"
 #include "static_shadow_scene.h"
 #include "shadow_cascades.h"
+#include "geometry_memory.h"
 #include "cpu_retirement.h"
 #include <algorithm>
 #include <array>
@@ -210,9 +211,11 @@ bool packModel(NorthlightGI::WorldScene&& scene,const std::string& key,Model& ou
 bool packSharedModel(const NorthlightGI::WorldScene& scene,const std::string& key,Model& output,std::string& error){return packModelImpl(scene,nullptr,key,output,error);}
 
 namespace {
+#include "static_building_pages.inl"
+
 // Streaming decoder never materializes the 32-byte GI vertices or a complete
 // WorldScene. One compact shared model is the largest publication unit.
-bool loadCompact(const std::string& path,const std::string& key,size_t cap,Model& model,std::string& error){
+bool loadCompact(const std::string& path,const std::string& key,size_t cap,Model& model,std::string& error,size_t staging=0){
     Reader r;if(!r.open(path,cap)){error="Cannot open bounded FGS2 model";return false;}
     char magic[4];uint32_t version,nv,nt,nm;
     if(!r.bytes(magic,4)||std::memcmp(magic,"FGS2",4)||!r.u32(version)||(version!=2&&version!=3)||!r.u32(nv)||!r.u32(nt)||!r.u32(nm)||nv>2000000||nt>3000000||nm>65536||uint64_t(nv)*32+uint64_t(nt)*16+uint64_t(nm)*(version==3?40:28)>r.remaining){error="Invalid FGS2 header/count";return false;}
@@ -240,16 +243,40 @@ bool loadCompact(const std::string& path,const std::string& key,size_t cap,Model
     model.indices.reserve(size_t(nt)*3);model.batches.reserve(groups.size());
     for(auto& group:groups){Batch b;b.firstIndex=uint32_t(model.indices.size());b.indexCount=uint32_t(group.second.size());b.material=std::get<0>(group.first);b.low={1e30f,1e30f,1e30f};b.high=-b.low;for(uint32_t index:group.second){const auto& v=model.vertices[index];b.low=mn(b.low,{v.x,v.y,v.z});b.high=mx(b.high,{v.x,v.y,v.z});model.indices.push_back(index);}model.batches.push_back(b);std::vector<uint32_t>().swap(group.second);}
     groups.clear();model.materials.resize(nm);
+    size_t maskBytes=0;
     for(auto& m:model.materials){uint32_t bytes;if(!r.vec(m.albedo)||!r.u32(m.width)||!r.u32(m.height)||!r.scalar(m.alphaCutoff)||!r.u32(bytes)||m.width>4096||m.height>4096||uint64_t(m.width)*m.height*4!=bytes||bytes>r.remaining||((m.width==0)!=(m.height==0))){error="Invalid FGS2 material";return false;}
         NorthlightGI::decodeLampMaterial(m);
         if(m.alphaCutoff<0||m.alphaCutoff>1){error="Invalid FGS2 material";return false;}
-        m.rgba.resize(bytes);if(!r.bytes(m.rgba.data(),bytes)){error="Truncated FGS2 texture";return false;}}
+        if(staging&&m.alphaCutoff==0){
+            if(std::fseek(r.f,long(bytes),SEEK_CUR)){error="Invalid opaque payload";return false;}
+            r.remaining-=bytes;m.width=m.height=0;
+        }else{
+            if(staging&&uint64_t(staging)+maskBytes+bytes+bytes/4>cap){error="Static mask budget exceeded";return false;}
+            m.rgba.resize(bytes);if(!r.bytes(m.rgba.data(),bytes)){error="Truncated FGS2 texture";return false;}
+            discardOpaqueTexture(m);
+        }
+        if(staging){
+            const auto& pixels=m.texels();const size_t count=std::max(size_t(1),pixels.size()/4);
+            uint64_t h=hashBytes(HashSeed,&m.width,4);h=hashBytes(h,&m.height,4);h=hashBytes(h,&m.alphaCutoff,4);
+            h=hashBytes(h,&m.addressU,4);h=hashBytes(h,&m.addressV,4);
+            for(size_t j=3;j<pixels.size();j+=4)h=hashBytes(h,&pixels[j],1);
+            model.materialKeys.push_back(h);
+#if defined(_WIN32) && !defined(_WIN64)
+            auto alpha=std::make_shared<AlphaMask>(count,pixels);
+#else
+            auto alpha=std::make_shared<AlphaMask>(count,255);
+            for(size_t n=0;n<pixels.size()/4;++n)(*alpha)[n]=pixels[4*n+3];
+#endif
+            maskBytes+=alpha->capacity();model.uploadAlpha.push_back(std::move(alpha));
+            std::vector<uint8_t>().swap(m.rgba);
+        }
+    }
     if(version==3)for(uint32_t i=0;i<nm;++i){
         Vec3 rgb;
         if(!r.vec(rgb)||std::min({rgb.x,rgb.y,rgb.z})<0||std::max({rgb.x,rgb.y,rgb.z})>1){error="Invalid FGS2 room diffuse";return false;}
     }
     if(r.remaining){error="Trailing FGS2 data";return false;}
-    for(auto& material:model.materials)discardOpaqueTexture(material);
+    if(staging)return splitBuilding(model,cap,staging,error);
     uint64_t revision=hashBytes(HashSeed,model.vertices.data(),model.vertices.size()*sizeof(Vertex));revision=hashBytes(revision,model.indices.data(),model.indices.size()*sizeof(uint32_t));
     model.bytes=model.vertices.capacity()*sizeof(Vertex)+model.indices.capacity()*sizeof(uint32_t)+model.batches.capacity()*sizeof(Batch)+model.materials.capacity()*sizeof(NorthlightGI::WorldMaterial);
     for(const auto& m:model.materials){uint64_t h=HashSeed;h=hashBytes(h,&m.width,4);h=hashBytes(h,&m.height,4);h=hashBytes(h,&m.alphaCutoff,4);h=hashBytes(h,&m.addressU,4);h=hashBytes(h,&m.addressV,4);for(size_t i=3;i<m.texels().size();i+=4)h=hashBytes(h,&m.texels()[i],1);
@@ -259,7 +286,56 @@ bool loadCompact(const std::string& path,const std::string& key,size_t cap,Model
 }
 }
 
+// Single-writer cache. Match independent models by their original shadow key
+// and compare the payload before sharing. Only resident models hold a claim.
+// GPU readers and retired snapshots keep their own immutable shared pointers.
+struct ResidentMasks {
+    struct Entry {std::shared_ptr<const AlphaMask> mask;size_t refs;};
+    std::multimap<uint64_t,Entry> masks;
+    size_t saved=0;
+    static constexpr size_t MinBytes=4096;
+    size_t detach(const Model& model,size_t end) noexcept {
+        size_t released=model.bytes;
+        for(size_t j=0;j<end;++j){
+            const auto& mask=model.uploadAlpha[j];
+            if(mask->size()<MinBytes)continue;
+            const auto range=masks.equal_range(model.materialKeys[j]);
+            for(auto it=range.first;it!=range.second;++it)if(it->second.mask==mask){
+                if(--it->second.refs){released-=mask->capacity();saved-=mask->capacity();}
+                else masks.erase(it);
+                break;
+            }
+        }
+        return released;
+    }
+    size_t attach(Model& model){
+        size_t added=model.bytes,j=0;
+        try{
+            for(;j<model.uploadAlpha.size();++j){
+                auto& mask=model.uploadAlpha[j];
+                if(mask->size()<MinBytes)continue;
+                const auto key=model.materialKeys[j];
+                auto range=masks.equal_range(key);auto it=range.first;
+                for(;it!=range.second;++it){
+                    const auto& prior=it->second.mask;
+                    if(prior->size()!=mask->size())continue;
+                    AlphaRead a(prior.get()),b(mask.get());
+                    if(!a.data||!b.data||std::memcmp(a.data,b.data,mask->size()))continue;
+                    break;
+                }
+                if(it==range.second)masks.emplace(key,Entry{mask,1});
+                else{
+                    added-=mask->capacity();saved+=mask->capacity();
+                    ++it->second.refs;mask=it->second.mask;
+                }
+            }
+        }catch(...){detach(model,j);throw;}
+        return added;
+    }
+};
+
 struct Streamer::State {
+    ResidentMasks residentMasks;
     struct Tile {std::vector<Identity> refs;Stamp used;size_t bytes=0;};
     struct Resident {std::shared_ptr<const Model> model;Stamp used;};
     std::string root;Limits limits;NorthlightGI::SceneSourceProvider sourceProvider;
@@ -281,7 +357,7 @@ struct Streamer::State {
     size_t metadataSize()const {size_t n=0;for(const auto& t:tiles)n+=t.second.refs.capacity()*sizeof(Identity);return n;}
     size_t indexSize()const {size_t n=placements.size()*(sizeof(Placement)+65+64)+giants.capacity()*sizeof(Identity);for(const auto& c:cells)n+=96+c.second.capacity()*sizeof(Identity);return n;}
     bool superseded(uint64_t serial){std::lock_guard<std::mutex> lock(mutex);return requestSerial!=serial;}
-    void reset(uint64_t gen){tiles.clear();models.clear();placements.clear();cells.clear();giants.clear();failedModels.clear();lastNeeded.clear();lastWanted.clear();residentBytes=0;activeGeneration=gen;}
+    void reset(uint64_t gen){tiles.clear();models.clear();residentMasks.masks.clear();residentMasks.saved=0;placements.clear();cells.clear();giants.clear();failedModels.clear();lastNeeded.clear();lastWanted.clear();residentBytes=0;activeGeneration=gen;}
     void index(){
         cells.clear();giants.clear();
         std::set<Identity> live;for(const auto& tile:tiles)live.insert(tile.second.refs.begin(),tile.second.refs.end());
@@ -297,7 +373,9 @@ struct Streamer::State {
     void evict(const std::set<std::string>& needed,bool pressure){
         Stamp now=Clock::now();std::vector<std::pair<Stamp,std::string>> candidates;
         for(auto& pair:models)if(!needed.count(pair.first)&&pair.second.model.use_count()==1&&(pressure||ms(pair.second.used,now)>limits.retainSeconds*1000.0))candidates.emplace_back(pair.second.used,pair.first);
-        std::sort(candidates.begin(),candidates.end());for(auto& candidate:candidates){auto it=models.find(candidate.second);residentBytes-=it->second.model->bytes;models.erase(it);}
+        std::sort(candidates.begin(),candidates.end());for(auto& candidate:candidates){auto it=models.find(candidate.second);const auto& model=*it->second.model;
+            residentBytes-=limits.pageBuildings?residentMasks.detach(model,model.uploadAlpha.size()):model.bytes;
+            models.erase(it);}
     }
     void maintain(){
         // Idle maintenance is independent of camera requests and GPU readiness.
@@ -318,19 +396,35 @@ struct Streamer::State {
     void publish(const Request& r,const std::vector<Placement>& selectedPlacements,uint64_t gen,Stamp start,bool complete){
         auto next=std::make_shared<Snapshot>();next->mapGeneration=gen;next->revision=++revision;next->map=r.map;
         if(r.recordCoverage)for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i])next->coverage[i]=NorthlightGI::normalized(r.directions[i]);
-        for(const auto& p:selectedPlacements){auto found=models.find(p.modelKey);if(found==models.end())continue;next->placements.push_back(p);next->models.emplace(p.modelKey,found->second.model);}
+        SelectionVolume volume(r);
+        stats.pagedBuildings=stats.selectedPages=0;stats.pageBytes=0;
+        for(const auto& p:selectedPlacements){
+            const auto found=models.find(p.modelKey);if(found==models.end())continue;
+            const auto& model=found->second.model;
+            if(model->pages.empty()){next->placements.push_back(p);next->models.emplace(p.modelKey,model);continue;}
+            ++stats.pagedBuildings;
+            for(const auto& page:model->pages){
+                Vec3 low,high;transformBounds(p,page.low,page.high,low,high);
+                if(!volume.contains(low,high))continue;
+                next->placements.push_back(p);auto& part=next->placements.back();
+                part.low=low;part.high=high;part.modelKey=page.mesh->key;
+                if(next->models.emplace(part.modelKey,page.mesh).second){
+                    ++stats.selectedPages;stats.pageBytes+=page.mesh->bytes;
+                }
+            }
+        }
         for(size_t i=0;i<next->placements.size();++i){
             const auto& p=next->placements[i];
             next->placementGroups[p.modelKey].push_back(i);
             const auto& materials=next->models.at(p.modelKey)->materials;
             for(size_t j=0;j<materials.size();++j)if(materials[j].lampLocalId){
-                const auto source=NorthlightGI::lampIdentity(p.modelKey,p.uid,p.category,materials[j].lampLocalId);
+                const auto source=NorthlightGI::lampIdentity(p.modelKey.substr(0,64),p.uid,p.category,materials[j].lampLocalId);
                 next->lampOwners.add(source,{i,j});
             }
         }
         next->lampOwners.seal();
         next->preparedIdentity=next.get();next->retirementBytes=next->placements.capacity()*sizeof(Placement);for(const auto& kv:next->models)next->retirementBytes+=kv.second->bytes;
-        stats.metadataBytes=metadataSize()+indexSize();stats.metadataPeak=std::max(stats.metadataPeak,stats.metadataBytes);stats.cpuBytes=residentBytes;stats.cpuPeak=std::max(stats.cpuPeak,stats.cpuBytes);stats.tiles=uint32_t(tiles.size());stats.cells=uint32_t(cells.size());stats.placements=uint32_t(next->placements.size());stats.models=uint32_t(next->models.size());stats.complete=complete;stats.latencyMs=ms(start);++stats.publications;next->stats=stats;
+        stats.metadataBytes=metadataSize()+indexSize();stats.metadataPeak=std::max(stats.metadataPeak,stats.metadataBytes);stats.cpuBytes=residentBytes;stats.sharedMaskBytes=residentMasks.saved;stats.cpuPeak=std::max(stats.cpuPeak,stats.cpuBytes);stats.tiles=uint32_t(tiles.size());stats.cells=uint32_t(cells.size());stats.placements=uint32_t(next->placements.size());stats.models=uint32_t(next->models.size());stats.complete=complete;stats.latencyMs=ms(start);++stats.publications;next->stats=stats;
         // Only this worker publishes. Readers may clear published on a map
         // change, which also changes generation. Keep their shared mutex out of
         // the O(placements + models) comparison and snapshot destruction.
@@ -385,13 +479,18 @@ struct Streamer::State {
             // models keep their draw/retention membership without rebuilding
             // an unused per-placement priority tree.
             if(models.count(p.modelKey)||failedModels.count(p.modelKey))continue;
-            float d=distance2((p.low+p.high)*.5f,r.center);auto it=priority.find(p.modelKey);if(it==priority.end()||d<it->second)priority[p.modelKey]=d;}
+            // Start the containing building before distant detail fills the budget.
+            const float d=limits.pageBuildings&&p.category==2?
+                distance2(mx(p.low,mn(p.high,r.center)),r.center):distance2((p.low+p.high)*.5f,r.center);auto it=priority.find(p.modelKey);if(it==priority.end()||d<it->second)priority[p.modelKey]=d;}
         lastNeeded=needed;
         for(const auto& key:needed){auto it=models.find(key);if(it!=models.end()){it->second.used=now;++stats.modelReuses;}}
         std::vector<std::pair<float,std::string>> queue;for(const auto& p:priority)if(!models.count(p.first)&&!failedModels.count(p.first))queue.emplace_back(p.second,p.first);std::sort(queue.begin(),queue.end());stats.pendingModels=uint32_t(queue.size());stats.selectionMs+=ms(selectionStart);
         auto fullyReady=[&]{if(stats.pendingTiles)return false;for(const auto& k:needed)if(!models.count(k))return false;return true;};
         evict(needed,false);publish(r,chosen,gen,start,fullyReady());Stamp lastPublish=Clock::now();bool firstReady=models.empty();
-        for(const auto& queued:queue){if(superseded(serial))break;if(!current(gen)){++stats.cancellations;return;}if(!r.allowLoads){++stats.deferred;break;}
+        const bool small=!r.allowLoads&&r.smallLoads;
+        size_t used=0;unsigned jobs=0;
+        for(const auto& queued:queue){if(superseded(serial))break;if(!current(gen)){++stats.cancellations;return;}if(!r.allowLoads&&!small){++stats.deferred;break;}
+            if(small&&(jobs>=8||used>=NorthlightGeometryMemory::SmallStaticBytes))break;
             std::string path=root+"models/"+queued.second+".fgs";Reader preflight;Stamp job=Clock::now();
             if(!preflight.open(path,limits.maxDecodeBytes)){++stats.failures;failedModels.insert(queued.second);--stats.pendingModels;continue;}
             size_t fileBytes=preflight.remaining;
@@ -401,18 +500,60 @@ struct Streamer::State {
             size_t packedEstimate=size_t(nv)*20+size_t(nt)*(nv<=65536?6:12)+textureBytes*2+size_t(nm)*256;
             // At most two index copies while grouping; original GI scene absent.
             size_t transientEstimate=size_t(nv)*20+size_t(nt)*42+textureBytes*2+size_t(nm)*384+size_t(std::min(nt,65536u))*128;
+            const bool pages=limits.pageBuildings&&nt&&
+                (transientEstimate>limits.maxDecodeBytes||packedEstimate>20u*1024u*1024u)&&
+                std::any_of(chosen.begin(),chosen.end(),[&](const Placement& p){return p.category==2&&p.modelKey==queued.second;});
+            if(small){
+                using namespace NorthlightGeometryMemory;
+                if(pages||!smallStaticJob(fileBytes,packedEstimate,transientEstimate,used)){++stats.smallDeferred;continue;}
+#if defined(_WIN32) && !defined(_WIN64)
+                // The worker can outlive the one-second request sample.
+                MEMORYSTATUSEX available{};available.dwLength=sizeof available;
+                if(!GlobalMemoryStatusEx(&available)||corrected(available.ullAvailVirtual)<smallStaticBudget().available){
+                    ++stats.smallDeferred;break;
+                }
+#endif
+                ++jobs;
+            }
+            if(pages){
+                // Grouping, vertex remap, page scratch and metadata. No retained RGBA array.
+                const uint64_t staging=uint64_t(nv)*24+uint64_t(nt)*42+uint64_t(nm)*384+
+                    uint64_t(std::min(nt,65536u))*160+(2u<<20);
+                if(staging>limits.maxDecodeBytes){++stats.deferred;continue;}
+                transientEstimate=size_t(staging);
+                packedEstimate=size_t(nv)*12+size_t(nt)*6;
+            }
             if(transientEstimate>limits.maxDecodeBytes){++stats.deferred;continue;}
             if(residentBytes+packedEstimate>limits.residentBytes)evict(needed,true);
             if(residentBytes+packedEstimate>limits.residentBytes){++stats.deferred;continue;}
             stats.transientPeak=std::max(stats.transientPeak,uint64_t(transientEstimate));
             std::string error;Stamp readStart=Clock::now();
             auto model=std::make_shared<Model>();bool packed=false;
-            if(sourceProvider){const auto source=sourceProvider(path,error,[this](uint64_t bytes){return bytes<=limits.maxDecodeBytes;});if(source){packed=packSharedModel(*source,queued.second,*model,error);if(packed)++stats.sharedModelSources;}}
-            if(!packed){++stats.modelReads;++stats.compactDecodes;stats.bytesRead+=fileBytes;packed=loadCompact(path,queued.second,limits.maxDecodeBytes,*model,error);}
+            if(sourceProvider&&!pages&&!small){const auto source=sourceProvider(path,error,[this](uint64_t bytes){return bytes<=limits.maxDecodeBytes;});if(source){packed=packSharedModel(*source,queued.second,*model,error);if(packed)++stats.sharedModelSources;}}
+            if(!packed){++stats.modelReads;++stats.compactDecodes;stats.bytesRead+=fileBytes;packed=loadCompact(path,queued.second,limits.maxDecodeBytes,*model,error,pages?transientEstimate:0);}
             if(!packed){++stats.failures;failedModels.insert(queued.second);--stats.pendingModels;continue;}stats.readMs+=ms(readStart);
             if(!current(gen)){++stats.cancellations;return;}
-            if(residentBytes+model->bytes>limits.residentBytes){++stats.deferred;continue;}
-            residentBytes+=model->bytes;stats.largestModel=std::max(stats.largestModel,uint64_t(model->bytes));models.emplace(queued.second,Resident{model,Clock::now()});--stats.pendingModels;stats.maxJobMs=std::max(stats.maxJobMs,ms(job));if(firstReady||ms(lastPublish)>=25){publish(r,chosen,gen,start,false);lastPublish=Clock::now();firstReady=false;}
+            // Small assets keep their contiguous upload path. Larger opaque
+            // meshes do not need a second UV copy for later Reset or dedup.
+            if(limits.pageBuildings&&model->vertices.size()>=2048&&
+                std::all_of(model->materials.begin(),model->materials.end(),[](const auto& m){return !m.width||m.alphaCutoff==0;})){
+                model->positions.reserve(model->vertices.size());
+                for(const auto& v:model->vertices)model->positions.push_back({v.x,v.y,v.z});
+                model->bytes-=model->vertices.capacity()*sizeof(Vertex);
+                model->bytes+=model->positions.capacity()*sizeof(Vec3);
+                decltype(model->vertices)().swap(model->vertices);
+            }
+            if(pages)stats.transientPeak=std::max(stats.transientPeak,uint64_t(transientEstimate+model->bytes));
+            const size_t added=limits.pageBuildings?residentMasks.attach(*model):model->bytes;
+            auto rollback=[&]{if(limits.pageBuildings)residentMasks.detach(*model,model->uploadAlpha.size());};
+            if(small&&added>NorthlightGeometryMemory::SmallStaticBytes-used){rollback();++stats.smallDeferred;continue;}
+            if(added>limits.residentBytes-residentBytes){rollback();++stats.deferred;continue;}
+            try{
+                if(!models.emplace(queued.second,Resident{model,Clock::now()}).second){rollback();continue;}
+            }catch(...){rollback();throw;}
+            residentBytes+=added;
+            if(small){used+=added;++stats.smallModels;}
+            stats.largestModel=std::max(stats.largestModel,uint64_t(model->bytes));--stats.pendingModels;stats.maxJobMs=std::max(stats.maxJobMs,ms(job));if(firstReady||ms(lastPublish)>=25){publish(r,chosen,gen,start,false);lastPublish=Clock::now();firstReady=false;}
         }
         publish(r,chosen,gen,start,fullyReady());
     }
@@ -438,7 +579,7 @@ void Streamer::request(const Request& r){
     if(!std::isfinite(r.groundOffset)||r.groundOffset<0||r.groundOffset>200000||!std::isfinite(r.farRadius)||r.farRadius<NorthlightShadowCascades::FarRadius||r.farRadius>768)return;
     for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i]&&!finite(r.directions[i]))return;
     auto& s=*state_;std::shared_ptr<const Snapshot> retired;
-    {std::lock_guard<std::mutex> lock(s.mutex);bool mapChanged=!s.hasRequest||s.requested.map!=r.map;bool changed=mapChanged||distance2(s.requested.center,r.center)>=32*32||s.requested.allowLoads!=r.allowLoads;
+    {std::lock_guard<std::mutex> lock(s.mutex);bool mapChanged=!s.hasRequest||s.requested.map!=r.map;bool changed=mapChanged||distance2(s.requested.center,r.center)>=32*32||s.requested.allowLoads!=r.allowLoads||s.requested.smallLoads!=r.smallLoads;
     changed=changed||std::fabs(s.requested.groundOffset-r.groundOffset)>=32||s.requested.farRadius!=r.farRadius||s.requested.recordCoverage!=r.recordCoverage;
     for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i]!=s.requested.active[i]||(r.active[i]&&NorthlightGI::dot(NorthlightGI::normalized(r.directions[i]),NorthlightGI::normalized(s.requested.directions[i]))<.999847695f))changed=true;
     if(!changed&&s.published&&(s.published->stats.pendingModels||s.published->stats.pendingTiles)&&s.doneSerial==s.requestSerial){

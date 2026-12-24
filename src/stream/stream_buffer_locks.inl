@@ -308,7 +308,7 @@ enum class SliceWait {Rename,Write,Overlap};
 inline bool waitSliceSeq(StreamCore& c,std::uint64_t seq,SliceWait kind){
     Queue& q=c.q;if(q.replayedSeq()>=seq)return true;
     if(inPumpedWait){add(q.stats.nestedSyncs);return false;}
-    const std::uint64_t t0=nowNs();q.waitReplayed(seq,WaitKind::Sync);const std::uint64_t ns=nowNs()-t0;
+    const std::uint64_t t0=nowNs();q.waitReplayed(seq,WaitKind::Sync,kind==SliceWait::Rename?"BufferRename":kind==SliceWait::Write?"BufferWrite":"BufferOverlap");const std::uint64_t ns=nowNs()-t0;
     own(kind==SliceWait::Rename?q.stats.renameWaits:kind==SliceWait::Write?q.stats.writeWaits:q.stats.zcOverlapWaits);own(kind==SliceWait::Rename?q.stats.renameWaitNs:kind==SliceWait::Write?q.stats.writeWaitNs:q.stats.zcOverlapWaitNs,ns);return true;
 }
 constexpr std::uint64_t kDiscardWindowFrames=60;

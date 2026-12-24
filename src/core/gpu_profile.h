@@ -32,17 +32,19 @@ class NorthlightGpuProfile {
         const char* decision="none";
         unsigned priorReplays=0;uint64_t priorTriangles=0;
     };
-    struct Detail {
-        IDirect3DQuery9* stamps[MaxParts+1]={};
-        char pass[40]={},labels[MaxParts][40]={};
-        uint64_t cpu[MaxParts+1]={};
-        int ready[MaxParts]={};
-        CubeWork cube[MaxParts];
+    template<unsigned Capacity> struct Detail {
+        IDirect3DQuery9* stamps[Capacity+1]={};
+        char pass[40]={},labels[Capacity][40]={};
+        uint64_t cpu[Capacity+1]={};
+        int ready[Capacity]={};
+        CubeWork cube[Capacity];
         unsigned count=0;
         bool open=false,complete=false,folded=false;
     };
     struct Slot {
-        Detail detail;
+        Detail<MaxParts> detail;
+        Detail<6> farDetails[2];
+        Detail<8> localDetails;
         IDirect3DQuery9* stamps[StampCount]={};
         IDirect3DQuery9* frequency=nullptr;
         IDirect3DQuery9* disjoint=nullptr;
@@ -68,6 +70,8 @@ class NorthlightGpuProfile {
         for(auto& s:slots_){
             for(auto& q:s.stamps)release(q);
             for(auto& q:s.detail.stamps)release(q);
+            for(auto& q:s.localDetails.stamps)release(q);
+            for(auto& group:s.farDetails)for(auto& q:group.stamps)release(q);
             release(s.frequency);release(s.disjoint);
             s.pending=s.undecided=false;s.marks=0;s.overflow=false;
         }
@@ -102,10 +106,11 @@ class NorthlightGpuProfile {
         out[i]=0;
     }
     void part(const char* name,bool last){
-        if(!timing())return;
-        auto& a=slots_[active_].detail;
+        if(timing())part(slots_[active_].detail,name,last);
+    }
+    template<unsigned N> void part(Detail<N>& a,const char* name,bool last){
         if(!a.open)return;
-        if(!last&&a.count==MaxParts-1){a.folded=true;return;}
+        if(!last&&a.count==N-1){a.folded=true;return;}
         const unsigned i=a.count;
         if(!a.stamps[i+1]&&!create(D3DQUERYTYPE_TIMESTAMP,&a.stamps[i+1]))return;
         a.cube[i]={};
@@ -122,8 +127,7 @@ class NorthlightGpuProfile {
         label(a.labels[i],name);++a.count;
         if(last){a.open=false;a.complete=true;}
     }
-    void reportDetail(const Slot& s,const uint64_t* ticks,uint64_t frequency){
-        const auto& a=s.detail;
+    template<unsigned N> void reportDetail(const Slot& s,const Detail<N>& a,const uint64_t* ticks,uint64_t frequency){
         if(!a.complete||!a.count)return;
         for(unsigned i=0;i<a.count;++i)
             if(ticks[i+1]<ticks[i]||a.cpu[i+1]<a.cpu[i])return;
@@ -198,9 +202,23 @@ public:
     NorthlightGpuProfile& operator=(const NorthlightGpuProfile&)=delete;
     void setSubmissionClock(uint64_t (*clock)()){submissionClock_=clock;}
     void setDetailClock(uint64_t (*clock)()){detailClock_=clock;}
+    void beginLocalDetail(){
+        if(watchSlow_&&timing()&&detailClock_)startDetail(slots_[active_].localDetails,"LocalLights");
+    }
+    void localPart(const char* phase,bool last=false){
+        if(timing())part(slots_[active_].localDetails,phase,last);
+    }
     void beginDetail(const char* pass){
-        if(!watchSlow_||!timing()||!detailClock_)return;
-        auto& a=slots_[active_].detail;
+        if(watchSlow_&&timing()&&detailClock_)startDetail(slots_[active_].detail,pass);
+    }
+    void beginFar(unsigned source){
+        if(source<2&&watchSlow_&&timing()&&detailClock_)
+            startDetail(slots_[active_].farDetails[source],source?"MoonFar":"SunFar");
+    }
+    void farStep(unsigned source,const char* phase,bool last=false){
+        if(source<2&&timing())part(slots_[active_].farDetails[source],phase,last);
+    }
+    template<unsigned N> void startDetail(Detail<N>& a,const char* pass){
         if(a.open||a.complete)return;
         if(!a.stamps[0]&&!create(D3DQUERYTYPE_TIMESTAMP,&a.stamps[0]))return;
         if(!issue(a.stamps[0],D3DISSUE_END,"detail start"))return;
@@ -245,6 +263,8 @@ public:
             if(s.pending)continue;
             if(!prepare(s))return false;
             s.detail.open=s.detail.complete=false;
+            s.localDetails.open=s.localDetails.complete=false;
+            for(auto& group:s.farDetails)group.open=group.complete=false;
             s.candidate=s.undecided=!sample;
             s.frame=frameNumber;s.marks=0;s.aggregateCount=0;s.overflow=false;
             active_=int(index);next_=(index+1)%RingSize;
@@ -308,14 +328,23 @@ public:
                 if(FAILED(hr)){disable("timestamp read",hr);return;}
             }
             if(!complete)continue;
-            uint64_t parts[MaxParts+1]={};
-            if(s.detail.complete)for(unsigned i=0;i<=s.detail.count;++i){
-                hr=s.detail.stamps[i]->GetData(&parts[i],sizeof parts[i],0);
-                if(hr==S_FALSE){complete=false;break;}
-                if(FAILED(hr)){disable("detail read",hr);return;}
+            uint64_t parts[MaxParts+1]={},farDetails[2][7]={},localDetails[9]={};
+            auto read=[&](const auto& detail,auto& values){
+                if(!detail.complete)return true;
+                for(unsigned i=0;i<=detail.count;++i){
+                    hr=detail.stamps[i]->GetData(&values[i],sizeof values[i],0);
+                    if(hr!=S_OK)return false;
+                }
+                return true;
+            };
+            if(!read(s.detail,parts)||!read(s.localDetails,localDetails)||!read(s.farDetails[0],farDetails[0])||!read(s.farDetails[1],farDetails[1])){
+                if(hr==S_FALSE)continue;
+                disable("detail read",hr);return;
             }
-            if(!complete)continue;
-            report(s,ticks,frequency);reportDetail(s,parts,frequency);s.pending=false;
+            report(s,ticks,frequency);reportDetail(s,s.detail,parts,frequency);
+            reportDetail(s,s.localDetails,localDetails,frequency);
+            for(unsigned k=0;k<2;++k)reportDetail(s,s.farDetails[k],farDetails[k],frequency);
+            s.pending=false;
         }
     }
     // Call before device Reset to release queries; next sample lazily recreates

@@ -314,10 +314,8 @@ template<class T> inline bool readMetadata(const void* address,T& out){
 struct HeapSegment32 {
     DWORD entry[2],signature,flags,next,previous,heap,base,pages,first,end;
 };
-#ifdef NORTHLIGHT_MEMMAP_SITES
-// Set once by the verified Win32 client adapter before the first census.
+// Identity only. No allocation-site instrumentation or heap lock is needed.
 inline HANDLE clientRuntimeHeap=nullptr;
-#endif
 inline bool targetSegment(const Alloc& a){
     return a.type==Private&&round64k(a.total)==253u*65536u;
 }
@@ -329,7 +327,7 @@ inline void segmentOwners(Collector& cur,Sink sink,const char* label,HANDLE* hea
     unsigned remaining=MaxAllocs;
     for(DWORD i=0;i<count&&remaining;++i){
         const auto root=reinterpret_cast<std::uintptr_t>(heaps[i]);
-        unsigned hits=0,segments=0;std::uint64_t va=0,commit=0;
+        unsigned hits=0,segments=0,newSegments=0;std::uint64_t va=0,commit=0,newVa=0;
         std::uintptr_t base=root,previous=0;
         while(remaining){
             --remaining;
@@ -347,6 +345,10 @@ inline void segmentOwners(Collector& cur,Sink sink,const char* label,HANDLE* hea
             ++segments;
             if(targetSegment(*a)){
                 ++hits;++matched;va+=a->total;commit+=a->committed;covered+=a->total;
+                if(havePrevious()){
+                    const auto* old=NorthlightMemMap::Detail::previous().find(base);
+                    if(!old||!targetSegment(*old)||old->owner!=Heap){++newSegments;newVa+=a->total;}
+                }
                 a->owner=Heap;
 #ifdef NORTHLIGHT_MEMMAP_SITES
                 a->segmentHeap=root;
@@ -358,11 +360,9 @@ inline void segmentOwners(Collector& cur,Sink sink,const char* label,HANDLE* hea
         }
         if(hits){
             const char* owner=heaps[i]==GetProcessHeap()?"process":"unknown";
-#ifdef NORTHLIGHT_MEMMAP_SITES
             if(heaps[i]==clientRuntimeHeap)owner="Wow.exe-CRT";
-#endif
-            std::snprintf(line,sizeof line,"MEMMAP segment-owner %s heap=%p default=%u segments=%u sizeMiB=15.81 count=%u vaMiB=%.2f commitMiB=%.2f reserveOnlyMiB=%.2f owner=%s",
-                label,heaps[i],unsigned(heaps[i]==GetProcessHeap()),segments,hits,mib(va),mib(commit),mib(va-commit),owner);sink(line);
+            std::snprintf(line,sizeof line,"MEMMAP segment-owner %s heap=%p default=%u segments=%u sizeMiB=15.81 count=%u vaMiB=%.2f commitMiB=%.2f reserveOnlyMiB=%.2f owner=%s compared=%u newSegments=%u newVaMiB=%.2f",
+                label,heaps[i],unsigned(heaps[i]==GetProcessHeap()),segments,hits,mib(va),mib(commit),mib(va-commit),owner,unsigned(havePrevious()),newSegments,mib(newVa));sink(line);
         }
     }
     std::snprintf(line,sizeof line,"MEMMAP segment-coverage %s sizeMiB=15.81 count=%u matched=%u totalMiB=%.2f matchedMiB=%.2f unknownMiB=%.2f heaps=%lu recognized=%u partial=%u budgetExhausted=%u",

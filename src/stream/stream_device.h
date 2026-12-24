@@ -244,13 +244,13 @@ public:
             Work work{replayAtBoundary,caller};
             own(core.q.stats.census[(std::size_t)label]);own(core.q.stats.syncCalls);
             core.q.runExpress([](void* p){static_cast<Work*>(p)->replay();},&work,nullptr,ExpressKind::Lifecycle,
-                              nullptr,priorPresent,[](void* p){static_cast<Work*>(p)->onCaller();});
+                              nullptr,priorPresent,[](void* p){static_cast<Work*>(p)->onCaller();},cmdName(label));
         }else{
             Task task{[](void* fn,StreamCore& c){(*static_cast<decltype(worker)*>(fn))(c);},&worker,label};
             const auto seq=queueTask(core,task);
             core.q.publish();
             caller();
-            core.q.waitReplayed(seq,WaitKind::Sync);
+            core.q.waitReplayed(seq,WaitKind::Sync,cmdName(label));
         }
         return completed;
     }
@@ -1315,7 +1315,10 @@ private:
         const auto depth=detail?q.recordedSeq()-q.replayedSeq():0;
         // A short published backlog can drain during world capture. Release
         // the sealed prefix now, keeping normal draw batching elsewhere.
-        const auto prefix=q.publishBeforeWork(kAutoPublishCommands);
+        // The world and water reads can outlast more than one 64-command
+        // batch. Make every sealed command visible before that read starts.
+        const auto snapshotBacklog=t==Trigger::World?UINT32_MAX:kAutoPublishCommands;
+        const auto prefix=q.publishBeforeWork(snapshotBacklog);
         const auto prefixed=stamp();
         GameSnapshot* s=replayer.snapshots.acquire();
         const auto acquired=stamp();
@@ -1357,7 +1360,7 @@ private:
         if(snapshotObserved)snapshotObserved(snapshotSink,*s,reinterpret_cast<std::uintptr_t>(this),core.presentsRecorded.load(std::memory_order_relaxed),core.queryEpoch.load(std::memory_order_acquire),Replayer::currentTid());
         observed=stamp();
         auto* p=static_cast<GameSnapshot**>(q.reserve((std::uint16_t)Cmd::Snapshot,sizeof(GameSnapshot*)));*p=s;q.commit();
-        finish("ok",q.publishBeforeWork(kAutoPublishCommands));
+        finish("ok",q.publishBeforeWork(snapshotBacklog));
     }
     void written(ProxyBase* p){
         if(!p)return;

@@ -263,6 +263,7 @@ public:
             const auto imported=StandInputs::shareForPlayback();if(!imported)return false;
 #endif
             idleTracking_=idleProfiling&&idleProfiling();core.q.trackIdlePublications(idleTracking_);core.idleImages.enable(idleTracking_);producerCpu_.start(idleTracking_);core.idleLog=idleTracking_?&log:nullptr;
+            core.q.syncLog=core.idleLog;core.q.syncFrame=&core.frameNo;
             unsigned short cw=0;unsigned csr=0;captureFpu(cw,csr);
             std::atomic<int> ready{0};
             startNs_.store(nowNs(),std::memory_order_relaxed);lastWall_=startNs_.load(std::memory_order_relaxed);
@@ -288,14 +289,14 @@ public:
                 playback_.reset();});
             while(!ready.load())std::this_thread::yield();   // the handoff is complete before CreateDevice returns to the game
 #ifdef NORTHLIGHT_REPLAY_STAND
-            if(ready.load()<0){th_.join();core.idleLog=nullptr;producerCpu_.reset();return false;}
+            if(ready.load()<0){th_.join();core.q.syncLog=nullptr;core.q.syncFrame=nullptr;core.idleLog=nullptr;producerCpu_.reset();return false;}
 #endif
             return true;
         }catch(...){
 #ifdef NORTHLIGHT_REPLAY_STAND
             if(auto* context=StandInputs::currentContext())context->reject();
 #endif
-            core.idleLog=nullptr;producerCpu_.reset();return false;}
+            core.q.syncLog=nullptr;core.q.syncFrame=nullptr;core.idleLog=nullptr;producerCpu_.reset();return false;}
     }
     // Stops after everything recorded so far has run. Game thread; call once.
     void stop(){
@@ -303,10 +304,10 @@ public:
         core.q.reserve((std::uint16_t)Cmd::Stop,0);core.q.commit();core.q.publish();
         th_.join();
         producerCpu_.reset();
-        core.idleLog=nullptr;
+        core.q.syncLog=nullptr;core.q.syncFrame=nullptr;core.idleLog=nullptr;
         if(current_){snapshots.release(current_);current_=nullptr;}
     }
-    void join(){if(th_.joinable()){core.q.interrupt();stopNow_.store(true);th_.join();}producerCpu_.reset();core.idleLog=nullptr;}
+    void join(){if(th_.joinable()){core.q.interrupt();stopNow_.store(true);th_.join();}producerCpu_.reset();core.q.syncLog=nullptr;core.q.syncFrame=nullptr;core.idleLog=nullptr;}
     bool running()const{return th_.joinable();}
     // Everything the stream holds from the process, for the CSTREAM line and the memory-guard transitions: queue chunks and Blocks (in use and
     // pooled), buffer shadows, texture shadows, snapshots.

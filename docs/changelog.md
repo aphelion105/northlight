@@ -2,9 +2,20 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) changes how indoor lighting reaches walls and water, improves lamp shadows and reduces memory work during loading. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) updates world shadows, indoor lighting, moving water and reflections, and reduces memory pressure on the 32-bit client. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Dalaran shadows and moving water (2026-12-24)
+
+* **World shadows.** Large buildings load in smaller pieces. Nearby static geometry can keep casting shadows while the camera turns, and compatible shadow draws share work. The 32-bit client can load small models when there is too little free address space for a full region.
+* **Detailed reflections.** Tideglass tracks moving ships and characters, refreshes scenery after changes to world settings and handles the waterline on moving surfaces. The 32-bit client can reuse compatible textures and building geometry for a smaller nearby reflection scene under memory pressure.
+* **Water in motion.** Contact ripples persist as objects move. Updates also cover crest ripples, open-water blur, reflection distance, scaled sampling and debug views.
+* **Lighting near water.** More alpha-tested surfaces preserve the lighting mask when they cover an earlier effect. This addresses a source of brightness changes when turning near a stream.
+* **Vulkan layer.** Water, slime and magma use separate coverage. The layer applies regional slime styles, supports water controls and lamp highlights, and smooths liquid edges with FXAA.
+* **Captures and diagnostics.** The D3D9 overlay remembers short presses of Ctrl+Alt+Shift+F12. The log reports rejected capture requests and unsupported mask states. Profiling breaks down local lights, far shadow updates, Present and command queue waits. On x86, MemMap tracks new heap segments and identifies the client runtime heap when it can verify the allocator.
+
+[PR #132](https://github.com/aphelion105/northlight/pull/132) · [Changes since the earlier December 24 packages](https://github.com/aphelion105/northlight/compare/a16157555a3eae83ca61b420e93715c926bac257...v0.4.1)
 
 ### Dalaran lighting, water and shadow updates (2026-12-24)
 

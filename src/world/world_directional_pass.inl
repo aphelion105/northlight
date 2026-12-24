@@ -127,7 +127,7 @@
                !anchorNewMap&&!handover&&!teleported&&!travel&&!jump&&!continuousCelestialShadows&&
                !shadowDiagnosticCapture&&!NorthlightFrameParityClock::fixedGiPublication()&&
                different(key.direction,desired,1e-6f)&&
-               NorthlightWorldMath::retainFarDirection(key.direction,rawSourceDirections[source],desired,sameBasis.texel)){
+               NorthlightWorldMath::retainFarDirection(key.direction,rawSourceDirections[source],desired,sameBasis.texel,sizeof(void*)==4)){
                 desired=key.direction;farDirectionHeld[source]=true;
             }
             f.state.request({desired.x,desired.y,desired.z},transitionNow,
@@ -176,6 +176,7 @@
           if(!directionalShadows||!sourceActive[source])continue;
           auto& matrices=sourceMatrices[source];bool nearRendered=false; /* this source's near map redrawn with fresh replays */
           for(int cascade=0;cascade<2;++cascade){
+            if(cascade&&profile)profile->beginFar(source);
             const auto phaseStart=std::chrono::steady_clock::now();
             auto phaseNow=[&](){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-phaseStart).count();};
             double selectMs=0,localMs=0,staticMs=0,dynamicMs=0,selectPlanMs=0;const double planBefore=staticCasters.stats().planMs;
@@ -260,10 +261,11 @@
             moonFloorReuseProof(slot,action,reason,staticChanged,sliceBand);
             cascadeActions[slot]=action==NorthlightQuality::CascadeAction::Render?'R':action==NorthlightQuality::CascadeAction::Defer?'D':'U';
             const bool environmentReuse=decision.environmentReuse;
+            if(cascade&&profile)profile->farStep(source,"Select");
             if(action!=NorthlightQuality::CascadeAction::Render){
                 if(action==NorthlightQuality::CascadeAction::Defer){captureDemand=true;++captureDeferrals;}else ++(cascade?farReuses:nearReuses);
                 memcpy(matrices[cascade],reuse.matrix,64);
-                if(!splitNear){if(profile)profile->mark(source==0?(cascade==0?"SunNear":"SunFar"):(cascade==0?"MoonNear":"MoonFar"));bucket(NorthlightEffectsBuckets::Bucket(NorthlightEffectsBuckets::SunNear+source*2+cascade));continue;}}
+                if(!splitNear){if(cascade&&profile)profile->farStep(source,"Reuse",true);if(profile)profile->mark(source==0?(cascade==0?"SunNear":"SunFar"):(cascade==0?"MoonNear":"MoonFar"));bucket(NorthlightEffectsBuckets::Bucket(NorthlightEffectsBuckets::SunNear+source*2+cascade));continue;}}
             if(!environmentReuse)reuse.begin(interval);
             if(cascade==0)actorValid[source]=nearActorSkip[source]=false;
             if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;
@@ -297,6 +299,7 @@
                 key.valid=staticOK&&(recordable||!StaticCacheDirtyRects);key.frame=placement.frame;key.direction=slotDirections[slot];key.serial=meshGeneration;key.chunkHash=chunkHash;key.staticSignature=staticSignature(cachedMatrix);key.localContent=localShadowSignature(key,cachedMatrix);key.localContentKnown=bool(uploadedLocalShadowRecords);++shadowCacheRenders;
                 DWORD tick=GetTickCount();if(NorthlightDiagnostics::enabled()&&(!shadowCacheLogAt||tick-shadowCacheLogAt>=1000)){shadowCacheLogAt=tick;logf("WORLD shadow cache rerender source=%d cascade=%d reason=%s anchorRetained=%u prebuilds=%u prebuildHits=%u prebuildMisses=%u prebuildDiscards=%u rendererFrame=%u tick=%lu",source,cascade,reason,unsigned(!placement.reason),staticPrebuild.stats.built,staticPrebuild.stats.hits,staticPrebuild.stats.misses,staticPrebuild.stats.discarded,rendererFrame,(unsigned long)tick);}
             } else {key.serial=meshGeneration;++shadowCacheReuses;}
+            if(cascade&&profile)profile->farStep(source,reason?"RefreshStatic":"KeepStatic");
             if(diagnosticFiles){
                 char name[80];std::snprintf(name,sizeof name,"s%d-c%d-static",source,cascade);
                 NorthlightWorldDiagnostics::dump(d,directionalMaps.cache(slot).surface,gpuDiagnosticDirectory,name,diagnosticFiles);
@@ -335,6 +338,7 @@
                     shadowPrograms.worldLayout(),liveTerrainGPU.vertexCapacity(),UINT(liveTerrainIndices.base()+liveTerrainIndexCount),UINT(liveDirectionalIndexCount/3),
                     [&]{liveTerrainIndices.touch(fence());}))return false;
             }
+            if(cascade&&profile)profile->farStep(source,"Terrain");
             if(diagnosticFiles){
                 char name[80];std::snprintf(name,sizeof name,"s%d-c%d-terrain",source,cascade);
                 NorthlightWorldDiagnostics::dump(d,dynamicSurface,gpuDiagnosticDirectory,name,diagnosticFiles);
@@ -489,6 +493,7 @@
                 }
             }
             } /* actorShadows */
+            if(cascade&&profile)profile->farStep(source,"Replays");
             // Union: min(dynamic scratch, cached static at its integer texel offset + exact depth delta).
             if(diagnosticFiles){
                 char name[80];std::snprintf(name,sizeof name,"s%d-c%d-live",source,cascade);
@@ -507,6 +512,7 @@
             if(!wasFading&&transition.state.fading())++shadowTransitionStarts;
             transition.working=cascadeFrames[source][cascade];transition.workingValid=key.valid;
             }
+            if(cascade&&profile)profile->farStep(source,"Union",true);
             if(profile)profile->mark(source==0?(cascade==0?"SunNear":"SunFar"):(cascade==0?"MoonNear":"MoonFar"));
             bucket(NorthlightEffectsBuckets::Bucket(NorthlightEffectsBuckets::SunNear+source*2+cascade));
             dynamicMs=phaseNow()-dynamicStart;

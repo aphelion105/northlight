@@ -3,7 +3,6 @@
 """Compact archives preserve every byte and reject broken references/unsafe paths."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import struct
 import sys
@@ -49,7 +48,8 @@ with tempfile.TemporaryDirectory(dir=fp.output_dir()) as folder:
     unpack(source, root / 'restored-raw')
     pack(root / 'compact.zip', root / 'repacked.zip')
     unpack(root / 'repacked.zip', root / 'restored-repacked')
-    real_rename, held = os.rename, []
+    # Intercept the method used by unpack. Older pathlib caches os.rename at import time.
+    real_rename, held = Path.rename, []
 
     def rename_while_held(old, new):
         if held:
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(dir=fp.output_dir()) as folder:
         held.append(old)
         with open(next(p for p in Path(old).rglob('*') if p.is_file())):   # as a file watcher would
             return real_rename(old, new)
-    with mock.patch.object(os, 'rename', rename_while_held):
+    with mock.patch.object(Path, 'rename', rename_while_held):
         unpack(source, root / 'restored-held')
     assert held
     for target in ('restored', 'restored-folder', 'restored-raw', 'restored-repacked', 'restored-held'):

@@ -51,6 +51,9 @@ struct ModelGeometry
 struct SceneModel
 {
     ScenePayload<ModelGeometry> geometry;
+#if defined(_WIN32) && !defined(_WIN64)
+    unsigned buildingGroup=MissingSceneAsset,seedModel=MissingSceneAsset;
+#endif
     std::vector<uint32_t> textures; // model-local index -> shared scene texture
 };
 using SceneTextureKey = std::array<uint8_t,32>;
@@ -164,8 +167,15 @@ struct SceneOptions {bool buildings=false, texturePrefix=false, lake=false, snap
     bool streaming=false;OwnedWorldRegion region;std::array<uint32_t,MaxLiveAssets> liveDisplays={};unsigned textureMipBias=0;std::wstring texturePack={};std::wstring textureCacheDirectory={};bool populateTextures=false;float modelReach=0,buildingReach=0;
     ReflectionDistance distance=ReflectionDistance::Standard;
     bool sceneryDetails=false;
-    float WaterReachLimit() const { return ReflectionReach(distance); }
-    float SourceReachLimit() const { return distance==ReflectionDistance::Far?OwnedWorldRegion::ExtendedSourceReach:OwnedWorldRegion::SourceReach; }
+    bool compactRegion=false;
+#if defined(_WIN32) && !defined(_WIN64)
+    const WorldScene* seed=nullptr; // pinned only by the importer
+#endif
+    float WaterReachLimit() const { return compactRegion?OwnedWorldRegion::NearReach:ReflectionReach(distance); }
+    float SourceReachLimit() const {
+        if(compactRegion)return 288;
+        return distance==ReflectionDistance::Far?OwnedWorldRegion::ExtendedSourceReach:OwnedWorldRegion::SourceReach;
+    }
     unsigned TileLimit() const { return distance==ReflectionDistance::Far?OwnedWorldRegion::MaxExtendedTiles:OwnedWorldRegion::MaxTiles; }
 };
 // Bounded synchronous CPU preparation, called by the existing Water worker.

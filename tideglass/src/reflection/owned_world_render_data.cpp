@@ -95,7 +95,8 @@ std::size_t ShareOwnedTexturePixels(world::WorldScene& scene,const world::WorldS
             if(match==index.end())continue;
             const auto& src=match->second->pixels;
             const auto& a=src.Read();const auto& b=t.pixels.Read();
-            if(src.SharesStorage(t.pixels)||a.format!=b.format||a.mips.size()!=b.mips.size()||
+            if(src.SharesStorage(t.pixels)){shared+=b.Bytes();continue;}
+            if(a.format!=b.format||a.mips.size()!=b.mips.size()||
                a.missingTailMips!=b.missingTailMips||a.rejectedMipLevel!=b.rejectedMipLevel||a.ignoredMipEntries!=b.ignoredMipEntries)continue;
             if(!std::equal(a.mips.begin(),a.mips.end(),b.mips.begin(),[](const auto& x,const auto& y){
                 return x.width==y.width&&x.height==y.height&&x.bytes==y.bytes;}))continue;

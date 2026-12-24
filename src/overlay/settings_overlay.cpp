@@ -77,6 +77,7 @@ struct WindowHook {
     std::atomic<unsigned> hotkey{0};   // packed In::Hotkey (vk | ctrl<<8 | shift<<9 | alt<<10), set before install()
     In::Queue queue;
     In::MasterHotkey master;
+    In::CaptureHotkey captureKey;
     NorthlightWindowSize::Publication presentation;
     NorthlightWindowSize::DeliveredSize deliveredSize; // window thread only
     struct SizeNotification {
@@ -164,7 +165,7 @@ LRESULT CALLBACK windowProcedure(HWND window,UINT msg,WPARAM wparam,LPARAM lpara
         (void)owner;
 #endif
         hook.normalWindow.store(false);hook.deliveredSize.invalidate();hook.overlayOwner.store(nullptr);
-        hook.active.store(false);hook.open.store(false);hook.master.clear();
+        hook.active.store(false);hook.open.store(false);hook.master.clear();hook.captureKey.clear();
         const LONG_PTR current=unicode?GetWindowLongPtrW(window,GWLP_WNDPROC):GetWindowLongPtrA(window,GWLP_WNDPROC);
         if(current==reinterpret_cast<LONG_PTR>(&windowProcedure)&&previous){
             if(unicode)SetWindowLongPtrW(window,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(previous));else SetWindowLongPtrA(window,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(previous));
@@ -225,7 +226,9 @@ LRESULT CALLBACK windowProcedure(HWND window,UINT msg,WPARAM wparam,LPARAM lpara
 #else
     if(msg>=WM_KEYFIRST&&msg<=WM_KEYLAST){mods.ctrl=GetKeyState(VK_CONTROL)<0;mods.shift=GetKeyState(VK_SHIFT)<0;mods.alt=GetKeyState(VK_MENU)<0;}
 #endif
-    hook.master.message(msg,wparam,lparam,mods,GetForegroundWindow()==window);
+    const bool foreground=GetForegroundWindow()==window;
+    hook.master.message(msg,wparam,lparam,mods,foreground);
+    hook.captureKey.message(msg,wparam,lparam,mods,foreground);
     In::State state;state.open=hook.open.load(std::memory_order_relaxed);state.captureMouse=hook.captureMouse.load(std::memory_order_relaxed);
     state.captureText=hook.captureText.load(std::memory_order_relaxed);state.hotkey=unpack(hook.hotkey.load(std::memory_order_relaxed));
     state.self=reinterpret_cast<std::intptr_t>(window);
@@ -261,13 +264,13 @@ bool install(HWND window,const char*& why){
     if(!window||!IsWindow(window)){why="no device window";return false;}
     if(hook.installed.load()){
         // Still chained from an earlier device (another module subclassed after us): reuse that link.
-        if(hook.window.load()==window){hook.master.clear();return true;}
+        if(hook.window.load()==window){hook.master.clear();hook.captureKey.clear();return true;}
         why="the procedure is still chained into an earlier window";return false;
     }
     const bool unicode=IsWindowUnicode(window)!=FALSE;
     const LONG_PTR current=unicode?GetWindowLongPtrW(window,GWLP_WNDPROC):GetWindowLongPtrA(window,GWLP_WNDPROC);
     if(!current){why="GetWindowLongPtr failed";return false;}
-    hook.unicode.store(unicode);hook.window.store(window);hook.heldButtons.store(0);hook.queue.clear();hook.master.clear();
+    hook.unicode.store(unicode);hook.window.store(window);hook.heldButtons.store(0);hook.queue.clear();hook.master.clear();hook.captureKey.clear();
     hook.previous.store(reinterpret_cast<WNDPROC>(current),std::memory_order_release);
     SetLastError(0);
     const LONG_PTR replaced=unicode?SetWindowLongPtrW(window,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(&windowProcedure))
@@ -294,13 +297,13 @@ void uninstall(void* expectedOwner,bool retiring=false){
         }
         hook.active.store(false);hook.open.store(false);hook.overlayOwner.store(nullptr);hook.normalWindow.store(false);
         hook.captureMouse.store(false);hook.captureText.store(false);hook.heldButtons.store(0);hook.captured.store(false);
-        hook.queue.clear();hook.master.clear();hook.installed.store(false);hook.window.store(nullptr);
+        hook.queue.clear();hook.master.clear();hook.captureKey.clear();hook.installed.store(false);hook.window.store(nullptr);
         hook.presentation.finishRelease();
     }} finish{retiring,retainedOwner};
     const auto inputOwner=hook.overlayOwner.load(std::memory_order_acquire);
     if(inputOwner&&inputOwner!=expectedOwner)return;
     hook.overlayOwner.store(nullptr,std::memory_order_release);
-    hook.active.store(false);hook.open.store(false);hook.captureMouse.store(false);hook.captureText.store(false);hook.queue.clear();hook.master.clear();
+    hook.active.store(false);hook.open.store(false);hook.captureMouse.store(false);hook.captureText.store(false);hook.queue.clear();hook.master.clear();hook.captureKey.clear();
     hook.heldButtons.store(0);hook.captured.store(false);   // a capture we hold ends with the button's release (pass-through from now on)
     if(retainedOwner)return; // stability remains active without overlay input
     if(!hook.installed.load())return;
@@ -736,6 +739,9 @@ public:
         if(hdrShader)hdrShader->Release();
         if(calibrationShader)calibrationShader->Release();
         if(device)device->Release();
+    }
+    bool takeCaptureHotkey(bool foreground) override{
+        return settingsInput&&hook.captureKey.take(foreground&&hook.active.load(std::memory_order_relaxed));
     }
     bool masterHotkey(bool foreground,bool& pressed) override{
         if(!settingsInput){pressed=false;return false;}
