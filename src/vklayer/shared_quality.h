@@ -171,6 +171,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.tideglassStaticMirror=reflections&&w.reflectionScenery;
     s.tideglassActorMirror=s.tideglassStaticMirror&&w.reflectedActors;
     s.tideglassWakes=s.tideglassSurface;
+    s.tideglassSlimeReflections=s.tideglassSlime&&w.screenReflections;
+    s.tideglassSlimeMirror=s.tideglassSlimeReflections&&w.reflectionScenery;
     s.tideglassUnderwater=tg&&w.underwater;
     s.tideglassMagma=tg&&w.lava;
     s.tideglassMagmaShade=tg&&w.lava;

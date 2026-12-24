@@ -85,6 +85,11 @@ inline void readShips(uintptr_t base,const WaterLayout& layout,Inputs& out){
     }
 }
 
+// The player's zone and child area. False when the client's globals weren't found.
+inline bool readArea(uintptr_t base,const WaterLayout& layout,unsigned& zone,unsigned& subzone){
+    return layout.zone&&read(base+layout.zone,zone)&&read(base+layout.subzone,subzone);
+}
+
 inline void readCameraLiquid(uintptr_t base,const WaterLayout& layout,const Rows& rows,Inputs& out){
     if(read(base+layout.cameraType,out.cameraId)&&out.cameraId&&read(base+layout.cameraDepth,out.depth)&&
        std::isfinite(out.depth)&&out.depth>0&&out.depth<=1024.f)out.camera=rows.kind(out.cameraId);

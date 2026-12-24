@@ -97,7 +97,7 @@ int main() {
     CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence{}));
     CHECK(!nlvk::availableLayerSetting(grass, shadows));
     CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence::all()));
-    // Slime areas are keyed by number, so they go by their section. The surface isn't drawn yet: greyed either way.
+    // Slime areas are keyed by number, so they go by their section.
     auto area = field(NorthlightSettings::WaterFile, "1497");
     area.section = "RegionalSlime";
     CHECK(nlvk::layer_fields::nameOf(area) == "RegionalSlime");
@@ -107,12 +107,15 @@ int main() {
     CHECK(nlvk::availableLayerSetting(borrowed, nlvk::Evidence::all()));
     borrowed.section = "RegionalSlime";
     for (auto* f : {&area, &borrowed}) {
-        CHECK(!nlvk::availableLayerSetting(*f, nlvk::Evidence::all()));
+        CHECK(nlvk::layer_fields::nameOf(*f) == "RegionalSlime");
         CHECK(!f->hidden);
     }
     const nlvk::Evidence tideglass{1u << unsigned(nlvk::Family::Tideglass)};
+    CHECK(nlvk::availableLayerSetting(area, tideglass));
+    CHECK(!nlvk::availableLayerSetting(area, shadows));
     for (const char* key : {"WaveStrength", "WaveSpeed", "WaveCrestShape", "WaveCrestSharpness", "FineHighlights",
-                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing"}) {
+                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing",
+                            "Slime", "RegionalSlimeStrength"}) {
         auto f = field(NorthlightSettings::WaterFile, key);
         CHECK(nlvk::availableLayerSetting(f, tideglass));
         CHECK(!nlvk::availableLayerSetting(f, shadows));

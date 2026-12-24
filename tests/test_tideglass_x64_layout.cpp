@@ -50,6 +50,7 @@ Code client(){
     c.put(0xd80,S::objectTable);c.rel(0xd80,2,6,0x105000);c.u32(0xd9a,0x71350);c.rel(0xdab,1,5,Code::Rva+0x1000);
     c.put(0x100e,S::objectLookup);c.rel(0x101c,1,5,Code::Rva+0x1080);c.rel(0x1027,1,5,Code::Rva+0x900);c.rel(0x1038,1,5,Code::Rva+0x920);
     c.put(0x1080,S::objectSlot);
+    c.put(0xe80,S::zone);c.rel(0xe93,2,6,0x106028);c.rel(0xeca,2,6,0x106000);
     return c;
 }
 
@@ -86,6 +87,12 @@ int main(){
     {auto c=client();c.rel(0xc60,3,7,0x100400);const auto l=c.resolve();assert(l.poses&&!l.transportVtable);}
     {auto c=client();c.put(0xe00,S::transportType);const auto l=c.resolve();assert(l.poses&&!l.transportVtable);}
     {auto c=client();c.rel(0xc60,3,7,0x80100);assert(!c.resolve().transportVtable);}
+    // The area ids need one unique reader and two separate globals in .data.
+    assert(layout.zone==0x106000&&layout.subzone==0x106028);
+    {auto c=client();c.put(0xf80,S::zone);const auto l=c.resolve();assert(!l.zone&&!l.subzone&&l.liquid);}
+    {auto c=client();c.rel(0xe93,2,6,0x90000);const auto l=c.resolve();assert(!l.zone&&!l.subzone);}
+    {auto c=client();c.rel(0xeca,2,6,0x106028);assert(!c.resolve().zone);}
+    {auto c=client();c.rel(0xeca,2,6,0x106001);assert(!c.resolve().zone);}
     // The object manager's TLS index is in .data, its visible list is counted with the list helpers, and
     // the function that unlinks from it looks objects up in the manager's hash table with the same helpers.
     assert(layout.objects&&layout.tlsIndex==0x105000&&layout.managerSlot==0x71350);

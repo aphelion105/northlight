@@ -431,6 +431,8 @@ struct HostState {
         bool contactsSampled=false,unavailableLogged=false;
         const char* unavailable="no filtered 32-bit float targets";   // null when the device can run the grids
     } tideglassRipples;
+    nlvk::SlimeTransition slimeTransition;   // under hostLock, like the zone below
+    LayerZone slimeZone;
     HostTimer timer;
     uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for
 };

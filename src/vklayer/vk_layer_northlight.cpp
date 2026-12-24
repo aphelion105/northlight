@@ -157,6 +157,7 @@
 #include "../settings/settings_service.h"
 #include "layer_settings_fields.h"
 #include "water_frame_settings.h"
+#include "slime_region.h"
 #include "layer_zone.h"
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
@@ -3013,6 +3014,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_ships.inl"
 #include "tideglass_reflection.inl"
 #include "tideglass_surface.inl"
+#include "tideglass_slime.inl"
 #include "tideglass_liquid_medium.inl"
 #include "tideglass_magma_receiver.inl"
 #include "tideglass_underwater.inl"
@@ -3068,7 +3070,7 @@ void refreshCaptureDemand(const nlvk::AoSettings& s){
     waterJournalWanted.store(demand.waterJournal||waterSnapshotForced,std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||(s.tideglassSurface&&s.tideglassRipples),std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime)&&s.tideglassRipples),std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -4037,7 +4039,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     };
     const auto surfaceViewport=[&]{
         VkViewport viewport{};
-        if((!s.tideglassSurface&&!s.wantsMagmaReceiver())||!pass.waterCaptured)return viewport;
+        if(!s.wantsLiquidSurface()||!pass.waterCaptured)return viewport;
         if(!s.live||!s.masks||s.debug||!fullSdr||pass.waterBlocked)return rejectSurface(0,"world capture state is incompatible");
         if(!submerged.dry)return rejectSurface(1,fmt("dry camera unavailable (camera=%d sky=%d projection=%d medium=%d)",
             int(state.camera),int(state.sky),int(state.projectionLive),int(submerged.camera)).c_str());
@@ -4219,12 +4221,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
             unsigned waterDraws=0;
-            const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaReceiver());
+            const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaShaders());
             if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
             else{
                 unsigned magmaDraws=0;
                 const HostTarget* magma=nullptr;
-                if(s.wantsMagmaReceiver())
+                if(s.wantsMagmaShaders())
                     magma=drawExactDepthMask(dev,cb,*f,pass,pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma,false,magmaDraws);
                 const auto media=tideglassLiquidMedia(dev,state);
                 TideglassLiquids liquids;
@@ -4237,9 +4239,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                         !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,
                                               localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
+                if(s.tideglassSlime&&resolved&&media->slime&&
+                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain))
+                    rejectSurface(12,"slime inputs or render targets unavailable");
                 // The Tideglass surface depth covers water only. Fog also needs the slime, magma and rejected liquids.
                 if(resolved||magma)receivers.surface=nullptr;
-                if(magma&&resolved)
+                if(magma&&resolved&&s.wantsMagmaReceiver())
                     drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*liquids.magma,*liquids.other,*effect,magmaDraws,
                                                pass.magmaBracket,pass.magmaColourBracket);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -4623,9 +4628,9 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
                          settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||settings.tideglassActorMirror||actorMirrorForced;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
-    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
+    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.wantsLiquidSurface()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
-        if(!settings.tideglassStaticMirror||(settings.water&&settings.water->config.reflectionProducer!=3)){
+        if(!settings.wantsStaticMirror()||(settings.water&&settings.water->config.reflectionProducer!=3)){
             releaseStaticMirror(dev);
             releaseTideglassShips(dev);
         }

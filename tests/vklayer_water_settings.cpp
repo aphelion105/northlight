@@ -3,6 +3,7 @@
 #include <fstream>
 #include <string>
 #include "../src/vklayer/water_frame_settings.h"
+#include "../src/vklayer/slime_region.h"
 #include "../tideglass/src/reflection/reflection_extent.h"
 
 using nlvk::AoSettings;
@@ -81,6 +82,17 @@ static void independentWork() {
     w.slime = false;
     s = settingsOf(w, tideglass);
     CHECK(!s.tideglassSlime && s.tideglassSurface && s.tideglassMagma && s.tideglassReflections);
+    CHECK(!s.tideglassSlimeReflections && !s.tideglassSlimeMirror);
+    w = {};
+    w.surface = w.lava = false;
+    s = settingsOf(w, tideglass);
+    CHECK(s.tideglassSlimeReflections && s.tideglassSlimeMirror && s.wantsStaticMirror());
+    CHECK(!s.wantsMagmaReceiver() && s.wantsMagmaShaders() && s.wantsLiquidSurface());
+    w.reflectionScenery = false;
+    s = settingsOf(w, tideglass);
+    CHECK(s.tideglassSlimeReflections && !s.tideglassSlimeMirror && !s.wantsStaticMirror());
+    w.screenReflections = false;
+    CHECK(!settingsOf(w, tideglass).tideglassSlimeReflections);
     w = {};
     w.ripples = false;
     s = settingsOf(w, tideglass);
@@ -178,19 +190,69 @@ static void demand() {
         }
         // Everything off at startup: no work, but a later save must be able to turn it on.
         nlvk::SharedWater dry;
-        dry.surface = dry.lava = false;
+        dry.surface = dry.lava = dry.slime = false;
         for (const auto& s : {settingsOf(dry, evidence), settingsOf({}, evidence, 0)}) {
             CHECK(!anyDemand(nlvk::captureDemand(s, false)));
             const auto ready = nlvk::captureCapability(s, evidence, false);
             CHECK(ready.water && ready.actorMirror);
         }
         nlvk::SharedWater lavaOnly;
-        lavaOnly.surface = false;
+        lavaOnly.surface = lavaOnly.slime = false;
         const auto lava = nlvk::captureDemand(settingsOf(lavaOnly, evidence), false);
         CHECK(lava.waterScene && lava.waterJournal && !lava.actorMirror);
+        nlvk::SharedWater slimeOnly;
+        slimeOnly.surface = slimeOnly.lava = false;
+        const auto slime = nlvk::captureDemand(settingsOf(slimeOnly, evidence), false);
+        CHECK(slime.waterScene && slime.waterJournal && !slime.actorMirror);
         const auto fogOnly = nlvk::captureDemand(settingsOf(dry, evidence), true);
         CHECK(!fogOnly.waterScene && fogOnly.waterJournal && !fogOnly.actorMirror);
     }
+}
+
+static bool same(const nlvk::RegionalSlime& a, const nlvk::RegionalSlime& b) {
+    return a.strength == b.strength && !std::memcmp(a.style.shallowColor, b.style.shallowColor, sizeof a.style.shallowColor) &&
+           a.style.bodyGlow == b.style.bodyGlow;
+}
+
+static void slimeAreas(const std::string& path) {
+    using nlvk::regionalSlime;
+    std::ofstream(path, std::ios::trunc) << "[Water]\nRegionalSlimeStrength=0.8\n[RegionalSlime]\n10=0.6\n20=0.3\n";
+    nlvk::WaterFrames frames;
+    frames.load(path);
+    auto config = frames.current()->config;
+    CHECK(regionalSlime(config, {10, 20}).strength == .3f);      // the child area's own value
+    CHECK(regionalSlime(config, {10, 21}).strength == .6f);      // from its zone
+    CHECK(regionalSlime(config, {1497, 0}).strength == .8f);
+    CHECK(regionalSlime(config, {11, 0}).strength == 0.f);
+    CHECK(regionalSlime(config, {}).strength == 0.f);
+    std::ofstream(path, std::ios::trunc) << "[Water]\nRegionalSlimeStrength=0.8\n[RegionalSlime]\nDefault=0.4\n10=1\n";
+    CHECK(frames.update(path, "a", "b"));
+    config = frames.current()->config;
+    CHECK(regionalSlime(config, {11, 0}).strength == .4f && regionalSlime(config, {1497, 0}).strength == .4f);
+    CHECK(regionalSlime(config, {}).strength == 0.f);
+    CHECK(!same(regionalSlime(config, {10, 0}), regionalSlime(config, {11, 0})));
+
+    nlvk::SlimeTransition region;
+    const auto from = regionalSlime(config, {11, 0}), to = regionalSlime(config, {10, 0});
+    CHECK(same(region.update(config, "Azeroth", {11, 0}, 100), from));
+    CHECK(same(region.update(config, "Azeroth", {10, 0}, 100.5), from));
+    float last = from.strength;
+    for (double clock = 100.75; clock < 102.5; clock += .25) {
+        const float now = region.update(config, "Azeroth", {10, 0}, clock).strength;
+        CHECK(now > last && now < to.strength && now - last < .2f);
+        last = now;
+    }
+    // Turning back halfway starts from what is on screen.
+    CHECK(region.update(config, "Azeroth", {11, 0}, 102.25).strength >= last - .001f);
+    for (double clock = 102.5; clock < 104.5; clock += .25) region.update(config, "Azeroth", {11, 0}, clock);
+    CHECK(same(region.update(config, "Azeroth", {11, 0}, 104.5), from));
+
+    auto edited = config;
+    edited.slimeRegions.reset();
+    CHECK(region.update(edited, "Azeroth", {11, 0}, 104.6).strength == 0.f);
+    CHECK(same(region.update(config, "Northrend", {10, 0}, 104.7), to));
+    CHECK(same(region.update(config, "Northrend", {11, 0}, 110), from));
+    CHECK(same(region.update(config, "Northrend", {10, 0}, 5), to));
 }
 
 int main(int argc, char** argv) {
@@ -200,6 +262,7 @@ int main(int argc, char** argv) {
     reflectionSources();
     reflectionExtents(argv[1]);
     demand();
+    slimeAreas(argv[1]);
     std::printf(failures ? "vklayer water settings: %d failure(s)\n" : "vklayer water settings: all checks passed\n", failures);
     return failures ? 1 : 0;
 }

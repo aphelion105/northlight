@@ -410,16 +410,16 @@ static bool inspectClient(const wchar_t* path){
     const auto water=NorthlightTideglassX64::inspectWaterLayout(found,get);
     std::printf("%ls map=%zx loaded=%zx frame=%zx camera=%zx pose=%zx gx=%zx d3d=%zx sky=%zx "
                 "origin=%zx view=%zx projection=%zx weather=%zx quality=%zx dirty=%zx cvar=%zx "
-                "farSetter=%zx farCurrent=%zx farCvar=%zx liquid=%d materials=%d ships=%d poses=%d transports=%d objects=%d\n",
+                "farSetter=%zx farCurrent=%zx farCvar=%zx liquid=%d materials=%d ships=%d poses=%d transports=%d objects=%d zone=%zx subzone=%zx\n",
                 path,l.mapName,l.mapLoaded,l.worldFrame,l.cameraField,l.cameraPose,l.gxDevice,l.d3dVtable,l.sky,
                 l.renderOrigin,l.renderView,l.renderProjection,l.weather,found.shadow.quality,found.shadow.dirty,
                 found.shadow.cvar,found.farClip.setter,found.farClip.current,found.farClip.cvar,
-                water.liquid,water.materials,water.ships,water.poses,water.transports,water.objects);
+                water.liquid,water.materials,water.ships,water.poses,water.transports,water.objects,water.zone,water.subzone);
     const bool complete=found.world.base&&(l.d3dVtable||l.d3dExVtable)&&l.mapLoaded&&l.worldFrame&&l.gxDevice&&
         l.sky&&found.skySelection.valid()&&l.weather&&l.weatherIntensity&&l.weatherEmitters&&l.renderOrigin&&l.renderView&&l.renderProjection&&
         found.shadow.integerField&&found.farClip.floatField&&found.shadow.integerField==found.farClip.floatField+4&&
         found.shadow.quality&&found.shadow.dirty&&found.shadow.cvar&&found.farClip.setter&&found.farClip.current&&found.farClip.cvar&&
-        water.liquid&&water.liquidRows&&water.materials&&water.ships&&water.poses&&water.transports&&water.objects;
+        water.liquid&&water.liquidRows&&water.materials&&water.ships&&water.poses&&water.transports&&water.objects&&water.zone&&water.subzone;
     const bool isolated=complete&&checkIsolation(found,water,get);
     if(!isolated)std::printf("%ls: %s\n",path,complete?"Corrupt input did not fail in isolation":"Incomplete D3D9 layout");
     FreeLibrary(module);

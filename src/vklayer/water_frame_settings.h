@@ -58,7 +58,7 @@ struct CaptureCapability {
 };
 inline CaptureCapability captureCapability(const AoSettings& s, Evidence evidence, bool spellFog) {
     const bool tideglass = familyOn(Family::Tideglass, evidence);
-    return {tideglass || s.tideglassSurface || s.wantsMagmaReceiver() || spellFog, tideglass || s.tideglassActorMirror};
+    return {tideglass || s.wantsLiquidSurface() || spellFog, tideglass || s.tideglassActorMirror};
 }
 
 // What the recordings capture right now.
@@ -67,7 +67,7 @@ struct CaptureDemand {
 };
 inline CaptureDemand captureDemand(const AoSettings& s, bool spellFog) {
     CaptureDemand d;
-    d.waterScene = s.tideglassSurface || s.wantsMagmaReceiver();
+    d.waterScene = s.wantsLiquidSurface();
     d.waterJournal = d.waterScene || spellFog;
     d.actorMirror = s.tideglassActorMirror;
     return d;

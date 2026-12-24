@@ -72,68 +72,10 @@ bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     return hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass);
 }
 
-bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
-                         const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
-    const auto& world=frame.world;
+// The rows every surface shader reads, for one liquid's style.
+void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const Config& config,const LiquidStyle& style,
+                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,const TideglassRippleSurface& ripple){
     const auto& p=state.projection;
-    const float depthMin=liquidViewport.minDepth,depthMax=liquidViewport.maxDepth;
-    if(!settings.water||world.key.owner!=cb||!state.camera||!state.sky||!state.projectionLive||
-       !(p.px>0&&p.py>0&&p.nearZ>0&&p.farZ>p.nearZ&&depthMax>depthMin&&depthMin>=0&&depthMax<=1))return false;
-    const auto& config=settings.water->config;
-    if(!config.enable||!config.surface)return false;
-    const auto style=ConfigFile::WaterStyle(config);
-    const unsigned w=world.key.w,h=world.key.h;
-
-    const HostTarget *receiver=nullptr,*transmitted=nullptr;
-    const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr,*surface,*neutral,*detail,*slopes;
-    {
-        std::lock_guard<std::mutex> g(hostLock);
-        for(const auto& [name,target]:frame.targets){
-            if(std::strcmp(name,WaterSceneColor)==0)prefixColor=&target;
-            if(std::strcmp(name,WaterSceneDepth)==0)prefixDepth=&target;
-        }
-        if(!prefixColor||!prefixDepth)return false;
-        if(lighting&&dev->independentBlend&&world.area.offset.x==0&&world.area.offset.y==0&&
-           world.area.extent.width==w&&world.area.extent.height==h&&tideglassReflectionView(config)==0){
-            receiver=hostTarget(dev,frame,"Tideglass lighting receiver",w,h,VK_FORMAT_R32G32_SFLOAT);
-            if(receiver)transmitted=hostTarget(dev,frame,"Tideglass transmitted",w,h,VK_FORMAT_R8G8B8A8_UNORM);
-        }
-        surface=hostTarget(dev,frame,"Tideglass surface depth",w,h,VK_FORMAT_R32G32_SFLOAT);
-        neutral=hostTarget(dev,frame,"Tideglass neutral",1,1,VK_FORMAT_R8_UNORM);
-        detail=hostTarget(dev,frame,"Tideglass surface detail",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
-        slopes=hostTarget(dev,frame,"Tideglass surface slopes",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
-    }
-    if(!surface||!neutral||!detail||!slopes)return false;
-    const auto* after=hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass);
-    if(!after)return false;
-
-    HostPass clear;
-    clear.name="Tideglass neutral";clear.code=tideglass_surface_neutral_frag_spv;
-    clear.bytes=sizeof tideglass_surface_neutral_frag_spv;clear.target=neutral;
-    if(!hostDraw(dev,cb,frame,clear,nlvk::Family::Tideglass))return false;
-
-    HostPass depth;
-    depth.name="Tideglass surface depth";depth.code=tideglass_surface_depth_frag_spv;
-    depth.bytes=sizeof tideglass_surface_depth_frag_spv;depth.target=surface;
-    depth.textures[0]={strictWater.view};
-    depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
-    if(transmitted)depth.more[0]=receiver;
-    if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass)){
-        if(!depth.more[0])return false;
-        depth.more[0]=transmitted=nullptr;
-        if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
-    }
-
-    TideglassRippleSurface ripple;
-    if(settings.tideglassRipples&&config.ripples)ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false);
-    else tideglassRipplesReset(dev);
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_SLIME_RIPPLES"))advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,true);
-#endif
-
-    float c[96][4]{};
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
     tideglassViewRows(c,state,liquidViewport,w,h);
@@ -154,17 +96,92 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     set(23,config.underwaterVisibility,style.foamDepth,style.stockRelief,1.f-NorthlightRegionalFog::nightFactor(state.dayFraction));
     color(24,style.foamColor,style.foamGlow);
     set(25,style.surfaceTransmission,style.insideBrightness,style.nearReflection,config.reflectionRamp);
-    set(27,1,1,config.scatter,style.waveCrestShape);
+    set(27,1,1,config.scatter*style.rippleResponse,style.waveCrestShape);
     if(ripple.state){
         std::copy_n(ripple.area,4,c[26]);
         c[27][0]=1.f/ripples::kRippleCells;c[27][1]=ripples::kRippleCellSize;
     }
     color(28,style.abyssColor,style.abyssDepth);
-    const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     set(32,style.surfaceDeepness,0,rain,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
     c[45][3]=-1;set(47,float(config.refractionDebug),1,0,1+config.openWaterCrestFoam);
     set(89,config.waterWaveMomentSamples*.5f,config.waveCrestShape,0,0);
+}
+
+bool tideglassSurfaceReady(const HostFrame& frame,VkCommandBuffer cb,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                           const VkViewport& viewport){
+    const auto& p=state.projection;
+    return settings.water&&settings.water->config.enable&&frame.world.key.owner==cb&&state.camera&&state.sky&&state.projectionLive&&
+           p.px>0&&p.py>0&&p.nearZ>0&&p.farZ>p.nearZ&&viewport.maxDepth>viewport.minDepth&&viewport.minDepth>=0&&viewport.maxDepth<=1;
+}
+
+// The scene as it was before any liquid. The caller holds hostLock.
+bool tideglassPrefix(const HostFrame& frame,const HostTarget*& color,const HostTarget*& depth){
+    for(const auto& [name,target]:frame.targets){
+        if(std::strcmp(name,WaterSceneColor)==0)color=&target;
+        if(std::strcmp(name,WaterSceneDepth)==0)depth=&target;
+    }
+    return color&&depth;
+}
+
+bool clearTideglassNeutral(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& neutral){
+    HostPass clear;
+    clear.name="Tideglass neutral";clear.code=tideglass_surface_neutral_frag_spv;
+    clear.bytes=sizeof tideglass_surface_neutral_frag_spv;clear.target=&neutral;
+    return hostDraw(dev,cb,frame,clear,nlvk::Family::Tideglass);
+}
+
+bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
+                         const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
+                         const VkViewport& liquidViewport,float trackedRain,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
+    const auto& world=frame.world;
+    if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
+    const auto& config=settings.water->config;
+    if(!config.surface)return false;
+    const auto style=ConfigFile::WaterStyle(config);
+    const unsigned w=world.key.w,h=world.key.h;
+
+    const HostTarget *receiver=nullptr,*transmitted=nullptr;
+    const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr,*surface,*neutral,*detail,*slopes;
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        if(!tideglassPrefix(frame,prefixColor,prefixDepth))return false;
+        if(lighting&&dev->independentBlend&&world.area.offset.x==0&&world.area.offset.y==0&&
+           world.area.extent.width==w&&world.area.extent.height==h&&tideglassReflectionView(config)==0){
+            receiver=hostTarget(dev,frame,"Tideglass lighting receiver",w,h,VK_FORMAT_R32G32_SFLOAT);
+            if(receiver)transmitted=hostTarget(dev,frame,"Tideglass transmitted",w,h,VK_FORMAT_R8G8B8A8_UNORM);
+        }
+        surface=hostTarget(dev,frame,"Tideglass surface depth",w,h,VK_FORMAT_R32G32_SFLOAT);
+        neutral=hostTarget(dev,frame,"Tideglass neutral",1,1,VK_FORMAT_R8_UNORM);
+        detail=hostTarget(dev,frame,"Tideglass surface detail",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        slopes=hostTarget(dev,frame,"Tideglass surface slopes",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    if(!surface||!neutral||!detail||!slopes)return false;
+    const auto* after=hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass);
+    if(!after)return false;
+
+    if(!clearTideglassNeutral(dev,cb,frame,*neutral))return false;
+
+    HostPass depth;
+    depth.name="Tideglass surface depth";depth.code=tideglass_surface_depth_frag_spv;
+    depth.bytes=sizeof tideglass_surface_depth_frag_spv;depth.target=surface;
+    depth.textures[0]={strictWater.view};
+    depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
+    if(transmitted)depth.more[0]=receiver;
+    if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass)){
+        if(!depth.more[0])return false;
+        depth.more[0]=transmitted=nullptr;
+        if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
+    }
+
+    TideglassRippleSurface ripple;
+    if(settings.tideglassRipples&&config.ripples)ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false,0.f);
+    else tideglassRipplesReset(dev);
+
+    const float rain=config.testRain>=0.f?config.testRain:trackedRain;
+    float c[96][4]{};
+    tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,ripple);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES"))c[89][1]=0;
 #endif

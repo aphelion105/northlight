@@ -93,12 +93,12 @@ void sampleTideglassContacts(Device* dev,const OpenPass& world,const nlvk::Frame
 
 // Records this frame's steps of one liquid's grid. Outside a render pass, and only over water the caller is about to draw.
 TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
-                                               const nlvk::FrameState& state,const Config& config,const HostTarget& neutral,bool slime){
+                                               const nlvk::FrameState& state,const Config& config,const HostTarget& neutral,bool slime,float regionalStrength){
     using Ripples=HostState::TideglassRipples;
     auto& all=dev->host.tideglassRipples;
     auto& grid=all.grids[slime?1:0];
     const char* liquid=slime?"slime":"water";
-    const auto physics=slime?ripples::SlimePhysics(config.slimeRippleSpeed,config.slimeStyle.rippleResponse,0.f)
+    const auto physics=slime?ripples::SlimePhysics(config.slimeRippleSpeed,config.slimeStyle.rippleResponse,regionalStrength)
                             :ripples::WaterPhysics(config.shoreWaves);
     const auto surface=[&](const Ripples::History& history){
         TideglassRippleSurface out;

@@ -2,6 +2,8 @@
 #include "tideglass_static_reflection.h"
 #include "tideglass_actor_reflection.h"
 #include "tideglass_reflection_color.h"
+#include "tideglass_slime_reflection.h"
+#include "tideglass_slime_static_reflection.h"
 #include "tideglass_reflection_hit.h"
 
 int tideglassReflectionView(const Config& config){
@@ -43,7 +45,7 @@ std::shared_ptr<const DeviceArena> tideglassReflectedScene(Device* dev,HostFrame
 bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostPass& surfaceInputs,
                               const OpenPass& world,const nlvk::FrameState& state,const Config& config,water::ReflectionChoice choice,bool useScenery,bool movingActor,
                               const TideglassReceiverOwnership* ownership,
-                              float (&rows)[96][4],HostTexture& color,HostTexture& hit){
+                              float (&rows)[96][4],HostTexture& color,HostTexture& hit,bool slime=false){
     std::shared_ptr<const DeviceArena> scene;
     float traceRows[ShipRowCount][4]{};
     TideglassShips ships;
@@ -60,9 +62,9 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
     {
         std::lock_guard<std::mutex> g(hostLock);
         // A frame keeps the size of its targets, so they stay full size while the setting changes.
-        rays=hostTarget(dev,frame,"Tideglass reflection rays",w,h,VK_FORMAT_R32G32B32A32_SFLOAT);
-        colors=hostTarget(dev,frame,"Tideglass reflection colors",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
-        hits=hostTarget(dev,frame,"Tideglass reflection hits",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        rays=hostTarget(dev,frame,slime?"Tideglass slime reflection rays":"Tideglass reflection rays",w,h,VK_FORMAT_R32G32B32A32_SFLOAT);
+        colors=hostTarget(dev,frame,slime?"Tideglass slime reflection colors":"Tideglass reflection colors",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        hits=hostTarget(dev,frame,slime?"Tideglass slime reflection hits":"Tideglass reflection hits",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
     }
     if(!rays||!colors||!hits)return false;
 
@@ -75,7 +77,8 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
 
     HostPass trace;
     std::copy(std::begin(surfaceInputs.textures),std::end(surfaceInputs.textures),trace.textures);
-    trace.name="Tideglass screen reflection";trace.code=tideglass_reflection_spv;trace.bytes=sizeof tideglass_reflection_spv;
+    trace.name="Tideglass screen reflection";trace.code=slime?tideglass_slime_reflection_spv:tideglass_reflection_spv;
+    trace.bytes=slime?sizeof tideglass_slime_reflection_spv:sizeof tideglass_reflection_spv;
     trace.target=rays;trace.viewport={{0,0},{width,height}};trace.rows=rows;trace.rowCount=std::size(rows);
 
     HostPass colorResolve;
@@ -99,7 +102,8 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
         trace.extraLayout=dev->host.staticMirror.shipPipelineLayout;
         trace.extraSet=scene->set;trace.secondExtraSet=ships.models?ships.models->set:scene->set;
         trace.name="Tideglass static mirror";
-        trace.code=tideglass_static_reflection_spv;trace.bytes=sizeof tideglass_static_reflection_spv;
+        trace.code=slime?tideglass_slime_static_reflection_spv:tideglass_static_reflection_spv;
+        trace.bytes=slime?sizeof tideglass_slime_static_reflection_spv:sizeof tideglass_static_reflection_spv;
         if(ownership&&movingActor&&rows[0][2]==w&&rows[0][3]==h){
             // Replay with the captured liquid viewport origin, at the size of the rays, and use the actor pass's own D32 depth range.
             const VkViewport viewport{rows[0][0]*width/w,rows[0][1]*height/h,float(width),float(height),0,1};
@@ -129,10 +133,10 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
     color={colors->view};hit={hits->view};rows[46][2]=1;rows[10][3]=1;
     rows[46][3]=float(tideglassReflectionView(config));
     const unsigned source=!scene?0:config.reflectionProducer==1?1:2;
-    static std::atomic<bool> logged[3]{};
+    static std::atomic<bool> logged[2][3]{};
     constexpr const char* sources[]{"host","fixture","world"};
-    if(!logged[source].exchange(true))logf("TIDEGLASS reflections active mode=screen-space source=%s",sources[source]);
-    record(cb,"NORTHLIGHT_TIDEGLASS_REFLECTION_PASS");
+    if(!logged[slime][source].exchange(true))logf("TIDEGLASS %sreflections active mode=screen-space source=%s",slime?"slime ":"",sources[source]);
+    record(cb,slime?"NORTHLIGHT_TIDEGLASS_SLIME_REFLECTION_PASS":"NORTHLIGHT_TIDEGLASS_REFLECTION_PASS");
     if(scene){
         static std::atomic<bool> staticLogged{false};
         if(source==2&&!staticLogged.exchange(true))logf("TIDEGLASS static mirror active source=world-cache");

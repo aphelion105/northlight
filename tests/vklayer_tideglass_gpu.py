@@ -6,7 +6,7 @@ import zlib
 
 W, H = 320, 180
 WATER, MAGMA, SLIME = 1, 2, 3
-SURFACE_INI = '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n'
+SURFACE_INI = '[Water]\nEnable = 1\nSurface = 1\nSlime = 0\nAnimationSeconds = 2.75\nTestRain = 0\n'
 # The camera looks along world X from the map origin. Every cell spans the visible part of the pools.
 POOLS = ((WATER, -1), (SLIME, -3))
 ALL_LIQUIDS = POOLS + ((MAGMA, -2), (SLIME, -2.5))
@@ -337,6 +337,10 @@ def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
         found = re.findall(rf'TIDEGLASS ripple step liquid={liquid} frame=(\d+) clear=(\d) passes=(\d+) transport=(\d) movers=(\d+)', log)
         return [tuple(map(int, step)) for step in found]
 
+    def slime_case(ripples, path=None):
+        frames, options = case(path or swim(12, up=-3, right=2), ripples)
+        return frames, options | {'tideglass_slime': 1}
+
     moving = swim(12)
     # The same recording twice: the first is dropped, so the waves must not have moved on.
     dropped = moving[:6] + [None, moving[6]] + moving[6:]
@@ -345,8 +349,7 @@ def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
         off=case(moving, 0), swim=case(moving), weak=case(moving, RippleStrength=0), dropped=case(dropped),
         idle=case([away] * 12), idle_off=case([away] * 12, 0),
         air=case(swim(12, up=1)), air_off=case(swim(12, up=1), 0),
-        slime=case(swim(12, up=-3, right=2), env={'NORTHLIGHT_TEST_TIDEGLASS_SLIME_RIPPLES': '1'}),
-        slime_off=case(swim(12, up=-3, right=2), 0),
+        slime=slime_case(1), slime_off=slime_case(0), slime_still=slime_case(1, [away] * 12),
         soon=case(moving + [away] * 10), soon_off=case(moving + [away] * 10, 0), late=case(left), late_off=case(left, 0),
         rain=case(moving, RippleStrength=0, TestRain=1), rain_off=case(moving, 0, TestRain=1),
         rain_swim=case(moving, TestRain=1), dry_rings=case(moving, TestRain=1, RainRingStrength=0),
@@ -360,12 +363,14 @@ def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     assert 'TIDEGLASS contact ripples active liquid=water map=' in log['swim'], log['swim'][-2400:]
     rings = changed(image['swim'], image['off'])
     assert len(rings) > 200 and all(10 <= x < W // 2 and y > H // 2 for x, y in rings), f'a swimmer changed {len(rings)} pixels'
-    for still, reference in (('weak', 'off'), ('idle', 'idle_off'), ('air', 'air_off'), ('slime', 'slime_off'),
+    for still, reference in (('weak', 'off'), ('idle', 'idle_off'), ('air', 'air_off'), ('slime_still', 'slime_off'),
                              ('rain', 'rain_off'), ('ship', 'ship_off')):
         assert image[still] == image[reference], f'{still}: {len(changed(image[still], image[reference]))} pixels changed'
     for name in ('idle', 'air', 'slime'):
         assert steps(log[name]) and not any(step[4] for step in steps(log[name])), name
     assert any(step[4] for step in steps(log['slime'], 'slime')), 'the slime grid missed a contact in slime'
+    slime_rings = changed(image['slime'], image['slime_off'])
+    assert len(slime_rings) > 50 and all(x > W // 2 and y > H // 2 for x, y in slime_rings), f'a swimmer changed {len(slime_rings)} slime pixels'
     assert not any(step[4] for step in steps(log['swim'], 'slime')), 'water contact reached slime'
     assert any(step[4] for step in steps(log['culled'])), 'a draw culled on the GPU made no contact'
 
@@ -390,6 +395,129 @@ def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     assert len(repeated) == len(set(repeated)) + 1, repeated
     assert image['dropped'] == image['swim'], f"a dropped frame changed {len(changed(image['dropped'], image['swim']))} pixels"
     print(f"Tideglass contact ripples: {len(rings)} pixels, decay {strength('soon')} to {strength('late')}, dropped frame repeated")
+
+
+def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root):
+    """Slime takes the style of its area, on its own pixels and by its own switch."""
+    clients = {}
+
+    def layer(cells):
+        """A client directory with these liquids. The archive and the world cache sit beside the layer."""
+        if cells not in clients:
+            home = clients[cells] = root / f'client-{len(clients)}'
+            (home / 'layer').mkdir(parents=True, exist_ok=True)
+            for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+                copy2(fixture_dir / name, home / 'layer' / name)
+            if cells:
+                write_liquids(home / 'northlight-liquids-d3d11.bin', cells)
+            wall = 38
+            write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)],
+                                 [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache')
+        return clients[cells] / 'layer'
+
+    pools, liquids = 'reflection-pools', 'reflection-pools-liquids'
+    upright = -50, 50, (-8, 90)
+    areas = {'10': .6, '20': .3}
+
+    def case(area='', *, slime=1, scene=pools, cells=POOLS, regions=areas, frames=0, env=None, options=None, **settings):
+        settings = dict(Enable=1, Surface=1, Slime=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, WaveStrength=0) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()) + '[RegionalSlime]\n' +
+                                        ''.join(f'{k} = {v}\n' for k, v in regions.items()), encoding='ascii')
+        env = {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000' if cells else '300', 'NORTHLIGHT_TEST_SLIME_AREA': area} | (env or {})
+        return 3, dict(directory=layer(cells), settings_root=home, water_scene=scene, haze_scene='tideglass-surface', tideglass_slime=slime,
+                       ao_strength=0, haze=0, depth_max=1, extra_frames=frames, test_env=env) | (options or {})
+    case.count = 0
+
+    default = {'Default': .4}
+    walk = {'NORTHLIGHT_TEST_SLIME_AREA_MS': '500'}
+    every = dict(options=dict(tideglass_surface=1, tideglass_magma=1))
+    beside = dict(options=dict(tideglass_surface=1, tideglass_magma=1), slime=0)
+    # Fine waves only show close to the camera, so the magma pool's height holds slime here.
+    sunny = dict(options=dict(haze_scene='tideglass-sun'), scene=liquids, cells=POOLS + ((SLIME, -2), (SLIME, -2.5)), WaveStrength=1)
+    flat = dict(ReflectionSurfaceFlat=1, ReflectionProducer=3, ReflectionScenery=1)
+    mirror = dict(tideglass_slime_reflections=1, tideglass_slime_mirror=1, actor_occlusion=False)
+    cases = dict(
+        stock=case(slime=0), missing=case('0,0'), elsewhere=case('11,0'), explicit=case('10,20'), same_child=case('20,0'),
+        parent=case('10,21'), zone=case('10,0'), undercity=case('1497,0', RegionalSlimeStrength=.8), undercity_off=case('1497,0', RegionalSlimeStrength=0),
+        default=case('11,0', regions=default), default_same=case('11,0', regions={'11': .4}), default_missing=case('0,0', regions=default),
+        walk=case('11,0;11,0;10,0', frames=4, env=walk), walked=case('11,0;11,0;10,0', frames=12, env=walk),
+        fine=case('10,0', FineHighlights=1, **sunny), standard=case('10,0', FineHighlights=0, **sunny),
+        matte=case('10,0', FineHighlights=1, Specular=0, **sunny), matte_standard=case('10,0', FineHighlights=0, Specular=0, **sunny),
+        all_stock=case('10,0', scene=liquids, cells=ALL_LIQUIDS, slime=0), only=case('10,0', scene=liquids, cells=ALL_LIQUIDS),
+        beside=case('10,0', scene=liquids, cells=ALL_LIQUIDS, **beside), every=case('10,0', scene=liquids, cells=ALL_LIQUIDS, **every),
+        no_archive_stock=case(scene=liquids, cells=(), slime=0), no_archive=case('10,0', scene=liquids, cells=()),
+        no_slime=case('10,0', scene=liquids, cells=((WATER, -1), (MAGMA, -2))),
+        sky=case('10,0', **flat), mirror=case('10,0', options=mirror, **flat),
+        screen=case('10,0', options=mirror, **flat | {'ReflectionProducer': 0}),
+        mirror_off=case('10,0', options=mirror, **flat | {'ReflectionScenery': 0}))
+    # The same switch from water.ini, behind the family's evidence.
+    for name, family, slime in (('saved', 'Tideglass', 1), ('saved_off', 'Tideglass', 0), ('closed', 'Settings', 1)):
+        frames, options = case('10,0', Surface=0, Lava=0, Slime=slime, Underwater=0, env={'NORTHLIGHT_VKLAYER_EVIDENCE': family})
+        options.pop('tideglass_slime')
+        cases[name] = frames, options
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+    log = {name: result[1] for name, result in results.items()}
+    active = 'TIDEGLASS slime active'
+
+    def changed(a, b):
+        return {(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]}
+
+    def tint(name):
+        """Mean colour of the slime pool."""
+        pixels = [image[name][y][x][:3] for y in range(122, 132) for x in range(180, 300)]
+        return [sum(p[i] for p in pixels) / len(pixels) for i in range(3)]
+
+    def apart(a, b):
+        return sum(abs(p - q) for p, q in zip(tint(a), tint(b)))
+
+    painted = changed('stock', 'missing')
+    assert active in log['missing'] and len(painted) > 2000, (len(painted), log['missing'][-2400:])
+    assert all(x >= W // 2 and y > H // 2 for x, y in painted), 'slime left its pool'
+    for name in ('missing', 'explicit', 'every', 'only'):
+        base = 'all_stock' if name in ('every', 'only') else 'stock'
+        assert all(p[3] == q[3] for a, b in zip(image[name], image[base]) for p, q in zip(a, b)), f'{name}: alpha changed'
+
+    # The child area first, then its zone, then the default. Undercity has a value of its own.
+    for name, same in (('elsewhere', 'missing'), ('explicit', 'same_child'), ('parent', 'zone'), ('undercity_off', 'missing'),
+                       ('default', 'default_same'), ('default_missing', 'missing'), ('walked', 'zone')):
+        assert image[name] == image[same], f'{name}: {len(changed(name, same))} pixels differ from {same}'
+    steps = [apart('missing', name) for name in ('explicit', 'default', 'zone', 'undercity')]
+    assert steps[0] > 1 and steps == sorted(steps), steps
+    assert 'zone=10 area=20 source=fixture strength=0.30' in log['explicit'], log['explicit'][-2400:]
+    between = apart('missing', 'walk')
+    assert .1 * steps[2] < between < .95 * steps[2], (between, steps)
+
+    glints = changed('fine', 'standard')
+    assert glints and all(x >= W // 2 and y > H // 2 for x, y in glints) and image['matte'] == image['matte_standard'], len(glints)
+    assert 'highlights=fine' in log['fine'] and 'highlights=standard' in log['standard']
+
+    # Every liquid keeps to its own pixels, whichever of the others are on.
+    slime, others = changed('all_stock', 'only'), changed('all_stock', 'beside')
+    assert len(slime) > 1000 and others and not slime & others, (len(slime), len(others), len(slime & others))
+    assert changed('beside', 'every') == slime and changed('only', 'every') == others
+    assert 'TIDEGLASS surface active' not in log['only'] and 'TIDEGLASS magma receiver active' not in log['only']
+    for name, base in (('no_archive', 'no_archive_stock'), ('no_slime', 'all_stock'), ('saved_off', 'stock'), ('closed', 'stock')):
+        assert image[name] == image[base] and active not in log[name], (name, len(changed(name, base)), log[name][-2400:])
+    assert active in log['saved'] and changed('stock', 'saved') == painted, len(changed('stock', 'saved') ^ painted)
+
+    seen, world = changed('sky', 'screen'), changed('sky', 'mirror')
+    assert seen and seen <= painted and world <= painted and world - seen, (len(seen), len(world), log['mirror'][-2400:])
+    assert 'TIDEGLASS slime reflections active mode=screen-space source=world' in log['mirror'], log['mirror'][-2400:]
+    assert image['mirror_off'] == image['sky'] and 'TIDEGLASS slime reflections' not in log['mirror_off']
+
+    # Opaque scenery, a shader discard and a blended overlay in front of an upright liquid.
+    upright_cells = ((SLIME, *upright), (MAGMA, -90))
+    front = dict(stock=case('10,0', scene='surface', cells=upright_cells, slime=0), slime=case('10,0', scene='surface', cells=upright_cells))
+    front = dict(zip(front, run_parallel(list(front.values()))))
+    assert active in front['slime'][1] and front['slime'][0][165][242] != front['stock'][0][165][242], front['slime'][1][-2400:]
+    for name, x, y in (('sky', 252, 22), ('dry', 56, 156), ('discard', 221, 130), ('opaque', 204, 148), ('overlay', 270, 139)):
+        assert front['slime'][0][y][x] == front['stock'][0][y][x], name
+    print(f'Tideglass slime: {len(painted)} pixels, area steps {[round(s, 1) for s in steps]}, {round(between, 1)} on the way, '
+          f'{len(glints)} glints, {len(seen)} screen and {len(world)} world reflections')
 
 
 def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, root):

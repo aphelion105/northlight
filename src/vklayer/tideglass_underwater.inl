@@ -7,7 +7,7 @@ struct TideglassCamera {
 
 TideglassCamera underwaterCamera(Device* dev,const nlvk::FrameState& frame,const nlvk::AoSettings& settings){
     using namespace NorthlightTideglassX64;
-    if((!settings.tideglassUnderwater&&!settings.tideglassSurface&&!settings.wantsMagmaReceiver())||
+    if((!settings.tideglassUnderwater&&!settings.wantsLiquidSurface())||
        settings.debug||!settings.masks||!frame.camera||!frame.sky||!frame.projectionLive)return {};
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* medium=std::getenv("NORTHLIGHT_TEST_UNDERWATER")){

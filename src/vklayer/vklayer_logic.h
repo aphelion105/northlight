@@ -333,7 +333,7 @@ inline Evidence parseEvidence(const char* value,std::string* unknown){
 struct WaterFrame;   // water_frame_settings.h
 struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;unsigned haze=50;
                    bool tideglassUnderwater=false,tideglassSurface=false,tideglassReflections=false,tideglassStaticMirror=false,tideglassActorMirror=false,tideglassWakes=false;
-    bool tideglassSlime=false,tideglassRipples=false,tideglassGround=false;
+    bool tideglassSlime=false,tideglassSlimeReflections=false,tideglassSlimeMirror=false,tideglassRipples=false,tideglassGround=false;
     std::shared_ptr<const WaterFrame> water;   // the water.ini values these switches came from
     unsigned method=0,quality=0,nightBrightness=50,aurora=0;
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;
@@ -348,6 +348,10 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     } shadow;
     bool tideglassMagma=false,tideglassMagmaShade=false,tideglassMagmaGlow=false,tideglassMagmaBracket=false;
     bool wantsMagmaReceiver() const {return tideglassMagma||tideglassMagmaShade||tideglassMagmaGlow||tideglassMagmaBracket;}
+    // The client draws slime with the magma shaders.
+    bool wantsMagmaShaders() const {return wantsMagmaReceiver()||tideglassSlime;}
+    bool wantsLiquidSurface() const {return tideglassSurface||wantsMagmaShaders();}
+    bool wantsStaticMirror() const {return tideglassStaticMirror||tideglassSlimeMirror;}
     bool wmoCavity=false;
     bool catalogueLamps=false;
     bool catalogueFog=false;

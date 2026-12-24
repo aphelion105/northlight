@@ -1136,7 +1136,7 @@ def compile_tideglass(tool, generated):
     inputs = ('underwater_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
               'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
-              'reflection_visibility.hlsli', 'ripple_ps.hlsl',
+              'reflection_visibility.hlsli', 'ripple_ps.hlsl', 'slime_fade.hlsli',
               'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli')
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
     water = generated / 'tideglass'
@@ -1233,6 +1233,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     # All sixteen sampler slots are in use. The green component of sDepth
     # protects the destination pixel while neighbouring rays still see its depth.
     before, after = composite.rsplit(entry, 1)
+    shared_entry = entry
     entry = entry.replace('\n    float surfaceDepth',
         '\n    if (tex2Dlod(sDepth, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).g > .5) discard;\n    float surfaceDepth')
     hit_state = '    float state = hit.r;'
@@ -1268,6 +1269,22 @@ float4 main(float4 raster : SV_Position) : SV_Target0
                             ('tideglass_surface_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
         wrapper = water / (shader + '.hlsl')
         wrapper.write_text(variant + before + entry + after, encoding='utf-8')
+        compile_tideglass_fragment(tool, generated, wrapper, shader)
+    for shader, variant in (('tideglass_slime_composite', ''),
+                            ('tideglass_slime_composite_fine', '#define FINE_HIGHLIGHTS 1\n')):
+        wrapper = water / (shader + '.hlsl')
+        wrapper.write_text('#define DEFERRED_SLIME 1\n#define SLIME_SURFACE_SHELTER 1\n#define main tideglassSharedSurface\n' +
+                           variant + before + shared_entry + after + '''
+#undef main
+float4 main(float4 raster : SV_Position) : SV_Target0
+{
+    const float2 pixel = raster.xy - 0.5;
+    const float2 surface = tex2Dlod(sDepth, float4(raster.xy * cTexelGrid.xy, 0, 0)).rg;
+    const float thickness = WaterThickness(pixel, surface.r);
+    if (surface.g > .5 || thickness <= 0.0) discard;
+    return ShadeLiquid(pixel, surface.r, thickness);
+}
+''', encoding='utf-8')
         compile_tideglass_fragment(tool, generated, wrapper, shader)
 
     lamp_glints = water / 'tideglass_lamp_glints.hlsl'
@@ -1322,6 +1339,11 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     static_reflection = water / 'tideglass_static_reflection.hlsl'
     static_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#include "tideglass_reflection.hlsl"\n', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, static_reflection, 'tideglass_static_reflection')
+    for shader, include in (('tideglass_slime_reflection', 'tideglass_reflection'),
+                            ('tideglass_slime_static_reflection', 'tideglass_static_reflection')):
+        wrapper = water / (shader + '.hlsl')
+        wrapper.write_text(f'#define DEFERRED_SLIME 1\n#include "{include}.hlsl"\n', encoding='utf-8')
+        compile_tideglass_fragment(tool, generated, wrapper, shader)
     actor_reflection = water / 'tideglass_actor_reflection.hlsl'
     actor_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#define NORTHLIGHT_ACTOR_MIRROR 1\n'
                                 '#include "tideglass_reflection.hlsl"\n', encoding='utf-8')

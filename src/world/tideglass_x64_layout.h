@@ -10,6 +10,7 @@ using NorthlightX64World::uniqueCode;
 struct WaterLayout {
     uintptr_t cameraType=0,cameraDepth=0,liquidTypes=0,liquidSettings=0,transportList=0,shipVtable=0;
     uintptr_t liquidRows=0;
+    uintptr_t zone=0,subzone=0;   // the player's zone and its child area, both AreaTable ids
     bool liquid=false,materials=false,ships=false;
     // Whether the ship type part's Move proves the owner, route time and world matrix offsets.
     bool poses=false;
@@ -31,6 +32,10 @@ namespace Signature {
 inline constexpr char status[]="\x48\x85\xc9\x74\x0c\xf3\x0f\x10\x05????\xf3\x0f\x11\x01\x8b\x05????\xc3";
 // Its caller looks the type up in the LiquidType table through the client database record reader.
 inline constexpr char lookup[]="\xe8????\x45\x33\xf6\x8b\xf8\x85\xc0\x74\x20\x8b\xd0\x48\x8d\x0d????\xe8????\x48\x8b\xd8\x48\x85\xc0\x74\x0d\x44\x39\x70\x30";
+// The Lua GetZonePVPInfo looks the child area up in AreaTable first, then the zone.
+inline constexpr char zone[]="\x40\x53\x55\x56\x57\x48\x83\xec\x28\x44\x8b\x05????\x48\x8b\xe9\x8b\x05????\xbb\xff\xff\xff\xff\x8b\x15????"
+    "\x41\x2b\xc0\x48\x8b\x3d????\x41\x2b\xd0\x3b\xc2\x76\x04\x33\xc0\xeb\x0c\x48\x8b\x04\xc7\x48\x85\xc0\x74\x03\x8b\x58\x10"
+    "\x33\xf6\x48\x85\xc0\x8b\x05????\x40\x0f\x95\xc6\x41\x2b\xc0\x3b\xc2\x76\x04";
 // The record reader: maximum at -0x18, minimum at -0x14 and the row pointers at +0x10.
 inline constexpr char record[]="\x44\x8b\x41\xec\x41\x2b\xd0\x8b\x41\xe8\x41\x2b\xc0\x3b\xd0\x76\x03\x33\xc0\xc3\x48\x8b\x41\x10\x48\x8b\x04\xd0\xc3";
 // A LiquidType row stores its sound bank at +0x14.
@@ -104,6 +109,13 @@ WaterLayout resolveWaterLayout(std::string_view code,uintptr_t textRva,ImageRang
         const auto depth=view.target(status+5,4,8),type=view.target(status+0x11,2,6);
         if(data.contains(depth,4)&&data.contains(type,4)&&depth!=type&&!(depth%4)&&!(type%4)){
             out.cameraDepth=depth;out.cameraType=type;
+        }
+    }
+    const auto zone=uniqueCode(code,S::zone);
+    if(found(zone)){
+        const auto child=view.target(zone+0x13,2,6),parent=view.target(zone+0x4a,2,6);
+        if(data.contains(child,4)&&data.contains(parent,4)&&child!=parent&&!(child%4)&&!(parent%4)){
+            out.subzone=child;out.zone=parent;
         }
     }
     const auto lookup=out.cameraType?uniqueCode(code,S::lookup):code.size();
