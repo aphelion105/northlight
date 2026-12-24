@@ -171,6 +171,31 @@ def check_tideglass_liquids(run, fixture_dir, root):
     print('Tideglass liquids: magma glow leaves visible liquids without archive evidence native in both depth modes')
 
 
+def fxaa(image, x, y):
+    """The colour tideglass/shaders/fxaa_ps.hlsl gives this pixel, as (b, g, r)."""
+    def at(u, v):
+        u, v = min(max(u, 0), W - 1), min(max(v, 0), H - 1)
+        x0, y0 = int(u), int(v)
+        x1, y1, fx, fy = min(x0 + 1, W - 1), min(y0 + 1, H - 1), u - x0, v - y0
+        return [((image[y0][x0][i] * (1 - fx) + image[y0][x1][i] * fx) * (1 - fy) +
+                 (image[y1][x0][i] * (1 - fx) + image[y1][x1][i] * fx) * fy) / 255 for i in range(3)]
+
+    def luma(c):
+        return .114 * c[0] + .587 * c[1] + .299 * c[2]
+
+    centre = at(x, y)
+    nw, ne, sw, se = (luma(at(x + i, y + j)) for i, j in ((-1, -1), (1, -1), (-1, 1), (1, 1)))
+    low, high = min(luma(centre), nw, ne, sw, se), max(luma(centre), nw, ne, sw, se)
+    if high - low < max(.0312, high * .125):
+        return [c * 255 for c in centre]
+    dx, dy = sw + se - nw - ne, nw + sw - ne - se
+    scale = 1 / (min(abs(dx), abs(dy)) + max((nw + ne + sw + se) / 32, 1 / 128))
+    dx, dy = (min(max(d * scale, -8), 8) for d in (dx, dy))
+    near, wide = ([sum(c) / 2 for c in zip(*(at(x + dx * t, y + dy * t) for t in ends))] for ends in ((-1 / 6, 1 / 6), (-.5, .5)))
+    wide = [(a + b) / 2 for a, b in zip(near, wide)]
+    return [c * 255 for c in (wide if low <= luma(wide) <= high else near)]
+
+
 def check_tideglass_surface_controls(run, fixture_dir, root):
     layer = root / 'layer'
     layer.mkdir(parents=True, exist_ok=True)
@@ -181,8 +206,9 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
     lamps.unlink(missing_ok=True)
 
     def frame(scene='reflection-pools', surface=1, options=None, **settings):
-        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0) | settings
-        (root / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        # Edge smoothing spreads a change to nearby water, so only its own check turns it on.
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0) | settings
+        (root / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items() if v is not None), encoding='ascii')
         return run(3, directory=layer, water_scene=scene, haze_scene='tideglass-sun', tideglass_surface=surface,
                    ao_strength=0, haze=0, depth_max=1, **(options or {}))
 
@@ -200,6 +226,23 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
         post = [(x, y) for x, y in changed(green, red) if 96 <= x < 112]
         leaked = [(x, y) for x, y in changed(green, red) if not 96 <= x < 112]
         assert len(post) > 1000 and not leaked, f'SurfaceBlur {blur}: post colour in {len(leaked)} water pixels {leaked[:8]}'
+
+    # The post gives the water a hard edge. Smoothing may change water, never the post, dry ground or alpha.
+    for scene in ('reflection-pools-post', 'reflection-pools'):
+        native, _ = frame(scene, surface=0)
+        sharp, sharp_log = frame(scene, WaveStrength=4)
+        smooth, log = frame(scene, WaveStrength=4, AntiAliasing=1)
+        assert 'TIDEGLASS edge smoothing active' in log and 'TIDEGLASS edge smoothing' not in sharp_log, log[-2400:]
+        smoothed = changed(sharp, smooth)
+        painted = set(changed(native, sharp))
+        assert smoothed and painted.issuperset(smoothed), f'{scene}: {len(set(smoothed) - painted)} of {len(smoothed)} pixels were not water'
+        assert all(a[3] == b[3] for x, y in zip(sharp, smooth) for a, b in zip(x, y)), f'{scene}: smoothing changed alpha'
+        # The GPU rounds its filter positions, which can tip a rare pixel to the other sample pair.
+        wrong = [(x, y) for x, y in painted if any(abs(a - b) > 2 for a, b in zip(smooth[y][x], fxaa(sharp, x, y)))]
+        assert len(wrong) <= 5, f'{scene}: {len(wrong)} of {len(painted)} water pixels differ from the shared FXAA {wrong[:8]}'
+        print(f'Tideglass edge smoothing: {scene} changed {len(smoothed)} water pixels and nothing else')
+    unset, log = frame('reflection-pools', WaveStrength=4, AntiAliasing=None)
+    assert unset == smooth and 'TIDEGLASS edge smoothing active' in log, 'smoothing must be on when the file leaves it out'
 
     factory, _ = frame()
     for key, low, high in (('WaveStrength', 0, 4), ('WaveSpeed', 0, 10), ('WaveCrestShape', 0, 1), ('WaveCrestSharpness', 0, 1),

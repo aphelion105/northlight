@@ -348,6 +348,8 @@ Working:
   needs the ground height map, which the layer does not build yet. `FineHighlights = 1`
   selects the finer sun highlights and adds glints from up to four nearby lamps, which
   also needs `LocalLights`. The view into the water never takes color from something in front of it.
+  `AntiAliasing = 1` smooths the edges of the painted water with the shared FXAA shader. Slime, magma,
+  dry ground and anything drawn over the water stay as they were.
   When `northlight-liquids-d3d11.bin` is present, pixels it identifies as slime
   or magma, or where liquids conflict, keep their native look. A `Reflection`
   above 0 in `water.ini` adds screen-space reflections of visible scenery and

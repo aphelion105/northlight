@@ -112,7 +112,7 @@ int main() {
     }
     const nlvk::Evidence tideglass{1u << unsigned(nlvk::Family::Tideglass)};
     for (const char* key : {"WaveStrength", "WaveSpeed", "WaveCrestShape", "WaveCrestSharpness", "FineHighlights",
-                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur"}) {
+                            "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing"}) {
         auto f = field(NorthlightSettings::WaterFile, key);
         CHECK(nlvk::availableLayerSetting(f, tideglass));
         CHECK(!nlvk::availableLayerSetting(f, shadows));
