@@ -29,7 +29,7 @@ from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
 from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import check_tideglass_liquids, write_liquids  # noqa: E402
+from vklayer_tideglass_gpu import check_tideglass_liquids, check_tideglass_surface_controls, write_liquids  # noqa: E402
 from vklayer_fog_gpu import check_fog_gpu, compile_spell_fog_consumer, check_spell_fog_gpu, check_spell_fog_rows, check_spell_fog_composite, check_spell_fog_flame  # noqa: E402
 from vklayer_golden_gpu import check_gates_off  # noqa: E402
 from vklayer_lamp_shadow_gpu import check_lamp_shadows  # noqa: E402
@@ -1220,6 +1220,7 @@ print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; 
 
 
 check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
+check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
 
 
 def underwater_frame(medium, enabled):

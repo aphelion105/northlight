@@ -1001,6 +1001,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
                 vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
                                                model.buffer,ModelData::CountOffset,1,sizeof(VkDrawIndexedIndirectCommand));
+                if(receiverPools&&std::strstr(waterScene,"-post")){
+                    // A post 1.5 yards away stands in front of the left pool.
+                    const float red=std::strstr(waterScene,"-post-red")?1.f:0.f;
+                    const Quad post{{-.4f,-.2f,-.3f,.98f},{red,1.f-red,0.f,1.f},.86673f};
+                    vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof post,&post);
+                    vkCmdDraw(secondaries[i],4,1,0,0);
+                }
             }
             if(water){
                 if(mixedReceiver){
