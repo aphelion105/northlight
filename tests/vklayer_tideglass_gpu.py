@@ -502,7 +502,7 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
 
 def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, root):
     """A moving actor reflects in waves at every ReflectionResolution, also when that changes while the game runs."""
-    def case(wall=38, height=-1, percent=100, scene='reflection-pools', actors=1, switches=None):
+    def case(wall=38, height=-1, percent=100, scene='reflection-pools', actors=1, switches=None, view=6):
         """A cached wall this many yards ahead and an archive water plane at this height. The actor stands 24 yards away."""
         home = root / f'case-{case.count}'
         case.count += 1
@@ -512,10 +512,12 @@ def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiv
         write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)],
                              [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache')
         receiver_archive(height, home)
-        (home / 'water.ini').write_text(SURFACE_INI + f'ReflectionProducer = 3\nReflectionResolution = {percent}\n', encoding='ascii')
+        # Compare the reflection itself before final edge smoothing blends adjacent pools.
+        surface = SURFACE_INI + ('AntiAliasing = 0\n' if view == 0 else '')
+        (home / 'water.ini').write_text(surface + f'ReflectionProducer = 3\nReflectionResolution = {percent}\n', encoding='ascii')
         return 3, dict(directory=home / 'layer', settings_root=home, water_scene=scene, haze_scene='static-sun-actor-mirror', ao_strength=0,
                        haze=0, depth_max=1, actor_occlusion=False, tideglass_surface=1, tideglass_reflections=1, static_mirror=1,
-                       tideglass_actor_mirror=actors, tideglass_reflection_view=6,
+                       tideglass_actor_mirror=actors, tideglass_reflection_view=view,
                        test_env={'NORTHLIGHT_TEST_REFLECTION_RESOLUTIONS': switches} if switches else {})
     case.count = 0
 
@@ -524,6 +526,12 @@ def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiv
     cases = {(percent, actors): case(percent=percent, actors=actors) for percent in sizes for actors in (0, 1)}
     cases |= {(name, percent, actors): case(percent=percent, actors=actors, **options)
               for name, options in hidden.items() for percent in (100, 50) for actors in (0, 1)}
+    cases |= {('boundary', percent, actors): case(height=-1.04, scene='reflection-pools-boundary', percent=percent, actors=actors)
+              for percent in (50, 75) for actors in (0, 1)}
+    # No wall behind the actor here, so the neighboring pool must keep its normal sky color.
+    cases |= {('color', percent, actors): case(height=-1.04, scene='reflection-pools-boundary', percent=percent,
+                                             actors=actors, wall=-38, view=0)
+              for percent in (50, 75) for actors in (0, 1)}
     cases |= {('switched', percent): case(switches=switches) for percent, switches in ((100, '100,50,100'), (75, '100,50,75'), (50, '75,100,50'))}
     results = dict(zip(cases, run_parallel(list(cases.values()))))
     image = {name: result[0] for name, result in results.items()}
@@ -542,6 +550,11 @@ def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiv
         counts.append(sum(y not in range(132, 147) for _, y in found))
         assert image['switched', percent] == image[percent, 1], f'{percent}% differs after a live switch'
     assert min(counts) > max(counts) * .7, counts
+    for percent in (50, 75):
+        found, seen = actor(('boundary', percent, 1), ('boundary', percent, 0))
+        assert found and all(x >= 75 for x, y in seen), (percent, 'actor outside verified water', sorted(seen)[:8])
+        _, painted = actor(('color', percent, 1), ('color', percent, 0))
+        assert painted and all(x >= 75 for x, y in painted), (percent, 'actor color outside verified water', sorted(painted)[:8])
     for name in hidden:
         for percent in (100, 50):
             assert image[name, percent, 1] == image[name, percent, 0], f'{name} at {percent}% shows the actor'

@@ -357,6 +357,8 @@ Working:
   world cache, prepared in the background. Dense places may reach less far than
   `ReflectionDistance`; the log gives the reach. `ReflectionSceneryDetails = 1`
   adds the props in buildings within 224 yards.
+  With that scenery loaded, moving ships and zeppelins reflect too. Their models come from
+  `world-cache/transports`. If the log says one is missing, rerun the installer.
   `0` (Host view) reflects visible scenery only, and `2` (Sky) reflects the sky.
   `1`, a file-only test scene, adds two fixed boxes over a river in Elwynn Forest.
   The water also reflects only the sky with `ScreenReflections = 0`, with
@@ -475,8 +477,9 @@ Direct and indirect actor replay share the current pass's validated
 records. A failed view or descriptor check cannot reuse another draw's
 pose. The layer retains the game's skinning, alpha tests and shadow ranges.
 
-Directional depth can reuse a resident reflection scene. Otherwise a
-worker builds an indexed position and UV buffer with one coverage bit per
+Directional shadows use their own geometry because reflections can omit
+indoor props and small models. A worker builds an indexed position and UV
+buffer with one coverage bit per
 texel for alpha-tested materials. Near, far and terrain use the same
 projection. The point pass requests just the cropped geometry and keeps
 its own triangle, byte and complete-tile limits. Reflection rays still use

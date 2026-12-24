@@ -3,6 +3,8 @@
 #undef main
 #include "tideglass_reflection_cell.hlsli"
 
+[[vk::binding(15, 0)]] sampler2D sMirrorReceiver;
+
 // How far (yards) a sample may lie off the pixel's own surface, plus a share of its distance for curved water.
 static const float kSameSurface = .05;
 static const float kSurfaceCurve = .01;
@@ -49,7 +51,10 @@ float4 main(float4 raster : SV_Position) : SV_Target0
         const float sourceDepth = SampleRawDepth(sDepth, source);
         const float3 apart = WorldPosition(ViewPosition(source, ViewZ(sourceDepth))) - world;
         if (tap <= 0 || !VisibleWater(source) || abs(dot(apart, normal)) > kSameSurface + kSurfaceCurve * length(apart)) continue;
-        const float4 value = resolved(rayAt(texel));
+        // Even adjacent water surfaces close enough to blend may straddle the verified plane.
+        const float4 ray = rayAt(texel);
+        if (ray.y < -2.5 && tex2Dlod(sMirrorReceiver, float4(raster.xy * cTexelGrid.xy, 0, 0)).r < .5) continue;
+        const float4 value = resolved(ray);
         sum += value * tap;
         weight += tap;
         if (tap > most) { most = tap; strongest = value; }

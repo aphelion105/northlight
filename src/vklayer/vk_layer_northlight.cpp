@@ -4991,6 +4991,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb,VkCommandBu
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         hostForgetReadbacks(dev,VK_NULL_HANDLE,1,&cb);
         auroraRadianceForgetCommands(dev,VK_NULL_HANDLE,1,&cb);
+        hostResetStaticMirrorPins(dev,cb);
         hostResetMagmaBake(dev,cb);
     }
     return result;
@@ -5007,13 +5008,17 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device,VkCommandPool po
         auroraMaskCommands(dev,pool,0,nullptr,true);
         hostForgetReadbacks(dev,pool,0,nullptr);
         auroraRadianceForgetCommands(dev,pool,0,nullptr);
-        if(dev->host.magmaBakeTracked.load(std::memory_order_relaxed)||dev->host.magmaQueueSyncUsed.load(std::memory_order_relaxed)){
+        if(dev->host.staticMirror.used.load(std::memory_order_relaxed)||
+           dev->host.magmaBakeTracked.load(std::memory_order_relaxed)||dev->host.magmaQueueSyncUsed.load(std::memory_order_relaxed)){
             std::vector<VkCommandBuffer> owners;
             {
                 std::lock_guard<std::mutex> guard(replayLock);
                 for(const auto& [cb,ownerPool]:dev->waterCommandPools)if(ownerPool==pool)owners.push_back(cb);
             }
-            for(const auto cb:owners){hostResetMagmaBake(dev,cb);}
+            for(const auto cb:owners){
+                hostResetStaticMirrorPins(dev,cb);
+                hostResetMagmaBake(dev,cb);
+            }
         }
     }
     return result;

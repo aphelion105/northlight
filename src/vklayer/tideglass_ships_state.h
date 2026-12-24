@@ -14,6 +14,7 @@ using DisplaySlots=std::array<uint32_t,Displays>;
 
 struct Build {
     static_mirror::Arena arena;   // the models one after another, each with its own header
+    std::array<bool,Displays> unavailable{};   // asset failures only, never competition for space
     DisplaySlots displays{},first{NoModel,NoModel,NoModel,NoModel};
 };
 
@@ -36,7 +37,8 @@ inline bool instanceRows(const ReflectionObject& ship,uint32_t first,float (*row
 
 struct Models {
     DisplaySlots slots{},requested{},built{},first{NoModel,NoModel,NoModel,NoModel};
-    std::vector<uint32_t> missing;   // displays without a usable model
+    struct Failure {uint32_t display;uint64_t retryAt;};
+    std::vector<Failure> missing;
     std::future<Build> pending;
     std::shared_ptr<std::atomic<bool>> cancelled;
     std::shared_ptr<const static_mirror::DeviceArena> active;
@@ -59,7 +61,10 @@ struct Models {
     // resident keep serving their displays while the next set loads.
     template<class Start,class Upload>
     void update(const ReflectionObject* ships,unsigned count,const float* camera,uint64_t now,Start&& start,Upload&& upload){
-        constexpr uint64_t RetryMs=3000;
+        // Scene decoding and tree construction can report memory pressure as an asset failure.
+        // Back off per display so a broken file does not block the other ships or retry every frame.
+        constexpr uint64_t RetryMs=3000,AssetRetryMs=60000;
+        missing.erase(std::remove_if(missing.begin(),missing.end(),[&](const Failure& f){return now>=f.retryAt;}),missing.end());
         if(pending.valid()&&retiring.expired()&&pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             const bool dropped=cancelled->load(std::memory_order_relaxed);
             bool good=false;
@@ -67,10 +72,20 @@ struct Models {
                 const auto next=pending.get();
                 if(!dropped){
                     std::shared_ptr<const static_mirror::DeviceArena> uploaded;
-                    good=next.arena.words.empty()||(uploaded=upload(next.arena));
+                    // A failed retry can displace a working ship from the requested slots.
+                    // Keep the current allocation if every packed model is already resident.
+                    bool addsModel=false;
+                    for(unsigned i=0;i<Displays;++i)
+                        if(next.first[i]!=NoModel&&find(next.displays[i])==NoModel)addsModel=true;
+                    const bool failedAsset=std::any_of(next.unavailable.begin(),next.unavailable.end(),[](bool failed){return failed;});
+                    good=next.arena.words.empty()||(failedAsset&&!addsModel)||(uploaded=upload(next.arena));
                     if(good)for(unsigned i=0;i<Displays;++i)
-                        if(next.displays[i]&&next.first[i]==NoModel)missing.push_back(next.displays[i]);
-                    if(uploaded){retiring=active;active=std::move(uploaded);built=next.displays;first=next.first;}
+                        if(next.displays[i]&&next.unavailable[i])missing.push_back({next.displays[i],now+AssetRetryMs});
+                    if(uploaded){
+                        retiring=active;active=std::move(uploaded);built=next.displays;first=next.first;
+                        // A failed asset can retry even with the same neighbors after the cooldown.
+                        for(unsigned i=0;i<Displays;++i)if(next.unavailable[i])built[i]=0;
+                    }
                 }
             }catch(const std::exception&){good=false;}
             if(!good&&!dropped)retryAt=now+RetryMs;
@@ -78,9 +93,13 @@ struct Models {
         ReflectionObject usable[kMaxReflectionObjects];
         unsigned kept=0;
         for(unsigned i=0;i<count&&kept<kMaxReflectionObjects;++i)
-            if(std::find(missing.begin(),missing.end(),ships[i].display)==missing.end())usable[kept++]=ships[i];
-        for(auto& slot:slots)if(std::find(missing.begin(),missing.end(),slot)!=missing.end())slot=0;
+            if(std::none_of(missing.begin(),missing.end(),[&](const Failure& f){return f.display==ships[i].display;}))
+                usable[kept++]=ships[i];
+        // Keep the current allocation while it serves all live ships. When a new one needs
+        // loading, pack only live displays, nearest first, so old ports cannot crowd them out.
+        slots={};
         SelectLiveDisplays(slots,usable,kept,camera);
+        if(active&&slots==built)return;   // a partial fit needs a different selection to try again
         const bool resident=std::all_of(slots.begin(),slots.end(),[&](uint32_t display){return !display||find(display)!=NoModel;});
         if(resident||pending.valid()||!retiring.expired()||now<retryAt)return;
         requested=slots;

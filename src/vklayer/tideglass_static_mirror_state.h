@@ -150,8 +150,8 @@ struct State {
                 pending=start(wanted,cancelled);
             }catch(const std::exception&){retryAt=now+RetryMs;}
         }
-        // Also shown while its replacement is built, for another cell or other settings.
-        if(active&&built.at.serves(wanted.at))return active;
+        // Never bring disabled props back while a filtered replacement is building or retrying.
+        if(active&&(!built.details||wanted.details)&&built.at.serves(wanted.at))return active;
         return {};
     }
 };

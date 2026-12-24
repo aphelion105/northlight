@@ -1047,7 +1047,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                     const VkViewport liquidViewport{.4921875f,.4921875f,float(W),float(H),0,1};
                     vkCmdSetViewport(secondaries[i],0,1,&liquidViewport);
                 }
-                const Quad q=reflectionScene?Quad{{-.94f,.18f,poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},1.f}
+                // Column 75 starts the verified pool. Column 74 shares its half-size sample.
+                const bool boundary=receiverPools&&std::strstr(waterScene,"-boundary");
+                const float split=2.f*75.f/320.f-1.f;
+                const Quad q=reflectionScene?Quad{{-.94f,.18f,boundary?split:poolSeam?.00625f:receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},boundary?.98f:1.f}
                                             :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},distantWater?.99945f:.35f};
                 vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
                 setFixtureDepth(secondaries[i],VK_TRUE);
@@ -1055,7 +1058,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
                 vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
                 if(receiverPools){
-                    const Quad lower{{poolSeam?.00625f:.08f,.18f,.94f,.98f},{.12f,.4f,.42f,.625f},3.f};
+                    const Quad lower{{boundary?split:poolSeam?.00625f:.08f,.18f,.94f,.98f},{.12f,.4f,.42f,.625f},boundary?1.f:3.f};
                     vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lower,&lower);
                     vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
                 }

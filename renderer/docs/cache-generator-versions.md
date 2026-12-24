@@ -22,15 +22,19 @@ versioned cache. Source hashes remain provenance. The client archive chain,
 locale, selected maps and tiles still identify the data being generated.
 
 When generated data or its interpretation changes, increment the affected
-revision. A scene revision rebuilds geometry and its dependent lights/fog; a
+revision. For local builds, a scene revision rebuilds geometry and its dependent lights/fog. A
 light, fog, celestial or transports revision rebuilds only that step. Instance groups track
 scene and light revisions separately, preserving geometry on a light-only update.
 Validation-only instance updates run the validator without rebuilding geometry.
 
 The transports step exports the ship and zeppelin models that map files never
-place, as `transports/<display id>.fgs`, for water reflections. A cache recorded
-before this step existed has no `transports` revision; it runs that one step and
-keeps everything else. A present but invalid revision still rebuilds in full.
+place, as `transports/<display id>.fgs`, for water reflections. If a locally built
+cache is otherwise current and lacks the `transports` revision, the installer
+runs just that step. A present but invalid revision still causes a full rebuild.
+
+Prebuilt variants have a file list and digest for the whole cache. If a variant
+lacks the `transports` revision, the installer needs an updated archive or a
+full local rebuild. The rebuild is subject to the installer’s memory check.
 
 Revision 1 introduces this scheme together with native fixture ownership and
 flame-origin data. Unversioned caches rebuild once. Historical source-equivalence

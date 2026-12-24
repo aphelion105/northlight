@@ -18,7 +18,10 @@ nlvk::ship_reflections::Build buildShipModels(const std::filesystem::path& root,
     for(unsigned i=0;i<displays.size()&&!cancelled.load(std::memory_order_relaxed);++i){
         if(!displays[i])continue;
         const auto path=root/"transports"/(std::to_string(displays[i])+".fgs");
-        const auto refuse=[&](const char* reason){logf("TIDEGLASS ship not reflected display=%u reason=%s",displays[i],reason);};
+        const auto refuse=[&](const char* reason){
+            result.unavailable[i]=true;
+            logf("TIDEGLASS ship not reflected display=%u reason=%s",displays[i],reason);
+        };
         std::error_code missing;
         if(!std::filesystem::is_regular_file(path,missing)){refuse("no model in world-cache/transports, rerun the installer");continue;}
         WorldScene scene;
@@ -30,7 +33,11 @@ nlvk::ship_reflections::Build buildShipModels(const std::filesystem::path& root,
             continue;
         }
         const auto model=packStaticMirror({"display "+std::to_string(displays[i]),{}},tree,true,limit-words.size()*4);
-        if(model.words.empty())continue;
+        if(model.words.empty()){
+            // A model rejected from an empty arena cannot fit on this device.
+            result.unavailable[i]=words.empty();
+            continue;
+        }
         result.first[i]=uint32_t(words.size());
         result.arena.nodes+=model.nodes;
         words.insert(words.end(),model.words.begin(),model.words.end());

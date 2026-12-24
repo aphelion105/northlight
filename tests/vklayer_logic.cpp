@@ -454,7 +454,8 @@ static void shipModels(){
         void finish(std::initializer_list<uint32_t> unavailable={}){
             Build build;build.displays=asked.back();
             for(unsigned i=0;i<Displays;++i)
-                if(build.displays[i]&&std::find(unavailable.begin(),unavailable.end(),build.displays[i])==unavailable.end()){
+                if(std::find(unavailable.begin(),unavailable.end(),build.displays[i])!=unavailable.end())build.unavailable[i]=true;
+                else if(build.displays[i]){
                     build.first[i]=10*i;build.arena.words={1};
                 }
             loads.back().set_value(std::move(build));
@@ -479,7 +480,34 @@ static void shipModels(){
         for(uint64_t now=4;now<9000;now+=1000)r.frame(now);
         CHECK(r.loads.size()==2);
     }
-    {   // No model at all: nothing to draw and no retry.
+    {   // A previous port's model must not consume the budget needed by the only ship here.
+        Rig r;r.place(1,10);r.frame(0);r.finish();r.frame(1);
+        r.ships.clear();r.place(2,10);r.frame(2);
+        CHECK(r.asked.back()[0]==2&&r.asked.back()[1]==0);
+    }
+    {   // The second ship cannot fit alongside the first. Try it alone when the first leaves.
+        Rig r;r.place(1,10);r.place(2,20);r.frame(0);
+        Build partial;partial.displays=r.asked.back();partial.first[0]=0;partial.arena.words={1};
+        r.loads.back().set_value(std::move(partial));r.frame(1);r.frame(2);
+        CHECK(r.loads.size()==1);
+        r.ships.erase(r.ships.begin());r.frame(3);
+        CHECK(r.loads.size()==2&&r.asked.back()[0]==2);
+    }
+    {   // A load can fail under memory pressure. Retry after the cooldown even in the same port.
+        Rig r;r.place(5,100);r.place(6,200);r.frame(0);r.finish({5});r.frame(1);
+        CHECK(r.models.find(6)!=NoModel&&r.loads.size()==1);
+        r.frame(60001);
+        CHECK(r.loads.size()==2);
+        if(r.loads.size()==2){r.finish();r.frame(60002);CHECK(r.models.find(5)!=NoModel);}
+    }
+    {   // Retrying an absent display must not evict the fourth usable ship.
+        Rig r;for(unsigned display=1;display<=5;++display)r.place(display,10.f*display);
+        r.frame(0);r.finish({1});r.frame(1);r.finish();r.frame(2);
+        CHECK(r.models.find(5)!=NoModel);
+        r.frame(60001);r.finish({1});r.frame(60002);
+        CHECK(r.models.find(5)!=NoModel&&r.uploads==2&&r.loads.size()==3);
+    }
+    {   // No model at all: nothing to draw and no immediate retry.
         Rig r;r.place(5,100);r.frame(0);r.finish({5});r.frame(1);r.frame(10000);
         CHECK(!r.models.active&&r.loads.size()==1&&r.uploads==0);
     }
@@ -526,6 +554,11 @@ static void mirrorBuilds(){
         }
         void finish(uint32_t id,bool good=true){Arena arena;if(good)arena.words={id};arena.nodes=id;builds.back().set_value(std::move(arena));}
     };
+    {   // Filtering the only props out leaves nothing to upload. Never draw them after the build fails.
+        Rig r;r.want.details=true;r.scene(0);r.finish(1);auto held=r.scene(1);
+        r.want.details=false;r.scene(2);r.finish(2,false);
+        CHECK(!r.scene(3)&&!r.scene(3004)&&held&&held->faceCount==1);
+    }
     {   // One build at a time, and one per cell.
         freed=0;Rig r;
         CHECK(!r.scene(0)&&r.builds.size()==1);CHECK(!r.scene(1)&&r.builds.size()==1);

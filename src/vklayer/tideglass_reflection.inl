@@ -85,6 +85,8 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
     colorResolve.target=colors;colorResolve.rows=rows;colorResolve.rowCount=std::size(rows);
     colorResolve.textures[2].linear=false;colorResolve.textures[12]={rays->view};
 
+    // Both resolves check actor ownership at the destination when enlarging the ray image.
+    if(ownership)colorResolve.textures[15]={ownership->mask->view};
     HostPass hitResolve=colorResolve;
     hitResolve.name="Tideglass reflection hit";
     hitResolve.code=tideglass_reflection_hit_spv;hitResolve.bytes=sizeof tideglass_reflection_hit_spv;
