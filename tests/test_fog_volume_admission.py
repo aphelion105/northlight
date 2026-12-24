@@ -10,6 +10,9 @@ import northlight_paths as fp
 world = fp.src('world_renderer.h').read_text()
 first = world.index('    bool fogVolumeResources(')
 method = world[first:world.index('    // 0.3.200', first)]
+admission_site = world[world.index('    enum class AdmissionSite '):world.index('    struct AdmissionCost ')]
+first = world.index('    bool optionalGeometryFits(')
+admission = world[first:world.index('    // largestFreeMiB', first)]
 harness = r'''
 #include "geometry_memory.h"
 #include <cassert>
@@ -22,7 +25,9 @@ struct Fixture {
     } fogVolume;
     void* d=nullptr;bool memoryPressure=false;unsigned reads=0;
     NorthlightGeometryMemory::Sample memory{1024ull<<20,64ull<<20,true};
-    NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget){++reads;return memory;}
+ADMISSION_SITE
+    NorthlightGeometryMemory::Sample probeGeometry(NorthlightGeometryMemory::Budget,bool*,AdmissionSite site,const char*){assert(site==AdmissionSite::Optional);++reads;return memory;}
+OPTIONAL_ADMISSION
 METHOD
 };
 int main(){
@@ -45,7 +50,7 @@ int main(){
     f.fogVolume.reset();f.fogVolume.fail=false;assert(f.fogVolumeResources(3840,2160));
     std::printf("FOG_ADMISSION_PASS retainedFrames=10000 newAllocations=0 pressureCases=%u reserveMiB=256 coldMetadataMiB=2 unknown=deny failure=fallback reset=recover\n",cases);
 }
-'''.replace('METHOD', method)
+'''.replace('METHOD', method).replace('ADMISSION_SITE', admission_site).replace('OPTIONAL_ADMISSION', admission)
 out = fp.output_dir() / 'fog-volume-admission'
 out.mkdir(parents=True, exist_ok=True)
 cpp, exe = out/'fixture.cpp', out/'fixture.exe'

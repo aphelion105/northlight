@@ -114,7 +114,7 @@ HRESULT IDirect3DTexture9::GetSurfaceLevel(UINT level,IDirect3DSurface9** out){
 
 struct World {
     Device* d;struct {bool shadows=true,gi=true,fog=true;} effects;struct {bool softShadows=false;}quality;bool failed=false,budgetAllowed=true;
-    NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget){return {budgetAllowed};}
+    bool optionalGeometryFits(NorthlightGeometryMemory::Budget budget,const char*){return NorthlightGeometryMemory::admits({budgetAllowed},budget);}
     static constexpr UINT ShadowCacheMargin=128,ShadowCacheSize=1280;
     struct Key {bool valid=true;NorthlightWorldMath::ShadowFrame frame;} shadowCacheKey[4];
     IDirect3DTexture9 *shadowCache[4]={},*shadow[4]={};

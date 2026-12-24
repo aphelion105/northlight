@@ -11,6 +11,7 @@ import northlight_paths as fp
 
 host = fp.src('world_renderer.h').read_text()
 body = host[host.index('    bool ensureCloudNoise(){'):host.index('    unsigned localDirectCount=')]
+admission_site = host[host.index('    enum class AdmissionSite '):host.index('    struct AdmissionCost ')]
 owner = fp.src('world_regional_fog_gpu.h').read_text().split('class NorthlightRegionalFogGpu', 1)[1]
 source = r'''
 #include <algorithm>
@@ -56,8 +57,9 @@ struct Renderer {
  Device device;Device* d=&device;NorthlightRegionalFogGpu regionalFogGpu;
  bool memoryPressure=true;unsigned samples=0;
  NorthlightGeometryMemory::Sample sample{401*NorthlightGeometryMemory::MiB,187*NorthlightGeometryMemory::MiB,true};
- NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget b,bool* exact){
-  ++samples;*exact=true;assert(b.available==259*NorthlightGeometryMemory::MiB&&b.largest==18*NorthlightGeometryMemory::MiB);return sample;
+@ADMISSION_SITE@
+ NorthlightGeometryMemory::Sample probeGeometry(NorthlightGeometryMemory::Budget b,bool* exact,AdmissionSite site,const char*){
+  assert(site==AdmissionSite::Optional);++samples;*exact=true;assert(b.available==259*NorthlightGeometryMemory::MiB&&b.largest==18*NorthlightGeometryMemory::MiB);return sample;
  }
  static void logGeometryMemory(const char*,NorthlightGeometryMemory::Sample,size_t,bool,const NorthlightGeometryMemory::Budget*){}
  @BODY@
@@ -77,7 +79,7 @@ int main(){
   ticks+=1000;assert(r.ensureCloudNoise()&&r.device.calls==4);}
  {Renderer r;r.device.l8=r.device.fallback=UNSUPPORTED;assert(!r.ensureCloudNoise()&&r.device.calls==2);ticks+=1000;r.regionalFogGpu.reset();assert(!r.ensureCloudNoise()&&r.device.calls==2);}
 }
-'''.replace('@BODY@', body).replace('@OWNER@', owner)
+'''.replace('@BODY@', body).replace('@ADMISSION_SITE@', admission_site).replace('@OWNER@', owner)
 
 with tempfile.TemporaryDirectory(prefix='cloud-noise-') as folder:
     cpp = Path(folder) / 'cloud.cpp'

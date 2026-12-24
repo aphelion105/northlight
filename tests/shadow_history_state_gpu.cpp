@@ -15,7 +15,7 @@ struct HistoryWorld {
     IDirect3DDevice9* d;
     struct {bool shadows=true;} effects;
     struct {bool softShadows=true;} quality;
-    bool geometryAdmission(NorthlightGeometryMemory::Budget){return true;}
+    bool optionalGeometryFits(NorthlightGeometryMemory::Budget budget,const char*){return NorthlightGeometryMemory::admits(true,budget);}
     static constexpr UINT ShadowCacheMargin=128,ShadowCacheSize=1280;
     struct Key {bool valid=true;NorthlightWorldMath::ShadowFrame frame;} shadowCacheKey[4];
     IDirect3DTexture9* shadowCache[4]={};

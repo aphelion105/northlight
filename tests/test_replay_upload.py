@@ -87,6 +87,8 @@ source=fp.src('world_replay_upload.inl').read_text()
 method=source[source.index('    void releaseReplayGPU(){'):]
 preflight=source[source.index('    static bool replayAggregateFits('):source.index('    bool compactReplayGrowth(')]
 preflight+=source[source.index('    void provisionReplay('):source.index('    void expireGeometryScratch(')]
+world_source=fp.src('world_renderer.h').read_text()
+admission_site=world_source[world_source.index('    enum class AdmissionSite '):world_source.index('    struct AdmissionCost ')]
 # Legacy cache variants exercise the unchanged bulk/ring algorithm. The native
 # scene's additional ownership telemetry is verified by test_shared_gpu_wiring.
 import re
@@ -158,7 +160,8 @@ class WorldRenderer {public:
  static inline uint64_t available=0;
  static bool GlobalMemoryStatusEx(MEMORYSTATUSEX* m){assert(m->dwLength==sizeof *m);m->ullAvailVirtual=available;return available!=0;}
  uint64_t largest=0;unsigned probes=0;
- NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget){++probes;return {available,largest,true};}
+ """+admission_site+r"""
+ NorthlightGeometryMemory::Sample probeGeometry(NorthlightGeometryMemory::Budget,bool*,AdmissionSite site){assert(site==AdmissionSite::Growth);++probes;return {available,largest,true};}
  """+preflight+r"""
  bool compactGrowth=false;size_t maxBulk=SIZE_MAX;
  bool compactReplayGrowth(uint64_t)const{return compactGrowth;}
