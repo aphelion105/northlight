@@ -484,11 +484,24 @@ def main(argv=None):
                 print(f'... still running after {clock(now - started)}: '
                       + ', '.join(f'{name} ({clock(now - since)})' for name, since in busy), flush=True)
 
+    # Shared builds run once in the same pool, before their consumers. Each
+    # invocation has a fresh output root, so no build survives into the next.
+    shared_builds = {}
+
+    def shared_builder(flags):
+        return next((fp.TESTS / f.split('=', 1)[1] for f in flags if f.startswith('shared-build=')), None)
+
     def run(item, build_only=False):
         """One test; with build_only just its fixture builds (NORTHLIGHT_TEST_BUILD_ONLY), in a folder of their own."""
         t, flags = item
         folder = out_root / '.build' / t.stem if build_only else out_root / t.stem
         env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8')
+        env.pop('NORTHLIGHT_TEST_SHARED_BUILD', None)
+        if builder := shared_builder(flags):
+            _, (status, seconds, note) = shared_builds[builder].result()
+            if status != 'PASS':
+                return t.name, (status, seconds, f'Shared build failed ({out_root / "logs" / (builder.stem + ".log")}): {note}')
+            env['NORTHLIGHT_TEST_SHARED_BUILD'] = str(out_root / builder.stem)
         env.pop('NORTHLIGHT_TEST_BUILD_ONLY', None)
         if build_only:
             env['NORTHLIGHT_TEST_BUILD_ONLY'] = '1'
@@ -559,6 +572,11 @@ def main(argv=None):
         threading.Thread(target=heartbeat, daemon=True).start()
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
         try:
+            # Submit builders first so a single worker can also run the suite.
+            for _, flags in plan:
+                builder = shared_builder(flags)
+                if builder and builder not in shared_builds:
+                    shared_builds[builder] = ex.submit(run, (builder, set()))
             submitted = {ex.submit(run, item, build_only): build_only for item, build_only in pool}
             for future in cf.as_completed(submitted):
                 name, res = future.result()

@@ -489,8 +489,10 @@ before you relaunch the client.
   and skewed. It also checks the fallback projection against the client's
   values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every diagnostic `northlight.debug.ini` key and
   clamp, and contact AO's `Regs` rows.
-- `test_vklayer_gpu.py` (`requires=vulkan`) builds the layer and
-  `tests/vklayer_gpu.cpp`. It makes a Vulkan device through the system loader
+- The [Vulkan GPU test guide](../tests/README.md#adding-a-vulkan-layer-gpu-case) lists
+  where to add each kind of device check. The scripts share one build of the layer and
+  `tests/vklayer_gpu.cpp` per runner invocation. Each uses its own working files.
+- `test_vklayer_gpu.py` covers the loader and core effects. It makes a Vulkan device through the system loader
   with only this layer enabled; `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps
   ReShade out. It records one pass shaped like the client's world pass, with
   five secondaries, and reads the colour back. The scene has a background
