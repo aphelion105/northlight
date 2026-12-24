@@ -8,6 +8,17 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
+ripples = (fp.SRC / 'vklayer' / 'tideglass_ripples.inl').read_text(encoding='utf-8')
+layer = (fp.SRC / 'vklayer' / 'vk_layer_northlight.cpp').read_text(encoding='utf-8')
+clear = ripples[ripples.index('clear.name="Tideglass ripple clear"'):]
+clear = clear[:clear.index('hostDraw(')]
+# A driver that zeroes the channels the shader leaves out hides this from the GPU cases.
+assert 'clear.clearTarget=true;' in clear and 'clear.blend.colorWriteMask=0;' in clear, \
+    'the ripple clear draws over its zeros with a shader that writes one channel of four'
+for cause, source in (('no filtered 32-bit float targets', layer), ('more than one graphics queue family', layer),
+                      ('its textures could not be created', ripples), ('world passes use more than one queue', ripples)):
+    assert cause in source, f'the contact ripples log never names this cause: {cause}'
+
 for architecture in ('x86', 'x86_64'):
     exe = fp.output_dir() / f'tideglass-{architecture}-inputs.exe'
     command = [fp.zig(), 'c++', '-target', f'{architecture}-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',

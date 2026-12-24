@@ -36,8 +36,7 @@ struct OwnedFixtureDescription
 
 inline OwnedFixtureDescription RiverFixture()
 {
-    // Source: the frozen October 22 ADT survey recorded in PLAN.md. Distinct
-    // colours make the two receiving planes recognisable before material import.
+    // Distinct colours tell the two receiving planes apart.
     OwnedFixtureDescription fixture;
     fixture.count = 2;
     fixture.boxes[0] = {{{-9418.75f, -160.417318f, 63.631035f}}, {{1, 2, 3}}, 0xffff6030,

@@ -195,7 +195,7 @@
     "src/math/matrix.h": "cc4b8b289bc38186fb723a137f7c7408ee65603c7719e21bfd41394d1ed60fb4",
     "src/math/projection.h": "7297d9a450d67705347a2530db36ff526c87f3e49ec50ed92728b023ee665832",
     "src/reflection/mirror_transform.h": "d331486c0cf2b5280991db05d00a8f30b49517ad3dd0f53c69f0469f3c4b6256",
-    "src/reflection/owned_fixture_scene.h": "6b800b8566a8ad787db2fcde744d2ab3f9866b7e028c73212ab815685463ab4a",
+    "src/reflection/owned_fixture_scene.h": "289fb72532e1b979fd6925a10787526df3a20855d20882513b740cf98f700e6a",
     "src/reflection/owned_receiver_views.h": "73c10e8e18efca6f532ce7fb650df4abb479a4d756c2d5dcdaeb2a1b70a0334f",
     "src/reflection/owned_receiver_visibility.h": "20d3b7fcac28ad97440b981dc5c02d6b327645039976e23ea69b154afd94c9b0",
     "src/reflection/owned_reflection.cpp": "1005907f01ab693bcacd694f43d6c963519b343691dd8a060db570b64ef021e0",

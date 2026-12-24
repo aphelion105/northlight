@@ -427,7 +427,8 @@ struct HostState {
         NorthlightTideglassX64::Contacts contacts;
         char contactMap[64]={};
         unsigned long long contactFrame=0;
-        bool contactsSampled=false,supported=false,unavailableLogged=false;
+        bool contactsSampled=false,unavailableLogged=false;
+        const char* unavailable="no filtered 32-bit float targets";   // null when the device can run the grids
     } tideglassRipples;
     HostTimer timer;
     uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for

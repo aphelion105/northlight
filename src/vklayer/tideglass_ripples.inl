@@ -111,11 +111,11 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
     {
         std::lock_guard<std::mutex> guard(hostLock);
         const auto& queues=dev->host.worldQueues;
-        if(!all.supported||queues.split){
+        if(const char* reason=all.unavailable?all.unavailable:queues.split?"world passes use more than one queue":nullptr){
             for(auto& each:all.grids)each.current.state.valid=false;
             if(!all.unavailableLogged){
                 all.unavailableLogged=true;
-                logf("TIDEGLASS contact ripples unavailable: %s",all.supported?"world passes use more than one queue":"no filtered 32-bit float targets");
+                logf("TIDEGLASS contact ripples unavailable: %s",reason);
             }
             return {};
         }
@@ -124,7 +124,7 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
         if(grid.recording.cb==cb&&grid.recording.frame==frameId)return surface(grid.recording.next);
         if(grid.current.state.valid&&grid.current.frame==frameId)return surface(grid.current);
         for(auto& image:grid.image)if(!hostDeviceTarget(dev,image,ripples::kRippleCells,ripples::kRippleCells,VK_FORMAT_R32G32B32A32_SFLOAT)){
-            all.supported=false;
+            all.unavailable="its textures could not be created";
             return {};
         }
     }
@@ -171,6 +171,7 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
         clear.name="Tideglass ripple clear";clear.target=&grid.image[next.index];
         clear.code=tideglass_surface_neutral_frag_spv;clear.bytes=sizeof tideglass_surface_neutral_frag_spv;
         clear.clearTarget=true;
+        clear.blend.colorWriteMask=0;   // the shader writes only red, drawing it would leave the other channels undefined
         recorded=hostDraw(dev,cb,frame,clear,nlvk::Family::Tideglass);
     }
     const float liquidClock=nlvk::liquidSeconds(config.testSeconds,GetTickCount64());

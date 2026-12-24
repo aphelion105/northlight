@@ -390,6 +390,13 @@ Working:
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
   controlled by `RainRingStrength` in `[Water]`.
+- **Tideglass contact ripples.** Bodies moving through the water surface leave
+  waves that spread and fade. `Ripples` in `[Water]` turns them on and
+  `RippleStrength` scales them. Contacts come from model draws, so every body has
+  the same size, and need `northlight-liquids-d3d11.bin`. The underwater view does
+  not show them. They are off when the device lacks filtered 32-bit float targets,
+  has more than one graphics queue family or runs world passes on several queues.
+  The log then gives the reason after `TIDEGLASS contact ripples unavailable`.
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)
   and 6-face cubemap angular radiance capture into Probe GI (when `geometryShader`
   is supported).
