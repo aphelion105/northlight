@@ -44,12 +44,16 @@ int main(){
         test.ready=true;p.poll();findLog("GPU detail frame=13370 pass=HDRBloom");
         findLog("Horizontal0=1.000/6.000/0");findLog("Vertical1=1.000/6.000/1");
         findLog("cpuSubmitMs=12.000");logs.clear();
-        assert(p.beginFrame(13371,false));p.beginDetail("PointShadow");
+        assert(p.beginFrame(13371,false));
+        p.beginLocalDetail();p.localPart("Setup");p.localPart("Lamps16");p.localPart("Resolve",true);
+        p.beginFar(0);p.farStep(0,"Static");p.farStep(0,"Union",true);
+        p.beginFar(1);p.farStep(1,"Reuse",true);
+        p.beginDetail("PointShadow");
         p.detailStep("Selection");
         for(unsigned i=0;i<128;++i)p.detailCube("Cube",i,100+i,i+1,5000,2,false,400,280,"age-limit",3072,6000000);
         p.detailStep("FinishCubes");
         p.endDetail("Tail");p.endFrame();p.resolveSlowFrame(13371,true);p.poll();
-        findLog("pass=PointShadow");findLog("folded=0");findLog("Tail130=1.000");
+        findLog("pass=LocalLights");findLog("Lamps161=1.000");findLog("pass=SunFar");findLog("pass=MoonFar");findLog("Union1=1.000");findLog("pass=PointShadow");findLog("folded=0");findLog("Tail130=1.000");
         findLog("GPU cube frame=13371 part=128 kind=Cube slot=127 source=00000000000000e3");
         findLog("replayDraws=128 casterTriangles=5000 staticRebuiltFaces=2 held=0 boundsValid=280 boundsTotal=400 decision=age-limit priorReplays=3072 priorTriangles=6000000");logs.clear();
         assert(p.beginFrame(13373,false));p.beginDetail("PointShadow");

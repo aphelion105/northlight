@@ -368,6 +368,28 @@ struct StreamCore {
     // Producer only. Measure the gap after a scene opens without timing
     // every draw. Unwrapped calls may also occur between these boundaries.
     std::uint64_t sceneReturnedNs=0,sceneGapFrame=~std::uint64_t(0);
+    // Producer timestamps. Distinguish time outside the API from the interval
+    // between recording a preload hint and publishing it to the consumer.
+    std::uint64_t unlockNs=0,unlockSeq=0,textureGapFrame=~std::uint64_t(0);
+    void textureUnlocked() noexcept {
+        if(idleLog&&*idleLog){unlockSeq=q.recordedSeq();unlockNs=nowNs();}
+    }
+    void preloadCommitted(std::uint64_t start) noexcept {
+        const unsigned published=q.publishBeforeWork(kAutoPublishCommands);
+        if(!start||!unlockNs)return;
+        const auto unlocked=std::exchange(unlockNs,std::uint64_t(0));
+        const auto end=nowNs(),seq=q.recordedSeq();
+        if(seq!=unlockSeq+1||start<unlocked||end<start||end-unlocked<1000000||
+           textureGapFrame==frameNo||!idleLog||!*idleLog)return;
+        textureGapFrame=frameNo;
+        try{
+            char line[352];
+            std::snprintf(line,sizeof line,"CSTREAM TEXTURE_GAP producerFrame=%llu unlockNs=%llu preloadNs=%llu endNs=%llu outsideMs=%.3f recordMs=%.3f published=%u seq=%llu",
+                (unsigned long long)frameNo,(unsigned long long)unlocked,(unsigned long long)start,
+                (unsigned long long)end,double(start-unlocked)/1e6,double(end-start)/1e6,published,(unsigned long long)seq);
+            (*idleLog)(line);
+        }catch(...){}
+    }
     void nextSceneCall(std::uint16_t cmd) noexcept {
         const auto start=std::exchange(sceneReturnedNs,std::uint64_t(0)),end=nowNs();
         if(end<=start||end-start<8000000||sceneGapFrame==frameNo||!idleLog||!*idleLog)return;
@@ -493,12 +515,17 @@ inline std::uint64_t gameWaitsNs(const Counters& s){return get(s.syncNs)+get(s.b
 struct CallScope {   // 1 in 16 generated method bodies: 16 x (elapsed - waits - snapshot capture) into recordSampledNs
     Counters* st=nullptr;std::uint64_t t0=0,w0=0,clock=0;std::uint16_t id=0;
     StreamCore* scene=nullptr;
+    StreamCore* preload=nullptr;
+    std::uint64_t preloadStart=0;
     CallScope(StreamCore& c,std::uint16_t cmd){
         if(c.sceneReturnedNs)c.nextSceneCall(cmd);
+        if(cmd==std::uint16_t(Cmd::Texture_PreLoad)){
+            preload=&c;if(c.unlockNs)preloadStart=nowNs();
+        }
         if(cmd==std::uint16_t(Cmd::Device_BeginScene)&&c.idleImages.enabled())scene=&c;
         if(c.timing&&(++c.timingN&15)==0){st=&c.q.stats;clock=c.clockNs;id=cmd<kMaxCmdIds?cmd:0;w0=gameWaitsNs(*st)+get(st->snapNs);t0=nowNs();}}
     CallScope(const CallScope&)=delete;CallScope& operator=(const CallScope&)=delete;
-    ~CallScope(){if(st){const std::uint64_t e0=nowNs()-t0,e=e0>clock?e0-clock:0,w=gameWaitsNs(*st)+get(st->snapNs)-w0,ns=(e>w?e-w:0)*16;own(st->recordSampledNs,ns);own(st->cmdSampledNs[id],ns);own(st->cmdSamples[id]);}if(scene)scene->sceneReturnedNs=nowNs();}
+    ~CallScope(){if(preload)preload->preloadCommitted(preloadStart);if(st){const std::uint64_t e0=nowNs()-t0,e=e0>clock?e0-clock:0,w=gameWaitsNs(*st)+get(st->snapNs)-w0,ns=(e>w?e-w:0)*16;own(st->recordSampledNs,ns);own(st->cmdSampledNs[id],ns);own(st->cmdSamples[id]);}if(scene)scene->sceneReturnedNs=nowNs();}
 };
 struct LockScope {   // every buffer/image Lock or Unlock: elapsed minus the waits inside into lockNs
     Counters* st=nullptr;std::uint64_t t0=0,w0=0,clock=0;
@@ -521,7 +548,7 @@ template<class F> inline bool runTask(StreamCore& c,F&& fn,Cmd label=Cmd::Quiesc
     if(inPumpedWait){add(c.q.stats.nestedSyncs);return false;}
     using Fn=typename std::remove_reference<F>::type;
     Task t{[](void* a,StreamCore& core){(*static_cast<Fn*>(a))(core);},&fn,label};
-    c.q.waitReplayed(queueTask(c,t),WaitKind::Sync);
+    c.q.waitReplayed(queueTask(c,t),WaitKind::Sync,cmdName(label));
     return true;
 }
 

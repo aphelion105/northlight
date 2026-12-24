@@ -118,6 +118,7 @@ public:
                      NorthlightLightingCapture::Capture* lightingCapture,NorthlightLightingCapture::Capture* pointInputs,
                      const Check& check,const Direct& direct,const Flash& flash,const Points& points){
         const auto& c=in.constants;
+        if(profile)profile->beginLocalDetail();
         d->SetTexture(8,nullptr);
         if(in.accumulate){
             d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
@@ -139,9 +140,10 @@ public:
             lightingCapture->sources(lights,in.fog);
             lightingCapture->image("lighting-before-local",in.target);
         }
+        if(profile)profile->localPart("Setup");
         if(!direct())return false;
         if(lightingCapture)lightingCapture->image("lighting-after-local",in.target);
-        if(profile)profile->mark("LocalLights");
+        if(profile){profile->localPart("Resolve",true);profile->mark("LocalLights");}
         if(buckets)buckets->mark(NorthlightEffectsBuckets::GI);
         d->SetRenderState(D3DRS_COLORWRITEENABLE,15);
         if(in.positional)flash();
@@ -184,6 +186,7 @@ public:
         if(reflection>=0&&(localLights.sources[reflection].flags&NorthlightLocalLights::Moonwell))
             reflectionGain=-std::min(1.f,reflectionGain*2.f);
         profileSplit(d,profile,target); /* terminate the preceding render pass before timing local batches */
+        if(profile)profile->localPart("Split");
         d->SetPixelShader(localDirectPS);d->SetRenderState(D3DRS_SCISSORTESTENABLE,NorthlightLocalLightScissor::Enabled);
         // s12 still holds current sun visibility from WorldLighting.
         if(lightingCapture)lightingCapture->inputs(0,LocalDirectInputs,LocalDirectInputs);
@@ -209,6 +212,7 @@ public:
                 recordLightBatch(d,trace,false,firstLight,batch.count,joint,drawn,hr);
                 if(lightingCapture)lightingCapture->pass("LocalDirect16",0,LocalDirectInputs,firstLight,batch.count,drawn,hr);
                 if(drawn&&!check(hr,"local direct 16-light batch")){d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);return false;}
+                if(profile)profile->localPart(glint?"Glint16":"Lamps16");
                 firstLight+=2*N;continue;
             }
             const auto batch=localLights.directBatch<N>(firstLight);
@@ -223,12 +227,14 @@ public:
             recordLightBatch(d,trace,false,firstLight,batch.count,a,drawn,hr);
             if(lightingCapture)lightingCapture->pass("LocalDirect",0,LocalDirectInputs,firstLight,batch.count,drawn,hr);
             if(drawn&&!check(hr,"local direct light batch")){d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);return false;}
+            if(profile)profile->localPart(flashBatch?"Flash":glint?"Glint8":"Lamps8");
             firstLight+=N;
         }
         d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
         // LocalDirect16 borrows c100..115 for lamp colors. FlashShadow and
         // the final compositor need ShadowTuning at c115 again afterwards.
         d->SetPixelShaderConstantF(115,shadowTuning,1);
+        if(profile)profile->localPart("Restore");
         profileSplit(d,profile,target);
         return true;
     }

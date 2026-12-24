@@ -292,7 +292,7 @@ static HMODULE backend() {
         ExitProcess(ERROR_BAD_ENVIRONMENT);
     }
     configureClientEngine(config);
-#if defined(NORTHLIGHT_MEMMAP_SITES) && defined(__i386__)
+#if defined(__i386__) && !defined(_WIN64)
     if(memmapEnabled()&&GetModuleHandleW(nullptr)==reinterpret_cast<HMODULE>(0x400000)){
         // Build 12340's static CRT saves HeapCreate's result in this global.
         // Verify both its initialization and a HeapAlloc consumer before
@@ -305,7 +305,7 @@ static HMODULE backend() {
            verified(0x413350,"8286c28e98f910fa9b41a3813d5a2b72756fa32ec5df5a4baafd0b8ff83bfd38")&&
            NorthlightBlpMipGuard::read(0xb31684,&heap,sizeof heap)&&heap&&heap!=GetProcessHeap())
             NorthlightMemMap::Detail::clientRuntimeHeap=heap;
-        logf("MEMMAP client-runtime module=Wow.exe heap=%p verified=%u",NorthlightMemMap::Detail::clientRuntimeHeap,unsigned(NorthlightMemMap::Detail::clientRuntimeHeap!=nullptr));
+        logf("MEMMAP client-runtime module=Wow.exe allocator=CRT source=verified-global heap=%p verified=%u",NorthlightMemMap::Detail::clientRuntimeHeap,unsigned(NorthlightMemMap::Detail::clientRuntimeHeap!=nullptr));
     }
 #endif
 #else

@@ -25,8 +25,10 @@ class RegionBudget {
 public:
     enum Owner : unsigned { Geometry=1,Reflection=2 };
     static constexpr uint64_t WaterEntry=320*MiB;
-    bool acquire(Owner owner,uint64_t available){
-        if(owner==Reflection&&available<WaterEntry)return false;
+    // A compact replacement can reuse a live scene. It shares the same
+    // exclusion bit as a full import and cannot start below the reserve.
+    bool acquire(Owner owner,uint64_t available,bool compact=false){
+        if(owner==Reflection&&available<(compact?ProcessReserve:WaterEntry))return false;
         unsigned active=owners.load(std::memory_order_relaxed);
         if((active&owner)||(active&&available<2*ProcessReserve))return false;
         return owners.compare_exchange_strong(active,active|owner,std::memory_order_acq_rel);
@@ -51,12 +53,24 @@ public:
 struct ReflectionPressure {
     enum Mode : unsigned { Full,Resident,Paused };
     Mode mode=Full;
+    // The host samples every 200 ms. Require ten complete intervals of stable
+    // headroom before starting another full import. Pressure always wins.
+    // A compact import has an immutable seed and never builds the horizon.
+    // The full surface policy needs a 40 MiB recovery gap. Holding a
+    // resident scene does not require the same contiguous workspace.
+    static bool compactReady(Mode current,uint64_t available,uint64_t largest){
+        return current==Resident&&available>=ProcessReserve&&largest>=16*MiB;
+    }
+    static constexpr unsigned RecoverySamples=11;
+    unsigned healthy=0;
     Mode update(uint64_t available,uint64_t largest,bool surfacePause){
         if(available<160*MiB||(largest&&largest<10*MiB)||
            (mode==Paused&&(available<180*MiB||largest<12*MiB))||
-           (surfacePause&&(!largest||available<180*MiB||largest<12*MiB)))return mode=Paused;
-        if(surfacePause||available<(mode==Full?RegionBudget::WaterEntry:368*MiB))return mode=Resident;
-        return mode=Full;
+           (surfacePause&&(!largest||available<180*MiB||largest<12*MiB))){healthy=0;return mode=Paused;}
+        if(surfacePause||available<(mode==Full?RegionBudget::WaterEntry:368*MiB)||
+           (mode!=Full&&largest<24*MiB)){healthy=0;return mode=Resident;}
+        if(mode!=Full&&++healthy<RecoverySamples)return mode=Resident;
+        healthy=0;return mode=Full;
     }
 };
 // Recreating the same committed pressure payload after Reset may retain one
@@ -123,6 +137,19 @@ inline bool add(uint64_t a,uint64_t b,uint64_t& out){
 inline Budget budgetWith(uint64_t headroom,uint64_t largestAllocation){
     // Aggregate: process reserve plus headroom; contiguous: the stage's largest block plus a margin.
     Budget b;if(!add(largestAllocation,ContiguousMargin,b.largest)||!add(ProcessReserve,headroom,b.available))return {};
+    b.valid=true;return b;
+}
+// Small caster jobs never admit a full building or a model source cache.
+constexpr uint64_t SmallStaticBytes=2*MiB,SmallStaticWork=4*MiB;
+inline Budget smallStaticBudget(){return {ProcessReserve+8*MiB,8*MiB,true};}
+inline bool smallStaticJob(uint64_t file,uint64_t packed,uint64_t scratch,uint64_t used){
+    return used<SmallStaticBytes&&file<=SmallStaticBytes&&packed<=SmallStaticBytes-used&&scratch<=SmallStaticWork;
+}
+inline Budget staticUploadBudget(uint64_t bytes,uint64_t reserved,bool staged){
+    const bool small=staged&&bytes<=SmallStaticBytes&&reserved<=SmallStaticBytes-bytes;
+    Budget b;
+    if(!add(bytes,reserved,b.available)||!add(b.available,ProcessReserve+(small?8:64)*MiB,b.available)||
+       !add(bytes,small?8*MiB:ChunkMargin,b.largest))return {};
     b.valid=true;return b;
 }
 inline Budget buildBudget(uint64_t largestAllocation=0){return budgetWith(EntryHeadroom,largestAllocation);}

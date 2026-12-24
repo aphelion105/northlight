@@ -19,6 +19,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
+#include <functional>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -342,6 +344,25 @@ public:
 #endif
     Counters stats;
 
+    // Producer-only. Waits are timed already, capture context only on the
+    // slow path. Express timestamps are read after the mailbox handshake.
+    const std::function<void(const char*)>* syncLog=nullptr;
+    const std::uint64_t* syncFrame=nullptr;
+    void reportSync(const char* operation,const char* route,std::uint64_t start,std::uint64_t ns,
+                    std::uint64_t target,const ExpressTimes* detail=nullptr)const noexcept{
+        if(ns<8000000||!syncLog||!*syncLog)return;
+        try{
+            char line[448];
+            std::snprintf(line,sizeof line,"CSTREAM SYNC_WAIT producerFrame=%llu operation=%s route=%s startNs=%llu endNs=%llu waitMs=%.3f target=%llu recorded=%llu retired=%llu seenNs=%llu serviceNs=%llu behindId=%u",
+                (unsigned long long)(syncFrame?*syncFrame:0),operation,route,(unsigned long long)start,
+                (unsigned long long)(start+ns),double(ns)/1e6,(unsigned long long)target,
+                (unsigned long long)recordedSeq(),(unsigned long long)replayedSeq(),
+                (unsigned long long)(detail?detail->seenNs:0),(unsigned long long)(detail?detail->startNs:0),
+                unsigned(detail?detail->behindCmd:kExpressIdle));
+            (*syncLog)(line);
+        }catch(...){}
+    }
+
     // Producer-owned. Counts describe logical API calls inside physical FIFO entries.
     struct DrawStats {
         unsigned packets=0,ops=0,rows=0,indexed=0,quads=0,uploads=0;
@@ -520,7 +541,7 @@ public:
     }
     // Waits (pumped) until command number seq (a recordedSeq() value) has been retired. Publishes first. seq must be a command recorded with
     // kFlagWaitTarget (see there); builds with NORTHLIGHT_STREAM_CHECK_WAIT count a wait on an unflagged seq (unflaggedWaits(), the wait itself still completes).
-    void waitReplayed(std::uint64_t seq,WaitKind kind=WaitKind::Sync){
+    void waitReplayed(std::uint64_t seq,WaitKind kind=WaitKind::Sync,const char* operation="QueueDrain"){
 #ifdef NORTHLIGHT_STREAM_CHECK_WAIT
         if(seq&&!std::binary_search(flaggedSeqs_.begin(),flaggedSeqs_.end(),seq))++badWaits_;
 #endif
@@ -538,14 +559,16 @@ public:
         const auto ns=nowNs()-t0;
         if(kind==WaitKind::Present){add(stats.presentWaits);add(stats.presentNs,ns);}
         else if(kind==WaitKind::Backpressure){add(stats.backpressureWaits);add(stats.backpressureNs,ns);}
-        else{add(stats.syncNs,ns);}   // syncCalls itself is counted by the caller, which also knows the call
+        else{add(stats.syncNs,ns);reportSync(operation,"fifo",t0,ns,seq);}   // syncCalls itself is counted by the caller, which also knows the call
     }
     // 0.3.206 (task 31): runs fn(arg) on the replay thread at its next eligible command boundary (between two commands, never inside one) and returns once it ran. Unlike a Quiesce task it does not wait for the
     // queue to drain: dependencies must already be replayed, or ready must defer until they are. A deferred task must leave published commands to make progress, or become ready on a drained queue.
     // A caller action can rendezvous with the replay owner while it holds the command boundary.
     // Wake handshake: store the mailbox, fence, wake a sleeper (the consumer sets sleeping_, fences, re-checks the mailbox).
     void runExpress(void (*fn)(void*),void* arg,ExpressTimes* times=nullptr,ExpressKind kind=ExpressKind::Readback,
-                    bool (*ready)(void*)=nullptr,std::uint64_t afterSeq=0,void (*caller)(void*)=nullptr){
+                    bool (*ready)(void*)=nullptr,std::uint64_t afterSeq=0,void (*caller)(void*)=nullptr,const char* operation=nullptr){
+        ExpressTimes timing;
+        if(!times&&syncLog)times=&timing;
         ExpressTask t{fn,arg,ready,times,afterSeq};
         const auto t0=nowNs();
         if(times){*times={};times->postedNs=t0;}
@@ -556,6 +579,8 @@ public:
         while(express_.load(std::memory_order_acquire)!=nullptr)expressDone_.waitPumped(50);   // the timeout only bounds a missed wake
         const auto ns=nowNs()-t0;
         add(stats.syncNs,ns);add(stats.expressNs,ns);
+        reportSync(operation?operation:kind==ExpressKind::Readback?"ImageReadback":kind==ExpressKind::Query?"Query":"Lifecycle",
+                   "express",t0,ns,afterSeq,times);
         if(kind==ExpressKind::Query){add(stats.expressQueries);add(stats.queryExpressNs,ns);}
         else if(kind==ExpressKind::Readback){add(stats.expressReadbacks);add(stats.readbackExpressNs,ns);}
     }

@@ -358,6 +358,21 @@ static void farDirectionDrift(){
         assert(!retainFarDirection(cached,cached,cached,0));
     }
     assert(redraws>0&&redraws<steps);
+    unsigned compactRedraws=0;
+    for(float side:{-1.f,1.f}){
+        Vec3 cached{0,0,1};
+        const float texel=shadowFrame({},cached,288).texel;
+        for(int i=1;i<=2000;++i){
+            const auto raw=normalized(Vec3(side*i*.00001f,0,1));
+            const auto q=quantizeDirection(raw);
+            if(dot(q-cached,q-cached)>0&&!retainFarDirection(cached,raw,q,texel,true)){
+                ++compactRedraws;cached=q;
+            }
+            assert(dot(raw-cached,raw-cached)<=std::pow(texel*3/ShadowDepthSpan,2));
+        }
+    }
+    assert(compactRedraws<redraws);
+    std::printf("FAR_COMPACT_PASS full=%u compact=%u maxHalfDepthTexels=1.5\n",redraws,compactRedraws);
     assert(!retainFarDirection({0,0,1},{.0005f,0,1},{.0005f,0,1},.125f));
     assert(!retainFarDirection({.31225f,0,.95f},{.31225f,0,.95001f},{.31225f,0,.95001f},.5625f));
     std::printf("FAR_DIRECTION_PASS changes=%u redraws=%u maxHalfDepthTexels=1\n",steps,redraws);

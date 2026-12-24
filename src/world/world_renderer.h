@@ -279,7 +279,7 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     StaticM2Dedup::Memory staticM2Memory;unsigned long long staticM2Frame=0; /* rigid M2 doodads the static cache draws: see prepareStaticM2 */
     unsigned staticM2Skipped=0,staticM2Verified=0,staticM2Rejected=0;
     V staticFramePivot;
-    bool staticPivotReady=false,staticAllowLoads=true;
+    bool staticPivotReady=false,staticAllowLoads=true,staticSmallLoads=false;
     DWORD staticMemoryTick=0,staticLogTick=0,staticRetryTick=0;
     uint64_t staticFrame=0,staticAdmissionFrame=UINT64_MAX,staticReservedBytes=0;
     NorthlightGeometryMemory::Sample staticMemorySample;
@@ -1334,9 +1334,8 @@ private:
         // larger resource must re-query rather than treat that bound as the max.
         const bool first=staticAdmissionFrame!=staticFrame;
         if(first){staticAdmissionFrame=staticFrame;staticReservedBytes=0;}
-        NorthlightGeometryMemory::Budget budget;
-        budget.available=NorthlightGeometryMemory::ProcessReserve+64*NorthlightGeometryMemory::MiB+managedBytes+staticReservedBytes;
-        budget.largest=managedBytes+NorthlightGeometryMemory::ChunkMargin;budget.valid=true;
+        const auto budget=NorthlightGeometryMemory::staticUploadBudget(managedBytes,staticReservedBytes,sizeof(void*)==4);
+        if(!budget.valid)return false;
         if(first)staticMemorySample=probeGeometry(budget,&staticMemoryExact,AdmissionSite::StaticCaster);
         else if(!staticMemoryExact&&staticMemorySample.valid&&staticMemorySample.available>=budget.available&&staticMemorySample.largest<budget.largest){
             auto current=probeGeometry(budget,&staticMemoryExact,AdmissionSite::StaticCaster);
@@ -1376,6 +1375,8 @@ private:
             staticMemoryTick=now;
             const auto budget=NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB);
             staticAllowLoads=optionalGeometryFits(budget,"static-loads");
+            staticSmallLoads=sizeof(void*)==4&&!staticAllowLoads&&
+                optionalGeometryFits(NorthlightGeometryMemory::smallStaticBudget(),"static-small");
         }
         const bool lit[2]={NorthlightGI::dot(sourceColors[0],sourceColors[0])>1e-10f,
                            NorthlightGI::dot(sourceColors[1],sourceColors[1])>1e-10f};
@@ -1383,6 +1384,7 @@ private:
         try {auto request=StaticShadow::makeRequest(map,staticFramePivot,sourceDirections,lit,
                 celestialValid,celestialValid?celestial.dayFraction:0.,staticAllowLoads,NorthlightQuality::foreverCelestial(quality));
              if(NorthlightFrameParityClock::fixedStaticShadowStream())request.diagnosticTick=visualTime();
+             request.smallLoads=staticSmallLoads;
              request.groundOffset=staticFramePivot.z-farShadowCoverage.center.z;request.farRadius=farShadowCoverage.radius;staticStream->request(request);
              if(staticRecoveryPaused){staticStream->setPaused(false);staticRecoveryPaused=false;logf("STATIC SHADOW recovery paused=0 reason=geometry-ready");}}
         catch(...){if(staticDrawFailures++<4)logf("STATIC SHADOW request deferred: allocation failure; existing shadows retained");}
@@ -1441,12 +1443,13 @@ private:
             logf("STATIC SHADOW PUBLISH publications=%llu publishMs=%.3f peakMs=%.3f exactDiffs=%llu diffFallbacks=%llu ownerTests=%llu idleReleases=%llu exact=%u grouped=%u idle=%u",
                  (unsigned long long)g.publications,g.publishMs,g.publishPeakMs,(unsigned long long)g.publishDiffs,(unsigned long long)g.publishDiffFallbacks,(unsigned long long)g.ownerTests,(unsigned long long)g.planIdleReleases,
                  unsigned(StaticShadow::GpuCache::ExactPublishDiff),unsigned(StaticShadow::GpuCache::GroupedOwnerInvalidation),unsigned(StaticShadow::GpuCache::IdlePlanRelease));
-            logf("STATIC SHADOW map=\"%s\" generation=%llu placements=%u cpuModels=%u readyGPU=%u pendingCPU=%u pendingGPU=%u metadataReads=%llu modelReads=%llu reused=%llu cpuMiB=%.2f cpuPeakMiB=%.2f transientPeakMiB=%.2f gpuMiB=%.2f gpuPeakMiB=%.2f uploadBytes=%llu totalUploadBytes=%llu uploadMs=%.3f readMs=%.3f packMs=%.3f maxJobMs=%.3f latencyMs=%.3f instancing=%u draws=%llu instances=%llu cpuFailures=%llu gpuFailures=%llu dedupSkipped=%u complete=%u dedupAttempts=%u dedupMatches=%u localOwners=%zu metadataMiB=%.2f selectionMs=%.3f m2Skipped=%u m2Verified=%u m2Rejected=%u",
+            logf("STATIC SHADOW map=\"%s\" generation=%llu placements=%u cpuModels=%u readyGPU=%u pendingCPU=%u pendingGPU=%u metadataReads=%llu modelReads=%llu reused=%llu cpuMiB=%.2f cpuPeakMiB=%.2f transientPeakMiB=%.2f gpuMiB=%.2f gpuPeakMiB=%.2f uploadBytes=%llu totalUploadBytes=%llu uploadMs=%.3f readMs=%.3f packMs=%.3f maxJobMs=%.3f latencyMs=%.3f instancing=%u draws=%llu instances=%llu cpuFailures=%llu gpuFailures=%llu dedupSkipped=%u complete=%u dedupAttempts=%u dedupMatches=%u localOwners=%zu metadataMiB=%.2f selectionMs=%.3f m2Skipped=%u m2Verified=%u m2Rejected=%u buildings=%u pages=%u pageMiB=%.2f sharedMaskMiB=%.2f mergedDraws=%llu loadMode=%s smallModels=%llu smallDeferred=%llu",
                  staticScene->map.c_str(),(unsigned long long)staticScene->mapGeneration,c.placements,c.models,g.readyModels,c.pendingModels,g.pendingModels,
                  (unsigned long long)c.metadataReads,(unsigned long long)c.modelReads,(unsigned long long)c.modelReuses,
                  double(c.cpuBytes)/1048576,double(c.cpuPeak)/1048576,double(c.transientPeak)/1048576,double(g.residentBytes)/1048576,double(g.peakBytes)/1048576,
                  (unsigned long long)g.frameBytes,(unsigned long long)g.uploadedBytes,g.uploadMs,c.readMs,c.packMs,c.maxJobMs,c.latencyMs,unsigned(g.instancing),
-                 (unsigned long long)g.drawCalls,(unsigned long long)g.instances,(unsigned long long)c.failures,(unsigned long long)g.failures,staticDedupSkipped,unsigned(c.complete),staticDedupAttempts,staticDedupMatches,(uploadedStaticOwners?uploadedStaticOwners->placements:size_t(0)),double(c.metadataBytes)/1048576,c.selectionMs,staticM2Skipped,staticM2Verified,staticM2Rejected);
+                 (unsigned long long)g.drawCalls,(unsigned long long)g.instances,(unsigned long long)c.failures,(unsigned long long)g.failures,staticDedupSkipped,unsigned(c.complete),staticDedupAttempts,staticDedupMatches,(uploadedStaticOwners?uploadedStaticOwners->placements:size_t(0)),double(c.metadataBytes)/1048576,c.selectionMs,staticM2Skipped,staticM2Verified,staticM2Rejected,c.pagedBuildings,c.selectedPages,double(c.pageBytes)/1048576,double(c.sharedMaskBytes)/1048576,(unsigned long long)g.mergedDraws,
+                 staticAllowLoads?"full":staticSmallLoads?"small":"hold",(unsigned long long)c.smallModels,(unsigned long long)c.smallDeferred);
             staticDedupSkipped=staticDedupAttempts=staticDedupMatches=staticM2Skipped=staticM2Verified=staticM2Rejected=0;
         }
     }

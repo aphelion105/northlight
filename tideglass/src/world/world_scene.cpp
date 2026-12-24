@@ -23,7 +23,7 @@ constexpr const char* Required[]={
 std::size_t NameBytes(const std::string& s) { return s.capacity()+1; }
 uint32_t SourcePolicy(const SceneOptions& o)
 {return unsigned(o.buildings)|(unsigned(o.texturePrefix)<<1)|(unsigned(o.lake)<<2)|
-        (unsigned(o.snapshotReads)<<3)|(unsigned(o.streaming)<<4)|(o.textureMipBias<<5)|(unsigned(o.distance)<<6);}
+        (unsigned(o.snapshotReads)<<3)|(unsigned(o.streaming)<<4)|(o.textureMipBias<<5)|(unsigned(o.distance)<<6)|(unsigned(o.compactRegion)<<9);}
 uint32_t U32(Bytes b,std::size_t at) { uint32_t v=0; b.U32(at,v); return v; }
 uint16_t U16(Bytes b,std::size_t at) { uint16_t v=0; b.U16(at,v); return v; }
 bool Float(Bytes b,std::size_t at,float& v) { return b.F32(at,v) && std::isfinite(v); }
@@ -52,6 +52,40 @@ public:
     // Completed tiles retain their storage through material remapping. The current
     // tile can still shrink during LOD selection and must be counted live.
     std::size_t finishedTiles=0, finishedTerrainBytes=0;
+#if defined(_WIN32) && !defined(_WIN64)
+    // Only credit immutable payloads shared by reference. Keep the existing
+    // scene and workspace checks including the full logical payload.
+    std::size_t sharedBytes=0;
+    bool SeedTexture(SceneTexture& texture){
+        if(!options.seed)return false;
+        const auto& seed=*options.seed;
+        const auto id=Find(seed.textures,texture.name);
+        if(id==MissingSceneAsset)return false;
+        const auto& previous=seed.textures[id];
+        if(previous.maxDimension!=texture.maxDimension||previous.pixels->mips.empty()||
+           previous.contentKey==SceneTextureKey{}||Find(seed.textureIssues,texture.name)!=MissingSceneAsset)return false;
+        const auto source=Find(seed.sources,texture.name);
+        if(source==MissingSceneAsset||scene.sources.size()>=MaxSources)return false;
+        if(Find(scene.sources,texture.name)==MissingSceneAsset)scene.sources.push_back(seed.sources[source]);
+        texture.pixels=previous.pixels;texture.contentKey=previous.contentKey;
+        sharedBytes+=texture.pixels->Bytes();
+        return true;
+    }
+    bool SeedBuilding(SceneModel& group,const std::string& root,unsigned ordinal){
+        group.buildingGroup=ordinal;
+        if(!options.seed)return false;
+        const auto& seed=*options.seed;
+        const auto id=Find(seed.wmoSources,root);
+        if(id==MissingSceneAsset)return false;
+        for(auto index:seed.wmoSources[id].models){
+            const auto& prior=seed.models[index];
+            if(prior.buildingGroup!=ordinal||prior.geometry->motion.duration)continue;
+            group.geometry=prior.geometry;group.seedModel=index;
+            return true;
+        }
+        return false;
+    }
+#endif
     void FinishTiles()
     {
         while (finishedTiles<scene.region->terrain.size())
@@ -72,6 +106,9 @@ public:
         const auto bytes=RetainedBytes();
         if (bytes>sceneLimit || bytes>workspaceLimit || decoded>sceneLimit-bytes ||
             scratch>workspaceLimit-bytes || decoded>workspaceLimit-bytes-scratch) return Fail(SceneError::Budget);
+#if defined(_WIN32) && !defined(_WIN64)
+        if(options.compactRegion&&bytes+scratch+decoded>sharedBytes+(64u<<20))return Fail(SceneError::Budget);
+#endif
         result.peakWorkspaceBytes=std::max(result.peakWorkspaceBytes,bytes+scratch+decoded); return true;
     }
     std::size_t DecodeLimit(std::size_t scratch)
@@ -675,6 +712,10 @@ public:
                 SceneModel group;
                 const auto cap=DecodeLimit(entry.bytes.capacity());
                 std::vector<uint16_t> references;
+#if defined(_WIN32) && !defined(_WIN64)
+                if(SeedBuilding(group,source.name,i))error=WmoError::None;
+                else
+#endif
                 error=DecodeWmoGroup({entry.bytes.data(),entry.bytes.size()},root,cap>rootBytes?cap-rootBytes:0,group.geometry.Edit().mesh);
                 if(error==WmoError::Budget)return Fail(SceneError::Budget,name);
                 const bool exterior=!shoreCells.empty() && !WmoGroupOnlyIndoors({entry.bytes.data(),entry.bytes.size()});
@@ -693,6 +734,9 @@ public:
                         if(!Source(entry))return false;
                         continue;
                     }
+#if defined(_WIN32) && !defined(_WIN64)
+                    if(group.seedModel!=MissingSceneAsset)sharedBytes+=group.geometry->mesh.Bytes();
+#endif
                     pendingBytes=rootBytes+group.geometry->mesh.Bytes()+group.geometry->mesh.textures.size()*sizeof(uint32_t)+references.capacity()*sizeof(uint16_t);
                     if(!Fits(entry.bytes.capacity()))return false;
                     group.textures.resize(group.geometry->mesh.textures.size(),MissingSceneAsset);
@@ -824,6 +868,9 @@ public:
             auto& texture=scene.textures[index];ArchiveEntry entry;world::Texture decoded;TextureError error;
             if(previousDimensions && index<previousDimensions->size() &&
                texture.maxDimension==(*previousDimensions)[index])continue;
+#if defined(_WIN32) && !defined(_WIN64)
+            if(SeedTexture(texture)){if(!Fits())return false;continue;}
+#endif
             const auto hits=result.textureCacheHits;
             if(!LoadTexture(texture,cache,entry,decoded,error)){
                 if(!result.DeferMissingTexture(options.streaming,previousDimensions && index<previousDimensions->size()))
@@ -1052,6 +1099,13 @@ SceneResult LoadRiverScene(ArchiveReader& archives,const std::atomic<bool>& canc
     if(b.result.archiveError!=ArchiveError::None){b.Fail(SceneError::Archive);return b.result;}
     b.scene.sourceIdentity=TextureCacheIdentity(archives,TextureRecipe());
     b.scene.sourceRegion=options.region;b.scene.sourcePolicy=SourcePolicy(options);
+#if defined(_WIN32) && !defined(_WIN64)
+    if(!options.streaming||b.scene.sourceIdentity.empty()||!options.seed||
+       options.seed->sourceIdentity!=b.scene.sourceIdentity||options.seed->sourceRegion.map!=options.region.map||
+       SceneTextureMipBias(*options.seed)!=options.textureMipBias||!options.texturePack.empty())
+        b.options.seed=nullptr;
+    if(options.compactRegion&&!b.options.seed){b.Fail(SceneError::Budget);return b.result;}
+#endif
     b.scene.waterCompleteReach=options.streaming?options.WaterReachLimit():0;
     if(options.buildings || std::any_of(options.liveDisplays.begin(),options.liveDisplays.end(),[](auto id){return id!=0;}))b.scene.wmoSources.reserve(MaxSceneBuildings);
     b.scene.region.Edit().terrain.reserve(options.streaming?options.TileLimit():2);b.scene.models.reserve(MaxModels);b.scene.modelSources.reserve(MaxModelSources);

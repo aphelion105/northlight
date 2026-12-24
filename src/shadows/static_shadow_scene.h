@@ -1,10 +1,12 @@
 #pragma once
+#define NORTHLIGHT_BUILDING_PAGES 1
 #include "world_gi.h"
 #include "static_shadow_alpha.h"
 #include "transient_storage.h"
 #include "point_shadow_ownership.h"
 #include "shadow_cascades.h"
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <string>
@@ -32,6 +34,27 @@ struct Model {
     std::vector<uint64_t> materialKeys;
     size_t bytes=0;
     bool index16=false;
+    // A paged source is held only by the file worker. Consumers get individual
+    // immutable pages, with the original placement transform and lamp identity.
+    struct Page { Vec3 low,high; std::shared_ptr<const Model> mesh; };
+    std::vector<Page> pages;
+    std::vector<Vec3> positions;
+    size_t vertexCount()const{return positions.empty()?vertices.size():positions.size();}
+    Vertex vertexAt(size_t i)const{
+        if(positions.empty())return vertices[i];
+        const auto& p=positions[i];return {p.x,p.y,p.z,0,0};
+    }
+    void copyVertices(void* target,size_t offset,size_t count)const{
+        if(positions.empty()){std::memcpy(target,reinterpret_cast<const char*>(vertices.data())+offset,count);return;}
+        // Stream budgets can split a vertex at any byte.
+        auto* out=static_cast<char*>(target);
+        while(count){
+            const auto v=vertexAt(offset/sizeof(Vertex));
+            const size_t start=offset%sizeof(Vertex),n=std::min(count,sizeof(Vertex)-start);
+            std::memcpy(out,reinterpret_cast<const char*>(&v)+start,n);
+            offset+=n;out+=n;count-=n;
+        }
+    }
     size_t indexCount()const{return uploadPrepared&&index16?uploadIndices16.size():indices.size();}
     uint32_t indexAt(size_t i)const{return uploadPrepared&&index16?uploadIndices16[i]:indices[i];}
     uint8_t alphaAt(size_t material,size_t pixel)const{
@@ -58,12 +81,14 @@ struct Request {
     float groundOffset=0,farRadius=NorthlightShadowCascades::FarRadius;
     Vec3 directions[MaxDirections]={{0,0,1},{0,0,1}}; // toward the source
     bool active[MaxDirections]={true}; // may include an upcoming source for prewarm
+    bool smallLoads=false;
     bool allowLoads=true; // admission pressure never removes already-ready casters
     uint32_t diagnosticTick=0; // fixed visual clock for audited retries
     bool recordCoverage=false;
 };
 struct Stats {
-    uint64_t sharedModelSources=0,compactDecodes=0;
+    uint32_t pagedBuildings=0,selectedPages=0;uint64_t pageBytes=0,sharedMaskBytes=0;
+    uint64_t sharedModelSources=0,compactDecodes=0,smallModels=0,smallDeferred=0;
     uint64_t metadataReads=0,modelReads=0,modelReuses=0,publications=0,cancellations=0,failures=0,deferred=0;
     uint64_t bytesRead=0,cpuBytes=0,cpuPeak=0,transientPeak=0,largestModel=0,metadataBytes=0,metadataPeak=0;
     uint32_t cells=0,tiles=0,placements=0,models=0,pendingModels=0,pendingTiles=0;
@@ -92,6 +117,7 @@ struct Limits {
     size_t metadataBytes=32u*1024u*1024u;
     unsigned cellSize=128;
     unsigned retainSeconds=30;
+    bool pageBuildings=sizeof(void*)==4;
 };
 // Same conservative light-space box as the admitted far shadow cache,
 // plus 96u publication/cache drift margin. No camera vector is an input.

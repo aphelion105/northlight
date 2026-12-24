@@ -54,10 +54,57 @@ static NorthlightGI::WorldScene fixture(bool wide){
 }
 int main(int argc,char** argv){
     assert(argc>=2);const std::filesystem::path root=argv[1];std::filesystem::create_directories(root);
+#ifdef NORTHLIGHT_BUILDING_PAGES
+    {
+        auto model=[](unsigned char value){
+            Model m;m.bytes=4096+128;m.materialKeys={11};
+#if defined(_WIN32) && !defined(_WIN64)
+            NorthlightGI::WorldMaterial pixels;pixels.rgba.assign(4096*4,value);
+            m.uploadAlpha.push_back(std::make_shared<AlphaMask>(4096,pixels.texels()));
+#else
+            m.uploadAlpha.push_back(std::make_shared<AlphaMask>(4096,value));
+#endif
+            return m;
+        };
+        auto a=model(12),b=model(12),collision=model(13);ResidentMasks pool;
+        assert(pool.attach(a)==4224&&pool.attach(b)==128&&pool.saved==4096);
+        assert(a.uploadAlpha[0]==b.uploadAlpha[0]);
+        assert(pool.attach(collision)==4224&&collision.uploadAlpha[0]!=b.uploadAlpha[0]);
+        assert(pool.detach(a,1)==128&&!pool.saved);
+        assert(pool.detach(b,1)==4224&&pool.detach(collision,1)==4224&&pool.masks.empty());
+    }
+#endif
     uint64_t fixtureDigest=HashSeed;std::string error;
     for(bool wide:{false,true}){
         auto source=fixture(wide);Model packed;auto copy=source;assert(packModel(std::move(copy),"fixture",packed,error));checkGroups(source,packed);
         const auto path=root/(wide?"wide.fgs":"compact.fgs");save(path,source);Model decoded;assert(loadCompact(path.string(),"fixture",64u<<20,decoded,error));checkGroups(source,decoded);
+#ifdef NORTHLIGHT_BUILDING_PAGES
+        Model building;
+        assert(loadCompact(path.string(),"pages",64u<<20,building,error,8u<<20));
+        assert(building.pages.size()>1&&building.vertices.empty()&&building.indices.empty());
+        size_t triangles=0,opaque=0,cutout=0;
+        for(const auto& part:building.pages){
+            const auto& page=*part.mesh;
+            assert(page.index16&&page.drawModel&&page.vertexCount()<=65535);
+            std::vector<Vertex> upload(page.vertexCount());
+            for(size_t offset=0;offset<upload.size()*sizeof(Vertex);){
+                const auto n=std::min<size_t>(31,upload.size()*sizeof(Vertex)-offset);
+                page.copyVertices(reinterpret_cast<char*>(upload.data())+offset,offset,n);offset+=n;
+            }
+            for(const auto& batch:page.batches){
+                const auto& mat=page.materials.at(batch.material);
+                if(mat.width){++cutout;assert(page.positions.empty()&&page.alphaAt(batch.material,0)==(mat.alphaCutoff<.5f?70:140));}
+                else{++opaque;assert(page.vertices.empty());}
+                triangles+=batch.indexCount/3;
+                for(unsigned j=0;j<batch.indexCount;++j){
+                    const auto& v=upload.at(page.indexAt(batch.firstIndex+j));
+                    assert(v.x>=part.low.x&&v.x<=part.high.x&&v.y>=part.low.y&&v.y<=part.high.y&&v.z>=part.low.z&&v.z<=part.high.z);
+                    if(mat.width)assert(v.u==float(j%3==1)&&v.v==float(j%3==2));
+                }
+            }
+        }
+        assert(opaque&&cutout&&triangles==source.triangles.size());
+#endif
         assert(decoded.contentRevision==packed.contentRevision&&decoded.materialKeys==packed.materialKeys&&decoded.index16==packed.index16);for(size_t i=0;i<decoded.indexCount();++i)assert(decoded.indexAt(i)==packed.indexAt(i));
         const auto a=digest(packed),b=digest(decoded);fixtureDigest=hashBytes(fixtureDigest,&a,sizeof a);fixtureDigest=hashBytes(fixtureDigest,&b,sizeof b);
         auto mutated=source;mutated.materials[1].addressU=3;mutated.materials[1].addressV=2;mutated.materials[2].alphaCutoff=.21f;Model changed;assert(packModel(std::move(mutated),"fixture",changed,error));checkGroups(source,changed);assert(changed.materials[1].addressU==3&&changed.materials[1].addressV==2&&changed.materials[2].alphaCutoff==.21f&&changed.contentRevision!=packed.contentRevision);

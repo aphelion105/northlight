@@ -347,7 +347,7 @@ inline HRESULT unlockImage(ProxyBase& self,SubRes& sub,UINT route,UINT level,UIN
     if(sub.mode==SubRes::Staged){
         auto* a=static_cast<UnlockImageArgs*>(q.reserveWithBlock(cmd,sizeof(UnlockImageArgs),sub.stage));
         *a=makeUnlockArgs(self,sub,route,level,face);
-        q.commit();sub.stage=nullptr;sub.mode=SubRes::Free;sub.written=true;sub.contentSeq=q.recordedSeq();q.publish();return D3D_OK;
+        q.commit();sub.stage=nullptr;sub.mode=SubRes::Free;sub.written=true;sub.contentSeq=q.recordedSeq();q.publish();if(route==RouteTexture)self.core->textureUnlocked();return D3D_OK;
     }
     if(sub.mode==SubRes::Shadowed){
         if(!sub.shadowOn||(sub.flags&D3::kLockReadOnly)){sub.mode=SubRes::Free;return D3D_OK;}
@@ -370,7 +370,7 @@ inline HRESULT unlockImage(ProxyBase& self,SubRes& sub,UINT route,UINT level,UIN
         sub.mode=SubRes::Free;
         if(!sub.shadowOn)std::vector<unsigned char>().swap(sub.shadow);
         if(!submitted)return D3DERR_INVALIDCALL;
-        sub.written=true;if(sub.shadowOn)sub.contentSeq=q.recordedSeq();q.publish();return D3D_OK;   // Ready uploads can run while the caller decodes the next image.
+        sub.written=true;if(sub.shadowOn)sub.contentSeq=q.recordedSeq();q.publish();if(route==RouteTexture)self.core->textureUnlocked();return D3D_OK;   // Ready uploads can run while the caller decodes the next image.
     }
     HRESULT hr=D3DERR_INVALIDCALL;
     if(!runTask(*self.core,[&](StreamCore&){if(!(sub.flags&D3::kLockReadOnly)){invalidateParticleTexture(&self);if(NorthlightAtlasProof::enabled.load(std::memory_order_relaxed))NorthlightAtlasProof::cache().invalidate((self.parent?self.parent:&self)->raw);}if(self.inner)hr=callUnlock(route,self.inner,level,face);},Cmd::SyncUnlock))return D3DERR_INVALIDCALL;

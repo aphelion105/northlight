@@ -321,6 +321,9 @@ static void countPerf(){if(perfCounting.load(std::memory_order_relaxed))perfCall
 // after the real Present (render_thread_probe.h FrameCostWindow). Off: no clock read.
 struct PresentTicks {
     bool on=NorthlightRenderThreadProbe::profiling();LARGE_INTEGER entry={},finished={},done={};
+    LARGE_INTEGER beforeWait={},afterWait={},afterHdr={},afterDriver={};
+    bool swap=false,hdrRoute=false;
+    void stamp(LARGE_INTEGER& value){if(on)QueryPerformanceCounter(&value);}
     PresentTicks(){if(on)QueryPerformanceCounter(&entry);}
     void finish(){if(on)QueryPerformanceCounter(&finished);}
     void present(){if(on)QueryPerformanceCounter(&done);}
@@ -356,7 +359,10 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Present(const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty,DWORD flags) override{
         MirrorGuard lock(resources->gate(),MirrorSite::SwapChain);resources->gate().noteFirst(resources->gate().swapPresentTid);PresentTicks ticks;finishDeviceFrame(owner,primary);ticks.finish();
-        HRESULT hr;if(!primary||!hdrPresentDeviceFrame(owner,src,dst,window,dirty,flags,&hr))hr=real->Present(src,dst,window,dirty,flags);windowPresentedDeviceFrame(owner,window,hr,primary);ticks.present();presentedDeviceFrame(owner,ticks);return hr;
+        ticks.swap=true;ticks.beforeWait=ticks.afterWait=ticks.finished;
+        HRESULT hr;ticks.hdrRoute=primary&&hdrPresentDeviceFrame(owner,src,dst,window,dirty,flags,&hr);ticks.stamp(ticks.afterHdr);
+        if(!ticks.hdrRoute)hr=real->Present(src,dst,window,dirty,flags);
+        ticks.stamp(ticks.afterDriver);windowPresentedDeviceFrame(owner,window,hr,primary);ticks.present();presentedDeviceFrame(owner,ticks);return hr;
     }
 };
 
@@ -490,11 +496,14 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     uint64_t lastWaterGap=0;
     DWORD waterBudgetAt=0;
     bool coordinatedWater=false;
+    inline static std::atomic<bool> compactWaterAllowed{false};
     static unsigned __cdecl admitWaterRegion(unsigned enter) noexcept {
         using namespace NorthlightGeometryMemory;
         if(!enter){regionBudget.release(RegionBudget::Reflection);return 1;}
         MEMORYSTATUSEX m{};m.dwLength=sizeof m;
-        return GlobalMemoryStatusEx(&m)&&regionBudget.acquire(RegionBudget::Reflection,corrected(m.ullAvailVirtual));
+        const bool compact=enter==2;
+        if(compact&&!compactWaterAllowed.load(std::memory_order_acquire))return 0;
+        return GlobalMemoryStatusEx(&m)&&regionBudget.acquire(RegionBudget::Reflection,corrected(m.ullAvailVirtual),compact);
     }
 #endif
     bool waterSurfacePaused()const{
@@ -592,7 +601,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     // for it (set at registration, where the water map changes), so non-water
     // draws need no second hash lookup.
     // Task 34: bits 3..5 hold the M2 shader family (m2_shader_families.h, NorthlightSpellLayer::Family) of the vertex shader, set at registration.
-    static constexpr int kTagMask=3,kWaterTag=4,kFamilyShift=3,kNativeShadowTag=64,kUnlitTag=128,kUiTextTag=256,kPrelitTag=512,kDetailDoodadTag=1024;
+    static constexpr int kTagMask=3,kWaterTag=4,kFamilyShift=3,kNativeShadowTag=64,kUnlitTag=128,kUiTextTag=256,kPrelitTag=512,kDetailDoodadTag=1024,kDiffuseModelTag=2048;
     NorthlightShaderLookup::Table<IDirect3DVertexShader9*, int> vsTags;
     bool drawWaterVS=false,drawUiHashVS=false; // current draw's registered VS verdict
     std::unordered_map<IDirect3DPixelShader9*, int> psTags;
@@ -1069,6 +1078,33 @@ private:
             (!(settings.treeCanopy||settings.treeCrown)||!mirrorState.textureKnown[0]||
              !NorthlightTreeCanopy::contains(mirrorState.textures[0]));
     }
+    unsigned coverageRejectLogs=0;
+    void logCoverageRejection(bool replay){
+        if(!diagnostics()||(coverageRejectLogs>=8&&!sampled()))return;
+        ++coverageRejectLogs;
+        const auto& plane=effectCoverage.rejectedPlane();
+        auto stage=[&](DWORD i,D3DTEXTURESTAGESTATETYPE key){
+            DWORD value=0;return SUCCEEDED(ext->GetTextureStageState(i,key,&value))?unsigned(value):~0u;
+        };
+        auto hash=[](auto* shader)->unsigned long long{
+            if(!shader)return 0;
+            DWORD code[1024];UINT bytes=sizeof(code);
+            const auto ok=SUCCEEDED(shader->GetFunction(code,&bytes))&&bytes<=sizeof(code);
+            const auto h=ok?NorthlightShaderTags::fnv1a(code,bytes):0;
+            shader->Release();return h;
+        };
+        IDirect3DVertexShader9* vs=nullptr;IDirect3DPixelShader9* ps=nullptr;
+        ext->GetVertexShader(&vs);ext->GetPixelShader(&ps);
+        DWORD fvf=0;ext->GetFVF(&fvf);
+        logf("EFFECT_COVERAGE_REJECT frame=%u draw=%u primitives=%u replay=%u plane=%s slot=%u write=%u reason=%s vs=%016llx ps=%016llx fvf=%u zWrite=%u alphaTest=%u alphaFunc=%u alphaRef=%u blend=%u src=%u dst=%u op=%u fog=%u specular=%u colorStage=%u,%u,%u alphaStage=%u,%u,%u stage1=%u uv=%u transform=%u result=%u",
+             frame,drawCalls,spellArgs.primCount,unsigned(replay),effectCoverage.rejectedAlpha()?"alpha":"emission",plane.rejectedSlot,unsigned(plane.rejectedWrite),plane.rejectedReason,
+             hash(vs),hash(ps),unsigned(fvf),unsigned(drawRenderState(D3DRS_ZWRITEENABLE)),unsigned(drawRenderState(D3DRS_ALPHATESTENABLE)),
+             unsigned(drawRenderState(D3DRS_ALPHAFUNC)),unsigned(drawRenderState(D3DRS_ALPHAREF)),unsigned(drawRenderState(D3DRS_ALPHABLENDENABLE)),
+             unsigned(drawRenderState(D3DRS_SRCBLEND)),unsigned(drawRenderState(D3DRS_DESTBLEND)),unsigned(drawRenderState(D3DRS_BLENDOP)),
+             unsigned(drawRenderState(D3DRS_FOGENABLE)),unsigned(drawRenderState(D3DRS_SPECULARENABLE)),
+             stage(0,D3DTSS_COLOROP),stage(0,D3DTSS_COLORARG1),stage(0,D3DTSS_COLORARG2),stage(0,D3DTSS_ALPHAOP),stage(0,D3DTSS_ALPHAARG1),
+             stage(0,D3DTSS_ALPHAARG2),stage(1,D3DTSS_COLOROP),stage(0,D3DTSS_TEXCOORDINDEX),stage(0,D3DTSS_TEXTURETRANSFORMFLAGS),stage(0,D3DTSS_RESULTARG));
+    }
     template<class Draw> HRESULT effectCoverageDraw(Draw submit,bool replay=false,bool sky=false,bool* skyCaptured=nullptr,
                                                      const NorthlightDrawSnapshot::Draw* ordered=nullptr){
         bool foregroundCaptured=false;
@@ -1149,7 +1185,8 @@ private:
             family==unsigned(NorthlightSpellLayer::Family::ParticleUnlit)||
             (additive&&(family==unsigned(NorthlightSpellLayer::Family::Model)||family==unsigned(NorthlightSpellLayer::Family::Projected)));
         const bool nameAlpha=!replay&&coverageNameDraw&&blend&&op==D3DBLENDOP_ADD&&src==D3DBLEND_SRCALPHA&&dst==D3DBLEND_INVSRCALPHA&&(writes&7)==7;
-        const Write write=nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker&&!faded,blend,src,dst,op,writes,nativeOverlay||marker);
+        const Write classified=nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker&&!faded,blend,src,dst,op,writes,nativeOverlay||marker);
+        const Write write=waterLayer(classified,waterOverlay,!zWrite&&!nameAlpha&&!marker&&(entry&kDiffuseModelTag));
         if(write==Write::None)return fallback();
         const auto worldState=NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth);
         if(!worldState.inWorld||!nameMaskFullViewport(worldState.viewport)||!worldDepthBound())return fallback();
@@ -1177,7 +1214,9 @@ private:
         }
         return effectCoverage.draw(ext,write,native,replay);
         };
+        const auto rejected=effectCoverage.rejectedErases();
         const HRESULT hr=capture();
+        if(!rejected&&effectCoverage.rejectedErases())logCoverageRejection(replay);
         if(SUCCEEDED(hr)&&!foregroundCaptured)hdrReplayWorldAlpha(submit,replay);
         return hr;
     }
@@ -1441,7 +1480,7 @@ private:
         }
 #endif
 #ifdef NORTHLIGHT_WATER
-        tideglassWaterDrawn=tideglassOverlayDrawn=false;drop(tideglassBaselineTarget);
+        waterLayerCoverage=nullptr;tideglassWaterDrawn=tideglassOverlayDrawn=false;drop(tideglassBaselineTarget);
         if(cooperativeWaterEnabled&&!waterResetOnReplay){
             ExtensionDevice::RawScope raw(*ext);
             cooperativeWater.End();
@@ -4254,7 +4293,8 @@ public:
         WaterHostInputReader read=nullptr;
 #ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
         std::optional<NorthlightClientSnapshot::Scope> scope;
-        if(selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias()){
+        if((selectedBackend==NorthlightBackend::Kind::Native||
+            (queued&&NorthlightBackend::isPackagedDxvk(selectedBackend)))&&!useWineVirtualMemoryBias()){
             static thread_local NorthlightClientSnapshot::PageHints waterPages;
             scope.emplace(&waterPages);read=&NorthlightClientSnapshot::Scope::read;
         }
@@ -4763,7 +4803,7 @@ public:
         modelNormals->setSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
         world->setNativeSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
         world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState}); /* 0.3.180 (C1): read in place under the draw's gate */
-        char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix,const auto& begin){return world->drawCelestialTerrain(body,matrix,begin);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
+        char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix,const auto& begin){return world->drawCelestialTerrain(body,matrix,begin);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Alt+Shift+F12 GPU capture; Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
         if(native)world->setNativeShadowBufferReuse();
         if(sizeof(void*)==4&&native&&!useWineVirtualMemoryBias()){
             world->setNativeCompositeDistance();
@@ -5418,15 +5458,17 @@ public:
         const bool k4=focus&&modifiers&&!alt&&(GetAsyncKeyState(VK_F4)&0x8000);
         if(k4&&!key4)armUiDrawDiagnostic();
         key4=k4;
-        bool k12=focus&&modifiers&&(GetAsyncKeyState(VK_F12)&0x8000);
+        const bool messageCapture=overlay&&overlay->takeCaptureHotkey(focus);
+        const bool held12=focus&&(GetAsyncKeyState(VK_F12)&0x8000);
+        bool k12=messageCapture||(held12&&(modifiers||key12));
         if(k12&&!key12){
-            if(alt){
+            if(messageCapture||alt){
                 const char* reason=worldDebug?"debug-view":!world?"renderer-unavailable":nullptr;
                 const bool limited=!reason&&world->captureLimitedDiagnostic(frame,width,height,diagnosticWorld);
                 if(limited)gpuDiagnosticFrame=true;
                 const bool accepted=!reason&&!limited&&world->requestNormalGpuDiagnosticCapture();
                 if(accepted)NorthlightDiagnosticCapture::request(NorthlightDiagnosticCapture::Weather);
-                logf("WORLD normal GPU capture request rendererFrame=%u accepted=%u reason=%s",frame,unsigned(accepted),reason?reason:limited?"address-space":accepted?"queued":"budget-or-pending");
+                logf("WORLD normal GPU capture request rendererFrame=%u accepted=%u reason=%s input=%s size=%ux%u",frame,unsigned(accepted),reason?reason:limited?"address-space":accepted?"queued":"budget-or-pending",messageCapture?"window":"poll",width,height);
             }else{
                 worldDebug=NorthlightEffectSwitches::nextWorldView(worldDebug);
                 logf("World debug %d (%s) tick=%lu",worldDebug,NorthlightEffectSwitches::worldViewName(worldDebug),(unsigned long)GetTickCount());
@@ -5517,7 +5559,7 @@ public:
                  (unsigned long long)copies.hits,(unsigned long long)copies.served,copies.resident,
                  (unsigned long long)copies.leased,(unsigned long long)copies.leasedBytes,(unsigned long long)copies.directBytes);
         }
-        if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses);
+        if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u litWater=%u fixedClears=%u rejectedErases=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses,effectCoverage.waterDraws,effectCoverage.fixedClears(),effectCoverage.rejectedErases());
 #ifdef NORTHLIGHT_M2_RECEIVER
         if(replayWork!=ReplayWork::Off&&gpuScene&&autoBump){
             const bool next=replayWork==ReplayWork::On||((frame+1)&16u);
@@ -5670,6 +5712,12 @@ public:
                     const auto available=NorthlightGeometryMemory::corrected(m.ullAvailVirtual);
                     const auto before=reflectionPressure.mode;
                     const auto mode=reflectionPressure.update(available,lastWaterGap,memoryGuard.surfacesSuspended());
+                    const bool allowCompact=Pressure::compactReady(mode,available,lastWaterGap);
+                    const bool changedCompact=compactWaterAllowed.exchange(allowCompact,std::memory_order_acq_rel)!=allowCompact;
+                    if(changedCompact&&diagnostics())
+                        logf("MEMORY compact reflection frame=%u allowed=%u availableMiB=%llu largestMiB=%llu surfacesSuspended=%u",
+                            sampleFrame,unsigned(allowCompact),(unsigned long long)(available>>20),
+                            (unsigned long long)(lastWaterGap>>20),unsigned(memoryGuard.surfacesSuspended()));
                     if(before!=mode||!cooperativeWater.RegionBudgetReady())
                         cooperativeWater.RegionBudget(&admitWaterRegion,mode);
                     if(before!=mode&&diagnostics())
@@ -5894,8 +5942,12 @@ public:
             NorthlightNativeViewDistance::producerPresent();
         }
         if(frameMarkers)frameMarker(1,markerFrame);
+        ticks.stamp(ticks.beforeWait);
         if(limitGpuLatency)waitPreviousFrameGpu();
-        HRESULT hr;if(!presentHdr(src,dst,wnd,dirty,0,&hr))hr=ext->Present(src,dst,wnd,dirty);
+        ticks.stamp(ticks.afterWait);
+        HRESULT hr;ticks.hdrRoute=presentHdr(src,dst,wnd,dirty,0,&hr);ticks.stamp(ticks.afterHdr);
+        if(!ticks.hdrRoute)hr=ext->Present(src,dst,wnd,dirty);
+        ticks.stamp(ticks.afterDriver);
         windowPresented(wnd,hr,true);
         if(limitGpuLatency)markFrameGpu();ticks.present();presented(ticks);
 #ifdef NORTHLIGHT_NATIVE_GX
@@ -5903,13 +5955,43 @@ public:
 #endif
         return hr;
     }
-    // After the real Present, under the gate. Arithmetic only; windows are logged by finishFrame.
+    // Counters span the full interval between two presents. Producer work may
+    // overlap GPU execution. Do not add these deltas to the phase durations.
+    struct SubmissionCounters {
+        uint64_t batches=0,bytes=0,idle=0,gpu=0,pressure=0,producer=0;
+        bool valid=false;
+    } lastSubmission;
+    void reportPresent(const PresentTicks& t){
+        if(!t.on||!diagnostics()||cpuFrequency.QuadPart<=0){lastSubmission={};return;}
+        SubmissionCounters now;
+        if(streamStats){
+            using NorthlightStream::get;
+            now={get(streamStats->publishes),get(streamStats->bytes),get(streamStats->replayIdleNs),
+                get(streamStats->eventGpuWaitNs),get(streamStats->backpressureNs),get(streamStats->presentNs),true};
+        }
+        const auto prev=lastSubmission;lastSubmission=now;
+        const double ms=1000./double(cpuFrequency.QuadPart);
+        if((t.done.QuadPart-t.finished.QuadPart)*ms<8.&&
+           (!gatePresentDone||(t.done.QuadPart-gatePresentDone)*ms<25.))return;
+        const bool valid=prev.valid&&now.valid&&now.batches>=prev.batches&&now.bytes>=prev.bytes&&now.idle>=prev.idle&&
+            now.gpu>=prev.gpu&&now.pressure>=prev.pressure&&now.producer>=prev.producer;
+        logf("FRAME present detail frame=%u swap=%u output=%s beforeWaitMs=%.3f gpuWaitMs=%.3f outputMs=%.3f driverMs=%.3f postMs=%.3f queueValid=%u batches=%llu bytes=%llu idleMs=%.3f producerGpuMs=%.3f backpressureMs=%.3f producerPresentMs=%.3f",
+            stallFrame.id,unsigned(t.swap),t.hdrRoute?"DXGI":"D3D9",
+            (t.beforeWait.QuadPart-t.finished.QuadPart)*ms,(t.afterWait.QuadPart-t.beforeWait.QuadPart)*ms,
+            (t.afterHdr.QuadPart-t.afterWait.QuadPart)*ms,(t.afterDriver.QuadPart-t.afterHdr.QuadPart)*ms,
+            (t.done.QuadPart-t.afterDriver.QuadPart)*ms,unsigned(valid),
+            (unsigned long long)(valid?now.batches-prev.batches:0),(unsigned long long)(valid?now.bytes-prev.bytes:0),
+            valid?(now.idle-prev.idle)*1e-6:0.,valid?(now.gpu-prev.gpu)*1e-6:0.,
+            valid?(now.pressure-prev.pressure)*1e-6:0.,valid?(now.producer-prev.producer)*1e-6:0.);
+    }
+    // After the real Present, under the gate.
     void presented(const PresentTicks& t){
         if(hdr.active&&hdrUiPhase){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){if(target==hdrPresentBack)hdrBindBack(hdrLegacyBack);target->Release();}}
         hdrUiPhase=false;
         hdrAtUiBoundary=hdrLegacyPrepared=hdrSceneReady=hdrWorldSeen=hdrPresentFallback=hdrLegacySynced=false;
         hdrSkyValid=hdrSkyRejected=false;if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);
         refreshHdrOutput();
+        reportPresent(t);
         if(t.on)frameCost.presented(t.entry.QuadPart,t.finished.QuadPart,t.done.QuadPart,cpuFrequency.QuadPart,threadLogLines);
         if(t.on){
             stallFrame.queries=mirrorResources.queryProfile;
@@ -6025,6 +6107,9 @@ public:
         HRESULT hr=ext->CreateVertexShader(code,out);
         if(SUCCEEDED(hr)&&out&&*out)mirrorState.particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;
         if(SUCCEEDED(hr)&&out&&*out)extensionWork("vertex shader registration",[&]{++vsGeneration;std::vector<DWORD> words;auto h=shaderHash(*out,words);int tag=NorthlightShaderTags::deviceTag(h);if(NorthlightDetailShadow::shader(h))tag|=kDetailDoodadTag;tag|=registerNativeShadow(*out,words);if(NorthlightUnlitReceiver::shader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),m2ShaderFamily(h)==3))tag|=kUnlitTag;if(!(tag&kUnlitTag)&&NorthlightUnlitReceiver::prelitWorldShader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),h))tag|=kPrelitTag;vsHashes[*out]=h;if(needsShaderReads())shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());if(spellOn||nameMask.setting){bool bare=false;const bool ok=NorthlightSpellFog::vsFogProven(reinterpret_cast<const uint32_t*>(words.data()),words.size(),&bare);vsFogProven[*out]=uint8_t(ok?(bare?2:1):0);}uiFallbackForget(*out);vsMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFEu?unsigned((words[0]>>8)&0xFFu):0u;
+            if(m2ShaderFamily(h)==3&&!(tag&kUnlitTag)&&
+               NorthlightUnlitReceiver::nativeLightingShader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),true))
+                tag|=kDiffuseModelTag;
             const bool extraTerrain=NorthlightNativeMoreLightShader::expandedTerrain(
                 reinterpret_cast<const uint32_t*>(words.data()),words.size(),[](const uint32_t* original,size_t count){
                     return contains(kTerrainVS,NorthlightShaderTags::fnv1a(original,count*sizeof(uint32_t)));
@@ -6734,7 +6819,10 @@ public:
 #else
         options.capture=&NorthlightStream::capture;
 #ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
-        if(options.creatorLifecycle&&!useWineVirtualMemoryBias())options.capture=[](NorthlightStream::GameSnapshot& s,NorthlightStream::Trigger trigger,std::uint64_t ordinal){
+        // Both Win32 routes observe the same game addresses on the producer.
+        // Validate page hints again for every snapshot, never reuse camera data.
+        if((options.creatorLifecycle||NorthlightBackend::isPackagedDxvk(selectedBackend))&&
+           !useWineVirtualMemoryBias())options.capture=[](NorthlightStream::GameSnapshot& s,NorthlightStream::Trigger trigger,std::uint64_t ordinal){
             static thread_local NorthlightClientSnapshot::PageHints worldPages,scenePages;
             NorthlightClientSnapshot::Scope scope(trigger==NorthlightStream::Trigger::World?&worldPages:&scenePages);
             return NorthlightStream::capture(s,trigger,ordinal);

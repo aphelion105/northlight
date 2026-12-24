@@ -29,7 +29,7 @@ enum {D3DCMP_LESSEQUAL,D3DCULL_NONE,D3DDECLMETHOD_DEFAULT,D3DDECLTYPE_FLOAT2,D3D
 static constexpr unsigned D3DDEVCAPS2_STREAMOFFSET=1;
 static constexpr unsigned D3DLOCK_READONLY=0x10;
 namespace NorthlightUpload {inline constexpr DWORD FreshBufferLock=D3DLOCK_NOOVERWRITE;}
-struct D3DCAPS9 {unsigned VertexShaderVersion=D3DVS_VERSION(3,0),MaxStreams=2,DevCaps2=D3DDEVCAPS2_STREAMOFFSET;};
+struct D3DCAPS9 {unsigned VertexShaderVersion=D3DVS_VERSION(3,0),MaxStreams=2,DevCaps2=D3DDEVCAPS2_STREAMOFFSET,MaxPrimitiveCount=65535;};
 struct D3DVERTEXELEMENT9 {unsigned short Stream,Offset;unsigned char Type,Method,Usage,UsageIndex;};
 #ifndef _WIN32
 struct RECT {LONG left,top,right,bottom;};

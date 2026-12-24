@@ -75,8 +75,10 @@ inline NorthlightGI::Vec3 quantizeDirection(NorthlightGI::Vec3 direction,float s
 // Compare to the last render, never to the previous request, so slow drift
 // cannot accumulate without a redraw. Never cross the basis switch at .95.
 inline bool retainFarDirection(NorthlightGI::Vec3 cached,NorthlightGI::Vec3 raw,
-                               NorthlightGI::Vec3 desired,float texel){
-    const float tolerance=std::min(1.f/1024.f,texel*(2.f*InverseShadowDepth));
+                               NorthlightGI::Vec3 desired,float texel,bool compact=false){
+    // On x86 allow up to 1.5 far texels at half depth, bounded relative
+    // to the committed basis. The near cascade always tracks the live sun.
+    const float tolerance=std::min(1.f/1024.f,texel*(2.f*InverseShadowDepth))*(compact?1.5f:1.f);
     const auto within=[&](NorthlightGI::Vec3 direction){
         const auto d=direction-cached;
         return (std::fabs(direction.z)>.95f)==(std::fabs(cached.z)>.95f)&&dot(d,d)<=tolerance*tolerance;

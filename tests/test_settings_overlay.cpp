@@ -159,6 +159,17 @@ static void indexNavigation(){
 }
 
 static void masterHotkey(){
+    In::CaptureHotkey capture;
+    const In::Modifiers captureMods{true,true,true};
+    capture.message(In::Msg::SysKeyDown,In::VkF1+11,0,captureMods,true);
+    capture.message(In::Msg::SysKeyUp,In::VkF1+11,0,captureMods,true);
+    CHECK(capture.take(true)&&!capture.take(true));
+    capture.message(In::Msg::KeyDown,In::VkF1+11,1<<30,captureMods,true);
+    capture.message(In::Msg::KeyDown,In::VkF1+11,0,{true,true,false},true);
+    CHECK(!capture.take(true));
+    capture.message(In::Msg::KeyDown,In::VkF1+11,0,captureMods,true);
+    capture.message(In::Msg::KillFocus,0,0,{},false);
+    CHECK(!capture.take(true));
     In::MasterHotkey key;const In::Modifiers chord{true,true,false};
     const auto press=[&]{key.message(In::Msg::KeyDown,In::VkF1+9,0,chord,true);};
     // A whole press/release before a frame must survive, exactly once.

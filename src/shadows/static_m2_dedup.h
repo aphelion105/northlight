@@ -79,8 +79,8 @@ template<class P> bool covers(const StaticShadow::Model& model,const StaticShado
         if(b.indexCount%3||b.firstIndex>model.indexCount()||b.indexCount>model.indexCount()-b.firstIndex)return false;
         used+=b.indexCount;if(used>maxModelVertices)return false;
         for(size_t i=b.firstIndex;i<size_t(b.firstIndex)+b.indexCount;i+=3){Opaque o;
-            for(unsigned k=0;k<3;++k){const uint32_t v=model.indexAt(i+k);if(v>=model.vertices.size())return false;
-                const auto& q=model.vertices[v];o.t[k]=StaticShadow::transformPoint(place,Vec3(q.x,q.y,q.z));}
+            for(unsigned k=0;k<3;++k){const uint32_t v=model.indexAt(i+k);if(v>=model.vertexCount())return false;
+                const auto q=model.vertexAt(v);o.t[k]=StaticShadow::transformPoint(place,Vec3(q.x,q.y,q.z));}
             o.cx=(o.t[0].x+o.t[1].x+o.t[2].x)/3;o.cy=(o.t[0].y+o.t[1].y+o.t[2].y)/3;o.cz=(o.t[0].z+o.t[1].z+o.t[2].z)/3;opaque.push_back(o);}}
     if(opaque.empty())return false;
     size_t work=0; /* candidate comparisons: a hard bound on the call, over it the replay is kept */

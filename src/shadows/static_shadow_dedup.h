@@ -94,7 +94,7 @@ class Matcher {
         surface.placement=p;surface.model=model;surface.triangles.reserve(count);
         for(const auto& b:model->batches){if(model->materials[b.material].alphaCutoff>0)continue;
             for(size_t i=b.firstIndex;i<size_t(b.firstIndex)+b.indexCount;i+=3){if((i-b.firstIndex)%768==0&&budget.expired())return false;Triangle t;
-                for(unsigned j=0;j<3;++j){uint32_t v=model->indexAt(i+j);if(v>=model->vertices.size())return false;const auto& q=model->vertices[v];t[j]=StaticShadow::transformPoint(p,{q.x,q.y,q.z});}
+                for(unsigned j=0;j<3;++j){uint32_t v=model->indexAt(i+j);if(v>=model->vertexCount())return false;const auto q=model->vertexAt(v);t[j]=StaticShadow::transformPoint(p,{q.x,q.y,q.z});}
                 Canonical c;if(!canonical(t,c))return false;surface.triangles.push_back(c);}}
         std::sort(surface.triangles.begin(),surface.triangles.end());surface.triangles.erase(std::unique(surface.triangles.begin(),surface.triangles.end()),surface.triangles.end());surface.touched=++tick_;return true;
     }

@@ -301,6 +301,66 @@ int main(int argc,char** argv){
         }
         capture.endFrame();depth->Release();aux->Release();auxResolve->Release();if(ms)target->Release();
     }
+    // A diffuse layer after a water tile must not be added back as a
+    // foreground glow by world lighting. Only the water pass needs its alpha.
+    for(bool premult:{false,true}){
+        capture.endFrame();for(unsigned s=0;s<16;++s)ok(d->SetTexture(s,nullptr));baseState();
+        ok(d->SetRenderTarget(0,surface));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));
+        ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));ok(d->SetPixelShader(native[1]));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
+        ok(d->SetRenderState(D3DRS_SRCBLEND,premult?D3DBLEND_ONE:D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+        const auto kind=premult?Write::Premultiplied:Write::Alpha;
+        assert(waterLayer(kind,true,false)==kind&&waterLayer(Write::Additive,true,true)==Write::Additive);
+        const float color[]={.1f,.2f,.3f,.75f};ok(d->SetPixelShaderConstantF(0,color,1));ok(d->BeginScene());
+        ok(capture.draw(d,waterLayer(kind,true,true),[&]{return quad(.5f);}));
+        ok(d->EndScene());auto* mask=capture.aoTexture(d,surface);assert(mask&&capture.waterDraws==1);
+        IDirect3DSurface9* ms=nullptr;ok(mask->GetSurfaceLevel(0,&ms));auto decoded=pixels(ms);ms->Release();
+        for(unsigned j=0;j<N*N;++j){
+            assert(decoded[j*4+2]==0);
+            assert(std::abs(int(decoded[j*4])-191)<=1&&std::abs(int(decoded[j*4+1])-191)<=1);
+        }
+    }
+    std::puts("WATER_LIT_OVERLAY_PASS rgb=0,0.75,0.75 straight=1 premultiplied=1");
+    // Dalaran creek. The last alpha-tested fixed world decals use FVF
+    // 338. Test both texture argument orders and compare actual color to FF.
+    for(unsigned twice:{0u,1u})for(unsigned mode:{0u,1u,2u}){
+        capture.endFrame();baseState();
+        for(unsigned s=0;s<16;++s)ok(d->SetTexture(s,nullptr));
+        ok(d->SetRenderTarget(0,surface));ok(d->SetDepthStencilSurface(nullptr));
+        ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_LIGHTING,FALSE));
+        ok(d->SetRenderState(D3DRS_SPECULARENABLE,FALSE));
+        ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
+        ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+        ok(d->SetPixelShader(native[1]));const float opaque[]={1,1,1,1};
+        ok(d->SetPixelShaderConstantF(0,opaque,1));ok(d->BeginScene());
+        ok(capture.draw(d,Write::Alpha,[&]{return quad(.5f);}));
+        ok(d->EndScene());ok(d->SetPixelShader(nullptr));
+        auto* tx=texture(d,solid(.7f,.4f,.3f,.6f));ok(d->SetTexture(0,tx));tx->Release();
+        ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));
+        ok(d->SetRenderState(D3DRS_ALPHAREF,1));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));
+        ok(d->SetTextureStageState(0,D3DTSS_COLOROP,twice?D3DTOP_MODULATE2X:D3DTOP_MODULATE));
+        ok(d->SetTextureStageState(0,D3DTSS_COLORARG1,twice?D3DTA_TEXTURE:D3DTA_DIFFUSE));
+        ok(d->SetTextureStageState(0,D3DTSS_COLORARG2,twice?D3DTA_DIFFUSE:D3DTA_TEXTURE));
+        ok(d->SetTextureStageState(0,D3DTSS_ALPHAOP,mode==1?D3DTOP_SELECTARG1:mode==2?D3DTOP_SELECTARG2:D3DTOP_MODULATE));
+        ok(d->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE));ok(d->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE));
+        ok(d->SetTextureStageState(1,D3DTSS_COLOROP,D3DTOP_DISABLE));
+        ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_DIFFUSE|D3DFVF_TEX1));
+        struct Decal {float x,y,z,nx,ny,nz;DWORD color;float u,v;};
+        Decal vertices[4]{};
+        for(int k=0;k<4;++k)vertices[k]={k&1?1.1f:-1.1f,k&2?-1.1f:1.1f,.5f,0,0,1,0x80607080,.5f,.5f};
+        auto draw=[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Decal));};
+        auto render=[&](bool track){
+            ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->BeginScene());
+            ok(track?capture.draw(d,Write::Clear,draw):draw());ok(d->EndScene());return pixels(surface);
+        };
+        auto expected=render(false);auto actual=render(true);
+        assert(expected[0]>0&&capture.active()&&capture.fixedClears()==1&&capture.rejectedErases()==0);
+        for(unsigned j=0;j<expected.size();++j)assert(std::abs(int(expected[j])-int(actual[j]))<=1);
+        auto* mask=capture.aoTexture(d,surface);assert(mask);
+        IDirect3DSurface9* ms=nullptr;ok(mask->GetSurfaceLevel(0,&ms));auto decoded=pixels(ms);ms->Release();
+        const int residual=mode==1?102:mode==2?127:178;
+        for(unsigned j=0;j<N*N;++j)assert(std::abs(int(decoded[4*j+2])-residual)<=1);
+    }
+    std::puts("CREEK_FIXED_PASS cases=6 nativeColorTolerance=1 coverageTolerance=1");
     unsigned mixed=0;
     unsigned aoCases=0;
     auto* blur=shader(std::string(argv[1])+"/AOBlurNoWater.bin");
@@ -379,7 +439,8 @@ int main(int argc,char** argv){
         const unsigned masks=calls.auxiliaryMaskSets;
         ok(capture.draw(&calls,write,[&]{
             DWORD color=0;ok(d->GetRenderState(D3DRS_COLORWRITEENABLE1,&color));
-            assert(color==(write==Write::Alpha?3u:7u));return quad(.5f);
+            // All three coverage channels must track occlusion, including water foreground.
+            assert(color==7u);return quad(.5f);
         }));
         DWORD restored=0;ok(d->GetRenderState(D3DRS_COLORWRITEENABLE1,&restored));assert(restored==D3DCOLORWRITEENABLE_RED);
         assert(calls.auxiliaryMaskSets-masks==2&&capture.writeMaskOverrides()==1);
