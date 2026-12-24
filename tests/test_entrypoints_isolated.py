@@ -11,7 +11,7 @@ import northlight_paths as fp
 import os, shutil, subprocess
 
 ENTRY_POINTS = ['scripts/capture_files.py', 'scripts/install_world_cache.py', 'renderer/world_scene_builder.py', 'renderer/world_lights_builder.py',
-                'renderer/regional_fog_builder.py', 'renderer/build_celestial_disc_assets.py',
+                'renderer/regional_fog_builder.py', 'renderer/build_celestial_disc_assets.py', 'renderer/world_transports_builder.py',
                 'tests/validate_world_cache.py', 'build_art_layer.py', 'scripts/client_identity.py',
                 'scripts/build_cache_variant.py']
 out = fp.output_dir()

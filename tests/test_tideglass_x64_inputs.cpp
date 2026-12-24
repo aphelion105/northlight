@@ -282,6 +282,31 @@ int main(){
     close.display=0;
     assert(objects(60100).reflectionObjectCount==0);
 
+    // The Vulkan layer takes the poses themselves. A docked ship stays, a moving one is always where the client has it.
+    const float eye[3]={0,0,0};
+    ReflectionObject selected[kMaxReflectionObjects];
+    close.display=7087;
+    for(unsigned tick=0;tick<5;++tick)assert(transports.select(inputs,60200+tick*1000,eye,selected)==1&&selected[0].transform[12]==1000);
+    for(float x:{990.f,980.f}){
+        close.transform[12]=x;
+        assert(transports.select(inputs,66000,eye,selected)==1&&selected[0].identity==close.guid&&selected[0].transform[12]==x);
+    }
+    close.transform[12]=kReflectionObjectRange;
+    assert(transports.select(inputs,66100,eye,selected)==1);
+    close.transform[12]=kReflectionObjectRange+1;
+    assert(transports.select(inputs,66100,eye,selected)==0);
+    // Another map: a ship that is only listed must move again before it counts.
+    close.transform[12]=1000;close.known=false;close.routeTime=900;
+    transports.select(inputs,66200,eye,selected);
+    close.routeTime=901;
+    assert(transports.select(inputs,66300,eye,selected)==1);
+    transports.reset();
+    assert(transports.select(inputs,66400,eye,selected)==0);
+    // Poses a source-linked client gives directly come first and need no proof.
+    inputs.transportCount=1;
+    inputs.transports[0]={77,8254,{1,0,0,0, 0,1,0,0, 0,0,1,0, 5,6,7,1}};
+    assert(transports.select(inputs,66500,eye,selected)==1&&selected[0].identity==77&&selected[0].transform[13]==6);
+
     // x86 and source-linked clients share the bounded selection and scale normalization.
     {
         ReflectionObject nearby[kMaxReflectionObjects]{};

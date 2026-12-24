@@ -288,7 +288,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Fix actor reflections on moving water`
 
-- [ ] **5.3 Add moving ship reflections and occlusion** — step 9, transports
+- [x] **5.3 Add moving ship reflections and occlusion** — step 9, transports
   - *Done when* Separate reusable x64 transport pose data from the native-only guard without importing the native renderer. Test docking, motion, map changes, and missing assets, verifying reused geometry follows current poses, nearest visible hits win against scenery and actors, and valid sky or screen fallbacks remain.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Reflect moving ships alongside actors and scenery`

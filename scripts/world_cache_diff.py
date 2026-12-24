@@ -15,6 +15,7 @@ same client. This compares what the renderer consumes, by category:
              the selected tiles (minus --light-margin) must exist in B
 - fog:       fog/<map>/<x>_<y>.frf zones exact, water and indoor records within tolerance
 - celestial: celestial/*.fct identical bytes
+- transports: transports/*.fgs identical bytes
 
     python3 scripts/world_cache_diff.py A B [--maps Azeroth] [--tiles Azeroth:31:48:33:50 ...] [--report r.json]
 
@@ -113,7 +114,7 @@ def compare_model(a, b, tol):
 
 def diff(a_root, b_root, maps, selection, tol, margin):
     tiles, inst, models, lights, fog = Category(), Category(), Category(), Category(), Category()
-    celestial = Category()
+    celestial, transports = Category(), Category()
     seen_models = {}
     regions = collections.defaultdict(list)   # map -> terrain XY rectangles of the selected tiles
     for mapname in maps:
@@ -173,6 +174,12 @@ def diff(a_root, b_root, maps, selection, tol, margin):
             celestial.add('missing_' + ('a' if not pa.is_file() else 'b'), body)
         else:
             celestial.add('identical' if pa.read_bytes() == pb.read_bytes() else 'different', body)
+    for name in sorted({p.name for root in (a_root, b_root) for p in (root / 'transports').glob('*.fgs')}):
+        pa, pb = a_root / 'transports' / name, b_root / 'transports' / name
+        if not pa.is_file() or not pb.is_file():
+            transports.add('missing_' + ('a' if not pa.is_file() else 'b'), name)
+        else:
+            transports.add('identical' if pa.read_bytes() == pb.read_bytes() else 'different', name)
     equal_instance = {k for k in inst.counts if k.startswith('equal:')}
     equal_model = {k for k in models.counts if k.split(':')[0] in ('identical', 'identical_within_tolerance')}
     return {
@@ -183,6 +190,7 @@ def diff(a_root, b_root, maps, selection, tol, margin):
         'lights': lights.json({'equal', 'outside_selection_a', 'outside_selection_b'}),
         'fog': fog.json({'equal'}),
         'celestial': celestial.json({'identical'}),
+        'transports': transports.json({'identical'}),
     }
 
 
@@ -305,9 +313,9 @@ def main():
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(text)
-    for name in ('tiles', 'instances', 'models', 'lights', 'fog', 'celestial'):
+    for name in ('tiles', 'instances', 'models', 'lights', 'fog', 'celestial', 'transports'):
         print(f"{name:10} {'EQUAL' if result[name]['equal'] else 'DIFF '} {json.dumps(result[name]['counts'])}")
-    return 0 if all(result[n]['equal'] for n in ('tiles', 'instances', 'models', 'lights', 'fog', 'celestial')) else 1
+    return 0 if all(result[n]['equal'] for n in ('tiles', 'instances', 'models', 'lights', 'fog', 'celestial', 'transports')) else 1
 
 
 if __name__ == '__main__':

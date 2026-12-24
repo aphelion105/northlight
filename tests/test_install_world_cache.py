@@ -68,16 +68,16 @@ os.rename(client / 'Data/patch-3.MPQ', client / 'Data/PATCH-3.mpq')
 assert digests() == base                                                       # case
 assert digests(sources={name: 'different source build' for name in iwc.SOURCES}) == base
 assert iwc.step_digests(dict(inputs,dll_version='new release',dll_sha256='different DLL')) == base
-for step, affected in [('scene',set(base)-{'celestial'}),('lights',{'lights'}),('fog',{'fog'}),('celestial',{'celestial'})]:
+for step, affected in [('scene',set(base)-{'celestial','transports'}),('lights',{'lights'}),('fog',{'fog'}),('celestial',{'celestial'}),('transports',{'transports'})]:
     changed = {k for k,v in digests(versions={step:iwc.CACHE_VERSIONS[step]+1}).items() if base[k]!=v}
     assert changed == affected, (step,changed)
 assert digests(versions={k: iwc.CACHE_VERSIONS[k] + 1 for k in ('instances', 'validation')}) == base
 assert inputs['server_spawns'] == {'sha256': server_spawns.fingerprint(server_spawns.SHIPPED)}   # the shipped spawns by default
 with_spawns = iwc.step_digests(dict(inputs, server_spawns={'core': 'c', 'sha256': 'a'}))
-assert all(with_spawns[k] != base[k] for k in set(base) - {'celestial'}) and with_spawns['celestial'] == base['celestial']
+assert all(with_spawns[k] != base[k] for k in set(base) - {'celestial', 'transports'}) and all(with_spawns[k] == base[k] for k in ('celestial', 'transports'))
 assert iwc.step_digests(dict(inputs, server_spawns={'core': 'c', 'sha256': 'b'})) != with_spawns
 assert iwc.step_digests({k: v for k, v in inputs.items() if k != 'server_spawns'})['scene:Azeroth'] != base['scene:Azeroth']
-for invalid in (None, {}, {'scene': True}, dict(iwc.CACHE_VERSIONS, lights=0)):
+for invalid in (None, {}, {'scene': True}, dict(iwc.CACHE_VERSIONS, lights=0), dict(iwc.CACHE_VERSIONS, transports=0)):
     try: iwc.step_digests(dict(inputs, cache_versions=invalid))
     except ValueError: pass
     else: raise AssertionError('Invalid cache version accepted')
@@ -95,7 +95,7 @@ assert all(v != base[k] for k, v in digests().items())                         #
 def fake_cache(folder, digests_or_inputs):
     shutil.rmtree(folder, ignore_errors=True)
     for name in [*(f'{m}/1_1.fg3' for m in iwc.MAPS), *(f'lights/{m}.fgl' for m in iwc.MAPS), 'lights/native-fixtures.bin', 'fog/manifest.json',
-                 'celestial/sun.fct', 'celestial/moon.fct']:
+                 'celestial/sun.fct', 'celestial/moon.fct', 'transports/manifest.json']:
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(f'old {name}')
     manifest = {'format': iwc.FORMAT, 'problems': [], 'maps_built': iwc.MAPS}
@@ -111,7 +111,7 @@ assert iwc.plan(base, recorded, cache, True, 'z') == ('full', iwc.POST)
 # December 17 installers shipped these versions. Even identical archives require a full refresh.
 dec17 = dict(inputs, cache_versions={'scene': 4, 'lights': 2, 'fog': 2, 'celestial': 1, 'instances': 1, 'validation': 1})
 old_steps = iwc.step_digests(dec17)
-assert all(old_steps[k] != digest for k, digest in base.items())
+assert all(old_steps.get(k) != digest for k, digest in base.items())
 assert iwc.plan(base, dict(recorded, inputs=dec17, digests=old_steps), cache, False, 'z') == ('full', iwc.POST)
 for invalid in (None, {}, [], dict(iwc.CACHE_VERSIONS, scene=True)):
     malformed = dict(recorded,inputs=dict(inputs,cache_versions=invalid))
@@ -149,6 +149,16 @@ lights_only = digests(versions={'lights':iwc.CACHE_VERSIONS['lights']+1})
 assert iwc.plan(lights_only, recorded, cache, False, 'z') == ('partial', ['lights'])
 (cache / 'celestial/moon.fct').unlink()
 assert iwc.plan(base, recorded, cache, False, 'z') == ('partial', ['celestial'])
+(cache / 'celestial/moon.fct').write_text('moon')
+# A cache from before the ship models keeps everything it has and only gains transports/.
+before_ships = dict(inputs, cache_versions={k: v for k, v in iwc.CACHE_VERSIONS.items() if k != 'transports'})
+shipless = {'inputs': before_ships, 'maps_built': iwc.MAPS, 'digests': iwc.step_digests(before_ships)}
+assert set(base) - set(shipless['digests']) == {'transports'}
+(cache / 'transports/manifest.json').unlink()
+assert iwc.plan(base, shipless, cache, False, 'z') == ('partial', ['transports'])
+assert iwc.instance_digests(before_ships) == iwc.instance_digests(inputs)
+broken = dict(shipless, inputs=dict(before_ships, cache_versions=dict(before_ships['cache_versions'], transports=True)))
+assert iwc.plan(base, broken, cache, False, 'z') == ('full', iwc.POST)
 assert iwc.plan(digests(maps=['Azeroth']), recorded, cache, False, 'z')[0] == 'full'
 old_inputs = iwc.gather_inputs(client, 'all', 'enUS', iwc.MAPS, None, '')     # recorded patch-z, no 'without'
 del old_inputs['without']
@@ -814,7 +824,7 @@ assert not (out / 'inst-cache.previous').exists()
 # swap_steps('lights'): the new lights/ keeps the instance .fgl files; a replay after a kill in the middle does too
 staging_steps = out / 'inst-steps'
 fake_cache(staging_steps, {'digests': base, 'swap': ['lights']})
-for keep in [staging_steps / n for n in ('Azeroth', 'Kalimdor', 'Expansion01', 'Northrend', 'fog', 'celestial')]:
+for keep in [staging_steps / n for n in ('Azeroth', 'Kalimdor', 'Expansion01', 'Northrend', 'fog', 'celestial', 'transports')]:
     shutil.rmtree(keep)
 (staging_steps / 'lights/Azeroth.fgl').write_text('new lights')
 iwc.swap_steps(staging_steps, icache, ['lights'])

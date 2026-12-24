@@ -15,7 +15,7 @@ def model(vertices, material=b'\x10' * 4):
     return blob
 
 
-def cache(root, shift=0.0, doodad=True, material=b'\x10' * 4, apex=1.0, light=1.0, zone=12):
+def cache(root, shift=0.0, doodad=True, material=b'\x10' * 4, apex=1.0, light=1.0, zone=12, hull=1.0):
     shutil.rmtree(root, ignore_errors=True)
     (root / 'Azeroth').mkdir(parents=True)
     (root / 'models').mkdir()
@@ -39,6 +39,8 @@ def cache(root, shift=0.0, doodad=True, material=b'\x10' * 4, apex=1.0, light=1.
                                                  + struct.pack('<256I', *([zone] * 256)) + struct.pack('<3fQ', -8600, 300, 10, 255))
     (root / 'celestial').mkdir()
     (root / 'celestial/moon.fct').write_bytes(b'FCT1' + material)
+    (root / 'transports').mkdir()
+    (root / 'transports/7087.fgs').write_bytes(model([(0, 0, 0), (1, 0, 0), (0, 1, hull)]))
     return root
 
 
@@ -48,7 +50,7 @@ a = cache(out / 'a')
 
 def check(expect, **change):
     result = wcd.diff(a, cache(out / 'b', **change), ['Azeroth'], [('Azeroth', 32, 49, 32, 49)], 1e-3, 64.0)
-    unequal = {name: result[name]['counts'] for name in ('tiles', 'instances', 'models', 'lights', 'fog', 'celestial')
+    unequal = {name: result[name]['counts'] for name in ('tiles', 'instances', 'models', 'lights', 'fog', 'celestial', 'transports')
                if not result[name]['equal']}
     got = {name: sorted(k for k in counts if not k.startswith(('equal', 'identical', 'both', 'outside'))) for name, counts in unequal.items()}
     assert got == expect, (change, got)
@@ -62,4 +64,5 @@ check({'models': ['materials:m2'], 'celestial': ['different']}, material=b'\x20'
 check({'models': ['geometry:m2']}, apex=3.0)
 check({'lights': ['values']}, light=0.5)
 check({'fog': ['zones']}, zone=40)
+check({'transports': ['different']}, hull=2.0)
 print('world_cache_diff: equal copy, tolerance and every category OK')

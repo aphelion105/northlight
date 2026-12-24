@@ -57,6 +57,9 @@ class Delivery(unittest.TestCase):
             self.assertIsNotNone(allowlist.fullmatch('lights/native-fixtures.bin'))
             for path in ('native-fixtures.bin','lights/other.bin','lights/../native-fixtures.bin'):
                 self.assertIsNone(allowlist.fullmatch(path))
+            self.assertIsNotNone(allowlist.fullmatch('transports/7087.fgs'))
+            for path in ('transports/manifest.json', 'transports/../7087.fgs', 'transports/x/7087.fgs'):
+                self.assertIsNone(allowlist.fullmatch(path))
 
     def test_reviewed_generation_never_guesses_unknown_models_or_revisions(self):
         original = test_emitter_patch.LightPatch().model()

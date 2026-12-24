@@ -1,7 +1,7 @@
 # Cache compatibility revisions
 
 `scripts/install_world_cache.py` defines explicit `CACHE_VERSIONS` for scene,
-lights, fog, celestial assets, instance metadata and validation. They are recorded
+lights, fog, celestial assets, transports, instance metadata and validation. They are recorded
 in cache inputs, prebuilt variant manifests and installer `BUILD-INFO.json`.
 
 The December 18 refresh of 0.4.1 advances every revision. Scene 5, lights 3,
@@ -23,9 +23,14 @@ locale, selected maps and tiles still identify the data being generated.
 
 When generated data or its interpretation changes, increment the affected
 revision. A scene revision rebuilds geometry and its dependent lights/fog; a
-light, fog or celestial revision rebuilds only that step. Instance groups track
+light, fog, celestial or transports revision rebuilds only that step. Instance groups track
 scene and light revisions separately, preserving geometry on a light-only update.
 Validation-only instance updates run the validator without rebuilding geometry.
+
+The transports step exports the ship and zeppelin models that map files never
+place, as `transports/<display id>.fgs`, for water reflections. A cache recorded
+before this step existed has no `transports` revision; it runs that one step and
+keeps everything else. A present but invalid revision still rebuilds in full.
 
 Revision 1 introduces this scheme together with native fixture ownership and
 flame-origin data. Unversioned caches rebuild once. Historical source-equivalence

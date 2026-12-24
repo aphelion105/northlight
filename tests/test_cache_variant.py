@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-cache-variant-') as work:
         assert 'lights/native-fixtures.bin' in names and z.read('lights/native-fixtures.bin').startswith(b'NLF1')
         assert all(i.compress_type == zipfile.ZIP_DEFLATED and i.date_time == bcv.ZIP_TIME for i in infos)
         kinds = {n.split('/')[0] for n in names[1:]}
-        assert kinds == {'Azeroth', 'models', 'lights', 'fog', 'celestial'}, kinds
+        assert kinds == {'Azeroth', 'models', 'lights', 'fog', 'celestial', 'transports'}, kinds
         manifest = json.loads(z.read(bcv.MANIFEST))
         assert z.read(bcv.MANIFEST) == (output / bcv.MANIFEST).read_bytes()
         assert manifest['format'] == bcv.FORMAT and manifest['variant'] == 'test'
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-cache-variant-') as work:
     assert not any(n.endswith(('.json', '.log', '.fcm')) for n in manifest['files'])
     build_info = manifest['build']
     assert build_info['archives'] == 'stock' and build_info['without'] == 'z' and build_info['maps'] == ['Azeroth']
-    assert set(build_info['digests']) == {'scene:Azeroth', 'lights', 'fog', 'celestial'} and build_info['sources']
+    assert set(build_info['digests']) == {'scene:Azeroth', 'lights', 'fog', 'celestial', 'transports'} and build_info['sources']
     assert build_info['cache_versions'] == iwc.CACHE_VERSIONS
     identity = ci.chain_identity(client, 'stock', manifest['identity']['locale'])
     assert ci.match(identity, manifest) == (True, []) and identity['sha256'] == manifest['identity']['sha256']

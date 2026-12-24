@@ -204,12 +204,14 @@ elif name == 'regional_fog_builder.py':
 elif name == 'build_celestial_disc_assets.py':
     (opt('--output')).mkdir(parents=True, exist_ok=True)
     for b in ('sun', 'moon'): (opt('--output') / f'{b}.fct').write_text(b)
+elif name == 'world_transports_builder.py':
+    (opt('--output')).mkdir(parents=True, exist_ok=True); (opt('--output') / 'manifest.json').write_text('{}')
 else:
     opt('--report').write_text('{}')
 '''
 stand_ins = out / 'stand-ins'
 stand_ins.mkdir(exist_ok=True)
-for name in ['world_lights_builder.py', 'regional_fog_builder.py', 'build_celestial_disc_assets.py', 'validate_world_cache.py']:
+for name in ['world_lights_builder.py', 'regional_fog_builder.py', 'build_celestial_disc_assets.py', 'world_transports_builder.py', 'validate_world_cache.py']:
     (stand_ins / name).write_text(STAND_IN)
 tracked = fp.tracked
 cache_versions = dict(iwc.CACHE_VERSIONS)

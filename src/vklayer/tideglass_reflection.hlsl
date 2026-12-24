@@ -120,32 +120,43 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     float2 hit;
     float distance;
     const bool screenHit = visibleReflection(origin, direction, surface.baseNormal, cReflectionTuning.w, hit, distance, true);
+    bool screenNearest = screenHit;
+#ifdef NORTHLIGHT_STATIC_MIRROR
+    const float sceneReach = cReflectionTuning.w;
+    float3 cached;
+    float cachedDistance = sceneReach;
+    bool shipsComplete;
+    const bool shipHit = traceShips(origin, direction, cachedDistance, cached, shipsComplete);
+    if (shipHit && cachedDistance + .12 < distance) screenNearest = false;
+#endif
 #ifdef NORTHLIGHT_ACTOR_MIRROR
     float2 actorUv;
     float actorDistance;
     const bool actorHit = actorMirrorHit(pixel, surface, origin, direction, actorUv, actorDistance) &&
-                          (!screenHit || actorDistance + .12 < distance) &&
+                          (!screenNearest || actorDistance + .12 < distance) &&
                           !actorCovered(origin, direction, actorDistance - .12);
-    if (screenHit && !actorHit)
+    if (screenNearest && !actorHit)
 #else
-    if (screenHit)
+    if (screenNearest)
 #endif
         return float4((hit + .5) * cTexelGrid.xy, distance, ReflectionVisibility(surface, distance));
 #ifdef NORTHLIGHT_STATIC_MIRROR
-    float3 cached;
-    const float sceneReach = cReflectionTuning.w;
-    float cachedDistance = sceneReach;
     bool complete;
-    const bool staticHit = traceAuthoredMirror(origin, direction, cachedDistance, cached, complete);
+    float3 scenery;
+    const bool staticHit = traceAuthoredMirror(origin, direction, cachedDistance, scenery, complete);
+    if (staticHit) cached = scenery;
+    // A scenery search that gave up may have missed something in front of the ship.
+    const bool worldHit = staticHit || (shipHit && complete);
 #ifdef NORTHLIGHT_ACTOR_MIRROR
-    if (actorHit && complete && actorDistance + .12 < (staticHit ? cachedDistance : sceneReach))
+    if (actorHit && complete && shipsComplete && actorDistance + .12 < (worldHit ? cachedDistance : sceneReach))
     {
         float3 actor = tex2Dlod(sMirrorActorColour, float4(actorUv, 0, 0)).rgb;
         return packedReflection(actor, -3.0, actorDistance, ReflectionVisibility(surface, actorDistance));
     }
-    if (screenHit) return float4((hit + .5) * cTexelGrid.xy, distance, ReflectionVisibility(surface, distance));
 #endif
-    if (staticHit)
+    if (screenNearest || (screenHit && !worldHit))
+        return float4((hit + .5) * cTexelGrid.xy, distance, ReflectionVisibility(surface, distance));
+    if (worldHit)
     {
         float2 pixelHit;
         bool onScreen;

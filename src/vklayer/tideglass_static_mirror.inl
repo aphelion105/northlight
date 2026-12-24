@@ -129,10 +129,10 @@ Arena packStaticMirror(Location here,const NorthlightGI::BVH& tree,bool lit,VkDe
     return result;
 }
 
-// Set zero stays the ordinary effect host ABI. Only the static variant has set one.
+// Set zero stays the ordinary effect host ABI. Set one holds the scenery, set two the ship models.
 bool staticMirrorLayout(Device* dev){
     auto& state=dev->host.staticMirror;
-    if(state.pipelineLayout)return true;
+    if(state.pipelineLayout&&state.shipPipelineLayout)return true;
     if(!state.setLayout){
         const VkDescriptorSetLayoutBinding storage{0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,
                                                    VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
@@ -140,10 +140,12 @@ bool staticMirrorLayout(Device* dev){
         info.bindingCount=1;info.pBindings=&storage;
         if(dev->CreateDescriptorSetLayout(dev->handle,&info,nullptr,&state.setLayout)!=VK_SUCCESS)return false;
     }
-    const VkDescriptorSetLayout layouts[]={dev->host.setLayout,state.setLayout};
+    const VkDescriptorSetLayout layouts[]={dev->host.setLayout,state.setLayout,state.setLayout};
     VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     info.setLayoutCount=2;info.pSetLayouts=layouts;
-    return dev->CreatePipelineLayout(dev->handle,&info,nullptr,&state.pipelineLayout)==VK_SUCCESS;
+    if(!state.pipelineLayout&&dev->CreatePipelineLayout(dev->handle,&info,nullptr,&state.pipelineLayout)!=VK_SUCCESS)return false;
+    info.setLayoutCount=3;
+    return dev->CreatePipelineLayout(dev->handle,&info,nullptr,&state.shipPipelineLayout)==VK_SUCCESS;
 }
 
 std::shared_ptr<const DeviceArena> uploadStaticMirror(Device* dev,const Arena& source){

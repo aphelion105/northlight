@@ -106,7 +106,7 @@ struct State {
     std::weak_ptr<const DeviceArena> retiring;
     std::shared_ptr<const DeviceArena> fixture;   // the fixed scene of ReflectionProducer=1
     VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
-    VkPipelineLayout pipelineLayout=VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout=VK_NULL_HANDLE,shipPipelineLayout=VK_NULL_HANDLE;   // the second one also takes ship models
     uint32_t maxRange=0;
     uint64_t retryAt=0;
     std::atomic<bool> used{false};

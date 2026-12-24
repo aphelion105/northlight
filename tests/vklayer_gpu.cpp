@@ -809,7 +809,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         std::istringstream values(list);
         for(std::string value;std::getline(values,value,',');)resolutions.push_back(value);
     }
-    const unsigned sunFrames=sunStepMode?4u:std::max(1u,unsigned(resolutions.size()));
+    // NORTHLIGHT_TEST_TIDEGLASS_SHIP_FRAMES does the same with one value of NORTHLIGHT_TEST_TIDEGLASS_SHIPS per frame, separated by '|'.
+    std::vector<std::string> shipFrames;
+    if(const char* list=std::getenv("NORTHLIGHT_TEST_TIDEGLASS_SHIP_FRAMES")){
+        std::istringstream values(list);
+        for(std::string value;std::getline(values,value,'|');)shipFrames.push_back(value);
+    }
+    const unsigned sunFrames=sunStepMode?4u:std::max({1u,unsigned(resolutions.size()),unsigned(shipFrames.size())});
     const struct {const char* suffix;const char* direction;const char* clock;} sunSequence[4]={
         {"","-0.3,0,0.954","1000"},{".sunstep","-0.302,0,0.954","1100"},{".sunfade","-0.302,0,0.954","1600"},{".sunend","-0.302,0,0.954","2600"}};
     for(unsigned sunFrame=0;sunFrame<sunFrames;++sunFrame){
@@ -820,6 +826,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         _putenv_s("NORTHLIGHT_TEST_SUN_CLOCK_MS",at.clock);
         frameOutput+=at.suffix;
     }else if(!resolutions.empty())_putenv_s("NORTHLIGHT_TEST_REFLECTION_RESOLUTION",resolutions[sunFrame].c_str());
+    else if(!shipFrames.empty())_putenv_s("NORTHLIGHT_TEST_TIDEGLASS_SHIPS",shipFrames[sunFrame].c_str());
     if(sunFrame)VKCHECK(vkResetCommandPool(device,pool,0));
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};

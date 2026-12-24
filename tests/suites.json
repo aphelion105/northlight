@@ -94,6 +94,7 @@
       "test_tideglass_texture_blp.py",
       "test_tideglass_x64_inputs.py",
       "test_tideglass_x64_layout.py",
+      "test_tideglass_x64_objects.py",
       "test_d3d11_liquid_cache.py",
       "test_d3d11_spell_phase.py",
       "test_actor_shadow_map.py",

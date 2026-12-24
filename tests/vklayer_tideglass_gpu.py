@@ -548,6 +548,104 @@ def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiv
     print(f'Tideglass actor reflections in waves: {counts} compared pixels at {sizes} percent, unchanged by live switches')
 
 
+def check_tideglass_ship_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, root):
+    """A ship reflects where it is now, from a model loaded once, and the nearest of ship, scenery, screen and actor wins."""
+    faces = [(0, 1, 2, 0), (0, 2, 3, 0)]
+
+    def case(ships='', wall=None, visible=900, models=(7087,), broken=(), actors=0, frames='', view=1, top=20, **settings):
+        """Ships are "display,x,y,z,yaw" from the camera. The cached wall stands this many yards ahead, or out of sight behind.
+        View 1 paints what was hit green, view 6 paints actors magenta and view 0 is the finished frame."""
+        home = root / f'case-{case.count}'
+        case.count += 1
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / file, home / 'layer' / file)
+        at = -40 if wall is None else wall
+        write_world_geometry([(at, -30, -4), (at, 30, -4), (at, 30, 30), (at, -30, 30)], faces, cache_root=home / 'world-cache')
+        # Facing down, so the light leaves it darker than the wall.
+        write_world_geometry([(0, -6, -3), (0, 6, -3), (0, 6, top), (0, -6, top)], faces, normal=(0, 0, -1), cache_root=home / 'ship')
+        transports = home / 'world-cache/transports'
+        transports.mkdir(parents=True, exist_ok=True)
+        for display in models:
+            copy2(home / 'ship/models' / ('0' * 64 + '.fgs'), transports / f'{display}.fgs')
+        for display in broken:
+            (transports / f'{display}.fgs').write_bytes(b'FGS2')
+        receiver_archive(-1, home)
+        settings = dict(ReflectionProducer=3) | settings
+        (home / 'water.ini').write_text(SURFACE_INI + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        env = {'NORTHLIGHT_TEST_REFLECTION_WALL': str(visible), 'NORTHLIGHT_TEST_TIDEGLASS_SHIPS': ships}
+        if frames:
+            env['NORTHLIGHT_TEST_TIDEGLASS_SHIP_FRAMES'] = frames
+        return 3, dict(directory=home / 'layer', settings_root=home, water_scene='reflection-pools', haze_scene='static-sun-actor-mirror',
+                       ao_strength=0, haze=0, depth_max=1, actor_occlusion=False, tideglass_surface=1, tideglass_reflections=1, static_mirror=1,
+                       tideglass_actor_mirror=actors, tideglass_reflection_view=6 if actors else view, test_env=env)
+    case.count = 0
+
+    near, left, turned = '7087,38,0,0,0', '7087,38,12,0,0', '7087,38,0,0,60'
+    cases = dict(
+        none=case(), ship=case(near), left=case(left), turned=case(turned),
+        docked=case(near, frames='|'.join((near, near, near))), sailed=case(near, frames='|'.join((near, '7087,38,6,0,0', left))),
+        gone=case(near, frames=near + '|0'),
+        sky_frame=case(view=0), ship_frame=case(near, view=0),
+        behind_wall=case(near, wall=37.5, view=0), wall_only=case(wall=37.5, view=0), before_wall=case(near, wall=38.5, view=0),
+        missing=case('8254,38,0,0,0'), broken=case('8254,38,0,0,0', broken=(8254,)), one_missing=case('8254,20,0,0,0;' + near),
+        two=case('8254,38,12,0,0;' + near, models=(7087, 8254)),
+        far=case('7087,250,79,0,0', top=100), approaching=case('7087,1500,0,0,0'), away=case('7087,1600,0,0,0'),
+        screen_hits=case(visible=10), screen_only=case(visible=10, view=0),
+        behind_screen=case(near, visible=10, view=0), before_screen=case('7087,8,0,0,0', visible=10, view=0),
+        actor=case(actors=1), actor_before=case(near, actors=1), actor_behind=case('7087,12,0,0,0', actors=1), closer=case('7087,12,0,0,0'),
+        scenery_off=case(near, ReflectionScenery=0), nothing=case(ReflectionScenery=0))
+    results = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in results.items()}
+    log = {name: result[1] for name, result in results.items()}
+
+    def pixels(name, colour):
+        return {(x, y) for y in range(H // 2, H) for x in range(W) if image[name][y][x][:3] == colour}
+    green, magenta = (0, 178, 0), (255, 0, 255)
+    hits = {name: pixels(name, green) for name in cases}
+    print({name: len(found) for name, found in hits.items()}, {name: len(pixels(name, magenta)) for name in ('actor', 'actor_before', 'actor_behind')})
+
+    assert not hits['none'] and len(hits['ship']) > 200, (len(hits['none']), len(hits['ship']), log['ship'][-2400:])
+    assert 'TIDEGLASS ship reflections active map=' in log['ship'] and 'TIDEGLASS ship' not in log['none'], log['ship'][-2400:]
+    # The pool lies left of the centre. Twelve yards to the side moves it across the picture. Turned, the flat sail looks narrower.
+    middle = {name: sum(x for x, _ in hits[name]) / len(hits[name]) for name in ('ship', 'left')}
+    assert abs(middle['ship'] - middle['left']) > 20, middle
+    assert 0 < len(hits['turned']) < len(hits['ship']) * .8, len(hits['turned'])
+    # Recorded again on one device, the ship follows its pose and its model is loaded once.
+    for name, same in (('docked', 'ship'), ('sailed', 'left'), ('gone', 'none')):
+        assert image[name] == image[same], f'{name} differs from {same}'
+        assert log[name].count('TIDEGLASS ship models ready') == 1, log[name][-2400:]
+
+    def changed(name, reference, among):
+        return sum(image[name][y][x] != image[reference][y][x] for x, y in among)
+    def inner(among):   # without the edges, where the resolve mixes in what is beside them
+        return {(x, y) for x, y in among if all((x + dx, y + dy) in among for dx in range(-5, 6) for dy in range(-5, 6))}
+    ship, screen = inner(hits['ship']), inner(hits['screen_hits'])
+    counts = dict(ship=changed('ship_frame', 'sky_frame', ship), behind_wall=changed('behind_wall', 'wall_only', ship),
+                  before_wall=changed('before_wall', 'wall_only', ship), over_wall=changed('before_wall', 'ship_frame', ship),
+                  behind_screen=changed('behind_screen', 'screen_only', screen), before_screen=changed('before_screen', 'screen_only', screen))
+    print(counts, len(ship), len(screen))
+    assert min(len(ship), counts['ship'], counts['before_wall']) > max(200, len(ship) * .9), 'the ship must show, also before a wall'
+    assert not counts['behind_wall'] and not counts['over_wall'], 'the nearer of ship and wall must hide the other'
+    assert len(screen) > 200 and not counts['behind_screen'], 'a nearer wall on screen must hide the ship'
+    assert counts['before_screen'] > 200, 'the ship must hide the wall on screen behind it'
+
+    for name, reason in (('missing', 'no model in world-cache/transports'), ('broken', 'reason=')):
+        assert image[name] == image['none'] and log[name].count('TIDEGLASS ship not reflected display=8254') == 1 and reason in log[name], log[name][-2400:]
+    assert image['one_missing'] == image['ship'] and 'display=8254' in log['one_missing']
+    assert hits['two'] >= hits['ship'] | hits['left']
+    # Models load from 1536 yards on, long before the ship can show.
+    assert hits['far'] and not hits['approaching'], (len(hits['far']), len(hits['approaching']))
+    assert 'TIDEGLASS ship models ready' in log['approaching'] and 'TIDEGLASS ship' not in log['away'], log['away'][-2400:]
+    assert image['scenery_off'] == image['nothing'] and 'TIDEGLASS ship' not in log['scenery_off']
+
+    actor = pixels('actor', magenta)
+    assert len(actor) > 40 and pixels('actor_before', magenta) == actor, (len(actor), len(pixels('actor_before', magenta)))
+    # The water behind the ship may still reflect the actor.
+    assert not pixels('actor_behind', magenta) & hits['closer'] and len(actor & hits['closer']) > 40, 'a nearer ship must hide the actor'
+    print(f"Tideglass ship reflections: {len(hits['ship'])} pixels follow the pose from one load, nearest hit wins, missing models show the sky")
+
+
 def check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, root):
     """How far reflections reach, how strongly they show, and which receiver a reduced reflection belongs to."""
     layer = root / 'layer'

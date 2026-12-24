@@ -168,6 +168,7 @@
 #include "tideglass_underwater.h"
 #include "tideglass_ripple_step.h"
 #include "tideglass_static_mirror_state.h"
+#include "tideglass_ships_state.h"
 #include "../../tideglass/src/reflection/owned_fixture_scene.h"
 #include "../../tideglass/src/world/owned_world_region.h"
 #include "../shadows/caster_coverage.h"
@@ -180,7 +181,7 @@
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
 #include "terrain_shadow_reach.h"
-#include "../world/tideglass_x64_liquid.h"
+#include "../world/tideglass_x64_objects.h"
 #include "../world/water_liquid_tiles.h"
 #include "../water/tideglass_liquid_media.h"
 #include "../../tideglass/src/settings/config.h"
@@ -200,6 +201,7 @@ namespace {
 std::mutex logLock;
 FILE* logFile=nullptr;
 std::wstring layerDir;
+uintptr_t clientThread=0;   // thread block of the client thread that loads the layer, its main one
 std::atomic<bool> gatedSpellFog{false},gatedRegionalAppearance{false}; // gated extras of the shared settings
 std::atomic<unsigned> spellFogClasses{15},spellTraceFrames{0}; // SpellLayerClasses, and SpellTrace frames (0 unless Diagnostics and RenderProfile)
 void layerSettingsCreateService();
@@ -485,6 +487,14 @@ struct Device {
     std::string wakeMap;
     NorthlightTideglassX64::Wakes wakeTracks;
     std::atomic<bool> wakeActive{false};
+    struct {
+        std::mutex lock;
+        std::string map;
+        NorthlightTideglassX64::Transports routes;
+        NorthlightTideglassX64::KnownTransports known;
+        nlvk::ship_reflections::Models models;
+        std::atomic<bool> used{false},logged{false},unreadable{false};
+    } ships;   // reflected by the water
     std::unordered_map<VkPipeline,NorthlightWeather::Kind> weatherPipelines;
     LensWeatherState weatherLens;
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
@@ -3000,6 +3010,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "equipment_lights.inl"
 #include "tideglass_actor_mirror.inl"
 #include "tideglass_receiver_plane.inl"
+#include "tideglass_ships.inl"
 #include "tideglass_reflection.inl"
 #include "tideglass_surface.inl"
 #include "tideglass_liquid_medium.inl"
@@ -4614,7 +4625,10 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
     const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
-        if(!settings.tideglassStaticMirror||(settings.water&&settings.water->config.reflectionProducer!=3))releaseStaticMirror(dev);
+        if(!settings.tideglassStaticMirror||(settings.water&&settings.water->config.reflectionProducer!=3)){
+            releaseStaticMirror(dev);
+            releaseTideglassShips(dev);
+        }
         auroraWorld(dev,state,settings);
         if(liveEffects&&settings.aurora&&pass.legacySecondary&&dev->aurora.maskResident.load(std::memory_order_acquire))
             auroraReplay(dev,cb,pass,waterResumePass(dev,pass.rp));
@@ -6084,6 +6098,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         replayEnabled=markerMode==3;
         if(const char* aurora=getenv("NORTHLIGHT_VKLAYER_AURORA_CAPTURE"))auroraCaptureEnabled=replayEnabled&&atoi(aurora)!=0;
         if(const char* water=getenv("NORTHLIGHT_VKLAYER_WATER_SNAPSHOT"))waterSnapshotForced=atoi(water)!=0;
+        clientThread=NorthlightTideglassX64::currentThreadBlock();
         layerDir=moduleDir();
         layerSettingsStartup();
         readAoSettings(aoSettings);

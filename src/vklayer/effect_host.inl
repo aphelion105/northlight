@@ -872,9 +872,9 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
         dev->CmdSetStencilCompareMask(cb,VK_STENCIL_FACE_FRONT_AND_BACK,p.stencil.compareMask);
         dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,p.stencil.reference);
     }
-    const VkDescriptorSet sets[]={draw.set,p.extraSet};
+    const VkDescriptorSet sets[]={draw.set,p.extraSet,p.secondExtraSet};
     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p.extraLayout?p.extraLayout:dev->host.layout,
-                               0,p.extraSet?2:1,sets,0,nullptr);
+                               0,!p.extraSet?1:p.secondExtraSet?3:2,sets,0,nullptr);
     const VkViewport viewport{float(view.offset.x),float(view.offset.y),float(view.extent.width),float(view.extent.height),0.f,1.f};
     dev->CmdSetViewport(cb,0,1,&viewport);
     dev->CmdSetScissor(cb,0,1,&scissor);
@@ -1210,6 +1210,8 @@ void hostDeviceGone(Device* dev){
     host.staticMirror.cancel();
     host.staticMirror.active.reset();
     host.staticMirror.fixture.reset();
+    dev->ships.models.cancel();
+    dev->ships.models.active.reset();
     host.staticSunNear.active.reset();
     host.staticSunFar.active.reset();
     host.staticSunTerrain.active.reset();
@@ -1247,6 +1249,7 @@ void hostDeviceGone(Device* dev){
     dev->DestroyQueryPool(device,host.timer.pool,nullptr);
     for(const auto pool:host.pools)dev->DestroyDescriptorPool(device,pool,nullptr);
     dev->DestroyPipelineLayout(device,host.staticMirror.pipelineLayout,nullptr);
+    dev->DestroyPipelineLayout(device,host.staticMirror.shipPipelineLayout,nullptr);
     dev->DestroyDescriptorSetLayout(device,host.staticMirror.setLayout,nullptr);
     dev->DestroyPipelineLayout(device,host.layout,nullptr);
     dev->DestroyDescriptorSetLayout(device,host.setLayout,nullptr);

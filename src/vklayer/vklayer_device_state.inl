@@ -236,6 +236,7 @@ struct HostPass {
     VkClearColorValue clearColor{};                  // the value clearTarget clears to
     VkPipelineLayout extraLayout=VK_NULL_HANDLE;
     VkDescriptorSet extraSet=VK_NULL_HANDLE;
+    VkDescriptorSet secondExtraSet=VK_NULL_HANDLE;   // only with extraSet
     VkRect2D viewport{};                             // zero extent: the whole target; the world colour is clipped to the pass's area
     VkRect2D scissor{};                              // non-zero extent: draw only inside it (a target pass; the viewport stays)
     HostTexture textures[HostTextures]{};bool weatherArt=false;

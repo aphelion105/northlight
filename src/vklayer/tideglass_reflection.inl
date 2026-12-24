@@ -45,8 +45,11 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                               const TideglassReceiverOwnership* ownership,
                               float (&rows)[96][4],HostTexture& color,HostTexture& hit){
     std::shared_ptr<const DeviceArena> scene;
+    float traceRows[ShipRowCount][4]{};
+    TideglassShips ships;
     if(choice.producer==water::ReflectionProducer::Owned){
         if(useScenery)scene=tideglassReflectedScene(dev,frame,state,config);
+        if(useScenery&&config.reflectionProducer==3)ships=bindTideglassShips(dev,frame,state,traceRows);
         choice=water::ResolveReflection(choice,scene!=nullptr);
     }
     if(!choice.screen)return false;
@@ -89,8 +92,10 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
 
     bool actorDraw=false;
     if(scene){
-        trace.extraLayout=dev->host.staticMirror.pipelineLayout;
-        trace.extraSet=scene->set;
+        std::memcpy(traceRows,rows,sizeof rows);
+        trace.rows=traceRows;trace.rowCount=ShipRowCount;
+        trace.extraLayout=dev->host.staticMirror.shipPipelineLayout;
+        trace.extraSet=scene->set;trace.secondExtraSet=ships.models?ships.models->set:scene->set;
         trace.name="Tideglass static mirror";
         trace.code=tideglass_static_reflection_spv;trace.bytes=sizeof tideglass_static_reflection_spv;
         if(ownership&&movingActor&&rows[0][2]==w&&rows[0][3]==h){
@@ -101,6 +106,7 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                 const auto& p=state.projection;
                 const float a=p.farZ/(p.farZ-p.nearZ);
                 rows[49][0]=snapshot.height;rows[49][1]=a;rows[49][2]=-p.nearZ*a;rows[49][3]=96.f;
+                std::copy_n(rows[49],4,traceRows[49]);
                 HostPass actors=trace;
                 actors.name="Tideglass actor reflection";
                 actors.code=tideglass_actor_reflection_spv;actors.bytes=sizeof tideglass_actor_reflection_spv;
@@ -129,6 +135,7 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
         static std::atomic<bool> staticLogged{false};
         if(source==2&&!staticLogged.exchange(true))logf("TIDEGLASS static mirror active source=world-cache");
         record(cb,"NORTHLIGHT_TIDEGLASS_STATIC_MIRROR_PASS");
+        if(ships.count)record(cb,"NORTHLIGHT_TIDEGLASS_SHIP_REFLECTION_PASS");
     }
     if(actorDraw){
         record(cb,"NORTHLIGHT_TIDEGLASS_ACTOR_REFLECTION_PASS");

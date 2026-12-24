@@ -65,7 +65,7 @@ APP_FILES = [
     'renderer/wotlk-emitter-profiles.json', 'renderer/m2_emitter_patch.py',
     'renderer/build_emitter_patch.py', 'renderer/emitter_pin_report.py',
     'renderer/world_emitter_coverage.py', 'renderer/world_fixture_emission.py', 'renderer/native_fixture_catalog.py', 'renderer/world_emitter_index.py', 'renderer/emitter_tracks.py',
-    'renderer/regional_fog_builder.py', 'renderer/build_celestial_disc_assets.py',
+    'renderer/regional_fog_builder.py', 'renderer/build_celestial_disc_assets.py', 'renderer/world_transports_builder.py',
     'renderer/native_model_lights.py', 'renderer/build_equipment_emitters.py',
     'renderer/build_spell_emitters.py', 'renderer/build_mount_emitters.py',
     'renderer/build_glue_emitters.py',
@@ -117,7 +117,7 @@ def runtime_drop(config, extra=''):
 RUNTIME_DROP = {'mac': runtime_drop('darwin'), 'linux': runtime_drop('x86_64-linux-gnu', '|lib-dynload/_dbm')}
 CACHE_MEMBER = re.compile(r"^([A-Za-z0-9_ ']{1,63}/\d+_\d+\.fg3|models/[0-9a-f]+\.fgs|lights/[A-Za-z0-9_ ']{1,63}\.fg[la]|"
                           r"lights/point-transmission/([A-Za-z0-9_ ']{1,63}/\d+_\d+\.fg3|models/[0-9a-f]{64}\.fgs)|lights/world-emitters-v1\.json|lights/native-fixtures\.bin|"
-                          r'fog/[A-Za-z0-9]+/\d+_\d+\.frf|celestial/(sun|moon)\.fct|northlight-cache\.json)\Z')
+                          r'fog/[A-Za-z0-9]+/\d+_\d+\.frf|celestial/(sun|moon)\.fct|transports/\d+\.fgs|northlight-cache\.json)\Z')
 MARKER = re.compile(rb'Northlight renderer (\d+\.\d+\.\d+);')
 DEV_MARKER = b'NORTHLIGHT DEV TUNING BUILD'  # embedded by build_renderer.py --dev-tuning; never ships
 STAND_MARKER = b'NORTHLIGHT STAND REPLAY BUILD'

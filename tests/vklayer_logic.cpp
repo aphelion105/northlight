@@ -33,6 +33,7 @@
 #include "../src/lights/local_light_batches.h"
 #include "point_caster_library.h"
 #include "tideglass_static_mirror_state.h"
+#include "tideglass_ships_state.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -406,6 +407,98 @@ static void mirrorRequests(){
     next=base;next.reach=480.f;CHECK(!base.covers(next));
     next=base;next.producer=1;CHECK(!base.covers(next));
     next=base;next.details=true;CHECK(!base.covers(next));
+}
+
+// A point carried into a ship's space by the shader rows and back by its pose.
+static void shipRows(){
+    using namespace nlvk::ship_reflections;
+    ReflectionObject ship{1,7087,{0,2,0,0, -2,0,0,0, 0,0,2,0, 16000,-9000,12,1}};   // turned a quarter, twice the size
+    float rows[4][4]{};
+    CHECK(instanceRows(ship,16777216,rows)&&rows[3][0]==16777216.f);
+    const auto toShip=[&](const float (&world)[3],float (&own)[3]){
+        for(unsigned k=0;k<3;++k){own[k]=0;for(unsigned i=0;i<3;++i)own[k]+=rows[k][i]*(world[i]-ship.transform[12+i]);}
+    };
+    float own[3];
+    toShip({16000-8,-9000+6,12+4},own);   // 3 ahead, 4 to its side and 2 up
+    CHECK(own[0]==3&&own[1]==4&&own[2]==2);
+    ship.transform[12]+=10;
+    CHECK(instanceRows(ship,0,rows));
+    toShip({16010-8,-9000+6,12+4},own);
+    CHECK(own[0]==3&&own[1]==4&&own[2]==2);
+    CHECK(!instanceRows(ship,NoModel,rows));
+    ship.transform[0]=ship.transform[1]=0;
+    CHECK(!instanceRows(ship,0,rows));
+}
+
+// Ship models with loads finished by hand. A model's first word is ten times its slot.
+static void shipModels(){
+    using namespace nlvk::ship_reflections;
+    using nlvk::static_mirror::Arena;using nlvk::static_mirror::DeviceArena;
+    struct Rig {
+        Models models;
+        std::vector<std::promise<Build>> loads;
+        std::vector<DisplaySlots> asked;
+        std::vector<ReflectionObject> ships;
+        int uploads=0;
+        bool uploadFails=false;
+        void place(uint32_t display,float x){ships.push_back({ships.size()+1,display,{1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1}});}
+        void frame(uint64_t now){
+            const float camera[3]={};
+            models.update(ships.data(),unsigned(ships.size()),camera,now,[&](const DisplaySlots& displays,std::shared_ptr<std::atomic<bool>>){
+                asked.push_back(displays);loads.emplace_back();return loads.back().get_future();
+            },[&](const Arena&)->std::shared_ptr<const DeviceArena>{
+                if(uploadFails)return {};
+                ++uploads;return std::make_shared<DeviceArena>();
+            });
+        }
+        void finish(std::initializer_list<uint32_t> unavailable={}){
+            Build build;build.displays=asked.back();
+            for(unsigned i=0;i<Displays;++i)
+                if(build.displays[i]&&std::find(unavailable.begin(),unavailable.end(),build.displays[i])==unavailable.end()){
+                    build.first[i]=10*i;build.arena.words={1};
+                }
+            loads.back().set_value(std::move(build));
+        }
+    };
+    {   // No ship loads nothing. Two of one display share a model, and it stays loaded while they sail, dock or leave.
+        Rig r;r.frame(0);CHECK(r.loads.empty());
+        r.place(7087,100);r.place(7087,200);
+        r.frame(1);r.frame(2);CHECK(r.loads.size()==1&&r.models.find(7087)==NoModel);
+        r.finish();r.frame(3);CHECK(r.models.find(7087)==0&&r.uploads==1);
+        const auto loaded=r.models.active;
+        for(uint64_t now=4;now<20;++now){r.ships[0].transform[12]+=now<10?1.f:0.f;r.frame(now);}
+        r.ships.clear();r.frame(20);r.place(7087,900);r.frame(21);
+        CHECK(r.models.active==loaded&&r.loads.size()==1&&r.uploads==1);
+    }
+    {   // A new display joins without hiding the loaded one. A missing one is dropped and asked for once.
+        Rig r;r.place(1,100);r.frame(0);r.finish();r.frame(1);
+        r.place(2,200);r.place(3,300);r.frame(2);
+        CHECK(r.loads.size()==2&&r.models.find(1)!=NoModel);
+        r.finish({2});r.frame(3);
+        CHECK(r.models.find(1)!=NoModel&&r.models.find(2)==NoModel&&r.models.find(3)!=NoModel);
+        for(uint64_t now=4;now<9000;now+=1000)r.frame(now);
+        CHECK(r.loads.size()==2);
+    }
+    {   // No model at all: nothing to draw and no retry.
+        Rig r;r.place(5,100);r.frame(0);r.finish({5});r.frame(1);r.frame(10000);
+        CHECK(!r.models.active&&r.loads.size()==1&&r.uploads==0);
+    }
+    {   // A failed upload or load tries again later, with the models it had.
+        Rig r;r.place(1,100);r.frame(0);r.finish();r.uploadFails=true;r.frame(1);
+        CHECK(!r.models.active&&r.loads.size()==1);
+        r.uploadFails=false;r.frame(3002);CHECK(r.loads.size()==2);
+        r.finish();r.frame(3003);CHECK(r.models.find(1)!=NoModel);
+        r.place(2,50);r.frame(3004);r.loads.back().set_exception(std::make_exception_ptr(std::bad_alloc()));
+        r.frame(3005);CHECK(r.models.find(1)!=NoModel&&r.models.find(2)==NoModel&&r.loads.size()==3);
+        r.frame(6006);CHECK(r.loads.size()==4);r.finish();
+    }
+    {   // Released while a frame still draws: a new set waits until that frame is done.
+        Rig r;r.place(1,100);r.frame(0);r.finish();r.frame(1);
+        auto held=r.models.active;
+        r.models.release();CHECK(!r.models.active&&r.models.find(1)==NoModel);
+        r.frame(2);CHECK(r.loads.size()==1);
+        held.reset();r.frame(3);CHECK(r.loads.size()==2);r.finish();r.frame(4);CHECK(r.models.find(1)==0);
+    }
 }
 
 // Reflected scenes with builds finished by hand and device memory that only counts its frees.
@@ -2443,7 +2536,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

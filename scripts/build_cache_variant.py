@@ -43,7 +43,7 @@ _MAP = '(?:' + '|'.join(MAPS) + ')'
 # on the player's machine on top of this cache; a prebuilt variant never carries them.
 ALLOWLIST = re.compile(rf'{_MAP}/\d+_\d+\.fg3|models/[0-9a-f]{{64}}\.fgs|lights/{_MAP}\.fg[la]'
                        r'|lights/native-fixtures\.bin'
-                       rf'|fog/{_MAP}/\d+_\d+\.frf|celestial/(?:sun|moon)\.fct')
+                       rf'|fog/{_MAP}/\d+_\d+\.frf|celestial/(?:sun|moon)\.fct|transports/\d+\.fgs')
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 

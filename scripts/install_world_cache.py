@@ -8,8 +8,8 @@
 
 Steps: world_scene_builder per map, in up to MAX_MAP_PARTS parts (--band K N: contiguous tile ranges) when
 there are cores for them (--parts), in parallel, largest map first, as many as the per-map memory
-budgets fit into free memory; then world_lights_builder, regional_fog_builder and
-build_celestial_disc_assets, then tests/validate_world_cache.py. Every builder runs as
+budgets fit into free memory; then world_lights_builder, regional_fog_builder,
+build_celestial_disc_assets and world_transports_builder, then tests/validate_world_cache.py. Every builder runs as
 `python -I -X utf8` and reads the archive chain without our own art layer (--without, default z),
 so installing the art layer never makes the cache stale.
 
@@ -19,7 +19,7 @@ and source hashes do not invalidate a versioned cache. Bump the affected generat
 revision only when its generated data changes; hashes remain build provenance.
 Lights and fog also depend on the scene revision. A changed scene digest rebuilds everything in <output>.staging, and only a complete,
 validated build replaces <output>, by renames (the previous cache is deleted afterwards unless
---keep-previous). Otherwise only the stale lights/, fog/ or celestial/ are rebuilt in the staging
+--keep-previous). Otherwise only the stale lights/, fog/, celestial/ or transports/ are rebuilt in the staging
 folder and swapped in folder by folder. <output>/install-manifest.json is written last. A manifest
 from before the per-step digests is migrated: its recorded chain and sources give the digests it
 was built with (our art letter in its chain is ignored). A rerun with the same digests does
@@ -36,8 +36,8 @@ the manifest's tolerated 'archive_warnings' (world_scene_builder.Assets).
 A killed run resumes from its staging folder when the digests still match (stale *.tmp files are
 swept first), and a staging folder whose build had finished completes its swap. On Windows,
 renames and deletes are retried while a virus scanner holds a file. A full build on a computer
-with less than 8 GB of installed memory is refused before anything is built (a lights, fog or
-celestial update needs about 0.5 GB and always runs). When the cache is complete, a leftover
+with less than 8 GB of installed memory is refused before anything is built (a lights, fog,
+celestial or transports update needs about 0.5 GB and always runs). When the cache is complete, a leftover
 <output>.previous and <output>/<step>.previous from an interrupted swap are deleted (unless
 --keep-previous). The orchestrator touches only <output>, <output>.staging and <output>.previous
 (side_folders()); <output>.extract belongs to the installer's zip extraction and is never touched.
@@ -85,7 +85,7 @@ import instance_maps  # noqa: E402
 import server_spawns  # noqa: E402
 
 MAPS = ['Azeroth', 'Kalimdor', 'Expansion01', 'Northrend']
-POST = ['lights', 'fog', 'celestial']
+POST = ['lights', 'fog', 'celestial', 'transports']
 FORMAT = 'northlight-world-cache-install/1'
 # Compatibility revisions, independent of DLL releases and source hashes. Bump
 # the affected revision when generated data changes; source hashes below are
@@ -98,7 +98,9 @@ FORMAT = 'northlight-world-cache-install/1'
 # Scene v7 and lights v5 light the lamp posts built into WMO groups from 128 up, and brighten all of them.
 # Lights v6 adds night lights in front of building windows.
 # Lights v7 writes <map>.fgm light emitter metadata alongside <map>.fgl for in-game tuning.
-CACHE_VERSIONS = {'scene': 7, 'lights': 7, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2}
+CACHE_VERSIONS = {'scene': 7, 'lights': 7, 'fog': 3, 'celestial': 2, 'instances': 5, 'validation': 2, 'transports': 1}
+# Generators added after caches already recorded versions. A record without one only lacks that step's output.
+ADDED_STEPS = {'transports'}
 
 
 def stale_cache_steps(manifest):
@@ -124,6 +126,7 @@ STEP_SOURCES = {
                'outdoor-light-profiles.json', 'wotlk-emitter-profiles.json'],
     'fog': ['regional_fog_builder.py', 'world_light_placements.py', 'forest_regions.inc', 'expansion_atmosphere.h'],
     'celestial': ['build_celestial_disc_assets.py', 'world_scene_builder.py', 'mpq.py', 'client_archives.py'],
+    'transports': ['world_transports_builder.py', 'build_mount_emitters.py', 'world_scene_builder.py', 'mpq.py', 'client_archives.py'],
 }
 TOP_LEVEL = ['client_archives.py', 'mpq.py']   # at the repository root, outside fp.tracked()'s namespace
 SOURCES = sorted({n for names in STEP_SOURCES.values() for n in names} | {'validate_world_cache.py', 'instance_maps.py'})
@@ -166,7 +169,7 @@ PART_MEMORY_SHARE = 0.35
 # building all 74 maps (--parts 1, a computer whose budget fits one), 0.3-0.8 GB each for 7 or 11 processes; the
 # budget leaves room for HD textures on an 8 GB computer.
 INSTANCE_MEMORY_GB = 1.5
-POST_MEMORY_GB = 0.5         # lights 0.3 GB, fog and celestial 0.15
+POST_MEMORY_GB = 0.5         # lights 0.3 GB, fog and celestial 0.15, transports 0.4
 MIN_TOTAL_GB = 7.0           # installed RAM; an "8 GB" PC may report a little less than 8 GiB
 LOCK_RETRIES = (0.2, 0.4, 0.8, 1.6, 3.0) if os.name == 'nt' else ()
 TMP = re.compile(r'\.\d+\.tmp$')
@@ -175,7 +178,7 @@ INSTANCE_FORMAT = 'northlight-world-cache-instances/1'
 INSTANCE_MANIFEST = 'instances-manifest.json'   # in <output>, and the lights builder's own in <output>/lights
 INSTANCE_STAGING = '.instmp'
 INSTANCE_READY = 'instances-ready.json'
-NOT_MAPS = {'models', 'lights', 'fog', 'celestial', 'logs'}
+NOT_MAPS = {'models', 'lights', 'fog', 'celestial', 'transports', 'logs'}
 PROGRESS = 'json'
 print_lock = threading.Lock()
 warned, warned_lock = set(), threading.Lock()   # archives this run has shown an archive_warning for
@@ -339,7 +342,7 @@ def _hash(*parts):
 
 
 def step_digests(inputs, without=None):
-    """{'scene:<map>': .., 'lights': .., 'fog': .., 'celestial': ..} of an inputs record. The view is not
+    """{'scene:<map>': .., 'lights': .., 'fog': .., 'celestial': .., 'transports': ..} of an inputs record. The view is not
     part of it (the chain is), and archives of the art letters in `without` are ignored."""
     without = inputs.get('without', '') if without is None else without
     chain = [[a['archive'].lower(), a['bytes'], a['mtime_ns']] for a in inputs['archives']
@@ -351,6 +354,8 @@ def step_digests(inputs, without=None):
     digests['lights'] = _hash('lights', list(scene.values()), own['lights'])
     digests['fog'] = _hash('fog', list(scene.values()), own['fog'])
     digests['celestial'] = _hash('celestial', chain, inputs['locale'], own['celestial'])
+    if own.get('transports'):
+        digests['transports'] = _hash('transports', chain, inputs['locale'], own['transports'])
     return digests
 
 
@@ -358,9 +363,10 @@ def builder_revisions(inputs):
     """Read recorded revisions exactly; absent versions identify legacy caches."""
     if 'cache_versions' in inputs:
         versions = inputs['cache_versions']
-        if not isinstance(versions, dict) or any(type(versions.get(k)) is not int or versions[k] < 1 for k in CACHE_VERSIONS):
+        steps = [k for k in CACHE_VERSIONS if k not in ADDED_STEPS or not isinstance(versions, dict) or k in versions]
+        if not isinstance(versions, dict) or any(type(versions.get(k)) is not int or versions[k] < 1 for k in steps):
             raise ValueError('Invalid cache generator versions')
-        return {step: {'cache_version': versions[step]} for step in CACHE_VERSIONS}
+        return {step: {'cache_version': versions[step]} for step in steps}
     sources = inputs['sources']
     return {step: {n: sources.get(n) for n in names} for step, names in STEP_SOURCES.items()}
 
@@ -406,6 +412,8 @@ def present(output, step, maps):
         return (output / 'lights/native-fixtures.bin').is_file() and all((output / 'lights' / f'{m}.fgl').is_file() for m in maps)
     if step == 'fog':
         return (output / 'fog' / 'manifest.json').is_file()
+    if step == 'transports':
+        return (output / 'transports' / 'manifest.json').is_file()
     return all((output / 'celestial' / f'{b}.fct').is_file() for b in ('sun', 'moon'))
 
 
@@ -726,6 +734,8 @@ def post_problems(staging, steps, built):
             problems.append('missing lights/native-fixtures.bin')
     if 'celestial' in steps:
         problems += [f'missing celestial/{b}.fct' for b in ('sun', 'moon') if not (staging / 'celestial' / f'{b}.fct').is_file()]
+    if 'transports' in steps and not (staging / 'transports/manifest.json').is_file():
+        problems.append('missing transports/manifest.json')
     if 'fog' in steps:
         fog = read_json(staging / 'fog/manifest.json') or {}
         problems += [f'fog {m}: {v["tiles"]}/{v["expected"]} tiles' for m, v in fog.get('maps', {}).items()
@@ -815,7 +825,7 @@ def finish_staging(staging, output, digests, keep_previous):
 
 def memory_refusal(mode, total):
     """The preflight error of a build on `total` bytes of installed memory, or None. Only a full build
-    (the scene step, up to 6.5 GB per map) is refused; lights, fog and celestial need about 0.5 GB."""
+    (the scene step, up to 6.5 GB per map) is refused; the other steps need about 0.5 GB."""
     if mode == 'full' and total < MIN_TOTAL_GB * (1 << 30):
         return (f'building the world cache needs a computer with at least 8 GB of memory '
                 f'(this one has {total / (1 << 30):.1f} GB)')
@@ -856,7 +866,8 @@ def post_specs(steps, cache, staging, built, common):
     specs = {'lights': [fp.tracked('world_lights_builder.py'), '--cache', cache, '--output', staging / 'lights',
                         '--maps', *built, *common],
              'fog': [fp.tracked('regional_fog_builder.py'), '--cache', cache, '--output', staging / 'fog', *common],
-             'celestial': [fp.tracked('build_celestial_disc_assets.py'), '--output', staging / 'celestial', *common]}
+             'celestial': [fp.tracked('build_celestial_disc_assets.py'), '--output', staging / 'celestial', *common],
+             'transports': [fp.tracked('world_transports_builder.py'), '--output', staging / 'transports', *common]}
     return [(s, specs[s], logs / f'{s}.log', None, POST_MEMORY_GB * (1 << 30)) for s in steps]
 
 

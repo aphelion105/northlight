@@ -56,10 +56,9 @@ struct Inputs {
     std::array<Ship,16> ships{};
     std::array<Material,256> materials{};
     unsigned shipCount=0,materialCount=0;
-#ifdef NORTHLIGHT_NATIVE_GX
+    // Poses a source-linked client gives directly. They need no route proof.
     unsigned transportCount=0;
     ReflectionObject transports[kMaxReflectionObjects]{};
-#endif
     // Layout groups found (1 liquid, 2 materials, 4 ships, 8 poses, 32 type 11 transports, 64 object manager)
     // and the transports the last object table walk kept.
     unsigned layout=0,knownTransports=0;
@@ -251,24 +250,17 @@ class Transports {
 public:
     struct Stats {unsigned posed=0,tracked=0,moving=0,inRange=0;float nearest=-1;std::uint32_t display=0;} stats;
     void reset(){routes={};stats={};}
-    void sample(const Inputs& inputs,unsigned now,WaterHostWorldFrame& frame){
-        frame.reflectionObjectCount=0;
+    // The transports on this map near the camera, with their current poses.
+    unsigned select(const Inputs& inputs,unsigned now,const float* camera,ReflectionObject (&out)[kMaxReflectionObjects]){
+        unsigned count=0;
         stats={};
-#ifdef NORTHLIGHT_NATIVE_GX
-        for(unsigned i=0;i<inputs.transportCount;++i){
-            const auto& pose=inputs.transports[i];
-            auto& object=frame.reflectionObjects[frame.reflectionObjectCount++];
-            object.identity=pose.identity;
-            object.display=pose.display;
-            std::copy_n(pose.transform,16,object.transform);
-        }
-#endif
+        for(unsigned i=0;i<inputs.transportCount&&count<kMaxReflectionObjects;++i)out[count++]=inputs.transports[i];
         for(auto& route:routes)if(route.guid&&now-route.seen>4000)route={};
         for(unsigned i=0;i<inputs.shipCount;++i){
             const auto& ship=inputs.ships[i];
             if(!ship.guid||!ship.display)continue;
             ++stats.posed;
-            const float dx=ship.transform[12]-frame.values.cameraPosition[0],dy=ship.transform[13]-frame.values.cameraPosition[1];
+            const float dx=ship.transform[12]-camera[0],dy=ship.transform[13]-camera[1];
             const float distance=std::sqrt(dx*dx+dy*dy);
             if(stats.nearest<0||distance<stats.nearest){stats.nearest=distance;stats.display=ship.display;}
             if(!ship.known){
@@ -286,10 +278,21 @@ public:
             ++stats.moving;
             if(distance>kReflectionObjectRange)continue;
             ++stats.inRange;
-            if(frame.reflectionObjectCount==kWaterHostMaxReflectionObjects)continue;
-            auto& object=frame.reflectionObjects[frame.reflectionObjectCount++];
+            if(count==kMaxReflectionObjects)continue;
+            auto& object=out[count++];
             object.identity=ship.guid;object.display=ship.display;
             std::copy_n(ship.transform,16,object.transform);
+        }
+        return count;
+    }
+    void sample(const Inputs& inputs,unsigned now,WaterHostWorldFrame& frame){
+        static_assert(kWaterHostMaxReflectionObjects>=kMaxReflectionObjects);
+        ReflectionObject objects[kMaxReflectionObjects];
+        frame.reflectionObjectCount=select(inputs,now,frame.values.cameraPosition,objects);
+        for(unsigned i=0;i<frame.reflectionObjectCount;++i){
+            auto& object=frame.reflectionObjects[i];
+            object.identity=objects[i].identity;object.display=objects[i].display;
+            std::copy_n(objects[i].transform,16,object.transform);
         }
     }
 };
