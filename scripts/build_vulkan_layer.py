@@ -1121,7 +1121,7 @@ def compile_tideglass(tool, generated):
     magma_bakes = ('cells', 'slope', 'noise', 'foam', 'flow')
     inputs = ('underwater_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
-              'water_ps.hlsl', 'water_lamps_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
+              'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
               'reflection_visibility.hlsli',
               'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli')
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
@@ -1266,6 +1266,19 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 }
 ''', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, lamp_glints, 'tideglass_lamp_glints')
+
+    surface_fxaa = water / 'tideglass_surface_fxaa.hlsl'
+    surface_fxaa.write_text('''#define main tideglassFxaa
+#include "fxaa_ps.hlsl"
+#undef main
+float4 main(float4 raster : SV_Position) : SV_Target0
+{
+    const float2 surface = tex2Dlod(sDepth, float4(raster.xy * cTexelGrid.xy, 0, 0)).rg;
+    if (surface.r >= 1.0 || surface.g > .5) discard;
+    return tideglassFxaa(raster.xy - 0.5);
+}
+''', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, surface_fxaa, 'tideglass_surface_fxaa')
 
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',

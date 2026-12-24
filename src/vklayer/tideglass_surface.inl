@@ -6,6 +6,8 @@
 #include "tideglass_surface_composite.h"
 #include "tideglass_surface_composite_fine.h"
 #include "tideglass_lamp_glints.h"
+#include "tideglass_surface_fxaa.h"
+#include "tideglass_smoothed_water_frag.h"
 #include "tideglass_wakes.inl"
 
 void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkViewport& viewport,unsigned w,unsigned h){
@@ -43,6 +45,30 @@ bool drawTideglassLampGlints(Device* dev,VkCommandBuffer cb,HostFrame& frame,Hos
     pass.blend.srcColorBlendFactor=pass.blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
     pass.blend.colorBlendOp=VK_BLEND_OP_ADD;
     return hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass);
+}
+
+// A failed pass leaves the painted water as it was.
+bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& surface,const float (&water)[96][4]){
+    const auto& world=frame.world;
+    const HostTarget* smoothed;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        smoothed=hostTarget(dev,frame,"Tideglass smoothed water",world.key.w,world.key.h,world.colorFormat);
+    }
+    const auto* painted=smoothed?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
+    if(!painted)return false;
+    HostPass smooth;
+    smooth.name="Tideglass edge smoothing";smooth.target=smoothed;
+    smooth.code=tideglass_surface_fxaa_spv;smooth.bytes=sizeof tideglass_surface_fxaa_spv;
+    smooth.rows=water;smooth.rowCount=2;
+    smooth.textures[0]={surface.view};smooth.textures[2]={painted->view,true};
+    if(!hostDraw(dev,cb,frame,smooth,nlvk::Family::Tideglass))return false;
+    HostPass apply;
+    apply.name="Tideglass smoothed water";
+    apply.code=tideglass_smoothed_water_frag_spv;apply.bytes=sizeof tideglass_smoothed_water_frag_spv;
+    apply.textures[0]={surface.view};apply.textures[1]={smoothed->view};
+    apply.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    return hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass);
 }
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
@@ -154,14 +180,22 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     pass.bytes=fine?sizeof tideglass_surface_composite_fine_spv:sizeof tideglass_surface_composite_spv;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);
-#endif
-    if(fine&&lampLimit&&!config.reflectionView&&!config.refractionDebug&&!config.seabedDebug&&!config.reflectionDebug&&
+    const bool inspecting=config.reflectionView||config.refractionDebug||config.seabedDebug||config.reflectionDebug;
+    if(fine&&lampLimit&&!inspecting&&
        drawTideglassLampGlints(dev,cb,frame,pass,c,state,lampLimit)){
         static std::atomic<bool> glintsLogged{false};
         if(!glintsLogged.exchange(true))logf("TIDEGLASS lamp glints active map=%s",state.map);
     }
+    if(config.antiAliasing&&!inspecting&&!tideglassReflectionView(config)){
+        static std::atomic<bool> smoothingLogged{false},skipLogged{false};
+        if(smoothTideglassSurface(dev,cb,frame,*surface,c)){
+            if(!smoothingLogged.exchange(true))logf("TIDEGLASS edge smoothing active");
+            record(cb,"NORTHLIGHT_TIDEGLASS_EDGE_SMOOTHING_PASS");
+        }else if(!skipLogged.exchange(true))logf("TIDEGLASS edge smoothing skipped: a pass or its target was unavailable");
+    }
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);
+#endif
     static std::atomic<bool> logged{false};
     if(!logged.exchange(true))logf("TIDEGLASS surface active material=water prefix=verified");
     record(cb,"NORTHLIGHT_TIDEGLASS_SURFACE_PASS");

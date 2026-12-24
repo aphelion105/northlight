@@ -43,7 +43,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"SpellLayer", F::Fog}, {"SpellFog", F::Fog}, {"SpellLayerClasses", F::Fog}, {"SpellTrace", F::Fog},
         {"Underwater", F::Tideglass}, {"Lava", F::Tideglass}, {"Reflection", F::Tideglass},
         {"WaveStrength", F::Tideglass}, {"WaveSpeed", F::Tideglass}, {"WaveCrestShape", F::Tideglass}, {"WaveCrestSharpness", F::Tideglass}, {"FineHighlights", F::Tideglass},
-        {"FoamStrength", F::Tideglass}, {"OpenWaterCrestFoam", F::Tideglass}, {"Clarity", F::Tideglass}, {"SurfaceBlur", F::Tideglass},
+        {"FoamStrength", F::Tideglass}, {"OpenWaterCrestFoam", F::Tideglass}, {"Clarity", F::Tideglass}, {"SurfaceBlur", F::Tideglass}, {"AntiAliasing", F::Tideglass},
         {"HDRWideBloom", F::AoBloom}, {"HDRBloomStrength", F::AoBloom},
         {"NameMask", F::AoBloom}, {"NameMaskDebug", F::AoBloom}};
     return keys;
