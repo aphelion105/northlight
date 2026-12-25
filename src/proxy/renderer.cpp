@@ -139,6 +139,10 @@ extern "C" __attribute__((no_builtin("memcmp"),no_builtin("bcmp"))) int memcmp(c
 
 #ifdef NORTHLIGHT_WATER
 #include "../../tideglass/integrations/northlight/water_bridge.h"
+#include "tideglass_ground_wetness.h"
+#ifdef _WIN64
+#include "tideglass_puddle_ground.h"
+#endif
 #ifndef _WIN64
 #include "liquid_bounds_cache.h"
 #endif
@@ -488,6 +492,12 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     std::unique_ptr<NorthlightWaterRenderer> water;
 #ifdef NORTHLIGHT_WATER
     NorthlightWaterBridge cooperativeWater;
+    NorthlightSettings::PuddleSettings puddleSettings;
+    NorthlightTideglass::GroundWetness puddleWetness;
+    bool puddlesReported=false;
+#ifdef _WIN64
+    NorthlightTideglass::PuddleGround puddleGround;
+#endif
     bool cooperativeWaterEnabled=false;
 #ifndef _WIN64
     // The guard belongs to replay. Only this hint crosses to the game thread.
@@ -4592,6 +4602,9 @@ public:
 #endif
                 NorthlightNativeViewDistance::available());
             NorthlightNativeViewDistance::request(settingsService->drawDistanceYards());
+#ifdef NORTHLIGHT_WATER
+            puddleSettings=settingsService->puddles();
+#endif
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
             tideglassDaylightSetting=settingsService->tideglassDaylight();
 #endif
@@ -5750,6 +5763,9 @@ public:
             hdr.settings.apply(update->runtime->hdr);
             if(nativeMoreLights)nativeMoreLights->limits(update->runtime->nativeLightLimits[0],update->runtime->nativeLightLimits[1]);
             NorthlightNativeViewDistance::request(update->runtime->drawDistanceYards);
+#ifdef NORTHLIGHT_WATER
+            puddleSettings=update->runtime->puddles;
+#endif
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
             tideglassDaylightSetting=update->runtime->tideglassDaylight;
 #endif

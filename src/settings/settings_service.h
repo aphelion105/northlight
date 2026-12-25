@@ -33,7 +33,6 @@ class Service {
     const std::optional<bool> waterAtStartup;
     const std::function<bool(Field&)> availableOnBackend;
     const bool embeddedRenderer;
-    const bool waterPuddles;
     const bool extendedWaterControls;
     std::string legacy;HdrStatus hdr;
     mutable std::mutex mutex;std::condition_variable wake;bool stopping=false,busy=false,snapshotJob=false;
@@ -53,7 +52,7 @@ class Service {
     }
     std::vector<Field> fieldsOf(const Documents& docs,const Documents& base,const Config& runtime,const std::string& profile,
                                 const NorthlightAppearancePresets::Catalog& presets)const{
-        auto fields=schema(docs,base,runtime,legacy,backends(),profile,store.hasWaterSettings(),embeddedRenderer,directory,waterPuddles,&presets,extendedWaterControls);
+        auto fields=schema(docs,base,runtime,legacy,backends(),profile,store.hasWaterSettings(),embeddedRenderer,directory,true,&presets,extendedWaterControls);
         if(availableOnBackend){
             for(auto& field:fields)field.available=field.available&&availableOnBackend(field);
             fields.erase(std::remove_if(fields.begin(),fields.end(),[](const Field& field){return field.hidden;}),fields.end());
@@ -77,6 +76,7 @@ class Service {
     static std::shared_ptr<Config> effective(const Config& runtime,const Config& config){
         auto out=std::make_shared<Config>(runtime);out->quality=liveQualityUpdate(runtime.quality,config.quality);out->celestial=config.celestial;
         out->hdr=config.hdr;out->nativeLightLimits=config.nativeLightLimits;
+        out->puddles=config.puddles;
         out->drawDistanceYards=config.drawDistanceYards;out->tideglassDaylight=config.tideglassDaylight;return out;
     }
     // Caller holds no lock. Publishes the update the renderer applies at its next frame boundary.
@@ -217,7 +217,7 @@ public:
     // No file access that can fail for good: the creation-time snapshot is read unlocked (the renderer's own loaders do the same).
     explicit Service(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,
                      std::function<bool(Field&)> backendAvailability={},WaterSettings waterMode=WaterSettings::External,bool embedded=false,bool extendedWater=false)
-        :directory(root),store(root,2000,water.has_value()||waterMode==WaterSettings::Embedded?waterMode:WaterSettings::Disabled),waterAtStartup(water),availableOnBackend(std::move(backendAvailability)),embeddedRenderer(embedded),waterPuddles(waterMode==WaterSettings::Embedded),extendedWaterControls(extendedWater){
+        :directory(root),store(root,2000,water.has_value()||waterMode==WaterSettings::Embedded?waterMode:WaterSettings::Disabled),waterAtStartup(water),availableOnBackend(std::move(backendAvailability)),embeddedRenderer(embedded),extendedWaterControls(extendedWater){
         attach();introductionDone.store(Introduction::seen(directory));
         worker=std::thread([this]{work();});
     }
@@ -246,6 +246,7 @@ public:
         return active->hdr;
     }
     unsigned drawDistanceYards()const{std::lock_guard<std::mutex> lock(mutex);return active->drawDistanceYards;}
+    PuddleSettings puddles()const{std::lock_guard<std::mutex> lock(mutex);return active->puddles;}
     bool tideglassDaylight()const{std::lock_guard<std::mutex> lock(mutex);return active->tideglassDaylight;}
     std::string revision()const{std::lock_guard<std::mutex> lock(mutex);return activeRevision;}
     bool needsIntroduction()const{return !introductionDone.load();}

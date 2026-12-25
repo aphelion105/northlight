@@ -73,7 +73,7 @@ template<class Tiles> struct GroundField {
         if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             Data data;
             try {data=pending.get();} catch(const std::exception &) {}
-            if (wanted.map==submitted.map && wanted.tile.cells==submitted.tile.cells) {
+            if (requested && wanted.map==submitted.map && wanted.tile.cells==submitted.tile.cells) {
                 valid=publish(data);resident=submitted;
             }
         }
@@ -88,6 +88,12 @@ template<class Tiles> struct GroundField {
                 requested=true;
             } catch(const std::system_error &) {requested=false;}
         }
+    }
+
+    // Stop retaining a retired scene without waiting for a worker on the device thread.
+    void invalidate() {
+        valid=requested=false;
+        submitted={};resident={};
     }
 
     // Whether the published heights still reach far enough around this camera.

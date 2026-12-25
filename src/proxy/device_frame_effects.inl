@@ -109,8 +109,10 @@
         IDirect3DTexture9 *liquidMask=nullptr,*liquidForeground=nullptr;
         bool liquidShaded=false;
         if(cooperativeWaterEnabled&&debugMode==0&&worldDebug==0){
+            WaterHostPuddleResources puddles{};
+            const bool wetGround=preparePuddles(puddles);
 #ifdef _WIN64
-            if(!cooperativeWater.Attempted()&&tideglassSubmerged())prepareCooperativeWater(desc,saved.viewport,false);
+            if(!cooperativeWater.Attempted()&&(wetGround||tideglassSubmerged()))prepareCooperativeWater(desc,saved.viewport,false);
 #else
             prepareCooperativeWater(desc,saved.viewport,false);
 #endif
@@ -118,6 +120,24 @@
                 const DWORD waterNameStencil=nameMask.armed()&&nameMask.hasMarks()&&maskStencil&&worldDepth
                     ?NorthlightNameStencil::kBit:0;
                 supplyTideglassEnvironment();
+                // Apply wet ground once to encoded scene colour, before deferred
+                // liquids and HDR decode. A land-only frame has no liquid snapshot.
+                if(wetGround){
+                    puddles.base={sizeof(puddles),depthTex,worldDepth,waterMask};
+                    puddles.actors=aoActorOn?aoActorMask->textureForDepth(worldDepth):nullptr;
+                    puddles.effects=coverage;
+                    puddles.emission=effectCoverage.hasEmission();
+                    puddles.rainMask=rainMaskTex;
+                    puddles.nameStencil=waterNameStencil;
+                    if(cooperativeWater.Puddles(puddles)){
+                        gpuProfile->mark("TideglassPuddles");
+                        if(!puddlesReported){
+                            logf("TIDEGLASS puddles active map=%s wetness=%.3f rain=%.3f",world->tideglassMap().c_str(),
+                                 puddles.wetness,puddles.rain);
+                            puddlesReported=true;
+                        }
+                    }
+                }
                 liquidMask=cooperativeWater.Liquid()?tideglassCoverage(waterMask):nullptr;
                 const bool keepRain=!rainColorTex&&cooperativeWater.HasSurface()&&snapshotTideglassRain(saved.targets[0],rainMaskTex);
                 if(liquidMask){

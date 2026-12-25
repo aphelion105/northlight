@@ -113,6 +113,15 @@ struct WaterHostLightingResources
     WaterHostSurfaceResources surface;
     IDirect3DTexture9** diffuse;
 };
+// WaterHostPuddles only. All textures are borrowed for this synchronous draw.
+// A null bed selects the ground captured by the native client reader.
+struct WaterHostPuddleResources
+{
+    WaterHostResources base;
+    IDirect3DTexture9 *bed, *actors, *effects, *rainMask;
+    float origin[2], wetness, rain;
+    uint32_t nameStencil, emission;
+};
 struct WaterHostAPI
 {
     uint32_t abi, size;

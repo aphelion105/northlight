@@ -1,0 +1,78 @@
+// Hidden device and texture helpers come from shadow_transition_gpu.cpp.
+#include "host_api.h"
+
+int main(int argc,char** argv){
+    assert(argc==4);
+    GPU gpu(argv[1]);
+    auto* d=gpu.d;
+    HMODULE core=LoadLibraryA(argv[2]);assert(core);
+    auto get=reinterpret_cast<WaterHostGetAPIFn>(GetProcAddress(core,"WaterHostGetAPI"));assert(get);
+    auto* api=get(kWaterHostABI,sizeof(WaterHostAPI));assert(api);
+    auto* context=api->create(d,argv[3]);assert(context);
+    constexpr unsigned size=64;
+    constexpr DWORD stock=0x53908010;
+    using F=std::array<float,4>;
+    auto solid=[&](F value){return gpu.tex(rgbaImage(1,1,[&](unsigned,unsigned){return value;}));};
+    IDirect3DSurface9 *target{},*staging{},*z{};
+    ok(d->CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));
+    ok(d->CreateOffscreenPlainSurface(size,size,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&staging,nullptr));
+    ok(d->CreateDepthStencilSurface(size,size,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&z,nullptr));
+    ok(d->SetRenderTarget(0,target));ok(d->SetDepthStencilSurface(z));
+    WaterFrameValues input{};
+    input.cameraRelativeView[0]=input.cameraRelativeView[5]=input.cameraRelativeView[15]=1;
+    input.cameraRelativeView[10]=-1;input.cameraPosition[2]=4;
+    // A wide field of view includes glancing angles where the blue sky
+    // reflection outweighs the darkening of wet ground.
+    input.glProjection[0]=input.glProjection[5]=.25f;input.glProjection[11]=1;
+    input.glProjection[10]=1.002f;input.glProjection[14]=-.2f;
+    input.toLight[2]=input.daylight=1;input.fogEnd=100;
+    input.fogColor=0xff2030ff;input.sunColor=input.directColor=0xffffffff;
+    input.viewport={0,0,size,size,0,1};
+    WaterHostPuddleResources r{};
+    r.base={sizeof(r),solid({.976f,0,0,0}),z};
+    r.origin[0]=r.origin[1]=-76.8f;
+    r.bed=solid({0,1,0,0});
+    auto* mask=solid({1,1,1,1});
+    auto check=[&](bool draw,bool changed){
+        auto* frame=api->copy_frame(&input,sizeof(input));assert(frame);
+        WaterHostStamp stamp{};
+        assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_STENCIL,stock,1,0x80));
+        ok(d->BeginScene());
+        const bool drawn=api->draw(context,stamp,WaterHostPuddles,&r.base,1)!=0;
+        ok(d->EndScene());assert(drawn==draw);
+        assert(api->end_frame(context));
+        DWORD bits=0;ok(d->GetRenderState(D3DRS_COLORWRITEENABLE,&bits));assert(bits==15);
+        ok(d->GetRenderTargetData(target,staging));
+        D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        unsigned count=0,reflected=0;
+        for(unsigned y=0;y<size;++y){
+            const auto* row=reinterpret_cast<const DWORD*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch);
+            for(unsigned x=0;x<size;++x){
+                assert((row[x]>>24)==(stock>>24));
+                count+=row[x]!=stock;
+                reflected+=(row[x]&255)>(stock&255)+2;
+            }
+        }
+        ok(staging->UnlockRect());
+        std::printf("wet=%.2f changed=%u reflected=%u\n",r.wetness,count,reflected);std::fflush(stdout);
+        assert(changed ? count>size && reflected>0 : count==0);
+    };
+    check(false,false);
+    r.wetness=1;check(true,true);
+    for(auto** slot:{&r.actors,&r.base.nativeWater,&r.effects,&r.rainMask}){
+        *slot=mask;check(true,false);*slot=nullptr;
+    }
+    r.emission=1;r.effects=solid({0,0,1,0});check(true,false);
+    r.effects=solid({0,0,0,1});check(true,false);r.effects=nullptr;r.emission=0;
+    r.nameStencil=0x80;check(true,false);r.nameStencil=0;
+    input.cameraInWater=1;check(false,false);input.cameraInWater=0;
+    input.cameraInSlime=1;check(false,false);input.cameraInSlime=0;
+    r.bed=solid({0,0,0,0});check(true,false);
+    r.bed=solid({0,1,2,1});check(true,false);
+    r.bed=solid({5,1,0,0});check(true,false);
+    r.bed=nullptr;check(false,false);
+    ok(d->SetDepthStencilSurface(nullptr));z->Release();target->Release();staging->Release();
+    assert(api->destroy(context));assert(api->can_unload());FreeLibrary(core);
+    std::printf("PUDDLES_PASS %s\n",argv[1]);
+}
