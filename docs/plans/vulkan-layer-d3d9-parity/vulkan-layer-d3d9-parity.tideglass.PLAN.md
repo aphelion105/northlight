@@ -335,7 +335,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-9, AC-11, AC-16, AC-17
   - *Commit* `Verify gameplay benchmark clients and evidence modes`
 
-- [ ] **8.2 Stage equivalent settings, isolated controls, and reproducible receipts** — step 13, staging and recording
+- [x] **8.2 Stage equivalent settings, isolated controls, and reproducible receipts** — step 13, staging and recording
   - *Done when* Test private settings staging, unchanged originals, failed attempts, and unique outputs. Verify matched Native legacy `ShortReflectionDistance` vs. canonical `ReflectionDistance` pairs, `Tideglass` vs. `AoBloom` control with zero Tideglass draws, separate `Effects=0` control, and complete receipt hashes, hardware, settings, timings, and images.
   - *Satisfies* AC-1, AC-6, AC-9, AC-11, AC-16, AC-17
   - *Commit* `Stage isolated Tideglass comparisons and record run evidence`

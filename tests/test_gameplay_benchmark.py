@@ -22,6 +22,7 @@ import analyze_mrt_runs
 import gameplay_runtime as runtime
 import northrend_fixture_server as fixture
 import compare_vulkan_haze as haze_parity
+import tideglass_receipt
 
 
 def events(scene):
@@ -958,7 +959,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     'GATE evidence=Shadows\n'
                     'CONTACTAO first injection after world pass\nCONTACTBLOOM active\n'
                     'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog=0 hide=none strength=0.600\n'
-                    'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\nTIDEGLASS settings: tideglassunderwater=1\n'
+                    'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\nTIDEGLASS settings: tideglassunderwater=0\n'
                     'SHOT wrote 1280x720 world target\n')
             log = root / 'northlight.vulkan.log'
             log.write_text(body, encoding='utf-8')
@@ -1002,7 +1003,8 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     'CONTACTAO first injection after world pass\nCONTACTBLOOM active\n'
                     'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog=1 hide=none strength=0.600\n'
                     'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\n'
-                    'TIDEGLASS settings: tideglassunderwater=1\nSHOT wrote 1280x720 world target\n' + passes, encoding='utf-8')
+                    f'TIDEGLASS settings: tideglassunderwater={int("Tideglass" in f"{gate or family} {accepted}")}\n'
+                    'SHOT wrote 1280x720 world target\n' + passes, encoding='utf-8')
                 return bench.backend_evidence(args, root, scene)
             for family in ('none', 'AoBloom'):
                 with self.subTest(family=family):
@@ -1022,6 +1024,16 @@ class GameplayBenchmarkTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, f'did not draw the liquid of {scene}'):
                             check(scene, family, shadows + 'TIDEGLASS static mirror active source=world-cache\n', accepted=accepted)
             check('crowd8', 'Tideglass', shadows + 'ACTORSHADOW selected=3 radius=40\n')
+            draw = 'TIDEGLASS surface active material=water prefix=verified'
+            self.assertEqual(check('harbour', 'Tideglass', f'10:00:00.000 [ 1] {draw}\n' * 2)['tideglass_draws'], [draw])
+            self.assertEqual(check('harbour', 'AoBloom', 'TIDEGLASS liquid archive ready: water\n')['tideglass_draws'], [])
+            for leak in (surface, magma, 'TIDEGLASS puddles active map=Kalimdor sky=palette\n',
+                         'TIDEGLASS native rain impacts drawn count=15\n',
+                         'TIDEGLASS actor reflection submitted flat-plane static-cache direct=2 height=1.0 faces=1\n',
+                         'TIDEGLASS settings: tideglasssurface=1\n'):
+                for family in ('AoBloom', 'none'):
+                    with self.subTest(leak=leak, family=family), self.assertRaisesRegex(ValueError, 'with the family off'):
+                        check('harbour', family, leak)
 
     def test_vklayer_regional_fog_follows_the_accepted_families(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
@@ -1039,7 +1051,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                'CONTACTAO first injection after world pass\nCONTACTBLOOM active\n'
                                f'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog={regional} hide=none strength=0.600\n'
                                'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\n'
-                               'TIDEGLASS settings: tideglassunderwater=1\nSHOT wrote 1280x720 world target\n', encoding='utf-8')
+                               'TIDEGLASS settings: tideglassunderwater=0\nSHOT wrote 1280x720 world target\n', encoding='utf-8')
 
             # Fog is read from the accepted family names (they hold commas themselves), not only from the evidence tokens.
             accepted = 'AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Local lights'
@@ -1439,6 +1451,251 @@ class GameplayBenchmarkTests(unittest.TestCase):
         self.assertEqual(result['effects']['Bloom'], 'HDR composition')
         self.assertEqual(result['effects']['ProbeGI'], 'waiting for probe worker')
         self.assertEqual(result['effects']['WeatherLens'], 'rain active')
+
+
+class TideglassComparisonTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory(dir=bench.live.fp.output_dir())
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, files):
+        for name, data in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+    def inputs(self, native_reader=b'ReflectionOwnedTextureCacheMiB'):
+        self.write({'client/WowClient64.exe': b'stock', 'client/water.ini': '[Water]\nClarity=9\n',
+                    'client/world-cache/Kalimdor/36_31.fg3': b'FGS3' + bytes(8),
+                    'client/northlight-quality.ini': '[Quality]\nPreset=Performance\n',
+                    'client/appearance-presets/Client.ini': 'client',
+                    'runtime/WowClientNorthlight64.exe': b'\0ReflectionDistance\0ShortReflectionDistance\0' + native_reader,
+                    **{f'runtime/{name}': b'dll' for name in ('d3d9.dll', 'northlight-assets.bin', 'water-core.dll', 'backend.dll')},
+                    'runtime/water.ini': '[Water]\nClarity=1\n', 'runtime/shadow-range-profiles.ini': 'runtime',
+                    **{f'runtime/{path.as_posix()}': b'layer' for path in bench.VKLAYER_FILES},
+                    'shared/water.ini': '; both\r\n[Water]\r\nClarity=2\r\nReflectionDistance=2\r\nshortreflectiondistance = 1\r\n'
+                                        '[RegionalSlime]\r\n1497=0.5\r\n',
+                    'shared/northlight-quality.ini': '[Quality]\nPreset=Balanced\nRenderProfile=1\nEffects=1\n',
+                    'shared/appearance-presets/Shared.ini': 'shared'})
+
+    def stage(self, case, name, **options):
+        client, runtime = self.root / 'client', self.root / 'runtime'
+        args = Namespace(**{'case': case, 'client': client, 'data': client / 'Data', 'runtime': runtime, 'render_profile': False,
+                            'backend': runtime / 'backend.dll', 'effects': None if case == 'native-vulkan' else 1,
+                            'evidence_family': 'Tideglass', 'shared_settings': self.root / 'shared', **options})
+        report = {'runtime': {}}
+        copies = [Path('WowClient64.exe'), Path('world-cache/Kalimdor/36_31.fg3'), Path('northlight-quality.ini')]
+        with (patch.object(bench.live, 'copies', return_value=copies), patch.object(bench.live, 'stage_pe'),
+              patch.object(bench.live, 'link_asset', side_effect=bench.shutil.copyfile),
+              patch.object(bench.client_archives, 'chain', return_value=[])):
+            bench.stage(args, 'harbour', self.root / name, report)
+        return report
+
+    def test_every_backend_gets_the_same_shared_settings_and_the_originals_stay(self):
+        self.inputs()
+        digests = lambda: {path: bench.live.digest(path) for name in ('client', 'runtime', 'shared')
+                           for path in (self.root / name).rglob('*') if path.is_file()}
+        before = digests()
+        settings = {}
+        for case in tideglass_receipt.CASES:
+            with self.subTest(case=case):
+                report = self.stage(case, case)
+                settings[case] = report['settings']
+                staged = self.root / case
+                self.assertEqual((staged / 'water.ini').read_bytes(), (self.root / 'shared/water.ini').read_bytes())
+                self.assertEqual([path.name for path in (staged / 'appearance-presets').iterdir()], ['Shared.ini'])
+                self.assertFalse((staged / 'shadow-range-profiles.ini').exists())
+                self.assertEqual(settings[case]['quality']['RenderProfile'], '0')
+                self.assertEqual(settings[case]['quality']['Preset'], 'Balanced')
+                self.assertEqual(settings[case]['water']['Clarity'], '2')
+                self.assertEqual(settings[case]['regional_slime'], {'1497': '0.5'})
+                self.assertEqual(settings[case]['reflection_distance']['resolved'], 'far')
+                self.assertEqual(settings[case]['files']['water.ini'], bench.live.digest(staged / 'water.ini'))
+        self.assertEqual(settings['x64-dxvk']['shared_files'], settings['x64-vklayer']['shared_files'])
+        self.assertEqual(settings['x64-dxvk']['shared_files'], settings['native-vulkan']['shared_files'])
+        self.assertEqual(settings['x64-vklayer']['overrides']['quality'], {'RenderProfile': '0', 'Effects': '1'})
+        self.assertEqual(digests(), before)
+        self.assertEqual(self.stage('x64-vklayer', 'own', shared_settings=None)['settings']['water']['Clarity'], '1')
+        (self.root / 'shared/water.ini').unlink()
+        with self.assertRaisesRegex(ValueError, 'needs water.ini'):
+            self.stage('x64-vklayer', 'incomplete')
+
+    def test_reflection_distance_is_staged_in_the_form_the_native_client_reads(self):
+        self.inputs()
+        for choice, expected, resolved in (('short', {'ReflectionDistance': '1'}, 'short'),
+                                           ('standard', {'ReflectionDistance': '0'}, 'standard'),
+                                           ('legacy-short', {'ShortReflectionDistance': '1'}, 'short'),
+                                           ('legacy-standard', {'ShortReflectionDistance': '0'}, 'standard')):
+            for case in tideglass_receipt.CASES:
+                with self.subTest(choice=choice, case=case):
+                    report = self.stage(case, f'{case}-{choice}', reflection_distance=choice)
+                    water = report['settings']['water']
+                    self.assertEqual({key: value for key, value in water.items() if 'reflectiondistance' in key.lower()}, expected)
+                    self.assertEqual(water['Clarity'], '2')
+                    self.assertEqual(report['settings']['overrides']['water'], expected)
+                    self.assertEqual(report['settings']['reflection_distance']['resolved'], resolved)
+        self.inputs(native_reader=b'')
+        old = self.stage('native-vulkan', 'old', reflection_distance='legacy-short')['settings']['reflection_distance']
+        self.assertEqual((old['reader'], old['resolved']), ('legacy', 'short'))
+        with self.assertRaisesRegex(ValueError, 'cannot read ReflectionDistance'):
+            self.stage('native-vulkan', 'old-canonical', reflection_distance='short')
+        (self.root / 'runtime/WowClientNorthlight64.exe').write_bytes(b'no water settings')
+        with self.assertRaisesRegex(ValueError, 'unknown settings reader'):
+            self.stage('native-vulkan', 'unknown', reflection_distance='legacy-short')
+        resolve = tideglass_receipt.resolve_reflection_distance
+        self.assertEqual(resolve({'ReflectionDistance': '2', 'ShortReflectionDistance': '1'}, 'legacy'), ('ShortReflectionDistance', 'short'))
+        self.assertEqual(resolve({'ReflectionDistance': '7'}, 'canonical'), ('ReflectionDistance', None))
+        self.assertEqual(resolve({}, 'canonical'), ('default', 'standard'))
+        self.assertEqual(resolve({'ReflectionDistance': '1'}, 'unknown'), (None, None))
+
+    def attempt(self, case, name, *, status_error=None, yards=528, draws=('TIDEGLASS surface active',), **options):
+        args = Namespace(**{
+            'case': case, 'output': self.root / name, 'resolution': '1280x720', 'msaa': 1, 'locale': 'enUS', 'desktop': 'private',
+            'render_profile': False, 'effects': None if case == 'native-vulkan' else 1, 'evidence_family': 'Tideglass',
+            'keep_client': False, 'rain': True, 'shared_settings': self.root / 'shared', 'client': self.root / 'client',
+            'data': self.root / 'client/Data', 'runtime': self.root / 'runtime', 'backend': self.root / 'runtime/backend.dll', **options})
+        renderer = 'dxvk' if case == 'x64-dxvk' else 'Vulkan'
+
+        def measure(args, scene, output, client, report):
+            bench.verify_launched_client(client / bench.CASES[case][0], report)
+            report['graphics_preset_sha256'] = 'a' * 64
+            if case != 'x64-dxvk':
+                report['runtime_sha256']['Vulkan manifest.txt'] = 'b' * 64
+            if status_error:
+                raise status_error
+            (output / 'game-screenshot.png').write_bytes(name.encode())
+            report['timing'] = {'avg_fps': 90.0}
+            report['frame_images'] = {'game_screenshot': dict(
+                file='game-screenshot.png', stage='SDR', width=1280, height=720, sha256=bench.live.digest(output / 'game-screenshot.png'))}
+            if case == 'x64-dxvk':
+                (output / 'WowClient64_d3d9.log').write_text('info:  Found device: RTX 3080 (NVIDIA 621.1.0)\n')
+                (output / 'water-core.log').write_text(f'owned receiving body=0 continuations=2 complete_reach={yards}.0\n')
+            elif case == 'x64-vklayer' and draws:
+                (output / 'northlight.vulkan.log').write_text(
+                    f'TIDEGLASS static mirror ready map=Kalimdor nodes=9 bytes=8 radius=700 reach=320 of {yards} details=0\n')
+
+        backend = {'tideglass_draws': list(draws), 'tideglass_witness': 'TIDEGLASS x64 water surface shaded 1',
+                   'adapter': {'device': 'RTX 3080'} if renderer == 'dxvk' else
+                   "vulkan: chose adapter 0 'RTX 3080' out of 1: discrete, api 1.4.357, driver 621.1.0.0, VID 10de"}
+        copies = [Path('WowClient64.exe'), Path('world-cache/Kalimdor/36_31.fg3')]
+        with (patch.object(bench.live, 'copies', return_value=copies), patch.object(bench.live, 'stage_pe'),
+              patch.object(bench.live, 'link_asset', side_effect=bench.shutil.copyfile),
+              patch.object(bench.client_archives, 'chain', return_value=[]),
+              patch.object(bench, 'measure', side_effect=measure), patch.object(bench, 'backend_evidence', return_value=backend),
+              patch.object(bench, 'vklayer_world_image', return_value={}), patch.object(sys, 'stdout', new_callable=StringIO)):
+            bench.attempt(args, 'harbour')
+        path = args.output / case / 'harbour/result.json'
+        return path, json.loads(path.read_text())
+
+    def test_receipts_identify_passed_and_failed_attempts(self):
+        self.inputs()
+        runs = set()
+        for case in tideglass_receipt.CASES:
+            with self.subTest(case=case):
+                path, report = self.attempt(case, f'run-{case}')
+                receipt = report['receipt']
+                self.assertEqual((report['status'], receipt['missing']), ('PASS', []))
+                runs.add(receipt['run']['id'])
+                client = 'runtime/WowClientNorthlight64.exe' if case == 'native-vulkan' else 'client/WowClient64.exe'
+                self.assertEqual(receipt['client_sha256'], bench.live.digest(self.root / client))
+                self.assertEqual(receipt['renderer_sha256'], report['runtime_sha256'][tideglass_receipt.RENDERERS[case]])
+                self.assertEqual((receipt['gpu'], receipt['weather'], receipt['preset']), ('RTX 3080', 'rain', 'Balanced'))
+                self.assertTrue(receipt['driver'].startswith('621.1.0'))
+                self.assertEqual(receipt['timings']['timing']['avg_fps'], 90.0)
+                self.assertEqual(receipt['images']['game_screenshot']['sha256'], bench.live.digest(path.with_name('game-screenshot.png')))
+                self.assertFalse((path.parent / 'client').exists())
+        path, report = self.attempt('x64-vklayer', 'failed', status_error=ValueError('client exited'))
+        self.assertEqual((report['status'], report['error']), ('FAIL', 'client exited'))
+        self.assertEqual(report['receipt']['status'], 'FAIL')
+        self.assertTrue({'gpu', 'driver', 'timings', 'images'} <= set(report['receipt']['missing']))
+        self.assertEqual(report['receipt']['settings']['water']['Clarity'], '2')
+        runs.add(report['receipt']['run']['id'])
+        self.assertEqual(len(runs), 4)
+        with self.assertRaisesRegex(ValueError, 'not a passed run'):
+            tideglass_receipt.load(path)
+        with self.assertRaises(FileExistsError):
+            self.attempt('x64-vklayer', 'failed')
+        self.assertEqual(json.loads(path.read_text()), report)
+        with self.assertRaises(KeyboardInterrupt):
+            self.attempt('x64-vklayer', 'interrupted', status_error=KeyboardInterrupt())
+        self.assertTrue((self.root / 'interrupted/x64-vklayer/harbour').is_dir())
+        self.assertFalse((self.root / 'interrupted/x64-vklayer/harbour/result.json').exists())
+
+    def test_requested_distance_needs_the_renderer_log(self):
+        self.inputs()
+        for case in ('x64-vklayer', 'x64-dxvk'):
+            for yards, status in ((480, 'PASS'), (528, 'FAIL'), (224, 'FAIL')):
+                with self.subTest(case=case, yards=yards):
+                    _, report = self.attempt(case, f'{case}-{yards}', yards=yards, reflection_distance='short')
+                    self.assertEqual((report['status'], report['receipt']['status']), (status, status))
+                    self.assertEqual(report['receipt']['settings']['reflection_distance']['logged_yards'], [yards])
+                    if status == 'FAIL':
+                        self.assertIn('Reflection distance short not confirmed', report['error'])
+
+    def test_receipt_pairs_must_match(self):
+        self.inputs()
+        pair = lambda first, second: tideglass_receipt.verify_pair(*(tideglass_receipt.load(run[0]) for run in (first, second)))
+        for form in ('', 'legacy-'):
+            layer = {name: self.attempt('x64-vklayer', f'layer-{form}{name}', yards=yards, reflection_distance=form + name)
+                     for name, yards in (('short', 480), ('standard', 528))}
+            native = {name: self.attempt('native-vulkan', f'native-{form}{name}', reflection_distance=form + name) for name in layer}
+            for name in layer:
+                result = pair(native[name], layer[name])
+                self.assertEqual((result['comparison'], result['reflection_distance']), ('backends', name))
+            with self.assertRaisesRegex(ValueError, 'distances differ'):
+                pair(native['short'], layer['standard'])
+        on = self.attempt('x64-vklayer', 'on', reflection_distance='standard')
+        d3d9 = self.attempt('x64-dxvk', 'd3d9', reflection_distance='standard')
+        self.assertEqual(pair(d3d9, on)['comparison'], 'backends')
+        control = self.attempt('x64-vklayer', 'control', reflection_distance='standard', evidence_family='AoBloom', draws=())
+        self.assertEqual(pair(on, control)['comparison'], 'family-control')
+        effects_off = self.attempt('x64-vklayer', 'off', reflection_distance='standard', effects=0, draws=())
+        self.assertEqual(pair(on, effects_off)['comparison'], 'effects-off')
+        for off in (control, effects_off):
+            with self.assertRaisesRegex(ValueError, 'x64-vklayer ran with Tideglass off'):
+                pair(d3d9, off)
+        for second, error in ((on, 'same run'), (self.attempt('x64-vklayer', 'again', reflection_distance='standard'), 'another evidence family'),
+                              (self.attempt('x64-vklayer', 'leak', reflection_distance='standard', evidence_family='AoBloom'), 'zero Tideglass draws'),
+                              (self.attempt('x64-vklayer', 'dry', reflection_distance='standard', evidence_family='AoBloom', draws=(), rain=False),
+                               'do not match .weather.')):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                pair(on, second)
+        self.write({'shared/water.ini': '[Water]\nClarity=3\n'})
+        with self.assertRaisesRegex(ValueError, 'shared settings files, water.clarity'):
+            pair(self.attempt('x64-dxvk', 'other-water', reflection_distance='standard'), on)
+        on[0].with_name('game-screenshot.png').write_bytes(b'replaced')
+        with self.assertRaisesRegex(ValueError, 'differs from its receipt'):
+            tideglass_receipt.load(on[0])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
+    def test_comparison_options_reject_other_backends_and_used_outputs(self):
+        self.inputs()
+        self.write({'shaders/manifest.txt': 'manifest', 'used/kept.txt': 'first run'})
+        def run(case, *options, output='new'):
+            argv = ['benchmark_gameplay.py', '--case', case, '--scene', 'harbour', '--client', str(self.root / 'client'),
+                    '--data', str(self.root / 'data'), '--runtime', str(self.root / 'runtime'), '--resolution', '1280x720',
+                    '--backend', str(self.root / 'runtime/backend.dll'), '--vulkan-shaders', str(self.root / 'shaders'),
+                    '--output', str(self.root / output), *options]
+            with (patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', new_callable=StringIO) as stderr,
+                  patch.object(bench.live.fp, 'is_client', return_value=True), patch.object(bench.live, 'data_locale', return_value='enUS'),
+                  patch.object(bench, 'primary_display_pixels', return_value=(1920, 1080)),
+                  patch.object(bench, 'run_scenes', return_value=[{'status': 'PASS'}]) as scenes):
+                try:
+                    return bench.main(), scenes.call_args.args[0]
+                except SystemExit:
+                    return stderr.getvalue()
+        shared = ('--shared-settings', str(self.root / 'shared'))
+        code, args = run('x64-dxvk', *shared, '--reflection-distance', 'short')
+        self.assertEqual((code, args.capture_frame, args.shared_settings), (0, True, (self.root / 'shared').resolve()))
+        self.assertIn('require one of', run('x64-native', *shared))
+        self.assertIn('require one of', run('stock-vulkan', '--reflection-distance', 'short'))
+        self.assertIn('needs captured images', run('x64-dxvk', *shared, '--no-capture-frame'))
+        self.assertIn('needs northlight-quality.ini and water.ini', run('x64-dxvk', '--shared-settings', str(self.root / 'client/world-cache')))
+        self.assertIn('disjoint', run('x64-dxvk', *shared, output='shared/run'))
+        with self.assertRaises(FileExistsError):
+            run('x64-dxvk', *shared, output='used')
+        self.assertEqual((self.root / 'used/kept.txt').read_text(), 'first run')
 
 
 class StressRouteTests(unittest.TestCase):

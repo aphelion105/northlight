@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timezone
 import csv
 import ctypes
 from ctypes import wintypes
@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import time
+import uuid
 
 import run_northrend_baseline as live
 import northrend_fixture_server as fixture
@@ -25,6 +26,7 @@ import gameplay_runtime
 import vk_validation
 import stress_route
 import client_archives
+import tideglass_receipt
 from package_vulkan_layer import PACKAGE_FILES as VKLAYER_FILES
 
 SCENES = {
@@ -1429,6 +1431,8 @@ def stage(args, scene, client, report):
     if args.case == 'native-vulkan' and haze_strength is not None:
         # Imported atmosphere takes precedence over the standalone haze pass.
         files.pop(Path('forever-atmosphere.bin'), None)
+    shared_settings = getattr(args, 'shared_settings', None)
+    shared_hashes = tideglass_receipt.use_shared_files(files, shared_settings) if shared_settings else None
     if Path(game) not in files:
         raise ValueError(f'Missing {game} in the input client')
     pe_client = 'Wow.exe' if game == 'Wow.exe' else 'WowClient64.exe'
@@ -1452,7 +1456,7 @@ def stage(args, scene, client, report):
     quality_file = Path('northlight-quality.ini')
     spell_fog = getattr(args, 'stock_spell_fog', None) if args.case == 'x64-vklayer' else None
     shared_layer = args.case == 'x64-vklayer' and (
-        getattr(args, 'effects', None) is not None or haze_strength is not None or spell_fog is not None)
+        getattr(args, 'effects', None) is not None or haze_strength is not None or spell_fog is not None or bool(shared_settings))
     if args.case == 'x64-vklayer' and getattr(args, 'effects', None) is not None:
         # northlight.debug.ini holds diagnostics only; the effects are set through the shared northlight-quality.ini.
         profile = client / 'northlight' / 'northlight.debug.ini'
@@ -1488,12 +1492,15 @@ def stage(args, scene, client, report):
         renderer = client / 'northlight-renderer.ini'
         renderer.write_text(config, encoding='ascii')
         inputs[renderer.name] = live.digest(renderer)
+    settings = {}
     if not stock or shared_layer or (args.case == 'x64-d3d11' and getattr(args, 'effects', None) is not None):
         quality = client / quality_file
         template = quality if quality.is_file() else live.fp.RENDERER / 'windows-package' / quality.name
         profile = template.read_text(encoding='utf-8-sig')
-        settings = {} if shared_layer else {
-            'CommandStream': int(proxy or launch_flag == '-vulkan'), 'StreamFrameSkip': 0, 'RenderProfile': int(args.render_profile)}
+        if not shared_layer:
+            settings.update(CommandStream=int(proxy or launch_flag == '-vulkan'), StreamFrameSkip=0)
+        if not shared_layer or shared_settings:
+            settings['RenderProfile'] = int(args.render_profile)
         if stress:
             settings.update(Preset='Quality', Effects=1, GI=1, WorldShadows=1, WorldFog=1, LocalLights=1,
                             ActorShadows=1, PointShadows=1, AutoBump=1, ContactAO=1, Weather=1,
@@ -1511,7 +1518,7 @@ def stage(args, scene, client, report):
             settings.update(WorldFog=1, HorizonHaze=haze_strength)
         if spell_fog is not None:
             settings.update(SpellFog=spell_fog, **({'SpellLayer': 1} if spell_fog else {}))
-        if not shared_layer and (args.render_profile or getattr(args, 'profile_crowd_visibility', False)):
+        if (not shared_layer or shared_settings) and (args.render_profile or getattr(args, 'profile_crowd_visibility', False)):
             settings.update(Diagnostics=1, DiagReplayProbe=0)
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
@@ -1525,6 +1532,17 @@ def stage(args, scene, client, report):
             raise ValueError('The renderer quality profile needs one [Quality] section')
         quality.write_text(profile, encoding='utf-8')
         inputs[quality.name] = live.digest(quality)
+    if args.case in tideglass_receipt.CASES:
+        reader = tideglass_receipt.reflection_reader(args.case, client / game)
+        water, distance = {}, getattr(args, 'reflection_distance', None)
+        if distance:
+            water_file = client / 'water.ini'
+            if not water_file.is_file():
+                raise ValueError('--reflection-distance needs a staged water.ini')
+            water = tideglass_receipt.set_reflection_distance(water_file, distance, reader)
+            inputs[water_file.name] = live.digest(water_file)
+        report['settings'] = tideglass_receipt.staged_settings(
+            client, args.case, reader, shared=shared_hashes, quality=settings, water=water, reflection_distance=distance)
     addon = client / 'Interface' / 'AddOns' / ADDON
     addon.mkdir(parents=True)
     for filename in (f'{ADDON}.toc', f'{ADDON}.lua', 'StressRoute.lua'):
@@ -2093,6 +2111,7 @@ def backend_evidence(args, output, scene=None):
                 r'AOACTOR active method=(\d+) draws=(\d+)', line))), None)
             actor_indirect = next((match for line in layer if (match := re.search(
                 r'AOACTOR indirect replay batches=(\d+)', line))), None)
+            tideglass_draws = tideglass_receipt.layer_draws(layer)
             underwater = next((match for line in layer if (match := re.search(
                 r'TIDEGLASS underwater active medium=(water|slime) depth=([\d.]+)(?: source=(client|archive))?', line))), None)
             surface = any('TIDEGLASS surface active material=water prefix=verified' in line for line in layer)
@@ -2164,7 +2183,7 @@ def backend_evidence(args, output, scene=None):
                                                           sun_shadow, far_sun_shadow, actor_sun_draws, actor_sun_batches,
                                                           native_owned, actor_shadow,
                                                           fog_sun_shadow, fog_depth_filter,
-                                                          solar_glare, lunar_glare, ship_wakes,
+                                                          solar_glare, lunar_glare, ship_wakes, tideglass_draws,
                                                           sky_dome, sky_layers, sky_flash, aurora_gi,
                                                           regional_appearance))):
                     raise ValueError('Expected the Vulkan layer to confirm Effects=0 with no injected world effects')
@@ -2182,6 +2201,9 @@ def backend_evidence(args, output, scene=None):
                     drawn = {'surface': surface, 'underwater': underwater, 'magma': magma_surface}
                     if not drawn[LIQUID_SCENES[scene]]:
                         raise ValueError(f'The layer did not draw the liquid of {scene} with the Tideglass family on')
+                if effects == 0 or not family_on('Tideglass', 'Tideglass'):
+                    if leaked := tideglass_draws or tideglass_receipt.layer_switches_on(layer):
+                        raise ValueError(f'The layer ran Tideglass with the family off ({leaked[0]})')
                 if effects == 1 and family_on('ScreenWeather', 'Screen weather'):
                     if getattr(args, 'menu_weather', False) and not (menu_backdrop and menu_weather_active):
                         raise ValueError('Expected MENUBACKDROP proven and MENUWEATHER active with --menu-weather')
@@ -2242,7 +2264,7 @@ def backend_evidence(args, output, scene=None):
                 raise ValueError('The layer did not authenticate and render the stock Aurora draw')
             if aurora:
                 result['aurora'] = dict(admitted=int(aurora[1]), executed=int(aurora[2]), ribbon=aurora[3], mask=aurora[4])
-            result.update(layer_loaded=True, world_pass=world, shaders_hashed=int(manifest[3]),
+            result.update(layer_loaded=True, tideglass_draws=tideglass_draws, world_pass=world, shaders_hashed=int(manifest[3]),
                           contact_ao=contact, horizon_haze=haze, haze_edge=haze_edge, haze_solar=haze_solar,
                           bloom=bloom, world_fog=world_fog, rain_fog=rain_fog, fog_clouds=fog_clouds, sky_clouds=sky_clouds,
                           regional_fog=regional_fog, night_brightness=night_brightness, rain_lens=rain,
@@ -2654,6 +2676,7 @@ def measure(args, scene, output, client, report):
         if args.render_profile:
             env['NORTHLIGHT_TEST_VULKAN_DENSE_PROFILE'] = '1'
         report['runtime_sha256']['Vulkan manifest.txt'] = live.digest(args.vulkan_shaders / 'manifest.txt')
+    report['graphics_preset_sha256'] = live.digest(args.graphics)
     graphics = args.graphics.read_text(encoding='utf-8-sig')
     installed_config = args.client / 'WTF' / 'Config.wtf'
     consent = re.compile(r'SET (?:readTOS|readEULA|readTerminationWithoutNotice) "[01]"', re.I)
@@ -3164,7 +3187,8 @@ def attempt(args, scene):
     output = args.output / args.case / scene
     output.mkdir(parents=True)
     client = output / 'client'
-    report = {'status': 'FAIL', 'case': args.case, 'scene': scene, 'resolution': args.resolution,
+    report = {'status': 'FAIL', 'run_id': uuid.uuid4().hex, 'started': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+              'case': args.case, 'scene': scene, 'resolution': args.resolution,
               'camera_route': 'multi-map left-right' if scene == stress_route.SCENE else
                               'left-right' if scene in ROTATING_SCENES else 'stationary',
               'msaa': args.msaa, 'locale': args.locale, 'desktop': args.desktop, 'render_profile_requested': args.render_profile,
@@ -3319,6 +3343,14 @@ def attempt(args, scene):
     if (args.case == 'stock-x86' and getattr(args, 'backend', None) and report['status'] == 'PASS'
             and (report['runtime']['northlight'] != 'off' or report['runtime']['dxvk'] != 'active')):
         report.update(status='FAIL', error='Expected direct DXVK without Northlight for stock-x86')
+    if args.case in tideglass_receipt.CASES:
+        report['receipt'] = tideglass_receipt.build(args, output, report)
+        if report['status'] == 'PASS' and (getattr(args, 'shared_settings', None) or getattr(args, 'reflection_distance', None)):
+            try:
+                tideglass_receipt.validate(report['receipt'])
+            except ValueError as error:
+                report.update(status='FAIL', error=str(error))
+                report['receipt']['status'] = 'FAIL'
     live.write_json(output / 'result.json', report)
     details = [report['error']] if 'error' in report else []
     if args.case.endswith('-dxvk'):
@@ -3516,6 +3548,12 @@ def main():
                         help='Require live evidence for each selected D3D11 pass')
     parser.add_argument('--effects', type=int, choices=(0, 1),
                         help='Override and verify effects for Northlight D3D9, D3D11 or the stock Vulkan layer')
+    parser.add_argument('--shared-settings', type=Path, metavar='DIR',
+                        help='Stage northlight-quality.ini, water.ini and the other shared settings files from this directory, '
+                             'and require a complete receipt. Use one directory for every backend of a comparison')
+    parser.add_argument('--reflection-distance', choices=tuple(tideglass_receipt.DISTANCE_CHOICES),
+                        help='Set ReflectionDistance in the staged water.ini and verify it. The legacy choices set only '
+                             'ShortReflectionDistance, for Native clients from before Tideglass 0.2.0')
     parser.add_argument('--horizon-haze', type=int, choices=range(101), metavar='0..100',
                         help='Set and verify Horizon Haze strength on either SDR Northlight Vulkan backend')
     parser.add_argument('--spell-visual-kit', type=int, metavar='ID',
@@ -3570,6 +3608,17 @@ def main():
     if args.spell_visual_kit is not None and (args.case not in ('x64-vklayer', 'native-vulkan', 'native-vulkan-hdr')
                                              or not 1 <= args.spell_visual_kit <= 0xFFFFFFFF):
         parser.error('--spell-visual-kit requires a Vulkan Northlight case and a positive uint32')
+    if (args.shared_settings or args.reflection_distance) and args.case not in tideglass_receipt.CASES:
+        parser.error(f'--shared-settings and --reflection-distance require one of {", ".join(tideglass_receipt.CASES)}')
+    if args.shared_settings:
+        if args.capture_frame is False or stress_route.SCENE in args.scene:
+            parser.error('--shared-settings needs captured images and a scene other than the stress route')
+        args.capture_frame = True
+        args.shared_settings = args.shared_settings.resolve()
+        try:
+            tideglass_receipt.shared_files(args.shared_settings)
+        except ValueError as error:
+            parser.error(str(error))
     if args.horizon_haze is not None and (args.case not in ('native-vulkan', 'x64-vklayer') or args.effects is not None):
         parser.error('--horizon-haze requires native-vulkan or x64-vklayer and is independent of --effects')
     if args.shader_pair and not re.fullmatch(r'[0-9a-fA-F]{16}:[0-9a-fA-F]{16}', args.shader_pair):
@@ -3792,9 +3841,9 @@ def main():
         args.locale = live.data_locale(args.data, args.locale)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    for source in (args.client, args.data, args.runtime, args.vulkan_shaders):
+    for source in (args.client, args.data, args.runtime, args.vulkan_shaders, args.shared_settings):
         if source and (args.output.is_relative_to(source.resolve()) or source.resolve().is_relative_to(args.output)):
-            parser.error('Benchmark output must be disjoint from client, runtime and shader inputs')
+            parser.error('Benchmark output must be disjoint from client, runtime, shader and settings inputs')
     args.output.mkdir(parents=True, exist_ok=False)
     reports = run_scenes(args)
     passed = all(report['status'] == 'PASS' for report in reports)
