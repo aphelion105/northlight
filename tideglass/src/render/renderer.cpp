@@ -7,7 +7,7 @@
 #include "ps_level.h"
 #include "ps_overlay.h"
 #include "ps_probe.h"
-#include "ps_puddle.h"
+#include "ps_puddle_host.h"
 #include "ps_reflection_scenery.h"
 #include "ps_slime_reflection.h"
 #include "ps_noise_lattice.h"
@@ -102,7 +102,7 @@ bool Renderer::EnsurePixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9*& 
         {&m_lava.bakeFlowPs, &p_ps_lava_bake_flow},
         {&m_aoPs, &p_ps_ao},
         {&m_aoBlurPs, &p_ps_ao_blur},
-        {&m_puddlePs, &p_ps_puddle},
+        {&m_puddlePs, &p_ps_puddle_host},
         {&m_ringPs, &p_ps_ring},
         {&m_surfaceDetailPs, &p_ps_surface_detail},
         {&m_noiseLatticePs, &p_ps_noise_lattice},
@@ -460,7 +460,7 @@ bool Renderer::CopySceneDepth(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
 
 // The scene already contains the visible native letters. Share the same read-only test
 // between final surface shading and the world-space anti-aliasing pass.
-static bool BindForegroundStencil(IDirect3DDevice9* dev, IDirect3DSurface9* depth, uint32_t bit)
+bool Renderer::BindForegroundStencil(IDirect3DDevice9* dev, IDirect3DSurface9* depth, uint32_t bit)
 {
     if(FAILED(dev->SetDepthStencilSurface(depth)))return false;
     const struct { D3DRENDERSTATETYPE state; DWORD value; } states[]={

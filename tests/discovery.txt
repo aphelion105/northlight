@@ -677,6 +677,7 @@ test_tideglass_adt_shadows.py
 test_tideglass_ground_field.py
 test_tideglass_indoor_gpu.py
 test_tideglass_native_shaders.py
+test_tideglass_puddles_gpu.py
 test_tideglass_texture_blp.py
 test_tideglass_wmo_openings.py
 test_tideglass_x64_inputs.py

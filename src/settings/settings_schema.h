@@ -38,7 +38,10 @@ inline unsigned nativeFarClipOverride(const Values& values){
     if(!NorthlightQuality::number(value,yards)||yards>MaxDrawDistance||yards%DrawDistanceStep)return 0;
     return yards;
 }
-struct Config{NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};unsigned drawDistanceYards=0;bool tideglassDaylight=true;};
+struct PuddleSettings {
+    float strength=1,fillSeconds=90,drySeconds=240,testRain=-1;
+};
+struct Config{PuddleSettings puddles;NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};unsigned drawDistanceYards=0;bool tideglassDaylight=true;};
 // Only these live inputs can change the worker's GI Request. Display settings
 // still apply immediately without cancelling an otherwise identical solve.
 inline bool giRequestChanged(const NorthlightQuality::Settings& before,const NorthlightQuality::Settings& after,
@@ -89,6 +92,15 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
     auto renderer=d[1].values();const char* limits[]={"nativemodellightlimit","nativeterrainlightlimit"};
     c.drawDistanceYards=nativeFarClipOverride(renderer);
     const auto water=d[WaterFile].values();
+    const auto puddle=[&](const char* key,float& value,float low,float high){
+        float parsed=0;
+        if(NorthlightHdrSettingsContract::parse(explicitValue(water,"Water",key),parsed))
+            value=std::clamp(parsed,low,high);
+    };
+    puddle("Puddles",c.puddles.strength,0,2);
+    puddle("PuddleFillSeconds",c.puddles.fillSeconds,1,3600);
+    puddle("PuddleDrySeconds",c.puddles.drySeconds,1,3600);
+    puddle("TestRain",c.puddles.testRain,-1,1);
     for(const char* key:{"Enable","Underwater","UnderwaterDaylight"}){
         const auto value=explicitValue(water,"Water",key);
         if(value=="~")continue;
@@ -97,8 +109,10 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
         char* end=nullptr;
         errno=0;
         const auto setting=std::strtol(value.c_str(),&end,hex?16:10);
-        c.tideglassDaylight&=errno!=ERANGE&&end!=value.c_str()&&*end==0&&setting!=0&&
+        const bool on=errno!=ERANGE&&end!=value.c_str()&&*end==0&&setting!=0&&
             setting>=std::numeric_limits<int>::min()&&setting<=std::numeric_limits<int>::max();
+        c.tideglassDaylight&=on;
+        if(!on&&std::string_view(key)=="Enable")c.puddles.strength=0;
     }
     for(unsigned i=0;i<2;++i){unsigned n=8;const auto& raw=renderer["renderer"][limits[i]];
         if(!raw.empty()&&!NorthlightQuality::number(raw,n)){if(validate)throw std::runtime_error("Invalid native light limit");n=8;}

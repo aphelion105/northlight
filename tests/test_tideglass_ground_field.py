@@ -1,5 +1,5 @@
 # northlight-test: requires=windows-exe,zig
-"""Check the ground and liquid height field shared by the D3D11 addon and the Vulkan layer."""
+"""Check the ground and liquid height field shared by D3D9, D3D11 and the Vulkan layer."""
 from pathlib import Path
 import subprocess
 import sys

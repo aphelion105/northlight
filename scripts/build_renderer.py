@@ -358,6 +358,8 @@ def main(argv=None):
         *['-I' + str(water / folder) for folder in ('src', 'integrations', 'generated')],
         str(water / 'src/surface_depth.cpp'), str(water / 'src/screen_pass.cpp'),
     ]
+    if x64:
+        command.insert(command.index('-luser32'), str(water / 'src/client/ground.cpp'))
     if not x64:
         command.insert(command.index('-luser32'), '-DNORTHLIGHT_X86_D3D9ON12=1')
         if not stand_replay:

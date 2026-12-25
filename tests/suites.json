@@ -220,6 +220,7 @@
       "test_world_temporal_merge_gpu.py",
       "test_gi_residency_gpu.py",
       "test_tideglass_indoor_gpu.py",
+      "test_tideglass_puddles_gpu.py",
       "test_shadow_receiver_gpu.py",
       "test_relighting_color_edges_gpu.py",
       "test_height_gpu_ownership_gpu.py",

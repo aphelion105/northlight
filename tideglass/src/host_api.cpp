@@ -521,8 +521,10 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
              const WaterHostResources* resources, int shade, uint32_t stencilBit)
 {
     return Boundary([&] {
-        if (!Current(context, stamp) || !ResourcesSize(resources)) return 0;
+        const bool puddles = pass == WaterHostPuddles && resources && resources->size == sizeof(WaterHostPuddleResources);
+        if (!Current(context, stamp) || (!puddles && !ResourcesSize(resources))) return 0;
         auto input = LiquidInputs(context);
+        if (puddles) input.puddles = reinterpret_cast<const WaterHostPuddleResources*>(resources);
         const auto& cfg = context->config.Get();
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
             const unsigned environment=cfg.waterAtmosphere ? context->session.EnvironmentFallback() : WaterEnvironmentDisabled;

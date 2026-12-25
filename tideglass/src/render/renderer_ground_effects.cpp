@@ -1,6 +1,7 @@
 // What is drawn on the ground rather than on a liquid: ambient occlusion, rain rings and puddles.
 #include "render/renderer_internal.h"
 #include "vs_ring.h"
+#include "host_api.h"
 #include "render/splash_pick.h"
 
 using namespace render_detail;
@@ -210,22 +211,30 @@ float Renderer::RainNow(const FrameInputs& in, const Config& cfg)
 bool Renderer::Puddles(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* boundDepth,
                        const FrameInputs& in, const Config& cfg)
 {
-    PrepareRainRings(dev, boundDepth, in, cfg);
-    const float rain = RainNow(in, cfg);
-    const double elapsed = m_wetnessTicks ? std::min(SecondsSince(m_wetnessTicks), kLongestWetnessStep) : 0.0;
-    m_wetnessTicks = Ticks();
-    const float change = rain > 0.0f ? static_cast<float>(elapsed) * rain / cfg.puddleFillSeconds
-                                     : -static_cast<float>(elapsed) / cfg.puddleDrySeconds;
-    m_wetness = std::clamp(m_wetness + change, 0.0f, 1.0f);
-    if (cfg.puddles <= 0.0f || (m_wetness <= 0.0f && rain <= 0.0f) || !in.ground || in.cameraInWater)
+    const auto* host = in.puddles;
+    if (cfg.puddles <= 0 || in.cameraInWater || in.cameraInSlime || (!in.ground && !(host && host->bed)))
         return false;
+    const float rain = host ? host->rain : RainNow(in, cfg);
+    if (host) {
+        m_wetness = host->wetness;
+    } else {
+        m_localWetness.advanceOnce(m_worldFrame, std::to_string(in.mapId), GetTickCount64(), rain,
+                                    cfg.puddleFillSeconds, cfg.puddleDrySeconds);
+        m_wetness = m_localWetness.value();
+    }
+    if (!(m_wetness > 0)) return false;
+    PrepareRainRings(dev, boundDepth, in, cfg);
+    m_usingEnvironment = cfg.waterAtmosphere && m_environment && m_environment->Available();
+    struct RestoreEnvironment { bool& active; ~RestoreEnvironment() { active = false; } } reset{m_usingEnvironment};
     D3DSURFACE_DESC desc = {};
     float frame[9][4];
     float constants[kWaterConstants][4];
     if (FAILED(boundDepth->GetDesc(&desc)) || !BuildFrameConstants(in, cfg, desc, frame) ||
         !BuildWaterConstants(in, cfg, ConfigFile::WaterStyle(cfg), m_waterSurface, frame, constants))
         return false;
-    IDirect3DTexture9* ground = GroundTexture(dev, in.ground);
+    const bool external = host && host->bed;
+    const auto* origin = external ? host->origin : in.ground->Origin();
+    IDirect3DTexture9* ground = external ? host->bed : GroundTexture(dev, in.ground);
     if (!ground)
         return false;
     SavedTargets saved(m_passRestoreFailed);
@@ -240,23 +249,26 @@ bool Renderer::Puddles(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, I
     }
     const float puddles[kPuddleConstants][4] = {
         {m_wetness, rain, cfg.puddles, cfg.rainRingStrength},
-        {in.ground->Origin()[0], in.ground->Origin()[1], 1.0f / GroundMap::kArea, GroundMap::kCellSize},
+        {origin[0], origin[1], 1.0f / GroundMap::kArea, GroundMap::kCellSize},
     };
     const D3DVIEWPORT9 vp = FullDepth(in.viewport);
-    dev->SetRenderTarget(0, saved.color[0]);
-    dev->SetViewport(&vp);
-    dev->SetRenderState(D3DRS_COLORWRITEENABLE, kColorOnly);
-    dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants);
-    dev->SetPixelShaderConstantF(kFrameConstants, &constants[0][0], kWaterConstants);
-    dev->SetPixelShaderConstantF(kPuddleRegister, &puddles[0][0], kPuddleConstants);
-    BindRingMap(dev);
-    if (FAILED(BindPixelShader(dev, m_puddlePs))) return false;
-    BindPointTexture(dev, 0, depthTexture);
-    BindPointTexture(dev, 1, depthTexture);
-    BindLinearTexture(dev, 2, m_sceneWithWater);
-    BindSky(dev, 5, cfg);
-    BindLinearTexture(dev, 7, ground);
-    const bool drawn=SUCCEEDED(DrawScreenTriangle(dev));
+    const float masks[] = {host && host->actors ? 1.f : 0.f, host && host->base.nativeWater ? 1.f : 0.f,
+                           host && host->effects ? (host->emission ? 2.f : 1.f) : 0.f, host && host->rainMask ? 1.f : 0.f};
+    if (FAILED(dev->SetRenderTarget(0, saved.color[0])) || FAILED(dev->SetViewport(&vp)) ||
+        FAILED(dev->SetRenderState(D3DRS_COLORWRITEENABLE, kColorOnly)) ||
+        (host && host->nameStencil && !BindForegroundStencil(dev, boundDepth, host->nameStencil)) ||
+        FAILED(dev->SetPixelShaderConstantF(0, &frame[0][0], kFrameConstants)) ||
+        FAILED(dev->SetPixelShaderConstantF(kFrameConstants, &constants[0][0], kWaterConstants)) ||
+        FAILED(dev->SetPixelShaderConstantF(kPuddleRegister, &puddles[0][0], kPuddleConstants)) ||
+        FAILED(dev->SetPixelShaderConstantF(91, masks, 1)) || !BindRingMap(dev) ||
+        FAILED(BindPixelShader(dev, m_puddlePs)) || !BindPointTexture(dev, 0, depthTexture) ||
+        !BindPointTexture(dev, 1, depthTexture) || !BindLinearTexture(dev, 2, m_sceneWithWater) ||
+        !BindSky(dev, 5, cfg) || !BindLinearTexture(dev, 7, ground) ||
+        !BindPointTexture(dev, 12, host ? host->actors : nullptr) ||
+        !BindPointTexture(dev, 13, host ? host->base.nativeWater : nullptr) ||
+        !BindPointTexture(dev, 14, host ? host->effects : nullptr) ||
+        !BindPointTexture(dev, 15, host ? host->rainMask : nullptr)) return false;
+    const bool drawn = SUCCEEDED(DrawScreenTriangle(dev));
     if (!saved.Restore() || !drawn) return false;
     ++m_groundEffects.puddles;
     return true;
