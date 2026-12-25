@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,714 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,715 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,714 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,715 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,714 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,715 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,8 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Refresh 0.4.1 for rain puddles, moving water and underwater lighting
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Keep Tideglass comparison settings compatible with Python 3.9 for 0.4.1
+- [0d2077d3](https://github.com/aphelion105/northlight/commit/0d2077d32778a9ae05e32abcc4252275de20c155) Refresh 0.4.1 for rain puddles, moving water and underwater lighting
 - [b9c76d91](https://github.com/aphelion105/northlight/commit/b9c76d91fccd3366eb41980400a7bb7cdd896159) Stage isolated Tideglass comparisons and record run evidence
 - [2f901658](https://github.com/aphelion105/northlight/commit/2f901658b4d6c8d3491fee9d922c8ff145245814) Merge pull request #135 from aphelion105/feat/tideglass-water-interactions
 - [4e11fdd8](https://github.com/aphelion105/northlight/commit/4e11fdd822cc91a5e52cfe6c2f0cd67a09800e64) Share Tideglass rain impacts, actor ripples, shoreline data and puddle reflections across renderers

@@ -91,7 +91,7 @@ def set_reflection_distance(path, choice, reader):
     text, count = re.subn(r'(?im)^([ \t]*\[Water\][^\r\n]*)$', rf'\1\n{key}={value}', text, count=1)
     if not count:
         raise ValueError('water.ini needs a [Water] section')
-    path.write_text(text, encoding='utf-8', newline='')
+    path.write_bytes(text.encode('utf-8'))
     return {key: value}
 
 
