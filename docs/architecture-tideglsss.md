@@ -35,6 +35,16 @@ Vulkan share ray construction, screen tracing and scene depth matching in
 `water_screen_reflection.hlsli`. All mirrors use the Tideglass
 `reflection_visibility.hlsli` ramp, including the linked client.
 
+The D3D9 device advances [ground wetness](../src/water/tideglass_ground_wetness.h)
+once per world frame, including frames without visible liquid. The x86 host
+uses the captured ground map. The x64 host builds the shared
+[terrain height field](../src/water/tideglass_ground_field.h) from the current
+scene on a worker and uploads it on the device thread. Both hosts submit
+`WaterHostPuddles` before deferred liquid shading and HDR decode. The core
+borrows the depth, heights and foreground masks only for that draw. It
+preserves scene alpha and respects the name stencil. The shader uses the
+same wet material and sky reflection as the other Tideglass renderers.
+
 The underwater pass runs before HDR decode, or on the
 completed world target in SDR, including frames without a visible liquid draw.
 Frame completion closes the Tideglass session, Reset releases

@@ -402,6 +402,29 @@ int main(int argc,char** argv){
             assert(explicitValue(edited[WaterFile],"Water","NearReflection")=="0.75");
         }
     }
+    {
+        const auto path=root/"proxy-puddles";
+        std::filesystem::create_directories(path);
+        writeImage(path/"water-core.dll","fixture");
+        writeImage(path/"water.ini","[Water]\nPuddles=1.5\nPuddleFillSeconds=5\nPuddleDrySeconds=12\n");
+        Service service(path,true);
+        const auto settings=service.puddles();
+        assert(settings.strength==1.5f&&settings.fillSeconds==5&&settings.drySeconds==12&&settings.testRain==-1);
+        assert(service.requestSnapshot());
+        for(unsigned i=0;i<1500&&!service.snapshot();++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto snap=service.snapshot();assert(snap);
+        for(const auto* key:{"Puddles","PuddleFillSeconds","PuddleDrySeconds"}){
+            const auto field=std::find_if(snap->fields.begin(),snap->fields.end(),[&](const Field& f){return f.key==key;});
+            assert(field!=snap->fields.end()&&field->available&&field->file==WaterFile&&field->apply==ApplyMode::OnSave);
+        }
+        const auto revision=service.revision();
+        assert(service.commit(revision,{{"W\tWater\tPuddles","0"}}));
+        for(unsigned i=0;i<1500&&!service.after(revision);++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto update=service.after(revision);
+        assert(update&&update->runtime->puddles.strength==0);
+        service.acknowledge(*update);
+        assert(service.puddles().strength==0);
+    }
     // The source-linked Vulkan renderer owns Tideglass without water-core.dll.
     {
         auto path=root/"hidden-filter";

@@ -87,6 +87,10 @@ template<class Tiles> void check(const char *name){
     assert(!field.covers(reloaded)&&field.reaches(reloaded)&&!field.settled(reloaded));
     assert(settle(reloaded)&&field.covers(reloaded)&&field.settled(reloaded));
 
+    field.invalidate();
+    assert(!field.covers(reloaded)&&!field.settled(reloaded));
+    assert(settle(reloaded)&&field.covers(reloaded));
+
     // Only slime that lies on the terrain has a bank.
     assert(!close.slime);
     auto pools=std::make_shared<typename Tiles::Region>();

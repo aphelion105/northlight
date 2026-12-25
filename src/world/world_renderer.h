@@ -2671,6 +2671,16 @@ public:
             return distance>.1f&&active->bvh->occluded(start,delta*(1.f/distance),distance-.1f);
         });
     }
+#ifdef NORTHLIGHT_WATER
+    const std::string& tideglassMap()const{return lastRequest.map;}
+#ifdef _WIN64
+    std::shared_ptr<const NorthlightGI::BVH> tideglassTerrain(float* eye)const{
+        if(!hasContext()||menuDomain||!active||active->map!=lastRequest.map)return {};
+        std::copy_n(context.camera,3,eye);
+        return active->bvh;
+    }
+#endif
+#endif
     bool supplementalWeatherOutdoors(){
         if(!hasContext()||!active||!active->bvh||active->map!=lastRequest.map)return false;
         if(weatherShelterUnavailable)return false;

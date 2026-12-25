@@ -88,8 +88,6 @@ constexpr float kRingMapArea = 2.0f * kSplashReach;
 constexpr float kRingSurfaceHeight = 0.75f;
 // A ring's reach and width on the map (rain_rings.hlsli: kRingReach + kRingWidth).
 constexpr float kRingExtent = kSplashQuadExtent;
-// Longer gaps than this (a loading screen, a pause) count as this long for the puddles' filling and drying.
-constexpr double kLongestWetnessStep = 1.0;
 // Slime's edge glow lies along walls that stay put: it eases to what is found, up or down, over about this long.
 constexpr float kSlimeEdgeEaseSeconds = 0.3f;
 constexpr UINT kLavaHaloScale = 4;

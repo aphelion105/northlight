@@ -89,7 +89,35 @@
         drop(target);
         return legacy;
     }
+    bool preparePuddles(WaterHostPuddleResources& out){
+        if(!world||!world->hasContext()||menuScene||world->isMenu()||!terrain||!worldDepth||waterSurfacePaused())return false;
+        const auto& map=world->tideglassMap();
+        const auto& weather=world->weather();
+        const float rain=puddleSettings.testRain>=0?puddleSettings.testRain:
+            weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f;
+        if(map.empty()||!puddleWetness.advanceOnce(frame,map,GetTickCount64(),rain,
+                puddleSettings.fillSeconds,puddleSettings.drySeconds))return false;
+        if(puddleSettings.strength<=0||puddleWetness.value()<=0){
+#ifdef _WIN64
+            puddleGround.reset();
+#endif
+            return false;
+        }
+        if(world->underwaterScale()<.99f||!world->supplementalWeatherOutdoors())return false;
+#ifdef _WIN64
+        float eye[3]{};
+        const auto sceneBvh=world->tideglassTerrain(eye);
+        if(tideglassInputs().camera!=WaterHostLiquidUnknown||
+           !puddleGround.prepare(ext,map,eye,sceneBvh,out))return false;
+#endif
+        out.wetness=puddleWetness.value();
+        out.rain=puddleWetness.rain();
+        return true;
+    }
     void releaseTideglassTargets(){
+#ifdef _WIN64
+        puddleGround.reset();
+#endif
         drop(tideglassBaselineTarget);drop(tideglassBaseline);drop(tideglassForegroundPS);drop(tideglassLitForegroundPS);
         drop(tideglassMaskSurface);drop(tideglassMask);drop(tideglassMaskPS);drop(tideglassRainPS);
 #ifdef _WIN64

@@ -33,7 +33,7 @@ std::string layerToday(const NorthlightSettings::Field& f) {
 Expected expectedKeys() {
     using namespace NorthlightSettings;
     Expected e;
-    const auto fields = schema(factoryDocuments(), factoryDocuments(), Config{}, "", "native,dxvk,dxvk2,legacy", "", true, false, {}, false);
+    const auto fields = schema(factoryDocuments(), factoryDocuments(), Config{}, "", "native,dxvk,dxvk2,legacy", "", true, false, {}, true);
     std::set<std::string> retired;
     for (const auto& r : NorthlightQuality::Retired) retired.insert(r.name);
     for (const auto& f : fields) {
@@ -50,9 +50,9 @@ Expected expectedKeys() {
     // A tracker unit even when the documents name no liquid area.
     e.inScope.emplace("RegionalSlime", "water.ini [RegionalSlime]");
     {NorthlightSettings::Field slime; slime.file = WaterFile; slime.section = "RegionalSlime"; slime.key = "RegionalSlime"; e.today.emplace("RegionalSlime", layerToday(slime));}
-    // Layer extras (Native Vulkan is the reference for these only).
-    for (const char* extra : {"Puddles", "PuddleFillSeconds", "PuddleDrySeconds", "ShortReflectionDistance"})
+    // Only the legacy distance switch is still absent on the D3D9 panel.
     {
+        const char* extra = "ShortReflectionDistance";
         e.inScope.emplace(extra, "water.ini [Water]");
         NorthlightSettings::Field x; x.file = WaterFile; x.section = "Water"; x.key = extra; e.today.emplace(extra, layerToday(x));
     }

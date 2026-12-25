@@ -10,6 +10,7 @@
 #include "client/ground.h"
 #include "client/native_liquid.h"
 #include "render/ripple_grid.h"
+#include "../../../src/water/tideglass_ground_wetness.h"
 #include "reflection/reflection_capture.h"
 #include "reflection/scenery_views.h"
 
@@ -259,6 +260,7 @@ private:
     IDirect3DTexture9* GroundTexture(IDirect3DDevice9* dev, const GroundMap* ground);
     IDirect3DTexture9* FarGroundTexture(IDirect3DDevice9* dev, const GroundMap* ground);
     static void ReleaseSurface(SurfaceSim& sim);
+    static bool BindForegroundStencil(IDirect3DDevice9* dev, IDirect3DSurface9* depth, uint32_t bit);
     bool BeginPass(IDirect3DDevice9* dev, IDirect3DSurface9* boundDepth, SavedTargets& saved);
 
     bool SetFullscreenState(IDirect3DDevice9* dev);
@@ -435,7 +437,7 @@ private:
     unsigned m_ringCount = 0;
     // How full the puddles are (0 dry .. 1 full), and when that was last brought up to date.
     float m_wetness = 0.0f;
-    long long m_wetnessTicks = 0;
+    NorthlightTideglass::GroundWetness m_localWetness;
     // The ambient occlusion as worked out, and after smoothing across the screen.
     IDirect3DTexture9* m_occlusion[2] = {};
     UINT m_occlusionWidth = 0;

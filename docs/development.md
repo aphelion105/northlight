@@ -899,6 +899,21 @@ local archives, and backs up replaced files for `Uninstall.cmd`. Both Windows pa
 game, choices, review and installation steps. Review precedes writes to the client. Repeat installs
 keep settings and prior choices. Use `--no-tideglass` to install without the water core.
 
+Rain puddles work on both D3D9 proxies with system D3D9, DXVK and DXVK 2.
+Build and install the proxy and `water-core.dll` together. Older cores cannot
+draw the masked puddle pass. With Tideglass enabled, open **Water surface**
+and set **Puddle strength** (0 to 2, default 1). In advanced mode, adjust
+**Fill time (seconds)** (default 90 at full rain) and **Dry time (seconds)**
+(default 240). Save to apply the changes.
+The corresponding `[Water]` keys in `water.ini` are `Puddles`,
+`PuddleFillSeconds` and `PuddleDrySeconds`. Set `Puddles=0` to disable the pass.
+The first successful draw writes `TIDEGLASS puddles active` to the renderer log.
+After a combo build, run
+`python scripts/run_tests.py --agent --strict --require client test_tideglass_puddles_gpu.py`
+with `NORTHLIGHT_TEST_X64` set to 0 or 1 and matching backends in
+`NORTHLIGHT_TEST_BACKEND_ROOT`. Rebuild the masked shader with
+`python scripts/shaders/compile_tideglass_puddles.py`.
+
 Tideglass runs with SDR and HDR output, including multisampled targets.
 The HDR path uses the legacy scene before Northlight decodes it into linear
 colour. MSAA scene snapshots resolve to single-sample textures while liquid
