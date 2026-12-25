@@ -2,9 +2,19 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) updates world shadows, indoor lighting, moving water and reflections, and reduces memory pressure on the 32-bit client. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
+The [December 25 update](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) brings rain puddles to both D3D9 clients, adds reflections of nearby scenery and improves water in storms and underwater. All seven downloads use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. See [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) for the exact commit and file hashes.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Rain puddles and underwater lighting (2026-12-25)
+
+* **Rain on the ground.** Rain darkens exposed terrain and collects in flat areas and hollows. Puddles fill and dry over time, including when there is no lake or river in view. D3D9 supports the effect on x86 and x64 with system D3D9, DXVK 3 and DXVK 2. In **Water surface**, adjust **Puddle strength** or set `Puddles=0` in `water.ini` to turn the pass off.
+* **Scenery in puddles.** The shared Tideglass shader can reflect buildings, trees and other visible objects. It uses the sky where the reflected ray leaves the screen or misses the scene. The Vulkan layer keeps rain streaks in front of wet ground.
+* **Drops and wakes.** D3D9 x64 and the Vulkan layer now use the game's drop positions for nearby rings. Procedural rings cover distant water and missing drop data. Characters and NPCs moving through water leave spreading ripples. The x64 D3D9 installer builds a local liquid archive for water levels, shoreline distances and contact detection.
+* **Storms and underwater views.** In the Vulkan layer, storms and thick fog mute the sunlight on water. `OvercastWater` controls the change. Underwater lighting and visibility now account for the submerged camera, and the view from below can reflect cached scenery and ships. Water and slime follow their separate settings. The stock Vulkan layer still gates these [Tideglass features](x64-vulkan-layer.md). Native Vulkan is a separate build.
+* **Renderer comparisons.** The gameplay benchmark verifies the executable it launches and records which Vulkan effects were enabled. An isolated Tideglass comparison can stage matching settings and check run records for x64 DXVK, the Vulkan layer and Native Vulkan.
+
+[PR #134](https://github.com/aphelion105/northlight/pull/134) · [PR #135](https://github.com/aphelion105/northlight/pull/135) · [All changes since December 24](https://github.com/aphelion105/northlight/compare/2e244af726e133f9d7c53efddc496904c4a47aa0...v0.4.1)
 
 ### Dalaran shadows and moving water (2026-12-24)
 
@@ -16,7 +26,7 @@ The [December 24 update](https://github.com/aphelion105/northlight/releases/tag/
 * **Vulkan layer.** Water, slime and magma use separate coverage. The layer applies regional slime styles, supports water controls and lamp highlights, and smooths water edges with FXAA. Lava controls magma shading and glow independently of water. Glow only runs after successful magma shading.
 * **Captures and diagnostics.** The D3D9 overlay remembers short presses of Ctrl+Alt+Shift+F12. The log reports rejected capture requests and unsupported mask states. Profiling breaks down local lights, far shadow updates, Present and command queue waits. On x86, MemMap tracks new heap segments and identifies the client runtime heap when it can verify the allocator.
 
-[PR #132](https://github.com/aphelion105/northlight/pull/132) · [Changes since the earlier December 24 packages](https://github.com/aphelion105/northlight/compare/a16157555a3eae83ca61b420e93715c926bac257...v0.4.1)
+[PR #132](https://github.com/aphelion105/northlight/pull/132) · [Changes since the earlier December 24 packages](https://github.com/aphelion105/northlight/compare/a16157555a3eae83ca61b420e93715c926bac257...2e244af726e133f9d7c53efddc496904c4a47aa0)
 
 ### Dalaran lighting, water and shadow updates (2026-12-24)
 

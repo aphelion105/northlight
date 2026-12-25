@@ -1,14 +1,23 @@
-# Dalaran shadows, moving water and indoor lighting
+# Rain puddles, shoreline ripples and underwater lighting
 
-**Northlight 0.4.1 + Tideglass 0.2.0** · December 24 refresh
+**Northlight 0.4.1 + Tideglass 0.2.0** · December 25 refresh
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-**Already using 0.4.1?** Close WoW and download your edition again, even if you installed the earlier December 24 build. Keep your settings and leave the existing cache in place. If you build your own client, use the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
+**Already using 0.4.1?** Close WoW and download your edition again, even if you installed the December 24 build. Keep your settings and leave the existing cache in place. If you build your own client, use the updated Native Vulkan kit. The [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) lists the exact revision, file sizes and SHA-256 hashes.
 
-**Cache update.** Run the installer again for ship and zeppelin reflections. If your locally generated cache is current, the installer adds just the missing transport models. If you use a prebuilt cache without transport data, get an updated archive or rebuild it locally. If you are upgrading from December 22 or earlier, allow time to refresh the scenes, lights and selected instances. A full outdoor build can take **20–40 minutes**, plus time for instances. Run the same installer again to resume an interrupted rebuild.
+**Cache update.** Run the installer again. With Tideglass enabled on D3D9 x64, it builds the water and shoreline data from your game files. For ship and zeppelin reflections, keep your world cache. If your locally generated cache is current, the installer adds just the missing transport models. If you use a prebuilt cache without transport data, get an updated archive or rebuild it locally. If you are upgrading from December 22 or earlier, allow time to refresh the scenes, lights and selected instances. A full outdoor build can take **20–40 minutes**, plus time for instances. Run the same installer again to resume an interrupted rebuild.
 
 ### New in this refresh
+
+* **Puddles after rain.** On open ground, watch water gather in shallow dips, then slowly dry after the rain stops. Buildings and trees can appear in the reflection while they are visible on screen. The sky fills in beyond the edge of the view.
+* **Ripples where drops land.** Nearby rings follow the game's raindrops when impact data is available. Walk into shallow water alongside an NPC to see waves spread from each moving character.
+* **D3D9 on x86 and x64.** Puddles work with system D3D9 and both bundled DXVK versions. Open **Water surface** to set **Puddle strength**. Advanced settings let you change how quickly puddles fill and dry.
+* **Vulkan layer preview.** Storms soften the sun on the water. From below the surface you can see reflected scenery and ships. Water and slime have separate controls. These Tideglass effects still require the [Vulkan layer's opt-in settings](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md).
+
+[December 25 changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#rain-puddles-and-underwater-lighting-2026-12-25) · [D3D9 puddles](https://github.com/aphelion105/northlight/pull/134) · [Shared water effects](https://github.com/aphelion105/northlight/pull/135)
+
+### Dalaran shadows and moving water on December 24
 
 * **Shadows in Dalaran.** Large buildings load in smaller pieces. The 32-bit client can continue loading small shadow casters when a full scene would exceed its memory budget.
 * **Reflections and ripples.** Ships and characters reflect on moving water. Contact ripples persist as objects move. Tideglass updates scenery when you change world settings and can reuse nearby geometry under memory pressure on x86.
@@ -16,7 +25,7 @@
 * **Vulkan water.** Water, slime and magma have separate coverage. The Vulkan layer supports regional slime colors, lamp highlights, improved sampling and smoother water edges. The Lava setting controls both magma shading and its glow.
 * **Diagnostics.** Quick presses of Ctrl+Alt+Shift+F12 are easier to capture. With diagnostics enabled, the logs give more detail about slow frames, heap growth and capture requests.
 
-[Changelog for this refresh](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#dalaran-shadows-and-moving-water-2026-12-24) · [PR #132](https://github.com/aphelion105/northlight/pull/132)
+[December 24 changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#dalaran-shadows-and-moving-water-2026-12-24) · [PR #132](https://github.com/aphelion105/northlight/pull/132)
 
 ### Earlier on December 24
 
@@ -201,7 +210,7 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/6bdb5e0cb64f9719586a73ddc944e3f283a3ee49...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Changes since the previous 0.4.1 build](https://github.com/aphelion105/northlight/compare/2e244af726e133f9d7c53efddc496904c4a47aa0...v0.4.1) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
 All seven archives use the same [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) source. [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 

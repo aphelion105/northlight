@@ -414,7 +414,7 @@ Working:
   The log then gives the reason after `TIDEGLASS contact ripples unavailable`.
 - **Tideglass puddles.** With `Puddles` above 0 in `water.ini`, rain fills puddles on flat or
   hollow open terrain within 70 yards. They fill over `PuddleFillSeconds` and dry over
-  `PuddleDrySeconds`. They mirror the sky color and the sun, not scenery. The ground shape comes
+  `PuddleDrySeconds`. They reflect visible scenery, with sky color where the screen trace misses. The ground shape comes
   from `northlight-liquids-d3d11.bin` and `world-cache`; where neither knows it, the ground
   stays stock. Gated (Tideglass).
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)

@@ -2,7 +2,7 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The latest December 24 packages include [Dalaran shadows, moving water and x86 memory changes](../changelog.md#dalaran-shadows-and-moving-water-2026-12-24). The earlier December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
+The December 25 packages add [rain puddles, shoreline ripples and underwater lighting](../changelog.md#rain-puddles-and-underwater-lighting-2026-12-25). The December 24 packages include [Dalaran shadows, moving water and x86 memory changes](../changelog.md#dalaran-shadows-and-moving-water-2026-12-24). The earlier December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. The release notes commit is linked by tag. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
@@ -10,10 +10,10 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,700 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,714 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,700 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,714 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
@@ -27,7 +27,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,700 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1) | 1,714 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -72,7 +72,21 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
-- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Document the transport cache and Vulkan lava controls for 0.4.1
+- [v0.4.1](https://github.com/aphelion105/northlight/commits/v0.4.1/) Refresh 0.4.1 for rain puddles, moving water and underwater lighting
+- [b9c76d91](https://github.com/aphelion105/northlight/commit/b9c76d91fccd3366eb41980400a7bb7cdd896159) Stage isolated Tideglass comparisons and record run evidence
+- [2f901658](https://github.com/aphelion105/northlight/commit/2f901658b4d6c8d3491fee9d922c8ff145245814) Merge pull request #135 from aphelion105/feat/tideglass-water-interactions
+- [4e11fdd8](https://github.com/aphelion105/northlight/commit/4e11fdd822cc91a5e52cfe6c2f0cd67a09800e64) Share Tideglass rain impacts, actor ripples, shoreline data and puddle reflections across renderers
+- [d292af5e](https://github.com/aphelion105/northlight/commit/d292af5eea4ebc681e03b8e6fa89f743aaeb0b5e) Verify gameplay benchmark clients and evidence modes
+- [23195a84](https://github.com/aphelion105/northlight/commit/23195a847e3545906184620d0a92f73d641c53c1) Merge branch 'main' of https://github.com/aphelion105/northlight
+- [4a63eac5](https://github.com/aphelion105/northlight/commit/4a63eac5a566a1f3ff2b52aa35055bdc7f3d9e0b) Merge pull request #134 from aphelion105/feat/d3d9-rain-puddles
+- [8c5c83f3](https://github.com/aphelion105/northlight/commit/8c5c83f3f14ed1b323112cf59f3282f8e05bba56) Render rain puddles on D3D9 x86 and x64 with native and DXVK backends
+- [685b0375](https://github.com/aphelion105/northlight/commit/685b03752893eed7262ffcac91c42ff10c9e3593) Ensure water surface looks dull/murky during stormy weather
+- [a7fcb3e3](https://github.com/aphelion105/northlight/commit/a7fcb3e31a552d2af98804ec06aa95eb6f19c385) Keep puddles behind rain and dim water sunlight in storms
+- [7ae26a62](https://github.com/aphelion105/northlight/commit/7ae26a622aec71947a9426b8ef2703ebabc2e108) Render rain puddles on eligible outdoor ground
+- [8f98a42b](https://github.com/aphelion105/northlight/commit/8f98a42bb53f6ee9c4e839552466d1a4a4c82ccb) Share rain puddle wetness updates across renderers
+- [3e370cb9](https://github.com/aphelion105/northlight/commit/3e370cb99c04ef441289f0a165253f8dde8918e4) Updated docs regarding parity
+- [c9dc4b48](https://github.com/aphelion105/northlight/commit/c9dc4b484f5082d7403ae70af2fb0bf07573fb25) Complete underwater lighting and scenery composition
+- [2e244af7](https://github.com/aphelion105/northlight/commit/2e244af726e133f9d7c53efddc496904c4a47aa0) Document the transport cache and Vulkan lava controls for 0.4.1
 - [9821634d](https://github.com/aphelion105/northlight/commit/9821634dbbfebaad7175d345e52ecc61bd2afa73) Isolate magma shading and glow under Lava
 - [b7ece4ea](https://github.com/aphelion105/northlight/commit/b7ece4eafc399a811944d4aca80a62556fd8bd50) Merge pull request #132 from aphelion105/codex/dalaran-shadow-streaming-041
 - [b1f65950](https://github.com/aphelion105/northlight/commit/b1f659504ac359d88307e5959a43c4a5200e1f37) Exercise the capture folder rename on Python 3.9 and newer
