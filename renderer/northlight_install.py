@@ -1463,7 +1463,35 @@ class Installer:
             paths = client_archives.chain(client, locale=locale, pending=actions)
             layer['northlight-water-archives.txt'] = ''.join(
                 './' + path.relative_to(client).as_posix() + '\n' for path in paths).encode('utf-8')
+        if self.pkg.x64 and (not cache_only and use_water or p.get('liquid_archive')):
+            layer.update(self.liquid_archive(client, locale, p['without']))
         return report, layer, instance_changed
+
+    def liquid_archive(self, client, locale, without):
+        """Share the terrain and WMO liquid archive across x64 renderers."""
+        import tempfile
+        name, state = 'northlight-liquids-d3d11.bin', 'northlight-liquid-cache.json'
+        script = APP / 'scripts/build_d3d11_liquids.py'
+        def fingerprint():
+            archives = client_archives.fingerprint(client_archives.chain(client, 'all', locale, without), client)
+            return hashlib.sha256(json.dumps([locale, archives, sha(script)], sort_keys=True).encode()).hexdigest()
+        inputs = fingerprint()
+        target, record = INSTALL.safe_path(client, name), read_json(INSTALL.safe_path(client, state))
+        if isinstance(record, dict) and record.get('inputs') == inputs and target.is_file() and record.get('sha256') == sha(target):
+            return {}
+        self.say('Building the Tideglass water depth and shoreline cache.')
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / name
+            code, _ = self.run(script, ['--client', client, '--output', output])
+            if code or not output.is_file():
+                raise Failed('Could not build the liquid archive from this client.')
+            data = output.read_bytes()
+        if inputs != fingerprint():
+            raise Failed('Game archives changed during the liquid build. Close the game and retry.')
+        if len(data) < 20 or not data.startswith(b'NLLIQ12\0'):
+            raise Failed('The liquid archive has an invalid header.')
+        record = {'inputs': inputs, 'sha256': hashlib.sha256(data).hexdigest()}
+        return {name: data, state: (json.dumps(record, sort_keys=True) + '\n').encode()}
 
     def standalone_emission(self, client, locale, without):
         """Keep emission available when the art MPQs belong to another installation."""
@@ -1506,6 +1534,7 @@ class Installer:
                 art = False
         plan = self.plan_cache(client, locale, None, None, art, True, None, [])
         plan['use_water'] = bool(previous.get('tideglass'))
+        plan['liquid_archive'] = self.pkg.x64 and not provision
         try:
             report, layer, _ = self.apply_cache(plan, None, cache_only=True)
             if provision and (plan['foreign'] or not art):

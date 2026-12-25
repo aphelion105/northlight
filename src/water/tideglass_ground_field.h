@@ -16,6 +16,7 @@ struct GroundFieldOptions {
     bool coarse=false;       // cells four times as wide, for distant lava banks
     bool terrainOnly=false;  // skip models that stand on the terrain
     bool shore=true;         // distances to the shore and to land
+    bool copyLiquid=false;   // retain the raw heights for the cooperative core
 };
 
 // The heights Tideglass samples as sSeabed and sShore, built on a worker thread around the camera.
@@ -24,7 +25,7 @@ template<class Tiles> struct GroundField {
     using Window=typename Tiles::Window;
     // bed holds ground height, ground known, liquid height, liquid known.
     // ground and liquid: some height of that kind is known. slime: the terrain itself holds slime.
-    struct Data {std::vector<float> bed,shore;float origin[2]{};bool ground=false,liquid=false,slime=false;};
+    struct Data {std::vector<float> bed,shore,rawLiquid;float nearby=0,range=0;float origin[2]{};bool ground=false,liquid=false,slime=false;};
     struct Key {
         std::string map;int x=0,y=0,z=0;Window tile;std::shared_ptr<const BVH> scene;
         bool operator==(const Key &k) const {
@@ -56,6 +57,10 @@ template<class Tiles> struct GroundField {
         result.liquid=map->NearbyWaterKnown();result.slime=samples.slime;
         if (!result.ground && !result.liquid) return result;
         result.bed.assign(packed,packed+4*count);
+        if (options.copyLiquid && result.liquid) {
+            result.rawLiquid.assign(map->LiquidHeights(),map->LiquidHeights()+count);
+            result.nearby=map->NearbyWater();result.range=map->WaterHeightRange();
+        }
         const float *shore=map->ShoreDistances(),*land=map->LandDistances();
         if (options.coarse) {
             for (unsigned i=0;i<count;++i) result.bed[4*i+3]=land[i];

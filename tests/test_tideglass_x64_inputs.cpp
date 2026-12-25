@@ -1,4 +1,5 @@
 #include "tideglass_x64_inputs.h"
+#include "tideglass_rain_packets.h"
 #include "water_fog_range.h"
 #include "tideglass_ripple_clock.h"
 #include "tideglass_ground_wetness.h"
@@ -168,6 +169,24 @@ void checkGroundWetness(){
 }
 
 int main(){
+    {
+        using namespace NorthlightTideglass;
+        RainPackets packets;
+        RainVertex data[6]{};
+        for(unsigned i=0;i<6;++i)
+            data[i]={i<3?1.f:100.f,2,3,(i%3)<<24,.5f,.75f};
+        const float eye[]={0,0,2};
+        std::vector<WaterSplash> hits;
+        assert(packets.capture(data,2,10.,.25f));
+        packets.sample(10.,eye,hits);assert(hits.empty());
+        assert(packets.capture(data,2,10.512,.75f));
+        data[1].corner=0;
+        assert(!packets.capture(data,2,10.512,.75f));
+        packets.sample(10.512,eye,hits);
+        assert(hits.size()==1&&hits[0].x==1&&hits[0].z==3&&std::abs(hits[0].age-.25f)<.001f);
+        packets.sample(11.,eye,hits);assert(hits.size()==1);
+        packets.sample(13.,eye,hits);assert(hits.empty());
+    }
     using namespace NorthlightTideglassX64;
     checkRippleGrid();
     checkContacts();

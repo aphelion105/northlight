@@ -908,6 +908,17 @@ and set **Puddle strength** (0 to 2, default 1). In advanced mode, adjust
 The corresponding `[Water]` keys in `water.ini` are `Puddles`,
 `PuddleFillSeconds` and `PuddleDrySeconds`. Set `Puddles=0` to disable the pass.
 The first successful draw writes `TIDEGLASS puddles active` to the renderer log.
+Puddles reflect visible scene geometry. The sky fills gaps where the
+reflected ray leaves the screen or misses the depth buffer.
+
+The x64 installer builds `northlight-liquids-d3d11.bin` for Tideglass.
+For a manual x64 installation, run
+`python scripts/build_d3d11_liquids.py --client GAME --output GAME/northlight-liquids-d3d11.bin`
+using the game directory for `GAME`. The D3D9 proxy uses this archive for
+liquid heights, shoreline distances and actor contacts. In a rainy scene
+near water, look for `native rain impacts accepted`, `unit contacts accepted`
+and `water depth and shore distances supplied` in the x64 renderer log.
+
 After a combo build, run
 `python scripts/run_tests.py --agent --strict --require client test_tideglass_puddles_gpu.py`
 with `NORTHLIGHT_TEST_X64` set to 0 or 1 and matching backends in

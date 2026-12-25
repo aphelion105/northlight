@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     const auto* api=on.Module().API();
     world.reflectionObjectCount=1;
     world.reflectionObjects[0]={1,7087,{1,0,0,0, 0,1,0,0, 0,0,1,0, 2000,-3000,0,1}};
-    for(const auto size:{uint32_t(sizeof(world.values)),kWaterHostWorldFrameBaseSize,uint32_t(sizeof(world))}){
+    for(const auto size:{uint32_t(sizeof(world.values)),kWaterHostWorldFrameBaseSize,kWaterHostTransportSize,uint32_t(sizeof(world))}){
         auto* frame=api->copy_frame(&world.values,size);
         require(frame!=nullptr,"original, world and transport frame layouts are accepted");
         api->release_frame(frame);

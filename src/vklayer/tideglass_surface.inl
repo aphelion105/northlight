@@ -206,6 +206,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
     pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
     pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
+    if(ground.rings.view){pass.textures[9]=ground.rings;std::copy_n(ground.ringArea,4,c[44]);}
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
     const bool shore=ground.bed.view&&ground.liquid;
     if(shore){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
@@ -283,7 +284,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     if(shore)record(cb,"NORTHLIGHT_TIDEGLASS_SHORE_PASS");
     if(rain>0.f&&config.rainRingStrength>0.f){
         static std::atomic<bool> ringsLogged{false};
-        if(!ringsLogged.exchange(true))logf("TIDEGLASS rain rings active model=analytic intensity=%.3f",rain);
+        if(!ringsLogged.exchange(true))logf("TIDEGLASS rain rings active model=%s intensity=%.3f",ground.rings.view?"native":"analytic",rain);
         record(cb,"NORTHLIGHT_TIDEGLASS_RAIN_RINGS_PASS");
     }
     fogSurface=surface;

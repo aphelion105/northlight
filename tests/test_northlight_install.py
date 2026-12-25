@@ -856,6 +856,27 @@ class Install(Base):
         self.assertEqual(tree(self.client), self.before)
         self.assertFalse((self.client / 'world-cache').exists())
 
+    def test_liquid_archive_reuse_and_invalidation(self):
+        inst = self.installer()
+        name = 'northlight-liquids-d3d11.bin'
+        def build(script, args):
+            self.assertEqual(script.name, 'build_d3d11_liquids.py')
+            Path(args[args.index('--output') + 1]).write_bytes(b'NLLIQ12\0' + bytes(12))
+            return 0, None
+        inst.run = build
+        def stage():
+            return inst.liquid_archive(self.client, 'enUS', '')
+        files = stage()
+        self.assertIn(name, files)
+        for path, data in files.items():
+            (self.client / path).write_bytes(data)
+        self.assertEqual(stage(), {})
+        (self.client / name).write_bytes(b'corrupt')
+        self.assertEqual(stage(), files)
+        (self.client / name).write_bytes(files[name])
+        (self.client / 'Data/patch-z.mpq').write_bytes(b'foreign data')
+        self.assertIn(name, stage())
+
     def test_tideglass_payload_and_archive_list_are_transactional(self):
         manifest_path = self.pkg_root / 'payload-manifest.json'
         manifest = json.loads(manifest_path.read_text())

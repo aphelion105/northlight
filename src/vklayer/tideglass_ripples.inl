@@ -71,7 +71,6 @@ void tideglassRipplesReset(Device* dev){
 
 // Once a frame: what touches the liquids, from this frame's draws.
 void sampleTideglassContacts(Device* dev,const OpenPass& world,const nlvk::FrameState& state,unsigned long long frameId,unsigned now){
-    using NorthlightTideglassX64::Contacts;
     auto& ripples=dev->host.tideglassRipples;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -84,10 +83,7 @@ void sampleTideglassContacts(Device* dev,const OpenPass& world,const nlvk::Frame
         ripples.contacts.reset();
     }
     const auto& window=dev->host.underwaterArchive.tiles.window;
-    ripples.contacts.sample(roots.data(),roots.size()/3,state.position,now,[&](const float* at){
-        const auto liquid=window.sample(at[0],at[1],at[2]);
-        return Contacts::Surface{liquid.kind,liquid.surface};
-    });
+    ripples.contacts.sampleWindow(roots.data(),roots.size()/3,state.position,now,window);
     ripples.contactFrame=frameId;ripples.contactsSampled=true;
 }
 

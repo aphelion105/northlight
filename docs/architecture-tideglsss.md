@@ -42,8 +42,26 @@ uses the captured ground map. The x64 host builds the shared
 scene on a worker and uploads it on the device thread. Both hosts submit
 `WaterHostPuddles` before deferred liquid shading and HDR decode. The core
 borrows the depth, heights and foreground masks only for that draw. It
-preserves scene alpha and respects the name stencil. The shader uses the
-same wet material and sky reflection as the other Tideglass renderers.
+preserves scene alpha and respects the name stencil. The shared puddle
+shader traces the reflected ray through scene depth, refines the crossing
+and fades to the sky at the screen edge. Trees and buildings can appear
+where their pixels and depth are visible in the scene copy.
+
+The x64 D3D9 proxy, D3D11 and the Vulkan layer read the same
+[liquid tiles](../src/world/water_liquid_tiles.h). The x64 D3D9 proxy
+passes bed heights, liquid levels and shore distances to the core through
+the optional `WaterHostGround` tail of the frame. The core owns a snapshot
+of each new revision. D3D9 x64 and the layer match moving actor roots to
+nearby liquid surfaces with `Contacts::sampleWindow`. D3D11 detects crossings
+in the depth buffer. The x86 core samples the client directly.
+
+The x64 proxy and Vulkan layer share the
+[rain packet decoder](../src/water/tideglass_rain_packets.h). It validates
+the client triangles, retains their world positions and times until the
+last ring fades and bounds the number of nearby impacts. The layer draws
+the slopes into a floating-point target with the shared Tideglass ring
+function. Water and puddles sample the same field. Outside its reach or
+when packets are unavailable, the shader uses procedural rain.
 
 The underwater pass runs before HDR decode, or on the
 completed world target in SDR, including frames without a visible liquid draw.

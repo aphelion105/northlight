@@ -59,6 +59,51 @@ float2 GroundAt(float2 world)
     return tex2Dlod(sSeabed, float4(GroundUv(world), 0, 0)).rg;
 }
 
+// Trace the reflected ray through the depth already paired with sSceneBefore.
+// Refine the first crossing and reject silhouettes with no matching surface.
+float3 PuddleReflection(float3 world, float3 direction, float3 sky)
+{
+    if (direction.z <= 0.01) return sky;
+    float3 start = world + float3(0, 0, .055);
+    float low = 0.0;
+    float high = .24;
+    [loop] for (int stepIndex = 0; stepIndex < 20; ++stepIndex)
+    {
+        float3 view = WorldToView(start + direction * high);
+        if (view.z < .1) break;
+        float2 at = floor(ViewToPixel(view) + .5);
+        float2 edge = min(at - cViewportPx.xy, cViewportPx.xy + cViewportPx.zw - 1 - at);
+        if (min(edge.x, edge.y) < 0) break;
+        float raw = SampleRawDepth(sDepth, at);
+        if (!IsTrueSky(raw) && !BeyondFarClip(raw) && ViewZ(raw) <= view.z)
+        {
+            [unroll] for (int refine = 0; refine < 4; ++refine)
+            {
+                float mid = (low + high) * .5;
+                float3 probe = WorldToView(start + direction * mid);
+                float2 pt = floor(ViewToPixel(probe) + .5);
+                float z = SampleRawDepth(sDepth, pt);
+                if (!IsTrueSky(z) && !BeyondFarClip(z) && ViewZ(z) <= probe.z)
+                {
+                    high = mid;
+                    at = pt;
+                    raw = z;
+                    view = probe;
+                }
+                else low = mid;
+            }
+            float gap = view.z - ViewZ(raw);
+            float weight = saturate(1.0 - gap / max(.18, .012 * view.z));
+            weight *= saturate(min(edge.x, edge.y) / 12.0) * smoothstep(.12, .45, high);
+            float3 scene = tex2Dlod(sSceneBefore, float4((at + .5) * cTexelGrid.xy, 0, 0)).rgb;
+            return lerp(sky, scene, weight);
+        }
+        low = high;
+        high = high * 1.24 + .16;
+    }
+    return sky;
+}
+
 float4 main(float2 pixel : VPOS) : COLOR0
 {
     pixel = floor(pixel);
@@ -124,7 +169,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
     float3 normal = normalize(float3(-rings - stir, 1.0));
     float3 reflected = reflect(-toCamera, normal);
     float fresnel = lerp(kPuddleF0, kPuddleMirror, pow(1.0 - saturate(dot(normal, toCamera)), 5.0));
-    float3 sky = SkyColor(reflected);
+    float3 sky = PuddleReflection(world, reflected, SkyColor(reflected));
     float glint = pow(saturate(dot(reflected, cToLight.xyz)), kSunGlint) * SunVisibility() * cToLight.w;
     // The ground under the water, bent by the rings on it.
     float2 bent = ViewToPixel(WorldToView(world + float3(rings * kPuddleRefraction, 0.0)));

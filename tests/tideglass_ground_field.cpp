@@ -1,6 +1,7 @@
 #include "d3d11_liquid_tiles.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "tideglass_ground_field.h"
+#include "host_ground.h"
 
 #include <cassert>
 #include <chrono>
@@ -53,6 +54,18 @@ template<class Tiles> void check(const char *name){
     const auto key=Field::keyAt("shore",camera,window,{});
     const auto close=Field::build(key,{});
     assert(close.liquid);
+    const auto host=Field::build(key,{false,true,true,true});
+    WaterHostGround input{1,GroundMap::kCells,{host.origin[0],host.origin[1]},host.nearby,host.range,
+                          host.bed.data(),host.shore.data(),host.rawLiquid.data()};
+    auto map=std::make_unique<GroundMap>(input);
+    const auto snapshot=map->Snapshot();
+    assert(snapshot->Valid()&&snapshot->NearbyWaterKnown());
+    assert(std::equal(host.bed.begin(),host.bed.end(),snapshot->PackedTexture()));
+    for(unsigned i=0;i<host.rawLiquid.size();++i){
+        assert(snapshot->LiquidHeights()[i]==host.rawLiquid[i]);
+        assert(snapshot->ShoreDistances()[i]==host.shore[2*i]);
+        assert(snapshot->LandDistances()[i]==host.shore[2*i+1]);
+    }
     const float floor=cellAt(close.bed,close.origin,-16,-4,4,0);
     assert(floor>1&&floor<3&&cellAt(close.bed,close.origin,-16,-4,4,1)==1&&cellAt(close.bed,close.origin,-16,-4,4,2)==5);
     assert(cellAt(close.shore,close.origin,-16,-4,2,0)>4&&cellAt(close.shore,close.origin,-16,-24,2,0)<.2f);
@@ -114,6 +127,6 @@ int main(){
     assert(rows[26][0]==-76.8f&&rows[26][1]==12.f&&rows[26][2]==1/GroundMap::kArea&&rows[26][3]==0);
     assert(rows[27][0]==1.f/1024&&std::fabs(rows[27][1]-.15f)<1e-6f&&rows[31][2]==0);
     NorthlightTideglass::groundFieldRows(rows,origin);assert(rows[31][2]==1);
-    check<nl11::LiquidTiles>("D3D11");
-    check<NorthlightLiquidArchive::LiquidTiles>("Vulkan layer");
+    static_assert(std::is_same_v<nl11::LiquidTiles,NorthlightLiquidArchive::LiquidTiles>);
+    check<NorthlightLiquidArchive::LiquidTiles>("D3D9, D3D11 and Vulkan layer");
 }

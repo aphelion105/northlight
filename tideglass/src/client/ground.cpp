@@ -1,4 +1,5 @@
 #include "client/ground.h"
+#include "../host_ground.h"
 #include "client/ground_shift.h"
 #include "render/ripple_grid.h"
 
@@ -69,6 +70,29 @@ uint64_t NextGroundIdentity()
     return identity.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 }
+GroundMap::GroundMap(const WaterHostGround& field) : GroundMap()
+{
+    std::copy_n(field.origin, 2, m_origin);
+    m_nearbyWater = field.nearby;
+    m_waterHeightRange = field.range;
+    m_nearbyWaterKnown = true;
+    m_valid = m_packingEnabled = true;
+    m_shorePending = false;
+    m_packedRevision = m_revision = 1;
+    m_filled = kCells * kCells;
+    m_packed.assign(field.bed, field.bed + 4 * m_filled);
+    for (int i = 0; i < m_filled; ++i) {
+        m_looked[i] = true;
+        m_hot[i] = false;
+        m_height[i] = field.bed[4*i+1] ? field.bed[4*i] : kUnknown;
+        m_liquidNear[i] = field.bed[4*i+2];
+        m_liquidTrust[i] = field.bed[4*i+3];
+        m_liquid[i] = field.liquid[i];
+        m_shore[i] = field.shore[2*i];
+        m_land[i] = field.shore[2*i+1];
+    }
+}
+
 GroundMap::GroundMap() : m_identity(NextGroundIdentity()) {}
 GroundMap::GroundMap(float cellSize, bool retryMissing) : m_identity(NextGroundIdentity()), m_cell(cellSize), m_retryMissing(retryMissing) {}
 GroundMap::GroundMap(const GroundMap& source, SnapshotTag) : m_identity(source.m_identity)

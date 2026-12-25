@@ -444,6 +444,12 @@ struct HostState {
         bool contactsSampled=false,unavailableLogged=false;
         const char* unavailable="no filtered 32-bit float targets";   // null when the device can run the grids
     } tideglassRipples;
+    bool splashFormat=false;
+    struct RainImpacts {
+        std::mutex lock;
+        NorthlightTideglass::RainPackets packets;
+        std::string map;
+    } rainImpacts;
     struct TideglassGround {   // under hostLock
         using Heights=TideglassGroundHeights;
         using Field=NorthlightTideglass::GroundField<NorthlightLiquidArchive::LiquidTiles>;

@@ -628,6 +628,7 @@ def check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, roo
     cases = dict(
         stock=case(puddles=0), dry=case(TestRain=0), off=case(Puddles=0), filling=case(3), full=case(), faint=case(Puddles=.3),
         drying=case(env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'}), dried=case(16, env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'}),
+        impacts=case(env={'NORTHLIGHT_TEST_TIDEGLASS_IMPACTS': '1'}),
         open_stock=case(puddles=0, quads=False), open=case(quads=False),
         faded_stock=case(puddles=0, **faded), faded=case(**faded),
         sunny=sun(.747), sun_behind=sun(-.747), storm=sun(.747, rain=1),
@@ -666,6 +667,8 @@ def check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, roo
         return {(x, y) for x in range(W) for y in range(H) if left <= (x + .5) * 2 / W - 1 < right and top <= (y + .5) * 2 / H - 1 < bottom}
     spell, liquid, actor = area(-.95, -.65, .3, .9), area(.65, .95, .3, .9), area(-.15, .15, .3, .9)
     wet = changed('full')
+    assert 'TIDEGLASS native rain impacts drawn count=' in log['impacts'], log['impacts'][-2400:]
+    assert changed('impacts', 'full') & wet, 'rain packet positions have no effect on puddles'
     assert len(wet) > 4000 and all(y >= H // 2 for _, y in wet), len(wet)
     for name, pixels in (('spell', spell), ('liquid', liquid), ('actor', actor)):
         assert not wet & pixels, f'{name}: {len(wet & pixels)} wet pixels'
