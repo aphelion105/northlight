@@ -253,7 +253,8 @@ for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
 def water_rings_frame(pose, test_rain):
     (rain_layer.parent / 'water.ini').write_text(
         '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nWaveStrength = .35\n'
-        f'RainRingStrength = 10\nTestRain = {test_rain}\n', encoding='ascii')
+        # The storm must not dull the water here, so that only the rings can change it.
+        f'RainRingStrength = 10\nOvercastWater = 0\nTestRain = {test_rain}\n', encoding='ascii')
     return run(3, directory=rain_layer, water_scene='reflection', haze_scene=pose, tideglass_surface=1,
                ao_strength=0, haze=0, rainfog=0, rain_lens=0, depth_max=1)
 

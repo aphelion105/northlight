@@ -156,7 +156,9 @@ struct ModelData {
         const float projection[16]={1.1f,0,0,0, 0,1.96f,0,0, 0,0,scale,-.2f*scale, 0,0,1,0};
         // NORTHLIGHT_TEST_ACTOR_IN_DETAIL: bone 0's view depth (row block+2, .w) becomes the shadow pivot distance (12), which
         // puts the actor's palette root inside the actor detail map; otherwise it is 1 yard from the camera.
-        const float fog[]={-.005f,1.5f,1.f,0},rgb[]={.2f,.4f,.65f,std::getenv("NORTHLIGHT_TEST_ACTOR_IN_DETAIL")?12.f:1.f};
+        // The fog starts at 100 yards and ends at 300. NORTHLIGHT_TEST_FOG_END=<yards> moves both.
+        const char* fogEnd=std::getenv("NORTHLIGHT_TEST_FOG_END");
+        const float fog[]={fogEnd?-1.5f/float(std::atof(fogEnd)):-.005f,1.5f,1.f,0},rgb[]={.2f,.4f,.65f,std::getenv("NORTHLIGHT_TEST_ACTOR_IN_DETAIL")?12.f:1.f};
         static_assert(RowOffset+16*(block+47)+sizeof fog<=IndexOffset);
         std::memcpy(bytes+RowOffset+16*(block+19),projection,sizeof projection);
         std::memcpy(bytes+RowOffset+16*(block+47),fog,sizeof fog);

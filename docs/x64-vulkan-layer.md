@@ -349,6 +349,8 @@ Working:
   ground heights it lacks. `FineHighlights = 1`
   selects the finer sun highlights and adds glints from up to four nearby lamps, which
   also needs `LocalLights`. The view into the water never takes color from something in front of it.
+  Storms, and fog that ends within 800 yards, make the water duller. `OvercastWater` sets how much,
+  from 0 (off) to 1, and the default is 0.75.
   `AntiAliasing = 1` smooths the edges of the painted water with the shared FXAA shader. Slime, magma,
   dry ground and anything drawn over the water stay as they were.
   When `northlight-liquids-d3d11.bin` is present, pixels it identifies as slime

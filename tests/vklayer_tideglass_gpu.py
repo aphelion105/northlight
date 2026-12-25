@@ -261,6 +261,19 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
     glitter, stormy = changed(factory, frame(Specular=0)[0]), changed(frame(**storm)[0], frame(Specular=0, **storm)[0])
     assert len(glitter) > 200 and not stormy, (len(glitter), len(stormy))
 
+    # Water turns dull under a storm or near fog, and stays vivid when the fog is far away. Specular is off to show the colour itself.
+    def dulled(**options):
+        vivid, dull = (frame(OvercastWater=amount, Specular=0, options=options)[0] for amount in (0, 1))
+        pixels = changed(vivid, dull)
+        assert in_pools(pixels), 'OvercastWater painted outside the water'
+        saturation = [sum(max(image[y][x][:3]) - min(image[y][x][:3]) for x, y in pixels) for image in (vivid, dull)]
+        return len(pixels), saturation
+    far = dict(test_env={'NORTHLIGHT_TEST_FOG_END': '1500'})
+    assert dulled(**far) == (0, [0, 0]), 'clear weather dulled the water'
+    for weather in (dict(rain=1, **far), {}):
+        count, (vivid, dull) = dulled(**weather)
+        assert count > 5000 and dull < vivid * .8, (weather, count, vivid, dull)
+
     # WaveCrestShape stretches the swell and steepens the small ripples. The knob takes away the ripple half only.
     flat = dict(test_env={'NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES': '1'})
     steep, flattened = frame(WaveCrestShape=1)[0], frame(WaveCrestShape=1, options=flat)[0]

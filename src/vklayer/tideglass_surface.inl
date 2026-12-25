@@ -72,6 +72,15 @@ bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     return hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass);
 }
 
+struct TideglassWeatheredWater {LiquidStyle style;float overcast;};   // overcast: for c31.w
+
+TideglassWeatheredWater tideglassWeatheredWater(const nlvk::FrameState& state,const Config& config,float storm){
+    const auto fogRange=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,state.projection.farZ);
+    const float overcast=TideglassUnderwater::overcast(storm,fogRange.end,config.overcastWater);
+    const float fogColor[3]={state.fog.r,state.fog.g,state.fog.b};
+    return {TideglassUnderwater::weathered(ConfigFile::WaterStyle(config),fogColor,overcast),overcast};
+}
+
 // The rows every surface shader reads, for one liquid's style. knownHeight: flatten the surface to the mapped liquid height.
 void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const Config& config,const LiquidStyle& style,
                           const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,float storm,const TideglassGroundMap& ground,bool knownHeight){
@@ -142,7 +151,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
     if(!config.surface)return false;
-    const auto style=ConfigFile::WaterStyle(config);
+    const auto [style,overcast]=tideglassWeatheredWater(state,config,storm);
     const unsigned w=world.key.w,h=world.key.h;
 
     const HostTarget *receiver=nullptr,*transmitted=nullptr;
@@ -182,6 +191,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
     tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,storm,ground,true);
+    c[31][3]=overcast;
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
         ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false,0.f,ground,prefixDepth,c);

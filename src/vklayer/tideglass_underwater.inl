@@ -147,18 +147,13 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     if(!neutral||!clearTideglassNeutral(dev,cb,frame,*neutral))return false;
     const auto* underside=air?tideglassUnderside(dev,cb,frame,world,state,airViewport,*airDepth,effect,slime):nullptr;
 
-    const auto fogRange=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,state.projection.farZ);
-    const float overcast=TideglassUnderwater::overcast(storm,fogRange.end,config.overcastWater);
-    auto style=ConfigFile::WaterStyle(config);
+    auto [style,overcast]=tideglassWeatheredWater(state,config,storm);
     float regionalStrength=0;
     if(slime){
         nlvk::SlimeArea area;
         const char* source="none";
         const auto region=tideglassRegionalSlime(dev,state,config,area,source);
         style=region.style;regionalStrength=region.strength;
-    }else{
-        const float fogColor[3]={state.fog.r,state.fog.g,state.fog.b};
-        style=TideglassUnderwater::weathered(style,fogColor,overcast);
     }
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     const VkViewport whole{0,0,float(w),float(h),0,settings.depthMax};
