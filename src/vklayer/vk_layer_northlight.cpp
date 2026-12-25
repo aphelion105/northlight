@@ -3040,6 +3040,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_ground.inl"
 #include "tideglass_surface.inl"
 #include "tideglass_slime.inl"
+#include "tideglass_puddles.inl"
 #include "tideglass_liquid_medium.inl"
 #include "tideglass_magma_receiver.inl"
 #include "tideglass_underwater.inl"
@@ -3097,7 +3098,7 @@ void refreshCaptureDemand(const nlvk::AoSettings& s){
     magmaProjectionWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket&&s.wantsMagmaReceiver(),std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime||s.tideglassUnderwater)&&s.tideglassRipples),std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.tideglassGround||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime||s.tideglassUnderwater)&&s.tideglassRipples),std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -4164,6 +4165,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto waterWeather=underwater?underwaterWeather(dev,state,trackedWeather):trackedWeather;
     const float waterRain=waterWeather.kind==NorthlightWeather::Kind::Rain?waterWeather.intensity:0.f;
     if(s.tideglassWetness&&s.water)updateTideglassWetness(dev,state,s.water->config,waterRain);
+    const bool puddles=s.tideglassGround&&s.water&&s.water->config.puddles>0&&outdoorSky&&submerged.depth<=0.f&&tideglassWetness(dev).value()>0;
     float nightAmbient[3]{};
     if(s.nightBrightness&&outdoorFog)nlvk::resolveNightAmbient(state,s,skyFrame,nightAmbient);
     const bool night=std::any_of(nightAmbient,nightAmbient+3,[](float light){return light>0.f;});
@@ -4189,8 +4191,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }
     const bool skyLayersWanted=skyLayersRecorded&&(s.foreverCelestial||s.celestialEffects);
-    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudsWanted&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
-    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!(namesRecorded&&(bloom||appearanceWanted))){
+    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudsWanted&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!appearanceWanted&&!skyLayersWanted&&!puddles&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!skyLayersWanted&&!puddles&&!(namesRecorded&&(bloom||appearanceWanted))){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
         }
@@ -4200,7 +4202,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||airView||(underwater&&s.tideglassUnderwaterScenery)||staticSun||worldLighting||appearanceWanted;
+    const bool ownedFrame=liquidSurface||airView||(underwater&&s.tideglassUnderwaterScenery)||staticSun||worldLighting||appearanceWanted||puddles;
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -4250,7 +4252,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
     WorldLightingFrame lighting;
     FogReceivers receivers{*water,f->depth};
-    const auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime))||underwater?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
+    const auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime))||underwater||puddles?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
     if(liquidSurface){
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
@@ -4295,7 +4297,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
     const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,skyFrame,sunShadows);
     unsigned actorDraws=0;
-    const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
+    const bool aoActors=wantsActorMask(s);
+    const HostTarget* actorMask=aoActors||puddles?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws,puddles):nullptr;
+    // Puddles need the mask with no actor in view too. AO only takes it with an actor on it.
+    const HostTarget* actor=aoActors&&(actorDraws||s.debug==nlvk::ActorMaskView)?actorMask:nullptr;
     const uint64_t skyPassIndex=dev->skyTextures.worldPasses.fetch_add(1,std::memory_order_relaxed)+1;
     const SkyLayersFrameResult skyLayersRes=drawSkyLayersAndForeverDome(dev,cb,*f,pass,state,s,skyFrame,fullSdr,skyPassIndex);
     if(s.skyParity&&equipmentLights&&fullSdr&&!s.debug)recordSkyFlash(dev,cb,pass,state,skyPassIndex);
@@ -4398,6 +4403,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
+    // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
+    if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame);
     shotStage(2);
     const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.lights.limit&&!underwater&&submerged.depth<=0.f;
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;

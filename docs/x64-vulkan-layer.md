@@ -409,6 +409,11 @@ Working:
   device lacks filtered 32-bit float targets,
   has more than one graphics queue family or runs world passes on several queues.
   The log then gives the reason after `TIDEGLASS contact ripples unavailable`.
+- **Tideglass puddles.** With `Puddles` above 0 in `water.ini`, rain fills puddles on flat or
+  hollow open terrain within 70 yards. They fill over `PuddleFillSeconds` and dry over
+  `PuddleDrySeconds`. They mirror the sky color and the sun, not scenery. The ground shape comes
+  from `northlight-liquids-d3d11.bin` and `world-cache`; where neither knows it, the ground
+  stays stock. Gated (Tideglass).
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)
   and 6-face cubemap angular radiance capture into Probe GI (when `geometryShader`
   is supported).

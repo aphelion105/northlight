@@ -74,3 +74,12 @@
 - Task 7.1: the distances to the shore are stored in four channels and not two. Filtering a two-channel 32-bit texture is a separate optional feature of the graphics card.
 - Task 7.1: the glow and banks of lava that D3D9 takes from the ground heights are not added. No task names them.
 - Task 7.1: `scripts/build_d3d11.py --gpu-test` cannot run here because the ReShade headers are missing. The changed D3D11 headers were only compiled against placeholder shaders, and the changed call in `d3d11_addon.cpp` was not compiled.
+- Task 7.2: puddles are drawn after the lighting, shadows, contact shading and night brightness, right before the sky clouds and fog, and not beside the water pass. Native Vulkan draws them there, and earlier the light passes would shade the mirrored sky a second time.
+- Task 7.2: puddles mirror the sky and the sun, not scenery, because the shared shader does no more on any backend. The sky colours come from the Forever or Expansion sky when the layer draws it. Otherwise puddles take the fog colour, because no reader for the stock sky colours is verified on this client.
+- Task 7.2: "budget refusal" is tested as a refused render target: the ground keeps its stock pixels and one log line says why. The layer has no memory budget of its own for these passes.
+- Task 7.2: Materials has no pass in the layer yet, so nothing else reads the wetness. The test checks that every puddle frame uses the one value that the tracker keeps per device.
+- Task 7.2: the actor mask is now also drawn for puddles, with no actor in view too. Contact shading still gets it only when an actor is on it, so its result does not change.
+- Task 7.2: the mask covers skinned actors only, as for contact shading. A rigid model that lies within 0.4 yards of the terrain can get wet.
+- Task 7.2: the full `gpu` suite was offered and not run, as for the earlier tasks.
+- Task 7.2: the text for `docs/x64-vulkan-layer.md` is shown to the user first and is not applied by the task run, as in task 6.3.
+- Task 7.2: the user approved the puddles text for `docs/x64-vulkan-layer.md`, and it is now in that guide.

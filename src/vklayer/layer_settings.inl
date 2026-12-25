@@ -219,6 +219,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_TIDEGLASS_WAKES", s.tideglassWakes);
     flag("NORTHLIGHT_TEST_TIDEGLASS_RIPPLES", s.tideglassRipples);
     flag("NORTHLIGHT_TEST_TIDEGLASS_WETNESS", s.tideglassWetness);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_PUDDLES", s.tideglassGround);
     flag("NORTHLIGHT_TEST_TIDEGLASS_SLIME", s.tideglassSlime);
     flag("NORTHLIGHT_TEST_TIDEGLASS_SLIME_REFLECTIONS", s.tideglassSlimeReflections);
     flag("NORTHLIGHT_TEST_TIDEGLASS_SLIME_MIRROR", s.tideglassSlimeMirror);

@@ -344,6 +344,11 @@ const HostTarget* hostTarget(Device* dev,HostFrame& f,const char* name,uint32_t 
     for(auto& t:f.targets)if(!strcmp(t.first,name))return t.second.view&&t.second.w==w&&t.second.h==h&&t.second.format==format?&t.second:nullptr;
     f.targets.emplace_back(name,HostTarget{});
     HostTarget& t=f.targets.back().second;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* refused=std::getenv("NORTHLIGHT_TEST_REFUSE_TARGET");refused&&!strcmp(refused,name)){
+        logf("EFFECTHOST target %s refused by the test",name);return nullptr;
+    }
+#endif
     if(!hostImage(dev,w,h,format,t,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|extraUsage)){
         logf("EFFECTHOST target %s %ux%u format=%d failed",name,w,h,int(format));hostFreeImage(dev,t);return nullptr;
     }

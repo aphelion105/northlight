@@ -291,6 +291,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool poolSeam=receiverPools&&std::strstr(waterScene,"-seam"),reed=receiverPools&&std::strstr(waterScene,"-reed");
     const char* reflectionWall=std::getenv("NORTHLIGHT_TEST_REFLECTION_WALL");   // yards ahead of the camera
     const float reflectionWallDepth=reflectionWall?2500.f/(2500.f-.2f)*(1.f-.2f/float(std::atof(reflectionWall))):.98008f;
+    // Flat open ground this many yards above the camera, with a sky over it. The quads and the actor lie on it.
+    const char* groundPlane=std::getenv("NORTHLIGHT_TEST_GROUND_PLANE");
+    const auto groundDepth=[&](unsigned y,float raised){
+        const float distance=-(float(std::atof(groundPlane))+raised)*1.96f/((float(y)+.5f)*2/H-1);
+        return std::min(2500.f/(2500.f-.2f)*(1.f-.2f/distance),1.f);
+    };
     const bool reflectionScene=receiverPools||ceiling||(waterScene&&std::strcmp(waterScene,"reflection")==0);
     const bool missingResume=waterScene&&std::strstr(waterScene,"no-resume");
     const bool mixedWater=missingResume||(waterScene&&std::strstr(waterScene,"mixed"));
@@ -751,7 +757,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkDestroyShaderModule(device,stockQuad,nullptr);
         }
         if(hazePose||actorScene){
-            if(model.create(device,actorScene||(shadowActor&&(!shadowRigid||rigidPipeline)),indirectActor||waterScene||shadowActor,
+            if(model.create(device,actorScene||groundPlane||(shadowActor&&(!shadowRigid||rigidPipeline)),indirectActor||waterScene||shadowActor,
                             mirrorPose,shadowIndirect))return 1;
             const VkDescriptorSetLayout layouts[]={model.emptyLayout,model.emptyLayout,model.emptyLayout,model.dataLayout};
             pli.setLayoutCount=4;pli.pSetLayouts=layouts;
@@ -927,7 +933,20 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 else vkCmdDraw(secondaries[i],4,1,0,draw);
             }
         }
-        if(!colorOnly&&i==0&&!reflectionScene){
+        if(groundPlane&&i==0){
+            const VkClearRect sky{{{0,0},{W,H/2}},0,1};
+            VkClearAttachment clears[2]{{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}},{VK_IMAGE_ASPECT_COLOR_BIT,0,{}}};
+            clears[0].clearValue.depthStencil={Sky,0};
+            clears[1].clearValue.color={{.3f,.4f,.7f,.375f}};
+            vkCmdClearAttachments(secondaries[i],2,clears,1,&sky);
+            clears[1].clearValue.color={{.5f,.45f,.35f,.375f}};
+            for(unsigned y=H/2;y<H;++y){
+                const VkClearRect row{{{0,int32_t(y)},{W,1}},0,1};
+                clears[0].clearValue.depthStencil={groundDepth(y,0),0};
+                vkCmdClearAttachments(secondaries[i],2,clears,1,&row);
+            }
+        }
+        if(!colorOnly&&i==0&&!reflectionScene&&!groundPlane){
             VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}};
             clear.clearValue.depthStencil={Box,0};
             VkClearRect box{{{W*3/8,H*3/8},{W/4,H/3}},0,1};
@@ -995,6 +1014,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const float alpha=i==1&&effectAlpha?float(std::atof(effectAlpha)):1.f;
             Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
                 Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,alpha},.5f};
+            if(groundPlane)q=Quad{{i==1?-.95f:.65f,.3f,i==1?-.65f:.95f,.9f},{.8f,.3f,.2f,1.f},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
             if(i==1&&(fogTorch||fogWeb)){
                 q.color[0]=fogTorch?.55f:0.f;
@@ -1192,6 +1212,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }else if(indirectActor)
                 vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
                                                model.buffer,ModelData::CountOffset,4,sizeof(VkDrawIndexedIndirectCommand));
+            else if(groundPlane)for(unsigned y=H*13/20;y<H*19/20;++y){
+                // Lies an inch above the ground, so only the actor mask can tell the two apart.
+                const Quad strip{{-.15f,float(y)*2/H-1,.15f,float(y+1)*2/H-1},{.2f,.6f,.3f,.375f},groundDepth(y,.03f)};
+                vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof strip,&strip);
+                vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
+            }
             else vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
             if(std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_INLINE")){
                 const Quad next{{.65f,.45f,.8f,.7f},{.2f,.7f,.3f,1.f},q.depth};

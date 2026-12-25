@@ -4,6 +4,8 @@ from shutil import copy2
 import struct
 import zlib
 
+from vklayer_sky_gpu import _write_forever_atmosphere
+
 W, H = 320, 180
 WATER, MAGMA, SLIME = 1, 2, 3
 SURFACE_INI = '[Water]\nEnable = 1\nSurface = 1\nSlime = 0\nAnimationSeconds = 2.75\nTestRain = 0\n'
@@ -568,6 +570,97 @@ def check_tideglass_wetness(run_parallel, fixture_dir, root):
     assert tracked == sorted(tracked) and tracked[-1] > 0, tracked
     assert values('moved') == [0, .25, .5, 0, .25], values('moved')
     print('Tideglass ground wetness: steady rain, light rain, a new map and no liquid on screen')
+
+
+def check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, root):
+    """Puddles gather on the open terrain while it rains and leave everything else alone."""
+    height = -2
+    ground = [(-90, 90, height), (-90, -90, height), (90, -90, height), (90, 90, height)]
+    for name, category in (('terrain', 0), ('forever', 0), ('model', 2), ('bare', None)):
+        home = root / name
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / file, home / 'layer' / file)
+        if category is not None:
+            write_world_geometry(ground, [(0, 1, 2, 0), (0, 2, 3, 0)], category=category, cache_root=home / 'world-cache')
+            write_liquids(home / 'northlight-liquids-d3d11.bin', ((WATER, -30, -30, (80, 90)),))
+
+    _write_forever_atmosphere(root / 'forever' / 'forever-atmosphere.bin', sun_rgb=(1, .9, .7), sky_rgb=(.1, .8, .2))
+
+    def case(frames=6, *, client='terrain', puddles=1, scene='tideglass-surface', quads=True, env=None, options=None, **settings):
+        settings = dict(Enable=1, AnimationSeconds=2.75, TestRain=1, PuddleFillSeconds=4, PuddleDrySeconds=8) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        env = {'NORTHLIGHT_TEST_GROUND_PLANE': str(height), 'NORTHLIGHT_TEST_GROUND_WETNESS_MS': '1000',
+               'NORTHLIGHT_TEST_TIDEGLASS_GROUND_WAIT': '300' if client == 'bare' else '5000'} | (env or {})
+        return 3, dict(directory=root / client / 'layer', settings_root=home, haze_scene=scene, quads=quads, tideglass_wetness=1,
+                       tideglass_puddles=puddles, extra_frames=frames, ao_strength=0, haze=0, depth_max=1, test_env=env) | (options or {})
+    case.count = 0
+    below = dict(options=dict(underwater_medium='water'))
+    forever = dict(client='forever', WaterAtmosphere=2, options=dict(celestialeffects=1, celestialstyle=1, day_fraction='0.5'))
+    moved = {'NORTHLIGHT_TEST_CAMERA_MAPS': ','.join(['Kalimdor'] * 6 + ['Azeroth'])}
+    cases = dict(
+        stock=case(puddles=0), dry=case(TestRain=0), off=case(Puddles=0), filling=case(3), full=case(), faint=case(Puddles=.3),
+        drying=case(env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'}), dried=case(16, env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'}),
+        open_stock=case(puddles=0, quads=False), open=case(quads=False),
+        indoors_stock=case(puddles=0, scene='indoors'), indoors=case(scene='indoors'),
+        below_stock=case(puddles=0, **below), below=case(**below),
+        forever_stock=case(puddles=0, **forever), forever=case(**forever),
+        moved=case(0, env=moved), model=case(client='model'), bare=case(client='bare'),
+        refused=case(env={'NORTHLIGHT_TEST_REFUSE_TARGET': 'scene'}))
+    seen = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in seen.items()}
+    log = {name: result[1] for name, result in seen.items()}
+
+    def changed(name, other='stock', by=0):
+        return {(x, y) for y in range(H) for x in range(W)
+                if max(abs(a - b) for a, b in zip(image[name][y][x], image[other][y][x])) > by}
+
+    def drawn(name):
+        """The wetness of every frame with puddles, which has to be the one that the tracker gives everybody else."""
+        tracked = dict(re.findall(r'TIDEGLASS ground wetness frame=(\d+) value=([\d.]+)', log[name]))
+        puddles = re.findall(r'TIDEGLASS puddles frame=(\d+) value=([\d.]+)', log[name])
+        assert all(tracked[frame] == value for frame, value in puddles), (name, tracked, puddles)
+        return [float(value) for _, value in puddles]
+
+    assert drawn('full') == [.25, .5, .75, 1, 1, 1], (drawn('full'), log['full'][-2400:])
+    assert drawn('filling') == [.25, .5, .75] and drawn('drying')[-1] < 1 and drawn('dried')[-1] < drawn('drying')[-1]
+    for name in ('dry', 'off', 'model', 'bare', 'refused', 'moved'):
+        assert image[name] == image['stock'], f'{name}: {len(changed(name))} pixels'
+    for name in ('indoors', 'below'):
+        assert image[name] == image[name + '_stock'] and not drawn(name), f'{name}: {len(changed(name, name + "_stock"))} pixels'
+    assert 'puddles skipped: render targets unavailable' in log['refused'] and not drawn('refused')
+    assert log['refused'].count('TIDEGLASS puddles skipped') == 1, log['refused'][-2400:]
+    assert 'puddles skipped: ground heights' in log['bare'] and not drawn('bare'), log['bare'][-2400:]
+
+    # The spell, the liquid and the actor lie on the ground, or close enough that only their masks keep them dry.
+    def area(left, right, top, bottom):
+        return {(x, y) for x in range(W) for y in range(H) if left <= (x + .5) * 2 / W - 1 < right and top <= (y + .5) * 2 / H - 1 < bottom}
+    spell, liquid, actor = area(-.95, -.65, .3, .9), area(.65, .95, .3, .9), area(-.15, .15, .3, .9)
+    wet = changed('full')
+    assert len(wet) > 4000 and all(y >= H // 2 for _, y in wet), len(wet)
+    for name, pixels in (('spell', spell), ('liquid', liquid), ('actor', actor)):
+        assert not wet & pixels, f'{name}: {len(wet & pixels)} wet pixels'
+    clear = changed('open', 'open_stock')
+    assert clear & spell and clear & liquid and not clear & actor, 'no puddles without a liquid on screen'
+    for name in cases:
+        base = name + '_stock' if name + '_stock' in cases else 'stock' if name != 'open_stock' else name
+        if base != name and not name.endswith('_stock'):
+            assert all(a[3] == b[3] for ours, stock in zip(image[name], image[base]) for a, b in zip(ours, stock)), f'{name}: alpha'
+
+    size = {name: len(changed(name, by=8)) for name in ('filling', 'drying', 'dried', 'full', 'faint')}
+    assert 0 < size['filling'] < size['full'] and size['dried'] < size['drying'] < size['full'] and 200 < size['faint'] < size['full'], size
+
+    # The far puddles mirror the sky: the client's fog colour, or the sky that is drawn instead of the client's.
+    def mirrored(name):
+        pixels = [image[name][y][x] for x, y in changed(name, name + '_stock' if name + '_stock' in cases else 'stock', by=8) if y < H * .6]
+        return [sum(p[i] for p in pixels) / len(pixels) for i in range(3)]
+    fog, green = mirrored('full'), mirrored('forever')
+    assert 'puddles active map=Kalimdor sky=fog' in log['full'] and 'puddles active map=Kalimdor sky=palette' in log['forever'], log['forever'][-2400:]
+    assert green[1] > green[0] + 40 and green[1] > fog[1] + 40 and fog[0] > fog[1], (fog, green)
+    print(f'Tideglass puddles: {len(wet)} wet pixels, {size} in puddles; no liquid, actor or spell pixel among them')
 
 
 def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root):

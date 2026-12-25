@@ -145,7 +145,10 @@ void updateTideglassWetness(Device* dev,const nlvk::FrameState& state,const Conf
     // Every world frame counts as this many milliseconds.
     if(const char* step=std::getenv("NORTHLIGHT_TEST_GROUND_WETNESS_MS"))now=frameId*std::strtoull(step,nullptr,10);
 #endif
-    const float rain=config.testRain>=0.f?config.testRain:trackedRain;
+    float rain=config.testRain>=0.f?config.testRain:trackedRain;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* last=std::getenv("NORTHLIGHT_TEST_GROUND_RAIN_FRAMES");last&&frameId>std::strtoull(last,nullptr,10))rain=0;
+#endif
     std::lock_guard<std::mutex> guard(hostLock);
     auto& wetness=dev->host.groundWetness;
     if(!wetness.advanceOnce(frameId,state.map,now,rain,config.puddleFillSeconds,config.puddleDrySeconds))return;

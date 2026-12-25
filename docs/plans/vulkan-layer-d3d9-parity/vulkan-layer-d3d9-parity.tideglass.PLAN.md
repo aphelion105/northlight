@@ -188,7 +188,7 @@ These are the umbrella checks applied to this family. Prior accepted families re
 - [ ] AC-2 → steps 1–3, 14. Every one of the 33 named controls has one Tideglass row with correct file, section, availability and final Matched, Approximated or Dropped (signed off) status. RegionalSlime counts once.
 - [ ] AC-3 → steps 13–14. Every Dropped entry carries a written reason and the user's sign-off. (manual — leave unticked, report as pending)
 - [x] AC-4 → steps 1–3. Preserve out-of-scope entries and alternatives including water-host.ini [WaterIntegration] Enable.
-- [ ] AC-5 → steps 2–12. Each accepted setting from file and panel matches reference range, default, preset and effect. Producer 1 survives file load and unrelated saves and is absent from selectable options.
+- [x] AC-5 → steps 2–12. Each accepted setting from file and panel matches reference range, default, preset and effect. Producer 1 survives file load and unrelated saves and is absent from selectable options.
 - [ ] AC-6 → steps 2–4, 13. Feature control remains in shared settings. No new diagnostic or environment feature switches. Old debug feature entries cannot override defaults.
 - [ ] AC-7 → steps 2–4, 14. Existing files survive startup migrations and absent shared files retain the foundation's factory behavior.
 - [ ] AC-8 → steps 3–4, 14. Before acceptance only evidence can enable the family. Afterward shared defaults apply. Effects off always wins.
@@ -197,7 +197,7 @@ These are the umbrella checks applied to this family. Prior accepted families re
 - [ ] AC-11 → steps 4–14. All pass variants have offscreen coverage. Same-pose A/B and matched user review cover D3D9 and the four Native exceptions. (manual — leave unticked, report as pending)
 - [ ] AC-12 → step 13. Each matched performance comparison meets the three-run 98 percent median FPS floor.
 - [ ] AC-13 → steps 4–13. A budget below measured pass cost reduces the layer's GPU work.
-- [ ] AC-14 → steps 5–12. Unverified client, shader, missing cache and unsupported device paths skip and log affected work while rendering continues.
+- [x] AC-14 → steps 5–12. Unverified client, shader, missing cache and unsupported device paths skip and log affected work while rendering continues.
 - [ ] AC-15 → steps 5–12, 14. No client patch introduced. Any approved deviation has build, purpose, signature, benefit and missing-signature fallback evidence.
 - [ ] AC-16 → steps 13–14. All receipts contain client, layer and manifest hashes, GPU/driver, scene, resolution and settings.
 - [ ] AC-17 → steps 1–14. Strict vklayer, source, architecture and gpu suites pass, including after every shared change.
@@ -321,7 +321,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Share rain puddle wetness updates across renderers`
 
-- [ ] **7.2 Render rain puddles and reflections on eligible ground** — step 12, ground rendering
+- [x] **7.2 Render rain puddles and reflections on eligible ground** — step 12, ground rendering
   - *Done when* Compile `TG/shaders/puddle_ps.hlsl` via `compile_tideglass` with actor, liquid, and protected-effect mask exclusions, bind rows 42–43 and `sSeabed`, mask out alpha writes (`VK_COLOR_COMPONENT_A_BIT`), and render before atmosphere. Test outdoor ground with no visible water, indoor and submerged exclusions, protected pixels, consistent wetness for Materials, and budget refusal.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Render rain puddles on eligible outdoor ground`

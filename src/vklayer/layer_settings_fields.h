@@ -45,6 +45,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"WaveStrength", F::Tideglass}, {"WaveSpeed", F::Tideglass}, {"WaveCrestShape", F::Tideglass}, {"WaveCrestSharpness", F::Tideglass}, {"FineHighlights", F::Tideglass},
         {"FoamStrength", F::Tideglass}, {"OpenWaterCrestFoam", F::Tideglass}, {"Clarity", F::Tideglass}, {"SurfaceBlur", F::Tideglass}, {"AntiAliasing", F::Tideglass},
         {"Ripples", F::Tideglass}, {"RippleStrength", F::Tideglass},
+        {"Puddles", F::Tideglass}, {"PuddleFillSeconds", F::Tideglass}, {"PuddleDrySeconds", F::Tideglass},
         {"ScreenReflections", F::Tideglass}, {"ReflectionProducer", F::Tideglass}, {"ReflectionScenery", F::Tideglass}, {"ReflectionSceneryDetails", F::Tideglass},
         {"NearReflection", F::Tideglass}, {"ReflectionResolution", F::Tideglass}, {"ReflectionDistance", F::Tideglass}, {"ShortReflectionDistance", F::Tideglass},
         {"HDRWideBloom", F::AoBloom}, {"HDRBloomStrength", F::AoBloom},
