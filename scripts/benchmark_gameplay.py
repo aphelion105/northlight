@@ -1427,6 +1427,7 @@ def stage(args, scene, client, report):
         raise ValueError(f'Missing {game} in the input client')
     pe_client = 'Wow.exe' if game == 'Wow.exe' else 'WowClient64.exe'
     live.stage_pe(files[Path(game)], pe_client)
+    report['client_sha256'] = {'installed': live.digest(files[Path(game)])}
     report['runtime']['client_bits'] = 32 if pe_client == 'Wow.exe' else 64
     for name in ('d3d9.dll', 'backend_d3d9.dll', 'version.dll', 'northlight/northlight.vulkan.dll', 'dxgi.dll', 'NorthlightD3D11.addon64'):
         if Path(name) in files:
@@ -1534,6 +1535,13 @@ def stage(args, scene, client, report):
         with scene_config.open('a', encoding='ascii') as config:
             config.write(f'NorthlightReplayWindowMs = {args.replay_seconds * 1000}\n')
     inputs[scene_config.name] = live.digest(scene_config)
+
+
+def verify_launched_client(path, report):
+    clients = report['client_sha256']
+    clients['launched'] = live.digest(path)
+    if clients['launched'] != clients['installed']:
+        raise ValueError(f'The staged {path.name} differs from the installed executable')
 
 
 def vulkan_log(output):
@@ -1751,6 +1759,27 @@ def d3d11_fog_profile(lines, ticks, *, require_tiles=False):
     return {'march': summarize('march_ms'), 'local_scattering': summarize('lamps_ms'), 'samples': rows}
 
 
+# The liquid each water fixture has to show, and the line the x64 proxy logs once it was drawn.
+LIQUID_SCENES = {'ratchet': 'surface', 'harbour': 'surface', 'underwater': 'underwater', 'sewers': 'underwater', 'magma': 'magma'}
+D3D9_LIQUID_LINES = {'surface': 'TIDEGLASS x64 water surface shaded ', 'underwater': 'TIDEGLASS x64 underwater view drawn ',
+                     'magma': 'TIDEGLASS x64 magma surface captured '}
+
+
+def d3d9_water_evidence(output, lines, scene):
+    if scene not in LIQUID_SCENES:
+        return {}
+    for adapter in ('TIDEGLASS x64 layout preflight ', 'TIDEGLASS cooperative integration active.'):
+        if not any(line.startswith(adapter) for line in lines):
+            raise ValueError(f'The x64 water adapter did not start in {live.LOG} (missing "{adapter.strip()}")')
+    core = next((line for line in live.log_lines(output / 'water-core.log') if 'cooperative core started' in line), None)
+    if not core:
+        raise ValueError('water-core.dll did not start (no start line in water-core.log)')
+    witness = next((line for line in lines if line.startswith(D3D9_LIQUID_LINES[LIQUID_SCENES[scene]])), None)
+    if not witness:
+        raise ValueError(f'Northlight x64 did not draw the liquid of {scene} with Tideglass')
+    return {'water_core': core, 'tideglass_witness': witness}
+
+
 def backend_evidence(args, output, scene=None):
     lines = live.log_lines(output / live.LOG)
     if mode := getattr(args, 'engine_mode', None):
@@ -1943,6 +1972,7 @@ def backend_evidence(args, output, scene=None):
     active = any(line.startswith('D3D9 device wrapped.') for line in lines)
     hdr = any(line.startswith('HDR experimental requested=1 active=1 ') for line in lines)
     effects = getattr(args, 'effects', None)
+    water = {}
     if effects is not None and args.case != 'x64-vklayer':
         _, settings, _, master = gameplay_runtime.d3d9_quality(lines)
         observed = settings.get('Effects')
@@ -1955,6 +1985,7 @@ def backend_evidence(args, output, scene=None):
             failure = next((line for line in lines if line.startswith(('DISABLED:', 'WORLD DISABLED:'))), None)
             if failure:
                 raise ValueError(f'Northlight x64 failed with Effects=1 in {live.LOG} ({failure})')
+            water = d3d9_water_evidence(output, lines, scene)
     if getattr(args, 'render_profile', False) and args.case in NORTHLIGHT_D3D9_CASES:
         profile = next((line for line in reversed(lines) if line.startswith('PROFILE effective ')), '')
         if not (active and profile.startswith('PROFILE effective diagnostics=1 renderProfile=1 replayProbe=0 ')):
@@ -1970,7 +2001,7 @@ def backend_evidence(args, output, scene=None):
             mode = 'HDR' if expect_hdr else 'SDR'
             raise ValueError(f'Expected active DXVK {mode} effects and CommandStream with frame skipping off')
         log = next((output / name for name in LOGS[-2:] if (output / name).is_file()), output / LOGS[-2])
-        evidence = {'renderer_active': active, 'adapter': live.dxvk_adapter(log, args.dxvk_adapter), 'backend': backend[-1]}
+        evidence = {'renderer_active': active, 'adapter': live.dxvk_adapter(log, args.dxvk_adapter), 'backend': backend[-1], **water}
         if expect_hdr:
             # A device reset can replace the initial HDR surface with an SDR one.
             _, marker, swapchain = '\n'.join(live.log_lines(log)).rpartition('Presenter: Actual swapchain properties:')
@@ -2096,11 +2127,13 @@ def backend_evidence(args, output, scene=None):
             if effects is not None:
                 settings = [line for line in layer if re.search(r'CONTACTAO settings:', line)]
                 # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
-                # Regional fog belongs to the Fog family: it is on when the evidence list or the accepted list (family names,
-                # not tokens) holds Fog; with neither it stays off.
+                # A family runs when the evidence list holds its token or the accepted list holds its name.
                 gate, accepted = next(((m.group(1).split(','), m.group(2) or '') for line in layer
                                        if (m := re.search(r'GATE evidence=(\S+)(?: accepted=(.*))?$', line))), (['1'], ''))
-                regional = effects if effects == 0 or 'Fog' in gate or gate == ['1'] or 'Fog and atmosphere' in accepted else 0
+                family_on = lambda token, name: token in gate or gate == ['1'] or name in accepted
+                if getattr(args, 'evidence_family', None) == 'none' and gate != ['none']:
+                    raise ValueError(f'The layer opened evidence families {",".join(gate)} in a run without evidence')
+                regional = effects if effects == 0 or family_on('Fog', 'Fog and atmosphere') else 0
                 expected = {'debug=0', f'bloom={effects}', f'worldfog={effects}', f'regionalfog={regional}', 'hide=none'}
                 if effects == 0:
                     expected |= {'strength=0.000', 'haze=0', 'nightbrightness=0', 'rainlens=0', 'snowlens=0', 'snowfrost=0', 'sandlens=0'}
@@ -2130,7 +2163,7 @@ def backend_evidence(args, output, scene=None):
                     raise ValueError('Expected the Vulkan layer to confirm Effects=0 with no injected world effects')
                 if effects == 1 and (disabled or not (contact and bloom)):
                     raise ValueError('Expected an active Vulkan layer world pass with Effects=1')
-                if effects == 1 and scene in SHADOW_EVIDENCE_SCENES and ('Shadows' in gate or gate == ['1']):
+                if effects == 1 and scene in SHADOW_EVIDENCE_SCENES and family_on('Shadows', 'Directional shadows'):
                     # The client's own shadow quality is staged to 0 (stage_native_shadow_quality), so the layer owns the producer.
                     if not native_owned:
                         raise ValueError('Expected STATICSUN native owned=1: the client shadow quality was not read as 0')
@@ -2138,7 +2171,11 @@ def backend_evidence(args, output, scene=None):
                         raise ValueError('Expected STATICSUN active or WORLDCOMPOSITE active with the Shadows family on')
                     if scene == 'crowd8' and not actor_shadow:
                         raise ValueError('Expected ACTORSHADOW lines on crowd8 with the Shadows family on')
-                if effects == 1 and ('ScreenWeather' in gate or gate == ['1']):
+                if effects == 1 and scene in LIQUID_SCENES and family_on('Tideglass', 'Tideglass'):
+                    drawn = {'surface': surface, 'underwater': underwater, 'magma': magma_surface}
+                    if not drawn[LIQUID_SCENES[scene]]:
+                        raise ValueError(f'The layer did not draw the liquid of {scene} with the Tideglass family on')
+                if effects == 1 and family_on('ScreenWeather', 'Screen weather'):
                     if getattr(args, 'menu_weather', False) and not (menu_backdrop and menu_weather_active):
                         raise ValueError('Expected MENUBACKDROP proven and MENUWEATHER active with --menu-weather')
                     if getattr(args, 'menu_backdrop', None) and not menu_backdrop:
@@ -2243,7 +2280,7 @@ def backend_evidence(args, output, scene=None):
         stream = any(line.startswith('CSTREAM active ') and ' frameSkip=0 ' in line for line in lines)
         if not (active and backend and stream) or hdr != args.case.endswith('-hdr') or (hdr and not present):
             raise ValueError('Expected the classic system D3D9 renderer with every-frame submission')
-        return {'renderer_active': active, 'backend': backend, 'hdr_present': present}
+        return {'renderer_active': active, 'backend': backend, 'hdr_present': present, **water}
     if args.case.startswith('native-'):
         if 'NORTHLIGHT native client: D3D9 factory attached' not in lines:
             raise ValueError('The source-linked client did not attach its D3D9 factory')
@@ -2602,9 +2639,7 @@ def measure(args, scene, output, client, report):
                 env['NORTHLIGHT_VKLAYER_TIDEGLASS_REFLECTION_VIEW'] = '6'
         if args.case == 'x64-vklayer' and scene == 'aurora' and getattr(args, 'require_aurora', False):
             env['NORTHLIGHT_VKLAYER_AURORA_CAPTURE'] = '1'
-        if args.case == 'x64-vklayer' and (args.effects == 1 or getattr(args, 'stock_spell_fog', None) == 1):
-            # Gated families run only in evidence captures (Effects=0 still turns every layer feature off).
-            env['NORTHLIGHT_VKLAYER_EVIDENCE'] = getattr(args, 'evidence_family', None) or '1'
+        layer_environment(env, args)
         env.update(GX_VULKAN_SHADERS=str(args.vulkan_shaders),
                    NORTHLIGHT_VULKAN_SCRGB=str(int(args.case == 'native-vulkan-hdr')))
         if args.render_profile:
@@ -2670,6 +2705,7 @@ def measure(args, scene, output, client, report):
         (output / 'launch-Config.wtf').write_bytes(launch_config)
         (client / live.realmlist_path(args.locale)).write_text(live.realmlist_config(endpoint), encoding='ascii')
 
+        verify_launched_client(client / game, report)
         argv = [str(client / game)] + ([launch_flag] if launch_flag else [])
         if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False):
             env['NORTHLIGHT_D3D11_FRAME_CAPTURE'] = str(output.resolve())
@@ -3074,10 +3110,8 @@ SHADOW_EVIDENCE_SCENES = ('ratchet', 'crowd8')
 
 
 def layer_shadows_requested(args):
-    """True when an x64-vklayer capture runs the Directional shadows family (Effects=1 and evidence 1, Shadows, Lights or Gi)."""
-    family = getattr(args, 'evidence_family', None) or '1'
-    return (args.case == 'x64-vklayer' and getattr(args, 'effects', None) == 1
-            and (family == '1' or bool({'Shadows', 'Lights', 'Gi'} & set(family.split(',')))))
+    """True when an x64-vklayer capture runs Directional shadows, an accepted family that needs no evidence."""
+    return args.case == 'x64-vklayer' and getattr(args, 'effects', None) == 1
 
 
 def stage_native_shadow_quality(profile_lines):
@@ -3090,16 +3124,30 @@ EVIDENCE_FAMILIES = ('AoBloom', 'Sky', 'Fog', 'Shadows', 'Lights', 'Gi', 'Materi
 
 
 def evidence_family(value):
-    """Validate a NORTHLIGHT_VKLAYER_EVIDENCE value: 1, or a comma-separated list of layer family tokens."""
+    """Validate --evidence-family: 1, none, or a comma-separated list of layer family tokens."""
     text = value.strip()
-    if text == '1':
-        return '1'
+    if text.lower() in ('1', 'none'):
+        return text.lower()
     known = {name.lower(): name for name in EVIDENCE_FAMILIES}
     tokens = [token.strip() for token in text.split(',')]
     unknown = [token for token in tokens if token.lower() not in known]
     if not text or unknown:
-        raise argparse.ArgumentTypeError(f"expected 1 or a list of {', '.join(EVIDENCE_FAMILIES)}; got {unknown or [value]}")
+        raise argparse.ArgumentTypeError(f"expected 1, none or a list of {', '.join(EVIDENCE_FAMILIES)}; got {unknown or [value]}")
     return ','.join(known[token.lower()] for token in tokens)
+
+
+def layer_evidence(args):
+    """The NORTHLIGHT_VKLAYER_EVIDENCE value for this run, or None when the client starts without the variable."""
+    family = getattr(args, 'evidence_family', None) or '1'
+    captures = args.case == 'x64-vklayer' and (
+        getattr(args, 'effects', None) == 1 or getattr(args, 'stock_spell_fog', None) == 1)
+    return family if captures and family != 'none' else None
+
+
+def layer_environment(env, args):
+    # families that are not accepted yet only run with evidence, and Effects=0 still turns everything off
+    if evidence := layer_evidence(args):
+        env['NORTHLIGHT_VKLAYER_EVIDENCE'] = evidence
 
 
 def attempt(args, scene):
@@ -3115,7 +3163,7 @@ def attempt(args, scene):
               'horizon_haze_requested': getattr(args, 'horizon_haze', None),
               'spell_visual_kit': getattr(args, 'spell_visual_kit', None),
               'stock_spell_fog_requested': getattr(args, 'stock_spell_fog', None),
-              'evidence_family': getattr(args, 'evidence_family', None) or '1',
+              'evidence_family': layer_evidence(args),
               'world_minute': getattr(args, 'world_minute', fixture.WORLD_MINUTE),
               'focus_mode': 'foreground' if args.desktop == 'foreground' else 'background',
               'runtime': {'case': args.case, 'client_executable': CASES[args.case][0], 'client_bits': None}}
@@ -3460,9 +3508,9 @@ def main():
     parser.add_argument('--spell-visual-kit', type=int, metavar='ID',
                         help='Play the selected installed SpellVisualKit on fixture actors')
     parser.add_argument('--stock-spell-fog', type=int, choices=(0, 1), help='Set the stock Vulkan SpellFog opt-in')
-    parser.add_argument('--evidence-family', type=evidence_family, default='1', metavar='1|FAMILY[,FAMILY...]',
-                        help='NORTHLIGHT_VKLAYER_EVIDENCE for x64-vklayer evidence captures: 1 (every family) or a family list ('
-                             + ', '.join(EVIDENCE_FAMILIES) + ')')
+    parser.add_argument('--evidence-family', type=evidence_family, default='1', metavar='1|none|FAMILY[,FAMILY...]',
+                        help='NORTHLIGHT_VKLAYER_EVIDENCE for x64-vklayer evidence captures: 1 (every family), none (leave it '
+                             'unset, only accepted families run) or a family list (' + ', '.join(EVIDENCE_FAMILIES) + ')')
     parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1,
                         help='Repeat the route with warm renderer and asset caches')
     parser.add_argument('--stress-max-frame-ms', type=float, help='Fail if any checkpoint frame exceeds this budget')

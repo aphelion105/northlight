@@ -81,7 +81,8 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `ScreenWeather`, `Tideglass`, `Hdr`, `Settings`; case-insensitive; unknown
   names are logged once and ignored) for only those (environment only; the
   launcher's `-Evidence` sets `1`, `-Evidence AoBloom` a list; the benchmark's
-  `--evidence-family` does the same). The log line
+  `--evidence-family` does the same, and its `none` leaves the variable unset, so
+  only accepted families run). The log line
   `GATE evidence=<0|tokens> accepted=<families or none>` shows the state.
   Accepted families (AO and bloom, Sky, Directional shadows, Local lights, GI and
   Screen weather) follow the shared keys with no evidence needed; the evidence list

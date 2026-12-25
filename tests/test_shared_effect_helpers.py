@@ -146,8 +146,9 @@ consumers("NorthlightMaterialRelief::Parameters", "auto_bump_renderer.h", addon,
 consumers("NorthlightMaterialRelief::displacement", "auto_displacement_renderer.h", addon, native)
 consumers("TideglassUnderwater::lighting", "d3d11_water.h", "tideglass_underwater.inl", native)
 consumers("TideglassUnderwater::skyWeight", "d3d11_water_under.h", native)
-consumers("TideglassUnderwater::overcast", "tideglass_underwater.inl")
-consumers("TideglassUnderwater::weathered", "tideglass_underwater.inl")
+consumers("TideglassUnderwater::overcast", "tideglass_surface.inl")
+consumers("TideglassUnderwater::weathered", "tideglass_surface.inl")
+consumers("=tideglassWeatheredWater(", "tideglass_surface.inl", "tideglass_underwater.inl")
 for file, symbol in (("renderer_sky.cpp", "skyWeight"), ("renderer_sky.cpp", "overcast"), ("renderer_sky.cpp", "weathered"),
                      ("renderer_underwater.cpp", "lighting")):
     assert "TideglassUnderwater::" + symbol in (fp.REPO / "tideglass/src/render" / file).read_text(encoding="utf-8")

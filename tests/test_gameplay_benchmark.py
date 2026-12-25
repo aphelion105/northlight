@@ -84,9 +84,69 @@ class GameplayBenchmarkTests(unittest.TestCase):
         self.assertEqual(bench.evidence_family('1'), '1')
         self.assertEqual(bench.evidence_family('aobloom'), 'AoBloom')
         self.assertEqual(bench.evidence_family(' aobloom, FOG '), 'AoBloom,Fog')
-        for bad in ('', '0', 'Bogus', 'AoBloom,Bogus', 'AoBloom,'):
+        self.assertEqual(bench.evidence_family(' None '), 'none')
+        for bad in ('', '0', 'Bogus', 'AoBloom,Bogus', 'AoBloom,', 'none,Fog', 'AoBloom,none'):
             with self.subTest(value=bad), self.assertRaises(bench.argparse.ArgumentTypeError):
                 bench.evidence_family(bad)
+
+    def test_evidence_reaches_only_the_layer_runs_that_ask_for_it(self):
+        evidence = lambda **options: bench.layer_evidence(Namespace(**{'case': 'x64-vklayer', 'effects': 1, **options}))
+        self.assertEqual(evidence(), '1')
+        self.assertEqual(evidence(evidence_family='Tideglass'), 'Tideglass')
+        self.assertEqual(evidence(effects=None, stock_spell_fog=1), '1')
+        for options in (dict(evidence_family='none'), dict(evidence_family='none', stock_spell_fog=1), dict(effects=0),
+                        dict(effects=None), dict(case='x64-dxvk'), dict(case='stock-vulkan', evidence_family='Tideglass')):
+            with self.subTest(options=options):
+                self.assertIsNone(evidence(**options))
+
+    def test_receipt_and_client_environment_agree_on_the_evidence(self):
+        for family, expected in (('none', None), ('Tideglass', 'Tideglass'), ('1', '1')):
+            with (self.subTest(family=family), TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
+                  patch.dict(bench.os.environ, {'NORTHLIGHT_VKLAYER_EVIDENCE': '1'}),
+                  patch.object(bench, 'stage'), patch.object(bench, 'write_runtime'), patch.object(bench.live, 'discard_work'),
+                  patch.object(bench.live, 'digest', return_value='0' * 64),
+                  patch.object(bench.live, 'graphics_profile', side_effect=ValueError('stop before launch')) as profile,
+                  patch.object(bench, 'layer_environment', wraps=bench.layer_environment) as environment,
+                  patch.object(sys, 'stdout', new_callable=StringIO)):
+                root = Path(temporary)
+                graphics = root / 'graphics.wtf'
+                graphics.write_text('SET extShadowQuality "5"\n')
+                args = Namespace(case='x64-vklayer', output=root / 'run', resolution='1280x720', msaa=1, locale='enGB',
+                                 desktop='interactive', render_profile=False, effects=1, evidence_family=family,
+                                 keep_client=True, d3d11_direct_composite=None, dxvk_adapter=None, validation=False,
+                                 vulkan_shaders=root, graphics=graphics, client=root, maximize=False)
+
+                def stage(_, scene, client, report):
+                    report['runtime_sha256'] = {}
+                bench.stage.side_effect = stage
+                report = bench.attempt(args, 'ratchet')
+                self.assertEqual(report['error'], 'stop before launch')
+                self.assertEqual(report['evidence_family'], expected)
+                self.assertEqual(json.loads((root / 'run/x64-vklayer/ratchet/result.json').read_text())['evidence_family'], expected)
+                env, = (call.args[0] for call in environment.call_args_list)
+                self.assertEqual(env.get('NORTHLIGHT_VKLAYER_EVIDENCE'), expected)
+                self.assertIn('SET extShadowQuality "0"', profile.call_args.args[0])
+                self.assertNotIn('SET extShadowQuality "5"', profile.call_args.args[0])
+
+    def test_launched_client_must_match_the_installed_executable(self):
+        with (TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary, patch.object(bench.live, 'stage_pe'),
+              patch.object(bench.live, 'copies', return_value=[Path('WowClient64.exe')])):
+            root = Path(temporary)
+            source = root / 'source'
+            source.mkdir()
+            (source / 'WowClient64.exe').write_bytes(b'installed client')
+            args = Namespace(case='stock-vulkan', client=source, data=source / 'Data', runtime=None)
+            report = {'runtime': {}}
+            bench.stage(args, 'ratchet', root / 'client', report)
+            installed = bench.live.digest(source / 'WowClient64.exe')
+            self.assertEqual(report['client_sha256'], {'installed': installed})
+            launched = root / 'client/WowClient64.exe'
+            bench.verify_launched_client(launched, report)
+            self.assertEqual(report['client_sha256'], {'installed': installed, 'launched': installed})
+            launched.write_bytes(b'another client')
+            with self.assertRaisesRegex(ValueError, 'WowClient64.exe differs from the installed executable'):
+                bench.verify_launched_client(launched, report)
+            self.assertEqual(report['client_sha256']['launched'], bench.live.digest(launched))
 
     def test_mrt_census_counts_only_consecutive_draws_and_requires_frame_trailers(self):
         def draw(ordinal, gap=0, fused=1, same=1, start=0):
@@ -511,6 +571,38 @@ class GameplayBenchmarkTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, failure):
                             bench.backend_evidence(Namespace(case=case, effects=1), output)
 
+    def test_x64_d3d9_water_scenes_require_the_adapter_core_and_liquid(self):
+        startup = ['D3D9 device wrapped.', 'QUALITY preset=Quality Effects=1(file)',
+                   'BACKEND selected=backend_d3d9.dll runtime=v3.2 rules=dxvk fallback=0',
+                   'CSTREAM active gameTid=1 frameSkip=0 occlusionLocal=1']
+        adapter = ['TIDEGLASS x64 layout preflight cpuMs=1.250', 'TIDEGLASS cooperative integration active.']
+        core = '08:49:41.306 [info] Tideglass 0.2.0; cooperative core started; settings in C:\\run\\client\\\n'
+        surface = 'TIDEGLASS x64 water surface shaded frame=9 hdr=0 stream=1'
+        underwater = 'TIDEGLASS x64 underwater view drawn frame=9 hdr=0 stream=1'
+        magma = 'TIDEGLASS x64 magma surface captured frame=9 hdr=0 stream=1'
+        with TemporaryDirectory() as temporary, patch.object(bench.live, 'dxvk_adapter', return_value='test'):
+            output = Path(temporary)
+            args = Namespace(case='x64-dxvk', effects=1, dxvk_adapter=None)
+
+            def check(scene, lines, core_log=core):
+                (output / bench.live.LOG).write_text('\n'.join(startup + lines) + '\n', encoding='ascii')
+                (output / 'water-core.log').write_text(core_log, encoding='ascii')
+                return bench.backend_evidence(args, output, scene)
+            for scene, witness in (('ratchet', surface), ('harbour', surface), ('underwater', underwater),
+                                   ('sewers', underwater), ('magma', magma)):
+                with self.subTest(scene=scene):
+                    self.assertEqual(check(scene, adapter + [witness])['tideglass_witness'], witness)
+                    with self.assertRaisesRegex(ValueError, f'did not draw the liquid of {scene}'):
+                        check(scene, adapter + ['TIDEGLASS x64 transports layout=0x7 ships=0'])
+                    for missing in adapter:
+                        with self.assertRaisesRegex(ValueError, 'x64 water adapter'):
+                            check(scene, [line for line in adapter if line != missing] + [witness])
+                    with self.assertRaisesRegex(ValueError, 'water-core.dll did not start'):
+                        check(scene, adapter + [witness], '')
+            self.assertNotIn('tideglass_witness', check('crowd8', [], ''))
+            args.effects = None
+            self.assertNotIn('tideglass_witness', check('harbour', [], ''))
+
     def test_native_sdr_reports_passthrough_and_hdr_requires_gpu_transfer(self):
         with TemporaryDirectory() as temporary:
             output = Path(temporary)
@@ -849,7 +941,8 @@ class GameplayBenchmarkTests(unittest.TestCase):
             Namespace(case=case, effects=effects, evidence_family=family))
         self.assertTrue(shadows('1') and shadows('Shadows') and shadows('AoBloom,Shadows'))
         self.assertTrue(shadows('Lights') and shadows('Gi') and shadows('AoBloom,Lights'))
-        self.assertFalse(shadows('AoBloom') or shadows('Lights', effects=0) or shadows('Shadows', effects=0) or shadows('Shadows', case='x64-dxvk'))
+        self.assertTrue(shadows('AoBloom') and shadows('Tideglass') and shadows('none'))   # Directional shadows need no evidence
+        self.assertFalse(shadows('Lights', effects=0) or shadows('none', effects=0) or shadows('1', effects=None) or shadows('Shadows', case='x64-dxvk'))
         staged = bench.stage_native_shadow_quality(['SET gxApi "d3d11"', 'SET extShadowQuality "5"', 'SET x "1"'])
         self.assertEqual(staged, ['SET gxApi "d3d11"', 'SET x "1"', 'SET extShadowQuality "0"'])
 
@@ -888,6 +981,47 @@ class GameplayBenchmarkTests(unittest.TestCase):
             args.effects = 0   # Effects=0 turns every layer feature off, the shadow lines included
             with self.assertRaisesRegex(ValueError, 'staged Effects=0'):
                 bench.backend_evidence(args, root, 'crowd8')
+
+    def test_vklayer_checks_accepted_families_and_tideglass_passes(self):
+        released = ('AO and bloom, Sky, haze, celestial and colour, Fog and atmosphere, Directional shadows, '
+                    'Local lights, GI, Screen weather')
+        shadows = 'STATICSUN native owned=1 readable=1\nSTATICSUN active map=Eastern strength=125 afterPreAo=1\n'
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=root / 'shaders', effects=1)
+            (root / 'vulkan.log').write_text(
+                'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
+
+            def check(scene, family, passes, gate=None, accepted=released):
+                args.evidence_family = family
+                (root / 'northlight.vulkan.log').write_text(
+                    'LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
+                    f'MANIFEST {args.vulkan_shaders} records=2 spirvFilesHashed=2\n'
+                    'EFFECTHOST frame over colour view 1 depth image 2 1280x720 ok=1\n'
+                    f'GATE evidence={gate or family} accepted={accepted}\n'
+                    'CONTACTAO first injection after world pass\nCONTACTBLOOM active\n'
+                    'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog=1 hide=none strength=0.600\n'
+                    'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\n'
+                    'TIDEGLASS settings: tideglassunderwater=1\nSHOT wrote 1280x720 world target\n' + passes, encoding='utf-8')
+                return bench.backend_evidence(args, root, scene)
+            for family in ('none', 'AoBloom'):
+                with self.subTest(family=family):
+                    self.assertTrue(check('ratchet', family, shadows)['contact_ao'])
+                    with self.assertRaisesRegex(ValueError, 'native owned=1'):
+                        check('ratchet', family, '')
+            with self.assertRaisesRegex(ValueError, 'opened evidence families Tideglass'):
+                check('crowd128', 'none', '', gate='Tideglass')
+            surface = 'TIDEGLASS surface active material=water prefix=verified\n'
+            underwater = 'TIDEGLASS underwater active medium=slime depth=4.12 source=client\n'
+            magma = 'TIDEGLASS magma shade active source=Native patterns=authored shore=screen agitation=unavailable\n'
+            for scene, witness in (('ratchet', surface), ('harbour', surface), ('underwater', underwater),
+                                   ('sewers', underwater), ('magma', magma)):
+                for family, accepted in (('Tideglass', released), ('none', released + ', Tideglass')):
+                    with self.subTest(scene=scene, family=family):
+                        self.assertTrue(check(scene, family, shadows + witness, accepted=accepted)['layer_loaded'])
+                        with self.assertRaisesRegex(ValueError, f'did not draw the liquid of {scene}'):
+                            check(scene, family, shadows + 'TIDEGLASS static mirror active source=world-cache\n', accepted=accepted)
+            check('crowd8', 'Tideglass', shadows + 'ACTORSHADOW selected=3 radius=40\n')
 
     def test_vklayer_regional_fog_follows_the_accepted_families(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:

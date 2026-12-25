@@ -83,3 +83,7 @@
 - Task 7.2: the full `gpu` suite was offered and not run, as for the earlier tasks.
 - Task 7.2: the text for `docs/x64-vulkan-layer.md` is shown to the user first and is not applied by the task run, as in task 6.3.
 - Task 7.2: the user approved the puddles text for `docs/x64-vulkan-layer.md`, and it is now in that guide.
+- Task 8.1: with `Effects=1`, five scenes now need proof that their liquid was drawn: `ratchet` and `harbour` (water surface), `underwater` and `sewers` (underwater view), `magma` (lava). This applies to `x64-dxvk`, `x64-native`, and to `x64-vklayer` when Tideglass is on, which includes the default evidence `1`. `felwood` is left out, because the plan does not name it.
+- Task 8.1: with `Effects=1`, the shadow and screen weather checks of `x64-vklayer` now also apply to accepted families, not only to families with evidence. Otherwise a `--evidence-family none` or `Tideglass` run could pass without the layer's shadows.
+- Task 8.1: `evidence_family` in a receipt is `null` whenever the variable is not set for the client, so also for `Effects=0` runs and the other backends. Before, those receipts said `1`.
+- Task 8.1: the new checks were tested on written log lines and temporary files, not on a real client run. The measured runs of task 8.3 are their first real use.

@@ -330,7 +330,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Groups 6 and 7
 
-- [ ] **8.1 Extend benchmark verification, shadow staging, and no-evidence mode** — step 13, backend checks and flags
+- [x] **8.1 Extend benchmark verification, shadow staging, and no-evidence mode** — step 13, backend checks and flags
   - *Done when* Confirm PR #124's `test_x64_effects_reject_a_renderer_disabled_after_wrapping` passes. Enforce `DISABLED:` / `WORLD DISABLED:` rejection, client SHA-256 verification, adapter/core/water witnesses, and active layer pass checks. Update `layer_shadows_requested` to stage `SET extShadowQuality "0"` for every `x64-vklayer` run with `Effects=1`, and add `--evidence-family none` (omitting `NORTHLIGHT_VKLAYER_EVIDENCE` while keeping staging, sanitization, and `backend_evidence` active and recording `evidence_family: null`).
   - *Satisfies* AC-1, AC-9, AC-11, AC-16, AC-17
   - *Commit* `Verify gameplay benchmark clients and evidence modes`
