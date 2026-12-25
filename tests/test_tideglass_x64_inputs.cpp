@@ -1,6 +1,7 @@
 #include "tideglass_x64_inputs.h"
 #include "water_fog_range.h"
 #include "tideglass_ripple_clock.h"
+#include "tideglass_ground_wetness.h"
 #include "tideglass_reflection_levels.h"
 #include "frame/reflection_object.h"
 #include <cassert>
@@ -127,6 +128,43 @@ void checkRippleView(){
     assert(!same.breaks(before,.1)&&!std::strcmp(same.breaks(before,6.),"gap"));
     assert(!std::strcmp(other.breaks(before,.1),"map")&&!std::strcmp(wide.breaks(before,.1),"resize"));
 }
+
+void checkGroundWetness(){
+    const auto within=[](float a,float b){return std::fabs(a-b)<1e-3f;};
+    using NorthlightTideglass::GroundWetness;
+    GroundWetness ground;
+    std::uint64_t now=5000;
+    const auto run=[&](GroundWetness& state,float rain,unsigned ticks,const char* map="Azeroth"){
+        for(unsigned i=0;i<ticks;++i)state.advance(map,now+=250,rain,90.f,240.f);
+    };
+    run(ground,1.f,1);
+    assert(ground.value()==0.f&&ground.rain()==1.f);
+    run(ground,1.f,4*45);assert(within(ground.value(),.5f));
+    GroundWetness drizzle;
+    run(drizzle,.5f,1+4*90);assert(within(drizzle.value(),.5f));
+    run(ground,1.f,4*60);assert(ground.value()==1.f);
+    run(ground,0.f,4*120);assert(within(ground.value(),.5f)&&ground.rain()==0.f);
+    run(ground,0.f,4*240);assert(ground.value()==0.f);
+
+    // A long pause counts as one second, a clock that stands still or runs back as nothing.
+    run(ground,1.f,4*9);const float before=ground.value();
+    ground.advance("Azeroth",now+=60000,1.f,90.f,240.f);assert(within(ground.value(),before+1.f/90.f));
+    const float held=ground.value();
+    ground.advance("Azeroth",now,1.f,90.f,240.f);ground.advance("Azeroth",now-=500,1.f,90.f,240.f);
+    assert(ground.value()==held);
+
+    ground.advance("",now+=1000,1.f,90.f,240.f);assert(within(ground.value(),held+1.f/90.f));
+    ground.advance("Northrend",now+=1000,1.f,90.f,240.f);assert(ground.value()==0.f);
+    run(ground,1.f,4,"Northrend");assert(within(ground.value(),1.f/90.f));
+
+    // Two devices keep their own state, and a frame counts once however often it's asked for.
+    GroundWetness first,second;
+    for(std::uint64_t frame=1;frame<=10;++frame)for(int pass=0;pass<3;++pass){
+        assert(first.advanceOnce(frame,"Azeroth",frame*1000+pass*300,1.f,90.f,240.f)==(pass==0));
+        if(frame<=4)second.advanceOnce(frame,"Azeroth",frame*1000+pass*300,1.f,90.f,240.f);
+    }
+    assert(within(first.value(),9.f/90.f)&&within(second.value(),3.f/90.f));
+}
 }
 
 int main(){
@@ -134,6 +172,7 @@ int main(){
     checkRippleGrid();
     checkContacts();
     checkRippleView();
+    checkGroundWetness();
     assert(goldenHour(0.f)==0.f&&goldenHour(.5f)==0.f);
     assert(goldenHour(6.f/24.f)>.9f&&goldenHour(21.f/24.f)>.9f);
     assert(goldenHour(4.5f/24.f)>0.f&&goldenHour(4.5f/24.f)<.1f);

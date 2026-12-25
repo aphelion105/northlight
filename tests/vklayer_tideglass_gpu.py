@@ -397,6 +397,179 @@ def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     print(f"Tideglass contact ripples: {len(rings)} pixels, decay {strength('soon')} to {strength('late')}, dropped frame repeated")
 
 
+def write_banks(path, water, slime, cut=False):
+    """Terrain liquids around the camera: water at -1 on the left, slime at -3 on the right.
+
+    Each value is where the ground comes out of that liquid, in yards ahead of the camera. None keeps it far below.
+    cut: the archive knows nothing beyond the first 25/3 yards.
+    """
+    unit = 25 / 6
+    tiles = {}
+    for column in range(508, 516):
+        for row in range(508, 514):
+            kind, height, shore = (SLIME, -3, slime) if column < 512 else (WATER, -1, water)
+            top = (512 - row) * 8 * unit
+            # Nine corners and then eight middles, for each row of cells away from the top.
+            floor = []
+            for line in range(9):
+                floor += [top - line * unit] * 9 + ([top - (line + .5) * unit] * 8 if line < 8 else [])
+            floor = [height - 20 if shore is None else height + min(max((x - shore) * .3, -20), 4) for x in floor]
+            tiles.setdefault((column // 16, row // 16), []).append(struct.pack(
+                '<8BQI3f146f', column % 16, row % 16, kind, 0, 0, 8, 8, 1, 2 ** 64 - 1, (0 if row > 511 else 0xfff if row == 511 else 0xffff) if cut else 0, top, (512 - column) * 8 * unit, 0, *floor, height))
+    packed, directory, at = b'', b'', 20
+    for (x, y), cells in tiles.items():
+        raw = b''.join(cells)
+        data = zlib.compress(raw)
+        directory += struct.pack('<BBBQII', 8, x, y, at, len(data), len(raw)) + b'kalimdor'
+        packed += data
+        at += len(data)
+    path.write_bytes(struct.pack('<8sQI', b'NLLIQ12', at, len(tiles)) + packed + directory)
+
+
+def check_tideglass_ground(run_parallel, write_world_geometry, fixture_dir, root):
+    """The heights of the ground give water its shore foam, slime its folds and both the foam around what stands in them."""
+    def client(name):
+        home = root / name
+        (home / 'layer').mkdir(parents=True, exist_ok=True)
+        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+            copy2(fixture_dir / file, home / 'layer' / file)
+        return home
+
+    for name, banks in (('shore', (6, 14)), ('nearer', (4.5, 10)), ('deep', (None, None))):
+        write_banks(client(name) / 'northlight-liquids-d3d11.bin', *banks)
+    # A bank that only the terrain in the world cache knows about.
+    edge = 25 / 3
+    for name in ('terrain', 'model', 'bare'):
+        write_banks(client(name) / 'northlight-liquids-d3d11.bin', edge, None, cut=True)
+    beach = [(1, 60, -3.2), (1, -60, -3.2), (31, -60, 5.8), (31, 60, 5.8)]
+    for name, category in (('terrain', 0), ('model', 2)):
+        write_world_geometry(beach, [(0, 1, 2, 0), (0, 2, 3, 0)], category=category, cache_root=root / name / 'world-cache')
+    write_liquids(client('ceiling') / 'northlight-liquids-d3d11.bin', ((WATER, 4),))
+    write_world_geometry([(1, 60, -1), (1, -60, -1), (31, -60, 9), (31, 60, 9)], [(0, 1, 2, 0), (0, 2, 3, 0)], category=0,
+                         cache_root=root / 'ceiling' / 'world-cache')
+    client('no_archive')
+    write_world_geometry([(-60, 60, -30), (-60, -60, -30), (60, -60, -30), (60, 60, -30)], [(0, 1, 2, 0), (0, 2, 3, 0)], category=0,
+                         cache_root=root / 'no_archive' / 'world-cache')
+
+    def case(name, known=1, *, ripples=0, wall=60, scene='reflection-pools', frames=0, env=None, options=None, **settings):
+        settings = dict(Enable=1, Surface=1, Slime=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        env = {'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000', 'NORTHLIGHT_TEST_REFLECTION_WALL': str(wall)} | (env or {})
+        if known:
+            env.setdefault('NORTHLIGHT_TEST_TIDEGLASS_GROUND_WAIT', '5000')
+        if frames:   # a grid that moves, with nothing near enough to touch it
+            env |= {'NORTHLIGHT_TEST_ACTOR_ROOT': '0,0,80', 'NORTHLIGHT_TEST_ACTOR_PATH': ';'.join(['0,0,80'] * frames),
+                    'NORTHLIGHT_TEST_TIDEGLASS_RIPPLE_MS': '50'}
+        return 3, dict(directory=root / name / 'layer', settings_root=home, water_scene=scene,
+                       haze_scene='static-sun-actor-mirror' if frames else 'tideglass-surface', tideglass_surface=1, tideglass_slime=1,
+                       tideglass_ripples=ripples, ao_strength=0, haze=0, depth_max=1, test_env=env) | (options or {})
+    case.count = 0
+
+    standing = dict(frames=12, ShoreWaves=0)
+    surf = dict(frames=40, WaveStrength=0, FoamStrength=0)
+    below = dict(scene='reflection-ceiling', options=dict(underwater_medium='water', tideglass_surface=0, tideglass_slime=0,
+                                                          tideglass_underwater=1))
+    cases = dict(
+        unknown=case('shore', 0), shore=case('shore'), no_folds=case('shore', SlimeShoreWaves=0), deep=case('deep'),
+        terrain=case('terrain'), terrain_off=case('terrain', 0), model=case('model'), bare=case('bare'),
+        nearer=case('nearer'), in_water=case('deep', ripples=1, wall=6.5, **standing), in_water_off=case('deep', wall=6.5, **standing),
+        in_slime=case('deep', ripples=1, wall=19, **standing), in_slime_off=case('deep', wall=19, **standing),
+        unseen=case('deep', 0, ripples=1, wall=6.5, **standing), unseen_off=case('deep', 0, wall=6.5, **standing),
+        waves=case('shore', ripples=1, ShoreWaves=5, **surf), waves_off=case('shore', ripples=1, ShoreWaves=0, **surf),
+        ceiling=case('ceiling', **below), ceiling_off=case('ceiling', 0, **below),
+        no_archive=case('no_archive'), no_archive_off=case('no_archive', 0),
+        no_archive_below=case('no_archive', **below), no_archive_below_off=case('no_archive', 0, **below),
+        no_archive_wall=case('no_archive', ripples=1, wall=6.5, frames=2, ShoreWaves=0,
+                             env={'NORTHLIGHT_TEST_TIDEGLASS_GROUND_WAIT': '1000', 'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '0'}))
+    seen = dict(zip(cases, run_parallel(list(cases.values()))))
+    image = {name: result[0] for name, result in seen.items()}
+    log = {name: result[1] for name, result in seen.items()}
+
+    def changed(a, b):
+        return {(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]}
+
+    def ahead(y, height):
+        """How far ahead of the camera a row of pixels meets a surface at this height."""
+        return -height * 1.96 / ((y + .5) * 2 / H - 1)
+
+    def split(pixels):
+        return {p for p in pixels if p[0] < W // 2}, {p for p in pixels if p[0] >= W // 2}
+
+    active = 'TIDEGLASS ground heights active map='
+    for name in cases:
+        assert (active in log[name]) == (name not in ('unknown', 'terrain_off', 'unseen', 'unseen_off', 'ceiling_off', 'no_archive_off', 'no_archive_below_off')), (name, log[name][-2400:])
+    # A row of pixels shows the liquid at one distance, so the first change has to sit where the ground comes out.
+    def bank(a, b, height, shore):
+        side = split(changed(a, b))[height == -3]
+        assert len(side) > 500, f'{a}: {len(side)} pixels at the bank'
+        nearest = ahead(min(y for _, y in side), height)
+        assert abs(nearest - shore) < shore * .1, f'{a}: the bank starts at {nearest:.1f} yards instead of {shore:.1f}'
+        return len(side)
+    foam, folds = bank('waves', 'waves_off', -1, 6), bank('shore', 'no_folds', -3, 14)
+    bank('nearer', 'unknown', -3, 10)
+    assert not split(changed('shore', 'no_folds'))[0] and not split(changed('waves', 'waves_off'))[1]
+    assert changed('shore', 'unknown') and not split(changed('deep', 'unknown'))[1], 'deep slime has folds'
+    assert 'NORTHLIGHT_TIDEGLASS' not in log['unknown'] and 'terrain=0 liquid=1 slime=1' in log['shore'], log['shore'][-2400:]
+
+    # The terrain fills in where the archive ends. A model at the same place is no ground.
+    assert 'terrain=1' in log['terrain'], log['terrain'][-2400:]
+    bank('terrain', 'bare', -1, edge)
+    assert image['model'] == image['bare'], len(changed('model', 'bare'))
+
+    # The wall stands in one of the pools. Its foam stays within about a yard of it.
+    def contact(name, side, height, wall):
+        pixels = split(changed(name, name + '_off'))[side]
+        near = [(x, y) for x, y in pixels if 72 <= x < 250 and abs(ahead(y, height) - wall) < 1.5]
+        assert len(near) > 100, f'{name}: {len(near)} pixels of foam'
+        return pixels, near
+    pixels, wet = contact('in_water', 0, -1, 6.5)
+    assert all(abs(ahead(y, -1) - 6.5) < 1.5 for _, y in pixels), 'foam away from the wall'
+    pixels, glow = contact('in_slime', 1, -3, 19)
+    assert len(pixels) == len(glow) and not split(changed('in_slime', 'in_slime_off'))[0], 'glow away from the wall'
+    assert image['unseen'] == image['unseen_off'], 'contacts were marked without the heights'
+    assert re.search('ripple step liquid=water .* foam=1', log['in_water']) and 'foam=1' not in log['unseen']
+    assert len(changed('ceiling', 'ceiling_off')) > 1000, 'the underside ignores the ground'
+    for name, effect in (('no_archive', 'surface'), ('no_archive_below', 'underwater')):
+        assert 'terrain=1 liquid=0' in log[name] and f'TIDEGLASS {effect} active' in log[name], log[name][-2400:]
+        assert image[name] == image[name + '_off'], f'{name}: {len(changed(name, name + "_off"))} pixels of shore on open water'
+    assert 'ripple step liquid=water' in log['no_archive_wall'] and 'foam=1' not in log['no_archive_wall'], 'contact passes with no liquid height'
+    print(f'Tideglass ground heights: {foam} shore pixels, {folds} slime bank pixels, {len(wet)} and {len(glow)} beside a wall')
+
+
+def check_tideglass_wetness(run_parallel, fixture_dir, root):
+    """The ground gets wet and dries once a frame, with no liquid on screen."""
+    def case(count=0, maps='', rain=None, **settings):
+        settings = dict(Enable=1, TestRain=1, PuddleFillSeconds=4, PuddleDrySeconds=8) | settings
+        home = root / f'case-{case.count}'
+        case.count += 1
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        env = {'NORTHLIGHT_TEST_GROUND_WETNESS_MS': '1000'} | ({'NORTHLIGHT_TEST_CAMERA_MAPS': maps} if maps else {})
+        env |= {'NORTHLIGHT_TEST_RAIN': str(rain)} if rain is not None else {}
+        return 3, dict(directory=fixture_dir, settings_root=home, haze_scene='tideglass-surface', tideglass_wetness=1, extra_frames=count,
+                       ao_strength=0, haze=0, depth_max=1, test_env=env)
+    case.count = 0
+    cases = dict(rain=case(6), light=case(6, TestRain=.5), dry=case(6, TestRain=0), off=case(6, Puddles=0),
+                 tracked=case(6, rain=1, TestRain=-1), moved=case(maps='Kalimdor,Kalimdor,Kalimdor,Azeroth,Azeroth'))
+    log = {name: result[1] for name, result in zip(cases, run_parallel(list(cases.values())))}
+
+    def values(name):
+        found = re.findall(r'TIDEGLASS ground wetness frame=(\d+) value=([\d.]+)', log[name])
+        frames = [int(frame) for frame, _ in found]
+        assert frames == list(range(frames[0], frames[0] + len(frames))), (name, frames)
+        assert 'TIDEGLASS surface active' not in log[name]
+        return [float(value) for _, value in found]
+    assert values('rain') == values('off') == [0, .25, .5, .75, 1, 1, 1], values('rain')
+    assert values('light') == [i * .125 for i in range(7)] and not any(values('dry')), values('light')
+    tracked = values('tracked')
+    assert tracked == sorted(tracked) and tracked[-1] > 0, tracked
+    assert values('moved') == [0, .25, .5, 0, .25], values('moved')
+    print('Tideglass ground wetness: steady rain, light rain, a new map and no liquid on screen')
+
+
 def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root):
     """Slime takes the style of its area, on its own pixels and by its own switch."""
     clients = {}

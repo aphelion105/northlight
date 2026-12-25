@@ -169,6 +169,8 @@
 #include "sky_textures.h"    // pure sky-band texture classification & native sky visibility smoother
 #include "tideglass_underwater.h"
 #include "tideglass_ripple_step.h"
+#include "tideglass_contact_marks.h"
+#include "tideglass_contact_spread.h"
 #include "tideglass_static_mirror_state.h"
 #include "tideglass_ships_state.h"
 #include "../../tideglass/src/reflection/owned_fixture_scene.h"
@@ -186,6 +188,8 @@
 #include "../world/tideglass_x64_objects.h"
 #include "../world/water_liquid_tiles.h"
 #include "../water/tideglass_liquid_media.h"
+#include "../water/tideglass_ground_field.h"
+#include "../water/tideglass_ground_wetness.h"
 #include "../../tideglass/src/settings/config.h"
 #include "../../tideglass/src/render/underwater_lighting.h"
 #include "../../tideglass/src/world/owned_world_streaming.h"
@@ -1060,6 +1064,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
         dev->host.tideglassRipples.unavailable=(format.optimalTilingFeatures&rippleFlags)!=rippleFlags?"no filtered 32-bit float targets":
             graphicsFamilies!=1?"more than one graphics queue family":nullptr;
+        constexpr VkFormatFeatureFlags heightFlags=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if((format.optimalTilingFeatures&heightFlags)==heightFlags)dev->host.tideglassGround.unavailable=nullptr;
         formats(physical,VK_FORMAT_D32_SFLOAT,&format);
         dev->depth32Format=(format.optimalTilingFeatures&VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)!=0;
         constexpr VkFormatFeatureFlags actorFlags=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
@@ -3031,6 +3037,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_receiver_plane.inl"
 #include "tideglass_ships.inl"
 #include "tideglass_reflection.inl"
+#include "tideglass_ground.inl"
 #include "tideglass_surface.inl"
 #include "tideglass_slime.inl"
 #include "tideglass_liquid_medium.inl"
@@ -4127,7 +4134,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
-    const auto trackedWeather=haze||regional||clouds||liquidSurface||underwater||catalogueMedium||atmosphere.valid||
+    const auto trackedWeather=haze||regional||clouds||liquidSurface||underwater||s.tideglassWetness||catalogueMedium||atmosphere.valid||
         (s.skyParity&&(worldLighting||(s.staticShadows&&outdoorFog)))?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
@@ -4156,6 +4163,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
     const auto waterWeather=underwater?underwaterWeather(dev,state,trackedWeather):trackedWeather;
     const float waterRain=waterWeather.kind==NorthlightWeather::Kind::Rain?waterWeather.intensity:0.f;
+    if(s.tideglassWetness&&s.water)updateTideglassWetness(dev,state,s.water->config,waterRain);
     float nightAmbient[3]{};
     if(s.nightBrightness&&outdoorFog)nlvk::resolveNightAmbient(state,s,skyFrame,nightAmbient);
     const bool night=std::any_of(nightAmbient,nightAmbient+3,[](float light){return light>0.f;});
@@ -4242,6 +4250,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
     WorldLightingFrame lighting;
     FogReceivers receivers{*water,f->depth};
+    const auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime))||underwater?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
     if(liquidSurface){
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
@@ -4261,11 +4270,11 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 else if(magma&&!mixed)rejectSurface(9,"no liquid archive entry separates magma from slime here");
                 if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
                 else if(s.tideglassSurface&&waterDraws&&
-                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,
+                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,ground,
                                               localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.tideglassSlime&&resolved&&media->slime&&
-                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain))
+                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain,ground))
                     rejectSurface(12,"slime inputs or render targets unavailable");
                 // The Tideglass surface depth covers water only. Fog also needs the slime, magma and rejected liquids.
                 if(resolved||magma)receivers.surface=nullptr;
@@ -4447,7 +4456,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
     shotStage(5);
-    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,ground,
                                                                      NorthlightWeather::stormWeight(waterWeather,true));
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
@@ -4657,7 +4666,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
                          settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||settings.tideglassActorMirror||actorMirrorForced;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
-    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.wantsWaterScene()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
+    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.wantsWaterScene()||settings.tideglassWetness),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
         if(!settings.wantsStaticMirror()||(settings.water&&settings.water->config.reflectionProducer!=3)){
             releaseStaticMirror(dev);

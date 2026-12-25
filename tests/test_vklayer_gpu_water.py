@@ -10,9 +10,9 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  write_world_geometry,
                                  validation_logs, vk_validation)
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
+from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_ground, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
-                                    check_tideglass_immersion, check_tideglass_surface_controls, check_tideglass_underwater, write_liquids)  # noqa: E402
+                                    check_tideglass_immersion, check_tideglass_surface_controls, check_tideglass_underwater, check_tideglass_wetness, write_liquids)  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
     return run(3, directory=fixture_dir, water_scene=scene, water_view=view,
@@ -334,6 +334,8 @@ check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
 check_tideglass_magma(run_parallel, fixture_dir, out / 'tideglass-magma-controls')
 check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
 check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples')
+check_tideglass_ground(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-ground')
+check_tideglass_wetness(run_parallel, fixture_dir, out / 'tideglass-wetness')
 check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-slime')
 check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-scenery')
 check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources')

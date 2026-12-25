@@ -130,7 +130,7 @@ bool drawTideglassUnderwaterMirror(Device* dev,VkCommandBuffer cb,HostFrame& fra
 // airViewport: the verified viewport of the captured scene above the surface. Empty: only the finished frame is known.
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                             const nlvk::AoSettings& settings,const TideglassCamera& camera,const HostTarget& effect,
-                            const VkViewport& airViewport,float trackedRain,float storm){
+                            const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm){
     if(!settings.water)return false;
     const auto& config=settings.water->config;
     const bool slime=camera.camera==WaterHostLiquidSlime;
@@ -160,15 +160,15 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         const float fogColor[3]={state.fog.r,state.fog.g,state.fog.b};
         style=TideglassUnderwater::weathered(style,fogColor,overcast);
     }
-    TideglassRippleSurface ripple;
-    if(settings.tideglassRipples&&config.ripples)
-        ripple=advanceTideglassRipples(dev,cb,frame,world,state,config,*neutral,slime,regionalStrength);
-    else tideglassRipplesReset(dev);
-
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     const VkViewport whole{0,0,float(w),float(h),0,settings.depthMax};
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,style,air?airViewport:whole,w,h,rain,ripple);
+    tideglassSurfaceRows(c,state,config,style,air?airViewport:whole,w,h,rain,ground,!slime);
+    TideglassRippleSurface ripple;
+    if(settings.tideglassRipples&&config.ripples)
+        ripple=advanceTideglassRipples(dev,cb,frame,world,state,config,*neutral,slime,regionalStrength,ground,air?airDepth:nullptr,c);
+    else tideglassRipplesReset(dev);
+    tideglassRippleRows(c,ripple);
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     if(slime){
         c[23][0]=config.slimeVisibility;
@@ -192,6 +192,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const HostTexture surface{underside?underside->view:neutral->view};
     pass.textures[1]=air?HostTexture{airDepth->view}:depth;
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
+    if(!slime&&ground.bed.view&&ground.liquid){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
 
     using TideglassUnderwater::Shader;
     // Only the loaded world counts as scenery down here. Without it the view falls back to the plain underside.

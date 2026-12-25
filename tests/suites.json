@@ -92,6 +92,7 @@
       "test_particle_lights.py",
       "test_tideglass_adt_shadows.py",
       "test_tideglass_texture_blp.py",
+      "test_tideglass_ground_field.py",
       "test_tideglass_x64_inputs.py",
       "test_tideglass_x64_layout.py",
       "test_tideglass_x64_objects.py",

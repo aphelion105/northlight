@@ -186,6 +186,12 @@ struct HostWorld {HostKey key{};VkImage colorImage=VK_NULL_HANDLE;VkFormat color
 struct MagmaPatterns;
 struct MagmaBakeRecording {};
 
+struct TideglassGroundHeights {
+    std::vector<float> bed,shore;   // four floats a cell
+    float origin[2]{};
+    bool liquid=false,slime=false;
+};
+
 struct HostFrame {
     bool ok=false;HostWorld world;
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
@@ -219,6 +225,10 @@ struct HostFrame {
         HostImmutableTexture texture;
         std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> source;
     } liquidMedia;
+    struct GroundUpload {
+        HostImmutableTexture bed,shore;
+        std::shared_ptr<const TideglassGroundHeights> source;
+    } tideglassGround;
     std::shared_ptr<MagmaBakeRecording> magmaBake;
     bool usesMagmaPatterns=false;
     HostTarget magmaGlowHalo;
@@ -427,12 +437,29 @@ struct HostState {
             unsigned generation=0;   // counts submitted steps
             bool logged=false;
         } grids[2];                  // water, slime
+        HostTarget marks[2];         // where something crosses the surface, rewritten for each grid
         NorthlightTideglassX64::Contacts contacts;
         char contactMap[64]={};
         unsigned long long contactFrame=0;
         bool contactsSampled=false,unavailableLogged=false;
         const char* unavailable="no filtered 32-bit float targets";   // null when the device can run the grids
     } tideglassRipples;
+    struct TideglassGround {   // under hostLock
+        using Heights=TideglassGroundHeights;
+        using Field=NorthlightTideglass::GroundField<NorthlightLiquidArchive::LiquidTiles>;
+        static constexpr float TerrainDrift=48.f;   // how far the camera goes before the terrain is loaded again
+        struct Terrain {std::string map;NorthlightGI::Vec3 at;std::shared_ptr<const NorthlightGI::BVH> scene;} terrain;
+        std::future<Terrain> loading;
+        unsigned long long retryAt=0,frame=0;
+        std::string map;
+        NorthlightLiquidArchive::LiquidTiles::Window window;
+        Field field;
+        Field::Key wanted;
+        std::shared_ptr<const Heights> heights;
+        bool updated=false,ready=false,logged=false;
+        const char* unavailable="no filtered 32-bit float textures";   // null when the device can sample the heights
+    } tideglassGround;
+    NorthlightTideglass::GroundWetness groundWetness;   // under hostLock
     nlvk::SlimeTransition slimeTransition;   // under hostLock, like the zone below
     LayerZone slimeZone;
     HostTimer timer;

@@ -64,3 +64,13 @@
 - Task 6.3: rain rings also show on water seen from below, unlike on D3D9. The user asked for this in the Vulkan layer only.
 - Task 6.3: the text for `docs/x64-vulkan-layer.md` is shown to the user first and is not applied by the task run, because governing docs need approval of the wording.
 - Task 6.3: the full `gpu` suite was stopped partway, although §2 asks for it after each shared change. The user skipped it for this task. The `vklayer` suite, its GPU tests included, passed with `--strict`.
+- Task 7.1: the D3D11 puddles now also start dry on a new map, as Native does. Before, they kept the old map's wetness. The shared code takes milliseconds and divides by 1000. Native divides by 1024 because it reads the game's own clock, which runs at 1024 ticks per second.
+- Task 7.1: the layer tracks wetness with `Puddles = 0` too, as Native does. The puddles then fit the weather as soon as the player turns them on.
+- Task 7.1: the shared height code is a template (`src/water/tideglass_ground_field.h`), because D3D11 and the layer read the liquid archive with their own classes. D3D11 keeps its own textures and its own rule for when heights are usable.
+- Task 7.1: the layer keeps the last heights while the next part of the archive loads. D3D11 drops them, so its shore can blink there.
+- Task 7.1: the layer takes the ground from the liquid archive, and from the terrain in the world cache where the archive has none. Without a world cache, ground away from liquids stays unknown and water has no shore foam there.
+- Task 7.1: this task also added the shore foam, shore waves, slime folds and contact foam that tasks 3.1, 4.1, 6.1 and 6.3 left to it.
+- Task 7.1: the glow where something stands in slime uses the liquid height from the map. D3D9 measures that height on screen into a texture that the layer does not have.
+- Task 7.1: the distances to the shore are stored in four channels and not two. Filtering a two-channel 32-bit texture is a separate optional feature of the graphics card.
+- Task 7.1: the glow and banks of lava that D3D9 takes from the ground heights are not added. No task names them.
+- Task 7.1: `scripts/build_d3d11.py --gpu-test` cannot run here because the ReShade headers are missing. The changed D3D11 headers were only compiled against placeholder shaders, and the changed call in `d3d11_addon.cpp` was not compiled.

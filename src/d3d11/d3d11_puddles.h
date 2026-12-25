@@ -1,21 +1,21 @@
 #pragma once
 #include "d3d11_water.h"
 #include "TideglassPuddles.h"
+#include "../water/tideglass_ground_wetness.h"
 
 namespace nl11 {
 struct GroundPuddles {
     WaterGround ground;
     WaterProgram program;
     ULONGLONG updated=0;
-    float wetness=0,rain=0;
+    NorthlightTideglass::GroundWetness wetness;
     bool attempted=false;
 
-    bool advance(const Config &cfg,const NorthlightWeather::State &weather,ULONGLONG now) {
-        rain=cfg.testRain>=0?cfg.testRain:weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f;
-        const float elapsed=updated?std::min(1.f,float(now-updated)*.001f):0.f;
+    bool advance(const Config &cfg,const NorthlightWeather::State &weather,ULONGLONG now,std::string_view map) {
+        const float rain=cfg.testRain>=0?cfg.testRain:weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f;
         updated=now;
-        wetness=std::clamp(wetness+elapsed*(rain>0?rain/cfg.puddleFillSeconds:-1.f/cfg.puddleDrySeconds),0.f,1.f);
-        return cfg.enable && cfg.puddles>0 && wetness>0;
+        wetness.advance(map,now,rain,cfg.puddleFillSeconds,cfg.puddleDrySeconds);
+        return cfg.enable && cfg.puddles>0 && wetness.value()>0;
     }
 
     bool draw(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,Water &water,
@@ -51,7 +51,7 @@ struct GroundPuddles {
         std::copy_n(light.direction,3,c[11]);c[11][3]=light.visibility;
         std::copy_n(world[26],3,c[14]);c[15][2]=1;
         std::copy_n(light.colour,3,c[20]);c[21][3]=farZ;
-        c[42][0]=wetness;c[42][1]=rain;c[42][2]=cfg.puddles;c[42][3]=cfg.rainRingStrength;
+        c[42][0]=wetness.value();c[42][1]=wetness.rain();c[42][2]=cfg.puddles;c[42][3]=cfg.rainRingStrength;
         std::copy_n(c[26],3,c[43]);c[43][3]=GroundMap::kCellSize;
         auto *skyMemory=water.skyRead>=0?water.skyHistory[water.skyRead].srv.Get():nullptr;
         c[45][3]=skyMemory?0.f:-1.f;

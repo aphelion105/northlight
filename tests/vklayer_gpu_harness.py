@@ -82,7 +82,7 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'tideglass_wakes': 'TIDEGLASS_WAKES', 'tideglass_ripples': 'TIDEGLASS_RIPPLES',
                     'tideglass_slime': 'TIDEGLASS_SLIME', 'tideglass_slime_reflections': 'TIDEGLASS_SLIME_REFLECTIONS',
                     'tideglass_slime_mirror': 'TIDEGLASS_SLIME_MIRROR',
-                    'tideglass_underwater_scenery': 'TIDEGLASS_UNDERWATER_SCENERY'}
+                    'tideglass_underwater_scenery': 'TIDEGLASS_UNDERWATER_SCENERY', 'tideglass_wetness': 'TIDEGLASS_WETNESS'}
 # Per-zone Fog medium keys: they live in celestial-profiles.ini, not [Quality]; run() writes them to the settings root.
 ZONE_KEYS = ('fog_strength', 'sun_fog_density', 'moon_fog_density', 'sun_fog_gain', 'moon_fog_gain',
              'sun_fog_height_scale', 'moon_fog_height_scale')

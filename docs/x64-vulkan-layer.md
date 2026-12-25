@@ -344,8 +344,9 @@ Working:
   The shared water shader uses the color and depth captured before the first
   liquid draw. It applies to verified ordinary-water draws seen from above
   and preserves later effects, dry pixels, and destination alpha.
-  The wave, foam, clarity and blur keys act through the shared shader. Shore foam still
-  needs the ground height map, which the layer does not build yet. `FineHighlights = 1`
+  The wave, foam, clarity and blur keys act through the shared shader. Shore foam, shore
+  waves and slime folds need `northlight-liquids-d3d11.bin`. World-cache terrain fills in
+  ground heights it lacks. `FineHighlights = 1`
   selects the finer sun highlights and adds glints from up to four nearby lamps, which
   also needs `LocalLights`. The view into the water never takes color from something in front of it.
   `AntiAliasing = 1` smooths the edges of the painted water with the shared FXAA shader. Slime, magma,

@@ -1373,7 +1373,8 @@ void apply(Device &s) {
         clouds=&s.clouds;
     }
     const auto weather=s.weather?s.weather->tracker.state():NorthlightWeather::State{};
-    const bool wetGround=s.water && s.puddles.advance(s.water->settings.Get(),weather,GetTickCount64());
+    const bool wetGround=s.water && s.puddles.advance(s.water->settings.Get(),weather,GetTickCount64(),
+        frame.hasScene?std::string_view(frame.scene.map):std::string_view());
     const ComPtr<ID3D11ShaderResourceView> *probes=nullptr;
     if (s.probes && (s.probeLighting || wetGround || (s.weather && s.weather->tracker.state().blend>0) ||
                      (s.water && s.water->lastWaterDraw && s.water->wantsMirror())) &&

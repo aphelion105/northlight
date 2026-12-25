@@ -71,7 +71,7 @@ static void independentWork() {
     const Evidence tideglass{1u << unsigned(Family::Tideglass)};
     const auto all = settingsOf({}, tideglass);
     CHECK(all.tideglassSurface && all.tideglassSlime && all.tideglassMagma && all.tideglassUnderwater);
-    CHECK(all.tideglassReflections && all.tideglassRipples && all.tideglassWakes && all.tideglassGround);
+    CHECK(all.tideglassReflections && all.tideglassRipples && all.tideglassWakes && all.tideglassGround && all.tideglassWetness);
 
     nlvk::SharedWater w;
     w.surface = false;
@@ -115,12 +115,16 @@ static void independentWork() {
     w = {};
     w.puddles = 0;
     s = settingsOf(w, tideglass);
-    CHECK(!s.tideglassGround && s.tideglassSurface && s.tideglassRipples);
+    CHECK(!s.tideglassGround && s.tideglassWetness && s.tideglassSurface && s.tideglassRipples);
+    // The ground gets wet without any liquid in view, and that needs no copy of the scene.
+    w.surface = w.lava = w.slime = w.underwater = false;
+    s = settingsOf(w, tideglass);
+    CHECK(s.tideglassWetness && !s.wantsWaterScene());
     w = {};
     w.enable = false;
     s = settingsOf(w, tideglass);
     CHECK(!s.tideglassSurface && !s.tideglassSlime && !s.wantsMagmaReceiver() && !s.tideglassUnderwater);
-    CHECK(!s.tideglassReflections && !s.tideglassActorMirror && !s.tideglassRipples && !s.tideglassWakes && !s.tideglassGround);
+    CHECK(!s.tideglassReflections && !s.tideglassActorMirror && !s.tideglassRipples && !s.tideglassWakes && !s.tideglassGround && !s.tideglassWetness);
 }
 
 static void reflectionSources() {

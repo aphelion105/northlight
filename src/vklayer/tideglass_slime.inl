@@ -48,7 +48,7 @@ nlvk::RegionalSlime tideglassRegionalSlime(Device* dev,const nlvk::FrameState& s
 // Paints the slime over its stock pixels. Until the last pass draws, the frame keeps its stock slime.
 bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,
-                        const VkViewport& liquidViewport,float trackedRain){
+                        const VkViewport& liquidViewport,float trackedRain,const TideglassGroundMap& ground){
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
     const unsigned w=frame.world.key.w,h=frame.world.key.h;
@@ -75,18 +75,19 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     nlvk::SlimeArea area;
     const auto region=tideglassRegionalSlime(dev,state,config,area,source);
 
-    TideglassRippleSurface ripple;
-    if(settings.tideglassRipples&&config.ripples)
-        ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,true,region.strength);
-    else tideglassRipplesReset(dev);
-
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,region.style,liquidViewport,w,h,rain,ripple);
+    tideglassSurfaceRows(c,state,config,region.style,liquidViewport,w,h,rain,ground,false);
+    TideglassRippleSurface ripple;
+    if(settings.tideglassRipples&&config.ripples)
+        ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,true,region.strength,ground,prefixDepth,c);
+    else tideglassRipplesReset(dev);
+    tideglassRippleRows(c,ripple);
     for(unsigned i=0;i<3;++i)c[20][i]*=region.style.shallowColor[i];
     // Slime reads the height of its shore folds and its own glow where water has its crest shape and open foam.
-    // The folds need the ground's height, which isn't bound here.
-    c[33][2]=0;c[33][3]=region.style.bodyGlow;
+    // Only slime on the terrain has a bank to fold against.
+    const bool shore=ground.bed.view&&ground.slime&&config.slimeShoreWaves>0;
+    c[33][2]=shore?config.slimeShoreWaves:0.f;c[33][3]=region.style.bodyGlow;
 
     HostPass pass;
     pass.rows=c;pass.rowCount=std::size(c);
@@ -94,6 +95,7 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
     pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
+    if(shore){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
     const auto reflection=water::SelectReflection(config);
     if(settings.tideglassSlimeReflections&&reflection.screen&&config.reflectionScenery){
         const bool scenery=settings.tideglassSlimeMirror&&reflection.producer==water::ReflectionProducer::Owned;
@@ -115,5 +117,6 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
              config.slimeStrengthFor(area.zone,area.subzone),fine?"fine":"standard");
     record(cb,"NORTHLIGHT_TIDEGLASS_SLIME_PASS");
     if(ripple.state)record(cb,"NORTHLIGHT_TIDEGLASS_SLIME_RIPPLES_PASS");
+    if(shore)record(cb,"NORTHLIGHT_TIDEGLASS_SLIME_SHORE_PASS");
     return true;
 }

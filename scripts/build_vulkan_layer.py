@@ -1137,7 +1137,7 @@ def compile_tideglass(tool, generated):
               'underwater_foam_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
               'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
-              'reflection_visibility.hlsli', 'ripple_ps.hlsl', 'slime_fade.hlsli',
+              'reflection_visibility.hlsli', 'ripple_ps.hlsl', 'contact_ps.hlsl', 'contact_spread_ps.hlsl', 'slime_fade.hlsli',
               'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli')
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
     water = generated / 'tideglass'
@@ -1173,6 +1173,8 @@ def compile_tideglass(tool, generated):
     for shader in ('underwater', 'underwater_shared', 'underwater_scenery', 'slime_underwater_scenery', 'underwater_foam'):
         compile_tideglass_fragment(tool, generated, water / (shader + '_ps.hlsl'), 'tideglass_' + shader)
     compile_tideglass_fragment(tool, generated, water / 'ripple_ps.hlsl', 'tideglass_ripple_step')
+    compile_tideglass_fragment(tool, generated, water / 'contact_ps.hlsl', 'tideglass_contact_marks')
+    compile_tideglass_fragment(tool, generated, water / 'contact_spread_ps.hlsl', 'tideglass_contact_spread')
 
     magma_halo = water / 'tideglass_magma_halo.hlsl'
     magma_halo.write_text('''#define main tideglassMagmaHalo
@@ -1420,6 +1422,7 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         *(northlight_paths.SRC / folder / name for folder, name in OVERLAY_SOURCES),
         northlight_paths.SRC / 'gi' / 'world_gi.cpp',
         northlight_paths.REPO / 'tideglass' / 'src' / 'settings' / 'config.cpp',
+        northlight_paths.REPO / 'tideglass' / 'src' / 'client' / 'ground.cpp',
         northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp',
         northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c',
     ]

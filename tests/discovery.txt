@@ -674,6 +674,7 @@ test_test_arch.py
 test_texture_identity.py
 test_texture_reset_gpu.py
 test_tideglass_adt_shadows.py
+test_tideglass_ground_field.py
 test_tideglass_indoor_gpu.py
 test_tideglass_native_shaders.py
 test_tideglass_texture_blp.py

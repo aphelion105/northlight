@@ -91,9 +91,45 @@ void sampleTideglassContacts(Device* dev,const OpenPass& world,const nlvk::Frame
     ripples.contactFrame=frameId;ripples.contactsSampled=true;
 }
 
+// How long the glow along the edges of slime takes to follow what is found there.
+constexpr float SlimeContactEaseSeconds=.3f;
+
+// Marks where something crosses the surface and spreads its foam into the next texture of the grid, after its steps.
+// The scene must be the one before any liquid. Water needs the ground, or its own shore would count as a contact.
+bool markTideglassContacts(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& before,const TideglassGroundMap& ground,
+                           const float (&surfaceRows)[96][4],const HostTarget& neutral,bool slime,double seconds,
+                           const HostTarget& marks,const HostTarget& spread,const HostTarget& state,const HostTarget& next){
+    float rows[96][4];
+    std::memcpy(rows,surfaceRows,sizeof rows);
+    NorthlightTideglass::groundFieldRows(rows,ground.origin,ground.liquid);
+    rows[60][0]=slime?0.f:1.f;rows[60][1]=rows[60][2]=rows[60][3]=0;
+    HostPass find;
+    find.name="Tideglass contact marks";find.code=tideglass_contact_marks_spv;find.bytes=sizeof tideglass_contact_marks_spv;
+    find.target=&marks;find.rows=rows;find.rowCount=std::size(rows);
+    find.textures[1]={before.view};find.textures[4]={neutral.view};find.textures[7]=ground.bed;
+    if(!hostDraw(dev,cb,frame,find,nlvk::Family::Tideglass))return false;
+
+    constexpr float cell=1.f/ripples::kRippleCells;
+    const auto step=[&](const HostTarget& target,const float (&way)[4],const HostTarget& from,const HostTarget& held,const HostTarget& counted){
+        const float rise=std::clamp(1.f-std::exp(-float(seconds)/(slime?SlimeContactEaseSeconds:ripples::kContactFoamRiseSeconds)),0.f,1.f);
+        const float constants[2][4]={{way[0],way[1],way[2],way[3]},{rise,slime?1.f:0.f,0,0}};
+        HostPass pass;
+        pass.name="Tideglass contact spread";pass.code=tideglass_contact_spread_spv;pass.bytes=sizeof tideglass_contact_spread_spv;
+        pass.target=&target;pass.rows=constants;pass.rowCount=std::size(constants);
+        pass.textures[0]={from.view};pass.textures[1]={held.view};pass.textures[2]={counted.view};
+        return hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass);
+    };
+    // Slime keeps what was found where the camera can't look this frame.
+    return step(spread,{slime?1.f:0.f,0,0,cell},marks,slime?state:neutral,neutral)&&
+           step(marks,{cell,0,1,cell},spread,neutral,neutral)&&
+           step(next,{0,cell,2,cell},marks,state,spread);
+}
+
 // Records this frame's steps of one liquid's grid. Outside a render pass, and only over water the caller is about to draw.
+// before: the depth without any liquid, null when it is unknown.
 TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
-                                               const nlvk::FrameState& state,const Config& config,const HostTarget& neutral,bool slime,float regionalStrength){
+                                               const nlvk::FrameState& state,const Config& config,const HostTarget& neutral,bool slime,float regionalStrength,
+                                               const TideglassGroundMap& ground,const HostTarget* before,const float (&surfaceRows)[96][4]){
     using Ripples=HostState::TideglassRipples;
     auto& all=dev->host.tideglassRipples;
     auto& grid=all.grids[slime?1:0];
@@ -125,6 +161,10 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
         if(grid.current.state.valid&&grid.current.frame==frameId)return surface(grid.current);
         for(auto& image:grid.image)if(!hostDeviceTarget(dev,image,ripples::kRippleCells,ripples::kRippleCells,VK_FORMAT_R32G32B32A32_SFLOAT)){
             all.unavailable="its textures could not be created";
+            return {};
+        }
+        for(auto& image:all.marks)if(!hostDeviceTarget(dev,image,ripples::kRippleCells,ripples::kRippleCells,VK_FORMAT_R16_SFLOAT)){
+            all.unavailable="its contact textures could not be created";
             return {};
         }
     }
@@ -159,7 +199,9 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
         if(logged.fetch_add(1,std::memory_order_relaxed)<16||NorthlightDiagnostics::enabled())
             logf("TIDEGLASS contact ripples restarted liquid=%s reason=%s map=%s",liquid,reason,state.map);
     }
-    const float origin[2]={ripples::OriginFor(state.position[0]),ripples::OriginFor(state.position[1])};
+    // Over the same square as the ground heights, the shaders look both up at one place.
+    float origin[2]={ripples::OriginFor(state.position[0]),ripples::OriginFor(state.position[1])};
+    if(ground.bed.view)std::copy_n(ground.origin,2,origin);
     const double seconds=ripples::FrameSeconds(testSeconds,next.testSeconds,next.state.valid?clock-next.clock:0.);
     const bool pulse=std::any_of(movers,movers+moverCount,[](const WaterMover& mover){return !mover.continuous;});
     const auto plan=ripples::AdvanceGrid(next.state,origin,seconds,pulse);
@@ -183,17 +225,25 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
         pass.target=&grid.image[next.index^1];
         pass.rows=rows;pass.rowCount=std::size(rows);
         pass.textures[0]={grid.image[next.index].view};
-        // No measured level and no ground map. The contacts were already checked against the liquid's height.
+        // No measured level: the movers were already checked against the liquid's height.
         pass.textures[1]=pass.textures[2]={neutral.view};
+        if(physics.usesGround&&ground.bed.view)pass.textures[2]={ground.bed.view};
         recorded=hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass);
         next.index^=1;
+    }
+    const bool contacts=before&&ground.bed.view&&ground.liquid;
+    if(recorded&&contacts){
+        recorded=markTideglassContacts(dev,cb,frame,*before,ground,surfaceRows,neutral,slime,seconds,all.marks[0],all.marks[1],
+                                       grid.image[next.index],grid.image[next.index^1]);
+        next.index^=1;
+        record(cb,"NORTHLIGHT_TIDEGLASS_CONTACT_FOAM");
     }
     std::lock_guard<std::mutex> guard(hostLock);
     if(!recorded){grid.current.state.valid=false;return {};}
     grid.recording={cb,frameId,generation,next};
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    logf("TIDEGLASS ripple step liquid=%s frame=%llu clear=%d passes=%d transport=%d movers=%d",liquid,frameId,int(plan.clear),
-         plan.passes,int(plan.transportOnly),moverCount);
+    logf("TIDEGLASS ripple step liquid=%s frame=%llu clear=%d passes=%d transport=%d movers=%d foam=%d",liquid,frameId,int(plan.clear),
+         plan.passes,int(plan.transportOnly),moverCount,int(contacts));
 #endif
     if(moverCount&&!grid.logged){
         grid.logged=true;

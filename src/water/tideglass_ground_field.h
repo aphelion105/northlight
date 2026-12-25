@@ -1,0 +1,135 @@
+#pragma once
+#include "client/ground.h"
+#include "../gi/world_gi.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <future>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace NorthlightTideglass {
+struct GroundFieldOptions {
+    bool coarse=false;       // cells four times as wide, for distant lava banks
+    bool terrainOnly=false;  // skip models that stand on the terrain
+    bool shore=true;         // distances to the shore and to land
+};
+
+// The heights Tideglass samples as sSeabed and sShore, built on a worker thread around the camera.
+template<class Tiles> struct GroundField {
+    using BVH=NorthlightGI::BVH;
+    using Window=typename Tiles::Window;
+    // bed holds ground height, ground known, liquid height, liquid known.
+    // ground and liquid: some height of that kind is known. slime: the terrain itself holds slime.
+    struct Data {std::vector<float> bed,shore;float origin[2]{};bool ground=false,liquid=false,slime=false;};
+    struct Key {
+        std::string map;int x=0,y=0,z=0;Window tile;std::shared_ptr<const BVH> scene;
+        bool operator==(const Key &k) const {
+            return map==k.map && x==k.x && y==k.y && z==k.z && tile.cells==k.tile.cells && scene==k.scene;
+        }
+    };
+
+    static Key keyAt(const std::string &map,const float *eye,const Window &window,const std::shared_ptr<const BVH> &scene) {
+        return {map,int(std::floor(eye[0]/12)),int(std::floor(eye[1]/12)),int(std::floor(eye[2]/16)),window,scene};
+    }
+
+    static Data build(const Key &key,GroundFieldOptions options) {
+        const float eye[]={float(key.x*12+6),float(key.y*12+6),float(key.z*16+8)};
+        Lookup samples{key,{},options.terrainOnly};lookup=&samples;
+        auto map=std::make_unique<GroundMap>(GroundMap::kCellSize*(options.coarse?4:1),false);
+        map->Update(eye,groundAt,[](float,float,float,float,float &z) {
+               const auto &last=lookup->last;
+               lookup->slime|=last.kind==3 && !last.wmo;
+               z=last.surface;return last.kind!=0;
+           },
+           60,true,[](float,float,float,float,float&){return lookup->last.kind==2;});
+        lookup=nullptr;
+        Data result;
+        const unsigned count=GroundMap::kCells*GroundMap::kCells;
+        const auto *heights=map->Heights();
+        const auto *packed=map->PackedTexture();
+        if (!packed) return result;
+        result.ground=std::any_of(heights,heights+count,[](float height){return height>GroundMap::kUnknown;});
+        result.liquid=map->NearbyWaterKnown();result.slime=samples.slime;
+        if (!result.ground && !result.liquid) return result;
+        result.bed.assign(packed,packed+4*count);
+        const float *shore=map->ShoreDistances(),*land=map->LandDistances();
+        if (options.coarse) {
+            for (unsigned i=0;i<count;++i) result.bed[4*i+3]=land[i];
+        } else if (options.shore) {
+            result.shore.resize(2*count);
+            for (unsigned i=0;i<count;++i) {result.shore[2*i]=shore[i];result.shore[2*i+1]=land[i];}
+        }
+        std::copy_n(map->Origin(),2,result.origin);
+        return result;
+    }
+
+    // Hands a finished build to publish(data), which returns whether it could be used, and starts the next one.
+    template<class Publish>
+    void update(const Key &wanted,GroundFieldOptions options,void (*workerStarted)(),Publish publish) {
+        if (pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+            Data data;
+            try {data=pending.get();} catch(const std::exception &) {}
+            if (wanted.map==submitted.map && wanted.tile.cells==submitted.tile.cells) {
+                valid=publish(data);resident=submitted;
+            }
+        }
+        if ((wanted.tile.cells || (options.terrainOnly && wanted.scene)) && !pending.valid() &&
+            (!requested || !(submitted==wanted))) {
+            submitted=wanted;
+            try {
+                pending=std::async(std::launch::async,[key=submitted,options,workerStarted] {
+                    if (workerStarted) workerStarted();
+                    return build(key,options);
+                });
+                requested=true;
+            } catch(const std::system_error &) {requested=false;}
+        }
+    }
+
+    // Whether the published heights still reach far enough around this camera.
+    bool reaches(const Key &wanted) const {
+        return valid && resident.map==wanted.map && std::abs(wanted.x-resident.x)<=3 && std::abs(wanted.y-resident.y)<=3;
+    }
+    // The same, and from the liquids that are loaded now.
+    bool covers(const Key &wanted) const {return reaches(wanted) && resident.tile.cells==wanted.tile.cells;}
+    bool settled(const Key &wanted) const {return !pending.valid() && requested && submitted==wanted;}
+
+private:
+    struct Lookup {const Key &key;typename Tiles::Height last;bool terrainOnly=false,slime=false;};
+    inline static thread_local Lookup *lookup=nullptr;
+
+    static bool groundAt(float x,float y,float from,float to,float &z) {
+        auto &q=*lookup;q.last=q.key.tile.sample(x,y,float(q.key.z*16+8));
+        if (q.last.floorKnown) {z=q.last.floor;return true;}
+        if (!q.key.scene) return false;
+        if (q.last.wmo) from=std::min(from,q.last.surface+.05f);
+        if (from<=to) return false;
+        const auto &scene=*q.key.scene;
+        float start=.001f;
+        for (unsigned layer=0;layer<16 && start<from-to;++layer) {
+            const auto hit=scene.tracePlane({x,y,from},{0,0,-1},start,from-to);
+            if (!hit.hit) return false;
+            if (!q.terrainOnly || scene.material(scene.scene().triangles[hit.triangle].material).terrain) {
+                z=hit.position.z;return true;
+            }
+            start=hit.distance+.002f;
+        }
+        return false;
+    }
+
+    Key submitted,resident;
+    std::future<Data> pending;
+    bool valid=false,requested=false;
+};
+
+// Water constants that place the ground map. Its cells are four ripple cells wide.
+inline void groundFieldRows(float (*c)[4],const float *origin,bool liquid=true) {
+    c[26][0]=origin[0];c[26][1]=origin[1];c[26][2]=1.f/GroundMap::kArea;
+    c[27][0]=1.f/(4*GroundMap::kCells);c[27][1]=GroundMap::kCellSize/4;
+    c[31][2]=liquid?1.f:0.f;
+}
+}

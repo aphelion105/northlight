@@ -166,6 +166,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.tideglassSlime=tg&&w.slime;
     s.tideglassRipples=tg&&w.ripples;
     s.tideglassGround=tg&&w.puddles>0;
+    s.tideglassWetness=tg;
     const bool reflections=s.tideglassSurface&&w.screenReflections;   // off: the surface still reflects the sky
     s.tideglassReflections=reflections;
     s.tideglassStaticMirror=reflections&&w.reflectionScenery;

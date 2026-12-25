@@ -672,6 +672,21 @@ bool hostCreateImmutableR8(Device* dev,HostImmutableTexture& state,const uint8_t
     return hostCreateImmutable(dev,state,&pixels,1,w,h,depth,VK_FORMAT_R8_UNORM,1,repeat);
 }
 
+// New contents for a texture of one level and a fixed size. Only for a frame its command buffer owns, whose earlier copy
+// has finished. Under hostLock.
+bool hostUploadImmutable(Device* dev,HostImmutableTexture& state,const void* bytes,uint32_t w,uint32_t h,VkFormat format,uint32_t texelBytes){
+    const auto* level=static_cast<const uint8_t*>(bytes);
+    if(!state.tried)return hostCreateImmutable(dev,state,&level,1,w,h,1,format,texelBytes,false);
+    void* staging=nullptr;
+    const auto size=VkDeviceSize(w)*h*texelBytes;
+    if(!state.usable||dev->MapMemory(dev->handle,state.memory,0,size,0,&staging)!=VK_SUCCESS)return false;
+    std::memcpy(staging,bytes,size_t(size));
+    dev->UnmapMemory(dev->handle,state.memory);
+    if(dev->ResetEvent(dev->handle,state.uploaded)!=VK_SUCCESS)return false;
+    state.resident=false;
+    return true;
+}
+
 HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTexture& state,nlvk::Family family,const char* stage,
                                   const char* residentLine=nullptr){
     const HostTexture texture{state.image.view,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,state.wrap};
@@ -1086,6 +1101,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     for(auto& t:f.targets)hostFreeImage(dev,t.second);
     freeStockAppearanceUpload(dev,f.appearance);
     hostFreeImmutable(dev,f.liquidMedia.texture);
+    hostFreeImmutable(dev,f.tideglassGround.bed);hostFreeImmutable(dev,f.tideglassGround.shore);
     hostFreeImage(dev,f.terrain.image);
     dev->DestroyBuffer(dev->handle,f.terrain.buffer,nullptr);
     dev->FreeMemory(dev->handle,f.terrain.memory,nullptr);
@@ -1170,6 +1186,7 @@ void hostDeviceGone(Device* dev){
     for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
     for(auto& image:host.sunFar)hostFreeImage(dev,image);
     for(auto& grid:host.tideglassRipples.grids)for(auto& image:grid.image)hostFreeImage(dev,image);
+    for(auto& image:host.tideglassRipples.marks)hostFreeImage(dev,image);
     for(auto& image:host.sunFarHistory)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.retired)hostFreeImage(dev,image);

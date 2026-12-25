@@ -72,9 +72,9 @@ bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     return hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass);
 }
 
-// The rows every surface shader reads, for one liquid's style.
+// The rows every surface shader reads, for one liquid's style. knownHeight: flatten the surface to the mapped liquid height.
 void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const Config& config,const LiquidStyle& style,
-                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,const TideglassRippleSurface& ripple){
+                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,const TideglassGroundMap& ground,bool knownHeight){
     const auto& p=state.projection;
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
@@ -97,15 +97,19 @@ void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const 
     color(24,style.foamColor,style.foamGlow);
     set(25,style.surfaceTransmission,style.insideBrightness,style.nearReflection,config.reflectionRamp);
     set(27,1,1,config.scatter*style.rippleResponse,style.waveCrestShape);
-    if(ripple.state){
-        std::copy_n(ripple.area,4,c[26]);
-        c[27][0]=1.f/ripples::kRippleCells;c[27][1]=ripples::kRippleCellSize;
-    }
+    if(ground.bed.view)NorthlightTideglass::groundFieldRows(c,ground.origin,knownHeight&&ground.liquid);
     color(28,style.abyssColor,style.abyssDepth);
     set(32,style.surfaceDeepness,0,rain,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
     c[45][3]=-1;set(47,float(config.refractionDebug),1,0,1+config.openWaterCrestFoam);
     set(89,config.waterWaveMomentSamples*.5f,config.waveCrestShape,0,0);
+}
+
+// Over the rows of tideglassSurfaceRows, once the grid has moved.
+void tideglassRippleRows(float (&c)[96][4],const TideglassRippleSurface& ripple){
+    if(!ripple.state)return;
+    std::copy_n(ripple.area,4,c[26]);
+    c[27][0]=1.f/ripples::kRippleCells;c[27][1]=ripples::kRippleCellSize;
 }
 
 bool tideglassSurfaceReady(const HostFrame& frame,VkCommandBuffer cb,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
@@ -133,7 +137,7 @@ bool clearTideglassNeutral(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
+                         const VkViewport& liquidViewport,float trackedRain,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
@@ -175,13 +179,14 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
     }
 
-    TideglassRippleSurface ripple;
-    if(settings.tideglassRipples&&config.ripples)ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false,0.f);
-    else tideglassRipplesReset(dev);
-
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,ripple);
+    tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,ground,true);
+    TideglassRippleSurface ripple;
+    if(settings.tideglassRipples&&config.ripples)
+        ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false,0.f,ground,prefixDepth,c);
+    else tideglassRipplesReset(dev);
+    tideglassRippleRows(c,ripple);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES"))c[89][1]=0;
 #endif
@@ -192,6 +197,8 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
     pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
+    const bool shore=ground.bed.view&&ground.liquid;
+    if(shore){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
     float wakeRows[WakeRowCount][4]{};
     unsigned boats=0;
     if(settings.tideglassWakes){
@@ -263,6 +270,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         record(cb,"NORTHLIGHT_TIDEGLASS_SHIP_WAKES_PASS");
     }
     if(ripple.state)record(cb,"NORTHLIGHT_TIDEGLASS_CONTACT_RIPPLES_PASS");
+    if(shore)record(cb,"NORTHLIGHT_TIDEGLASS_SHORE_PASS");
     if(rain>0.f&&config.rainRingStrength>0.f){
         static std::atomic<bool> ringsLogged{false};
         if(!ringsLogged.exchange(true))logf("TIDEGLASS rain rings active model=analytic intensity=%.3f",rain);

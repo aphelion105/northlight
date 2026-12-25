@@ -316,7 +316,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Groups 2 and 4
 
-- [ ] **7.1 Share ground wetness updates and seabed height helper** — step 12, wetness and height data
+- [x] **7.1 Share ground wetness updates and seabed height helper** — step 12, wetness and height data
   - *Done when* Share Native wetness fill/dry math in `src/water/tideglass_ground_wetness.h` and share the terrain-and-liquid height field calculation with `WaterGround` for `sSeabed`. Use a deterministic clock to verify fill/dry rates, 0–1 limits, saturation, map resets, and once-per-frame per-device updates without visible liquid.
   - *Satisfies* AC-1, AC-5, AC-11, AC-13, AC-14, AC-15, AC-17, AC-18
   - *Commit* `Share rain puddle wetness updates across renderers`

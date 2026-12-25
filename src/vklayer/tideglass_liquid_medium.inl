@@ -60,20 +60,8 @@ bool drawTideglassLiquids(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         }
         if(projected&&(!magmaBefore||!magmaAfter))return false;
         if(upload.source!=media){
-            const auto* bytes=reinterpret_cast<const uint8_t*>(media->texels.data());
-            if(!upload.texture.tried){
-                if(!hostCreateImmutable(dev,upload.texture,&bytes,1,LiquidMedia::Width,LiquidMedia::Side,1,
-                                        VK_FORMAT_R32G32B32A32_SFLOAT,16,false))return false;
-            }else{
-                // The frame belongs to this command buffer, so its earlier copy has finished.
-                void* staging=nullptr;
-                const auto size=media->texels.size()*sizeof media->texels[0];
-                if(!upload.texture.usable||dev->MapMemory(dev->handle,upload.texture.memory,0,size,0,&staging)!=VK_SUCCESS)return false;
-                std::memcpy(staging,bytes,size);
-                dev->UnmapMemory(dev->handle,upload.texture.memory);
-                if(dev->ResetEvent(dev->handle,upload.texture.uploaded)!=VK_SUCCESS)return false;
-                upload.texture.resident=false;
-            }
+            if(!hostUploadImmutable(dev,upload.texture,media->texels.data(),LiquidMedia::Width,LiquidMedia::Side,
+                                    VK_FORMAT_R32G32B32A32_SFLOAT,16))return false;
             upload.source=media;
         }
         liquids.waterSlime=hostTarget(dev,frame,"Tideglass water and slime",w,h,VK_FORMAT_R8G8_UNORM);
