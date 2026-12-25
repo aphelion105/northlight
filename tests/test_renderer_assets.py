@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 fp.use_source_modules()
-import ast
+import array
 import hashlib
 import re
 import struct
@@ -22,11 +22,21 @@ packed = (out/'first'/assets.FILENAME).read_bytes()
 assert manifest == again and packed == (out/'second'/assets.FILENAME).read_bytes()
 raw = zlib.decompress(packed[8:])
 assert len(raw) == manifest['raw_bytes'] == struct.unpack_from('<I', packed, 4)[0]
+initializers = {}
+for header_name in {entry['header'] for entry in manifest['entries']}:
+    source = (fp.GENERATED / header_name).read_text()
+    for match in re.finditer(r'\b(\w+)\[[^\]]*\]\s*=\s*\{([^}]+)\}', source, re.S):
+        initializers[(header_name, match.group(1))] = match.group(2)
 for entry in manifest['entries']:
-    source = (fp.GENERATED/entry['header']).read_text()
-    initializer = re.search(r'\b'+entry['name']+r'\[[^\]]*\]\s*=\s*\{([^}]+)\}', source, re.S)[1]
-    words = ast.literal_eval('['+initializer+']')
-    oracle = struct.pack('<' + ('B' if entry['type'] == 'unsigned char' else 'I') * len(words), *words)
+    initializer = initializers[(entry['header'], entry['name'])]
+    words = [int(token, 0) for token in initializer.replace('\n', ' ').split(',') if token.strip()]
+    if entry['type'] == 'unsigned char':
+        oracle = bytes(words)
+    else:
+        arr = array.array('I', words)
+        if sys.byteorder != 'little':
+            arr.byteswap()
+        oracle = arr.tobytes()
     assert raw[entry['offset']:entry['offset']+entry['bytes']] == oracle, entry['name']
     assert entry['offset'] % 4 == 0
     assert entry['sha256'] == hashlib.sha256(oracle).hexdigest()

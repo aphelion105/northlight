@@ -1,4 +1,5 @@
 """Pack validated generated arrays; production headers keep their existing array API."""
+import array
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,8 @@ import northlight_paths as fp
 FILENAME = 'northlight-assets.bin'
 MARKER = b'NORTHLIGHT_ASSETS_V1:'
 ARRAY = re.compile(r'(?:alignas\(4\)\s*)?(?:static|inline)\s+(?:const|constexpr)\s+(DWORD|std::uint32_t|unsigned char)\s+(\w+)\s*\[[^\]]*\]\s*=\s*\{([^}]+)\};', re.S)
+_TOKEN = re.compile(r'0x[0-9a-fA-F]+|\b\d+\b')
+_NON_TOKEN = re.compile(r'0x[0-9a-fA-F]+|\b\d+\b|[\s,]')
 # Retain the canonical bytecode for regression oracles, but do not ship it.
 # The production include overlay removes these declarations too: a new runtime
 # caller must explicitly restore the resource or the renderer will not compile.
@@ -42,12 +45,17 @@ def prepare(output, generated=fp.GENERATED):
 
         def replace(match):
             kind, name, values = match.groups()
-            tokens = re.findall(r'0x[0-9a-fA-F]+|\b\d+\b', values)
+            tokens = _TOKEN.findall(values)
             # Reject expressions/comments instead of silently packing a different array.
-            if re.sub(r'0x[0-9a-fA-F]+|\b\d+\b|[\s,]', '', values):
+            if _NON_TOKEN.sub('', values):
                 raise ValueError(f'Unsupported array initializer: {path.name}:{name}')
-            width = 1 if kind == 'unsigned char' else 4
-            data = b''.join(int(t, 16 if t.startswith('0x') else 10).to_bytes(width, 'little') for t in tokens)
+            if kind == 'unsigned char':
+                data = bytes(int(t, 16 if t.startswith('0x') else 10) for t in tokens)
+            else:
+                words = array.array('I', (int(t, 16 if t.startswith('0x') else 10) for t in tokens))
+                if sys.byteorder != 'little':
+                    words.byteswap()
+                data = words.tobytes()
             if not data:
                 raise ValueError(f'Empty resource: {name}')
             if name in ORACLE_ONLY:

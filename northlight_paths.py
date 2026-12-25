@@ -367,13 +367,37 @@ def test_scripts(pattern='test_*.py'):
         yield from directory.glob(pattern)
 
 
+def _list_dirs(dirs):
+    """List files under each directory in `dirs` using a single `git ls-files` call when in a checkout."""
+    if (REPO / '.git').exists():
+        roots = sorted({d.relative_to(REPO).parts[0] for d in dirs})
+        try:
+            r = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *roots],
+                               cwd=REPO, capture_output=True, timeout=60)
+            if r.returncode == 0:
+                by_dir = {d.relative_to(REPO).as_posix(): [] for d in dirs}
+                for n in {n for n in r.stdout.decode('utf-8', 'surrogateescape').split('\0') if n}:
+                    if not (REPO / n).is_file():
+                        continue
+                    idx = n.find('/')
+                    while idx != -1:
+                        bucket = by_dir.get(n[:idx])
+                        if bucket is not None:
+                            bucket.append(Path(n[idx + 1:]))
+                        idx = n.find('/', idx + 1)
+                return {d: sorted(by_dir[d.relative_to(REPO).as_posix()]) for d in dirs}
+        except OSError:
+            pass
+    return {d: _walk(d) for d in dirs}
+
+
 def _build_index():
     global _index
     index, owners = {}, {}
-    for d in [*SRC_DIRS, *SHADER_DIRS, *SCRIPT_DIRS, *LEGACY_DIRS, TESTS, TESTS / 'gpu']:
-        if not d.is_dir():
-            continue
-        for rel in _listing(d):
+    dirs = [d for d in [*SRC_DIRS, *SHADER_DIRS, *SCRIPT_DIRS, *LEGACY_DIRS, TESTS, TESTS / 'gpu'] if d.is_dir()]
+    listings = _list_dirs(dirs)
+    for d in dirs:
+        for rel in listings[d]:
             key = rel.as_posix()
             if len(rel.parts) == 1 and key in owners and key != 'README.md':
                 raise RuntimeError(f'Duplicate basename {key} in {owners[key]} and {d}; basenames must be unique.')

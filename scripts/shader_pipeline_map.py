@@ -20,8 +20,14 @@ def must(ok, message):
         raise ValueError(message)
 
 
-def sha(path):
+@cache
+def _sha_cached(path, mtime_ns, size):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sha(path):
+    stat = path.stat()
+    return _sha_cached(path, stat.st_mtime_ns, stat.st_size)
 
 
 def relative(path):
@@ -46,7 +52,8 @@ def manifest_source_hash(name):
     return sha(fp.SHADERS / name)
 
 
-def registers(path):
+@cache
+def _registers_cached(path, mtime_ns, size):
     text = path.read_text(encoding='utf-8-sig')
     named = [{'name': name, 'register': reg, 'size': int(size)} for name, reg, size in REGISTER_ROW.findall(text)]
     instructions = [line.split('//', 1)[0].strip() for line in text.splitlines()]
@@ -56,6 +63,11 @@ def registers(path):
     must(profile, f'{path.name}: assembly profile missing')
     return {'profile': profile[1], 'named': named, 'read_registers': reads,
             'relative_register_addressing': any(re.search(r'\b[cib]\s*\[', line) for line in operations)}
+
+
+def registers(path):
+    stat = path.stat()
+    return _registers_cached(path, stat.st_mtime_ns, stat.st_size)
 
 
 def build(inventory, registry=None):

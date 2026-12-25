@@ -576,6 +576,7 @@ class FixtureBuild(unittest.TestCase):
         self.out = self.root / 'out'
         self.out.mkdir()
         self.calls = []
+        self.compile_delay = 0
         self.lock = threading.Lock()
         patches = [mock.patch.object(fp.subprocess, 'run', self.fake_run),
                    mock.patch.dict(os.environ, {'NORTHLIGHT_FIXTURE_CACHE': str(self.root / 'cache'),
@@ -595,7 +596,8 @@ class FixtureBuild(unittest.TestCase):
             headers = [Path(d) / n for n in re.findall(r'#include "(.*?)"', source.read_text()) for d in includes if (Path(d) / n).is_file()]
             obj.write_text(source.read_text() + ''.join(h.read_text() for h in headers))
             dep.write_text(f'{obj.as_posix()}: \\\n  ' + ' \\\n  '.join(p.as_posix() for p in [source, *headers]) + '\n')
-            time.sleep(0.05)
+            if self.compile_delay:
+                time.sleep(self.compile_delay)
         else:
             objects = [a for a in command if a.endswith('.obj')]
             Path(command[command.index('-o') + 1]).write_text('|'.join(Path(o).read_text() for o in objects))
@@ -680,6 +682,7 @@ class FixtureBuild(unittest.TestCase):
         self.assertFalse((self.root / 'cache').exists())
 
     def test_concurrent_builds_of_one_key_both_succeed_and_compile_once(self):
+        self.compile_delay = 0.05
         errors = []
 
         def work():

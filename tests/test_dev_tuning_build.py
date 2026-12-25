@@ -16,6 +16,7 @@ from unittest import mock
 
 import build_packages as bp  # noqa: E402
 import build_renderer as br  # noqa: E402
+import build_renderer_assets as bra  # noqa: E402
 
 
 def fake_dll(extra=b''):
@@ -32,8 +33,13 @@ class DevTuningBuild(unittest.TestCase):
     def zig_command(self, argv):
         fp.src('renderer.cpp')  # build the source index before subprocess.run is replaced
         calls = []
+        def fake_prepare(output, generated=fp.GENERATED):
+            Path(output).mkdir(parents=True, exist_ok=True)
+            return {'raw_bytes': 0, 'bytes': 0}
         with mock.patch.object(br.subprocess, 'run', side_effect=lambda cmd, **kw: calls.append(cmd)), \
                 mock.patch.object(br, 'link_renderer', side_effect=lambda cmd, env, dll: calls.append(cmd)), \
+                mock.patch.object(bra, 'prepare', side_effect=fake_prepare), \
+                mock.patch.object(br, 'source_identity', return_value='0' * 64), \
                 mock.patch.object(br.shutil, 'copyfile'), \
                 mock.patch.object(br, 'check_compiler'), \
                 mock.patch.object(br.check_layout, 'layout_problems', return_value=[]), \
