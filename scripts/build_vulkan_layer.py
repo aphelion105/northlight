@@ -949,10 +949,10 @@ def compile_world_lighting(tool, generated):
         source = rebind_source(world, tables[table], extra)
         if entry == 'WorldPrelitCompositeDistance':
             source = '#define NORTHLIGHT_SEPARATE_ROOM_FOG 1\n' + source
-        if table == 'Composite':
+        if table in ('Composite', 'Lighting'):
             # The depth pass packs opaque depth and water surface depth into one image.
             # Adapt this host's mask layout once. D3D9 supplies distance and coverage directly.
-            for coord, count in (('uv', 1), ('tapUV', 2)):
+            for coord, count in (('uv', 1), ('tapUV', 2 if table == 'Composite' else 0)):
                 read = f'tex2Dlod(WaterMask,float4({coord},0,0)).rg'
                 if source.count(read) < count:
                     raise SystemExit('world composite: water mask read changed')
@@ -963,6 +963,7 @@ def compile_world_lighting(tool, generated):
     return z>0?float2(viewDistance(saturate((z-Projection.w)*DepthParams.x)),1):float2(0,0);
 }
 """ + marker, 1)
+        if table == 'Composite':
             # The layer's effect mask keeps coverage in .a (rgb is additive light); D3D9's composite reads coverage from .r.
             old = 'coverageTransmission=1-saturate(effect.r);'
             if source.count(old) != 1:
@@ -1138,7 +1139,8 @@ def compile_tideglass(tool, generated):
               'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
               'water_ps.hlsl', 'water_lamps_ps.hlsl', 'fxaa_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
               'reflection_visibility.hlsli', 'ripple_ps.hlsl', 'contact_ps.hlsl', 'contact_spread_ps.hlsl', 'slime_fade.hlsli',
-              'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli', 'puddle_ps.hlsl')
+              'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli', 'puddle_ps.hlsl',
+              'sky_memory_ps.hlsl', 'sky_memory_extend_ps.hlsl')
     inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
     water = generated / 'tideglass'
     materialize((source / name for name in inputs), water)
@@ -1195,6 +1197,8 @@ def compile_tideglass(tool, generated):
     compile_tideglass_fragment(tool, generated, water / 'contact_ps.hlsl', 'tideglass_contact_marks')
     compile_tideglass_fragment(tool, generated, water / 'contact_spread_ps.hlsl', 'tideglass_contact_spread')
     compile_tideglass_fragment(tool, generated, water / 'puddle_ps.hlsl', 'tideglass_puddle')
+    compile_tideglass_fragment(tool, generated, water / 'sky_memory_ps.hlsl', 'tideglass_sky_memory')
+    compile_tideglass_fragment(tool, generated, water / 'sky_memory_extend_ps.hlsl', 'tideglass_sky_extend')
     for stage in ('vert', 'frag'):
         name = 'tideglass_splash_' + stage
         path = water / (name + '.hlsl')

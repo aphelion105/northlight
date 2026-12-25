@@ -193,6 +193,7 @@
 #include "../water/tideglass_ground_wetness.h"
 #include "../../tideglass/src/settings/config.h"
 #include "../../tideglass/src/render/underwater_lighting.h"
+#include "../../tideglass/src/water_environment.h"
 #include "../../tideglass/src/world/owned_world_streaming.h"
 #include "../../tideglass/src/reflection/reflection_extent.h"
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -3398,7 +3399,7 @@ nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,co
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(sky.valid){
         if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");
-           pose&&!std::strncmp(pose,"static-sun",10)&&!getenv("NORTHLIGHT_TEST_DAY_FRACTION")&&
+           pose&&(!std::strncmp(pose,"static-sun",10)||!std::strcmp(pose,"tideglass-sun"))&&!getenv("NORTHLIGHT_TEST_DAY_FRACTION")&&
            !getenv("NORTHLIGHT_TEST_SKY_TWILIGHT_OVERLAP")){
             std::copy_n(state.lightDirection,3,sky.rawSourceDirections[0]);
             std::copy_n(state.lightDirection,3,sky.sourceDirections[0]);
@@ -4278,11 +4279,11 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 else if(magma&&!mixed)rejectSurface(9,"no liquid archive entry separates magma from slime here");
                 if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
                 else if(s.tideglassSurface&&waterDraws&&
-                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,storm,ground,
+                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,storm,skyFrame,ground,
                                               localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.tideglassSlime&&resolved&&media->slime&&
-                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain,storm,ground))
+                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain,storm,skyFrame,ground))
                     rejectSurface(12,"slime inputs or render targets unavailable");
                 // The Tideglass surface depth covers water only. Fog also needs the slime, magma and rejected liquids.
                 if(resolved||magma)receivers.surface=nullptr;
@@ -4469,7 +4470,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
     shotStage(5);
-    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,ground,storm);
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,ground,storm,skyFrame);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }
@@ -4663,7 +4664,7 @@ void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
         HostWorld world;
         if(hostWorld(dev,pass,world)&&(world.transferColor||world.sampledColor)){
             const auto plan=[&]{
-                std::lock_guard<std::mutex> g(replayLock);
+                std::scoped_lock g(replayLock,objectLock);
                 return waterPlan(dev,pass);
             }();
             const auto resume=plan.status==nlvk::WaterCaptureStatus::Ready?waterResumePass(dev,pass.rp):VK_NULL_HANDLE;
@@ -5971,6 +5972,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         terrainAutoSubmitResult(dev,activated,result);
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
+        tideglassSkyOnSubmit(dev,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };
@@ -6005,6 +6007,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         terrainAutoSubmitResult(dev,activated,result);
         skyReadbacksOnSubmit(dev,queue,hasCommand,result);
         tideglassRipplesOnSubmit(dev,hasCommand,result);
+        tideglassSkyOnSubmit(dev,hasCommand,result);
         auroraRadianceOnSubmit(dev,queue,hasCommand,result);
         return result;
     };

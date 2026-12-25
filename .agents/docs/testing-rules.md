@@ -9,7 +9,7 @@ Suites for `python scripts/run_tests.py`:
 - `--strict`: everything must PASS for success
 - `--agent`: compact output for AI agents (non-passing tests with log paths + summary only)
 
-- Always pass `--agent` when running tests (e.g. `python scripts/run_tests.py --agent test_name.py`). Never dump full passing test output into context.
+- Always pass `--agent` when running tests (e.g. `python scripts/run_tests.py --agent`). Never dump full passing test output into context.
 
 - Run targeted tests or suites first. Pass a test pattern or named suite from `tests/suites.json` instead of running all of `tests/test_*.py`:
   `python scripts/run_tests.py --agent test_<pattern>*`. Run the full suite once, at the end.

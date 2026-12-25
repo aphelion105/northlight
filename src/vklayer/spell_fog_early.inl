@@ -132,7 +132,7 @@ bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint
     if(!pass.earlySpellStamp||spellFogOpenFrame(false)!=pass.earlySpellStamp)return rejectEarlySpellFog(dev,0,"owning stock frame unavailable");
     if(spellFogCurveMode()<3&&!spellConsumerCopies(dev,cb,pass))return false;
     {
-        std::lock_guard<std::mutex> guard(replayLock);
+        std::scoped_lock guard(replayLock,objectLock);
         for(const auto cb2:pass.secondaries){
             const auto* journal=waterSecondary(dev,pass,cb2);
             if(!journal||!journal->waterJournal||journal->waterUnsupported)return rejectEarlySpellFog(dev,1,"incompatible first world secondary batch");

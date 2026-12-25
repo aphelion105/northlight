@@ -324,6 +324,66 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
     print(f'Tideglass surface controls: every control reaches its water, {len(glint)} lamp glint pixels, no post colour leaked')
 
 
+def check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_dir, root):
+    """What lights the water: the sun in the sky, the sky itself, the scene exposure, and no second sun on the bed."""
+    layer = root / 'layer'
+    layer.mkdir(parents=True, exist_ok=True)
+    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
+        copy2(fixture_dir / name, layer / name)
+    # A small caster far to the side, so the sun shadows run and nothing here is in shade.
+    write_world_geometry([(24, 40, 40), (24, 48, 40), (24, 48, 48), (24, 40, 48)], [(0, 1, 2, 0), (0, 2, 3, 0)],
+                         cache_root=root / 'world-cache')
+
+    def case(name, scene='tideglass-surface', env=None, options=None, **settings):
+        home = root / name
+        home.mkdir(parents=True, exist_ok=True)
+        settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0) | settings
+        (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
+        return 3, dict(directory=layer, settings_root=home, water_scene='reflection-pools', haze_scene=scene, tideglass_surface=1,
+                       ao_strength=0, haze=0, depth_max=1, test_env=env or {}, **(options or {}))
+
+    def sky(color, frames, **options):
+        return dict(env={'NORTHLIGHT_TEST_SKY_COLOR': color}, options=dict(extra_frames=frames, **options), ScreenReflections=0, Specular=0)
+
+    def noon(direction, fraction=.5):
+        return dict(options=dict(sun_direction=direction, day_fraction=fraction, celestialeffects=1))
+
+    # A bed 20 yards away, close enough for the lighting passes to reach it.
+    bed = {'NORTHLIGHT_TEST_FOG_DEPTH_STEP': '.99', 'NORTHLIGHT_TEST_FOG_DEPTH_STEP_FROM': '1'}
+
+    def lit(shadows):
+        return dict(scene='static-sun', env=bed, options=dict(static_shadows=shadows, catalogue_lamps=1), Specular=0)
+
+    cases = dict(dim=dict(env=bed, WaterSceneExposure=.25), bright=dict(env=bed, WaterSceneExposure=1),
+                 ahead=noon('.6,0,.8'), aside=noon('0,.6,.8'), morning=noon('.6,0,.8', .3), red=sky('1,0,0', 6), blue=sky('0,0,1', 6), unlit=lit(0), sunlit=lit(125))
+    results = dict(zip(cases, run_parallel([case(name, **options) for name, options in cases.items()])))
+    image = {name: result[0] for name, result in results.items()}
+    for name, (_, log) in results.items():
+        assert 'TIDEGLASS surface active' in log, (name, log[-2400:])
+
+    def changed(a, b):
+        return [(x, y) for y in range(H) for x in range(W) if image[a][y][x] != image[b][y][x]]
+
+    def median(name, channel):
+        values = sorted(image[name][y][x][channel] for y in range(125, 172) for x in [*range(20, 140), *range(190, 300)])
+        return values[len(values) // 2]
+
+    exposed = changed('dim', 'bright')
+    assert len(exposed) > 5000 and all(10 <= x < 310 and 106 <= y < 178 for x, y in exposed), f'WaterSceneExposure changed {len(exposed)} pixels'
+
+    # The game's own light moves on its own. Only the time of day moves the sun that glitters.
+    assert not changed('ahead', 'aside'), f'the game light moved the glitter in {len(changed("ahead", "aside"))} pixels'
+    assert len(changed('ahead', 'morning')) > 200, 'the time of day does not move the glitter'
+
+    warm, cold = (median(name, 2) - median(name, 0) for name in ('red', 'blue'))
+    assert warm - cold > 6, f'the water reflects the same sky under a red and a blue one: red minus blue {warm} and {cold}'
+
+    assert 'WORLDLIGHTING entry=WorldLightingSoft sun=1' in results['sunlit'][1], results['sunlit'][1][-2400:]
+    extra = [median('sunlit', channel) - median('unlit', channel) for channel in range(3)]
+    assert max(map(abs, extra)) <= 3, f'the lighting passes add the sun to the bed again: {extra}'
+    print(f'Tideglass surface light: {len(exposed)} exposed pixels, sky colour difference {warm - cold}, added bed light {extra}')
+
+
 def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     layer = root / 'layer'
     layer.mkdir(parents=True, exist_ok=True)
@@ -1078,8 +1138,10 @@ def check_tideglass_underwater(run_parallel, write_world_geometry, fixture_dir, 
         return sum(max(image[name][y][x][:3]) - min(image[name][y][x][:3]) for x, y in seabed)
     # The fixture's fog ends at 317 yards, so the water is a little dull without rain as well.
     assert vividness('client_rain') < vividness('client_dry'), "the client's rain must dull the water"
-    assert not changed('vivid', 'vivid_storm') and vividness('vivid') > vividness('water') > vividness('storm'), (
-        'fog and rain must dull the water by OvercastWater', len(changed('vivid', 'vivid_storm')), [vividness(name) for name in ('vivid', 'water', 'storm')])
+    # With OvercastWater = 0 a storm still hides the sun or moon, but takes no more than that light.
+    assert all(sum(image['vivid_storm'][y][x][:3]) <= sum(image['vivid'][y][x][:3]) for x, y in changed('vivid', 'vivid_storm'))
+    clear_water, stormy, dull, dullest = map(vividness, ('vivid', 'vivid_storm', 'water', 'storm'))
+    assert min(clear_water, stormy) > dull > dullest, ('fog and rain must dull the water by OvercastWater', clear_water, stormy, dull, dullest)
     assert all(image['slime'][y][x][1] > max(image['slime'][y][x][0], image['slime'][y][x][2]) for x, y in seabed[::50])
     assert changed('slime', 'slime_here'), 'the area colour does not reach the underside of slime'
 
@@ -1119,7 +1181,8 @@ def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixtu
         copy2(fixture_dir / name, empty / 'layer' / name)
 
     # One yard above the river, with the first box 20 yards ahead over the left pool and clear of the visible wall.
-    river = {'NORTHLIGHT_TEST_CAMERA_MAP': 'Azeroth', 'NORTHLIGHT_TEST_CAMERA_POSITION': '-9439.75,-147.717,58.631'}
+    river = {'NORTHLIGHT_TEST_CAMERA_MAP': 'Azeroth', 'NORTHLIGHT_TEST_CAMERA_POSITION': '-9439.75,-147.717,58.631',
+             'NORTHLIGHT_TEST_SKY_COLOR': '.2,.4,.65'}
 
     def case(producer, scenery, screen, *, passes=1, directory=layer, env=None, **settings):
         """passes=1 asks for every reflection pass, so only the settings can hold one back."""

@@ -38,5 +38,12 @@ def check_water_split(run, *, dynamic_depth=False):
             continue
         assert frame != plain, f'{scene}: the live variant was never bound'
         expect(f'{scene} live variant', log, prefix)
+
+    for scene, prefix in (('ready', 'secondary-boundary'), ('mixed', 'mixed-secondary')):
+        _, log = pair(scene, {'NORTHLIGHT_TEST_INHERIT_LOAD_PASS': '1'})
+        expect(f'{scene} recorded against a compatible pass', log, prefix)
+        # Indoors the client can draw the learned world with only a few lists.
+        _, log = pair(scene, reuse_world='submitted', world_secondaries=3)
+        expect(f'{scene} with three lists', log, prefix)
     assert not failures, failures
     print(f'Water split keeps its snapshot beside sky draws and replaced pipelines, dynamic depth={int(dynamic_depth)}')

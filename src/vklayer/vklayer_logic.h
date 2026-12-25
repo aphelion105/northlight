@@ -22,7 +22,10 @@ namespace nlvk {
 
 enum class LiquidSurface {Unknown,Water,Magma};
 inline LiquidSurface stockLiquidSurface(uint64_t vertex,uint64_t fragment){
-    if(vertex==UINT64_C(0x63bd9980ce641197)&&fragment==UINT64_C(0xa93f9a1a58f20e26))return LiquidSurface::Water;
+    // vsLiquidWater:0 to :3, the client picks one by its shadow quality
+    const bool water=vertex==UINT64_C(0x23f463580601f21d)||vertex==UINT64_C(0xc84b081848c50865)||
+                     vertex==UINT64_C(0x0ea51784c6d86f73)||vertex==UINT64_C(0x63bd9980ce641197);
+    if(water&&fragment==UINT64_C(0xa93f9a1a58f20e26))return LiquidSurface::Water;
     if(vertex==UINT64_C(0x5bb2e262dd748726)&&fragment==UINT64_C(0x484a65c5de9728c7))return LiquidSurface::Magma;
     return LiquidSurface::Unknown;
 }

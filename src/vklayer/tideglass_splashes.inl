@@ -20,16 +20,14 @@ void captureTideglassSplashes(Device* dev,VkCommandBuffer cb,unsigned vertices,u
     const auto offset=VkDeviceSize(first)*sizeof(RainVertex),length=VkDeviceSize(vertices)*sizeof(RainVertex);
     if(input.offset>UINT64_MAX-offset-length)return;
     float age=0;
-    std::vector<RainVertex> data;
-    {
+    const auto read=[&](unsigned from,unsigned count,RainVertex* out){
         std::lock_guard<std::mutex> guard(objectLock);
         const auto* raw=bufferBytes(dev,input.buffer,input.offset+offset,length);
-        if(!raw)return;
-        RainVertex tri[3];
-        std::memcpy(tri,raw,sizeof tri);
-        if(!rainTriangle(tri))return;
-        data.resize(vertices);
-        std::memcpy(data.data(),raw,length);
+        if(raw)std::memcpy(out,raw+from*sizeof *out,count*sizeof *out);
+        return raw!=nullptr;
+    };
+    {
+        std::lock_guard<std::mutex> guard(objectLock);
         // Stock instanced draws store c6 after the 17 shared rows. If no
         // bank is readable the first visible packet starts the ring clock.
         const auto set=dev->sets.find(input.set);
@@ -52,7 +50,7 @@ void captureTideglassSplashes(Device* dev,VkCommandBuffer cb,unsigned vertices,u
     }
     auto& rain=dev->host.rainImpacts;
     std::lock_guard<std::mutex> guard(rain.lock);
-    rain.packets.capture(data.data(),vertices/3,GetTickCount64()*.001,age);
+    rain.packets.capture(read,vertices/3,GetTickCount64()*.001,age);
 }
 
 void prepareTideglassSplashes(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,

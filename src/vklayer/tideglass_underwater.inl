@@ -130,7 +130,7 @@ bool drawTideglassUnderwaterMirror(Device* dev,VkCommandBuffer cb,HostFrame& fra
 // airViewport: the verified viewport of the captured scene above the surface. Empty: only the finished frame is known.
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                             const nlvk::AoSettings& settings,const TideglassCamera& camera,const HostTarget& effect,
-                            const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm){
+                            const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm,const nlvk::SkyFrame& sky){
     if(!settings.water)return false;
     const auto& config=settings.water->config;
     const bool slime=camera.camera==WaterHostLiquidSlime;
@@ -158,7 +158,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     const VkViewport whole{0,0,float(w),float(h),0,settings.depthMax};
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,style,air?airViewport:whole,w,h,rain,storm,ground,!slime);
+    tideglassSurfaceRows(c,state,sky,config,style,air?airViewport:whole,w,h,rain,storm,ground,!slime);
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
         ripple=advanceTideglassRipples(dev,cb,frame,world,state,config,*neutral,slime,regionalStrength,ground,air?airDepth:nullptr,c);

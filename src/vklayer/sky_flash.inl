@@ -121,6 +121,7 @@ void hostForgetReadbacks(Device* dev, VkCommandPool pool, uint32_t count, const 
     for (auto& owner : dev->host.timer.owner) forget(owner);
     for (auto& slot : dev->skyTextures.flashSlots) forget(slot.recordedCb);
     for (auto& slot : dev->skyTextures.visReadback) forget(slot.recordedCb);
+    forget(dev->host.tideglassSky.recording.cb);
     for (auto& grid : dev->host.tideglassRipples.grids) {
         forget(grid.recording.cb);
         for (auto& cb : grid.superseded) forget(cb);

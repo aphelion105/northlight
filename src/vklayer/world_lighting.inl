@@ -174,6 +174,9 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         }
         // Every declared sampler needs a valid view; the entry reads only what its table names and the constants enable.
         for(auto& texture:pass.textures)texture={out.zero->view};
+        // Tideglass has already lit the bed under its water, so the sun must skip it. Lamps and GI don't.
+        rows[30][0]=out.bottom?2.f:0.f;
+        if(out.bottom)pass.textures[WaterMask]={out.bottom->view};
         pass.textures[Depth]=out.receiverDepth(frame);
         pass.textures[NormalBuffer]={out.normals->view};
         pass.textures[ActorVisibility]={out.white->view};
@@ -188,6 +191,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         first=false;
         ++drawnSources;
     }
+    rows[30][0]=0.f;
     if(probes.ready){
         // WorldGI (world_screen_lighting.h): a second pass over the same buffers, additive, RGB only; the prelit target takes its own
         // correction. Each entry reads only what its own table names, so the pass reuses this frame's rows and probe views.

@@ -186,6 +186,18 @@ int main(){
         assert(hits.size()==1&&hits[0].x==1&&hits[0].z==3&&std::abs(hits[0].age-.25f)<.001f);
         packets.sample(11.,eye,hits);assert(hits.size()==1);
         packets.sample(13.,eye,hits);assert(hits.empty());
+
+        // GPU-visible memory is slow to read, and the game draws the same packet for many frames.
+        data[1].corner=1u<<24;
+        unsigned copied=0;
+        const auto upload=[&](unsigned first,unsigned count,RainVertex* out){
+            copied+=count;std::memcpy(out,data+first,count*sizeof *out);return true;
+        };
+        RainPackets shared;
+        assert(shared.capture(upload,2,20.,.25f)&&copied>=6);
+        copied=0;
+        assert(shared.capture(upload,2,20.512,.75f)&&copied==3);
+        shared.sample(20.512,eye,hits);assert(hits.size()==1&&hits[0].x==1);
     }
     using namespace NorthlightTideglassX64;
     checkRippleGrid();

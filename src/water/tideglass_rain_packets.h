@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace NorthlightTideglass {
@@ -33,14 +34,15 @@ class RainPackets {
     }
 public:
     void reset(){packets.clear();stored=0;}
+    // read(first,count,out) copies vertices. The game draws a packet for many frames and its
+    // memory can be slow to read, so a known packet costs one triangle.
     // The game can reuse the allocation before the last ring has faded.
     // Copy only the first vertex of each verified triangle.
-    bool capture(const void* data,unsigned count,double now,float age){
-        if(!data||!count||count>MaxRainParticles||!(age>=0&&age<60))return false;
-        const auto* bytes=static_cast<const unsigned char*>(data);
+    template<class Read,class=decltype(std::declval<Read&>()(0u,1u,static_cast<RainVertex*>(nullptr)))>
+    bool capture(Read read,unsigned count,double now,float age){
+        if(!count||count>MaxRainParticles||!(age>=0&&age<60))return false;
         RainVertex tri[3];
-        std::memcpy(tri,bytes,sizeof tri);
-        if(!rainTriangle(tri))return false;
+        if(!read(0u,3u,tri)||!rainTriangle(tri))return false;
         expire(now);
         const double epoch=now-age/RainClockRate;
         for(auto& p:packets)if(p.count==count&&!std::memcmp(&p.first,tri,sizeof p.first)){
@@ -48,16 +50,23 @@ public:
             return true;
         }
         if(stored+count>4*MaxRainParticles||packets.size()>=64)return false;
+        std::vector<RainVertex> vertices(3*std::size_t(count));
+        if(!read(0u,3*count,vertices.data()))return false;
         Packet packet{tri[0],count,epoch,{}};
         packet.drops.reserve(count);
         for(unsigned i=0;i<count;++i){
-            std::memcpy(tri,bytes+i*sizeof tri,sizeof tri);
-            if(!rainTriangle(tri))return false;
-            packet.drops.push_back(tri[0]);
+            if(!rainTriangle(&vertices[3*std::size_t(i)]))return false;
+            packet.drops.push_back(vertices[3*std::size_t(i)]);
         }
         std::sort(packet.drops.begin(),packet.drops.end(),[](auto& a,auto& b){return a.start<b.start;});
         packets.push_back(std::move(packet));stored+=count;
         return true;
+    }
+    bool capture(const void* data,unsigned count,double now,float age){
+        return data&&capture([data](unsigned first,unsigned n,RainVertex* out){
+            std::memcpy(out,static_cast<const unsigned char*>(data)+first*sizeof *out,n*sizeof *out);
+            return true;
+        },count,now,age);
     }
     void sample(double now,const float* eye,std::vector<WaterSplash>& out){
         expire(now);out.clear();

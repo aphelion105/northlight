@@ -10,6 +10,7 @@
 #include "tideglass_smoothed_water_frag.h"
 #include "tideglass_wakes.inl"
 #include "tideglass_ripples.inl"
+#include "tideglass_sky.inl"
 
 void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkViewport& viewport,unsigned w,unsigned h){
     const auto& p=state.projection;
@@ -81,8 +82,16 @@ TideglassWeatheredWater tideglassWeatheredWater(const nlvk::FrameState& state,co
     return {TideglassUnderwater::weathered(ConfigFile::WaterStyle(config),fogColor,overcast),overcast};
 }
 
+// The sun or moon where it stands in the sky. The game's own light keeps a fixed slant, which misplaces the glitter.
+WaterEnvironmentLight tideglassSkyLight(const nlvk::FrameState& state,const nlvk::SkyFrame& sky){
+    const unsigned body=sky.valid&&sky.sourceWeights[1]>sky.sourceWeights[0]?1:0;
+    auto light=water::NativeWaterLight(sky.valid?sky.rawSourceDirections[body]:state.lightDirection,0,body==1,1.f);
+    if(!light.moon)std::copy_n(state.direct,3,light.colour);
+    return light;
+}
+
 // The rows every surface shader reads, for one liquid's style. knownHeight: flatten the surface to the mapped liquid height.
-void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const Config& config,const LiquidStyle& style,
+void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const nlvk::SkyFrame& sky,const Config& config,const LiquidStyle& style,
                           const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,float storm,const TideglassGroundMap& ground,bool knownHeight){
     const auto& p=state.projection;
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
@@ -91,7 +100,8 @@ void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const 
     const float time=nlvk::liquidSeconds(config.testSeconds,GetTickCount64());
     set(9,time,style.waveStrength,style.foamStrength,style.clarity);
     set(10,style.reflection,config.specular,style.stockTint,0);
-    color(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));
+    const auto light=tideglassSkyLight(state,sky);
+    color(11,light.direction,light.visibility);
     color(12,state.direct,1);color(13,state.ambient,1);set(14,state.fog.r,state.fog.g,state.fog.b,1);
     const auto [fogStart,fogEnd]=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,p.farZ);
     set(15,fogStart,fogEnd,1-storm,style.waveSpeed);
@@ -101,16 +111,16 @@ void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const 
         c[19][j]-=state.position[i]*c[16+i][j];
     }
     c[19][3]=1;
-    color(20,state.direct,1);color(21,style.shallowColor,p.farZ);color(22,style.deepColor,style.gradientDepth);
+    color(20,light.colour,1);color(21,style.shallowColor,p.farZ);color(22,style.deepColor,style.gradientDepth);
     set(23,config.underwaterVisibility,style.foamDepth,style.stockRelief,1.f-NorthlightRegionalFog::nightFactor(state.dayFraction));
     color(24,style.foamColor,style.foamGlow);
     set(25,style.surfaceTransmission,style.insideBrightness,style.nearReflection,config.reflectionRamp);
     set(27,1,1,config.scatter*style.rippleResponse,style.waveCrestShape);
     if(ground.bed.view)NorthlightTideglass::groundFieldRows(c,ground.origin,knownHeight&&ground.liquid);
     color(28,style.abyssColor,style.abyssDepth);
-    set(32,style.surfaceDeepness,0,rain,config.rainRingStrength);
+    set(32,style.surfaceDeepness,float(light.moon),rain,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
-    c[45][3]=-1;set(47,float(config.refractionDebug),1,0,1+config.openWaterCrestFoam);
+    c[45][3]=-1;set(47,float(config.refractionDebug),config.waterSceneExposure,0,1+config.openWaterCrestFoam);
     set(89,config.waterWaveMomentSamples*.5f,config.waveCrestShape,0,0);
 }
 
@@ -146,7 +156,7 @@ bool clearTideglassNeutral(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain,float storm,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
+                         const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
@@ -190,7 +200,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,storm,ground,true);
+    tideglassSurfaceRows(c,state,sky,config,style,liquidViewport,w,h,rain,storm,ground,true);
     c[31][3]=overcast;
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
@@ -201,11 +211,13 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES"))c[89][1]=0;
 #endif
 
+    const auto* remembered=rememberTideglassSky(dev,cb,frame,state,c,*surface,*prefixDepth,*after,*neutral);
     HostPass pass;
     pass.rows=c;pass.rowCount=std::size(c);
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
     pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
     pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
+    if(remembered){pass.textures[5]={remembered->view};c[45][3]=0;}
     if(ground.rings.view){pass.textures[9]=ground.rings;std::copy_n(ground.ringArea,4,c[44]);}
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
     const bool shore=ground.bed.view&&ground.liquid;

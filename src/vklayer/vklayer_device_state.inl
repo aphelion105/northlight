@@ -444,6 +444,13 @@ struct HostState {
         bool contactsSampled=false,unavailableLogged=false;
         const char* unavailable="no filtered 32-bit float targets";   // null when the device can run the grids
     } tideglassRipples;
+    struct TideglassSky {   // under hostLock
+        struct Recording {VkCommandBuffer cb=VK_NULL_HANDLE;unsigned long long frame=0;char map[64]={};};
+        HostTarget sky,update;      // the colours kept from frame to frame, and one frame's step
+        Recording recording;        // not submitted yet
+        char map[64]={};            // where the kept colours were seen, empty until a submitted recording filled them
+        bool logged=false;
+    } tideglassSky;
     bool splashFormat=false;
     struct RainImpacts {
         std::mutex lock;

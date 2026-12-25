@@ -858,6 +858,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
+    // The client records its lists against one variant of the world pass and runs them in another compatible one.
+    if(std::getenv("NORTHLIGHT_TEST_INHERIT_LOAD_PASS")){
+        if(!resumedPass)FAIL("NORTHLIGHT_TEST_INHERIT_LOAD_PASS needs a scene with a LOAD pass");
+        inherit.renderPass=resumedPass;
+    }
     if(dynamicDepth&&effectPipe&&std::getenv("NORTHLIGHT_TEST_DYNAMIC_DEPTH_CONCURRENT")){
         VkCommandPool workerPools[2]{};
         VkCommandBuffer workerBuffers[2]{};
@@ -947,6 +952,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 clears[0].clearValue.depthStencil={groundDepth(y,0),0};
                 vkCmdClearAttachments(secondaries[i],2,clears,1,&row);
             }
+        }
+        // NORTHLIGHT_TEST_SKY_COLOR=<r>,<g>,<b> paints the upper half, which is sky in the reflection scenes.
+        if(const char* skyColor=reflectionScene&&i==0?std::getenv("NORTHLIGHT_TEST_SKY_COLOR"):nullptr){
+            VkClearAttachment paint{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};
+            paint.clearValue.color={{1.f,1.f,1.f,.375f}};
+            std::sscanf(skyColor,"%f,%f,%f",paint.clearValue.color.float32,paint.clearValue.color.float32+1,paint.clearValue.color.float32+2);
+            const VkClearRect upper{{{0,0},{W,H/2}},0,1};
+            vkCmdClearAttachments(secondaries[i],1,&paint,1,&upper);
         }
         if(!colorOnly&&i==0&&!reflectionScene&&!groundPlane){
             VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}};

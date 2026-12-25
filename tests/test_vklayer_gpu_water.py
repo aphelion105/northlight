@@ -12,7 +12,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
 from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_ground, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
-                                    check_tideglass_immersion, check_tideglass_puddles, check_tideglass_surface_controls, check_tideglass_underwater, check_tideglass_wetness, write_liquids)  # noqa: E402
+                                    check_tideglass_immersion, check_tideglass_puddles, check_tideglass_surface_controls, check_tideglass_surface_light, check_tideglass_underwater, check_tideglass_wetness, write_liquids)  # noqa: E402
 
 def water_snapshot_frame(scene, enabled, view=None):
     return run(3, directory=fixture_dir, water_scene=scene, water_view=view,
@@ -253,10 +253,10 @@ for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
 def water_rings_frame(pose, test_rain):
     (rain_layer.parent / 'water.ini').write_text(
         '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nWaveStrength = .35\n'
-        # The storm must not dull the water here, so that only the rings can change it.
-        f'RainRingStrength = 10\nOvercastWater = 0\nTestRain = {test_rain}\n', encoding='ascii')
+        # The storm must not dull the water or hide the sun's light on it here, so that only the rings can change it.
+        f'RainRingStrength = 10\nOvercastWater = 0\nSpecular = 0\nScatter = 0\nTestRain = {test_rain}\n', encoding='ascii')
     return run(3, directory=rain_layer, water_scene='reflection', haze_scene=pose, tideglass_surface=1,
-               ao_strength=0, haze=0, rainfog=0, rain_lens=0, depth_max=1)
+               ao_strength=0, haze=0, rainfog=0, rain_lens=0, depth_max=1, day_fraction=.5)
 
 
 dry_water, dry_log = water_rings_frame('tideglass-surface', -1)
@@ -314,7 +314,8 @@ def receiver_archive(height, root=plane_layer.parent):
 
 plane_options = dict(directory=plane_layer, water_scene='reflection-pools', haze_scene='tideglass-surface',
                      tideglass_surface=1, tideglass_reflections=1, ao_strength=0, haze=0, depth_max=1)
-unchanged_pools, _ = run(3, **plane_options)
+# As many frames as the views below, so both have the same remembered sky.
+unchanged_pools, _ = run(3, actor_occlusion=False, **plane_options)
 coverage = []
 for height in (-1, -3, -2):
     receiver_archive(height)
@@ -334,6 +335,7 @@ print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; 
 check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
 check_tideglass_magma(run_parallel, fixture_dir, out / 'tideglass-magma-controls')
 check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
+check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-surface-light')
 check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples')
 check_tideglass_ground(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-ground')
 check_tideglass_wetness(run_parallel, fixture_dir, out / 'tideglass-wetness')

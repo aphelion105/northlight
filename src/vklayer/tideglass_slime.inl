@@ -48,7 +48,7 @@ nlvk::RegionalSlime tideglassRegionalSlime(Device* dev,const nlvk::FrameState& s
 // Paints the slime over its stock pixels. Until the last pass draws, the frame keeps its stock slime.
 bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,
-                        const VkViewport& liquidViewport,float trackedRain,float storm,const TideglassGroundMap& ground){
+                        const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground){
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
     const unsigned w=frame.world.key.w,h=frame.world.key.h;
@@ -77,7 +77,7 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
 
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,region.style,liquidViewport,w,h,rain,storm,ground,false);
+    tideglassSurfaceRows(c,state,sky,config,region.style,liquidViewport,w,h,rain,storm,ground,false);
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
         ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,true,region.strength,ground,prefixDepth,c);
@@ -94,6 +94,9 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
     pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
     pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
+    if(const auto* remembered=rememberTideglassSky(dev,cb,frame,state,c,*surface,*prefixDepth,*after,*neutral)){
+        pass.textures[5]={remembered->view};c[45][3]=0;
+    }
     if(ripple.state)pass.textures[6]={ripple.state->view,true};
     if(shore){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
     const auto reflection=water::SelectReflection(config);

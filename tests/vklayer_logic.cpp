@@ -142,6 +142,11 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActorMaskView);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Magma);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Unknown);
+    // vsLiquidWater:0 to :3, the client picks one by its shadow quality
+    for(const uint64_t vertex:{UINT64_C(0x23f463580601f21d),UINT64_C(0xc84b081848c50865),UINT64_C(0x0ea51784c6d86f73),UINT64_C(0x63bd9980ce641197)}){
+        CHECK(nlvk::stockLiquidSurface(vertex,UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Water);
+        CHECK(nlvk::stockLiquidSurface(vertex,UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Unknown);
+    }
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     CHECK(nlvk::applyAoLine(s,"equipmentfogtrace=1")&&s.equipmentFogTrace);
     CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&!s.wantsLiquidSurface());
