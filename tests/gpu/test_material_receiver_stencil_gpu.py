@@ -1,5 +1,6 @@
 # northlight-test: requires=windows-gpu,zig,client,stormlib
 """Real WMO POM/displacement with the receiver stencil tags used in captures."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -51,7 +52,7 @@ for level in range(10):
         break
 Compiler(allow_compatible_binary=True).compile(fp.SHADERS / 'auto_normal_preview.hlsl', 'PreviewBase', 'ps_3_0', source / 'PreviewBase.bin')
 exe = out / 'receiver.exe'
-fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O0', '-UNDEBUG',
                 '-Wno-microsoft-exception-spec', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200',
                 *fp.test_include_flags(), str(fp.TESTS / 'auto_normal_oblique_gpu.cpp'), '-luser32', '-o', str(exe)])
 backend = Path(os.environ.get('NORTHLIGHT_TEST_D3D9', fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'))
@@ -63,41 +64,46 @@ def image(p):
     magic, w, h, fmt, stride = struct.unpack_from('<5I', b)
     assert magic == 0x31524746 and stride in (8, 16)
     return np.frombuffer(b, dtype='<f2' if stride == 8 else '<f4', offset=20).astype(np.float32).reshape(h, w, 4)
-for family, index, vertex in programs:
-    for samples in (0, 8):
-        reference = None
-        for marked in (False, True):
-            folder = out / f'{family}-{index}-{samples}-{int(marked)}'
-            folder.mkdir(exist_ok=True)
-            for file in source.iterdir():
-                (folder / file.name).write_bytes(file.read_bytes())
-            (folder / 'terrain-vs.bin').write_bytes(vertex)
-            (folder / 'terrain-ps.bin').write_bytes(pixel)
-            env = fp.zig_env()
-            env.update(NORTHLIGHT_TEST_MSAA=str(samples), NORTHLIGHT_TEST_WMO_DECLARATION="1", DXVK_LOG_PATH=str(folder),
-                       DXVK_CONFIG="d3d9.customVendorId = 1002; d3d9.cachedDynamicBuffers = True; d3d9.cachedWriteOnlyBuffers = True")
-            if marked:
-                env['NORTHLIGHT_TEST_RECEIVER_STENCIL'] = '1'
-            processes()
-            run = subprocess.run([str(exe), str(backend), str(folder) + '/', '12', '.7', 'wall'], env=env, cwd=folder, capture_output=True, text=True, timeout=90)
-            (folder / 'gpu.log').write_text(run.stdout + run.stderr)
-            assert run.returncode == 0, run.stdout[-3000:] + run.stderr
-            assert 'MATERIAL_MSAA_PASS' in run.stdout and 'DISPLACEMENT_PREPARED' in run.stdout
-            images = {n: image(folder / (n + '.fgr')) for n in products}
-            assert all(np.isfinite(v).all() for v in images.values())
-            delta = lambda a, b: float(np.max(np.abs(images[a] - images[b])))
-            assert delta('normal-on', 'pom-on') > .001, 'POM must change actual pixels'
-            assert delta('geometry-off-depth', 'geometry-on-depth') > .001, 'Displacement must change actual depth'
-            assert delta('displacement-on', 'displacement-indexed') < .0002
-            # Mode 3 retains its POM fallback when geometric strength is zero.
-            assert delta('pom-on', 'displacement-zero') < .0002
-            if reference is not None:
-                assert all(np.array_equal(v, reference[n]) for n, v in images.items()), 'Receiver marking changed relief'
-            else:
-                reference = images
-            records.append(dict(program=family, variant=index, msaa=samples, stencil=marked,
-                                pom_delta=delta('normal-on', 'pom-on'), depth_delta=delta('geometry-off-depth', 'geometry-on-depth')))
-            print('RECEIVER_RELIEF_PASS', records[-1], flush=True)
+def run_case(item):
+    family, index, vertex, samples, marked = item
+    folder = out / f'{family}-{index}-{samples}-{int(marked)}'
+    folder.mkdir(exist_ok=True)
+    for file in source.iterdir():
+        (folder / file.name).write_bytes(file.read_bytes())
+    (folder / 'terrain-vs.bin').write_bytes(vertex)
+    (folder / 'terrain-ps.bin').write_bytes(pixel)
+    env = fp.zig_env()
+    env.update(NORTHLIGHT_TEST_MSAA=str(samples), NORTHLIGHT_TEST_WMO_DECLARATION="1", DXVK_LOG_PATH=str(folder),
+               DXVK_CONFIG="d3d9.customVendorId = 1002; d3d9.cachedDynamicBuffers = True; d3d9.cachedWriteOnlyBuffers = True")
+    if marked:
+        env['NORTHLIGHT_TEST_RECEIVER_STENCIL'] = '1'
+    processes()
+    run = subprocess.run([str(exe), str(backend), str(folder) + '/', '12', '.7', 'wall'], env=env, cwd=folder, capture_output=True, text=True, timeout=90)
+    (folder / 'gpu.log').write_text(run.stdout + run.stderr)
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr
+    assert 'MATERIAL_MSAA_PASS' in run.stdout and 'DISPLACEMENT_PREPARED' in run.stdout
+    images = {n: image(folder / (n + '.fgr')) for n in products}
+    assert all(np.isfinite(v).all() for v in images.values())
+    delta = lambda a, b: float(np.max(np.abs(images[a] - images[b])))
+    assert delta('normal-on', 'pom-on') > .001, 'POM must change actual pixels'
+    assert delta('geometry-off-depth', 'geometry-on-depth') > .001, 'Displacement must change actual depth'
+    assert delta('displacement-on', 'displacement-indexed') < .0002
+    # Mode 3 retains its POM fallback when geometric strength is zero.
+    assert delta('pom-on', 'displacement-zero') < .0002
+    record = dict(program=family, variant=index, msaa=samples, stencil=marked,
+                  pom_delta=delta('normal-on', 'pom-on'), depth_delta=delta('geometry-off-depth', 'geometry-on-depth'))
+    return (family, index, samples), marked, images, record
+work = [(family, index, vertex, samples, marked) for family, index, vertex in programs for samples in (0, 8) for marked in (False, True)]
+with ThreadPoolExecutor(max_workers=4) as pool:
+    results = list(pool.map(run_case, work))
+references = {}
+for key, marked, images, record in results:
+    if not marked:
+        references[key] = images
+    else:
+        assert all(np.array_equal(v, references[key][n]) for n, v in images.items()), 'Receiver marking changed relief'
+    records.append(record)
+    print('RECEIVER_RELIEF_PASS', record, flush=True)
 assert all(sha(Path(p)) == digest for p, digest in inputs.items()) and sha(backend) == backend_hash
 (out / 'validation.json').write_text(json.dumps(dict(passed=True, inputs=inputs, material=material,
     material_sha256=hashlib.sha256(data).hexdigest(), backend=str(backend), backend_sha256=backend_hash,

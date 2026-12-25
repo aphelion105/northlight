@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing prebuild
+# northlight-test: requires=windows-gpu,zig,client timing prebuild shared-build=d3d9_gpu_common_build.py
 """Production point-cube palette instancing against individual shader replay."""
 import argparse
 import hashlib
@@ -10,6 +10,7 @@ import subprocess
 import sys
 ROOT=Path(__file__).resolve().parents[2];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 import client_fixtures
 from windows_gpu_guard import processes
 p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--timing',action='store_true');a=p.parse_args()
@@ -18,7 +19,7 @@ sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
 inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.cpp'),*fp.SRC.rglob('*.inl'),ROOT/'tests/point_palette_gpu.cpp',Path(__file__),out/'actor_client_programs.h',*a.backend]}
 env={**fp.zig_env(),'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1','NORTHLIGHT_POINT_MIXED_REUSE':'1','NORTHLIGHT_FRAME_PARITY_CLOCK':'60','NORTHLIGHT_FRAME_PARITY_SHADOW_BOUNDS':'1'}
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp'];exe=out/'palette.exe'
-command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-I'+str(out),*fp.test_include_flags(),ROOT/'tests/point_palette_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
+command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-I'+str(out),*fp.test_include_flags(),ROOT/'tests/point_palette_gpu.cpp',*common_inputs(),'-luser32','-luuid','-o',exe]
 fp.build_fixture(command,env=env,log=out/'compile.log',timeout=300)
 fp.build_only_done()
 results=[]

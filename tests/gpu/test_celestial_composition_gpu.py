@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-gpu,zig,client
 """Replay production celestial shaders against archived project bytecode; no game data."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import math,os,struct,subprocess,sys
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
@@ -22,10 +23,16 @@ cases=[('sky_layer_capture_gpu.cpp',[]),
        ('celestial_sky_restore_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
        ('celestial_diffuse_bloom_gpu.cpp',['sky-opaque-CelestialVeilPS.bin','sky-hot-CelestialVeilPS.bin']),
        ('celestial_fog_occlusion_gpu.cpp',['sky-before-WorldFog.bin'])]
-for source,arguments in cases:
+def run_case(item):
+    source,arguments=item
     exe=out/(Path(source).stem+'.exe')
-    fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
+    fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O1','-UNDEBUG',
                     '-Wno-return-type',*fp.include_flags(),str(fp.TESTS/source),'-luser32','-o',str(exe)])
     args=[str(argument if isinstance(argument,Path) else baseline/argument) for argument in arguments]
-    subprocess.run([str(exe),backend,*args],cwd=out,check=True,timeout=90)
+    run_dir=out/Path(source).stem
+    run_dir.mkdir(exist_ok=True)
+    env={**os.environ,'DXVK_LOG_PATH':str(run_dir),'DISABLE_VULKAN_OBS_CAPTURE':'1'}
+    subprocess.run([str(exe),backend,*args],cwd=run_dir,env=env,check=True,timeout=90)
+with ThreadPoolExecutor(max_workers=4) as pool:
+    list(pool.map(run_case,cases))
 print('PASS seven celestial production-shader and layer-capture replay families')

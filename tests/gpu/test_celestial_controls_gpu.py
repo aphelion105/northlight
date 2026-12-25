@@ -1,5 +1,6 @@
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
 """Actual pass selection, AO image parity and godray/medium separation; no game FPS claim."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import subprocess
 import sys
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 from windows_gpu_guard import processes
 
 out = fp.output_dir() / 'celestial-controls'
@@ -33,15 +35,17 @@ def run(label, command, cwd=out, extra=None):
 
 try:
     exe = out/'celestial-controls.exe'
-    fp.build_fixture([fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
+    fp.build_fixture([fp.zig(), 'c++', '-target', fp.zig_target(), '-O0', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), fp.TESTS/'celestial_controls_gpu.cpp',
-                   *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
-    for msaa in [0, 2]:
+                   *common_inputs(), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
+    def run_msaa(msaa):
         settings = out/f'settings-{msaa}'
         settings.mkdir()
-        text = run(f'gpu-{msaa}', [exe, backend, settings], settings, {'NORTHLIGHT_TEST_MSAA': str(msaa)})
+        text = run(f'gpu-{msaa}', [exe, backend, settings], settings, {'NORTHLIGHT_TEST_MSAA': str(msaa), 'DXVK_LOG_PATH': str(settings)})
         assert 'AO_BASE_PARITY_PASS' in text and 'GODRAYS_PASS' in text
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(run_msaa, [0, 2]))
     report['pass'] = True
 finally:
     report['inputs_unchanged'] = all(sha(Path(p)) == value for p, value in inputs.items())

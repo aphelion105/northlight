@@ -25,9 +25,13 @@ def inputs():
         paths += [a.baseline / (name + '.bin') for name in ('ForeverFogActor', 'ForeverFogActorNoNoise')]
     return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
-initial_inputs = inputs()
 out = fp.output_dir() / 'imported-fog-sparse' 
 out.mkdir(parents=True, exist_ok=True)
+exe = out / 'imported-fog-sparse.exe'
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
+                *fp.test_include_flags(), str(fp.TESTS / 'imported_fog_sparse_gpu.cpp'), '-luser32', '-o', str(exe)])
+fp.build_only_done()
+initial_inputs = inputs()
 processes(allow_game=False)
 prefix = out / 'probe-'
 c = [[0.] * 4 for _ in range(79)]
@@ -36,10 +40,6 @@ Path(str(prefix) + 'constants.f32').write_bytes(struct.pack('<316f', *(v for row
 for name, fmt, stride, values in [('scene', 116, 16, [.5, .5, .5, 1]), ('depth', 114, 4, [.99])]:
     Path(str(prefix) + name + '.fgr').write_bytes(struct.pack('<5I', 0x31524746, 16, 16, fmt, stride) + struct.pack('<%df' % len(values), *values) * 256)
 subprocess.run([sys.executable, str(fp.TESTS / 'validate_fog_actor_interval_gpu.py'), '--prefix', str(prefix), '--output', str(out / 'interval'), '--sparse'], check=True)
-exe = out / 'imported-fog-sparse.exe'
-fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
-                *fp.test_include_flags(), str(fp.TESTS / 'imported_fog_sparse_gpu.cpp'), '-luser32', '-o', str(exe)])
-fp.build_only_done()
 report = {'pass': False, 'game_launched': False, 'synthetic_medium_and_casters': True, 'game_fps_claim': False, 'cases': []}
 for backend in a.backend or (fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'):
     processes(allow_game=False)

@@ -1,4 +1,5 @@
 """Offscreen Vulkan GPU checks for the Sky, haze, celestial and colour parity slice."""
+from concurrent.futures import ThreadPoolExecutor
 from shutil import copy2
 import struct
 
@@ -60,59 +61,71 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert red_lift[sample_y][sunward_x][2] > green_lift[sample_y][sunward_x][2], (
         green_lift[sample_y][sunward_x], red_lift[sample_y][sunward_x])
 
-    # Step 3c: NightBrightness uses the Forever schedule while keeping water and transparent effects masked.
-    # At day_fraction=0.835, native sun is above +4 deg (NightBrightness off) while Forever sun is below 0 deg (on).
-    # CelestialStyle=Forever requires CelestialEffects=1 (NorthlightQuality::foreverCelestial).
+    def run_batch(jobs):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return list(pool.map(lambda kw: run(3, _isolated=True, **kw), jobs))
+
+    # Step 3c + 3d + 4 + 5a + 5c: all read-only against [default] profiles_ini and fixture_dir.
     profiles_ini.write_text('[default]\n', encoding='ascii')
-    night_base, _ = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
-                        worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=1)
-    night_native_base, _ = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
-                               worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=0)
-    night_native, native_log = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
-                                   worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=0)
-    night_forever, forever_log = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
-                                     worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=1)
+    lighting_opts = dict(directory=fixture_dir, haze_scene='local-probe-gi', ao_strength=0, haze=0, worldfog=0,
+                         static_shadows=0, catalogue_lamps=0, probe_gi=1,
+                         celestialeffects=0, celestialstyle=0, rainfog=2)
+    cloud_light_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
+                            static_shadows=0, catalogue_lamps=1, probe_gi=0,
+                            celestialeffects=0, celestialstyle=0, rainfog=0)
+    moon_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
+                     catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0, day_fraction='0.05')
+    twilight_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
+                         catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0,
+                         day_fraction='0.5', static_shadows=125)
+    ((night_base, _), (night_native_base, _), (night_native, native_log), (night_forever, forever_log),
+     (masked_off, _), (masked_on, masked_log),
+     (noon_dry, _), (twilight_dry, _), (noon_rain, _),
+     (unclouded, _), (zero_cov, _), (clouded, _), (_, default_vol_log),
+     (moon_unshadowed, moon_unsh_log), (moon_shadowed, moon_sh_log),
+     (single_day, _), (twilight_dual, twilight_log)) = run_batch([
+        dict(directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+             worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=1),
+        dict(directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+             worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=0),
+        dict(directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+             worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=0),
+        dict(directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', ao_strength=0, haze=0,
+             worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=1),
+        dict(directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', quads=True, ao_strength=0,
+             haze=0, worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=1),
+        dict(directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', quads=True, ao_strength=0,
+             haze=0, worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=1),
+        dict(day_fraction='0.5', **lighting_opts),
+        dict(day_fraction='0.88', **lighting_opts),
+        dict(day_fraction='0.5', rain=1, **lighting_opts),
+        dict(day_fraction='0.5', skyclouds=0, skycloudcoverage=0, **cloud_light_opts),
+        dict(day_fraction='0.5', skyclouds=1, skycloudcoverage=0, **cloud_light_opts),
+        dict(day_fraction='0.5', skyclouds=1, skycloudcoverage=100, **cloud_light_opts),
+        dict(directory=fixture_dir, haze_scene='sky-clouds', ao_strength=0, haze=0, worldfog=0,
+             skyclouds=1, skycloudcoverage=50, skycloudvolume=1),
+        dict(static_shadows=0, **moon_opts),
+        dict(static_shadows=125, **moon_opts),
+        twilight_opts,
+        dict(sky_twilight_overlap=1, **twilight_opts),
+    ])
     assert 'NIGHTBRIGHTNESS active' not in native_log and night_native == night_native_base
     assert 'NIGHTBRIGHTNESS active' in forever_log
     assert night_forever[90][130][2] > night_base[90][130][2]
     assert night_forever[10] == night_base[10], 'Forever NightBrightness changed the sky'
     assert all(a[3] == b[3] == 96 for row, other in zip(night_forever, night_base) for a, b in zip(row, other))
-
-    masked_off, _ = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', quads=True, ao_strength=0,
-                        haze=0, worldfog=0, night_brightness=0, celestialeffects=1, celestialstyle=1)
-    masked_on, masked_log = run(3, directory=sky_layer, haze_scene='night-midnight', day_fraction='0.835', quads=True, ao_strength=0,
-                                haze=0, worldfog=0, night_brightness=100, celestialeffects=1, celestialstyle=1)
     assert 'NIGHTBRIGHTNESS active' in masked_log
     for x in (width // 8, 7 * width // 8):
         assert masked_on[sample_y][x] == masked_off[sample_y][x], f'Forever NightBrightness changed masked pixel at x={x}'
 
-    # Step 3d: WorldLighting/WorldGI c18.w adds twilight fill and rain ambient lift into composited lighting.
-    # Reuse fixture_dir's Kalimdor world-cache with local-probe-gi so probes are resident and faded in;
-    # keep CelestialEffects=0 so probeDirectScale is identical across noon and twilight.
-    lighting_opts = dict(directory=fixture_dir, haze_scene='local-probe-gi', ao_strength=0, haze=0, worldfog=0,
-                         static_shadows=0, catalogue_lamps=0, probe_gi=1,
-                         celestialeffects=0, celestialstyle=0, rainfog=2)
-    noon_dry, _ = run(3, day_fraction='0.5', **lighting_opts)
-    twilight_dry, _ = run(3, day_fraction='0.88', **lighting_opts)
-    noon_rain, _ = run(3, day_fraction='0.5', rain=1, **lighting_opts)
     assert twilight_dry[90][130][1] > noon_dry[90][130][1] + 3, (noon_dry[90][130], twilight_dry[90][130])
     assert noon_rain[90][130][1] > noon_dry[90][130][1] + 10, (noon_dry[90][130], noon_rain[90][130])
     print('Sky parity GPU (Step 3): Horizon Haze profile/lift, Forever NightBrightness masking, and c18.w twilight/rain fill verified')
 
-    # Step 4: 2D cloud shadows in WorldLighting via SurfaceMoonCloudAtlas, bit-identical at coverage=0,
-    # and 3D volumetric clouds kept as default when stock cloud bands are readable.
-    cloud_light_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
-                            static_shadows=0, catalogue_lamps=1, probe_gi=0,
-                            celestialeffects=0, celestialstyle=0, rainfog=0)
-    unclouded, _ = run(3, day_fraction='0.5', skyclouds=0, skycloudcoverage=0, **cloud_light_opts)
-    zero_cov, _ = run(3, day_fraction='0.5', skyclouds=1, skycloudcoverage=0, **cloud_light_opts)
     assert zero_cov == unclouded, 'SkyCloudCoverage=0 changed WorldLighting output'
-    clouded, _ = run(3, day_fraction='0.5', skyclouds=1, skycloudcoverage=100, **cloud_light_opts)
     terrain_unclouded = sum(unclouded[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
     terrain_clouded = sum(clouded[y][x][1] for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
     assert terrain_clouded < terrain_unclouded - 500, (terrain_unclouded, terrain_clouded)
-    _, default_vol_log = run(3, directory=fixture_dir, haze_scene='sky-clouds', ao_strength=0, haze=0, worldfog=0,
-                             skyclouds=1, skycloudcoverage=50, skycloudvolume=1)
     assert 'SKYCLOUDS volumetric active' in default_vol_log
     print('Sky parity GPU (Step 4): WorldLighting 2D cloud shadows and 3D volumetric sky clouds verified')
 
@@ -121,11 +134,6 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
         return sum(img[y][x][0] + img[y][x][1] + img[y][x][2]
                    for y in range(sky_rows + 8, height - 4) for x in range(8, width - 8))
 
-    # 5a: Nighttime moon shadows (day_fraction=0.05 -> moon active, sun inactive) darken occluded terrain.
-    moon_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
-                     catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0, day_fraction='0.05')
-    moon_unshadowed, moon_unsh_log = run(3, static_shadows=0, **moon_opts)
-    moon_shadowed, moon_sh_log = run(3, static_shadows=125, **moon_opts)
     assert 'WORLDLIGHTING entry=WorldLightingSoft sun=0 moon=1 sources=1' in moon_sh_log, moon_sh_log[-1200:]
     assert terrain_luma(moon_shadowed) < terrain_luma(moon_unshadowed) - 1000, (
         terrain_luma(moon_unshadowed), terrain_luma(moon_shadowed))
@@ -151,12 +159,6 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert terrain_luma(rain_softened) > terrain_luma(rain_normal) + 500, (
         terrain_luma(rain_normal), terrain_luma(rain_softened))
 
-    # 5c: Twilight overlap runs 2 sources (sun + moon) using VK_ATTACHMENT_UNUSED on baseline so baseline is never doubled.
-    twilight_opts = dict(directory=fixture_dir, haze_scene='static-sun', ao_strength=0, haze=0, worldfog=0,
-                         catalogue_lamps=1, probe_gi=0, celestialeffects=1, celestialstyle=0,
-                         day_fraction='0.5', static_shadows=125)
-    single_day, _ = run(3, **twilight_opts)
-    twilight_dual, twilight_log = run(3, sky_twilight_overlap=1, **twilight_opts)
     assert 'WORLDLIGHTING entry=WorldLightingSoft sun=1 moon=1 sources=2' in twilight_log, twilight_log[-1200:]
     # Composited terrain brightness stays within reasonable bounds (not blown out by a doubled baseline).
     assert abs(terrain_luma(twilight_dual) - terrain_luma(single_day)) < terrain_luma(single_day) * 0.5, (
@@ -168,49 +170,39 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     profiles_ini.write_text('[default]\n', encoding='ascii')
     _write_forever_atmosphere(forever_bin, sun_rgb=(1.0, 0.9, 0.7), sky_rgb=(0.10, 0.80, 0.20))
 
-    # 6a: Forever sky dome replacement & skyLayers cloud transmission attenuation.
-    # Left sky (x=40, y=16) has clear background (transmission=1.0 -> replaced by green Forever sky);
-    # Right sky (x=width-40, y=16) has alpha=0.5 foreground cloud (transmission=0.5 -> blended with cloud).
+    import re
     dome_opts = dict(directory=sky_layer, haze_scene='level', day_fraction='0.5', ao_strength=0, haze=0,
                      worldfog=0, celestialeffects=1, sky_band='dome,cloud', extra_frames=1)
-    default_sky, default_log = run(3, celestialstyle=0, **dome_opts)
-    forever_sky, forever_log = run(3, celestialstyle=1, **dome_opts)
+    sun_hash = f'{_fnv1a64(bytes((k * 13 + 7) & 0xFF for k in range(64))):x}'
+    bill_x, bill_y = int(width * 0.30), int(height * 0.12)
+    bill_opts = dict(directory=sky_layer, haze_scene='level', day_fraction='0.5', ao_strength=0, haze=0,
+                     worldfog=0, celestialeffects=1, celestialstyle=0, sun_hash=sun_hash)
+    vis_opts = dict(directory=sky_layer, haze_scene='solar-clear', day_fraction='0.5', ao_strength=0, haze=0,
+                    worldfog=0, celestialeffects=1, celestialstyle=0, extra_frames=1)
+    ((default_sky, default_log), (forever_sky, forever_log),
+     (frame1_bill, frame1_log), (frame2_bill, frame2_log), (frame2_query, query_log),
+     (_, clear_vis_log), (_, cloud_vis_log)) = run_batch([
+        dict(celestialstyle=0, **dome_opts),
+        dict(celestialstyle=1, **dome_opts),
+        dict(sky_band='billboard', **bill_opts),
+        dict(sky_band='billboard', extra_frames=1, **bill_opts),
+        dict(sky_band='query', extra_frames=1, **bill_opts),
+        dict(sky_band='dome', **vis_opts),
+        dict(sky_band='dome,cloud', **vis_opts),
+    ])
     assert 'SKYDOME forever active' not in default_log
     assert 'SKYDOME forever active' in forever_log, forever_log[-1200:]
-    # BGRA: green channel is index 1, blue is index 0, red is index 2.
     left_default = default_sky[16][40]
     left_forever = forever_sky[16][40]
     right_forever = forever_sky[16][width - 40]
     assert left_forever[1] > left_default[1] + 80, (left_default, left_forever)
-    # Cloud-covered right half has lower pure-Forever green dominance and higher red/blue cloud contribution than clear left half.
     assert right_forever[2] > left_forever[2] + 40, (left_forever, right_forever)
-
-    # 6b: 1-frame warm-up stock billboard suppression vs occlusion-query preservation.
-    # The fixture uploads a 4x4 BGRA texture with bytes (k*13+7)&0xff; tag it as a sun billboard via NORTHLIGHT_TEST_SUN_HASH.
-    sun_hash = f'{_fnv1a64(bytes((k * 13 + 7) & 0xFF for k in range(64))):x}'
-    # Billboard quad sits at x in [-0.6, -0.2] -> pixel x ~ 76, y in [-0.95, -0.6] -> pixel y ~ 20 (bright yellow: B=0, G=255, R=255).
-    bill_x, bill_y = int(width * 0.30), int(height * 0.12)
-    bill_opts = dict(directory=sky_layer, haze_scene='level', day_fraction='0.5', ao_strength=0, haze=0,
-                     worldfog=0, celestialeffects=1, celestialstyle=0, sun_hash=sun_hash)
-    frame1_bill, frame1_log = run(3, sky_band='billboard', **bill_opts)
-    frame2_bill, frame2_log = run(3, sky_band='billboard', extra_frames=1, **bill_opts)
-    frame2_query, query_log = run(3, sky_band='query', extra_frames=1, **bill_opts)
-    # Frame 1 warm-up: billboard is NOT suppressed (bright yellow pixel: high R and G, low B).
     assert 'SKYLAYERS clock artwork replaced index=0' not in frame1_log
     assert frame1_bill[bill_y][bill_x][2] > 200 and frame1_bill[bill_y][bill_x][1] > 200, frame1_bill[bill_y][bill_x]
-    # Frame 2 after warm-up: billboard IS suppressed (falls back to blue sky background).
     assert 'SKYLAYERS clock artwork replaced index=0' in frame2_log, frame2_log[-1200:]
     assert frame2_bill[bill_y][bill_x][2] < 100, frame2_bill[bill_y][bill_x]
-    # Occlusion-query bracketed draw: NEVER suppressed even on Frame 2!
     assert 'SKYLAYERS clock artwork replaced index=0' not in query_log
     assert frame2_query[bill_y][bill_x][2] > 200 and frame2_query[bill_y][bill_x][1] > 200, frame2_query[bill_y][bill_x]
-
-    # 6c: Async nativeSkyVisibility readback (MoonSkyboxTransmissionPS -> staging buffer -> GetEventStatus).
-    import re
-    vis_opts = dict(directory=sky_layer, haze_scene='solar-clear', day_fraction='0.5', ao_strength=0, haze=0,
-                    worldfog=0, celestialeffects=1, celestialstyle=0, extra_frames=1)
-    _, clear_vis_log = run(3, sky_band='dome', **vis_opts)
-    _, cloud_vis_log = run(3, sky_band='dome,cloud', **vis_opts)
     clear_m = re.search(r'SKYLAYERS vis body=0 sample=([0-9.]+)', clear_vis_log)
     cloud_m = re.search(r'SKYLAYERS vis body=0 sample=([0-9.]+)', cloud_vis_log)
     assert clear_m and cloud_m, (clear_vis_log[-800:], cloud_vis_log[-800:])
@@ -266,19 +258,19 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     assert moon_red[moon_y][moon_x][2] > moon_blue[moon_y][moon_x][2] + 15
     assert moon_blue_glow[moon_y][moon_x + 14][0] > moon_blue[moon_y][moon_x + 14][0] + 10
 
-    # The fallback post-haze veil shares the current solar measurement.
+    # The fallback post-haze veil shares the current solar measurement; 7c checks skyLayers cloud transmission.
     profiles_ini.write_text('[default]\n', encoding='ascii')
-    occ_off, _ = run(3, directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=0)
-    occ_on, occ_log = run(3, directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=1)
+    ((occ_off, _), (occ_on, occ_log),
+     (clear_sky_off, _), (cloud_sky_off, _),
+     (clear_sky_disc, clear_disc_log), (cloud_sky_disc, cloud_disc_log)) = run_batch([
+        dict(directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=0),
+        dict(directory=sky_layer, haze_scene='solar-occluded', ao_strength=0, haze=0, worldfog=0, celestialeffects=1),
+        dict(directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=0, sky_band='dome'),
+        dict(directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0, celestialeffects=0, sky_band='dome,cloud'),
+        dict(sky_band='dome', **sun_opts),
+        dict(sky_band='dome,cloud', **sun_opts),
+    ])
     assert 'solar visibility' in occ_log and 'solar veil' in occ_log and occ_on == occ_off
-
-    # 7c: skyLayers cloud transmission attenuates the sun disc/glare behind clouds (x >= width/2) and skips separate veil.
-    clear_sky_off, _ = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0,
-                           celestialeffects=0, sky_band='dome')
-    cloud_sky_off, _ = run(3, directory=sky_layer, haze_scene='solar-clear', ao_strength=0, haze=0, worldfog=0,
-                           celestialeffects=0, sky_band='dome,cloud')
-    clear_sky_disc, clear_disc_log = run(3, sky_band='dome', **sun_opts)
-    cloud_sky_disc, cloud_disc_log = run(3, sky_band='dome,cloud', **sun_opts)
     assert 'solar veil' not in clear_disc_log and 'solar veil' not in cloud_disc_log
     assert cloud_sky_disc[sun_y][sun_x + 1][2] < clear_sky_disc[sun_y][sun_x + 1][2] - 10, (
         clear_sky_disc[sun_y][sun_x + 1], cloud_sky_disc[sun_y][sun_x + 1])
@@ -296,12 +288,13 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     flash_base_opts = dict(directory=sky_layer, haze_scene='lunar-clear', ao_strength=0, haze=0, worldfog=0,
                            celestialeffects=0, catalogue_lamps=1, equipment_lights=1, extra_frames=2,
                            quality={'LocalLights': 1, 'EquipmentLights': 1, 'SkyClouds': 0, 'HorizonHaze': 0, 'NightBrightness': 0})
-    flash_missing_px, flash_missing_log = run(3, sky_band='dome,flash', **flash_base_opts)
+    ((flash_missing_px, flash_missing_log), (flash_on_px, flash_on_log)) = run_batch([
+        dict(sky_band='dome,flash', **flash_base_opts),
+        dict(sky_band='dome,flash', sky_flash_hash=sun_hash, **flash_base_opts),
+    ])
     assert 'SKYFLASH emission catalog missing' in flash_missing_log, flash_missing_log[-1200:]
     assert 'SKYFLASH active' not in flash_missing_log, flash_missing_log[-1200:]
     assert 'flash=1' not in flash_missing_log, flash_missing_log[-1200:]
-
-    flash_on_px, flash_on_log = run(3, sky_band='dome,flash', sky_flash_hash=sun_hash, **flash_base_opts)
     assert 'SKYFLASH active' in flash_on_log, flash_on_log[-1600:]
     assert 'LOCALLIGHTS active' in flash_on_log and 'flash=1' in flash_on_log, flash_on_log[-1600:]
     # World terrain below the sky must brighten when the sky lightning LocalFlash runs.

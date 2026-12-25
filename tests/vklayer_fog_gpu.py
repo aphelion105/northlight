@@ -1,4 +1,5 @@
 """Offscreen Vulkan GPU checks for the Fog and atmosphere slice: spell fog folded into stock translucent shaders."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess
 from pathlib import Path
@@ -95,9 +96,11 @@ def check_spell_fog_rows(fog_frame, width, height):
     """The folded draw is fogged along the ray of its own screen row, not along the camera's centre ray: in a medium that
     thins above the camera, the same quad loses more light low on the screen than high on it."""
     W, H = width, height
-    options = dict(fogterrain=0, fognoise=0)
-    stock, _ = fog_frame('spell-fog-height', spell_fog='consumer-layer', **options)
-    folded, log = fog_frame('spell-fog-height', spell_fog='consumer-layer-reuse', spell_fog_layer=True, **options)
+    options = dict(fogterrain=0, fognoise=0, _isolated=True)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_stock = pool.submit(fog_frame, 'spell-fog-height', spell_fog='consumer-layer', **options)
+        f_folded = pool.submit(fog_frame, 'spell-fog-height', spell_fog='consumer-layer-reuse', spell_fog_layer=True, **options)
+        (stock, _), (folded, log) = f_stock.result(), f_folded.result()
     assert 'SPELLFOG medium published' in log, log[-2400:]
     x, high, low = W // 4, H * 7 // 18, H * 3 // 4
 
@@ -112,13 +115,19 @@ def check_spell_fog_rows(fog_frame, width, height):
 def check_spell_fog_composite(fog_frame, width, height):
     """A flame adds warm light over fog, and the dark web picks up the fog colour."""
     x, y = width // 8, height // 2
-    for pose, enabled, options in (
+    cases = (
         ('level', 1, dict(fogterrain=0, fognoise=0)),
         ('regional-no-profile', 0, dict(regionalfog=1)),
-    ):
-        background, _ = fog_frame(pose, enabled, test_env={'NORTHLIGHT_TEST_FOG_EFFECT': 'background'}, **options)
-        torch, _ = fog_frame(pose, enabled, quads=True, test_env={'NORTHLIGHT_TEST_FOG_EFFECT': 'torch'}, **options)
-        web, _ = fog_frame(pose, enabled, quads=True, test_env={'NORTHLIGHT_TEST_FOG_EFFECT': 'web'}, **options)
+    )
+    jobs = [
+        (pose, enabled, dict(test_env={'NORTHLIGHT_TEST_FOG_EFFECT': mode}, **({'quads': True} if mode != 'background' else {}), _isolated=True, **options))
+        for pose, enabled, options in cases
+        for mode in ('background', 'torch', 'web')
+    ]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda j: fog_frame(j[0], j[1], **j[2]), jobs))
+    for idx, (pose, _, _) in enumerate(cases):
+        (background, _), (torch, _), (web, _) = results[idx * 3:(idx + 1) * 3]
         fog_pixel, torch_pixel, web_pixel = (frame[y][x] for frame in (background, torch, web))
         assert fog_pixel[0] > 8 and torch_pixel[2] > fog_pixel[2] + 8, (pose, fog_pixel, torch_pixel)
         assert torch_pixel[0] >= fog_pixel[0] - 1, ('the torch cut a hole in blue fog', pose, fog_pixel, torch_pixel)
@@ -128,13 +137,14 @@ def check_spell_fog_composite(fog_frame, width, height):
 
 def check_spell_fog_flame(fog_frame, width, height):
     """A bright flame still has a warm core after both per-draw fog and the world fog pass."""
-    options = dict(fogterrain=0, fognoise=0)
+    options = dict(fogterrain=0, fognoise=0, _isolated=True)
     background = dict(NORTHLIGHT_TEST_FOG_EFFECT='background')
     flame = dict(background, NORTHLIGHT_TEST_SPELL_FOG_FLAME='1')
-    stock, _ = fog_frame('level', 0, spell_fog='consumer-layer', test_env=flame, **options)
-    fogged, _ = fog_frame('level', test_env=background, **options)
-    folded, log = fog_frame('level', spell_fog='consumer-layer-reuse', spell_fog_layer=True,
-                            test_env=flame, **options)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_stock = pool.submit(fog_frame, 'level', 0, spell_fog='consumer-layer', test_env=flame, **options)
+        f_fogged = pool.submit(fog_frame, 'level', test_env=background, **options)
+        f_folded = pool.submit(fog_frame, 'level', spell_fog='consumer-layer-reuse', spell_fog_layer=True, test_env=flame, **options)
+        (stock, _), (fogged, _), (folded, log) = f_stock.result(), f_fogged.result(), f_folded.result()
     assert 'SPELLFOG fixture additive lease bound' in log and 'SPELLFOG medium published' in log
     x, y = width // 4, height * 3 // 4
     clear, fog, torch = (frame[y][x] for frame in (stock, fogged, folded))

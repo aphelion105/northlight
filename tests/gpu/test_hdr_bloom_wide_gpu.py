@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-gpu,zig,client
 """Check HDR bloom energy, diagonal edges, fallback and render state on the GPU."""
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
 import json
@@ -25,23 +26,32 @@ assert not fp.is_client(output), 'Use a standalone output directory.'
 output.mkdir(parents=True, exist_ok=True)
 if args.compact_reference:
     shutil.copyfile(args.compact_reference, output/'hdr_frame_reference.h')
-binaries = {}
-for source in ('hdr_bloom_wide_gpu.cpp', 'hdr_wide_toggle_gpu.cpp', 'hdr_frame_gpu.cpp'):
+sources = ('hdr_bloom_wide_gpu.cpp', 'hdr_wide_toggle_gpu.cpp', 'hdr_frame_gpu.cpp')
+def build_one(source):
     binary = output/(Path(source).stem+'.exe')
     flags = ['-DNORTHLIGHT_COMPACT_REFERENCE'] if args.compact_reference and source=='hdr_wide_toggle_gpu.cpp' else []
-    fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', *flags,
+    fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O1', '-UNDEBUG', *flags,
                     '-I'+str(output), *fp.include_flags(), str(fp.TESTS/source), '-luser32', '-o', str(binary)])
-    binaries[source] = binary
+    return source, binary
+with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+    binaries = dict(pool.map(build_one, sources))
 report = {'game_control': False, 'timings_measured': False, 'allow_game_process': args.allow_game_process,
           'source_sha256': hashlib.sha256((fp.SHADERS/'hdr_effects.hlsl').read_bytes()).hexdigest(), 'runs': [], 'compact_reference_sha256': hashlib.sha256(args.compact_reference.read_bytes()).hexdigest() if args.compact_reference else None,
           'header_sha256': hashlib.sha256(fp.src('hdr_frame.h').read_bytes()).hexdigest()}
-for backend, name in [('dxvk', 'dxvk_d3d9.dll'), ('dxvk2', 'dxvk2_d3d9.dll')]:
-    runtime = fp.client_root()/'renderer-backends'/backend/name
-    for source, binary in binaries.items():
-        result = subprocess.run([str(binary), str(runtime)], cwd=output, env=dict(os.environ, DXVK_LOG_PATH=str(output)), capture_output=True, text=True, timeout=120)
-        report['runs'].append({'backend': backend, 'test': source, 'runtime_sha256': hashlib.sha256(runtime.read_bytes()).hexdigest(),
-                               'exe_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
-                               'exit_code': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr})
-        (output/'validation.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
-        print(backend, source, result.stdout.strip(), flush=True)
-        assert result.returncode == 0, result.stderr
+jobs = [(backend, fp.client_root()/'renderer-backends'/backend/name, source, binary)
+        for backend, name in [('dxvk', 'dxvk_d3d9.dll'), ('dxvk2', 'dxvk2_d3d9.dll')]
+        for source, binary in binaries.items()]
+def run_one(job):
+    backend, runtime, source, binary = job
+    run_dir = output/(backend+'-'+Path(source).stem)
+    run_dir.mkdir(exist_ok=True)
+    result = subprocess.run([str(binary), str(runtime)], cwd=run_dir, env=dict(os.environ, DXVK_LOG_PATH=str(run_dir), DISABLE_VULKAN_OBS_CAPTURE='1'), capture_output=True, text=True, timeout=120)
+    print(backend, source, result.stdout.strip(), flush=True)
+    return {'backend': backend, 'test': source, 'runtime_sha256': hashlib.sha256(runtime.read_bytes()).hexdigest(),
+            'exe_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
+            'exit_code': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}
+with ThreadPoolExecutor(max_workers=4) as pool:
+    report['runs'] = list(pool.map(run_one, jobs))
+(output/'validation.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+for entry in report['runs']:
+    assert entry['exit_code'] == 0, entry['stderr']
