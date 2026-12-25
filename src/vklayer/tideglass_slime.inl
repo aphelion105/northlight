@@ -48,7 +48,7 @@ nlvk::RegionalSlime tideglassRegionalSlime(Device* dev,const nlvk::FrameState& s
 // Paints the slime over its stock pixels. Until the last pass draws, the frame keeps its stock slime.
 bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,
-                        const VkViewport& liquidViewport,float trackedRain,const TideglassGroundMap& ground){
+                        const VkViewport& liquidViewport,float trackedRain,float storm,const TideglassGroundMap& ground){
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
     const unsigned w=frame.world.key.w,h=frame.world.key.h;
@@ -77,7 +77,7 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
 
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,region.style,liquidViewport,w,h,rain,ground,false);
+    tideglassSurfaceRows(c,state,config,region.style,liquidViewport,w,h,rain,storm,ground,false);
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
         ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,true,region.strength,ground,prefixDepth,c);

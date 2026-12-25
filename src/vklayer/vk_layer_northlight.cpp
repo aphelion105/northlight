@@ -4164,6 +4164,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
     const auto waterWeather=underwater?underwaterWeather(dev,state,trackedWeather):trackedWeather;
     const float waterRain=waterWeather.kind==NorthlightWeather::Kind::Rain?waterWeather.intensity:0.f;
+    const float storm=NorthlightWeather::stormWeight(waterWeather,true);
     if(s.tideglassWetness&&s.water)updateTideglassWetness(dev,state,s.water->config,waterRain);
     const bool puddles=s.tideglassGround&&s.water&&s.water->config.puddles>0&&outdoorSky&&submerged.depth<=0.f&&tideglassWetness(dev).value()>0;
     float nightAmbient[3]{};
@@ -4272,11 +4273,11 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 else if(magma&&!mixed)rejectSurface(9,"no liquid archive entry separates magma from slime here");
                 if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
                 else if(s.tideglassSurface&&waterDraws&&
-                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,ground,
+                        !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,surfaceViewport,waterRain,storm,ground,
                                               localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.tideglassSlime&&resolved&&media->slime&&
-                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain,ground))
+                   !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,surfaceViewport,waterRain,storm,ground))
                     rejectSurface(12,"slime inputs or render targets unavailable");
                 // The Tideglass surface depth covers water only. Fog also needs the slime, magma and rejected liquids.
                 if(resolved||magma)receivers.surface=nullptr;
@@ -4404,7 +4405,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
     // After the light and shade on the ground, as a puddle mirrors the sky. Before the fog that covers both.
-    if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame);
+    if(puddles)drawTideglassPuddles(dev,cb,*f,state,s,ground,r.broken||r.missing?nullptr:actorMask,*water,*effect,skyFrame,storm);
     shotStage(2);
     const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.lights.limit&&!underwater&&submerged.depth<=0.f;
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;
@@ -4463,8 +4464,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         }
     }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
     shotStage(5);
-    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,ground,
-                                                                     NorthlightWeather::stormWeight(waterWeather,true));
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,pass,state,s,submerged,*effect,surfaceViewport,waterRain,ground,storm);
     if(celestial&&!r.broken&&!r.missing&&drawSolarVeil(dev,cb,*f,celestialRes,skyFrame,*water,*effect,skyLayersRes.layers!=nullptr)){
         record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
     }

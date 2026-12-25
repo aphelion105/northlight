@@ -1177,9 +1177,17 @@ def compile_tideglass(tool, generated):
 [[vk::binding(14, 0)]] sampler2D standaloneLiquidCoverage;
 [[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;
 ''' + data.replace(raw_depth, '''    const float4 covered = float4((pixel + .5) * cTexelGrid.xy, 0, 0);
+    const float4 effect = tex2Dlod(standaloneEffectCoverage, covered);
+    // Rain streaks are in this mask too, so a see-through effect only fades the puddle behind it.
+    const float uncovered = 1 - saturate(max(max(effect.r, effect.g), max(effect.b, effect.a)));
     if (tex2Dlod(standaloneActorCoverage, covered).r < .5 || tex2Dlod(standaloneLiquidCoverage, covered).r > 0 ||
-        any(tex2Dlod(standaloneEffectCoverage, covered) > 0)) discard;
+        uncovered <= 0) discard;
 ''' + raw_depth)
+            for ground in ('color', 'lerp(color, wet, saturate(puddle))'):
+                painted = f'return float4({ground}, 1);'
+                if data.count(painted) != 1:
+                    raise SystemExit('Tideglass: puddle output changed')
+                data = data.replace(painted, f'return float4(lerp(scene, {ground}, uncovered), 1);')
         path.write_text(data, encoding='utf-8')
     for shader in ('underwater', 'underwater_shared', 'underwater_scenery', 'slime_underwater_scenery', 'underwater_foam'):
         compile_tideglass_fragment(tool, generated, water / (shader + '_ps.hlsl'), 'tideglass_' + shader)

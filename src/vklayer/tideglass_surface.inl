@@ -74,7 +74,7 @@ bool smoothTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
 
 // The rows every surface shader reads, for one liquid's style. knownHeight: flatten the surface to the mapped liquid height.
 void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const Config& config,const LiquidStyle& style,
-                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,const TideglassGroundMap& ground,bool knownHeight){
+                          const VkViewport& liquidViewport,unsigned w,unsigned h,float rain,float storm,const TideglassGroundMap& ground,bool knownHeight){
     const auto& p=state.projection;
     auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
     auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
@@ -85,7 +85,7 @@ void tideglassSurfaceRows(float (&c)[96][4],const nlvk::FrameState& state,const 
     color(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));
     color(12,state.direct,1);color(13,state.ambient,1);set(14,state.fog.r,state.fog.g,state.fog.b,1);
     const auto [fogStart,fogEnd]=NorthlightWater::fogRange(state.fog.on?state.fog.x:0.f,state.fog.y,p.farZ);
-    set(15,fogStart,fogEnd,1,style.waveSpeed);
+    set(15,fogStart,fogEnd,1-storm,style.waveSpeed);
     NorthlightWater::surfaceFog(state.fog.on?state.fog.x:0.f,state.fog.y,state.fog.power).controls(config,c[88]);
     for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
         c[16+i][j]=state.inverseView[j*4+i];
@@ -137,7 +137,7 @@ bool clearTideglassNeutral(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
-                         const VkViewport& liquidViewport,float trackedRain,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
+                         const VkViewport& liquidViewport,float trackedRain,float storm,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
@@ -181,7 +181,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
 
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,ground,true);
+    tideglassSurfaceRows(c,state,config,style,liquidViewport,w,h,rain,storm,ground,true);
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
         ripple=advanceTideglassRipples(dev,cb,frame,journal,state,config,*neutral,false,0.f,ground,prefixDepth,c);

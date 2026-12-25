@@ -256,6 +256,11 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
             # Only the wall just under the surface is near enough to blur differently from the deep water beside it.
             assert all(80 <= x < 147 and y < 119 for x, y in changed(*ends)), 'SurfaceBlur changed uniform deep water'
 
+    # A storm hides the sun, so there is no glitter left for Specular to scale.
+    storm = dict(options=dict(rain=1))
+    glitter, stormy = changed(factory, frame(Specular=0)[0]), changed(frame(**storm)[0], frame(Specular=0, **storm)[0])
+    assert len(glitter) > 200 and not stormy, (len(glitter), len(stormy))
+
     # WaveCrestShape stretches the swell and steepens the small ripples. The knob takes away the ripple half only.
     flat = dict(test_env={'NORTHLIGHT_TEST_TIDEGLASS_FLAT_RIPPLES': '1'})
     steep, flattened = frame(WaveCrestShape=1)[0], frame(WaveCrestShape=1, options=flat)[0]
@@ -601,10 +606,18 @@ def check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, roo
     below = dict(options=dict(underwater_medium='water'))
     forever = dict(client='forever', WaterAtmosphere=2, options=dict(celestialeffects=1, celestialstyle=1, day_fraction='0.5'))
     moved = {'NORTHLIGHT_TEST_CAMERA_MAPS': ','.join(['Kalimdor'] * 6 + ['Azeroth'])}
+    faded = dict(env={'NORTHLIGHT_TEST_EFFECT_ALPHA': '0.25'})
+
+    def sun(ahead, **weather):
+        # The rain has stopped, so the full puddles lie still and mirror the sun in one spot.
+        return case(scene='tideglass-sun', quads=False, PuddleDrySeconds=1000, env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'},
+                    options=dict(sun_direction=f'{ahead},.612,.26') | weather)
     cases = dict(
         stock=case(puddles=0), dry=case(TestRain=0), off=case(Puddles=0), filling=case(3), full=case(), faint=case(Puddles=.3),
         drying=case(env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'}), dried=case(16, env={'NORTHLIGHT_TEST_GROUND_RAIN_FRAMES': '5'}),
         open_stock=case(puddles=0, quads=False), open=case(quads=False),
+        faded_stock=case(puddles=0, **faded), faded=case(**faded),
+        sunny=sun(.747), sun_behind=sun(-.747), storm=sun(.747, rain=1),
         indoors_stock=case(puddles=0, scene='indoors'), indoors=case(scene='indoors'),
         below_stock=case(puddles=0, **below), below=case(**below),
         forever_stock=case(puddles=0, **forever), forever=case(**forever),
@@ -645,9 +658,18 @@ def check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, roo
         assert not wet & pixels, f'{name}: {len(wet & pixels)} wet pixels'
     clear = changed('open', 'open_stock')
     assert clear & spell and clear & liquid and not clear & actor, 'no puddles without a liquid on screen'
+
+    # Rain streaks and faint spells are see-through, so the puddle behind them has to stay.
+    def strength(name):
+        return sum(abs(a - b) for x, y in spell & clear for a, b in zip(image[name][y][x], image[name + '_stock'][y][x]))
+    through = strength('faded') / strength('open')
+    assert .55 < through < .85, f'{through:.3f} of the puddles left behind an effect of 25% opacity'
+
+    glint = changed('sunny', 'sun_behind', by=8)
+    assert len(glint) > 200 and image['storm'] == image['sun_behind'], (len(glint), len(changed('storm', 'sun_behind')))
     for name in cases:
-        base = name + '_stock' if name + '_stock' in cases else 'stock' if name != 'open_stock' else name
-        if base != name and not name.endswith('_stock'):
+        base = name + '_stock' if name + '_stock' in cases else 'open_stock' if name in ('sunny', 'sun_behind', 'storm') else 'stock'
+        if not name.endswith('stock'):
             assert all(a[3] == b[3] for ours, stock in zip(image[name], image[base]) for a, b in zip(ours, stock)), f'{name}: alpha'
 
     size = {name: len(changed(name, by=8)) for name in ('filling', 'drying', 'dried', 'full', 'faint')}
@@ -703,6 +725,7 @@ def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root)
     beside = dict(options=dict(tideglass_surface=1, tideglass_magma=1), slime=0)
     # Fine waves only show close to the camera, so the magma pool's height holds slime here.
     sunny = dict(options=dict(haze_scene='tideglass-sun'), scene=liquids, cells=POOLS + ((SLIME, -2), (SLIME, -2.5)), WaveStrength=1)
+    rain = {'NORTHLIGHT_TEST_RAIN': '1'}
     flat = dict(ReflectionSurfaceFlat=1, ReflectionProducer=3, ReflectionScenery=1)
     mirror = dict(tideglass_slime_reflections=1, tideglass_slime_mirror=1, actor_occlusion=False)
     cases = dict(
@@ -712,6 +735,7 @@ def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root)
         walk=case('11,0;11,0;10,0', frames=4, env=walk), walked=case('11,0;11,0;10,0', frames=12, env=walk),
         fine=case('10,0', FineHighlights=1, **sunny), standard=case('10,0', FineHighlights=0, **sunny),
         matte=case('10,0', FineHighlights=1, Specular=0, **sunny), matte_standard=case('10,0', FineHighlights=0, Specular=0, **sunny),
+        storm=case('10,0', env=rain, **sunny), matte_storm=case('10,0', env=rain, Specular=0, **sunny),
         all_stock=case('10,0', scene=liquids, cells=ALL_LIQUIDS, slime=0), only=case('10,0', scene=liquids, cells=ALL_LIQUIDS),
         beside=case('10,0', scene=liquids, cells=ALL_LIQUIDS, **beside), every=case('10,0', scene=liquids, cells=ALL_LIQUIDS, **every),
         no_archive_stock=case(scene=liquids, cells=(), slime=0), no_archive=case('10,0', scene=liquids, cells=()),
@@ -759,6 +783,7 @@ def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root)
 
     glints = changed('fine', 'standard')
     assert glints and all(x >= W // 2 and y > H // 2 for x, y in glints) and image['matte'] == image['matte_standard'], len(glints)
+    assert image['storm'] == image['matte_storm'], 'slime glitters in a storm'
     assert 'highlights=fine' in log['fine'] and 'highlights=standard' in log['standard']
 
     # Every liquid keeps to its own pixels, whichever of the others are on.

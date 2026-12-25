@@ -163,7 +163,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     const float rain=config.testRain>=0.f?config.testRain:trackedRain;
     const VkViewport whole{0,0,float(w),float(h),0,settings.depthMax};
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,style,air?airViewport:whole,w,h,rain,ground,!slime);
+    tideglassSurfaceRows(c,state,config,style,air?airViewport:whole,w,h,rain,storm,ground,!slime);
     TideglassRippleSurface ripple;
     if(settings.tideglassRipples&&config.ripples)
         ripple=advanceTideglassRipples(dev,cb,frame,world,state,config,*neutral,slime,regionalStrength,ground,air?airDepth:nullptr,c);

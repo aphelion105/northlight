@@ -9,7 +9,7 @@ NorthlightTideglass::GroundWetness tideglassWetness(Device* dev){
 // actor: null when a mask could not be replayed whole.
 bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const TideglassGroundMap& ground,const HostTarget* actor,const HostTarget& liquids,const HostTarget& effect,
-                          const nlvk::SkyFrame& sky){
+                          const nlvk::SkyFrame& sky,float storm){
     const auto reject=[](unsigned reason,const char* why){
         static std::atomic<unsigned> observed{0};
         if(!(observed.fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))logf("TIDEGLASS puddles skipped: %s",why);
@@ -31,7 +31,7 @@ bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     const auto& config=settings.water->config;
     const auto wetness=tideglassWetness(dev);
     float c[96][4]{};
-    tideglassSurfaceRows(c,state,config,ConfigFile::WaterStyle(config),viewport,w,h,wetness.rain(),ground,false);
+    tideglassSurfaceRows(c,state,config,ConfigFile::WaterStyle(config),viewport,w,h,wetness.rain(),storm,ground,false);
     c[42][0]=wetness.value();c[42][1]=wetness.rain();c[42][2]=config.puddles;c[42][3]=config.rainRingStrength;
     std::copy_n(c[26],3,c[43]);c[43][3]=GroundMap::kCellSize;
     // Without the Forever sky there are no sky colours to mirror, and the shader takes the fog colour.

@@ -1014,7 +1014,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const float alpha=i==1&&effectAlpha?float(std::atof(effectAlpha)):1.f;
             Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
                 Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,alpha},.5f};
-            if(groundPlane)q=Quad{{i==1?-.95f:.65f,.3f,i==1?-.65f:.95f,.9f},{.8f,.3f,.2f,1.f},.5f};
+            if(groundPlane)q=Quad{{i==1?-.95f:.65f,.3f,i==1?-.65f:.95f,.9f},{.8f,.3f,.2f,alpha},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
             if(i==1&&(fogTorch||fogWeb)){
                 q.color[0]=fogTorch?.55f:0.f;
