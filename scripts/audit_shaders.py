@@ -5,6 +5,7 @@ bytecode may have several symbols. Review callers before removing an entry.
 """
 from pathlib import Path
 import argparse
+import array
 import hashlib
 import json
 import re
@@ -21,22 +22,32 @@ def inventory():
     arrays = {}
     sizes = {}
     pattern = re.compile(r'(?:static|inline)\s+(?:const|constexpr)\s+(?:DWORD|std::uint32_t)\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\};', re.S)
+    hex_word = re.compile(r'0x([0-9a-fA-F]+)')
+    k_symbol = re.compile(r'\bk[A-Za-z0-9_]+\b')
     for path in sorted(fp.GENERATED.glob('*compiled_shaders.h')):
         for symbol, body in pattern.findall(path.read_text()):
-            words = [int(word, 16) for word in re.findall(r'0x([0-9a-fA-F]+)', body)]
-            data = struct.pack('<' + 'I' * len(words), *words)
+            words = array.array('I', (int(word, 16) for word in hex_word.findall(body)))
+            if sys.byteorder != 'little':
+                words.byteswap()
+            data = words.tobytes()
             digest = hashlib.sha256(data).hexdigest()
             sizes[digest] = len(data)
             arrays.setdefault(digest, []).append((symbol, path.relative_to(ROOT).as_posix()))
 
+    wanted = {symbol for entries in arrays.values() for symbol, _ in entries}
     references = {}
     for directory in (fp.SRC, fp.TESTS):
         for path in sorted(directory.rglob('*')):
             if path.suffix not in ('.h', '.cpp', '.inl', '.py') or fp.GENERATED in path.parents:
                 continue
-            for line, text in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
-                for symbol in set(re.findall(r'\bk[A-Za-z0-9_]+\b', text)):
-                    references.setdefault(symbol, []).append(f'{path.relative_to(ROOT).as_posix()}:{line}')
+            content = path.read_text(encoding='utf-8')
+            hits = wanted.intersection(k_symbol.findall(content))
+            if not hits:
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            for line, text in enumerate(content.splitlines(), 1):
+                for symbol in hits.intersection(k_symbol.findall(text)):
+                    references.setdefault(symbol, []).append(f'{rel}:{line}')
 
     rows = []
     for path in sorted(fp.SHADERS.glob('*shader-build.json')):

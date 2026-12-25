@@ -14,6 +14,8 @@ manifest=json.loads((fp.SHADERS/'world-shader-build.json').read_text())
 assert manifest['normal_sources']==normal_sources()
 assert all(manifest['shaders'][entry]['source_sha256']==manifest['normal_sources']['world_normals.hlsl'] for entry in NORMAL_ENTRIES)
 header=fp.src('world_compiled_shaders.h').read_text()
+compiled_arrays={m.group(1):[int(value,16) for value in re.findall(r'0x[0-9a-fA-F]+',m.group(2))]
+                 for m in re.finditer(r'\bk(\w+)Shader\[\]\s*=\s*\{([^}]+)\}',header)}
 assert manifest['source_sha256']==hashlib.sha256(world_source_bytes(fp.SHADERS/'world_effects.hlsl')).hexdigest()
 assert manifest['sources']==source_hashes(fp.SHADERS/'world_effects.hlsl')
 assert manifest['shaders']['WorldCompositeHdr']['source_sha256']==manifest['source_sha256']
@@ -31,8 +33,7 @@ def verify(entry,target,info,data,words):
     assert info['sha256']==hashlib.sha256(data).hexdigest(),entry
     assert info.get('compiler_sha256',manifest['compiler_sha256']) in (DLL_SHA256,COMPATIBLE_DLL_SHA256)
     assert re.fullmatch('[0-9a-f]{64}',info.get('source_sha256',manifest['source_sha256']))
-    compiled=re.search(r'\bk'+entry+r'Shader\[\]\s*=\s*\{([^}]+)\}',header)[1]
-    shipped=[int(value,16) for value in re.findall(r'0x[0-9a-fA-F]+',compiled)]
+    shipped=compiled_arrays[entry]
     assert shipped==list(words),entry
     assert struct.pack('<'+'I'*len(words),*words)==data
     stats=validate_assembly(fp.COMPILED/(entry+'.bin.asm'),target,

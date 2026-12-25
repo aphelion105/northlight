@@ -263,9 +263,11 @@ def conditions(s,pos):
     out=[];j=max(s.rfind(';',0,pos),s.rfind('{',0,pos),s.rfind('}',0,pos));out.append(s[j+1:pos])
     depth=0;k=pos
     while k>0 and len(out)<6:
-        k-=1;c=s[k]
-        if c=='}':depth+=1
-        elif c=='{':
+        open_i=s.rfind('{',0,k);close_i=s.rfind('}',0,k)
+        if open_i<0 and close_i<0:break
+        if close_i>open_i:depth+=1;k=close_i
+        else:
+            k=open_i
             if depth==0:j=max(s.rfind(';',0,k),s.rfind('{',0,k),s.rfind('}',0,k));out.append(s[j+1:k])
             else:depth-=1
     return out

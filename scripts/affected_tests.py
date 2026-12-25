@@ -78,6 +78,7 @@ class Graph:
         self.index = fp._build_index()
         self.tests = sorted(fp.test_scripts(), key=lambda p: p.name)
         self.cache = {}
+        self._reach = {}
 
     def children(self, name):
         """Names a file reaches in turn: production files by #include, test-side files and manifests by any mention."""
@@ -105,6 +106,9 @@ class Graph:
 
     def reach(self, test):
         """({name: what led to it}, fp.sources suffix lists) for everything the test names, directly or through what it builds."""
+        cached = self._reach.get(test)
+        if cached is not None:
+            return cached
         text = test.read_text(encoding='utf-8', errors='replace')
         found = {t: test.name for t in tokens(text)}
         sibling = test.with_suffix('.cpp').name
@@ -120,7 +124,9 @@ class Graph:
                 if c not in found:
                     found[c] = n
                     queue.append(c)
-        return found, self.scans(text)
+        result = (found, self.scans(text))
+        self._reach[test] = result
+        return result
 
     def scans(self, text):
         """[(repo-relative directory prefix, suffixes or None)] for the trees the test walks."""
