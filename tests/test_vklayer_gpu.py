@@ -108,79 +108,84 @@ def ring(pixels, inner, outer):
                 yield pixels[y][x]
 
 
-pixels, log = run(3, live_projection=0)
-assert 'CONTACTAO first injection after world pass' in log and 'executes=5' in log, log[-600:]
-assert 'EFFECTHOST freed 1 frame(s) with view' in log, 'the effect host did not free its frame with the world views'
+((ao_pixels, ao_log), (ao_200, _), (ao_0, _),
+ (masked_pixels, masked_log), (unmasked_pixels, _),
+ (copy_pixels, copy_log), (depth_pixels, depth_log),
+ (grid_pixels, grid_log), (mask_view, _), (color_only_pixels, _), (recreate_mask, _)) = run_parallel([
+    (3, dict(live_projection=0)),
+    (3, dict(live_projection=0, ao_strength=200)),
+    (3, dict(live_projection=0, ao_strength=0)),
+    (3, dict(quads=True, live_projection=0, ao_strength=200)),
+    (3, dict(quads=True, live_projection=0, ao_strength=200, masks=0)),
+    (3, dict(live_projection=0, ao_strength=200, ao_debug=8)),
+    (2, {}),
+    (4, {}),
+    (3, dict(quads=True, live_projection=0, ao_debug=6)),
+    (3, dict(color_only=True)),
+    (3, dict(quads=True, recreate=True, live_projection=0, ao_debug=6)),
+])
+assert 'CONTACTAO first injection after world pass' in ao_log and 'executes=5' in ao_log, ao_log[-600:]
+assert 'EFFECTHOST freed 1 frame(s) with view' in ao_log, 'the effect host did not free its frame with the world views'
 # The effect host timed each pass and logged the times when the device went.
-timing = [line for line in log.splitlines() if 'EFFECTS gpu ms per pass (device destroyed, 1 world passes)' in line]
-assert timing, log[-800:]
+timing = [line for line in ao_log.splitlines() if 'EFFECTS gpu ms per pass (device destroyed, 1 world passes)' in line]
+assert timing, ao_log[-800:]
 times = {name: float(ms) for name, ms in (item.rsplit(' ', 1) for item in timing[0].split(': ', 1)[1].split(', '))}
 print(f'pass times (ms): {times}')
 assert set(times) == {'ao masks', 'pre-ao copy', 'ao', 'ao filter', 'ao composite'}, times
 assert all(0 <= ms < 50 for ms in times.values()), times
-sky = [p for row in pixels[:SKY_ROWS - 8] for p in row]
+sky = [p for row in ao_pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
-near_box = min(map(luma, ring(pixels, 1, 6)))
-open_ground = min(luma(pixels[y][x]) for y in range(H - 20, H) for x in range(8))
-box_face = min(luma(pixels[y][x]) for y in range(BOX[1] + 16, BOX[3] - 16) for x in range(BOX[0] + 16, BOX[2] - 16))
+near_box = min(map(luma, ring(ao_pixels, 1, 6)))
+open_ground = min(luma(ao_pixels[y][x]) for y in range(H - 20, H) for x in range(8))
+box_face = min(luma(ao_pixels[y][x]) for y in range(BOX[1] + 16, BOX[3] - 16) for x in range(BOX[0] + 16, BOX[2] - 16))
 print(f'contact AO: next to the box {near_box}, open background {open_ground}, box face {box_face}')
 assert near_box <= 245, 'no occlusion next to the nearer box'   # 239 on an RTX 3080: subtle by design
 assert open_ground >= 250 and box_face >= 250, 'flat surfaces were darkened'
-assert all(p[0] == p[1] == p[2] and p[3] == 255 for row in pixels for p in row), 'AO tinted the colour'
+assert all(p[0] == p[1] == p[2] and p[3] == 255 for row in ao_pixels for p in row), 'AO tinted the colour'
 
 # Strength scales it: 200 percent is darker, 0 percent is a no-op.
-pixels, _ = run(3, live_projection=0, ao_strength=200)
-stronger = min(map(luma, ring(pixels, 1, 6)))
+stronger = min(map(luma, ring(ao_200, 1, 6)))
 print(f'contact AO at 200 percent: next to the box {stronger}')
 assert stronger <= near_box - 8, 'AO strength has no effect'
-pixels, _ = run(3, live_projection=0, ao_strength=0)
-assert all(luma(p) >= 254 for row in pixels for p in row), 'strength 0 still darkened the frame'
+assert all(luma(p) >= 254 for row in ao_0 for p in row), 'strength 0 still darkened the frame'
 
 # Masks: the effect quad (left half) and the water quad (right half) keep AO off the ring around the box.
-pixels, log = run(3, quads=True, live_projection=0, ao_strength=200)
-assert 'class=fixedfunction' in log and 'class=liquid' in log, 'quad pipelines not classified'
-assert 'MASKS no variant' not in log, log[-1500:]
-assert 'water=1 effect=1' in log, [line for line in log.splitlines() if 'MASKS' in line]
-masked = min(map(luma, ring(pixels, 1, 6)))
+assert 'class=fixedfunction' in masked_log and 'class=liquid' in masked_log, 'quad pipelines not classified'
+assert 'MASKS no variant' not in masked_log, masked_log[-1500:]
+assert 'water=1 effect=1' in masked_log, [line for line in masked_log.splitlines() if 'MASKS' in line]
+masked = min(map(luma, ring(masked_pixels, 1, 6)))
 print(f'contact AO with the masks: next to the box {masked}')
 assert masked >= 254, 'AO darkened pixels under the effect or water quad'
-assert all(p == WHITE for row in pixels for p in row), 'the quads or the masks changed the frame'
+assert all(p == WHITE for row in masked_pixels for p in row), 'the quads or the masks changed the frame'
 
 # Without the masks the same frame is darkened again.
-pixels, _ = run(3, quads=True, live_projection=0, ao_strength=200, masks=0)
-assert min(map(luma, ring(pixels, 1, 6))) <= near_box, 'masks=0 still kept AO off'
+assert min(map(luma, ring(unmasked_pixels, 1, 6))) <= near_box, 'masks=0 still kept AO off'
 
 # The effect host's scene copy (debug 8): AO at 200 percent, then the copy taken before it put back. The
 # frame comes out unchanged only if the copy holds the scene.
-pixels, log = run(3, live_projection=0, ao_strength=200, ao_debug=8)
-assert 'scene copy back ' in log, log[-800:]
-assert all(p == WHITE for row in pixels for p in row), 'the scene copy did not restore the frame'
+assert 'scene copy back ' in copy_log, copy_log[-800:]
+assert all(p == WHITE for row in copy_pixels for p in row), 'the scene copy did not restore the frame'
 
 # The depth inset (mode 2) through the host: raw depth in red, (1 - depth) * 40 in blue; background at .9.
-pixels, log = run(2)
-assert 'DEPTHVIEW first injection after world pass' in log, log[-600:]
-inset = pixels[48 + 40][48 + 40]   # uv (.5, .89): background below the box
+assert 'DEPTHVIEW first injection after world pass' in depth_log, depth_log[-600:]
+inset = depth_pixels[48 + 40][48 + 40]   # uv (.5, .89): background below the box
 print(f'depth inset: {inset}')
 assert inset[0] == 255 and inset[1] == 0 and 228 <= inset[2] <= 231 and inset[3] == 255, inset
-assert pixels[47][47] == WHITE and pixels[48 + H // 4][48 + W // 4] == WHITE
+assert depth_pixels[47][47] == WHITE and depth_pixels[48 + H // 4][48 + W // 4] == WHITE
 
 # The world grid (mode 4) runs through the host; without a client camera it draws nothing.
-pixels, log = run(4)
-assert 'WORLDGRID first injection after world pass' in log, log[-600:]
-assert all(p == WHITE for row in pixels for p in row), 'the grid drew without a camera'
+assert 'WORLDGRID first injection after world pass' in grid_log, grid_log[-600:]
+assert all(p == WHITE for row in grid_pixels for p in row), 'the grid drew without a camera'
 
 # The mask view (debug 6): red effect coverage on the left, blue water on the right, nothing in the sky.
-pixels, _ = run(3, quads=True, live_projection=0, ao_debug=6)
-assert pixels[150][40] == (0, 0, 255, 255), pixels[150][40]
-assert pixels[150][280] == (255, 0, 0, 255), pixels[150][280]
-assert pixels[10][40] == (0, 0, 0, 255) and pixels[10][280] == (0, 0, 0, 255)
+assert mask_view[150][40] == (0, 0, 255, 255), mask_view[150][40]
+assert mask_view[150][280] == (255, 0, 0, 255), mask_view[150][280]
+assert mask_view[10][40] == (0, 0, 0, 255) and mask_view[10][280] == (0, 0, 0, 255)
 # Only explicit marker mode may paint a colour-only render pass.
-pixels, _ = run(3, color_only=True)
-assert all(pixel == WHITE for row in pixels for pixel in row), 'AO modified a pass without depth'
+assert all(pixel == WHITE for row in color_only_pixels for pixel in row), 'AO modified a pass without depth'
 
 # Build mask variants on two devices and render again after destroying the first.
-pixels, _ = run(3, quads=True, recreate=True, live_projection=0, ao_debug=6)
-assert pixels[150][40] == (0, 0, 255, 255) and pixels[150][280] == (255, 0, 0, 255)
+assert recreate_mask[150][40] == (0, 0, 255, 255) and recreate_mask[150][280] == (255, 0, 0, 255)
 
 # The matched AO path: a recessed strip is a concave receiver for all methods, including HDAO (verified world: no bounce).
 _ao_pairs = [(method, quality) for method in range(5) for quality in range(3)]
@@ -194,48 +199,58 @@ for (method, quality), (edited, log) in zip(
     assert all(p[3] == 255 for row in edited for p in row), (method, quality)
     assert all(p[0] == p[1] == p[2] for row in edited for p in row), f'D3D9 AO tinted the colour {(method, quality)}'
 
+_actor_neg = ((0, 0), (1, 0), (4, 0), (3, 1))
+((bounce_edited, bounce_log), (_, no_bounce_log),
+ (_, actor_m3_log), (_, actor_m2_log), (_, actor_bounce_log),
+ *actor_neg_results,
+ (groove_100, _), (groove_200, _), (groove_0, groove_0_log),
+ (matched_mask_pixels, matched_mask_log), (matched_copy_pixels, matched_copy_log),
+ (_, attach_only_log), (mask, mask_log), (inline_mask, inline_mask_log), (indirect, indirect_log)) = run_parallel([
+    (3, dict(ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, world_ready=0)),
+    (3, dict(ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)),
+    (3, dict(actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200)),
+    (3, dict(actor_scene=True, ao_method=2, ao_quality=0, ao_strength=200)),
+    (3, dict(actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, world_ready=0)),
+    *((3, dict(actor_scene=True, ao_method=m, ao_quality=q, ao_strength=200)) for m, q in _actor_neg),
+    (3, dict(ao_method=3, ao_quality=1, ao_strength=100, ao_groove=True, haze=0)),
+    (3, dict(ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)),
+    (3, dict(ao_method=3, ao_quality=1, ao_strength=0, ao_groove=True, haze=0)),
+    (3, dict(quads=True, live_projection=0, ao_strength=200)),
+    (3, dict(live_projection=0, ao_strength=200, ao_debug=8)),
+    (3, dict(attachment_only_view=True, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)),
+    (3, dict(actor_scene=True, ao_debug=9, recreate=True)),
+    (3, dict(actor_scene=True, ao_debug=9, reuse_world='submitted', world_inline=True)),
+    (3, dict(actor_scene='indirect', ao_debug=9, recreate=True)),
+])
 # No verified world: the bounce term is on. The fixture has no coloured neighbour, so only the log, darkening and alpha are checked.
-edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, world_ready=0)
-assert 'CONTACTAO path=matched method=3 quality=1 bounce=0.12' in log, log[-1200:]
-assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245
-assert all(p[3] == 255 for row in edited for p in row)
-_, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)
-assert 'bounce=0.00' in log, log[-1200:]
+assert 'CONTACTAO path=matched method=3 quality=1 bounce=0.12' in bounce_log, bounce_log[-1200:]
+assert min(luma(p) for row in bounce_edited[81:112] for p in row[154:166]) < 245
+assert all(p[3] == 255 for row in bounce_edited for p in row)
+assert 'bounce=0.00' in no_bounce_log, no_bounce_log[-1200:]
 
 # Actor AO runs for method 3 quality 0, and method 2 quality 0 when radius < 3 (default 2); see src/core/ao_actor_policy.h.
-_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200)
-assert 'AOACTOR active path=matched' in log, log[-1200:]
-_, log = run(3, actor_scene=True, ao_method=2, ao_quality=0, ao_strength=200)
-assert 'AOACTOR active path=matched' in log, log[-1200:]
-_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, world_ready=0)
-assert 'AOACTOR active' in log and 'bounce=0.12' in log, log[-1200:]
-_actor_neg = ((0, 0), (1, 0), (4, 0), (3, 1))
-for (method, quality), (_, log) in zip(
-        _actor_neg,
-        run_parallel([(3, dict(actor_scene=True, ao_method=m, ao_quality=q, ao_strength=200)) for m, q in _actor_neg])):
+assert 'AOACTOR active path=matched' in actor_m3_log, actor_m3_log[-1200:]
+assert 'AOACTOR active path=matched' in actor_m2_log, actor_m2_log[-1200:]
+assert 'AOACTOR active' in actor_bounce_log and 'bounce=0.12' in actor_bounce_log, actor_bounce_log[-1200:]
+for (method, quality), (_, log) in zip(_actor_neg, actor_neg_results):
     assert 'CONTACTAO path=matched' in log and 'AOACTOR active' not in log, (method, quality, log[-1200:])
 
 # Strength scales it; ContactAO 0 is a no-op.
-lumas = {}
-for strength in (100, 200):
-    edited, _ = run(3, ao_method=3, ao_quality=1, ao_strength=strength, ao_groove=True, haze=0)
-    lumas[strength] = min(luma(p) for row in edited[81:112] for p in row[154:166])
+lumas = {100: min(luma(p) for row in groove_100[81:112] for p in row[154:166]),
+         200: min(luma(p) for row in groove_200[81:112] for p in row[154:166])}
 print(f'D3D9 AO groove luma: {lumas}')
 assert lumas[200] < lumas[100], lumas
-edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=0, ao_groove=True, haze=0)
-assert all(p == WHITE for row in edited for p in row), 'D3D9 AO at strength 0 changed the frame'
-assert 'CONTACTAO path=matched' not in log, log[-1200:]
+assert all(p == WHITE for row in groove_0 for p in row), 'D3D9 AO at strength 0 changed the frame'
+assert 'CONTACTAO path=matched' not in groove_0_log, groove_0_log[-1200:]
 
 # Masks keep the D3D9 AO off the ring around the box.
-pixels, log = run(3, quads=True, live_projection=0, ao_strength=200)
-assert 'CONTACTAO path=matched' in log and 'water=1 effect=1' in log, log[-1500:]
-assert min(map(luma, ring(pixels, 1, 6))) >= 254, 'D3D9 AO darkened pixels under the effect or water quad'
-assert all(p == WHITE for row in pixels for p in row), 'the quads or the masks changed the frame (matched)'
+assert 'CONTACTAO path=matched' in matched_mask_log and 'water=1 effect=1' in matched_mask_log, matched_mask_log[-1500:]
+assert min(map(luma, ring(matched_mask_pixels, 1, 6))) >= 254, 'D3D9 AO darkened pixels under the effect or water quad'
+assert all(p == WHITE for row in matched_mask_pixels for p in row), 'the quads or the masks changed the frame (matched)'
 
 # Matched debug 8: the scene copy put back leaves the frame unchanged.
-pixels, log = run(3, live_projection=0, ao_strength=200, ao_debug=8)
-assert 'scene copy back ' in log, log[-800:]
-assert all(p == WHITE for row in pixels for p in row), 'the matched scene copy did not restore the frame'
+assert 'scene copy back ' in matched_copy_log, matched_copy_log[-800:]
+assert all(p == WHITE for row in matched_copy_pixels for p in row), 'the matched scene copy did not restore the frame'
 
 # Debug views 1-7 run on the matched path: no failed pass, and each shows something other than the plain scene.
 debug_views = {}
@@ -250,23 +265,19 @@ for view, (pixels, log) in zip(
 assert len({str(v) for v in debug_views.values()}) == 7, 'two AO debug views drew the same image'
 
 # Attachment-only view (no sampled world colour, not full SDR): no pre-AO copy, so no AO and no failure log.
-edited, log = run(3, attachment_only_view=True, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)
-assert 'path=matched' not in log and 'CONTACTAO a pass could not be recorded' not in log, log[-1200:]
+assert 'path=matched' not in attach_only_log and 'CONTACTAO a pass could not be recorded' not in attach_only_log, attach_only_log[-1200:]
 
 # Native fragment discard and strict depth equality bound actor ownership.
-mask, log = run(3, actor_scene=True, ao_debug=9, recreate=True)
 assert mask[96][230] == WHITE and mask[130][230] == WHITE, (mask[96][230], mask[130][230])
 assert mask[105][230] == BLACK, 'alpha-tested actor coverage escaped its material'
 assert mask[112][230] == BLACK, 'actor mask ignored the final depth'
 assert mask[96][48] == BLACK and mask[35][230] == BLACK, 'rigid or sky pixels entered the actor mask'
-assert 'actor mask view' in log, log[-1200:]
+assert 'actor mask view' in mask_log, mask_log[-1200:]
 # An inline world pass can rely on the draw records the primary bound before it began.
-inline_mask, log = run(3, actor_scene=True, ao_debug=9, reuse_world='submitted', world_inline=True)
-assert 'actor mask view' in log, log[-1200:]
+assert 'actor mask view' in inline_mask_log, inline_mask_log[-1200:]
 assert inline_mask[96][230] == WHITE and inline_mask[130][230] == WHITE, 'an inline world pass lost its actors from the mask'
 assert inline_mask[105][230] == BLACK and inline_mask[96][48] == BLACK, 'inline actor mask ignored its material or bounds'
-indirect, log = run(3, actor_scene='indirect', ao_debug=9, recreate=True)
-assert 'AOACTOR indirect replay batches=1' in log, log[-1200:]
+assert 'AOACTOR indirect replay batches=1' in indirect_log, indirect_log[-1200:]
 assert indirect[96][230] == WHITE and indirect[130][230] == WHITE, 'missing indirect actor'
 assert all(indirect[y][x] == BLACK for y, x in ((105, 230), (112, 230), (96, 48), (96, 112), (96, 280))), (
     'indirect replay ignored alpha, final depth, rigid ownership, the legacy zero record or GPU draw count')
@@ -290,17 +301,26 @@ for idx, (scene, method) in enumerate(_actor_ao_pairs):
 # AO also opens a host frame on a partial pass. Reusing its views for a full pass must
 # produce the same pixels as starting with that full pass, including on its left half.
 options = dict(directory=fixture_dir, haze_scene='level', ao_strength=100, haze=100)
-expected, _ = run(3, **options)
-for change in ('area', 'layouts'):
-    pixels, log = run(3, reuse_world=change, **options)
-    assert pixels == expected, f'reusing world attachments changed pixels after switching {change}'
-    if change == 'layouts':
-        # Some drivers yield identical pixels despite an invalid oldLayout. Verify the two
-        # recorded layout pairs for these very views after both passes completed on the GPU.
-        frames = re.findall(r'EFFECTHOST frame over colour view (\w+) depth image (\w+) .*?'
-                            r'colour format=\d+ layout=(\d+) depth format=\d+ layout=(\d+): ok=1', log)
-        assert len(frames) == 2 and frames[0][:2] == frames[1][:2], frames
-        assert [frame[2:] for frame in frames] == [('1', '1'), ('5', '3')], frames
+((expected, _), (area_pixels, _), (layouts_pixels, layouts_log),
+ (_, sec1_log), (_, other_fb_log), (_, destroyed_fb_log),
+ (plain, _), (inline_pixels, inline_log)) = run_parallel([
+    (3, options),
+    (3, dict(reuse_world='area', **options)),
+    (3, dict(reuse_world='layouts', **options)),
+    (3, dict(world_secondaries=1, **options)),
+    (3, dict(world_secondaries=1, reuse_world='other-framebuffer', **options)),
+    (3, dict(world_secondaries=1, reuse_world='destroyed-framebuffer', **options)),
+    (0, dict(reuse_world='submitted', world_inline=True, **options)),
+    (3, dict(reuse_world='submitted', world_inline=True, **options)),
+])
+assert area_pixels == expected, 'reusing world attachments changed pixels after switching area'
+assert layouts_pixels == expected, 'reusing world attachments changed pixels after switching layouts'
+# Some drivers yield identical pixels despite an invalid oldLayout. Verify the two
+# recorded layout pairs for these very views after both passes completed on the GPU.
+frames = re.findall(r'EFFECTHOST frame over colour view (\w+) depth image (\w+) .*?'
+                    r'colour format=\d+ layout=(\d+) depth format=\d+ layout=(\d+): ok=1', layouts_log)
+assert len(frames) == 2 and frames[0][:2] == frames[1][:2], frames
+assert [frame[2:] for frame in frames] == [('1', '1'), ('5', '3')], frames
 
 # The updated client can draw the world with fewer than 4 secondaries. With nothing learned, a pass covering a
 # whole SDR colour + depth framebuffer is learned as the world; once another pass proves itself it is not.
@@ -308,21 +328,16 @@ def world_passes(log):
     counts = re.findall(r'EFFECTS gpu ms per pass \(device destroyed, (\d+) world passes\)', log)
     assert len(counts) == 1, counts
     return int(counts[0])
-_, log = run(3, world_secondaries=1, **options)
-assert world_passes(log) == 1, 'a full-frame world pass with one secondary lost the world effects'
-_, log = run(3, world_secondaries=1, reuse_world='other-framebuffer', **options)
-assert world_passes(log) == 1, 'a one-secondary pass was learned as the world after another pass proved itself'
+assert world_passes(sec1_log) == 1, 'a full-frame world pass with one secondary lost the world effects'
+assert world_passes(other_fb_log) == 1, 'a one-secondary pass was learned as the world after another pass proved itself'
 # Destroying the proven framebuffer forgets its pair, so the next world pass is learned again.
-_, log = run(3, world_secondaries=1, reuse_world='destroyed-framebuffer', **options)
-assert world_passes(log) == 2, 'a destroyed world framebuffer kept the next world pass from being learned'
+assert world_passes(destroyed_fb_log) == 2, 'a destroyed world framebuffer kept the next world pass from being learned'
 # A later frame draws the learned world pass inline. The layer's passes run after it, and the overlay pass that follows
 # draws with the pipeline, push constants, viewport and scissor bound before the world pass: they must be restored.
-plain, _ = run(0, reuse_world='submitted', world_inline=True, **options)
-pixels, log = run(3, reuse_world='submitted', world_inline=True, **options)
-assert world_passes(log) == 2, 'the inline world pass did not get the world effects'
+assert world_passes(inline_log) == 2, 'the inline world pass did not get the world effects'
 mark = [(x, y) for y in range(H * 5 // 100 + 2, H * 25 // 100 - 2) for x in range(W * 5 // 100 + 2, W * 25 // 100 - 2)]
 assert plain[mark[0][1]][mark[0][0]][:3] == (0, 255, 0), plain[mark[0][1]][mark[0][0]]
-assert all(pixels[y][x] == plain[y][x] for x, y in mark), 'the overlay after an inline world pass drew with the layer\'s state'
+assert all(inline_pixels[y][x] == plain[y][x] for x, y in mark), 'the overlay after an inline world pass drew with the layer\'s state'
 # Inside Stormwind the client draws the whole world inline from the first frame on, so no pass with secondaries ever
 # shows which framebuffer is the world. An inline WMO or terrain draw has to do that. Models alone must not, since the
 # login and character screens draw those.

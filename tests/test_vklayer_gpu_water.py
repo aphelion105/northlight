@@ -23,14 +23,60 @@ def check_water_pixel(actual, expected):
     assert all(abs(a - e) <= 1 for a, e in zip(actual, expected)), (actual, expected)
 
 
-for scene in ('ready', 'mixed'):
-    stock, _ = water_snapshot_frame(scene, False)
-    resumed, log = water_snapshot_frame(scene, True)
+def _water_snapshot_call(scene, enabled, view=None):
+    return (3, dict(directory=fixture_dir, water_scene=scene, water_view=view,
+                    water_snapshot=int(enabled), ao_strength=0, haze=0))
+
+
+def _tideglass_surface_call(scene, enabled):
+    return (3, dict(directory=fixture_dir, water_scene=scene, haze_scene='tideglass-surface',
+                    tideglass_surface=int(enabled), ao_strength=0, haze=0, depth_max=1))
+
+
+def tideglass_surface_frame(scene, enabled):
+    mode, kwargs = _tideglass_surface_call(scene, enabled)
+    return run(mode, **kwargs)
+
+
+_snapshot_scenes = ('ready', 'mixed')
+_surface_scenes = ('surface', 'surface-mixed', 'surface-subpixel', 'surface-ghost')
+ghost_scene = dict(directory=fixture_dir, water_scene='surface-ghost', haze_scene='tideglass-surface',
+                   tideglass_surface=0, haze=0, depth_max=1)
+def _distant_water_call(tag, tideglass_surface=1, **extra):
+    root = out / f'distant-water-{tag}'
+    root.mkdir(exist_ok=True)
+    (root / 'water.ini').write_text(
+        '[Water]\nEnable=1\nSurface=1\nAnimationSeconds=2.75\nTestRain=0\nWaterAtmosphere=2\nWaterGameFog=1\n', encoding='ascii')
+    return (3, dict(directory=fixture_dir, settings_root=root, water_scene='surface-distant',
+                    haze_scene='tideglass-surface', tideglass_surface=tideglass_surface, ao_strength=0, haze=0, depth_max=1, **extra))
+
+
+_water_batch = run_parallel([
+    *[item for scene in _snapshot_scenes for item in (
+        _water_snapshot_call(scene, False),
+        _water_snapshot_call(scene, True),
+        _water_snapshot_call(scene, True, 'color'),
+        _water_snapshot_call(scene, True, 'depth'),
+    )],
+    _water_snapshot_call('no-resume', True, 'color'),
+    _water_snapshot_call('no-resume', False),
+    *[item for scene in _surface_scenes for item in (
+        _tideglass_surface_call(scene, False),
+        _tideglass_surface_call(scene, True),
+    )],
+    (3, dict(ao_debug=6, **ghost_scene)),
+    (3, dict(ao_debug=9, **ghost_scene)),
+    _distant_water_call('clear', tideglass_surface=0),
+    _distant_water_call('surf'),
+    _distant_water_call('vol', worldfog=1),
+    _distant_water_call('stock-clear', tideglass_surface=0),
+    _distant_water_call('stock-fog', tideglass_surface=0, worldfog=1),
+])
+for idx, scene in enumerate(_snapshot_scenes):
+    (stock, _), (resumed, log), (before_color, _), (before_depth, _) = _water_batch[idx * 4:(idx + 1) * 4]
     assert stock == resumed, f'{scene}: the resumed native world changed color'
     mode = 'secondary-boundary' if scene == 'ready' else 'mixed-secondary'
     assert f'WATERSCENE captured prefix={mode}' in log and 'WATERSCENE released 1 command-buffer snapshot(s)' in log
-    before_color, _ = water_snapshot_frame(scene, True, 'color')
-    before_depth, _ = water_snapshot_frame(scene, True, 'depth')
     y = H - 15
     for x in (W // 4, W * 3 // 4):
         check_water_pixel(before_color[y][x], (191, 128, 64, 255))
@@ -41,21 +87,14 @@ for scene in ('ready', 'mixed'):
     check_water_pixel(stock[H * 9 // 16][W * 3 // 4], (128, 64, 191, 255))
     print(f'{scene}: retained pre-water color and depth exclude the resumed liquid draw')
 
-fallback, log = water_snapshot_frame('no-resume', True, 'color')
-assert 'WATERSCENE captured' not in log and fallback == water_snapshot_frame('no-resume', False)[0]
+(fallback, log), (no_resume_off, _) = _water_batch[8:10]
+assert 'WATERSCENE captured' not in log and fallback == no_resume_off
 
 
 check_water_split(run)
 
-
-def tideglass_surface_frame(scene, enabled):
-    return run(3, directory=fixture_dir, water_scene=scene, haze_scene='tideglass-surface',
-               tideglass_surface=int(enabled), ao_strength=0, haze=0, depth_max=1)
-
-
-for scene in ('surface', 'surface-mixed', 'surface-subpixel', 'surface-ghost'):
-    stock, _ = tideglass_surface_frame(scene, False)
-    surfaced, log = tideglass_surface_frame(scene, True)
+for idx, scene in enumerate(_surface_scenes):
+    (stock, _), (surfaced, log) = _water_batch[10 + idx * 2:12 + idx * 2]
     assert 'TIDEGLASS surface active material=water prefix=verified' in log, log[-2400:]
     wet_x, wet_y = 242, 165
     assert stock[wet_y][wet_x][:3] != surfaced[wet_y][wet_x][:3], (scene, stock[wet_y][wet_x], surfaced[wet_y][wet_x])
@@ -68,41 +107,27 @@ for scene in ('surface', 'surface-mixed', 'surface-subpixel', 'surface-ghost'):
 
 # A depth test alone can hide the water beneath the ghost. Verify the
 # 45% foreground independently, including its exclusion from actor AO.
-ghost_scene = dict(directory=fixture_dir, water_scene='surface-ghost', haze_scene='tideglass-surface',
-                   tideglass_surface=0, haze=0, depth_max=1)
-effect, _ = run(3, ao_debug=6, **ghost_scene)
-actors, _ = run(3, ao_debug=9, **ghost_scene)
+(effect, _), (actors, _) = _water_batch[18:20]
 assert abs(effect[139][270][2] - 115) <= 1, effect[139][270]
 assert actors[139][270] == BLACK, actors[139][270]
 
 # At 317 yards the fixture's native visibility has reached zero. The visible
 # liquid must get the same RGB endpoint, then receive the world volume once.
-water_root = out / 'distant-water'
-water_root.mkdir(exist_ok=True)
-water_options = dict(directory=fixture_dir, settings_root=water_root, water_scene='surface-distant',
-                     haze_scene='tideglass-surface', tideglass_surface=1, ao_strength=0, haze=0, depth_max=1)
-(water_root/'water.ini').write_text(
-    '[Water]\nEnable=1\nSurface=1\nAnimationSeconds=2.75\nTestRain=0\nWaterAtmosphere=2\nWaterGameFog=1\n', encoding='ascii')
-clear_water, _ = run(3, **dict(water_options, tideglass_surface=0))
-pixels, log = run(3, **water_options)
+(clear_water, _), (pixels, log), (volume_water, vol_log), (stock_clear, _), (stock_fogged, stock_log) = _water_batch[20:25]
 assert 'TIDEGLASS surface active' in log, log[-2400:]
 wet = pixels[165][242]
 assert all(abs(a-b)<=1 for a,b in zip(wet[:3], (166,102,51))), wet
 assert wet[:3]!=clear_water[165][242][:3] and wet[3]==clear_water[165][242][3]
 for x,y in ((221,130),(204,148),(270,139)):
     assert pixels[y][x]==clear_water[y][x], (x,y,pixels[y][x],clear_water[y][x])
-volume_water, log = run(3, worldfog=1, **water_options)
-assert volume_water[165][242][:3]!=wet[:3] and volume_water[165][242][3]==wet[3], (wet,volume_water[165][242],log[-1200:])
+assert volume_water[165][242][:3]!=wet[:3] and volume_water[165][242][3]==wet[3], (wet,volume_water[165][242],vol_log[-1200:])
 # The transparent overlay (alpha .45) is fogged by the share it does not cover (the opaque quad pixels stay unfogged above).
-assert volume_water[139][270][:3]!=pixels[139][270][:3] and volume_water[139][270][3]==pixels[139][270][3], (volume_water[139][270], pixels[139][270], log[-1500:])
+assert volume_water[139][270][:3]!=pixels[139][270][:3] and volume_water[139][270][3]==pixels[139][270][3], (volume_water[139][270], pixels[139][270], vol_log[-1500:])
 print('Distant water reaches native fog colour and receives the world volume, fading under partly covering overlays')
 
 # Stock water (no Tideglass surface) writes its own depth. The world volume must fog it like any other
 # surface at that depth instead of leaving it bright against the fogged scene behind.
-stock_options = dict(water_options, tideglass_surface=0)
-stock_clear, _ = run(3, **stock_options)
-stock_fogged, log = run(3, worldfog=1, **stock_options)
-assert 'WORLDFOG active' in log, log[-1200:]
+assert 'WORLDFOG active' in stock_log, stock_log[-1200:]
 assert stock_fogged[165][242][:3] != stock_clear[165][242][:3] and stock_fogged[165][242][3] == stock_clear[165][242][3], (
     'stock water stayed unfogged', stock_clear[165][242], stock_fogged[165][242])
 for x, y in ((221, 130), (204, 148)):
@@ -121,8 +146,21 @@ write_liquids(magma_layer.parent/'northlight-liquids-d3d11.bin', ((2, -50, 50, (
 magma_options = dict(directory=magma_layer, water_scene='magma-receiver', haze_scene='tideglass-surface',
                      test_env={'NORTHLIGHT_TEST_LIQUID_MEDIA_WAIT': '5000'},
                      tideglass_surface=1, ao_strength=0, haze=0, depth_max=1)
-magma_off, _ = run(3, **magma_options)
-magma, magma_log = run(3, magma_receiver_view=1, tideglass_magma=1, **magma_options)
+mixed_magma_options = dict(magma_options, water_scene='magma-receiver-mixed')
+equal_magma_options = dict(magma_options, water_scene='magma-receiver-mixed-equal-colour')
+((magma_off, _), (magma, magma_log),
+ (mixed_magma, _), (bracketed_magma, bracket_log),
+ (native_colour, native_colour_log), (equal_colour, _), (equal_owner, _),
+ (halo, halo_log)) = run_parallel([
+    (3, magma_options),
+    (3, dict(magma_receiver_view=1, tideglass_magma=1, **magma_options)),
+    (3, dict(magma_receiver_view=1, tideglass_magma=1, **mixed_magma_options)),
+    (3, dict(magma_receiver_view=1, tideglass_magma=1, tideglass_magma_bracket=1, **mixed_magma_options)),
+    (3, dict(magma_receiver_view=5, tideglass_magma=1, tideglass_magma_bracket=1, **mixed_magma_options)),
+    (3, dict(magma_receiver_view=5, tideglass_magma=1, tideglass_magma_bracket=1, **equal_magma_options)),
+    (3, dict(magma_receiver_view=1, tideglass_magma=1, tideglass_magma_bracket=1, **equal_magma_options)),
+    (3, dict(magma_receiver_view=2, tideglass_magma=1, **magma_options)),
+])
 assert 'TIDEGLASS magma receiver active material=magma draws=1 prefix=verified' in magma_log, magma_log[-2400:]
 assert magma[161][90] == (255,0,115,magma_off[161][90][3])
 assert len([(x,y) for y in range(H) for x in range(W) if magma[y][x] != magma_off[y][x]]) > 3000
@@ -132,25 +170,17 @@ for x,y in ((55,20),(116,130),(40,135),(250,165)):
 assert all(a[3] == b[3] for row, control in zip(magma, magma_off) for a,b in zip(row, control))
 print('Tideglass magma receiver: typed depth passed; water, sky, native discard and transparent pixels stayed unchanged')
 
-mixed_magma_options = dict(magma_options, water_scene='magma-receiver-mixed')
-mixed_magma, _ = run(3, magma_receiver_view=1, tideglass_magma=1, **mixed_magma_options)
-bracketed_magma, bracket_log = run(3, magma_receiver_view=1, tideglass_magma=1, tideglass_magma_bracket=1, **mixed_magma_options)
 assert 'TIDEGLASS magma native depth bracket captured draws=1' in bracket_log, bracket_log[-2400:]
 assert 'TIDEGLASS magma receiver validates causal depth and projected coverage' in bracket_log
 assert bracketed_magma == mixed_magma == magma, 'native depth bracket changed the visible typed receiver or admitted a foreground occluder'
 print('Tideglass magma bracket: exact projected raster and native depth-before/after recover only the visible receiver')
 
-native_colour, native_colour_log = run(3, magma_receiver_view=5, tideglass_magma=1, tideglass_magma_bracket=1, **mixed_magma_options)
 assert 'TIDEGLASS magma witness active source=native-block-colour classification=full-frame' in native_colour_log
 assert native_colour[161][90][:2] == (255,255) and native_colour[161][90][2] > 16, native_colour[161][90]
-equal_magma_options = dict(magma_options, water_scene='magma-receiver-mixed-equal-colour')
-equal_colour, _ = run(3, magma_receiver_view=5, tideglass_magma=1, tideglass_magma_bracket=1, **equal_magma_options)
 assert equal_colour[161][90][:2] == (255,0) and equal_colour[161][90][2] > 16, equal_colour[161][90]
-equal_owner, _ = run(3, magma_receiver_view=1, tideglass_magma=1, tideglass_magma_bracket=1, **equal_magma_options)
 assert equal_owner[161][90][:3] != (255,0,115), equal_owner[161][90]
 print('Tideglass magma witness: visible native color writes can be identified without admitting equal-depth pixels')
 
-halo, halo_log = run(3, magma_receiver_view=2, tideglass_magma=1, **magma_options)
 assert 'TIDEGLASS magma halo prepared 80x45 source=typed-receiver' in halo_log, halo_log[-2400:]
 assert halo[161][90][2] == 255 and 91 <= halo[161][90][1] <= 95, halo[161][90]
 assert all(halo[y][W//2:] == magma_off[y][W//2:] for y in range(H))

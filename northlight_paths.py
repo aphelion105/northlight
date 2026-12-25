@@ -715,6 +715,8 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
             build.run(command)
         else:
             compile_flags = _compile_flags(flags)
+            if not any(f.startswith('-g') for f in compile_flags):
+                compile_flags = [*compile_flags, '-g0']
             system_root = str(Path(command[0]).parent) if Path(command[0]).parent != Path('.') else None
             quiet = '-Wno-unused-command-line-argument'
 

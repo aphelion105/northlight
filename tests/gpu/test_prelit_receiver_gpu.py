@@ -1,5 +1,6 @@
 # northlight-test: requires=windows-gpu,zig,client,stormlib shared-build=d3d9_gpu_common_build.py
 """Edited interior shaders retain their mask and colour under directional removal."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -43,14 +44,15 @@ if os.environ.get('NORTHLIGHT_CAPTURE_VERTEX'):
 else:
     (out/'foreign.bin').unlink(missing_ok=True)
 exe = out/'prelit-receiver.exe'
-fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O0', '-UNDEBUG',
                 '-std=c++17', '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                 *fp.test_include_flags(), '-I'+str(fp.TESTS), str(fp.TESTS/'prelit_receiver_gpu.cpp'),
                 *(str(p) for p in common_inputs()), '-luser32', '-luuid', '-o', str(exe)])
-runs = []
-for index, backend in enumerate([fp.system_d3d9(),
-                                fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
-                                fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
+backends = [fp.system_d3d9(),
+            fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
+            fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
+def run_backend(item):
+    index, backend = item
     folder = out/str(index); folder.mkdir(exist_ok=True)
     (folder/'northlight-renderer.ini').write_text('[Renderer]\nSettingsOverlay=0\nExperimentalHDR=0\n')
     run = subprocess.run([str(exe), str(backend), str(folder), str(out)], cwd=folder,
@@ -62,6 +64,8 @@ for index, backend in enumerate([fp.system_d3d9(),
     assert 'GRASS_RECEIVER_PASS' in run.stdout
     if not os.environ.get('NORTHLIGHT_LIGHTING_BENCH'):
         assert 'UNMARK_RUN_GPU_PASS' in run.stdout
-    runs.append(dict(backend=str(backend), output=run.stdout))
+    return dict(backend=str(backend), output=run.stdout)
+with ThreadPoolExecutor(max_workers=len(backends)) as pool:
+    runs = list(pool.map(run_backend, enumerate(backends)))
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, runs=runs,
     scope='Real shader registration and authored colour/shadow endpoints through WorldRenderer; not a replay of the supplied screenshots.'), indent=2)+'\n')

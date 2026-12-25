@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client
+# northlight-test: requires=windows-gpu,zig,client shared-build=d3d9_gpu_common_build.py
 """Moving near casters remain current with retained environment shadows."""
 import argparse,ctypes,json,os,subprocess,sys
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 sys.path.insert(0,str(fp.TESTS))
 from validate_native_scene_trace import processes
 p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,default=fp.output_dir()/'near-shadow-interval-gpu');p.add_argument('--backend',action='append');a=p.parse_args()
@@ -16,14 +17,12 @@ api.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_ulong];api.ReleaseMut
 mutex=api.CreateMutexW(None,0,'Local\\NorthlightOfflineGPU')
 if not mutex or api.WaitForSingleObject(mutex,0) not in (0,128):raise RuntimeError('Another offline GPU test is active')
 try:
-    fp.out=lambda:out/'toolchain'
-    sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
     env=fp.zig_env()
     for key,folder in [('TEMP','temp'),('TMP','temp'),('DXVK_SHADER_CACHE_PATH','shader-cache'),('DXVK_STATE_CACHE_PATH','state-cache')]:
         (out/folder).mkdir(exist_ok=True);env[key]=str(out/folder)
     env.update(DXVK_LOG_PATH=str(out),DISABLE_VULKAN_OBS_CAPTURE='1')
     exe=out/'near-interval.exe'
-    command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),str(fp.TESTS/'near_shadow_interval_gpu.cpp'),*(str(fp.src(s)) for s in sources),'-luser32','-luuid','-o',str(exe)]
+    command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O0','-UNDEBUG','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),str(fp.TESTS/'near_shadow_interval_gpu.cpp'),*(str(p) for p in common_inputs()),'-luser32','-luuid','-o',str(exe)]
     fp.build_fixture(command,env=env,log=out/'compile.log',timeout=300)
     results=[]
     for index,backend in enumerate(a.backend):

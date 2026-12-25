@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client timing prebuild
+# northlight-test: requires=windows-gpu,zig,client timing prebuild shared-build=d3d9_gpu_common_build.py
 """Exact point-cube output, clipped-gap batching and bounded static retention."""
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ import subprocess
 import sys
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 import client_fixtures
 from validate_native_scene_trace import processes
 
@@ -71,7 +72,7 @@ if a.reference_point_from:
  if 'preparePointTerrain(' not in point:reference+=['-DNORTHLIGHT_POINT_TERRAIN_MEMO_REFERENCE=1']
  if 'occupiedFaces' not in point:reference+=['-DNORTHLIGHT_POINT_EMPTY_TERRAIN_REFERENCE=1']
 if not a.reference_point_from:reference+=['-DNORTHLIGHT_POINT_PRESSURE_RECYCLE_TEST=1']
-cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*reference,'-I',out,*fp.test_include_flags(),fixture,*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*reference,'-I',out,*fp.test_include_flags(),fixture,*common_inputs(),'-luser32','-luuid','-o',exe]
 fp.build_fixture(cmd,env=env,log=out/'compile.log',timeout=300)
 fp.build_only_done()
 backends=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
