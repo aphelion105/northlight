@@ -17,6 +17,7 @@ public:
     static constexpr float kArea = kCells * kCellSize;
 
     GroundMap();
+    explicit GroundMap(const struct WaterHostGround& field);
     // A coarser map of the same size, reaching further. retryMissing: ground not yet loaded when asked about is asked about again.
     GroundMap(float cellSize, bool retryMissing);
     ~GroundMap();

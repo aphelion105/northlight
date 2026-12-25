@@ -163,6 +163,7 @@
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
 #include "../water/tideglass_x64_inputs.h"
+#include "../water/tideglass_rain_packets.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include "sky_state.h"       // unified per-frame SkyFrame resolver (sky parity slice)
 #include "fog_state.h"       // per-frame fog medium (fog parity slice)
@@ -1092,6 +1093,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         formats(physical,VK_FORMAT_R16G16B16A16_SFLOAT,&format);
         constexpr VkFormatFeatureFlags froxelFlags=VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
                                                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        dev->host.splashFormat=(format.optimalTilingFeatures&(needed|heightFlags))==(needed|heightFlags);
         dev->host.compute.storageImages=(format.optimalTilingFeatures&froxelFlags)==froxelFlags;
         dev->host.magmaGlowSupported=(format.optimalTilingFeatures&bakeMips)==bakeMips;
         dev->host.magmaGraphicsQueues=graphicsQueues;
@@ -3038,6 +3040,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 #include "tideglass_ships.inl"
 #include "tideglass_reflection.inl"
 #include "tideglass_ground.inl"
+#include "tideglass_splashes.inl"
 #include "tideglass_surface.inl"
 #include "tideglass_slime.inl"
 #include "tideglass_puddles.inl"
@@ -4253,7 +4256,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
              state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,nameDraws,r.missing,variantsMade.load(),variantsSkipped.load());
     WorldLightingFrame lighting;
     FogReceivers receivers{*water,f->depth};
-    const auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime))||underwater||puddles?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
+    auto ground=(liquidSurface&&(s.tideglassSurface||s.tideglassSlime))||underwater||puddles?tideglassGroundMap(dev,cb,*f,state):TideglassGroundMap{};
+    if((puddles||(liquidSurface&&s.tideglassSurface))&&s.water&&state.camera)
+        prepareTideglassSplashes(dev,cb,*f,state,s.water->config.rainRings,ground);
     if(liquidSurface){
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
@@ -5095,7 +5100,10 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
     auroraBegin(dev,cb);
     replayBegin(dev,cb,info);
     const VkResult result=dev->BeginCommandBuffer(cb,info);
-    if(result==VK_SUCCESS){clearDynamicDepth(dev,cb);terrainAutoBegin(dev,cb,*info);spellConsumerBegin(dev,cb,*info);}
+    if(result==VK_SUCCESS){
+        splashBinding(cb)=SplashBinding{cb};
+        clearDynamicDepth(dev,cb);terrainAutoBegin(dev,cb,*info);spellConsumerBegin(dev,cb,*info);
+    }
     if(result==VK_SUCCESS&&!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)){
         auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
         hostForgetReadbacks(dev,VK_NULL_HANDLE,1,&cb);
@@ -5197,6 +5205,8 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t count,
                                                  const VkDescriptorSet* list,uint32_t dynamicCount,const uint32_t* dynamicOffsets){
     Device* dev=deviceOf(cb);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&first<=3&&3-first<count)
+        splashBinding(cb).set=list[3-first];
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)lightprobe::sets(cb,first,count,list);
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)receivermarks::sets(cb,first,count,list);
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){auroraBindSets(cb,layout,first,count,list);spellConsumerBindSets(dev,cb,first,count);blobBindSets(cb,first,count,list);}
@@ -5327,6 +5337,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     Device* dev=deviceOf(cb);
     prepareDrawDepth(deviceOf(cb),cb);
     NL_DRAW_GATE(cb);
+    if(keep&&cls==nlvk::DrawClass::Weather&&inst==1&&dev->host.splashFormat&&tideglassFamilyOn())
+        captureTideglassSplashes(dev,cb,v,fv,fi);
     lightprobe::draw(dev,cb,false,v,fv,0,fi);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
     BlobDraw blob;
@@ -5656,6 +5668,7 @@ VKAPI_ATTR void VKAPI_CALL CmdSetScissor(VkCommandBuffer cb,uint32_t first,uint3
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
     lightprobe::vertex(cb,first,n,b,o);
     menugeom::vertex(cb,first,n,b,o);
+    if(!first&&n){auto& input=splashBinding(cb);input.buffer=b[0];input.offset=o[0];}
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n)](Device* d,VkCommandBuffer c){
         d->CmdBindVertexBuffers(c,first,uint32_t(bs.size()),bs.data(),os.data());});
     deviceOf(cb)->CmdBindVertexBuffers(cb,first,n,b,o);
@@ -5663,6 +5676,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cb,uint32_t firs
 void replayVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,const VkDeviceSize* sizes,const VkDeviceSize* strides){
     lightprobe::vertex(cb,first,n,b,o);
     menugeom::vertex(cb,first,n,b,o);
+    if(!first&&n){auto& input=splashBinding(cb);input.buffer=b[0];input.offset=o[0];}
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n),
                     ss=sizes?std::vector<VkDeviceSize>(sizes,sizes+n):std::vector<VkDeviceSize>(),
                     st=strides?std::vector<VkDeviceSize>(strides,strides+n):std::vector<VkDeviceSize>()](Device* d,VkCommandBuffer c){

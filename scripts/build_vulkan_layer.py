@@ -1118,10 +1118,10 @@ float3 viewPositionDistance(float2 uv,float z) {
     compile_hlsl_fragment(tool, generated, 'sky_cloud_volume', volume.replace(include, density, 1), 'LayerSkyCloudVolume', 'float4')
 
 
-def compile_tideglass_fragment(tool, generated, source, shader):
+def compile_tideglass_fragment(tool, generated, source, shader, stage="frag"):
     _submit_shader(
         _run_glslang,
-        [str(tool), '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
+        [str(tool), '-D', '-V', '-S', stage, '-e', 'main', '--hlsl-dx9-compatible',
          '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
          '-o', str(generated / (shader + '.h')), str(source)],
         shader,
@@ -1195,6 +1195,11 @@ def compile_tideglass(tool, generated):
     compile_tideglass_fragment(tool, generated, water / 'contact_ps.hlsl', 'tideglass_contact_marks')
     compile_tideglass_fragment(tool, generated, water / 'contact_spread_ps.hlsl', 'tideglass_contact_spread')
     compile_tideglass_fragment(tool, generated, water / 'puddle_ps.hlsl', 'tideglass_puddle')
+    for stage in ('vert', 'frag'):
+        name = 'tideglass_splash_' + stage
+        path = water / (name + '.hlsl')
+        path.write_bytes((northlight_paths.SRC / 'vklayer' / path.name).read_bytes())
+        compile_tideglass_fragment(tool, generated, path, name, stage)
 
     magma_halo = water / 'tideglass_magma_halo.hlsl'
     magma_halo.write_text('''#define main tideglassMagmaHalo

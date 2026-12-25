@@ -148,6 +148,7 @@ extern "C" __attribute__((no_builtin("memcmp"),no_builtin("bcmp"))) int memcmp(c
 #endif
 #ifdef _WIN64
 #include "tideglass_x64_client.h"
+#include "tideglass_surface_inputs.h"
 #endif
 #endif
 #include "renderer_startup.h"
@@ -497,6 +498,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     bool puddlesReported=false;
 #ifdef _WIN64
     NorthlightTideglass::PuddleGround puddleGround;
+    NorthlightTideglass::SurfaceInputs waterInputs;
 #endif
     bool cooperativeWaterEnabled=false;
 #ifndef _WIN64
@@ -6497,6 +6499,26 @@ public:
     HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE t,UINT start,UINT count) override { Guard mirrorLock(mirrorState.gate);
         NorthlightAutoDisplacement::Args geometry{{t,0,0,0,start,count,false}};
         bool nativeSky=false,skyCaptured=false;
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+        if(cooperativeWaterEnabled&&enabled&&t==D3DPT_TRIANGLELIST&&count&&count<=NorthlightTideglass::MaxRainParticles&&
+           world&&world->hasContext()&&world->weather().kind==NorthlightWeather::Kind::Rain){
+            auto stream=mirrorState.streams[0];
+            const bool query=!stream.known||!mirrorState.active();
+            if(query){
+                stream.buffer=nullptr;
+                stream.known=SUCCEEDED(ext->GetStreamSource(0,&stream.buffer,&stream.offset,&stream.stride));
+            }
+            if(stream.known&&stream.buffer&&stream.stride==sizeof(NorthlightTideglass::RainVertex)){
+                const uint64_t offset=stream.offset+uint64_t(start)*stream.stride;
+                float age[4]{};
+                if(offset<=UINT_MAX&&SUCCEEDED(ext->GetVertexShaderConstantF(6,age,1))){
+                    if(waterInputs.observe(stream.buffer,UINT(offset),count,age[0],world->tideglassMap()))
+                        reportTideglassFeature(256,"native rain packet captured");
+                }
+            }
+            if(query)drop(stream.buffer);
+        }
+#endif
         auto raw=[&]{return ext->DrawPrimitive(t,start,count);};
         auto draw=[&]{return submitGameDraw(count,nativeSky,&skyCaptured,raw);};
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::primitive(t,start,count);

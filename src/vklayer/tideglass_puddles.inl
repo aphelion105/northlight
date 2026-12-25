@@ -47,6 +47,7 @@ bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
     pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[2]={scene->view,true};pass.textures[7]=ground.bed;
+    if(ground.rings.view){pass.textures[9]=ground.rings;std::copy_n(ground.ringArea,4,c[44]);}
     pass.textures[13]={actor->view};pass.textures[14]={liquids.view};pass.textures[15]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return reject(4,"the pass could not be made");

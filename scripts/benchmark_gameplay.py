@@ -1373,6 +1373,12 @@ def stage(args, scene, client, report):
         builds = Path('northlight-client-builds.json')
         if args.case in ('x64-native', 'x64-dxvk') and (runtime / builds).is_file():
             files[builds] = runtime / builds
+        if args.case in ('x64-native', 'x64-dxvk') and (runtime / 'water-core.dll').is_file():
+            archive = Path('northlight-liquids-d3d11.bin')
+            for base in (runtime, args.client):
+                if (base / archive).is_file():
+                    files[archive] = base / archive
+                    break
         for preset in sorted((runtime / 'appearance-presets').glob('*.ini')):
             if preset.is_file():
                 files[preset.relative_to(runtime)] = preset
@@ -2094,7 +2100,8 @@ def backend_evidence(args, output, scene=None):
             mirror = any('TIDEGLASS static mirror active source=world-cache' in line for line in layer)
             mirror_cache = next((match for line in layer if (match := re.search(
                 r'TIDEGLASS static mirror ready map=(\S+) nodes=(\d+) bytes=(\d+) radius=([\d.]+)', line))), None)
-            rings = any('TIDEGLASS rain rings active model=analytic' in line for line in layer)
+            rings = any(re.search(r'TIDEGLASS rain rings active model=(analytic|native)\b', line) for line in layer)
+            native_impacts = any('TIDEGLASS native rain impacts drawn count=' in line for line in layer)
             ship_wakes = max((int(match[1]) for line in layer if (match := re.search(
                 r'TIDEGLASS ship wakes active map=\S+ boats=([1-9]\d*)$', line))), default=0)
             actor_mirror = max((int(match[1]) for line in layer if (match := re.search(
@@ -2210,6 +2217,8 @@ def backend_evidence(args, output, scene=None):
                                                          bytes=int(mirror_cache[3]), radius=float(mirror_cache[4]))
             if rings:
                 result['tideglass_rain_rings'] = True
+            if native_impacts:
+                result['native_rain_splashes'] = True
             if ship_wakes:
                 result['tideglass_ship_wakes'] = ship_wakes
             if actor_mirror:
@@ -3052,6 +3061,7 @@ def write_runtime(output, report):
                  'SolarGlare': 'solar_glare', 'LunarGlare': 'lunar_glare',
                  'TideglassUnderwater': 'tideglass_underwater', 'TideglassSurface': 'tideglass_surface',
                  'TideglassReflections': 'tideglass_reflections', 'TideglassStaticMirror': 'tideglass_static_mirror',
+                 'TideglassNativeRainSplashes': 'native_rain_splashes',
                  'TideglassRainRings': 'tideglass_rain_rings', 'TideglassShipWakes': 'tideglass_ship_wakes',
                  'TideglassActorMirror': 'tideglass_actor_mirror_draws', 'TideglassMagma': 'tideglass_magma_surface',
                  'Aurora': 'aurora', 'SpellFog': 'spell_fog_medium', 'SpellFogAdditive': 'spell_fog_additive_medium'}
@@ -3242,6 +3252,9 @@ def attempt(args, scene):
             if (scene == 'sewers' and args.case == 'x64-d3d11' and args.effects != 0
                     and not report['backend']['underwater_wmo_cache']):
                 raise ValueError('The sewers fixture did not sample a submerged authored WMO liquid cell')
+            if (scene == 'ratchet' and args.case == 'x64-vklayer' and getattr(args, 'require_native_rain', False)
+                    and not (report['backend'].get('native_rain_splashes') and report['backend'].get('tideglass_rain_rings'))):
+                raise ValueError('Ratchet did not render native Tideglass splash rings')
             if (scene == 'harbour' and args.case == 'x64-d3d11' and getattr(args, 'require_native_rain', False)
                     and not (report['backend']['native_rain_splashes'] and report['backend']['water_rain_rings'])):
                 raise ValueError('The rainy harbour did not render native Tideglass splash rings')
@@ -3463,7 +3476,7 @@ def main():
     weather_fixture.add_argument('--rain', action='store_true', help='Run the scene with the heavy rain fixture')
     weather_fixture.add_argument('--snow', action='store_true', help='Run the scene with the heavy snow fixture')
     weather_fixture.add_argument('--sand', action='store_true', help='Run the scene with the sandstorm fixture')
-    parser.add_argument('--require-native-rain', action='store_true', help='Require native splash packets and Tideglass rings in the rainy harbour')
+    parser.add_argument('--require-native-rain', action='store_true', help='Require native splash packets and Tideglass rings in the D3D11 harbour or Vulkan Ratchet scene')
     weather_fixture.add_argument('--weather', choices=fixture.WEATHER_STATES, help='Run a heavy weather fixture')
     parser.add_argument('--world-minute', type=int, choices=range(1440), default=fixture.WORLD_MINUTE,
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
@@ -3623,8 +3636,10 @@ def main():
             args.dxvk_instancing or args.normal_palette) and (
             not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')
-    if args.require_native_rain and (args.case != 'x64-d3d11' or not args.rain or 'harbour' not in args.scene or args.effects == 0):
-        parser.error('--require-native-rain requires x64-d3d11, --scene harbour, --rain and enabled effects')
+    if args.require_native_rain:
+        required_scene = {'x64-d3d11': 'harbour', 'x64-vklayer': 'ratchet'}.get(args.case)
+        if not required_scene or required_scene not in args.scene or not args.rain or args.effects == 0:
+            parser.error('--require-native-rain requires --rain and enabled effects in x64-d3d11 harbour or x64-vklayer ratchet')
     if args.menu_weather and args.case not in ('x64-d3d11', 'x64-vklayer'):
         parser.error('--menu-weather requires the x64-d3d11 or x64-vklayer case')
     if args.menu_backdrop and args.case not in ('x64-d3d11', 'x64-vklayer', 'x64-dxvk'):

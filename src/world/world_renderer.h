@@ -2612,6 +2612,11 @@ private:
 public:
 #endif
 #if defined(NORTHLIGHT_WATER) && defined(_WIN64)
+    void tideglassRoots(std::vector<float>& roots)const{
+        roots.clear();
+        for(const auto& p:replays)if(p&&p->shadowSkinned&&p->captureRootValid)
+            roots.insert(roots.end(),p->captureRoot,p->captureRoot+3);
+    }
     bool tideglassFrame(WaterHostWorldFrame& worldFrame){
         if(!hasContext()||menuDomain)return false;
         auto& input=worldFrame.values;

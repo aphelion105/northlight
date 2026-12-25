@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_values.h"
+#include "host_ground.h"
 #include "surface_fog.h"
 #include <cstddef>
 
@@ -45,7 +46,9 @@ struct WaterHostWorldFrame
     // without it (kWaterHostWorldFrameBaseSize), and older cores accept only that.
     uint32_t reflectionObjectCount = 0;
     WaterHostReflectionObject reflectionObjects[kWaterHostMaxReflectionObjects] = {};
+    WaterHostGround ground{};
 };
+constexpr uint32_t kWaterHostTransportSize = offsetof(WaterHostWorldFrame, ground);
 constexpr uint32_t kWaterHostWorldFrameBaseSize = offsetof(WaterHostWorldFrame, reflectionObjectCount);
 struct WaterHostReflection
 {

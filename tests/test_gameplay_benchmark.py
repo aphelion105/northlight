@@ -1096,13 +1096,16 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 bench.backend_evidence(args, root)
             args.require_aurora = True
             with log.open('a', encoding='utf-8') as stream:
-                stream.write('TIDEGLASS surface active material=water prefix=verified\n')
+                stream.write('TIDEGLASS surface active material=water prefix=verified\n'
+                             'TIDEGLASS native rain impacts drawn count=15\n'
+                             'TIDEGLASS rain rings active model=native intensity=0.8\n')
             with self.assertRaisesRegex(ValueError, 'authenticate and render'):
                 bench.backend_evidence(args, root)
             with log.open('a', encoding='utf-8') as stream:
                 stream.write('AURORA active admitted=18 executed=18 ribbon=d6ed76479860b6a7 mask=5f9b4767929f6573\n')
             accepted = bench.backend_evidence(args, root)
             self.assertTrue(accepted['tideglass_surface'])
+            self.assertTrue(accepted['tideglass_rain_rings'] and accepted['native_rain_splashes'])
             self.assertEqual((accepted['aurora']['admitted'], accepted['aurora']['executed']), (18, 18))
             args.require_water_surface = args.require_aurora = False
             self.assertTrue(info['horizon_haze'] and info['world_fog'])

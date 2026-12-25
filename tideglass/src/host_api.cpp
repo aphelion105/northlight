@@ -142,7 +142,7 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
 {
     return Boundary([&]() -> WaterHostFrame* {
         if (!values || (size != sizeof(*values) && size != kWaterHostWorldFrameBaseSize &&
-                        size != sizeof(WaterHostWorldFrame))) return nullptr;
+                        size != kWaterHostTransportSize && size != sizeof(WaterHostWorldFrame))) return nullptr;
         FrameInputs input = {};
         static_cast<WaterFrameValues&>(input) = *values;
         if (size != sizeof(*values)) {
@@ -158,7 +158,19 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
             input.sceneAmbientColor = values->ambientColor;
             input.sceneDirectColor = values->directColor;
             static_assert(kWaterHostMaxReflectionObjects == kMaxReflectionObjects);
-            const auto count = size == sizeof(WaterHostWorldFrame) ? std::min(world.reflectionObjectCount, kWaterHostMaxReflectionObjects) : 0u;
+            if (size == sizeof(WaterHostWorldFrame) && world.ground.revision) {
+                const auto& field = world.ground;
+                if (field.side != GroundMap::kCells || !field.bed || !field.shore || !field.liquid) return nullptr;
+                // Keep the prepared revision across frames. Publish takes its immutable snapshot.
+                thread_local std::unique_ptr<GroundMap> map;
+                thread_local uint64_t revision = 0;
+                if (!map || revision != field.revision) {
+                    map = std::make_unique<GroundMap>(field);
+                    revision = field.revision;
+                }
+                input.ground = map.get();
+            }
+            const auto count = size >= kWaterHostTransportSize ? std::min(world.reflectionObjectCount, kWaterHostMaxReflectionObjects) : 0u;
             for (uint32_t i = 0; i < count; ++i) {
                 const auto& supplied = world.reflectionObjects[i];
                 ReflectionObject object;

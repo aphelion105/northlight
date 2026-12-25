@@ -146,6 +146,12 @@ public:
         }
         std::sort(contacts.begin(),contacts.end(),[](const Contact& a,const Contact& b){return a.distance<b.distance;});
     }
+    template<class Window> void sampleWindow(const float* roots,std::size_t count,const float* camera,unsigned now,const Window& window){
+        sample(roots,count,camera,now,[&](const float* at){
+            const auto liquid=window.sample(at[0],at[1],at[2]);
+            return Surface{liquid.kind,liquid.surface};
+        });
+    }
     // The nearest contacts of the last sample in one liquid.
     int movers(unsigned liquid,WaterMover (&out)[kWaterMaxMovers])const{
         int count=0;

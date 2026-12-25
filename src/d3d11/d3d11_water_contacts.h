@@ -1,5 +1,6 @@
 #pragma once
 #include "d3d11_water_program.h"
+#include "../water/tideglass_rain_packets.h"
 #include "TideglassContact.h"
 #include "TideglassLevel.h"
 #include "WaterContactStep.h"
@@ -34,7 +35,7 @@ struct WaterSplashes {
     // A source packet can be destroyed or its vertex allocation reused as soon
     // as the 0.25-second stock splash animation ends. Keep its own ordered GPU copy.
     bool capture(ID3D11Device *dev,ID3D11DeviceContext *ctx,UINT first,UINT count,float age,double now) {
-        constexpr UINT stride=24,maxVertices=3*8192;
+        constexpr UINT stride=sizeof(NorthlightTideglass::RainVertex),maxVertices=3*kWaterMaxSplashes;
         if (!add || !count || count%3 || count>maxVertices || !std::isfinite(age) || age<0) return false;
         D3D11_PRIMITIVE_TOPOLOGY primitive;ctx->IAGetPrimitiveTopology(&primitive);
         ComPtr<ID3D11Buffer> source;UINT actual=0,offset=0;ctx->IAGetVertexBuffers(0,1,&source,&actual,&offset);
@@ -46,7 +47,7 @@ struct WaterSplashes {
         UINT total=0;
         for (auto &p:packets) {
             total+=p.count;
-            if (p.native==source && p.start==begin && p.count==count && std::abs(age-(p.age+(now-p.seen)*.9765625))<.05) {
+            if (p.native==source && p.start==begin && p.count==count && std::abs(age-(p.age+(now-p.seen)*NorthlightTideglass::RainClockRate))<.05) {
                 p.seen=now;p.age=age;return true;
             }
         }
@@ -77,9 +78,9 @@ struct WaterSplashes {
         ctx->IASetInputLayout(layout.Get());ctx->VSSetShader(vertex.Get(),nullptr,0);ctx->PSSetShader(pixel.Get(),nullptr,0);
         ctx->VSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());ctx->VSSetSamplers(0,1,renderer.linear.GetAddressOf());
         ID3D11ShaderResourceView *heights[]={bed,level};ctx->VSSetShaderResources(0,2,heights);
-        const UINT stride=24,offset=0;
+        const UINT stride=sizeof(NorthlightTideglass::RainVertex),offset=0;
         for (const auto &p:packets) {
-            constants[1][0]=p.age+float((now-p.seen)*.9765625);
+            constants[1][0]=p.age+float((now-p.seen)*NorthlightTideglass::RainClockRate);
             ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,constants,0,0);
             ctx->IASetVertexBuffers(0,1,p.copy.GetAddressOf(),&stride,&offset);ctx->Draw(p.count,0);
         }

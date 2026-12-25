@@ -33,11 +33,17 @@ int main(int argc,char** argv){
     r.origin[0]=r.origin[1]=-76.8f;
     r.bed=solid({0,1,0,0});
     auto* mask=solid({1,1,1,1});
+    DWORD wall=0;
     auto check=[&](bool draw,bool changed){
+        unsigned innerRed=0;
         auto* frame=api->copy_frame(&input,sizeof(input));assert(frame);
         WaterHostStamp stamp{};
         assert(api->begin_frame(context,frame,&stamp));api->release_frame(frame);
         ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_STENCIL,stock,1,0x80));
+        if(wall){
+            D3DRECT sides[]={{0,0,10,64},{54,0,64,64},{10,0,54,10},{10,54,54,64}};
+            ok(d->Clear(4,sides,D3DCLEAR_TARGET,wall,1,0));
+        }
         ok(d->BeginScene());
         const bool drawn=api->draw(context,stamp,WaterHostPuddles,&r.base,1)!=0;
         ok(d->EndScene());assert(drawn==draw);
@@ -50,6 +56,7 @@ int main(int argc,char** argv){
             const auto* row=reinterpret_cast<const DWORD*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch);
             for(unsigned x=0;x<size;++x){
                 assert((row[x]>>24)==(stock>>24));
+                if(x>=13&&y>=13&&x<51&&y<51)innerRed+=(row[x]>>16)&255;
                 count+=row[x]!=stock;
                 reflected+=(row[x]&255)>(stock&255)+2;
             }
@@ -57,9 +64,22 @@ int main(int argc,char** argv){
         ok(staging->UnlockRect());
         std::printf("wet=%.2f changed=%u reflected=%u\n",r.wetness,count,reflected);std::fflush(stdout);
         assert(changed ? count>size && reflected>0 : count==0);
+        return innerRed;
     };
     check(false,false);
     r.wetness=1;check(true,true);
+    // Keep the receiver colour fixed. The same wall at view depth 3 changes
+    // only its red channel. Only a reflected hit can carry it into the interior.
+    auto* flat=r.base.depth;
+    r.base.depth=gpu.tex(rgbaImage(size,size,[](unsigned x,unsigned y){
+        const bool wall=x<10||x>=54||y<10||y>=54;
+        return F{wall?1.001f-.1f/3:.976f,0,0,0};
+    }));
+    wall=0x530000ff;const auto dark=check(true,true);
+    wall=0x53ff00ff;const auto bright=check(true,true);
+    std::printf("Reflected red change %d\n",int(bright)-int(dark));
+    assert(bright>dark+50);
+    r.base.depth=flat;wall=0;
     for(auto** slot:{&r.actors,&r.base.nativeWater,&r.effects,&r.rainMask}){
         *slot=mask;check(true,false);*slot=nullptr;
     }

@@ -10,6 +10,9 @@
 #include "lock_meter.h"
 #include "replay_copies.h"
 #include "particle_uploads.h"
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+#include "tideglass_rain_packets.h"
+#endif
 #include "buffer_range_revisions.h"
 
 // Only client-created buffers are wrapped. The real device always receives
@@ -57,6 +60,9 @@ struct Record {
     std::atomic<bool> spellGuard{false}; // task 34: the spell layer guards bytes of this buffer; set/cleared through markSpellGuard, tested (relaxed) by Buffer::Lock
     std::atomic<bool> materialGuarded{false};
     mutable std::atomic<bool> rotatingBacking{false};
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+    std::vector<unsigned char> rainVertices;
+#endif
     NorthlightReplayCopies::Slot copy; // 0.3.192 (CS): the replay-side CPU copy (replay_copies.h); attached only while the stream is active
 };
 inline std::unordered_map<void*,Record*> records;
@@ -78,6 +84,17 @@ inline Record* findRecordLocked(void* address){
     if constexpr(sizeof(void*)==4)recordHint(address)={address,it->second};
     return it->second;
 }
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+inline bool rainUpload(void* buffer,unsigned count,std::vector<NorthlightTideglass::RainVertex>& out){
+    std::lock_guard<std::mutex> guard(mutex);
+    auto* entry=findRecordLocked(buffer);
+    const auto size=count*3*sizeof(NorthlightTideglass::RainVertex);
+    if(!entry||entry->locks.load()||size>entry->rainVertices.size())return false;
+    out.resize(3*count);
+    std::memcpy(out.data(),entry->rainVertices.data(),size);
+    return true;
+}
+#endif
 inline void eraseRecordLocked(void* address){
     if constexpr(sizeof(void*)==4){
         auto& hint=recordHint(address);
@@ -295,6 +312,10 @@ template<class T,class Forward> class Buffer final:public Forward {
     uint64_t previousWriteRevision=0,pendingWriteRevision=0;
     uint64_t rangePrevious=0,rangeBegin=0,rangeBytes=0;
     bool rangeWrite=false,rangeWhole=false,nestedUpload=false;
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+    const void* rainWrite=nullptr;
+    unsigned rainSize=0;
+#endif
     NorthlightParticleUploads::Pending particleWrite;
 public:
     bool hasCopySlotForTest()const{return record.copy.attached;} // the CPU copy slot exists only for buffers created while the stream is active
@@ -420,6 +441,17 @@ public:
         const DWORD driverFlags=retired?D3DLOCK_NOOVERWRITE:flags;
         if((driverFlags&D3DLOCK_DISCARD)&&discardBytes)NorthlightLockMeter::discard(NorthlightLockMeter::Game,discardBytes);
         const HRESULT hr=this->real->Lock(offset,size,data,driverFlags);
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+        // A stock patter buffer contains exactly 6144 three-vertex PCT triangles.
+        if constexpr(std::is_same_v<T,IDirect3DVertexBuffer9>){
+            if(record.metadata.size==NorthlightTideglass::MaxRainParticles*3*sizeof(NorthlightTideglass::RainVertex)
+               &&SUCCEEDED(hr)&&!(flags&D3DLOCK_READONLY)){
+                rainWrite=!offset&&!lockedBefore&&data?*data:nullptr;
+                rainSize=size?size:record.metadata.size;
+                record.rainVertices.clear();
+            }
+        }
+#endif
         // 0.3.192 (CS): the write the stream replays (or a pass-through lock the game writes through) is mirrored into the CPU copy at Unlock.
         if(record.copy.attached&&!(flags&D3DLOCK_READONLY)&&NorthlightReplayCopies::enabled.load(std::memory_order_relaxed)){
             if(FAILED(hr))NorthlightReplayCopies::invalidate(record.copy);
@@ -453,7 +485,34 @@ public:
 #ifdef NORTHLIGHT_REPLAY_UPLOAD
         NorthlightReplayCopies::finishUpload(record.exposed);
 #endif
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+        if(rainWrite){
+            using namespace NorthlightTideglass;
+            RainVertex tri[3];
+            if(rainSize>=sizeof tri&&rainSize<=record.metadata.size&&record.locks.load()==1){
+                // Prefer the stream's cached upload over reads from write-combined driver memory.
+                const auto& source=NorthlightReplayCopies::unlockSource;
+                const auto* begin=source.target==record.exposed&&source.bytes&&!source.off&&source.size>=rainSize
+                    ?source.bytes:static_cast<const unsigned char*>(rainWrite);
+                std::memcpy(tri,begin,sizeof tri);
+                if(rainTriangle(tri)){
+                    unsigned size=sizeof tri;
+                    while(size<=rainSize-sizeof tri){
+                        std::memcpy(tri,begin+size,sizeof tri);
+                        if(!rainTriangle(tri))break;
+                        size+=sizeof tri;
+                    }
+                    try {record.rainVertices.assign(begin,begin+size);}
+                    catch(const std::bad_alloc&){record.rainVertices.clear();}
+                }
+            }
+            rainWrite=nullptr;
+        }
+#endif
         HRESULT hr=this->real->Unlock();
+#if defined(_WIN64) && defined(NORTHLIGHT_WATER)
+        if(FAILED(hr))record.rainVertices.clear();
+#endif
         if(particleWrite.active){
             const auto source=NorthlightReplayCopies::unlockSource;
             if(SUCCEEDED(hr)&&record.locks.load(std::memory_order_relaxed)==1&&source.bytes&&(!source.target||source.target==record.exposed)&&source.off<=particleWrite.offset&&

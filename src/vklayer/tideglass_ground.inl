@@ -3,7 +3,8 @@
 
 // This frame's height textures. No bed view: nothing is known here yet, so the liquids are drawn without a shore.
 struct TideglassGroundMap {
-    HostTexture bed,shore;
+    HostTexture bed,shore,rings;
+    float ringArea[4]{};
     float origin[2]{};
     bool liquid=false;   // some liquid height is known nearby
     bool slime=false;    // the terrain itself holds slime, a pool inside a building has no bank

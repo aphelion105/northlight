@@ -124,6 +124,7 @@
         directTideglassFrame=~0u;
         tideglassWakes.reset();
         tideglassTransports.reset();
+        waterInputs.reset();
 #endif
     }
     IDirect3DTexture9* tideglassCoverage(IDirect3DTexture9* mask){
@@ -244,6 +245,10 @@
                 values.cameraWaterHeight=values.cameraPosition[2]+inputs.depth;
             }
             const unsigned now=GetTickCount();
+            waterInputs.supply(*world,inputsFrame,rootPath);
+            if(values.splashCount)reportTideglassFeature(32,"native rain impacts accepted");
+            if(values.moverCount)reportTideglassFeature(64,"unit contacts accepted");
+            if(inputsFrame.ground.revision)reportTideglassFeature(128,"water depth and shore distances supplied");
             tideglassWakes.sample(inputs,now,values);
             tideglassTransports.sample(inputs,now,inputsFrame);
             reportTideglassTransports(inputs,now,inputsFrame);
