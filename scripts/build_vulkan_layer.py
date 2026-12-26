@@ -1406,8 +1406,9 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, actor_reflection, 'tideglass_actor_reflection')
 
 
-def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
-          opt_level='-O2', shared_obj_dir=None):
+def object_commands(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
+                    opt_level='-O2', shared_obj_dir=None):
+    """Prepare SPIR-V, then describe each compile, its object and whether it is needed."""
     include = headers(vulkan_headers)
     out.mkdir(parents=True, exist_ok=True)
     if generated_dir is not None:
@@ -1424,7 +1425,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
             signature.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
         (generated / 'pipeline_cache_signature.h').write_text(
             'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
-    dll = out / 'northlight.vulkan.dll'
     common_flags = [
         str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17',
         '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include),
@@ -1452,7 +1452,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp',
         northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c',
     ]
-    zig_env = northlight_paths.zig_env()
     tasks = [
         ([*common_flags, opt_level, *cxx_flags, '-c', str(SOURCE), '-o',
           str(obj_dir / 'vk_layer_northlight.o')], obj_dir / 'vk_layer_northlight.o', True),
@@ -1463,6 +1462,16 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         need_build = shared_obj_dir is None or not obj.is_file()
         tasks.append(([*common_flags, '-O2', '-c', *extra, str(src), '-o', str(obj)], obj, need_build))
 
+    return tasks
+
+
+def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
+          opt_level='-O2', shared_obj_dir=None):
+    tasks = object_commands(out, vulkan_headers=vulkan_headers, glslang_tool=glslang_tool,
+                            cxx_flags=cxx_flags, generated_dir=generated_dir, opt_level=opt_level,
+                            shared_obj_dir=shared_obj_dir)
+    zig_env = northlight_paths.zig_env()
+
     def compile_tu(cmd):
         result = subprocess.run(cmd, env=zig_env)
         if result.returncode:
@@ -1472,6 +1481,11 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
     with ThreadPoolExecutor(max_workers=min(len(to_compile), os.cpu_count() or 4)) as pool:
         for fut in [pool.submit(compile_tu, cmd) for cmd in to_compile]:
             fut.result()
+    link_layer(out, tasks, zig_env)
+
+
+def link_layer(out, tasks, zig_env):
+    dll = out / 'northlight.vulkan.dll'
     objects = [str(obj) for _, obj, _ in tasks]
     link_cmd = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-shared',
                 *objects, '-o', str(dll), '-luser32', '-luuid']
@@ -1490,7 +1504,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         },
     }
     (out / 'northlight.vulkan.manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    shutil.copyfile(SOURCE.parent / 'northlight-client-builds.json', out / 'northlight-client-builds.json')
     print(f'{dll}\n{out / "northlight.vulkan.manifest.json"}')
 
 

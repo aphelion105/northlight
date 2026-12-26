@@ -1,6 +1,7 @@
 """Offscreen Vulkan GPU checks for the fog of a storm and for see-through effects in front of Tideglass water."""
-from shutil import copy2
 import struct
+
+from vklayer_fixture_files import stage_layer
 
 W, H = 320, 180
 
@@ -21,9 +22,7 @@ def _write_storm_atmosphere(path):
 
 def _private_layer(fixture_dir, root):
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     return layer
 
 

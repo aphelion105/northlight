@@ -3,7 +3,7 @@
 struct TideglassActorMirrorFrame {
     const HostTarget *colour=nullptr,*depth=nullptr;
     float height=0;
-    unsigned draws=0;
+    unsigned draws=0,indirect=0;
 };
 
 // ReflectionResolution can change while the game runs. A frame keeps one target per size, because its cached
@@ -40,7 +40,7 @@ TideglassActorMirrorFrame drawTideglassActors(Device* dev,VkCommandBuffer cb,Hos
     if(!framebuffer)return {};
     const auto draws=replayActorProjection(dev,cb,frame,world,state,variants,dev->actorSun.mirrorPass,
                                            framebuffer,width,height,matrix,true,stage,nlvk::Family::Tideglass,viewport);
-    return {colour,depth,0,draws.direct+draws.indirect};
+    return {colour,depth,0,draws.direct,draws.indirect};
 }
 
 // Produces a pair of sampled attachments in the current world recording. The
@@ -54,8 +54,8 @@ TideglassActorMirrorFrame drawTideglassActorMirror(Device* dev,VkCommandBuffer c
        !nlvk::tideglassActorMirrorMatrix(state,height,matrix))return {};
     auto actors=drawTideglassActors(dev,cb,frame,world,state,dev->actorSun.mirrorVariants,matrix,"Tideglass actor mirror",
                                     "Tideglass reflected actor colour","Tideglass reflected actor depth",width,heightPixels,viewport);
-    if(!actors.draws)return {};
-    record(cb,fmt("NORTHLIGHT_TIDEGLASS_ACTOR_MIRROR_PASS direct=%u",actors.draws));
+    if(!actors.draws&&!actors.indirect)return {};
+    record(cb,fmt("NORTHLIGHT_TIDEGLASS_ACTOR_MIRROR_PASS direct=%u indirect=%u",actors.draws,actors.indirect));
     actors.height=height;
     return actors;
 }
@@ -72,7 +72,7 @@ bool drawTideglassSubmergedActors(Device* dev,VkCommandBuffer cb,HostFrame& fram
     const uint32_t w=frame.world.key.w,h=frame.world.key.h;
     const auto actors=drawTideglassActors(dev,cb,frame,world,state,dev->actorSun.viewVariants,matrix,"Tideglass submerged actors",
                                           "Tideglass submerged actor colour","Tideglass submerged actor depth",w,h,&viewport);
-    if(!actors.draws)return false;
+    if(!actors.draws&&!actors.indirect)return false;
     HostPass merge;
     merge.name="Tideglass actors before liquid";merge.code=tideglass_submerged_actors_frag_spv;
     merge.bytes=sizeof tideglass_submerged_actors_frag_spv;
@@ -90,7 +90,7 @@ bool drawTideglassSubmergedActors(Device* dev,VkCommandBuffer cb,HostFrame& fram
     if(!hostDraw(dev,cb,frame,merge,nlvk::Family::Tideglass))return false;
     color=mergedColor;depth=mergedDepth;
     static std::atomic<bool> logged{false};
-    if(!logged.exchange(true))logf("TIDEGLASS actors below the liquid active draws=%u",actors.draws);
+    if(!logged.exchange(true))logf("TIDEGLASS actors below the liquid active draws=%u",actors.draws+actors.indirect);
     record(cb,"NORTHLIGHT_TIDEGLASS_SUBMERGED_ACTORS_PASS");
     return true;
 }
@@ -103,7 +103,7 @@ bool inspectTideglassActorMirror(Device* dev,VkCommandBuffer cb,const OpenPass& 
     auto* frame=hostOpen(dev,cb,world,true);
     if(!frame)return false;
     const auto snapshot=drawTideglassActorMirror(dev,cb,*frame,world,state,-2.f,frame->world.key.w,frame->world.key.h);
-    if(!snapshot.draws)return true;
+    if(!snapshot.draws&&!snapshot.indirect)return true;
     HostPass inspect;
     inspect.name="Tideglass actor mirror inspection";
     inspect.code=tideglass_actor_mirror_inspect_frag_spv;inspect.bytes=sizeof tideglass_actor_mirror_inspect_frag_spv;

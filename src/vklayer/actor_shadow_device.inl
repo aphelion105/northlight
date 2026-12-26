@@ -173,12 +173,11 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     variant.renderPass=state.mirrorPass;
     if(const auto view=make())
         state.viewVariants.emplace(original,nlvk::actor_shadow::Variant{view,layout->second,makeGuarded()});
-    if(std::none_of(dynamic,end,[](VkDynamicState value){
-           return value==VK_DYNAMIC_STATE_FRONT_FACE||value==VK_DYNAMIC_STATE_CULL_MODE;
-       })){
+    // Replay preserves dynamic culling. Only a fixed front face can be inverted here.
+    if(std::find(dynamic,end,VK_DYNAMIC_STATE_FRONT_FACE)==end){
         raster.frontFace=raster.frontFace==VK_FRONT_FACE_CLOCKWISE?VK_FRONT_FACE_COUNTER_CLOCKWISE:VK_FRONT_FACE_CLOCKWISE;
         if(const auto colourPipeline=make())
-            state.mirrorVariants.emplace(original,nlvk::actor_shadow::Variant{colourPipeline,layout->second});
+            state.mirrorVariants.emplace(original,nlvk::actor_shadow::Variant{colourPipeline,layout->second,makeGuarded()});
     }
 }
 

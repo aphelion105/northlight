@@ -387,9 +387,6 @@ def main(argv=None):
         link_renderer(command, env, output_dll)
     bundle = output_dll.with_name(FILENAME) if x64 or x86_on12 else built_path(output_dll)
     shutil.copyfile(assets_dir/FILENAME, bundle)
-    if x64 and not native_static:
-        catalog = northlight_paths.REPO / 'src/vklayer/northlight-client-builds.json'
-        shutil.copyfile(catalog, output_dll.with_name(catalog.name))
     print('Built', output_dll, 'and', bundle)
 
 if __name__ == '__main__':

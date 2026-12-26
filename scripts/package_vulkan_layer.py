@@ -43,7 +43,7 @@ from renderer.northlight_install import INSTALL as windows, Failed, Installer, P
 
 STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
 STUB_MARK = 'NorthlightLoaderVersion'
-LAYER_FILES = ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json', 'northlight-client-builds.json')
+LAYER_FILES = ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json')
 DEFAULT_INI = """# Diagnostics only. Northlight effects are set in northlight-quality.ini, northlight-renderer.ini and water.ini (or in game with Ctrl+Shift+F11).
 # Changes take effect while the game runs. Any other key here is ignored.
 # near, far: projection planes in yards. fov: diagonal field of view in degrees. depthmax: viewport depth range (0.1 to 1).
@@ -196,7 +196,12 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
                     prior = {n for n in archive_members or () if n == 'Install.cmd' or n.startswith('payload/') or
                              (n.startswith('runtime/') and n != 'runtime/StormLib.dll') or
                              n in prior_app}
-                    owned = set(existing.namelist()) in (
+                    # Allow rebuilding a pre-discovery package in place.
+                    # Its obsolete catalog is never copied into the new ZIP.
+                    previous = set(existing.namelist())
+                    previous.discard('payload/northlight/northlight-client-builds.json')
+                    previous.discard('northlight/northlight-client-builds.json')
+                    owned = previous in (
                         archive_members,
                         prior or None,
                         archive_members | {f'app/renderer/windows-package/NorthlightSceneWarmup/{name}'
@@ -218,8 +223,9 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
             raise SystemExit(f'{folder} is not a Northlight package folder.')
         allowed_entries.add(archive_name)
     actual = {Path('version.dll'), *(Path('northlight') / p.name for p in layer.iterdir())} if layer.is_dir() else set()
+    current = actual - {Path('northlight/northlight-client-builds.json')}
     if (entries != allowed_entries or layer.resolve() != layer
-            or actual not in (set(PACKAGE_FILES), set(LEGACY_PACKAGE_FILES))
+            or current not in (set(PACKAGE_FILES), set(LEGACY_PACKAGE_FILES))
             or any((folder / p).resolve() != folder / p or not (folder / p).is_file() for p in actual)
             or not is_stub(folder / 'version.dll')):
         raise SystemExit(f'{folder} is not a Northlight package folder.')

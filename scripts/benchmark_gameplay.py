@@ -1375,9 +1375,6 @@ def stage(args, scene, client, report):
                 files[Path(name)] = path
         if native and (runtime / 'XvidDecoder.dll').is_file():
             files[Path('XvidDecoder.dll')] = runtime / 'XvidDecoder.dll'
-        builds = Path('northlight-client-builds.json')
-        if args.case in ('x64-native', 'x64-dxvk') and (runtime / builds).is_file():
-            files[builds] = runtime / builds
         if args.case in ('x64-native', 'x64-dxvk') and (runtime / 'water-core.dll').is_file():
             archive = Path('northlight-liquids-d3d11.bin')
             for base in (runtime, args.client):
@@ -1598,7 +1595,8 @@ def vklayer_world_image(path, resolution, reflection_witness=0):
         detail['static_mirror_hit_pixels'] = sum(
             174 <= data[i] <= 181 and 174 <= data[i + 1] <= 181 and data[i + 2] <= 2
             for i in range(offset, len(data), 4))
-    return {'file': path.name, 'stage': 'world before bloom and UI', 'width': width, 'height': height,
+    stage = 'Tideglass reflection mask before lighting and fog' if reflection_witness else 'world before bloom and UI'
+    return {'file': path.name, 'stage': stage, 'width': width, 'height': height,
             **detail, 'sha256': live.digest(path)}
 
 
@@ -2127,8 +2125,8 @@ def backend_evidence(args, output, scene=None):
             native_impacts = any('TIDEGLASS native rain impacts drawn count=' in line for line in layer)
             ship_wakes = max((int(match[1]) for line in layer if (match := re.search(
                 r'TIDEGLASS ship wakes active map=\S+ boats=([1-9]\d*)$', line))), default=0)
-            actor_mirror = max((int(match[1]) for line in layer if (match := re.search(
-                r'TIDEGLASS actor reflection submitted flat-plane static-cache direct=([1-9]\d*) height=-?[\d.]+ faces=\d+$', line))), default=0)
+            actor_mirror = max((int(match[1]) + int(match[2] or 0) for line in layer if (match := re.search(
+                r'TIDEGLASS actor reflection submitted flat-plane static-cache direct=(\d+)(?: indirect=(\d+))? height=-?[\d.]+ faces=\d+$', line))), default=0)
             magma_receiver = max((int(match[1]) for line in layer if (match := re.search(
                 r'TIDEGLASS magma receiver active material=magma draws=([1-9]\d*) prefix=verified$', line))), default=0)
             magma_surface = any('TIDEGLASS magma shade active' in line for line in layer)

@@ -4,6 +4,8 @@ import re
 from shutil import copy2
 import struct
 
+from vklayer_fixture_files import stage_layer
+
 W, H = 320, 180
 FACES = [(0, 1, 2, 0), (0, 2, 3, 0)]
 CAST_SHADOW = 2
@@ -19,9 +21,7 @@ def write_lamps(cache, lamps):
 def private_layer(out, fixture_dir, name):
     """A copy of the fixture layer with its own world cache."""
     layer = out / name / 'northlight'
-    layer.mkdir(parents=True, exist_ok=True)
-    for item in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / item, layer / item)
+    stage_layer(fixture_dir, layer)
     return layer, layer.parent / 'world-cache'
 
 

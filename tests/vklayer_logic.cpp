@@ -148,6 +148,17 @@ static void aoLines(){
         CHECK(nlvk::stockLiquidSurface(vertex,UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Water);
         CHECK(nlvk::stockLiquidSurface(vertex,UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Unknown);
     }
+    const auto lavaVs=nlvk::liquidModule("vertex",{"vsLiquidMagma:0","vsLiquidMagma"});
+    const auto lavaPs=nlvk::liquidModule("pixel",{"psLiquidMagma:0"});
+    const auto waterPs=nlvk::liquidModule("pixel",{"psLiquidWater","psLiquidWater:0"});
+    CHECK(nlvk::stockLiquidSurface(lavaVs,lavaPs)==nlvk::LiquidSurface::Magma);
+    CHECK(nlvk::stockLiquidSurface(lavaVs,waterPs)==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::stockLiquidSurface(nlvk::liquidModule("vertex",{"vsLiquidWater:0","vsLiquidWater"}),waterPs)==nlvk::LiquidSurface::Water);
+    CHECK(nlvk::liquidModule("vertex",{"vsLiquidWaterNoSpec:3"})==nlvk::LiquidSurface::Water);
+    CHECK(nlvk::liquidModule("vertex",{"psLiquidWater:0"})==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::liquidModule("pixel",{"psLiquidWater","psLiquidMagma"})==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::liquidModule("vertex",{"vsLiquidWater:1","vsLiquidWater_Editor"})==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::liquidModule("pixel",{})==nlvk::LiquidSurface::Unknown);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     CHECK(nlvk::applyAoLine(s,"equipmentfogtrace=1")&&s.equipmentFogTrace);
     CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&!s.wantsLiquidSurface());

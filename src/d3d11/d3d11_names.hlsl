@@ -12,6 +12,19 @@ Texture2D<float4> savedColor:register(t2);
 Texture2DMS<float4> savedColorMS:register(t2);
 Texture2D<float4> nameMask:register(t3);
 Texture2DMS<float4> nameMaskMS:register(t3);
+// Read native text coverage, including the client's glyph atlas selection,
+// without implementing its distance field and bitmap decoding a second time.
+float4 markText(float depth,float alpha) {
+    clip(alpha-1e-6);
+    uint bits=asuint(depth);
+    return float4(bits&2047,(bits>>11)&2047,bits>>22,1);
+}
+float4 TextDepthMark(float4 p:SV_Position):SV_Target {
+    return markText(p.z,nameMask.Load(int3(p.xy,0)).a);
+}
+float4 TextDepthMarkMS(float4 p:SV_Position,uint sample:SV_SampleIndex):SV_Target {
+    return markText(p.z,nameMaskMS.Load(int2(p.xy),sample).a);
+}
 cbuffer NameDisplay:register(b3) { uint showNames; }
 struct NamePixel { float4 color:SV_Target; float depth:SV_Depth; };
 NamePixel restoreName(float4 original,float4 mark) {

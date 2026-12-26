@@ -113,7 +113,7 @@ struct MenuPointShadow {
     }
 
     template<class Rows> void record(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,const MenuFrame &frame,
-                                    const DrawCall &draw,ID3D11Buffer *native,const Rows &rows,unsigned slots,UINT constants) {
+                                    const DrawCall &draw,ID3D11Buffer *native,const Rows &rows,unsigned slots,UINT constants,UINT nativeFirst=0) {
         if (rejection || !pick.count) return;
         D3D11_VIEWPORT viewport{}; ComPtr<ID3D11DepthStencilState> originalDepth; UINT stencil=0;
         if (!opaqueActorDraw(ctx,frame.color.Get(),frame.depth.Get(),frame.world,viewport,originalDepth,stencil)) return;
@@ -136,7 +136,7 @@ struct MenuPointShadow {
         bool submitted=false;
         for (unsigned i=0;i<pick.count;++i) {
             // Validate and measure this source with the real material, skinning, and cutout.
-            const auto original=native && slots?transfer.bind(dev,ctx,native,rows,slots,frame.world,&lights[i],1,constants,NativeLighting::Source::MenuBank):nullptr;
+            const auto original=native && slots?transfer.bind(dev,ctx,native,rows,slots,frame.world,&lights[i],1,constants,NativeLighting::Source::MenuBank,nativeFirst):nullptr;
             if (!original && !matched[i]) continue;
             submitted=true;
             ctx->OMSetDepthStencilState(state.Get(),0);
@@ -144,11 +144,11 @@ struct MenuPointShadow {
             if (original) {
                 ComPtr<ID3D11Buffer> filtered; UINT offset=0;
                 ctx->VSGetConstantBuffers(0,1,&filtered);
-                ctx->VSSetConstantBuffers1(0,1,original.GetAddressOf(),&offset,&constants);
+                ctx->VSSetConstantBuffers1(0,1,original.GetAddressOf(),&nativeFirst,&constants);
                 ctx->OMSetBlendState(nullptr,nullptr,samples); draw.submitNative(ctx);
                 ctx->VSSetConstantBuffers1(0,1,filtered.GetAddressOf(),&offset,&constants);
                 ctx->OMSetBlendState(subtract.Get(),nullptr,samples); draw.submitNative(ctx);
-                ctx->VSSetConstantBuffers1(0,1,original.GetAddressOf(),&offset,&constants);
+                ctx->VSSetConstantBuffers1(0,1,original.GetAddressOf(),&nativeFirst,&constants);
                 ++matched[i]; ++captures;
             } else {
                 ctx->OMSetBlendState(erase.Get(),nullptr,samples); draw.submitNative(ctx);

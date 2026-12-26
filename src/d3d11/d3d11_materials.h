@@ -6,6 +6,7 @@
 #include "d3d11_canopy.h"
 #include "../world/sky_lighting_decode.h"
 #include <unordered_map>
+#include <string_view>
 #include "AutoNormal.h"
 #include "AutoNormalLegacy.h"
 #include "AutoNormalModel.h"
@@ -25,6 +26,60 @@ struct Materials {
         std::vector<char> code;
         ComPtr<ID3D11VertexShader> shader;
     };
+    // The normal-only derivative preserves the input layout and consumes
+    // the same transform/light banks. Different FXC optimizations can change
+    // the instruction stream. Reuse a derivative only for a unique contract.
+    std::unordered_map<std::string,uint64_t> normalInputs;
+    static std::string normalInput(const void *code,size_t size) {
+        ComPtr<ID3DBlob> signature,assembly;
+        if (FAILED(D3DGetInputSignatureBlob(code,size,&signature)) ||
+            FAILED(D3DDisassemble(code,size,0,nullptr,&assembly))) return {};
+        std::string key(static_cast<const char *>(signature->GetBufferPointer()),signature->GetBufferSize());
+        const std::string_view text(static_cast<const char *>(assembly->GetBufferPointer()),assembly->GetBufferSize());
+        std::array<unsigned char,128> rows{};
+        bool indexed=false;
+        for (size_t pos=0;(pos=text.find("cb0[",pos))!=text.npos;) {
+            pos+=4;
+            if (pos<text.size() && text[pos]=='r') {indexed=true;continue;}
+            unsigned row=0;
+            while (pos<text.size() && text[pos]>='0' && text[pos]<='9') {
+                row=row*10+unsigned(text[pos++]-'0');
+                if (row>=rows.size()*8) return {};
+            }
+            if (pos>=text.size() || text[pos]!=']') return {};
+            rows[row/8]|=static_cast<unsigned char>(1u<<(row%8));
+        }
+        key.append(reinterpret_cast<const char *>(rows.data()),rows.size());
+        key.push_back(indexed?'I':'D');
+        // Permutations can share every input and constant but swap the UV
+        // outputs. Match the operations writing the original interpolators.
+        // Ignore compiler scheduling, temporary registers and the extra
+        // normal / clip-distance outputs introduced by the derivative.
+        std::vector<std::string_view> writes;
+        for (size_t pos=0;pos<text.size();) {
+            const size_t end=text.find('\n',pos);
+            const auto line=text.substr(pos,end-pos);
+            const size_t arg=line.find(' ');
+            if (arg!=line.npos && arg+3<line.size() && line[arg+1]=='o' &&
+                line[arg+2]>='0' && line[arg+2]<='9' && line[arg+3]=='.' &&
+                line.substr(0,4)!="dcl_" && line.substr(0,2)!="//") {
+                const size_t comma=line.find(',',arg);
+                if (comma==line.npos) return {};
+                writes.push_back(line.substr(0,comma));
+            }
+            if (end==text.npos) break;
+            pos=end+1;
+        }
+        if (writes.empty()) return {};
+        std::sort(writes.begin(),writes.end());
+        for (const auto write:writes) {key.append(write);key.push_back('\0');}
+        return key;
+    }
+    uint64_t normalDerivative(uint64_t hash,const void *code,size_t size) const {
+        if (receiverVertices.count(hash)) return hash;
+        const auto candidate=normalInputs.find(normalInput(code,size));
+        return candidate==normalInputs.end()?0:candidate->second;
+    }
     struct Map {
         ComPtr<ID3D11ShaderResourceView> source,normal;
         uint64_t version=0,last=0;
@@ -55,6 +110,11 @@ struct Materials {
             variants.emplace(key,Variant{kind,layout,std::move(code),std::move(normal),std::move(early),std::move(neutral),{},{},{},{},{}});
             return true;
         },[&](uint64_t key,std::vector<char> code) {
+            auto input=normalInput(code.data(),code.size());
+            if (!input.empty()) {
+                auto [it,unique]=normalInputs.emplace(std::move(input),key);
+                if (!unique) it->second=0;
+            }
             receiverVertices.emplace(key,ReceiverVertex{std::move(code),{}});
             return true;
         },&hasCanopy,&deviceDepth)) return false;

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
 """Vulkan haze, fog, regional appearance and sky."""
-from shutil import copy2
 import shutil
 import struct
+
+from vklayer_fixture_files import stage_layer
 
 from vklayer_gpu_harness import (BOX, H, SKY_ROWS, W, fixture_dir, layer, out, run, run_parallel,
                                  shaders, write_probe_lamp, write_probe_reflector, write_world_geometry,
@@ -161,9 +162,7 @@ check_spell_fog_flame(fog_frame, W, H)
 
 # Use the Native shader and parser with authored, distinct map and ADT grades.
 appearance_layer = out / 'regional-appearance' / 'northlight'
-appearance_layer.mkdir(parents=True, exist_ok=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir / name, appearance_layer / name)
+stage_layer(fixture_dir, appearance_layer)
 
 
 def appearance_frame(hour, enabled=True, pose='level', **options):

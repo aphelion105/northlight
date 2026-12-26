@@ -24,6 +24,7 @@ import argparse
 import concurrent.futures as cf
 import fnmatch
 import hashlib
+import heapq
 import itertools
 import json
 import os
@@ -426,7 +427,9 @@ def main(argv=None):
             done()
     prefix = [] if args.no_nice or not shutil.which('nice') else ['nice', '-n', '15']
     done = step(f'Hashing {len(set(files))} input files')
-    before =input_snapshot(files)
+    before = input_snapshot(files)
+    # A CMake fixture can retain its build tree only across identical developer runs.
+    cache_inputs = input_identity(before) if not args.strict and fp.fixture_cache_dir() is not None else None
     git_before = git_state()
     done()
 
@@ -496,6 +499,9 @@ def main(argv=None):
         t, flags = item
         folder = out_root / '.build' / t.stem if build_only else out_root / t.stem
         env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8')
+        env.pop('NORTHLIGHT_TEST_CACHE_INPUTS', None)
+        if cache_inputs:
+            env['NORTHLIGHT_TEST_CACHE_INPUTS'] = cache_inputs
         env.pop('NORTHLIGHT_TEST_SHARED_BUILD', None)
         if builder := shared_builder(flags):
             _, (status, seconds, note) = shared_builds[builder].result()
@@ -558,6 +564,30 @@ def main(argv=None):
                              p[0][0].name))
     not_run = len(results)
 
+    def completed_jobs(executor):
+        # Keep the duration order among ready jobs. A consumer waiting for a
+        # shared build must not occupy a worker that could run another test.
+        waiting = {future: [] for future in shared_builds.values()}
+        ready = []
+        for index, ((_, flags), _) in enumerate(pool):
+            if builder := shared_builder(flags):
+                waiting[shared_builds[builder]].append(index)
+            else:
+                ready.append(index)  # already in priority order
+        active = dict.fromkeys(waiting)
+        while active or ready:
+            while ready and len(active) < jobs:
+                item, build_only = pool[heapq.heappop(ready)]
+                active[executor.submit(run, item, build_only)] = build_only
+            done, _ = cf.wait(active, return_when=cf.FIRST_COMPLETED)
+            for future in done:
+                build_only = active.pop(future)
+                if future in waiting:
+                    for index in waiting.pop(future):
+                        heapq.heappush(ready, index)
+                else:
+                    yield future.result(), build_only
+
     def record_result(name, res):
         results[name] = res
         if not args.agent:
@@ -577,10 +607,8 @@ def main(argv=None):
                 builder = shared_builder(flags)
                 if builder and builder not in shared_builds:
                     shared_builds[builder] = ex.submit(run, (builder, set()))
-            submitted = {ex.submit(run, item, build_only): build_only for item, build_only in pool}
-            for future in cf.as_completed(submitted):
-                name, res = future.result()
-                if submitted[future]:
+            for (name, res), build_only in completed_jobs(ex):
+                if build_only:
                     build_seconds[name + '#build'] = round(res[1], 2)
                     if res[0] == 'PASS':
                         if not args.agent:

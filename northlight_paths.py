@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from tempfile import TemporaryDirectory
 import uuid
 from pathlib import Path
 
@@ -496,8 +498,8 @@ def _file_sha(path):
     return _hash_memo[stamp]
 
 
-def _output_folder_spellings():
-    folder = os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')
+@lru_cache(maxsize=32)
+def _output_folder_spellings(folder):
     if not folder:
         return []
     resolved = Path(folder).resolve()
@@ -506,12 +508,14 @@ def _output_folder_spellings():
 
 def _normalize(text):
     """The test's output folder as '<out>', so a key does not depend on the run that built it."""
-    for spelling in _output_folder_spellings():
+    for spelling in _output_folder_spellings(os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')):
         text = text.replace(spelling, '<out>')
     return text
 
 
 def _expand(text):
+    if '<out>' not in text:
+        return text
     folder = os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')
     return text.replace('<out>', str(Path(folder).resolve())) if folder else text
 
@@ -626,15 +630,17 @@ def prune_fixture_cache(limit=FIXTURE_CACHE_LIMIT):
     for d in cache.iterdir():
         if d.is_dir() and not d.name.startswith('.'):
             try:
-                entries.append((d.stat().st_mtime, sum(f.stat().st_size for f in d.iterdir()), d))
+                entries.append((d.stat().st_mtime, sum(f.stat().st_size for f in d.rglob('*') if f.is_file()), d))
             except OSError:
                 pass
     total = sum(size for _, size, _ in entries)
     for _, size, d in sorted(entries):
         if total <= limit:
             break
-        shutil.rmtree(d, ignore_errors=True)
-        total -= size
+        with _fixture_lock(cache, d.name, wait=False) as acquired:
+            if acquired:
+                shutil.rmtree(d, ignore_errors=True)
+                total -= size
 
 
 def _publish_entry(scratch, entry, patience=10):
@@ -655,40 +661,88 @@ def _publish_entry(scratch, entry, patience=10):
         time.sleep(0.01)
 
 
-def _cached_object(build, cache, key, compile_command, system_root):
+def _cache_key(source, flags):
+    name = _normalize(str(source))
+    # Many fixtures generate unrelated "oracle.cpp" files. Keep each variant
+    # available to its serial measurement even if another prebuild ran later.
+    identity = [ZIG_VERSION, flags, name]
+    if '<out>' in name:
+        identity.append(_file_sha(source))
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:32]
+
+
+def _pin_object(source, target):
+    # The linker can run long after validation, while a different fixture
+    # replaces this entry (e.g. the same generated header with new contents).
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
+    return target
+
+
+@contextlib.contextmanager
+def _fixture_lock(cache, key, *, wait=True):
+    """Serialize publishers with users taking a snapshot of the same cache entry."""
+    lock = cache / (key + '.lock')
+    cache.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            if not wait:
+                yield False
+                return
+            try:
+                if time.time() - lock.stat().st_mtime > 1800:   # left by a builder that died
+                    lock.unlink()
+            except OSError:
+                pass
+            time.sleep(0.05)
+    try:
+        yield True
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+
+
+@contextlib.contextmanager
+def fixture_workspace(configuration):
+    """A locked, incremental build tree only when the runner allows cross-run reuse."""
+    cache = fixture_cache_dir()
+    identity = os.environ.get('NORTHLIGHT_TEST_CACHE_INPUTS')
+    if cache is None or not identity:
+        yield output_dir()
+        return
+    key = hashlib.sha256(json.dumps([str(REPO), identity, configuration]).encode()).hexdigest()[:32]
+    with _fixture_lock(cache, key):
+        folder = cache / key
+        folder.mkdir(exist_ok=True)
+        os.utime(folder)
+        yield folder
+
+
+def _cached_object(build, cache, key, compile_command, system_root, target):
     """The object for `key`, compiled unless an entry exists whose every input file still matches.
 
     An entry holds the object and deps.json (the files the compiler read, with their hashes; paths under
     the test output folder are stored as '<out>'). One builder per key at a time: the others wait for it."""
-    entry, lock = cache / key, cache / (key + '.lock')
+    entry = cache / key
 
     def valid():
         try:
             deps = json.loads((entry / 'deps.json').read_text(encoding='utf-8'))
             if (entry / 'o.obj').is_file() and all(_file_sha(_expand(p)) == h for p, h in deps.items()):
                 os.utime(entry)
-                return entry / 'o.obj'
+                return _pin_object(entry / 'o.obj', target)
         except (OSError, ValueError):
             pass
         return None
 
-    cache.mkdir(parents=True, exist_ok=True)
-    while True:
-        found = valid()
-        if found:
-            build.count(True)
-            return found
-        try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            break
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > 1800:   # left by a builder that died
-                    lock.unlink()
-            except OSError:
-                pass
-            time.sleep(0.25)
-    try:
+    with _fixture_lock(cache, key):
         found = valid()
         if found:
             build.count(True)
@@ -700,23 +754,22 @@ def _cached_object(build, cache, key, compile_command, system_root):
             build.run(compile_command(scratch / 'o.obj', scratch / 'o.d'))
             deps = {_normalize(p): _file_sha(p)
                     for p in _parse_depfile((scratch / 'o.d').read_text(encoding='utf-8', errors='replace'))
-                    if Path(p).is_file() and not (system_root and str(Path(p)).startswith(system_root))}
+                    if not (system_root and os.path.normcase(p).startswith(system_root)) and Path(p).is_file()}
             (scratch / 'o.d').unlink()
             (scratch / 'deps.json').write_text(json.dumps(deps), encoding='utf-8')
             _publish_entry(scratch, entry)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        return entry / 'o.obj'
-    finally:
-        try:
-            lock.unlink()
-        except OSError:
-            pass
+        return _pin_object(entry / 'o.obj', target)
+
+
+_fixture_log_lock = threading.Lock()
 
 
 def build_fixture(command, *, env=None, log=None, timeout=None):
     """Build the test executable of `zig c++ <flags> <sources> <libraries> -o <exe>`; returns the exe path.
 
+    A single-source -c command writes a standalone object for a fixture with its own link step.
     Each source is compiled to an object kept in fixture_cache_dir(), keyed by the zig version, the compile
     flags and the content of every file the compiler read (-MD), so an unchanged source is not compiled
     again, in this run or the next. The objects are linked with the original flags. With
@@ -733,36 +786,51 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
     build = _Build(env, timeout)
     flags, sources, link_inputs, exe = _split_command(command[2:])
     is_archive = Path(exe).suffix.lower() == '.a'
+    compile_only = '-c' in flags
+    if compile_only and (len(sources) != 1 or link_inputs or is_archive):
+        raise ValueError('A -c fixture command needs one source and an object output')
     failure = None
     try:
         if cache is None and not is_archive:
             build.run(command)
         else:
             compile_flags = _compile_flags(flags)
+            if compile_only:
+                compile_flags.remove('-c')
             if not any(f.startswith('-g') for f in compile_flags):
                 compile_flags = [*compile_flags, '-g0']
-            system_root = str(Path(command[0]).parent) if Path(command[0]).parent != Path('.') else None
+            compiler = Path(command[0])
+            system_root = os.path.normcase(str(compiler.parent / 'lib') + os.sep) if compiler.is_absolute() else None
+            key_flags = _key_flags(compile_flags)
             quiet = '-Wno-unused-command-line-argument'
 
             def compile_source(source):
                 if cache is None:
-                    obj = Path(exe).parent / (Path(source).stem + '-' + uuid.uuid4().hex[:8] + '.obj')
+                    obj = Path(link_dir) / (uuid.uuid4().hex + '.obj')
                     build.run([command[0], 'c++', *compile_flags, quiet, '-c', '-o', obj, source])
                     return obj
-                key = hashlib.sha256(json.dumps([ZIG_VERSION, _key_flags(compile_flags), _normalize(source)]).encode()).hexdigest()[:32]
+                key = _cache_key(source, key_flags)
                 return _cached_object(
                     build, cache, key,
                     lambda obj, dep: [command[0], 'c++', *compile_flags, quiet, '-c', '-MD', '-MF', dep, '-o', obj, source],
-                    system_root)
-            # Sources are independent; compile them at once. The executor waits for every compile before
-            # the first failure is raised, so no compiler is left running.
-            with ThreadPoolExecutor(max_workers=max(1, min(len(sources), os.cpu_count() or 1))) as pool:
-                objects = list(pool.map(compile_source, sources))
-            if is_archive:
-                Path(exe).unlink(missing_ok=True)
-                build.run([command[0], 'ar', 'rcs', exe, *objects])
-            else:
-                build.run([command[0], 'c++', *flags, quiet, *objects, *link_inputs, '-o', exe])
+                    system_root, Path(link_dir) / (uuid.uuid4().hex + '.obj'))
+            if cache is not None:
+                cache.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=cache, prefix='.link-') as link_dir:
+                # Sources are independent; compile them at once. The executor waits for every compile before
+                # the first failure is raised, so no compiler is left running.
+                if len(sources) == 1:
+                    objects = [compile_source(sources[0])]
+                else:
+                    with ThreadPoolExecutor(max_workers=max(1, min(len(sources), os.cpu_count() or 1))) as pool:
+                        objects = list(pool.map(compile_source, sources))
+                if compile_only:
+                    shutil.copyfile(objects[0], exe)
+                elif is_archive:
+                    Path(exe).unlink(missing_ok=True)
+                    build.run([command[0], 'ar', 'rcs', exe, *objects])
+                else:
+                    build.run([command[0], 'c++', *flags, quiet, *objects, *link_inputs, '-o', exe])
     except subprocess.CalledProcessError as e:
         failure = e
     text = ''.join(build.output) if failure is None else failure.output
@@ -773,7 +841,7 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
     folder = os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')
     if folder:
         Path(folder).mkdir(parents=True, exist_ok=True)
-        with open(Path(folder) / 'fixture-builds.jsonl', 'a', encoding='utf-8') as f:
+        with _fixture_log_lock, open(Path(folder) / 'fixture-builds.jsonl', 'a', encoding='utf-8') as f:
             f.write(json.dumps(dict(exe=exe, seconds=round(time.perf_counter() - started, 2), hits=build.hits,
                                     misses=build.misses, ok=failure is None, commands=build.commands)) + '\n')
     if failure:

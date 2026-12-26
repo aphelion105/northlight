@@ -96,6 +96,11 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
     archive = package.build(published)
     with zipfile.ZipFile(archive) as built:
         assert not any('NorthlightSceneWarmup' in name for name in built.namelist())
+    with zipfile.ZipFile(archive, 'a') as old:
+        old.writestr('payload/northlight/northlight-client-builds.json', b'legacy')
+    package.build(published)
+    with zipfile.ZipFile(archive) as built:
+        assert not any(name.endswith('northlight-client-builds.json') for name in built.namelist())
     # The previous player archive had two extra files. Rebuilding in place must retire them.
     with zipfile.ZipFile(archive, 'a') as old:
         for name in package.windows.LEGACY_SCENE_FILES:

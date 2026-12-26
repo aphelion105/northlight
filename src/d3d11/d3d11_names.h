@@ -1,15 +1,17 @@
 #pragma once
 #include "d3d11_prelit.h"
 #include "WorldNameMark.h"
+#include "TextDepthMark.h"
+#include "TextDepthMarkMS.h"
 #include "WorldNameRestore.h"
 #include "WorldNameRestoreMS.h"
 
 namespace nl11 {
 struct WorldNames {
-    PrelitReceivers labels;
+    PrelitReceivers labels,text;
     Texture saved;
     D3D11_TEXTURE2D_DESC dims{};
-    ComPtr<ID3D11PixelShader> mark,restore[2];
+    ComPtr<ID3D11PixelShader> mark,restore[2],textMark[2];
     ComPtr<ID3D11DepthStencilState> visible;
     ComPtr<ID3D11Buffer> display;
     bool debug=false,reportedVisible=false,pending=false;
@@ -19,7 +21,9 @@ struct WorldNames {
     bool init(ID3D11Device1 *dev) {
         D3D11_DEPTH_STENCIL_DESC depth{};depth.DepthEnable=TRUE;depth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
         D3D11_BUFFER_DESC cb{};cb.ByteWidth=16;cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-        return labels.init(dev) && SUCCEEDED(dev->CreateDepthStencilState(&depth,&visible)) &&
+        return labels.init(dev) && text.init(dev) &&
+            SUCCEEDED(dev->CreatePixelShader(bytes_TextDepthMark,sizeof bytes_TextDepthMark,nullptr,&textMark[0])) &&
+            SUCCEEDED(dev->CreatePixelShader(bytes_TextDepthMarkMS,sizeof bytes_TextDepthMarkMS,nullptr,&textMark[1])) && SUCCEEDED(dev->CreateDepthStencilState(&depth,&visible)) &&
             SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&display)) &&
             SUCCEEDED(dev->CreatePixelShader(bytes_WorldNameMark,sizeof bytes_WorldNameMark,nullptr,&mark)) &&
             SUCCEEDED(dev->CreatePixelShader(bytes_WorldNameRestore,sizeof bytes_WorldNameRestore,nullptr,&restore[0])) &&
@@ -30,6 +34,11 @@ struct WorldNames {
                         ID3D11DepthStencilView *worldDepth,UINT width,UINT height) {
         if (!world || !worldDepth || !wrow || !std::all_of(wrow,wrow+4,[](float n){return std::isfinite(n);}) ||
             std::abs(wrow[0])+std::abs(wrow[1])+std::abs(wrow[2])<.001f) return false;
+        return worldTarget(ctx,world,worldDepth,width,height);
+    }
+    static bool worldTarget(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *world,
+                            ID3D11DepthStencilView *worldDepth,UINT width,UINT height) {
+        if (!world || !worldDepth) return false;
         ComPtr<ID3D11RenderTargetView> color;ComPtr<ID3D11DepthStencilView> depth;
         ctx->OMGetRenderTargets(1,&color,&depth);
         if (world!=color.Get() || worldDepth!=depth.Get()) return false;
@@ -52,6 +61,20 @@ struct WorldNames {
         ComPtr<ID3D11PixelShader> native;ctx->PSGetShader(&native,nullptr,nullptr);
         ctx->PSSetShader(mark.Get(),nullptr,0);
         labels.observe(dev,ctx,draw,world,depth,false,true,false,true);
+        ctx->PSSetShader(native.Get(),nullptr,0);
+    }
+    void captureText(ID3D11Device1 *dev,ID3D11DeviceContext *ctx,const DrawCall &draw,
+                     ID3D11RenderTargetView *world,ID3D11DepthStencilView *depth) {
+        text.frame();
+        text.observe(dev,ctx,draw,world,depth,false,true,false,true);
+        auto *coverage=text.view(world,depth);
+        if (!coverage) return;
+        ComPtr<ID3D11PixelShader> native;ctx->PSGetShader(&native,nullptr,nullptr);
+        ComPtr<ID3D11ShaderResourceView> savedView;ctx->PSGetShaderResources(3,1,&savedView);
+        ctx->PSSetShader(textMark[text.dims.SampleDesc.Count>1].Get(),nullptr,0);
+        ctx->PSSetShaderResources(3,1,&coverage);
+        labels.observe(dev,ctx,draw,world,depth,false,true,false,true);
+        ctx->PSSetShaderResources(3,1,savedView.GetAddressOf());
         ctx->PSSetShader(native.Get(),nullptr,0);
     }
     bool snapshot(ID3D11Device1 *dev,ID3D11DeviceContext *ctx,ID3D11RenderTargetView *world,ID3D11DepthStencilView *depth) {

@@ -41,13 +41,12 @@ inline Rows liquidTypes(uintptr_t base,const WaterLayout& layout){
 // The update-field descriptors (+0x10) hold the GUID at 0 and scale at +0x10, which
 // CGGameObject_C's scale getter (vtable slot 15) confirms; GAMEOBJECT_DISPLAYID is field 8.
 inline bool readPose(uintptr_t object,uintptr_t typeData,Ship& ship,bool applyScale=true){
-    static constexpr unsigned char scaleGetter[10]={0x48,0x8b,0x41,0x10,0xf3,0x0f,0x10,0x40,0x10,0xc3};
     uintptr_t owner=0,vtable=0,getter=0,fields=0;
-    unsigned char code[sizeof scaleGetter]={};
+    char code[16]={};
     float scale=0;
     if(!read(typeData+8,owner)||owner!=object)return false;
     if(!read(object,vtable)||vtable>UINTPTR_MAX-0x80||!read(vtable+15*sizeof(uintptr_t),getter)||!read(getter,code))return false;
-    if(std::memcmp(code,scaleGetter,sizeof code))return false;
+    if(!scaleAccessor({code,sizeof code}))return false;
     if(!read(object+0x10,fields)||fields>UINTPTR_MAX-0x24||!read(fields,ship.guid)||!read(fields+0x10,scale)||
        !read(fields+0x20,ship.display))return false;
     if(!read(typeData+0x48,ship.routeTime)||!read(object+0x2f0,ship.transform))return false;
