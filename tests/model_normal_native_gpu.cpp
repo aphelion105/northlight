@@ -229,6 +229,45 @@ int main(int argc,char** argv){
 #endif
 #endif
         bool testPrepared=false;
+#ifdef NORTHLIGHT_TEST_CUTOUT_DEPTH
+        std::vector<unsigned char> referenceDepth;
+        auto cutoutDepth=[&]{
+            // Read only after queue completion. The native scene depth must
+            // still be bound and must match the standalone colour pass.
+            ExtensionDevice::RawScope rawScope(extension);
+            SavedState saved(d);assert(saved.ok);
+            IDirect3DSurface9* active=nullptr;
+            ok(d->GetDepthStencilSurface(&active));assert(active==depth);active->Release();
+            IDirect3DTexture9* resolved=nullptr;
+            ok(d->CreateTexture(W,H,1,D3DUSAGE_DEPTHSTENCIL,D3DFORMAT(MAKEFOURCC('D','F','2','4')),
+                                D3DPOOL_DEFAULT,&resolved,nullptr));
+            ok(d->BeginScene());
+            bind(0,resolved);
+            ok(d->SetRenderState(D3DRS_POINTSIZE,0x3f800000));
+            ok(d->SetRenderState(D3DRS_POINTSIZE,0x7fa05000));
+            ok(d->EndScene());
+            auto z=target(W,H,D3DFMT_R32F,4);
+            ok(d->SetDepthStencilSurface(nullptr));
+            for(unsigned i=1;i<4;++i)ok(d->SetRenderTarget(i,nullptr));
+            ok(d->SetRenderTarget(0,z.s));
+            for(auto k:{D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE})
+                ok(d->SetRenderState(k,FALSE));
+            ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));
+            ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
+            auto* reader=ps(dir+"cutout-depth.bin");
+            ok(d->SetPixelShader(reader));quad(z);
+            auto data=pixels(z);
+            reader->Release();z.s->Release();z.t->Release();z.read->Release();resolved->Release();
+            bool written=false,clear=false;
+            for(size_t i=0;i<data.size();i+=4){
+                float value;std::memcpy(&value,data.data()+i,4);
+                assert(value>=0&&value<=1);
+                clear|=value==1;written|=value<1;
+            }
+            assert(written&&clear);
+            return data;
+        };
+#endif
         auto frame=[&](bool mrt,unsigned scenario=0,unsigned fault=0,bool hybrid=false,bool sparse=false){
             const bool fused=scenario==39||scenario==40;
             ModelNormalPacketTestAccess::drawState(*n,extension,mrt,0);
@@ -456,6 +495,13 @@ int main(int argc,char** argv){
             ok(d->EndScene());assert(n->texture());
             if(timing)return ModelNormalPacketTestAccess::committed(*n);
             if(scenario==7)ok(d->StretchRect(msColor,nullptr,color.s,nullptr,D3DTEXF_NONE));
+#ifdef NORTHLIGHT_TEST_CUTOUT_DEPTH
+            if(scenario==41||scenario==42){
+                auto data=cutoutDepth();
+                if(!mrt)referenceDepth=std::move(data);
+                else assert(data==referenceDepth);
+            }
+#endif
             auto rgb=pixels(color),normals=canonicalNormals(capturedPixels(n->texture(),W,H));
             const unsigned committed=ModelNormalPacketTestAccess::committed(*n);commits+=committed!=0;++cases;
             if(!mrt){referenceColor=rgb;referenceNormals=normals;}else{if(rgb!=referenceColor)std::printf("RGB_DIFFERENCE fixture=%s material=%u hdr=%u alpha=%u scenario=%u fault=%u localDraws=%llu localFallbacks=%llu %s\n",file,material,hdr,alpha,scenario,fault,(unsigned long long)lighting.draws,(unsigned long long)lighting.fallbacks,ModelNormalPacketTestAccess::stats(*n).c_str());assert(rgb==referenceColor);auto expected=referenceNormals;
@@ -526,6 +572,9 @@ int main(int argc,char** argv){
             }
             n->reset();
             std::printf("MODEL_NORMAL_CUTOUT_PASS sdr=1 comparisons=2 color=exact normals=exact\n");
+#ifdef NORTHLIGHT_TEST_CUTOUT_DEPTH
+            std::puts("MODEL_NORMAL_CUTOUT_DEPTH_PASS comparisons=2 df24=exact");
+#endif
         }
         if(testHybrid&&!captureSource&&filename=="model-vs3-skinned.bin"&&!material&&hdr&&!alpha){
             n->reset();

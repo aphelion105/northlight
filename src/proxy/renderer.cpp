@@ -2285,7 +2285,11 @@ private:
             // Keep the existing depth, target and shader checks. A declined
             // MRT draw still records its normal through the replay path.
             if(selectedBackend!=NorthlightBackend::Kind::Dxvk||!mirrorState.m2Receiver||
-               !mirrorState.heldByThisThread()||!mirrorState.active()||hdr.active)return false;
+               !mirrorState.heldByThisThread()||!mirrorState.active())return false;
+            // In HDR the receiver scope verifies the single-sample SDR legacy
+            // target before UI composition. Preserve cutout alpha on RT0 and
+            // write normals only for pixels that also update scene depth.
+            if(hdr.active&&(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||!hybridNormalDraw))return false;
 #else
             return false;
 #endif
