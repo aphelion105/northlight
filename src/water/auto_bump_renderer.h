@@ -785,11 +785,12 @@ public:
                         frequencyKnown=viewportKnown=auxiliaryKnown=false;vertexKnown=indexKnown=false;auxiliaryWritesKnown=false;
                         return mesh->indexed?d->DrawIndexedPrimitiveUP(mesh->topology,0,mesh->vertexCount,mesh->primitiveCount,mesh->indices.data(),D3DFMT_INDEX32,mesh->streams[0].bytes.data(),mesh->streams[0].stride):d->DrawPrimitiveUP(mesh->topology,mesh->primitiveCount,mesh->streams[0].bytes.data(),mesh->streams[0].stride);
                     };
-                    // The immediate material pass sees the depth before this draw.
-                    // Reapply the cutout's depth separately for the next packet.
                     if(packet->splitDepth)step(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
                     if(SUCCEEDED(hr))hr=issue();
-                    if(packet->splitDepth&&SUCCEEDED(hr)){
+                    // Keep the cutout colour draw read-only even on the last packet.
+                    // Only later packets read its private Z. A new 1x batch reseeds
+                    // from native depth and the scene resolve overwrites scratch.
+                    if(packet->splitDepth&&SUCCEEDED(hr)&&(sizeof(void*)!=4||at+1<deferred.size())){
                         step(d->SetRenderState(D3DRS_ZWRITEENABLE,packet->states[0]));
                         step(d->SetRenderState(D3DRS_COLORWRITEENABLE,0));
                         if(attachAuxiliary)step(d->SetRenderState(D3DRS_COLORWRITEENABLE1,0));
