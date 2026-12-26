@@ -3,6 +3,7 @@
 #include "world_gi.h"
 #if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
 #include "native_engine_mode.h"
+#include "parallel_ranges.h"
 #endif
 #include "material_byte_ops.h"
 #include "geometry_validation.h"
@@ -915,7 +916,11 @@ struct BVH::SahBatch {
         }catch(const std::bad_alloc&){}
     }
     std::atomic<unsigned> next{0};
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    NorthlightJobs::FloatMode precision=NorthlightJobs::FloatMode::current();
+#else
     unsigned precision=_mm_getcsr();
+#endif
     BVH& tree;
     TriangleBox* cached;
     SahBatch(BVH& b,TriangleBox* c):scratch{},tree(b),cached(c){}
@@ -1024,8 +1029,13 @@ struct BVH::SahBatch {
     }
     static void CALLBACK worker(PTP_CALLBACK_INSTANCE,void* context,PTP_WORK){
         auto& batch=*static_cast<SahBatch*>(context);
+#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        NorthlightJobs::ScopedFloatMode restore(batch.precision);
+        batch.drain();
+#else
         const auto saved=_mm_getcsr();_mm_setcsr(batch.precision);
         batch.drain();_mm_setcsr(saved);
+#endif
     }
     void dispatch(PTP_WORK work,unsigned lanes){
         next.store(0,std::memory_order_relaxed);
@@ -2062,8 +2072,19 @@ namespace {
 // on each solver thread; a probe only rotates it by its seeded global azimuth.
 struct ProbeSphere {
     unsigned count=0;std::array<Vec3,64> directions;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    NorthlightJobs::FloatMode mode;
+#endif
     void prepare(unsigned rays){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        // A reused helper may have populated the direction table under
+        // another submitter's rounding or denormal mode.
+        const auto current=NorthlightJobs::FloatMode::current();
+        if(count==rays&&mode==current)return;
+        mode=current;
+#else
         if(count==rays)return;
+#endif
         for(unsigned i=0;i<rays;++i){
             const float z=1.f-2.f*(float(i)+.5f)/float(rays),radius=std::sqrt(std::max(0.f,1-z*z));
             const float phi=float(i)*2.39996322972865332f;

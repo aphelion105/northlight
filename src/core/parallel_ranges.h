@@ -53,13 +53,14 @@ template<class Work> RangeResult parallelRanges(System& pool,std::size_t count,s
 
 #if defined(_WIN32) && defined(__i386__)
 struct FloatMode {
-    unsigned short x87=0;
-    unsigned sse=0;
+    // Retain only MXCSR control bits 6..15. This keeps both control words
+    // within the existing Win32 geometry plan's four-byte field.
+    unsigned short x87=0,sse=0;
     static FloatMode current() noexcept{
         FloatMode mode;
         asm volatile("fnstcw %0":"=m"(mode.x87));
 #if defined(__SSE2__)
-        mode.sse=_mm_getcsr()&0xffc0u;
+        mode.sse=static_cast<unsigned short>(_mm_getcsr()&0xffc0u);
 #endif
         return mode;
     }

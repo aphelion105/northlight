@@ -583,11 +583,15 @@
                 // This atlas never enters the new geometry's solve caches.
                 dynamicProbes.reset(actors?&actors->scene():nullptr);
             }
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            const NorthlightGI::StaticProbeSolve<decltype(relightCache)> solveStatic{relightCache,visibilityCache,*bvh,preparedLight,quality.giRays};
+#else
             const auto solveStatic=[&](NorthlightGI::ProbeGridKey key,V p){
                 auto value=relightCache.solve(*bvh,key,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key));
                 if(value.valid)value.localVisibility=visibilityCache.get(*bvh,key,p);
                 return value;
             };
+#endif
             // Geometry was already handed off before actor work. A second
             // request-ID gate here discarded useful work on every camera move.
             result->fogField=sceneFog;result->bvh=bvh;result->meshPlan=scenePlan;result->prepared=scenePrepared;result->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);result->localLights=rawSceneLights;result->lightAttachments=sceneLightAttachments;result->origin=NorthlightGI::probeWindowOrigin(r.probeCenter);

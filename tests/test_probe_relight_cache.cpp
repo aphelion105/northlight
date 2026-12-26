@@ -1,3 +1,146 @@
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+// Pause exactly after tracing and before publishing the response.
+#include "world_gi.h"
+#include <thread>
+#include <cassert>
+#include <cstdio>
+#include <atomic>
+using namespace NorthlightGI;
+static std::atomic<int> stage{2};
+namespace NorthlightGI {
+static Probe gatedSolve(const BVH& b,Vec3 p,const PreparedLighting& l,unsigned rays,uint32_t seed,ProbeResponse& out,AngularSkyResponse* angular){
+    Probe answer=solveProbeResponse(b,p,l,rays,seed,out,angular);
+    if(stage==0){
+        stage=1;
+        while(stage==1)std::this_thread::yield();
+    }
+    return answer;
+}
+}
+#define solveProbeResponse gatedSolve
+#include "world_probe_cache.h"
+#undef solveProbeResponse
+#include "gi_solve_pool.h"
+static void checkConcurrentMiss(){
+    BVH bvh;std::string error;assert(bvh.build({},error));
+    ProbeRelightCache cache;const ProbeGridKey key{1,1,1};const Vec3 p{8,8,8};
+    for(unsigned variant=0;variant<4;++variant){
+        Lighting a;a.skyRadiance={.2f,.4f,.3f};a.sunDirection={0,0,1};
+        Lighting b=a;b.sunDirection={.7f,.4f,.1f};
+        if(variant==3){
+            auto aurora=std::make_shared<NorthlightAuroraSource::Snapshot>();
+            aurora->complete=true;aurora->revision=1;aurora->selection=3;
+            a.aurora=aurora;
+        }
+        auto before=prepareLighting(a),after=prepareLighting(b);
+        assert(before.valid()&&after.valid());
+        cache.release();cache.configure(before,32);assert(cache.stats().bytes);
+        stage=0;
+        std::thread worker([&]{auto old=cache.solve(bvh,key,p,before,32,1);assert(old.samples==32);});
+        const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        while(stage!=1){assert(std::chrono::steady_clock::now()<limit);std::this_thread::yield();}
+        if(variant==1)cache.reset();
+        if(variant==2)cache.release();
+        if(variant!=2)cache.configure(after,16);
+        const auto stats=cache.stats();
+        stage=2;worker.join();
+        if(variant==2){assert(!cache.stats().bytes);cache.configure(after,16);}
+        const auto value=cache.solve(bvh,key,p,after,16,1);
+        const auto end=cache.stats();
+        std::printf("variant=%u requested=16 samples=%u hits=%llu misses=%llu\n",variant,value.samples,
+                    (unsigned long long)(end.hits-stats.hits),(unsigned long long)(end.misses-stats.misses));
+        assert(value.samples==16&&end.misses==stats.misses+1&&end.hits==stats.hits);
+    }
+}
+
+static void checkStaticPass(){
+    using namespace NorthlightGI;
+    const auto previous=probeLayout();
+    assert(configureProbeLayout(probeLayoutFor(20)));
+    {
+        BVH bvh;std::string error;assert(bvh.build({},error));
+        struct State {ProbeRelightCache relight;ProbeVisibilityCache visibility;ProbeCache probes;};
+        State reference,candidate;
+        SolvePool pool(3,[]{});
+        Lighting l;l.sunDirection={0,0,1};l.skyRadiance={.1f,.2f,.3f};
+        const Vec3 camera{1,1,1};const auto order=probeSolveOrder(camera);
+        assert(order.size()==5600);
+        for(unsigned pass=0;pass<5;++pass){
+            if(pass!=3){
+                reference.probes.clear();candidate.probes.clear();
+                l.skyRadiance.x+=.125f;
+            }
+            const auto light=prepareLighting(l);const unsigned limit=pass==2?80u:5600u;
+            auto run=[&](State& state,auto solve,SolvePool* workers){
+                state.relight.configure(light,16);
+                std::vector<unsigned> visits;
+                const auto done=solveProbePass(workers,state.probes,probeWindowOrigin(camera),order,solve,
+                    [&](unsigned i){assert(i==visits.size());return i<limit;},[](Vec3){assert(false);},
+                    [&](bool cached,bool valid){visits.push_back(unsigned(cached)*2+valid);});
+                assert(done==(limit==5600)&&visits.size()==limit);
+                return visits;
+            };
+            const auto scalar=[&](ProbeGridKey key,Vec3 p){
+                auto v=reference.relight.solve(bvh,key,p,light,16,probeSeed(key));
+                if(v.valid)v.localVisibility=reference.visibility.get(bvh,key,p);
+                return v;
+            };
+            const StaticProbeSolve<ProbeRelightCache> group{candidate.relight,candidate.visibility,bvh,light,16};
+            const auto expected=run(reference,scalar,nullptr);
+            assert(run(candidate,group,pass==4?nullptr:&pool)==expected);
+            const auto x=reference.relight.stats(),y=candidate.relight.stats();
+            assert(x.hits==y.hits&&x.misses==y.misses&&x.invalidHits==y.invalidHits&&x.resets==y.resets);
+            assert(y.misses==5600&&(!pass||y.hits>=5600));
+            const auto u=reference.visibility.stats(),v=candidate.visibility.stats();
+            assert(u.built==v.built&&u.reused==v.reused&&u.failed==v.failed);
+            const auto a=reference.probes.atlas(),b=candidate.probes.atlas();
+            for(size_t i=0;i<a.size();++i){
+                assert(a[i].occupied==b[i].occupied&&a[i].key==b[i].key);
+                if(!a[i].occupied)continue;
+                const auto& p=a[i].probe;const auto& q=b[i].probe;
+                assert(!std::memcmp(&p.position,&q.position,sizeof(Vec3))&&!std::memcmp(p.sh,q.sh,sizeof p.sh));
+                assert(!std::memcmp(p.moments,q.moments,sizeof p.moments)&&p.valid==q.valid&&p.samples==q.samples);
+                assert(p.backFaceSamples==q.backFaceSamples&&!std::memcmp(&p.maxDistance,&q.maxDistance,sizeof(float)));
+                assert(bool(p.localVisibility)==bool(q.localVisibility));
+                if(p.localVisibility)for(unsigned j=0;j<ProbeLocalVisibility::Count;++j)
+                    assert(p.localVisibility->texel(j)==q.localVisibility->texel(j));
+            }
+        }
+    }
+    assert(configureProbeLayout(previous));
+}
+static void checkRelightGroup(){
+    using namespace NorthlightGI;
+    BVH bvh;std::string error;assert(bvh.build({},error));
+    Lighting l;l.sunDirection={0,0,1};l.skyRadiance={.1f,.2f,.3f};
+    const auto light=prepareLighting(l);
+    ProbeRelightCache relight;relight.configure(light,16);
+    ProbeVisibilityCache vis;
+    StaticProbeSolve<ProbeRelightCache> solver{relight,vis,bvh,light,16};
+    unsigned slots[8];ProbeGridKey keys[8];Vec3 points[8];std::array<Probe,8> result;
+    for(unsigned i=0;i<8;++i){
+        slots[i]=7-i;keys[i]={int(i),0,0};points[i]={float(i*8),0,0};
+        if(i!=7)solver(keys[i],points[i]);
+    }
+    const auto before=relight.stats();const auto seen=vis.stats();
+    assert(!solver.cached(8,slots,keys,points,result));
+    assert(relight.stats().hits==before.hits&&relight.stats().misses==before.misses&&vis.stats().reused==seen.reused);
+    solver(keys[7],points[7]);
+    assert(solver.cached(8,slots,keys,points,result));
+    assert(relight.stats().hits==before.hits+8);
+    for(unsigned i=0;i<8;++i){
+        const auto expected=solver(keys[i],points[i]);const auto& got=result[slots[i]];
+        assert(!std::memcmp(&got.position,&expected.position,sizeof(Vec3))&&!std::memcmp(got.sh,expected.sh,sizeof got.sh));
+        assert(!std::memcmp(got.moments,expected.moments,sizeof got.moments)&&got.localVisibility==expected.localVisibility);
+    }
+    // A wrapping key cannot alias an earlier response. The whole group falls back.
+    keys[3].x+=int(probeLayout().atlas);points[3].x=float(keys[3].x*8);
+    solver(keys[3],points[3]);keys[3].x=3;points[3].x=24;
+    assert(!solver.cached(8,slots,keys,points,result));
+    relight.release();
+    assert(!solver.cached(8,slots,keys,points,result));
+}
+#endif
 #include "world_dynamic_probes.h"
 #include <cassert>
 #include <cstdio>
@@ -6,6 +149,9 @@ using namespace NorthlightGI;
 // The relight cache frees its slots on release() (memory trim, map change) and allocates them again on the next
 // configure(); in between every solve is the plain solver, with identical results.
 int main(){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    checkConcurrentMiss();checkRelightGroup();checkStaticPass();
+#endif
     BVH bvh;std::string error;assert(bvh.build({},error));
     Lighting light;light.sunDirection={0,0,1};light.sunIrradiance={1,1,1};light.skyRadiance={.2f,.3f,.4f};
     const PreparedLighting prepared=prepareLighting(light);assert(prepared.valid());

@@ -8,7 +8,6 @@
 #include <type_traits>
 #if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
 #include "gi_solve_pool.h"
-#include "parallel_ranges.h"
 #endif
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -197,10 +196,8 @@ struct ActorJob {
             }
             if(vertices<8192||count<8)return false;
             scene->vertices.resize(vertices);scene->triangles.resize(triangles);scene->materials.resize(packets.size());
-            const auto mode=NorthlightJobs::FloatMode::current();
             std::atomic<unsigned> next{0};
             auto lane=[&](size_t){
-                NorthlightJobs::ScopedFloatMode restore(mode);
                 Scratch scratch;
                 for(unsigned i;(i=next.fetch_add(1,std::memory_order_relaxed))<count;)
                     pose(*slots[i].packet,scratch,&slots[i]);
