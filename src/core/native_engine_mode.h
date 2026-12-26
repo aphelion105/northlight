@@ -6,6 +6,16 @@
 namespace NorthlightEngine {
 enum class Mode { Off, Standard, Accelerated };
 inline Mode mode=Mode::Standard;
+// Opt in only on the dedicated geometry worker. Restore any outer
+// budget on every exit, including cancellation or allocation failure.
+inline thread_local unsigned geometrySahLanes=0;
+struct GeometrySahScope {
+    unsigned previous=geometrySahLanes;
+    explicit GeometrySahScope(unsigned lanes){geometrySahLanes=lanes;}
+    ~GeometrySahScope(){geometrySahLanes=previous;}
+    GeometrySahScope(const GeometrySahScope&)=delete;
+    GeometrySahScope& operator=(const GeometrySahScope&)=delete;
+};
 inline Mode parse(const wchar_t* value){
     if(!_wcsicmp(value,L"standard"))return Mode::Standard;
     if(!_wcsicmp(value,L"accelerated"))return Mode::Accelerated;

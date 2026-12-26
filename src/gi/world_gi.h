@@ -401,10 +401,17 @@ private:
     }
     BuildBox bounds(uint32_t start, uint32_t count,const TriangleBox* cached) const;
     struct SahBatch;
+    struct WideBins;
     static Pair branch(const BuildBox (&child)[2],uint32_t left,uint32_t right);
-    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth,uint8_t* labels=nullptr);
+    uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth,uint8_t* labels=nullptr
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+        ,const WideBins* prepared=nullptr
+#endif
+    );
     template<class Output> uint32_t makeSah(uint32_t start,uint32_t count,const BuildBox&,const TriangleBox*,uint32_t depth,Output&);
-    bool parallelSah(const BuildBox&,const TriangleBox*,const AllocationAdmission&);
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+    bool parallelSah(BuildBox&,TriangleBox*,const AllocationAdmission&);
+#endif
     uint32_t makeNode(uint32_t start, uint32_t count);
     uint32_t makePair(uint32_t start, uint32_t count, Vec3& low, Vec3& high);
 };

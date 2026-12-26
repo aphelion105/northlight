@@ -21,6 +21,9 @@ source=source_text(fp.src('world_renderer.h'))
 work=source[source.index('    void work() {'):source.index('\n    bool check(HRESULT h,const char* s)')]
 begin=work.index('            // BEGIN REGION BUILD');end=work.index('            // END REGION BUILD')
 work=work[:begin]+'''            // FIXTURE REGION BUILD
+#if defined(_WIN32) && defined(__i386__)
+            assert(NorthlightEngine::geometrySahLanes==geometryBuildLanes);
+#endif
             {
                 if(!generations.canAdmit()){{std::lock_guard<std::mutex> lock(mutex);generationStall.deferred(GetTickCount());}deferBuild("generation-deferred",NorthlightGeometryMemory::Sample{},20);continue;}
                 {std::lock_guard<std::mutex> lock(mutex);generationStall.admitted();} /* mirrors production (test_pending_release_wiring.py) */
@@ -58,6 +61,7 @@ fixture=r'''
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "native_engine_mode.h"
 #endif
 #include "world_probe_progress.h"
 #include "probe_atlas_delta.h"
@@ -139,6 +143,9 @@ WORKER_METHODS
  void workerMeshEvent(const char*,uint64_t,uint64_t,unsigned,DWORD){}
  NorthlightGeometryMemory::StallWatch generationStall;
  bool boundedSceneEntry=false;
+#if defined(_WIN32) && defined(__i386__)
+ unsigned geometryBuildLanes=8;
+#endif
  NorthlightQuality::Settings quality;std::string root="fixture/";
  std::shared_ptr<NorthlightGI::SceneSourceCache> sharedSceneSources=std::make_shared<NorthlightGI::SceneSourceCache>();
  std::mutex mutex;std::condition_variable wake,giSettled;Request request;bool stopping=false,pending=false,geometryRebuild=false;std::shared_ptr<const Snapshot> payloadRebuildSource;

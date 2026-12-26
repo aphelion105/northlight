@@ -16,19 +16,30 @@ inline unsigned replayWorkers(unsigned cores,Topology t){
     return std::min({MaxWorkers,t.physical-2,available-2});
 }
 
+inline bool implicitGiThreads(const NorthlightQuality::Settings& s){
+    std::size_t i=0;
+    for(const auto& key:NorthlightQuality::Keys){
+        if(key.field==&NorthlightQuality::Settings::giThreads)return s.origin[i]=='d'||s.origin[i]=='p';
+        ++i;
+    }
+    return false;
+}
+
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+// Only the dedicated geometry worker may grow beyond the existing SAH
+// cap. Keep explicit solver settings and the low-cost preset untouched.
+inline unsigned geometryBuildLanes(const NorthlightQuality::Settings& s,Topology t){
+    if(!s.gi||!s.replayJobs||s.preset==NorthlightQuality::Preset::Performance||
+       t.logical<16||t.physical<8||t.physical>t.logical||!implicitGiThreads(s))return 0;
+    return std::min({12u,t.logical/2,t.physical});
+}
+#endif
+
 // Set the implicit D3D9 solver budget once, before the background worker
 // starts. Explicit INI settings (including GIThreads=1) always win.
 inline void defaultSolverThreads(NorthlightQuality::Settings& s,Topology t){
-    if(!s.gi||!s.replayJobs||s.giThreads!=1||t.physical<8||t.physical>t.logical)return;
-    std::size_t i=0;
-    for(const auto& key:NorthlightQuality::Keys){
-        if(key.field==&NorthlightQuality::Settings::giThreads){
-            if(s.origin[i]=='d'||s.origin[i]=='p')
-                s.giThreads=t.logical<12?2u:t.physical<10?3u:4u;
-            return;
-        }
-        ++i;
-    }
+    if(!s.gi||!s.replayJobs||s.giThreads!=1||t.physical<8||t.physical>t.logical||!implicitGiThreads(s))return;
+    s.giThreads=t.logical<12?2u:t.physical<10?3u:4u;
 }
 }
 

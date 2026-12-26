@@ -1029,6 +1029,9 @@ private:
     std::vector<NorthlightReplayShadowPolicy::Candidate> shadowCandidates;
     unsigned minSkinnedShadowTriangles=0,captureBudgetMiB=32,actorShadowBudgetMiB=0;bool shadowFateDiagnostics=false;
     NorthlightActorDeformation::RigidBoneCache smallShadowBones{256}; // Render-thread owner; preparation has its own cache.
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    unsigned geometryBuildLanes=0; // Written by loadQuality before the worker starts.
+#endif
     NorthlightQuality::Settings quality; /* northlight-quality.ini; Settings{} is the full-quality default */
     std::unique_ptr<NorthlightWeatherShelter::Worker> weatherShelter;
     bool weatherShelterUnavailable=false;
@@ -1746,10 +1749,16 @@ private:
         const bool hasOwn=readSmallFile(std::wstring(rootPath)+L"northlight-quality.ini",own),hasOld=readSmallFile(std::wstring(rootPath)+L"shadow-experiment.ini",old);
         try{std::istringstream a(NorthlightQuality::narrow(own)),b(NorthlightQuality::narrow(old));quality=NorthlightQuality::load(hasOwn?&a:nullptr,hasOld?&b:nullptr,problems);}
         catch(...){quality=NorthlightQuality::Settings{};problems.assign(1,"allocation failure; full-quality defaults");}
-#if defined(_WIN32) && defined(__i386__)
-        if(problems.empty())NorthlightJobs::defaultSolverThreads(quality,NorthlightJobs::processTopology());
-#endif
         if(NorthlightQuality::bigEndianUtf16(own)||NorthlightQuality::bigEndianUtf16(old))problems.push_back("UTF-16 big-endian file not supported; save as UTF-8 or ANSI");
+#if defined(_WIN32) && defined(__i386__)
+        if(problems.empty()){
+            const auto topology=NorthlightJobs::processTopology();
+#if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            geometryBuildLanes=NorthlightJobs::geometryBuildLanes(quality,topology);
+#endif
+            NorthlightJobs::defaultSolverThreads(quality,topology);
+        }
+#endif
         logf("QUALITY %s file=%s legacyShadowExperiment=%s problems=%zu",NorthlightQuality::describe(quality).c_str(),hasOwn?"northlight-quality.ini":"absent",hasOld?"read":"absent",problems.size());
         for(size_t i=0;i<problems.size()&&i<32;++i)logf("QUALITY warning %s",problems[i].c_str());
         // 0.3.158: ActorShadows=0 forces the replay-derived keys off before anything reads them.
