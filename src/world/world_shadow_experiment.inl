@@ -250,20 +250,23 @@
     }
     // The stable selection's prepare: the joined worker's outputs when they are exactly this frame's
     // selected skinned draws in replays order (else a resync), otherwise prepareRecord over them inline.
-    void prepareStable(size_t& distanceTests,size_t& distanceReused){
+    // A finished choice already owns the same draws. Only defer their copy
+    // after proving the whole joined prefix matches the current capture.
+    bool prepareStable(size_t& distanceTests,size_t& distanceReused,bool defer=false){
         if(prepareOutputsReady){prepareOutputsReady=false;
             const auto* outputs=prepareWorker.outputs();std::uint32_t k=0;bool aligned=true;
             for(size_t index=0;index<replays.size()&&aligned;++index){const Replay& p=*replays[index];
                 if(!p.shadowSelected||!p.shadowSkinned)continue;aligned=k<prepareCount&&outputs[k].item.index==index;++k;}
-            if(aligned&&k==prepareCount){for(k=0;k<prepareCount;++k)prepareConsume(outputs[k]);
+            if(aligned&&k==prepareCount){
+                if(!defer)for(k=0;k<prepareCount;++k)prepareConsume(outputs[k]);
                 if(prepareCount){distanceTests+=outputs[prepareCount-1].after.distanceTests;distanceReused+=outputs[prepareCount-1].after.distanceReused;}
-                return;}
+                return defer;}
             ++prepareStats.resync;}
         NorthlightActorPrepare::State state;NorthlightActorPrepare::Output out;
         for(size_t index=0;index<replays.size();++index){const Replay& p=*replays[index];
             if(!p.shadowSelected||!p.shadowSkinned)continue;
             NorthlightActorPrepare::prepareRecord(state,p,index,*prepareCaches,context.inverseView,context.camera,out);prepareConsume(out);}
-        distanceTests+=state.distanceTests;distanceReused+=state.distanceReused;
+        distanceTests+=state.distanceTests;distanceReused+=state.distanceReused;return false;
     }
     // Stable per-actor quota (see actor_shadow_selection.h). Distances reuse the
     // same sampled-vertex rule as the legacy ranking; rigid palette tests are
@@ -275,6 +278,12 @@
         // 0.3.177 (r83): the stable identity path is prepareRecord (prepare_worker.h) per selected skinned
         // draw in replays order, the same function the prepare worker runs.
         const bool preparedChoice=crowdChoice&&prepareOutputsReady&&tuning.stableIdentity&&!captureSampled;
+        bool deferred=false;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(preparedChoice&&crowdChoice->readyFor(prepareFrameSerial,replays.size()))
+            deferred=prepareStable(distanceTests,distanceReused,true);
+        else
+#endif
         if(tuning.stableIdentity)prepareStable(distanceTests,distanceReused);
         else{ /* the legacy tuning (FlickerFixes=false): the 0.3.139 loop */
         unsigned previousGroup=UINT_MAX;IDirect3DVertexShader9* previousShader=nullptr;
@@ -320,12 +329,25 @@
         const auto* origin=NorthlightActorShadowSelection::FlickerFixes&&actorShadowOriginValid?actorShadowOrigin:nullptr;
         NorthlightActorShadowSelection::Result result;
         const bool adopted=preparedChoice&&!prepareStats.resync&&crowdChoice->adopt(replayJobs_,prepareFrameSerial,
-            replays.size(),budget,radius,origin,actorShadowHistory,actorShadowDraws,actorShadowScratch,result);
+            replays.size(),budget,radius,origin,actorShadowHistory,actorShadowDraws,actorShadowScratch,result,
+            deferred?prepareCount:actorShadowDraws.size());
+        if(deferred&&!adopted){
+            const auto* outputs=prepareWorker.outputs();
+            for(unsigned k=0;k<prepareCount;++k)prepareConsume(outputs[k]);
+        }
         if(!adopted)result=NorthlightActorShadowSelection::choose(actorShadowDraws,actorShadowScratch,budget,
             actorShadowHistory,captureSampled,origin,tuning,radius.active()?&radius:nullptr);
         if(captureSampled){const auto chosen=std::chrono::steady_clock::now();
             actorShadowPrepareMs=std::chrono::duration<double,std::milli>(prepared-started).count();actorShadowChooseMs=std::chrono::duration<double,std::milli>(chosen-prepared).count();}
-        for(const auto& item:actorShadowDraws)replays[item.index]->shadowSelected=item.keep;
+        if(deferred&&adopted){
+            // choose changes keep, never capture order. Publish rigid tests
+            // and selection together, after adoption has checked the count.
+            const auto* outputs=prepareWorker.outputs();
+            for(unsigned k=0;k<prepareCount;++k){
+                const auto& item=actorShadowDraws[k];auto& stored=*replays[item.index];
+                stored.boneKnown=outputs[k].tested;stored.bone=outputs[k].item.bone;stored.shadowSelected=item.keep;
+            }
+        }else for(const auto& item:actorShadowDraws)replays[item.index]->shadowSelected=item.keep;
         for(const auto& a:actorShadowScratch.actors)if(a.self)for(size_t i=a.first;i<a.first+a.count;++i)replays[actorShadowDraws[i].index]->selfShadow=true; /* the side tracker's self, and ring 0 of the bounds job's near list */
         if(shadowFate.active())for(const auto& a:actorShadowScratch.actors){using namespace NorthlightShadowFate;
             const Fate f=a.rigid?Rigid:(a.body!=SIZE_MAX||a.orphan)?Attached:a.exempt?Exempt:a.waiting?Waiting:a.keep?Kept:Dropped;

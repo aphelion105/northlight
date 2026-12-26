@@ -55,6 +55,9 @@ public:
     bool pendingFor(unsigned frame,std::size_t captured)const{
         return pending_&&frame_==frame&&captured_==captured;
     }
+    bool readyFor(unsigned frame,std::size_t captured)const{
+        return pendingFor(frame,captured)&&done_.done()&&!done_.failed();
+    }
     void cancel(NorthlightJobs::System& jobs){
         if(pending_){jobs.wait(done_);pending_=false;}
     }
@@ -62,11 +65,12 @@ public:
     // cover the selected skinned draws in the same capture order.
     bool adopt(NorthlightJobs::System& jobs,unsigned frame,std::size_t captured,std::size_t budget,
                const Policy::Radius& radius,const float* origin,Policy::History& history,
-               std::vector<Policy::Draw>& draws,Policy::Scratch& scratch,Policy::Result& result){
+               std::vector<Policy::Draw>& draws,Policy::Scratch& scratch,Policy::Result& result,
+               std::size_t joinedCount=SIZE_MAX){
         if(!pending_)return false;
         pending_=false;
         if(!jobs.wait(done_)||!computed_||control_!=control()||frame_!=frame||captured_!=captured||
-           budget_!=budget||draws_.size()!=draws.size()||radius.yards!=yards_||!radius.ranked||!radius.decide||
+           budget_!=budget||draws_.size()!=(joinedCount==SIZE_MAX?draws.size():joinedCount)||radius.yards!=yards_||!radius.ranked||!radius.decide||
            !radius.eye||!origin||std::memcmp(camera_,radius.eye,sizeof camera_)||std::memcmp(origin_,origin,sizeof origin_))return false;
         std::swap(history,history_);std::swap(scratch,scratch_);draws.swap(draws_);result=result_;
         return true;
