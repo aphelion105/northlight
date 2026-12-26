@@ -40,6 +40,22 @@ The isolation runs use `GpuBudgetMs=0`, `ActorShadowCpuMs=0` and the fixed keys 
 
 **Decision: continue.** Point shadows show a repeatable frame-interval cost of about 11 ms, nearly all of it lamp actor CPU time. Phase 1A therefore runs before Phase 1, whose static face reuse can save only about 0.2 ms of CPU and 0.4 ms of GPU time in this view.
 
+**Batched reads compared with the code before them (task 2.3, 2026-12-26).** Four launches with the isolation settings, alternating a build of `73d0d598` (before, DLL SHA-256 `9f459c1a`) and `08407550` (after, `0a1d6c03`). The two sources differ only by the P1A.2 change. Values are medians of the seven windows ending at presents 2401–6001, with the camera parked. CPU columns are ms per frame.
+
+| Run | p50 ms | p95 ms | World record CPU | Point shadows CPU | Lamp actors CPU | Root and axes reads | Lamp tests | Drawing and merges | GPU faces / actors / lighting |
+|---|---|---|---|---|---|---|---|---|---|
+| Before (`7-before`) | 23.17 | 25.02 | 16.70 | 11.45 | 11.24 | 10.61 | 0.10 | 0.44 | 0.45 / 0.62 / 0.57 |
+| After (`8-after`) | 13.18 | 14.68 | 6.59 | 2.08 | 1.88 | 1.31 | 0.09 | 0.39 | 0.38 / 0.53 / 0.48 |
+| Before, repeat (`9-before`) | 18.95 | 20.08 | 13.07 | 8.37 | 8.17 | 7.60 | 0.10 | 0.40 | 0.35 / 0.52 / 0.46 |
+| After, repeat (`10-after`) | 11.91 | 12.99 | 5.60 | 1.74 | 1.55 | 1.04 | 0.09 | 0.35 | 0.36 / 0.53 / 0.47 |
+
+- **The saving repeats.** p50 falls by 10.0 and 7.0 ms, p95 by 10.3 and 7.1 ms. Root and axes reads fall by 88% and 86%, to about 1 µs per draw.
+- **The pairs show different scenes.** The first has 14 lamps and 1,386 draws per frame, the second 13 lamps and 1,051 draws. Compare runs only within a pair. Actor faces merged per frame are about 29 in all four.
+- **Visual checks.** The tester saw correct lamp shadows in the still scene of `7-before` and `8-after`. Moving actor, camera rotation and newly visible lamps looked correct in `8-after`, but were not repeated in `7-before`, so they have no side-by-side comparison.
+- **GPU timing while moving.** In the windows of `8-after` with movement (presents 16201–21001), 195–600 of 600 GPU frames are incompletely measured. The cause is unknown. The parked windows used above have none.
+
+**Decision: keep the batched reads. Skip Groups 3 to 5 and continue with tasks 6.1–6.4.** Lamp actors still cost 1.6–1.9 ms of CPU per frame. All other point shadow CPU time is about 0.2 ms, so static face reuse and one lighting pass can save little in this CPU-limited view. For 6.1, root and axes reads are still the largest step. Placement scans do not dominate, so placement origins need no index. For 6.2, drawing with merges costs 0.35–0.39 ms.
+
 ## Candidate costs in `src/vklayer/`
 
 1. **Default scheduling makes every ready lamp due each frame** (`point_shadow_cubes.inl:243–287`). A cube stores shadow depths in six directions around the light.
@@ -172,7 +188,7 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **2.2 Fix the slowest step of finding lamp actors** — P1A.2
   - *Done when* the lamp cases in `tests/vklayer_lamp_shadow_gpu.py` give the same images and face counts as before, unreadable and multi-instance draws are covered, and the affected suites pass
   - *Commit* name the step that was fixed, for example `Read lamp actor positions in one batch in the Vulkan layer`
-- [ ] **2.3 Compare with the baseline in Duskwood and decide what follows** — Verification & Guardrails, Duskwood A/B, and the last paragraph of Phase 1A
+- [x] **2.3 Compare with the baseline in Duskwood and decide what follows** — Verification & Guardrails, Duskwood A/B, and the last paragraph of Phase 1A
   - *Done when* matched captures and the visual checks are recorded, the change is kept or reverted by the plan's rule, and the decision to run, shrink or stop Groups 3 to 6 is written down
   - *Commit* `Record the lamp actor CPU savings in Duskwood`
 
