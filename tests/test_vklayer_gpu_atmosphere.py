@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
 """Vulkan haze, fog, regional appearance and sky."""
-from shutil import copy2
 import shutil
 import struct
+
+from vklayer_fixture_files import stage_layer
 
 from vklayer_gpu_harness import (BOX, H, SKY_ROWS, W, fixture_dir, layer, out, run, run_parallel,
                                  shaders, write_probe_lamp, write_probe_reflector, write_world_geometry,
                                  validation_logs, vk_validation)
+from vklayer_rain_gpu import check_storm_fog  # noqa: E402
 from vklayer_sky_gpu import check_sky_gpu  # noqa: E402
 from vklayer_fog_gpu import check_fog_gpu, check_spell_fog_gpu, check_spell_fog_rows, check_spell_fog_composite, check_spell_fog_flame  # noqa: E402
 
@@ -160,9 +162,7 @@ check_spell_fog_flame(fog_frame, W, H)
 
 # Use the Native shader and parser with authored, distinct map and ADT grades.
 appearance_layer = out / 'regional-appearance' / 'northlight'
-appearance_layer.mkdir(parents=True, exist_ok=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir / name, appearance_layer / name)
+stage_layer(fixture_dir, appearance_layer)
 
 
 def appearance_frame(hour, enabled=True, pose='level', **options):
@@ -266,7 +266,7 @@ _unavail_poses = ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows')
  (clouds, clouds_log), (clear_clouds, _), (moving_clouds, clouds_later_log), (clouds_zero, _),
  (imported_only, _), (imported_clouds, imported_log), (imported_clouds_zero, _),
  (cloud_sky, sky_log), (moving_sky, _), (bare_sky, _), (covered_sky, _), (cover_control, _),
- (sky_zero, _), (sky_no_masks, _), (sky_indoors, _)) = run_parallel([
+ (sky_zero, _), (sky_no_masks, _), (sky_indoors, _), (sky_long_uptime, _)) = run_parallel([
     (fog_frame, (), dict(quads=True)),
     (fog_frame, (), dict(enabled=0, quads=True)),
     (fog_frame, (), dict(quads=True, **soft)),
@@ -301,6 +301,7 @@ _unavail_poses = ('no-camera', 'no-sky', 'indoors', 'no-profile', 'stale-rows')
     (fog_frame, ('sky-clouds',), dict(enabled=0, skyclouds=1, skycloudcoverage=0)),
     (fog_frame, ('sky-clouds',), dict(masks=0, **sky_options)),
     (fog_frame, ('indoors',), sky_options),
+    (fog_frame, ('sky-clouds',), dict(test_env={'NORTHLIGHT_TEST_CLOUD_UPTIME': '90321'}, **sky_options)),
 ])
 assert fogged[H - 10][W // 2][2] < unfogged[H - 10][W // 2][2] - 10, 'volume missed distant geometry'
 assert fogged[H // 2][BOX[0]] == unfogged[H // 2][BOX[0]], 'volume crossed a foreground depth discontinuity'
@@ -372,6 +373,7 @@ assert covered_sky[10][W//2] == cloud_sky[10][W//2] != cover_control[10][W//2]
 assert sky_zero == bare_sky
 assert sky_no_masks == bare_sky
 assert sky_indoors == bare_sky
+assert sky_long_uptime == cloud_sky, 'the clouds depend on how long the PC has been on'
 
 volume_options = dict(sky_options, skycloudvolume=1)
 authored_options = dict(volume_options, skycloudcoverage=32)
@@ -492,6 +494,7 @@ assert all(a[3] == b[3] == 96 for row, other in zip(night_on, night_off) for a, 
 # Sky parity slice GPU checks (Step 3+): Horizon Haze, NightBrightness, twilight fill, etc.
 write_probe_reflector()
 write_probe_lamp()
+check_storm_fog(run_parallel, fixture_dir, out / 'storm-fog')
 check_sky_gpu(out, fixture_dir, run, W, H, SKY_ROWS)
 check_fog_gpu(out, fixture_dir, run, W, H, SKY_ROWS, write_world_geometry)
 

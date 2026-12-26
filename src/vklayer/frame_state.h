@@ -12,7 +12,7 @@
 #include "../world/sky_lighting_decode.h"
 #include "../world/stock_precipitation_x64.h"
 #include "../world/stock_sky_cloud_x64.h"
-#include "../world/client_builds_x64.h"
+#include "../sky/weather_memory.h"
 #include "vklayer_logic.h"
 
 namespace nlvk {
@@ -302,7 +302,7 @@ inline const char* worldReadName(WorldRead r){
 // sky, a portrait) it is rebuilt from the camera's basis, with the side axis's sign learned from a stack read.
 // reject receives decode()'s reason when both fail.
 template<class Reader> WorldRead readWorldWith(Reader&& get,const NorthlightX64World::WorldImage& image,uintptr_t vulkanDeviceVtable,
-                                               FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr,bool stockCloudBands=false){
+                                               FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr,NorthlightX64World::CloudLayout stockCloudBands={}){
     using namespace NorthlightX64World;
     out.camera=out.sky=out.outdoorFog=false;out.source=FrameState::Source::None;
     out.cloudBands={};out.cloudWeather={};
@@ -341,7 +341,7 @@ template<class Reader> WorldRead readWorldWith(Reader&& get,const NorthlightX64W
             std::abs(ground)<=100000.f&&weather>=0.f&&weather<=1.f;
         if(out.outdoorFog){
             out.fogGround=ground;out.storm=weather;
-            if(stockCloudBands)out.cloudBands=decodeStockSkyCloudBands(bytes,sizeof bytes);
+            if(stockCloudBands.valid())out.cloudBands=decodeStockSkyCloudBands(bytes,sizeof bytes,stockCloudBands);
         }
     }
     return WorldRead::Ok;
@@ -350,13 +350,21 @@ template<class Reader> WorldRead readWorldWith(Reader&& get,const NorthlightX64W
 inline NorthlightX64World::StockPrecipitationStatus readStockWeather(NorthlightX64World::StockPrecipitationSample& sample){
     using namespace NorthlightX64World;
     const auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
-    static const auto source=[get]{
-        const auto& image=verifiedImage();
-        const auto* build=NorthlightClientBuilds::currentBuild();
-        if(!image.vulkanDeviceVtable||!build)return StockPrecipitationSource{};
-        return verifyStockPrecipitation(get,image.world.base,image.text,image.data,image.readOnly,image.world.layout,*build);
-    }();
+    static const auto source=stockPrecipitationSource(verifiedImage());
     return probeStockPrecipitation(get,source,sample);
+}
+
+// One frame of weather for the fog, the sky and the water: the client's own value if it can be read, else the counted draws.
+// rain, snow: how much of a full storm the frame drew, 0 to 1.
+inline NorthlightWeather::Sample weatherSample(float rain,float snow,const NorthlightWeatherMemory::Reading& client){
+    using NorthlightWeather::Kind;
+    NorthlightWeather::Sample sample;
+    const float drawn=std::max(rain,snow);
+    if(drawn>0.f)sample.kind=rain>=snow?Kind::Rain:Kind::Snow;
+    sample.draws=drawn>0.f;
+    sample.primitives=uint32_t(drawn*NorthlightWeather::kFullPrimitives+.5f);
+    sample.memory=client.valid;sample.memoryKind=client.kind;sample.memoryIntensity=client.intensity;
+    return sample;
 }
 
 // The weather for the view from below. The rain draws don't count there, so it comes from the client's own value.
@@ -379,13 +387,10 @@ inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject
     using namespace NorthlightX64World;
     const auto& image=verifiedImage();
     const auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
-    bool cloudBands=false;
+    CloudLayout cloudBands{};
     StockPrecipitationSample early,current;
-    if(cloudInputs){
-        static const bool verified=NorthlightClientBuilds::currentBuild()&&
-            verifyStockSkyClouds(get,image.world.base,image.text,image.data,image.world.layout,NorthlightClientBuilds::currentBuild()->sky);
-        cloudBands=verified&&readStockWeather(early)==StockPrecipitationStatus::Ready;
-    }
+    if(cloudInputs&&image.cloudBands.valid()&&readStockWeather(early)==StockPrecipitationStatus::Ready)
+        cloudBands=image.cloudBands;
     const auto result=readWorldWith(get,image.world,image.vulkanDeviceVtable,out,reject,cloudBands);
     if(out.cloudBands.valid&&readStockWeather(current)==StockPrecipitationStatus::Ready&&
        admitStockPrecipitation(early,current,early.frameSerial))out.cloudWeather=current;

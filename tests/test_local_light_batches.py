@@ -29,8 +29,8 @@ def slots(entry):
     return find(manifest)
 header=fp.src('local_light_batches.h').read_text()
 model=dict(re.findall(r'(\w+Slots)=(\d+)',header))
-assert int(model['X86DirectSlots'])==slots('LocalDirect'),model
-assert int(model['X86Direct16Slots'])==slots('LocalDirect16'),model
+assert int(model['DirectSlots'])==slots('LocalDirect'),model
+assert int(model['Direct16Slots'])==slots('LocalDirect16'),model
 assert int(model['FogSlots'])==slots('LocalFog'),model
 assert slots('LocalDirect16')<=512
 # Renderer wiring.

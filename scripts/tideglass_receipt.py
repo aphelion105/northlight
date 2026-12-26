@@ -28,6 +28,8 @@ DISTANCE_CHOICES = {'short': ('ReflectionDistance', '1'), 'standard': ('Reflecti
                     'legacy-standard': ('ShortReflectionDistance', '0')}
 
 DRAW = re.compile(r'TIDEGLASS (?:(?!settings:).*\bactive\b|actor reflection submitted\b|magma halo prepared\b|native rain impacts drawn\b).*')
+# The passes of a view with lava and no water or slime. Lava reflects no scenery.
+LAVA_ONLY = re.compile(r'TIDEGLASS (?:magma |ground heights active\b|liquid medium active .*\bslime=0 magma=1\b)')
 
 
 def read_text(path):
@@ -210,6 +212,12 @@ def control(receipt):
     return receipt['effects'] == 0 or receipt['tideglass_draws'] == []
 
 
+def only_lava(receipt):
+    """A layer run that drew lava and nothing that uses the reflection distance, so its log has none."""
+    draws = receipt['tideglass_draws'] or []
+    return receipt['case'] == 'x64-vklayer' and any(draw.startswith('TIDEGLASS magma ') for draw in draws) and all(map(LAVA_ONLY.match, draws))
+
+
 def distance_problem(receipt):
     """Why the reflection distance of a run is not proven, or None."""
     distance = receipt['settings']['reflection_distance']
@@ -218,7 +226,7 @@ def distance_problem(receipt):
         return f'unknown reflection distance (reader {distance.get("reader")}, key {distance.get("key")})'
     if distance.get('requested') and resolved != distance['requested'].removeprefix('legacy-'):
         return f'reflection distance resolved to {resolved}, requested {distance["requested"]}'
-    if logged is None or control(receipt):
+    if logged is None or control(receipt) or (not logged and only_lava(receipt)):
         return None
     # D3D9 also logs the smaller region that it uses while memory is short.
     if {DISTANCE_YARDS[yards] for yards in logged if yards in DISTANCE_YARDS} != {resolved}:

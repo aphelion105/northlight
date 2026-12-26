@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
 """Vulkan loader, effect host, ambient occlusion, masks, bloom and installed stub."""
-from shutil import copy2
 import os
 import re
 import shutil
 import subprocess
 import sys
+
+from vklayer_fixture_files import stage_layer
 
 from vklayer_gpu_harness import (BLACK, BOX, H, MAGENTA, SKY_ROWS, W, WHITE, check_menu_weather_restore,
                                  exe, fixture_dir, fp, layer, layer_dir, out, run, run_parallel, shaders,
@@ -33,9 +34,7 @@ check_hdr_fixture(hdr_presentation_frame, W, H)
 # Stock-client installs can share the Native Vulkan quality profile beside the executable.
 profile_root = out / 'shared-quality'
 profile_layer = profile_root / 'northlight'
-profile_layer.mkdir(parents=True, exist_ok=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir / name, profile_layer / name)
+stage_layer(fixture_dir, profile_layer)
 pixels, log = run(3, directory=profile_layer, settings_root=profile_root, quality={'Effects': 0})
 assert 'QUALITY shared profile preset=Quality' in log and 'VULKAN world effects disabled' in log, log[-1200:]
 assert all(p == WHITE for row in pixels for p in row), 'shared Effects=0 changed the frame'
@@ -81,9 +80,7 @@ old_root = out / 'old-ao-ini'
 if old_root.exists():
     shutil.rmtree(old_root)
 old_layer = old_root / 'northlight'
-old_layer.mkdir(parents=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir / name, old_layer / name)
+stage_layer(fixture_dir, old_layer)
 (old_layer / 'northlight.debug.ini').write_text('aomethod = 3\nstaticshadows = 125\n', encoding='ascii')
 _, log = run(3, directory=old_layer, settings_root=old_root, write_quality=False)
 assert (old_root / 'northlight-quality.ini').is_file() and (old_root / 'northlight-renderer.ini').is_file(), log[-800:]
@@ -133,6 +130,11 @@ times = {name: float(ms) for name, ms in (item.rsplit(' ', 1) for item in timing
 print(f'pass times (ms): {times}')
 assert set(times) == {'ao masks', 'pre-ao copy', 'ao', 'ao filter', 'ao composite'}, times
 assert all(0 <= ms < 50 for ms in times.values()), times
+# The fixture never presents, so its only frame is reported when the device goes. Overlapping stages count once.
+window = re.findall(r'PACING gpu stages present=0 frames=1 measured=1 incomplete=0 missing=0 \(device destroyed\) .* all stages ([\d.]+) \((\d+)\)'
+                    r' \| dropped recordings=0 untimed stages=0', ao_log)
+assert len(window) == 1 and int(window[0][1]) == len(times), [line for line in ao_log.splitlines() if 'PACING' in line]
+assert 0 < float(window[0][0]) <= sum(times.values()) + .001 * len(times), (window, times)
 sky = [p for row in ao_pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
 near_box = min(map(luma, ring(ao_pixels, 1, 6)))

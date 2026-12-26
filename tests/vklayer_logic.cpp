@@ -11,6 +11,7 @@
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "frame_pacing.h"
+#include "gpu_stage_window.h"
 #include "sky_state.h"
 #include "fog_state.h"
 #include "sky_textures.h"
@@ -147,6 +148,17 @@ static void aoLines(){
         CHECK(nlvk::stockLiquidSurface(vertex,UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Water);
         CHECK(nlvk::stockLiquidSurface(vertex,UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Unknown);
     }
+    const auto lavaVs=nlvk::liquidModule("vertex",{"vsLiquidMagma:0","vsLiquidMagma"});
+    const auto lavaPs=nlvk::liquidModule("pixel",{"psLiquidMagma:0"});
+    const auto waterPs=nlvk::liquidModule("pixel",{"psLiquidWater","psLiquidWater:0"});
+    CHECK(nlvk::stockLiquidSurface(lavaVs,lavaPs)==nlvk::LiquidSurface::Magma);
+    CHECK(nlvk::stockLiquidSurface(lavaVs,waterPs)==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::stockLiquidSurface(nlvk::liquidModule("vertex",{"vsLiquidWater:0","vsLiquidWater"}),waterPs)==nlvk::LiquidSurface::Water);
+    CHECK(nlvk::liquidModule("vertex",{"vsLiquidWaterNoSpec:3"})==nlvk::LiquidSurface::Water);
+    CHECK(nlvk::liquidModule("vertex",{"psLiquidWater:0"})==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::liquidModule("pixel",{"psLiquidWater","psLiquidMagma"})==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::liquidModule("vertex",{"vsLiquidWater:1","vsLiquidWater_Editor"})==nlvk::LiquidSurface::Unknown);
+    CHECK(nlvk::liquidModule("pixel",{})==nlvk::LiquidSurface::Unknown);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     CHECK(nlvk::applyAoLine(s,"equipmentfogtrace=1")&&s.equipmentFogTrace);
     CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&!s.wantsLiquidSurface());
@@ -950,6 +962,21 @@ static void gpuBudgetFogSteps(){
     CHECK(!nlvk::fogFroxelHistory(3)&&!nlvk::fogFroxelHistory(NorthlightGpuBudget::MaxLevel));
 }
 
+static void clientWeather(){
+    using NorthlightWeather::Kind;
+    // The draws saturate at a full storm, so the client's own strength wins.
+    NorthlightWeatherMemory::Reading client;
+    client.valid=true;client.kind=Kind::Rain;client.intensity=.8f;
+    NorthlightWeather::Tracker read,drawn;
+    for(int i=0;i<200;++i){
+        read.frame(nlvk::weatherSample(1.f,0.f,client),.05f);
+        drawn.frame(nlvk::weatherSample(0.f,1.f,{}),.05f);
+    }
+    CHECK(read.state().kind==Kind::Rain&&std::abs(NorthlightWeather::stormWeight(read.state(),true)-.8f)<1e-4f);
+    CHECK(drawn.state().kind==Kind::Snow&&NorthlightWeather::stormWeight(drawn.state(),true)>.95f);
+    CHECK(nlvk::weatherSample(0.f,0.f,{}).kind==Kind::None);
+}
+
 static void submergedWeather(){
     using NorthlightWeather::Kind;
     nlvk::SubmergedWeather weather;
@@ -1021,6 +1048,371 @@ static void framePacing(){
     }
     CHECK(logged==P::MaxSpikeLines&&summaries>0);
     CHECK(summary.find("PACING summary")==0&&summary.find("p99=")!=std::string::npos&&summary.find("max=200.00")!=std::string::npos);
+}
+
+// World recording is inside the interval and holds the point shadow time, which holds the lamp actor time.
+static void framePacingWorldRecord(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&](double ms){now+=uint64_t(ms*double(Ms));return pacing.present(now,++frame,-1.f);};
+    const auto run=[&](P::Part part,uint64_t ms){pacing.begin(part);pacing.end(part,ms*Ms);};
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    step(10);
+    for(int i=0;i<50;++i)step(10);
+
+    // Nested parts are reported but only the outer time leaves the residual.
+    pacing.begin(P::WorldPassRecord);pacing.begin(P::PointShadowCpu);
+    run(P::LampActorsCpu,10);
+    pacing.end(P::PointShadowCpu,20*Ms);pacing.end(P::WorldPassRecord,30*Ms);
+    run(P::SubmitHook,5);
+    auto spike=step(100).spike;
+    CHECK(has(spike,"elsewhere 95.0 ms"));
+    CHECK(has(spike,"world record 30.00 ms (point shadows 20.00 ms, lamp actors 10.00 ms) unexplained 65.0 ms"));
+    CHECK(!has(spike,"[overlap]")&&!has(spike,"[spans present]"));
+    spike=step(100).spike;   // consumed
+    CHECK(has(spike,"world record 0.00 ms (point shadows 0.00 ms, lamp actors 0.00 ms) unexplained 100.0 ms"));
+
+    // Two outer parts open at once: more time than the interval holds, so the residuals stop at zero.
+    pacing.begin(P::WorldPassRecord);pacing.begin(P::FenceWait);
+    pacing.end(P::FenceWait,90*Ms);pacing.end(P::WorldPassRecord,90*Ms);
+    spike=step(100).spike;
+    CHECK(has(spike,"elsewhere 10.0 ms")&&has(spike,"unexplained 0.0 ms [overlap]")&&!has(spike,"[spans present]"));
+    CHECK(!has(step(100).spike,"[overlap]"));
+
+    // A world pass still recording at a present: that interval misses its time and the next gets all of it.
+    pacing.begin(P::WorldPassRecord);
+    CHECK(has(step(100).spike,"world record 0.00 ms (point shadows 0.00 ms, lamp actors 0.00 ms) unexplained 100.0 ms [spans present]"));
+    pacing.end(P::WorldPassRecord,120*Ms);
+    CHECK(has(step(100).spike,"world record 120.00 ms (point shadows 0.00 ms, lamp actors 0.00 ms) unexplained 0.0 ms [spans present]"));
+    CHECK(!has(step(100).spike,"[spans present]"));
+
+    // An overlap that goes on past the present is flagged on both sides of it.
+    pacing.begin(P::WorldPassRecord);pacing.begin(P::SubmitHook);
+    CHECK(has(step(100).spike,"[overlap] [spans present]"));
+    pacing.end(P::SubmitHook,Ms);pacing.end(P::WorldPassRecord,Ms);
+    CHECK(has(step(100).spike,"[overlap] [spans present]"));
+
+    // Each summary covers its own window.
+    pacing.pause();
+    step(10);
+    std::string summary;
+    const auto window=[&](bool busy){
+        for(unsigned i=0;i<P::SummaryFrames;++i){
+            if(busy){
+                if(i==2)pacing.end(P::FenceWait,0);
+                run(P::WorldPassRecord,4);pacing.add(P::PointShadowCpu,2*Ms);pacing.add(P::LampActorsCpu,Ms);
+                if(i==0){pacing.begin(P::WorldPassRecord);pacing.begin(P::Acquire);pacing.end(P::Acquire,0);pacing.end(P::WorldPassRecord,0);}
+                if(i==1)pacing.begin(P::FenceWait);
+            }
+            summary=step(10).summary;
+            CHECK(summary.empty()==(i+1<P::SummaryFrames));
+        }
+    };
+    window(true);
+    CHECK(has(summary,"world record 4.000 (point shadows 2.000 lamp actors 1.000) elsewhere 10.000 unexplained 6.000 | overlap frames=1 spanning frames=2"));
+    window(false);
+    CHECK(has(summary,"world record 0.000 (point shadows 0.000 lamp actors 0.000) elsewhere 10.000 unexplained 10.000 | overlap frames=0 spanning frames=0"));
+
+    // Diagnostics off measures nothing. A scope opened before the switch still closes.
+    NorthlightDiagnostics::configure(false);
+    {nlvk::PacingScope world(pacing,P::WorldPassRecord);nlvk::PacingScope wait(pacing,P::FenceWait);}
+    NorthlightDiagnostics::configure(true);
+    spike=step(100).spike;
+    CHECK(has(spike,"world record 0.00 ms")&&!has(spike,"[overlap]"));
+    {nlvk::PacingScope world(pacing,P::WorldPassRecord);NorthlightDiagnostics::configure(false);}
+    NorthlightDiagnostics::configure(true);
+    CHECK(!has(step(100).spike,"[spans present]"));
+}
+
+// Point shadow counts are totals for the same window as the summary.
+static void framePacingPointShadowWork(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&]{now+=10*Ms;return pacing.present(now,++frame,-1.f);};
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    const auto window=[&](bool busy){
+        std::string line;
+        for(unsigned i=0;i<P::SummaryFrames;++i){
+            if(busy){
+                pacing.count(P::ShadowPasses);
+                pacing.count(P::SlotsRecorded,2);pacing.count(P::FacesRecorded,7);pacing.count(P::FacesNotScheduled,5);
+                if(i%2)pacing.count(P::SlotsHeld);
+                if(i%3==0)pacing.count(P::SlotsNotDue);
+                if(i<4)pacing.count(P::SlotsWithoutCasters);
+                pacing.count(P::ActorFacesReached,4);pacing.count(P::ActorFacesMerged,2);
+                if(i==0)pacing.count(P::ActorFacesOverLimit,2);
+            }
+            const auto report=step();
+            CHECK(report.pointShadows.empty()==report.summary.empty());
+            CHECK(report.pointShadows.empty()==(i+1<P::SummaryFrames));
+            line=report.pointShadows;
+        }
+        return line;
+    };
+    const char* const busy="frames=600 passes=600 | recorded slots=1200 faces=4200"
+        " | skipped slots: no casters=4 not due=200 held=300, faces not scheduled=3000"
+        " | lamp actor faces: reached=2400 merged=1200 over limit=2";
+    const char* const idle="frames=600 passes=0 | recorded slots=0 faces=0"
+        " | skipped slots: no casters=0 not due=0 held=0, faces not scheduled=0"
+        " | lamp actor faces: reached=0 merged=0 over limit=0";
+
+    pacing.count(P::FacesRecorded,9);   // before the first present, which only starts the clock
+    step();
+    auto line=window(true);
+    CHECK(line.find("PACING point shadows present=601 ")==0&&has(line,busy));
+    CHECK(has(window(false),idle));
+
+    // A pause drops the unfinished window.
+    pacing.count(P::FacesRecorded,9);
+    step();
+    pacing.pause();
+    step();
+    CHECK(has(window(false),idle));
+
+    NorthlightDiagnostics::configure(false);
+    pacing.count(P::FacesRecorded,9);
+    NorthlightDiagnostics::configure(true);
+    CHECK(has(window(false),idle));
+}
+
+// The steps of the lamp actor work are means per frame, its counts are totals, both for the summary's window.
+static void framePacingLampActorSteps(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&]{now+=10*Ms;return pacing.present(now,++frame,-1.f);};
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    const auto window=[&](bool busy){
+        std::string line;
+        for(unsigned i=0;i<P::SummaryFrames;++i){
+            if(busy){
+                pacing.add(P::LampActorsCpu,8*Ms);
+                pacing.add(P::LampActorVisit,Ms);pacing.add(P::LampActorCulled,Ms/2);pacing.add(P::LampActorRoots,4*Ms);
+                pacing.add(P::LampActorTests,2*Ms);
+                if(i%2)pacing.add(P::LampActorDraw,Ms);
+                pacing.count(P::ActorDraws,700);pacing.count(P::ActorInstances,900);
+                pacing.count(P::ActorCulledItems,8192);pacing.count(P::ActorPlacementTests,4000000);
+            }
+            const auto report=step();
+            CHECK(report.lampActors.empty()==report.summary.empty());
+            line=report.lampActors;
+        }
+        return line;
+    };
+    const char* const busy="frames=600 | per frame: visit 1.000 culled list 0.500 roots 4.000 lamp tests 2.000 draw 0.500 of 8.000 ms"
+        " | draws=420000 instances=540000 culled items=4915200 placed models tested=2400000000";
+    const char* const idle="frames=600 | per frame: visit 0.000 culled list 0.000 roots 0.000 lamp tests 0.000 draw 0.000 of 0.000 ms"
+        " | draws=0 instances=0 culled items=0 placed models tested=0";
+
+    pacing.count(P::ActorDraws,9);   // before the first present, which only starts the clock
+    step();
+    const auto line=window(true);
+    CHECK(line.find("PACING lamp actors present=601 ")==0&&has(line,busy));
+    CHECK(has(window(false),idle));
+
+    // The steps follow each other without a gap, so together they fill the scope around them.
+    const auto spend=[](uint64_t ns){const auto from=P::nowNs();while(P::nowNs()-from<ns){}};
+    {
+        const nlvk::PacingScope whole(pacing,P::LampActorsCpu);
+        nlvk::PacingSteps steps(pacing,P::LampActorVisit);
+        spend(30*Ms);
+        steps.next(P::LampActorRoots);
+        spend(60*Ms);
+    }
+    const auto text=window(false);
+    double visit=0,culled=0,roots=0,tests=0,draw=0,total=0;
+    const auto from=text.find("visit ");
+    CHECK(from!=std::string::npos&&std::sscanf(text.c_str()+from,"visit %lf culled list %lf roots %lf lamp tests %lf draw %lf of %lf ms",
+                                               &visit,&culled,&roots,&tests,&draw,&total)==6);
+    CHECK(visit>=.05&&roots>=.1&&culled==0&&tests==0&&draw==0&&std::fabs(visit+roots-total)<=.05*total);
+
+    // Diagnostics off measures nothing, also for steps that go on after it is turned on.
+    NorthlightDiagnostics::configure(false);
+    {
+        nlvk::PacingSteps steps(pacing,P::LampActorVisit);
+        pacing.count(P::ActorDraws,9);
+        NorthlightDiagnostics::configure(true);
+        spend(6*Ms);
+        steps.next(P::LampActorRoots);
+        spend(6*Ms);
+    }
+    CHECK(has(window(false),idle));
+}
+
+// GPU stage times land in the window they were recorded in, whenever the results arrive.
+static void gpuStageWindow(){
+    using W=nlvk::GpuStageWindow;
+    constexpr uint64_t Full=~0ull,Ms=1000;   // ticks per millisecond
+    constexpr unsigned Frames=nlvk::FramePacing::SummaryFrames;
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    struct Run{
+        W window;
+        unsigned long long frame=0;
+        std::vector<std::string> lines;
+        void present(bool ends=false){for(auto& line:window.present(++frame,ends))lines.push_back(line);}
+        void idle(unsigned count){for(unsigned i=0;i<count;++i)present();}
+        void resolve(W::Tag tag,const std::vector<W::Stage>& stages,bool complete=true,uint64_t mask=~0ull){
+            window.resolve(tag,stages,complete,mask,1.0/double(Ms));
+        }
+        std::string take(){
+            CHECK(lines.size()==1);
+            std::string line=lines.empty()?"":lines[0];
+            lines.clear();
+            return line;
+        }
+    };
+
+    {   // Intermittent and overlapping stages. The mean covers every measured frame, also those without the stage.
+        Run run;
+        run.resolve(run.window.begin(),{{"ao",0,900*Ms}});   // before the first present
+        run.present();
+        for(unsigned i=0;i<Frames;++i){
+            const uint64_t t=uint64_t(i+1)*100*Ms;
+            std::vector<W::Stage> stages{{"ao",t,t+4*Ms},{"point shadow lighting",t+3*Ms,t+5*Ms},{"point shadow lighting",t+4*Ms,t+6*Ms}};
+            if(i%2)stages.push_back({"point shadow faces",t+10*Ms,t+12*Ms});
+            if(i%4==0)stages.push_back({"point shadow actors",t+1*Ms,t+2*Ms});
+            run.resolve(run.window.begin(),stages);
+            run.present(i+1==Frames);
+            CHECK(run.lines.empty()==(i+1<Frames));
+        }
+        const auto line=run.take();
+        CHECK(line=="PACING gpu stages present=601 frames=600 measured=600 incomplete=0 missing=0 | ms per measured frame:"
+                    " point shadow faces 1.000 (300), actors 0.250 (150), lighting 3.000 (1200), all stages 7.000 (2250)"
+                    " | dropped recordings=0 untimed stages=0");
+    }
+    {   // Stages of two recordings and of neighbouring frames can overlap too, in any order of arrival.
+        Run run;
+        run.present();
+        const auto first=run.window.begin(),second=run.window.begin();
+        run.present();
+        const auto third=run.window.begin();
+        run.resolve(third,{{"ao",9*Ms,15*Ms}});
+        run.resolve(second,{{"ao",2*Ms,4*Ms},{"ao",20*Ms,21*Ms}});
+        run.resolve(first,{{"ao",0,10*Ms},{"ao",30*Ms,31*Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"frames=2 measured=2 incomplete=0 missing=0 | ms per measured frame: point shadow faces 0.000 (0), actors 0.000 (0),"
+                             " lighting 0.000 (0), all stages 8.500 (5)"));
+    }
+    {
+        Run run;
+        run.present();
+        for(const auto& stages:std::vector<std::vector<W::Stage>>{{{"ao",0,10*Ms},{"ao",30*Ms,31*Ms}},{{"ao",9*Ms,15*Ms}},{{"ao",40*Ms,41*Ms}},{{"ao",12*Ms,40*Ms}}}){
+            run.resolve(run.window.begin(),stages);
+            if(run.frame<4)run.present();
+        }
+        run.present(true);
+        CHECK(has(run.take(),"all stages 10.250 (5)"));   // 0 to 41 ms over four frames
+    }
+    {   // Results read after the 600th present still count for the window they were recorded in.
+        Run run;
+        run.present();
+        std::vector<W::Tag> late;
+        for(unsigned i=0;i<Frames;++i){
+            const auto tag=run.window.begin();
+            if(i+3>=Frames)late.push_back(tag);else run.resolve(tag,{{"point shadow faces",i*100*Ms,(i*100+1)*Ms}});
+            run.present(i+1==Frames);
+        }
+        CHECK(run.lines.empty());
+        run.resolve(run.window.begin(),{{"point shadow faces",900000*Ms,900050*Ms}});   // next window
+        run.present();
+        for(unsigned i=0;i<3;++i){
+            CHECK(run.lines.empty());
+            run.resolve(late[i],{{"point shadow faces",(800000+i*100)*Ms,(800001+i*100)*Ms}});
+            run.present();
+        }
+        CHECK(has(run.take(),"present=601 frames=600 measured=600 incomplete=0 missing=0 | ms per measured frame: point shadow faces 1.000 (600)"));
+        run.idle(Frames-5);
+        run.present(true);
+        CHECK(has(run.take(),"present=1201 frames=600 measured=1 incomplete=0 missing=599 | ms per measured frame: point shadow faces 50.000 (1)"));
+    }
+    {   // A result that is still missing when the next window ends closes the old one as incomplete, and arrives too late.
+        Run run;
+        run.present();
+        const auto stuck=run.window.begin();
+        run.present(true);
+        CHECK(run.lines.empty());
+        run.resolve(run.window.begin(),{{"ao",0,2*Ms}});
+        run.present(true);
+        CHECK(run.lines.size()==2);
+        if(run.lines.size()==2){
+            CHECK(has(run.lines[0],"present=2 frames=1 measured=0 incomplete=1 missing=0")&&has(run.lines[0],"point shadow faces n/a"));
+            CHECK(has(run.lines[1],"present=3 frames=1 measured=1 incomplete=0")&&has(run.lines[1],"all stages 2.000 (1)"));
+        }
+        run.lines.clear();
+        run.resolve(stuck,{{"ao",0,90*Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"frames=1 measured=0 incomplete=0 missing=1"));
+    }
+    {   // Overflow, missing samples and untimed stages keep their frame out of the mean. A dropped recording cost nothing.
+        Run run;
+        run.present();
+        const auto timed=[&](bool complete){run.resolve(run.window.begin(),{{"ao",run.frame*100*Ms,(run.frame*100+3)*Ms}},complete);};
+        timed(true);run.present();
+        timed(false);run.present();
+        timed(true);run.window.untimed();run.present();
+        run.window.abandon(run.window.begin());timed(true);run.present();
+        run.window.abandon(run.window.begin());run.present();
+        run.resolve(run.window.begin(),{});run.present();   // ran without any stage
+        run.present(true);
+        CHECK(has(run.take(),"frames=7 measured=3 incomplete=2 missing=2 | ms per measured frame: point shadow faces 0.000 (0), actors 0.000 (0),"
+                             " lighting 0.000 (0), all stages 2.000 (2) | dropped recordings=2 untimed stages=1"));
+        // A tag reports once, and only for its own recording.
+        const auto old=run.window.begin();
+        run.window.abandon(old);
+        const auto reused=run.window.begin();
+        run.resolve(old,{{"ao",0,50*Ms}});
+        run.resolve(reused,{{"ao",0,Ms}});
+        run.resolve(reused,{{"ao",0,50*Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"measured=1 incomplete=0 missing=0 | ms per measured frame: point shadow faces 0.000 (0), actors 0.000 (0), lighting 0.000 (0), all stages 1.000 (1)"));
+    }
+    {   // Timestamps narrower than 64 bits wrap, inside a stage or between two. Bits above the mask are noise.
+        Run run;
+        constexpr uint64_t mask=(1ull<<36)-1;
+        run.present();
+        run.resolve(run.window.begin(),{{"ao",mask-5*Ms+1,mask-Ms+1},{"ao",mask-2*Ms+1,(Full^mask)|Ms},{"ao",0,2*Ms}},true,mask);
+        run.present(true);
+        CHECK(has(run.take(),"all stages 7.000 (3)"));
+    }
+    {   // The device goes with one closed window waiting and another one open.
+        Run run;
+        run.present();
+        run.window.begin();
+        run.present(true);
+        run.resolve(run.window.begin(),{{"ao",0,Ms}});
+        run.present();
+        run.window.begin();
+        const auto lines=run.window.finish(run.frame);
+        CHECK(lines.size()==2);
+        if(lines.size()==2){
+            CHECK(has(lines[0],"present=2 frames=1 measured=0 incomplete=1"));
+            CHECK(has(lines[1],"present=3 frames=2 measured=1 incomplete=1 missing=0 (device destroyed)"));
+        }
+        CHECK(run.window.finish(run.frame).empty());
+    }
+    {   // Diagnostics off and pauses leave nothing behind.
+        Run run;
+        NorthlightDiagnostics::configure(false);
+        CHECK(run.window.begin().recording==0);
+        run.window.untimed();
+        NorthlightDiagnostics::configure(true);
+        run.present();
+        const auto before=run.window.begin();
+        run.window.pause();
+        run.present();
+        run.resolve(before,{{"ao",0,50*Ms}});
+        run.resolve(run.window.begin(),{{"ao",0,Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"frames=1 measured=1 incomplete=0 missing=0"));
+    }
 }
 
 // The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
@@ -1113,9 +1505,9 @@ static void sharedQuality(){
     CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
+    CHECK(settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&settings.regionalFog==(quality.worldFog!=0));
-    CHECK(settings.actorShadows&&!settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
+    CHECK(settings.actorShadows&&settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog==bool(quality.spellLayer&&quality.spellFog)&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
@@ -1180,6 +1572,30 @@ static void sharedQuality(){
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
     CHECK(nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
+    // Tideglass is accepted: it follows water.ini without its own evidence, and Effects=0 still turns it off.
+    {
+        using nlvk::Family;using nlvk::Evidence;
+        const Evidence aoBloom{1u<<unsigned(Family::AoBloom)},tideglass{1u<<unsigned(Family::Tideglass)};
+        CHECK(nlvk::familyAccepted[unsigned(Family::Tideglass)]);
+        CHECK(!nlvk::familyAccepted[unsigned(Family::Materials)]&&!nlvk::familyAccepted[unsigned(Family::Hdr)]&&!nlvk::familyAccepted[unsigned(Family::Settings)]);
+        auto tq=quality;tq.effects=1;
+        const auto of=[&](Evidence evidence,const nlvk::SharedWater& w){nlvk::AoSettings t;nlvk::applySharedQuality(t,tq,w,evidence);return t;};
+        const auto drawn=[](const nlvk::AoSettings& t){return t.tideglassSurface||t.tideglassSlime||t.tideglassMagma||t.tideglassMagmaShade||t.tideglassMagmaGlow||
+            t.tideglassUnderwater||t.tideglassUnderwaterScenery||t.tideglassGround||t.tideglassWetness||t.tideglassRipples||t.tideglassWakes||
+            t.tideglassReflections||t.tideglassStaticMirror||t.tideglassActorMirror||t.tideglassSlimeReflections||t.tideglassSlimeMirror;};
+        for(const Evidence evidence:{Evidence{},aoBloom,tideglass}){
+            const auto t=of(evidence,water);
+            CHECK(t.tideglassSurface&&t.tideglassSlime&&t.tideglassMagmaGlow&&t.tideglassUnderwater&&t.tideglassGround&&t.tideglassActorMirror);
+            nlvk::SharedWater off;off.surface=off.slime=off.lava=off.underwater=off.ripples=false;off.puddles=0;
+            auto stock=of(evidence,off);stock.tideglassWetness=false;
+            CHECK(!drawn(stock));
+        }
+        const Evidence closed{aoBloom.families,tideglass.families};
+        CHECK(!nlvk::familyOn(Family::Tideglass,closed)&&nlvk::familyOn(Family::Fog,closed)&&!drawn(of(closed,water)));
+        CHECK(drawn(of(Evidence{tideglass.families,tideglass.families},water)));
+        tq.effects=0;
+        CHECK(!drawn(of(Evidence{},water))&&!drawn(of(Evidence::all(),water)));
+    }
     // Fog is accepted: fogParity, SpellLayerClasses and SpellTrace apply without evidence; Effects=0 still turns them off
     {
         auto fq=quality;fq.effects=1;fq.spellLayerClasses=5;fq.spellTrace=3;
@@ -1572,6 +1988,33 @@ static void actorSelection(){
     const float expected[9]={7,1,4, 8,2,5, 9,3,6};
     float axes[9];std::memcpy(bytes,axisRows,48);A::paletteAxes(bytes,alongX,axes);
     CHECK(!std::memcmp(axes,expected,sizeof axes));
+    {   // The batched read gives every instance what the single reads give.
+        alignas(64) unsigned char palettes[4*48]={};
+        const float second[12]={0,1,0,7, 1,0,0,8, 0,0,1,9};
+        const float broken[12]={1,0,0,std::numeric_limits<float>::infinity(), 0,1,0,0, 0,0,1,0};
+        std::memcpy(palettes+48,rows,48);std::memcpy(palettes+96,second,48);std::memcpy(palettes+144,broken,48);
+        // Bone 0 has no palette, bone 9 is out of range.
+        const std::uint32_t records[]={2,1,0,2,3,9,1};
+        std::vector<const unsigned char*> bones;
+        for(const auto& bone:records)bones.push_back(reinterpret_cast<const unsigned char*>(&bone));
+        bones.push_back(nullptr);
+        std::vector<size_t> asked;
+        const auto reads=A::readPalettes(bones,identity,[&](size_t instance,std::uint32_t bone)->const unsigned char*{
+            asked.push_back(instance);
+            return bone<4?palettes+48*bone:nullptr;
+        });
+        CHECK((asked==std::vector<size_t>{0,1,3,4,5,6}));
+        CHECK(reads.poses.size()==3&&reads.pose(0)==reads.pose(3)&&reads.pose(1)==reads.pose(6));   // each palette is read once
+        for(const size_t i:{size_t(0),size_t(1)}){
+            float root[3],directions[9];
+            const auto* bytesOf=palettes+48*records[i];
+            CHECK(A::paletteRoot(bytesOf,identity,root));A::paletteAxes(bytesOf,identity,directions);
+            const auto* pose=reads.pose(i);
+            CHECK(pose&&!std::memcmp(pose->root,root,sizeof root)&&!std::memcmp(pose->axes,directions,sizeof directions));
+        }
+        CHECK(!reads.pose(2)&&!reads.pose(4)&&!reads.pose(5)&&!reads.pose(7));
+        CHECK(A::readPalettes({},identity,[](size_t,std::uint32_t){return static_cast<const unsigned char*>(nullptr);}).poses.empty());
+    }
     const std::uint32_t t1[4]={1,2,3,4},t2[4]={1,2,3,5};
     CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
     // Indirect draw commands: instanceCount at +4; firstInstance at +16 (indexed, 20 bytes) or +12 (16 bytes).
@@ -1794,7 +2237,7 @@ static void weatherTextures(){
 
 // lights-gi step 9 Part B: the receiver classifier. The WMO values are real draws from the ratchet and inn probe runs
 // (docs/plans/vulkan-layer-d3d9-parity/vulkan-layer-d3d9-parity.lights-gi.DECISIONS.md); the M2 bank is the layout of
-// tests/prelit_receiver_gpu.cpp (c10 = direct, c11 = ambient), whose rows the layer has not confirmed live yet.
+// tests/prelit_receiver_gpu.cpp (c10 = direct, c11 = ambient).
 static void receiverKinds(){
     using DC=nlvk::DrawClass;
     namespace R=NorthlightUnlitReceiver;
@@ -2591,7 +3034,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();framePacingLampActorSteps();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

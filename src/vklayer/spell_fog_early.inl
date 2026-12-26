@@ -12,13 +12,8 @@ uint64_t spellFogOpenFrame(bool beginning,bool secondary){
     using namespace NorthlightX64World;
     using Reader=bool(*)(uintptr_t,void*,size_t);
     const auto reader=static_cast<Reader>(read);
-    static const auto proof=[reader]{
-        const auto& image=verifiedImage();
-        const auto* build=NorthlightClientBuilds::currentBuild();
-        return image.vulkanDeviceVtable&&build?verifyStockRendererFrame(reader,image.world.base,image.text,image.data,build->frame):StockRendererFrame{};
-    }();
     uint64_t serial=0;
-    readStockRendererFrame(reader,proof,serial);
+    readStockRendererFrame(reader,verifiedImage().rendererFrame,serial);
     return serial;
 }
 
@@ -66,7 +61,12 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
     if(!state.hazeInputs)return reject(resume?5:15,resume?"current camera or opaque register evidence unavailable":
                                                          "inline world pass: no previous-frame camera or opaque register evidence");
     state.serial=pass.earlySpellStamp;
-    const auto profile=settings.worldFog?atmosphereProfile(dev,state,true):NorthlightForever::Frame{};
+    float storm=0.f;
+    if(settings.worldFog){
+        std::lock_guard<std::mutex> guard(frameLock);
+        storm=NorthlightWeather::stormWeight(dev->climate.state(),settings.weather);
+    }
+    const auto profile=settings.worldFog?atmosphereProfile(dev,state,storm,true):NorthlightForever::Frame{};
     float bank[38][4]{};
     const bool regional=!profile.valid&&regionalWanted;
     if(!regional&&(!profile.valid||!fogVolumeBank(profile,state,bank)))return reject(6,"current atmosphere profile unavailable");
@@ -128,7 +128,7 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
 }
 
 bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count){
-    if(!spellFogEarlyWanted()||!pass.legacySecondary||pass.waterBlocked||count<4||pass.executes!=count)return false;
+    if(!spellFogEarlyWanted()||!pass.legacySecondary||pass.waterBlocked||pass.executes!=count||!canSplitWorld(dev,pass))return false;
     if(!pass.earlySpellStamp||spellFogOpenFrame(false)!=pass.earlySpellStamp)return rejectEarlySpellFog(dev,0,"owning stock frame unavailable");
     if(spellFogCurveMode()<3&&!spellConsumerCopies(dev,cb,pass))return false;
     {

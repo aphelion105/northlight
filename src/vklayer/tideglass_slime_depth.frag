@@ -9,6 +9,7 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float z = texelFetch(worldDepth, pixel, 0).r;
     bool slime = texelFetch(visibleLiquids, pixel, 0).g < .5 && z < texelFetch(preWaterDepth, pixel, 0).r;
-    bool protect = any(greaterThan(texelFetch(effectCoverage, pixel, 0), vec4(0)));
+    // A single texel stands for no mask: the effects are put back after the liquid is painted.
+    bool protect = textureSize(effectCoverage, 0).x > 1 && any(greaterThan(texelFetch(effectCoverage, pixel, 0), vec4(0)));
     surface = vec2(slime ? z : 1., float(protect));
 }

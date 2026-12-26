@@ -11,6 +11,7 @@ left draw samples bindless element 0 and is the control; the right draw's per-dr
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import re
 from shutil import copyfile
 import subprocess
 
@@ -55,7 +56,7 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
     settings_root.mkdir(exist_ok=True)
 
     def render(name, *, shader, raining, family, blend='mist', path='record', opaque=False, quality=(), backdrop=None, full=True,
-               menu_backdrop=None, menu_climate=None, full_image=False):
+               menu_backdrop=None, menu_climate=None, full_image=False, upload_reads=False):
         # `rain` names the vertex shader a Weather-class pipeline, so its draws count as native rain. A menu backdrop's draws are
         # the model class ("Diffuse_T1").
         shaderName = 'rain' if raining else 'Diffuse_T1' if (backdrop or menu_backdrop) else 'MapObjDiffuse_T1'
@@ -89,6 +90,9 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
                 env['NORTHLIGHT_TEST_MIST_OPAQUE'] = '1'
         else:
             env['NORTHLIGHT_TEST_RAIN_BLEND'] = '1'
+        if upload_reads:
+            env['NORTHLIGHT_TEST_UPLOAD_READS'] = '1'
+            env['NORTHLIGHT_VKLAYER_EVIDENCE'] = 'Tideglass'
         if family:
             env['NORTHLIGHT_VKLAYER_EVIDENCE'] = 'ScreenWeather'
         keys = {'AOStrength': 0, 'HorizonHaze': 0, 'NightBrightness': 0, 'WorldFog': 0, 'FogClouds': 0, 'LocalLights': 0, 'GI': 0,
@@ -100,6 +104,12 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
         vk_validation.from_knob(env, logs=validation_logs)
         run = subprocess.run([str(exe), str(image), str(active_shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode == 0, (name, run.stdout, run.stderr)
+        if upload_reads:
+            for what, size in (('upload', len(MIST)), ('rain', 42 * 24)):
+                counts = re.findall(rf'{what} reads=(\d+) blocked=(\d+) last=(\d+)', run.stdout)
+                assert any(int(reads) for reads, _, _ in counts), (f'the layer did not read the {what} data', run.stdout)
+                assert all(blocked == '0' for _, blocked, _ in counts), (f'a read of the {what} data blocked the creation of an image view', counts)
+                assert max(int(last) for _, _, last in counts) >= size - 64, (f'the layer read only part of the {what} data', counts)
         log = log_path.read_text(encoding='utf-8', errors='replace')
         assert 'LAYER VK_LAYER_NORTHLIGHT loaded' in log, log[:400]
         data = image.read_bytes()
@@ -130,6 +140,7 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
         jobs += [
             ((path, 'rain'), 'rain', base),
             ((path, 'dry'), 'dry', dict(base, raining=False)),
+            ((path, 'rain-upload-reads'), 'rain-upload-reads', dict(base, upload_reads=True)),
             ((path, 'weather-off'), 'weather-off', dict(base, quality={'Weather': 0})),
         ]
         if path == 'inline':
@@ -148,6 +159,7 @@ def check_weather_textures(out, exe, runtime, *, validation_logs, dynamic_depth=
     print(f'rain blend: source-alpha result {left[0]} (a 0.25 source)')
 
     for path in ('record', 'inline'):   # the per-draw record (bindless set 2) and the client's own set 0
+        assert results[(path, 'rain-upload-reads')][:2] == results[(path, 'rain')][:2], f'{path}: the trapped upload changed the picture'
         drawn, hidden, log = results[(path, 'rain')]
         assert 'MISTSKIP hiding rain mist' in log, log[-1500:]
         assert drawn == bytes(3), f'{path}: the control draw changed: {drawn!r}'

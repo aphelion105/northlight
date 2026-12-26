@@ -39,6 +39,7 @@ SCENES = {
     'sewers': (fixture.SEWERS, fixture.SMALL_BENCHMARK_CROWD),
     'harbour': (fixture.HARBOUR, fixture.SMALL_BENCHMARK_CROWD),
     'magma': (fixture.MAGMA, fixture.SMALL_BENCHMARK_CROWD),
+    'undercity': (fixture.UNDERCITY, fixture.SMALL_BENCHMARK_CROWD),
     'aurora': (fixture.AURORA, fixture.SMALL_BENCHMARK_CROWD),
     'canopy': (fixture.CANOPY, fixture.SMALL_BENCHMARK_CROWD),
     'felwood': (fixture.FELWOOD, fixture.SMALL_BENCHMARK_CROWD),
@@ -1319,7 +1320,7 @@ def stage(args, scene, client, report):
         tiles = {f'{x}_{y}' for x in range(30,37) for y in range(43,50)}
     anchors = {fixture.VALGARDE: fixture.VALGARDE_TILE, fixture.AURORA: fixture.AURORA_TILE,
                fixture.SEWERS: fixture.SEWERS_TILE, fixture.CANOPY: fixture.CANOPY_TILE, fixture.FELWOOD: fixture.FELWOOD_TILE,
-               fixture.STORMWIND: fixture.STORMWIND_TILE, fixture.THRONE: fixture.THRONE_TILE,
+               fixture.UNDERCITY: fixture.UNDERCITY_TILE, fixture.STORMWIND: fixture.STORMWIND_TILE, fixture.THRONE: fixture.THRONE_TILE,
                fixture.GOLDSHIRE_INN: fixture.GOLDSHIRE_INN_TILE,
                fixture.GRIZZLY_TRANSMISSION: fixture.GRIZZLY_TRANSMISSION_TILE}
     anchor = anchors.get(scene_id)
@@ -1374,9 +1375,6 @@ def stage(args, scene, client, report):
                 files[Path(name)] = path
         if native and (runtime / 'XvidDecoder.dll').is_file():
             files[Path('XvidDecoder.dll')] = runtime / 'XvidDecoder.dll'
-        builds = Path('northlight-client-builds.json')
-        if args.case in ('x64-native', 'x64-dxvk') and (runtime / builds).is_file():
-            files[builds] = runtime / builds
         if args.case in ('x64-native', 'x64-dxvk') and (runtime / 'water-core.dll').is_file():
             archive = Path('northlight-liquids-d3d11.bin')
             for base in (runtime, args.client):
@@ -1597,7 +1595,8 @@ def vklayer_world_image(path, resolution, reflection_witness=0):
         detail['static_mirror_hit_pixels'] = sum(
             174 <= data[i] <= 181 and 174 <= data[i + 1] <= 181 and data[i + 2] <= 2
             for i in range(offset, len(data), 4))
-    return {'file': path.name, 'stage': 'world before bloom and UI', 'width': width, 'height': height,
+    stage = 'Tideglass reflection mask before lighting and fog' if reflection_witness else 'world before bloom and UI'
+    return {'file': path.name, 'stage': stage, 'width': width, 'height': height,
             **detail, 'sha256': live.digest(path)}
 
 
@@ -1786,9 +1785,10 @@ def d3d11_fog_profile(lines, ticks, *, require_tiles=False):
 
 
 # The liquid each water fixture has to show, and the line the x64 proxy logs once it was drawn.
-LIQUID_SCENES = {'ratchet': 'surface', 'harbour': 'surface', 'underwater': 'underwater', 'sewers': 'underwater', 'magma': 'magma'}
+LIQUID_SCENES = {'ratchet': 'surface', 'harbour': 'surface', 'underwater': 'underwater', 'sewers': 'underwater', 'magma': 'magma',
+                 'undercity': 'slime'}
 D3D9_LIQUID_LINES = {'surface': 'TIDEGLASS x64 water surface shaded ', 'underwater': 'TIDEGLASS x64 underwater view drawn ',
-                     'magma': 'TIDEGLASS x64 magma surface captured '}
+                     'magma': 'TIDEGLASS x64 magma surface captured ', 'slime': 'TIDEGLASS x64 slime surface captured '}
 
 
 def d3d9_water_evidence(output, lines, scene):
@@ -2125,8 +2125,8 @@ def backend_evidence(args, output, scene=None):
             native_impacts = any('TIDEGLASS native rain impacts drawn count=' in line for line in layer)
             ship_wakes = max((int(match[1]) for line in layer if (match := re.search(
                 r'TIDEGLASS ship wakes active map=\S+ boats=([1-9]\d*)$', line))), default=0)
-            actor_mirror = max((int(match[1]) for line in layer if (match := re.search(
-                r'TIDEGLASS actor reflection submitted flat-plane static-cache direct=([1-9]\d*) height=-?[\d.]+ faces=\d+$', line))), default=0)
+            actor_mirror = max((int(match[1]) + int(match[2] or 0) for line in layer if (match := re.search(
+                r'TIDEGLASS actor reflection submitted flat-plane static-cache direct=(\d+)(?: indirect=(\d+))? height=-?[\d.]+ faces=\d+$', line))), default=0)
             magma_receiver = max((int(match[1]) for line in layer if (match := re.search(
                 r'TIDEGLASS magma receiver active material=magma draws=([1-9]\d*) prefix=verified$', line))), default=0)
             magma_surface = any('TIDEGLASS magma shade active' in line for line in layer)
@@ -2200,7 +2200,8 @@ def backend_evidence(args, output, scene=None):
                     if scene == 'crowd8' and not actor_shadow:
                         raise ValueError('Expected ACTORSHADOW lines on crowd8 with the Shadows family on')
                 if effects == 1 and scene in LIQUID_SCENES and family_on('Tideglass', 'Tideglass'):
-                    drawn = {'surface': surface, 'underwater': underwater, 'magma': magma_surface}
+                    drawn = {'surface': surface, 'underwater': underwater, 'magma': magma_surface,
+                             'slime': any('TIDEGLASS slime active ' in line for line in tideglass_draws)}
                     if not drawn[LIQUID_SCENES[scene]]:
                         raise ValueError(f'The layer did not draw the liquid of {scene} with the Tideglass family on')
                 if effects == 0 or not family_on('Tideglass', 'Tideglass'):
@@ -2527,7 +2528,7 @@ def measure(args, scene, output, client, report):
         report['stress_roster_sha256'] = live.digest(catalog_path)
     mesh_travel = getattr(args, 'mesh_travel', False)
     if mesh_travel or world in (fixture.HARBOUR, fixture.MAGMA, fixture.AURORA, fixture.SEWERS, fixture.CANOPY,
-                               fixture.FELWOOD, fixture.GRIZZLY_TRANSMISSION):
+                               fixture.FELWOOD, fixture.UNDERCITY, fixture.GRIZZLY_TRANSMISSION):
         command.append('--flying')
     if mesh_travel:
         travel_signal = (output / 'mesh-travel.request').resolve()
@@ -3386,7 +3387,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--scene', choices=SCENES, nargs='+', default=tuple(
-        name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'aurora', 'canopy', 'felwood',
+        name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'undercity', 'aurora', 'canopy', 'felwood',
                                                'quest', 'stormwind', 'throne', 'goldshire_inn', 'grizzly', stress_route.SCENE)))
     parser.add_argument('--client', type=Path, default=live.fp.client_root(required=False))
     parser.add_argument('--data', type=Path, help='Use MPQs from this Data directory instead of the installed client Data')

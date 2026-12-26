@@ -2,12 +2,11 @@
 // (src/world/world_context_x64_image.h), against synthetic client code and a fake client memory.
 // Built and run by tests/test_vklayer_frame_state.py.
 #include "frame_state.h"
+#include "mapped_x64_client.h"
+#include <cwchar>
 #include "../src/world/stock_precipitation_x64.h"
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -17,91 +16,56 @@ static int failures=0;
 static bool close(float a,float b,float e=1e-4f){return std::fabs(a-b)<=e;}
 
 using namespace NorthlightX64World;
-// The stock client's entry in the shipped catalog: its frame, precipitation and sky values are checked against fake memory and the real image.
-static const NorthlightClientBuilds::Build& stockBuild(){
-    static const auto build=[]{
-        NorthlightClientBuilds::Build listed;
-        std::ifstream in(std::filesystem::path(__FILE__).parent_path()/".."/"src"/"vklayer"/"northlight-client-builds.json",std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
-        if(!NorthlightClientBuilds::findBuild(text,"8fa38d3f5d3e16cce813ae234205a534b9a6c5839cad713c6b6ebe0dcbdc9311",listed)||
-           listed.frame.proofs.empty()||listed.precipitation.proofs.empty()||listed.sky.proofs.empty()){
-            std::printf("FAIL the stock build is not fully listed in northlight-client-builds.json\n");
-            std::exit(1);
-        }
-        return listed;
-    }();
-    return build;
-}
-
 // Check the same resolver used at startup on a client mapped as a read-only
 // resource. Its imports and entry point are never executed.
-static bool checkClient(const char* path,bool verifyWeather=false,bool verifyFrame=false){
-    HMODULE module=LoadLibraryExA(path,nullptr,LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-    if(!module){std::printf("Cannot map client image (%lu)\n",GetLastError());return false;}
-    const auto mapped=reinterpret_cast<uintptr_t>(module)&~uintptr_t(3);
-    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(mapped);
-    const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(mapped+dos->e_lfanew);
-    const uintptr_t base=nt->OptionalHeader.ImageBase;
-    const ImageRange image{base,nt->OptionalHeader.SizeOfImage};
-    const auto get=[&](uintptr_t a,void* out,size_t n){
-        return image.contains(a,n)&&read(mapped+(a-base),out,n);
-    };
+static bool checkClient(const wchar_t* path,bool verifyWeather=false,bool verifyFrame=false){
+    const MappedX64Client client(path);
+    const auto base=client.base;
+    if(!base){std::printf("Cannot map client image %ls\n",path);return false;}
+    const auto get=[&](uintptr_t address,void* out,size_t n){return client.readBytes(address,out,n);};
     const auto found=inspectImage(base,get);
     uintptr_t mapName=0;
-    const auto section=[&](ImageRange r){return std::string_view(reinterpret_cast<const char*>(mapped+r.rva),r.size);};
+    const auto section=[&](ImageRange r){return client.section(r);};
     const auto anchor=mapFromFormat(section(found.text),found.text.rva,found.data,section(found.readOnly),found.readOnly.rva,mapName);
     const auto& layout=found.world.layout;
     std::printf("Screen weather slot: %zx\n",size_t(layout.weather));
-    if(verifyWeather)CHECK(layout.weather==stockBuild().precipitation.weatherSlot);
     const auto names=section(found.data);
     const auto declares=[&](const char* type){return names.find(type)!=names.npos;};
     const bool devices=bool(layout.d3dVtable)==declares(".?AVCGxDeviceD3d@@")&&
         bool(layout.d3dExVtable)==declares(".?AVCGxDeviceD3d9Ex@@")&&
         bool(layout.vulkanVtable)==declares(".?AVCGxDeviceVulkan@@")&&
         bool(layout.d3d11Vtable)==declares(".?AVCGxDeviceD3d11@@");
-    bool weatherVerified=!verifyWeather;
-    if(verifyWeather&&found.world.base&&found.vulkanDeviceVtable){
-        const auto weather=verifyStockPrecipitation(get,base,found.text,found.data,found.readOnly,layout,stockBuild());
-        weatherVerified=weather.frame.base==base;
-        if(weatherVerified){
-            const auto corrupt=[&](uintptr_t a,void* out,size_t n){
-                if(!get(a,out,n))return false;
-                if(a==base+stockBuild().precipitation.proofs[0].rva)static_cast<unsigned char*>(out)[0]^=1;
-                return true;
-            };
-            CHECK(!verifyStockPrecipitation(corrupt,base,found.text,found.data,found.readOnly,layout,stockBuild()).frame.base);
-            CHECK(!verifyStockRendererFrame(get,base,found.text,{found.data.rva,1},stockBuild().frame).base);
-            CHECK(verifyStockSkyClouds(get,base,found.text,found.data,layout,stockBuild().sky));
-            const auto corruptCloud=[&](uintptr_t a,void* out,size_t n){
-                if(!get(a,out,n))return false;
-                if(a==base+stockBuild().sky.proofs[0].rva)static_cast<unsigned char*>(out)[0]^=1;
-                return true;
-            };
-            CHECK(!verifyStockSkyClouds(corruptCloud,base,found.text,found.data,layout,stockBuild().sky));
-            std::printf("Stock precipitation: verified weather, update clock, native renderer open and serial proofs\n");
-            std::printf("Stock sky clouds: verified three authored bands and density in the stock executable\n");
-        }
+    const auto source=stockPrecipitationSource(found);
+    const auto frame=found.rendererFrame;
+    std::printf("Dynamic client %ls open=%zx serial=%zx tick=%zx weather=%zx sky=%zx clouds=%d quality=%zx dirty=%zx cvar=%zx d3d11=%zx\n",
+                path,frame.open,frame.serial,found.updateTick,layout.weather,layout.sky,int(found.cloudBands.valid()),
+                found.shadow.quality,found.shadow.dirty,found.shadow.cvar,layout.d3d11Vtable);
+    if(verifyWeather){
+        CHECK(source.frame.base==base&&source.weatherSlot==layout.weather&&source.updateTick);
+        CHECK(source.intensityField&&source.emittersField&&found.cloudBands.valid());
+        CHECK(found.shadow.quality&&found.shadow.dirty&&found.shadow.cvar&&found.shadow.integerField);
+        auto missing=found;
+        missing.updateTick=0;
+        CHECK(!stockPrecipitationSource(missing).frame.base);
+        missing=found;
+        missing.world.layout.weatherEmitters=0;
+        CHECK(!stockPrecipitationSource(missing).frame.base);
+        missing=found;
+        missing.rendererFrame.open=found.data.rva+found.data.size-1;
+        CHECK(!stockPrecipitationSource(missing).frame.base);
+        missing=found;
+        missing.rendererFrame.serial=found.updateTick;
+        CHECK(!stockPrecipitationSource(missing).frame.base);
+        missing=found;
+        missing.updateTick=found.world.layout.weather+4;
+        CHECK(!stockPrecipitationSource(missing).frame.base);
     }
-    if(verifyFrame){
-        // The spell fog consumer needs this proof: without it no translucent draw folds fog.
-        const auto frame=verifyStockRendererFrame(get,base,found.text,found.data,stockBuild().frame);
-        CHECK(frame.base==base);
-        if(frame.base){
-            const auto corrupt=[&](uintptr_t a,void* out,size_t n){
-                if(!get(a,out,n))return false;
-                if(a==base+stockBuild().frame.proofs[0].rva)static_cast<unsigned char*>(out)[0]^=1;
-                return true;
-            };
-            CHECK(!verifyStockRendererFrame(corrupt,base,found.text,found.data,stockBuild().frame).base);
-            std::printf("Stock renderer frame: verified open flag and serial proofs\n");
-        }
-    }
-    FreeLibrary(module);
-    std::printf("World image %s: map=%zx loaded=%zx frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
+    if(verifyFrame||verifyWeather)CHECK(frame.base==base&&frame.open&&frame.serial);
+    std::printf("World image %ls: map=%zx loaded=%zx frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
         path,size_t(layout.mapName),size_t(layout.mapLoaded),size_t(layout.worldFrame),size_t(layout.cameraField),size_t(layout.cameraPose),size_t(layout.cameraTransform),
         size_t(layout.viewSlot),size_t(layout.viewStack),size_t(layout.d3dVtable),size_t(layout.d3dExVtable),
         size_t(layout.vulkanVtable),size_t(layout.sky));
-    return weatherVerified&&found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.mapLoaded&&devices&&
+    return found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.mapLoaded&&devices&&
         (layout.d3dVtable||layout.d3dExVtable||layout.vulkanVtable||layout.d3d11Vtable)&&layout.sky;
 }
 
@@ -112,7 +76,10 @@ static void testOffsets(){
     auto append=[&](const auto& bytes){auto at=code.size();code.append(bytes,sizeof(bytes)-1);return at;};
     auto set=[&](size_t at,uint32_t word){std::memcpy(code.data()+at,&word,sizeof word);};
     auto global=[&](size_t at,unsigned disp,unsigned len,uintptr_t target){set(at+disp,uint32_t(target-(text+at+len)));};
-    const auto map=append("\x4c\x8d\x3d????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xcf\x48\x8b\xd3\xe8????");
+    constexpr char wdt[]="%s\\%s.wdt";
+    const std::string ro(wdt,sizeof wdt);
+    const auto map=append("\x4c\x8d\x3d????\x4c\x8d\x05????\x4c\x89\x7c\x24\x20\xe8????");
+    global(map+7,3,7,0x6000);
     const auto loaded=append("\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
     global(map,3,7,0x8020);global(loaded,2,10,0x8080);
     global(loaded+10,2,6,0x8084);global(loaded+16,2,10,0x8090);
@@ -126,25 +93,23 @@ static void testOffsets(){
     const auto view=append("\x48\x8b\x15????\x8b\x82????\x48\x81\xc2????\x48\xc1\xe0\x06\x48\x03\xd0\xe9????");
     global(view,3,7,0x8010);set(view+9,0x1000);set(view+16,0x1020);
     Layout result{};
-    CHECK(resolveLayout(code,text,data,result));
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000));
     CHECK(result.cameraField==0x6280&&result.cameraPose==0x20&&result.cameraTransform==0xc8);
     CHECK(result.viewSlot==0x1000&&result.viewStack==0x1020&&result.gxDevice==0x8010&&!result.sky);
     CHECK(!result.weather);
     const auto size=code.size();
     code+=code.substr(pose,30);global(size,3,7,0x8090);
-    CHECK(!resolveLayout(code,text,data,result));
+    CHECK(!resolveLayout(code,text,data,result,ro,0x6000));
     code.resize(size);
-    CHECK(!resolveLayout(code.substr(0,view+8),text,data,result));
+    CHECK(!resolveLayout(code.substr(0,view+8),text,data,result,ro,0x6000));
     set(pose+10,0xfffffff8);
-    CHECK(!resolveLayout(code,text,data,result));
+    CHECK(!resolveLayout(code,text,data,result,ro,0x6000));
     // Recompiled getters: r10/r11 hold the frame and camera, xmm3 carries XY
     // and r9d carries Z. The basis loads are reordered across register saves.
     // The map name is only identified by its use in the WDT path formatter.
     code.clear();
     const auto name=append("\x4c\x8d\x25????\x90\x90\x90\x4c\x89\x64\x24\x20");
     const auto format=append("\x4c\x8d\x05????\xe8????");
-    constexpr char wdt[]="%s\\%s.wdt";
-    const std::string ro(wdt,sizeof wdt);
     global(name,3,7,0x8020);global(format,3,7,0x6000);
     const auto active=append("\xc7\x05????\x01\x00\x00\x00\x44\x89\x3d????\xc7\x05????\x01\x00\x00\x00");
     global(active,2,10,0x8080);
@@ -187,6 +152,13 @@ static void testOffsets(){
     global(direction+27,4,8,sky+SkyDirection+8);
     global(colors,2,6,sky+SkyDirect);global(colors+13,2,6,sky+SkyAmbient);global(getter,3,7,sky);
     CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&result.sky==sky);
+    // Exchange the order of writes and vary registers in both methods.
+    global(direction,4,8,sky+SkyDirection+8);global(direction+27,4,8,sky+SkyDirection);
+    code[direction+3]=char(0x25);code[colors+12]=char(0x18);code[colors+14]=char(0x1d);
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&result.sky==sky);
+    global(direction,4,8,sky+SkyDirection);
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&!result.sky);
+    global(direction,4,8,sky+SkyDirection+8);
     global(getter,3,7,sky+4);
     CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&!result.sky);
     global(getter,3,7,sky);global(colors+13,2,6,sky+SkyAmbient+4);
@@ -292,29 +264,31 @@ static Memory client(uintptr_t deviceVtable,uint64_t transform=0){
 static void testStockPrecipitation(){
     using NorthlightWeather::Kind;
     constexpr uintptr_t base=0x140000000, weatherObject=0x7260123400, worldObject=0x4260123400;
-    const StockPrecipitationSource source{{base,stockBuild().frame.open,stockBuild().frame.serial},base+0x1000,base+0x1008,base+0x2000,
-        stockBuild().precipitation.weatherSlot,stockBuild().precipitation.updateTick};
+    constexpr uintptr_t open=0x3040,serial=0x3088,slot=0x4030,tick=0x4090;
+    constexpr uintptr_t emittersField=0x180,intensityField=12;
+    const StockPrecipitationSource source{{base,open,serial},base+0x1000,base+0x1008,base+0x2000,
+        slot,tick,intensityField,emittersField};
     Memory memory;
     memory.put(source.mapLoaded,uint32_t(1));
     memory.put(source.worldFrame,uint64_t(worldObject));
     memory.put(worldObject,uint64_t(source.worldFrameType));
-    memory.put(base+stockBuild().precipitation.weatherSlot,uint64_t(weatherObject));
-    memory.put(base+stockBuild().frame.open,uint8_t(1));
-    memory.put(base+stockBuild().frame.serial,uint64_t(581));
-    memory.put(base+stockBuild().precipitation.updateTick,uint32_t(900));
+    memory.put(base+slot,uint64_t(weatherObject));
+    memory.put(base+open,uint8_t(1));
+    memory.put(base+serial,uint64_t(581));
+    memory.put(base+tick,uint32_t(900));
     const auto get=[&](uintptr_t a,void* out,size_t n){return memory.read(a,out,n);};
     const auto weather=[&](float intensity,uint64_t rain=0,uint64_t snow=0,uint64_t sand=0){
         const uint64_t emitters[]={rain,snow,sand};
-        memory.put(weatherObject+StockRainPointer,emitters);
-        memory.put(weatherObject+StockStormIntensity,intensity);
+        memory.put(weatherObject+emittersField,emitters);
+        memory.put(weatherObject+intensityField,intensity);
     };
     // D3D9, D3D11 and screen weather are independent of Vulkan recording.
     WorldImage image{base,{}};
     CHECK(!readWorldWeather(get,image).valid);
-    image.layout.weather=stockBuild().precipitation.weatherSlot;
-    image.layout.weatherIntensity=StockStormIntensity;
-    image.layout.weatherEmitters=StockRainPointer;
-    memory.put(base+stockBuild().frame.open,uint8_t(0));
+    image.layout.weather=slot;
+    image.layout.weatherIntensity=intensityField;
+    image.layout.weatherEmitters=emittersField;
+    memory.put(base+open,uint8_t(0));
     for(unsigned type=0;type<=3;++type){
         weather(.85f,type==1?0x6260001000:0,type==2?0x6260002000:0,type==3?0x6260003000:0);
         const auto sample=readWorldWeather(get,image);
@@ -323,7 +297,7 @@ static void testStockPrecipitation(){
         for(int i=0;i<60;++i)tracker.frame({Kind::None,0,0,true,sample.kind,sample.intensity},.1f);
         CHECK(tracker.state().kind==Kind(type)&&tracker.state().blend==(type?1.f:0.f));
     }
-    memory.put(base+stockBuild().frame.open,uint8_t(1));
+    memory.put(base+open,uint8_t(1));
     StockPrecipitationSample early,current;
     weather(0);
     CHECK(readStockPrecipitation(get,source,early)&&early.kind==Kind::None&&early.intensity==0);
@@ -331,9 +305,9 @@ static void testStockPrecipitation(){
     CHECK(readStockPrecipitation(get,source,early)&&early.kind==Kind::Rain&&close(early.intensity,.8f));
     CHECK(readStockPrecipitation(get,source,current)&&admitStockPrecipitation(early,current,581));
     CHECK(!admitStockPrecipitation(early,current,580)&&!admitStockPrecipitation(early,current,582));
-    memory.put(base+stockBuild().precipitation.updateTick,uint32_t(901));
+    memory.put(base+tick,uint32_t(901));
     CHECK(readStockPrecipitation(get,source,current)&&!admitStockPrecipitation(early,current,581));
-    memory.put(base+stockBuild().precipitation.updateTick,uint32_t(900));
+    memory.put(base+tick,uint32_t(900));
     weather(.55f,0,0x6260002000);
     CHECK(readStockPrecipitation(get,source,current)&&current.kind==Kind::Snow&&close(current.intensity,.4f));
     CHECK(!admitStockPrecipitation(early,current,581));
@@ -348,9 +322,9 @@ static void testStockPrecipitation(){
     weather(2.f,0x6260001000);
     CHECK(!readStockPrecipitation(get,source,current));
     weather(.85f,0x6260001000);
-    memory.put(base+stockBuild().frame.open,uint8_t(0));
+    memory.put(base+open,uint8_t(0));
     CHECK(probeStockPrecipitation(get,source,current)==StockPrecipitationStatus::Frame);
-    memory.put(base+stockBuild().frame.open,uint8_t(1));
+    memory.put(base+open,uint8_t(1));
     memory.put(source.mapLoaded,uint32_t(0));
     CHECK(!readStockPrecipitation(get,source,current));
     memory.put(source.mapLoaded,uint32_t(1));
@@ -367,14 +341,14 @@ static void testStockPrecipitation(){
         };
         CHECK(probeStockPrecipitation(moving,source,current)==expected);
     };
-    rejectChanged(base+stockBuild().frame.serial,2,StockPrecipitationStatus::Frame);
-    rejectChanged(base+stockBuild().frame.serial,3,StockPrecipitationStatus::Frame);
-    rejectChanged(base+stockBuild().frame.open,4,StockPrecipitationStatus::Frame);
-    rejectChanged(base+stockBuild().precipitation.updateTick,2,StockPrecipitationStatus::TickChanged);
-    rejectChanged(base+stockBuild().precipitation.weatherSlot,2,StockPrecipitationStatus::Weather);
+    rejectChanged(base+serial,2,StockPrecipitationStatus::Frame);
+    rejectChanged(base+serial,3,StockPrecipitationStatus::Frame);
+    rejectChanged(base+open,4,StockPrecipitationStatus::Frame);
+    rejectChanged(base+tick,2,StockPrecipitationStatus::TickChanged);
+    rejectChanged(base+slot,2,StockPrecipitationStatus::Weather);
     rejectChanged(source.worldFrame,2,StockPrecipitationStatus::World);
-    rejectChanged(weatherObject+StockRainPointer,2,StockPrecipitationStatus::Weather);
-    rejectChanged(weatherObject+StockStormIntensity,2,StockPrecipitationStatus::Weather);
+    rejectChanged(weatherObject+emittersField,2,StockPrecipitationStatus::Weather);
+    rejectChanged(weatherObject+intensityField,2,StockPrecipitationStatus::Weather);
     CHECK(readStockPrecipitation(get,source,current)&&admitStockPrecipitation(early,current,581));
     std::printf("Stock precipitation: synthetic rain, snow, dry and stale-frame checks passed\n");
 }
@@ -487,19 +461,20 @@ static void testStockCloudInputs(){
     using namespace NorthlightCloudAppearance;
     unsigned char sky[SkyVisible+sizeof(uint32_t)]{};
     const uint32_t lit=0x00ff8040,shade=0x00204060,sun=0x00102030;
+    const CloudLayout fields{0xd0,0x170};
     const float density=.55f;
-    std::memcpy(sky+StockCloudBandLit,&lit,sizeof lit);
-    std::memcpy(sky+StockCloudBandShade,&shade,sizeof shade);
-    std::memcpy(sky+StockCloudBandSun,&sun,sizeof sun);
-    std::memcpy(sky+StockCloudDensity,&density,sizeof density);
-    const auto decoded=decodeStockSkyCloudBands(sky,sizeof sky);
+    std::memcpy(sky+fields.sun+4,&lit,sizeof lit);
+    std::memcpy(sky+fields.sun+8,&shade,sizeof shade);
+    std::memcpy(sky+fields.sun,&sun,sizeof sun);
+    std::memcpy(sky+fields.density,&density,sizeof density);
+    const auto decoded=decodeStockSkyCloudBands(sky,sizeof sky,fields);
     CHECK(decoded.valid&&close(decoded.density,density));
     CHECK(close(decoded.lit[0],1.f)&&close(decoded.lit[1],128.f/255.f)&&close(decoded.lit[2],64.f/255.f));
     CHECK(close(decoded.shade[0],32.f/255.f)&&close(decoded.sun[2],48.f/255.f));
-    CHECK(!decodeStockSkyCloudBands(sky,StockCloudDensity).valid);
+    CHECK(!decodeStockSkyCloudBands(sky,fields.density,fields).valid);
     const uint32_t notFinite=0x7fc00000;
-    std::memcpy(sky+StockCloudDensity,&notFinite,sizeof notFinite);
-    CHECK(!decodeStockSkyCloudBands(sky,sizeof sky).valid);
+    std::memcpy(sky+fields.density,&notFinite,sizeof notFinite);
+    CHECK(!decodeStockSkyCloudBands(sky,sizeof sky,fields).valid);
 
     CHECK(close(weatherCover(Kind::None,1),0)&&close(weatherCover(Kind::Rain,.8f),1));
     CHECK(close(weatherCover(Kind::Snow,.8f),.9f)&&close(weatherCover(Kind::Sand,.8f),.3f));
@@ -782,32 +757,11 @@ static void testUndrawnPitch(){
     CHECK(between({&drawn,&undrawn,&drawn,&drawn},120.f)==0);
 }
 
-// A build without frame, precipitation or sky values verifies nothing, whatever the memory holds.
-static void testUnlistedSections(){
-    const auto anything=[](uintptr_t,void* out,size_t n){std::memset(out,0,n);return true;};
-    const ImageRange text{0x1000,0x1000},data{0x8000,0x1000},readOnly{0x6000,0x1000};
-    CHECK(!verifyStockCode(anything,Base,text,NorthlightClientBuilds::Proofs{}));
-    CHECK(!verifyStockRendererFrame(anything,Base,text,data,NorthlightClientBuilds::Frame{}).base);
-    CHECK(!verifyStockSkyClouds(anything,Base,text,data,image().layout,NorthlightClientBuilds::Sky{}));
-    CHECK(!verifyStockPrecipitation(anything,Base,text,data,readOnly,image().layout,NorthlightClientBuilds::Build{}).frame.base);
-}
-static void testProofPassCounts(){
-    const auto readZero=[](uintptr_t,void* out,size_t n){std::memset(out,0,n);return true;};
-    const ImageRange text{0x1000,0x1000};
-    constexpr uint64_t zeroByteHash=UINT64_C(0xaf63bd4c8601b7df);
-    const NorthlightClientBuilds::Proofs mixed{
-        {0x1000,1,1}, {0x1001,1,zeroByteHash}, {0x2000,1,zeroByteHash}
-    };
-    CHECK(countStockCodeProofs(readZero,Base,text,mixed)==1);
-    CHECK(!verifyStockCode(readZero,Base,text,mixed));
-    CHECK(countStockCodeProofs(readZero,Base,text,NorthlightClientBuilds::Proofs{})==0);
-}
-int main(int argc,char** argv){
-    testProofPassCounts();
-    testUnlistedSections();
-    if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
-    else if(argc==3&&!std::strcmp(argv[1],"--stock-frame"))CHECK(checkClient(argv[2],false,true));
-    else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
+int wmain(int argc,wchar_t** argv){
+    CHECK(!stockPrecipitationSource({}).frame.base);
+    if(argc==3&&!std::wcscmp(argv[1],L"--stock-precipitation"))CHECK(checkClient(argv[2],true));
+    else if(argc==3&&!std::wcscmp(argv[1],L"--stock-frame"))CHECK(checkClient(argv[2],false,true));
+    else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i],true));
     testTypes();testOffsets();testSkyHold();
     testFrameState();testWorldRenderCamera();testDrawCamera();testBuildingCamera();testUndrawnPitch();
     testStockPrecipitation();

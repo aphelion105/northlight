@@ -2479,9 +2479,11 @@ public:
         materialCaptureResident=captureResident||texture!=nullptr;materialFoliageCaptured=texture&&foliageCaptured;
     }
     bool treeCanopyLight(float (&light)[3][4],unsigned& body)const{
-        if(!hasContext()||menuDomain||!paletteFrameValid||!celestialValid||!NorthlightQuality::foreverCelestial(quality)||
+        if(!hasContext()||menuDomain||!paletteFrameValid||!celestialValid||
            std::abs(projection[0])<.001f||std::abs(projection[1])<.001f)return false;
+        // Report the selected sun or moon even when neither tree contribution is enabled.
         body=sourceWeights[1]>sourceWeights[0]?1:0;
+        if(!NorthlightQuality::treeLighting(quality))return false;
         const auto& direction=sourceDirections[body];
         const float gain=framePalette.foliageTransmission[body]*sourceWeights[body];
         if(gain<=.0001f)return false;

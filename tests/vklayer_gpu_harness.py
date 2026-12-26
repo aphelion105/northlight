@@ -14,6 +14,7 @@ import northlight_paths as fp
 sys.path.insert(0, str(fp.REPO / 'scripts'))
 import build_vulkan_layer as layer  # noqa: E402
 import vk_validation  # noqa: E402
+from vklayer_fixture_files import stage_layer  # noqa: E402
 
 W, H = 320, 180
 BOX = (W * 3 // 8, H * 3 // 8, W * 3 // 8 + W // 4, H * 3 // 8 + H // 3)   # x0, y0, x1, y1 (exclusive)
@@ -30,10 +31,7 @@ shaders = out / 'vklayer-shaders'
 if shared := os.environ.get('NORTHLIGHT_TEST_SHARED_BUILD'):
     source = Path(shared)
     for directory in (layer_dir, fixture_dir):
-        directory.mkdir(exist_ok=True)
-        for path in (source / directory.name).iterdir():
-            if path.suffix in ('.dll', '.json'):
-                copy2(path, directory)
+        stage_layer(source / directory.name, directory)
     copy2(source / exe.name, exe)
     shutil.copytree(source / shaders.name, shaders, dirs_exist_ok=True)
 else:
@@ -279,6 +277,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_SUN_HASH'] = sun_hash
     if extra_frames:
         env['NORTHLIGHT_TEST_EXTRA_FRAMES'] = str(int(extra_frames))
+    # Tideglass is accepted and on by default; only the cases with its evidence token draw it.
+    env.setdefault('NORTHLIGHT_TEST_CLOSED_FAMILIES', 'Tideglass')
     env.update(test_env or {})   # fixture-only NORTHLIGHT_TEST_* knobs that no kwarg names
     if actor_mirror:
         env['NORTHLIGHT_TEST_ACTOR_MIRROR'] = '1'
@@ -330,6 +330,9 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
             # Fog history (froxel atlas, FogTemporal) is half-float and reprojected: a recreated device may differ by rounding, never more.
             worst = max(abs(a - b) for a, b in zip(other, data)) if len(other) == len(data) else 255
             assert worst <= 2, f'device lifetime changed pixels in {suffix} (max channel difference {worst})'
+    # Compare each sequence in its own slot before returning pixels to the caller.
+    if 'NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE' in env:
+        assert Path(str(image) + '.magma-reuse').read_bytes() == data, 'magma bake reuse changed pixels'
     if catalogue_point_shadow == 'repeat':
         assert Path(str(image) + '.repeat').read_bytes() == data, 'reused point casters changed pixels'
     if sun_step:
@@ -359,11 +362,7 @@ def manifest_shaders(name, manifest_bytes):
 def private_layer(name, *, source_dir=fixture_dir):
     """Create a private copy of the fixture layer with its own world-cache directory."""
     target = out / name / 'northlight'
-    target.mkdir(parents=True, exist_ok=True)
-    for item in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        dst = target / item
-        if not dst.exists():
-            copy2(source_dir / item, dst)
+    stage_layer(source_dir, target)
     return target, target.parent / 'world-cache'
 
 

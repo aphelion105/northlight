@@ -111,14 +111,21 @@ int main() {
         CHECK(!f->hidden);
     }
     const nlvk::Evidence tideglass{1u << unsigned(nlvk::Family::Tideglass)};
+    const nlvk::Evidence closed{shadows.families, tideglass.families};
+    CHECK(nlvk::availableLayerSetting(area, nlvk::Evidence{}));   // Tideglass is accepted
     CHECK(nlvk::availableLayerSetting(area, tideglass));
-    CHECK(!nlvk::availableLayerSetting(area, shadows));
+    CHECK(!nlvk::availableLayerSetting(area, closed));
     for (const char* key : {"WaveStrength", "WaveSpeed", "WaveCrestShape", "WaveCrestSharpness", "FineHighlights",
                             "FoamStrength", "OpenWaterCrestFoam", "Clarity", "SurfaceBlur", "AntiAliasing",
-                            "Slime", "RegionalSlimeStrength"}) {
+                            "Slime", "RegionalSlimeStrength", "RainRingStrength", "Ripples", "RippleStrength", "Lava",
+                            "Underwater", "UnderwaterVisibility", "UnderwaterScenery", "UnderwaterDaylight",
+                            "Reflection", "NearReflection", "ReflectionResolution", "ReflectionDistance", "ShortReflectionDistance",
+                            "ReflectionScenery", "ReflectionSceneryDetails", "ScreenReflections", "ReflectionProducer",
+                            "Puddles", "PuddleFillSeconds", "PuddleDrySeconds"}) {
         auto f = field(NorthlightSettings::WaterFile, key);
-        CHECK(nlvk::availableLayerSetting(f, tideglass));
-        CHECK(!nlvk::availableLayerSetting(f, shadows));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, aoBloom));
+        CHECK(!nlvk::availableLayerSetting(f, closed));
     }
     auto unknown = field(0, "SomethingElse");
     CHECK(!nlvk::availableLayerSetting(unknown, nlvk::Evidence::all()));

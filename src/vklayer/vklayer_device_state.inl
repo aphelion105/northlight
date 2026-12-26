@@ -11,6 +11,7 @@ struct ModuleClass {
     uint64_t hash=0;
     // SPIR-V of a stock fragment module spell fog may fold into (kept only while SpellFog is on).
     std::shared_ptr<const std::vector<uint32_t>> words;
+    nlvk::LiquidSurface liquid=nlvk::LiquidSurface::Unknown;
 };
 struct PassShape {
     std::vector<VkAttachmentDescription> attachments;
@@ -83,7 +84,7 @@ struct ReplayRun {
     void operator()(Device* d,VkCommandBuffer c) const;   // defined after Device
 };
 struct ReplayOp {
-    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw} kind;
+    enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw,Receiver} kind;
     VkPipeline pipeline;
     ReplayRun run;
     HazeDraw actor{};
@@ -91,6 +92,7 @@ struct ReplayOp {
     bool equipmentBank=false;
     bool nameDraw=false;       // a Draw of the world-name program (AoBloom name mask), with the viewport it was recorded under
     VkViewport nameViewport{};
+    nlvk::DrawClass receiver{};   // what a Receiver draw is
     uint32_t primitives=0;     // triangles per instance of a direct Actor draw; 0 when the range comes from an indirect command
     ReplayIndirect indirect{}; // set for indirect Actor draws
     uint8_t skyLayerRole=0;    // 0=none, 1=SkyBackground, 2=SkyForeground (ReplayMask::SkyLayers)
@@ -105,6 +107,7 @@ struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
     unsigned actorDraws=0,nameDraws=0,skyLayerDraws=0,skyFlashDraws=0,felDraws=0,sceneDraws=0;   // sceneDraws: nlvk::sceneDrawClass
+    unsigned receiverDraws=0;  // draws that receivermarks::mark may replay
     unsigned surfaceDraws=0;   // nlvk::worldSurfaceClass, counted without a journal too
     bool skyPreserveNative=false,skyDomeSeen=false,skyForegroundSeen=false;
     uint32_t skySuppressedMask=0;
@@ -116,6 +119,7 @@ struct ReplayList {
     VkViewport viewport{},waterViewport{};
     bool waterDraw=false,waterViewportChanged=false;
     bool waterJournal=false,waterUnsupported=false,waterPrimaryGuard=false;
+    bool directWater=false;   // a world pass drawn into the primary, whose liquid captureDirectWater can handle
     uint64_t earlySpellStamp=0;
     VkRenderPass inheritedPass=VK_NULL_HANDLE;
     VkFramebuffer inheritedFramebuffer=VK_NULL_HANDLE;
@@ -130,7 +134,7 @@ constexpr size_t PrimaryStateCap=16384;
 enum class MaskKind:uint8_t {Effect,Water,Actor,Inert};   // Inert: the draw writes nothing; the replay skips it (no pipeline)
 struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;MaskKind kind=MaskKind::Effect;bool gpuSkinned=false;};
 struct LiquidMaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;nlvk::LiquidSurface material=nlvk::LiquidSurface::Unknown;
-                          VkPipeline projected=VK_NULL_HANDLE;};
+                          VkPipeline projected=VK_NULL_HANDLE,stock=VK_NULL_HANDLE;};   // stock: draws the liquid's own colour
 // Reusable readback for shot.request on this device.
 struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
                void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;bool rgba=false;};
@@ -297,13 +301,16 @@ inline VkPipelineColorBlendAttachmentState hostBlendPremultiplied(){
 // GPU time per pass: two timestamps per pass, Slots world passes in flight, read back (without waiting)
 // when a slot comes round again or the device goes, summed per name and logged every LogFrames passes.
 struct HostTimer {
-    static constexpr unsigned Slots=4,Stages=32,LogFrames=3600;
+    // GpuBudgetMs compares the sum of these passes, so Stages must cover the busiest frame.
+    static constexpr unsigned Slots=4,Stages=128,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool overflow[Slots]={},open=false;
     VkCommandBuffer owner[Slots]={};
     VkEvent reset[Slots]={};
     const char* names[Slots][Stages]={};
     nlvk::Family families[Slots][Stages]={};
+    nlvk::GpuStageWindow::Tag tags[Slots]={};
+    nlvk::GpuStageWindow stageWindow;   // diagnostics only, GpuBudgetMs never reads it
     struct Total {const char* name;double ms;unsigned long long n;};
     std::vector<Total> totals;unsigned long long frames=0;
     // Completed queries since the last present and the latest published group, under hostLock.
@@ -461,7 +468,7 @@ struct HostState {
         using Heights=TideglassGroundHeights;
         using Field=NorthlightTideglass::GroundField<NorthlightLiquidArchive::LiquidTiles>;
         static constexpr float TerrainDrift=48.f;   // how far the camera goes before the terrain is loaded again
-        struct Terrain {std::string map;NorthlightGI::Vec3 at;std::shared_ptr<const NorthlightGI::BVH> scene;} terrain;
+        struct Terrain {std::string map;NorthlightGI::Vec3 at;std::shared_ptr<const NorthlightGI::BVH> scene;bool known=false;} terrain;   // known without a scene: no terrain near
         std::future<Terrain> loading;
         unsigned long long retryAt=0,frame=0;
         std::string map;
@@ -487,7 +494,7 @@ struct SkyTrackedImage {
     uint32_t skyWidth=0,skyHeight=0,emissionWidth=0,emissionHeight=0;
     uint64_t skyHash=0,emissionHash=0;
     unsigned skyFormat=0,emissionFormat=0;
-    std::vector<uint8_t> skyBytes;
+    std::shared_ptr<const std::vector<uint8_t>> skyBytes;
     nlvk::skytex::Tag tag=nlvk::skytex::Tag::None;
     int billboardIdx=-1;
 };

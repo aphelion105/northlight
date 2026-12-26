@@ -16,13 +16,7 @@
 namespace NorthlightLocalLightBatches {
 // Per-pixel cost of one pass in shader slots (shaders/world-shader-build.json static_instruction_slots) plus Blend, the
 // blended FP16 read-modify-write and shared screen fetches every pass repeats.
-inline constexpr double X86DirectSlots=307,X86Direct16Slots=419,FogSlots=383,Blend=40;
-#if defined(_WIN32) && defined(__i386__)
-inline constexpr double DirectSlots=X86DirectSlots,Direct16Slots=X86Direct16Slots;
-#else
-// Other backends retain their existing merge threshold and slot ordering.
-inline constexpr double DirectSlots=305,Direct16Slots=417;
-#endif
+inline constexpr double DirectSlots=307,Direct16Slots=419,FogSlots=383,Blend=40;
 using Rect=NorthlightLocalLightScissor::Rect;
 inline Rect unite(const Rect& a,const Rect& b){
     if(!a.area())return b;if(!b.area())return a;

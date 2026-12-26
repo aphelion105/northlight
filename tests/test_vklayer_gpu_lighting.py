@@ -12,6 +12,7 @@ from vklayer_gpu_harness import (H, SKY_ROWS, W, WHITE, exe, fixture_dir, layer_
                                  write_probe_reflector, write_world_geometry, validation_logs, vk_validation)
 from vklayer_terrain_weather_gpu import check_terrain_weather  # noqa: E402
 from vklayer_blob_gpu import check_blob_decal  # noqa: E402
+from vklayer_composite_fog_gpu import check_composite_fog  # noqa: E402
 from vklayer_weather_texture_gpu import check_weather_textures  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
@@ -187,6 +188,7 @@ assert 'WORLDCOMPOSITE active map=Kalimdor local=0 shadowed=1 gi=1' in gi_log an
 gi_luma = sum(sum(px[:3]) for row in gi_shadowed for px in row) / (3 * W * H)
 assert gi_luma > 20, gi_luma
 print(f'WorldComposite, Lights off and GI on (no local texel): mean channel {gi_luma:.1f}')
+check_composite_fog(run_parallel, shadow_options)
 # Lights-gi step 6: the light history. Four recordings of the same pose (sun_step='same'): the first has nothing to accept, the next
 # three accumulate. The produced light is read by steps 7-8, so the convergence itself is asserted through the accept state log.
 # With the directional visibility resolved the distance pass and RemovalSmooth run and TemporalLight leaves its distance unbound.

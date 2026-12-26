@@ -1,17 +1,16 @@
 // Receiver marks (lights-gi step 9 Part B). D3D9 stencil-marks the draws whose baked lighting must survive the lighting composite
 // (src/world/world_composite.h, unlit_receiver.h) and composites them with WorldUnlitComposite/WorldPrelitComposite. The layer
-// does the same for WMO draws its classifier (nlvk::receiverKind, vklayer_logic.h) calls authored: the draw runs on a twin of the
-// client's pipeline that writes the mark into stencil bits 0x70 (REPLACE, write mask 0x70, dynamic reference), the world composite
-// skips marked pixels, the room passes (world_composite.inl) redraw them, and a layer-owned pass clears bits 0x70 afterwards.
-// Rigid M2 marking is implemented in the classifier but stays inactive (second probe run pending); there is no unlit hash list.
+// does the same for WMO and M2 draws its classifier (nlvk::receiverKind, vklayer_logic.h) calls authored. The client keeps no stencil after
+// its world pass and draws most walls from GPU-filled batches, so the marks are written afterwards: each room draw is replayed with
+// an EQUAL depth test into stencil bits 0x70. The world composite skips marked pixels, the room passes (world_composite.inl) redraw
+// them, and a last pass clears bits 0x70 again.
+// There is no unlit hash list. Every M2 keeps its room level at 0, as posed models do on D3D9.
 // Any state the marks cannot rely on is a fallback: logged once as RECEIVERMARK fallback=<reason>, every receiver ordinary from then on.
 namespace receivermarks {
 using NorthlightUnlitReceiver::RoomRef;
-std::atomic<bool> wanted{false};   // Lights or GI on with live effects (rebuildAoSettings); twins are made only while it is set
-thread_local VkCommandBuffer setCb=VK_NULL_HANDLE;
-thread_local VkDescriptorSet set3=VK_NULL_HANDLE;
-constexpr const char* FallbackText[]={"none","no-stencil-aspect","stencil-store-op-not-store","stencil-load-op-dont-care","twin-creation-failed",
-                                      "depth-stencil-cannot-be-bound","client-pipeline-writes-0x70","stencil-cleared-after-marks","reset-skipped","unknown"};
+std::atomic<bool> wanted{false};   // Lights or GI on with live effects (rebuildAoSettings); variants are made only while it is set
+constexpr const char* FallbackText[]={"none","no-stencil-aspect","variant-creation-failed","depth-stencil-cannot-be-bound",
+                                      "client-pipeline-writes-0x70","reset-skipped","unknown"};
 void fallback(Device* dev,ReceiverMarks::Fallback why,const std::string& detail=std::string()){
     auto& m=dev->marks;
     unsigned none=ReceiverMarks::None;
@@ -19,23 +18,15 @@ void fallback(Device* dev,ReceiverMarks::Fallback why,const std::string& detail=
     const unsigned bit=1u<<why;
     if(!(m.logged.fetch_or(bit)&bit))logf("RECEIVERMARK fallback=%s%s%s",FallbackText[why],detail.empty()?"":" ",detail.c_str());
 }
-void sets(VkCommandBuffer cb,uint32_t first,uint32_t count,const VkDescriptorSet* list){
-    if(first<=3&&3<first+count){setCb=cb;set3=list[3-first];}
-}
-void begin(Device* dev,VkCommandBuffer cb){
-    if(setCb==cb)set3=VK_NULL_HANDLE;
-    std::lock_guard<std::mutex> g(dev->marks.lock);
-    dev->marks.marked.erase(cb);
-}
 void forget(Device* dev,VkPipeline pipeline){
-    VkPipeline twin=VK_NULL_HANDLE;
+    VkPipeline variant=VK_NULL_HANDLE;
     {
         std::unique_lock<std::shared_mutex> w(classLock);
-        const auto i=dev->marks.twins.find(pipeline);
-        if(i==dev->marks.twins.end())return;
-        twin=i->second;dev->marks.twins.erase(i);
+        const auto i=dev->marks.variants.find(pipeline);
+        if(i==dev->marks.variants.end())return;
+        variant=i->second;dev->marks.variants.erase(i);
     }
-    dev->DestroyPipeline(dev->handle,twin,nullptr);
+    dev->DestroyPipeline(dev->handle,variant,nullptr);
 }
 bool hasStencil(VkFormat f){return f==VK_FORMAT_D32_SFLOAT_S8_UINT||f==VK_FORMAT_D24_UNORM_S8_UINT||f==VK_FORMAT_D16_UNORM_S8_UINT;}
 
@@ -58,57 +49,83 @@ void drawWithStencil(Device* dev,VkPipeline pipeline){
         fallback(dev,ReceiverMarks::ClientWriter,fmt("pipeline=%llx dynamic stencil test",hid(pipeline)));
 }
 
-// Wmo pipelines with safe stencil settings can get a receiver twin.
+// The layer's own pass over the world's stencil. The depth stays as the client left it.
+VkRenderPass stencilPass(Device* dev,VkFormat format,VkImageLayout layout){
+    std::lock_guard<std::mutex> g(dev->marks.lock);
+    for(const auto& e:dev->marks.resets)if(e.depth==format&&e.layout==layout)return e.pass;
+    VkAttachmentDescription a{0,format,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,
+                              VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,layout,layout};
+    VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.pDepthStencilAttachment=&ref;
+    const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    VkSubpassDependency deps[2]={
+        {VK_SUBPASS_EXTERNAL,0,tests|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,tests,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,0},
+        {0,VK_SUBPASS_EXTERNAL,tests,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+         VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,0}};
+    VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rc.attachmentCount=1;rc.pAttachments=&a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
+    VkRenderPass pass=VK_NULL_HANDLE;
+    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&pass)!=VK_SUCCESS)return VK_NULL_HANDLE;
+    dev->marks.resets.push_back({format,layout,pass,VK_NULL_HANDLE});
+    return pass;
+}
+
+// The variant that writes only the mark, where this very draw is what the client left on screen.
 std::string make(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& c,nlvk::DrawClass cls){
     const auto* ds=c.pDepthStencilState;
-    bool dynamicReference=false,dynamicMasks=false;
-    if(c.pDynamicState)for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i){
-        const auto s=c.pDynamicState->pDynamicStates[i];
-        if(s==VK_DYNAMIC_STATE_STENCIL_REFERENCE)dynamicReference=true;
-        if(s==VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK||s==VK_DYNAMIC_STATE_STENCIL_WRITE_MASK)dynamicMasks=true;
-    }
     if(checkClientWriter(dev,original,c))return "fallback:client-writer";
     if(!wanted.load(std::memory_order_relaxed))return "fallback:not-wanted";
-    if(cls!=nlvk::DrawClass::Wmo){
-        if(cls==nlvk::DrawClass::Model&&!dev->marks.m2Logged.exchange(true))logf("RECEIVERMARK m2=unconfirmed (rigid M2 marking inactive; unlit=none, no hash list)");
-        return cls==nlvk::DrawClass::Model?"fallback:m2-inactive":"";
-    }
+    if(cls!=nlvk::DrawClass::Wmo&&cls!=nlvk::DrawClass::Model&&cls!=nlvk::DrawClass::Liquid)return "";
+    if(cls==nlvk::DrawClass::Model&&!opaqueActorPipeline(c))return "fallback:see-through";
     if(!ds||!ds->depthTestEnable||!ds->depthWriteEnable||ds->stencilTestEnable||!c.pColorBlendState||!c.pColorBlendState->attachmentCount||
-       !c.pColorBlendState->pAttachments||!(c.pColorBlendState->pAttachments[0].colorWriteMask&7)||!c.renderPass||
+       !c.pColorBlendState->pAttachments||!(c.pColorBlendState->pAttachments[0].colorWriteMask&7)||!c.renderPass||c.subpass||
+       !c.pMultisampleState||c.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||
        (c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR))return "fallback:ineligible-state";
-    // The game can leave these masks unset while its stencil test is disabled.
-    if(dynamicMasks)return "fallback:dynamic-stencil-masks";
-    VkFormat format=VK_FORMAT_UNDEFINED;VkAttachmentLoadOp load=VK_ATTACHMENT_LOAD_OP_LOAD;VkAttachmentStoreOp store=VK_ATTACHMENT_STORE_OP_STORE;bool known=false;
+    // The client can leave its stencil masks unset while its stencil test is off, so the variant brings its own.
+    std::vector<VkDynamicState> dynamic{VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+    if(c.pDynamicState)for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i){
+        const auto s=c.pDynamicState->pDynamicStates[i];
+        if(s==VK_DYNAMIC_STATE_STENCIL_REFERENCE||s==VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK||s==VK_DYNAMIC_STATE_STENCIL_WRITE_MASK)continue;
+        if(!replayableDynamic(s))return "fallback:dynamic-state-not-replayed";
+        dynamic.push_back(s);
+    }
+    VkFormat format=VK_FORMAT_UNDEFINED;bool known=false;
     {
         std::lock_guard<std::mutex> g(objectLock);
         const auto i=dev->passShapes.find(c.renderPass);
         if(i!=dev->passShapes.end()&&i->second.depth<0)known=true;   // a pass without a depth attachment: no stencil aspect
         else if(i!=dev->passShapes.end()&&size_t(i->second.depth)<i->second.attachments.size()){
-            const auto& a=i->second.attachments[size_t(i->second.depth)];
-            format=a.format;load=a.stencilLoadOp;store=a.stencilStoreOp;known=true;
+            format=i->second.attachments[size_t(i->second.depth)].format;known=true;
         }
     }
     if(!known){fallback(dev,ReceiverMarks::UnknownPass,fmt("pipeline=%llx rp=%llx",hid(original),hid(c.renderPass)));return "fallback:unknown";}
-    const std::string attachment=fmt("pipeline=%llx depthFormat=%d stencilLoad=%d stencilStore=%d",hid(original),int(format),int(load),int(store));
+    const std::string attachment=fmt("pipeline=%llx depthFormat=%d",hid(original),int(format));
     if(!hasStencil(format)){fallback(dev,ReceiverMarks::NoStencil,attachment);return "fallback:no-stencil-aspect";}
-    if(store!=VK_ATTACHMENT_STORE_OP_STORE){fallback(dev,ReceiverMarks::StoreOp,attachment);return "fallback:stencil-store-op-not-store";}
-    if(load==VK_ATTACHMENT_LOAD_OP_DONT_CARE){fallback(dev,ReceiverMarks::LoadDontCare,attachment);return "fallback:stencil-load-op-dont-care";}
     VkPipelineDepthStencilStateCreateInfo depth=*ds;
-    depth.stencilTestEnable=VK_TRUE;
+    depth.depthWriteEnable=VK_FALSE;depth.depthCompareOp=VK_COMPARE_OP_EQUAL;depth.stencilTestEnable=VK_TRUE;
     depth.front=depth.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,0xFF,0x70,0};
-    std::vector<VkDynamicState> dynamic;
-    if(c.pDynamicState)dynamic.assign(c.pDynamicState->pDynamicStates,c.pDynamicState->pDynamicStates+c.pDynamicState->dynamicStateCount);
-    if(!dynamicReference)dynamic.push_back(VK_DYNAMIC_STATE_STENCIL_REFERENCE);
     VkPipelineDynamicStateCreateInfo state{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     state.dynamicStateCount=uint32_t(dynamic.size());state.pDynamicStates=dynamic.data();
+    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     VkGraphicsPipelineCreateInfo v=c;
-    v.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);v.basePipelineHandle=VK_NULL_HANDLE;v.basePipelineIndex=-1;
-    v.pDepthStencilState=&depth;v.pDynamicState=&state;
-    VkPipeline twin=VK_NULL_HANDLE;
-    if(dev->createNorthlightPipeline(v,&twin)!=VK_SUCCESS||!twin){fallback(dev,ReceiverMarks::TwinFailed,attachment);return "fallback:twin-creation-failed";}
-    {std::unique_lock<std::shared_mutex> w(classLock);dev->marks.twins[original]=twin;}
-    if(!dev->marks.activeLogged.exchange(true))logf("RECEIVERMARK twins active (%s) m2=unconfirmed unlit=none",attachment.c_str());
-    return "twin";
+    v.pNext=nullptr;v.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);v.basePipelineHandle=VK_NULL_HANDLE;v.basePipelineIndex=-1;
+    v.pDepthStencilState=&depth;v.pDynamicState=&state;v.pColorBlendState=&blend;
+    v.renderPass=stencilPass(dev,format,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    VkPipeline variant=VK_NULL_HANDLE;
+    if(!v.renderPass||dev->createNorthlightPipeline(v,&variant)!=VK_SUCCESS||!variant){
+        fallback(dev,ReceiverMarks::VariantFailed,attachment);
+        return "fallback:variant-creation-failed";
+    }
+    {std::unique_lock<std::shared_mutex> w(classLock);dev->marks.variants[original]=variant;}
+    if(!dev->marks.activeLogged.exchange(true))logf("RECEIVERMARK room marks available (%s) unlit=none",attachment.c_str());
+    return "variant";
+}
+// Whether the draw being recorded can be replayed as a room mark.
+bool recordable(Device* dev){
+    if(!wanted.load(std::memory_order_relaxed)||dev->marks.failure.load(std::memory_order_relaxed))return false;
+    std::shared_lock<std::shared_mutex> r(classLock);
+    return dev->marks.variants.count(boundEffectPipeline)!=0;
 }
 
 ReceiverMarkStats stats;
@@ -116,7 +133,7 @@ bool evidence(){return layerSettings.evidence.has(nlvk::Family::Lights);}
 // Wraps make(): under the Lights evidence token, logs one line per Wmo/Model pipeline with the render pass shape and the decision.
 void pipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& c,nlvk::DrawClass cls){
     const std::string why=make(dev,original,c,cls);
-    if(why.empty()||!evidence())return;
+    if(why.empty()||cls==nlvk::DrawClass::Liquid||!evidence())return;
     const bool wmo=cls==nlvk::DrawClass::Wmo;
     VkFormat format=VK_FORMAT_UNDEFINED;int load=-1,store=-1;
     {
@@ -127,11 +144,11 @@ void pipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo
             format=a.format;load=int(a.stencilLoadOp);store=int(a.stencilStoreOp);
         }
     }
-    const bool twin=why=="twin";
+    const bool variant=why=="variant";
     {
         std::lock_guard<std::mutex> g(stats.lock);
-        ++stats.pipelines;stats.twins+=twin;++stats.byClass[wmo?0:1][twin?0:1];
-        if(!twin)++stats.reasons[why.substr(9)];
+        ++stats.pipelines;stats.variants+=variant;++stats.byClass[wmo?0:1][variant?0:1];
+        if(!variant)++stats.reasons[why.substr(9)];
     }
     if(NorthlightDiagnostics::enabled())logf("RECEIVERMARK pipeline=%llx class=%s renderpass=%llx depthFormat=%d hasStencil=%d stencilLoad=%d stencilStore=%d decision=%s",
          hid(original),wmo?"wmo":"model",hid(c.renderPass),int(format),int(hasStencil(format)),load,store,why.c_str());
@@ -143,155 +160,263 @@ void endFrame(unsigned long long frame){
     std::string reasons;
     std::lock_guard<std::mutex> g(stats.lock);
     for(const auto& e:stats.reasons)reasons+=fmt("%s%s=%u",reasons.empty()?"":",",e.first.c_str(),e.second);
-    logf("RECEIVERMARK summary pipelines=%u twins=%u fallbacks{%s} byClass{wmo:%u/%u, model:%u/%u} marksThisFrame=%u wmoDraws=%u wmoDrawsMarked=%u",
-         stats.pipelines,stats.twins,reasons.c_str(),stats.byClass[0][0],stats.byClass[0][1],stats.byClass[1][0],stats.byClass[1][1],marks,
+    logf("RECEIVERMARK summary pipelines=%u variants=%u fallbacks{%s} byClass{wmo:%u/%u, model:%u/%u} marksThisFrame=%u wmoDraws=%u wmoDrawsMarked=%u",
+         stats.pipelines,stats.variants,reasons.c_str(),stats.byClass[0][0],stats.byClass[0][1],stats.byClass[1][0],stats.byClass[1][1],marks,
          stats.wmoDraws.load(),stats.wmoMarked.load());
 }
 
-// The twin to draw with and its stencil reference, or none. Direct WMO draws only; an indirect draw is ordinary.
-struct Choice {VkPipeline twin=VK_NULL_HANDLE;uint32_t reference=0;};
-Choice choose(Device* dev,VkCommandBuffer cb,uint32_t firstInstance){
-    Choice none;
-    auto& m=dev->marks;
-    if(!wanted.load(std::memory_order_relaxed)||m.failure.load(std::memory_order_relaxed)||boundCb!=cb||setCb!=cb||!set3)return none;
-    VkPipeline twin;
-    {
-        std::shared_lock<std::shared_mutex> r(classLock);
-        const auto i=m.twins.find(boundEffectPipeline);
-        if(i==m.twins.end())return none;
-        twin=i->second;
-    }
-    float bank[8];
-    {
-        std::lock_guard<std::mutex> g(objectLock);
-        const auto s=dev->sets.find(set3);
-        if(s==dev->sets.end())return none;
-        const SetBinding *records=nullptr,*rows=nullptr;
-        for(const auto& b:s->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
-        if(!records||!rows)return none;
-        const VkDeviceSize at=VkDeviceSize(firstInstance)*160;
-        if(at>records->range||160>records->range-at)return none;
-        const auto* record=bufferBytes(dev,records->buffer,records->offset+at,160);
-        if(!record)return none;
-        uint32_t block;std::memcpy(&block,record+152,4);
-        const VkDeviceSize rel=(VkDeviceSize(block)+27)*16;
-        if(rel>rows->range||sizeof bank>rows->range-rel)return none;
-        const auto* bytes=bufferBytes(dev,rows->buffer,rows->offset+rel,sizeof bank);
-        if(!bytes)return none;
-        std::memcpy(bank,bytes,sizeof bank);
-    }
-    float ambient[3],direct[3];
-    {
-        std::lock_guard<std::mutex> g(frameLock);
-        const auto& s=dev->frameState;
-        if(!s.sky)return none;
-        std::memcpy(ambient,s.ambient,sizeof ambient);std::memcpy(direct,s.direct,sizeof direct);
-    }
-    const unsigned kind=nlvk::receiverKind(nlvk::DrawClass::Wmo,bank,ambient,direct,false,false,true);
-    if(kind<3)return none;
-    // Kind 4 here is an authored WMO bank. This path never marks posed models.
+// The room level that a light bank gives, or -1 when the object takes the outdoor light.
+int roomLevel(nlvk::DrawClass cls,const float* bank,const nlvk::FrameState& state){
+    const unsigned kind=nlvk::receiverKind(cls,bank,state.ambient,state.direct,false,cls==nlvk::DrawClass::Model,true);
+    if(kind<4)return -1;
+    // Kind 4 here is an authored WMO bank.
     const unsigned level=kind==4?NorthlightUnlitReceiver::authoredLevel(true):kind-5;
-    if(kind==3||level>=NorthlightUnlitReceiver::RoomLevelCount)return none;
-    {std::lock_guard<std::mutex> g(m.lock);m.marked[cb]|=1u<<level;}
-    return {twin,uint32_t(RoomRef[level])};
+    return level<NorthlightUnlitReceiver::RoomLevelCount?int(level):-1;
 }
-// Records `draw` on the twin when the draw is a marked receiver, restoring the client's pipeline.
-template<class F> void drawMarked(Device* dev,VkCommandBuffer cb,uint32_t firstInstance,F&& draw){
-    const auto c=choose(dev,cb,firstInstance);
-    if(evidence()){
-        if(boundCb==cb&&boundClass==nlvk::DrawClass::Wmo)stats.wmoDraws.fetch_add(1,std::memory_order_relaxed);
-        if(c.twin){stats.wmoMarked.fetch_add(1,std::memory_order_relaxed);stats.marksNow.fetch_add(1,std::memory_order_relaxed);}
+
+// The bytes of a binding when all of them are mapped, else 0. Under objectLock.
+VkDeviceSize mappedRange(Device* dev,const SetBinding& binding){
+    const auto buffer=dev->buffers.find(binding.buffer);
+    if(buffer==dev->buffers.end()||binding.offset>=buffer->second.size)return 0;
+    const auto size=std::min(binding.range,buffer->second.size-binding.offset);
+    return actorBinding(dev,binding,0,size_t(size))?size:0;
+}
+
+struct RoomDraw {
+    const ReplayOp* op=nullptr;
+    unsigned level=0;
+    VkDrawIndexedIndirectCommand draw{};   // indexCount 0: repeat the recorded draw as it is
+};
+// The room draws of one command buffer, in order. A batch is split, because each of its draws has its own light.
+// below: the camera is under water. D3D9 draws the surface above it from a scene without the lighting composite, so its marks keep
+// that light away. The client still reports an outdoor sky under the Dalaran sewers, so this cannot depend on being indoors.
+void roomDraws(Device* dev,const ReplayList& list,const nlvk::FrameState& state,bool below,std::vector<RoomDraw>& out){
+    // The client keeps this data in video memory, where a single read takes about a microsecond. So the reads are grouped.
+    struct Drawn {
+        RoomDraw room;
+        const SetBinding* rows;
+        const unsigned char* record;   // null: a room without a light bank
+        uint32_t block;
+    };
+    static thread_local std::vector<Drawn> drawn;
+    static thread_local std::vector<unsigned char> args;
+    drawn.clear();
+    std::lock_guard<std::mutex> g(objectLock);
+    std::vector<const ReplayOp*> ops;
+    std::vector<CulledDraws> culled;
+    for(const auto& op:list.ops)if(op.kind==ReplayOp::Receiver){
+        ops.push_back(&op);
+        if(!op.instances&&op.indirect.indexed&&op.indirect.count&&culledOnGpu(dev,op.indirect))culled.push_back({&op.indirect});
     }
-    if(!c.twin){draw();return;}
-    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.twin);
-    dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,c.reference);
-    draw();
-    restoreEffectBind(dev,cb,boundPipeline);
-}
-// A stencil clear after marks were drawn would drop them before the composite.
-void cleared(Device* dev,VkCommandBuffer cb,uint32_t n,const VkClearAttachment* a){
-    bool stencil=false;
-    for(uint32_t i=0;i<n;++i)stencil|=!!(a[i].aspectMask&VK_IMAGE_ASPECT_STENCIL_BIT);
-    if(!stencil)return;
-    std::lock_guard<std::mutex> g(dev->marks.lock);
-    const auto i=dev->marks.marked.find(cb);
-    if(i!=dev->marks.marked.end()&&i->second)fallback(dev,ReceiverMarks::StencilClear);
-}
-// The levels the pass's command buffers marked (bits 0..5 the room levels).
-ReceiverFrame frame(Device* dev,VkCommandBuffer primary,const OpenPass& pass){
-    ReceiverFrame out;
-    std::lock_guard<std::mutex> g(dev->marks.lock);
-    const auto add=[&](VkCommandBuffer cb){const auto i=dev->marks.marked.find(cb);if(i!=dev->marks.marked.end()){out.levels|=i->second;i->second=0;}};
-    for(const auto cb:pass.secondaries)add(cb);
-    add(primary);
-    return out;
+    for(size_t i=0;i<culled.size();++i)if(!culled[i].searched)readCulledDraws(dev,culled,i);
+    size_t next=0;
+    for(const auto* op:ops){
+        const bool onGpu=next<culled.size()&&culled[next].call==&op->indirect;
+        const auto* batch=onGpu?&culled[next++].draws:nullptr;
+        if(op->receiver==nlvk::DrawClass::Liquid){
+            if(below)drawn.push_back({{op,NorthlightUnlitReceiver::authoredLevel(true)},nullptr,nullptr,0});
+            continue;
+        }
+        const auto set=actorRows(dev,*op);
+        if(!set.records||!set.rows||!state.sky)continue;
+        const VkDeviceSize whole=mappedRange(dev,*set.records);
+        const auto* records=whole?actorBinding(dev,*set.records,0,size_t(whole)):nullptr;
+        const auto record=[&](uint32_t instance)->const unsigned char*{   // instance zero has its light in inline registers
+            const auto at=VkDeviceSize(instance)*160+152;
+            if(!instance)return nullptr;
+            return records?at+4<=whole?records+at:nullptr:actorBinding(dev,*set.records,at,4);
+        };
+        if(op->instances){
+            if(const auto* bytes=record(op->actor.instance))drawn.push_back({{op},set.rows,bytes,0});
+            continue;
+        }
+        const auto add=[&](const VkDrawIndexedIndirectCommand& draw){
+            for(uint32_t i=0;i<std::min(draw.instanceCount,1024u);++i){
+                const auto* bytes=record(draw.firstInstance+i);
+                if(!bytes)continue;
+                drawn.push_back({{op,0,draw},set.rows,bytes,0});
+                auto& one=drawn.back().room.draw;
+                one.firstInstance=draw.firstInstance+i;one.instanceCount=1;
+            }
+        };
+        if(batch){
+            for(const auto& d:*batch)add({d.indices,d.instances,d.firstIndex,d.vertexOffset,d.firstInstance});
+            continue;
+        }
+        const auto& call=op->indirect;
+        uint32_t count=call.max;
+        if(call.count){
+            const auto* bytes=bufferBytes(dev,call.count,call.countOffset,sizeof count);
+            if(!bytes)continue;
+            std::memcpy(&count,bytes,sizeof count);
+            count=std::min(count,call.max);
+        }
+        const uint32_t size=call.indexed?sizeof(VkDrawIndexedIndirectCommand):sizeof(VkDrawIndirectCommand),stride=call.stride?call.stride:size;
+        const size_t need=count?size_t(count-1)*stride+size:0;
+        const auto* mapped=need?bufferBytes(dev,call.args,call.argsOffset,need):nullptr;
+        if(!mapped)continue;
+        args.resize(need);
+        NorthlightMappedRead::copy(args.data(),mapped,need);
+        for(uint32_t i=0;i<count;++i){
+            const auto* bytes=args.data()+size_t(i)*stride;
+            VkDrawIndexedIndirectCommand draw{};
+            if(call.indexed)std::memcpy(&draw,bytes,size);
+            else{
+                VkDrawIndirectCommand plain;std::memcpy(&plain,bytes,size);
+                draw={plain.vertexCount,plain.instanceCount,plain.firstVertex,0,plain.firstInstance};
+            }
+            if(draw.indexCount)add(draw);
+        }
+    }
+    static thread_local std::vector<NorthlightMappedRead::Piece> pieces;
+    pieces.clear();
+    for(auto& d:drawn)if(d.record)pieces.push_back({d.record,&d.block});
+    NorthlightMappedRead::gather<4>(pieces);
+
+    struct Bank {const unsigned char* bytes;float values[8];};
+    static thread_local std::vector<Bank> banks;
+    static thread_local std::unordered_map<uint64_t,uint32_t> known;
+    banks.clear();known.clear();
+    const SetBinding* rows=nullptr;uint32_t rowsIndex=0;
+    for(auto& d:drawn)if(d.record){
+        if(d.rows!=rows){rows=d.rows;++rowsIndex;}
+        const auto [entry,added]=known.try_emplace(uint64_t(rowsIndex)<<32|d.block,uint32_t(banks.size()));
+        if(added)banks.push_back({actorBinding(dev,*d.rows,(VkDeviceSize(d.block)+27)*16,sizeof(Bank::values))});
+        d.block=entry->second;
+    }
+    pieces.clear();
+    for(auto& bank:banks)if(bank.bytes)pieces.push_back({bank.bytes,bank.values});
+    NorthlightMappedRead::gather<sizeof(Bank::values)>(pieces);
+
+    for(const auto& d:drawn){
+        if(d.record){
+            const auto& bank=banks[d.block];
+            const int level=bank.bytes?roomLevel(d.room.op->receiver,bank.values,state):-1;
+            if(level<0)continue;
+            // Neighbours with the same light stay one draw.
+            if(d.room.draw.indexCount&&!out.empty()){
+                auto& last=out.back();
+                if(last.op==d.room.op&&last.level==unsigned(level)&&last.draw.firstIndex==d.room.draw.firstIndex&&
+                   last.draw.indexCount==d.room.draw.indexCount&&last.draw.vertexOffset==d.room.draw.vertexOffset&&
+                   last.draw.firstInstance+last.draw.instanceCount==d.room.draw.firstInstance){++last.draw.instanceCount;continue;}
+            }
+            out.push_back(d.room);out.back().level=unsigned(level);
+        }else out.push_back(d.room);
+    }
 }
 
 // Clears bits 0x70 of the world's stencil with a layer-owned full-screen draw: stencil ALWAYS, REPLACE 0, write mask 0x70, no colour.
 // It is its own render pass because a read-only depth-stencil pass cannot write stencil. Run after hostDepthBarrier(false).
-bool reset(Device* dev,VkCommandBuffer cb,HostFrame& f){
+VkPipeline clearPipeline(Device* dev,const HostWorld& w){
+    const auto pass=stencilPass(dev,w.depthFormat,w.depthLayout);
+    if(!pass)return VK_NULL_HANDLE;
+    std::lock_guard<std::mutex> g(dev->marks.lock);
+    const auto r=std::find_if(dev->marks.resets.begin(),dev->marks.resets.end(),[&](const auto& e){return e.pass==pass;});
+    if(r->pipeline)return r->pipeline;
+    VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,dev->host.vertex,"main",nullptr};
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.scissorCount=1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;rs.lineWidth=1.f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    depth.stencilTestEnable=VK_TRUE;
+    depth.front=depth.back={VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_REPLACE,VK_COMPARE_OP_ALWAYS,0xFF,0x70,0};
+    VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    const VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=2;ds.pDynamicStates=dyn;
+    VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gp.stageCount=1;gp.pStages=&stage;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
+    gp.pMultisampleState=&ms;gp.pDepthStencilState=&depth;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=dev->host.layout;gp.renderPass=pass;
+    VkPipeline pipe=VK_NULL_HANDLE;
+    if(dev->createNorthlightPipeline(gp,&pipe)!=VK_SUCCESS)return VK_NULL_HANDLE;
+    r->pipeline=pipe;
+    return pipe;
+}
+// Starts the stencil pass with the mark bits cleared. The caller ends it. False: nothing was recorded.
+bool beginCleared(Device* dev,VkCommandBuffer cb,HostFrame& f){
     const HostWorld& w=f.world;
-    if(!f.depthStencil)return false;
-    ReceiverMarks::Reset r{};
-    {
-        std::lock_guard<std::mutex> g(dev->marks.lock);
-        for(const auto& e:dev->marks.resets)if(e.depth==w.depthFormat&&e.layout==w.depthLayout)r=e;
-    }
-    if(!r.pass){
-        VkAttachmentDescription a{0,w.depthFormat,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,
-                                  VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,w.depthLayout,w.depthLayout};
-        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
-        VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.pDepthStencilAttachment=&ref;
-        const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        VkSubpassDependency deps[2]={
-            {VK_SUBPASS_EXTERNAL,0,tests|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,tests,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,0},
-            {0,VK_SUBPASS_EXTERNAL,tests,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-             VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,0}};
-        VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rc.attachmentCount=1;rc.pAttachments=&a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
-        VkRenderPass pass=VK_NULL_HANDLE;
-        if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&pass)!=VK_SUCCESS)return false;
-        VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,dev->host.vertex,"main",nullptr};
-        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.scissorCount=1;
-        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-        rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;rs.lineWidth=1.f;
-        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
-        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        depth.stencilTestEnable=VK_TRUE;
-        depth.front=depth.back={VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_REPLACE,VK_COMPARE_OP_ALWAYS,0xFF,0x70,0};
-        VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        const VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
-        VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=2;ds.pDynamicStates=dyn;
-        VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-        gp.stageCount=1;gp.pStages=&stage;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
-        gp.pMultisampleState=&ms;gp.pDepthStencilState=&depth;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=dev->host.layout;gp.renderPass=pass;
-        VkPipeline pipe=VK_NULL_HANDLE;
-        if(dev->createNorthlightPipeline(gp,&pipe)!=VK_SUCCESS||!pipe){dev->DestroyRenderPass(dev->handle,pass,nullptr);return false;}
-        r={w.depthFormat,w.depthLayout,pass,pipe};
-        std::lock_guard<std::mutex> g(dev->marks.lock);
-        dev->marks.resets.push_back(r);
-    }
-    VkFramebuffer fb;
+    const auto pipeline=f.depthStencil?clearPipeline(dev,w):VK_NULL_HANDLE;
+    if(!pipeline)return false;
+    VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    bi.renderPass=stencilPass(dev,w.depthFormat,w.depthLayout);bi.renderArea={{0,0},{w.key.w,w.key.h}};
     {
         std::lock_guard<std::mutex> g(hostLock);
-        fb=hostFramebuffer(dev,f,r.pass,{f.depthStencil},w.key.w,w.key.h);
+        bi.framebuffer=hostFramebuffer(dev,f,bi.renderPass,{f.depthStencil},w.key.w,w.key.h);
     }
-    if(!fb)return false;
-    VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    bi.renderPass=r.pass;bi.framebuffer=fb;bi.renderArea={{0,0},{w.key.w,w.key.h}};
+    if(!bi.framebuffer)return false;
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
-    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,r.pipeline);
-    const VkViewport vpt{0,0,float(w.key.w),float(w.key.h),0,1};const VkRect2D scissor=bi.renderArea;
-    dev->CmdSetViewport(cb,0,1,&vpt);dev->CmdSetScissor(cb,0,1,&scissor);
+    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    const VkViewport vpt{0,0,float(w.key.w),float(w.key.h),0,1};
+    dev->CmdSetViewport(cb,0,1,&vpt);dev->CmdSetScissor(cb,0,1,&bi.renderArea);
     dev->CmdDraw(cb,3,1,0,0);
+    return true;
+}
+bool reset(Device* dev,VkCommandBuffer cb,HostFrame& f){
+    if(!beginCleared(dev,cb,f))return false;
     dev->CmdEndRenderPass(cb);
     return true;
 }
+
+// Marks the rooms this world pass drew. Runs outside a render pass, with the depth still in the client's layout.
+ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& pass,const nlvk::FrameState& state,bool below){
+    ReceiverFrame out;
+    if(dev->marks.failure.load(std::memory_order_relaxed))return out;
+    struct Rooms {const ReplayList* list;std::vector<RoomDraw> draws;};
+    std::vector<Rooms> rooms;
+    unsigned recorded=0,marked=0;
+    for(const auto secondary:pass.secondaries){
+        const ReplayList* list=nullptr;
+        {
+            std::lock_guard<std::mutex> g(replayLock);
+            const auto found=dev->replayLists.find(secondary);
+            if(found!=dev->replayLists.end())list=found->second.get();
+        }
+        if(!list||!list->active||list->broken||!list->receiverDraws)continue;
+        recorded+=list->receiverDraws;
+        Rooms entry{list,{}};
+        roomDraws(dev,*list,state,below,entry.draws);
+        if(!entry.draws.empty())rooms.push_back(std::move(entry));
+    }
+    if(rooms.empty())return out;
+    HostStage timing(dev,cb,"room marks",nlvk::Family::Lights);
+    if(!beginCleared(dev,cb,f)){fallback(dev,ReceiverMarks::DepthBind);return out;}
+    for(const auto& [list,draws]:rooms){
+        VkPipeline bound=VK_NULL_HANDLE;
+        size_t next=0;
+        for(const auto& op:list->ops){
+            if(next==draws.size())break;
+            if(op.kind==ReplayOp::State){op.run(dev,cb);bound=VK_NULL_HANDLE;continue;}
+            for(;next<draws.size()&&draws[next].op==&op;++next){
+                const auto& room=draws[next];
+                if(!bound){
+                    std::shared_lock<std::shared_mutex> r(classLock);
+                    const auto variant=dev->marks.variants.find(op.pipeline);
+                    if(variant!=dev->marks.variants.end())bound=variant->second;
+                    if(bound)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bound);
+                }
+                if(!bound)continue;
+                dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,uint32_t(RoomRef[room.level]));
+                const auto& d=room.draw;
+                if(!d.indexCount)op.run(dev,cb);
+                else if(op.indirect.indexed)dev->CmdDrawIndexed(cb,d.indexCount,d.instanceCount,d.firstIndex,d.vertexOffset,d.firstInstance);
+                else dev->CmdDraw(cb,d.indexCount,d.instanceCount,d.firstIndex,d.firstInstance);
+                out.levels|=1u<<room.level;++marked;
+            }
+            if(op.kind==ReplayOp::Receiver)bound=VK_NULL_HANDLE;   // the next draw can use another pipeline
+        }
+    }
+    dev->CmdEndRenderPass(cb);
+    record(cb,fmt("NORTHLIGHT_ROOM_MARKS draws=%u",marked));
+    if(evidence()){
+        stats.wmoDraws.fetch_add(recorded,std::memory_order_relaxed);
+        stats.wmoMarked.fetch_add(marked,std::memory_order_relaxed);stats.marksNow.fetch_add(marked,std::memory_order_relaxed);
+    }
+    return out;
+}
 void gone(Device* dev){
-    for(const auto& e:dev->marks.twins)dev->DestroyPipeline(dev->handle,e.second,nullptr);
-    for(const auto& e:dev->marks.resets){dev->DestroyPipeline(dev->handle,e.pipeline,nullptr);dev->DestroyRenderPass(dev->handle,e.pass,nullptr);}
+    for(const auto& e:dev->marks.variants)dev->DestroyPipeline(dev->handle,e.second,nullptr);
+    for(const auto& e:dev->marks.resets){if(e.pipeline)dev->DestroyPipeline(dev->handle,e.pipeline,nullptr);dev->DestroyRenderPass(dev->handle,e.pass,nullptr);}
 }
 }   // namespace receivermarks

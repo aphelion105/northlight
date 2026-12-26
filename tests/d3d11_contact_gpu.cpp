@@ -1,4 +1,5 @@
 #include "d3d11_contact.h"
+#include "d3d11_constant_ring.h"
 #include "effect_registers.h"
 #include <cstdio>
 #include <stdexcept>
@@ -37,6 +38,43 @@ static void check(bool valid,const char *message) { if (!valid) throw std::runti
 #include "d3d11_displacement_case.inl"
 #include "d3d11_sky_cases.inl"
 #include "d3d11_native_shadow_case.inl"
+static void testConstantRing(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+    if (FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof options)) ||
+        !options.MapNoOverwriteOnDynamicConstantBuffer || !options.ConstantBufferOffsetting) return;
+    D3D11_BUFFER_DESC desc{};
+    desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER; desc.ByteWidth=128*1024;
+    desc.Usage=D3D11_USAGE_DYNAMIC; desc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    ComPtr<ID3D11Buffer> buffer,readback;
+    check(SUCCEEDED(dev->CreateBuffer(&desc,nullptr,&buffer)),"Create constant ring");
+    const auto write=[&](UINT first,unsigned char value,bool discard) {
+        D3D11_MAPPED_SUBRESOURCE map{};
+        check(SUCCEEDED(ctx->Map(buffer.Get(),0,discard?D3D11_MAP_WRITE_DISCARD:D3D11_MAP_WRITE_NO_OVERWRITE,0,&map)),
+              "Map constant ring");
+        ConstantRing::map(buffer.Get(),&map.pData,discard);
+        std::memset(static_cast<unsigned char *>(map.pData)+first*16,value,512);
+        ConstantRing::unmap(buffer.Get());
+        ctx->Unmap(buffer.Get(),0);
+    };
+    write(0,7,true); write(32,9,false); write(240,11,false);
+    const auto ring=ConstantRing::find(buffer.Get());
+    std::array<unsigned char,512> data{};
+    check(ring && ring->read(32,32,data.data(),data.size()) && data.front()==9 && data.back()==9,"Read bound constant slice");
+    check(!ring->read(desc.ByteWidth/16,32,data.data(),data.size()),"Reject constant ring overflow");
+    desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ; desc.BindFlags=0;
+    check(SUCCEEDED(dev->CreateBuffer(&desc,nullptr,&readback)),"Create ring readback");
+    ctx->CopyResource(readback.Get(),buffer.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};
+    check(SUCCEEDED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&map)),"Read back constant ring");
+    const auto *pixels=static_cast<const unsigned char *>(map.pData);
+    const bool valid=pixels[0]==7 && pixels[511]==7 && pixels[512]==9 && pixels[1023]==9 &&
+                     pixels[3840]==11 && pixels[4351]==11;
+    ctx->Unmap(readback.Get(),0);
+    check(valid,"Preserve independent and cross-page constant slices");
+    write(0,13,true);
+    check(!ring->read(256,16,data.data(),data.size()),"Discard previous ring generation");
+}
+
 static void testCompositeSampleDarkening(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
     constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
     Texture original,processed,composited,decoded;
@@ -2323,6 +2361,7 @@ int wmain(int argc,wchar_t **argv) try {
     run(testActorPenumbra,contact);
     run(testStaticCutouts,contact);
     run(testPointTransmission);
+    run(testConstantRing);
     run(testNativeLights);
     run(testMovingParticleLights,contact);
     run(testWorldEmission,contact);

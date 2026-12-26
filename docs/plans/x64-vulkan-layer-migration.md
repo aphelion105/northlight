@@ -520,6 +520,8 @@ does.
 
 ### Water (Tideglass)
 
+Done: accepted as the Tideglass family. The [parity tracker](../x64-vulkan-parity.md) has the result per key; the rest of this section is the original design.
+
 | Feature | Settings | Route | Uses |
 | --- | --- | --- | --- |
 | Water surface shading | `tideglasssurface`, `water.ini` | Deferred shared composite for verified ordinary water with pre-liquid color and depth and an exact-depth native coverage pass | L2, L4, L7, G1, G3 |

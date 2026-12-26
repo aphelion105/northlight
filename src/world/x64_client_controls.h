@@ -15,114 +15,345 @@ struct Registration { uintptr_t callback=0,cvar=0; };
 // numeric field. Repeated assignments must agree on both callees and both
 // displacements. The cached float immediately precedes the cached integer.
 struct Parsers { uintptr_t integer=0,number=0,integerField=0,floatField=0; };
+inline bool argument(CodeCursor& cursor,bool wide,int source){
+    int dst=0,src=0;
+    return cursor.move(wide,dst,src)&&dst==1&&src==source;
+}
+
 inline Parsers cvarParsers(CodeView code){
     const ImageRange text{code.rva,code.bytes.size()};
     Parsers found;
-    for(size_t p=code.bytes.find("\x89\x43");p!=code.bytes.npos;p=code.bytes.find("\x89\x43",p+1)){
-        if(p<11)continue;
-        const auto start=code.rva+p-11;
-        if(!code.matches(start,"\x48\x8b?\xe8????\x48\x8b?\x89\x43?\xe8????\xf3\x0f\x11\x43?")||
-           code.bytes[p-9]!=code.bytes[p-1]||(uint8_t(code.bytes[p-1])&0xfe)!=0xce)continue;
-        const auto integer=code.follow(start+3),number=code.follow(start+14);
-        const auto intField=uint8_t(code.bytes[p+2]),floatField=uint8_t(code.bytes[p+12]);
-        if(floatField<8||(floatField&3)||intField>0x7c||intField!=floatField+4||
-           !text.contains(integer,1)||!text.contains(number,1)||integer==number||
-           (found.integer&&(integer!=found.integer||number!=found.number||intField!=found.integerField)))return {};
-        found={integer,number,intField,floatField};
-    }
-    return found;
+    bool conflict=false;
+    forOpcode(code,"\xe8",[&](uintptr_t call){
+        if(conflict||call-code.rva<3)return;
+        CodeCursor c{code.bytes,call-code.rva-3};
+        int dst=0,string=0;
+        uintptr_t integer=0,number=0;
+        if(!c.move(true,dst,string)||dst!=1||!preservedRegister(string)||!c.call(code.rva,integer))return;
+        ClientOperand i{},f{};
+        bool passed=false,stored=false;
+        for(unsigned n=0;n<2;++n){
+            c.padding();
+            if(!stored&&c.op(0x89,false,i)){
+                if(i.registers||i.reg!=0||!preservedRegister(i.base)||i.base==string)return;
+                stored=true;
+            }
+            else if(!passed&&argument(c,true,string))passed=true;
+            else return;
+        }
+        c.padding();
+        if(!c.call(code.rva,number)||!c.op(0x0f11,false,f,0xf3)||f.registers||f.reg||f.base!=i.base||
+           f.displacement<8||(f.displacement&3)||i.displacement<12||i.displacement>0x1000||i.displacement-4!=f.displacement||
+           !text.contains(integer,1)||!text.contains(number,1)||integer==number)return;
+        if(found.integer&&(integer!=found.integer||number!=found.number||uintptr_t(i.displacement)!=found.integerField))
+            conflict=true;
+        found={integer,number,uintptr_t(i.displacement),uintptr_t(f.displacement)};
+    });
+    return conflict?Parsers{}:found;
 }
 
-template<size_t N,size_t M>
-Registration registration(CodeView code,CodeView ro,ImageRange data,const char (&name)[N],const char (&pattern)[M],
-                          unsigned nameAt,unsigned callbackAt,unsigned callAt,unsigned storeAt){
+// Decode the outgoing arguments of the registration call. RCX is the name,
+// stack argument 5 is the callback and argument 6 enables it. Track LEA
+// values through interleaved argument setup for adjacent registrations.
+inline Registration registrationAt(CodeView code,ImageRange data,uintptr_t name,uintptr_t start){
+    const ImageRange text{code.rva,code.bytes.size()};
+    CodeCursor c{code.bytes,start-code.rva};
+    uintptr_t values[16]{},callback=0,callee=0;
+    bool enabled=false,called=false;
+    for(unsigned n=0;n<24;++n){
+        ClientOperand op{};
+        int reg=0;
+        uint32_t value=0;
+        if(c.byte(0x90))continue;
+        if(c.call(code.rva,callee)){
+            if(called||!text.contains(callee,1)||!callback||!enabled||values[1]!=name)return {};
+            called=true;
+        }else if(c.op(0x8d,true,op)){
+            if(op.base!=-1||(called&&op.reg==0))return {};
+            values[op.reg]=c.global(code.rva,op);
+        }else if(c.op(0x89,true,op)){
+            if(called&&op.reg==0&&op.base==-1){
+                const auto cvar=c.global(code.rva,op);
+                if(!data.contains(cvar,8)||(cvar&7))return {};
+                return {callback,cvar};
+            }
+            if(op.registers||op.base!=4||op.displacement<0x20)return {};
+            if(!called&&op.displacement==0x20){
+                if(callback||!text.contains(values[op.reg],1))return {};
+                callback=values[op.reg];
+            }else if(!called&&op.displacement<0x30)return {};
+        }else if(c.op(0xc7,false,op)){
+            if(op.registers||op.reg!=0||op.base!=4||op.displacement!=0x28||
+               !c.dword(value)||value!=1||enabled||called)return {};
+            enabled=true;
+        }else if(c.op(0x88,false,op)){
+            if(op.registers||op.base!=4||op.displacement<0x30)return {};
+        }else if(c.literal(reg,value)){
+            if(called&&!reg)return {};
+            values[reg]=0;
+        }else return {};
+    }
+    return {};
+}
+
+template<size_t N>
+Registration registration(CodeView code,CodeView ro,ImageRange data,const char (&name)[N]){
     const std::string_view key{name,N}; // include the terminator
     const auto offset=ro.bytes.find(key);
     if(offset==ro.bytes.npos||ro.bytes.find(key,offset+1)!=ro.bytes.npos)return {};
-    const ImageRange text{code.rva,code.bytes.size()};
+    const auto literal=ro.rva+offset;
     Registration found;
-    for(size_t p=code.bytes.find("\x48\x8d\x0d");p!=code.bytes.npos;p=code.bytes.find("\x48\x8d\x0d",p+1)){
-        if(p<nameAt||code.target(p,3,7)!=ro.rva+offset)continue;
-        const uintptr_t start=code.rva+p-nameAt;
-        if(!code.matches(start,pattern))continue;
-        const auto callback=code.rip(start+callbackAt,3,7),cvar=code.rip(start+storeAt,3,7);
-        if(found.callback||!text.contains(code.follow(start+callAt),1)||!text.contains(callback,1)||
-           !data.contains(cvar,8)||(cvar&7))return {};
-        found={callback,cvar};
-    }
-    return found;
+    bool ambiguous=false;
+    forOpcode(code,"\x48\x8d\x0d",[&](uintptr_t load){
+        if(ambiguous||code.rip(load,3,7)!=literal)return;
+        // The name may be prepared before or after the stack arguments.
+        const auto start=load-code.rva>96?load-96:code.rva;
+        Registration candidate;
+        for(auto p=start;p<=load;++p){
+            const auto first=uint8_t(code.bytes[p-code.rva]);
+            if(first!=0xc7&&first!=0x48&&first!=0x4c)continue;
+            const auto r=registrationAt(code,data,literal,p);
+            if(!r.callback)continue;
+            if(candidate.callback&&(candidate.callback!=r.callback||candidate.cvar!=r.cvar)){
+                ambiguous=true;return;
+            }
+            candidate=r;
+        }
+        if(!candidate.callback)return;
+        if(found.callback)ambiguous=true;
+        found=candidate;
+    });
+    return ambiguous?Registration{}:found;
 }
 
 inline bool separate(uintptr_t field,uintptr_t cvar){
     return !(field&3)&&(field<cvar||field>=cvar+8);
 }
 
-// The producer skips cleanup when the dirty flag is clear. Otherwise it
-// clears that very flag using the zeroed r12d, then tests quality < 1.
+// Stack alignment, matching restores and complete return paths matter because
+// a verified callback can lead to a native setter. The register allocation and
+// the size of the function are not identifiers.
+struct CallFrame {
+    unsigned saved=0,count=0;
+    int order[8]{};
+    uint32_t size=0;
+
+    static bool stackRegister(CodeCursor& c,bool push,int& reg){
+        auto next=c;
+        const int ext=next.byte(0x41)?8:0;
+        if(!ext)next.byte(0x40);
+        if(next.at>=next.code.size())return false;
+        const auto opcode=uint8_t(next.code[next.at++]);
+        if((opcode&0xf8)!=(push?0x50:0x58))return false;
+        c=next;reg=(opcode&7)+ext;return true;
+    }
+    static bool adjust(CodeCursor& c,bool subtract,uint32_t& amount){
+        ClientOperand op{};
+        const bool small=c.op(0x83,true,op);
+        if((!small&&!c.op(0x81,true,op))||!op.registers||op.base!=4||op.reg!=(subtract?5:0))return false;
+        if(!small)return c.dword(amount);
+        if(c.at>=c.code.size())return false;
+        amount=uint8_t(c.code[c.at++]);return amount<128;
+    }
+    bool enter(CodeCursor& c){
+        int reg=0;
+        while(stackRegister(c,true,reg)){
+            if(!preservedRegister(reg)||(saved&(1u<<reg))||count>=8)return false;
+            order[count++]=reg;
+            saved|=1u<<reg;
+        }
+        return adjust(c,true,size)&&size>=32&&size<=4096&&(size+8*count)%16==8;
+    }
+    bool leave(CodeCursor& c) const {
+        uint32_t restored=0;
+        if(!adjust(c,false,restored)||restored!=size)return false;
+        for(auto n=count;n>0;--n){
+            int reg=0;
+            if(!stackRegister(c,false,reg)||reg!=order[n-1])return false;
+        }
+        return c.byte(0xc3);
+    }
+    bool finished(CodeCursor& c) const {
+        if(!leave(c))return false;
+        c.padding();
+        return c.at==c.code.size();
+    }
+};
+
+inline bool zeroRegister(CodeCursor& c,int& reg){
+    ClientOperand op{};
+    if(!(c.op(0x33,false,op)||c.op(0x31,false,op))||!op.registers||op.reg!=op.base)return false;
+    reg=op.reg;
+    return true;
+}
+inline bool testRegister(CodeCursor& c,int reg){
+    ClientOperand op{};
+    return c.op(0x85,false,op)&&op.registers&&op.reg==reg&&op.base==reg;
+}
+inline bool guard(CodeCursor& c,uintptr_t origin,const CallFrame& frame){
+    uintptr_t success=0;
+    return testRegister(c,0)&&c.branch(5,origin,success)&&frame.leave(c)&&success==origin+c.at;
+}
+inline bool writeImmediate(CodeCursor& c,uintptr_t origin,uint32_t value,uintptr_t& field){
+    ClientOperand op{};
+    uint32_t actual=0;
+    if(!c.op(0xc7,false,op)||op.reg||!c.dword(actual)||actual!=value)return false;
+    field=c.global(origin,op);
+    return field!=0;
+}
+
+// A dirty shadow cache is cleared before the four shadow map checks. The
+// register holding zero is shared by the clear and all four comparisons.
+inline bool shadowChecks(CodeView code,ImageRange data,uintptr_t quality,uintptr_t dirty,
+                         ImageRange producer,uintptr_t clean,int zero){
+    bool cleared=false;
+    for(auto at=clean-16;at<clean;++at){
+        CodeCursor c{code.bytes,at-code.rva};
+        ClientOperand op{};
+        int dst=0,src=0;
+        if(c.move(false,dst,src)&&dst==0&&src==zero&&c.op(0x89,false,op)&&
+           op.reg==zero&&c.global(code.rva,op)==dirty&&code.rva+c.at==clean)cleared=true;
+    }
+    if(!cleared)return false;
+    CodeCursor c{code.bytes,clean-code.rva};
+    uintptr_t maps[4]{},exit=0;
+    ClientOperand op{};
+    for(unsigned i=0;i<4;++i){
+        if(!c.op(0x39,true,op)||op.reg!=zero)return false;
+        const auto map=c.global(code.rva,op);
+        uintptr_t failed=0;
+        if(!data.contains(map,8)||(map&7)||!separate(quality,map)||!separate(dirty,map)||
+           !c.branch(4,code.rva,failed)||failed<=clean||!producer.contains(failed,1)||(exit&&exit!=failed))return false;
+        for(unsigned j=0;j<i;++j)if(maps[j]==map)return false;
+        maps[i]=map;exit=failed;
+    }
+    uintptr_t invalid=0,disabled=0;
+    if(!c.op(0x89,true,op)||op.registers||op.base!=4||!preservedRegister(op.reg)||!testRegister(c,0)||
+       !c.branch(5,code.rva,invalid)||!c.op(0x8b,false,op)||c.global(code.rva,op)!=quality)return false;
+    const auto level=op.reg;
+    if(!c.op(0x83,false,op)||!op.registers||op.reg!=7||op.base!=level||!c.byte(1)||
+       !c.branch(12,code.rva,disabled))return false;
+    const auto end=code.rva+c.at;
+    return producer.contains(clean,end-clean)&&exit>=end&&invalid>=end&&disabled>=end&&
+           producer.contains(invalid,1)&&producer.contains(disabled,1);
+}
+
 template<class Function>
 bool shadowConsumer(CodeView code,ImageRange data,uintptr_t quality,uintptr_t dirty,const Function& function){
-    bool found=false;
-    for(size_t p=code.bytes.find("\x8b\x05");p!=code.bytes.npos;p=code.bytes.find("\x8b\x05",p+1)){
-        if(code.target(p,2,6)!=dirty)continue;
-        const auto load=code.rva+p;
-        uintptr_t clean=0;
-        if(code.matches(load,"\x8b\x05????\x45\x33\xe4\x8b\xf2\x4c\x8b\xe9\x85\xc0\x0f\x84????"))
-            clean=code.rip(load+16,2,6);
-        else if(code.matches(load,"\x8b\x05????\x45\x33\xe4\x44\x8b\xf2\x4c\x8b\xf9\x85\xc0\x0f\x84????")||
-                code.matches(load,"\x8b\x05????\x45\x33\xe4\x44\x8b\xfa\x4c\x8b\xe9\x85\xc0\x0f\x84????"))
-            clean=code.rip(load+17,2,6);
-        else if(code.matches(load,"\x8b\x05????\x45\x33\xe4\x44\x8b\xf2\x4c\x8b\xf9\x85\xc0\x74\x14\xe8????\xe8????"))
-            clean=load+39;
-        else continue;
-        const auto producer=function.body(function(load).rva);
-        if(found||clean<load+32||clean>load+0x1000||!producer.contains(clean-10,93)||
-           !code.matches(clean-10,"\x41\x8b\xc4\x44\x89\x25????")||code.rip(clean-7,3,7)!=dirty)return false;
-        // Four null checks, followed by the early exits for a failed map and low quality.
-        for(unsigned i=0;i<4;++i){
-            const auto map=code.rip(clean+13*i,3,7);
-            if(!code.matches(clean+13*i,"\x4c\x39\x25????\x0f\x84????")||!data.contains(map,8)||
-               (map&7)||!separate(quality,map)||!separate(dirty,map))return false;
+    unsigned matches=0;
+    bool invalid=false;
+    forOpcode(code,"\x8b\x05",[&](uintptr_t load){
+        if(code.rip(load,2,6)!=dirty)return;
+        CodeCursor c{code.bytes,load-code.rva+6};
+        int zero=0;
+        if(!zeroRegister(c,zero)||!preservedRegister(zero))return;
+        unsigned saved=1u<<zero;
+        bool world=false,flags=false;
+        for(unsigned n=0;n<2;++n){
+            int dst=0,src=0;
+            if(!world&&c.move(true,dst,src)){
+                if(src!=1)return;
+                world=true;
+            }
+            else if(!flags&&c.move(false,dst,src)&&src==2)flags=true;
+            else return;
+            if(!preservedRegister(dst)||(saved&(1u<<dst)))return;
+            saved|=1u<<dst;
         }
-        const auto level=clean+68;
-        if(!code.matches(clean+52,"\x48\x89?\x24????\x85\xc0\x0f\x85????")||
-           (!code.matches(level,"\x8b\x3d????\x83\xff\x01\x0f\x8c????")&&
-            !code.matches(level,"\x8b\x1d????\x83\xfb\x01\x0f\x8c????"))||
-           code.rip(level,2,6)!=quality)return false;
-        found=true;
+        uintptr_t clean=0;
+        if(!testRegister(c,0)||!c.branch(4,code.rva,clean))return;
+        const auto producer=function.body(function(load).rva);
+        if(clean<load+32||clean>load+0x1000||!producer.contains(load,clean-load+1)||
+           !shadowChecks(code,data,quality,dirty,producer,clean,zero))invalid=true;
+        ++matches;
+    });
+    return !invalid&&matches==1;
+}
+
+struct ShadowCalls { uintptr_t validate=0,set=0; };
+inline ShadowCalls shadowCalls(CodeView body,ImageRange text,uintptr_t parser){
+    CodeCursor c{body.bytes,0};
+    CallFrame frame;
+    uintptr_t parse=0,query=0,notify=0,validate=0,set=0;
+    if(!frame.enter(c)||frame.count!=1||!argument(c,true,8)||!c.call(body.rva,parse)||parse!=parser)return {};
+    int first=0,second=0,src=0,zero=0;
+    const auto saved=frame.order[0];
+    if(!c.move(false,first,src)||src||!c.move(false,second,src)||src||
+       !((first==1&&second==saved)||(second==1&&first==saved))||
+       !c.call(body.rva,query)||!argument(c,true,0)||!zeroRegister(c,zero)||zero!=2||
+       !c.call(body.rva,notify)||!argument(c,false,saved)||!c.call(body.rva,validate)||
+       !guard(c,body.rva,frame)||!argument(c,false,saved)||!c.call(body.rva,set)||
+       !c.byte(0xb0)||!c.byte(1)||!frame.finished(c))return {};
+    for(auto target:{parse,query,notify,validate,set}){
+        if(!text.contains(target,1)||target==body.rva)return {};
     }
-    return found;
+    if(set==validate||set==parse)return {};
+    return {validate,set};
+}
+
+inline bool shadowWrites(CodeCursor& c,uintptr_t origin,const CallFrame& frame,int level,
+                         uintptr_t& quality,uintptr_t& dirty){
+    bool success=false;
+    uintptr_t value=0,changed=0;
+    for(unsigned n=0;n<3;++n){
+        c.padding();
+        ClientOperand op{};
+        int reg=0;
+        uint32_t one=0;
+        if(c.literal(reg,one)){
+            if(success||reg||one!=1)return false;
+            success=true;
+        }else if(c.op(0x89,false,op)){
+            if(value||op.reg!=level||op.base!=-1)return false;
+            value=c.global(origin,op);
+        }else if(changed||!writeImmediate(c,origin,1,changed))return false;
+    }
+    if(!success||!value||!changed||!frame.leave(c))return false;
+    quality=value;dirty=changed;
+    return true;
 }
 
 template<class Function>
 ShadowLayout shadows(CodeView code,CodeView ro,ImageRange data,uintptr_t gx,Parsers parsers,const Function& function){
-    const auto reg=registration(code,ro,data,"extShadowQuality",
-        "\x48\x8d\x0d????\x88\x5c\x24\x30\x48\x8d\x05????\xc7\x44\x24\x28\x01\x00\x00\x00"
-        "\x41\xb8\x01\x00\x00\x00\x48\x89\x44\x24\x20\xe8????\x88\x5c\x24\x40\x4c\x8d\x0d????"
-        "\x48\x89\x5c\x24\x38\x48\x8d\x15????\x48\x89\x05????",0,11,37,65);
+    const auto reg=registration(code,ro,data,"extShadowQuality");
     const auto cb=reg.callback;
     const auto body=code.slice(function(cb));
-    if(!cb||body.rva!=cb||body.bytes.size()!=65||!parsers.integer||body.follow(cb+9)!=parsers.integer||!body.matches(cb,
-        "\x40\x53\x48\x83\xec\x20\x49\x8b\xc8\xe8????\x8b\xc8\x8b\xd8\xe8????\x48\x8b\xc8\x33\xd2\xe8????"
-        "\x8b\xcb\xe8????\x85\xc0\x75\x06\x48\x83\xc4\x20\x5b\xc3\x8b\xcb\xe8????\xb0\x01\x48\x83\xc4\x20\x5b\xc3"))return {};
-    const auto setter=body.follow(cb+52);
-    const auto mode=code.slice(function(setter));
-    if(!setter||mode.rva!=setter||mode.bytes.size()>0x1000)return {};
-    uintptr_t quality=0,dirty=0;
-    if(mode.matches(setter,"\x40\x53\x55\x56\x57\x48\x83\xec\x28\x48\x63\xf1\x48\x8b\x0d????\xe8????")){
-        // Inlined validation. The setter consumes the same Gx device as the view getter.
-        if(!gx||mode.rip(setter+12,3,7)!=gx)return {};
-        const auto tail=mode.unique("\xb8\x01\x00\x00\x00\x89\x35????\xc7\x05????\x01\x00\x00\x00"
-                                    "\x48\x83\xc4\x28\x5f\x5e\x5d\x5b\xc3");
-        if(!tail)return {};
-        quality=mode.rip(tail+5,2,6);
-        dirty=mode.rip(tail+11,2,10);
-    }else if(mode.bytes.size()==50&&mode.matches(setter,
-        "\x40\x53\x48\x83\xec\x20\x8b\xd9\xe8????\x85\xc0\x75\x06\x48\x83\xc4\x20\x5b\xc3"
-        "\x89\x1d????\xb8\x01\x00\x00\x00\xc7\x05????\x01\x00\x00\x00\x48\x83\xc4\x20\x5b\xc3")){
-        if(mode.follow(setter+8)!=body.follow(cb+35))return {};
-        quality=mode.rip(setter+23,2,6);
-        dirty=mode.rip(setter+34,2,10);
-    }else return {};
+    const ImageRange text{code.rva,code.bytes.size()};
+    if(!cb||body.rva!=cb||!parsers.integer)return {};
+    const auto calls=shadowCalls(body,text,parsers.integer);
+    const auto mode=code.slice(function(calls.set));
+    if(!calls.set||mode.rva!=calls.set||mode.bytes.size()>0x1000)return {};
+    uintptr_t quality=0,dirty=0,check=0;
+    CodeCursor c{mode.bytes,0};
+    CallFrame frame;
+    if(!frame.enter(c))return {};
+    int level=0,src=0;
+    ClientOperand op{};
+    if(c.op(0x63,true,op)){
+        // Inlined validation must consume the Gx device from the view getter.
+        level=op.reg;
+        if(!op.registers||op.base!=1||!(frame.saved&(1u<<level))||!gx||
+           !c.op(0x8b,true,op)||op.reg!=1||c.global(mode.rva,op)!=gx||
+           !c.call(mode.rva,check)||!text.contains(check,1))return {};
+        // A switch table can follow the return inside the unwind range.
+        // Require one complete write/return path, not a particular body size.
+        for(auto at=c.at;at<mode.bytes.size();++at){
+            const auto first=uint8_t(mode.bytes[at]);
+            if(first!=0xb8&&first!=0x89&&first!=0xc7&&(first&0xf0)!=0x40)continue;
+            CodeCursor tail{mode.bytes,at};
+            uintptr_t value=0,changed=0;
+            if(!shadowWrites(tail,mode.rva,frame,level,value,changed))continue;
+            if(quality)return {};
+            quality=value;dirty=changed;
+            at=tail.at-1;
+        }
+    }else{
+        if(!c.move(false,level,src)||src!=1||!(frame.saved&(1u<<level))||
+           !c.call(mode.rva,check)||check!=calls.validate||!guard(c,mode.rva,frame)||
+           !shadowWrites(c,mode.rva,frame,level,quality,dirty))return {};
+        c.padding();
+        if(c.at!=mode.bytes.size())return {};
+    }
     if(!data.contains(quality,4)||!data.contains(dirty,4)||quality==dirty||
        !separate(quality,reg.cvar)||!separate(dirty,reg.cvar)||
        !separate(quality,gx)||!separate(dirty,gx)||reg.cvar==gx||!shadowConsumer(code,data,quality,dirty,function))return {};
@@ -136,77 +367,120 @@ inline bool limits(CodeView ro,uintptr_t low,uintptr_t high){
         operand<uint32_t>(ro.bytes,high-ro.rva)==0x461c4000; // 10,000 yards
 }
 
-// The world initializer reloads the float cached by CVar, applies the same
-// clamp as the setter, and assigns both the current and previous distances.
+// Scalar instructions used by the far clip setter and world initializer.
+inline uintptr_t scalarGlobal(CodeCursor& c,uintptr_t origin,unsigned opcode,int reg){
+    ClientOperand op{};
+    if(!c.op(opcode,false,op,0xf3)||op.reg!=reg)return 0;
+    return c.global(origin,op);
+}
+inline bool inlineClamp(CodeCursor& c,uintptr_t origin,int bound,uintptr_t& high){
+    uintptr_t done=0;
+    if(!c.registers(0x0f2f,false,bound,0)||!c.branch(7,origin,done)||
+       !c.registers(0x0f28,false,bound,0))return false;
+    high=scalarGlobal(c,origin,0x0f5d,bound);
+    return high&&origin+c.at==done;
+}
+
+inline bool calledClamp(CodeView code,uintptr_t clamp,uintptr_t& low,uintptr_t& high){
+    if(!ImageRange{code.rva,code.bytes.size()}.contains(clamp,1))return false;
+    CodeCursor c{code.bytes,clamp-code.rva};
+    ClientOperand lower{};
+    if(!c.op(0x0f10,false,lower,0xf3)||!lower.reg)return false;
+    low=c.global(code.rva,lower);
+    uintptr_t assign=0,done=0;
+    if(!low||!c.registers(0x0f2f,false,lower.reg,0)||!c.branch(7,code.rva,assign))return false;
+    high=scalarGlobal(c,code.rva,0x0f10,lower.reg);
+    return high&&c.registers(0x0f2f,false,lower.reg,0)&&c.branch(3,code.rva,done)&&
+           assign==code.rva+c.at&&c.registers(0x0f28,false,0,lower.reg)&&done==code.rva+c.at&&c.byte(0xc3);
+}
+
+inline void skipSaves(CodeCursor& c,int live){
+    for(unsigned i=0;i<4;++i){
+        auto next=c;
+        int dst=0,src=0;
+        if(!(next.move(true,dst,src)||next.move(false,dst,src))||dst==live||!preservedRegister(dst))break;
+        c=next;
+    }
+}
+
+// Independently reload the float cached by the registered CVar. Its clamp
+// and both destinations must agree with the setter.
 inline bool farClipInitializer(CodeView code,uintptr_t cvar,uintptr_t floatField,uintptr_t current,uintptr_t previous,
                                uintptr_t clamp,uintptr_t low,uintptr_t high){
-    bool found=false;
-    for(size_t p=code.bytes.find("\x48\x8b\x05");p!=code.bytes.npos;p=code.bytes.find("\x48\x8b\x05",p+1)){
-        if(code.target(p,3,7)!=cvar)continue;
-        const auto at=code.rva+p;
-        uintptr_t stores=0;
+    unsigned matches=0;
+    bool conflict=false;
+    forPointerLoad(code,[&](CodeCursor c,int base,uintptr_t slot){
+        if(slot!=cvar)return;
+        ClientOperand op{};
+        int result=0;
         if(clamp){
-            if(!code.matches(at+7,"\x8b\xd3\xf3\x0f\x10\x40?\xe8????\xf3\x0f\x11\x05????\xf3\x0f\x11\x05????")||
-               uint8_t(code.bytes[p+13])!=floatField||code.follow(at+14)!=clamp)continue;
-            stores=at+19;
+            int arg=0,mode=0;
+            if(!c.move(false,arg,mode)||arg!=2||base==arg)return;
         }else{
-            const bool saved=code.matches(at+7,"\x41\x8b\xd8");
-            const auto minLoad=at+(saved?10:7);
-            const auto value=minLoad+(saved?14:8);
-            if(!code.matches(minLoad,"\xf3\x0f\x10\x0d????")||code.rip(minLoad,4,8)!=low||
-               (saved&&!code.matches(minLoad+8,"\x48\x8b\xf2\x48\x8b\xf9"))||
-               !code.matches(value,"\xf3\x0f\x10\x40?\x0f\x2f\xc8\x77\x0b\x0f\x28\xc8\xf3\x0f\x5d\x0d????"
-                                   "\xf3\x0f\x11\x0d????\xf3\x0f\x11\x0d????")||
-               uint8_t(code.bytes[value-code.rva+4])!=floatField||code.rip(value+13,4,8)!=high)continue;
-            stores=value+21;
+            skipSaves(c,base);
+            if(!c.op(0x0f10,false,op,0xf3)||!op.reg||c.global(code.rva,op)!=low)return;
+            result=op.reg;
+            skipSaves(c,base);
         }
-        if(found||code.rip(stores,4,8)!=current||code.rip(stores+8,4,8)!=previous)return false;
-        found=true;
-    }
-    return found;
+        if(!c.op(0x0f10,false,op,0xf3)||op.registers||op.reg!=0||op.base!=base||
+           op.displacement!=int32_t(floatField))return;
+        uintptr_t target=0;
+        if(clamp){
+            if(!c.call(code.rva,target)||target!=clamp)return;
+        }else if(!inlineClamp(c,code.rva,result,target)||target!=high)return;
+        if(scalarGlobal(c,code.rva,0x0f11,result)!=current||
+           scalarGlobal(c,code.rva,0x0f11,result)!=previous)conflict=true;
+        ++matches;
+    });
+    return !conflict&&matches==1;
 }
 
 template<class Function>
 FarClipLayout farClip(CodeView code,CodeView ro,ImageRange data,Parsers parsers,const Function& function){
-    const auto reg=registration(code,ro,data,"farclip",
-        "\x48\x8d\x05????\xc7\x44\x24\x28\x01\x00\x00\x00\x48\x89\x44\x24\x20\x48\x8d\x15????"
-        "\x48\x8d\x0d????\xe8????\x88\x5c\x24\x40\x4c\x8d\x0d????\x48\x89\x5c\x24\x38\x48\x8d\x15????"
-        "\x48\x89\x05????",27,0,34,62);
+    const auto reg=registration(code,ro,data,"farclip");
     const auto cb=reg.callback;
     const auto body=code.slice(function(cb));
-    if(!cb||body.rva!=cb||body.bytes.size()!=24||!parsers.number||body.follow(cb+7)!=parsers.number||
-       !body.matches(cb,"\x48\x83\xec\x28\x49\x8b\xc8\xe8????\xe8????\xb0\x01\x48\x83\xc4\x28\xc3"))return {};
-    const auto setter=body.follow(cb+12);
+    if(!cb||body.rva!=cb||!parsers.number)return {};
+    CodeCursor callback{body.bytes,0};
+    CallFrame caller;
+    uintptr_t parse=0,setter=0;
+    if(!caller.enter(callback)||caller.count||!argument(callback,true,8)||!callback.call(cb,parse)||
+       parse!=parsers.number||!callback.call(cb,setter)||setter==cb||setter==parse||
+       !callback.byte(0xb0)||!callback.byte(1)||!caller.finished(callback))return {};
     const auto set=code.slice(function(setter));
     if(!setter||set.rva!=setter)return {};
-    uintptr_t low=0,high=0,clamp=0,current=0,previous=0,update=0;
-    if(set.bytes.size()==99&&set.matches(setter,
-        "\x48\x83\xec\x28\xf3\x0f\x10\x0d????\x0f\x2f\xc8\x77\x0b\x0f\x28\xc8\xf3\x0f\x5d\x0d????"
-        "\xf3\x0f\x10\x05????\x0f\x2e\xc1\x7a\x02\x74\x33\xf3\x0f\x11\x05????\xf3\x0f\x11\x0d????")){
-        low=set.target(4,4,8);high=set.target(20,4,8);
-        current=set.target(28,4,8);previous=set.target(43,4,8);
-        update=setter+59;
-    }else if(set.bytes.size()==86&&set.matches(setter,
-        "\x48\x83\xec\x28\x8b\x15????\xe8????\xf3\x0f\x10\x0d????\x0f\x2e\xc8\x7a\x02\x74\x33"
-        "\xf3\x0f\x11\x0d????\xf3\x0f\x11\x05????")){
-        clamp=set.follow(setter+10);
-        if(!data.contains(set.target(4,2,6),4)||!code.matches(clamp,
-            "\xf3\x0f\x10\x0d????\x0f\x2f\xc8\x77\x0d\xf3\x0f\x10\x0d????\x0f\x2f\xc8\x73\x03\x0f\x28\xc1\xc3"))return {};
-        low=code.rip(clamp,4,8);high=code.rip(clamp+13,4,8);
-        current=set.target(15,4,8);previous=set.target(30,4,8);
-        update=setter+46;
-    }else return {};
-    if(!set.matches(update,"\xe8????\xc7\x05????\xcd\xcc\x4c\x3e\xc7\x05????\x01\x00\x00\x00"
-                           "\xc7\x05????\x01\x00\x00\x00\x48\x83\xc4\x28\xc3")||
-       !ImageRange{code.rva,code.bytes.size()}.contains(set.follow(update),1)||
-       !limits(ro,low,high)||!data.contains(current,4)||!data.contains(previous,4)||current==previous||
-       !separate(current,reg.cvar)||!separate(previous,reg.cvar)||set.rip(update-8,4,8)!=current)return {};
-    const auto timer=set.rip(update+5,2,10),world=set.rip(update+15,2,10),camera=set.rip(update+25,2,10);
-    if(timer==world||timer==camera||world==camera||set.follow(update)==setter||set.follow(update)==cb)return {};
-    for(auto field:{timer,world,camera}){
-        if(!data.contains(field,4)||!separate(field,reg.cvar)||field==current||field==previous)return {};
+    CodeCursor c{set.bytes,0};
+    CallFrame frame;
+    if(!frame.enter(c)||frame.count)return {};
+    uintptr_t low=0,high=0,clamp=0;
+    ClientOperand op{};
+    int value=0;
+    if(c.op(0x0f10,false,op,0xf3)){
+        low=c.global(setter,op);value=op.reg;
+        if(!value||!inlineClamp(c,setter,value,high))return {};
+    }else{
+        if(!c.op(0x8b,false,op)||op.reg!=2||!data.contains(c.global(setter,op),4)||
+           !c.call(setter,clamp)||!calledClamp(code,clamp,low,high))return {};
     }
-    if(!farClipInitializer(code,reg.cvar,parsers.floatField,current,previous,clamp,low,high))return {};
+    if(!limits(ro,low,high)||!c.op(0x0f10,false,op,0xf3)||op.reg==value)return {};
+    const int old=op.reg;
+    const auto current=c.global(setter,op);
+    uintptr_t changed=0,done=0,update=0;
+    if(!data.contains(current,4)||!separate(current,reg.cvar)||!c.registers(0x0f2e,false,old,value)||
+       !c.branch(10,setter,changed)||!c.branch(4,setter,done)||setter+c.at!=changed)return {};
+    const auto previous=scalarGlobal(c,setter,0x0f11,old);
+    if(!data.contains(previous,4)||!separate(previous,reg.cvar)||current==previous||
+       scalarGlobal(c,setter,0x0f11,value)!=current||!c.call(setter,update)||update==setter||update==cb||
+       !ImageRange{code.rva,code.bytes.size()}.contains(update,1))return {};
+    uintptr_t sideEffects[3]{};
+    for(unsigned i=0;i<3;++i){
+        auto& field=sideEffects[i];
+        if(!writeImmediate(c,setter,i?1:0x3e4ccccdu,field)||!data.contains(field,4)||
+           !separate(field,reg.cvar)||field==current||field==previous)return {};
+        for(unsigned j=0;j<i;++j)if(field==sideEffects[j])return {};
+    }
+    if(setter+c.at!=done||!frame.finished(c)||
+       !farClipInitializer(code,reg.cvar,parsers.floatField,current,previous,clamp,low,high))return {};
     return {setter,current,reg.cvar,parsers.floatField};
 }
 } // namespace Controls

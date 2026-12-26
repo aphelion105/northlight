@@ -95,8 +95,9 @@ template<class Emit> void visitActorCommands(Device* dev,const OpenPass& world,c
             if(op.instances){
                 if(!actorProjectionMatches(dev,op,state.projection)){++counts.badProjection;continue;}
             }else{
-                if(!variant.indirect||list->inheritedPass!=world.rp)continue;
+                if(!variant.indirect)continue;
                 std::lock_guard<std::mutex> guard(objectLock);
+                if(!compatibleScenePassLocked(dev,world.rp,list->inheritedPass))continue;
                 const auto [records,rows]=actorRows(dev,op);
                 if(!records||!rows)continue;
             }

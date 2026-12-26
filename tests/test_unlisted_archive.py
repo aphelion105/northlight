@@ -88,6 +88,13 @@ def make_client(root, broken=None):
 
 
 client = make_client(out / 'client')
+# A named lookup works before any explicit listfile read and returns the same
+# content after enumeration. Newly created archives still include their names.
+with Archive(client / 'Data/common.MPQ') as a:
+    assert a.has(ADT) and a.read(ADT) == adt(0.)
+    assert ADT.lower() in {name.lower() for name in a.names()}
+    assert a.has(ADT.lower()) and a.read(ADT.lower()) == adt(0.)
+
 with Archive(client / 'Data/patch-R.MPQ') as a:
     assert not a.has('(listfile)') and a.has(ADT)
     try:

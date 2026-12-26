@@ -449,23 +449,45 @@ bool hostHarvest(Device* dev,unsigned slot){
     auto& t=dev->host.timer;
     if(!t.reset[slot])return true;
     const auto status=dev->GetEventStatus(dev->handle,t.reset[slot]);
-    if(status!=VK_EVENT_SET)return status==VK_EVENT_RESET&&!t.owner[slot];
-    if(!t.used[slot])return true;
+    if(status!=VK_EVENT_SET){
+        if(status!=VK_EVENT_RESET||t.owner[slot])return false;
+        t.stageWindow.abandon(std::exchange(t.tags[slot],{}));
+        return true;
+    }
+    std::vector<nlvk::GpuStageWindow::Stage> stages;
+    if(!t.used[slot]){
+        t.stageWindow.resolve(std::exchange(t.tags[slot],{}),stages,!t.overflow[slot],t.mask,t.msPerTick);
+        return true;
+    }
     uint64_t q[HostTimer::Stages*2][2]={};
     const VkResult r=dev->GetQueryPoolResults(dev->handle,t.pool,slot*HostTimer::Stages*2,t.used[slot]*2,sizeof q,q,sizeof q[0],
                                               VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
     if(r!=VK_SUCCESS&&r!=VK_NOT_READY)return false;
     t.pendingGpu.partial|=t.overflow[slot]||r==VK_NOT_READY;
+    const bool tracked=t.tags[slot].recording!=0;
+    if(tracked)stages.reserve(t.used[slot]);
     for(unsigned i=0;i<t.used[slot];++i){
         if(!q[2*i][1]||!q[2*i+1][1])continue;
         const double ms=double((q[2*i+1][0]-q[2*i][0])&t.mask)*t.msPerTick;
         t.pendingGpu.add(t.families[slot][i],ms);
         const char* name=t.names[slot][i];
+        if(tracked)stages.push_back({name,q[2*i][0],q[2*i+1][0]});
         auto e=std::find_if(t.totals.begin(),t.totals.end(),[&](const HostTimer::Total& x){return !strcmp(x.name,name);});
         if(e==t.totals.end())t.totals.push_back({name,ms,1});else{e->ms+=ms;++e->n;}
     }
+    if(tracked)t.stageWindow.resolve(std::exchange(t.tags[slot],{}),stages,!t.overflow[slot]&&stages.size()==t.used[slot],t.mask,t.msPerTick);
     t.used[slot]=0;
     return true;
+}
+void hostStageWindowPresent(Device* dev,unsigned long long present,bool windowEnds){
+    std::lock_guard<std::mutex> guard(hostLock);
+    auto& t=dev->host.timer;
+    if(!t.pool)return;
+    for(const auto& line:t.stageWindow.present(present,windowEnds))logf("%s",line.c_str());
+}
+void hostStageWindowPause(Device* dev){
+    std::lock_guard<std::mutex> guard(hostLock);
+    dev->host.timer.stageWindow.pause();
 }
 // Naming a period asks for the lines even with Diagnostics=0.
 bool hostTimingRequested(){
@@ -570,13 +592,14 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
     t.open=false;
     if(!t.pool)return;
     t.slot=(t.slot+1)%HostTimer::Slots;
-    if(!hostHarvest(dev,t.slot)){t.pendingGpu.partial=true;return;}
+    if(!hostHarvest(dev,t.slot)){t.pendingGpu.partial=true;t.stageWindow.untimed();return;}
     auto& reset=t.reset[t.slot];
     if(!reset){
         const VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-        if(dev->CreateEvent(dev->handle,&info,nullptr,&reset)!=VK_SUCCESS){reset=VK_NULL_HANDLE;return;}
-    }else if(dev->ResetEvent(dev->handle,reset)!=VK_SUCCESS)return;
+        if(dev->CreateEvent(dev->handle,&info,nullptr,&reset)!=VK_SUCCESS){reset=VK_NULL_HANDLE;t.stageWindow.untimed();return;}
+    }else if(dev->ResetEvent(dev->handle,reset)!=VK_SUCCESS){t.stageWindow.untimed();return;}
     t.owner[t.slot]=cb;
+    t.tags[t.slot]=t.stageWindow.begin();
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
     dev->CmdSetEvent(cb,reset,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     t.used[t.slot]=0;t.overflow[t.slot]=false;t.open=true;
@@ -588,9 +611,14 @@ void hostBeginFrame(Device* dev,VkCommandBuffer cb){
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family family){
     auto& t=dev->host.timer;
-    if(!t.open||t.owner[t.slot]!=cb)return -1;
+    if(!t.open||t.owner[t.slot]!=cb){
+        if(t.pool)t.stageWindow.untimed();
+        return -1;
+    }
     if(t.used[t.slot]>=HostTimer::Stages){
         t.overflow[t.slot]=true;
+        static std::atomic<bool> logged{false};
+        if(!logged.exchange(true))logf("EFFECTS gpu timing is full at %u passes, GpuBudgetMs misses the rest from %s",HostTimer::Stages,name);
         return -1;
     }
     const unsigned i=t.used[t.slot]++;
@@ -1187,6 +1215,7 @@ void hostDeviceGone(Device* dev){
     const VkDevice device=dev->handle;
     for(unsigned slot=0;slot<HostTimer::Slots;++slot)hostHarvest(dev,slot);
     hostLogTiming(dev,"device destroyed");
+    if(host.timer.pool)for(const auto& line:host.timer.stageWindow.finish(presents.load()))logf("%s",line.c_str());
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
     for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
     for(auto& image:host.sunFar)hostFreeImage(dev,image);
@@ -1255,6 +1284,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->surfaceMaskVariants){
         dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
         if(entry.second.projected)dev->DestroyPipeline(device,entry.second.projected,nullptr);
+        if(entry.second.stock)dev->DestroyPipeline(device,entry.second.stock,nullptr);
     }
     for(const auto& entry:dev->nameMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
@@ -1262,6 +1292,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:host.multiPasses)if(entry.pass)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->actorMaskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:dev->stockLiquidPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->framebuffers)if(entry.second.marker)dev->DestroyFramebuffer(device,entry.second.marker,nullptr);
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);

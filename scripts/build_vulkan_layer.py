@@ -1161,11 +1161,6 @@ def compile_tideglass(tool, generated):
                 raise SystemExit('Tideglass: underwater surface height input changed')
             data = data.replace(native_level, 'float4 level = float4(cUnderwaterNativePlane.y, 1, 0, 0);')
         if name == 'underwater_ps.hlsl':
-            raw_depth = '    float raw = SampleRawDepth(sOpaqueDepth, pixel);'
-            if data.count(raw_depth) != 1:
-                raise SystemExit('Tideglass: underwater pixel input changed')
-            data = '[[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;\n' + data.replace(raw_depth,
-                '    if (any(tex2Dlod(standaloneEffectCoverage, float4((pixel + .5) * cTexelGrid.xy, 0, 0)) > 0)) discard;\n' + raw_depth)
             # The layer's own addition: D3D9 has no rain rings on the surface seen from below.
             slope = '-ShoreWaveSlope(hit.xy, hit.z, footprint) - wake.xy'
             if data.count(slope) != 1:
@@ -1262,9 +1257,11 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     const float2 typed = tex2Dlod(sDepth, float4(uv, 0, 0)).rg;
     const float depth = tex2Dlod(sOpaqueDepth, float4(uv, 0, 0)).r;
     if (typed.y != 0.0 || depth <= 0.0 || BeyondFarClip(depth) ||
-        tex2Dlod(standaloneWaterReceiver, float4(uv, 0, 0)).r < .5 ||
-        any(tex2Dlod(standaloneEffectCoverage, float4(uv, 0, 0)) > 0.0)) discard;
-    return tideglassMagmaGlow(raster.xy - 0.5);
+        tex2Dlod(standaloneWaterReceiver, float4(uv, 0, 0)).r < .5) discard;
+    const float4 effect = tex2Dlod(standaloneEffectCoverage, float4(uv, 0, 0));
+    const float uncovered = 1 - saturate(max(max(effect.r, effect.g), max(effect.b, effect.a)));
+    if (uncovered <= 0) discard;
+    return float4(lerp(tex2Dlod(sLavaScene, float4(uv, 0, 0)).rgb, tideglassMagmaGlow(raster.xy - 0.5).rgb, uncovered), 1);
 }
 ''', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, magma_glow, 'tideglass_magma_glow')
@@ -1409,8 +1406,9 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, actor_reflection, 'tideglass_actor_reflection')
 
 
-def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
-          opt_level='-O2', shared_obj_dir=None):
+def object_commands(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
+                    opt_level='-O2', shared_obj_dir=None):
+    """Prepare SPIR-V, then describe each compile, its object and whether it is needed."""
     include = headers(vulkan_headers)
     out.mkdir(parents=True, exist_ok=True)
     if generated_dir is not None:
@@ -1427,7 +1425,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
             signature.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
         (generated / 'pipeline_cache_signature.h').write_text(
             'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
-    dll = out / 'northlight.vulkan.dll'
     common_flags = [
         str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17',
         '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include),
@@ -1455,7 +1452,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp',
         northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c',
     ]
-    zig_env = northlight_paths.zig_env()
     tasks = [
         ([*common_flags, opt_level, *cxx_flags, '-c', str(SOURCE), '-o',
           str(obj_dir / 'vk_layer_northlight.o')], obj_dir / 'vk_layer_northlight.o', True),
@@ -1466,6 +1462,16 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         need_build = shared_obj_dir is None or not obj.is_file()
         tasks.append(([*common_flags, '-O2', '-c', *extra, str(src), '-o', str(obj)], obj, need_build))
 
+    return tasks
+
+
+def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generated_dir=None,
+          opt_level='-O2', shared_obj_dir=None):
+    tasks = object_commands(out, vulkan_headers=vulkan_headers, glslang_tool=glslang_tool,
+                            cxx_flags=cxx_flags, generated_dir=generated_dir, opt_level=opt_level,
+                            shared_obj_dir=shared_obj_dir)
+    zig_env = northlight_paths.zig_env()
+
     def compile_tu(cmd):
         result = subprocess.run(cmd, env=zig_env)
         if result.returncode:
@@ -1475,6 +1481,11 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
     with ThreadPoolExecutor(max_workers=min(len(to_compile), os.cpu_count() or 4)) as pool:
         for fut in [pool.submit(compile_tu, cmd) for cmd in to_compile]:
             fut.result()
+    link_layer(out, tasks, zig_env)
+
+
+def link_layer(out, tasks, zig_env):
+    dll = out / 'northlight.vulkan.dll'
     objects = [str(obj) for _, obj, _ in tasks]
     link_cmd = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-shared',
                 *objects, '-o', str(dll), '-luser32', '-luuid']
@@ -1493,7 +1504,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         },
     }
     (out / 'northlight.vulkan.manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    shutil.copyfile(SOURCE.parent / 'northlight-client-builds.json', out / 'northlight-client-builds.json')
     print(f'{dll}\n{out / "northlight.vulkan.manifest.json"}')
 
 

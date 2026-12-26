@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stock_renderer_frame_x64.h"
+#include "world_context_x64_image.h"
 #include "weather_x64.h"
 
 namespace NorthlightX64World {
@@ -8,26 +8,28 @@ namespace NorthlightX64World {
 struct StockPrecipitationSource {
     StockRendererFrame frame;
     uintptr_t mapLoaded = 0, worldFrame = 0, worldFrameType = 0, weatherSlot = 0, updateTick = 0;
+    uintptr_t intensityField = 0, emittersField = 0;
 };
 
-template<class Reader>
-StockPrecipitationSource verifyStockPrecipitation(Reader&& get, uintptr_t base, ImageRange text, ImageRange data,
-                                                 ImageRange readOnly, const Layout& world,
-                                                 const NorthlightClientBuilds::Build& build) {
-    const auto frame = verifyStockRendererFrame(get, base, text, data, build.frame);
-    const auto& stock = build.precipitation;
-    const uintptr_t quarter = stock.quarter, fourThirds = stock.fourThirds;
-    uint32_t first = 0, second = 0;
-    if (!frame.base || !stock.weatherSlot || !stock.updateTick || !quarter || !fourThirds ||
-        base > UINTPTR_MAX - stock.weatherSlot - sizeof(uint64_t) ||
-        !data.contains(stock.weatherSlot, sizeof(uint64_t)) || !data.contains(stock.updateTick, sizeof(uint32_t)) ||
-        !data.contains(world.mapLoaded, sizeof(uint32_t)) || !data.contains(world.worldFrame, sizeof(uint64_t)) ||
-        !readOnly.contains(world.worldFrameVtable, sizeof(uint64_t)) || world.worldFrameVtable > UINTPTR_MAX - base ||
-        !readOnly.contains(quarter, sizeof first) || !readOnly.contains(fourThirds, sizeof second) ||
-        !verifyStockCode(get, base, text, stock.proofs) ||
-        !get(base + quarter, &first, sizeof first) || !get(base + fourThirds, &second, sizeof second) ||
-        first != UINT32_C(0x3e800000) || second != UINT32_C(0x3faaaaab)) return {};
-    return {frame, base + world.mapLoaded, base + world.worldFrame, base + world.worldFrameVtable, stock.weatherSlot, stock.updateTick};
+// All RVAs come from the same inspected image. Never substitute assumed field
+// positions if the weather update and the type reader disagree.
+inline StockPrecipitationSource stockPrecipitationSource(const VerifiedImage& image) {
+    const auto base=image.world.base;
+    const auto& world=image.world.layout;
+    if(!base || !image.vulkanDeviceVtable || image.rendererFrame.base!=base ||
+       !image.data.fitsAt(base) || !image.readOnly.fitsAt(base) ||
+       !image.data.contains(image.rendererFrame.open,2) || !image.data.contains(image.rendererFrame.serial,8) ||
+       !image.rendererFrame.open || !image.rendererFrame.serial || !image.updateTick ||
+       !world.weather || !world.weatherIntensity || !world.weatherEmitters ||
+       !image.data.contains(world.weather,8) || !image.data.contains(image.updateTick,4) ||
+       !image.data.contains(world.mapLoaded,4) || !image.data.contains(world.worldFrame,8) ||
+       !image.readOnly.contains(world.worldFrameVtable,8))return {};
+    const ImageRange inputs[]={{image.rendererFrame.open,2},{image.rendererFrame.serial,8},{world.weather,8},
+                               {image.updateTick,4},{world.mapLoaded,4},{world.worldFrame,8}};
+    for(unsigned i=1;i<sizeof(inputs)/sizeof(*inputs);++i)
+        for(unsigned j=0;j<i;++j)if(inputs[i].overlaps(inputs[j]))return {};
+    return {image.rendererFrame,base+world.mapLoaded,base+world.worldFrame,base+world.worldFrameVtable,
+            world.weather,image.updateTick,world.weatherIntensity,world.weatherEmitters};
 }
 
 struct StockPrecipitationSample {
@@ -55,7 +57,8 @@ StockPrecipitationStatus probeStockPrecipitation(Reader&& get, const StockPrecip
     if (!read(source.mapLoaded, mapLoaded) || mapLoaded != 1 ||
         !read(source.worldFrame, sample.worldFrame) || !plausibleStockWeatherPointer(sample.worldFrame) ||
         !read(sample.worldFrame, worldType) || worldType != source.worldFrameType) return Status::World;
-    const auto weather = readWeatherObject(get, base + source.weatherSlot, sample.weather);
+    const auto weather = readWeatherObject(get, base + source.weatherSlot, sample.weather,
+                                           source.intensityField, source.emittersField);
     if (!weather.valid) return Status::Weather;
     if (!read(source.worldFrame, afterWorld) || afterWorld != sample.worldFrame ||
         !read(source.mapLoaded, mapLoaded) || mapLoaded != 1) return Status::World;

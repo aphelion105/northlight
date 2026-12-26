@@ -5,7 +5,8 @@
 // `commands` is the whole journal, with every GPU-culled op replaced by its direct draws, which `direct` keeps.
 // Only draws with readable roots become casters. Takes objectLock.
 nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                                            std::vector<ActorCommand>& commands,std::vector<uint32_t>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems){
+                                            std::vector<ActorCommand>& commands,std::vector<uint32_t>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems,
+                                            nlvk::PacingSteps& steps){
     namespace A=nlvk::actor_selection;
     nlvk::lamp_actors::Casters out;
     float radius=0;
@@ -14,37 +15,7 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         A::Config config;config.radius=settings.shadow.actorRadius;config.cpuMs=settings.shadow.actorCpuMs;
         radius=float(actorSelections[dev].selector.radius(config));
     }
-    const auto add=[&](size_t command,uint32_t sub,const float* roots,const float* axes,uint32_t count){
-        const size_t first=out.roots.size();
-        for(uint32_t i=0;i<count;++i){
-            out.roots.push_back({roots[3*i],roots[3*i+1],roots[3*i+2]});
-            std::copy_n(axes+9*size_t(i),9,out.axes.emplace_back().begin());
-        }
-        out.draws.push_back({command,sub,first,count});
-    };
-    IndirectRead read;
-    std::vector<float> roots,axes;
     ActorFunnel unused;
-    const auto addDirect=[&](const ActorCommand& command){
-        const auto& op=*command.op;
-        const size_t index=commands.size();
-        commands.push_back(command);
-        subDraws.push_back(0);
-        roots.resize(3*size_t(op.instances));axes.resize(9*size_t(op.instances));
-        {
-            std::lock_guard<std::mutex> guard(objectLock);
-            const auto [records,rows]=actorRows(dev,op);
-            if(!records||!rows)return;
-            for(uint32_t i=0;i<op.instances;++i){
-                uint32_t bone=0;
-                if(const auto* bytes=actorBinding(dev,*records,(VkDeviceSize(op.actor.instance)+i)*160+148,4))std::memcpy(&bone,bytes,4);
-                const auto* palette=bone?actorBinding(dev,*rows,VkDeviceSize(bone)*16,48):nullptr;
-                if(!A::paletteRoot(palette,state.inverseView,&roots[3*size_t(i)]))return;
-                A::paletteAxes(palette,state.inverseView,&axes[9*size_t(i)]);
-            }
-        }
-        add(index,0,roots.data(),axes.data(),op.instances);
-    };
     struct Visited {ActorCommand command;bool rigid;};
     std::vector<Visited> visited;
     std::vector<CulledDraws> culled;
@@ -56,41 +27,89 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         if(actor&&!command.op->instances&&command.op->indirect.indexed&&command.op->indirect.count)
             culled.push_back({&command.op->indirect});
     },unused);
+    steps.next(nlvk::FramePacing::LampActorCulled);
     {
         std::lock_guard<std::mutex> guard(objectLock);
         culled.erase(std::remove_if(culled.begin(),culled.end(),[&](const CulledDraws& item){return !culledOnGpu(dev,*item.call);}),culled.end());
         for(size_t i=0;i<culled.size();++i)if(!culled[i].searched)culledItems+=readCulledDraws(dev,culled,i);
     }
-    size_t nextCulled=0;
-    for(const auto& [command,rigid]:visited){
-        if(!command.op||command.op->kind!=ReplayOp::Actor){commands.push_back(command);subDraws.push_back(0);continue;}
-        const auto& op=*command.op;
-        if(op.instances){
-            const uint64_t triangles=uint64_t(op.primitives)*op.instances;
-            if(triangles&&!NorthlightReplayShadowPolicy::small(true,uint32_t(std::min<uint64_t>(triangles,UINT32_MAX)),settings.shadow.minSkinnedTriangles,rigid))addDirect(command);
-            continue;
-        }
-        if(nextCulled<culled.size()&&culled[nextCulled].call==&op.indirect){
-            for(const auto& draw:culled[nextCulled++].draws){
-                if(draw.instances>64)continue;
-                auto& single=direct.emplace_back();
-                single.kind=ReplayOp::Actor;single.pipeline=op.pipeline;single.actor={op.actor.set,draw.firstInstance};
-                single.instances=draw.instances;single.primitives=draw.indices/3;
-                single.run=[draw](Device* d,VkCommandBuffer c){
-                    d->CmdDrawIndexed(c,draw.indices,draw.instances,draw.firstIndex,draw.vertexOffset,draw.firstInstance);
-                };
-                ActorCommand one=command;one.op=&single;
-                addDirect(one);
+    // Timed as a whole: a clock read per draw would add to what it measures.
+    steps.next(nlvk::FramePacing::LampActorRoots);
+    struct Wanted {size_t command;uint32_t sub,count;};
+    std::vector<Wanted> wanted;
+    // One entry per instance of `wanted`. They point into tracked objects, so objectLock is held until the last read.
+    std::vector<const unsigned char*> bones;
+    std::vector<const SetBinding*> palettes;
+    A::PaletteReads reads;
+    {
+        std::lock_guard<std::mutex> guard(objectLock);
+        const auto want=[&](size_t command,uint32_t sub,const ActorRows& set,uint32_t first,uint32_t count){
+            wanted.push_back({command,sub,count});
+            for(uint32_t i=0;i<count;++i){
+                bones.push_back(actorBinding(dev,*set.records,(VkDeviceSize(first)+i)*160+148,4));
+                palettes.push_back(set.rows);
             }
-            continue;
+        };
+        const auto addDirect=[&](const ActorCommand& command){
+            const auto& op=*command.op;
+            commands.push_back(command);
+            subDraws.push_back(0);
+            const auto set=actorRows(dev,op);
+            if(set.records&&set.rows)want(commands.size()-1,0,set,op.actor.instance,op.instances);
+        };
+        std::vector<A::IndirectCommand> indirect;
+        size_t nextCulled=0;
+        for(const auto& [command,rigid]:visited){
+            if(!command.op||command.op->kind!=ReplayOp::Actor){commands.push_back(command);subDraws.push_back(0);continue;}
+            const auto& op=*command.op;
+            if(op.instances){
+                const uint64_t triangles=uint64_t(op.primitives)*op.instances;
+                if(triangles&&!NorthlightReplayShadowPolicy::small(true,uint32_t(std::min<uint64_t>(triangles,UINT32_MAX)),settings.shadow.minSkinnedTriangles,rigid))addDirect(command);
+                continue;
+            }
+            if(nextCulled<culled.size()&&culled[nextCulled].call==&op.indirect){
+                for(const auto& draw:culled[nextCulled++].draws){
+                    if(draw.instances>64)continue;
+                    auto& single=direct.emplace_back();
+                    single.kind=ReplayOp::Actor;single.pipeline=op.pipeline;single.actor={op.actor.set,draw.firstInstance};
+                    single.instances=draw.instances;single.primitives=draw.indices/3;
+                    single.run=[draw](Device* d,VkCommandBuffer c){
+                        d->CmdDrawIndexed(c,draw.indices,draw.instances,draw.firstIndex,draw.vertexOffset,draw.firstInstance);
+                    };
+                    ActorCommand one=command;one.op=&single;
+                    addDirect(one);
+                }
+                continue;
+            }
+            const auto set=actorRows(dev,op);
+            if(!op.indirect.args||!set.records||!set.rows||!indirectCommands(dev,op.indirect,indirect))continue;
+            commands.push_back(command);
+            subDraws.push_back(uint32_t(indirect.size()));
+            for(uint32_t i=0;i<indirect.size();++i)
+                if(const auto& sub=indirect[i];sub.instances>=1&&sub.instances<=64)want(commands.size()-1,i,set,sub.firstInstance,sub.instances);
         }
-        if(!op.indirect.args||!readIndirect(dev,op,state,read,true))continue;
-        const size_t index=commands.size();
-        commands.push_back(command);
-        subDraws.push_back(uint32_t(read.subs.size()));
-        for(uint32_t i=0;i<read.subs.size();++i)
-            if(const auto& sub=read.subs[i];sub.instances)add(index,i,&read.roots[sub.first],&read.axes[3*sub.first],sub.instances);
+        reads=A::readPalettes(bones,state.inverseView,[&](size_t instance,uint32_t bone){
+            return actorBinding(dev,*palettes[instance],VkDeviceSize(bone)*16,48);
+        });
     }
+    size_t instance=0;
+    for(const auto& draw:wanted){
+        const size_t from=instance,first=out.roots.size();
+        instance+=draw.count;
+        bool readable=true;
+        for(size_t i=from;i<instance&&readable;++i)readable=reads.pose(i)!=nullptr;
+        if(!readable)continue;
+        for(size_t i=from;i<instance;++i){
+            const auto& pose=*reads.pose(i);
+            out.roots.push_back({pose.root[0],pose.root[1],pose.root[2]});
+            std::copy_n(pose.axes,9,out.axes.emplace_back().begin());
+        }
+        out.draws.push_back({draw.command,draw.sub,first,draw.count});
+    }
+    steps.next(nlvk::FramePacing::LampActorTests);
+    framePacing.count(nlvk::FramePacing::ActorDraws,unsigned(out.draws.size()));
+    framePacing.count(nlvk::FramePacing::ActorInstances,unsigned(out.roots.size()));
+    framePacing.count(nlvk::FramePacing::ActorCulledItems,culledItems);
     nlvk::lamp_actors::limitRadius(out,{state.position[0],state.position[1],state.position[2]},
                                    {state.inverseView[8],state.inverseView[9],state.inverseView[10]},radius);
     return out;
@@ -125,22 +144,36 @@ ActorSelection lampFaceSelection(const std::vector<ActorCommand>& commands,const
 unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes) try {
     using nlvk::PointShadowCubes;
+    const nlvk::PacingScope actorTime(framePacing,nlvk::FramePacing::LampActorsCpu);
+    nlvk::PacingSteps steps(framePacing,nlvk::FramePacing::LampActorVisit);
     auto& c=dev->pointCubes;
     if(!settings.actorShadows||!dev->actorSun.enabled||!dev->actorSun.pass||!frame.regs||!state.hazeInputs)return 0;
     std::vector<ActorCommand> commands;
     std::vector<uint32_t> subDraws;
     std::deque<ReplayOp> direct;
     uint32_t culledItems=0;
-    const auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems);
+    auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps);
+    nlvk::lamp_actors::dropUnreachable(casters,cubes);
+    size_t placementTests=0;
     std::vector<nlvk::lamp_actors::Lamp> lamps;
     if(!casters.draws.empty())for(const auto& cube:cubes){
         auto lamp=nlvk::lamp_actors::reach(cube.light,casters,cube.casters->placedModels,PointShadowCubes::Size);
-        lamp.slot=cube.slot;lamp.faces&=cube.faces;
+        lamp.slot=cube.slot;lamp.faces&=cube.faces;placementTests+=lamp.placementTests;
         if(lamp.faces)lamps.push_back(std::move(lamp));
     }
+    framePacing.count(nlvk::FramePacing::ActorPlacementTests,unsigned(placementTests));
+    const auto countFaces=[&]{
+        unsigned total=0;
+        if(NorthlightDiagnostics::enabled())for(const auto& lamp:lamps)total+=nlvk::lamp_actors::faceCount(lamp.faces);
+        return total;
+    };
+    const unsigned reached=countFaces();
     nlvk::lamp_actors::admit(lamps,c.actorsDrawn);
+    framePacing.count(nlvk::FramePacing::ActorFacesReached,reached);
+    framePacing.count(nlvk::FramePacing::ActorFacesOverLimit,reached-std::min(reached,countFaces()));
     nlvk::lamp_actors::forgetDrawn(c.actorsDrawn,c.slots,cubes);
     if(lamps.empty())return 0;
+    steps.next(nlvk::FramePacing::LampActorDraw);
 
     const HostTarget* depth=nullptr;
     VkFramebuffer framebuffer=VK_NULL_HANDLE;
@@ -193,6 +226,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
             }
             hostRecordDraw(dev,cb,frame,pass,prepared);
             c.actorsDrawn[lamp.slot]=true;
+            framePacing.count(nlvk::FramePacing::ActorFacesMerged);
             ++faces;
         }
     }

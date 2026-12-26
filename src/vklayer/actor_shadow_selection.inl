@@ -70,31 +70,39 @@ struct IndirectRead {
     size_t command=0;
     std::vector<IndirectSub> subs;
     std::vector<float> roots;
-    std::vector<float> axes; // nine per root, on request
 };
 
-// Reads the commands an indirect actor op will execute (count, args, records, rows are host-mapped). False when any
-// read fails: the op then replays whole, as before. Takes objectLock; the caller must not hold hostLock.
-bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,IndirectRead& out,bool axes=false){
-    namespace A=nlvk::actor_selection;
-    const auto& in=op.indirect;
-    std::lock_guard<std::mutex> guard(objectLock);
+// The draws an indirect actor op will execute. False when any of them cannot be read. Under objectLock.
+bool indirectCommands(Device* dev,const ReplayIndirect& in,std::vector<nlvk::actor_selection::IndirectCommand>& out){
     uint32_t n=in.max;
     if(in.count){
         const unsigned char* c=bufferBytes(dev,in.count,in.countOffset,4);
         if(!c)return false;
         uint32_t written;std::memcpy(&written,c,4);n=std::min(n,written);
     }
-    const auto [records,rows]=actorRows(dev,op);
-    if(!records||!rows)return false;
     const uint32_t size=in.indexed?20u:16u,stride=in.stride?in.stride:size;
-    out.subs.assign(n,{});
-    out.roots.clear();out.axes.clear();
-    out.roots.reserve(3*size_t(n));
+    out.clear();
     for(uint32_t i=0;i<n;++i){
         const unsigned char* cmd=bufferBytes(dev,in.args,in.argsOffset+VkDeviceSize(i)*stride,size);
         if(!cmd)return false;
-        const auto command=A::indirectCommand(cmd,in.indexed);
+        out.push_back(nlvk::actor_selection::indirectCommand(cmd,in.indexed));
+    }
+    return true;
+}
+
+// Reads the commands an indirect actor op will execute (count, args, records, rows are host-mapped). False when any
+// read fails: the op then replays whole, as before. Takes objectLock; the caller must not hold hostLock.
+bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,IndirectRead& out){
+    namespace A=nlvk::actor_selection;
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto [records,rows]=actorRows(dev,op);
+    std::vector<A::IndirectCommand> commands;
+    if(!records||!rows||!indirectCommands(dev,op.indirect,commands))return false;
+    out.subs.assign(commands.size(),{});
+    out.roots.clear();
+    out.roots.reserve(3*commands.size());
+    for(size_t i=0;i<commands.size();++i){
+        const auto& command=commands[i];
         if(command.instances<1||command.instances>64)continue;
         auto& sub=out.subs[i];sub.first=out.roots.size();
         for(uint32_t k=0;k<command.instances;++k){
@@ -103,10 +111,8 @@ bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,I
             const auto* palette=bone?actorBinding(dev,*rows,VkDeviceSize(bone)*16,48):nullptr;
             if(!A::paletteRoot(palette,state.inverseView,root)){
                 out.roots.resize(sub.first);
-                if(axes)out.axes.resize(3*sub.first);
                 break;
             }
-            if(axes){out.axes.resize(out.axes.size()+9);A::paletteAxes(palette,state.inverseView,out.axes.data()+out.axes.size()-9);}
             if(!k)sub.bone=bone;
             out.roots.insert(out.roots.end(),root,root+3);
         }

@@ -33,6 +33,9 @@ static void reaching(){
     // The lantern the lamp belongs to is a placed model; a player next to it is not.
     const auto mixed=reach(light,at({{0,0,1},{1,0,0}}),model({0,0,1}),256);
     assert(!mixed.masks[0]&&mixed.masks[1]);
+    // Counts the placed models looked at: none for a root out of reach, and none after a match.
+    auto pair=model({0,0,1});pair.push_back(model({40,0,0})[0]);
+    assert(mixed.placementTests==2&&reach(light,at({{0,0,1},{1,0,0},{60,0,0}}),pair,256).placementTests==3);
     Casters instanced;
     instanced.roots={{2,0,0},{0,0,1}};instanced.axes={Upright,Upright};instanced.draws={{0,0,0,2}};
     assert(reach(light,instanced,{},256).faces&&!reach(light,instanced,model({0,0,1}),256).faces);
@@ -81,6 +84,69 @@ static void radius(){
     limitRadius(instanced,eye,forward,12);
     assert(instanced.draws.size()==1);
 }
+struct Lit {NorthlightLocalLights::Light light;};
+static std::vector<size_t> inRange(Casters casters,const std::vector<Lit>& lamps){
+    dropUnreachable(casters,lamps);
+    std::vector<size_t> commands;
+    for(const auto& draw:casters.draws)commands.push_back(draw.command);
+    return commands;
+}
+// Every lamp must see the same faces, score and placed models with and without the draws that were dropped.
+static size_t sameReach(const Casters& all,const std::vector<Lit>& lamps,const Placements& models){
+    auto kept=all;
+    dropUnreachable(kept,lamps);
+    for(const auto& lit:lamps){
+        const auto want=reach(lit.light,all,models,256),got=reach(lit.light,kept,models,256);
+        assert(want.faces==got.faces&&want.score==got.score&&want.placementTests==got.placementTests);
+        size_t next=0;
+        for(size_t i=0;i<all.draws.size();++i){
+            const bool here=next<kept.draws.size()&&kept.draws[next].command==all.draws[i].command;
+            assert(here?want.masks[i]==got.masks[next]:!want.masks[i]);
+            next+=here;
+        }
+        assert(next==kept.draws.size());
+    }
+    return all.draws.size()-kept.draws.size();
+}
+static void unreachable(){
+    using Kept=std::vector<size_t>;
+    const std::vector<Lit> one={{lamp(0,0,0)}},two={{lamp(0,0,0)},{lamp(100,0,0)}};
+    // The body box starts 2.5 yards before the root and the range of 10 yards has a 1% margin: 12.6 in all.
+    assert((inRange(at({{12.59f,0,0},{12.61f,0,0},{-12.59f,0,0},{0,-12.61f,0}}),one)==Kept{0,2}));
+    assert((inRange(at({{0,0,11.59f},{0,0,11.61f},{0,0,-15.09f},{0,0,-15.11f}}),one)==Kept{0,2}));
+    assert((inRange(at({{100,5,0},{50,0,0},{0,5,0}}),two)==Kept{0,2}));
+    assert(inRange(at({{0,0,0}}),{}).empty());
+    // Draws that share a root share the answer.
+    assert((inRange(at({{50,0,0},{50,0,0},{1,0,0},{1,0,0},{50,0,0}}),one)==Kept{2,3}));
+    // An unknown position is not a reason to drop a draw.
+    const float unknown=std::numeric_limits<float>::quiet_NaN();
+    assert((inRange(at({{unknown,0,0}}),one)==Kept{0}));
+    // One instance in range keeps the whole draw, and a placed one in range still keeps the whole draw out.
+    Casters instanced;
+    instanced.roots={{60,0,0},{2,0,0},{70,0,0},{60,0,0}};instanced.axes={Upright,Upright,Upright,Upright};
+    instanced.draws={{0,0,0,2},{1,0,2,2}};
+    assert((inRange(instanced,one)==Kept{0}));
+    assert(sameReach(instanced,one,{})==1&&sameReach(instanced,one,model({2,0,0}))==1&&sameReach(instanced,one,model({60,0,0}))==1);
+    assert(!reach(one[0].light,instanced,model({2,0,0}),256).faces&&reach(one[0].light,instanced,model({60,0,0}),256).faces);
+    // Zoomed out, the watched player is kept by the radius limit and then by the lamp beside them.
+    auto watched=at({{14.25f,0,0},{14.25f,8,0},{3,6,0}});
+    limitRadius(watched,Vec3(0,0,6),Vec3(.95f,0,-.3122f),12);
+    assert(watched.draws.size()==3&&(inRange(watched,{{lamp(20,0,2,4)}})==Kept{0}));
+    // Overlapping lamps, bodies of several draws and placed models, on a grid that crosses every range.
+    Casters crowd;
+    Placements models;
+    for(int x=-9;x<=9;++x)for(int y=-9;y<=9;++y){
+        const Vec3 root(x*2.1f,y*2.1f,float((x+y)%5));
+        const uint32_t count=1+uint32_t(x+y+18)%3;
+        for(unsigned part=0;part<2;++part){
+            crowd.draws.push_back({crowd.draws.size(),0,crowd.roots.size(),count});
+            for(uint32_t k=0;k<count;++k){crowd.roots.push_back(Vec3(root.x+k*9.f,root.y,root.z));crowd.axes.push_back(Upright);}
+        }
+        if((x*y)%7==3)models.push_back(model(root)[0]);
+    }
+    const auto dropped=sameReach(crowd,{{lamp(-6,-4,2,5)},{lamp(-3,-4,1,7)},{lamp(8,9,3,4)}},models);
+    assert(dropped>100&&dropped<crowd.draws.size()-100);
+}
 static void budget(){
     const auto make=[](unsigned slot,unsigned faces,float score){Lamp l;l.slot=slot;l.faces=faces;l.score=score;return l;};
     std::vector<Lamp> lamps={make(0,63,1),make(1,3,10),make(2,7,1.1f)};
@@ -117,4 +183,4 @@ static void projection(){
         }
     }
 }
-int main(){reaching();radius();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, face budget, projection");}
+int main(){reaching();radius();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, lamp range, face budget, projection");}

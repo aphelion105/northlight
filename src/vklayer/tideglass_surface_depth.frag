@@ -11,7 +11,8 @@ void main() {
     float z = texelFetch(worldDepth, pixel, 0).r;
     float opaque = texelFetch(preWaterDepth, pixel, 0).r;
     bool water = texelFetch(visibleWater, pixel, 0).r < .5 && z < opaque;
-    bool protect = any(greaterThan(texelFetch(effectCoverage, pixel, 0), vec4(0)));
+    // A single texel stands for no mask: the effects are put back after the liquid is painted.
+    bool protect = textureSize(effectCoverage, 0).x > 1 && any(greaterThan(texelFetch(effectCoverage, pixel, 0), vec4(0)));
     receiver = water && !protect ? vec2(opaque, z) : vec2(z, 0.);
     surface = vec2(water ? z : 1., float(protect));
 }

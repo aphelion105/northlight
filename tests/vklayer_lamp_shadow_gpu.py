@@ -4,6 +4,8 @@ import re
 from shutil import copy2
 import struct
 
+from vklayer_fixture_files import stage_layer
+
 W, H = 320, 180
 FACES = [(0, 1, 2, 0), (0, 2, 3, 0)]
 CAST_SHADOW = 2
@@ -19,9 +21,7 @@ def write_lamps(cache, lamps):
 def private_layer(out, fixture_dir, name):
     """A copy of the fixture layer with its own world cache."""
     layer = out / name / 'northlight'
-    layer.mkdir(parents=True, exist_ok=True)
-    for item in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / item, layer / item)
+    stage_layer(fixture_dir, layer)
     return layer, layer.parent / 'world-cache'
 
 
@@ -134,6 +134,17 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
         jobs[('a3_cull', side, dynamic)] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-indexed',
                                                       env={'NORTHLIGHT_TEST_ACTOR_CULL': side, 'NORTHLIGHT_TEST_DYNAMIC_DEPTH': dynamic})
 
+    # One draw of several instances. In a batch instance 2 has no bones, so a draw that holds it has no position.
+    ranges = {'0,2': True, '1,2': False, '2,2': False}
+    range_poses = ('static-sun-actor-indirect-indexed', 'static-sun-actor-indirect-culled')
+    for span in ranges:
+        env = {'NORTHLIGHT_TEST_ACTOR_RANGE': span}
+        jobs[('a3_range_plain', span)] = actor_call(a3, 0, (-8.7, 3, 24), range_poses[0], env=env)
+        for pose in range_poses:
+            jobs[('a3_range', span, pose)] = actor_call(a3, 1, (-8.7, 3, 24), pose, env=env)
+    jobs['a1_range_plain'] = actor_call(a1, 0, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_RANGE': '1,2'})
+    jobs['a1_range'] = actor_call(a1, 1, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_RANGE': '1,2'})
+
     keys = list(jobs)
     results = dict(zip(keys, run_parallel([jobs[k] for k in keys])))
 
@@ -196,6 +207,19 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
     batched = {}
     for pose in ('indexed', 'nonindexed', 'culled'):
         batched[pose] = verify_shaded(results[('a3_plain', pose)][0], *results[('a3_cast', pose)], f'static-sun-actor-indirect-{pose}')
+        # Of the batch's four draws, only the one without bones is left out.
+        assert re.search(r'POINTSHADOW actors active .* draws=3 ', results[('a3_cast', pose)][1]), (pose, re.findall('POINTSHADOW actors.*', results[('a3_cast', pose)][1]))
+    verify_shaded(results['a1_range_plain'][0], *results['a1_range'], 'a direct draw of two instances')
+    assert re.search(r'POINTSHADOW actors active .* draws=1 ', results['a1_range'][1])
+    for span, readable in ranges.items():
+        range_plain, _ = results[('a3_range_plain', span)]
+        for pose in range_poses:
+            image, log = results[('a3_range', span, pose)]
+            if readable:
+                verify_shaded(range_plain, image, log, f'{pose} instances {span}')
+                assert re.search(r'POINTSHADOW actors active .* draws=1 ', log), (pose, re.findall('POINTSHADOW actors.*', log))
+            else:
+                assert image == range_plain and 'POINTSHADOW actors active' not in log, f'{pose} drew instances {span} without a position'
     batched_plain, _ = results[('a3_plain', 'indexed')]
     for side, dynamic in cull_combos:
         culled = verify_shaded(batched_plain, *results[('a3_cull', side, dynamic)], f'static-sun-actor-indirect-indexed {side}/{dynamic}')

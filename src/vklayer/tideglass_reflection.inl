@@ -15,10 +15,12 @@ int tideglassReflectionView(const Config& config){
 }
 
 unsigned tideglassReflectionPercent(const Config& config){
+    unsigned level=gpuBudgetLevel.load(std::memory_order_relaxed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* value=getenv("NORTHLIGHT_TEST_REFLECTION_RESOLUTION"))return unsigned(std::atoi(value));
+    if(const char* value=getenv("NORTHLIGHT_TEST_GPU_BUDGET_LEVEL"))level=unsigned(std::atoi(value));
 #endif
-    return config.reflectionResolution;
+    return NorthlightGpuBudget::reflectionPercent(config.reflectionResolution,level);
 }
 
 // Geometry for an owned reflection, held by the frame until its recording retires. Empty when there is none to show.
@@ -108,7 +110,7 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
             // Replay with the captured liquid viewport origin, at the size of the rays, and use the actor pass's own D32 depth range.
             const VkViewport viewport{rows[0][0]*width/w,rows[0][1]*height/h,float(width),float(height),0,1};
             const auto snapshot=drawTideglassActorMirror(dev,cb,frame,world,state,ownership->plane.height,width,height,&viewport);
-            if(snapshot.draws){
+            if(snapshot.draws||snapshot.indirect){
                 const auto& p=state.projection;
                 const float a=p.farZ/(p.farZ-p.nearZ);
                 rows[49][0]=snapshot.height;rows[49][1]=a;rows[49][2]=-p.nearZ*a;rows[49][3]=96.f;
@@ -122,8 +124,8 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                 actorDraw=hostDraw(dev,cb,frame,actors,nlvk::Family::Tideglass);
                 if(actorDraw){
                     static std::atomic<bool> actorLogged{false};
-                    if(!actorLogged.exchange(true))logf("TIDEGLASS actor reflection submitted flat-plane static-cache direct=%u height=%.3f faces=%u",
-                                                        snapshot.draws,snapshot.height,scene->faceCount);
+                    if(!actorLogged.exchange(true))logf("TIDEGLASS actor reflection submitted flat-plane static-cache direct=%u indirect=%u height=%.3f faces=%u",
+                                                        snapshot.draws,snapshot.indirect,snapshot.height,scene->faceCount);
                 }
             }
         }

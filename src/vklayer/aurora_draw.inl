@@ -482,7 +482,9 @@ void auroraIndirectCount(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,
         original(dev,cb);
         replayDraw(cb,cls,original,1,false);
     }
-    if(args.max)replayActorDraw(cb,0,0,0,ReplayIndirect{args.args,args.count,args.argsOffset,args.countOffset,args.max,args.stride,true},original);
+    const ReplayIndirect call{args.args,args.count,args.argsOffset,args.countOffset,args.max,args.stride,true};
+    if(args.max)replayActorDraw(cb,0,0,0,call,original);
+    if(args.max)replayReceiverDraw(cb,cls,0,0,call,original);
 }
 
 void auroraReplay(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPass resume){
@@ -490,11 +492,12 @@ void auroraReplay(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPa
     for(const auto secondary:pass.secondaries){
         ReplayList* list=nullptr;
         {
-            std::lock_guard<std::mutex> guard(replayLock);
+            std::scoped_lock guard(replayLock,objectLock);
             const auto found=dev->replayLists.find(secondary);
             if(found!=dev->replayLists.end())list=found->second.get();
+            if(!list||!compatibleScenePassLocked(dev,pass.rp,list->inheritedPass))continue;
         }
-        if(!list||!list->active||list->broken||!list->aurora.late.styled||list->inheritedPass!=pass.rp||
+        if(!list->active||list->broken||!list->aurora.late.styled||
            (list->inheritedFramebuffer&&list->inheritedFramebuffer!=pass.fb))continue;
         auto& current=list->aurora;
         const auto& call=current.lateCall;

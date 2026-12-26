@@ -2,7 +2,6 @@
 #include "native_shadow_control.h"
 #include "frame_requirements.h"
 #include "snapshot_store.h"
-#include "client_builds.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -15,35 +14,6 @@
 using namespace NorthlightNativeShadowControl;
 
 int main(int argc,char** argv){
-    {
-        using namespace NorthlightClientBuilds;
-        const std::string sha(64,'a');
-        const std::string proof="[{\"rva\":\"0x40\",\"size\":72,\"hash\":\"0xc825e9c2d21ed331\"}]";
-        const std::string shadow="\"note\":\"x\",\"quality\":\"0x10\",\"dirty\":\"0x20\",\"cvar\":\"0x30\",\"proofs\":"+proof;
-        const std::string frame=",\"frame\":{\"open\":\"0x50\",\"serial\":\"0x58\",\"proofs\":"+proof+"}";
-        const std::string precipitation=",\"precipitation\":{\"weatherSlot\":\"0x60\",\"updateTick\":\"0x68\",\"quarter\":\"0x70\",\"fourThirds\":\"0x78\",\"proofs\":"+proof+"}";
-        const std::string sky=",\"sky\":{\"info\":\"0x80\",\"proofs\":"+proof+"}";
-        const auto document=[&](const std::string& entry){return "{\"builds\":{\""+sha+"\":{"+entry+"}}}";};
-        const auto json=document(shadow);
-        Build b;assert(findBuild(json,sha,b)&&b.shadow.quality==0x10&&b.shadow.dirty==0x20&&b.shadow.cvar==0x30&&b.shadow.proofs.size()==1);
-        assert(b.shadow.proofs[0].rva==0x40&&b.shadow.proofs[0].size==72&&b.shadow.proofs[0].hash==UINT64_C(0xc825e9c2d21ed331));
-        assert(!b.frame.open&&b.frame.proofs.empty()&&!b.precipitation.weatherSlot&&b.precipitation.proofs.empty()&&!b.sky.info&&b.sky.proofs.empty()); // sections are optional
-        Build none;assert(!findBuild(json,std::string(64,'b'),none)&&!none.shadow.quality);
-        for(const char* bad:{"","{","{\"builds\":{}}","[]","{\"builds\":{\""})assert(!findBuild(bad,sha,none));
-        auto broken=json;broken.replace(broken.find("72"),2,"81");assert(!findBuild(broken,sha,none)); // proof larger than the verifier's buffer
-        broken=json;broken.replace(broken.find("0x30"),4,"0x0");assert(!findBuild(broken,sha,none)); // zero address
-        broken=json+" x";assert(!findBuild(broken,sha,none));
-        Build full;assert(findBuild(document(shadow+frame+precipitation+sky),sha,full));
-        assert(full.frame.open==0x50&&full.frame.serial==0x58&&full.frame.proofs.size()==1&&full.frame.proofs[0].size==72);
-        assert(full.precipitation.weatherSlot==0x60&&full.precipitation.updateTick==0x68&&full.precipitation.quarter==0x70&&full.precipitation.fourThirds==0x78&&full.precipitation.proofs.size()==1);
-        assert(full.sky.info==0x80&&full.sky.proofs.size()==1);
-        // A broken section empties only itself.
-        auto bad=frame;bad.replace(bad.find("0x58"),4,"0x0");
-        Build partial;assert(findBuild(document(shadow+bad+precipitation+sky),sha,partial));
-        assert(!partial.frame.open&&partial.frame.proofs.empty()&&partial.precipitation.weatherSlot==0x60&&partial.sky.info==0x80&&partial.shadow.quality==0x10);
-        bad=precipitation;bad.replace(bad.find("\"proofs\""),8,"\"proofx\"");
-        assert(findBuild(document(shadow+frame+bad+sky),sha,partial)&&partial.precipitation.proofs.empty()&&partial.frame.open==0x50);
-    }
     std::map<std::uintptr_t,unsigned> memory{{CVar,0xe00000},{0xe00030,5},{Quality,5},{Dirty,0}};
     auto read=[&](std::uintptr_t address,void* value,std::size_t size){auto p=memory.find(address);if(size!=4||p==memory.end())return false;std::memcpy(value,&p->second,4);return true;};
     unsigned writes=0,fail=0;

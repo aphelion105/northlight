@@ -15,13 +15,16 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     wmo = original.replace(b'name Diffuse_T1:0', b'name MapObjFixture:0')
     assert wmo != original, 'the model vertex record changed'
     wmo_shaders = manifest_shaders('receiver-wmo', wmo)
+    water_shaders = manifest_shaders('receiver-water', original.replace(b'name Diffuse_T1:0', b'name vsLiquidFixture:0'))
 
-    def kwargs_for(bank, fixture=None, as_wmo=True, keep_marks=None, stencil_out=None, **extra):
+    def kwargs_for(bank, fixture=None, as_wmo=True, as_water=False, keep_marks=None, stencil_out=None, **extra):
         extras = dict(receiver_fixture=fixture) if fixture else {}
         if keep_marks:
             extras['receiver_keep_marks'] = 1
         if as_wmo:
             extras['shaders_dir'] = wmo_shaders
+        elif as_water:
+            extras['shaders_dir'] = water_shaders
         if stencil_out is not None:
             extras['stencil_out'] = stencil_out
         return dict(catalogue_lamps=1, receiver_marks=bank, **extras, **dict(options, **extra))
@@ -33,20 +36,27 @@ def check_receiver_marks(run, manifest, original, options, W, H):
         return [(x, y) for y, (ra, rb) in enumerate(zip(a, b)) for x, (pa, pb) in enumerate(zip(ra, rb)) if pa != pb]
 
     s_ov_keep, s_ord_keep, s_ov_reset = {}, {}, {}
-    refused_specs = (('store-dont-care', 'stencil-store-op-not-store'),
-                     ('load-dont-care', 'stencil-load-op-dont-care'),
-                     ('writer', 'client-pipeline-writes-0x70'))
+    refused_specs = (('writer', 'client-pipeline-writes-0x70'),)
+    # The game keeps no stencil after its world pass, and it draws most walls from batches that the GPU fills.
+    same_specs = ('store-dont-care', 'load-dont-care', 'batch', 'batch-culled')
+    s_model, s_front, s_above, s_below, s_same = {}, {}, {}, {}, [{} for _ in same_specs]
     results = run_parallel([
         (3, kwargs_for(ORDINARY)),
         (3, kwargs_for(OVERRIDE, stencil_out=s_ov_reset)),
         (3, kwargs_for(OVERRIDE, keep_marks=True, stencil_out=s_ov_keep)),
         (3, kwargs_for(ORDINARY, keep_marks=True, stencil_out=s_ord_keep)),
-        (3, kwargs_for(OVERRIDE, as_wmo=False)),
+        (3, kwargs_for(OVERRIDE, as_wmo=False, keep_marks=True, stencil_out=s_model)),
+        (3, kwargs_for(ORDINARY, 'front')),
+        (3, kwargs_for(OVERRIDE, 'front', keep_marks=True, stencil_out=s_front)),
+        (3, kwargs_for(ORDINARY, as_wmo=False, as_water=True, keep_marks=True, stencil_out=s_above)),
+        (3, kwargs_for(ORDINARY, as_wmo=False, as_water=True, keep_marks=True, stencil_out=s_below, underwater_medium='water')),
+        *((3, kwargs_for(OVERRIDE, fixture, keep_marks=True, stencil_out=stencil)) for fixture, stencil in zip(same_specs, s_same)),
         *((3, kwargs_for(OVERRIDE, fixture)) for fixture, _ in refused_specs),
     ])
-    (ordinary, ordinary_log), (marked, marked_log), _, _, (model, model_log), *refused_results = results
+    (ordinary, ordinary_log), (marked, marked_log), _, _, (model, model_log), (front_ordinary, _), (front, front_log), _, _, *others = results
+    same_results, refused_results = others[:len(same_specs)], others[len(same_specs):]
 
-    assert any('twins active' in m for m in marks(ordinary_log)), marks(ordinary_log)
+    assert any('room marks available' in m for m in marks(ordinary_log)), marks(ordinary_log)
     assert not any('composite' in m or 'fallback' in m for m in marks(ordinary_log)), 'an ordinary WMO was marked'
     assert any(ROOM_COMPOSITE in m for m in marks(marked_log)), marks(marked_log)
     assert not any('fallback' in m for m in marks(marked_log)), marks(marked_log)
@@ -67,8 +77,23 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     outside = [(x, y) for x, y in changed if not (142 <= x <= 178 and 106 <= y <= 164)]
     assert not outside, outside[:8]
     print(f'receiver marks: override WMO frame differs from the ordinary one in {len(changed)} pixels (all inside its quad)')
-    # Rigid M2 marking stays inactive: the same override bank on a model-class draw is an ordinary receiver.
-    assert model == ordinary and not any('composite' in m for m in marks(model_log)), 'a model-class draw was marked'
+    # A character or prop with a room's light keeps it as well, at the level D3D9 gives posed models.
+    assert any('RECEIVERMARK composite rooms=1 unlit=0 ok=1' in m for m in marks(model_log)), marks(model_log)
+    assert [i for i, s in enumerate(s_model['data']) if s & 0x70 == 0x10] == marked_texels
+    # The room light must not darken a water surface seen from below. Seen from above, water takes the ordinary light.
+    assert not any(s & 0x70 for s in s_above['data']), 'water seen from above was marked'
+    assert [i for i, s in enumerate(s_below['data']) if s & 0x70 == 0x60] == marked_texels, 'water seen from below was not marked'
+    for fixture, stencil, (image, log) in zip(same_specs, s_same, same_results):
+        assert any(ROOM_COMPOSITE in m for m in marks(log)), (fixture, marks(log))
+        assert not differing(image, marked), (fixture, len(differing(image, marked)))
+        if fixture != 'store-dont-care':   # its readback comes after a pass that keeps no stencil
+            assert [s & 0x70 for s in stencil['data']] == [s & 0x70 for s in kept], fixture
+    # Something else in front of the room wall keeps the ordinary lighting, and the wall beside it stays a room.
+    assert any(ROOM_COMPOSITE in m for m in marks(front_log)), marks(front_log)
+    covered = [(x, y) for y in range(130, 160) for x in range(163, 174)]
+    assert not any(s_front['data'][y * W + x] & 0x70 for x, y in covered), 'the draw in front of a room wall was marked'
+    assert all(front[y][x] == front_ordinary[y][x] for x, y in covered)
+    assert all(s_front['data'][y * W + x] & 0x70 == 0x60 for y in range(130, 160) for x in range(146, 157))
     # Pipelines the marks cannot rely on: logged once, every receiver ordinary, the frame equals the ordinary one.
     for (fixture, reason), (refused, log) in zip(refused_specs, refused_results):
         refused_marks = marks(log)

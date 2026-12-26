@@ -1,6 +1,7 @@
 #include "world_context.h"
 #include "tideglass_x64_image.h"
 #include "weather_x64.h"
+#include "mapped_x64_client.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
@@ -43,6 +44,15 @@ struct Fixture {
 };
 
 static void testBounds(){
+    const ImageRange range{0x1000,0x20};
+    assert(range.overlaps({0xfff,2})&&!range.overlaps({0xfff,1})&&!range.overlaps({0x1010,0}));
+    assert(!range.fitsAt(UINTPTR_MAX-0x1010));
+    unsigned reads=0;
+    const auto reject=[&](uintptr_t,void*,size_t){++reads;return false;};
+    uint64_t serial=0;
+    assert(!readStockRendererFrame(reject,{UINTPTR_MAX-64,128,16},serial)&&!reads);
+    assert(!readStockRendererFrame(reject,{UINTPTR_MAX-64,16,63},serial)&&!reads);
+    assert(!inspectImage(UINTPTR_MAX-1,reject).world.base&&!reads);
     Fixture c;
     c.function(0x2000,0x40);c.function(0x2040,0x30,0x7010);c.function(0x2070,0x20);
     c.put(0x7010,"\x21\x00\x01\x00"); // one unwind code, padded before the chain
@@ -53,13 +63,24 @@ static void testBounds(){
     assert(f.body(0x2000).size==0x40);
     c.word(0xb000+12+8,0x8000); // writable section, not unwind info
     assert(f.body(0x2000).size==0x40);
+    // Two encodings of the same unscaled index. A doubled stride must fail.
+    c.put(0x1900,"\x0f\x10\x84\x01\x10\x00\x00\x00\x0f\x10\x84\x08\x20\x00\x00\x00"
+                 "\x0f\x10\x84\x41\x30\x00\x00\x00");
+    CodeCursor indexed{c.view(c.text).bytes,0x900};
+    ClientOperand row{};
+    int index=0;
+    assert(indexed.op(0x0f10,false,row,0,&index)&&index==0&&row.base==1);
+    assert(indexed.op(0x0f10,false,row,0,&index)&&index==1&&row.base==0);
+    assert(!indexed.op(0x0f10,false,row,0,&index)&&indexed.at==0x910);
     const auto code=c.view(c.text);
-    assert(code.slice({0x5fff,2}).bytes.empty()&&!code.matches(0x5fff,"\xcc\xcc"));
+    assert(code.slice({0x5fff,2}).bytes.empty());
     assert(!code.rip(0x5ffc,1,5)&&!code.rip(0xfff,1,5)&&!code.target(0,UINT_MAX,5));
-    c.put(0x5ffd,"\x40\x53\x55");
-    assert(code.unique("\x40?\x55")==0x5ffd);
-    c.put(0x1000,"\x40\x54\x55");
-    assert(!code.unique("\x40?\x55"));
+    c.put(0x5ffd,"\x48\x8b\x05");
+    CodeCursor tail{code.bytes,0x4ffd};
+    assert(!tail.op(0x8b,true,row)&&tail.at==0x4ffd);
+    c.put(0x5ff9,"\x4a\x8d\x34\x6d\x00\x00\x00");
+    tail.at=0x4ff9;
+    assert(!tail.op(0x8d,true,row,0,&index,1)&&tail.at==0x4ff9);
 }
 
 static void testSkySelection(){
@@ -101,6 +122,7 @@ static void testSkySelection(){
                 c.put(part+48,"\x33\xc0\x0f\xb6\xdb\x39\x05????\x0f\x44\xd8");
                 c.rel(part+53,2,6,flags+i*4);
             }else{
+                for(auto branch:{11,20,34,47})c.bytes[part+branch]-=5;
                 c.put(part+48,"\x83\x3d????\x00\x74\x4c");c.rel(part+48,2,7,flags+8);
             }
         }
@@ -113,6 +135,11 @@ static void testSkySelection(){
                       show+181,show+191,show+227,show+238,0x6800u}){
             c.bytes[loc]^=1;assert(!find().valid());c.bytes[loc]^=1;
         }
+        // Reorder the initialized pointers and move the earlier weight store.
+        store(first+1,layer+16);store(first+36,p);
+        const auto prior=first-(reg==0x35?36:35);
+        c.bytes[prior]=0;store(prior-17,weight);
+        assert(find().valid());
         c.bytes.replace(0x3600,245,c.bytes,show,245);
         assert(!find().valid());
         unsigned char bytes[SkySize]{};
@@ -140,10 +167,90 @@ static void testSkySelection(){
     }
 }
 
+static void testRuntimeState(){
+    Fixture c;
+    const auto code=c.view(c.text);
+    const auto frame=[&](){return resolveRendererFrame(code,c.data,0x140000000);};
+    c.put(0x1100,"\x80\x3d????\x00\x74\x0c\x48\x3b\x0d????\x75\x03\xb0\x01\xc3\x32\xc0\xc3");
+    c.put(0x1200,"\x48\xff\x05????");
+    c.put(0x1300,"\xff\x57\x28\x85\xc0\x0f\x85????");
+    c.put(0x1320,"\xff\x57\x28\x85\xc0\x0f\x85????");
+    c.rel(0x1305,2,6,0x1500);c.rel(0x1325,2,6,0x1500);
+    c.put(0x1400,"\x66\xc7\x05????\x01\x00");
+    for(unsigned serial:{0x8080u,0xa0e0u}){
+        const auto open=serial-44;
+        c.rel(0x1100,2,7,open);c.rel(0x1109,3,7,serial);
+        c.rel(0x1200,3,7,serial);c.rel(0x1400,3,9,open);
+        c.put(0x1050,"\x80\x3d????\x00\x48\x8b\x05????\x75\x03\x48\xff\xc0\xc3");
+        c.rel(0x1050,2,7,open);c.rel(0x1057,3,7,serial);
+        assert(frame().open==open&&frame().serial==serial);
+        c.put(0x1050,"\x48\x8b\x05????\x80\x3d????\x00\x48\x8d\x48\x01\x48\x0f\x44\xc1\xc3");
+        c.rel(0x1050,3,7,serial);c.rel(0x1057,2,7,open);
+        assert(frame().open==open&&frame().serial==serial);
+        for(unsigned corrupt:{0x1053u,0x1059u,0x1102u,0x110cu,0x1203u,0x1327u,0x1403u}){
+            c.bytes[corrupt]^=1;assert(!frame().base);c.bytes[corrupt]^=1;
+        }
+    }
+    // Different temporary, branch widths, method table register and displacement.
+    c.put(0x105e,"\x4c\x8d\x58\x01\x49\x0f\x44\xc3\xc3");
+    c.put(0x1107,"\x0f\x84????\x48\x39\x0d????\x0f\x85????\xb0\x01\xc3\x30\xc0\xc3");
+    c.rel(0x1107,2,6,0x111d);c.rel(0x110d,3,7,0xa0e0);c.rel(0x1114,2,6,0x111d);
+    for(auto at:{0x1300u,0x1320u}){
+        c.put(at,"\xff\x96\x08\x01\x00\x00\x85\xc0\x0f\x85????");
+        c.rel(at+8,2,6,0x1500);
+    }
+    assert(frame().serial==0xa0e0);
+    for(auto at:{0x1065u,0x110fu,0x1116u,0x1321u,0x1323u,0x1407u}){
+        c.bytes[at]^=1;assert(!frame().base);c.bytes[at]^=1;
+    }
+    c.put(0x1800,"\xf3\x0f\x10\x15????\x0f\x28\xc8\xf3\x0f\x59\x0d????\xf3\x0f\x58\xd0"
+                 "\x89\x15????\xf3\x0f\x11\x05????\xf3\x0f\x2c\xc1\xf3\x0f\x11\x15????");
+    c.word(0x6000,0x447a0000);
+    c.rel(0x1800,4,8,0x8200);c.rel(0x180b,4,8,0x6000);c.rel(0x1817,2,6,0x8420);
+    c.rel(0x181d,4,8,0x8600);c.rel(0x1829,4,8,0x8200);
+    const auto tick=[&](){return resolveUpdateTick(code,c.view(c.ro),c.data);};
+    assert(tick()==0x8420);
+    c.rel(0x1829,4,8,0x8204);assert(!tick());
+    c.rel(0x1829,4,8,0x8200);c.word(0x6000,0);assert(!tick());
+    c.word(0x6000,0x447a0000);
+    c.put(0x1900,"\xf3\x0f\x10\x2d????\x0f\x28\xd8\xf3\x0f\x58\xe8\xf3\x0f\x59\x1d????"
+                 "\xf3\x0f\x11\x05????\x89\x15????\xf3\x0f\x2c\xc3\x0f\x57\xdb\xf3\x0f\x11\x2d????");
+    c.rel(0x1900,4,8,0x8900);c.rel(0x190f,4,8,0x6000);c.rel(0x1917,4,8,0x8920);
+    c.rel(0x191f,2,6,0x8940);c.rel(0x192c,4,8,0x8900);
+    assert(!tick()); // two complete routines, neither wins
+    c.bytes[0x1800]=0;
+    assert(tick()==0x8940);
+    c.rel(0x191f,2,6,0x8920);assert(!tick()); // aliased tick/delta
+    c.rel(0x191f,2,6,0x8940);c.bytes[0x1928]^=1;assert(!tick());
+
+    constexpr uintptr_t sky=0x9000;
+    c.function(0x2000,0x100);
+    c.put(0x2050,"\xf3\x0f\x10\x0d????\xf3\x0f\x10\x15????\xf3\x0f\x10\x1d????"
+                 "\x0f\x28\xc2\xf3\x0f\x5c\xc1\xf3\x0f\x59\xc3\xf3\x0f\x2c\xc0");
+    c.put(0x2090,"\xf3\x0f\x10\x15????");
+    c.word(0x6004,0x3f800000);c.word(0x6008,0x437f0000);
+    c.rel(0x2058,4,8,0x6004);c.rel(0x2060,4,8,0x6008);c.rel(0x2090,4,8,sky+SkyWeatherIntensity);
+    const auto bands=[&](){return resolveCloudBands(code,c.view(c.ro),c.data,sky,c.functions());};
+    for(auto sun:{0xd0u,0x130u}){
+        for(unsigned i=0;i<9;++i){
+            c.put(0x2000+8*i,"\x0f\xb6\x05????");c.rel(0x2000+8*i,3,7,sky+sun+4*(i/3)+i%3);
+        }
+        c.rel(0x2050,4,8,sky+sun+0x40);
+        const auto fields=bands();
+        assert(fields.valid()&&fields.sun==sun&&fields.density==sun+0x40);
+        for(auto changed:{0x2013u,0x2054u,0x206eu,0x2094u,0x6008u}){
+            c.bytes[changed]^=1;assert(!bands().valid());c.bytes[changed]^=1;
+        }
+    }
+}
+
 static void testWeather(){
     Fixture c;
     c.put(0x1100,"\x48\x8b\x05????\x48\x8b\x5c\x24\x60\x0f\x28\x74\x24\x40\x0f\x28\x7c\x24\x30"
                  "\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14\xf3\x0f\x11\x47\x4c");
+    c.put(0x1180,"\x48\x8b\x0d????\xe8????");
+    c.rel(0x1187,1,5,0x1200);
+    c.function(0x1200,0x60);
     c.put(0x1200,"\x48\x8b\x05????\xf3\x0f\x10\x80\x9c\x01\x00\x00\xf3\x0f\x10\x90\xa0\x01\x00\x00\xf3\x0f\x10\x88\xa4\x01\x00\x00");
     c.put(0x1300,"\x48\x83\xb9\x40\x01\x00\x00\x00\x48\x89\x68\x08\x48\x89\x70\x10\xbe\x01\x00\x00\x00"
                  "\x4c\x89\x60\x18\x4c\x89\x68\xe0\x44\x0f\xb6\xac\x24\xa0\x00\x00\x00\x4c\x89\x70\xd8"
@@ -154,20 +261,32 @@ static void testWeather(){
     c.put(0x1400,"\xf3\x0f\x11\x43\x08\xf3\x0f\x5c\x05????\xf3\x0f\x59\x05????\xf3\x0f\x5f\xf8"
                  "\x48\x85\xc9\x74\x10\x0f\x28\xcf\xe8????\x66\x0f\x6f\x25????\x48\x8b\x83\x48\x01\x00\x00\x48\x85\xc0");
     c.put(0x1450,"\xf3\x0f\x11\x73\x08\xf3\x0f\x11\x4b\x2c\xf3\x0f\x11\x4b\x28\xc6\x43\x24\x01");
+    c.rel(0x1421,1,5,0x1700);
     c.rel(0x1405,4,8,0x6000);c.rel(0x140d,4,8,0x6004);
     c.word(0x6000,0x3e800000);c.word(0x6004,0x3faaaaab);
     const auto resolve=[&](){
         Layout layout{};
-        resolveWeather(c.view(c.text),c.view(c.ro),c.data,layout);
+        resolveWeather(c.view(c.text),c.view(c.ro),c.data,layout,c.functions());
         return layout;
     };
     const auto slot=[&](){return resolve().weather;};
     for(unsigned address:{0x8008u,0xaef0u}){
-        c.rel(0x1100,3,7,address);c.rel(0x1200,3,7,address);
+        c.rel(0x1100,3,7,address);c.rel(0x1180,3,7,address);c.rel(0x1200,3,7,address);
+        assert(WeatherProof::skyInput(c.view(c.text),c.data).slot==address);
+        assert(WeatherProof::emitterTypes(c.view(c.text),0x140));
+        c.bytes[0x133a]=0x21;assert(!WeatherProof::emitterTypes(c.view(c.text),0x140));c.bytes[0x133a]=0x20;
         assert(slot()==address);
         c.rel(0x1200,3,7,address+8);assert(!slot());
     }
     c.rel(0x1200,3,7,0xaef0);
+    // No saved registers, different pointer and scalar registers, then
+    // an unrelated vector reader outside the verified update function.
+    c.put(0x1100,"\x48\x8b\x15????\xf3\x0f\x10\x5a\x28\xf3\x0f\x59\x5a\x14\xf3\x0f\x11\x5f\x4c");
+    c.rel(0x1100,3,7,0xaef0);
+    std::memcpy(c.bytes.data()+0x1600,c.bytes.data()+0x1200,31);
+    c.rel(0x1600,3,7,0xaef0);
+    assert(slot()==0xaef0);
+    c.rel(0x1187,1,5,0x1600);assert(!slot());c.rel(0x1187,1,5,0x1200);
     c.bytes[0x1404]=12;assert(!slot()); // the reset still writes +8
     c.bytes[0x1454]=12;
     c.word(0x1303,0x180);c.word(0x133e,0x188);c.word(0x134f,0x190);
@@ -186,6 +305,14 @@ static void testWeather(){
     };
     const auto sample=readWorldWeather(readShifted,shifted);
     assert(sample.valid&&sample.kind==NorthlightWeather::Kind::Snow&&std::abs(sample.intensity-.8f)<.001f);
+    {auto x=c; // Move the weather object from rbx to rsi and swap the reset stores.
+     for(auto pos:{0x13efu,0x1403u,0x1430u,0x1453u,0x1458u,0x145du,0x1460u})x.bytes[pos]+=3;
+     std::swap(x.bytes[0x1459],x.bytes[0x145e]);
+     Layout l{};
+     resolveWeather(x.view(x.text),x.view(x.ro),x.data,l,x.functions());
+     assert(l.weather==0xaef0&&l.weatherIntensity==12&&l.weatherEmitters==0x180);
+     x.bytes[0x1458]-=3;resolveWeather(x.view(x.text),x.view(x.ro),x.data,l,x.functions());
+     assert(!l.weather&&!l.weatherIntensity&&!l.weatherEmitters);}
     c.bytes[0x1303]=0x48;assert(!slot()); // rain pointer changed
     c.word(0x1303,0x180);c.word(0x6004,0x3f800000);assert(!slot());
     c.word(0x6004,0x3faaaaab);c.bytes[0x1418]='\xe0';assert(!slot());
@@ -218,7 +345,7 @@ static void testShadow(){
         c.rel(0x2407+13*i,2,6,0x2490);
     }
     c.put(0x2434,"\x48\x89\xbc\x24\xa0\x0c\x00\x00\x85\xc0\x0f\x85????\x8b\x3d????\x83\xff\x01\x0f\x8c????");
-    c.rel(0x2444,2,6,0x8200);
+    c.rel(0x243e,2,6,0x2490);c.rel(0x2444,2,6,0x8200);c.rel(0x244d,2,6,0x2490);
     c.function(0x2000,65);c.function(0x2100,0x5e);c.function(0x2300,0x100);c.function(0x2400,0x100,0x7010);
     c.put(0x7010,"\x21\x00\x00\x00");c.word(0x7014,0x2300);c.word(0x7018,0x2400);c.word(0x701c,0x7000);
     auto result=c.shadow();
@@ -226,6 +353,28 @@ static void testShadow(){
     {auto x=c;x.bytes[0x110d]=0x64;x.bytes[0x1117]=0x60;assert(x.shadow().integerField==0x64);
      x.parsers(0x1200);assert(!x.shadow().quality);} // conflicting cache stores
     {auto x=c;x.bytes[0x110d]='\x84';x.bytes[0x1117]='\x80';assert(!x.shadow().quality);} // negative disp8
+    {auto x=c; // Different cache base, callback register, save order and level register.
+     x.bytes[0x110c]=x.bytes[0x1116]='\x47';
+     x.bytes[0x180d]='\x15';x.bytes[0x1822]='\x54';
+     x.put(0x200e,"\x8b\xd8\x8b\xc8");
+     x.bytes[0x2445]='\x35';x.bytes[0x244b]='\xfe';
+     assert(x.shadow().quality==0x8200);}
+    {auto x=c; // Reorder setup and widen the positive CVar member displacements.
+     x.put(0x1100,"\x48\x89\xf1\xe8????\x89\x87\x84\x00\x00\x00\x48\x89\xf1\xe8????\xf3\x0f\x11\x87\x80\x00\x00\x00");
+     x.rel(0x1103,1,5,0x1300);x.rel(0x1111,1,5,0x1350);
+     assert(x.shadow().integerField==0x84);
+     x.bytes[0x1110]='\xf9';assert(!x.shadow().quality);}
+    {auto x=c; // Shared out-of-line validator and reordered stores.
+     x.put(0x2100,"\x40\x56\x48\x83\xec\x20\x8b\xf1\xe8????\x85\xc0\x75\x06\x48\x83\xc4\x20\x5e\xc3"
+                  "\x89\x35????\xb8\x01\x00\x00\x00\xc7\x05????\x01\x00\x00\x00\x48\x83\xc4\x20\x5e\xc3");
+     x.rel(0x2108,1,5,0x1580);x.rel(0x2117,2,6,0x8200);x.rel(0x2122,2,10,0x8250);
+     x.word(0xb010,0x2132);assert(x.shadow().quality==0x8200);
+     x.rel(0x2108,1,5,0x1581);assert(!x.shadow().quality);}
+    {auto x=c;x.word(0xb010,0x2190);assert(x.shadow().quality);} // trailing switch table
+    {auto x=c;x.rel(0x240d,3,7,0x8400);assert(!x.shadow().quality);} // duplicate map
+    {auto x=c;x.rel(0x244d,2,6,0x2500);assert(!x.shadow().quality);} // branch outside function
+    {auto x=c;x.bytes[0x1816]=2;assert(!x.shadow().quality);}
+    {auto x=c;x.bytes[0x1811]^=1;assert(!x.shadow().quality);}
     {auto x=c;x.rel(0x2145,2,6,0x8204);assert(!x.shadow().quality);}
     {auto x=c;x.rel(0x23f9,3,7,0x8254);assert(!x.shadow().quality);}
     {auto x=c;x.rel(0x2310,2,6,0x2401);assert(!x.shadow().quality);}
@@ -263,6 +412,10 @@ static void testFarClip(){
     assert(result.setter==0x2100&&result.current==0x8200&&result.cvar==0x8100&&result.floatField==0x50);
     {auto x=c;x.bytes[0x110d]=0x64;x.bytes[0x1117]=0x60;assert(!x.farClip().setter);
      x.bytes[0x2513]=0x60;assert(x.farClip().floatField==0x60);}
+    {auto x=c; // Same initializer with the CVar in a different register.
+     x.bytes[0x2502]='\x15';x.bytes[0x2512]='\x42';assert(x.farClip().setter==0x2100);
+     x.bytes[0x2512]='\x40';assert(!x.farClip().setter);}
+    {auto x=c;x.bytes[0x212a]^=1;assert(!x.farClip().setter);} // jump into epilogue
     {auto x=c;x.rel(0x200c,1,5,0x2101);assert(!x.farClip().setter);}
     {auto x=c;x.rel(0x213b,1,5,0x8000);assert(!x.farClip().setter);}
     {auto x=c;x.rel(0x213b,1,5,0x2100);assert(!x.farClip().setter);}
@@ -273,6 +426,55 @@ static void testFarClip(){
     {auto x=c;x.bytes[0x2513]=0x54;assert(!x.farClip().setter);}
     {auto x=c;x.bytes[0x1117]=0x58;assert(!x.farClip().setter);}
     {auto x=c;x.word(0xb010,0x2162);assert(!x.farClip().setter);}
+}
+
+static void testTranslatedView(){
+    // The returned coordinates can be evaluated in any order. Keep the
+    // register holding each partial sum distinct from the coordinate index.
+    for(unsigned first=0;first<3;++first){
+        Fixture f;
+        unsigned p=0x1900;
+        const auto matrix=[&](unsigned opcode,unsigned reg,uintptr_t row){
+            f.bytes[p]=char(0x0f);f.bytes[p+1]=char(opcode);f.bytes[p+2]=char(5+8*reg);
+            f.rel(p,3,7,row);p+=7;
+        };
+        const auto scalar=[&](unsigned reg,unsigned axis){
+            f.put(p,"\xf3\x0f\x10??");f.bytes[p+3]=char(0x40+8*reg);
+            f.bytes[p+4]=char(axis*4);p+=5;
+            f.put(p,"\x0f\xc6?\0");f.bytes[p+2]=char(0xc0+9*reg);p+=4;
+        };
+        const auto valid=[&](unsigned end){
+            const auto code=f.view({0x1900,end-0x1900});
+            return MatrixProof::vectorTranslation({code.bytes,0},code.rva,0x8500);
+        };
+        const auto second=(first+1)%3,third=(first+2)%3;
+        scalar(4,first);
+        const auto product=p;
+        matrix(0x59,4,0x8500+16*first);
+        scalar(0,second);matrix(0x59,0,0x8500+16*second);
+        f.put(p,"\x0f\x58\xe0");p+=3; // addps xmm4,xmm0
+        matrix(0x28,0,0x6300); // independent constant and stack store
+        f.put(p,"\x0f\x11\x44\x24\x40");p+=5;
+        scalar(3,third);matrix(0x59,3,0x8500+16*third);
+        const auto add=p;
+        matrix(0x58,3,0x8530);
+        f.put(p,"\x0f\x58\xdc");p+=3;
+        matrix(0x11,3,0x8530);
+        assert(valid(p)&&!valid(p-1));
+        f.rel(product,3,7,0x8500+16*second);assert(!valid(p)); // wrong row for the axis
+        f.rel(product,3,7,0x8500+16*first);
+        f.rel(add,3,7,0x8630);assert(!valid(p)); // different matrix
+        f.rel(add,3,7,0x8530);
+        f.bytes[p-8]=char(0xdb);assert(!valid(p)); // a term used twice
+        f.bytes[p-8]=char(0xdc);
+        f.rel(p-7,3,7,0x8520);assert(!valid(p)); // store to the wrong row
+        p=0x1900;
+        for(unsigned i=0;i<4;++i)matrix(0x10,i,0x8500+i*16);
+        scalar(4,first);scalar(5,second);scalar(6,third);
+        f.put(p,"\xe8????");f.rel(p,1,5,0x3100);p+=5;
+        assert(valid(p));
+        f.rel(0x1900,3,7,0x8530);assert(!valid(p)); // missing first row
+    }
 }
 
 static void testMatrices(){
@@ -301,14 +503,70 @@ static void testMatrices(){
     };
     const auto l=resolve();
     assert(l.renderOrigin==0x8300&&l.renderView==0x8500&&l.renderProjection==0x8600);
+    // Change the position registers, copy scratch register and projection field.
+    c.bytes[0x1803]='\x16';c.bytes[0x1807]='\x15';c.bytes[0x180d]='\x56';c.bytes[0x1810]='\x15';
+    c.bytes[0x2001]='\x1a';c.bytes[0x2003]='\x19';c.word(0x1888,0x1580);
+    assert(resolve().renderProjection==0x8600);
+    c.bytes[0x2003]='\x01';assert(!resolve().renderView);c.bytes[0x2003]='\x19';
     c.rel(0x187e,3,7,0x8530);assert(!resolve().renderView); // overlapping matrices
     c.rel(0x187e,3,7,0x8600);c.rel(0x18a0,3,7,0x8308);assert(!resolve().renderView);
     c.rel(0x18a0,3,7,0x8300);c.bytes[0x205d]=0;assert(!resolve().renderView);
 }
 
+static void testWaterDatabase(){
+    namespace T=NorthlightTideglassX64;
+    Fixture c;
+    const auto code=c.view(c.text);
+    c.put(0x1100,"\x8b\x41\xe8\x2b\x41\xec\x2b\x51\xec\x3b\xd0\x76\x03\x33\xc0\xc3\x48\x8b\x41\x10\x48\x8b\x04\xd0\xc3");
+    c.put(0x1200,"\x8b\x41\xdc\x3b\xd0\x7c\x13\x3b\x51\xd8\x7f\x0e\x2b\xd0\x48\x8b\x41\x18\x48\x63\xd2"
+                 "\x48\x8b\x04\xd0\xc3\x33\xc0\xc3");
+    auto fields=T::LiquidProof::recordReader(code,0x1100);
+    assert(fields.maximum==-24&&fields.minimum==-20&&fields.rows==16);
+    c.bytes[0x1108]=char(0xe8);assert(!T::LiquidProof::recordReader(code,0x1100).rows);
+    fields=T::LiquidProof::recordReader(code,0x1200);
+    assert(fields.maximum==-40&&fields.minimum==-36&&fields.rows==24);
+    c.bytes[0x1206]=18;assert(!T::LiquidProof::recordReader(code,0x1200).rows);
+    c.put(0x1300,"\x48\x8d\x05????\x48\x89\x05????\x48\x8d\x15????\x48\x89\x15????");
+    c.rel(0x1300,3,7,0x6550);c.rel(0x1307,3,7,0x8800);
+    c.rel(0x130e,3,7,0x6770);c.rel(0x1315,3,7,0x8850);
+    assert(T::LiquidProof::objectFor(code,c.data,0x6550,0x6770,0x50)==0x8800);
+    assert(!T::LiquidProof::objectFor(code,c.data,0x6550,0x6770,0x48));
+
+    c.put(0x1600,"\x3b\x35????\x73\x16\x48\x8b\x05????\x8b\xd6\x48\x8b\x04\xd0\x48\x85\xc0\x0f\x85????"
+                 "\x41\xb9\xfe\xff\xff\xff\x4c\x8d\x05????\x33\xd2\x48\x8d\x0d????");
+    c.rel(0x1600,2,6,0x8404);c.rel(0x1608,3,7,0x8408);
+    c.rel(0x1618,2,6,0x1680);c.rel(0x1624,3,7,0x6400);
+    c.put(0x1700,"\x48\x81\xc1\x10\x04\x00\x00\x4c\x8d\x0d????\xba\x18\x00\x00\x00\x41\xb8\x06\x00\x00\x00\xe8????"
+                 "\x48\x8d\x8e\x80\x03\x00\x00\x4c\x8d\x0d????\x41\xb8\x06\x00\x00\x00\xba\x18\x00\x00\x00\xe8????");
+    c.rel(0x1707,3,7,0x2000);c.rel(0x1719,1,5,0x2100);
+    c.rel(0x1725,3,7,0x2000);c.rel(0x1737,1,5,0x2100);
+    c.put(0x1800,"\xf6\x41\x48\x04\x74\x17\x48\x8b\x81\xa0\x00\x00\x00\x48\x85\xc0\x74\x13\xf6\x40\x02\x01"
+                 "\x75\x0d\x48\x8b\x40\x18\xc3\x48\x8b\x81\x80\x00\x00\x00\xc3\x33\xc0\xc3");
+    c.put(0x1900,"\x8b\xd5\x4c\x8b\x47\x40\x48\x8b\x01\xff\x90\x08\x02\x00\x00\x8b\x47\x2c");
+    const auto resolve=[&]{
+        T::WaterLayout w;
+        T::liquidMaterials(code,c.data,[](uintptr_t at,const char* name){
+            return at==0x6400&&!std::strcmp(name,".?AVCMaterialSettings@Liquid@@");
+        },w);
+        return w.liquidSettings;
+    };
+    assert(resolve()==0x8400);
+    c.rel(0x1600,2,6,0x8414);assert(!resolve());c.rel(0x1600,2,6,0x8404);
+    c.rel(0x1624,3,7,0x6500);assert(!resolve());c.rel(0x1624,3,7,0x6400);
+    c.rel(0x1725,3,7,0x2200);assert(!resolve());c.rel(0x1725,3,7,0x2000);
+    c.bytes[0x181b]=0;assert(!resolve());c.bytes[0x181b]=0x18;
+    c.bytes[0x1910]=0x46;assert(!resolve());
+}
+
 static void testInlineTransports(){
     namespace T=NorthlightTideglassX64;
     Fixture c;
+    c.put(0x1100,"\xf2\x0f\x10\x49\x38\x8b\x59\x40\x89\x5a\x08\xf2\x0f\x11\x0a\x48\x8b\xc2\xc3");
+    c.put(0x1140,"\xf3\x0f\x10\x41\x44\xc3");
+    assert(T::positionAccessors(c.view(c.text),0x1100,0x1140));
+    c.bytes[0x1107]=0x44;assert(!T::positionAccessors(c.view(c.text),0x1100,0x1140));
+    assert(T::scaleAccessor("\x48\x8b\x51\x10\xf3\x0f\x10\x42\x10\xc3"));
+    assert(!T::scaleAccessor("\x48\x8b\x51\x10\xf3\x0f\x10\x40\x10\xc3"));
     c.put(0x1450,"\x48\x8b\x1d????\xf6\xc3\x01\x75\x3c\x48\x85\xdb\x74\x37\x0f\x1f\x40\x00\x0f\x1f\x84\x00\x00\x00\x00\x00"
                  "\x48\x8b\x8b\xe0\x02\x00\x00\x44\x8b\xc5\x8b\xd7\x48\x8b\x01\xff\x90\x18\x01\x00\x00"
                  "\x48\x8b\x05????\x48\x8b\x5c\x18\x08\xf6\xc3\x01\x75\x05\x48\x85\xdb\x75\xd5");
@@ -316,15 +574,21 @@ static void testInlineTransports(){
     c.put(0x1500,"\x0f\x29\xb4\x24\xa0\x00\x00\x00\x89\x77\x48\xff\x90\x48\x01\x00\x00");
     c.put(0x15a0,"\x48\x8b\x4f\x08\x8b\x45\xff\xf2\x0f\x10\x45\xf7\xf2\x0f\x11\x47\x38\x89\x47\x40"
                  "\x48\x8d\xb1\xf0\x02\x00\x00\xf3\x0f\x11\x77\x44");
+    c.put(0x15d0,"\xc7\x46\x3c\x00\x00\x80\x3f\xc7\x46\x28\x00\x00\x80\x3f\xc7\x46\x14\x00\x00\x80\x3f");
     c.put(0x15fa,"\xc7\x06\x00\x00\x80\x3f");
-    c.put(0x1600,T::Signature::translation);
+    c.put(0x1600,"\x8b\x47\x38\x89\x81\x20\x03\x00\x00\x8b\x47\x3c\x89\x81\x24\x03\x00\x00\x8b\x47\x40\x89\x81\x28\x03\x00\x00");
     const auto code=c.view(c.text);
     assert(T::inlineTransports(code,c.data)==0x8200);
     auto move=code.slice({0x1500,0x120});
-    assert(T::inlineShipPose(move));
-    c.bytes[0x15ff]=0;assert(!T::inlineShipPose(move));c.bytes[0x15ff]=0x3f;
-    c.bytes[0x1509]=0x5f;assert(T::inlineShipPose(move));
-    c.bytes[0x15a3]=0x10;assert(!T::inlineShipPose(move));
+    assert(T::PoseProof::pose(move,true));
+    c.bytes[0x15ff]=0;assert(!T::PoseProof::pose(move,true));c.bytes[0x15ff]=0x3f;
+    c.bytes[0x1509]=0x5f;assert(T::PoseProof::pose(move,true));
+    c.bytes[0x15a3]=0x10;assert(!T::PoseProof::pose(move,true));
+    // Alignment and argument scheduling may change without changing the loop.
+    c.put(0x1461,"\x90\x90\x90\x90");
+    c.put(0x1474,"\x8b\xd7\x44\x8b\xc5");
+    assert(T::inlineTransports(code,c.data)==0x8200);
+    c.bytes[0x1497]=char(0xd4);assert(!T::inlineTransports(code,c.data));c.bytes[0x1497]=char(0xd5);
     c.rel(0x1450,3,7,0x8218);assert(!T::inlineTransports(code,c.data));
     c.put(0x1800,"\x8b\x0d????\x33\xff\x65\x48\x8b\x04\x25\x58\x00\x00\x00\x33\xf6\xba????\x33\xdb\x48\x8b\x04\xc8\x48\x8b\x14\x02"
                  "\x48\x8b\x8a\x48\x01\x00\x00\xf6\xc1\x01\x75\x1d\x48\x85\xc9\x74\x18\x48\x8b\x82\x38\x01\x00\x00");
@@ -336,6 +600,15 @@ static void testInlineTransports(){
     assert(objects().objects&&objects().tlsIndex==0x8ac0&&objects().managerSlot==0x1250);
     c.word(0x1911,0x1258);assert(!objects().objects);
     c.word(0x1911,0x1250);c.rel(0x1800,2,6,0x8ac4);assert(!objects().objects);
+    // The bucket index can also be formed from a widened GUID before loading the rows.
+    c.rel(0x1800,2,6,0x8ac0);
+    c.put(0x1900,"\x8b\x0d????\x65\x48\x8b\x04\x25\x58\x00\x00\x00\xba????\x48\x8b\x04\xc8\x48\x8b\x14\x02"
+                 "\x8b\x42\x40\x83\xf8\xff\x74\x4f\x8b\xcb\x48\x23\xc8\x48\x8d\x0c\x49\x48\x8b\x42\x30"
+                 "\x48\x8b\x74\xc8\x10\x40\xf6\xc6\x01\x75\x37\x48\x8b\x14\xc8");
+    c.rel(0x1900,2,6,0x8ac0);c.word(0x1910,0x1250);
+    assert(objects().objects&&objects().managerSlot==0x1250);
+    c.bytes[0x192c]=char(0x09);assert(!objects().objects);c.bytes[0x192c]=char(0x49);
+    c.bytes[0x191e]=char(0x48);assert(!objects().objects);
 }
 
 // Corrupt individual reads of the mapped fixture, leaving the image and the
@@ -346,12 +619,17 @@ static bool checkIsolation(const VerifiedImage& found,const NorthlightTideglassX
     std::string text(found.text.size,'\0'),ro(found.readOnly.size,'\0');
     if(!get(base+found.text.rva,text.data(),text.size())||!get(base+found.readOnly.rva,ro.data(),ro.size()))return false;
     const CodeView code{text,found.text.rva};
-    const auto wind=code.unique("\x48\x8b\x05????\xf3\x0f\x10\x80\x9c\x01\x00\x00\xf3\x0f\x10\x90\xa0\x01\x00\x00\xf3\x0f\x10\x88\xa4\x01\x00\x00");
+    const ImageFunctions<Reader> functions{base,found.text,found.readOnly,found.exceptions,get};
+    const auto wind=WeatherProof::windReader(code,found.world.layout.weather,functions);
     const auto name=ro.find(std::string_view{"extShadowQuality\0",17});
-    const auto origin=code.unique("\xf2\x0f\x10\x03\xf2\x0f\x11\x05????\x8b\x43\x08\x89\x05????"
-                                  "\xf3\x0f\x10\x07\xf3\x0f\x11\x05????");
-    const auto status=code.unique(NorthlightTideglassX64::Signature::status);
-    const auto primary=code.unique("\x48\x8b\x0d????\xb3\x01\xf3\x0f\x10\x35????\x48\x85\xc9\x74\x2a\x48\x8b\x49\x30");
+    uintptr_t origin=0;
+    forOpcode(code,"\xf2",[&](uintptr_t at){
+        if(MatrixProof::originAt({code.bytes,at-code.rva},code.rva,found.data)==found.world.layout.renderOrigin)origin=at;
+    });
+    const auto status=NorthlightTideglassX64::LiquidProof::cameraStatus(code,found.data).function;
+    SkyProof::Visibility visibility{};
+    size_t length=0;
+    const auto primary=SkyProof::visibilityReader(code,visibility,length);
     if(!wind||name==ro.npos||!status||!origin||!primary)return false;
     uintptr_t corrupt=0;
     const auto changed=[&](uintptr_t address,void* out,size_t count){
@@ -385,26 +663,31 @@ static bool checkIsolation(const VerifiedImage& found,const NorthlightTideglassX
     return unverified.materials&&!unverified.ships&&!unverified.poses&&!unverified.objects&&!unverified.transports;
 }
 
-// Map as a resource, never resolve the client's imports or run its entry point.
-// Absolute pointers in an unrelocated image still refer to the preferred base.
 static bool inspectClient(const wchar_t* path){
-    const auto module=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_AS_IMAGE_RESOURCE|LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE);
-    if(!module){
-        std::printf("Cannot map %ls (%lu)\n",path,GetLastError());
-        return false;
+    const MappedX64Client client(path);
+    const auto base=client.base;
+    if(!base){std::printf("Cannot map %ls\n",path);return false;}
+    const auto& dos=client.dos;
+    const auto& nt=client.nt;
+    const auto get=[&](uintptr_t address,void* out,size_t n){return client.readBytes(address,out,n);};
+    // Corrupt section metadata only in the reader's copy. In particular,
+    // a duplicate section must never shadow the original trusted range.
+    const auto headers=base+dos.e_lfanew+sizeof nt;
+    for(unsigned change=0;change<3;++change){
+        const auto altered=[&](uintptr_t address,void* out,size_t count){
+            if(!get(address,out,count))return false;
+            if(address>=headers&&count==sizeof(IMAGE_SECTION_HEADER)){
+                auto& s=*static_cast<IMAGE_SECTION_HEADER*>(out);
+                if(change==0&&!std::memcmp(s.Name,".text\0\0",8))s.Characteristics|=IMAGE_SCN_MEM_WRITE;
+                if(change==1&&!std::memcmp(s.Name,".data\0\0",8))s.VirtualAddress=nt.OptionalHeader.SizeOfHeaders;
+                if(change==2&&address==headers+(nt.FileHeader.NumberOfSections-1)*count){
+                    std::memcpy(s.Name,".data\0\0",8);s.Characteristics=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE;
+                }
+            }
+            return true;
+        };
+        if(inspectImage(base,altered).world.base)return false;
     }
-    const auto mapped=reinterpret_cast<uintptr_t>(module)&~uintptr_t(3);
-    IMAGE_DOS_HEADER dos{};
-    IMAGE_NT_HEADERS64 nt{};
-    if(!read(mapped,dos)||dos.e_lfanew<0||dos.e_lfanew>0x1000||!read(mapped+dos.e_lfanew,nt)){
-        FreeLibrary(module);
-        return false;
-    }
-    const uintptr_t base=nt.OptionalHeader.ImageBase;
-    const ImageRange image{base,nt.OptionalHeader.SizeOfImage};
-    const auto get=[&](uintptr_t address,void* out,size_t n){
-        return image.contains(address,n)&&read(mapped+(address-base),out,n);
-    };
     const auto found=inspectImage(base,get);
     const auto& l=found.world.layout;
     const auto water=NorthlightTideglassX64::inspectWaterLayout(found,get);
@@ -422,7 +705,6 @@ static bool inspectClient(const wchar_t* path){
         water.liquid&&water.liquidRows&&water.materials&&water.ships&&water.poses&&water.transports&&water.objects&&water.zone&&water.subzone;
     const bool isolated=complete&&checkIsolation(found,water,get);
     if(!isolated)std::printf("%ls: %s\n",path,complete?"Corrupt input did not fail in isolation":"Incomplete D3D9 layout");
-    FreeLibrary(module);
     return isolated;
 }
 
@@ -468,10 +750,13 @@ int wmain(int argc,wchar_t** argv){
     testMapPublication();
     testBounds();
     testSkySelection();
+    testRuntimeState();
     testWeather();
     testShadow();
     testFarClip();
+    testTranslatedView();
     testMatrices();
+    testWaterDatabase();
     testInlineTransports();
     bool ok=true;
     for(int i=1;i<argc;++i)if(!inspectClient(argv[i]))ok=false;

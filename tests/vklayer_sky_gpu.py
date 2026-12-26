@@ -1,7 +1,8 @@
 """Offscreen Vulkan GPU checks for the Sky, haze, celestial and colour parity slice."""
 from concurrent.futures import ThreadPoolExecutor
-from shutil import copy2
 import struct
+
+from vklayer_fixture_files import stage_layer
 
 
 def _write_forever_atmosphere(path, sun_rgb, ambient_rgb=(0.25, 0.35, 0.70), sky_rgb=None):
@@ -23,9 +24,7 @@ def _fnv1a64(data):
 
 def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     sky_layer = out / 'sky-parity' / 'northlight'
-    sky_layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, sky_layer / name)
+    stage_layer(fixture_dir, sky_layer)
     sky_root = sky_layer.parent
     profiles_ini = sky_root / 'celestial-profiles.ini'
     forever_bin = sky_root / 'forever-atmosphere.bin'
@@ -287,6 +286,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     emission_bin.unlink(missing_ok=True)
     flash_base_opts = dict(directory=sky_layer, haze_scene='lunar-clear', ao_strength=0, haze=0, worldfog=0,
                            celestialeffects=0, catalogue_lamps=1, equipment_lights=1, extra_frames=2,
+                           test_env={'NORTHLIGHT_TEST_FOG_END': '5000'},   # the flash lights nothing behind full fog
                            quality={'LocalLights': 1, 'EquipmentLights': 1, 'SkyClouds': 0, 'HorizonHaze': 0, 'NightBrightness': 0})
     ((flash_missing_px, flash_missing_log), (flash_on_px, flash_on_log)) = run_batch([
         dict(sky_band='dome,flash', **flash_base_opts),

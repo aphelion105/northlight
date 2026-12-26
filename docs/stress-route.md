@@ -975,9 +975,7 @@ python scripts/benchmark_gameplay.py --case x86-native --scene stress-route --de
 
 Use `x86-native-hdr` to add HDR10 output over system D3D9 without DXVK. The same route also
 accepts the `x86-dxvk` and `x64-dxvk` proxy cases with their matching backend DLLs.
-For both x64 proxy cases, include `northlight-client-builds.json` in the runtime folder
-when the client needs a build entry for directional shadow control. The runner
-copies the supplied catalog beside the proxy and records its SHA-256.
+Both x64 proxy cases resolve directional shadow controls from the client image at startup.
 The route requires enabled effects. The inactive desktop keeps the test
 window off the user's screen. The staged
 Quality profile enables scene lighting, shadows, fog, material detail, weather

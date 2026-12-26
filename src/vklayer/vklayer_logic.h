@@ -29,6 +29,26 @@ inline LiquidSurface stockLiquidSurface(uint64_t vertex,uint64_t fragment){
     if(vertex==UINT64_C(0x5bb2e262dd748726)&&fragment==UINT64_C(0x484a65c5de9728c7))return LiquidSurface::Magma;
     return LiquidSurface::Unknown;
 }
+// All aliases of a shared module must identify the same liquid and stage.
+inline LiquidSurface liquidModule(const std::string& stage,const std::vector<std::string>& names){
+    if(names.empty()||(stage!="vertex"&&stage!="pixel"))return LiquidSurface::Unknown;
+    const bool vertex=stage=="vertex";
+    auto result=LiquidSurface::Unknown;
+    for(const auto& name:names){
+        const auto role=name.substr(0,name.find_first_of(":@"));
+        LiquidSurface kind;
+        if(role==(vertex?"vsLiquidWater":"psLiquidWater")||role==(vertex?"vsLiquidWaterNoSpec":"psLiquidWaterNoSpec"))
+            kind=LiquidSurface::Water;
+        else if(role==(vertex?"vsLiquidMagma":"psLiquidMagma"))kind=LiquidSurface::Magma;
+        else return LiquidSurface::Unknown;
+        if(result!=LiquidSurface::Unknown&&result!=kind)return LiquidSurface::Unknown;
+        result=kind;
+    }
+    return result;
+}
+inline LiquidSurface stockLiquidSurface(LiquidSurface vertex,LiquidSurface fragment){
+    return vertex==fragment?vertex:LiquidSurface::Unknown;
+}
 
 // The stock client's built-in world-name program (plain names drawn inside the world pass), by the module hashes the layer
 // logs for unlisted shaders (`unmatched:<hash>/<size>`): vertex 3172 bytes, fragment 7112 bytes.
@@ -240,6 +260,20 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
     return true;
 }
 
+// The blend that collects a liquid's own colour over a target cleared to (0,0,0,1): rgb = the colour it adds, a = the share of the
+// scene behind it that stays visible. False when the liquid's blend has no such split.
+inline bool stockLiquidBlend(const Blend& n,Blend& out){
+    using namespace blend;
+    if((n.writeMask&7)!=7)return false;
+    out=Blend{};out.enable=true;out.srcAlpha=Zero;
+    if(!n.enable||(n.srcColor==One&&n.dstColor==Zero&&n.colorOp==Add)){out.srcColor=One;out.dstColor=out.dstAlpha=Zero;return true;}
+    const auto foreground=foregroundBlend(n);
+    if(foreground==NorthlightForeground::Blend::Other)return false;
+    out.srcColor=n.srcColor;out.dstColor=n.dstColor;
+    out.dstAlpha=foreground==NorthlightForeground::Blend::Additive?One:OneMinusSrcAlpha;
+    return true;
+}
+
 // Only alpha and additive draws contribute a visible foreground on a clear mask.
 inline bool modelOverlay(const Blend& n,bool depthWrite){
     const auto blendMode=foregroundBlend(n);
@@ -293,14 +327,15 @@ inline float liquidSeconds(float fixed,uint64_t milliseconds){return fixed>=0.f?
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 using NorthlightPerformance::Family;
 using NorthlightPerformance::familyName;
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true,true};
 // The families whose evidence gate is open (NORTHLIGHT_VKLAYER_EVIDENCE): a struct so a bool never converts into a mask.
 struct Evidence{
     unsigned families=0;
+    unsigned closed=0;   // accepted families that a test runs as if they were not; players never set it
     static Evidence all(){return {(1u<<unsigned(Family::Count))-1};}
     bool has(Family f) const {return (families>>unsigned(f))&1u;}
 };
-inline bool familyOn(Family f,Evidence evidence){return familyAccepted[unsigned(f)]||evidence.has(f);}
+inline bool familyOn(Family f,Evidence evidence){return (familyAccepted[unsigned(f)]&&!((evidence.closed>>unsigned(f))&1u))||evidence.has(f);}
 // "1" = every family, "0"/""/null = none, else comma separated Family enumerator names (case-insensitive).
 // Unknown tokens are ignored and returned comma-joined in *unknown.
 inline const char* familyToken(Family f){
@@ -640,16 +675,18 @@ inline bool fogHistoryAccepts(bool valid,uint64_t previousFrame,uint64_t frame,b
     return valid&&previousFrame+1==frame&&sameSize&&sameMap&&sameBudget&&!atlasDrawn&&previousDistance;
 }
 inline float fogHistoryWeight(bool accepted){return accepted?.85f:0.f;}
+inline void legacyFogRows(const Fog& fog,float (&range)[4],float (&colour)[4]){
+    range[0]=fog.x;range[1]=fog.y;range[2]=fog.power;range[3]=fog.on?1.f:0.f;
+    colour[0]=fog.r;colour[1]=fog.g;colour[2]=fog.b;colour[3]=0.f;
+}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;
     R::contactRows({width,height,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},s.strength,indirect,s.radius,c);
     c[R::Options][2]=float(s.debug);
     c[R::WaterInfo][0]=s.masks?1.f:0.f;
-    const bool useFog=s.fog&&fog.on;
-    const float fogRow[4]={fog.x,fog.y,fog.power,useFog?1.f:0.f},colour[4]={fog.r,fog.g,fog.b,0.f};
-    std::copy(fogRow,fogRow+4,c[R::LegacyFog]);
-    std::copy(colour,colour+4,c[R::LegacyFogColor]);
+    legacyFogRows(fog,c[R::LegacyFog],c[R::LegacyFogColor]);
+    if(!s.fog)c[R::LegacyFog][3]=0.f;
 }
 
 // ---- receiver classification (lights-gi step 9 Part B) -----------------------------------------------------------

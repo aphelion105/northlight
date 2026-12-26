@@ -7,7 +7,8 @@
 // the world colour is then untouched.
 // `marks`: the receiver levels this frame's draws marked in the stencil (receiver_marks.inl). The main composite then skips them and
 // the unlit and room passes redraw them with WorldUnlitComposite/WorldPrelitComposite, as D3D9's room loop does (world_composite.h).
-bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const WorldLightingFrame& lighting,const HostTarget& scene,const ReceiverFrame& marks,const HostTarget* effect=nullptr){
+bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const WorldLightingFrame& lighting,const HostTarget& scene,const ReceiverFrame& marks,const nlvk::Fog& fog,
+                        const HostTarget* effect=nullptr){
     namespace slot=nlvk::worldlighting::composite;
     if(!lighting.light||!lighting.distance||!lighting.baseline||!lighting.prelit||!lighting.zero)return false;
     // AmbientOcclusion: AO in .a, pre-weighted bloom in .rgb; (0,0,0,1) is D3D9's neutral (world_effects_geometry.hlsl:36).
@@ -19,8 +20,8 @@ bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Wo
     std::memcpy(rows,lighting.rows,sizeof rows);
     std::fill_n(rows[19],3,0.f);                       // NightBrightness off (c19.rgb)
     rows[24][2]=0.f;                                   // PassInfo.z: the ordinary composite
-    rows[25][0]=0.f;rows[25][1]=1.f;rows[25][2]=1.f;rows[25][3]=0.f;   // LegacyFog: D3D9's safe identity, T=1
-    std::fill_n(rows[26],4,0.f);                       // LegacyFogColor
+    // The game's own fog is already in the scene colour. The composite must light only what is behind it.
+    nlvk::legacyFogRows(fog,rows[25],rows[26]);
     const bool wet=lighting.bottom&&lighting.transmitted;
     std::fill_n(rows[30],4,0.f);
     rows[30][0]=wet?2.f:0.f;

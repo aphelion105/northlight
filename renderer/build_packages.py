@@ -51,7 +51,6 @@ import build_renderer_assets  # noqa: E402
 PINS = json.loads((fp.RENDERER / 'package-pins.json').read_text(encoding='utf-8'))
 PLATFORMS = {'mac': 'macOS', 'windows': 'Windows', 'linux': 'Linux'}
 WINDOWS_X64 = 'windows-x64'
-SHADOW_BUILDS = fp.REPO / 'src/vklayer/northlight-client-builds.json'
 PROXY_PLATFORMS = ('windows', 'linux')   # the game-folder d3d9.dll proxy with the bundled DXVK backends
 # Repository files the package needs, in their repository layout (northlight_paths finds them there).
 APP_FILES = [
@@ -454,8 +453,6 @@ def build(platform, version, dll, variants, out, stormlib_dir, atmosphere=None, 
     {'windows': windows_runtime, 'mac': mac_runtime, 'linux': linux_runtime}[platform](tree, runtime_pin, lib)
     payload = {n: (fp.REPO / src).read_bytes() for n, src in PAYLOAD_COMMON.items()}
     payload[build_renderer_assets.FILENAME] = resources
-    if x64:
-        payload[SHADOW_BUILDS.name] = SHADOW_BUILDS.read_bytes()
     if water_info:
         payload['water-core.dll'] = core
         for name in WATER_SETTINGS:

@@ -39,11 +39,20 @@ uint32_t readCulledDraws(Device* dev,std::vector<CulledDraws>& calls,size_t firs
         if(in.args!=wanted.args||in.count!=wanted.count||in.argsOffset<args->offset||in.countOffset<counts->offset||!in.max)continue;
         slots[uint64_t((in.countOffset-counts->offset)/4)<<32|uint32_t((in.argsOffset-args->offset)/sizeof(VkDrawIndexedIndirectCommand))]=i;
     }
-    uint32_t i=0;
+    // The game writes these items into write-combined memory, so they are read a page at a time.
+    constexpr uint32_t PageItems=64;
+    alignas(64) unsigned char page[PageItems*ItemStride];
+    uint32_t i=0,start=0,read=0;
     for(;i<MaxItems&&!slots.empty();++i){
-        const auto* bytes=bufferBytes(dev,items->buffer,items->offset+i*ItemStride+DrawOffset,sizeof(CulledDraws::Draw));
-        if(!bytes)break;
-        CulledDraws::Draw draw;std::memcpy(&draw,bytes,sizeof draw);
+        if(i==read){
+            uint32_t count=PageItems;
+            const unsigned char* bytes=nullptr;
+            while(count&&!(bytes=bufferBytes(dev,items->buffer,items->offset+i*ItemStride,count*ItemStride)))count/=2;
+            if(!bytes)break;
+            NorthlightMappedRead::copy(page,bytes,size_t(count*ItemStride));
+            start=i;read=i+count;
+        }
+        CulledDraws::Draw draw;std::memcpy(&draw,page+(i-start)*ItemStride+DrawOffset,sizeof draw);
         if(!draw.indices||!draw.instances)continue;   // a free item keeps its old slot numbers
         const auto slot=slots.find(uint64_t(draw.countSlot)<<32|draw.commandBase);
         if(slot==slots.end())continue;

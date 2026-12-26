@@ -16,7 +16,9 @@ HostState::TideglassGround::Terrain loadTideglassTerrain(const std::filesystem::
     constexpr float Reach=GroundMap::kArea*.5f+HostState::TideglassGround::TerrainDrift+48.f;
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     HostState::TideglassGround::Terrain result{map,at,{}};
-    const Vec3 low(at.x-Reach,at.y-Reach,-100000.f),high(at.x+Reach,at.y+Reach,100000.f);
+    // Same height range as D3D9. Terrain far below a floating city is not the bed of its canals.
+    constexpr float Height=320.f;
+    const Vec3 low(at.x-Reach,at.y-Reach,at.z-Height),high(at.x+Reach,at.y+Reach,at.z+Height);
     const auto files=casterTileFiles(root,{map,at},low,high);
     WorldScene scene;
     std::string error="terrain tiles unavailable";
@@ -24,11 +26,13 @@ HostState::TideglassGround::Terrain loadTideglassTerrain(const std::filesystem::
     if(!files.empty()&&loadDepthCasters(files,NorthlightFiles::pathUtf8(root/"models"),low,high,scene,error,1,
                                         [](uint64_t bytes){return bytes<=ResidentBudget;},
                                         [](uint32_t,const WorldMaterial&,std::string&){return true;})&&
-       !scene.triangles.empty()&&tree->build(std::move(scene),error))result.scene=std::move(tree);
-    else{
+       (scene.triangles.empty()||tree->build(std::move(scene),error))){
+        result.known=true;
+        if(tree->triangleCount())result.scene=std::move(tree);
+    }else{
         static std::atomic<unsigned> logged{0};
         if(logged.fetch_add(1,std::memory_order_relaxed)<16)
-            logf("TIDEGLASS terrain heights unavailable map=%s reason=%s",map.c_str(),error.empty()?"no terrain here":error.c_str());
+            logf("TIDEGLASS terrain heights unavailable map=%s reason=%s",map.c_str(),error.c_str());
     }
     return result;
 }
@@ -45,11 +49,11 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state){
     if(ground.loading.valid()&&ground.loading.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         Ground::Terrain loaded;
         try {loaded=ground.loading.get();} catch(const std::exception&){}
-        if(!loaded.scene)ground.retryAt=now+5000;
+        if(!loaded.known)ground.retryAt=now+5000;
         else if(loaded.map==ground.map)ground.terrain=std::move(loaded);
     }
     const auto drift=eye-ground.terrain.at;
-    const bool stale=!ground.terrain.scene||std::abs(drift.x)>Ground::TerrainDrift||std::abs(drift.y)>Ground::TerrainDrift;
+    const bool stale=!ground.terrain.known||std::max({std::abs(drift.x),std::abs(drift.y),std::abs(drift.z)})>Ground::TerrainDrift;
     if(stale&&!ground.loading.valid()&&now>=ground.retryAt){
         const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
         try {ground.loading=std::async(std::launch::async,loadTideglassTerrain,root,ground.map,eye);}

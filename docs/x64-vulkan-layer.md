@@ -67,13 +67,13 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
 - **Gate.** Effects the layer already ran by default (contact AO and its
   methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
   brightness, rain, snow and sand on the lens, weather wind) keep running and
-  follow the shared keys. Directional shadows also run without the evidence switch
-  when the game’s shadow quality is 0. Sky, haze, celestial and colour (sky clouds,
+  follow the shared keys. The accepted families run without the evidence switch too:
+  AO and bloom, Sky, haze, celestial and colour (sky clouds,
   celestial effects, Forever sky dome, Aurora, regional appearance and sky lightning),
-  Directional shadows, Local lights, GI and Screen weather are also accepted and run
-  without the evidence switch, as is Fog and atmosphere (World Fog, regional fog, fog clouds,
-  god rays, lamp and equipment fog, spell fog). The remaining gated effects include WMO
-  cavity and terrain weather (Materials), and all Tideglass passes (Tideglass).
+  Fog and atmosphere (World Fog, regional fog, fog clouds,
+  god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
+  game’s shadow quality is 0), Local lights, GI, Screen weather and Tideglass. The
+  remaining gated effects are WMO cavity and terrain weather (Materials).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
@@ -84,9 +84,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `--evidence-family` does the same, and its `none` leaves the variable unset, so
   only accepted families run). The log line
   `GATE evidence=<0|tokens> accepted=<families or none>` shows the state.
-  Accepted families (AO and bloom, Sky, Directional shadows, Local lights, GI and
-  Screen weather) follow the shared keys with no evidence needed; the evidence list
-  stays for the remaining families. `Effects = 0` turns every layer effect off, gated or not.
+  `Effects = 0` turns every layer effect off, gated or not.
 - **In-game panel.** Ctrl+Shift+F11 opens the shared settings panel (the
   `[Renderer] SettingsOverlayKey` key, default on with `SettingsOverlay = 1`).
   A fixed set of keys that make no sense for the stock client (`hidden()` in
@@ -103,10 +101,11 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   swapchains (`B8G8R8A8` or `R8G8B8A8` with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`);
   float (scRGB) and other colour-space swapchains get no panel.
 - **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
-  controller. At level 3 the atmosphere volume marches 40 steps instead of 48.
-  Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
-  frame from a GPU-bound one and has no reflection-source cut, so the tracker
-  lists this key as Approximated.
+  controller. Tideglass reflections trace at 75% resolution or less at level 2,
+  and 50% or less at level 3. Level 3 also marches the atmosphere volume in 40
+  steps instead of 48. Level changes are logged as `GPUBUDGET`. The layer cannot
+  tell a CPU-bound frame from a GPU-bound one and has no lamp-reflection cut, so
+  the tracker lists this key as Approximated.
 - **`Diagnostics`.** At 0 (default) the log keeps startup, settings, error and
   first-use lines. Per-object traces (`PIPELINE`, `IMAGE`, …), repeated and
   periodic lines, and `PACING` need 1 (**Diagnostic logging** in the panel).
@@ -334,20 +333,21 @@ Working:
   haze. Sky-band lightning draws (from `northlight-emission.bin` or Zul'Drak's DXT1
   hashes) are captured into an 80x45 target and feed `LocalFlash` when
   `EquipmentLights` is on.
-- **Tideglass underwater.** With `Underwater` (water) or `Slime` (slime) on in `water.ini` (gated, Tideglass), the layer applies the shared
+- **Tideglass underwater.** With `Underwater` (water) or `Slime` (slime) on in `water.ini`, the layer applies the shared
   absorption and underside optics. The layer uses the
   verified camera immersion depth to place the water plane and keeps world
   alpha and effect coverage. When the client cannot classify the liquid, the
   layer can read the optional `northlight-liquids-d3d11.bin` from the directory
   containing `WowClient64.exe`. The player package omits this game data. With
   neither source available, the layer skips the effect.
-- **Tideglass surface.** Tideglass is gated, so set `NORTHLIGHT_VKLAYER_EVIDENCE=1` and restart the client.
+- **Tideglass surface.** With `Surface` on in `water.ini`, the layer paints ordinary water.
   The shared water shader uses the color and depth captured before the first
   liquid draw. It applies to verified ordinary-water draws seen from above
   and preserves later effects, dry pixels, and destination alpha.
   The wave, foam, clarity and blur keys act through the shared shader. Shore foam, shore
   waves and slime folds need `northlight-liquids-d3d11.bin`. World-cache terrain fills in
-  ground heights it lacks. `FineHighlights = 1`
+  ground heights it lacks, up to 320 yards above or below the camera as on D3D9: the ground
+  under floating Dalaran is not the bed of its canals. `FineHighlights = 1`
   selects the finer sun highlights and adds glints from up to four nearby lamps, which
   also needs `LocalLights`. The view into the water never takes color from something in front of it.
   Storms, and fog that ends within 800 yards, make the water duller. `OvercastWater` sets how much,
@@ -387,7 +387,8 @@ Working:
   its native look. The color follows the player's area: its own `[RegionalSlime]` value, else
   its zone's, else `Default`, else `RegionalSlimeStrength` in Undercity (1497). A new area
   blends in over 2 seconds. Slime has its own ripples and reflections, without the
-  off-screen actor mirror. Shore folds need the ground height map. Gated (Tideglass).
+  off-screen actor mirror. The client draws actors after building slime, so the layer redraws the
+  opaque ones into the scene before the liquid. Shore folds need the ground height map.
 - **Tideglass magma.** With `Lava` on in `water.ini`, the layer shades the
   verified magma receiver with the Native patterns and screen-space
   shorelines. Fel magma turns green, told apart by its stock texture; unknown art keeps
@@ -400,8 +401,8 @@ Working:
   quarter-resolution halo, but only if the shading succeeded. The `tideglassmagmabracket = 1` startup option in `northlight.debug.ini` tests
   ownership using depth captured immediately before and after the stock magma
   draws, and does nothing with `Lava` off. It is limited to a contiguous verified magma block in a compatible
-  mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
-  pending. The magma passes are gated (Tideglass).
+  mixed secondary command buffer. Banks and glow follow the ground heights near the
+  camera. Glow far from it and temporal stirring remain pending.
 - **Tideglass ship wakes.** With `Surface` or `Underwater` on, the layer uses verified ship motion and the shared analytic wake shader. The stock
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
@@ -418,7 +419,7 @@ Working:
   hollow open terrain within 70 yards. They fill over `PuddleFillSeconds` and dry over
   `PuddleDrySeconds`. They reflect visible scenery, with sky color where the screen trace misses. The ground shape comes
   from `northlight-liquids-d3d11.bin` and `world-cache`; where neither knows it, the ground
-  stays stock. Gated (Tideglass).
+  stays stock.
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)
   and 6-face cubemap angular radiance capture into Probe GI (when `geometryShader`
   is supported).
@@ -764,10 +765,66 @@ the interval into the layer's submit hooks (with the driver's share), the presen
 hook (work before the driver call, then the driver call, which blocks on vsync),
 `acquire` (the app's `vkAcquireNextImage*` time), `app fence waits` (the app's
 `vkWaitForFences` time; the layer's own waits are excluded) and `elsewhere`, the
-rest of the interval, i.e. client time outside those calls. The `gi` figures are
-the probe GI's render-thread time and its wait for the solver's lock, and
-`layer gpu` is the last layer GPU pass time. `PACING summary` follows every 600
-presents with interval percentiles and the mean per-frame cost of each part.
+rest of the interval, i.e. client time and the layer's recording outside those
+calls. The `gi` figures are the probe GI's render-thread time and its wait for the
+solver's lock, and `layer gpu` is the last layer GPU pass time.
+
+`world record` is the CPU time spent recording the layer's effects over the world
+(`injectWorld`). It includes `gi` and `point shadows` (`drawPointShadows`), which
+includes `lamp actors` (`drawLampActors`), so never add them up. `unexplained` is
+`elsewhere` minus `world record`, not below 0. Two flags mark unreliable residuals:
+
+- `[overlap]`: two timed parts ran at once on different threads, so shared time is
+  subtracted twice.
+- `[spans present]`: a part was still running at a present. Its whole time counts in
+  the interval where it ends.
+
+`PACING summary` follows every 600 presents with interval percentiles, the mean
+per-frame cost of each part and the number of flagged frames (`overlap frames`,
+`spanning frames`). Means do not add up to `p50`.
+
+`PACING point shadows` follows each summary with totals (not per-frame means) for
+the same 600 presents. They count work recorded into command buffers, whether or
+not it was submitted:
+
+- `passes`: world passes that selected shadowed lamps. A slot is one lamp's cube.
+- `recorded slots`, `faces`: cubes refreshed and their static face passes.
+- `skipped slots`: `no casters` (still loading, or nothing in range), `not due`
+  (`PointShadowRefreshMs`) and `held` (deferred by the refresh budget).
+- `faces not scheduled`: faces a refreshed cube left for later
+  (`PointShadowFacesPerFrame` below 6).
+- `lamp actor faces`: refreshed faces an actor `reached`, those `merged`, and those
+  `over limit` (the per-pass merge limit). The rest had nothing to draw or could not
+  be prepared.
+
+`PACING lamp actors` splits `lamp actors` into steps for the same window. `per
+frame` lists mean CPU milliseconds, lock waits included. The steps add up to the
+time after `of`:
+
+- `visit`: walking the recorded actor commands.
+- `culled list`: finding this frame's draws in the client's GPU culling input.
+- `roots`: reading each actor's position and axes from the client's buffers.
+- `lamp tests`: the radius limit, each lamp's reach and the merge limit.
+- `draw`: actor depth passes and merges.
+
+Its counts are window totals: `draws` and `instances` with readable positions,
+`culled items` read from the culling input, and `placed models tested` against
+actors a lamp reaches.
+
+`PACING gpu stages` reports GPU time for the same window, up to one window later
+because results arrive late (`present` matches the summary's). Each figure is the
+time at least one of its stages was running, divided by `measured` frames, with
+the number of stages in parentheses. `all stages` covers every timed layer stage.
+Overlap counts once, so figures do not add up, nor match `EFFECTS gpu ms per pass`.
+
+- `measured`: frames with every result. A stage that did not run counts as zero.
+- `incomplete`: frames with a result missing or a stage never timed. Left out.
+- `missing`: frames with no timed recording that ran. Left out.
+- `dropped recordings`: recorded but never submitted.
+- `untimed stages`: stages or whole recordings that got no timestamps, except those
+  past the 128 per recording (`EFFECTS gpu timing is full`).
+
+The unfinished window is logged with `(device destroyed)` when the device goes.
 
 Time stamps share the host's `wow_client.log` clock: match a spike to its
 `FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited
@@ -1080,8 +1137,12 @@ it read their camera, projection and fog from there.
   Camera accessors supply the object-field displacements. The Gx matrix copy
   supplies the device pointer, stack index field and matrix array. Each frame
   checks the active object's type and rereads the camera pointer and view slot.
-  Sky lighting has its own signature checks. A client with a different compiler
-  or a new accessor implementation can require another recognized instruction sequence.
+  The sky getter and lighting writes must identify the same sky block.
+  The layer resolves frame state, precipitation and clouds separately and
+  reports each result in the `CLIENT dynamic` log entry. A change to the client
+  can invalidate one of these checks. Run the
+  [offline x64 client checks](development.md#offline-x64-client-checks)
+  to test a new EXE without launching it.
 - **View.** `decode` builds the view from the stack and the camera position,
   the same as the proxy. When the stack's top is not the world view the layer
   builds it from the camera's basis instead (`camera basis` in the log).
@@ -1366,6 +1427,13 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **Some world passes are drawn straight into the primary command buffer** (Dalaran
+  sewers). `splitWaterScene` sees only secondaries, so `captureDirectWater` ends such
+  a pass before its first liquid, copies the scene and resumes.
+- **The client reports an outdoor sky in the Dalaran sewers.** Take "under water" from
+  the camera's depth, not from the sky state.
+- **Reading mapped GPU memory one value at a time costs milliseconds.** Group the
+  reads with `NorthlightMappedRead::gather` or `copy`.
 - **An actor radius counted from the camera drops the player.** `ActorShadowCpuMs`
   can lower the radius to 12 yards, less than the camera's usual distance, and takes
   2 to 32 seconds per step to raise it. Lamp shadows therefore also count it from
@@ -1494,9 +1562,10 @@ family that gets no class.
   - `blob_shadow.inl`'s `boundSetHit`/`recordHit` only see images whose family
     arms `blobshadow::tracking` (`blobImageCreated`, `blobModule`) and
     registers in `blobTracked`.
-  - Check `world_composite.inl`'s neutral stubs (`LegacyFog`, `WaterMask`,
+  - Check `world_composite.inl`'s neutral stubs (`WaterMask`,
     `EffectCoverage`) before folding a pass into `WorldComposite`; stubbed
-    inputs skip masking and attenuation. The composite is given the effect mask
+    inputs skip masking and attenuation. `LegacyFog` carries the game's own fog,
+    so that only the surface behind it is relit. The composite is given the effect mask
     (`EffectCoverageInfo.x`) and reads coverage from `.a`: the layer's mask keeps
     alpha coverage in `.a` and additive light in rgb, unlike D3D9's `.r`, and
     `build_vulkan_layer.py` rewrites the read for the layer only. Without it a

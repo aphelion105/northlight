@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig
+# northlight-test: requires=windows-gpu,zig shared-build=d3d9_gpu_common_build.py
 """Reset a real Device before Present with world depth and admission targets held.
 
 The fixture sets up the references left by terrain admission. Reset must succeed
@@ -8,11 +8,17 @@ and clear them. Runs system D3D9 and the configured client's DXVK backends.
 import argparse,os,subprocess,sys
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])];import northlight_paths as fp
+from d3d9_gpu_common_build import common_inputs
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,default=fp.output_dir()/'reset-world-refs-gpu');p.add_argument('--backend',type=Path,action='append');a=p.parse_args()
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);fp.use_source_modules()
-sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp'];exe=out/'reset-world-refs.exe'
-command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'reset_world_refs_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
-with (out/'compile.log').open('w') as f:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=f,stderr=subprocess.STDOUT,check=True,timeout=600)
+exe = out / 'reset-world-refs.exe'
+command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-g0', '-UNDEBUG', '-std=c++17',
+           '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
+           *fp.test_include_flags(), fp.TESTS / 'reset_world_refs_gpu.cpp', *common_inputs(),
+           '-luser32', '-luuid', '-o', exe]
+# Retain Zig's native caching for this single translation unit.
+with (out / 'compile.log').open('w') as log:
+    subprocess.run(command, env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
 backends=a.backend
 if not backends:
  backends=[fp.system_d3d9()]

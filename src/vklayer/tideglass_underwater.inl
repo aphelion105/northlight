@@ -61,12 +61,9 @@ TideglassCamera underwaterCamera(Device* dev,const nlvk::FrameState& frame,const
     return {};
 }
 
-const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
-                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed);
-
 // Depth of the surface the client drew overhead. Null when nothing proves which liquid it is.
 const HostTarget* tideglassUnderside(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
-                                     const VkViewport& viewport,const HostTarget& prefixDepth,const HostTarget& effect,bool slime){
+                                     const VkViewport& viewport,const HostTarget& prefixDepth,const HostTarget& noEffects,bool slime){
     unsigned draws=0,magmaDraws=0;
     const auto* visible=drawExactDepthMask(dev,cb,frame,world,ReplayMask::Surface,false,draws,slime);
     if(!visible)return nullptr;
@@ -88,7 +85,7 @@ const HostTarget* tideglassUnderside(Device* dev,VkCommandBuffer cb,HostFrame& f
     if(!depth.target)return nullptr;
     depth.textures[0]={(resolved?liquids.waterSlime:visible)->view};
     depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    depth.textures[2]={prefixDepth.view};depth.textures[3]={effect.view};
+    depth.textures[2]={prefixDepth.view};depth.textures[3]={noEffects.view};
     return hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass)?depth.target:nullptr;
 }
 
@@ -129,7 +126,7 @@ bool drawTideglassUnderwaterMirror(Device* dev,VkCommandBuffer cb,HostFrame& fra
 
 // airViewport: the verified viewport of the captured scene above the surface. Empty: only the finished frame is known.
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
-                            const nlvk::AoSettings& settings,const TideglassCamera& camera,const HostTarget& effect,
+                            const nlvk::AoSettings& settings,const TideglassCamera& camera,
                             const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm,const nlvk::SkyFrame& sky){
     if(!settings.water)return false;
     const auto& config=settings.water->config;
@@ -145,7 +142,7 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         air=air&&tideglassPrefix(frame,airColor,airDepth);
     }
     if(!neutral||!clearTideglassNeutral(dev,cb,frame,*neutral))return false;
-    const auto* underside=air?tideglassUnderside(dev,cb,frame,world,state,airViewport,*airDepth,effect,slime):nullptr;
+    const auto* underside=air?tideglassUnderside(dev,cb,frame,world,state,airViewport,*airDepth,*neutral,slime):nullptr;
 
     auto [style,overcast]=tideglassWeatheredWater(state,config,storm);
     float regionalStrength=0;
@@ -224,7 +221,6 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     pass.textures[0]=depth;
     pass.textures[2]={(air?airColor:scene)->view,true};pass.textures[3]={scene->view};
-    pass.textures[15]={effect.view};
     const auto draw=[&](Shader shader){
         const bool foamed=shader==Shader::Foam||shader==Shader::Scenery;
         const bool mirrored=shader==Shader::Scenery||shader==Shader::SlimeScenery;

@@ -77,6 +77,10 @@ private:
 inline unsigned cloudSteps(unsigned){return 40u;}
 // WorldFog march intervals: 48 (full), 40 (level 3).
 inline unsigned fogSteps(unsigned level){return level>=3?40u:48u;}
+// Percent of the screen size that water reflections are traced at: the setting, at most 75 (level 2) or 50 (level 3).
+inline unsigned reflectionPercent(unsigned setting,unsigned level){
+    const unsigned cap=level>=3?50u:level==2?75u:100u;
+    return setting<cap?setting:cap;}
 // Shader constant that lengthens an interval of a march written as mad(range,1/fullSteps,delta): 0 when steps==fullSteps.
 inline float spacingDelta(float range,unsigned steps,unsigned fullSteps){
     return steps==fullSteps||!steps||!fullSteps?0.f:range*(1.f/float(steps)-1.f/float(fullSteps));}
