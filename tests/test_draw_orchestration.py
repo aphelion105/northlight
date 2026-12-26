@@ -22,7 +22,8 @@ source=fp.src('renderer.cpp');capture_route=fp.src('draw_capture_route.h');fixtu
 old=subprocess.check_output(['git','show',a.reference+':src/proxy/renderer.cpp'],cwd=ROOT).decode('utf-8');current=source_text(source)
 assert current.count('if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::')==4,'native aurora admission needs all four draw tuples even with particle/spell features off'
 before=members(old);after=members(current)
-route=member(capture_route.read_text(encoding='utf-8'),'template<bool userMemory,')
+route_source=capture_route.read_text(encoding='utf-8')
+route='\n'.join(member(route_source,signature) for signature in ('inline constexpr bool constantCheckFrame(', 'template<bool userMemory,'))
 header=out/'draw_orchestration_routes.h'
 def write_routes(body,capture=route):header.write_text('namespace NorthlightDrawCapture {\n'+capture+'\n}\nstruct Reference:Base {\n'+before+'\n};\nstruct Current:Base {\n'+body+'\n};\n',encoding='utf-8',newline='\n')
 write_routes(after)

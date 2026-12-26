@@ -119,8 +119,10 @@ if a.m2_preflight:
  if a.preflight_source:
   cpp=fixed_admission_clock(cpp)
   source=header.read_text(encoding='utf-8').replace('class NorthlightAutoBump {','extern unsigned northlightReadOnlyPolicy;\nclass NorthlightAutoBump {',1)
-  marker='std::max(materialRange,geometryRange),&geometrySource';assert source.count(marker)==1
-  source=source.replace(marker,'std::max(materialRange,geometryRange),northlightReadOnlyPolicy==2?&geometrySource:nullptr',1)
+  # Toggle only the admission snapshot argument, independent of line wrapping.
+  source,changes=re.subn(r'(std::max\(materialRange,geometryRange\),\s*)&geometrySource\b',
+                         r'\1(northlightReadOnlyPolicy==2?&geometrySource:nullptr)',source)
+  assert changes==1,changes
   (overlay/'auto_displacement_renderer.h').write_text(fp.src('auto_displacement_renderer.h').read_text(encoding='utf-8'),encoding='utf-8',newline='\n')
   # Bone 0 triggers the far scheduling hint while other bones cross the range.
   # The preflight must retain this draw and its full, current source snapshot.

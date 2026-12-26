@@ -522,6 +522,9 @@ void DisplacementStateTestAccess::poseHandoff(const char* path,const std::vector
         std::vector<double> times[2];unsigned cheap[2]={},exact[2]={};
         for(unsigned round=0;round<12;++round)for(bool fast:{false,true,true,false}){
             g.endFrame();
+            // Count all 400 draws even if the host preempts this thread.
+            // The cold leg still exhausts the 4096 coarse attempts below.
+            g.poseEnvelopes.beginFrame(false,0,false,true,true);
             if(!fast){NorthlightReplayBounds::Bounds scratch;for(unsigned i=0;i<5000;++i)g.poseEnvelopes.coarsePrepared(*metadata,source.mesh,g.constants,g.materialView.inverse(),8,scratch);}
             const auto start=std::chrono::steady_clock::now();
             for(unsigned draw=0;draw<400;++draw){assert(!g.prepare(&device.vs,4,1,args,nullptr,&source));assert(source.pose.outsideRange&&!g.prepared());}
