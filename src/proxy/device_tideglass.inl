@@ -138,7 +138,7 @@
 #ifndef _WIN64
         // Audited DXVK 3 samples R32F as (R,1,1,1). The depth shader
         // reconstructs binary coverage in registers, avoiding a full-size RG target.
-        if(backendTideglassScalar&&cooperativeWater.SupportsScalarMask()){
+        if(backendX86Dxvk32&&cooperativeWater.SupportsScalarMask()){
             if(!tideglassScalarReported){
                 logf("TIDEGLASS x86 scalar surface depth R32F %ux%u stream=%u",
                      desc.Width,desc.Height,unsigned(streamStats!=nullptr));

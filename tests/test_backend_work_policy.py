@@ -30,6 +30,9 @@ def gates(text):
     setup = re.search(r'world->setHdrBaseCompositeEnabled\([^\n]+', text).group()
     zero_weight = re.search(r'world->setTemporalZeroWeightEnabled\([^\n]+', text)
     setup += '\n' + (zero_weight.group() if zero_weight else 'world->setTemporalZeroWeightEnabled(false);')
+    fog = re.search(r'world->enableSparseActorFog\([^\n]+', text)
+    if fog:
+        setup += '\n#if defined(_WIN32) && defined(__i386__)\n' + fog.group() + '\n#endif\n'
     point_copy = re.search(r'world->setPointCopyClearEnabled\([^\n]+', text)
     setup += '\n' + (point_copy.group() if point_copy else 'world->setPointCopyClearEnabled(false);')
     warm = re.search(r'HRESULT warmPointPipelinesAtDeviceInit\(\)\{\s*([^\n]+)', text).group(1)
@@ -49,7 +52,7 @@ namespace NorthlightUpload {std::atomic<bool> ReadBackNoOverwrite{false};bool fr
 bool materialCacheAsyncReadback=false,backendHdrBaseComposite=false,backendPointPipelinePrewarm=false;
 bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false,backendPointCopyClear=false;
 #define NORTHLIGHT_WATER
-bool backendTideglassScalar=false,backendPairedAssao=false;
+bool backendX86Dxvk32=false;
 template<class... A> void logf(const char*,A...){}
 struct Info {bool dxvk;std::string dxvkVersion;};
 struct Attempt {Info info;};
@@ -57,6 +60,8 @@ struct Result {bool fallback;};
 void load(bool module,const Result& result,const Attempt& last,NorthlightBackend::Kind selectedBackend){LOADER}
 bool material(float expansion){struct {float legacyExpansion;} hdrFrameSettings{expansion};return MATERIAL;}
 struct World {bool hdr=false,zeroWeight=false,clearCopy=false;unsigned warms=0;
+ bool sparseActorFog=false;
+ void enableSparseActorFog(bool on){sparseActorFog=on;}
  void setPointCopyClearEnabled(bool on){clearCopy=on;}
  void setHdrBaseCompositeEnabled(bool on){hdr=on;}
  void setTemporalZeroWeightEnabled(bool on){zeroWeight=on;}
@@ -86,8 +91,8 @@ int main(){
   assert(hr==(loaded&&c.warm?42:S_OK));assert(materialCacheAsyncReadback==(loaded&&c.readback));
   const bool expanded=loaded&&std::string(c.version)=="v3.2";
   const bool packaged32=sizeof(void*)==4&&expanded&&d.selectedBackend==NorthlightBackend::Kind::Dxvk;
-  assert(backendTideglassScalar==packaged32);
-  assert(backendPairedAssao==packaged32);
+  assert(backendX86Dxvk32==packaged32);
+  assert(d.state.sparseActorFog==packaged32);
   assert(backendHdrExpandedMaterial==expanded);
   assert(d.state.clearCopy==(loaded&&std::string(c.version)=="v3.2"));
   assert(backendTemporalZeroWeight==expanded&&d.state.zeroWeight==expanded);

@@ -159,10 +159,7 @@ static bool materialCacheAsyncReadback=false;
 static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false,backendPointCopyClear=false;
 static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
 #ifndef _WIN64
-static bool backendPairedAssao=false;
-#endif
-#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
-static bool backendTideglassScalar=false;
+static bool backendX86Dxvk32=false;
 #endif
 #include "renderer_log.h"
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
@@ -4706,6 +4703,9 @@ public:
         if(NorthlightBackend::orderedDraws(selectedBackend,presentation.stream))world->configureCrowdDraws();
 #endif
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
+#if defined(_WIN32) && defined(__i386__)
+        world->enableSparseActorFog(backendX86Dxvk32);
+#endif
         world->setPointCopyClearEnabled(backendPointCopyClear);
 #ifndef NORTHLIGHT_REPLAY_STAND
         world->setPointReplayReuse(true);

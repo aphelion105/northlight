@@ -2534,6 +2534,10 @@ public:
         gpuScene->meshPages.useStaticDefaultPages();
         retainSceneTargets=true;
     }
+#if defined(_WIN32) && defined(__i386__)
+    bool sparseActorFog=false;
+    void enableSparseActorFog(bool enabled){sparseActorFog=enabled;}
+#endif
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
     void setPointCopyClearEnabled(bool enabled){pointCopyClear=enabled;}
     void setPointReplayReuse(bool enabled){pointReplayReuse=enabled;}

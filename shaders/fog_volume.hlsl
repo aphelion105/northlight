@@ -27,7 +27,7 @@ float3 volumeRay(float2 uv) {
     float3 v=float3((uv*float2(2,-2)+float2(-1,1))/Projection.xy,Projection.z);
     return normalize(v.x*InverseView[0].xyz+v.y*InverseView[1].xyz+v.z*InverseView[2].xyz);
 }
-float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool noisy,bool directional) {
+float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool noisy,bool directional,bool specialized) {
     float3 p=Camera.xyz+ray*t;float coverage;
     float4 field=regionalFogAt((p.xy-RegionalFogInfo.xy)*RegionalFogInfo.z+.5/64,coverage);
     float inside=all(p.xy>=RegionalFogInfo.xy)&&all(p.xy<=RegionalFogInfo.xy+63.0/(64*max(RegionalFogInfo.z,1e-8)));
@@ -39,6 +39,9 @@ float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool nois
     float3 shape=exp(min(0,(Forever[2].xyz-height)*Forever[3].xyz)+min(0,(height-Forever[4].xyz)*Forever[5].xyz));
     float3 curve=1+Forever[7].xyz*pow(max(saturate((t-Forever[1].xyz)*.001),1e-8),Forever[8].xyz);
     float3 density=Forever[0].xyz*shape*curve*step(Forever[1].xyz,t)*foreverCoverage(valid,Forever[10].xyz);
+    // Visibility and noise cannot change zero scattering or extinction.
+    // Write transparent black so both overwrite and additive passes stay valid.
+    [branch]if(specialized&&noisy&&all(density==0))return 0;
     float3 noise=1;
     [branch]if(noisy&&dot(density,1)>0)noise=foreverNoise(p);
     density*=noise;
@@ -58,14 +61,14 @@ float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool nois
     float3 s2=Forever[14].rgb*lit.z+lerp(Forever[37].rgb,Forever[17].rgb,noise.z)*ambient.z+Forever[20].rgb*shade.z;
     return float4(s0*density.x+s1*density.y+s2*density.z,dot(density,1));
 }
-float4 volumeInject(float2 uv,bool actor,bool noisy,bool directional=true) {
+float4 volumeInject(float2 uv,bool actor,bool noisy,bool directional=true,bool specialized=false) {
     float3 cell=volumeCell(uv),ray=volumeRay(cell.xy);
     float a=volumeDistance(cell.z),b=volumeDistance(cell.z+1);
     // Two-point Gauss quadrature resolves noise inside distant, wide slices
     // without doubling atlas memory. The host adds the two raster passes;
     // an in-shader loop exceeds SM3's 32 temporaries in the actor variant.
     float t=noisy?lerp(a,b,VolumePass.w):volumeDistance(cell.z+.5);
-    return volumeInjectPoint(ray,a,b,t,actor,noisy,directional)*(noisy?.5:1);
+    return volumeInjectPoint(ray,a,b,t,actor,noisy,directional,specialized)*(noisy?.5:1);
 }
 float4 VolumeInject(float2 uv:TEXCOORD0):COLOR0 {return volumeInject(uv,false,true);}
 float4 VolumeInjectQuiet(float2 uv:TEXCOORD0):COLOR0 {return volumeInject(uv,false,false);}
@@ -140,3 +143,5 @@ float4 VolumeResolve(float2 uv:TEXCOORD0):COLOR0 {
     float weight=abs(1-ratio)>1e-5?(1-T)/(1-ratio):fraction;
     return float4(near.rgb+(far.rgb-near.rgb)*weight,(1-near.a)*T);
 }
+
+float4 VolumeInjectActorZero(float2 uv:TEXCOORD0):COLOR0 {return volumeInject(uv,true,true,true,true);}

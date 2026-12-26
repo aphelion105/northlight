@@ -346,12 +346,9 @@ static HMODULE backend() {
     backendHdrExpandedMaterial=loadedDxvk&&NorthlightBackend::parityVerifiedDxvk3(last.info.dxvkVersion);
     backendTemporalZeroWeight=loadedDxvk&&NorthlightBackend::parityVerifiedDxvk3(last.info.dxvkVersion);
 #ifndef _WIN64
-    // Native D3D9 can round the paired reconstruction differently.
-    backendPairedAssao=loadedDxvk&&selectedBackend==NorthlightBackend::Kind::Dxvk&&last.info.dxvkVersion=="v3.2";
-#endif
-#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
-    // R32F sampler expansion was verified on the packaged DXVK 3.2 route.
-    backendTideglassScalar=loadedDxvk&&selectedBackend==NorthlightBackend::Kind::Dxvk&&last.info.dxvkVersion=="v3.2";
+    // These shader paths depend on rounding and R32F sampler expansion
+    // verified with this exact x86 driver. A runtime fallback must opt out.
+    backendX86Dxvk32=loadedDxvk&&selectedBackend==NorthlightBackend::Kind::Dxvk&&last.info.dxvkVersion=="v3.2";
 #endif
     backendPointPipelinePrewarm=verifiedDxvk1||verifiedDxvk2||dxvk3;
     backendPointCopyClear=NorthlightBackend::clearPointCopyDestination(loadedDxvk,last.info.dxvkVersion);

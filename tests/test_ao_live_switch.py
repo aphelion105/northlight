@@ -46,7 +46,7 @@ const DWORD kHdaoOnlyMediumShader[]={19},kHbaoPlusOnlyMediumShader[]={20},kGtaoO
 const DWORD kAssaoContactBloomShader[]={25},kAssaoContactBloomMediumShader[]={26},kAssaoContactBloomLowShader[]={27};
 const DWORD kAssaoOnlyShader[]={28},kAssaoOnlyMediumShader[]={29},kAssaoOnlyLowShader[]={30};
 const DWORD kAoBlurNoWaterShader[]={31},kAssaoOnlyPairedShader[]={32};
-bool backendPairedAssao=false;
+bool backendX86Dxvk32=false;
 struct D3DCAPS9 {unsigned MaxPixelShader30InstructionSlots;};
 unsigned alive=0;std::size_t textureBytes=0;
 struct Surface {
@@ -110,7 +110,7 @@ struct Renderer : NorthlightDeviceEffectTargets {
     ~Renderer(){drop(aoSurface);drop(aoRawSurface);drop(ao);drop(aoRaw);drop(depthTex);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);drop(aoPS);drop(aoContactBloomPS);drop(aoOnlyPS);drop(aoActorPS);drop(aoActorAlphaPS);drop(aoBlurPS);drop(aoBlurNoWaterPS);drop(contactBloomPS);drop(compositePS);}
 };
 int main(){
-    backendPairedAssao=true;
+    backendX86Dxvk32=true;
     for(unsigned mode=0;mode<4;++mode){
         Device d;Renderer r;r.ext=&d;
         d.failPaired=mode==1;d.failCaps=mode==2;if(mode==3)d.slots=511;
@@ -123,7 +123,7 @@ int main(){
         r.selectAO(4,1);
         assert(r.resources(800,600,10)&&r.aoOnlyPS->code==kAssaoOnlyMediumShader&&d.capsQueries==1);
     }
-    backendPairedAssao=false;
+    backendX86Dxvk32=false;
     assert(alive==0&&textureBytes==0);
     {
         Device d;Renderer r;r.ext=&d;

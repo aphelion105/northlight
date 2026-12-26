@@ -1,6 +1,6 @@
 {
   "sources": {
-    "fog_volume.hlsl": "f3d14e4751b7a3ece4207e1ac2c98e87f58615947ef1c40ce3d663b5c961aa17",
+    "fog_volume.hlsl": "4bb2a86012af69eed6a75ea1b8b5ce1454c99089c7e1f7553463fc744ebf6af1",
     "world_effects.hlsl": "96755882560c3a83d5c4c2d480e18284476f4a3f8fc2a58dd81dd22f94bfa499",
     "world_effects_fog_entries.hlsl": "ed63de557fd32398b4a16c008190469bdb411c9517d3a02eaa979cb680ad3a9b",
     "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
@@ -327,6 +327,44 @@
         "max": 1,
         "log": 3,
         "dp3": 1
+      }
+    },
+    "VolumeInjectActorZero": {
+      "target": "ps_3_0",
+      "sha256": "e890c9e4561ae115fa7c91fe59345d13cd049eff88f00f952168a13619b993de",
+      "static_instruction_slots": 551,
+      "temporary_registers": 13,
+      "samplers": [
+        3,
+        4,
+        10,
+        13,
+        14
+      ],
+      "instructions": {
+        "rcp": 16,
+        "mul": 166,
+        "frc": 5,
+        "add": 131,
+        "mov": 54,
+        "nrm": 1,
+        "texldl": 16,
+        "cmp": 34,
+        "dp4": 2,
+        "min": 14,
+        "exp": 7,
+        "max": 10,
+        "log": 3,
+        "if": 10,
+        "else": 9,
+        "abs": 1,
+        "dp3": 4,
+        "endif": 10,
+        "rep": 2,
+        "break": 2,
+        "endrep": 2,
+        "rsq": 3,
+        "mad": 1
       }
     },
     "VolumeInjectTransition": {

@@ -49,7 +49,7 @@
                     {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader},
                     {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader}};
 #ifndef _WIN64
-                if(backendPairedAssao&&aoMethod==4&&aoQuality==0){
+                if(backendX86Dxvk32&&aoMethod==4&&aoQuality==0){
                     D3DCAPS9 caps{};
                     // The paired High shader fits the SM3 minimum of 512 slots.
                     if(SUCCEEDED(ext->GetDeviceCaps(&caps))&&caps.MaxPixelShader30InstructionSlots>=512&&
