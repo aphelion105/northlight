@@ -528,7 +528,11 @@
             bool actorsChanged=false;
             if(!r.menu&&!actorMemo.matches(r.actorJob)){
               NorthlightActorGeometry::Result resolvedActors;
-              if(r.actorJob)resolvedActors=r.actorJob->resolve(actors?&actors->scene():nullptr,&actorTexelKeys);
+              if(r.actorJob)resolvedActors=r.actorJob->resolve(actors?&actors->scene():nullptr,&actorTexelKeys
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                  ,solvePool.get()
+#endif
+              );
               result->actorTexturesDecoded=resolvedActors.texturesDecoded;result->actorTextureEncodedBytes=resolvedActors.textureEncodedBytes;
               result->actorDecodeMs=resolvedActors.decodeMs;result->actorPoseMs=resolvedActors.geometryMs;result->actorHashMs=resolvedActors.hashMs;
               actorsChanged=resolvedActors.hash!=solvedActorHash;

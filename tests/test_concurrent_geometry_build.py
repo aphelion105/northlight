@@ -118,7 +118,7 @@ namespace NorthlightMemMap {inline std::atomic<bool> deferredRequest{false};}
 namespace NorthlightLightAttachments {struct Records {};struct Cache {explicit Cache(const std::string&){}};}
 namespace NorthlightActorGeometry {using TexelKeys=std::vector<int>;
  struct Result {std::shared_ptr<NorthlightGI::WorldScene> scene;uint64_t hash=0;unsigned texturesDecoded=0;size_t textureEncodedBytes=0;double decodeMs=0,geometryMs=0,hashMs=0;TexelKeys texelKeys;};
- struct ActorJob {mutable int transient=-1;Result resolve(const NorthlightGI::WorldScene* = nullptr,const TexelKeys* = nullptr)const{if(transient>0){--transient;throw std::bad_alloc();}if(!transient)return {};throw std::runtime_error("fixture actor failure");}};}
+ struct ActorJob {mutable int transient=-1;Result resolve(const NorthlightGI::WorldScene* = nullptr,const TexelKeys* = nullptr,NorthlightGI::SolvePool* = nullptr)const{if(transient>0){--transient;throw std::bad_alloc();}if(!transient)return {};throw std::runtime_error("fixture actor failure");}};}
 static NorthlightGI::WorldScene fixtureScene(V c){
  // Ground under the whole build box and a roof over the build centre whose
  // height changes every 32 units: generations differ near every window.

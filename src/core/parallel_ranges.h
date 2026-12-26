@@ -70,25 +70,31 @@ struct FloatMode {
 // Reused pool threads can have different rounding, precision and denormal
 // modes. Apply the submitting thread's mode for each independent range and
 // restore the worker's state even when a failed range needs a serial retry.
-template<class Work> RangeResult parallelFloatRanges(System& pool,std::size_t count,std::size_t grain,const Work& work){
-    const auto mode=FloatMode::current();
-    return parallelRanges(pool,count,grain,[&](std::size_t first,std::size_t end){
-        struct Restore {
-            unsigned char environment[28];
+class ScopedFloatMode {
+    unsigned char environment[28];
 #if defined(__SSE2__)
-            unsigned saved=_mm_getcsr();
+    unsigned saved=_mm_getcsr();
 #endif
-            ~Restore(){
-#if defined(__SSE2__)
-                _mm_setcsr(saved);
-#endif
-                asm volatile("fldenv %0"::"m"(environment):"memory");
-            }
-        } restore;
-        asm volatile("fnstenv %0; fnclex; fldcw %1":"=m"(restore.environment):"m"(mode.x87):"memory");
+public:
+    explicit ScopedFloatMode(const FloatMode& mode)noexcept{
+        asm volatile("fnstenv %0; fnclex; fldcw %1":"=m"(environment):"m"(mode.x87):"memory");
 #if defined(__SSE2__)
         _mm_setcsr(mode.sse);
 #endif
+    }
+    ScopedFloatMode(const ScopedFloatMode&)=delete;
+    ScopedFloatMode& operator=(const ScopedFloatMode&)=delete;
+    ~ScopedFloatMode(){
+#if defined(__SSE2__)
+        _mm_setcsr(saved);
+#endif
+        asm volatile("fldenv %0"::"m"(environment):"memory");
+    }
+};
+template<class Work> RangeResult parallelFloatRanges(System& pool,std::size_t count,std::size_t grain,const Work& work){
+    const auto mode=FloatMode::current();
+    return parallelRanges(pool,count,grain,[&](std::size_t first,std::size_t end){
+        ScopedFloatMode restore(mode);
         work(first,end);
     });
 }
