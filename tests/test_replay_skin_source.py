@@ -17,7 +17,7 @@ sys.path.insert(0, str(fp.TESTS))
 import client_fixtures
 
 p = argparse.ArgumentParser(description=__doc__)
-p.add_argument('--output', type=Path, default=fp.REPO/'out/replay-skin-source/validation.json')
+p.add_argument('--output', type=Path, default=fp.output_dir()/'replay-skin-source/validation.json')
 p.add_argument('--baseline', type=Path, help='Prior replay bounds/job/envelopes/skin headers')
 a = p.parse_args()
 sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -31,7 +31,9 @@ def literal(path, name):
                 if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
 
 report = []
-with tempfile.TemporaryDirectory(prefix='skin-source-', dir=fp.REPO/'out') as temporary:
+output = a.output.resolve()
+output.parent.mkdir(exist_ok=True, parents=True)
+with tempfile.TemporaryDirectory(prefix='skin-source-', dir=output.parent) as temporary:
     root = Path(temporary)
     (root/'d3d9.h').write_text(literal(fp.TESTS/'test_terrain_snapshot.py', 'stub'), encoding='utf-8')
     fixture = literal(fp.TESTS/'test_replay_skin_safety.py', 'harness').split('int main(')[0].replace('static ', '[[maybe_unused]] static ')
@@ -59,5 +61,4 @@ with tempfile.TemporaryDirectory(prefix='skin-source-', dir=fp.REPO/'out') as te
             result.check_returncode()
             report.append({'name': name, 'program': str(program), 'program_sha256': sha(program), 'stdout': result.stdout})
 assert all(sha(Path(path)) == digest for path, digest in inputs.items()), 'Source changed during validation'
-a.output.parent.mkdir(exist_ok=True, parents=True)
-a.output.write_text(json.dumps({'pass': True, 'inputs': inputs, 'runs': report, 'scope': 'Deterministic bounds-clock correctness and isolated source-decoder microbenchmark; no gameplay FPS claim.'}, indent=2)+'\n', encoding='utf-8', newline='\n')
+output.write_text(json.dumps({'pass': True, 'inputs': inputs, 'runs': report, 'scope': 'Deterministic bounds-clock correctness and isolated source-decoder microbenchmark; no gameplay FPS claim.'}, indent=2)+'\n', encoding='utf-8', newline='\n')
