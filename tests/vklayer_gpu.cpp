@@ -885,7 +885,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
     // The client records its lists against one variant of the world pass and runs them in another compatible one.
-    if(std::getenv("NORTHLIGHT_TEST_INHERIT_LOAD_PASS")){
+    if((waterScene&&!std::strcmp(waterScene,"mixed-load"))||std::getenv("NORTHLIGHT_TEST_INHERIT_LOAD_PASS")){
         if(!resumedPass)FAIL("NORTHLIGHT_TEST_INHERIT_LOAD_PASS needs a scene with a LOAD pass");
         inherit.renderPass=resumedPass;
     }

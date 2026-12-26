@@ -1,7 +1,7 @@
 #pragma once
 // The verified WowClient64 image and its world-state reads, independent of the rendering backend.
-// The D3D9 proxy binds these to its frame snapshot in world_context_x64.h; the Vulkan layer
-// (src/vklayer) calls them with plain reads. Nothing here includes proxy, stream or Vulkan code.
+// D3D9 binds this to a frame snapshot. D3D11 and Vulkan use direct reads.
+// This header has no dependency on a renderer or a particular client build.
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -9,6 +9,8 @@
 #include <new>
 #include "world_context_x64_layout.h"
 #include "x64_image_functions.h"
+#include "x64_runtime_state.h"
+#include "x64_weather_layout.h"
 #include "x64_client_controls.h"
 #include "x64_scene_matrices.h"
 #include "x64_sky_selection.h"
@@ -21,19 +23,6 @@ inline bool read(uintptr_t address,void* output,size_t size){
 }
 template<class T> bool read(uintptr_t address,T& value){return read(address,&value,sizeof value);}
 
-struct CodeProof {uintptr_t rva;unsigned size;uint64_t hash;};
-template<class Proofs> bool verifyCode(uintptr_t base,const Proofs& proofs){
-    if(!base)return false;
-    for(const auto& proof:proofs){
-        unsigned char bytes[80];
-        if(proof.size>sizeof bytes||!read(base+proof.rva,bytes,proof.size))return false;
-        uint64_t hash=UINT64_C(14695981039346656037);
-        for(unsigned i=0;i<proof.size;++i)hash=(hash^bytes[i])*UINT64_C(1099511628211);
-        if(hash!=proof.hash)return false;
-    }
-    return true;
-}
-
 struct WorldImage {uintptr_t base=0;Layout layout{};};
 // Other readers reuse the verified sections. A missing Vulkan type leaves its absolute vtable zero.
 struct VerifiedImage {
@@ -45,13 +34,18 @@ struct VerifiedImage {
     ImageRange exceptions{};
     uintptr_t tlsIndex=0;
     SkySelectionLayout skySelection{};
+    StockRendererFrame rendererFrame{};
+    uintptr_t updateTick=0;
+    CloudLayout cloudBands{};
 };
 
 template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     const auto object=[&](uintptr_t address,auto& value){return get(address,&value,sizeof value);};
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 nt{};
-    if(!object(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<0||
+    if(!base||!ImageRange{0,sizeof dos}.fitsAt(base)||!object(base,dos)||
+       dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<LONG(sizeof dos)||
+       !ImageRange{uintptr_t(dos.e_lfanew),sizeof nt}.fitsAt(base)||
        dos.e_lfanew>0x1000||!object(base+dos.e_lfanew,nt)||nt.Signature!=IMAGE_NT_SIGNATURE||
        nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||nt.OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC||
        nt.FileHeader.SizeOfOptionalHeader!=sizeof(IMAGE_OPTIONAL_HEADER64))return {};
@@ -60,23 +54,37 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     const auto tableSize=uintptr_t(nt.FileHeader.NumberOfSections)*sizeof(IMAGE_SECTION_HEADER);
     if(imageSize>UINTPTR_MAX-base||nt.OptionalHeader.SizeOfHeaders>imageSize||
        !ImageRange{0,nt.OptionalHeader.SizeOfHeaders}.contains(sectionTable,tableSize))return {};
-    ImageRange text{},data{},readOnly{};
+    ImageRange text{},data{},readOnly{},unwind{};
     size_t initializedSize=0;
+    uintptr_t previousEnd=nt.OptionalHeader.SizeOfHeaders;
+    // Loaded PE sections are ordered by RVA. A writable alias must never
+    // be used as evidence for code, a constant or an unwind record.
     for(unsigned i=0;i<nt.FileHeader.NumberOfSections;++i){
         IMAGE_SECTION_HEADER section{};
         if(!object(base+sectionTable+i*sizeof section,section))return {};
         const auto flags=section.Characteristics;
         const ImageRange range{section.VirtualAddress,section.Misc.VirtualSize};
-        if(!range.size||range.rva<nt.OptionalHeader.SizeOfHeaders||
-           !ImageRange{0,imageSize}.contains(range.rva,range.size))continue;
-        if(!std::memcmp(section.Name,".text\0\0",8)&&(flags&IMAGE_SCN_MEM_EXECUTE))text=range;
-        if(!std::memcmp(section.Name,".data\0\0",8)&&(flags&IMAGE_SCN_MEM_WRITE)){
+        if(!range.size)continue;
+        if(range.rva<previousEnd||!ImageRange{0,imageSize}.contains(range.rva,range.size))return {};
+        previousEnd=range.rva+range.size;
+        const auto permissions=flags&(IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_WRITE|IMAGE_SCN_MEM_EXECUTE);
+        if(!std::memcmp(section.Name,".text\0\0",8)){
+            if(text.size||permissions!=(IMAGE_SCN_MEM_EXECUTE|IMAGE_SCN_MEM_READ))return {};
+            text=range;
+        }else if(!std::memcmp(section.Name,".data\0\0",8)){
+            if(data.size||permissions!=(IMAGE_SCN_MEM_WRITE|IMAGE_SCN_MEM_READ))return {};
             data=range;
             initializedSize=std::min<size_t>(range.size,section.SizeOfRawData);
+        }else if(!std::memcmp(section.Name,".rdata\0",8)){
+            if(readOnly.size||permissions!=IMAGE_SCN_MEM_READ)return {};
+            readOnly=range;
         }
-        if(!std::memcmp(section.Name,".rdata\0",8)&&(flags&IMAGE_SCN_MEM_READ)&&!(flags&IMAGE_SCN_MEM_WRITE))readOnly=range;
+        const auto& exceptions=nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+        if(nt.OptionalHeader.NumberOfRvaAndSizes>IMAGE_DIRECTORY_ENTRY_EXCEPTION&&
+           permissions==IMAGE_SCN_MEM_READ&&range.contains(exceptions.VirtualAddress,exceptions.Size))
+            unwind={exceptions.VirtualAddress,exceptions.Size};
     }
-    if(!text.size||!data.size||!readOnly.size)return {};
+    if(!text.size||!initializedSize||!readOnly.size)return {};
     const auto directory=[&](unsigned index)->ImageRange{
         if(nt.OptionalHeader.NumberOfRvaAndSizes<=index)return {};
         const auto dir=nt.OptionalHeader.DataDirectory[index];
@@ -85,7 +93,7 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     };
     // Inlining can move the flag stores far from the WDT formatter. Use the
     // containing x64 unwind entry to keep the search inside CMap::Load.
-    const ImageFunctions<Reader> function{base,text,readOnly,directory(IMAGE_DIRECTORY_ENTRY_EXCEPTION),get};
+    const ImageFunctions<Reader> function{base,text,readOnly,unwind,get};
     const auto functionBytes=[&](uintptr_t rva)->size_t{
         if(nt.OptionalHeader.NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_EXCEPTION||
            !nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION].Size)return nearbyMapLoadBytes(rva);
@@ -105,14 +113,21 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     result.exceptions=function.table;
     const auto tlsDir=directory(IMAGE_DIRECTORY_ENTRY_TLS);
     IMAGE_TLS_DIRECTORY64 tls{};
-    if(tlsDir.size>=sizeof tls&&object(base+tlsDir.rva,tls)&&data.contains(tls.AddressOfIndex-base,4))
+    if(tlsDir.size>=sizeof tls&&readOnly.contains(tlsDir.rva,sizeof tls)&&object(base+tlsDir.rva,tls)&&
+       tls.AddressOfIndex>=base&&data.contains(tls.AddressOfIndex-base,4))
         result.tlsIndex=tls.AddressOfIndex-base;
     const CodeView instructions{{code.get(),text.size},text.rva},constants{{ro.get(),readOnly.size},readOnly.rva};
+    resolveWeather(instructions,constants,data,result.world.layout,function);
+    if(result.vulkanDeviceVtable){
+        result.rendererFrame=resolveRendererFrame(instructions,data,base);
+        result.updateTick=resolveUpdateTick(instructions,constants,data);
+        result.cloudBands=resolveCloudBands(instructions,constants,data,layout.sky,function);
+    }
+    const auto parsers=Controls::cvarParsers(instructions);
+    result.shadow=Controls::shadows(instructions,constants,data,layout.gxDevice,parsers,function);
     if(layout.d3dVtable||layout.d3dExVtable){
         resolveRenderMatrices(instructions,data,function,result.world.layout);
         result.skySelection=resolveSkySelection(instructions,constants,layout.sky,function);
-        const auto parsers=Controls::cvarParsers(instructions);
-        result.shadow=Controls::shadows(instructions,constants,data,layout.gxDevice,parsers,function);
         result.farClip=Controls::farClip(instructions,constants,data,parsers,function);
     }
     return result;

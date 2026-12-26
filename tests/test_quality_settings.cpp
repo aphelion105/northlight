@@ -81,6 +81,19 @@ int main(){
      for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
      s.localLights=1;s.localLightLimit=0;assert(!pipelineWork(s));
      s.godrays=1;assert(!pipelineWork(s));s.celestialEffects=1;s.celestialStyle=1;assert(pipelineWork(s)&&foreverCelestial(s));s.celestialEffects=0;assert(!foreverCelestial(s));}
+    {Settings s;s.celestialEffects=1;
+     for(unsigned style:{0u,1u}){
+         s.celestialStyle=style;
+#if defined(_WIN32) && !defined(_WIN64)
+         const bool active=style!=0;
+#else
+         const bool active=true;
+#endif
+         s.treeCanopy=1;s.treeCrown=0;assert(treeLighting(s)==active);
+         s.treeCanopy=0;s.treeCrown=1;assert(treeLighting(s)==active);
+         s.treeCrown=0;assert(!treeLighting(s));
+     }
+     s.treeCanopy=s.treeCrown=1;s.celestialEffects=0;assert(!treeLighting(s));}
     {Settings s;assert(giWork(s,true));assert(!giWork(s,false));s.giStrength=0;assert(!giWork(s,true));s.giStrength=1;assert(giWork(s,true));s.gi=0;assert(!giWork(s,true));
      std::vector<std::string> problems;const auto off=parse("[Quality]\nLocalLightLimit=0\n",nullptr,problems);assert(problems.empty()&&off.localLightLimit==0);}
     /* Defaults: absent files, empty file and Preset=Quality are the 0.3.136 constants, except the 0.3.167 FarShadowInterval 4

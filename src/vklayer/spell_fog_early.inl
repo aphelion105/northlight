@@ -12,13 +12,8 @@ uint64_t spellFogOpenFrame(bool beginning,bool secondary){
     using namespace NorthlightX64World;
     using Reader=bool(*)(uintptr_t,void*,size_t);
     const auto reader=static_cast<Reader>(read);
-    static const auto proof=[reader]{
-        const auto& image=verifiedImage();
-        const auto* build=NorthlightClientBuilds::currentBuild();
-        return image.vulkanDeviceVtable&&build?verifyStockRendererFrame(reader,image.world.base,image.text,image.data,build->frame):StockRendererFrame{};
-    }();
     uint64_t serial=0;
-    readStockRendererFrame(reader,proof,serial);
+    readStockRendererFrame(reader,verifiedImage().rendererFrame,serial);
     return serial;
 }
 
@@ -133,7 +128,7 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
 }
 
 bool splitEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count){
-    if(!spellFogEarlyWanted()||!pass.legacySecondary||pass.waterBlocked||count<4||pass.executes!=count)return false;
+    if(!spellFogEarlyWanted()||!pass.legacySecondary||pass.waterBlocked||pass.executes!=count||!canSplitWorld(dev,pass))return false;
     if(!pass.earlySpellStamp||spellFogOpenFrame(false)!=pass.earlySpellStamp)return rejectEarlySpellFog(dev,0,"owning stock frame unavailable");
     if(spellFogCurveMode()<3&&!spellConsumerCopies(dev,cb,pass))return false;
     {

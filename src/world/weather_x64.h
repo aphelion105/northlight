@@ -2,8 +2,6 @@
 #include "../sky/weather_memory.h"
 
 namespace NorthlightX64World {
-inline constexpr uintptr_t StockStormIntensity = 0x08, StockRainPointer = 0x140;
-
 inline bool plausibleStockWeatherPointer(uint64_t ptr) {
     return ptr >= 0x10000 && ptr <= UINT64_C(0x7fffffffffff) && !(ptr & 7);
 }
@@ -12,12 +10,14 @@ inline bool plausibleStockWeatherPointer(uint64_t ptr) {
 // precipitation pointers for presence, never follow them.
 template<class Reader>
 NorthlightWeatherMemory::Reading readWeatherObject(Reader&& get, uintptr_t address, uint64_t& object,
-                                                   uintptr_t intensityField = StockStormIntensity,
-                                                   uintptr_t emittersField = StockRainPointer) {
+                                                   uintptr_t intensityField, uintptr_t emittersField) {
     const auto read = [&](uintptr_t at, auto& value) { return get(at, &value, sizeof value); };
     uint64_t afterWeather = 0;
     NorthlightWeatherMemory::Reading sample;
-    if (!read(address, object) || !plausibleStockWeatherPointer(object)) return {};
+    if (!address || address > UINTPTR_MAX - sizeof object ||
+        !intensityField || (intensityField & 3) || (emittersField & 7) ||
+        emittersField > 0x10000 || intensityField >= emittersField ||
+        !read(address, object) || !plausibleStockWeatherPointer(object)) return {};
 
     uint64_t precipitation[3]{}, afterPrecipitation[3]{};
     uint32_t raw = 0, afterRaw = 0;
@@ -40,7 +40,8 @@ NorthlightWeatherMemory::Reading readWeatherObject(Reader&& get, uintptr_t addre
 template<class Reader, class Image>
 NorthlightWeatherMemory::Reading readWorldWeather(Reader&& get, const Image& image) {
     const auto& layout = image.layout;
-    if (!image.base || !layout.weather || !layout.weatherIntensity || !layout.weatherEmitters) return {};
+    if (!image.base || !layout.weather || layout.weather > UINTPTR_MAX - image.base ||
+        !layout.weatherIntensity || !layout.weatherEmitters) return {};
     uint64_t object = 0;
     return readWeatherObject(get, image.base + layout.weather, object, layout.weatherIntensity, layout.weatherEmitters);
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
 """Vulkan water, magma, underwater effects and reflected actors."""
+from itertools import islice
 from shutil import copy2
 import re
 import struct
@@ -39,7 +40,7 @@ def tideglass_surface_frame(scene, enabled):
     return run(mode, **kwargs)
 
 
-_snapshot_scenes = ('ready', 'mixed')
+_snapshot_scenes = ('ready', 'mixed', 'mixed-load')
 _surface_scenes = ('surface', 'surface-mixed', 'surface-subpixel', 'surface-ghost')
 ghost_scene = dict(directory=fixture_dir, water_scene='surface-ghost', haze_scene='tideglass-surface',
                    tideglass_surface=0, haze=0, depth_max=1)
@@ -73,8 +74,9 @@ _water_batch = run_parallel([
     _distant_water_call('stock-clear', tideglass_surface=0),
     _distant_water_call('stock-fog', tideglass_surface=0, worldfog=1),
 ])
-for idx, scene in enumerate(_snapshot_scenes):
-    (stock, _), (resumed, log), (before_color, _), (before_depth, _) = _water_batch[idx * 4:(idx + 1) * 4]
+_water_results = iter(_water_batch)
+for scene in _snapshot_scenes:
+    (stock, _), (resumed, log), (before_color, _), (before_depth, _) = islice(_water_results, 4)
     assert stock == resumed, f'{scene}: the resumed native world changed color'
     mode = 'secondary-boundary' if scene == 'ready' else 'mixed-secondary'
     assert f'WATERSCENE captured prefix={mode}' in log and 'WATERSCENE released 1 command-buffer snapshot(s)' in log
@@ -88,14 +90,14 @@ for idx, scene in enumerate(_snapshot_scenes):
     check_water_pixel(stock[H * 9 // 16][W * 3 // 4], (128, 64, 191, 255))
     print(f'{scene}: retained pre-water color and depth exclude the resumed liquid draw')
 
-(fallback, log), (no_resume_off, _) = _water_batch[8:10]
+(fallback, log), (no_resume_off, _) = islice(_water_results, 2)
 assert 'WATERSCENE captured' not in log and fallback == no_resume_off
 
 
 check_water_split(run)
 
-for idx, scene in enumerate(_surface_scenes):
-    (stock, _), (surfaced, log) = _water_batch[10 + idx * 2:12 + idx * 2]
+for scene in _surface_scenes:
+    (stock, _), (surfaced, log) = islice(_water_results, 2)
     assert 'TIDEGLASS surface active material=water prefix=verified' in log, log[-2400:]
     wet_x, wet_y = 242, 165
     assert stock[wet_y][wet_x][:3] != surfaced[wet_y][wet_x][:3], (scene, stock[wet_y][wet_x], surfaced[wet_y][wet_x])
@@ -110,13 +112,13 @@ for idx, scene in enumerate(_surface_scenes):
 
 # A depth test alone can hide the water beneath the ghost. Verify the
 # 45% foreground independently, including its exclusion from actor AO.
-(effect, _), (actors, _) = _water_batch[18:20]
+(effect, _), (actors, _) = islice(_water_results, 2)
 assert abs(effect[139][270][2] - 115) <= 1, effect[139][270]
 assert actors[139][270] == BLACK, actors[139][270]
 
 # At 317 yards the fixture's native visibility has reached zero. The visible
 # liquid must get the same RGB endpoint, then receive the world volume once.
-(clear_water, _), (pixels, log), (volume_water, vol_log), (stock_clear, _), (stock_fogged, stock_log) = _water_batch[20:25]
+(clear_water, _), (pixels, log), (volume_water, vol_log), (stock_clear, _), (stock_fogged, stock_log) = islice(_water_results, 5)
 assert 'TIDEGLASS surface active' in log, log[-2400:]
 wet = pixels[165][242]
 assert all(abs(a-b)<=1 for a,b in zip(wet[:3], (166,102,51))), wet

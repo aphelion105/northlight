@@ -327,6 +327,13 @@ inline bool visibleSkyClouds(const Settings& s){return s.skyClouds&&s.skyCloudCo
 inline bool pipelineWork(const Settings& s){return s.effects&&(s.gi||s.worldShadows||s.worldFog||(s.localLights&&s.localLightLimit)||s.contactAO||s.autoBump||s.weather||s.celestialEffects||
     visibleSkyClouds(s)||s.nightBrightness||s.auroraStrength);}
 inline bool foreverCelestial(const Settings& s){return s.celestialEffects&&s.celestialStyle;}
+inline bool treeLighting(const Settings& s){
+#if defined(_WIN32) && !defined(_WIN64)
+    return foreverCelestial(s)&&(s.treeCanopy||s.treeCrown);
+#else
+    return s.celestialEffects&&(s.treeCanopy||s.treeCrown);
+#endif
+}
 inline bool showOriginalTerrainShadows(const Settings& s,bool directionalRequested,bool ownsDirectional){
     return !s.shadowProvider||!s.disableOriginalTerrainShadows||(directionalRequested&&!ownsDirectional);
 }

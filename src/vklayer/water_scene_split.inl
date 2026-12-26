@@ -1,18 +1,9 @@
-// Vulkan lets a list recorded against one render pass run in any compatible one. Needs objectLock.
-bool compatibleWaterPass(Device* dev,VkRenderPass recorded,VkRenderPass executed){
-    if(recorded==executed)return true;
-    const auto a=dev->passShapes.find(recorded),b=dev->passShapes.find(executed);
-    return a!=dev->passShapes.end()&&b!=dev->passShapes.end()&&a->second.waterLayout&&b->second.waterLayout&&
-        std::equal(a->second.attachments.begin(),a->second.attachments.end(),b->second.attachments.begin(),b->second.attachments.end(),
-                   [](const VkAttachmentDescription& x,const VkAttachmentDescription& y){return x.format==y.format&&x.samples==y.samples;});
-}
-
 // Needs replayLock and objectLock.
 const ReplayList* waterSecondary(Device* dev,const OpenPass& pass,VkCommandBuffer secondary){
     const auto entry=dev->replayLists.find(secondary);
     if(entry==dev->replayLists.end())return nullptr;
     const auto& list=*entry->second;
-    if(list.broken||!compatibleWaterPass(dev,list.inheritedPass,pass.rp)||(list.inheritedFramebuffer&&list.inheritedFramebuffer!=pass.fb))return nullptr;
+    if(list.broken||!compatibleScenePassLocked(dev,pass.rp,list.inheritedPass)||(list.inheritedFramebuffer&&list.inheritedFramebuffer!=pass.fb))return nullptr;
     return &list;
 }
 
@@ -71,9 +62,7 @@ MagmaDrawBlock magmaDrawBlock(Device* dev,const ReplayList& list){
 
 bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count,const VkCommandBuffer* batch,MagmaBlockCapture& capture){
     if(!waterSnapshotForced&&!waterSurfaceWanted.load(std::memory_order_relaxed))return false;
-    if(!pass.legacySecondary||pass.waterCaptured||pass.waterBlocked)return false;
-    // indoors a learned world pass can run fewer than 4 lists
-    if(pass.executes<4&&!journalWorldPass(dev,pass.rp,pass.fb))return false;
+    if(!pass.legacySecondary||pass.waterCaptured||pass.waterBlocked||!canSplitWorld(dev,pass))return false;
     const size_t batchStart=pass.secondaries.size()-count;
     const ReplayList* mixed=nullptr;
     MagmaDrawBlock magma;
@@ -85,9 +74,8 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     };
     const auto unavailable=[&](const char* reason){
         if(capturing.load(std::memory_order_relaxed))record(cb,fmt("NORTHLIGHT_WATER_SCENE_FALLBACK %s",reason));
-#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        logf("WATERSCENE fallback: %s",reason);
-#endif
+        static std::atomic<bool> reported{false};
+        if(!reported.exchange(true))logf("WATERSCENE fallback: %s",reason);
         return false;
     };
     {

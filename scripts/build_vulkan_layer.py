@@ -1490,7 +1490,6 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=(), generate
         },
     }
     (out / 'northlight.vulkan.manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    shutil.copyfile(SOURCE.parent / 'northlight-client-builds.json', out / 'northlight-client-builds.json')
     print(f'{dll}\n{out / "northlight.vulkan.manifest.json"}')
 
 

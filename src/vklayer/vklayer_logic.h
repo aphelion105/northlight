@@ -29,6 +29,26 @@ inline LiquidSurface stockLiquidSurface(uint64_t vertex,uint64_t fragment){
     if(vertex==UINT64_C(0x5bb2e262dd748726)&&fragment==UINT64_C(0x484a65c5de9728c7))return LiquidSurface::Magma;
     return LiquidSurface::Unknown;
 }
+// All aliases of a shared module must identify the same liquid and stage.
+inline LiquidSurface liquidModule(const std::string& stage,const std::vector<std::string>& names){
+    if(names.empty()||(stage!="vertex"&&stage!="pixel"))return LiquidSurface::Unknown;
+    const bool vertex=stage=="vertex";
+    auto result=LiquidSurface::Unknown;
+    for(const auto& name:names){
+        const auto role=name.substr(0,name.find_first_of(":@"));
+        LiquidSurface kind;
+        if(role==(vertex?"vsLiquidWater":"psLiquidWater")||role==(vertex?"vsLiquidWaterNoSpec":"psLiquidWaterNoSpec"))
+            kind=LiquidSurface::Water;
+        else if(role==(vertex?"vsLiquidMagma":"psLiquidMagma"))kind=LiquidSurface::Magma;
+        else return LiquidSurface::Unknown;
+        if(result!=LiquidSurface::Unknown&&result!=kind)return LiquidSurface::Unknown;
+        result=kind;
+    }
+    return result;
+}
+inline LiquidSurface stockLiquidSurface(LiquidSurface vertex,LiquidSurface fragment){
+    return vertex==fragment?vertex:LiquidSurface::Unknown;
+}
 
 // The stock client's built-in world-name program (plain names drawn inside the world pass), by the module hashes the layer
 // logs for unlisted shaders (`unmatched:<hash>/<size>`): vertex 3172 bytes, fragment 7112 bytes.

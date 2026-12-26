@@ -44,7 +44,7 @@ struct NativeLighting {
     enum class Source { Tracked, MenuBank };
     template<class Rows> ComPtr<ID3D11Buffer> bind(ID3D11Device1 *d,ID3D11DeviceContext1 *ctx,ID3D11Buffer *native,
             const Rows &rows,unsigned count,const float (*world)[4],const NorthlightLocalLights::Light *lights,unsigned lightCount,
-            UINT constantCount=4096,Source source=Source::Tracked) {
+            UINT constantCount=4096,Source source=Source::Tracked,UINT nativeFirst=0) {
         if (!partial) return {};
         float rgb[4][4]; std::memcpy(rgb,rows.c[17],sizeof rgb);
         bool changed=false;
@@ -71,7 +71,11 @@ struct NativeLighting {
             if (FAILED(d->CreateBuffer(&upload,nullptr,&patch))) return {};
         }
         D3D11_BUFFER_DESC desc; native->GetDesc(&desc);
-        if (desc.ByteWidth!=bytes) {
+        if (nativeFirst>desc.ByteWidth/16 || constantCount>4096 || constantCount<21) return {};
+        const UINT range=std::min(constantCount,desc.ByteWidth/16-nativeFirst)*16;
+        if (range<21*16) return {};
+        if (range!=bytes) {
+            desc.ByteWidth=range;
             desc.Usage=D3D11_USAGE_DEFAULT; desc.CPUAccessFlags=desc.MiscFlags=desc.StructureByteStride=0;
             desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
             ComPtr<ID3D11Buffer> next;
@@ -81,7 +85,8 @@ struct NativeLighting {
         ctx->UpdateSubresource(patch.Get(),0,nullptr,rgb,0,0);
         // Queue both copies on the GPU. A NO_OVERWRITE CPU update can race
         // the preceding copy of skinning and projection constants.
-        ctx->CopyResource(replacement.Get(),native);
+        const D3D11_BOX sourceBox{nativeFirst*16,0,0,nativeFirst*16+range,1,1};
+        ctx->CopySubresourceRegion1(replacement.Get(),0,0,0,0,native,0,&sourceBox,0);
         const D3D11_BOX box{0,0,0,sizeof rgb,1,1};
         ctx->CopySubresourceRegion1(replacement.Get(),0,17*16,0,0,patch.Get(),0,&box,0);
         const UINT first=0;

@@ -39,7 +39,7 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
         const auto journal=dev->replayLists.find(cb);
         if(journal==dev->replayLists.end())continue;
         const auto& list=*journal->second;
-        if(!list.active||list.broken||!list.oneTime||list.inheritedPass!=pass.rp||
+        if(!list.active||list.broken||!list.oneTime||!compatibleScenePassLocked(dev,pass.rp,list.inheritedPass)||
            (list.inheritedFramebuffer&&list.inheritedFramebuffer!=pass.fb))continue;
         if(list.earlySpellStamp!=pass.earlySpellStamp){++seen.stale;continue;}
         ++seen.journals;
