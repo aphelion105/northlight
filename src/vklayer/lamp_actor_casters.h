@@ -21,6 +21,8 @@ constexpr float PlacedRadius=.25f,PlacedAxis=.01f;
 constexpr float LampModelMargin=.5f;
 // The stream has no bounds, so a mount-sized box around the root stands in for the body.
 constexpr float BodyRadius=2.5f,BodyBelow=1.5f,BodyAbove=5.f;
+inline NorthlightGI::Vec3 bodyLow(const NorthlightGI::Vec3& root){return {root.x-BodyRadius,root.y-BodyRadius,root.z-BodyBelow};}
+inline NorthlightGI::Vec3 bodyHigh(const NorthlightGI::Vec3& root){return {root.x+BodyRadius,root.y+BodyRadius,root.z+BodyAbove};}
 
 // One draw or indirect sub-draw: `count` roots from `first` in Casters::roots.
 struct Caster {size_t command=0;uint32_t sub=0;size_t first=0;uint32_t count=0;};
@@ -52,6 +54,23 @@ inline void limitRadius(Casters& casters,const NorthlightGI::Vec3& eye,const Nor
         for(uint32_t k=0;k<draw.count;++k)for(const auto& centre:centres)
             if(squaredDistance(casters.roots[draw.first+k],centre)<=radius*radius)return false;
         return true;
+    }),casters.draws.end());
+}
+// Removes the draws no lamp in `lit` can reach. Same range test as staticCasterFaces, so reach() finds the same faces.
+template<class Cubes> void dropUnreachable(Casters& casters,const Cubes& lit){
+    const NorthlightGI::Vec3* last=nullptr;
+    bool lastInRange=false;
+    const auto inRange=[&](const NorthlightGI::Vec3& root){
+        // One body has many draws with the same root.
+        if(last&&last->x==root.x&&last->y==root.y&&last->z==root.z)return lastInRange;
+        last=&root;
+        const auto low=bodyLow(root),high=bodyHigh(root);
+        return lastInRange=std::any_of(lit.begin(),lit.end(),[&](const auto& cube){
+            return !NorthlightPointShadow::recordOutsideSphere(low,high,cube.light,NorthlightPointShadow::FaceContentSphereMargin);
+        });
+    };
+    casters.draws.erase(std::remove_if(casters.draws.begin(),casters.draws.end(),[&](const Caster& draw){
+        return std::none_of(casters.roots.begin()+draw.first,casters.roots.begin()+draw.first+draw.count,inRange);
     }),casters.draws.end());
 }
 using Placements=std::vector<NorthlightGI::WorldPlacementCoverage>;
@@ -94,9 +113,7 @@ inline Lamp reach(const NorthlightLocalLights::Light& light,const Casters& caste
         float distance=nearest;
         for(uint32_t k=0;k<draw.count;++k){
             const auto& root=casters.roots[draw.first+k];
-            const unsigned touched=NorthlightPointShadow::staticCasterFaces(clip,light,
-                NorthlightGI::Vec3(root.x-BodyRadius,root.y-BodyRadius,root.z-BodyBelow),
-                NorthlightGI::Vec3(root.x+BodyRadius,root.y+BodyRadius,root.z+BodyAbove));
+            const unsigned touched=NorthlightPointShadow::staticCasterFaces(clip,light,bodyLow(root),bodyHigh(root));
             if(!touched)continue;
             // An instanced draw cannot be split, so one placed instance keeps the whole draw out.
             if(placed(models,root,casters.axes[draw.first+k],eye,lamp.placementTests)){mask=0;break;}

@@ -152,7 +152,8 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     std::vector<uint32_t> subDraws;
     std::deque<ReplayOp> direct;
     uint32_t culledItems=0;
-    const auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps);
+    auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps);
+    nlvk::lamp_actors::dropUnreachable(casters,cubes);
     size_t placementTests=0;
     std::vector<nlvk::lamp_actors::Lamp> lamps;
     if(!casters.draws.empty())for(const auto& cube:cubes){
