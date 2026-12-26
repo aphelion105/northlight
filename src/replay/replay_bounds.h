@@ -1,5 +1,8 @@
 #pragma once
 #include "actor_deformation.h"
+#if defined(_WIN32) && defined(__i386__)
+#include "cpu_simd.h"
+#endif
 #include "replay_bounds_budget.h"
 #include "captured_constant_epoch.h"
 #include "position_bounds_scan.h"
