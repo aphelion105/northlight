@@ -6121,6 +6121,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
         if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
         if(!pacing.pointShadows.empty())logf("%s",pacing.pointShadows.c_str());
+        if(!pacing.lampActors.empty())logf("%s",pacing.lampActors.c_str());
         hostStageWindowPresent(dev,frame,!pacing.summary.empty());
     }else{
         framePacing.pause();

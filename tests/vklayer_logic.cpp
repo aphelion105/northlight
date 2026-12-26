@@ -1170,6 +1170,72 @@ static void framePacingPointShadowWork(){
     CHECK(has(window(false),idle));
 }
 
+// The steps of the lamp actor work are means per frame, its counts are totals, both for the summary's window.
+static void framePacingLampActorSteps(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&]{now+=10*Ms;return pacing.present(now,++frame,-1.f);};
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    const auto window=[&](bool busy){
+        std::string line;
+        for(unsigned i=0;i<P::SummaryFrames;++i){
+            if(busy){
+                pacing.add(P::LampActorsCpu,8*Ms);
+                pacing.add(P::LampActorVisit,Ms);pacing.add(P::LampActorCulled,Ms/2);pacing.add(P::LampActorRoots,4*Ms);
+                pacing.add(P::LampActorTests,2*Ms);
+                if(i%2)pacing.add(P::LampActorDraw,Ms);
+                pacing.count(P::ActorDraws,700);pacing.count(P::ActorInstances,900);
+                pacing.count(P::ActorCulledItems,8192);pacing.count(P::ActorPlacementTests,4000000);
+            }
+            const auto report=step();
+            CHECK(report.lampActors.empty()==report.summary.empty());
+            line=report.lampActors;
+        }
+        return line;
+    };
+    const char* const busy="frames=600 | per frame: visit 1.000 culled list 0.500 roots 4.000 lamp tests 2.000 draw 0.500 of 8.000 ms"
+        " | draws=420000 instances=540000 culled items=4915200 placed models tested=2400000000";
+    const char* const idle="frames=600 | per frame: visit 0.000 culled list 0.000 roots 0.000 lamp tests 0.000 draw 0.000 of 0.000 ms"
+        " | draws=0 instances=0 culled items=0 placed models tested=0";
+
+    pacing.count(P::ActorDraws,9);   // before the first present, which only starts the clock
+    step();
+    const auto line=window(true);
+    CHECK(line.find("PACING lamp actors present=601 ")==0&&has(line,busy));
+    CHECK(has(window(false),idle));
+
+    // The steps follow each other without a gap, so together they fill the scope around them.
+    const auto spend=[](uint64_t ns){const auto from=P::nowNs();while(P::nowNs()-from<ns){}};
+    {
+        const nlvk::PacingScope whole(pacing,P::LampActorsCpu);
+        nlvk::PacingSteps steps(pacing,P::LampActorVisit);
+        spend(30*Ms);
+        steps.next(P::LampActorRoots);
+        spend(60*Ms);
+    }
+    const auto text=window(false);
+    double visit=0,culled=0,roots=0,tests=0,draw=0,total=0;
+    const auto from=text.find("visit ");
+    CHECK(from!=std::string::npos&&std::sscanf(text.c_str()+from,"visit %lf culled list %lf roots %lf lamp tests %lf draw %lf of %lf ms",
+                                               &visit,&culled,&roots,&tests,&draw,&total)==6);
+    CHECK(visit>=.05&&roots>=.1&&culled==0&&tests==0&&draw==0&&std::fabs(visit+roots-total)<=.05*total);
+
+    // Diagnostics off measures nothing, also for steps that go on after it is turned on.
+    NorthlightDiagnostics::configure(false);
+    {
+        nlvk::PacingSteps steps(pacing,P::LampActorVisit);
+        pacing.count(P::ActorDraws,9);
+        NorthlightDiagnostics::configure(true);
+        spend(6*Ms);
+        steps.next(P::LampActorRoots);
+        spend(6*Ms);
+    }
+    CHECK(has(window(false),idle));
+}
+
 // GPU stage times land in the window they were recorded in, whenever the results arrive.
 static void gpuStageWindow(){
     using W=nlvk::GpuStageWindow;
@@ -2930,7 +2996,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();framePacingLampActorSteps();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

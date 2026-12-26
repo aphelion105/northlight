@@ -33,6 +33,9 @@ static void reaching(){
     // The lantern the lamp belongs to is a placed model; a player next to it is not.
     const auto mixed=reach(light,at({{0,0,1},{1,0,0}}),model({0,0,1}),256);
     assert(!mixed.masks[0]&&mixed.masks[1]);
+    // Counts the placed models looked at: none for a root out of reach, and none after a match.
+    auto pair=model({0,0,1});pair.push_back(model({40,0,0})[0]);
+    assert(mixed.placementTests==2&&reach(light,at({{0,0,1},{1,0,0},{60,0,0}}),pair,256).placementTests==3);
     Casters instanced;
     instanced.roots={{2,0,0},{0,0,1}};instanced.axes={Upright,Upright};instanced.draws={{0,0,0,2}};
     assert(reach(light,instanced,{},256).faces&&!reach(light,instanced,model({0,0,1}),256).faces);

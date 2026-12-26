@@ -5,7 +5,8 @@
 // `commands` is the whole journal, with every GPU-culled op replaced by its direct draws, which `direct` keeps.
 // Only draws with readable roots become casters. Takes objectLock.
 nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                                            std::vector<ActorCommand>& commands,std::vector<uint32_t>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems){
+                                            std::vector<ActorCommand>& commands,std::vector<uint32_t>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems,
+                                            nlvk::PacingSteps& steps){
     namespace A=nlvk::actor_selection;
     nlvk::lamp_actors::Casters out;
     float radius=0;
@@ -56,11 +57,14 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         if(actor&&!command.op->instances&&command.op->indirect.indexed&&command.op->indirect.count)
             culled.push_back({&command.op->indirect});
     },unused);
+    steps.next(nlvk::FramePacing::LampActorCulled);
     {
         std::lock_guard<std::mutex> guard(objectLock);
         culled.erase(std::remove_if(culled.begin(),culled.end(),[&](const CulledDraws& item){return !culledOnGpu(dev,*item.call);}),culled.end());
         for(size_t i=0;i<culled.size();++i)if(!culled[i].searched)culledItems+=readCulledDraws(dev,culled,i);
     }
+    // Timed as a whole: a clock read per draw would add to what it measures.
+    steps.next(nlvk::FramePacing::LampActorRoots);
     size_t nextCulled=0;
     for(const auto& [command,rigid]:visited){
         if(!command.op||command.op->kind!=ReplayOp::Actor){commands.push_back(command);subDraws.push_back(0);continue;}
@@ -91,6 +95,10 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
         for(uint32_t i=0;i<read.subs.size();++i)
             if(const auto& sub=read.subs[i];sub.instances)add(index,i,&read.roots[sub.first],&read.axes[3*sub.first],sub.instances);
     }
+    steps.next(nlvk::FramePacing::LampActorTests);
+    framePacing.count(nlvk::FramePacing::ActorDraws,unsigned(out.draws.size()));
+    framePacing.count(nlvk::FramePacing::ActorInstances,unsigned(out.roots.size()));
+    framePacing.count(nlvk::FramePacing::ActorCulledItems,culledItems);
     nlvk::lamp_actors::limitRadius(out,{state.position[0],state.position[1],state.position[2]},
                                    {state.inverseView[8],state.inverseView[9],state.inverseView[10]},radius);
     return out;
@@ -126,19 +134,22 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
                         const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes) try {
     using nlvk::PointShadowCubes;
     const nlvk::PacingScope actorTime(framePacing,nlvk::FramePacing::LampActorsCpu);
+    nlvk::PacingSteps steps(framePacing,nlvk::FramePacing::LampActorVisit);
     auto& c=dev->pointCubes;
     if(!settings.actorShadows||!dev->actorSun.enabled||!dev->actorSun.pass||!frame.regs||!state.hazeInputs)return 0;
     std::vector<ActorCommand> commands;
     std::vector<uint32_t> subDraws;
     std::deque<ReplayOp> direct;
     uint32_t culledItems=0;
-    const auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems);
+    const auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps);
+    size_t placementTests=0;
     std::vector<nlvk::lamp_actors::Lamp> lamps;
     if(!casters.draws.empty())for(const auto& cube:cubes){
         auto lamp=nlvk::lamp_actors::reach(cube.light,casters,cube.casters->placedModels,PointShadowCubes::Size);
-        lamp.slot=cube.slot;lamp.faces&=cube.faces;
+        lamp.slot=cube.slot;lamp.faces&=cube.faces;placementTests+=lamp.placementTests;
         if(lamp.faces)lamps.push_back(std::move(lamp));
     }
+    framePacing.count(nlvk::FramePacing::ActorPlacementTests,unsigned(placementTests));
     const auto countFaces=[&]{
         unsigned total=0;
         if(NorthlightDiagnostics::enabled())for(const auto& lamp:lamps)total+=nlvk::lamp_actors::faceCount(lamp.faces);
@@ -150,6 +161,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     framePacing.count(nlvk::FramePacing::ActorFacesOverLimit,reached-std::min(reached,countFaces()));
     nlvk::lamp_actors::forgetDrawn(c.actorsDrawn,c.slots,cubes);
     if(lamps.empty())return 0;
+    steps.next(nlvk::FramePacing::LampActorDraw);
 
     const HostTarget* depth=nullptr;
     VkFramebuffer framebuffer=VK_NULL_HANDLE;

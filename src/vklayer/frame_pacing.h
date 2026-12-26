@@ -16,17 +16,19 @@ namespace nlvk {
 
 class FramePacing {
 public:
-    // Outer parts never nest on one thread. The others run inside one: SubmitDriver in SubmitHook, LampActorsCpu in
-    // PointShadowCpu, and that and the gi parts in WorldPassRecord. Only outer parts may be subtracted from the interval.
+    // Outer parts never nest on one thread. The others run inside one: SubmitDriver in SubmitHook, the LampActor steps
+    // in LampActorsCpu, that in PointShadowCpu, and that and the gi parts in WorldPassRecord. Only outer parts may be subtracted from the interval.
     enum Part{SubmitHook,SubmitDriver,PresentPrep,PresentCall,Acquire,FenceWait,GiFrame,GiLatest,
-              WorldPassRecord,PointShadowCpu,LampActorsCpu,Parts};
+              WorldPassRecord,PointShadowCpu,LampActorsCpu,
+              LampActorVisit,LampActorCulled,LampActorRoots,LampActorTests,LampActorDraw,Parts};
     static constexpr bool outer(Part part){
         return part==SubmitHook||part==PresentPrep||part==PresentCall||part==Acquire||part==FenceWait||part==WorldPassRecord;
     }
     // Point shadow work recorded into command buffers, and work left out. Totals per summary window.
     enum Work{ShadowPasses,SlotsRecorded,FacesRecorded,SlotsWithoutCasters,SlotsNotDue,SlotsHeld,FacesNotScheduled,
-              ActorFacesReached,ActorFacesMerged,ActorFacesOverLimit,Works};
-    struct Report{std::string spike,summary,pointShadows;};
+              ActorFacesReached,ActorFacesMerged,ActorFacesOverLimit,
+              ActorDraws,ActorInstances,ActorCulledItems,ActorPlacementTests,Works};
+    struct Report{std::string spike,summary,pointShadows,lampActors;};
     static constexpr double SpikeFloorMs=12.0,SpikeRatio=2.5;
     static constexpr unsigned SummaryFrames=600,MaxSpikeLines=1000;
 
@@ -128,6 +130,14 @@ public:
                 total64(SlotsWithoutCasters),total64(SlotsNotDue),total64(SlotsHeld),total64(FacesNotScheduled),
                 total64(ActorFacesReached),total64(ActorFacesMerged),total64(ActorFacesOverLimit));
             report.pointShadows=line;
+            std::snprintf(line,sizeof line,
+                "PACING lamp actors present=%llu frames=%u"
+                " | per frame: visit %.3f culled list %.3f roots %.3f lamp tests %.3f draw %.3f of %.3f ms"
+                " | draws=%llu instances=%llu culled items=%llu placed models tested=%llu",
+                frame,unsigned(samples_.size()),sums_[LampActorVisit]/n,sums_[LampActorCulled]/n,sums_[LampActorRoots]/n,
+                sums_[LampActorTests]/n,sums_[LampActorDraw]/n,sums_[LampActorsCpu]/n,
+                total64(ActorDraws),total64(ActorInstances),total64(ActorCulledItems),total64(ActorPlacementTests));
+            report.lampActors=line;
             clearWindow();
         }
         return report;
@@ -173,6 +183,25 @@ public:
     ~PacingScope(){if(start_)pacing_.end(part_,FramePacing::nowNs()-start_);}
     PacingScope(const PacingScope&)=delete;
     PacingScope& operator=(const PacingScope&)=delete;
+private:
+    FramePacing& pacing_;
+    FramePacing::Part part_;
+    uint64_t start_;
+};
+
+// Splits a scope into parts that follow each other, one clock read per change. For parts that are not outer.
+class PacingSteps {
+public:
+    PacingSteps(FramePacing& pacing,FramePacing::Part first):pacing_(pacing),part_(first),start_(NorthlightDiagnostics::enabled()?FramePacing::nowNs():0){}
+    ~PacingSteps(){next(part_);}
+    PacingSteps(const PacingSteps&)=delete;
+    PacingSteps& operator=(const PacingSteps&)=delete;
+    void next(FramePacing::Part part){
+        if(!start_)return;
+        const uint64_t now=FramePacing::nowNs();
+        pacing_.add(part_,now-start_);
+        part_=part;start_=now;
+    }
 private:
     FramePacing& pacing_;
     FramePacing::Part part_;

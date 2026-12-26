@@ -4,25 +4,41 @@
 
 An area of Duskwood with multiple point lights exhibits poor performance on the stock x64 Vulkan layer (`src/vklayer/`), dropping to ~30 fps at times.
 
-## Runtime Evidence (`D:\Games\wow64\northlight\northlight.vulkan.log`)
+## Runtime Evidence (P0.2 captures, 2026-12-26)
 
-Historical capture (reported 21:16:36.872–21:18:35.961, 6,443 lines). The live log has since been overwritten. The original samples and DLL match are unverified. Re-establish the baseline in P0.2.
+Five launches of the x64 client at one parked view in the Duskwood test spot (`map=Azeroth`, 1920x1080, in-game shadow quality 0, `Preset=Quality`, `RenderProfile=0`, `Diagnostics=1`). Every world frame refreshed 14 lamps and 84 faces. Exact coordinates were not recorded. Logs, settings, DLLs and the toggle patch are in `out/point-light-baseline/` (gitignored, local only). The layer was built from `3f2a4ac1`. Reference DLL SHA-256 starts `89206cb8`, the DLL without lamp actors `9c44856a`.
 
-- **Frametime & spikes (`PACING`)**: Steady-state `p50` is **16.7–19.5 ms** (~51–60 fps), with spikes of **48–104 ms** (e.g., `interval=100.6 ms ... elsewhere 99.5 ms`, `elsewhere 100.3 ms`).
-- **GPU estimates**. Adding the reported `EFFECTS` stage means gives 3.42–3.52 ms. Each stage has its own sample count (`hostLogTiming`), so this sum cannot establish total GPU time per frame. `GPUBUDGET` reported 1.78–2.30 ms at level 3.
-- **Point-light candidates** (~1.25 ms sum of reported stage means)
-  - `point shadow lighting`: **0.589–0.612 ms** (largest single GPU pass in the layer)
-  - `point shadow faces`: **0.411 ms**
-  - `point shadow actors`: **0.153 ms**
-  - `local lighting`: **0.068–0.071 ms** (36–41 lights, 3–5 batches — already cheap)
-- **Refresh samples**. Eight of nine reported samples showed 54–90 faces for 9–15 lamps, e.g. `POINTSHADOW refresh map=Azeroth slots=15 faces=90 limit=64`. The layer logs the first refresh, mode changes and periodic snapshots (`point_shadow_cubes.inl:350–354`). These counts describe individual refreshes.
-- **Other possible contributors**. Check these against individual spikes before ruling them out.
-  - Catalogue/equipment fog scattering (`early spell fog curve 0.032 ms`).
-  - `CATALOGUEPOINTSHADOW` worker builds (45 total, ~1 ms bursts off-thread).
-  - Post-startup pipeline creation (0 after `21:17:05`).
-  - `submit` (0.12–0.15 ms), `present prep` (0.005–0.026 ms), `acquire` (0.002 ms), `fence waits` (0.006–0.409 ms).
-  - Background `LOCALPROBEGI` (ran off-thread; 111.7 ms upload fell inside a zero-spike window).
-- **Measurement gap**. `FramePacing` reports selected world work such as GI but leaves world recording in `elsewhere` along with other client and layer time.
+The isolation runs use `GpuBudgetMs=0`, `ActorShadowCpuMs=0` and the fixed keys from P0.2. Each value is the median of seven complete 600-present windows after warm-up. GPU columns are ms per measured frame from `PACING gpu stages`.
+
+| Run | p50 ms | p95 ms | World record CPU | Point shadows CPU | Lamp actors CPU | Actor faces merged per frame | GPU faces / actors / lighting | GPU all stages |
+|---|---|---|---|---|---|---|---|---|
+| Defaults (`1-defaults`) | 23.59 | 25.40 | 16.93 | 11.49 | 11.29 | 4.1 | 0.52 / 0.09 / 0.64 | 6.83 |
+| On (`2-reference`) | 22.45 | 24.06 | 16.08 | 10.94 | 10.72 | 29.1 | 0.38 / 0.55 / 0.51 | 6.02 |
+| On, repeat (`4-reference`) | 22.35 | 24.14 | 15.90 | 10.96 | 10.75 | 29.1 | 0.38 / 0.54 / 0.51 | 6.03 |
+| Point shadows off (`2-reference`) | 10.95 | 12.31 | 4.37 | 0 | 0 | 0 | 0 / 0 / 0 | 4.45 |
+| Off, repeat (`4-reference`) | 11.01 | 12.36 | 4.36 | 0 | 0 | 0 | 0 / 0 / 0 | 4.42 |
+| No lamp actors (`3-no-lamp-actors`) | 11.26 | 12.58 | 4.65 | 0.21 | 0 | 0 | 0.39 / 0 / 0.49 | 5.36 |
+| No lamp actors, repeat (`5-no-lamp-actors`) | 11.41 | 12.80 | 4.71 | 0.21 | 0 | 0 | 0.38 / 0 / 0.49 | 5.36 |
+
+- **Lamp actors are the bottleneck.** Suppressing them cuts p50 by about 11 ms in both comparisons, close to their measured 10.7 ms of CPU time.
+- **Everything else in point shadows is small.** Point shadows without lamp actors cost 0.3–0.4 ms of p50 over point shadows off, with 0.21 ms of CPU and about 0.9 ms of GPU time. This p50 difference is below the 1 ms noise limit.
+- **The cost does not follow the number of merged faces.** Defaults merge 4.1 faces per frame and the isolation runs 29.1, yet lamp actor CPU time is about the same. This points at the work before drawing: finding the actors (`lampActorCasters`) and testing them against each lamp (`reach`). The step timings below confirm it.
+- **Frames are CPU limited here.** Layer GPU time stays between 4.4 and 6.8 ms against 22–24 ms frames.
+- **Spikes.** Steady windows with point shadows on have a max near 26 ms. Isolated 25–55 ms spikes occur in all three states, so point shadows do not explain them. Window p50 also drifts by 1–2 ms with world recording in every state.
+- **Coverage.** `STATICSUN actors active` and `STATICSUN native owned=1` appear in the runs without lamp actors, so sun actors still rendered. `POINTSHADOW isolation lampactors=0` appears only there. No log reports `EFFECTS gpu timing is full`. The runs without lamp actors have some incompletely measured GPU frames (5–40 of 600 at the median).
+- **Excluded.** The first window of each launch, the windows where the setting changed, and the end of `1-defaults` (a 1,178 ms stall, then p50 33.9 ms).
+
+**Lamp actor steps (task 2.1, `6-lamp-actor-steps`).** One more launch with the isolation settings and the step timers, DLL SHA-256 `a3500353`. It again refreshed 14 lamps and merged 29.1 actor faces per frame. Values are medians of the seven windows ending at presents 2401–6001, in CPU ms per frame. p50 was 23.10 ms.
+
+| Command visit | GPU-culled list | Root and axes reads | Lamp tests | Drawing and merges | Lamp actors total |
+|---|---|---|---|---|---|
+| 0.019 | 0.072 | **10.631** | 0.104 | 0.450 | 11.277 |
+
+- **Root and axes reads are the slowest step**, at 94% of lamp actor CPU time. The steps add up to the total within 0.1%. P1A.2 therefore takes its batched read path (`NorthlightMappedRead::gather`).
+- Each frame reads 1,386 draws, all with one instance, so one draw costs about 7.7 µs. The culled list has about 2,860 items per frame, and about 13,000 placed models are tested.
+- The step time also includes building the draw list and lock waits. They are not timed separately.
+
+**Decision: continue.** Point shadows show a repeatable frame-interval cost of about 11 ms, nearly all of it lamp actor CPU time. Phase 1A therefore runs before Phase 1, whose static face reuse can save only about 0.2 ms of CPU and 0.4 ms of GPU time in this view.
 
 ## Candidate costs in `src/vklayer/`
 
@@ -36,6 +52,7 @@ Historical capture (reported 21:16:36.872–21:18:35.961, 6,443 lines). The live
    - The layer calls `drawLampActors` only for nonempty refresh work. Actor settings, device resources, frame inputs and coverage can still prevent any draws (`lamp_actor_shadow.inl:129–143`).
    - Sun and lamp selection both traverse `visitActorCommands`. Sun selection reads indirect commands for detail splitting (`actor_shadow_selection.inl:134–146`). Lamp discovery also reconstructs GPU-culled draws under `objectLock`, scanning up to 8,192 items per distinct argument/count buffer pair (`culled_draws.inl:11–16`).
    - `reach` checks each lamp against actor instances. `placed()` may scan the placed models for each root, rejecting distant origins before comparing orientation.
+   - `addDirect` (`lamp_actor_shadow.inl:28–47`) reads each instance's bone index and then its 48-byte palette twice (`paletteRoot`, `paletteAxes`), straight from the client's mapped buffers. The comment above `noteDraw` in `vk_layer_northlight.cpp` calls these device-local, host-visible rows slow to read from the CPU. The first Duskwood refresh had 738 GPU-culled draws. This is the main suspect, not a measured result. `culled_draws.inl` and `receiver_marks.inl` already avoid such reads with `NorthlightMappedRead::copy` and `gather` (`src/core/replay_mapped_read.h`).
    - Each admitted face can need actor projection followed by a merge that keeps the nearest depth. The merge uses the host draw path, including cache lookups under `hostLock`.
 
 3. **Per-light recording overhead** (`point_shadow_cubes.inl:358–402`).
@@ -57,6 +74,15 @@ Historical capture (reported 21:16:36.872–21:18:35.961, 6,443 lines). The live
 |---|---|---|---|
 | **P0.1** | Time `injectWorld` (merged flush and inline reinjection) as `WorldPassRecord`. Report `PointShadowCpu` inside it and `LampActorsCpu` inside point work. Include shared discovery separately once if moved. Append timings and residual to `PACING spike` and `PACING summary`. Subtract only the outer elapsed time once, clamp residuals at zero and flag overlap or scopes spanning presents. | `src/vklayer/{frame_pacing.h,vklayer_device_state.inl,vk_layer_northlight.cpp,point_shadow_cubes.inl,lamp_actor_shadow.inl,effect_host.inl}`, `tests/vklayer_logic.cpp`, `docs/x64-vulkan-layer.md` | Test nesting, summary reset, overlap and diagnostics off. Compare individual spikes and window means separately. The residual estimates unexplained wall time. Component means cannot partition p50. |
 | **P0.2** | With `Diagnostics=1`, capture defaults separately. For matched isolation runs set `GpuBudgetMs=0`, `ActorShadowCpuMs=0`, enable the layer shadow provider (`ShadowProvider` nonzero with Shadows available), keep `ShadowStrength > 0`, set the stock client’s in-game shadow quality to `0` so `STATICSUN` owns shadows (`docs/x64-vulkan-layer.md:261–262`), set `ActorShadows=1` before launch (`docs/x64-vulkan-layer.md:64`) and verify active sun and lamp actor coverage in the reference. Keep `LocalLights`, `WorldShadows`, `ActorShadows` and a nonzero shadow limit fixed on. Compare point shadows on, off, then on with only lamp actor discovery and merges suppressed by a temporary local compile-time toggle in `lamp_actor_shadow.inl` (built into a separate isolation DLL before launch so it avoids `tests/test_vklayer_switches.py`’s allow-list and requires no `build_vulkan_layer.py` CLI flag). Log the toggle state and verify sun actors still render. | `lamp_actor_shadow.inl`, Duskwood live capture | Estimate frame interval and spike changes for all point shadows and for lamp actors separately. Remove the toggle after the captures. Reapply it for one repeat of the three-way comparison after Phase 2, which decides whether Phase 3 runs, then remove it again before any further validation. |
+
+### Phase 1A: Cut the CPU cost of finding lamp actors (Before Phase 1)
+
+| Step | Change | Files | Expected Impact |
+|---|---|---|---|
+| **P1A.1** | **Time the steps inside `LampActorsCpu`.** Report separately: the command visit (`visitActorCommands`), the GPU-culled list read (`culledOnGpu`, `readCulledDraws`), root and axes reads (`addDirect`, `readIndirect`), the lamp tests (`limitRadius`, `reach`, `admit`) and drawing with merges. Count draws, instances, culled items read and placed models tested per window. Put them on a new `PACING lamp actors` line and leave existing lines unchanged. Accumulate root reads per call to `lampActorCasters` so the timers do not add a clock read per draw. | `src/vklayer/{frame_pacing.h,lamp_actor_shadow.inl}`, `tests/vklayer_logic.cpp`, `docs/x64-vulkan-layer.md` | The steps add up to `LampActorsCpu` within 5% in a Duskwood capture, which names the slowest step. |
+| **P1A.2** | **Fix the slowest measured step.** If root reads dominate, collect the bone indices of all draws, copy them with `NorthlightMappedRead::gather`, then gather each palette once and compute root and axes from the cached copy. Keep the bounds checks of `actorBinding`, the skip of draws with unreadable roots, the order of draws and the `objectLock` rules. If the culled list dominates, cut the number of items read without missing a wanted draw. If the lamp tests dominate, bring P3.1 forward. If another step dominates, stop and re-plan. | `lamp_actor_shadow.inl`, `actor_selection.h`, `actor_shadow_selection.inl` or `culled_draws.inl` as measured, `tests/vklayer_logic.cpp`, `tests/vklayer_lamp_shadow_gpu.py` | Identical casters, face masks and images. Measure how much of the 10.7 ms remains. |
+
+After P1A.2, repeat the Duskwood comparison. Then decide whether Phases 1 to 3 are still worth their complexity, using the remaining lamp actor, static face and lighting costs.
 
 ### Phase 1: Reduce redundant face rebuilds and actor scans
 
@@ -131,68 +157,83 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **1.3 Report per-window GPU stage time on its own log line** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (union of timestamp intervals, query slots tagged by recording and window)
   - *Done when* tests cover intermittent stages, overlapping intervals, delayed reads across 600 presents, overflow, abandoned recordings and missing samples, `HostTimer::Stages` is still `128`, and live budget inputs are unaffected
   - *Commit* `Log per-window GPU time for point shadow stages in the Vulkan layer`
-- [ ] **1.4 Capture the Duskwood baseline and isolation runs** — P0.2 first capture, plus the gate in the last paragraph of Verification & Guardrails
+- [x] **1.4 Capture the Duskwood baseline and isolation runs** — P0.2 first capture, plus the gate in the last paragraph of Verification & Guardrails
   - *Done when* the defaults capture and the matched three-way comparison (point shadows on, off, on without lamp actors) are archived, their results replace the unverified samples in Runtime Evidence, the temporary toggle is gone from `lamp_actor_shadow.inl`, and the go or stop decision is recorded. Stop the plan here if no point-shadow cost repeats
   - *Commit* `Record the Duskwood point light performance baseline`
 
-### Group 2 — Stop redrawing unchanged shadow faces
+### Group 2 — Cut the CPU cost of finding lamp actors
 
-- *Depends on* Group 1, and its decision to continue
+- *Depends on* Group 1
+- *Try it* stand at the Duskwood test spot with `Diagnostics=1` and compare `lamp actors` in `PACING summary` with the 10.7 ms baseline
 
-- [ ] **2.1 Separate lamp actor discovery from drawing** — P1.1, first part (coverage for all selected ready lamps computed before testing `work.empty()`)
+- [x] **2.1 Time the steps inside lamp actor work** — P1A.1
+  - *Done when* `tests/vklayer_logic.cpp` covers the new timers and counts, including diagnostics off, the `vklayer` suite passes, `docs/x64-vulkan-layer.md` describes the new line, and a Duskwood capture recorded in Runtime Evidence names the slowest step
+  - *Commit* `Log the steps of lamp actor shadow work in the Vulkan layer`
+- [ ] **2.2 Fix the slowest step of finding lamp actors** — P1A.2
+  - *Done when* the lamp cases in `tests/vklayer_lamp_shadow_gpu.py` give the same images and face counts as before, unreadable and multi-instance draws are covered, and the affected suites pass
+  - *Commit* name the step that was fixed, for example `Read lamp actor positions in one batch in the Vulkan layer`
+- [ ] **2.3 Compare with the baseline in Duskwood and decide what follows** — Verification & Guardrails, Duskwood A/B, and the last paragraph of Phase 1A
+  - *Done when* matched captures and the visual checks are recorded, the change is kept or reverted by the plan's rule, and the decision to run, shrink or stop Groups 3 to 6 is written down
+  - *Commit* `Record the lamp actor CPU savings in Duskwood`
+
+### Group 3 — Stop redrawing unchanged shadow faces
+
+- *Depends on* Group 2, and its decision to continue
+
+- [ ] **3.1 Separate lamp actor discovery from drawing** — P1.1, first part (coverage for all selected ready lamps computed before testing `work.empty()`)
   - *Done when* the lamp cases in `tests/vklayer_lamp_shadow_gpu.py` give the same images and face counts as before
   - *Commit* `Separate lamp actor discovery from drawing in the Vulkan layer`
-- [ ] **2.2 Track confirmed face content through submission** — P1.1, content tracking and the submit, repeat-submit and reservation-release rules below the Phase 1 table. Faces are still redrawn as today
+- [ ] **3.2 Track confirmed face content through submission** — P1.1, content tracking and the submit, repeat-submit and reservation-release rules below the Phase 1 table. Faces are still redrawn as today
   - *Done when* `tests/vklayer_logic.cpp` covers failed submits, B submitted before A, A submitted again without re-recording, several writers in one submission, and begin, reset, free, pool and device teardown
   - *Commit* `Track submitted point shadow faces in the Vulkan layer`
-- [ ] **2.3 Give conflicting recordings their own cube** — P1.1, read and write reservations, multi-queue isolation, reader lifetime and image retirement below the Phase 1 table
+- [ ] **3.3 Give conflicting recordings their own cube** — P1.1, read and write reservations, multi-queue isolation, reader lifetime and image retirement below the Phase 1 table
   - *Done when* the reordered, delayed-reader, abandoned-recording, failed-preparation, reassignment, second-queue and device-recreation GPU cases match uncached runs, also with `NORTHLIGHT_TEST_HOST_POOL_SETS=32` and with clean synchronization validation, and diagnostics report forced redraws and peak storage
   - *Commit* `Isolate point shadow cubes between conflicting Vulkan recordings`
-- [ ] **2.4 Skip unchanged faces and restore the ones actors leave** — P1.1, static reuse, actor restoration, hold limits and refresh-mode rules
+- [ ] **3.4 Skip unchanged faces and restore the ones actors leave** — P1.1, static reuse, actor restoration, hold limits and refresh-mode rules
   - *Done when* after warm-up an unchanged static lamp records zero face passes with the point-shadow settings of all three presets, a moving actor records only the faces it touches or touched before, and the arrival, movement, departure, disable, admission overflow, partial refresh and mode change cases pass along with `burst_first` and `cycle_log`
   - *Commit* `Reuse unchanged point shadow faces in the Vulkan layer`
 
-### Group 3 — Cut CPU work for lamp actors
+### Group 4 — Cut CPU work for lamp actors
 
-- *Depends on* Group 2
+- *Depends on* Group 3
 
-- [ ] **3.1 Share one actor command cache between sun and lamp shadows** — P1.2
+- [ ] **4.1 Share one actor command cache between sun and lamp shadows** — P1.2
   - *Done when* sun-only, lamp-only, both, neither and unreadable-input cases pass, dirty faces are always restored, and visits and scans per buffer group are compared before and after
   - *Commit* `Share actor commands between sun and lamp shadows in the Vulkan layer`
-- [ ] **3.2 Charge directional time and estimated pending work to the refresh budget** — P1.3, directional duration and per-face cost estimates
+- [ ] **4.2 Charge directional time and estimated pending work to the refresh budget** — P1.3, directional duration and per-face cost estimates
   - *Done when* disabled budget, exhausted budget and first-sample cases pass, directional and selection time are each counted once, estimates are compared with measured costs, and D3D9 and x86 behavior is unchanged
   - *Commit* `Charge sun shadow and pending face costs to the point shadow budget`
-- [ ] **3.3 Use lamp actor draw counts and areas in hold decisions** — P1.3, optional `HoldInput` values
+- [ ] **4.3 Use lamp actor draw counts and areas in hold decisions** — P1.3, optional `HoldInput` values
   - *Done when* bounded holds and a moving actor crossing faces at 255 and 256 draws pass, and `due()` still receives a replay count of zero
   - *Commit* `Use lamp actor counts and screen areas in point shadow holds`
-- [ ] **3.4 Compare Phase 1 with the baseline in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 1
+- [ ] **4.4 Compare Phase 1 with the baseline in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 1
   - *Done when* matched captures and the moving actor, camera rotation, newly visible lamp and static scene checks are recorded, and each Phase 1 change is kept, reverted or marked inconclusive by the plan's rule
   - *Commit* `Record Phase 1 point light results in Duskwood`
 
-### Group 4 — Draw all lamp lighting in one pass
+### Group 5 — Draw all lamp lighting in one pass
 
-- *Depends on* Groups 2 and 3
+- *Depends on* Groups 3 and 4
 
-- [ ] **4.1 Batch point shadow lighting into one render pass** — P2.1 and the resource, ordering and fallback rules below the Phase 2 table
+- [ ] **5.1 Batch point shadow lighting into one render pass** — P2.1 and the resource, ordering and fallback rules below the Phase 2 table
   - *Done when* N eligible lights record one lighting pass instead of N, and overlapping lamps, hard and soft shadows, exhausted pools, resize and reordered recordings match the original images with clean synchronization validation and with `NORTHLIGHT_TEST_HOST_POOL_SETS=32`
   - *Commit* `Batch point shadow lighting into one Vulkan render pass`
-- [ ] **4.2 Compare Phase 2 in Duskwood and decide on Phase 3** — Verification & Guardrails, Duskwood A/B after Phase 2, plus the P0.2 repeat of the three-way comparison
-  - *Done when* lighting time is compared with the <0.25 ms target, visual checks are recorded, the temporary toggle is removed again, and the decision to run or skip 5.1–5.3 is written down
+- [ ] **5.2 Compare Phase 2 in Duskwood and decide on Phase 3** — Verification & Guardrails, Duskwood A/B after Phase 2, plus the P0.2 repeat of the three-way comparison
+  - *Done when* lighting time is compared with the <0.25 ms target, visual checks are recorded, the temporary toggle is removed again, and the decision to run or skip 6.1–6.3 is written down
   - *Commit* `Record Phase 2 point light results and the Phase 3 decision`
 
-### Group 5 — Reduce remaining lamp actor cost and validate
+### Group 6 — Reduce remaining lamp actor cost and validate
 
-- *Depends on* Group 4. Its decision in 4.2 controls 5.1–5.3. Task 5.4 always runs
+- *Depends on* Group 5. Its decision in 5.2 controls 6.1–6.3. Task 6.4 always runs
 
-- [ ] **5.1 Skip actors that no lamp can reach** — P3.1, only if 4.2 still shows a repeatable actor cost. Index placement origins only if placement scans dominate
+- [ ] **6.1 Skip actors that no lamp can reach** — P3.1, only if 5.2 still shows a repeatable actor cost. Index placement origins only if placement scans dominate
   - *Done when* face masks and placement exclusions are identical for boundary, multi-instance and zoomed-out watched actors, and the CPU saving is measured
   - *Commit* `Skip actors outside every lamp's range in the Vulkan layer`
-- [ ] **5.2 Give lamp actor merges a dedicated pipeline** — P3.2, only if profiling supports it, with the Phase 2 resource and fallback rules
+- [ ] **6.2 Give lamp actor merges a dedicated pipeline** — P3.2, only if profiling supports it, with the Phase 2 resource and fallback rules
   - *Done when* merged faces and images match the host path, preparation time, locks and GPU time are compared with it, validation is clean, and `hostDeviceGone` destroys the new objects
   - *Commit* `Use a dedicated pipeline for lamp actor shadow merges`
-- [ ] **5.3 Compare Phase 3 in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 3, only if 5.1 or 5.2 ran
+- [ ] **6.3 Compare Phase 3 in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 3, only if 6.1 or 6.2 ran
   - *Done when* matched captures and visual checks are recorded, and each Phase 3 change is kept, reverted or marked inconclusive by the plan's rule
   - *Commit* `Record Phase 3 point light results in Duskwood`
-- [ ] **5.4 Run the full suite once as final validation** — Verification & Guardrails, Build and test. Ask the user before starting the long `gpu` suite
+- [ ] **6.4 Run the full suite once as final validation** — Verification & Guardrails, Build and test. Ask the user before starting the long `gpu` suite
   - *Done when* the `source` and `vklayer` suites pass with `--strict`, and the full suite passes or the user's decision to skip it is recorded
   - *Commit* none, unless a failure needs a fix

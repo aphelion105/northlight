@@ -55,8 +55,9 @@ inline void limitRadius(Casters& casters,const NorthlightGI::Vec3& eye,const Nor
     }),casters.draws.end());
 }
 using Placements=std::vector<NorthlightGI::WorldPlacementCoverage>;
-inline bool placed(const Placements& models,const NorthlightGI::Vec3& root,const Axes& axes,const NorthlightGI::Vec3& lamp){
-    return std::any_of(models.begin(),models.end(),[&](const auto& model){
+// Adds the number of models it looked at to `tests`.
+inline bool placed(const Placements& models,const NorthlightGI::Vec3& root,const Axes& axes,const NorthlightGI::Vec3& lamp,size_t& tests){
+    const auto found=std::find_if(models.begin(),models.end(),[&](const auto& model){
         if(squaredDistance(model.translation,root)>PlacedRadius*PlacedRadius)return false;
         // The lamp's own model may swing. A missed match would block all the light.
         if(lamp.x>=model.low.x-LampModelMargin&&lamp.x<=model.high.x+LampModelMargin&&lamp.y>=model.low.y-LampModelMargin&&
@@ -67,11 +68,14 @@ inline bool placed(const Placements& models,const NorthlightGI::Vec3& root,const
             if(!(std::fabs(axes[3*axis+w]-model.matrix[3*w+axis])<=PlacedAxis*scale))return false;
         return true;
     });
+    tests+=size_t(found-models.begin())+(found!=models.end());
+    return found!=models.end();
 }
 
 struct Lamp {
     unsigned slot=0,faces=0;            // faces: those any caster touches
     float score=0;
+    size_t placementTests=0;            // placed models compared with a root
     std::vector<unsigned char> masks;   // per caster: the faces it touches
 };
 // `models` are the placed models already in the lamp's static cube. Drawing one again would let a lantern block its own light.
@@ -95,7 +99,7 @@ inline Lamp reach(const NorthlightLocalLights::Light& light,const Casters& caste
                 NorthlightGI::Vec3(root.x+BodyRadius,root.y+BodyRadius,root.z+BodyAbove));
             if(!touched)continue;
             // An instanced draw cannot be split, so one placed instance keeps the whole draw out.
-            if(placed(models,root,casters.axes[draw.first+k],eye)){mask=0;break;}
+            if(placed(models,root,casters.axes[draw.first+k],eye,lamp.placementTests)){mask=0;break;}
             mask|=touched;distance=std::min(distance,squaredDistance(root,eye));
         }
         if(!mask)continue;

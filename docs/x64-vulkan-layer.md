@@ -797,6 +797,20 @@ not it was submitted:
   `over limit` (the per-pass merge limit). The rest had nothing to draw or could not
   be prepared.
 
+`PACING lamp actors` splits `lamp actors` into steps for the same window. `per
+frame` lists mean CPU milliseconds, lock waits included. The steps add up to the
+time after `of`:
+
+- `visit`: walking the recorded actor commands.
+- `culled list`: finding this frame's draws in the client's GPU culling input.
+- `roots`: reading each actor's position and axes from the client's buffers.
+- `lamp tests`: the radius limit, each lamp's reach and the merge limit.
+- `draw`: actor depth passes and merges.
+
+Its counts are window totals: `draws` and `instances` with readable positions,
+`culled items` read from the culling input, and `placed models tested` against
+actors a lamp reaches.
+
 `PACING gpu stages` reports GPU time for the same window, up to one window later
 because results arrive late (`present` matches the summary's). Each figure is the
 time at least one of its stages was running, divided by `measured` frames, with
