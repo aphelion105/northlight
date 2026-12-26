@@ -4725,7 +4725,56 @@ public:
     // 0.3.217 (jobs): the first rendering slot's own job may be kicked earlier, before its static and terrain draws, but only when the
     // bounds worker has already finished (replayCullKickOwn): the join then does not wait, and the later slots still go at the old join.
     struct ReplayCull {WorldRenderer* r=nullptr;int slot=0;bool kicked=false;float matrix[16]={},cached[16]={};std::vector<uint8_t> flags;NorthlightJobs::Counter done;
-        void operator()(){r->replayCullWork(*this);}};
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        // Optional work after culling. Publish only a finished prefix, through the same job counter.
+        struct ActorInset {
+            std::vector<float> extents;
+            size_t count=0,ready=0;
+            float matrix[16]={};
+            bool prepared=false;
+            NorthlightJobs::FloatMode mode;
+            std::thread::id owner;
+            std::atomic<bool> stop{false};
+            void capture(const float* current,bool fast,size_t n,unsigned workers){
+                count=ready=0;
+                // On pressure or a disabled source the owner passes no matrix.
+                // The preceding frame has already joined every cull.
+                if(!current){std::vector<float>().swap(extents);return;}
+                if(workers<2||n<1024||n>16384)return;
+                mode=NorthlightJobs::FloatMode::current();
+                // Some projected replays may be discarded by static proofs before the serial test.
+                if((mode.x87&63)!=63||(mode.sse&0x1f80)!=0x1f80)return;
+                count=n;prepared=fast;std::memcpy(matrix,current,sizeof matrix);
+                owner=std::this_thread::get_id();stop.store(false,std::memory_order_relaxed);
+            }
+            template<class Packets> void project(const Packets& packets){
+                if(!count||count!=packets.size()||stop.load(std::memory_order_relaxed)||owner==std::this_thread::get_id())return;
+                try{extents.resize(count);}catch(const std::bad_alloc&){return;}
+                NorthlightJobs::ScopedFloatMode restore(mode);
+                const NorthlightActorShadowMap::InsetProjection projection(matrix,prepared);
+                while(ready<count&&!stop.load(std::memory_order_relaxed)){
+                    const size_t end=std::min(count,ready+64);
+                    for(size_t i=ready;i<end;++i){
+                        const auto& b=packets[i]->pointBounds;
+                        extents[i]=projection.extent(b.valid,b.low,b.high,NorthlightActorShadowMap::Stay);
+                    }
+                    ready=end;
+                }
+            }
+            void cancel(){if(count)stop.store(true,std::memory_order_relaxed);}
+            size_t available(const float* current,bool fast,size_t n)const{
+                return ready&&count==n&&prepared==fast&&mode==NorthlightJobs::FloatMode::current()&&
+                       !std::memcmp(matrix,current,sizeof matrix)?ready:0;
+            }
+        } inset;
+#endif
+        void operator()(){
+            r->replayCullWork(*this);
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            inset.project(r->replays);
+#endif
+        }
+    };
     ReplayCull replayCulls[4];
     void replayCullWork(ReplayCull& job){
         const size_t n=replays.size();job.flags.resize(n);const bool affine=NorthlightShadowBounds::affineLightMatrix(job.matrix);
@@ -4754,7 +4803,12 @@ public:
         job.kicked=false;const bool ok=replayJobs_.wait(job.done);job.done.clearFailure();
         return ok&&job.flags.size()==replays.size()&&!std::memcmp(job.matrix,matrix,sizeof job.matrix)&&!std::memcmp(job.cached,cached,sizeof job.cached)?job.flags.data():nullptr;
     }
-    void replayCullSettle(){for(auto& job:replayCulls)if(job.kicked){job.kicked=false;replayJobs_.wait(job.done);job.done.clearFailure();}}
+    void replayCullSettle(){for(auto& job:replayCulls)if(job.kicked){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        job.inset.cancel();
+#endif
+        job.kicked=false;replayJobs_.wait(job.done);job.done.clearFailure();
+    }}
     template<class Draw> HRESULT shadowReplayDraw(const Replay& p,Draw submit){
         return shadowReplayAlpha.draw(p.alphaMode,[&](size_t bytes){
             return admitsGrowth("shadow alpha target",bytes);
