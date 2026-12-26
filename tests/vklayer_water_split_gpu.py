@@ -48,5 +48,38 @@ def check_water_split(run, *, dynamic_depth=False):
     for scene in ('ready', 'mixed'):
         frame, log = pair(scene, {'NORTHLIGHT_TEST_WORLD_DIRECT': '1'}, reuse_world='submitted')
         expect(f'{scene} drawn into the primary', log, 'direct-draws')
+        # A query that ended before the water leaves the pass free to split. One still open does not.
+        _, log = pair(scene, {'NORTHLIGHT_TEST_WORLD_DIRECT': 'query-first'}, reuse_world='submitted')
+        expect(f'{scene} drawn into the primary after a query', log, 'direct-draws')
+        _, log = pair(scene, {'NORTHLIGHT_TEST_WORLD_DIRECT': 'query-open'}, reuse_world='submitted')
+        if CAPTURED in log:
+            failures.append(f'{scene}: the pass was split inside an open query')
+    # A visibility query in the world pass before the water says nothing about the water's own recording.
+    for scene, layout in (('surface', {'NORTHLIGHT_TEST_WORLD_PREPASS_QUERY': '1'}),
+                          ('surface-mixed', {'NORTHLIGHT_TEST_WORLD_PREPASS_QUERY': '1'}),
+                          ('surface', {'NORTHLIGHT_TEST_WORLD_DIRECT': 'query-first'})):
+        options = dict(water_scene=scene, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1,
+                       reuse_world='submitted', test_env=depth | layout)
+        stock, _ = run(3, tideglass_surface=0, **options)
+        frame, log = run(3, tideglass_surface=1, **options)
+        if 'TIDEGLASS surface active' not in log or frame == stock:
+            failures.append(f'{scene} {layout}: no Tideglass after a query')
+    # A few lists in the pass that loads the world, when only the pass that clears it was learned.
+    for scene in ('surface', 'surface-mixed'):
+        options = dict(water_scene=scene, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1, world_secondaries=3,
+                       reuse_world='submitted', test_env=depth | {'NORTHLIGHT_TEST_WORLD_PREPASS_QUERY': '1'})
+        stock, _ = run(3, tideglass_surface=0, **options)
+        frame, _ = run(3, tideglass_surface=1, **options)
+        if frame[165][242] == stock[165][242]:
+            failures.append(f'{scene}: no Tideglass with three lists in the loading pass')
+    # Water in two passes of one frame: the second pass must not replace the copy made before the first water.
+    for scene in ('surface', 'surface-mixed'):
+        options = dict(water_scene=scene, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1,
+                       reuse_world='submitted', test_env=depth | {'NORTHLIGHT_TEST_WORLD_PREPASS_QUERY': 'water'})
+        stock, _ = run(3, tideglass_surface=0, **options)
+        frame, _ = run(3, tideglass_surface=1, **options)
+        for label, x, y in (('first', 48, 157), ('second', 242, 165)):
+            if frame[y][x] == stock[y][x]:
+                failures.append(f'{scene}: no Tideglass on the {label} of two waters')
     assert not failures, failures
     print(f'Water split keeps its snapshot beside sky draws and replaced pipelines, dynamic depth={int(dynamic_depth)}')

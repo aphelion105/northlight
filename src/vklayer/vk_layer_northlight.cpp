@@ -2523,7 +2523,7 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
         const auto previous=l->liquidOrder;
         nlvk::noteLiquidOrder(l->liquidOrder,c==nlvk::DrawClass::Liquid&&!direct?nlvk::DrawClass::Unknown:c);
         if(c==nlvk::DrawClass::Liquid&&direct&&l->liquidOrder!=previous)l->firstLiquid=l->ops.size();
-        if(c==nlvk::DrawClass::Liquid&&(l->waterJournal||l->directWater)){
+        if(c==nlvk::DrawClass::Liquid&&(l->waterJournal||l->directWater||waterJournalWanted.load(std::memory_order_relaxed))){
             if(!l->waterDraw){l->waterDraw=true;l->waterViewport=l->viewport;}
             else if(std::memcmp(&l->waterViewport,&l->viewport,sizeof(VkViewport))!=0)l->waterViewportChanged=true;
         }
@@ -3166,7 +3166,7 @@ void refreshCaptureDemand(const nlvk::AoSettings& s){
     // pipelines are only built once and Lava can come on later, so the projected variants follow the bracket alone
     magmaProjectionWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket&&s.wantsMagmaReceiver(),std::memory_order_relaxed);
-    hiddenClasses.store(s.hideClasses);
+    hiddenClasses.store(demand.hiddenClasses);
     actorReplayWanted.store(wantsActorMask(s)||s.tideglassGround||s.actorShadows||demand.actorMirror||actorMirrorForced||s.gi.dynamicProbes||((s.tideglassSurface||s.tideglassSlime||s.tideglassUnderwater)&&s.tideglassRipples),std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
@@ -4161,8 +4161,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             const auto entry=dev->replayLists.find(secondary);
             if(entry==dev->replayLists.end())return rejectSurface(2,"secondary recording is missing");
             const auto& journal=*entry->second;
-            if((!journal.waterJournal&&!journal.directWater)||journal.broken||journal.waterUnsupported)return rejectSurface(3,"secondary recording is incompatible");
+            if(journal.broken)return rejectSurface(3,"secondary recording is incomplete");
+            // Only the lists with water are replayed here. A visibility query or barrier in another list is harmless.
             if(!journal.waterDraw)continue;
+            if(journal.waterUnsupported)return rejectSurface(14,"the water's recording is incompatible");
             const auto& v=journal.waterViewport;
             // The stock world offsets both axes by less than half a pixel. Every pixel centre
             // still belongs to the viewport, and Tideglass needs the actual reconstruction origin.
@@ -4938,9 +4940,14 @@ void passEnded(Device* dev,VkCommandBuffer cb){
     // then a pass over a whole framebuffer is a guess: with fewer secondaries, or, weaker, inline with WMO or terrain
     // draws (nlvk::WorldProof). A better proof drops the weaker guesses. A pass on a learned pair is world, except a
     // second inline one in a frame (an overlay). An inline pass on the world framebuffer that is not a learned pair is
-    // world when it drew the models (prepassInjects). Other passes (UI, scene copies) never match. The world passes'
-    // effects are held until the frame's last one (nlvk::FrameWorldPasses, flushWorld).
-    bool world=false,worldFb=false,notWorld=false;
+    // world when it drew the models (prepassInjects), and one with a few secondaries when they drew the world
+    // (scenePassInjects). Other passes (UI, scene copies) never match. The world passes' effects are held until the
+    // frame's last one (nlvk::FrameWorldPasses, flushWorld).
+    bool world=false,worldFb=false,notWorld=false,inWorld=false;
+    if(pass.executes){
+        std::lock_guard<std::mutex> g(passLock);
+        inWorld=dev->pendingWorld.count(cb)!=0;
+    }
     unsigned skyDraws=0,sceneDraws=0;   // what the pass's lists drew (nlvk::FrameWorldPasses)
     {
         const unsigned long long frameNow=worldFrame();
@@ -4952,6 +4959,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                 const auto l=dev->replayLists.find(list);
                 if(l==dev->replayLists.end()||!l->second->active)return;
                 skyDraws+=l->second->skyLayerDraws;sceneDraws+=l->second->sceneDraws;
+                inWorld|=l->second->surfaceDraws||l->second->waterDraw;
             };
             if(pass.executes)for(VkCommandBuffer sc:pass.secondaries)add(sc);
             else{
@@ -4975,8 +4983,8 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         worldFb=nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(pass.fb));
         const auto i=known.find(pair);
         if(i==known.end()){
-            if(pass.executes||!worldFb)notWorld=true;
-            else world=nlvk::prepassInjects(pass.executes,models,actors);
+            world=worldFb&&(nlvk::prepassInjects(pass.executes,models,actors)||nlvk::scenePassInjects(pass.executes,fullTarget,sceneDraws,inWorld));
+            notWorld=!worldFb||(pass.executes&&!world);
         }else{
             // A pass learned from its inline draws was not journaled, so its effects start with the next frame.
             if(learned&&proof==nlvk::WorldProof::Surfaces)notWorld=true;
@@ -5625,7 +5633,7 @@ VKAPI_ATTR void VKAPI_CALL CmdClearDepthStencilImage(VkCommandBuffer cb,VkImage 
 VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags d,VkDependencyFlags f,uint32_t mn,const VkMemoryBarrier* m,
                                               uint32_t bn,const VkBufferMemoryBarrier* b,uint32_t in,const VkImageMemoryBarrier* i){
     flushOnWorldImage(deviceOf(cb),cb,[&](auto use){for(uint32_t k=0;k<in;++k)use(i[k].image,int(i[k].newLayout));});
-    blockWaterScene(cb);
+    blockWaterScene(cb,false,true,true);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s2=fmt("BARRIER %x->%x images=%u",s,d,in);
         for(uint32_t k=0;k<in&&k<4;++k)s2+=fmt(" %llx:%d->%d",hid(i[k].image),int(i[k].oldLayout),int(i[k].newLayout));
@@ -5683,7 +5691,7 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
 #define NL_WATER_UNPAREN(...) __VA_ARGS__
 #define NL_WATER_GUARD(name,scope,primary,parameters,arguments) \
     VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb NL_WATER_UNPAREN parameters){ \
-        blockWaterScene(cb,scope,primary); \
+        blockWaterScene(cb,scope,primary,!(scope)); \
         deviceOf(cb)->name(cb NL_WATER_UNPAREN arguments); \
     }
 #define NL_PUSH_GUARD(name,parameters,arguments) \
@@ -5694,12 +5702,12 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
     }
 VKAPI_ATTR void VKAPI_CALL CmdBeginQuery(VkCommandBuffer cb,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags){
     skyQueryBegin(cb);
-    blockWaterScene(cb,true,true);
+    blockWaterScene(cb,true,true,true);   // captureDirectWater checks that the query has ended
     deviceOf(cb)->CmdBeginQuery(cb,pool,query,flags);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginQueryIndexedEXT(VkCommandBuffer cb,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags,uint32_t index){
     skyQueryBegin(cb);
-    blockWaterScene(cb,true,true);
+    blockWaterScene(cb,true,true,true);   // captureDirectWater checks that the query has ended
     deviceOf(cb)->CmdBeginQueryIndexedEXT(cb,pool,query,flags,index);
 }
 VKAPI_ATTR void VKAPI_CALL CmdEndQuery(VkCommandBuffer cb,VkQueryPool pool,uint32_t query){
@@ -5716,7 +5724,7 @@ NL_WATER_GUARD(CmdBeginTransformFeedbackEXT,true,true,(,uint32_t first,uint32_t 
     VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb,const VkDependencyInfo* info){ \
         flushOnWorldImage(deviceOf(cb),cb,[&](auto use){ \
             for(uint32_t k=0;info&&k<info->imageMemoryBarrierCount;++k)use(info->pImageMemoryBarriers[k].image,int(info->pImageMemoryBarriers[k].newLayout));}); \
-        blockWaterScene(cb,false,true); \
+        blockWaterScene(cb,false,true,true); \
         deviceOf(cb)->name(cb,info); \
     }
 NL_BARRIER2(CmdPipelineBarrier2)

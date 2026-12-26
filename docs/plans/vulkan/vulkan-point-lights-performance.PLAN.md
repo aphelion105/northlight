@@ -56,6 +56,26 @@ The isolation runs use `GpuBudgetMs=0`, `ActorShadowCpuMs=0` and the fixed keys 
 
 **Decision: keep the batched reads. Skip Groups 3 to 5 and continue with tasks 6.1–6.4.** Lamp actors still cost 1.6–1.9 ms of CPU per frame. All other point shadow CPU time is about 0.2 ms, so static face reuse and one lighting pass can save little in this CPU-limited view. For 6.1, root and axes reads are still the largest step. Placement scans do not dominate, so placement origins need no index. For 6.2, drawing with merges costs 0.35–0.39 ms.
 
+**Phase 3 changes compared (task 6.3, 2026-12-26).** Six launches with the isolation settings, in the order shown, with the camera parked. Three builds share the source of `79208c09`: without either Phase 3 change (DLL SHA-256 `310c5b67`), with the range check of 6.1 only (`dc452987`), and with 6.1 and the merge pipeline of 6.2 (`b7808980`, source of `aaa72ba7`). Values are medians of the seven windows ending at presents 2401–6001. CPU columns are ms per frame.
+
+| Run | p50 ms | p95 ms | World record CPU | Point shadows CPU | Lamp actors CPU | Root and axes reads | Lamp tests | Drawing and merges | GPU faces / actors / lighting | Draws read per frame |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Neither (`11-without-phase3`) | 11.90 | 13.36 | 5.70 | 1.80 | 1.61 | 1.05 | 0.094 | 0.381 | 0.36 / 0.58 / 0.51 | 1,051 |
+| 6.1 (`12-range-only`) | 11.99 | 13.32 | 5.51 | 1.70 | 1.50 | 0.97 | 0.095 | 0.356 | 0.36 / 0.54 / 0.50 | 943 |
+| 6.1 and 6.2 (`13-range-and-merge`) | 11.78 | 13.08 | 5.46 | 1.65 | 1.45 | 0.96 | 0.094 | 0.326 | 0.36 / 0.48 / 0.50 | 943 |
+| Neither, repeat (`14-without-phase3`) | 11.90 | 13.39 | 5.54 | 1.70 | 1.49 | 0.94 | 0.094 | 0.366 | 0.35 / 0.54 / 0.51 | 943 |
+| 6.1, repeat (`15-range-only`) | 11.95 | 13.32 | 5.45 | 1.66 | 1.46 | 0.93 | 0.096 | 0.357 | 0.36 / 0.54 / 0.50 | 943 |
+| 6.1 and 6.2, repeat (`16-range-and-merge`) | 11.79 | 13.21 | 5.42 | 1.64 | 1.44 | 0.94 | 0.095 | 0.331 | 0.36 / 0.48 / 0.51 | 943 |
+
+- **Matched view.** Every window has 13 lamps, 78 faces and about 29 merged actor faces per frame. Run 11 read 108 more draws per frame. That count is taken before the 6.1 check, so the scene differed. Do not compare run 11 with the others for 6.1.
+- **6.1 shows no saving here.** Lamp tests stay at 0.094–0.096 ms. Among the three matched runs without 6.2, lamp actor CPU time is 1.49 ms without 6.1 and 1.50 and 1.46 ms with it, inside the spread between windows.
+- **6.2 saves a little, twice.** Against 6.1 alone, drawing with merges falls by 0.030 and 0.026 ms of CPU, and GPU actor time by 0.068 and 0.059 ms (about 12%). The window ranges do not overlap. p50 falls by 0.21 and 0.16 ms, below the 1 ms noise limit, so no frame-time gain is claimed.
+- **No regression.** p50, p95 and all-stage GPU time do not rise with 6.2. At most 5 of 600 GPU frames in any window used are incompletely measured, and no log reports `EFFECTS gpu timing is full`.
+- **Visual checks.** The tester compared `11-without-phase3` with `13-range-and-merge` and saw the same lamp shadows. Both were launched again for this (`11-without-phase3-203743`, `13-range-and-merge-203859`). The checks asked for were still scene, moving character, camera turn and newly visible lamps. Lamp and actor face counts change between windows in both logs, so the view did change.
+- **GPU timing while moving.** Those two launches have up to 546 of 600 GPU frames incompletely measured, with and without the Phase 3 changes, as in `8-after`.
+
+**Verdicts by the plan's rule.** 6.1: inconclusive, code left in place. 6.2: keep.
+
 ## Candidate costs in `src/vklayer/`
 
 1. **Default scheduling makes every ready lamp due each frame** (`point_shadow_cubes.inl:243–287`). A cube stores shadow depths in six directions around the light.
@@ -247,9 +267,9 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **6.2 Give lamp actor merges a dedicated pipeline** — P3.2, only if profiling supports it, with the Phase 2 resource and fallback rules
   - *Done when* merged faces and images match the host path, preparation time, locks and GPU time are compared with it, validation is clean, and `hostDeviceGone` destroys the new objects
   - *Commit* `Use a dedicated pipeline for lamp actor shadow merges`
-- [ ] **6.3 Compare Phase 3 in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 3, only if 6.1 or 6.2 ran
+- [x] **6.3 Compare Phase 3 in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 3, only if 6.1 or 6.2 ran
   - *Done when* matched captures and visual checks are recorded, and each Phase 3 change is kept, reverted or marked inconclusive by the plan's rule
   - *Commit* `Record Phase 3 point light results in Duskwood`
-- [ ] **6.4 Run the full suite once as final validation** — Verification & Guardrails, Build and test. Ask the user before starting the long `gpu` suite
+- [x] **6.4 Run the full suite once as final validation** — Verification & Guardrails, Build and test. Ask the user before starting the long `gpu` suite
   - *Done when* the `source` and `vklayer` suites pass with `--strict`, and the full suite passes or the user's decision to skip it is recorded
   - *Commit* none, unless a failure needs a fix

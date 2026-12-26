@@ -232,6 +232,27 @@ static void demand() {
     }
 }
 
+static void nativeRipples() {
+    const auto evidence = Evidence::all();
+    const auto ripples = nlvk::drawClassBit(nlvk::DrawClass::Ripples), detail = nlvk::drawClassBit(nlvk::DrawClass::Detail);
+    CHECK(nlvk::captureDemand(settingsOf({}, evidence), false).hiddenClasses == ripples);
+    // Contact ripples can be off, and the game's rings still don't belong on Tideglass water.
+    nlvk::SharedWater still;
+    still.ripples = false;
+    CHECK(nlvk::captureDemand(settingsOf(still, evidence), false).hiddenClasses == ripples);
+    // Stock water keeps its rings.
+    nlvk::SharedWater stock;
+    stock.surface = false;
+    CHECK(nlvk::captureDemand(settingsOf(stock, evidence), false).hiddenClasses == 0);
+    CHECK(nlvk::captureDemand(settingsOf({}, evidence, 0), false).hiddenClasses == 0);
+    CHECK(nlvk::captureDemand(settingsOf({}, Evidence{0, 1u << unsigned(Family::Tideglass)}), false).hiddenClasses == 0);
+    auto diagnostic = settingsOf(stock, evidence);
+    diagnostic.hideClasses = detail;
+    CHECK(nlvk::captureDemand(diagnostic, false).hiddenClasses == detail);
+    diagnostic.tideglassSurface = true;
+    CHECK(nlvk::captureDemand(diagnostic, false).hiddenClasses == (detail | ripples));
+}
+
 static bool same(const nlvk::RegionalSlime& a, const nlvk::RegionalSlime& b) {
     return a.strength == b.strength && !std::memcmp(a.style.shallowColor, b.style.shallowColor, sizeof a.style.shallowColor) &&
            a.style.bodyGlow == b.style.bodyGlow;
@@ -285,6 +306,7 @@ int main(int argc, char** argv) {
     reflectionSources();
     reflectionExtents(argv[1]);
     demand();
+    nativeRipples();
     slimeAreas(argv[1]);
     std::printf(failures ? "vklayer water settings: %d failure(s)\n" : "vklayer water settings: all checks passed\n", failures);
     return failures ? 1 : 0;

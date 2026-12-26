@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client,stormlib,world-cache
+# northlight-test: requires=windows-gpu,zig,client,stormlib,world-cache,patch-d-lamps
 """Captured Stormwind lamp housing masks a nearby actor; moving it exposes its shadow.
 
 This captured-client fixture requires the recorded installed FGS model hash.

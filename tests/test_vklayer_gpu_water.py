@@ -32,9 +32,13 @@ def _water_snapshot_call(scene, enabled, view=None):
                     water_snapshot=int(enabled), ao_strength=0, haze=0))
 
 
-def _tideglass_surface_call(scene, enabled):
-    return (3, dict(directory=fixture_dir, water_scene=scene, haze_scene='tideglass-surface',
-                    tideglass_surface=int(enabled), ao_strength=0, haze=0, depth_max=1))
+def _tideglass_surface_call(scene, enabled, **extra):
+    # A fixed animation time lets runs be compared pixel by pixel.
+    root = out / f"tideglass-{scene}-{int(enabled)}{'-bare' if extra else ''}"
+    root.mkdir(exist_ok=True)
+    (root / 'water.ini').write_text('[Water]\nEnable=1\nSurface=1\nAnimationSeconds=2.75\nTestRain=0\n', encoding='ascii')
+    return (3, dict(directory=fixture_dir, settings_root=root, water_scene=scene, haze_scene='tideglass-surface',
+                    tideglass_surface=int(enabled), ao_strength=0, haze=0, depth_max=1, **extra))
 
 
 def tideglass_surface_frame(scene, enabled):
@@ -68,6 +72,8 @@ _water_batch = run_parallel([
         _tideglass_surface_call(scene, False),
         _tideglass_surface_call(scene, True),
     )],
+    *[_tideglass_surface_call('surface-subpixel', enabled, test_env={'NORTHLIGHT_TEST_WATER_OVERLAY': 'none'})
+      for enabled in (False, True)],
     (3, dict(ao_debug=6, **ghost_scene)),
     (3, dict(ao_debug=9, **ghost_scene)),
     _distant_water_call('clear', tideglass_surface=0),
@@ -98,8 +104,18 @@ assert 'WATERSCENE captured' not in log and fallback == no_resume_off
 
 check_water_split(run)
 
+_surface_results = {scene: tuple(islice(_water_results, 2)) for scene in _surface_scenes}
+# The overlay of surface-subpixel is a WaterRipples draw, the game's own wading rings.
+(ripples_stock, _), (ripples_surfaced, _) = _surface_results['surface-subpixel']
+(bare_stock, _), (bare_surfaced, _) = islice(_water_results, 2)
+assert ripples_stock[139][270] != bare_stock[139][270], 'stock water must keep the native wading rings'
+assert ripples_surfaced == bare_surfaced, (
+    'native wading rings show over Tideglass', ripples_surfaced[139][270], bare_surfaced[139][270])
+_surface_results['surface-subpixel'] = ((bare_stock, _), _surface_results['surface-subpixel'][1])
+print('Tideglass hides the native wading rings and stock water keeps them')
+
 for scene in _surface_scenes:
-    (stock, _), (surfaced, log) = islice(_water_results, 2)
+    (stock, _), (surfaced, log) = _surface_results[scene]
     assert 'TIDEGLASS surface active material=water prefix=verified' in log, log[-2400:]
     wet_x, wet_y = 242, 165
     assert stock[wet_y][wet_x][:3] != surfaced[wet_y][wet_x][:3], (scene, stock[wet_y][wet_x], surfaced[wet_y][wet_x])

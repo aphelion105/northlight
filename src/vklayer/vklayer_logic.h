@@ -567,6 +567,9 @@ inline WorldProof worldProof(unsigned executes,bool fullTarget,unsigned surfaceD
 // strongest: the best proof among the pairs already learned. A learned pass replaces every weaker one.
 inline bool learnsWorldPass(WorldProof proof,WorldProof strongest){return proof==WorldProof::Proven||proof>strongest;}
 inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){return !executes&&(models||actors);}
+// A pass of a few worker secondaries on the world framebuffer, when a stronger proof already learned another render pass.
+// inWorld: it drew terrain, WMOs or water, or follows a world pass of its frame. Models alone can be a menu scene.
+inline bool scenePassInjects(unsigned executes,bool fullTarget,unsigned sceneDraws,bool inWorld){return executes&&fullTarget&&sceneDraws&&inWorld;}
 
 // Where the layer's effects go in: once per frame, after the frame's last world pass. Every pass of a frame on the world
 // framebuffer is recorded in one primary (log 2026-12-18): a clearing pass (inline), the world passes that execute worker

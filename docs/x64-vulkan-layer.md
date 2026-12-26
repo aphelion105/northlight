@@ -410,7 +410,8 @@ Working:
   on D3D9 and D3D11, the client's own weather value drives them.
 - **Tideglass contact ripples.** Bodies moving through the water surface leave
   waves that spread and fade. `Ripples` in `[Water]` turns them on and
-  `RippleStrength` scales them. Contacts come from model draws, so every body has
+  `RippleStrength` scales them. With the Tideglass surface on, the client's own
+  wading rings (`ripples`) are hidden either way. Contacts come from model draws, so every body has
   the same size, and need `northlight-liquids-d3d11.bin`. They are off when the
   device lacks filtered 32-bit float targets,
   has more than one graphics queue family or runs world passes on several queues.
@@ -924,6 +925,9 @@ Shaders:
    the client can draw everything inline from login on); its effects start with
    the next frame. A better proof drops the weaker guesses
    (`nlvk::WorldProof`: inline surfaces, 1 to 3 secondaries, 4 or more).
+   A pass with 1 to 3 secondaries on the world framebuffer that is not a learned
+   pair is still world when it drew terrain, WMOs or water, or follows a world
+   pass of its frame (`nlvk::scenePassInjects`).
    Menu scenes draw only models and are never learned this way. Destroying the framebuffer or render
    pass forgets the pair. A learned pass drawn inline is journaled in the
    primary, starting with the state the primary bound before it; the layer's
@@ -1432,6 +1436,11 @@ family that gets no class.
 - **Some world passes are drawn straight into the primary command buffer** (Dalaran
   sewers). `splitWaterScene` sees only secondaries, so `captureDirectWater` ends such
   a pass before its first liquid, copies the scene and resumes.
+- **River water lost Tideglass at some camera angles.** The client splits the world
+  into passes differently per view. A small pass left out of the world keeps stock
+  water, even though its scene copy succeeded. Look for passes that drew water but
+  got no effects. Two water passes in one frame share the first copy: a second one
+  already holds the first water and hides it.
 - **The client reports an outdoor sky in the Dalaran sewers.** Take "under water" from
   the camera's depth, not from the sky state.
 - **Reading mapped GPU memory one value at a time costs milliseconds.** Group the

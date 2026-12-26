@@ -228,6 +228,9 @@ static void prepassInjects(){
     CHECK(nlvk::prepassInjects(0,3,0)&&nlvk::prepassInjects(0,0,2));  // models or actors drawn inline
     CHECK(!nlvk::prepassInjects(0,0,0));                    // terrain and WMOs only: the world pass follows with the models
     CHECK(!nlvk::prepassInjects(2,3,1));                    // a pass that executed secondaries is not a pre-pass
+    CHECK(nlvk::scenePassInjects(2,true,1,true));           // two lists of the world in the pass that loads it
+    CHECK(!nlvk::scenePassInjects(2,true,1,false));         // models alone: a menu scene
+    CHECK(!nlvk::scenePassInjects(2,true,0,true)&&!nlvk::scenePassInjects(2,false,1,true)&&!nlvk::scenePassInjects(0,true,1,true));
     // Only passes on a learned world framebuffer are journaled; a portrait or minimap pass (64x64) is not.
     const std::vector<std::uintptr_t> world={0xf0};
     CHECK(nlvk::worldFramebuffer(world,0xf0));
