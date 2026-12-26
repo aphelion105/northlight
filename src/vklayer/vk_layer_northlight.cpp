@@ -4718,6 +4718,7 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
 // The layer's effects over world passes, recorded into primary cb outside any render pass: the merged passes of a frame
 // (flushWorld), or one inline world tail (passEnded, Reinject).
 void injectWorld(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    const nlvk::PacingScope recordTime(framePacing,nlvk::FramePacing::WorldPassRecord);
     const EffectCpuScope effectCpu(dev,layerEffectsOn.load(std::memory_order_relaxed));
     auroraUploadMask(dev,cb);
     if(capturing.load(std::memory_order_relaxed)&&pass.legacySecondary){
@@ -6119,7 +6120,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
         if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
     }else framePacing.pause();
-    const uint64_t prepStart=nlvk::FramePacing::nowNs();
+    std::optional<nlvk::PacingScope> prepTime(std::in_place,framePacing,nlvk::FramePacing::PresentPrep);
     if(frame==1||(frame%3600==0&&NorthlightDiagnostics::enabled())){
         const auto writes=descriptorWrites.load();
         logf("PRESENT %llu queue=%llx swapchains=%u descriptorWritesSinceLast=%llu",frame,hid(queue),info->swapchainCount,writes-lastWrites);
@@ -6142,10 +6143,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
     const OverlayDrawFn panelDraw=layerPanelFrame(dev,info,effectTiming);
-    const uint64_t callStart=nlvk::FramePacing::nowNs();
-    framePacing.add(nlvk::FramePacing::PresentPrep,callStart-prepStart);
-    const VkResult result=overlayPresent(dev,queue,info,panelDraw);
-    framePacing.add(nlvk::FramePacing::PresentCall,nlvk::FramePacing::nowNs()-callStart);
+    prepTime.reset();
+    const VkResult result=[&]{nlvk::PacingScope callTime(framePacing,nlvk::FramePacing::PresentCall);return overlayPresent(dev,queue,info,panelDraw);}();
     if(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR){
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         for(uint32_t i=0;i<info->swapchainCount;++i){

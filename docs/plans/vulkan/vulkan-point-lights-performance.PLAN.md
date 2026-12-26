@@ -122,7 +122,7 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - *Depends on* nothing
 - *Try it* launch the x64 client with `Diagnostics=1`, stand near the Duskwood lamps and read the new `PACING` and per-window lines in `northlight.vulkan.log`
 
-- [ ] **1.1 Time world recording, point shadows and lamp actors on the CPU** — P0.1 (`WorldPassRecord`, `PointShadowCpu`, `LampActorsCpu`, residual in `PACING spike` and `PACING summary`)
+- [x] **1.1 Time world recording, point shadows and lamp actors on the CPU** — P0.1 (`WorldPassRecord`, `PointShadowCpu`, `LampActorsCpu`, residual in `PACING spike` and `PACING summary`)
   - *Done when* `tests/vklayer_logic.cpp` covers nesting, summary reset, overlap, scopes spanning presents and diagnostics off, the `vklayer` suite passes, and `docs/x64-vulkan-layer.md` describes the new fields
   - *Commit* `Report world recording and point shadow CPU time in Vulkan layer pacing logs`
 - [ ] **1.2 Count recorded and skipped point shadow work per window** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (faces, slots, actor merges, skipped work)

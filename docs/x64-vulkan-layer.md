@@ -765,10 +765,23 @@ the interval into the layer's submit hooks (with the driver's share), the presen
 hook (work before the driver call, then the driver call, which blocks on vsync),
 `acquire` (the app's `vkAcquireNextImage*` time), `app fence waits` (the app's
 `vkWaitForFences` time; the layer's own waits are excluded) and `elsewhere`, the
-rest of the interval, i.e. client time outside those calls. The `gi` figures are
-the probe GI's render-thread time and its wait for the solver's lock, and
-`layer gpu` is the last layer GPU pass time. `PACING summary` follows every 600
-presents with interval percentiles and the mean per-frame cost of each part.
+rest of the interval, i.e. client time and the layer's recording outside those
+calls. The `gi` figures are the probe GI's render-thread time and its wait for the
+solver's lock, and `layer gpu` is the last layer GPU pass time.
+
+`world record` is the CPU time spent recording the layer's effects over the world
+(`injectWorld`). It includes `gi` and `point shadows` (`drawPointShadows`), which
+includes `lamp actors` (`drawLampActors`), so never add them up. `unexplained` is
+`elsewhere` minus `world record`, not below 0. Two flags mark unreliable residuals:
+
+- `[overlap]`: two timed parts ran at once on different threads, so shared time is
+  subtracted twice.
+- `[spans present]`: a part was still running at a present. Its whole time counts in
+  the interval where it ends.
+
+`PACING summary` follows every 600 presents with interval percentiles, the mean
+per-frame cost of each part and the number of flagged frames (`overlap frames`,
+`spanning frames`). Means do not add up to `p50`.
 
 Time stamps share the host's `wow_client.log` clock: match a spike to its
 `FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited

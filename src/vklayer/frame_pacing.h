@@ -16,9 +16,13 @@ namespace nlvk {
 
 class FramePacing {
 public:
-    // Submit hooks and present are separate entry points and never nest. The gi parts are recorded from the world pass,
-    // so they are reported on their own and not subtracted from `elsewhere`.
-    enum Part{SubmitHook,SubmitDriver,PresentPrep,PresentCall,Acquire,FenceWait,GiFrame,GiLatest,Parts};
+    // Outer parts never nest on one thread. The others run inside one: SubmitDriver in SubmitHook, LampActorsCpu in
+    // PointShadowCpu, and that and the gi parts in WorldPassRecord. Only outer parts may be subtracted from the interval.
+    enum Part{SubmitHook,SubmitDriver,PresentPrep,PresentCall,Acquire,FenceWait,GiFrame,GiLatest,
+              WorldPassRecord,PointShadowCpu,LampActorsCpu,Parts};
+    static constexpr bool outer(Part part){
+        return part==SubmitHook||part==PresentPrep||part==PresentCall||part==Acquire||part==FenceWait||part==WorldPassRecord;
+    }
     struct Report{std::string spike,summary;};
     static constexpr double SpikeFloorMs=12.0,SpikeRatio=2.5;
     static constexpr unsigned SummaryFrames=600,MaxSpikeLines=1000;
@@ -30,6 +34,20 @@ public:
         ns_[part].fetch_add(ns,std::memory_order_relaxed);
         calls_[part].fetch_add(1,std::memory_order_relaxed);
     }
+    // Every begin() needs an end(). Outer parts open at the same time on two threads count the same wall time twice, and one
+    // still open at a present lands whole in a later interval. Both make the residuals unreliable, so they are flagged.
+    void begin(Part part){
+        if(!outer(part))return;
+        std::lock_guard<std::mutex> guard(lock_);
+        overlap_|=open_>0;
+        ++open_;
+    }
+    void end(Part part,uint64_t ns){
+        if(!outer(part)){add(part,ns);return;}
+        std::lock_guard<std::mutex> guard(lock_);
+        --open_;
+        add(part,ns);
+    }
 
     // At the top of every present. `layerGpuMs` is the layer's last GPU pass time (negative when unmeasured). The parts
     // reported are those added since the previous present began, so they cover the interval that just ended.
@@ -40,6 +58,8 @@ public:
             ms[i]=double(ns_[i].exchange(0,std::memory_order_relaxed))/1e6;
             calls[i]=unsigned(calls_[i].exchange(0,std::memory_order_relaxed));
         }
+        const bool overlap=overlap_,spans=spans_||open_>0;
+        carryOpen();
         Report report;
         const uint64_t before=last_;
         last_=now;
@@ -47,6 +67,8 @@ public:
         const double interval=double(now-before)/1e6;
         const bool spike=average_>0&&interval>=SpikeFloorMs&&interval>=SpikeRatio*average_;
         const double layer=ms[SubmitHook]+ms[PresentPrep]+ms[PresentCall];
+        const double rest=interval-layer-ms[Acquire]-ms[FenceWait];
+        const double elsewhere=std::max(0.0,rest),unexplained=std::max(0.0,rest-ms[WorldPassRecord]);
         if(spike){
             ++spikes_;
             if(lines_<MaxSpikeLines){
@@ -55,12 +77,14 @@ public:
                 if(lastSpikeNs_)std::snprintf(since,sizeof since,"%llu presents, %.0f ms",frame-lastSpikeFrame_,double(now-lastSpikeNs_)/1e6);
                 char gpu[32]="n/a";
                 if(layerGpuMs>=0)std::snprintf(gpu,sizeof gpu,"%.2f ms",double(layerGpuMs));
-                char line[640];
+                char line[896];
                 std::snprintf(line,sizeof line,
                     "PACING spike present=%llu interval=%.1f ms avg=%.1f ms since last spike %s | submit %.2f ms (driver %.2f ms, %u calls) present prep %.2f ms call %.2f ms acquire %.2f ms app fence waits %.2f ms elsewhere %.1f ms"
-                    " | world pass gi %.2f ms (latest %.2f ms) | layer gpu %s",
+                    " | world pass gi %.2f ms (latest %.2f ms) | layer gpu %s"
+                    " | world record %.2f ms (point shadows %.2f ms, lamp actors %.2f ms) unexplained %.1f ms%s%s",
                     frame,interval,average_,since,ms[SubmitHook],ms[SubmitDriver],calls[SubmitHook],ms[PresentPrep],ms[PresentCall],ms[Acquire],ms[FenceWait],
-                    std::max(0.0,interval-layer-ms[Acquire]-ms[FenceWait]),ms[GiFrame],ms[GiLatest],gpu);
+                    elsewhere,ms[GiFrame],ms[GiLatest],gpu,
+                    ms[WorldPassRecord],ms[PointShadowCpu],ms[LampActorsCpu],unexplained,overlap?" [overlap]":"",spans?" [spans present]":"");
                 report.spike=line;
             }else ++suppressed_;
             lastSpikeFrame_=frame;lastSpikeNs_=now;
@@ -68,22 +92,24 @@ public:
         average_=average_>0?average_+(std::min(interval,SpikeRatio*average_)-average_)/32.0:interval;
         samples_.push_back(float(interval));
         for(unsigned i=0;i<Parts;++i)sums_[i]+=ms[i];
+        elsewhereSum_+=elsewhere;unexplainedSum_+=unexplained;
+        overlapFrames_+=overlap;spanFrames_+=spans;
         if(samples_.size()>=SummaryFrames){
             std::sort(samples_.begin(),samples_.end());
             const auto at=[&](double q){return double(samples_[std::min(samples_.size()-1,size_t(q*double(samples_.size())))]);};
             double total=0;
             for(float s:samples_)total+=double(s);
             const double n=double(samples_.size());
-            char line[512];
+            char line[896];
             std::snprintf(line,sizeof line,
                 "PACING summary present=%llu frames=%u avg=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f ms spikes=%u unlogged spikes=%u"
-                " | per frame: submit %.3f ms (driver %.3f) present prep %.3f call %.3f acquire %.3f fence waits %.3f gi %.3f (latest %.3f)",
+                " | per frame: submit %.3f ms (driver %.3f) present prep %.3f call %.3f acquire %.3f fence waits %.3f gi %.3f (latest %.3f)"
+                " world record %.3f (point shadows %.3f lamp actors %.3f) elsewhere %.3f unexplained %.3f | overlap frames=%u spanning frames=%u",
                 frame,unsigned(samples_.size()),total/n,at(.5),at(.95),at(.99),double(samples_.back()),spikes_,suppressed_,
-                sums_[SubmitHook]/n,sums_[SubmitDriver]/n,sums_[PresentPrep]/n,sums_[PresentCall]/n,sums_[Acquire]/n,sums_[FenceWait]/n,sums_[GiFrame]/n,sums_[GiLatest]/n);
+                sums_[SubmitHook]/n,sums_[SubmitDriver]/n,sums_[PresentPrep]/n,sums_[PresentCall]/n,sums_[Acquire]/n,sums_[FenceWait]/n,sums_[GiFrame]/n,sums_[GiLatest]/n,
+                sums_[WorldPassRecord]/n,sums_[PointShadowCpu]/n,sums_[LampActorsCpu]/n,elsewhereSum_/n,unexplainedSum_/n,overlapFrames_,spanFrames_);
             report.summary=line;
-            samples_.clear();
-            sums_.fill(0.0);
-            spikes_=0;
+            clearWindow();
         }
         return report;
     }
@@ -91,18 +117,28 @@ public:
     void pause(){
         std::lock_guard<std::mutex> guard(lock_);
         if(!last_)return;
-        last_=0;average_=0;lastSpikeNs_=0;spikes_=0;
-        samples_.clear();
-        sums_.fill(0.0);
+        last_=0;average_=0;lastSpikeNs_=0;
+        clearWindow();
     }
 
 private:
+    void carryOpen(){overlap_=open_>1;spans_=open_>0;}
+    void clearWindow(){
+        samples_.clear();
+        sums_.fill(0.0);
+        elsewhereSum_=unexplainedSum_=0;
+        spikes_=overlapFrames_=spanFrames_=0;
+    }
+
     std::array<std::atomic<uint64_t>,Parts> ns_{},calls_{};
     std::mutex lock_;
     uint64_t last_=0;
     double average_=0;
     std::vector<float> samples_;
     std::array<double,Parts> sums_{};
+    double elsewhereSum_=0,unexplainedSum_=0;
+    unsigned open_=0,overlapFrames_=0,spanFrames_=0;   // open_: outer parts running now, on any thread
+    bool overlap_=false,spans_=false;                  // seen in the interval that is running
     uint64_t lastSpikeNs_=0;
     unsigned long long lastSpikeFrame_=0;
     unsigned spikes_=0,lines_=0,suppressed_=0;   // spikes_ per summary window; lines_ and suppressed_ for the session
@@ -111,8 +147,8 @@ private:
 // Adds the time from construction to destruction to one part. Off with Diagnostics=0.
 class PacingScope {
 public:
-    PacingScope(FramePacing& pacing,FramePacing::Part part):pacing_(pacing),part_(part),start_(NorthlightDiagnostics::enabled()?FramePacing::nowNs():0){}
-    ~PacingScope(){if(start_)pacing_.add(part_,FramePacing::nowNs()-start_);}
+    PacingScope(FramePacing& pacing,FramePacing::Part part):pacing_(pacing),part_(part),start_(NorthlightDiagnostics::enabled()?FramePacing::nowNs():0){if(start_)pacing_.begin(part_);}
+    ~PacingScope(){if(start_)pacing_.end(part_,FramePacing::nowNs()-start_);}
     PacingScope(const PacingScope&)=delete;
     PacingScope& operator=(const PacingScope&)=delete;
 private:

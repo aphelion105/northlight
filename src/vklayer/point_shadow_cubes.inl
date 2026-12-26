@@ -219,6 +219,7 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
 unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const nlvk::SkyFrame& sky,const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,const HostTarget& local){
     using nlvk::PointShadowCubes;
+    const nlvk::PacingScope shadowTime(framePacing,nlvk::FramePacing::PointShadowCpu);
     const auto& config=settings.lights;
     if(!config.pointShadows||!config.shadowLimit||!lamps.count||!lighting.normals||!lighting.baseline||!lighting.zero)return 0;
     auto& c=dev->pointCubes;

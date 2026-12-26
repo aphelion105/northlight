@@ -1038,6 +1038,83 @@ static void framePacing(){
     CHECK(summary.find("PACING summary")==0&&summary.find("p99=")!=std::string::npos&&summary.find("max=200.00")!=std::string::npos);
 }
 
+// World recording is inside the interval and holds the point shadow time, which holds the lamp actor time.
+static void framePacingWorldRecord(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&](double ms){now+=uint64_t(ms*double(Ms));return pacing.present(now,++frame,-1.f);};
+    const auto run=[&](P::Part part,uint64_t ms){pacing.begin(part);pacing.end(part,ms*Ms);};
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    step(10);
+    for(int i=0;i<50;++i)step(10);
+
+    // Nested parts are reported but only the outer time leaves the residual.
+    pacing.begin(P::WorldPassRecord);pacing.begin(P::PointShadowCpu);
+    run(P::LampActorsCpu,10);
+    pacing.end(P::PointShadowCpu,20*Ms);pacing.end(P::WorldPassRecord,30*Ms);
+    run(P::SubmitHook,5);
+    auto spike=step(100).spike;
+    CHECK(has(spike,"elsewhere 95.0 ms"));
+    CHECK(has(spike,"world record 30.00 ms (point shadows 20.00 ms, lamp actors 10.00 ms) unexplained 65.0 ms"));
+    CHECK(!has(spike,"[overlap]")&&!has(spike,"[spans present]"));
+    spike=step(100).spike;   // consumed
+    CHECK(has(spike,"world record 0.00 ms (point shadows 0.00 ms, lamp actors 0.00 ms) unexplained 100.0 ms"));
+
+    // Two outer parts open at once: more time than the interval holds, so the residuals stop at zero.
+    pacing.begin(P::WorldPassRecord);pacing.begin(P::FenceWait);
+    pacing.end(P::FenceWait,90*Ms);pacing.end(P::WorldPassRecord,90*Ms);
+    spike=step(100).spike;
+    CHECK(has(spike,"elsewhere 10.0 ms")&&has(spike,"unexplained 0.0 ms [overlap]")&&!has(spike,"[spans present]"));
+    CHECK(!has(step(100).spike,"[overlap]"));
+
+    // A world pass still recording at a present: that interval misses its time and the next gets all of it.
+    pacing.begin(P::WorldPassRecord);
+    CHECK(has(step(100).spike,"world record 0.00 ms (point shadows 0.00 ms, lamp actors 0.00 ms) unexplained 100.0 ms [spans present]"));
+    pacing.end(P::WorldPassRecord,120*Ms);
+    CHECK(has(step(100).spike,"world record 120.00 ms (point shadows 0.00 ms, lamp actors 0.00 ms) unexplained 0.0 ms [spans present]"));
+    CHECK(!has(step(100).spike,"[spans present]"));
+
+    // An overlap that goes on past the present is flagged on both sides of it.
+    pacing.begin(P::WorldPassRecord);pacing.begin(P::SubmitHook);
+    CHECK(has(step(100).spike,"[overlap] [spans present]"));
+    pacing.end(P::SubmitHook,Ms);pacing.end(P::WorldPassRecord,Ms);
+    CHECK(has(step(100).spike,"[overlap] [spans present]"));
+
+    // Each summary covers its own window.
+    pacing.pause();
+    step(10);
+    std::string summary;
+    const auto window=[&](bool busy){
+        for(unsigned i=0;i<P::SummaryFrames;++i){
+            if(busy){
+                if(i==2)pacing.end(P::FenceWait,0);
+                run(P::WorldPassRecord,4);pacing.add(P::PointShadowCpu,2*Ms);pacing.add(P::LampActorsCpu,Ms);
+                if(i==0){pacing.begin(P::WorldPassRecord);pacing.begin(P::Acquire);pacing.end(P::Acquire,0);pacing.end(P::WorldPassRecord,0);}
+                if(i==1)pacing.begin(P::FenceWait);
+            }
+            summary=step(10).summary;
+            CHECK(summary.empty()==(i+1<P::SummaryFrames));
+        }
+    };
+    window(true);
+    CHECK(has(summary,"world record 4.000 (point shadows 2.000 lamp actors 1.000) elsewhere 10.000 unexplained 6.000 | overlap frames=1 spanning frames=2"));
+    window(false);
+    CHECK(has(summary,"world record 0.000 (point shadows 0.000 lamp actors 0.000) elsewhere 10.000 unexplained 10.000 | overlap frames=0 spanning frames=0"));
+
+    // Diagnostics off measures nothing. A scope opened before the switch still closes.
+    NorthlightDiagnostics::configure(false);
+    {nlvk::PacingScope world(pacing,P::WorldPassRecord);nlvk::PacingScope wait(pacing,P::FenceWait);}
+    NorthlightDiagnostics::configure(true);
+    spike=step(100).spike;
+    CHECK(has(spike,"world record 0.00 ms")&&!has(spike,"[overlap]"));
+    {nlvk::PacingScope world(pacing,P::WorldPassRecord);NorthlightDiagnostics::configure(false);}
+    NorthlightDiagnostics::configure(true);
+    CHECK(!has(step(100).spike,"[spans present]"));
+}
+
 // The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
 static void froxelHistory(){
     namespace F=NorthlightAtmosphereFroxels;
@@ -2630,7 +2707,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

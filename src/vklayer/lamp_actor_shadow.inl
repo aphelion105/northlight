@@ -125,6 +125,7 @@ ActorSelection lampFaceSelection(const std::vector<ActorCommand>& commands,const
 unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes) try {
     using nlvk::PointShadowCubes;
+    const nlvk::PacingScope actorTime(framePacing,nlvk::FramePacing::LampActorsCpu);
     auto& c=dev->pointCubes;
     if(!settings.actorShadows||!dev->actorSun.enabled||!dev->actorSun.pass||!frame.regs||!state.hazeInputs)return 0;
     std::vector<ActorCommand> commands;
