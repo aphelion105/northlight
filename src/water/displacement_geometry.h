@@ -5,8 +5,10 @@
 #include <memory_resource>
 #if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
 #include <emmintrin.h>
+#include "parallel_ranges.h"
 #endif
 
+namespace NorthlightJobs {class System;}
 namespace NorthlightDisplacementGeometry {
 using Mesh=NorthlightDrawSnapshot::Mesh;
 using Four=NorthlightActorDeformation::Four;
@@ -94,7 +96,8 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     const std::vector<std::array<float,2>>& uv,const Height& first,unsigned factor,bool terrain,
     bool clampU,bool clampV,Mesh& out,const Height* second=nullptr,
     const std::vector<std::array<float,2>>* uv1=nullptr,const std::vector<float>* blend=nullptr,unsigned influences=4,bool gpuHeight=false,
-    const NorthlightWmoVertexColor::Layout* color=nullptr,bool preferMidpoints=false){
+    const NorthlightWmoVertexColor::Layout* color=nullptr,bool preferMidpoints=false,
+    [[maybe_unused]] NorthlightJobs::System* jobs=nullptr){
     out={};if(influences>4)return false;const auto stride=in.streams[0].stride;
     if(!gpuHeight&&(first.gpuOnly()||(second&&second->gpuOnly())))return false;
     if(gpuHeight&&(second||stride>232||elementCount+2>MAXD3DDECLLENGTH))return false;
@@ -238,36 +241,15 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     std::array<unsigned char,84> cornerPayload{};
     std::array<bool,3> triangleBoundary{};
     const unsigned cornerBytes=color?color->cornerBytes()*3:0;
+    auto copyColor=[&](const std::array<unsigned,3>& t,std::array<unsigned char,84>& cornerPayload){
+        for(unsigned corner=0;corner<3;++corner)for(unsigned input=0;input<color->count;++input)
+            std::memcpy(cornerPayload.data()+color->offset(corner*color->count+input),in.streams[0].bytes.data()+size_t(t[corner])*stride+elements[colorElements[input]].Offset,color->inputBytes(input));
+    };
     bool singleByteSkin=false;
-    auto vertex=[&](const std::array<unsigned,3>& t,unsigned i,unsigned j)->unsigned{
-        const unsigned w[3]={factor-i-j,i,j};
-        const unsigned original=w[0]==factor?t[0]:w[1]==factor?t[1]:w[2]==factor?t[2]:UINT_MAX;
-        if(original!=UINT_MAX){
-            auto& known=originalVertices[original];if(known!=UINT_MAX)return known;
-            if(out.vertexCount>=32768)return UINT_MAX;known=out.vertexCount;
-#if defined(_WIN32) && defined(__i386__)
-        }else if(!w[0]||!w[1]||!w[2]){
-            // A non-corner edge sample has exactly two positive weights.
-            // Index it by the higher numbered endpoint's weight, so opposite
-            // windings share both the vertex and its first-written payload.
-            const unsigned k=!w[0]?0:!w[1]?1:2,a=(k+1)%3,b=(k+2)%3;
-            auto& known=edgeSamples[edgeBase[k]+w[t[a]>t[b]?a:b]-1];
-            if(known!=UINT16_MAX)return known;
-            if(out.vertexCount>=32768)return UINT_MAX;
-            known=uint16_t(out.vertexCount);
-        }else if(!uniqueFaces){
-#else
-        }else if(!uniqueFaces||!w[0]||!w[1]||!w[2]){
-#endif
-            std::array<std::pair<unsigned,unsigned>,3> sorted;
-            for(unsigned k=0;k<3;++k)sorted[k]={w[k]?t[k]:UINT_MAX,w[k]};std::sort(sorted.begin(),sorted.end());
-            Key key;for(unsigned k=0;k<3;++k){key.v[k*2]=sorted[k].first;key.v[k*2+1]=sorted[k].second;}
-            if(out.vertexCount>=32768){auto found=vertices.find(key);return found!=vertices.end()?found->second:UINT_MAX;}
-            const auto inserted=vertices.try_emplace(key,out.vertexCount);if(!inserted.second)return inserted.first->second;
-        }
-        if(out.vertexCount>=32768)return UINT_MAX;
+    auto emit=[&](const std::array<unsigned,3>& t,const unsigned (&w)[3],unsigned original,unsigned n,
+                  const std::array<unsigned char,84>& cornerPayload,const std::array<bool,3>& triangleBoundary)->unsigned{
         const float bary[3]={float(w[0])/factor,float(w[1])/factor,float(w[2])/factor};
-        const unsigned n=out.vertexCount++;auto& bytes=out.streams[0].bytes;bytes.resize(size_t(out.vertexCount)*outputStride);auto* dst=bytes.data()+size_t(n)*outputStride;
+        auto* dst=out.streams[0].bytes.data()+size_t(n)*outputStride;
         if(color){
             std::memcpy(dst+colorOffset,cornerPayload.data(),cornerBytes);
             const float barycentric[]={bary[0],bary[1],bary[2]};
@@ -345,6 +327,54 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         float delta[3];for(unsigned k=0;k<3;++k)delta[k]=pinned?0:relief*(gpuHeight?1.f:h-.5f)*direction[k]/length;std::memcpy(dst+stride,delta,12);
         if(gpuHeight){const float coordinates[]={u,v};std::memcpy(dst+stride+12,coordinates,8);}return n;
     };
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    // Assign shared vertices on the owner in native order. The first face
+    // determines the seam mask and WMO colour, even across reversed edges.
+    // 13 bits for the face, three for seams and one byte for each coordinate.
+    constexpr size_t grain=768;
+    const size_t interiors=centroid?triangles.size():triangles.size()*(factor-1)*(factor-2)/2;
+    const size_t uniqueLimit=in.vertexCount+edgeSamples.size()+interiors;
+    std::vector<uint32_t> samples;
+    if(jobs&&jobs->workers()&&!bones&&!weights&&std::min(capacity,uniqueLimit)>=2*grain&&triangles.size()<=8192){
+        try{samples.reserve(capacity);}catch(const std::bad_alloc&){}
+    }
+    const bool staged=samples.capacity()>=capacity;
+    unsigned face=0;
+#endif
+    auto vertex=[&](const std::array<unsigned,3>& t,unsigned i,unsigned j)->unsigned{
+        const unsigned w[3]={factor-i-j,i,j};
+        const unsigned original=w[0]==factor?t[0]:w[1]==factor?t[1]:w[2]==factor?t[2]:UINT_MAX;
+        if(original!=UINT_MAX){
+            auto& known=originalVertices[original];if(known!=UINT_MAX)return known;
+            if(out.vertexCount>=32768)return UINT_MAX;known=out.vertexCount;
+#if defined(_WIN32) && defined(__i386__)
+        }else if(!w[0]||!w[1]||!w[2]){
+            // A non-corner edge sample has exactly two positive weights.
+            // Index it by the higher numbered endpoint's weight, so opposite
+            // windings share both the vertex and its first-written payload.
+            const unsigned k=!w[0]?0:!w[1]?1:2,a=(k+1)%3,b=(k+2)%3;
+            auto& known=edgeSamples[edgeBase[k]+w[t[a]>t[b]?a:b]-1];
+            if(known!=UINT16_MAX)return known;
+            if(out.vertexCount>=32768)return UINT_MAX;
+            known=uint16_t(out.vertexCount);
+        }else if(!uniqueFaces){
+#else
+        }else if(!uniqueFaces||!w[0]||!w[1]||!w[2]){
+#endif
+            std::array<std::pair<unsigned,unsigned>,3> sorted;
+            for(unsigned k=0;k<3;++k)sorted[k]={w[k]?t[k]:UINT_MAX,w[k]};std::sort(sorted.begin(),sorted.end());
+            Key key;for(unsigned k=0;k<3;++k){key.v[k*2]=sorted[k].first;key.v[k*2+1]=sorted[k].second;}
+            if(out.vertexCount>=32768){auto found=vertices.find(key);return found!=vertices.end()?found->second:UINT_MAX;}
+            const auto inserted=vertices.try_emplace(key,out.vertexCount);if(!inserted.second)return inserted.first->second;
+        }
+        if(out.vertexCount>=32768)return UINT_MAX;
+        const unsigned n=out.vertexCount++;
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+        if(staged){samples.push_back(face|(i<<8)|j);return n;}
+#endif
+        out.streams[0].bytes.resize(size_t(out.vertexCount)*outputStride);
+        return emit(t,w,original,n,cornerPayload,triangleBoundary);
+    };
     std::array<std::array<unsigned,129>,129> rows;
     for(size_t ti=0;ti<triangles.size();++ti){auto t=triangles[ti];
         singleByteSkin=false;
@@ -362,8 +392,12 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             triangleBoundary[k]=edges[edge(t[(k+1)%3],t[(k+2)%3])]!=2;
 #endif
         }
-        if(color)for(unsigned corner=0;corner<3;++corner)for(unsigned input=0;input<color->count;++input)
-            std::memcpy(cornerPayload.data()+color->offset(corner*color->count+input),in.streams[0].bytes.data()+size_t(t[corner])*stride+elements[colorElements[input]].Offset,color->inputBytes(input));
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+        if(staged)face=(unsigned(ti)<<19)|(unsigned(triangleBoundary[0])<<16)|
+            (unsigned(triangleBoundary[1])<<17)|(unsigned(triangleBoundary[2])<<18);
+        else
+#endif
+        if(color)copyColor(t,cornerPayload);
         const bool subdivide=refines(ti);
         if(centroid||!subdivide){unsigned a=vertex(t,0,0),b=vertex(t,factor,0),c=vertex(t,0,factor);if(a==UINT_MAX||b==UINT_MAX||c==UINT_MAX){out={};return false;}
             if(!subdivide)out.indices.insert(out.indices.end(),{a,b,c});
@@ -381,6 +415,45 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         for(unsigned i=0;i<factor;++i)for(unsigned j=0;j<factor-i;++j){out.indices.insert(out.indices.end(),{rows[i][j],rows[i+1][j],rows[i][j+1]});if(j+1<factor-i)out.indices.insert(out.indices.end(),{rows[i+1][j],rows[i+1][j+1],rows[i][j+1]});}
 #endif
     }
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    if(staged){
+        // No skin validation, allocation or topology mutations in a job.
+        // Each range owns complete vertex records and is safe to retry.
+        out.streams[0].bytes.resize(size_t(out.vertexCount)*outputStride);
+        const unsigned precision=_mm_getcsr();
+        unsigned short control;
+        asm volatile("fnstcw %0":"=m"(control));
+        std::atomic<bool> failed{false};
+        NorthlightJobs::parallelRanges(*jobs,samples.size(),grain,[&](size_t first,size_t end){
+            // Reused pool threads may have a different rounding or denormal mode.
+            struct RestorePrecision {
+                unsigned saved=_mm_getcsr();
+                unsigned char environment[28];
+                RestorePrecision(unsigned precision,unsigned short control){
+                    asm volatile("fnstenv %0; fnclex; fldcw %1":"=m"(environment):"m"(control):"memory");
+                    _mm_setcsr(precision);
+                }
+                ~RestorePrecision(){
+                    _mm_setcsr(saved);
+                    asm volatile("fldenv %0"::"m"(environment):"memory");
+                }
+            } restore(precision,control);
+            unsigned last=UINT_MAX;
+            std::array<unsigned char,84> payload{};
+            for(size_t n=first;n<end;++n){
+                const auto key=samples[n];
+                const unsigned ti=key>>19,i=(key>>8)&255u,j=key&255u;
+                const auto& t=triangles[ti];
+                if(color&&ti!=last){copyColor(t,payload);last=ti;}
+                const std::array<bool,3> seam{bool(key&65536),bool(key&131072),bool(key&262144)};
+                const unsigned w[3]={factor-i-j,i,j};
+                const unsigned original=w[0]==factor?t[0]:w[1]==factor?t[1]:w[2]==factor?t[2]:UINT_MAX;
+                if(emit(t,w,original,unsigned(n),payload,seam)==UINT_MAX){failed.store(true,std::memory_order_relaxed);break;}
+            }
+        });
+        if(failed.load(std::memory_order_relaxed)){out={};return false;}
+    }
+#endif
     out.primitiveCount=unsigned(out.indices.size()/3);return true;
 }
 } // namespace NorthlightDisplacementGeometry

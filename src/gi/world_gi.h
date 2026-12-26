@@ -570,6 +570,10 @@ struct StaticPathRecord {
     std::vector<Ray> rays;
     std::vector<Query> queries;
     uint64_t generation = 0; const BVH* bvh = nullptr; Vec3 position; unsigned rayCount = 0; uint32_t seed = 0;
+    bool matches(const BVH& scene,Vec3 p,unsigned count,uint32_t key,uint64_t serial)const{
+        return generation==serial&&bvh==&scene&&rayCount==count&&seed==key&&
+            std::memcmp(&position,&p,sizeof position)==0&&rays.size()==count;
+    }
     size_t retainedBytes() const { return rays.capacity()*sizeof(Ray)+queries.capacity()*sizeof(Query); }
 };
 struct MovingSolveStats { uint64_t recorded = 0, replayed = 0, retraced = 0; };

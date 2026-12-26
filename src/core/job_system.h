@@ -1,8 +1,8 @@
 #pragma once
 // 0.3.200 (jobs): a small job system for the replay thread's D3D-free per-frame CPU work (ReplayJobs=1).
-// A fixed pool of workers, clamp(cores-2,1,4) where cores excludes the replay thread (NorthlightStream::cores():
+// The default pool uses clamp(cores-2,1,4) where cores excludes the replay thread (NorthlightStream::cores():
 // hardware_concurrency-1 while the stream runs, so clamp(hardware_concurrency-3,1,4); the game thread and the
-// GI/plan workers keep theirs), started lazily by the owner (the renderer thread inside render(), never
+// GI/plan workers keep theirs). Owners can also supply a bounded explicit worker budget. Start lazily (never
 // DllMain). The queue is a bounded lock-free ring (one sequence word per cell); a job is a function
 // pointer, an argument and its Counter, copied into the cell: no allocation per job. A Counter is the
 // handle: kick() adds one, the job's end subtracts one (its last touch). wait() helps: the waiting thread
@@ -22,7 +22,7 @@
 
 namespace NorthlightJobs {
 inline unsigned workerCount(unsigned cores){return cores<=3?1u:std::min(cores-2,4u);} /* clamp(cores-2,1,4); 0 (unknown) -> 1 */
-constexpr unsigned MaxWorkers=4,Capacity=64; /* Capacity: a power of two; a frame kicks a handful */
+constexpr unsigned MaxWorkers=8,Capacity=64; /* Capacity: a power of two; a frame kicks a handful */
 class Counter {
     friend class System;
     std::atomic<int> pending_{0};std::atomic<bool> failed_{false};
@@ -90,9 +90,11 @@ public:
     System(const System&)=delete;System& operator=(const System&)=delete;
     ~System(){shutdown();}
     // Lazy, owner thread only. false: no worker could be created; every kick() then runs inline.
-    bool start(unsigned cores){
+    bool start(unsigned cores){return startWithWorkers(workerCount(cores));}
+    bool startWithWorkers(unsigned count){
         if(started_||startFailed_)return started_;
-        const unsigned want=workerCount(cores);stop_.store(false);
+        if(!count)return false;
+        const unsigned want=std::min(count,MaxWorkers);stop_.store(false);
         for(unsigned i=0;i<want;++i){try{threads_[i]=std::thread([this]{loop();});++workers_;}catch(...){break;}}
         started_=workers_>0;startFailed_=!started_;return started_;
     }

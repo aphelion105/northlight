@@ -2726,6 +2726,9 @@ private:
     LONGLONG cpuDrawHooks=0; /* RenderProfile sample frames: per-draw work outside prepareDraw (CPU profile drawHooks=) */
     LONGLONG* hookTimer=nullptr; /* &cpuDrawHooks on a timed RenderProfile sample frame (frame: set before the latch) */
     void latchDrawGates(){
+#if defined(_WIN32) && defined(__i386__)
+        if(autoBump)autoBump->setGeometryJobs(world&&enabled&&!failed?world->geometryJobs():nullptr);
+#endif
         const bool waterEffects=world&&world->wantsWaterMask(
             autoBump&&autoBump->active(),worldDebug!=0||world->needsDiagnosticFallback());
         if(water)water->setMaskDemand(enabled&&!failed&&(waterEffects

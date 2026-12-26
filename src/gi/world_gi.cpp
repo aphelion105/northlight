@@ -2029,9 +2029,7 @@ Probe solveProbeMoving(const BVH& bvh,Vec3 position,const PreparedLighting& prep
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
     const auto clouds=cloudTransmission(l,position);
-    const bool reusable=record.generation==generation&&record.bvh==&bvh&&record.rayCount==rays&&record.seed==seed&&
-        std::memcmp(&record.position,&position,sizeof position)==0&&record.rays.size()==rays;
-    if(!reusable){
+    if(!record.matches(bvh,position,rays,seed,generation)){
         // Record the static-only paths once per probe and static generation.
         // They depend on neither the moving BVH nor its signature.
         record.rays.clear();record.queries.clear();record.generation=0;

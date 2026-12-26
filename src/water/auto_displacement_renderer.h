@@ -53,6 +53,11 @@ class NorthlightAutoDisplacement {
     NorthlightMaterialProfile* profile=nullptr;
     friend struct DisplacementStateTestAccess;
     using Program=NorthlightActorDeformation::Program;
+#if defined(_WIN32) && defined(__i386__)
+    NorthlightJobs::System* geometryJobs=nullptr;
+#else
+    static constexpr NorthlightJobs::System* geometryJobs=nullptr;
+#endif
     using Mesh=NorthlightDrawSnapshot::Mesh;
     using Height=NorthlightDisplacementGeometry::Height;
     struct Shader {IDirect3DVertexShader9* patched=nullptr,*source=nullptr,*gpu=nullptr;NorthlightDisplacementPatch::Binding binding,gpuBinding;NorthlightWmoVertexColor::Layout color;bool pending=false,skinned=false;std::vector<uint32_t> modelPosition;std::vector<unsigned> modelRows;unsigned modelInfluences=0;};
@@ -564,6 +569,9 @@ class NorthlightAutoDisplacement {
         const float a=range*range,b=a*.5625f;controls[3][0]=strength;controls[3][1]=-1/(a-b);controls[3][2]=a/(a-b);controls[3][3]=0;return true;
     }
 public:
+#if defined(_WIN32) && defined(__i386__)
+    void setGeometryJobs(NorthlightJobs::System* pool){geometryJobs=pool;}
+#endif
 #ifdef NORTHLIGHT_M2_RECEIVER
     void indexReplayShaders(bool active,unsigned& probes,unsigned& hits){
         shaders.enableIndex(active,probes,hits);materials.enableIndex(active,probes,hits);
@@ -1315,7 +1323,7 @@ public:
             Mesh output;
             {
                 P::Scope subdivide(profile,P::Subdivide);
-                if(!NorthlightDisplacementGeometry::build(*source,elements,count,uv,first,factor,domain==1,u==D3DTADDRESS_CLAMP,v==D3DTADDRESS_CLAMP,output,second,second?&uv1:nullptr,second?&weights:nullptr,shader->second.influences,gpuHeight!=nullptr,color,preferMidpoints)){++meshRejected;return false;}
+                if(!NorthlightDisplacementGeometry::build(*source,elements,count,uv,first,factor,domain==1,u==D3DTADDRESS_CLAMP,v==D3DTADDRESS_CLAMP,output,second,second?&uv1:nullptr,second?&weights:nullptr,shader->second.influences,gpuHeight!=nullptr,color,preferMidpoints,geometryJobs)){++meshRejected;return false;}
                 subdivide.work(output.primitiveCount,output.byteSize());
             }
             if(profile)profile->count(P::GeometryBuilt);

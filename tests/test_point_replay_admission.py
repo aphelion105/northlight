@@ -32,10 +32,18 @@ struct Fixture{
     std::vector<size_t> pointReplayOrder;bool pointReplayOrderReady=false;
     size_t excludedLampReplay=SIZE_MAX;
     struct Lamp {struct {bool lampTriangles=true;} placed;};
-    struct WorldTriangles {std::vector<unsigned> builds;unsigned initialized=0;void prepare(size_t){++initialized;}};
+#if defined(_WIN32) && defined(__i386__)
+    NorthlightJobs::System replayJobs_;
+    const std::thread::id owner=std::this_thread::get_id();
+#endif
+    bool enableJobs=false;
+    struct WorldTriangles {bool parallel=false;std::vector<unsigned> builds;unsigned initialized=0;void prepare(size_t){++initialized;}};
     template<class Placed> void pointFinishShellBuilds(WorldTriangles&,const Placed&,int&){assert(false);}
     Lamp pointLampReplay(int,const std::vector<size_t>&){return {};}
     bool pointKeepLampReplay(size_t index,int,const Lamp&,int&,WorldTriangles* world){
+#if defined(_WIN32) && defined(__i386__)
+        assert(std::this_thread::get_id()==owner);
+#endif
         assert(world&&world->initialized==1);return index!=excludedLampReplay;
     }
     void pointOrderReplays(){++pointOrderCalls;pointReplayOrderReady=policy!=0;
@@ -62,7 +70,7 @@ struct Fixture{
         const int light=0;
         const std::vector<size_t> owned;
         int lampSplits=0;
-        WorldTriangles cache;
+        WorldTriangles cache;cache.parallel=enableJobs;
         auto* world=&cache;
         @NEW@
         assert(cache.initialized==unsigned(withReplays));
@@ -109,6 +117,33 @@ int main(){
     grouped.newLoop(63,true);
     assert(grouped.pointCulled==64*6);
 
+#if defined(_WIN32) && defined(__i386__)
+    for(unsigned count:{512u,1024u,2047u,2048u,2049u,4096u,4097u}){
+        Fixture batch;
+        batch.policy=1;
+        batch.excludedLampReplay=41;
+        for(unsigned n=0;n<count;++n)batch.add(n%13!=0,n%7==0,n%2!=0);
+        batch.enableJobs=true;
+        batch.newLoop(63,true,37);
+        assert(batch.replayJobs_.take().jobs==0); // stopped
+        assert(batch.replayJobs_.start(7));
+        for(unsigned faces:{3u,63u}){
+            batch.enableJobs=false;
+            batch.newLoop(faces,true,37);
+            assert(batch.replayJobs_.take().jobs==0);
+            const auto reference=batch.pointReplayCandidates;
+            const auto work=batch.pointWork;
+            const auto culled=batch.pointCulled;
+            batch.enableJobs=true;
+            batch.newLoop(faces,true,37);
+            assert((batch.replayJobs_.take().jobs!=0)==(faces==63&&count>=2048&&count<=4096));
+            assert(batch.pointReplayCandidates==reference&&batch.pointCulled==culled);
+            assert(batch.pointWork.unboundedSkinned==work.unboundedSkinned&&batch.pointWork.unboundedRigid==work.unboundedRigid);
+        }
+        batch.newLoop(63,true,0);
+        assert(batch.replayJobs_.take().jobs==0); // fully rejected
+    }
+#endif
     std::printf("POINT_REPLAY_ADMISSION_PASS cases=%u allGeometry=1 invalidBounds=failOpen actorOffNoReads=1 permutedOrder=1 staleOrderFallback=1\n",cases);
 }
 '''.replace('@NEW@', current)

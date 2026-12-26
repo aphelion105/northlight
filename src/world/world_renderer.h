@@ -154,6 +154,9 @@
 #include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
+#if defined(_WIN32) && defined(__i386__)
+#include "replay_worker_budget.h"
+#endif
 #include "parallel_ranges.h"
 #include "point_shadow_tags.h"
 #include "crowd_shadow_choice.h"
@@ -1742,6 +1745,9 @@ private:
         const bool hasOwn=readSmallFile(std::wstring(rootPath)+L"northlight-quality.ini",own),hasOld=readSmallFile(std::wstring(rootPath)+L"shadow-experiment.ini",old);
         try{std::istringstream a(NorthlightQuality::narrow(own)),b(NorthlightQuality::narrow(old));quality=NorthlightQuality::load(hasOwn?&a:nullptr,hasOld?&b:nullptr,problems);}
         catch(...){quality=NorthlightQuality::Settings{};problems.assign(1,"allocation failure; full-quality defaults");}
+#if defined(_WIN32) && defined(__i386__)
+        if(problems.empty())NorthlightJobs::defaultSolverThreads(quality,NorthlightJobs::processTopology());
+#endif
         if(NorthlightQuality::bigEndianUtf16(own)||NorthlightQuality::bigEndianUtf16(old))problems.push_back("UTF-16 big-endian file not supported; save as UTF-8 or ANSI");
         logf("QUALITY %s file=%s legacyShadowExperiment=%s problems=%zu",NorthlightQuality::describe(quality).c_str(),hasOwn?"northlight-quality.ini":"absent",hasOld?"read":"absent",problems.size());
         for(size_t i=0;i<problems.size()&&i<32;++i)logf("QUALITY warning %s",problems[i].c_str());
@@ -4676,10 +4682,20 @@ public:
     NorthlightJobs::System replayJobs_;bool replayJobsTried_=false;
     struct JobJoin {NorthlightJobs::System& s;NorthlightJobs::Counter& c;~JobJoin(){s.wait(c);c.clearFailure();}}; /* every kicked job is joined before render() returns */
     bool jobsOn()const{return quality.replayJobs!=0&&replayJobs_.started();}
+#if defined(_WIN32) && defined(__i386__)
+    // Borrowed only for synchronous CPU preparation. Device destroys its
+    // material owner before this world, and relatches on settings changes.
+    NorthlightJobs::System* geometryJobs(){return jobsOn()?&replayJobs_:nullptr;}
+#endif
     bool jobsStart(){
         if(quality.replayJobs&&!replayJobsTried_){replayJobsTried_=true;
             const unsigned cores=NorthlightStream::cores(); /* the replay thread excluded while the stream runs */
-            if(replayJobs_.start(cores))logf("JOBS workers=%u cores=%u",replayJobs_.workers(),cores);
+#if defined(_WIN32) && defined(__i386__)
+            const bool started=replayJobs_.startWithWorkers(NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology()));
+#else
+            const bool started=replayJobs_.start(cores);
+#endif
+            if(started)logf("JOBS workers=%u cores=%u",replayJobs_.workers(),cores);
             else logf("JOBS unavailable: no worker thread; the per-frame work stays on the renderer thread");}
         return jobsOn();
     }

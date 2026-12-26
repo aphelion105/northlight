@@ -571,9 +571,13 @@
                     const auto& bounds=replay.pointBounds;
                     return NorthlightPointShadow::ReplayCasters::Source{i,bounds.low,bounds.high,bounds.valid,replay.shadowSkinned};
                 });
-                const auto counts=pointReplayCasters.classify(clip,faces,[&](size_t i,unsigned mask){
-                    if(pointKeepLampReplay(i,light,lamp,lampSplits,world))pointAppendCandidates(pointReplayCandidates,i,mask,faces);
-                });
+                const auto counts=pointReplayCasters.classify(clip,faces,
+#if defined(_WIN32) && defined(__i386__)
+                    world&&world->parallel?&replayJobs_:nullptr,
+#endif
+                    [&](size_t i,unsigned mask){
+                        if(pointKeepLampReplay(i,light,lamp,lampSplits,world))pointAppendCandidates(pointReplayCandidates,i,mask,faces);
+                    });
                 if(world&&!world->builds.empty())pointFinishShellBuilds(*world,lamp.placed,lampSplits);
                 pointCulled+=counts.culled;
                 pointWork.unboundedSkinned+=counts.unboundedSkinned;

@@ -1,5 +1,6 @@
 #pragma once
 #include "world_probe_cache.h"
+#include "moving_probe_group.h"
 #include <type_traits>
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -315,7 +316,17 @@ private:
         unsigned visited=0;
         for(const auto& candidate:candidates) {
             auto& entry=*candidate.entry;
-            if((visited++%8)==0&&cancel())return false;
+            if((visited%8)==0){
+                if(cancel())return false;
+                if constexpr(std::is_same_v<Solve,std::reference_wrapper<MovingProbeGroup>>){
+                    solve.get().prepare(&candidate,std::min<size_t>(8,candidates.size()-visited),
+                        DynamicPathReplay&&pathBytes_<DynamicPathRecordBudget,[&](ProbeGridKey key){
+                            const auto it=paths_.find(key);
+                            return it==paths_.end()?nullptr:&it->second.record;
+                        });
+                }
+            }
+            ++visited;
             auto* found=candidate.solved;
             Probe moving;
             if(candidate.fresh){found->visitedGeneration=generation_;moving=found->probe;++reused;}

@@ -122,6 +122,72 @@ static void channelRounding(){
     _mm_setcsr(saved);
 }
 #endif
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+static void parallelSubdivision(bool timing){
+    const D3DVERTEXELEMENT9 layout[]={declaration[0],declaration[1],declaration[2],declaration[5],D3DDECL_END()};
+    NorthlightWmoVertexColor::Layout lighting;
+    lighting.count=3;lighting.color.inputs={{0,0,0},{1,3,0},{2,10,0}};
+    lighting.semantic={1,2,3,4,5,8,9,10,11,12};
+    NorthlightJobs::System pool;
+    const auto check=[&](const Fixture& f,unsigned factor,bool terrain,bool gpu,bool layer,bool midpoint,bool valid=true){
+        const auto build=[&](G::Mesh& out,NorthlightJobs::System* jobs){
+            return G::build(f.mesh,layout,5,f.uv,f.height,factor,terrain,true,false,out,
+                layer?&f.height:nullptr,layer?&f.uv:nullptr,layer?&f.blend:nullptr,0,gpu,
+                terrain?nullptr:&lighting,midpoint,jobs);
+        };
+        G::Mesh serial,parallel;
+        assert(build(serial,nullptr)==valid);
+        pool.timing(true);pool.take();
+        assert(build(parallel,&pool)==valid);
+        const auto stats=pool.take();pool.timing(false);
+        equal(serial,parallel);++cases;
+        if(!valid){assert(!parallel.vertexCount&&parallel.indices.empty()&&parallel.streams[0].bytes.empty());return;}
+        if(!pool.workers()||serial.vertexCount<1536)assert(!stats.jobs);
+        else assert(stats.jobs>1&&stats.jobs<=pool.workers()+1);
+        if(!timing||!pool.workers()||factor!=4||f.mesh.vertexCount!=1089)return;
+        std::vector<double> us[2];
+        for(unsigned block=0;block<10;++block)for(unsigned turn:{0u,1u,1u,0u}){
+            const auto mode=turn^(block&1);
+            const auto start=std::chrono::steady_clock::now();
+            G::Mesh output;assert(build(output,mode?&pool:nullptr));sink=output.vertexCount;
+            if(block>=2)us[mode].push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
+            equal(serial,output);
+        }
+        for(auto& values:us)std::sort(values.begin(),values.end());
+        std::printf("SUBDIVISION_POOL workers=%u terrain=%u gpuHeight=%u vertices=%u serialUs=%.2f parallelUs=%.2f\n",
+            pool.workers(),unsigned(terrain),unsigned(gpu),serial.vertexCount,us[0][8],us[1][8]);
+    };
+    Fixture grid(32,false);
+    check(grid,4,false,false,false,true); // A pool which has not started stays inline.
+    for(unsigned workers:{4u,8u}){
+        assert(pool.startWithWorkers(workers));
+        check(grid,4,false,false,false,true);
+        check(grid,4,true,false,true,true);
+        check(grid,4,true,true,false,true);
+        check(Fixture(4,false),4,false,false,false,true);
+        check(Fixture(16,true),8,false,false,false,true);
+        check(Fixture(16,false,true),4,false,false,false,false);
+        check(Fixture(64,false),2,false,false,false,true);
+        check(Fixture(64,false),2,false,false,false,false);
+        check(Fixture(1,false),128,true,false,true,false);
+        check(Fixture(64,true),2,false,false,false,true,false); // Vertex limit.
+        Fixture invalid(16,false);
+        std::memset(invalid.mesh.streams[0].bytes.data()+12,0,12);
+        check(invalid,8,false,false,false,true,false);
+        // Workers predate the caller's rounding/denormal change.
+        const auto saved=_mm_getcsr();
+        for(unsigned mode=0;mode<8;++mode){
+            const auto csr=(saved&~0xe040u)|((mode&3u)<<13)|((mode&4u)?0x8040u:0);
+            _mm_setcsr(csr);
+            check(Fixture(12,false),4,false,false,true,true);
+            assert((_mm_getcsr()&0xffc0u)==(csr&0xffc0u));
+        }
+        _mm_setcsr(saved);
+        pool.shutdown();
+    }
+    check(grid,4,true,true,false,true);
+}
+#endif
 int main(int argc,char** argv){
     edgeSamples();
 #if defined(__i386__) && defined(__SSE2__)
@@ -129,6 +195,9 @@ int main(int argc,char** argv){
 #endif
     bool timing=false;std::vector<const char*> fixtures;
     for(int i=1;i<argc;++i){if(!std::strcmp(argv[i],"--benchmark"))timing=true;else fixtures.push_back(argv[i]);}
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    parallelSubdivision(timing);
+#endif
     for(unsigned side:{1u,8u,32u})for(bool seams:{false,true})for(bool duplicate:{false,true}){
         Fixture f(side,seams,duplicate);
         for(unsigned factor:{2u,4u,8u,128u})for(bool terrain:{false,true})for(unsigned mode=0;mode<3;++mode)

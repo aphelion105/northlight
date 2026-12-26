@@ -1,6 +1,7 @@
 // 0.3.200 (jobs): native test of job_system.h (built by test_job_system.py at -O2, ASan+UBSan and TSan).
 #include "job_system.h"
 #include "parallel_ranges.h"
+#include "replay_worker_budget.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -52,6 +53,38 @@ int main(){
     // worker count from the cores left after the replay thread (hardware-1 with the stream): clamp(cores-2,1,4) = clamp(hw-3,1,4); 0 (unknown) -> 1
     assert(NorthlightJobs::workerCount(0)==1&&NorthlightJobs::workerCount(1)==1&&NorthlightJobs::workerCount(3)==1&&NorthlightJobs::workerCount(4)==2
         &&NorthlightJobs::workerCount(5)==3&&NorthlightJobs::workerCount(6)==4&&NorthlightJobs::workerCount(63)==4);
+    {   // The default budget remains conservative. SMT alone cannot qualify.
+        using NorthlightJobs::replayWorkers;
+        assert(replayWorkers(0,{})==1&&replayWorkers(31,{})==4);
+        assert(replayWorkers(31,{4,4})==1&&replayWorkers(31,{6,6})==3);
+        assert(replayWorkers(31,{8,4})==4&&replayWorkers(31,{8,0})==4);
+        assert(replayWorkers(7,{8,8})==5&&replayWorkers(15,{16,8})==6);
+        assert(replayWorkers(31,{32,16})==8&&replayWorkers(31,{16,6})==4);
+        assert(replayWorkers(3,{32,16})==1&&replayWorkers(31,{8,16})==4);
+        auto gi=[](const char* text,NorthlightJobs::Topology t){
+            std::istringstream file(std::string("[Quality]\n")+text);
+            std::vector<std::string> problems;
+            auto s=NorthlightQuality::load(&file,nullptr,problems);
+            assert(problems.empty());
+            NorthlightJobs::defaultSolverThreads(s,t);
+            return s.giThreads;
+        };
+        assert(gi("",{32,16})==4&&gi("",{16,8})==3&&gi("",{8,8})==2);
+        assert(gi("",{16,6})==1&&gi("",{})==1&&gi("GI=0",{32,16})==1);
+        assert(gi("ReplayJobs=0",{32,16})==1&&gi("GIThreads=1",{32,16})==1);
+        assert(gi("GIThreads=2",{32,16})==2&&gi("Preset=Balanced",{16,8})==3);
+        System pool;
+        assert(!pool.startWithWorkers(0)&&pool.workers()==0);
+        assert(pool.startWithWorkers(99)&&pool.workers()==NorthlightJobs::MaxWorkers);
+        std::vector<unsigned> records(8193,0);
+        const auto batch=NorthlightJobs::parallelRanges(pool,records.size(),128,[&](size_t first,size_t end){
+            for(auto i=first;i<end;++i)++records[i];
+        });
+        assert(batch.parallel&&pool.take().jobs==NorthlightJobs::MaxWorkers+1);
+        for(auto count:records)assert(count==1);
+        pool.shutdown();
+        assert(pool.startWithWorkers(2)&&pool.workers()==2);
+    }
     {   // no workers: every kick runs inline, results identical
         System s;Counter c;std::atomic<long> sum{0};Add a{&sum,3};
         for(int i=0;i<10;++i)assert(!s.kick(c,a));

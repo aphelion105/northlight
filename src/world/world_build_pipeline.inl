@@ -8,8 +8,18 @@
         std::unique_ptr<NorthlightGI::SolvePool> solvePool;
         NorthlightQuality::Settings solverQuality;solverQuality.giThreads=quality.giThreads;
         const unsigned solverThreads=NorthlightQuality::giSolverThreads(solverQuality,NorthlightStream::cores());
-        if(solverThreads>1)solvePool=std::make_unique<NorthlightGI::SolvePool>(solverThreads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
-        if(quality.giThreads>1)logf("QUALITY GI solver threads requested=%u effective=%u cores=%u priority=below-normal",quality.giThreads,solverThreads,NorthlightStream::cores());
+        if(solverThreads>1){
+#if defined(_WIN32) && !defined(_WIN64)
+            try {
+#endif
+                solvePool=std::make_unique<NorthlightGI::SolvePool>(solverThreads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
+#if defined(_WIN32) && !defined(_WIN64)
+            }catch(...){
+                // Failed helper startup joins any started helpers. Keep the serial worker alive.
+            }
+#endif
+        }
+        if(quality.giThreads>1||solverThreads>1)logf("QUALITY GI solver threads requested=%u effective=%u cores=%u priority=below-normal",quality.giThreads,solvePool?solverThreads:1u,NorthlightStream::cores());
         // 0.3.153: geometry regions are built on their own below-normal thread
         // while this worker keeps solving camera moves against the published
         // previous generation. The builder alone owns the local geometry cache,
@@ -614,9 +624,15 @@
             };
             unsigned movingRemaining=NorthlightGI::DynamicSolveBudget;
             movingStats={};
+#if defined(_WIN32) && !defined(_WIN64)
+            NorthlightGI::MovingProbeGroup movingGroup(*bvh,actors.get(),preparedLight,quality.giRays,
+                                                       lightingGeneration,movingStats,solvePool.get());
+            const auto solveMoving=std::ref(movingGroup);
+#else
             const auto solveMoving=[&](NorthlightGI::ProbeGridKey key,V p,NorthlightGI::StaticPathRecord* paths){
                     if(paths&&actors)return NorthlightGI::solveProbeMoving(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),*actors,*paths,lightingGeneration,&movingStats);
                     return NorthlightGI::solveProbePrepared(*bvh,p,preparedLight,quality.giRays,NorthlightGI::probeSeed(key),actors.get());};
+#endif
             auto publishProgress=[&](){
                 if(fixedGi||!publicationCadence.due(GetTickCount(),result->processedProbes))return;
                 {std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;}
