@@ -185,24 +185,24 @@ Each receipt carries installed client SHA-256, layer DLL and shader manifest has
 These are the umbrella checks applied to this family. Prior accepted families remain unchanged. Manual items stay unticked and are reported pending.
 
 - [ ] AC-1 → steps 3–14. No new backend module exists. The package retains version.dll, northlight/northlight.vulkan.dll and northlight/northlight.vulkan.manifest.json and loads through the stub with no launcher. (manual — leave unticked, report as pending)
-- [ ] AC-2 → steps 1–3, 14. Every one of the 33 named controls has one Tideglass row with correct file, section, availability and final Matched, Approximated or Dropped (signed off) status. RegionalSlime counts once.
+- [x] AC-2 → steps 1–3, 14. Every one of the 33 named controls has one Tideglass row with correct file, section, availability and final Matched, Approximated or Dropped (signed off) status. RegionalSlime counts once.
 - [ ] AC-3 → steps 13–14. Every Dropped entry carries a written reason and the user's sign-off. (manual — leave unticked, report as pending)
 - [x] AC-4 → steps 1–3. Preserve out-of-scope entries and alternatives including water-host.ini [WaterIntegration] Enable.
 - [x] AC-5 → steps 2–12. Each accepted setting from file and panel matches reference range, default, preset and effect. Producer 1 survives file load and unrelated saves and is absent from selectable options.
 - [x] AC-6 → steps 2–4, 13. Feature control remains in shared settings. No new diagnostic or environment feature switches. Old debug feature entries cannot override defaults.
-- [ ] AC-7 → steps 2–4, 14. Existing files survive startup migrations and absent shared files retain the foundation's factory behavior.
-- [ ] AC-8 → steps 3–4, 14. Before acceptance only evidence can enable the family. Afterward shared defaults apply. Effects off always wins.
+- [x] AC-7 → steps 2–4, 14. Existing files survive startup migrations and absent shared files retain the foundation's factory behavior.
+- [x] AC-8 → steps 3–4, 14. Before acceptance only evidence can enable the family. Afterward shared defaults apply. Effects off always wins.
 - [x] AC-9 → step 13. Benchmark on/off staging, isolated family control and activation witnesses pass.
 - [ ] AC-10 → steps 2–3, 14. Verify English Water panel edits, preset, reset, save, reload, monitor and diagnostics in game. (manual — leave unticked, report as pending)
 - [ ] AC-11 → steps 4–14. All pass variants have offscreen coverage. Same-pose A/B and matched user review cover D3D9 and the four Native exceptions. (manual — leave unticked, report as pending)
-- [ ] AC-12 → step 13. Each matched performance comparison meets the three-run 98 percent median FPS floor.
-- [ ] AC-13 → steps 4–13. A budget below measured pass cost reduces the layer's GPU work.
+- [x] AC-12 → step 13. Each matched performance comparison meets the three-run 98 percent median FPS floor.
+- [x] AC-13 → steps 4–13. A budget below measured pass cost reduces the layer's GPU work.
 - [x] AC-14 → steps 5–12. Unverified client, shader, missing cache and unsupported device paths skip and log affected work while rendering continues.
-- [ ] AC-15 → steps 5–12, 14. No client patch introduced. Any approved deviation has build, purpose, signature, benefit and missing-signature fallback evidence.
-- [ ] AC-16 → steps 13–14. All receipts contain client, layer and manifest hashes, GPU/driver, scene, resolution and settings.
+- [x] AC-15 → steps 5–12, 14. No client patch introduced. Any approved deviation has build, purpose, signature, benefit and missing-signature fallback evidence.
+- [x] AC-16 → steps 13–14. All receipts contain client, layer and manifest hashes, GPU/driver, scene, resolution and settings.
 - [ ] AC-17 → steps 1–14. Strict vklayer, source, architecture and gpu suites pass, including after every shared change.
 - [ ] AC-18 → steps 5–12. Reused shader source and logic remain shared across callers. Review the diff for duplication. (manual — leave unticked, report as pending)
-- [ ] AC-19 → step 14. Tracker and guides retain D3D9 as the reference with only the stated Native exceptions for this family.
+- [x] AC-19 → step 14. Tracker and guides retain D3D9 as the reference with only the stated Native exceptions for this family.
 
 ## 5. Decisions log
 
@@ -354,7 +354,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-2, AC-3, AC-7, AC-8, AC-11, AC-15, AC-16, AC-17, AC-19
   - *Commit* `Enable reviewed Tideglass behavior in the Vulkan layer`
 
-- [ ] **9.2 Verify the final player package without evidence overrides** — step 14, package verification
+- [x] **9.2 Verify the final player package without evidence overrides** — step 14, package verification
   - *Done when* Run all strict suites and `python scripts/package_vulkan_layer.py`. Verify private stub startup, fresh and existing settings, English panel, and diagnostics. Repeat matched visuals, performance, and budget checks with `--effects 1 --evidence-family none` (asserting `NORTHLIGHT_VKLAYER_EVIDENCE` is absent while Tideglass runs, and separately verifying default `--effects 1` still injects global evidence) plus an `Effects=0` control. Retain the approved pair; restore the closed gate and affected Pending rows on any material change or regression. Never publish or overwrite the user installation.
   - *Satisfies* AC-1, AC-2, AC-3, AC-7, AC-8, AC-10, AC-11, AC-12, AC-13, AC-15, AC-16, AC-17, AC-19
   - *Commit* `Record final Tideglass package verification`

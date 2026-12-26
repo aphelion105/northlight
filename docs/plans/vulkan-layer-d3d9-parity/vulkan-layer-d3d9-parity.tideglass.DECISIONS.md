@@ -121,3 +121,8 @@
 - Task 9.1: `RainRingStrength` is now available in the Water tab. The layer already read it from `water.ini`, but the panel list missed it, so it was greyed. An accepted family needs a control that works.
 - Task 9.1: tests close the gate again with `Evidence::closed`, which only the GPU fixture build can set (`NORTHLIGHT_TEST_CLOSED_FAMILIES`). The GPU harness closes Tideglass unless a case has its token, so scenes for other effects stay free of water passes.
 - Task 9.1: 13 keys are Matched and 20 Approximated, none is Dropped. The four Native exceptions are Approximated, because they were never compared with their reference.
+- Task 9.2: the package was built with `--out out/vklayer-package-92`. The default folder still holds an old ZIP with fewer files, and the script refuses to overwrite it.
+- Task 9.2: the strict suites ran in parts, and four tests that need StormLib used the DLL from the final package, because the path in `northlight.local.ini` no longer exists. Two parts were reported as stale only because another session edited an unrelated plan document.
+- Task 9.2: `test_auto_cleanup.py` fails because `psutil` is not installed. It is not part of this family.
+- Task 9.2: one of seven final-package sewers runs was brighter (mean 32.9 instead of 27.6), at the level measured without GI. Four more runs of the final package and four of the pre-release build did not show it. The cause is not known. One earlier pre-release run was also too bright (29.9).
+- Task 9.2: the user chose to skip the full `gpu` suite, so AC-17 stays open. The GPU tests in `vklayer` and `architecture` ran and passed.
