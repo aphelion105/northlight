@@ -128,7 +128,7 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **1.2 Count recorded and skipped point shadow work per window** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (faces, slots, actor merges, skipped work)
   - *Done when* the log shows the counts for each 600-present window, `POINTSHADOW refresh` and `EFFECTS gpu ms per pass` are unchanged, and the tests that parse them pass
   - *Commit* `Log recorded and skipped point shadow work per pacing window`
-- [ ] **1.3 Report per-window GPU stage time on its own log line** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (union of timestamp intervals, query slots tagged by recording and window)
+- [x] **1.3 Report per-window GPU stage time on its own log line** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (union of timestamp intervals, query slots tagged by recording and window)
   - *Done when* tests cover intermittent stages, overlapping intervals, delayed reads across 600 presents, overflow, abandoned recordings and missing samples, `HostTimer::Stages` is still `128`, and live budget inputs are unaffected
   - *Commit* `Log per-window GPU time for point shadow stages in the Vulkan layer`
 - [ ] **1.4 Capture the Duskwood baseline and isolation runs** — P0.2 first capture, plus the gate in the last paragraph of Verification & Guardrails

@@ -11,6 +11,7 @@
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "frame_pacing.h"
+#include "gpu_stage_window.h"
 #include "sky_state.h"
 #include "fog_state.h"
 #include "sky_textures.h"
@@ -1167,6 +1168,174 @@ static void framePacingPointShadowWork(){
     pacing.count(P::FacesRecorded,9);
     NorthlightDiagnostics::configure(true);
     CHECK(has(window(false),idle));
+}
+
+// GPU stage times land in the window they were recorded in, whenever the results arrive.
+static void gpuStageWindow(){
+    using W=nlvk::GpuStageWindow;
+    constexpr uint64_t Full=~0ull,Ms=1000;   // ticks per millisecond
+    constexpr unsigned Frames=nlvk::FramePacing::SummaryFrames;
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    struct Run{
+        W window;
+        unsigned long long frame=0;
+        std::vector<std::string> lines;
+        void present(bool ends=false){for(auto& line:window.present(++frame,ends))lines.push_back(line);}
+        void idle(unsigned count){for(unsigned i=0;i<count;++i)present();}
+        void resolve(W::Tag tag,const std::vector<W::Stage>& stages,bool complete=true,uint64_t mask=~0ull){
+            window.resolve(tag,stages,complete,mask,1.0/double(Ms));
+        }
+        std::string take(){
+            CHECK(lines.size()==1);
+            std::string line=lines.empty()?"":lines[0];
+            lines.clear();
+            return line;
+        }
+    };
+
+    {   // Intermittent and overlapping stages. The mean covers every measured frame, also those without the stage.
+        Run run;
+        run.resolve(run.window.begin(),{{"ao",0,900*Ms}});   // before the first present
+        run.present();
+        for(unsigned i=0;i<Frames;++i){
+            const uint64_t t=uint64_t(i+1)*100*Ms;
+            std::vector<W::Stage> stages{{"ao",t,t+4*Ms},{"point shadow lighting",t+3*Ms,t+5*Ms},{"point shadow lighting",t+4*Ms,t+6*Ms}};
+            if(i%2)stages.push_back({"point shadow faces",t+10*Ms,t+12*Ms});
+            if(i%4==0)stages.push_back({"point shadow actors",t+1*Ms,t+2*Ms});
+            run.resolve(run.window.begin(),stages);
+            run.present(i+1==Frames);
+            CHECK(run.lines.empty()==(i+1<Frames));
+        }
+        const auto line=run.take();
+        CHECK(line=="PACING gpu stages present=601 frames=600 measured=600 incomplete=0 missing=0 | ms per measured frame:"
+                    " point shadow faces 1.000 (300), actors 0.250 (150), lighting 3.000 (1200), all stages 7.000 (2250)"
+                    " | dropped recordings=0 untimed stages=0");
+    }
+    {   // Stages of two recordings and of neighbouring frames can overlap too, in any order of arrival.
+        Run run;
+        run.present();
+        const auto first=run.window.begin(),second=run.window.begin();
+        run.present();
+        const auto third=run.window.begin();
+        run.resolve(third,{{"ao",9*Ms,15*Ms}});
+        run.resolve(second,{{"ao",2*Ms,4*Ms},{"ao",20*Ms,21*Ms}});
+        run.resolve(first,{{"ao",0,10*Ms},{"ao",30*Ms,31*Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"frames=2 measured=2 incomplete=0 missing=0 | ms per measured frame: point shadow faces 0.000 (0), actors 0.000 (0),"
+                             " lighting 0.000 (0), all stages 8.500 (5)"));
+    }
+    {
+        Run run;
+        run.present();
+        for(const auto& stages:std::vector<std::vector<W::Stage>>{{{"ao",0,10*Ms},{"ao",30*Ms,31*Ms}},{{"ao",9*Ms,15*Ms}},{{"ao",40*Ms,41*Ms}},{{"ao",12*Ms,40*Ms}}}){
+            run.resolve(run.window.begin(),stages);
+            if(run.frame<4)run.present();
+        }
+        run.present(true);
+        CHECK(has(run.take(),"all stages 10.250 (5)"));   // 0 to 41 ms over four frames
+    }
+    {   // Results read after the 600th present still count for the window they were recorded in.
+        Run run;
+        run.present();
+        std::vector<W::Tag> late;
+        for(unsigned i=0;i<Frames;++i){
+            const auto tag=run.window.begin();
+            if(i+3>=Frames)late.push_back(tag);else run.resolve(tag,{{"point shadow faces",i*100*Ms,(i*100+1)*Ms}});
+            run.present(i+1==Frames);
+        }
+        CHECK(run.lines.empty());
+        run.resolve(run.window.begin(),{{"point shadow faces",900000*Ms,900050*Ms}});   // next window
+        run.present();
+        for(unsigned i=0;i<3;++i){
+            CHECK(run.lines.empty());
+            run.resolve(late[i],{{"point shadow faces",(800000+i*100)*Ms,(800001+i*100)*Ms}});
+            run.present();
+        }
+        CHECK(has(run.take(),"present=601 frames=600 measured=600 incomplete=0 missing=0 | ms per measured frame: point shadow faces 1.000 (600)"));
+        run.idle(Frames-5);
+        run.present(true);
+        CHECK(has(run.take(),"present=1201 frames=600 measured=1 incomplete=0 missing=599 | ms per measured frame: point shadow faces 50.000 (1)"));
+    }
+    {   // A result that is still missing when the next window ends closes the old one as incomplete, and arrives too late.
+        Run run;
+        run.present();
+        const auto stuck=run.window.begin();
+        run.present(true);
+        CHECK(run.lines.empty());
+        run.resolve(run.window.begin(),{{"ao",0,2*Ms}});
+        run.present(true);
+        CHECK(run.lines.size()==2);
+        if(run.lines.size()==2){
+            CHECK(has(run.lines[0],"present=2 frames=1 measured=0 incomplete=1 missing=0")&&has(run.lines[0],"point shadow faces n/a"));
+            CHECK(has(run.lines[1],"present=3 frames=1 measured=1 incomplete=0")&&has(run.lines[1],"all stages 2.000 (1)"));
+        }
+        run.lines.clear();
+        run.resolve(stuck,{{"ao",0,90*Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"frames=1 measured=0 incomplete=0 missing=1"));
+    }
+    {   // Overflow, missing samples and untimed stages keep their frame out of the mean. A dropped recording cost nothing.
+        Run run;
+        run.present();
+        const auto timed=[&](bool complete){run.resolve(run.window.begin(),{{"ao",run.frame*100*Ms,(run.frame*100+3)*Ms}},complete);};
+        timed(true);run.present();
+        timed(false);run.present();
+        timed(true);run.window.untimed();run.present();
+        run.window.abandon(run.window.begin());timed(true);run.present();
+        run.window.abandon(run.window.begin());run.present();
+        run.resolve(run.window.begin(),{});run.present();   // ran without any stage
+        run.present(true);
+        CHECK(has(run.take(),"frames=7 measured=3 incomplete=2 missing=2 | ms per measured frame: point shadow faces 0.000 (0), actors 0.000 (0),"
+                             " lighting 0.000 (0), all stages 2.000 (2) | dropped recordings=2 untimed stages=1"));
+        // A tag reports once, and only for its own recording.
+        const auto old=run.window.begin();
+        run.window.abandon(old);
+        const auto reused=run.window.begin();
+        run.resolve(old,{{"ao",0,50*Ms}});
+        run.resolve(reused,{{"ao",0,Ms}});
+        run.resolve(reused,{{"ao",0,50*Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"measured=1 incomplete=0 missing=0 | ms per measured frame: point shadow faces 0.000 (0), actors 0.000 (0), lighting 0.000 (0), all stages 1.000 (1)"));
+    }
+    {   // Timestamps narrower than 64 bits wrap, inside a stage or between two. Bits above the mask are noise.
+        Run run;
+        constexpr uint64_t mask=(1ull<<36)-1;
+        run.present();
+        run.resolve(run.window.begin(),{{"ao",mask-5*Ms+1,mask-Ms+1},{"ao",mask-2*Ms+1,(Full^mask)|Ms},{"ao",0,2*Ms}},true,mask);
+        run.present(true);
+        CHECK(has(run.take(),"all stages 7.000 (3)"));
+    }
+    {   // The device goes with one closed window waiting and another one open.
+        Run run;
+        run.present();
+        run.window.begin();
+        run.present(true);
+        run.resolve(run.window.begin(),{{"ao",0,Ms}});
+        run.present();
+        run.window.begin();
+        const auto lines=run.window.finish(run.frame);
+        CHECK(lines.size()==2);
+        if(lines.size()==2){
+            CHECK(has(lines[0],"present=2 frames=1 measured=0 incomplete=1"));
+            CHECK(has(lines[1],"present=3 frames=2 measured=1 incomplete=1 missing=0 (device destroyed)"));
+        }
+        CHECK(run.window.finish(run.frame).empty());
+    }
+    {   // Diagnostics off and pauses leave nothing behind.
+        Run run;
+        NorthlightDiagnostics::configure(false);
+        CHECK(run.window.begin().recording==0);
+        run.window.untimed();
+        NorthlightDiagnostics::configure(true);
+        run.present();
+        const auto before=run.window.begin();
+        run.window.pause();
+        run.present();
+        run.resolve(before,{{"ao",0,50*Ms}});
+        run.resolve(run.window.begin(),{{"ao",0,Ms}});
+        run.present(true);
+        CHECK(has(run.take(),"frames=1 measured=1 incomplete=0 missing=0"));
+    }
 }
 
 // The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
@@ -2761,7 +2930,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

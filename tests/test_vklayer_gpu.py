@@ -133,6 +133,11 @@ times = {name: float(ms) for name, ms in (item.rsplit(' ', 1) for item in timing
 print(f'pass times (ms): {times}')
 assert set(times) == {'ao masks', 'pre-ao copy', 'ao', 'ao filter', 'ao composite'}, times
 assert all(0 <= ms < 50 for ms in times.values()), times
+# The fixture never presents, so its only frame is reported when the device goes. Overlapping stages count once.
+window = re.findall(r'PACING gpu stages present=0 frames=1 measured=1 incomplete=0 missing=0 \(device destroyed\) .* all stages ([\d.]+) \((\d+)\)'
+                    r' \| dropped recordings=0 untimed stages=0', ao_log)
+assert len(window) == 1 and int(window[0][1]) == len(times), [line for line in ao_log.splitlines() if 'PACING' in line]
+assert 0 < float(window[0][0]) <= sum(times.values()) + .001 * len(times), (window, times)
 sky = [p for row in ao_pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
 near_box = min(map(luma, ring(ao_pixels, 1, 6)))

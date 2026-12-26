@@ -797,6 +797,21 @@ not it was submitted:
   `over limit` (the per-pass merge limit). The rest had nothing to draw or could not
   be prepared.
 
+`PACING gpu stages` reports GPU time for the same window, up to one window later
+because results arrive late (`present` matches the summary's). Each figure is the
+time at least one of its stages was running, divided by `measured` frames, with
+the number of stages in parentheses. `all stages` covers every timed layer stage.
+Overlap counts once, so figures do not add up, nor match `EFFECTS gpu ms per pass`.
+
+- `measured`: frames with every result. A stage that did not run counts as zero.
+- `incomplete`: frames with a result missing or a stage never timed. Left out.
+- `missing`: frames with no timed recording that ran. Left out.
+- `dropped recordings`: recorded but never submitted.
+- `untimed stages`: stages or whole recordings that got no timestamps, except those
+  past the 128 per recording (`EFFECTS gpu timing is full`).
+
+The unfinished window is logged with `(device destroyed)` when the device goes.
+
 Time stamps share the host's `wow_client.log` clock: match a spike to its
 `FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited
 for the GPU. `LOCALPROBEGI solve` lines give each probe GI solve's duration.

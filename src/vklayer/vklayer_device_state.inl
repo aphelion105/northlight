@@ -308,6 +308,8 @@ struct HostTimer {
     VkEvent reset[Slots]={};
     const char* names[Slots][Stages]={};
     nlvk::Family families[Slots][Stages]={};
+    nlvk::GpuStageWindow::Tag tags[Slots]={};
+    nlvk::GpuStageWindow stageWindow;   // diagnostics only, GpuBudgetMs never reads it
     struct Total {const char* name;double ms;unsigned long long n;};
     std::vector<Total> totals;unsigned long long frames=0;
     // Completed queries since the last present and the latest published group, under hostLock.

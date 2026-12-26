@@ -153,6 +153,7 @@
 #include "lens_weather_world.h"
 #include "../water/water_fog_range.h"
 #include "frame_pacing.h"   // present interval and hook-time diagnostics (tested alone)
+#include "gpu_stage_window.h"   // GPU stage time per pacing window (tested alone)
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "blob_shadow.h"       // blob decal filter logic (tested alone)
 #include "shared_quality.h"
@@ -6120,7 +6121,11 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         if(!pacing.spike.empty())logf("%s",pacing.spike.c_str());
         if(!pacing.summary.empty())logf("%s",pacing.summary.c_str());
         if(!pacing.pointShadows.empty())logf("%s",pacing.pointShadows.c_str());
-    }else framePacing.pause();
+        hostStageWindowPresent(dev,frame,!pacing.summary.empty());
+    }else{
+        framePacing.pause();
+        hostStageWindowPause(dev);
+    }
     std::optional<nlvk::PacingScope> prepTime(std::in_place,framePacing,nlvk::FramePacing::PresentPrep);
     if(frame==1||(frame%3600==0&&NorthlightDiagnostics::enabled())){
         const auto writes=descriptorWrites.load();
