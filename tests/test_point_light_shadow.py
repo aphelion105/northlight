@@ -101,7 +101,12 @@ class PointReferenceTests(unittest.TestCase):
         self.assertIn('float occlusion=1-visibility;',src)
         self.assertIn('float3 contribution=LocalColor.rgb*(atten*atten*facing*LocalGain.x*(1-LocalGain.y*sunlit));',src)
         self.assertIn('float3 corrected=-contribution*(occlusion*relevance*LocalDepthInfo.z);',correction)
-        self.assertLess(correction.index('if(glint)'),correction.index('corrected+='))
+        # A submerged receiver reaching this correction cannot add a glint.
+        self.assertIn('if(submerged&&(!glint||LocalDepthInfo.y>.5))return 0;',correction)
+        glint=correction.split('if(glint&&!submerged){',1)[1].split('}',1)[0]
+        self.assertIn('materialLampResponse(',glint)
+        self.assertIn('corrected+=',glint)
+        self.assertEqual(correction.count('corrected+='),1)
         self.assertIn('return float4(corrected,0);',correction)
         import random
         rng=random.Random(43);skipped=kept=0
