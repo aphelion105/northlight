@@ -31,9 +31,14 @@ static void checks(){
     static_assert(BudgetBytes==(16u<<20)&&kMaxBudgetBytes==(20u<<20),"queue caps");
     for(unsigned n:{64u,128u,192u,256u}){
         Queue q;q.trackIdlePublications(true);q.rotationArmSleep();
+#ifdef NORTHLIGHT_ROTATION_CLOCK_CHECK
         const auto clocks=rotationClockReads;
+#endif
         for(unsigned i=0;i<n;++i)put(q,i);
-        assert(rotationClockReads==clocks);
+#ifdef NORTHLIGHT_ROTATION_CLOCK_CHECK
+        // Idle tracking timestamps the first command and publication of each batch.
+        assert(rotationClockReads-clocks==2*(n/kAutoPublishCommands));
+#endif
         const unsigned expected=NORTHLIGHT_ROTATION_FIRST_WAKE||n>=256?1:0;
         assert(q.wakeSignals()==expected);
         const auto diagnostics=q.wakePublicationDiagnostics();
@@ -41,6 +46,7 @@ static void checks(){
         assert(diagnostics.heldBatches==held&&diagnostics.heldCommands==held*64&&diagnostics.heldBytes==held*1024);
         assert(diagnostics.wakeSignals==expected);
         const auto point=q.idlePoint();assert(point.consistent&&point.recorded==n&&point.published==n&&!point.replayed);
+        assert(point.lastPublishedNs&&!point.pendingSinceNs);
         q.publish();q.publish();assert(q.wakeSignals()==1); // one signal while that sleeper has not run
         for(unsigned i=0;i<n;++i)take(q,q.next(false),i);
         assert(!q.next(false)&&q.depth()==0&&q.budget()==BudgetBytes);

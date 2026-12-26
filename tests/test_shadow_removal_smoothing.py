@@ -53,9 +53,10 @@ checks['RemovalSmooth starts from raw light and leaves alpha untouched']=(
     and removal.rstrip().endswith('return current;\n}'))
 bank=fp.src('world_frame_constants.inl').read_text()
 water_test=hlsl[hlsl.index('bool temporalWater('):hlsl.index('float3 indirectEdgeDelta(')]
-checks['RemovalInfo aliases c30 (WaterInfo.x stays the water flag)']=('float4 WaterInfo : register(c30);' in hlsl and 'float4 RemovalInfo : register(c30);' in hlsl
+checks['RemovalInfo shares the c30 water mode and accepts both surface and bottom lighting']=('float4 WaterInfo : register(c30);' in hlsl and 'float4 RemovalInfo : register(c30);' in hlsl
     and hlsl.count('RemovalInfo.x')==1 and 'if(RemovalInfo.x<.5)return false;' in water_test
-    and 'c[30][0]=waterReady?1.f:0.f;' in bank)
+    and 'c[30][0]=waterMode;' in bank
+    and 'publishFrameShaderBank(frameConstants,waterMask?(waterDiffuse?2.f:1.f):0.f,textures);' in w)
 lighting=fp.src('world_screen_lighting.h').read_text()
 normals=fp.src('world_normals_pass.h').read_text()
 const='        const float drawnWeight=std::max(surfaceWeight(0),0.f)+std::max(surfaceWeight(1),0.f);\n        if(drawnWeight>.001f){c[30][1]=1;c[30][2]=1/drawnWeight;c[30][3]=.75f*std::fabs(projection[0])*float(w/2)*.5f;}\n'
@@ -94,7 +95,7 @@ order=[w.index(n) for n in ('if(!renderCelestialLighting(',
     'history.resolveLighting(', 'if(profile)profile->mark("TemporalLight");',
     'bucket(NorthlightEffectsBuckets::PointLighting);','if(!renderLocalLighting(', 'if(!renderAtmosphericFog(')]
 local_order=[surface.index(n) for n in ('if(!direct())',
-    'if(profile)profile->mark("LocalLights");','points();',
+    'profile->localPart("Resolve",true);', 'profile->mark("LocalLights");','points();',
     'if(profile)profile->mark("PointLight");')]
 checks['GPU marks close smoothing and temporal resolve before local and point passes']=(
     order==sorted(order) and local_order==sorted(local_order)

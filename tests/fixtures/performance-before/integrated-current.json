@@ -1,6 +1,6 @@
 {
-  "optimized_source_sha256": "71202a8675c9a47295cc6514df64fdac6545641466d7de14acfc6271f2a25c65",
-  "baseline_source_sha256": "d4f2c0fc68367fb70b6c03e46b7a6214da3bc35c1f5d7ebad3ddb921ac520173",
+  "optimized_source_sha256": "d6551fa1790c61c915366be6b8064a6315e6373bf4d28f5c6b9095a5b291a767",
+  "baseline_source_sha256": "02901a6588d7d6e3f671e26c16341e4a3854988fe67ccaf0505e5c6fac37c478",
   "bump_include_sha256": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
   "shaders": {
     "WorldFog": {
@@ -12,8 +12,8 @@
       "production": "7895fb1684a1d2c5946e9cfaea5bd830563e0694126d6609b339d595f6e15180"
     },
     "WorldComposite": {
-      "reference": "142d7beb0d5a599a9482de82e6f703e12f930d6280effd6ac80aed76325b742f",
-      "production": "d3208f0b4336600d189eb68fffe61b7060ffcf41436a2feec620dcfbc8fcb53d"
+      "reference": "dcf105989e3ecc7ea2bda025033de189fb1fbf3821095f5b8b127e2416aa94f2",
+      "production": "17e9fa537f667fb91830c722e49acd0b72b106c28fdffd9218bdd7b998686136"
     }
   },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",

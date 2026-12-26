@@ -231,10 +231,12 @@ def main():
     assert 'TargetSize = 33;' in fp.src('effect_registers.h').read_text()
     bank='d->SetPixelShaderConstantF(0,rows[0],68)'
     assert fp.src('world_screen_lighting.h').read_text().count(bank)==1
-    assert frame_constants.index('c[30][0]=waterReady?1.f:0.f;') < frame_constants.index('screenLighting.bindFrameBank(d,c,shadowTuning,textures);')
+    # The water channel carries 0 (absent), 1 (surface) or 2 (diffuse bottom).
+    publish='publishFrameShaderBank(frameConstants,waterMask?(waterDiffuse?2.f:1.f):0.f,textures);'
+    assert frame_constants.index('c[30][0]=waterMode;') < frame_constants.index('screenLighting.bindFrameBank(d,c,shadowTuning,textures);')
     temporal=cpu.index('if(profile)profile->mark("TemporalLight");')
     assert 'd->SetPixelShaderConstantF(73,in.bumpControl,1)' in fp.src('world_screen_lighting.h').read_text()
-    assert cpu.index('prepareFrameShaderBank(')<cpu.index('publishFrameShaderBank(')<cpu.index('if(!renderCelestialLighting(')<temporal
+    assert cpu.index('prepareFrameShaderBank(')<cpu.index(publish)<cpu.index('if(!renderCelestialLighting(')<temporal
     assert local_surface.index('d->SetPixelShaderConstantF(7,&c[7][0],21);') < local_surface.index('if(!direct())')
     assert 'const bool currentLocalLighting=debug==0&&(localDirectCount||pointReady);' in cpu
     assert local_lighting.index('renderPointLighting(') < local_lighting.index('return localLighting.drawSurface(')
