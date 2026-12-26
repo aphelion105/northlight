@@ -2665,6 +2665,39 @@ class StressRouteTests(unittest.TestCase):
         self.assertEqual(stress.present_rows([line, unfocused], 0, 180_000_000, False, partial=True), rows)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
+    def test_extended_default_window_keeps_replay_restrictions(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client, runtime, backend = root / 'client', root / 'runtime', root / 'd3d9.dll'
+            client.mkdir()
+            runtime.mkdir()
+            backend.write_bytes(b'dxvk')
+            base = ['benchmark_gameplay.py', '--client', str(client), '--runtime', str(runtime),
+                    '--output', str(root / 'result'), '--case', 'x86-dxvk', '--backend', str(backend),
+                    '--desktop', 'private', '--effects', '1', '--engine-mode', 'accelerated',
+                    '--replay-seconds', '60', '--scene', 'crowd8', 'ratchet']
+            with (patch.object(sys, 'argv', base),
+                  patch.object(bench.live.fp, 'is_client', return_value=True),
+                  patch.object(bench, 'primary_display_pixels', return_value=(3840, 2160)),
+                  patch.object(bench.live, 'data_locale', return_value='enGB'),
+                  patch.object(bench, 'run_scenes', return_value=[{'status': 'PASS'}]) as run):
+                self.assertEqual(bench.main(), 0)
+                args = run.call_args.args[0]
+                self.assertEqual(args.scene, ['crowd8', 'ratchet'])
+                self.assertEqual(args.replay_seconds, 60)
+                self.assertTrue(args.present_intervals)
+                self.assertIsNone(args.replay_work)
+            for extra, message in ((['--replay-work', 'direct'], 'M2 comparisons require'),
+                                   (['--render-profile'], 'An extended window requires'),
+                                   (['--effects', '0'], 'Extended windows require')):
+                with (self.subTest(extra=extra), patch.object(sys, 'argv', [*base, *extra]),
+                      patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                    with self.assertRaises(SystemExit) as failure:
+                        bench.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn(message, stderr.getvalue())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
     def test_menu_backdrop_and_weather_flags_and_screenshot_isolation(self):
         from PIL import Image
 
