@@ -22,6 +22,45 @@ using NorthlightJobs::System;using NorthlightJobs::Counter;
 struct Add {std::atomic<long>* sum;long value;void operator()(){sum->fetch_add(value,std::memory_order_relaxed);}};
 
 int main(){
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    {
+        using NorthlightJobs::FloatMode;
+        System pool;
+        assert(pool.startWithWorkers(1));
+        const auto owner=std::this_thread::get_id();
+        const auto caller=FloatMode::current();
+        auto alternate=caller;
+        alternate.x87^=0x0400u;
+        alternate.sse^=0xa000u;
+        auto set=[](FloatMode mode){
+            asm volatile("fldcw %0"::"m"(mode.x87):"memory");
+            _mm_setcsr(mode.sse);
+        };
+        auto worker=[&](auto task){
+            Counter done;
+            assert(pool.kick(done,task));
+            while(!done.done())std::this_thread::yield();
+            assert(!done.failed());
+        };
+        worker([&]{set(alternate);assert(FloatMode::current()==alternate);});
+        for(bool fail:{false,true}){
+            std::atomic<int> entered{0};
+            unsigned seen[2]={};
+            auto batch=NorthlightJobs::parallelFloatRanges(pool,2,1,[&](size_t first,size_t end){
+                assert(first<2&&end==first+1&&FloatMode::current()==caller);
+                // One blocked range forces the other participant to join.
+                ++entered;
+                while(entered.load()<2)std::this_thread::yield();
+                if(fail&&std::this_thread::get_id()!=owner)throw std::runtime_error("recover mode");
+                set(alternate);
+                ++seen[first];
+            });
+            assert(batch.parallel&&batch.onWorkers==(fail?0u:1u)&&entered==(fail?3:2));
+            assert(seen[0]==1&&seen[1]==1&&FloatMode::current()==caller);
+            worker([&]{assert(FloatMode::current()==alternate);});
+        }
+    }
+#endif
     {
         System pool;
         std::vector<unsigned> seen(2051);

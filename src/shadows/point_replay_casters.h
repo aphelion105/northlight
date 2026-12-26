@@ -92,7 +92,7 @@ public:
         // Keep each 16-packet rejection group intact. Only the owner may
         // change the lamp shell cache or append packets to the face lists.
         unsigned char masks[capacity];
-        NorthlightJobs::parallelRanges(*pool,(count+width-1)/width,16,[&](size_t begin,size_t end){
+        NorthlightJobs::parallelFloatRanges(*pool,(count+width-1)/width,16,[&](size_t begin,size_t end){
             for(size_t group=begin;group<end;++group){
                 const size_t first=group*width,last=std::min(count,first+width);
                 const unsigned groupFaces=groups_.empty()?faces:clip.mask(groups_[group],faces);

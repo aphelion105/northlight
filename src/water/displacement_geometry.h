@@ -420,24 +420,8 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         // No skin validation, allocation or topology mutations in a job.
         // Each range owns complete vertex records and is safe to retry.
         out.streams[0].bytes.resize(size_t(out.vertexCount)*outputStride);
-        const unsigned precision=_mm_getcsr();
-        unsigned short control;
-        asm volatile("fnstcw %0":"=m"(control));
         std::atomic<bool> failed{false};
-        NorthlightJobs::parallelRanges(*jobs,samples.size(),grain,[&](size_t first,size_t end){
-            // Reused pool threads may have a different rounding or denormal mode.
-            struct RestorePrecision {
-                unsigned saved=_mm_getcsr();
-                unsigned char environment[28];
-                RestorePrecision(unsigned precision,unsigned short control){
-                    asm volatile("fnstenv %0; fnclex; fldcw %1":"=m"(environment):"m"(control):"memory");
-                    _mm_setcsr(precision);
-                }
-                ~RestorePrecision(){
-                    _mm_setcsr(saved);
-                    asm volatile("fldenv %0"::"m"(environment):"memory");
-                }
-            } restore(precision,control);
+        NorthlightJobs::parallelFloatRanges(*jobs,samples.size(),grain,[&](size_t first,size_t end){
             unsigned last=UINT_MAX;
             std::array<unsigned char,84> payload{};
             for(size_t n=first;n<end;++n){
