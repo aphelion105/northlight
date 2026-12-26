@@ -102,6 +102,34 @@ struct SkinEnvelope {
             inputs[input.reg]=NorthlightActorDeformation::sampledInput(input,mesh,elements,count,mesh.vertexCount-1);
         }
         if(!inputs[0]||!inputs[1]||!inputs[2])return false;
+#if defined(_WIN32) && defined(__i386__)
+        // The last-vertex check above covers every read, including split streams.
+        // Specialize the common material layout just as the replay builder does.
+        if(inputs[0]->Type==D3DDECLTYPE_FLOAT3&&inputs[2]->Type==D3DDECLTYPE_UBYTE4&&
+           (inputs[1]->Type==D3DDECLTYPE_FLOAT4||inputs[1]->Type==D3DDECLTYPE_UBYTE4N)){
+            const std::uint8_t* first[3];size_t stride[3];
+            for(unsigned i=0;i<3;++i){
+                const auto& stream=mesh.streams[inputs[i]->Stream];
+                first[i]=stream.bytes.data()+inputs[i]->Offset;stride[i]=stream.stride;
+            }
+            const auto scan=[&](auto normalized){
+                constexpr bool bytes=decltype(normalized)::value;
+                for(unsigned vertex=0;vertex<mesh.vertexCount;++vertex){
+                    NorthlightActorDeformation::Four values[3];
+                    std::memcpy(values[0].data(),first[0]+vertex*stride[0],12);values[0][3]=1;
+                    const auto* weights=first[1]+vertex*stride[1];
+                    if constexpr(bytes)for(unsigned j=0;j<4;++j)values[1][j]=weights[j]*(1.f/255.f);
+                    else std::memcpy(values[1].data(),weights,16);
+                    const auto* indices=first[2]+vertex*stride[2];
+                    for(unsigned j=0;j<4;++j)values[2][j]=float(indices[j]);
+                    for(unsigned i=0;i<(bytes?1u:2u);++i)for(float f:values[i])if(!std::isfinite(f))return false;
+                    if(!add<true,bytes>(values))return false;
+                }
+                return true;
+            };
+            return inputs[1]->Type==D3DDECLTYPE_UBYTE4N?scan(std::true_type{}):scan(std::false_type{});
+        }
+#endif
         for(unsigned vertex=0;vertex<mesh.vertexCount;++vertex){
             NorthlightActorDeformation::Four values[3];
             for(unsigned r=0;r<3;++r){

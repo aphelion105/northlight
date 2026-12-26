@@ -150,6 +150,12 @@ public:
                           IDirect3DSurface9* capturedSky,unsigned w,unsigned h,float minDepth,float maxDepth,
                           const Settings& settings,NorthlightStateBlockPool* pool=nullptr,bool materialize=true,
                           void (*audit)(void*,HRESULT,IDirect3DSurface9*)=nullptr,void* auditContext=nullptr){
+#if defined(_WIN32) && !defined(_WIN64)
+        // The inline compositor reads the original scene. Once the targets
+        // exist, no state changes or copies are needed without captured sky.
+        if(!materialize&&!capturedSky&&device&&linear.surface&&w==width&&h==height&&
+           history[1].surface&&!restoredReady)return S_OK;
+#endif
         SavedState saved(device,pool);if(!saved.ok)return E_FAIL;
         HRESULT hr=ensure(device,w,h);if(FAILED(hr))return hr;
         const bool preserveSky=capturedSky&&depth&&maxDepth>minDepth;

@@ -12,6 +12,41 @@ static void testMaterialSkinPose(Program program,bool benchmark){
     }
     assert(SkinEnvelope::supports(program));
     auto mesh=geometry(1200);
+    // Compare the typed material scan with per-element decoding, including
+    // normalized weights on a separate stream and invalid last vertices.
+    for(unsigned type:{unsigned(D3DDECLTYPE_FLOAT4),unsigned(D3DDECLTYPE_UBYTE4N)}){
+        auto source=geometry(257);
+        D3DVERTEXELEMENT9 layout[4];std::copy_n(declaration,4,layout);
+        if(type==D3DDECLTYPE_UBYTE4N){
+            layout[1].Type=D3DDECLTYPE_UBYTE4N;layout[1].Stream=1;layout[1].Offset=1;
+            auto& stream=source.streams[1];stream.stride=5;stream.bytes.resize(source.vertexCount*5);
+            for(unsigned i=0;i<stream.bytes.size();++i)stream.bytes[i]=static_cast<unsigned char>(i);
+        }
+        SkinEnvelope actual,expected;
+        assert(actual.addMesh(program,source,layout,4));
+        for(unsigned i=0;i<source.vertexCount;++i){
+            Four inputs[3];
+            for(unsigned k=0;k<3;++k){
+                const auto& stream=source.streams[layout[k].Stream];
+                assert(decodeElement(stream.bytes.data()+i*stream.stride+layout[k].Offset,layout[k].Type,inputs[k]));
+            }
+            assert(expected.add(inputs));
+        }
+        assert(actual.sumLow==expected.sumLow&&actual.sumHigh==expected.sumHigh);
+        assert(actual.usedBones==expected.usedBones&&actual.paletteEnd==expected.paletteEnd);
+        assert(!std::memcmp(actual.order,expected.order,sizeof actual.order));
+        assert(!std::memcmp(actual.maxPosition,expected.maxPosition,sizeof actual.maxPosition));
+        for(unsigned i=0;i<75;++i){
+            const auto& a=actual.bones[i];const auto& b=expected.bones[i];
+            assert(a.used==b.used&&!std::memcmp(a.low,b.low,sizeof a.low)&&!std::memcmp(a.high,b.high,sizeof a.high));
+        }
+        source.streams[0].bytes.back()=75;
+        assert(!SkinEnvelope{}.addMesh(program,source,layout,4));
+        source.streams[0].bytes.back()=0;
+        float invalid=NAN;
+        std::memcpy(source.streams[0].bytes.data()+32*(source.vertexCount-1),&invalid,4);
+        assert(!SkinEnvelope{}.addMesh(program,source,layout,4));
+    }
     // Sparse palette with both end bones. Changing a row in a gap is harmless.
     for(unsigned v=0;v<mesh.vertexCount;++v){
         auto* indices=mesh.streams[0].bytes.data()+32*v+28;

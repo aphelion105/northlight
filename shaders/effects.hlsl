@@ -307,6 +307,10 @@ float NewAOQuality(float2 uv, int method, int quality)
     // sample direction away from the view-space direction GTAO builds its slice plane from.
     float2 uvRadius = .5 * radius * Lighting.xy / p.z;
     uvRadius *= min(1, .25 / max(uvRadius.x, uvRadius.y));
+    // The outermost GTAO pair reaches .8 squared times the projected
+    // radius. Below .79 texel even this pair stays inside the .51 texel
+    // rejection threshold, including a margin for sin/cos rounding.
+    if (method == 3 && max(uvRadius.x / ImageAndClip.x, uvRadius.y / ImageAndClip.y) < .79) return 1;
     // SurfaceNormal forces n.z <= 0, which is wrong for visible faces pointing forward in view Z
     // (camera pitched up, terrain sloping away). Orient toward the eye (receiver-to-eye vector).
     normal *= dot(normal, p) > 0 ? -1 : 1;

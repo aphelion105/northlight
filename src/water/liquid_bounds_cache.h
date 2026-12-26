@@ -17,7 +17,10 @@ class Cache {
         }
     };
     struct Entry {Key key;float bounds[6];};
-    Entry entries[256]{};
+    // Tile offsets and index starts advance together. Direct mapping can
+    // evict the same pair on every frame even well below the 256-draw cap.
+    Entry entries[64][4]{};
+    uint8_t next[64]{};
 public:
     template<class Mirror,class Draw,class Read>
     bool bounds(const Mirror& mirror,const Draw& draw,NorthlightCaptureMetadata::Read metadata,float* output,Read read){
@@ -41,12 +44,15 @@ public:
         };
         const auto key=stamp();
         if(!key.vb||!key.ib||!key.vertexRevision||!key.indexRevision)return read();
-        const uint32_t h=uint32_t(key.vb*31+key.ib)^key.offset^(key.start*17u);
-        auto& slot=entries[(h*2654435761u)>>24];
-        if(slot.key==key){std::memcpy(output,slot.bounds,sizeof slot.bounds);return true;}
+        const uint32_t h=uint32_t(key.vb*31+key.ib)+key.offset+key.start*17u;
+        const unsigned set=(h*2654435761u)>>26;
+        for(const auto& slot:entries[set]){
+            if(slot.key==key){std::memcpy(output,slot.bounds,sizeof slot.bounds);return true;}
+        }
         const auto before=mirror.mutations;
         if(!read())return false;
         if(mirror.active()&&mirror.mutations==before&&stamp()==key){
+            auto& slot=entries[set][next[set]++&3];
             slot.key=key;
             std::memcpy(slot.bounds,output,sizeof slot.bounds);
         }

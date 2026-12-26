@@ -14,7 +14,7 @@
     "world_effects_local_lighting.hlsl": "b79a2ce50363c30fc2288762cebc18ef9cedaefeda68a89119d04143362181f8",
     "world_effects_actor_shadows.hlsl": "74d97737f2d412d4e2df56e0a06b9479c15cceaca4abf8d07961e5e681495e65",
     "world_effects_lighting.hlsl": "fb53d17076c870985b3bd0c6f71597af12c5d45a33a6c449514d906c246a1e4b",
-    "world_effects_shadow_sampling.hlsl": "9f18f896ab25f4f86e612214149fb09046fcb7d64d778510af73bf109f538789",
+    "world_effects_shadow_sampling.hlsl": "b035aecf89c55beb31205abdc385c8aa6df7e68a3a9da0ca025f08dae8f04c7a",
     "world_effects_shadow_kernel.hlsl": "a5d9018015bed76ac35131ca60bc961b8cebcbce4a38e5316c683a4be98cd531",
     "world_effects_geometry.hlsl": "fa8f481f9b8522bd76a051e8d255f5787f8707256617ea2254662ce971f68cad",
     "auto_bump_normal.hlsl": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",

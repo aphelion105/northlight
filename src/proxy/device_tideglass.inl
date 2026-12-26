@@ -298,7 +298,9 @@
             draw.indexed?count:0,args.indices,args.format};
         const auto read=[&]{return LiquidDrawBounds<NorthlightReplayCopies::Reader>(ext,liquidDraw,liquidBounds);};
 #ifndef _WIN64
-        if(selectedBackend==NorthlightBackend::Kind::Native&&mirrorState.gate.exclusive.load(std::memory_order_relaxed))
+        // Native and packaged DXVK both publish VB/IB range revisions
+        // at the replay position while the stream owns the mirror.
+        if(NorthlightBackend::supportsStreamedDraws(selectedBackend)&&mirrorState.gate.exclusive.load(std::memory_order_relaxed))
             return liquidCache.bounds(mirrorState,liquidDraw,NorthlightTrackedBuffers::captureMetadata,liquidBounds,read);
 #endif
         return read();

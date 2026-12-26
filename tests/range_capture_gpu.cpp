@@ -161,6 +161,55 @@ static void liquidContracts(Fixture& fixture){
  state.held=false;take(5);state.held=true;state.live=false;take(6);state.live=true;
  state.indicesKnown=false;take(7);state.indicesKnown=true;take(7);
  draw.indexCount=6;take(8);
+ // Four ranges share the same starting addresses and differ only in
+ // their counts. Hits must not mix bounds, even after the fifth evicts one.
+ for(unsigned i=0;i<5;++i){
+  const float x=5000.f+i;
+  Fixture::write(fixture.vb,(8+3*i)*Stride,&x,sizeof x,D3DLOCK_NOOVERWRITE);
+ }
+ for(unsigned i=0;i<4;++i){
+  draw.indexCount=9+3*i;
+  take(9+i);assert(bounds[3]==5000.f+i);
+ }
+ for(unsigned i=0;i<4;++i){
+  draw.indexCount=9+3*i;
+  take(12);assert(bounds[3]==5000.f+i);
+ }
+ draw.indexCount=21;take(13);assert(bounds[3]==5004.f);
+ draw.indexCount=9;take(14);assert(bounds[3]==5000.f);
+ // A lock with an outstanding write has no reusable revision.
+ void* pending=nullptr;ok(fixture.vb->Lock(8*Stride,4,&pending,D3DLOCK_NOOVERWRITE));
+ bool fallback=false;
+ assert(!cache.bounds(state,draw,NorthlightTrackedBuffers::captureMetadata,bounds,[&]{fallback=true;return false;}));
+ assert(fallback);
+ const float rewritten=6000.f;
+ std::memcpy(pending,&rewritten,sizeof rewritten);ok(fixture.vb->Unlock());
+ take(15);assert(bounds[3]==rewritten);take(15);
+ // The streamed DXVK host can reuse the same proof as native D3D9.
+ // Alternate exact rescans and cached lookups on stable, tracked VB/IBs.
+ if(std::getenv("NORTHLIGHT_LIQUID_TIMING")){
+  assert(NorthlightReplayCopies::enabled.load());
+  constexpr unsigned rounds=24;
+  float expected[Groups][6]{};
+  auto measure=[&](bool cached){
+   unsigned scans=0;
+   const auto start=std::chrono::steady_clock::now();
+   for(unsigned repeat=0;repeat<rounds;++repeat)for(unsigned group=0;group<Groups;++group){
+    const LiquidDraw tile{INT(group*Vertices),0,Vertices,nullptr,0,group*(IndexBlock/2),Vertices};
+    const auto read=[&]{++scans;return LiquidDrawBounds<NorthlightReplayCopies::Reader>(fixture.d,tile,bounds);};
+    if(cached){
+     assert(cache.bounds(state,tile,NorthlightTrackedBuffers::captureMetadata,bounds,read));
+     assert(!std::memcmp(expected[group],bounds,sizeof bounds));
+    }else{
+     assert(read());
+     std::memcpy(expected[group],bounds,sizeof bounds);
+    }
+   }
+   const double ns=std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-start).count()/(rounds*Groups);
+   std::printf("LIQUID_LOOKUP cached=%u draws=%u scans=%u ns=%.2f\n",unsigned(cached),rounds*Groups,scans,ns);
+  };
+  for(unsigned pair=0;pair<9;++pair){measure(pair%2);measure(!(pair%2));}
+ }
  std::puts("LIQUID_BOUNDS_PASS exact indexed range, refreshed VB/IB, unknown state bypass and mutation");
 }
 #endif
@@ -247,6 +296,7 @@ int main(int argc,char** argv){
    NorthlightReplayCopies::configureNativeReads(true);
    NorthlightReplayCopies::enabled.store(true);
   }
+  if(std::getenv("NORTHLIGHT_LIQUID_TIMING")&&!std::strcmp(pattern,"immutable"))NorthlightReplayCopies::enabled.store(true);
   Fixture fixture(d);NorthlightDrawSnapshot::Frame frames[3];
   for(auto& frame:frames){frame.setIdentityProvider(NorthlightTrackedBuffers::identity);frame.setVersionProvider(NorthlightTrackedBuffers::version);frame.setMetadataProvider(NorthlightTrackedBuffers::captureMetadata);}
   for(unsigned i=1;i<3;++i)assert(frames[i].joinSnapshotPool(frames[0].sharedSources()));

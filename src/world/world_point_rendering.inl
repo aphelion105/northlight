@@ -840,7 +840,12 @@
         unsigned held=0,movingHeld=0,coldCubes=0;
         const bool coldTimed=NorthlightQuality::renderProfile(quality);const int64_t coldStarted=coldTimed?QpcClock::now():0;
         if(pointSelectionMap!=active->map){pointSelection.reset();pointTargets.keeps().trim();pointSelectionMap=active->map;}
-        const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance));
+        const NorthlightLocalLightScissor::Rect* projected=nullptr;
+#if defined(_WIN32) && defined(__i386__)
+        // Only the joined atmosphere pass owns projections in this exact slot order.
+        if(&lights==&atmosphere.lights&&atmosphere.projected)projected=atmosphere.lampRects;
+#endif
+        const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance),projected);
         unsigned selected=0,totalDraws=0,totalCulled=0;const unsigned updatesBefore=pointUpdates,reusesBefore=pointReuses;
         unsigned wanted=0;for(const auto& pick:picks)wanted+=pick.index>=0;
         const unsigned limit=std::min(NorthlightQuality::localShadowLimit(quality),NorthlightPointShadow::MaxLights);

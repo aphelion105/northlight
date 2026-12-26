@@ -39,7 +39,18 @@ assert 'dot(gradient,tapUV-uv)' in shader
 # A partial last row or column must not turn a zero-weight edge into a
 # blocker. Both SM3 variants visit every tap in the same raster order.
 assert '[unroll]for(int sx=0;sx<9;++sx)if(sx<extent)' in shadow_filter
-assert '[loop]for(int sx=0;sx<9&&sx<extent;++sx)' in shadow_filter
+assert '[loop]for(int sx=0;sx<9&&sx<extent;sx+=3)' in shadow_filter
+assert '[unroll]for(int j=0;j<3;++j)' in shadow_filter
+assert 'shadowTentAxis(first.x+sx+j,pixel.x,softReach,DepthParams.w)' in shadow_filter
+for width in range(32, 273):
+    reach = width / 64
+    extent = math.floor(2 * reach) + 1
+    for subpixel in range(64):
+        pixel = 49 + subpixel / 64
+        first = math.floor(pixel - reach) + 1
+        taps = [sx + j for sx in range(0, extent, 3) for j in range(3)]
+        assert taps[:extent] == list(range(extent))
+        assert all(first + x >= pixel + reach for x in taps[extent:])
 assert shadow_filter.count('addNearShadowTap(col,row,uv,gradient,receiver,visibility,total)') == 2
 
 def filter_edge(x, size):

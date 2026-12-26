@@ -650,7 +650,8 @@ private:
     // 0.3.199 (fog temporal): last frame's resolved half-resolution fog (swapped with fogBlurred after the pass, so one extra target is enough), valid only after a frame that ran the pass.
     NorthlightFogScreen fogScreen;
     NorthlightFogVolume fogVolume;
-    uint64_t fogVolumeKey=0,fogShadowRevision=0;
+    Updates::VolumeKey fogVolumeKey{};
+    uint64_t fogShadowRevision=0;
     std::shared_ptr<const NorthlightRegionalFog::Field> fogVolumeField;
     bool fogVolumeResources(unsigned w,unsigned h){
         if(fogVolume.texture[0])return true;

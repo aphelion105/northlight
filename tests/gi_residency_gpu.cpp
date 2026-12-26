@@ -36,7 +36,9 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
         if(step==2){
             fine.probe.sh[0]={3,5,7};fine.probe.moments[5]={4,16};
             auto changed=std::make_shared<ProbeLocalVisibility>(*visibility);
-            changed->planes[1][0]=0x3c00;fine.probe.localVisibility=changed;
+            changed->planes[1][0]=0x3c00;
+            changed->setUniform(ProbeLocalVisibility::Count-1,true);
+            fine.probe.localVisibility=changed;
         }
         if(step==3){coarse.probe.sh[0]={6,4,2};coarse.probe.moments[0]={7,49};}
         if(step==4){fine.key.x+=int(n);fine.probe.localVisibility.reset();}
@@ -48,6 +50,9 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
         }
         if(step==12)for(auto& e:banks[0])e.probe.moments[3]={9,81};
         if(step==13){published.reset();banks[1].assign(slots,{});}
+        // Change visibility without a distant bank, then
+        // remove it on a metadata change. Both uploads must reach the GPU.
+        if(step==14)fine.probe.localVisibility=visibility;
         if(step==16){fine.occupied=false;fine.key={-1,2,-3};banks[0][0].probe.sh[2]={6,7,8};}
         const char* map=step>=7?"second":"first";
         const float now=step*.125f;
@@ -57,6 +62,12 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
         Publication next{map,prior.serial+1,banks[0],published};
         ProbeAtlasDelta delta;
         if(sparse)delta.compare(prior,next);
+#if defined(_WIN32) && !defined(_WIN64)
+        if(sparse&&(step==1||step==2||step==4||step==5||step==14||step==16)){
+            assert(delta.visibilitySlots.size()==1);
+            assert(delta.visibilitySlots[0]==(step==5?2*slots-2:slots-1));
+        }
+#endif
         if(sparse&&step==11)assert(delta.baseSerial&&delta.slots[0].empty());
         if(step==7||step==12||step==13)assert(!delta.baseSerial);
         if(step==6){
@@ -76,7 +87,7 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
         // recreation on 6..8 must all force fresh coarse metadata.
         assert(work.coarseReused==(step==1||step==2||step==4||(step>=9&&step<=12)));
         if(step==1||step==15)assert(work.uploadBytes==0);
-        if(step==2)assert(work.channelBytes[6]==9*9*8);
+        if(step==2||step==14||step==16)assert(work.channelBytes[6]==9*9*8);
         if(step==2||step==3)assert(work.channelBytes[0]==(sparse?16:slots*16)&&work.channelBytes[4]==0);
         if(sparse&&step==10)assert(!work.channelBytes[0]&&work.channelBytes[1]==16&&!work.channelBytes[2]);
         for(unsigned l=0;l<2;++l){activation[l].begin(map);blend[l].begin(map);blend[l].publish(banks[l],now);}

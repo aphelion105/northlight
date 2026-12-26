@@ -98,19 +98,40 @@ static void arrangeTests(){
         std::vector<Light> l;const unsigned n=1+rng()%Slots;for(unsigned i=0;i<n;++i)l.push_back(lamp(i+1,x(rng),x(rng)*.3f,z(rng),e(rng)));
         Selection t=fill(l);
         for(unsigned i=n;i<Slots;++i){t.color[i]={123,456,789,321};t.sources[i].sourceId=9000+i;}
-        const auto c=content(t);const auto res=B::arrange(t,v);
+        S::Rect projected[Slots];
+        const auto c=content(t);const auto res=B::arrange(t,v,projected);
         for(unsigned i=n;i<Slots;++i)assert((t.color[i]==std::array<float,4>{123,456,789,321})&&t.sources[i].sourceId==9000+i);
         assert(res.after<=res.before&&content(t)==c);
         sourcesAligned(t);
         if(!res.arranged)assert(t.position==fill(l).position);
+        const auto equal=[](S::Rect a,S::Rect b){
+            return a.left==b.left&&a.right==b.right&&a.top==b.top&&a.bottom==b.bottom;
+        };
+        for(unsigned i=0;i<n;++i){
+            S::Bounds lampBounds;S::add(v,t.position[i].data(),lampBounds);
+            assert(equal(projected[i],S::rect(v,lampBounds)));
+            // Fog coefficients are published after the arrangement.
+            if((trial+i)%3==0)t.fog[i][0]=0;
+        }
+        S::Rect fog[Slots/FogBatchSize],direct[Slots/DirectBatchSize];
+        S::Rect expectedFog[Slots/FogBatchSize],expectedDirect[Slots/DirectBatchSize];
+        S::pairedBatchRects<FogBatchSize>(v,t.position,n,expectedFog,expectedDirect,&t.fog);
+        B::projectedBatches(t,projected,fog,direct);
+        for(unsigned i=0;i<n;i+=FogBatchSize)assert(equal(fog[i/FogBatchSize],expectedFog[i/FogBatchSize]));
+        for(unsigned i=0;i<n;i+=DirectBatchSize)assert(equal(direct[i/DirectBatchSize],expectedDirect[i/DirectBatchSize]));
     }
 }
 static void wideTests(){
     const B::Rect all{0,0,640,360},left{0,0,40,40},right{600,320,640,360},none{};
     assert(B::wide(all,all));                  // two whole-target passes: one 16-lamp pass is cheaper
-    // The manifest's 305/417-slot programs cross the merge boundary here.
-    const B::Rect edgeA{0,0,100,10},edgeB{50,0,150,10},pastEdge{51,0,151,10};
+    const B::Rect edgeA{0,0,100,10},edgeB{50,0,150,10},boundary{51,0,151,10},pastEdge{52,0,152,10};
     assert(B::wide(edgeA,edgeB)&&!B::wide(edgeA,pastEdge));
+#if defined(_WIN32) && defined(__i386__)
+    static_assert(B::DirectSlots==B::X86DirectSlots&&B::Direct16Slots==B::X86Direct16Slots);
+    assert(B::wide(edgeA,boundary));
+#else
+    assert(!B::wide(edgeA,boundary));
+#endif
     assert(!B::wide(left,right));              // far apart: the joint rect is the whole target
     assert(!B::wide(none,none)&&!B::wide(left,none)); // one 8-lamp pass already covers it
     assert(B::unite(none,left).area()==left.area()&&B::unite(left,right).area()==all.area());

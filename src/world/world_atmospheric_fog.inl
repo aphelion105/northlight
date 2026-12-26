@@ -1,7 +1,7 @@
     void releaseFogVolume(){
         fogVolume.reset();
         fogVolumeField.reset();
-        fogVolumeKey=0;
+        fogVolumeKey={};
     }
 
     struct FogBoundSource {
@@ -41,7 +41,7 @@
     };
     struct FogVolumePass {
         bool volume,noise,reuse,moving;
-        uint64_t key;
+        Updates::VolumeKey key;
         const char* reason;
         unsigned variants[2];
         Updates::FogKeys groupKeys;
@@ -69,7 +69,7 @@
             volumeFog=fogVolume.injectShader(d,volumeVariant[source])!=nullptr;
         }
         if(volumeFog)volumeFog=fogVolumeResources(w,h);
-        Updates::U volumeKey=Updates::HashSeed;
+        auto volumeKey=Updates::volumeSeed();
         Updates::FogKeys groupKeys{};
         if(updateFrame)groupKeys.fill(Updates::HashSeed);
         auto group=Updates::Medium;

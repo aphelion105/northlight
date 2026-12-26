@@ -3,6 +3,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#if defined(__i386__) && defined(__SSE2__)
+#include <xmmintrin.h>
+#endif
 #include "weather_lens_clock.h"
 #include "weather_lens_frame.h"
 #include "weather_motion.h"
@@ -299,7 +302,35 @@ struct State {
             if(!rivulets){tails[i]=0;return;}
             const float speed=std::sqrt(p.vx*p.vx+p.vy*p.vy);tails[i]=p.tailForSpeed(speed);bends[i]=p.bend(tails[i]);
             axisX[i]=speed>1e-6f?p.vx/speed:0;axisY[i]=speed>1e-6f?p.vy/speed:1;};
-        for(unsigned i=0;i<count;++i){drops[i].primeVisual();measure(i);}
+#if defined(__i386__) && defined(__SSE2__)
+        // A swept head can hit anywhere between the last two positions.
+        // Include the complete channel, its bend and the bead radius in
+        // both axial and lateral directions, even for a diagonal tail.
+        std::array<float,Capacity> left,right,top,bottom;
+        auto bounds=[&](unsigned i){
+            const auto& p=drops[i];
+            const float pad=2.f*radii[i]+(rivulets?std::abs(bends[i]):0.f)+.00001f;
+            const float x=p.x-(rivulets?axisX[i]*tails[i]:0.f);
+            const float y=p.y-(rivulets?axisY[i]*tails[i]:0.f);
+            left[i]=std::min({p.x,p.previousX,x})-pad;
+            right[i]=std::max({p.x,p.previousX,x})+pad;
+            top[i]=std::min({p.y,p.previousY,y})-pad;
+            bottom[i]=std::max({p.y,p.previousY,y})+pad;
+        };
+        auto overlaps=[&](unsigned i,unsigned j){
+            const auto x=_mm_and_ps(_mm_cmple_ps(_mm_loadu_ps(&left[j]),_mm_set1_ps(right[i])),
+                                    _mm_cmpge_ps(_mm_loadu_ps(&right[j]),_mm_set1_ps(left[i])));
+            const auto y=_mm_and_ps(_mm_cmple_ps(_mm_loadu_ps(&top[j]),_mm_set1_ps(bottom[i])),
+                                    _mm_cmpge_ps(_mm_loadu_ps(&bottom[j]),_mm_set1_ps(top[i])));
+            return _mm_movemask_ps(_mm_and_ps(x,y));
+        };
+#endif
+        for(unsigned i=0;i<count;++i){
+            drops[i].primeVisual();measure(i);
+#if defined(__i386__) && defined(__SSE2__)
+            bounds(i);
+#endif
+        }
         auto inTrail=[&](unsigned head,unsigned bead){
             if(tails[head]<=0)return false;
             const auto& a=drops[head];const auto& b=drops[bead];const float dx=b.x-a.x,dy=b.y-a.y;
@@ -314,6 +345,11 @@ struct State {
             return std::abs(cross-bends[head]*(wave-a.channel(start)))<width+radii[bead];
         };
         for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;){
+#if defined(__i386__) && defined(__SSE2__)
+            // Skip disjoint groups without changing the order of contacts.
+            while(j+4<=count&&!overlaps(i,j))j+=4;
+            if(j==count)break;
+#endif
             auto& a=drops[i];auto& b=drops[j];
             // Do not swallow a fresh impact before its contact patch opens.
             if(a.dryAge>=0||b.dryAge>=0||a.age<Drop::impactPeak||b.age<Drop::impactPeak){++j;continue;}
@@ -387,6 +423,10 @@ struct State {
             measure(i);
             moveReceiver(j,i);removeDrop(j);radii[j]=radii[count];tails[j]=tails[count];
             if(rivulets){bends[j]=bends[count];axisX[j]=axisX[count];axisY[j]=axisY[count];}++merges;
+#if defined(__i386__) && defined(__SSE2__)
+            bounds(i);
+            if(j<count)bounds(j);
+#endif
         }
     }
     void advance(double seconds,float intensity,bool snowing,float heat,float imageAspect,float sizeScale=1.f,bool rivulets=true,const NorthlightWeatherMotion::Flow& forces={}){
