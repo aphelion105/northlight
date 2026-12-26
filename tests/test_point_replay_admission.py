@@ -12,7 +12,12 @@ import northlight_paths as fp
 source = fp.src('world_point_rendering.inl').read_text(encoding='utf-8')
 start = source.index('            if(withReplays){', source.index('const int64_t candidatesStart='))
 current = source[start:source.index('\n            if(pointTimed)', start)]
+replays = fp.src('world_point_replays.inl').read_text(encoding='utf-8')
+order = (source[source.index('    using PointPaletteGeometry='):source.index('    UINT pointPrimitiveLimit=')]
+         + replays[replays.index('    unsigned pointPaletteSpan('):replays.index('    bool pointSingleBonePacket(')]
+         + replays[replays.index('    static PointPaletteGeometry pointPaletteGeometry('):replays.index('    bool pointPaletteResources(')])
 harness = r'''
+#define NOMINMAX
 #include "point_replay_casters.h"
 #include <array>
 #include <algorithm>
@@ -76,7 +81,86 @@ struct Fixture{
         assert(cache.initialized==unsigned(withReplays));
     }
 };
+#if defined(_WIN32) && defined(__i386__)
+#include "actor_deformation.h"
+#include "shader_constant_usage.h"
+#include "quality_settings.h"
+#include "frame_parity_clock.h"
+#include <tuple>
+#include <climits>
+#include <unordered_map>
+struct Order : Fixture {
+    struct Replay {
+        Bounds pointBounds;
+        float cutoff=-1,bank[136]={3,1};const float* constants=bank;
+        unsigned alphaMode=0,constantGroup=0,projectionKind=2,offset[4]{},stride[4]{},start=0,count=1;
+        const void *originalShader=nullptr,*shader=nullptr,*decl=nullptr,*index=nullptr,*stream[4]{};
+        int base=0;bool indexed=true;D3DPRIMITIVETYPE type=D3DPT_TRIANGLELIST;
+        struct {unsigned paletteFirst=0,paletteSpan=0;} boundsWork;
+        NorthlightShaderConstants::Usage constantUsage;
+        const NorthlightActorDeformation::Program* program=nullptr;
+    };
+    std::vector<std::unique_ptr<Replay>> replays;
+    NorthlightQuality::Settings quality;
+    bool jobsOn()const{return enableJobs&&replayJobs_.started();}
+    bool memoryPressure=false;
+    struct {bool unsupported()const{return false;}} shadowPalette;
+    struct {unsigned orderEligible=0,orderPackets=0;int64_t order=0;} pointCold;
+    struct QpcClock {static int now(){return 0;}};
+    @ORDER@
+};
+static void checkOrder(){
+    Order o;assert(o.replayJobs_.startWithWorkers(3));
+    const bool fixed=NorthlightFrameParityClock::fixedProfileWork();
+#ifdef NORTHLIGHT_REPLAY_STAND
+    assert(fixed);
+#endif
+    NorthlightActorDeformation::Program program;
+    program.kernel.evaluator=NorthlightActorDeformation::Kernel::SingleFirst;
+    int resources[4]{};
+    for(unsigned n:{1023u,1024u,1742u,4096u}){
+        auto& r=o.replays;r.clear();
+        for(unsigned i=0;i<n;++i){
+            auto& p=*r.emplace_back(std::make_unique<Order::Replay>());
+            p.base=int(i%9)-4;p.index=resources+2;p.stream[0]=resources+3;
+            if(i%16==15)p.cutoff=.5f;
+            if(i>=16&&(i%7==1||(i>=254&&i<=258))){
+                p.program=&program;p.boundsWork.paletteSpan=1;p.base=0;
+                p.constantUsage.booleans={};p.constantUsage.integers={};
+            }
+        }
+        r[0]->base=2;r[1]->base=INT_MIN;r[2]->base=-1;r[3]->base=INT_MAX;r[4]->cutoff=0;
+        r[5]->originalShader=resources+1;r[6]->originalShader=resources;
+        r[7]->alphaMode=1;r[8]->pointBounds.valid=false;
+        // The fractional cutoff at a nominal split stops sorting but inherits the preceding pose.
+        r[253]->cutoff=r[259]->cutoff=1;r[255]->cutoff=-1;r[256]->cutoff=-.5f;r[258]->bank[124]=1;
+        auto run=[&](bool enabled,bool pressure){
+            o.enableJobs=enabled;o.memoryPressure=pressure;o.pointCold={};o.pointReplayOrderReady=false;
+            o.pointReplaySortKeys.clear();o.pointOrderReplays();o.pointOrderReplays();
+            assert(o.pointReplayOrderReady&&o.pointCold.orderPackets==n);
+            return o.replayJobs_.take().jobs;
+        };
+        assert(!run(false,false));
+        const auto order=o.pointReplayOrder;const auto palette=o.pointReplayPalette;
+        const auto keys=o.pointReplaySortKeys;const auto eligible=o.pointCold.orderEligible;
+        assert(order[0]==1&&order[1]==2&&order[2]==0&&order[3]==3&&order[4]==4);
+        assert(order[5]==(fixed?5u:6u)&&order[7]==7&&order[8]==8&&order[256]==256);
+        assert(palette[257].pose==254&&palette[258].pose==258);
+        for(bool pressure:{false,true}){
+            assert(bool(run(true,pressure))==(!fixed&&!pressure&&n>=1024));
+            assert(o.pointReplayOrder==order&&o.pointReplaySortKeys==keys&&o.pointCold.orderEligible==eligible);
+            for(size_t i=0;i<n;++i){
+                const auto& a=o.pointReplayPalette[i];const auto& b=palette[i];
+                assert(a.span==b.span&&a.pose==b.pose&&a.geometry==b.geometry);
+            }
+        }
+    }
+}
+#endif
 int main(){
+#if defined(_WIN32) && defined(__i386__)
+    checkOrder();
+#endif
     unsigned cases=0;
     for(unsigned faces=1;faces<64;++faces)for(unsigned mask=0;mask<64;++mask)for(bool replay:{false,true})for(unsigned policy=0;policy<3;++policy){
         Fixture now;now.policy=policy;now.add(true,false);now.add(true,true);
@@ -146,14 +230,16 @@ int main(){
 #endif
     std::printf("POINT_REPLAY_ADMISSION_PASS cases=%u allGeometry=1 invalidBounds=failOpen actorOffNoReads=1 permutedOrder=1 staleOrderFallback=1\n",cases);
 }
-'''.replace('@NEW@', current)
+'''.replace('@NEW@', current).replace('@ORDER@', order)
 out=fp.output_dir()/'point-replay-admission'
 out.mkdir(parents=True,exist_ok=True)
 cpp = out/'admission.cpp'
 cpp.write_text(harness, encoding='utf-8', newline='\n')
 exe = out/('admission.exe' if os.name == 'nt' else 'admission')
 compiler = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu'] if os.name == 'nt' else ['clang++']
-subprocess.run([*compiler, '-std=c++17',
-                '-O2', '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *fp.test_include_flags(), str(cpp), '-o', str(exe)],
-               env=fp.zig_env(), check=True)
-print(subprocess.check_output([str(exe)], text=True), end='')
+for fixed in ([False, True] if os.name == 'nt' else [False]):
+    flags = ['-DNORTHLIGHT_REPLAY_STAND=1'] if fixed else []
+    subprocess.run([*compiler, '-std=c++17', '-O2', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
+                    *flags, *fp.test_include_flags(), str(cpp), '-o', str(exe)], env=fp.zig_env(), check=True)
+    env = dict(os.environ, NORTHLIGHT_RETRACE_PROFILE_FIXED_WORK=str(int(fixed)))
+    print(subprocess.check_output([str(exe)], text=True, env=env), end='')
