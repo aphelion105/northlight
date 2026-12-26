@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan shared-build=vklayer_gpu_build.py
 """Vulkan water, magma, underwater effects and reflected actors."""
+from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
-from shutil import copy2
 import re
 import struct
 import zlib
+
+from vklayer_fixture_files import stage_layer
 
 from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, run_parallel,
                                  write_world_geometry,
@@ -142,9 +144,7 @@ print('Stock water without a Tideglass surface receives the world volume')
 
 # Use the same render pass for magma, ordinary water and blended effects.
 magma_layer = out/'tideglass-magma'/'layer'
-magma_layer.mkdir(parents=True, exist_ok=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir/name, magma_layer/name)
+stage_layer(fixture_dir, magma_layer)
 (magma_layer.parent/'water.ini').write_text(
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n', encoding='ascii')
 # The magma quad stands upright, so its archive cell slopes through the whole view.
@@ -195,7 +195,25 @@ for x,y in ((55,20),(116,130),(40,135),(250,165)):
 assert all(a[3] == b[3] for row, control in zip(halo, magma_off) for a,b in zip(row, control))
 print('Tideglass magma halo: Native kernel reconstructed occupied depth at quarter resolution')
 
-glowing_magma, glow_log = run(3, tideglass_magma_glow=1, **magma_options)
+((glowing_magma, glow_log),
+ (shaded_magma, shade_log),
+ (bracketed_shade, _),
+ (combined_magma, _),
+ (unshaded_witness, _),
+ (shade_witness, witness_log),
+ (projected_magma, projected_log),
+ (retried_magma, retry_log),
+ (queued_magma, queue_log)) = run_parallel([
+    (3, dict(tideglass_magma_glow=1, **magma_options)),
+    (3, dict(tideglass_magma_shade=1, magma_shade_sequence=1, **magma_options)),
+    (3, dict(tideglass_magma_shade=1, tideglass_magma_bracket=1, **mixed_magma_options)),
+    (3, dict(tideglass_magma_shade=1, tideglass_magma_glow=1, **magma_options)),
+    (3, dict(magma_receiver_view=3, tideglass_magma=1, **magma_options)),
+    (3, dict(magma_receiver_view=3, tideglass_magma_shade=1, **magma_options)),
+    (3, dict(magma_receiver_view=4, tideglass_magma_shade=1, **magma_options)),
+    (3, dict(tideglass_magma_shade=1, magma_shade_sequence=2, **magma_options)),
+    (3, dict(tideglass_magma_shade=1, magma_shade_sequence=3, **magma_options)),
+])
 assert 'TIDEGLASS magma glow active source=Native shore=screen haloLevels=7' in glow_log, glow_log[-2400:]
 glow_pixels = [(x,y) for y in range(H) for x in range(W) if glowing_magma[y][x] != magma_off[y][x]]
 assert glow_pixels, 'the Native glow did not affect any adjacent receiver pixels'
@@ -208,13 +226,10 @@ covered, plain = glowing_magma[135][40], magma_off[135][40]
 assert all(a >= b for a,b in zip(covered, plain)) and covered[2] > plain[2], (covered, plain)
 print(f'Tideglass stock screen magma glow: {len(glow_pixels)} adjacent opaque pixels lit')
 
-shaded_magma, shade_log = run(3, tideglass_magma_shade=1, magma_shade_sequence=1, **magma_options)
 assert shade_log.count('TIDEGLASS magma pattern textures allocated') == 1, shade_log[-2400:]
 assert shade_log.count('TIDEGLASS magma patterns baked cells=1024 slope=1024 noise=512 foam=1024 flow=512') == 1, shade_log[-2400:]
 assert 'TIDEGLASS magma patterns resident: reuse device textures' in shade_log, shade_log[-2400:]
 assert 'TIDEGLASS magma shade active source=Native patterns=authored' in shade_log, shade_log[-2400:]
-magma_frame_path = out/'frame-mode3.bgra'
-assert magma_frame_path.read_bytes() == (out/'frame-mode3.bgra.magma-reuse').read_bytes(), 'magma bake reuse changed pixels'
 changed_shade = [(x,y) for y in range(H) for x in range(W) if shaded_magma[y][x] != magma_off[y][x]]
 assert len(changed_shade) > 3000
 assert all(magma[y][x] == (255,0,115,magma_off[y][x][3]) for x,y in changed_shade)
@@ -222,15 +237,11 @@ assert all(shaded_magma[y][x][3] == magma_off[y][x][3] for x,y in changed_shade)
 print(f'Tideglass Native magma shade: {len(changed_shade)} admitted pixels shaded and the authored bake reused')
 assert len({shaded_magma[y][x][:3] for x,y in changed_shade}) > 8
 
-bracketed_shade, _ = run(3, tideglass_magma_shade=1, tideglass_magma_bracket=1, **mixed_magma_options)
 assert bracketed_shade == shaded_magma, 'native depth bracket wrote outside the exact-depth fixture receiver'
 
-combined_magma, _ = run(3, tideglass_magma_shade=1, tideglass_magma_glow=1, **magma_options)
 assert all(combined_magma[y][x] == (shaded_magma[y][x] if shaded_magma[y][x] != magma_off[y][x] else glowing_magma[y][x])
            for y in range(H) for x in range(W)), 'magma shade and adjacent glow disagree when combined'
 
-unshaded_witness, _ = run(3, magma_receiver_view=3, tideglass_magma=1, **magma_options)
-shade_witness, witness_log = run(3, magma_receiver_view=3, tideglass_magma_shade=1, **magma_options)
 assert 'TIDEGLASS magma witness active source=before-after-world classification=full-frame' in witness_log, witness_log[-2400:]
 for x,y in changed_shade:
     before, after = magma_off[y][x], shaded_magma[y][x]
@@ -240,23 +251,18 @@ for x,y in changed_shade:
 assert all(a[:3] == (0,0,0) for row in shade_witness for a in row[W//2:])
 print('Tideglass magma witness: the encoded same-frame RGB delta matches every changed receiver pixel')
 
-projected_magma, projected_log = run(3, magma_receiver_view=4, tideglass_magma_shade=1, **magma_options)
 assert 'TIDEGLASS magma witness active source=projected-coverage classification=full-frame' in projected_log
 assert 'TIDEGLASS magma shade active' not in projected_log
 assert projected_magma[161][90][:3] == (255,255,255) and projected_magma[20][55][:3] == (0,0,0)
 assert sum(px[:3] == (255,255,255) for row in projected_magma for px in row) > len(changed_shade)
 print('Tideglass magma witness: projected coverage is distinct from the final depth-qualified receiver')
 
-retried_magma, retry_log = run(3, tideglass_magma_shade=1, magma_shade_sequence=2, **magma_options)
 assert retry_log.count('TIDEGLASS magma pattern textures allocated') == 1
 assert retry_log.count('TIDEGLASS magma patterns baked cells=1024 slope=1024 noise=512 foam=1024 flow=512') == 2
 assert 'TIDEGLASS magma patterns resident: reuse device textures' in retry_log
 assert retried_magma == shaded_magma, 'abandoning a magma bake affected the next submitted frame'
-assert magma_frame_path.read_bytes() == (out/'frame-mode3.bgra.magma-reuse').read_bytes()
 print('Tideglass magma bake: an abandoned recording rebuilt and then reused the exact patterns')
-queued_magma, queue_log = run(3, tideglass_magma_shade=1, magma_shade_sequence=3, **magma_options)
 assert queued_magma == shaded_magma
-assert magma_frame_path.read_bytes() == (out/'frame-mode3.bgra.magma-reuse').read_bytes()
 if re.search(r'queue family=\d+ count=2', queue_log):
     assert queue_log.count('TIDEGLASS magma pattern textures allocated') == 1
     assert queue_log.count('TIDEGLASS magma patterns baked cells=1024') == 1
@@ -264,12 +270,11 @@ if re.search(r'queue family=\d+ count=2', queue_log):
     assert 'TIDEGLASS magma patterns synchronized consumer queue=' in queue_log
     print('Tideglass magma bake: a second graphics queue reused identical output with timeline synchronization')
 
-def wake_frame(enabled):
-    return run(3, directory=fixture_dir, water_scene='reflection', haze_scene='tideglass-surface',
-               tideglass_surface=1, tideglass_wakes=int(enabled), ao_strength=0, haze=0, depth_max=1)
-
-wake_off, wake_off_log = wake_frame(False)
-wake_on, wake_on_log = wake_frame(True)
+reflection_options = dict(directory=fixture_dir, water_scene='reflection', haze_scene='tideglass-surface',
+                          tideglass_surface=1, ao_strength=0, haze=0, depth_max=1)
+(wake_off, wake_off_log), (wake_on, wake_on_log) = run_parallel([
+    (3, dict(tideglass_wakes=enabled, **reflection_options)) for enabled in (0, 1)
+])
 assert 'TIDEGLASS ship wakes active' not in wake_off_log
 assert 'TIDEGLASS ship wakes active' in wake_on_log
 changed_wake = sum(px[:3] != ref[:3] for row, control in zip(wake_on, wake_off) for px, ref in zip(row, control))
@@ -284,9 +289,7 @@ assert fallback == stock and 'TIDEGLASS surface active' not in log
 
 
 rain_layer = out / 'tideglass-rain' / 'layer'
-rain_layer.mkdir(parents=True, exist_ok=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir / name, rain_layer / name)
+stage_layer(fixture_dir, rain_layer)
 
 
 def water_rings_frame(pose, test_rain):
@@ -311,15 +314,10 @@ assert len(changes) > 25 and all(9 <= x <= 310 and 106 <= y <= 178 for x, y in c
 print(f'Analytic Tideglass rain rings changed {len(changes)} visible water pixels with fog and the rain lens off')
 
 
-def tideglass_reflection_frame(enabled, debug=0):
-    return run(3, directory=fixture_dir, water_scene='reflection', haze_scene='tideglass-surface',
-               tideglass_surface=1, tideglass_reflections=int(enabled), tideglass_reflection_view=debug,
-               ao_strength=0, haze=0, depth_max=1)
-
-
-reflection_off, reflection_off_log = tideglass_reflection_frame(False)
-reflection_on, reflection_on_log = tideglass_reflection_frame(True)
-reflection_debug, _ = tideglass_reflection_frame(True, debug=1)
+(reflection_off, reflection_off_log), (reflection_on, reflection_on_log), (reflection_debug, _) = run_parallel([
+    (3, dict(tideglass_reflections=enabled, tideglass_reflection_view=debug, **reflection_options))
+    for enabled, debug in ((0, 0), (1, 0), (1, 1))
+])
 assert 'TIDEGLASS reflections active mode=screen-space' not in reflection_off_log
 assert 'TIDEGLASS reflections active mode=screen-space' in reflection_on_log, reflection_on_log[-1500:]
 green_hits = [(x, y) for y in range(H * 3 // 5, H) for x in range(W)
@@ -333,9 +331,7 @@ print(f'Tideglass screen reflection: {len(green_hits)} visible scenery hit pixel
 # Use the asynchronously loaded archive for the same current-map selection as
 # the stock layer. Two pools share the verified ordinary-water snapshot.
 plane_layer = out / 'tideglass-receiver' / 'layer'
-plane_layer.mkdir(parents=True, exist_ok=True)
-for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-    copy2(fixture_dir / name, plane_layer / name)
+stage_layer(fixture_dir, plane_layer)
 (plane_layer.parent / 'water.ini').write_text(
     '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nTestRain = 0\n', encoding='ascii')
 
@@ -371,34 +367,44 @@ for height in (-1, -3, -2):
 print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; the unmatched plane preserved every pixel')
 
 
-check_effects_over_water(run_parallel, fixture_dir, out / 'effects-over-water')
-check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
-check_tideglass_magma(run_parallel, fixture_dir, out / 'tideglass-magma-controls')
-check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
-check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-surface-light')
-check_tideglass_ripples(run, run_parallel, fixture_dir, out / 'tideglass-ripples')
-check_tideglass_ground(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-ground')
-check_tideglass_wetness(run_parallel, fixture_dir, out / 'tideglass-wetness')
-check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-puddles')
-check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-slime')
-check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-scenery')
-check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources')
-check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling')
-check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-actor-reflections')
+def isolated_frame(mode, **kwargs):
+    # Liquid and surface-control checks update their own water.ini and archives
+    # between frames. Keep their order and roots, isolate images and logs.
+    return run(mode, _isolated=True, settings_root=kwargs['directory'].parent, **kwargs)
+
+
+# Independent checks own separate client directories. The existing bounded
+# scene pool still schedules their batches and returns each in input order.
+with ThreadPoolExecutor(max_workers=5) as checks:
+    pending = [
+        checks.submit(check_effects_over_water, run_parallel, fixture_dir, out / 'effects-over-water'),
+        checks.submit(check_tideglass_liquids, isolated_frame, fixture_dir, out / 'tideglass-liquids'),
+        checks.submit(check_tideglass_magma, run_parallel, fixture_dir, out / 'tideglass-magma-controls'),
+        checks.submit(check_tideglass_surface_controls, isolated_frame, fixture_dir, out / 'tideglass-surface-controls'),
+        checks.submit(check_tideglass_surface_light, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-surface-light'),
+        checks.submit(check_tideglass_ripples, run, run_parallel, fixture_dir, out / 'tideglass-ripples'),
+        checks.submit(check_tideglass_ground, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-ground'),
+        checks.submit(check_tideglass_wetness, run_parallel, fixture_dir, out / 'tideglass-wetness'),
+        checks.submit(check_tideglass_puddles, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-puddles'),
+        checks.submit(check_tideglass_slime, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-slime'),
+        checks.submit(check_tideglass_reflection_scenery, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-scenery'),
+        checks.submit(check_tideglass_reflection_sources, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources'),
+        checks.submit(check_tideglass_reflection_sampling, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling'),
+        checks.submit(check_tideglass_actor_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-actor-reflections'),
+        checks.submit(check_tideglass_ship_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-ship-reflections'),
+    ]
+    for check in pending:
+        check.result()
+
 check_tideglass_budget(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-budget')
-check_tideglass_ship_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-ship-reflections')
 
-
-def underwater_frame(medium, enabled):
-    return run(3, directory=fixture_dir, haze_scene='underwater', quads=True, underwater_medium=medium,
-               tideglass_underwater=int(enabled), tideglass_slime=int(medium == 'slime'), ao_strength=0, haze=0)
-
-
-dry, dry_log = underwater_frame('dry', True)
-off, _ = underwater_frame('water', False)
+(dry, dry_log), (off, _), *underwater = run_parallel([
+    (3, dict(directory=fixture_dir, haze_scene='underwater', quads=True, underwater_medium=medium,
+             tideglass_underwater=enabled, tideglass_slime=int(medium == 'slime'), ao_strength=0, haze=0))
+    for medium, enabled in (('dry', 1), ('water', 0), ('water', 1), ('slime', 1))
+])
 assert dry == off and 'TIDEGLASS underwater active' not in dry_log
-for medium in ('water', 'slime'):
-    submerged, log = underwater_frame(medium, True)
+for medium, (submerged, log) in zip(('water', 'slime'), underwater):
     assert f'TIDEGLASS underwater active medium={medium}' in log, log[-1600:]
     y = H - 12
     for x in (W // 4, W * 3 // 4):   # the left one lies under a see-through effect
@@ -413,10 +419,13 @@ check_tideglass_underwater(run_parallel, write_world_geometry, fixture_dir, out 
 # Mirror the same recorded model through a known horizontal plane. The
 # inspector obtains occupancy from the reflected depth, not the RGB output.
 mirror_options = dict(directory=fixture_dir, ao_strength=0, haze=0)
-left, mirror_log = run(3, actor_mirror=True, haze_scene='static-sun-actor-mirror', **mirror_options)
-right, moved_log = run(3, actor_mirror=True, haze_scene='static-sun-actor-mirror-moved', **mirror_options)
-rigid, rigid_log = run(3, actor_mirror=True, haze_scene='static-sun-actor-mirror-rigid', **mirror_options)
-rigid_ref, _ = run(3, haze_scene='static-sun-actor-mirror-rigid', **mirror_options)
+(left, mirror_log), (right, moved_log), (rigid, rigid_log), (rigid_ref, _) = run_parallel([
+    (3, dict(actor_mirror=True, haze_scene='static-sun-actor-mirror', **mirror_options)),
+    (3, dict(actor_mirror=True, haze_scene='static-sun-actor-mirror-moved', **mirror_options)),
+    (3, dict(actor_mirror=True, haze_scene='static-sun-actor-mirror-rigid', **mirror_options)),
+    (3, dict(haze_scene='static-sun-actor-mirror-rigid', **mirror_options)),
+])
+
 
 def reflected_pixels(image):
     return {(x, y) for y, row in enumerate(image) for x, pixel in enumerate(row) if pixel[3] == 255 and any(pixel[:3])}

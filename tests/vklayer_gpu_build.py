@@ -12,7 +12,7 @@ import build_vulkan_layer as layer  # noqa: E402
 
 out = fp.output_dir()
 layer_dir = out / 'layer'
-subprocess.run([sys.executable, str(fp.REPO / 'scripts' / 'build_vulkan_layer.py'), '--out', str(layer_dir)], check=True)
+production = layer.object_commands(layer_dir)
 for name in ('directional_shadow', 'directional_UnifiedDirectionalShadow', 'directional_DirectionalShadow',
              'directional_HardDirectionalShadow', 'directional_ActorShadow', 'directional_ActorShadowUniform',
              'directional_ActorTiles', 'directional_ActorTilesWide', 'directional_DirectionalShadowTransitionCurrent',
@@ -22,8 +22,18 @@ for name in ('directional_shadow', 'directional_UnifiedDirectionalShadow', 'dire
     assert (layer_dir / 'generated' / (name + '.h')).is_file(), f'build_vulkan_layer.py did not emit {name}.h'
 # The fixture build also reads the NORTHLIGHT_TEST_* knobs, including the settings root.
 fixture_dir = out / 'haze-layer'
-layer.build(fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)),
-            generated_dir=layer_dir / 'generated', shared_obj_dir=layer_dir / 'obj', opt_level='-O0')
+fixture = layer.object_commands(
+    fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)),
+    generated_dir=layer_dir / 'generated', shared_obj_dir=layer_dir / 'obj', opt_level='-O0')
+# Start both large translation units first. Each support object has one producer,
+# and neither link runs until all its inputs have been published.
+compiles = {}
+for cmd, obj, needed in [production[0], *fixture, *production[1:]]:
+    if needed:
+        existing = compiles.setdefault(obj, cmd)
+        if existing != cmd:
+            raise ValueError(f'Conflicting build flags for {obj}')
+
 exe = out / 'vklayer-gpu.exe'
 
 # The mask quads' shaders, and a manifest that names the liquid pixel shader like the client's psLiquid.
@@ -31,7 +41,7 @@ shaders = out / 'vklayer-shaders'
 shaders.mkdir(exist_ok=True)
 _glslang = str(layer.glslang(None))
 _setup_commands = [
-    ([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
+    ([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-g0', '-Wall', '-Werror',
       '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion'],
      fp.zig_env(), False),
     *[([_glslang, '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name), str(fp.TESTS / source)], None, True)
@@ -60,8 +70,16 @@ _setup_commands = [
       '-DNORTHLIGHT_TEST_SHADOW_ACTOR=1', '-o', str(shaders / 'actor-shadow.vert.spv'),
       str(fp.TESTS / 'vklayer_quad.vert')], None, True),
 ]
-with ThreadPoolExecutor(max_workers=min(len(_setup_commands), os.cpu_count() or 4)) as _setup_pool:
-    list(_setup_pool.map(lambda item: subprocess.run(item[0], env=item[1], check=True, capture_output=item[2]), _setup_commands))
+with ThreadPoolExecutor(max_workers=min(len(compiles) + len(_setup_commands), os.cpu_count() or 4)) as pool:
+    builds = [pool.submit(fp.build_fixture, cmd) for cmd in compiles.values()]
+    setup = [pool.submit(subprocess.run, cmd, env=env, check=True, capture_output=quiet)
+             for cmd, env, quiet in _setup_commands]
+    for future in builds:
+        future.result()
+    links = [pool.submit(layer.link_layer, folder, tasks, fp.zig_env())
+             for folder, tasks in ((layer_dir, production), (fixture_dir, fixture))]
+    for future in setup + links:
+        future.result()
 (shaders / 'manifest.txt').write_text('record 0123456789abcdef0123456789abcdef pixel ps_3_0 liquid.frag.spv\n'
                                       'name psLiquidWater:0\n'
                                       'record 123456789abcdef0123456789abcdef0 pixel ps_3_0 liquid_surface.frag.spv\n'

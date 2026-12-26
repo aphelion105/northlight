@@ -76,19 +76,33 @@ named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
 ## Fixture build cache
 
-GPU test fixtures compile through `fp.build_fixture(command, env=, log=, timeout=)`
+Most Zig GPU test fixtures compile through `fp.build_fixture(command, env=, log=, timeout=)`
 (`northlight_paths.py`). It compiles each source to an object (`-c -MD`) and links with the original
 flags. Objects are cached in `out/fixture-cache/<key>/`, keyed by the zig version, the compile flags
 (test output folder normalised) and the content hash of every file the compiler read (the depfile;
 system headers under the zig install are excluded). Unchanged sources, including the 10 shared
 sources (`world_gi.cpp` ... `imgui_impl_dx9.cpp`) every fixture lists, are compiled once and reused
-across scripts and runs. Concurrent builds of one key wait for one builder. Entries are pruned by
-least recent use above 5 GB at runner start.
+across scripts and runs. Generated sources with the same relative name use separate content keys.
+A link keeps the objects it validated even if another fixture regenerates a header. Concurrent builds
+of one key wait for one builder. Entries are pruned by least recent use above 5 GB at runner start.
+
+The Python MPQ reader opens archives without StormLib's eager listfile index. Named lookups
+use the archive hash table. Tests that enumerate names still read the listfile explicitly, and
+archive creation and the order used to select client assets are unchanged.
+
+Tests waiting for a shared build leave workers free for independent tests. Timing measurements still
+run alone. The Vulkan GPU suite builds both layer variants in parallel, generates shaders once, and
+shares the immutable layer DLL by hard link when the filesystem supports it. Each scene keeps its
+own writable files. On D3D11 the GPU build uses up to eight parallel jobs with Ninja when available
+and falls back to NMake. Existing CMake trees retain their generator.
 
 `NORTHLIGHT_FIXTURE_CACHE`: unset uses `out/fixture-cache`; `0` disables it and the compile command
 runs exactly as written (a single invocation); a folder path uses that folder.
 `run_tests.py --strict` uses a fresh `<run>/fixture-cache`, so the gate stays a cold build (objects
-are still shared within the run). To clear the cache, delete `out/fixture-cache`.
+are still shared within the run). On ordinary runs, the D3D11 test reuses a locked CMake tree only
+for the same checkout, runner input digest and build environment. CMake configures and builds the
+target on every invocation. All hardware checks run again, including on a cache hit. To clear the
+cache, delete `out/fixture-cache`.
 
 `results.json` records per test `build_seconds` (compile time of this test's fixtures, both phases),
 `fixture_cache_hits` and `fixture_cache_misses`. For a prebuilt `timing` test `seconds` is the serial

@@ -1,7 +1,8 @@
 """Offscreen Vulkan GPU checks for the Sky, haze, celestial and colour parity slice."""
 from concurrent.futures import ThreadPoolExecutor
-from shutil import copy2
 import struct
+
+from vklayer_fixture_files import stage_layer
 
 
 def _write_forever_atmosphere(path, sun_rgb, ambient_rgb=(0.25, 0.35, 0.70), sky_rgb=None):
@@ -23,9 +24,7 @@ def _fnv1a64(data):
 
 def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     sky_layer = out / 'sky-parity' / 'northlight'
-    sky_layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, sky_layer / name)
+    stage_layer(fixture_dir, sky_layer)
     sky_root = sky_layer.parent
     profiles_ini = sky_root / 'celestial-profiles.ini'
     forever_bin = sky_root / 'forever-atmosphere.bin'

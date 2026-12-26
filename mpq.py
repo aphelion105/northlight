@@ -12,6 +12,8 @@ from northlight_paths import stormlib  # noqa: E402  (sibling module)
 lib = None
 H, U = C.c_void_p, C.c_uint32
 WIDE = os.name == 'nt'
+MPQ_OPEN_READ_ONLY = 0x00000100
+MPQ_OPEN_NO_LISTFILE = 0x00010000
 FS = C.c_wchar_p if WIDE else C.c_char_p   # TCHAR* file system path
 
 def bind(name, args, result=C.c_bool):
@@ -68,7 +70,10 @@ class Archive:
                 info = CreateInfo(cbSize=C.sizeof(CreateInfo), dwSectorSize=0x1000, dwMaxFileCount=capacity)
                 ok = create_archive2(fs_path(self.path), C.byref(info), C.byref(self.handle))
         else:
-            ok = open_archive(fs_path(self.path), 0, 0x100, C.byref(self.handle))
+            # Lookup uses the archive hash table. names() reads (listfile) explicitly,
+            # so StormLib need not also index every entry on every read-only open.
+            flags = MPQ_OPEN_READ_ONLY | MPQ_OPEN_NO_LISTFILE
+            ok = open_archive(fs_path(self.path), 0, flags, C.byref(self.handle))
         if not ok:
             raise OSError(f'Cannot open MPQ: {path}')
 
