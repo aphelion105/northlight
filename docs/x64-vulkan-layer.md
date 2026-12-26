@@ -389,7 +389,9 @@ Working:
   its native look. The color follows the player's area: its own `[RegionalSlime]` value, else
   its zone's, else `Default`, else `RegionalSlimeStrength` in Undercity (1497). A new area
   blends in over 2 seconds. Slime has its own ripples and reflections, without the
-  off-screen actor mirror. Shore folds need the ground height map. Gated (Tideglass).
+  off-screen actor mirror. The client draws actors after building slime, so the layer redraws the
+  opaque ones into the scene before the liquid. Shore folds need the ground height map. Gated
+  (Tideglass).
 - **Tideglass magma.** With `Lava` on in `water.ini`, the layer shades the
   verified magma receiver with the Native patterns and screen-space
   shorelines. Fel magma turns green, told apart by its stock texture; unknown art keeps
