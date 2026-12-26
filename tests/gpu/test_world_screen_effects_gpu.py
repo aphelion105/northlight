@@ -155,6 +155,12 @@ try:
         with fp.short_path(out) as short:
             run('gpu-msaa'+str(samples),[short/exe.name,backend,short/settings.name],{'NORTHLIGHT_TEST_MSAA':str(samples)},cwd=short)
         log=(out/f'gpu-msaa{samples}.log').read_text()
+        assert 'WORLD_REUSED_PAGES_PRESSURE_PASS ' in log
+        pressure=[line for line in log.splitlines() if line.startswith('WORLD_COLD_GPU_PRESSURE_PASS ')]
+        assert len(pressure)==3, pressure
+        for budget, injected in [('previous', 0), ('cold', 0), ('cold', 1)]:
+            marker=f'budget={budget} injectedFailure={injected} recovered=1 sceneTargetsAfterMesh=1 reserveIntact=1'
+            assert any('entryMiB=395 ' in line and marker in line for line in pressure), pressure
         if open_sky_handoff:assert 'WORLD_OPEN_SKY_SHADOW_HANDOFF_PASS' in log
         if inspection_views:assert 'WORLD_INSPECTION_GPU_PASS ' in log
         if tree_menu:assert 'CANOPY_TOGGLES_PASS ' in log
