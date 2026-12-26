@@ -50,7 +50,8 @@ struct Backend{
     bool failVs=false,failPs=false,failTexture=false,failViewport=false;unsigned textureReads=0;
     int legacy=11,presentation=7;bool hdrBound=false;
     bool peekVertexShader(IDirect3DVertexShader9*&){return false;}
-    HRESULT GetViewport(D3DVIEWPORT9* out){*out=viewport;return failViewport?E_FAIL:S_OK;}
+    unsigned viewportReads=0;
+    HRESULT GetViewport(D3DVIEWPORT9* out){++viewportReads;*out=viewport;return failViewport?E_FAIL:S_OK;}
     HRESULT GetVertexShader(IDirect3DVertexShader9** out){if(failVs)return E_FAIL;*out=fixedVs?nullptr:vertex;if(*out)(*out)->AddRef();return S_OK;}
     HRESULT GetPixelShader(IDirect3DPixelShader9** out){if(failPs)return E_FAIL;*out=fixedPs?nullptr:&ps;if(*out)ps.AddRef();return S_OK;}
     HRESULT GetTexture(DWORD stage,IDirect3DBaseTexture9** out){++textureReads;if(failTexture)return E_FAIL;*out=textures[stage];if(*out)(*out)->AddRef();return S_OK;}
@@ -82,6 +83,8 @@ struct Fixture{
     bool gateFrame=false;
     bool hdrSkyValid=false,hdrSkyRejected=false,backbuffer=true,failSky=false,celestialOn=true;unsigned skyCaptures=0;
     bool celestialEnabled()const{return celestialOn;}
+    bool backendX86Dxvk32=false,worldProof=false;
+    bool knownWorldViewport()const{return worldProof;}
     float worldMinDepth=0,worldMaxDepth=.94f;
     LONGLONG cpuHdrAdmission=0,cpuHdrBoundary=0,cpuHdrTransfer=0;
     unsigned hdrAdmissionCalls=0,hdrTransferCalls=0;
@@ -206,6 +209,15 @@ int main(){
             case 9:f.backbuffer=false;break;case 10:f.backend.failVs=true;break;}
         assert(f.draw(104)==S_OK&&!f.uiTextVs(&f.backend.vs,f.vsTags[&f.backend.vs])&&f.vsGeneration==0);
     }
+#ifndef _WIN64
+    {Fixture f;f.backendX86Dxvk32=f.worldProof=true;
+        f.backend.viewport.MinZ=0;f.backend.viewport.MaxZ=.94f;
+        assert(!f.hdrSkyAdmission()&&!f.backend.viewportReads);
+        f.gateFrame=true;assert(!f.hdrSkyAdmission()&&f.backend.viewportReads==1);
+        f.gateFrame=f.backendX86Dxvk32=false;assert(!f.hdrSkyAdmission()&&f.backend.viewportReads==2);
+        f.worldProof=false;f.backendX86Dxvk32=true;f.backend.viewport.MinZ=.9990234375f;f.backend.viewport.MaxZ=1;
+        assert(f.hdrSkyAdmission()&&f.backend.viewportReads==3&&f.skyCaptures==1);}
+#endif
     // The first main sky layer starts linear capture even before a celestial
     // source is visible. Subsequent layers reuse it; offscreen targets cannot.
     {Fixture f;f.backend.viewport.MinZ=.9990234375f;

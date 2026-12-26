@@ -3402,9 +3402,20 @@ private:
     // Both blob actions require blending. Keep particle admission independent
     // since an unknown or changing blend state must reach the full route.
     bool opaqueWorldPacket(D3DPRIMITIVETYPE type,bool sky,bool weather)const{
+        // During the streamed DXVK world pass, native sky and the UI still
+        // take the complete draw route. The fast path keeps shadow, spell,
+        // stencil, material, coverage and native submission ownership.
+        if(hdr.active){
+#if defined(_WIN32) && defined(__i386__)
+            if(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||hdrUiPhase||hdrAtUiBoundary||
+               hdrSkyReplaying||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE)return false;
+#else
+            return false;
+#endif
+        }
         if(type!=D3DPT_TRIANGLELIST||sky||weather||
            !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||!nativeLocalDomain||!terrain||
-           applied||failed||!enabled||diagnostics()||worldDebug||debugMode||hdr.active||
+           applied||failed||!enabled||diagnostics()||worldDebug||debugMode||
            waterPending.valid||(water&&water->isMrtBound())||rainMrtBound||
            shadowSwapOriginal||blobOriginal||!knownWorldViewport())return false;
         if(!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||mirrorState.renderStates[D3DRS_ALPHABLENDENABLE])return false;
@@ -3545,6 +3556,11 @@ private:
     }
     bool hdrSkyAdmission(){
         if(!hdr.active||hdrUiPhase||hdrSkyRejected||!celestialEnabled())return false;
+#ifndef _WIN64
+        // The gate excludes pending viewport and target writes. A world
+        // viewport cannot admit a sky layer, even before the first capture.
+        if(backendX86Dxvk32&&!gateFrame&&knownWorldViewport())return false;
+#endif
         D3DVIEWPORT9 viewport{};
         if(FAILED(ext->GetViewport(&viewport))||
            NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,viewport.MinZ,viewport.MaxZ)!=NorthlightWorldDrawDomain::Band::Sky||
