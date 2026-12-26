@@ -26,7 +26,7 @@ extended={'ForeverFogActor','ForeverFogActorNoNoise','WorldLightingMoonCloud','W
           'TemporalLightMerged','TemporalLightMergedZeroWeight'}
 tiled={'WorldFogActor','FogCloudsActor','WorldFogActorTiled','FogCloudsActorTiled','WorldMaterialCompositeHdr','WorldRidgeMaterialCompositeHdr'}
 tiled.update(entry for entry,_ in ENTRIES if entry.startswith(('WorldWater','MoonFloorFog','ForeverFogActorTiled')))
-tiled.update({'TemporalLightMergedNative','WorldGIDetail','WorldDryMaterialCompositeHdr'})
+tiled.update({'TemporalLightMergedNative','WorldGIDetail','WorldDryMaterialCompositeHdr','WorldDryRidgeMaterialCompositeHdr'})
 
 def verify(entry,target,info,data,words):
     assert info['target']==target and info['bytes']==len(data)
@@ -53,21 +53,24 @@ for entry,target in ENTRIES:
 world=fp.src('world_renderer.h').read_text()
 # Dry HDR reuses the four lighting distances for material selection.
 # Only the fallback for narrow sky holes may read eight additional distances.
-dry='WorldDryMaterialCompositeHdr'
-assert manifest['shaders'][dry]['source_sha256']==manifest['source_sha256']
-assembly=(fp.COMPILED/(dry+'.bin.asm')).read_text()
-counts=dict(re.findall(r'\bdefi\s+(i\d+),\s*(\d+),',assembly))
-loops=re.findall(r'\brep\s+(i\d+)\b(.*?)\bendrep\b',assembly,re.S)
-assert [int(counts[reg]) for reg,_ in loops]==[4,8]
 def loads(body):
     return sorted(map(int,re.findall(r'\btexldl?\b[^\n]*, s(\d+)\b',body)))
-assert loads(loops[0][1])==[0,3,4,8,10,12,15] and loads(loops[1][1])==[15]
-relit=re.search(r'\bif_\w+\b(.*?)\bendif\b',loops[0][1],re.S)
-assert relit and loads(relit.group(1))==[0,3,8,10,12]
-assert loads(assembly).count(15)==2 and loads(assembly).count(11)==1
+for dry,depth_reads in [('WorldDryMaterialCompositeHdr',1),('WorldDryRidgeMaterialCompositeHdr',5)]:
+    assert manifest['shaders'][dry]['source_sha256']==manifest['source_sha256']
+    assembly=(fp.COMPILED/(dry+'.bin.asm')).read_text()
+    counts=dict(re.findall(r'\bdefi\s+(i\d+),\s*(\d+),',assembly))
+    loops=re.findall(r'\brep\s+(i\d+)\b(.*?)\bendrep\b',assembly,re.S)
+    assert [int(counts[reg]) for reg,_ in loops]==[4,8]
+    assert loads(loops[0][1])==[0,3,4,8,10,12,15] and loads(loops[1][1])==[15]
+    relit=re.search(r'\bif_\w+\b(.*?)\bendif\b',loops[0][1],re.S)
+    assert relit and loads(relit.group(1))==[0,3,8,10,12]
+    assert loads(assembly).count(15)==2 and loads(assembly).count(11)==1
+    assert loads(assembly).count(1)==depth_reads  # Raw depth plus four slope samples on ridges.
 composite=fp.src('world_composite.h').read_text()
-assert 'caps.MaxPixelShader30InstructionSlots>=kWorldDryMaterialCompositeHdrShaderSlots' in composite
-assert 'drop(dryMaterialPS_);dryMaterialTried_=false;' in composite
+assert 'variant?kWorldDryRidgeMaterialCompositeHdrShaderSlots:kWorldDryMaterialCompositeHdrShaderSlots' in composite
+assert 'caps.MaxPixelShader30InstructionSlots>=slots' in composite
+assert 'drop(dryMaterialPS_[i]);dryMaterialTried_[i]=false;' in composite
+assert 'if(!dryMaterial)d->SetPixelShader(mainShader);' in composite
 for name in ['world_screen_resources.inl','world_geometry_resources.inl','world_directional_visibility.h']:
     world=world.replace('#include "'+name+'"',fp.src(name).read_text())
 regional=fp.src('world_regional_fog_gpu.h').read_text()

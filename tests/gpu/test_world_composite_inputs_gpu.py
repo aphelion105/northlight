@@ -25,7 +25,9 @@ baseline = out / 'reference.bin'
 baseline.write_bytes(subprocess.check_output(['git', 'show',
     'f7458a536148ad7e86207796b2c14a680affe0d4:shaders/compiled/WorldMaterialCompositeHdr.bin'], cwd=fp.REPO))
 candidate = fp.COMPILED / 'WorldMaterialCompositeHdr.bin'
-dry = [fp.COMPILED / 'WorldDryMaterialCompositeHdr.bin'] if fp.test_arch() == 'x86' else []
+dry = [fp.COMPILED / (shader + '.bin') for shader in (
+    'WorldDryMaterialCompositeHdr', 'WorldRidgeMaterialCompositeHdr',
+    'WorldDryRidgeMaterialCompositeHdr')] if fp.test_arch() == 'x86' else []
 backend = fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'
 capture = str(Path(a.capture_prefix).resolve()) if a.capture_prefix else '-'
 sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -68,6 +70,8 @@ try:
     if dry:
         matches = [row['case'] for row in report['events'] if row['event'] == 'dry' and row['components']]
         assert matches == [row['case'] for row in images]
+        ridge = [row['case'] for row in report['events'] if row['event'] == 'ridge' and row['components']]
+        assert ridge == matches
     assert all(sha(Path(path)) == digest for path, digest in inputs.items()), 'source drift'
     report['pass'] = True
     print('WORLD_COMPOSITE_INPUTS_PASS', images)

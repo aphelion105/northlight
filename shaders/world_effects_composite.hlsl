@@ -677,6 +677,12 @@ float4 WorldRidgeMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COL
     return materialComposite(uv,true,color,effect,true,receiver,source);
 }
 
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+float4 WorldDryRidgeMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    return WorldRidgeMaterialCompositeHdr(uv,pixel);
+}
+#endif
+
 // Sampled diagnostic only: nine small occlusion queries count a regular grid,
 // using the same depth validity and near cutoff as MaterialComposite.
 // BumpControl.w selects capture/effect counts (0..5) or scene range coverage (6..8).
