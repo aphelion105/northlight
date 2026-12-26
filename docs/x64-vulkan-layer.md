@@ -783,6 +783,20 @@ includes `lamp actors` (`drawLampActors`), so never add them up. `unexplained` i
 per-frame cost of each part and the number of flagged frames (`overlap frames`,
 `spanning frames`). Means do not add up to `p50`.
 
+`PACING point shadows` follows each summary with totals (not per-frame means) for
+the same 600 presents. They count work recorded into command buffers, whether or
+not it was submitted:
+
+- `passes`: world passes that selected shadowed lamps. A slot is one lamp's cube.
+- `recorded slots`, `faces`: cubes refreshed and their static face passes.
+- `skipped slots`: `no casters` (still loading, or nothing in range), `not due`
+  (`PointShadowRefreshMs`) and `held` (deferred by the refresh budget).
+- `faces not scheduled`: faces a refreshed cube left for later
+  (`PointShadowFacesPerFrame` below 6).
+- `lamp actor faces`: refreshed faces an actor `reached`, those `merged`, and those
+  `over limit` (the per-pass merge limit). The rest had nothing to draw or could not
+  be prepared.
+
 Time stamps share the host's `wow_client.log` clock: match a spike to its
 `FRAME-HISTORY interval_ms` row, whose `slot_wait` says the render thread waited
 for the GPU. `LOCALPROBEGI solve` lines give each probe GI solve's duration.

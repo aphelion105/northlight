@@ -23,7 +23,10 @@ public:
     static constexpr bool outer(Part part){
         return part==SubmitHook||part==PresentPrep||part==PresentCall||part==Acquire||part==FenceWait||part==WorldPassRecord;
     }
-    struct Report{std::string spike,summary;};
+    // Point shadow work recorded into command buffers, and work left out. Totals per summary window.
+    enum Work{ShadowPasses,SlotsRecorded,FacesRecorded,SlotsWithoutCasters,SlotsNotDue,SlotsHeld,FacesNotScheduled,
+              ActorFacesReached,ActorFacesMerged,ActorFacesOverLimit,Works};
+    struct Report{std::string spike,summary,pointShadows;};
     static constexpr double SpikeFloorMs=12.0,SpikeRatio=2.5;
     static constexpr unsigned SummaryFrames=600,MaxSpikeLines=1000;
 
@@ -33,6 +36,10 @@ public:
     void add(Part part,uint64_t ns){
         ns_[part].fetch_add(ns,std::memory_order_relaxed);
         calls_[part].fetch_add(1,std::memory_order_relaxed);
+    }
+    // Off with Diagnostics=0.
+    void count(Work work,unsigned amount=1){
+        if(NorthlightDiagnostics::enabled())work_[work].fetch_add(amount,std::memory_order_relaxed);
     }
     // Every begin() needs an end(). Outer parts open at the same time on two threads count the same wall time twice, and one
     // still open at a present lands whole in a later interval. Both make the residuals unreliable, so they are flagged.
@@ -58,6 +65,8 @@ public:
             ms[i]=double(ns_[i].exchange(0,std::memory_order_relaxed))/1e6;
             calls[i]=unsigned(calls_[i].exchange(0,std::memory_order_relaxed));
         }
+        uint64_t work[Works];
+        for(unsigned i=0;i<Works;++i)work[i]=work_[i].exchange(0,std::memory_order_relaxed);
         const bool overlap=overlap_,spans=spans_||open_>0;
         carryOpen();
         Report report;
@@ -92,6 +101,7 @@ public:
         average_=average_>0?average_+(std::min(interval,SpikeRatio*average_)-average_)/32.0:interval;
         samples_.push_back(float(interval));
         for(unsigned i=0;i<Parts;++i)sums_[i]+=ms[i];
+        for(unsigned i=0;i<Works;++i)workSums_[i]+=work[i];
         elsewhereSum_+=elsewhere;unexplainedSum_+=unexplained;
         overlapFrames_+=overlap;spanFrames_+=spans;
         if(samples_.size()>=SummaryFrames){
@@ -109,6 +119,15 @@ public:
                 sums_[SubmitHook]/n,sums_[SubmitDriver]/n,sums_[PresentPrep]/n,sums_[PresentCall]/n,sums_[Acquire]/n,sums_[FenceWait]/n,sums_[GiFrame]/n,sums_[GiLatest]/n,
                 sums_[WorldPassRecord]/n,sums_[PointShadowCpu]/n,sums_[LampActorsCpu]/n,elsewhereSum_/n,unexplainedSum_/n,overlapFrames_,spanFrames_);
             report.summary=line;
+            const auto total64=[&](Work item){return static_cast<unsigned long long>(workSums_[item]);};
+            std::snprintf(line,sizeof line,
+                "PACING point shadows present=%llu frames=%u passes=%llu | recorded slots=%llu faces=%llu"
+                " | skipped slots: no casters=%llu not due=%llu held=%llu, faces not scheduled=%llu"
+                " | lamp actor faces: reached=%llu merged=%llu over limit=%llu",
+                frame,unsigned(samples_.size()),total64(ShadowPasses),total64(SlotsRecorded),total64(FacesRecorded),
+                total64(SlotsWithoutCasters),total64(SlotsNotDue),total64(SlotsHeld),total64(FacesNotScheduled),
+                total64(ActorFacesReached),total64(ActorFacesMerged),total64(ActorFacesOverLimit));
+            report.pointShadows=line;
             clearWindow();
         }
         return report;
@@ -126,16 +145,19 @@ private:
     void clearWindow(){
         samples_.clear();
         sums_.fill(0.0);
+        workSums_.fill(0);
         elsewhereSum_=unexplainedSum_=0;
         spikes_=overlapFrames_=spanFrames_=0;
     }
 
     std::array<std::atomic<uint64_t>,Parts> ns_{},calls_{};
+    std::array<std::atomic<uint64_t>,Works> work_{};
     std::mutex lock_;
     uint64_t last_=0;
     double average_=0;
     std::vector<float> samples_;
     std::array<double,Parts> sums_{};
+    std::array<uint64_t,Works> workSums_{};
     double elsewhereSum_=0,unexplainedSum_=0;
     unsigned open_=0,overlapFrames_=0,spanFrames_=0;   // open_: outer parts running now, on any thread
     bool overlap_=false,spans_=false;                  // seen in the interval that is running

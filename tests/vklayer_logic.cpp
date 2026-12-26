@@ -1115,6 +1115,60 @@ static void framePacingWorldRecord(){
     CHECK(!has(step(100).spike,"[spans present]"));
 }
 
+// Point shadow counts are totals for the same window as the summary.
+static void framePacingPointShadowWork(){
+    using P=nlvk::FramePacing;
+    constexpr uint64_t Ms=1000000;
+    P pacing;
+    uint64_t now=1000*Ms;
+    unsigned long long frame=0;
+    const auto step=[&]{now+=10*Ms;return pacing.present(now,++frame,-1.f);};
+    const auto has=[](const std::string& line,const char* text){return line.find(text)!=std::string::npos;};
+    const auto window=[&](bool busy){
+        std::string line;
+        for(unsigned i=0;i<P::SummaryFrames;++i){
+            if(busy){
+                pacing.count(P::ShadowPasses);
+                pacing.count(P::SlotsRecorded,2);pacing.count(P::FacesRecorded,7);pacing.count(P::FacesNotScheduled,5);
+                if(i%2)pacing.count(P::SlotsHeld);
+                if(i%3==0)pacing.count(P::SlotsNotDue);
+                if(i<4)pacing.count(P::SlotsWithoutCasters);
+                pacing.count(P::ActorFacesReached,4);pacing.count(P::ActorFacesMerged,2);
+                if(i==0)pacing.count(P::ActorFacesOverLimit,2);
+            }
+            const auto report=step();
+            CHECK(report.pointShadows.empty()==report.summary.empty());
+            CHECK(report.pointShadows.empty()==(i+1<P::SummaryFrames));
+            line=report.pointShadows;
+        }
+        return line;
+    };
+    const char* const busy="frames=600 passes=600 | recorded slots=1200 faces=4200"
+        " | skipped slots: no casters=4 not due=200 held=300, faces not scheduled=3000"
+        " | lamp actor faces: reached=2400 merged=1200 over limit=2";
+    const char* const idle="frames=600 passes=0 | recorded slots=0 faces=0"
+        " | skipped slots: no casters=0 not due=0 held=0, faces not scheduled=0"
+        " | lamp actor faces: reached=0 merged=0 over limit=0";
+
+    pacing.count(P::FacesRecorded,9);   // before the first present, which only starts the clock
+    step();
+    auto line=window(true);
+    CHECK(line.find("PACING point shadows present=601 ")==0&&has(line,busy));
+    CHECK(has(window(false),idle));
+
+    // A pause drops the unfinished window.
+    pacing.count(P::FacesRecorded,9);
+    step();
+    pacing.pause();
+    step();
+    CHECK(has(window(false),idle));
+
+    NorthlightDiagnostics::configure(false);
+    pacing.count(P::FacesRecorded,9);
+    NorthlightDiagnostics::configure(true);
+    CHECK(has(window(false),idle));
+}
+
 // The imported-fog froxel atlas history (src/sky/atmosphere_froxels.h), shared with the Native Vulkan patch.
 static void froxelHistory(){
     namespace F=NorthlightAtmosphereFroxels;
@@ -2707,7 +2761,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

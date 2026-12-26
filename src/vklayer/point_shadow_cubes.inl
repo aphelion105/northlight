@@ -240,6 +240,8 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     }
     const auto picks=c.tracker.update(lamps.sources.data(),lamps.count,state.position,std::min(config.shadowLimit,c.slots),now,&view,
                                       float(config.shadowDistance));
+    using Pacing=nlvk::FramePacing;
+    framePacing.count(Pacing::ShadowPasses);
     std::vector<PointCubeWork> work;
     const NorthlightShadowRefreshBudget budget(config.refreshCpuMs,std::chrono::steady_clock::duration::zero());
     for(unsigned slotIndex=0;slotIndex<c.slots;++slotIndex){
@@ -257,7 +259,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         const auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,key);
         const bool ready=casters&&casters->faceCount;
         const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;
-        if(!ready){slot.schedule.invalidate();c.tracker.defer(slotIndex);continue;}
+        if(!ready){framePacing.count(Pacing::SlotsWithoutCasters);slot.schedule.invalidate();c.tracker.defer(slotIndex);continue;}
         const bool sameLight=NorthlightPointShadow::sameCube(slot.schedule.light,light);
         const bool sameCasters=slot.scheduledCasters.lock()==casters;
         // A new crop, source or transmission geometry needs six fresh faces.
@@ -267,17 +269,18 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             slot.schedule.invalidate();slot.cycle.reset();slot.heldLastTime=false;
             slot.scheduledCasters=casters;
         }
-        if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){slot.heldLastTime=false;continue;}
+        if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){framePacing.count(Pacing::SlotsNotDue);slot.heldLastTime=false;continue;}
         if(slot.schedule.usable&&slot.schedule.complete){
             NorthlightPointShadow::HoldInput input;
             input.previous=&slot.schedule;input.now=now;input.refreshMs=config.refreshMs;input.frame=c.frame;input.slot=slotIndex;
             input.previouslyHeld=slot.heldLastTime;input.lightChanged=changed;input.adaptiveRefresh=config.adaptiveRefresh;
-            if(NorthlightPointShadow::holdDecision(input,budget).hold){slot.heldLastTime=true;continue;}
+            if(NorthlightPointShadow::holdDecision(input,budget).hold){framePacing.count(Pacing::SlotsHeld);slot.heldLastTime=true;continue;}
         }
         slot.heldLastTime=false;
         // No cold limit here: a skipped cube leaves its lamp unshadowed, and turning the camera brings in many at once.
         const unsigned weights[6]={};
         const auto choice=NorthlightPointShadow::chooseFaces(slot.schedule,slot.cycle,config.facesPerFrame,weights,changed,casters!=nullptr,now,generation);
+        framePacing.count(Pacing::FacesNotScheduled,PointShadowCubes::Faces-nlvk::lamp_actors::faceCount(choice.faces));
         PointCubeWork item{slotIndex,choice.faces,casters,light};
         const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);
         item.sphere[0]=light.attenuationEnd*light.attenuationEnd;item.sphere[1]=1.f/PointShadowCubes::Size;
@@ -348,6 +351,8 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             auto& pins=frame.staticMirrorPins;
             if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
         }
+        framePacing.count(Pacing::SlotsRecorded,unsigned(work.size()));
+        framePacing.count(Pacing::FacesRecorded,faces);
         const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
         const int key=faces<work.size()*PointShadowCubes::Faces;   // a partial (cycling) refresh is logged once, like the first one
         const int before=c.logged.exchange(key);

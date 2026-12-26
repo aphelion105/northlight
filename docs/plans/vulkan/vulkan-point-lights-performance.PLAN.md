@@ -125,7 +125,7 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **1.1 Time world recording, point shadows and lamp actors on the CPU** — P0.1 (`WorldPassRecord`, `PointShadowCpu`, `LampActorsCpu`, residual in `PACING spike` and `PACING summary`)
   - *Done when* `tests/vklayer_logic.cpp` covers nesting, summary reset, overlap, scopes spanning presents and diagnostics off, the `vklayer` suite passes, and `docs/x64-vulkan-layer.md` describes the new fields
   - *Commit* `Report world recording and point shadow CPU time in Vulkan layer pacing logs`
-- [ ] **1.2 Count recorded and skipped point shadow work per window** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (faces, slots, actor merges, skipped work)
+- [x] **1.2 Count recorded and skipped point shadow work per window** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (faces, slots, actor merges, skipped work)
   - *Done when* the log shows the counts for each 600-present window, `POINTSHADOW refresh` and `EFFECTS gpu ms per pass` are unchanged, and the tests that parse them pass
   - *Commit* `Log recorded and skipped point shadow work per pacing window`
 - [ ] **1.3 Report per-window GPU stage time on its own log line** — Verification & Guardrails, Duskwood A/B, P0.1 diagnostics (union of timestamp intervals, query slots tagged by recording and window)

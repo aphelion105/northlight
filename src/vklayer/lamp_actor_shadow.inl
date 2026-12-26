@@ -139,7 +139,15 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
         lamp.slot=cube.slot;lamp.faces&=cube.faces;
         if(lamp.faces)lamps.push_back(std::move(lamp));
     }
+    const auto countFaces=[&]{
+        unsigned total=0;
+        if(NorthlightDiagnostics::enabled())for(const auto& lamp:lamps)total+=nlvk::lamp_actors::faceCount(lamp.faces);
+        return total;
+    };
+    const unsigned reached=countFaces();
     nlvk::lamp_actors::admit(lamps,c.actorsDrawn);
+    framePacing.count(nlvk::FramePacing::ActorFacesReached,reached);
+    framePacing.count(nlvk::FramePacing::ActorFacesOverLimit,reached-std::min(reached,countFaces()));
     nlvk::lamp_actors::forgetDrawn(c.actorsDrawn,c.slots,cubes);
     if(lamps.empty())return 0;
 
@@ -194,6 +202,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
             }
             hostRecordDraw(dev,cb,frame,pass,prepared);
             c.actorsDrawn[lamp.slot]=true;
+            framePacing.count(nlvk::FramePacing::ActorFacesMerged);
             ++faces;
         }
     }
