@@ -1128,9 +1128,9 @@ static void sharedQuality(){
     CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
+    CHECK(settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
     CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength&&settings.celestialEffects==(quality.celestialEffects!=0)&&settings.regionalFog==(quality.worldFog!=0));
-    CHECK(settings.actorShadows&&!settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
+    CHECK(settings.actorShadows&&settings.tideglassMagma&&settings.equipmentFog==(settings.lights.on&&quality.worldFog&&quality.equipmentLights));
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog==bool(quality.spellLayer&&quality.spellFog)&&nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys (ScreenWeather is accepted, so RainDropSize/SnowFlakeSize run without evidence)
@@ -1195,6 +1195,30 @@ static void sharedQuality(){
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
     CHECK(nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Fog,nlvk::Evidence::all()));
+    // Tideglass is accepted: it follows water.ini without its own evidence, and Effects=0 still turns it off.
+    {
+        using nlvk::Family;using nlvk::Evidence;
+        const Evidence aoBloom{1u<<unsigned(Family::AoBloom)},tideglass{1u<<unsigned(Family::Tideglass)};
+        CHECK(nlvk::familyAccepted[unsigned(Family::Tideglass)]);
+        CHECK(!nlvk::familyAccepted[unsigned(Family::Materials)]&&!nlvk::familyAccepted[unsigned(Family::Hdr)]&&!nlvk::familyAccepted[unsigned(Family::Settings)]);
+        auto tq=quality;tq.effects=1;
+        const auto of=[&](Evidence evidence,const nlvk::SharedWater& w){nlvk::AoSettings t;nlvk::applySharedQuality(t,tq,w,evidence);return t;};
+        const auto drawn=[](const nlvk::AoSettings& t){return t.tideglassSurface||t.tideglassSlime||t.tideglassMagma||t.tideglassMagmaShade||t.tideglassMagmaGlow||
+            t.tideglassUnderwater||t.tideglassUnderwaterScenery||t.tideglassGround||t.tideglassWetness||t.tideglassRipples||t.tideglassWakes||
+            t.tideglassReflections||t.tideglassStaticMirror||t.tideglassActorMirror||t.tideglassSlimeReflections||t.tideglassSlimeMirror;};
+        for(const Evidence evidence:{Evidence{},aoBloom,tideglass}){
+            const auto t=of(evidence,water);
+            CHECK(t.tideglassSurface&&t.tideglassSlime&&t.tideglassMagmaGlow&&t.tideglassUnderwater&&t.tideglassGround&&t.tideglassActorMirror);
+            nlvk::SharedWater off;off.surface=off.slime=off.lava=off.underwater=off.ripples=false;off.puddles=0;
+            auto stock=of(evidence,off);stock.tideglassWetness=false;
+            CHECK(!drawn(stock));
+        }
+        const Evidence closed{aoBloom.families,tideglass.families};
+        CHECK(!nlvk::familyOn(Family::Tideglass,closed)&&nlvk::familyOn(Family::Fog,closed)&&!drawn(of(closed,water)));
+        CHECK(drawn(of(Evidence{tideglass.families,tideglass.families},water)));
+        tq.effects=0;
+        CHECK(!drawn(of(Evidence{},water))&&!drawn(of(Evidence::all(),water)));
+    }
     // Fog is accepted: fogParity, SpellLayerClasses and SpellTrace apply without evidence; Effects=0 still turns them off
     {
         auto fq=quality;fq.effects=1;fq.spellLayerClasses=5;fq.spellTrace=3;

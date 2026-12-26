@@ -279,6 +279,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_SUN_HASH'] = sun_hash
     if extra_frames:
         env['NORTHLIGHT_TEST_EXTRA_FRAMES'] = str(int(extra_frames))
+    # Tideglass is accepted and on by default; only the cases with its evidence token draw it.
+    env.setdefault('NORTHLIGHT_TEST_CLOSED_FAMILIES', 'Tideglass')
     env.update(test_env or {})   # fixture-only NORTHLIGHT_TEST_* knobs that no kwarg names
     if actor_mirror:
         env['NORTHLIGHT_TEST_ACTOR_MIRROR'] = '1'

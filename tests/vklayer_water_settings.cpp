@@ -192,7 +192,7 @@ static bool anyDemand(const nlvk::CaptureDemand& d) { return d.waterScene || d.w
 static void demand() {
     using NorthlightQuality::Preset;
     const Evidence none{}, fog{1u << unsigned(Family::Fog)}, tideglass{1u << unsigned(Family::Tideglass)};
-    for (const auto evidence : {none, fog}) {
+    for (const auto evidence : {Evidence{0, tideglass.families}, Evidence{fog.families, tideglass.families}}) {   // Tideglass withheld
         const auto s = settingsOf({}, evidence);
         CHECK(!anyDemand(nlvk::captureDemand(s, false)));
         const auto ready = nlvk::captureCapability(s, evidence, false);
@@ -202,7 +202,7 @@ static void demand() {
         const auto spell = nlvk::captureDemand(s, true);
         CHECK(spell.waterJournal && !spell.waterScene && !spell.actorMirror);
     }
-    for (const auto evidence : {tideglass, Evidence::all()}) {
+    for (const auto evidence : {none, fog, tideglass, Evidence::all()}) {
         for (const auto preset : {Preset::Performance, Preset::Balanced, Preset::Quality}) {
             const auto d = nlvk::captureDemand(settingsOf({}, evidence, 1, preset), false);
             CHECK(d.waterScene && d.waterJournal && d.actorMirror);

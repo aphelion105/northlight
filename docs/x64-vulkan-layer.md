@@ -67,13 +67,13 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
 - **Gate.** Effects the layer already ran by default (contact AO and its
   methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
   brightness, rain, snow and sand on the lens, weather wind) keep running and
-  follow the shared keys. Directional shadows also run without the evidence switch
-  when the game’s shadow quality is 0. Sky, haze, celestial and colour (sky clouds,
+  follow the shared keys. The accepted families run without the evidence switch too:
+  AO and bloom, Sky, haze, celestial and colour (sky clouds,
   celestial effects, Forever sky dome, Aurora, regional appearance and sky lightning),
-  Directional shadows, Local lights, GI and Screen weather are also accepted and run
-  without the evidence switch, as is Fog and atmosphere (World Fog, regional fog, fog clouds,
-  god rays, lamp and equipment fog, spell fog). The remaining gated effects include WMO
-  cavity and terrain weather (Materials), and all Tideglass passes (Tideglass).
+  Fog and atmosphere (World Fog, regional fog, fog clouds,
+  god rays, lamp and equipment fog, spell fog), Directional shadows (only while the
+  game’s shadow quality is 0), Local lights, GI, Screen weather and Tideglass. The
+  remaining gated effects are WMO cavity and terrain weather (Materials).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
@@ -84,9 +84,7 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   `--evidence-family` does the same, and its `none` leaves the variable unset, so
   only accepted families run). The log line
   `GATE evidence=<0|tokens> accepted=<families or none>` shows the state.
-  Accepted families (AO and bloom, Sky, Directional shadows, Local lights, GI and
-  Screen weather) follow the shared keys with no evidence needed; the evidence list
-  stays for the remaining families. `Effects = 0` turns every layer effect off, gated or not.
+  `Effects = 0` turns every layer effect off, gated or not.
 - **In-game panel.** Ctrl+Shift+F11 opens the shared settings panel (the
   `[Renderer] SettingsOverlayKey` key, default on with `SettingsOverlay = 1`).
   A fixed set of keys that make no sense for the stock client (`hidden()` in
@@ -335,14 +333,14 @@ Working:
   haze. Sky-band lightning draws (from `northlight-emission.bin` or Zul'Drak's DXT1
   hashes) are captured into an 80x45 target and feed `LocalFlash` when
   `EquipmentLights` is on.
-- **Tideglass underwater.** With `Underwater` (water) or `Slime` (slime) on in `water.ini` (gated, Tideglass), the layer applies the shared
+- **Tideglass underwater.** With `Underwater` (water) or `Slime` (slime) on in `water.ini`, the layer applies the shared
   absorption and underside optics. The layer uses the
   verified camera immersion depth to place the water plane and keeps world
   alpha and effect coverage. When the client cannot classify the liquid, the
   layer can read the optional `northlight-liquids-d3d11.bin` from the directory
   containing `WowClient64.exe`. The player package omits this game data. With
   neither source available, the layer skips the effect.
-- **Tideglass surface.** Tideglass is gated, so set `NORTHLIGHT_VKLAYER_EVIDENCE=1` and restart the client.
+- **Tideglass surface.** With `Surface` on in `water.ini`, the layer paints ordinary water.
   The shared water shader uses the color and depth captured before the first
   liquid draw. It applies to verified ordinary-water draws seen from above
   and preserves later effects, dry pixels, and destination alpha.
@@ -390,8 +388,7 @@ Working:
   its zone's, else `Default`, else `RegionalSlimeStrength` in Undercity (1497). A new area
   blends in over 2 seconds. Slime has its own ripples and reflections, without the
   off-screen actor mirror. The client draws actors after building slime, so the layer redraws the
-  opaque ones into the scene before the liquid. Shore folds need the ground height map. Gated
-  (Tideglass).
+  opaque ones into the scene before the liquid. Shore folds need the ground height map.
 - **Tideglass magma.** With `Lava` on in `water.ini`, the layer shades the
   verified magma receiver with the Native patterns and screen-space
   shorelines. Fel magma turns green, told apart by its stock texture; unknown art keeps
@@ -405,7 +402,7 @@ Working:
   ownership using depth captured immediately before and after the stock magma
   draws, and does nothing with `Lava` off. It is limited to a contiguous verified magma block in a compatible
   mixed secondary command buffer. Banks and glow follow the ground heights near the
-  camera. Glow far from it and temporal stirring remain pending. The magma passes are gated (Tideglass).
+  camera. Glow far from it and temporal stirring remain pending.
 - **Tideglass ship wakes.** With `Surface` or `Underwater` on, the layer uses verified ship motion and the shared analytic wake shader. The stock
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
@@ -422,7 +419,7 @@ Working:
   hollow open terrain within 70 yards. They fill over `PuddleFillSeconds` and dry over
   `PuddleDrySeconds`. They reflect visible scenery, with sky color where the screen trace misses. The ground shape comes
   from `northlight-liquids-d3d11.bin` and `world-cache`; where neither knows it, the ground
-  stays stock. Gated (Tideglass).
+  stays stock.
 - **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength)
   and 6-face cubemap angular radiance capture into Probe GI (when `geometryShader`
   is supported).

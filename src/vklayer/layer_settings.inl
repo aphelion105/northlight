@@ -31,7 +31,7 @@ std::string waterSettingsPath() { return (settingsRoot() / "water.ini").string()
 std::string layerAcceptedFamilies() {
     std::string accepted;
     for (unsigned i = 0; i < unsigned(nlvk::Family::Count); ++i)
-        if (nlvk::familyAccepted[i]) accepted += (accepted.empty() ? "" : ", ") + std::string(nlvk::familyName(nlvk::Family(i)));
+        if (nlvk::familyOn(nlvk::Family(i), {0, layerSettings.evidence.closed})) accepted += (accepted.empty() ? "" : ", ") + std::string(nlvk::familyName(nlvk::Family(i)));
     return accepted;
 }
 
@@ -49,6 +49,9 @@ void layerSettingsStartup() {
     auto& L = layerSettings;
     std::string unknown;
     L.evidence = nlvk::parseEvidence(getenv("NORTHLIGHT_VKLAYER_EVIDENCE"), &unknown);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    L.evidence.closed = nlvk::parseEvidence(getenv("NORTHLIGHT_TEST_CLOSED_FAMILIES"), nullptr).families;
+#endif
     for (size_t pos = 0; !unknown.empty() && pos <= unknown.size();) {
         size_t end = unknown.find(',', pos);
         if (end == std::string::npos) end = unknown.size();

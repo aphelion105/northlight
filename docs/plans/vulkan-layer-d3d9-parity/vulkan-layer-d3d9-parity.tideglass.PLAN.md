@@ -349,7 +349,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
 
 - *Depends on* Group 8 and explicit user approval
 
-- [ ] **9.1 Record verdicts and enable Tideglass atomically** — step 14, promotion
+- [x] **9.1 Record verdicts and enable Tideglass atomically** — step 14, promotion
   - *Done when* Reconcile all 33 rows, approximations, signed exceptions, receipts, guides, and tests together, enabling only `familyAccepted[8]` (Tideglass). Verify simulated closed-gate tests, accepted behavior with `AoBloom` evidence, `Effects=0`, and preserved other families and lamp notes.
   - *Satisfies* AC-1, AC-2, AC-3, AC-7, AC-8, AC-11, AC-15, AC-16, AC-17, AC-19
   - *Commit* `Enable reviewed Tideglass behavior in the Vulkan layer`

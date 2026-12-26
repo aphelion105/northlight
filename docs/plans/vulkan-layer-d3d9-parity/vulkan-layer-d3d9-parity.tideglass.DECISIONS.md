@@ -118,3 +118,6 @@
 - Task 8.3: the user accepted the slime image as it is for now on 2026-12-26. The darker archways, pillars and steps in Undercity and the brighter submerged actors on D3D9 are left to a plan of their own.
 - Task 8.3: signed exception by the user on 2026-12-26. The short-distance and puddle comparison with the Native Vulkan client was not run, because no Native client is available on the test PC. The four Native exceptions are therefore not checked against their reference.
 - Task 8.3: the full `gpu` suite was not run. The layer tests, benchmark tests and fixture tests passed.
+- Task 9.1: `RainRingStrength` is now available in the Water tab. The layer already read it from `water.ini`, but the panel list missed it, so it was greyed. An accepted family needs a control that works.
+- Task 9.1: tests close the gate again with `Evidence::closed`, which only the GPU fixture build can set (`NORTHLIGHT_TEST_CLOSED_FAMILIES`). The GPU harness closes Tideglass unless a case has its token, so scenes for other effects stay free of water passes.
+- Task 9.1: 13 keys are Matched and 20 Approximated, none is Dropped. The four Native exceptions are Approximated, because they were never compared with their reference.

@@ -307,14 +307,15 @@ inline float liquidSeconds(float fixed,uint64_t milliseconds){return fixed>=0.f?
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 using NorthlightPerformance::Family;
 using NorthlightPerformance::familyName;
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,true,true,true,true,true,false,true,true};
 // The families whose evidence gate is open (NORTHLIGHT_VKLAYER_EVIDENCE): a struct so a bool never converts into a mask.
 struct Evidence{
     unsigned families=0;
+    unsigned closed=0;   // accepted families that a test runs as if they were not; players never set it
     static Evidence all(){return {(1u<<unsigned(Family::Count))-1};}
     bool has(Family f) const {return (families>>unsigned(f))&1u;}
 };
-inline bool familyOn(Family f,Evidence evidence){return familyAccepted[unsigned(f)]||evidence.has(f);}
+inline bool familyOn(Family f,Evidence evidence){return (familyAccepted[unsigned(f)]&&!((evidence.closed>>unsigned(f))&1u))||evidence.has(f);}
 // "1" = every family, "0"/""/null = none, else comma separated Family enumerator names (case-insensitive).
 // Unknown tokens are ignored and returned comma-joined in *unknown.
 inline const char* familyToken(Family f){

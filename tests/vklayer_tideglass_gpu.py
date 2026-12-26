@@ -94,10 +94,11 @@ def check_tideglass_liquids(run, fixture_dir, root):
     assert not changed(fogged_stock, fogged, half), 'the slime pool lost its fog beside a Tideglass surface'
 
     # Real settings, loading the archive in the background over several frames.
-    def real(surface, family):
+    def real(surface, family, closed='Tideglass', effects=1):
         (root / 'water.ini').write_text(SURFACE_INI.replace('Surface = 1', f'Surface = {surface}'), encoding='ascii')
         return run(3, directory=layer, water_scene=pools, haze_scene='tideglass-surface', ao_strength=0, haze=0, depth_max=1,
-                   extra_frames=12, test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': family, 'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '10'})
+                   extra_frames=12, quality={'Effects': effects}, test_env={'NORTHLIGHT_VKLAYER_EVIDENCE': family, 'NORTHLIGHT_TEST_CLOSED_FAMILIES': closed,
+                                                            'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '10'})
 
     off, off_log = real(0, 'Tideglass')
     on, log = real(1, 'Tideglass')
@@ -105,6 +106,11 @@ def check_tideglass_liquids(run, fixture_dir, root):
     assert 'TIDEGLASS surface active' in log and 'TIDEGLASS liquid medium active map=' in log, log[-2400:]
     assert changed(off, on, left) > 2000 and not changed(off, on, half), 'saved settings painted the wrong pool'
     assert 'TIDEGLASS surface active' not in off_log + closed_log and closed == off
+    released, log = real(1, 'AoBloom', closed='')
+    assert re.search(r'GATE evidence=AoBloom accepted=.*Tideglass', log) and 'TIDEGLASS surface active' in log, log[-2400:]
+    assert released == on, 'the accepted family paints other water than its evidence'
+    _, log = real(1, 'AoBloom', closed='', effects=0)
+    assert not re.search(r'TIDEGLASS .* active', log), log[-2400:]
     (root / 'water.ini').write_text(SURFACE_INI, encoding='ascii')
     print('Tideglass surface: water.ini and the family switch select the same water pixels as the forced pass')
 
