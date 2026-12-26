@@ -255,6 +255,49 @@ int main(int argc,char** argv){
             std::memcpy(dst+20,src+12,12);std::memcpy(dst+32,src+24,8);}
         stream.stride=48;stream.bytes=std::move(bytes);
     };
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    {
+        NorthlightJobs::System pool;
+        assert(pool.startWithWorkers(5));pool.timing(true);
+        const auto check=[&](const Fixture& f,bool dispatch,bool valid=true,bool gpu=true,unsigned influences=4){
+            const bool packed=f.mesh.streams[0].stride==48;
+            const auto build=[&](G::Mesh& out,NorthlightJobs::System* jobs){
+                return G::build(f.mesh,packed?native:declaration,packed?6:7,f.uv,f.height,4,false,true,false,
+                    out,nullptr,nullptr,nullptr,influences,gpu,nullptr,false,jobs);
+            };
+            G::Mesh serial,parallel;
+            assert(build(serial,nullptr)==valid);
+            pool.take();assert(build(parallel,&pool)==valid);
+            const auto jobs=pool.take().jobs;
+            if(dispatch)assert(jobs>1&&jobs<=pool.workers()+1);
+            else assert(!jobs);
+            assert(serial.topology==parallel.topology&&serial.indexed==parallel.indexed);
+            equal(serial,parallel);++cases;
+            if(!valid)assert(!parallel.vertexCount&&parallel.indices.empty()&&parallel.streams[0].bytes.empty());
+        };
+        Fixture small(9,false),large(10,false),seams(32,true),mixed(32,false);
+        stock(small);stock(large);stock(seams);stock(mixed);
+        check(small,false);check(large,true); // 1351 vs 1663 emitted vertices.
+        check(seams,false);check(Fixture(32,false),false); // All pinned or float weights.
+        check(mixed,false,true,true,0);
+        auto& m=mixed.mesh;auto& bytes=m.streams[0].bytes;
+        const unsigned char single[]={127,0,0,0,7,0,0,0};
+        for(unsigned v=0;v<m.vertexCount;++v)if(v%33>16)std::memcpy(bytes.data()+size_t(v)*48+12,single,8);
+        const auto saved=_mm_getcsr();
+        for(unsigned mode=0;mode<8;++mode){
+            const auto csr=(saved&~0xe040u)|((mode&3u)<<13)|((mode&4u)?0x8040u:0);
+            _mm_setcsr(csr);check(mixed,true,true,mode&1);
+            assert((_mm_getcsr()&0xffc0u)==(csr&0xffc0u));
+        }
+        _mm_setcsr(saved);
+        // Unused zero weights are legal. Referencing them fails before dispatch.
+        const unsigned tail=m.vertexCount++;bytes.resize(size_t(m.vertexCount)*48);mixed.uv.push_back({0,0});
+        check(mixed,true);m.indices.back()=tail;check(mixed,false,false);
+        // A bad normal is rejected by emit after dispatch and clears all output.
+        std::memset(large.mesh.streams[0].bytes.data()+20,0,12);check(large,true,false);
+        pool.shutdown();
+    }
+#endif
     for(unsigned side:{1u,8u,32u})for(bool seams:{false,true})for(bool duplicate:{false,true}){
         Fixture f(side,seams,duplicate);stock(f);
         for(unsigned factor:{2u,4u,8u,128u})for(unsigned influences:{0u,1u,4u})for(bool gpu:{false,true})compare(f,factor,false,gpu,false,influences,native,6);

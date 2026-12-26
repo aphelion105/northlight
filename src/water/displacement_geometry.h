@@ -2,6 +2,7 @@
 #include "actor_deformation.h"
 #include "wmo_vertex_color.h"
 #include <unordered_map>
+#include <type_traits>
 #include <memory_resource>
 #if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
 #include <emmintrin.h>
@@ -187,16 +188,24 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             bs[c]=float(std::lround(bs[c]));}
         skinDecoded[i]=1;return true;
     };
+    const bool byteCorners=influences&&weights&&bones&&normal&&weights->Type==D3DDECLTYPE_UBYTE4N&&bones->Type==D3DDECLTYPE_UBYTE4&&normal->Type==D3DDECLTYPE_FLOAT3;
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    const bool pinnedOnly=byteCorners&&!refined&&!color;
+#else
+    constexpr bool pinnedOnly=false;
+#endif
     std::vector<float> skinRelief;
     if(influences&&bones){
         // Inferred colour detail cannot establish anatomical thickness. Bound
         // relief by the smallest incident edge, at the maximum model span
         // (100% = .12 yards), so tiny eyelids/lips cannot acquire cm-scale bumps.
-        skinRelief.assign(in.vertexCount,std::numeric_limits<float>::infinity());
+        if(!pinnedOnly)skinRelief.assign(in.vertexCount,std::numeric_limits<float>::infinity());
         const auto* positions=decoded.data()+size_t(pos-elements)*in.vertexCount;
         for(const auto& e:edges){const unsigned a=unsigned(e.first>>32),b=unsigned(e.first);float squared=0;
             for(unsigned k=0;k<3;++k){const float x=positions[a][k]-positions[b][k];squared+=x*x;}
-            if(!std::isfinite(squared))return false;skinRelief[a]=std::min(skinRelief[a],squared);skinRelief[b]=std::min(skinRelief[b],squared);}
+            if(!std::isfinite(squared))return false;
+            if(pinnedOnly)continue;
+            skinRelief[a]=std::min(skinRelief[a],squared);skinRelief[b]=std::min(skinRelief[b],squared);}
         const float peak=first.peak();if(!std::isfinite(peak))return false;
         for(auto& scale:skinRelief)scale=peak>0?std::min(1.f,.05f*std::sqrt(scale)/(.12f*peak)):1.f;
     }
@@ -228,7 +237,6 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     // Original skinned corners are pinned and retain the complete native
     // stride. Validate their consumed inputs once, then bypass interpolation,
     // quantization and skin merging that the native-byte copy would overwrite.
-    const bool byteCorners=influences&&weights&&bones&&normal&&weights->Type==D3DDECLTYPE_UBYTE4N&&bones->Type==D3DDECLTYPE_UBYTE4&&normal->Type==D3DDECLTYPE_FLOAT3;
     std::vector<uint8_t> cornerChecked(byteCorners?in.vertexCount:0);
     auto validCorner=[&](unsigned vertex){
         if(cornerChecked[vertex])return true;
@@ -245,9 +253,9 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         for(unsigned corner=0;corner<3;++corner)for(unsigned input=0;input<color->count;++input)
             std::memcpy(cornerPayload.data()+color->offset(corner*color->count+input),in.streams[0].bytes.data()+size_t(t[corner])*stride+elements[colorElements[input]].Offset,color->inputBytes(input));
     };
-    bool singleByteSkin=false;
     auto emit=[&](const std::array<unsigned,3>& t,const unsigned (&w)[3],unsigned original,unsigned n,
-                  const std::array<unsigned char,84>& cornerPayload,const std::array<bool,3>& triangleBoundary)->unsigned{
+                  const std::array<unsigned char,84>& cornerPayload,const std::array<bool,3>& triangleBoundary,
+                  bool singleByteSkin,auto frozen)->unsigned{
         const float bary[3]={float(w[0])/factor,float(w[1])/factor,float(w[2])/factor};
         auto* dst=out.streams[0].bytes.data()+size_t(n)*outputStride;
         if(color){
@@ -256,7 +264,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             std::memcpy(dst+colorOffset+cornerBytes,barycentric,sizeof barycentric);
         }
         if(byteCorners&&original!=UINT_MAX){
-            for(auto v:t)if(!validCorner(v))return UINT_MAX;
+            if(!frozen)for(auto v:t)if(!validCorner(v))return UINT_MAX;
             const auto& normalValue=decoded[size_t(normal-elements)*in.vertexCount+original];
             const float length=terrain?1.f:std::sqrt(normalValue[0]*normalValue[0]+normalValue[1]*normalValue[1]+normalValue[2]*normalValue[2]);
             if(!std::isfinite(length)||length<1e-5f)return UINT_MAX;
@@ -300,7 +308,7 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             const unsigned char unit[]={255,0,0,0};std::memcpy(dst+weights->Offset,unit,4);
             std::memcpy(dst+bones->Offset,in.streams[0].bytes.data()+size_t(t[0])*stride+bones->Offset,4);
         }else{unsigned ids[12]={},used=0;float merged[12]={};
-            for(unsigned k=0;k<3;++k){if(!skin(t[k]))return UINT_MAX;
+            for(unsigned k=0;k<3;++k){if(!frozen&&!skin(t[k]))return UINT_MAX;
                 const auto& ws=decoded[size_t(weights-elements)*in.vertexCount+t[k]];const auto& bs=decoded[size_t(bones-elements)*in.vertexCount+t[k]];
                 for(unsigned c=0;c<influences;++c){const unsigned id=unsigned(bs[c]);unsigned j=0;while(j<used&&ids[j]!=id)++j;if(j==used)ids[used++]=id;merged[j]+=ws[c]*(bary[k]);}}
             for(unsigned a=0;a<std::min(used,influences);++a)for(unsigned b=a+1;b<used;++b)if(merged[b]>merged[a]){std::swap(merged[a],merged[b]);std::swap(ids[a],ids[b]);}
@@ -335,12 +343,15 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     const size_t interiors=centroid?triangles.size():triangles.size()*(factor-1)*(factor-2)/2;
     const size_t uniqueLimit=in.vertexCount+edgeSamples.size()+interiors;
     std::vector<uint32_t> samples;
-    if(jobs&&jobs->workers()&&!bones&&!weights&&std::min(capacity,uniqueLimit)>=2*grain&&triangles.size()<=8192){
+    const bool stageSkin=byteCorners&&extraVertices>=2*grain;
+    if(jobs&&jobs->workers()&&((!bones&&!weights)||stageSkin)&&std::min(capacity,uniqueLimit)>=2*grain&&triangles.size()<=8192){
         try{samples.reserve(capacity);}catch(const std::bad_alloc&){}
     }
     const bool staged=samples.capacity()>=capacity;
     unsigned face=0;
+    bool skinReady=false;
 #endif
+    bool singleByteSkin=false;
     auto vertex=[&](const std::array<unsigned,3>& t,unsigned i,unsigned j)->unsigned{
         const unsigned w[3]={factor-i-j,i,j};
         const unsigned original=w[0]==factor?t[0]:w[1]==factor?t[1]:w[2]==factor?t[2]:UINT_MAX;
@@ -370,19 +381,59 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         if(out.vertexCount>=32768)return UINT_MAX;
         const unsigned n=out.vertexCount++;
 #if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
-        if(staged){samples.push_back(face|(i<<8)|j);return n;}
+        if(staged){
+            // Preserve first-use validation. Duplicate samples, unreferenced
+            // vertices and pinned-only faces must not force a skin decode.
+            if(byteCorners){
+                if(original!=UINT_MAX){
+                    for(auto v:t)if(!validCorner(v))return UINT_MAX;
+                }else if(!singleByteSkin&&!skinReady){
+                    for(auto v:t)if(!skin(v))return UINT_MAX;
+                    skinReady=true;
+                }
+            }
+            samples.push_back(face|(i<<8)|j);return n;
+        }
 #endif
         out.streams[0].bytes.resize(size_t(out.vertexCount)*outputStride);
-        return emit(t,w,original,n,cornerPayload,triangleBoundary);
+        return emit(t,w,original,n,cornerPayload,triangleBoundary,singleByteSkin,std::false_type{});
     };
-    std::array<std::array<unsigned,129>,129> rows;
-    for(size_t ti=0;ti<triangles.size();++ti){auto t=triangles[ti];
-        singleByteSkin=false;
+    auto singleBone=[&](size_t ti){
         if(byteCorners&&rigid[ti]&&(weights->Offset+4<=bones->Offset||bones->Offset+4<=weights->Offset)){
-            const auto* p=in.streams[0].bytes.data()+size_t(t[0])*stride;
-            singleByteSkin=p[weights->Offset]&&!p[weights->Offset+1]&&!p[weights->Offset+2]&&!p[weights->Offset+3]&&
+            const auto* p=in.streams[0].bytes.data()+size_t(triangles[ti][0])*stride;
+            return p[weights->Offset]&&!p[weights->Offset+1]&&!p[weights->Offset+2]&&!p[weights->Offset+3]&&
                 !p[bones->Offset+1]&&!p[bones->Offset+2]&&!p[bones->Offset+3];
         }
+        return false;
+    };
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    // All corners are pinned on meshes with no refinable face. The native
+    // vertex bytes, the zero relief and the original triangle order suffice.
+    // Keep the same first-use validation and barycentric texture coordinates.
+    if(pinnedOnly){
+        out.indices.resize(triangles.size()*3);
+        auto* write=out.indices.data();
+        for(const auto& t:triangles)for(unsigned k=0;k<3;++k){
+            auto& index=originalVertices[t[k]];
+            if(index==UINT_MAX){
+                const unsigned w[]={k==0?factor:0,k==1?factor:0,k==2?factor:0};
+                index=out.vertexCount++;
+                out.streams[0].bytes.resize(size_t(out.vertexCount)*outputStride);
+                if(emit(t,w,t[k],index,cornerPayload,triangleBoundary,false,std::false_type{})==UINT_MAX){
+                    out={};return false;
+                }
+            }
+            *write++=index;
+        }
+        out.primitiveCount=unsigned(triangles.size());return true;
+    }
+#endif
+    std::array<std::array<unsigned,129>,129> rows;
+    for(size_t ti=0;ti<triangles.size();++ti){auto t=triangles[ti];
+        singleByteSkin=singleBone(ti);
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+        skinReady=false;
+#endif
         for(unsigned k=0;k<3;++k){
 #if defined(_WIN32) && defined(__i386__)
             const auto value=*edgeRefs[ti][k];
@@ -422,17 +473,17 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         out.streams[0].bytes.resize(size_t(out.vertexCount)*outputStride);
         std::atomic<bool> failed{false};
         NorthlightJobs::parallelFloatRanges(*jobs,samples.size(),grain,[&](size_t first,size_t end){
-            unsigned last=UINT_MAX;
+            unsigned last=UINT_MAX;bool single=false;
             std::array<unsigned char,84> payload{};
             for(size_t n=first;n<end;++n){
                 const auto key=samples[n];
                 const unsigned ti=key>>19,i=(key>>8)&255u,j=key&255u;
                 const auto& t=triangles[ti];
-                if(color&&ti!=last){copyColor(t,payload);last=ti;}
+                if(ti!=last){if(color)copyColor(t,payload);single=singleBone(ti);last=ti;}
                 const std::array<bool,3> seam{bool(key&65536),bool(key&131072),bool(key&262144)};
                 const unsigned w[3]={factor-i-j,i,j};
                 const unsigned original=w[0]==factor?t[0]:w[1]==factor?t[1]:w[2]==factor?t[2]:UINT_MAX;
-                if(emit(t,w,original,unsigned(n),payload,seam)==UINT_MAX){failed.store(true,std::memory_order_relaxed);break;}
+                if(emit(t,w,original,unsigned(n),payload,seam,single,std::true_type{})==UINT_MAX){failed.store(true,std::memory_order_relaxed);break;}
             }
         });
         if(failed.load(std::memory_order_relaxed)){out={};return false;}
