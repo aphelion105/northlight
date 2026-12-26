@@ -1899,6 +1899,9 @@ public:
 
         // Drain workers before invalidating the replay inputs they can read.
         staticCasters.settle();
+#if defined(_WIN32) && defined(__i386__)
+        directionalCacheMesh.releaseDirtyProjections();
+#endif
         rigidMemoryClear();
         admission.reset();admissionOn=false;gatedBodies.clear();
         prepareQuiesce();
@@ -2270,6 +2273,9 @@ public:
         }
         reclaimInactiveCasters();
         updateRecoveryCacheLimits();
+#if defined(_WIN32) && defined(__i386__)
+        if(!staticDirtyPool())directionalCacheMesh.releaseDirtyProjections();
+#endif
         if(++resourceMemoryProfileFrames%600==1)profileResourceMemory();
     }
     bool screenReady()const{return valid&&!failed&&!workerFault();}

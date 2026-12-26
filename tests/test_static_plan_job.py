@@ -59,7 +59,13 @@ check('renderer: settled before static updates, device release, key invalidation
       and 'void invalidateShadowCache(bool retainPointStatic=false){\n        resetShadowTransitions();staticCasters.settle();dropStaticDirtyJobs();' in w and 'void clearMesh(bool keepMaterials=false){committedBuildId=0;staticCasters.settle();dropStaticDirtyJobs();' in w)
 check('renderer: worker dirty rects for eligible slots, used only when current',
       'StaticCacheDirtyRects&&staticScissorCaps==1&&!placements[slot].reason&&key.valid&&key.staticContent.valid' in w
-      and 'if(job.ready&&job.frame==staticFrame&&staticCasters.kickedModeCurrent()&&' in w and 'dirtyRectsFrom(job.work(),shadowCacheKey[slot],staticSlotMatrix[slot],true,false,Traced{view,threw})' in w)
+      and 'if(job.ready&&job.frame==staticFrame&&staticCasters.kickedModeCurrent()&&' in w and 'auto work=job.work();' in w and 'dirtyRectsFrom(work,shadowCacheKey[slot],staticSlotMatrix[slot],true,false,Traced{view,threw})' in w)
+check('dirty projections: scoped to detached plans, trimmed after pressure and reset',
+      'jobs=staticDirtyPool()' in w and 'work.slot=unsigned(slot);work.jobs=jobs;' in w
+      and 'return jobsOn()&&!memoryPressure&&!recoveryCacheLimits&&!geometryMemoryDemand.load(std::memory_order_relaxed)?&replayJobs_:nullptr;' in w
+      and 'if(!staticDirtyPool())directionalCacheMesh.releaseDirtyProjections();' in w
+      and release.index('staticCasters.settle();')<release.index('directionalCacheMesh.releaseDirtyProjections();')
+      and '++meshGeneration;rebuildTerrainLists();' in w)
 check('PLAN COST log: split and worker fields','reuseMs=%.3f rebuildMs=%.3f walkMs=%.3f asyncKicks=%llu asyncBuilds=%llu stolen=%llu asyncFailures=%llu waitMs=%.3f workerMs=%.3f asyncDirtyRects=%llu kickMs=%.3f' in w)
 
 # --- native proofs --------------------------------------------------------------------------
@@ -81,7 +87,9 @@ with tempfile.TemporaryDirectory(prefix='northlight-0.3.152-') as tmp:
             r=subprocess.run([str(exe)],capture_output=True,text=True)
             out=(r.stdout+r.stderr).strip()
             ok=r.returncode==0 and marker in r.stdout and 'ThreadSanitizer' not in out and 'AddressSanitizer' not in out and 'runtime error' not in out
-            check(f'{name} [{label}]',ok,[l for l in out.splitlines() if marker in l or 'Sanitizer' in l or 'FAIL' in l][-1:][0][:300] if out else '')
+            reports=[line for line in out.splitlines() if marker in line or 'Sanitizer' in line or 'FAIL' in line]
+            detail=reports[-1] if reports else out or f'No output, exit code {r.returncode}'
+            check(f'{name} [{label}]',ok,detail[-480:])
     # R5: identity to 0.3.151. The equality proof's random stream, hashing every plan digest and
     # every fake-D3D draw record (instance bytes), must give the hash base 0.3.151 gives with
     # this toolchain (Apple clang 21; the per-arch values differ by FP contraction only).

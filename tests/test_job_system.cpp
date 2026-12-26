@@ -21,7 +21,90 @@ void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 using NorthlightJobs::System;using NorthlightJobs::Counter;
 struct Add {std::atomic<long>* sum;long value;void operator()(){sum->fetch_add(value,std::memory_order_relaxed);}};
 
+// The static builder and replay can each run the other's ranges while waiting.
+static void concurrentOwners(unsigned workers){
+    using namespace NorthlightJobs;
+    System s;assert(s.startWithWorkers(workers)&&s.workers()==workers);
+    Counter held,full;
+    std::atomic<unsigned> arrived{0};
+    std::atomic<bool> release{false},blocked{false},helped{false};
+    auto hold=[&]{++arrived;while(!release.load())std::this_thread::yield();};
+    for(unsigned i=0;i<workers;++i)assert(s.kick(held,hold));
+    while(arrived!=workers)std::this_thread::yield();
+    std::atomic<long> sum{0};Add add{&sum,1};
+    for(unsigned i=0;i<Capacity;++i)assert(s.kick(full,add));
+
+    auto owner=[&](unsigned role){
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+        // Mask exceptions, with distinct rounding, precision and FTZ per submitter.
+        const unsigned short cw=role?0x067f:0x0b7f;
+        const unsigned csr=role?0xbf81u:0x5f81u;
+        // Seed masked invalid flags in both units before borrowing another mode.
+        asm volatile("fnclex; fldcw %0; fldz; fldz; fdivp; fstp %%st(0)"::"m"(cw):"memory","st","st(1)");
+        _mm_setcsr(csr);
+        const auto mode=FloatMode::current();
+#endif
+        const auto thread=std::this_thread::get_id();
+        auto batch=[&](unsigned pass){
+            const unsigned count=257-pass%31;
+            unsigned output[257]={},attempts=0,foreign=0;
+            auto work=[&](size_t first,size_t end){
+                assert(first<end&&end<=count);
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+                assert(FloatMode::current()==mode);
+                const unsigned short dirty=0x037f;
+                asm volatile("fldcw %0"::"m"(dirty):"memory");
+                _mm_setcsr(0x1f80);
+#endif
+                if(!pass&&!role){
+                    // The first caller is busy. The second caller must help it
+                    // before reaching its own ranges at the back of the FIFO.
+                    if(!first){blocked=true;while(!helped.load())std::this_thread::yield();}
+                    else if(end==count){
+                        if(!foreign++){assert(std::this_thread::get_id()!=thread);throw 2;}
+                        assert(std::this_thread::get_id()==thread);
+                    }else assert(std::this_thread::get_id()!=thread);
+                }
+                if(!first){
+                    if(!attempts++){output[0]=99;throw 1;}
+                    assert(std::this_thread::get_id()==thread);
+                }
+                for(size_t i=first;i<end;++i){assert(!i||!output[i]);output[i]=1+role+pass+unsigned(i);}
+            };
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+            auto result=parallelFloatRanges(s,count,1,work);
+            unsigned short status;
+            asm volatile("fnstsw %0":"=m"(status)::"memory");
+            assert(FloatMode::current()==mode&&(_mm_getcsr()&1)&&(status&1));
+#else
+            auto result=parallelRanges(s,count,1,work);
+#endif
+            assert(result.parallel&&attempts==2);
+            if(!pass&&!role)assert(foreign==2&&result.onWorkers==count-(count+workers)/(workers+1)-count/(workers+1));
+            for(unsigned i=0;i<count;++i)assert(output[i]==1+role+pass+i);
+        };
+        if(!role){
+            batch(1); // The ring is full, including for the failed range.
+            assert(s.take().inlineJobs==workers+1&&s.wait(full)&&sum==Capacity);
+            batch(0);
+        }else{
+            while(!blocked.load())std::this_thread::yield();
+            batch(0);helped=true;
+        }
+        while(!release.load())std::this_thread::yield();
+        for(unsigned pass=2;pass<130;++pass)batch(pass);
+    };
+    std::thread replay(owner,0),builder(owner,1);
+    while(!helped.load())std::this_thread::yield();
+    release=true;
+    replay.join();builder.join();
+    assert(s.wait(held)&&s.wait(full));
+    s.shutdown();
+}
+
 int main(){
+    for(auto count:{1u,5u,6u,8u})concurrentOwners(count);
+    std::puts("concurrent range owners ok");
 #if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
     {
         using NorthlightJobs::FloatMode;

@@ -1,4 +1,7 @@
 #include "directional_cache_mesh.h"
+#if defined(_WIN32) && defined(__i386__)
+#include "static_plan_job.h"
+#endif
 #include "point_mesh_candidates.h"
 #include "point_light_shadow.h"
 #include <cassert>
@@ -214,8 +217,97 @@ static void directionalCacheMesh(){
     assert(!prepared.published());
     compareOrder(7,fixed,SIZE_MAX);
 }
+#if defined(_WIN32) && defined(__i386__)
+static void directionalDirtyCosts(){
+    using namespace NorthlightShadowBounds;
+    std::vector<P::Batch> batches(4096);
+    for(size_t i=0;i<batches.size();++i){
+        auto& b=batches[i];
+        const float x=float(i%97)*.03f-1.5f,y=float(i%117)*.02f-1.2f;
+        b.boundsLow={x,y,-.4f};b.boundsHigh={x+.05f,y+.1f,.8f};
+        b.pointOnly=i%19==0;b.terrain=i%5==0;b.chunkX=int(i%2);b.chunkY=0;
+    }
+    batches[1].boundsLow.x=NAN;batches[2].boundsHigh.y=-10;
+    const std::set<std::pair<int,int>> fixed{{1,0}},other{{0,0}};
+    NorthlightShadowTerrain::FixedChunkBits bits;bits.assign(&fixed);
+    NorthlightDirectionalCacheMesh mesh;mesh.publish(batches,7,fixed,bits);
+    NorthlightJobs::System pool;
+    float m[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    std::vector<TexelRect> dirty{{0,0,64,100},{512,128,768,640}},bounding{{0,0,768,640}};
+    const auto compare=[&](unsigned slot,bool rebuild){
+        std::vector<size_t> expected{1,2,3},actual=expected;
+        mesh.visit(batches,7,fixed,bits,[&](const auto& b){
+            if(directionalClipRejectAffine(b.boundsLow,b.boundsHigh,m))return true;
+            TexelRect box;const bool known=texelFootprint(b.boundsLow,b.boundsHigh,m,1280,2,box);
+            ++expected[0];
+            for(const auto& r:dirty)expected[1]+=!known||intersects(box,r);
+            for(const auto& r:bounding.empty()?dirty:bounding)expected[2]+=!known||intersects(box,r);
+            return true;
+        });
+        assert(mesh.countDirty(slot,batches,7,fixed,m,1280,2,dirty,bounding,actual,&pool));
+        assert(actual==expected&&(pool.take().jobs>0)==rebuild);
+        return actual;
+    };
+    const auto refused=[&](const auto& input,uint64_t serial,const auto& chunks,NorthlightJobs::System* jobs){
+        const std::vector<size_t> initial{1,2,3};auto costs=initial;
+        assert(!mesh.countDirty(0,input,serial,chunks,m,1280,2,dirty,bounding,costs,jobs));
+        assert(costs==initial&&!pool.take().jobs);
+    };
+    refused(batches,7,fixed,&pool);
+    assert(pool.startWithWorkers(3));
+    refused(batches,7,fixed,nullptr);refused(batches,8,fixed,&pool);refused(batches,7,other,&pool);
+    auto replacement=batches;replacement[3].boundsLow.x=20;
+    refused(replacement,7,fixed,&pool);
+    for(unsigned slot=0;slot<4;++slot)compare(slot,true);
+    compare(0,false);m[12]=-0.f;compare(0,true);
+    const auto original=NorthlightJobs::FloatMode::current();
+    const unsigned short altered=original.x87^0x400u;
+    asm volatile("fldcw %0"::"m"(altered):"memory");compare(0,true);compare(0,false);
+    asm volatile("fldcw %0"::"m"(original.x87):"memory");compare(0,true);
+#if defined(__SSE2__)
+    const auto csr=_mm_getcsr();_mm_setcsr(csr^_MM_FLUSH_ZERO_MASK);compare(0,true);
+    _mm_setcsr(csr);compare(0,true);
+#endif
+    m[12]=.4f;compare(0,true);compare(0,false);
+    m[3]=.1f;refused(batches,7,fixed,&pool);m[3]=0;
+    // Same allocation and generation. Republish a previously clipped box
+    // inside the light volume, so reusing the old counts would be observable.
+    const auto old=compare(0,false);
+    batches[3].boundsLow={0,0,.3f};batches[3].boundsHigh={.1f,.1f,.4f};
+    mesh.publish(batches,7,fixed,bits);assert(compare(0,true)!=old);
+    bounding.clear();dirty.resize(1);compare(0,false);dirty.clear();compare(0,false);
+    mesh.invalidate();refused(batches,7,fixed,&pool);
+    mesh.publish(batches,7,fixed,bits);
+    // A renderer ending a frame or shutting down must drain the plan worker
+    // before releasing its mesh or destroying the borrowed pool.
+    for(unsigned cycle=0;cycle<8;++cycle){
+        std::atomic<bool> entered{false};bool completed=false;
+        {
+            NorthlightStaticPlanJob::Worker worker;
+            assert(worker.start(1,[&](unsigned){entered.store(true);compare(1,true);completed=true;}));
+            while(!entered.load())std::this_thread::yield();
+            if(cycle%2)worker.finish(false); // other cycles exercise worker destruction
+        }
+        assert(completed);
+        mesh.releaseDirtyProjections();
+        pool.shutdown();pool.shutdown();
+        refused(batches,7,fixed,&pool);
+        assert(pool.startWithWorkers(2));
+    }
+    for(auto& b:batches)b.pointOnly=b.terrain=false;
+    for(size_t count:{511u,512u,2047u,2048u,16385u}){
+        batches.resize(count);mesh.publish(batches,7,fixed,bits);
+        if(count<512||count>16384)refused(batches,7,fixed,&pool);
+        else compare(0,count>=2048);
+    }
+    std::puts("DIRECTIONAL_DIRTY_COSTS_PASS projections=exact invalidation=exact shutdown=8");
+}
+#endif
 int main(){
     directionalCacheMesh();
+#if defined(_WIN32) && defined(__i386__)
+    directionalDirtyCosts();
+#endif
     staticCandidates();
     replayBenchmark(false,false);replayBenchmark(false,true);replayBenchmark(true,false);
     std::mt19937 random(12340);std::uniform_real_distribution<float> coordinate(-512,512),extent(0,40);

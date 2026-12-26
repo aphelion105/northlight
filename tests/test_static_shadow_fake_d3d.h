@@ -50,6 +50,8 @@ struct IDirect3DDevice9 {
  bool streamOffsetsSupported=true,failLargeInstanceAllocation=false,captureTransforms=false,failInstanceOffset=false;std::vector<std::array<float,12>> drawnTransforms;std::array<float,12> constantTransform{};
  struct DrawRecord {std::array<float,12> transform;unsigned firstIndex,pixel;const IDirect3DVertexBuffer9* vertices=nullptr;const IDirect3DIndexBuffer9* indices=nullptr;unsigned primitives=0;unsigned scissorTest=0;RECT scissor{0,0,0,0};};
  std::vector<DrawRecord> drawnRecords;
+ // Optional physical draw boundaries for fixtures that compare logical batches.
+ std::vector<unsigned>* instanceCounts=nullptr;
  unsigned streamBindings=0,indexBindings=0,samplerBindings=0,textureBindings=0,pixelBindings=0,materialConstants=0;
  unsigned modeCalls=0,failModeAt=0,vertexBindings=0,declarationBindings=0,frequencyBindings=0;
  IDirect3DVertexShader9* currentVertex=nullptr;IDirect3DVertexDeclaration9* currentDeclaration=nullptr;
@@ -70,6 +72,7 @@ struct IDirect3DDevice9 {
  int SetScissorRect(const RECT* r){scissor=*r;++scissorSets;return 0;}
  int SetRenderState(unsigned state,unsigned value){if(state==D3DRS_SCISSORTESTENABLE)scissorTest=value;return 0;}int SetSamplerState(unsigned,unsigned,unsigned){++samplerBindings;return 0;}int SetTexture(unsigned,IDirect3DTexture9*){++textureBindings;return 0;}
  int DrawIndexedPrimitive(unsigned,int,unsigned,unsigned,unsigned firstIndex,unsigned primitives){if(failInstancedDraw&&frequencies[0]!=1)return -1;
+ if(instanceCounts)instanceCounts->push_back(frequencies[0]&D3DSTREAMSOURCE_INDEXEDDATA?frequencies[0]&~D3DSTREAMSOURCE_INDEXEDDATA:1);
  if(captureTransforms){if(frequencies[0]&D3DSTREAMSOURCE_INDEXEDDATA){const unsigned count=frequencies[0]&~D3DSTREAMSOURCE_INDEXEDDATA;for(unsigned i=0;i<count;++i){std::array<float,12> t;const size_t offset=streamOffsets[1]+i*streamStrides[1];if(!streams[1]||offset+48>streams[1]->bytes.size())return -1;std::memcpy(t.data(),streams[1]->bytes.data()+offset,48);drawnTransforms.push_back(t);drawnRecords.push_back({t,firstIndex,pixelKind,streams[0],currentIndices,primitives,scissorTest,scissor});}}else {drawnTransforms.push_back(constantTransform);drawnRecords.push_back({constantTransform,firstIndex,pixelKind,streams[0],currentIndices,primitives,scissorTest,scissor});}}
  ++draws;++pixelDraws[pixelKind];return 0;}
 };

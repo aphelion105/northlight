@@ -21,4 +21,5 @@ run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
 (out / 'validation.log').write_text(run.stdout + run.stderr)
 print(run.stdout + run.stderr)
 run.check_returncode()
+assert 'DIRECTIONAL_DIRTY_COSTS_PASS ' in run.stdout
 assert 'POINT_BATCH_TREE_PASS ' in run.stdout
