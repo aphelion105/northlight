@@ -45,6 +45,7 @@ SCENES = {
     'quest': (fixture.QUEST, len(fixture.QUEST_STATUS)),
     'stormwind': (fixture.STORMWIND, fixture.SMALL_BENCHMARK_CROWD),
     'throne': (fixture.THRONE, fixture.SMALL_BENCHMARK_CROWD),
+    'goldshire_inn': (fixture.GOLDSHIRE_INN, fixture.SMALL_BENCHMARK_CROWD),
     'grizzly': (fixture.GRIZZLY_TRANSMISSION, fixture.SMALL_BENCHMARK_CROWD),
     stress_route.SCENE: (fixture.RATCHET_PAN, stress_route.COUNT),
 }
@@ -1319,6 +1320,7 @@ def stage(args, scene, client, report):
     anchors = {fixture.VALGARDE: fixture.VALGARDE_TILE, fixture.AURORA: fixture.AURORA_TILE,
                fixture.SEWERS: fixture.SEWERS_TILE, fixture.CANOPY: fixture.CANOPY_TILE, fixture.FELWOOD: fixture.FELWOOD_TILE,
                fixture.STORMWIND: fixture.STORMWIND_TILE, fixture.THRONE: fixture.THRONE_TILE,
+               fixture.GOLDSHIRE_INN: fixture.GOLDSHIRE_INN_TILE,
                fixture.GRIZZLY_TRANSMISSION: fixture.GRIZZLY_TRANSMISSION_TILE}
     anchor = anchors.get(scene_id)
     if anchor:
@@ -3385,7 +3387,7 @@ def main():
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--scene', choices=SCENES, nargs='+', default=tuple(
         name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'aurora', 'canopy', 'felwood',
-                                               'quest', 'stormwind', 'throne', 'grizzly', stress_route.SCENE)))
+                                               'quest', 'stormwind', 'throne', 'goldshire_inn', 'grizzly', stress_route.SCENE)))
     parser.add_argument('--client', type=Path, default=live.fp.client_root(required=False))
     parser.add_argument('--data', type=Path, help='Use MPQs from this Data directory instead of the installed client Data')
     parser.add_argument('--point-transmission-cache', type=Path, help='Use this point-transmission directory for the staged caster tiles and models')
