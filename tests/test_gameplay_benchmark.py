@@ -268,6 +268,16 @@ class GameplayBenchmarkTests(unittest.TestCase):
         for _, (px, py, _, _), _, _ in fixture.scene_roster(scene, count).values():
             self.assertGreater(math.hypot(px - x, py - y), 400)
 
+    def test_goldshire_inn_spawns_indoors_with_the_roster_outside_the_inn(self):
+        scene, count = bench.SCENES['goldshire_inn']
+        self.assertEqual(fixture.map_for(scene), (0, 12, 'Azeroth'))
+        x, y, z, angle = fixture.spawn_for(scene)
+        self.assertEqual((x, y, z, angle), (-9470.717, 34.201702, 56.96626, 5.1194916))
+        self.assertEqual(f'{int(32 - y / (1600 / 3))}_{int(32 - x / (1600 / 3))}', fixture.GOLDSHIRE_INN_TILE)
+        self.assertNotIn('goldshire_inn', bench.ROTATING_SCENES)
+        for _, (px, py, _, _), _, _ in fixture.scene_roster(scene, count).values():
+            self.assertGreater(math.hypot(px - x, py - y), 45)
+
     def test_valgarde_uses_northrend_and_two_equipped_rings(self):
         scene, count = bench.SCENES['valgarde']
         self.assertEqual(fixture.map_for(scene), (571, 495, 'Northrend'))

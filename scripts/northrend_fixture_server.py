@@ -81,6 +81,10 @@ THRONE = 'stormwind-throne'
 # Stormwind Keep, facing the throne from the end of the carpet.
 THRONE_SPAWN = (-8455.0, 349.5, 124.0, 5.32)
 THRONE_TILE = '31_47'
+GOLDSHIRE_INN = 'goldshire-inn'
+# Lion's Pride Inn interior in Goldshire (Elwynn Forest).
+GOLDSHIRE_INN_SPAWN = (-9470.717, 34.201702, 56.96626, 5.1194916)
+GOLDSHIRE_INN_TILE = '31_49'
 RATCHET_CROWD_SIZE = 32
 RATCHET_PHASES = ('idle', 'left', 'right', 'done')
 # Valgarde (AreaTable 3981), beside the inn facing the cliffs across Daggercap Bay.
@@ -103,7 +107,8 @@ CLIENT_KEY = bytes.fromhex('c2b3723cc6aed9b5343c53ee2f4367ce')
 QUEST = 'quest'
 QUEST_STATUS = {2: 8, 3: 5}  # Available and incomplete quests use distinct native marker models.
 SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE, QUEST,
-          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, THRONE, GRIZZLY_TRANSMISSION)
+          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, THRONE, GOLDSHIRE_INN,
+          GRIZZLY_TRANSMISSION)
 RAIN_STATE = 5  # Heavy rain in the 3.3.5 SMSG_WEATHER state table.
 SNOW_STATE = 8
 SAND_STATE = 42
@@ -160,6 +165,9 @@ def scene_roster(scene, crowd_size=DEFAULT_CROWD_SIZE):
     if scene == THRONE:
         # Keep the benchmark's name queries, with the other players outside the hall.
         return scene_roster(STORMWIND, crowd_size)
+    if scene == GOLDSHIRE_INN:
+        # Keep the benchmark's name queries, with the other players outside the inn.
+        return scene_roster(CANOPY, crowd_size)
     if scene == QUEST:
         crowd = crowd_roster(SMALL_BENCHMARK_CROWD)
         return {guid: crowd[source] for guid, source in zip(QUEST_STATUS, (7, 8))}
@@ -320,7 +328,7 @@ def spawn_for(scene):
             'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, SUBMERGED: SUBMERGED_SPAWN,
             HARBOUR: HARBOUR_SPAWN, MAGMA: MAGMA_SPAWN, VALGARDE: VALGARDE_SPAWN,
             AURORA: AURORA_SPAWN, SEWERS: SEWERS_SPAWN, CANOPY: CANOPY_SPAWN, FELWOOD: FELWOOD_SPAWN,
-            STORMWIND: STORMWIND_SPAWN, THRONE: THRONE_SPAWN,
+            STORMWIND: STORMWIND_SPAWN, THRONE: THRONE_SPAWN, GOLDSHIRE_INN: GOLDSHIRE_INN_SPAWN,
             GRIZZLY_TRANSMISSION: GRIZZLY_TRANSMISSION_SPAWN}.get(scene, SPAWN)
 
 
@@ -335,7 +343,7 @@ def map_for(scene):
         return (MAP, 4560, 'Northrend')
     if scene == AURORA:
         return (MAP, 210, 'Northrend')
-    if scene == CANOPY:
+    if scene in (CANOPY, GOLDSHIRE_INN):
         return (0, 12, 'Azeroth')
     if scene in (STORMWIND, THRONE):
         return (0, 1519, 'Azeroth')
