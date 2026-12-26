@@ -16,14 +16,10 @@ manifest = json.loads((fp.SHADERS / 'world-shader-build.json').read_text())['sha
 weights = {constant: manifest[entry]['static_instruction_slots'] for constant, entry in
            (('DirectSlots', 'LocalDirect'), ('Direct16Slots', 'LocalDirect16'), ('FogSlots', 'LocalFog'))}
 production = fp.src('local_light_batches.h').read_text()
-windows = sys.platform == 'win32'
 for constant, slots in weights.items():
-    name = 'X86' + constant if constant.startswith('Direct') else constant
-    assert int(re.search(r'\b' + name + r'=(\d+)', production)[1]) == slots, constant
-    if not windows and name != constant:
-        # The POSIX host builds the unchanged non-Win32 cost model.
-        weights[constant] = int(re.search(r'\b' + constant + r'=(\d+)', production)[1])
+    assert int(re.search(r'\b' + constant + r'=(\d+)', production)[1]) == slots, constant
 
+windows = sys.platform == 'win32'
 compiler = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu'] if windows else ['clang++']
 variants = [('O2', ['-O2']), ('O0', ['-O0'])] if windows else [
     ('O2', ['-O2']), ('asan', ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all'])]
