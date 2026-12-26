@@ -30,7 +30,7 @@
 
     void recordFrameLocalSources(const NorthlightLocalLightSelection::Selection& localLights,unsigned diagnosticCapture){
         sourceTrace.begin(NorthlightDiagnostics::enabled()&&NorthlightQuality::renderProfile(quality)&&
-            (diagnosticCapture||(equipmentLightsOn()&&((localSourceTraces<32&&frames%127==0)||captureSampled))),
+            (diagnosticCapture||(equipmentLightsOn()&&(NorthlightLocalLightTrace::scheduled(localSourceTraces,frames)||captureSampled))),
             equipmentLightsOn()?particleLights.output.data():nullptr,equipmentLightsOn()?particleLights.outputCount:0,localLights);
         if(sourceTrace.enabled)++localSourceTraces;
         localDirectCount=localLights.count;localDirectNearest=localLights.nearest;

@@ -2399,6 +2399,11 @@ public:
         if(!composite.clearDiagnostic(d,target,w,h))return false;
         composited=true;lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;return true;
     }
+    // This counter advances on successful world composites, independently
+    // of the device profile and mirror audit schedules.
+    bool worldDiagnosticFrame()const{
+        return pointDiagnosticFrame()||NorthlightLocalLightTrace::scheduled(localSourceTraces,frames);
+    }
     bool needsDiagnosticFallback()const{return gpuNormalDiagnosticRequested||(gpuDiagnosticFrame&&!composited);}
 #ifdef NORTHLIGHT_REPLAY_STAND
     void capturePointCubes(const std::string& directory,unsigned frame,UINT width,UINT height){

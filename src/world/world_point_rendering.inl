@@ -333,7 +333,7 @@
         pointSlot().faceKnown[face]=digests!=nullptr;pointSlot().faceSerial[face]=meshGeneration;
     }
     void pointLogSchedule(bool reused){
-        if(NorthlightDiagnostics::enabled()&&(frames==0||frames%120==0)){
+        if(NorthlightDiagnostics::enabled()&&pointDiagnosticFrame()){
             logf("POINT schedule updates=%u reuses=%u reused=%u crowd=%u periodMs=%u replayPackets=%zu draws=%u culled=%u",
                 pointUpdates,pointReuses,unsigned(reused),unsigned(pointReplayCount>=256),NorthlightPointShadow::RefreshSchedule::period(pointReplayCount,quality.pointShadowRefreshMs),replays.size(),pointDraws,pointCulled);
             pointUpdates=pointReuses=0;
