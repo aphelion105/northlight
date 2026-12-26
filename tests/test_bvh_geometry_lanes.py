@@ -25,6 +25,7 @@ for header in fp.src('world_gi.h').parent.glob('*.h'):
     (out/header.name).write_bytes(text.encode())
 source = once(fp.src('world_gi.cpp').read_text(), 'batch->build(work,lanes,box);',
               'observedLanes=lanes;batch->build(work,lanes,box);')
+source = once(source, 'root_=merge(merge,0);', 'actorLanes=lanes;root_=merge(merge,0);')
 fixture = (fp.TESTS/'bvh_build_scratch.cpp').read_text()
 scene = fixture[fixture.index('static WorldScene synthetic('):fixture.index('static WorldScene real(')]
 prefix = r'''
@@ -32,13 +33,15 @@ prefix = r'''
 #include <cassert>
 #include <cstdlib>
 #include <new>
-static unsigned observedLanes, sizes[1024];
+static unsigned observedLanes, actorLanes, sizes[1024];
+static std::atomic<size_t> denyBytes{0};
 static std::atomic<unsigned> used{0};
 static std::atomic<bool> counting{false};
 static void recordBlock(size_t n){
     if(counting){const unsigned i=used++;assert(i<1024);sizes[i]=n;}
 }
 void* operator new(size_t n){
+    if(n&&n==denyBytes){denyBytes=0;throw std::bad_alloc();}
     if(void* p=std::malloc(n?n:1)){recordBlock(n);return p;}
     throw std::bad_alloc();
 }
@@ -63,7 +66,7 @@ struct LaneOracle {
         for(size_t i=0;i<a.order_.size();++i)assert(a.order_[i]==b.order_[i]);
         for(size_t i=0;i<a.pairs_.size();++i)assert(!memcmp(&a.pairs_[i],&b.pairs_[i],sizeof(BVH::Pair)));
         for(unsigned i=0;i<256;++i){
-            const auto o=a.scene().vertices[1579*i].position+Vec3(0,0,2);
+            const auto o=a.scene().vertices[(1579*i)%a.scene().vertices.size()].position+Vec3(0,0,2);
             const Vec3 d={.01f,.02f,-1};
             const auto x=a.trace(o,d),y=b.trace(o,d);
             assert(x.hit==y.hit&&x.triangle==y.triangle&&!memcmp(&x.distance,&y.distance,sizeof(float)));
@@ -91,7 +94,27 @@ static BVH build(bool paged,unsigned budget){
     }
     return b;
 }
+static void actorTrees(){
+    auto input=synthetic(0);
+    const auto duplicate=input.triangles;
+    input.triangles.insert(input.triangles.end(),duplicate.begin(),duplicate.end());
+    std::string error;BVH serial;
+    assert(serial.build(WorldScene(input),error));
+    for(unsigned lanes:{1u,2u,3u,4u}){
+        SolvePool pool(lanes-1,[]{_mm_setcsr((_mm_getcsr()&~0x6000u)|0x2000u);});
+        BVH tree;actorLanes=observedLanes=0;
+        assert(tree.buildActor(WorldScene(input),error,true,&pool));
+        assert(actorLanes==(lanes>1?lanes:0)&&!observedLanes);
+        LaneOracle::same(serial,tree);assert(tree.ownBytes()<=serial.ownBytes());
+        if(lanes==4){
+            actorLanes=0;denyBytes=input.triangles.size()*24; // Optional triangle bounds.
+            assert(tree.buildActor(WorldScene(input),error,true,&pool));
+            assert(!denyBytes&&!actorLanes&&!observedLanes);LaneOracle::same(serial,tree);
+        }
+    }
+}
 int main(){
+    actorTrees();
     using namespace NorthlightQuality;
     using NorthlightJobs::geometryBuildLanes;
     const auto q=preset(Preset::Quality);

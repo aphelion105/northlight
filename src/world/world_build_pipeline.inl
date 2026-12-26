@@ -541,7 +541,12 @@
                 actors.reset();std::string actorError;
                 if(resolvedActors.scene&&!resolvedActors.scene->triangles.empty()){
                     auto next=std::make_shared<NorthlightGI::BVH>();auto scene=std::move(*resolvedActors.scene);
-                    if(next->build(std::move(scene),actorError,quality.giFastBVH!=0))actors=next; /* GIFastBVH=0: 0.3.137 tracer */
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                    const bool built=next->buildActor(std::move(scene),actorError,quality.giFastBVH!=0,solvePool.get());
+#else
+                    const bool built=next->build(std::move(scene),actorError,quality.giFastBVH!=0);
+#endif
+                    if(built)actors=next; /* GIFastBVH=0: 0.3.137 tracer */
                     else logf("GI actor BVH rejected: %s",actorError.c_str());
                 }
                 actorTexelKeys=std::move(resolvedActors.texelKeys);
