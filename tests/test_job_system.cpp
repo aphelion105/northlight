@@ -75,7 +75,8 @@ int main(){
         assert(gi("GIThreads=2",{32,16})==2&&gi("Preset=Balanced",{16,8})==3);
         System pool;
         assert(!pool.startWithWorkers(0)&&pool.workers()==0);
-        assert(pool.startWithWorkers(99)&&pool.workers()==NorthlightJobs::MaxWorkers);
+        static std::atomic<unsigned> initialized{0};
+        assert(pool.startWithWorkers(99,[]() noexcept{++initialized;})&&pool.workers()==NorthlightJobs::MaxWorkers);
         std::vector<unsigned> records(8193,0);
         const auto batch=NorthlightJobs::parallelRanges(pool,records.size(),128,[&](size_t first,size_t end){
             for(auto i=first;i<end;++i)++records[i];
@@ -83,6 +84,7 @@ int main(){
         assert(batch.parallel&&pool.take().jobs==NorthlightJobs::MaxWorkers+1);
         for(auto count:records)assert(count==1);
         pool.shutdown();
+        assert(initialized==NorthlightJobs::MaxWorkers);
         assert(pool.startWithWorkers(2)&&pool.workers()==2);
     }
     {   // no workers: every kick runs inline, results identical

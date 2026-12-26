@@ -2,6 +2,7 @@
     void work() {
       // Below-normal priority: the solve competes with the single game thread
       // for the same performance cores under Rosetta; it is latency-tolerant.
+      NorthlightWorker::describe(L"Northlight GI");
       SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
       try {
         // GIThreads>1: helpers at the same below-normal priority; probe values are scheduling-independent.
@@ -12,7 +13,10 @@
 #if defined(_WIN32) && !defined(_WIN64)
             try {
 #endif
-                solvePool=std::make_unique<NorthlightGI::SolvePool>(solverThreads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
+                solvePool=std::make_unique<NorthlightGI::SolvePool>(solverThreads-1,[]{
+                    NorthlightWorker::describe(L"Northlight GI helper");
+                    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                });
 #if defined(_WIN32) && !defined(_WIN64)
             }catch(...){
                 // Failed helper startup joins any started helpers. Keep the serial worker alive.
@@ -36,6 +40,7 @@
         struct BuilderJoin {std::mutex& mutex;std::condition_variable& wake;bool& exit;std::thread& thread;
             ~BuilderJoin(){{std::lock_guard<std::mutex> lock(mutex);exit=true;}wake.notify_all();if(thread.joinable())thread.join();}} builderJoin{mutex,buildWake,builderExit,builder};
         builder=std::thread([&]{
+          NorthlightWorker::describe(L"Northlight geometry");
           SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
           try {
           NorthlightGeometryMemory::Generations<NorthlightGI::BVH> generations;

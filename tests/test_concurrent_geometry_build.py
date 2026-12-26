@@ -67,6 +67,7 @@ fixture=r'''
 #include "world_dynamic_probes.h"
 #include "world_streaming.h"
 #include "gi_solve_pool.h"
+#include "worker_description_windows.h"
 #include "quality_settings.h"
 #include "stream_hooks.h"
 #include "geometry_memory.h"

@@ -154,6 +154,7 @@
 #include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
+#include "worker_description_windows.h"
 #if defined(_WIN32) && defined(__i386__)
 #include "replay_worker_budget.h"
 #endif
@@ -4691,7 +4692,8 @@ public:
         if(quality.replayJobs&&!replayJobsTried_){replayJobsTried_=true;
             const unsigned cores=NorthlightStream::cores(); /* the replay thread excluded while the stream runs */
 #if defined(_WIN32) && defined(__i386__)
-            const bool started=replayJobs_.startWithWorkers(NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology()));
+            const auto workers=NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology());
+            const bool started=replayJobs_.startWithWorkers(workers,[]() noexcept{NorthlightWorker::describe(L"Northlight effects");});
 #else
             const bool started=replayJobs_.start(cores);
 #endif

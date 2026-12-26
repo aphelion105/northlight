@@ -91,11 +91,11 @@ public:
     ~System(){shutdown();}
     // Lazy, owner thread only. false: no worker could be created; every kick() then runs inline.
     bool start(unsigned cores){return startWithWorkers(workerCount(cores));}
-    bool startWithWorkers(unsigned count){
+    bool startWithWorkers(unsigned count,void (*initialize)() noexcept=nullptr){
         if(started_||startFailed_)return started_;
         if(!count)return false;
         const unsigned want=std::min(count,MaxWorkers);stop_.store(false);
-        for(unsigned i=0;i<want;++i){try{threads_[i]=std::thread([this]{loop();});++workers_;}catch(...){break;}}
+        for(unsigned i=0;i<want;++i){try{threads_[i]=std::thread([this,initialize]{if(initialize)initialize();loop();});++workers_;}catch(...){break;}}
         started_=workers_>0;startFailed_=!started_;return started_;
     }
     bool started()const{return started_;}

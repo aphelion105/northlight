@@ -31,7 +31,8 @@ check('wait helps (pops and runs) instead of sleeping','while(!counter.done()){J
 render=world_render_path(w)
 check('lazy start on the renderer thread during bounded mesh staging; jobs still start after upload',w.count('replayJobs_.start(')==1 and w.count('jobsStart()')==3
       and 'const unsigned cores=NorthlightStream::cores();' in w and 'const bool started=replayJobs_.start(cores);' in w
-      and 'const bool started=replayJobs_.startWithWorkers(NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology()));' in w
+      and 'const auto workers=NorthlightJobs::replayWorkers(cores,NorthlightJobs::processTopology());' in w
+      and 'const bool started=replayJobs_.startWithWorkers(workers,' in w
       and 'if(started)logf("JOBS workers=%u cores=%u"' in w and 'jobs=jobsStart();' in render
       and 'if(geometryWanted&&screenResourcesReady&&pendingMesh&&!replayJobsTried_&&streamBudget.available())jobsStart();' in render
       and render.index('jobs=jobsStart();')>render.index('bucket(NorthlightEffectsBuckets::Upload);'))
