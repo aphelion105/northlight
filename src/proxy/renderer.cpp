@@ -2152,19 +2152,38 @@ private:
         const auto& tag=classifyVs(mirrorState.vertexShader);
         return tag.wmo||tag.skinned;
     }
+    bool ordinaryHdrActor(){
+#if defined(_WIN32) && defined(__i386__)
+        // The first world shader still has to publish hdrWorldSeen. The
+        // caller has proved a bound skinned program and the world domain.
+        if(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||!hdrWorldSeen||hdrAtUiBoundary||gateFrame||
+           !hdrLegacyBack||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE||hdrRainDraw||drawUiHashVS||
+           !knownWorldViewport())return false;
+        IDirect3DSurface9* target=nullptr;
+        if(!ext->peekRenderTarget(0,target)||target!=hdrLegacyBack)return false;
+        const auto* vs=mirrorState.vertexShader;
+        const auto& tag=classifyVs(mirrorState.vertexShader);
+        return (tag.entry&kTagMask)!=2&&!(tag.entry&kWaterTag)&&
+            !uiFallback.isBoundary(reinterpret_cast<std::uintptr_t>(vs),0);
+#else
+        return false;
+#endif
+    }
     bool ordinaryActor(){
         // This is a per-draw proof. Recheck it at submission after the
         // stencil and actor AO hooks. Skinned shaders cannot teach UI text.
         return hybridNormalDraw&&hybridNormalDraw->shader.p&&NorthlightBackend::supportsStreamedDraws(selectedBackend)&&
             streamStats&&mirrorState.active()&&!mirrorState.targetWrites&&
             mirrorState.vertexShaderKnown&&mirrorState.vertexShader==hybridNormalDraw->shader.p&&
-            !indexedPairGate&&!particlePairGate&&!hdr.active&&!hdrSkyReplaying&&!hdrUiPhase&&
+            !indexedPairGate&&!particlePairGate&&!hdrSkyReplaying&&!hdrUiPhase&&
             !auroraDrawProven&&!skyPlanet.ready()&&!questMarkerDraw&&!spellTraceFrame&&
             !failed&&enabled&&!applied&&terrain&&nativeLocalDomain&&projectionValid&&!debugMode&&!worldDebug&&
-            !diagnostics()&&world&&autoBump&&autoBump->ordinaryModel(mirrorState.vertexShader)&&classifyVs(mirrorState.vertexShader).skinned&&
+            !diagnostics()&&world&&autoBump&&autoBump->ordinaryModel(mirrorState.vertexShader,hdr.active)&&
+            classifyVs(mirrorState.vertexShader).skinned&&
             !effectCoverage.active()&&
             mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&
-            mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!mirrorState.renderStates[D3DRS_ALPHABLENDENABLE];
+            mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]&&
+            (!hdr.active||ordinaryHdrActor());
     }
 #endif
     template<class Draw> HRESULT materialNativeDraw(Draw draw,IDirect3DVertexShader9* vs=nullptr,IDirect3DPixelShader9* ps=nullptr){

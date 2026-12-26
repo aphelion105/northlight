@@ -902,12 +902,15 @@ public:
         return (v->second.kind==2&&v->second.patched)||
             (v->second.kind==4&&modes[3]==1);
     }
-    bool ordinaryModel(IDirect3DVertexShader9* original)const{
+    bool ordinaryModel(IDirect3DVertexShader9* original,bool allowGeometryMode=false)const{
         // A planned normal-only MRT still uses the original geometry. In
         // direct replay its material binds inside submitGameMaterial, after
         // the native light pass. Do not admit a plan for another shader.
         const auto v=vertices.find(original);
-        return v!=vertices.end()&&v->second.kind==4&&modes[3]==1&&!parallax.shared()&&
+        // Model geometry mode has no parallax fallback. A draw using the
+        // original mesh may use this plan only if no replacement was prepared.
+        return v!=vertices.end()&&v->second.kind==4&&(modes[3]==1||(allowGeometryMode&&modes[3]==3))&&
+               !parallax.shared()&&
                !displacement.prepared()&&(!nativeMaterialPending()||
                    (directInputs&&fusedM2.originalVertex==original))&&
                (!singleSampleBatch||deferred.empty()||drawDeferred);
