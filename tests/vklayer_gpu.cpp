@@ -19,6 +19,7 @@
 #include "../src/vklayer/spell_fog_admission.h"
 #include "../src/core/hdr_pipeline.h"
 #include "../src/shadows/shadow_blob_model.h"
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -96,6 +97,18 @@ struct ModelData {
     // NORTHLIGHT_TEST_RECEIVER_FIXTURE=batch draws the receiver from an indirect batch, batch-culled from one that the GPU fills.
     static bool receiverBatch(){const char* name=std::getenv("NORTHLIGHT_TEST_RECEIVER_FIXTURE");return name&&!std::strncmp(name,"batch",5);}
     static bool receiverCulled(){return receiverBatch()&&std::strstr(std::getenv("NORTHLIGHT_TEST_RECEIVER_FIXTURE"),"-culled");}
+    // NORTHLIGHT_TEST_ACTOR_RANGE=<first>,<count>: one draw of these instances replaces the actor draws.
+    // Instance 2 has no bones in a batch and shares those of instance 1 in a direct draw.
+    static bool actorRange(uint32_t& first,uint32_t& count){
+        const char* range=std::getenv("NORTHLIGHT_TEST_ACTOR_RANGE");
+        return range&&std::sscanf(range,"%u,%u",&first,&count)==2;
+    }
+    using IndexedBatch=std::array<VkDrawIndexedIndirectCommand,4>;
+    static IndexedBatch indexedBatch(uint32_t valid){
+        uint32_t first=0,count=0;
+        if(actorRange(first,count))return {{{4,count,0,0,first}}};
+        return {{{valid,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}}};
+    }
     unsigned char* hostCount=nullptr;
     VkPipeline pipeline{};VkPipelineLayout layout{};
     VkDescriptorSetLayout emptyLayout{},dataLayout{};VkDescriptorPool pool{};VkDescriptorSet set{};
@@ -145,6 +158,8 @@ struct ModelData {
             // Instance zero uses inline registers even when record zero contains stale data.
             std::memcpy(bytes+148,&block,sizeof block);
             std::memcpy(bytes+160+148,&block,sizeof block);
+            uint32_t first=0,count=0;
+            if(!indirectShadow&&actorRange(first,count))for(const size_t field:{148,152})std::memcpy(bytes+320+field,&block,sizeof block);
         }
         if(indirect){
             const float actorRect[]={.415f,0.f,.465f,.55f},rigidRect[]={-.725f,0.f,-.675f,.55f},
@@ -223,15 +238,17 @@ struct ModelData {
             if(std::strstr(scene,"-culled")){
                 // The game's compute culling writes the commands and the count on the GPU. On the host the count stays zero, and the
                 // draws are only in the culling input, between leftovers of older frames.
-                const uint32_t items[][8]={{0,1,0,0,2,0,0,0},{4,1,0,0,1,0,0,0},{4,1,0,0,2,0,0,0},{4,1,0,0,0,0,0,0},{4,1,0,0,3,0,0,0},{4,1,0,0,2,0,0,0}};
+                uint32_t items[][8]={{0,1,0,0,2,0,0,0},{4,1,0,0,1,0,0,0},{4,1,0,0,2,0,0,0},{4,1,0,0,0,0,0,0},{4,1,0,0,3,0,0,0},{4,1,0,0,2,0,0,0}};
+                uint32_t first=0,instances=0;
+                if(actorRange(first,instances)){std::memset(items,0,sizeof items);items[1][0]=4;items[1][1]=instances;items[1][4]=first;}
                 for(size_t i=0;i<std::size(items);++i)std::memcpy(bytes+CullOffset+64*i+32,items[i],sizeof items[i]);
                 if(createCullSet(device))return 1;
             }else if(std::strstr(scene,"-nonindexed")){
                 const VkDrawIndirectCommand draws[]={{valid,1,0,1},{4,1,0,2},{4,1,0,0},{4,1,0,3}};
                 std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
             }else{
-                const VkDrawIndexedIndirectCommand draws[]={{valid,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}};
-                std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
+                const auto draws=indexedBatch(valid);
+                std::memcpy(bytes+IndirectOffset,draws.data(),sizeof draws);
             }
             if(!std::strstr(scene,"-culled"))std::memcpy(bytes+CountOffset,&count,sizeof count);
         }
@@ -1286,7 +1303,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdDrawIndexed(secondaries[i],1,1,0,0,1);
                 vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
                                                model.buffer,ModelData::CountOffset,4,sizeof(VkDrawIndexedIndirectCommand));
-            }else vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
+            }else{
+                uint32_t first=1,count=1;
+                ModelData::actorRange(first,count);
+                vkCmdDrawIndexed(secondaries[i],4,count,0,0,first);
+            }
             if(receiverFixture&&!std::strcmp(receiverFixture,"front")){
                 const Quad front{{0.f,.4f,.1f,.8f},{.9f,.6f,.3f,.375f},Background-.01f};
                 vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof front,&front);
@@ -1329,8 +1350,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const VkDrawIndirectCommand draws[]={{validCount,1,0,1},{4,1,0,2},{4,1,0,0},{4,1,0,3}};
             vkCmdUpdateBuffer(cb,model.buffer,ModelData::IndirectOffset,sizeof draws,draws);
         }else{
-            const VkDrawIndexedIndirectCommand draws[]={{validCount,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}};
-            vkCmdUpdateBuffer(cb,model.buffer,ModelData::IndirectOffset,sizeof draws,draws);
+            const auto draws=ModelData::indexedBatch(validCount);
+            vkCmdUpdateBuffer(cb,model.buffer,ModelData::IndirectOffset,sizeof draws,draws.data());
         }
         vkCmdUpdateBuffer(cb,model.buffer,ModelData::CountOffset,sizeof count,&count);
         VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};

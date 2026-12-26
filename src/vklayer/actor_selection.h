@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 #include "../core/gpu_budget.h"
+#include "../core/replay_mapped_read.h"
 #include "../replay/palette_root.h"
 #include "../replay/replay_shadow_policy.h"
 #include "../shadows/actor_shadow_map.h"
@@ -54,6 +56,47 @@ inline void paletteAxes(const unsigned char* rows,const float* inverseView,float
     std::memcpy(values,rows,sizeof values);
     for(unsigned axis=0;axis<3;++axis)for(unsigned w=0;w<3;++w)
         axes[3*axis+w]=values[axis]*inverseView[w]+values[4+axis]*inverseView[4+w]+values[8+axis]*inverseView[8+w];
+}
+struct PalettePose {unsigned char rows[48]={};bool readable=false;float root[3]={},axes[9]={};};
+struct PaletteReads {
+    static constexpr std::uint32_t None=~0u;
+    std::vector<PalettePose> poses;
+    std::vector<std::uint32_t> poseOf;   // per instance
+    // Null when the instance has no readable root.
+    const PalettePose* pose(std::size_t instance)const{
+        const auto index=poseOf[instance];
+        return index!=None&&poses[index].readable?&poses[index]:nullptr;
+    }
+};
+// The root and axes of many instances. `bones` holds the address of each one's bone index, null when unreadable, and
+// `locate(instance, bone)` returns the address of its palette or null.
+// Single reads of the client's video memory are slow, so they are grouped and each palette is read once.
+template<class Locate> PaletteReads readPalettes(const std::vector<const unsigned char*>& bones,const float* inverseView,Locate&& locate){
+    PaletteReads out;
+    out.poseOf.assign(bones.size(),PaletteReads::None);
+    std::vector<std::uint32_t> values(bones.size(),0);
+    std::vector<NorthlightMappedRead::Piece> pieces;
+    pieces.reserve(bones.size());
+    for(std::size_t i=0;i<bones.size();++i)if(bones[i])pieces.push_back({bones[i],&values[i]});
+    NorthlightMappedRead::gather<4>(pieces);
+    std::vector<const unsigned char*> palettes;
+    std::unordered_map<const unsigned char*,std::uint32_t> known;
+    for(std::size_t i=0;i<bones.size();++i){
+        const unsigned char* bytes=values[i]?locate(i,values[i]):nullptr;
+        if(!bytes)continue;
+        const auto [entry,added]=known.try_emplace(bytes,std::uint32_t(palettes.size()));
+        if(added)palettes.push_back(bytes);
+        out.poseOf[i]=entry->second;
+    }
+    out.poses.resize(palettes.size());
+    pieces.clear();
+    for(std::size_t i=0;i<palettes.size();++i)pieces.push_back({palettes[i],out.poses[i].rows});
+    NorthlightMappedRead::gather<sizeof(PalettePose::rows)>(pieces);
+    for(auto& pose:out.poses){
+        pose.readable=paletteRoot(pose.rows,inverseView,pose.root);
+        if(pose.readable)paletteAxes(pose.rows,inverseView,pose.axes);
+    }
+    return out;
 }
 // D3D9 tests each caster's bounds against Inset and Stay of the actor map; the stream carries only the palette root, so the
 // root is tested against those limits minus DetailRootMargin yards of body (decisions log, task 4.2).

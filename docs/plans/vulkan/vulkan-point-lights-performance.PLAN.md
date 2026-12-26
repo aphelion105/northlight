@@ -169,7 +169,7 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **2.1 Time the steps inside lamp actor work** — P1A.1
   - *Done when* `tests/vklayer_logic.cpp` covers the new timers and counts, including diagnostics off, the `vklayer` suite passes, `docs/x64-vulkan-layer.md` describes the new line, and a Duskwood capture recorded in Runtime Evidence names the slowest step
   - *Commit* `Log the steps of lamp actor shadow work in the Vulkan layer`
-- [ ] **2.2 Fix the slowest step of finding lamp actors** — P1A.2
+- [x] **2.2 Fix the slowest step of finding lamp actors** — P1A.2
   - *Done when* the lamp cases in `tests/vklayer_lamp_shadow_gpu.py` give the same images and face counts as before, unreadable and multi-instance draws are covered, and the affected suites pass
   - *Commit* name the step that was fixed, for example `Read lamp actor positions in one batch in the Vulkan layer`
 - [ ] **2.3 Compare with the baseline in Duskwood and decide what follows** — Verification & Guardrails, Duskwood A/B, and the last paragraph of Phase 1A

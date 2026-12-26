@@ -1988,6 +1988,33 @@ static void actorSelection(){
     const float expected[9]={7,1,4, 8,2,5, 9,3,6};
     float axes[9];std::memcpy(bytes,axisRows,48);A::paletteAxes(bytes,alongX,axes);
     CHECK(!std::memcmp(axes,expected,sizeof axes));
+    {   // The batched read gives every instance what the single reads give.
+        alignas(64) unsigned char palettes[4*48]={};
+        const float second[12]={0,1,0,7, 1,0,0,8, 0,0,1,9};
+        const float broken[12]={1,0,0,std::numeric_limits<float>::infinity(), 0,1,0,0, 0,0,1,0};
+        std::memcpy(palettes+48,rows,48);std::memcpy(palettes+96,second,48);std::memcpy(palettes+144,broken,48);
+        // Bone 0 has no palette, bone 9 is out of range.
+        const std::uint32_t records[]={2,1,0,2,3,9,1};
+        std::vector<const unsigned char*> bones;
+        for(const auto& bone:records)bones.push_back(reinterpret_cast<const unsigned char*>(&bone));
+        bones.push_back(nullptr);
+        std::vector<size_t> asked;
+        const auto reads=A::readPalettes(bones,identity,[&](size_t instance,std::uint32_t bone)->const unsigned char*{
+            asked.push_back(instance);
+            return bone<4?palettes+48*bone:nullptr;
+        });
+        CHECK((asked==std::vector<size_t>{0,1,3,4,5,6}));
+        CHECK(reads.poses.size()==3&&reads.pose(0)==reads.pose(3)&&reads.pose(1)==reads.pose(6));   // each palette is read once
+        for(const size_t i:{size_t(0),size_t(1)}){
+            float root[3],directions[9];
+            const auto* bytesOf=palettes+48*records[i];
+            CHECK(A::paletteRoot(bytesOf,identity,root));A::paletteAxes(bytesOf,identity,directions);
+            const auto* pose=reads.pose(i);
+            CHECK(pose&&!std::memcmp(pose->root,root,sizeof root)&&!std::memcmp(pose->axes,directions,sizeof directions));
+        }
+        CHECK(!reads.pose(2)&&!reads.pose(4)&&!reads.pose(5)&&!reads.pose(7));
+        CHECK(A::readPalettes({},identity,[](size_t,std::uint32_t){return static_cast<const unsigned char*>(nullptr);}).poses.empty());
+    }
     const std::uint32_t t1[4]={1,2,3,4},t2[4]={1,2,3,5};
     CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
     // Indirect draw commands: instanceCount at +4; firstInstance at +16 (indexed, 20 bytes) or +12 (16 bytes).
