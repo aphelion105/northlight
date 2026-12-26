@@ -1005,6 +1005,63 @@ it is ignored by git), then a default. `python3 northlight_paths.py` prints what
   `python`; set `NORTHLIGHT_PYTHON` to select an explicit interpreter.
 - `git clean -x` also deletes the ignored local folders (`tools/`, `backups/`, `out/`).
 
+## Optional cleanup after a pull request merges
+
+Run one command from a trusted checkout to enable cleanup for this clone and
+its linked worktrees. On Windows use Git for Windows and a Python environment
+with `psutil` (`python -m pip install psutil`). On Linux the process check uses
+`/proc`. Both require Python
+3.9+, Git 2.36+ and GitHub CLI (`gh`) signed in to github.com.
+
+```powershell
+python scripts/setup_auto_cleanup.py
+```
+
+On Linux use `python3 scripts/setup_auto_cleanup.py`. The installer selects
+the upstream remote of `main`, or the only remote. In a clone with several
+remotes, use `--remote fork` to select one explicitly. Use `--base develop`
+if that is the branch your PRs target. The remote must use the standard Git
+branch fetch mapping and a github.com HTTPS or SSH URL.
+
+Installation enables pruning for that remote. It copies the cleanup code
+into the common Git directory and adds a local configuration include. Git
+versions with configuration-based hooks keep the existing hook path. On
+older versions a private hook directory forwards existing hooks, including
+`githooks/pre-commit`. An existing traditional `reference-transaction` hook
+requires Git with configuration-based hooks. No other clone or GitHub setting
+changes. Run setup again after disabling to refresh the installed copy.
+If the earlier local `northlight-merged-pr` prototype is active, setup
+disables it so that only one cleanup hook runs.
+
+Cleanup runs when a fetch updates the remote base or prunes a branch. It
+also runs after branch checkouts and merges. It checks local branches whose
+same-name upstream is gone. It removes one only when GitHub confirms that the exact tip was merged
+into the selected base in the same repository and the merge commit is in the
+fetched base. Squash merges qualify. Keep the upstream relationship when
+pushing with `git push -u <remote> <branch>`. Missing confirmation, including
+an offline GitHub CLI, leaves the branch in place.
+
+**Protect work you want to keep.** A qualifying linked worktree is removed
+before its branch. Its recognized ignored files are deleted too. These
+include build products and standard test reports under `out/` and
+`.local/out/`, fixture objects, Zig and pytest caches and Python bytecode.
+Move valuable results elsewhere or run `git worktree lock <path>` first.
+Unlock with `git worktree unlock <path>`. The primary, invoking and locked
+worktrees, local edits, unknown files, nested repositories, filesystem links
+and ongoing Git operations prevent worktree removal. Process detection is
+best effort. An editor with an open file may have a different working directory.
+
+```text
+python scripts/setup_auto_cleanup.py --dry-run
+python scripts/setup_auto_cleanup.py --status
+python scripts/setup_auto_cleanup.py --disable
+```
+
+The preview uses already fetched refs and can run before installation. Disabling
+removes the configuration include and restores the previous pruning and hook
+settings. The inactive files stay under `.git/northlight-auto-cleanup/`.
+The earlier prototype stays disabled.
+
 ## Validation harness
 
 For a private Windows 3.3.5a client run, fixed Northrend baseline and original

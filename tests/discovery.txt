@@ -41,6 +41,7 @@ test_aurora_illumination.py
 test_aurora_native_capture_gpu.py
 test_aurora_source.py
 test_aurora_transport.py
+test_auto_cleanup.py
 test_auto_normal_index.py
 test_auto_normal_index_windows.py
 test_auto_normal_memory.py
