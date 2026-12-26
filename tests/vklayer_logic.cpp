@@ -332,6 +332,22 @@ static void frameWorldPasses(){
         f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
         CHECK(f.begin(cb,true,true)==A::Flush);
     }
+    {   // The world tail (models, sky) followed directly by the UI pass, without the client's scene copy between them. Each
+        // inline pass keeps its own prediction: the tail is held and the UI is flushed before, every frame after the first.
+        nlvk::FrameWorldPasses f;
+        for(int frame=0;frame<6;++frame){
+            unsigned runs=0;
+            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
+            count(f.begin(cb,true,false));count(f.end(cb,true,true,false,3,0));
+            const A tailBegin=count(f.begin(cb,true,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
+            const A uiBegin=count(f.begin(cb,true,true)),uiEnd=count(f.end(cb,true,false,true,0,0));
+            count(f.finish(cb));
+            if(!frame)continue;
+            CHECK(tailBegin==A::None);CHECK(tailEnd==A::Defer);
+            CHECK(uiBegin==A::Flush);CHECK(uiEnd==A::None);
+            CHECK(runs==1);
+        }
+    }
     {   // Layout C: 750 inline with models and sky > barrier to transfer + blit > small passes on other framebuffers >
         // 2d0 inline on the world framebuffer (glow composite + UI) > the swapchain pass.
         nlvk::FrameWorldPasses f;

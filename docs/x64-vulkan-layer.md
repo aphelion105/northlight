@@ -1563,7 +1563,11 @@ family that gets no class.
   framebuffer, log one token per pass in `passEnded` (render pass, primary,
   inline or secondaries, executes, the world decision, scene and sky draws)
   and one per `flushWorld`, and count the shapes per second: the client mixes
-  several layouts from one camera angle to the next.
+  several layouts from one camera angle to the next. About 1.5 world passes
+  per present in `FRAMESTATE stats` means the prediction of the inline tail
+  flips every frame, so the effects go in before the tail in one frame and
+  after it in the next. It is kept per inline pass, because without the scene
+  copy the UI pass follows the tail directly.
 - **Layer host and hook boundaries:**
   - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
     before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from

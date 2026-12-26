@@ -579,7 +579,7 @@ inline bool scenePassInjects(unsigned executes,bool fullTarget,unsigned sceneDra
 //  - the Begin of a pass on another framebuffer;
 //  - a barrier or copy that takes a world image out of its pass layout (transfer: the scene copy);
 //  - the end of the primary (finish);
-//  - the Begin of an inline pass on the world framebuffer, when the last such pass begun with passes held drew no scene
+//  - the Begin of an inline pass on the world framebuffer, when the pass in the same place last frame drew no scene
 //    (an overlay: the UI when the client draws no glow). One that drew scene draws (the inline tail) is held too.
 // That prediction is wrong only when the layout changes: a held inline pass that draws no scene gets the effects at its
 // end (this frame only), and after a flush an inline pass that drew the sky gets them again at its end (Reinject).
@@ -594,7 +594,8 @@ public:
         if(!worldFramebuffer)return flush(p->second);
         if(!inlineContents)return Action::None;
         p->second.probe=true;
-        if(inlineTail_){p->second.heldInline=true;return Action::None;}
+        const auto place=p->second.probes++;
+        if(place<inlineTails_.size()&&inlineTails_[place]){p->second.heldInline=true;return Action::None;}
         return flush(p->second);
     }
     // A render pass ended. world: the layer classes it as a world pass (learned pair, pre-pass or proven).
@@ -604,7 +605,8 @@ public:
         auto& p=primaries_[primary];
         if(p.probe){
             p.probe=false;
-            inlineTail_=sceneDraws!=0;
+            if(inlineTails_.size()<p.probes)inlineTails_.resize(p.probes);
+            inlineTails_[p.probes-1]=sceneDraws!=0;
             if(p.heldInline){
                 p.heldInline=false;
                 if(!sceneDraws)return flush(p);
@@ -635,10 +637,13 @@ public:
     void forget(std::uintptr_t primary){primaries_.erase(primary);}
 private:
     // probe: an inline pass on the world framebuffer begun with passes held; heldInline: it was held, not flushed.
-    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;};
+    // probes: how many of them this primary has begun.
+    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;std::size_t probes=0;};
     static Action flush(Primary& p){p.pending=false;p.flushed=true;return Action::Flush;}
     std::unordered_map<std::uintptr_t,Primary> primaries_;
-    bool inlineTail_=false;   // the last probe drew scene: the next one is held (all primaries draw the same frames)
+    // Whether the nth probe drew scene last time (all primaries draw the same frames). Keep one entry per place: the UI
+    // can follow the tail directly, and a shared one would flip every frame.
+    std::vector<bool> inlineTails_;
 };
 // Whether a barrier to newLayout takes a world attachment out of its pass layout: the client moves the world colour to
 // COLOR_ATTACHMENT_OPTIMAL (2) and back to its final layout before every Begin on the world framebuffer, also between two
