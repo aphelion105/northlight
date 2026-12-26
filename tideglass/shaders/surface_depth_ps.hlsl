@@ -8,9 +8,21 @@ float opaqueDistance(float depth)
     return projection.y / (saturate((depth - projection.z) / projection.w) - projection.x);
 }
 
+float2 SurfaceMask(float2 uv)
+{
+#ifdef NORTHLIGHT_SCALAR_MASK
+    // R32F has an implicit green of one on DXVK. Restore the exact cleared
+    // pair as well as positive coverage so TileJoinDepth can repair dry seams.
+    float d = tex2Dlod(distanceCoverage, float4(uv, 0, 0)).r;
+    return float2(d, d > 0);
+#else
+    return tex2Dlod(distanceCoverage, float4(uv, 0, 0)).rg;
+#endif
+}
+
 float WetInverseDepth(float2 uv)
 {
-    float2 surface = tex2Dlod(distanceCoverage, float4(uv, 0, 0)).rg;
+    float2 surface = SurfaceMask(uv);
     return surface.y > 0.003 && surface.x > grid.z && surface.x <= grid.w ? 1.0 / max(grid.z, surface.x) : 0;
 }
 
@@ -47,7 +59,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
 {
     float2 uv = (pixel + 0.5) * grid.xy;
     float original = tex2Dlod(opaqueDepth, float4(uv, 0, 0)).r;
-    float2 surface = tex2Dlod(distanceCoverage, float4(uv, 0, 0)).rg;
+    float2 surface = SurfaceMask(uv);
     float result = original;
     if (surface.x > grid.z && surface.x <= grid.w && surface.y > 0.003)
     {

@@ -37,6 +37,7 @@ constexpr unsigned MAKEFOURCC(char a,char b,char c,char d){return unsigned(a)|(u
 constexpr unsigned D3DFMT_UNKNOWN=0,D3DFMT_A16B16G16R16F=1,D3DUSAGE_RENDERTARGET=1,D3DUSAGE_DEPTHSTENCIL=2,D3DPOOL_DEFAULT=0,D3DMULTISAMPLE_NONE=0;
 constexpr unsigned D3DFMT_R32F=114;
 bool FAILED(int hr){return hr<0;}
+bool SUCCEEDED(int hr){return hr>=0;}
 namespace NorthlightBackend {bool isPackagedDxvk(int backend){return backend==1;}}
 const DWORD kAoShader[]={1},kAoContactBloomShader[]={2},kHdaoContactBloomShader[]={3},kHbaoPlusContactBloomShader[]={4},kGtaoContactBloomShader[]={5},kAoBlurShader[]={6},kContactBloomShader[]={7},kCompositeShader[]={8};
 const DWORD kHdaoContactBloomMediumShader[]={9},kHbaoPlusContactBloomMediumShader[]={10},kGtaoContactBloomMediumShader[]={11},kHdaoContactBloomLowShader[]={12},kHbaoPlusContactBloomLowShader[]={13},kGtaoContactBloomLowShader[]={14};
@@ -44,7 +45,9 @@ const DWORD kAoOnlyShader[]={15},kHdaoOnlyShader[]={16},kHbaoPlusOnlyShader[]={1
 const DWORD kHdaoOnlyMediumShader[]={19},kHbaoPlusOnlyMediumShader[]={20},kGtaoOnlyMediumShader[]={21},kHdaoOnlyLowShader[]={22},kHbaoPlusOnlyLowShader[]={23},kGtaoOnlyLowShader[]={24};
 const DWORD kAssaoContactBloomShader[]={25},kAssaoContactBloomMediumShader[]={26},kAssaoContactBloomLowShader[]={27};
 const DWORD kAssaoOnlyShader[]={28},kAssaoOnlyMediumShader[]={29},kAssaoOnlyLowShader[]={30};
-const DWORD kAoBlurNoWaterShader[]={31};
+const DWORD kAoBlurNoWaterShader[]={31},kAssaoOnlyPairedShader[]={32};
+bool backendPairedAssao=false;
+struct D3DCAPS9 {unsigned MaxPixelShader30InstructionSlots;};
 unsigned alive=0;std::size_t textureBytes=0;
 struct Surface {
     unsigned* parentLevels;
@@ -67,7 +70,13 @@ template<class T>void drop(T*& p){if(p){p->Release();p=nullptr;}}
 struct Device {
     unsigned textures=0,shaders=0,failTextureAt=0;bool failShader=false,failSurface=false,failDF24=false,populateFailedOutput=false;
     struct Allocation {unsigned w,h,usage,format;};std::vector<Allocation> allocations;
-    int CreatePixelShader(const DWORD* code,Shader** out){if(failShader)return -1;++shaders;*out=new Shader(code);return 0;}
+    unsigned slots=512,capsQueries=0;bool failPaired=false,failCaps=false;
+    int GetDeviceCaps(D3DCAPS9* caps){++capsQueries;caps->MaxPixelShader30InstructionSlots=slots;return failCaps?-1:0;}
+    int CreatePixelShader(const DWORD* code,Shader** out){
+        if(failShader)return -1;
+        ++shaders;*out=new Shader(code);
+        return failPaired&&code==kAssaoOnlyPairedShader?-1:0;
+    }
     int CreateTexture(unsigned w,unsigned h,unsigned,unsigned usage,unsigned format,unsigned,Texture** out,void*){
         ++textures;allocations.push_back({w,h,usage,format});
         const bool fail=textures==failTextureAt||(failDF24&&format==MAKEFOURCC('D','F','2','4'));
@@ -101,6 +110,21 @@ struct Renderer : NorthlightDeviceEffectTargets {
     ~Renderer(){drop(aoSurface);drop(aoRawSurface);drop(ao);drop(aoRaw);drop(depthTex);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);drop(aoPS);drop(aoContactBloomPS);drop(aoOnlyPS);drop(aoActorPS);drop(aoActorAlphaPS);drop(aoBlurPS);drop(aoBlurNoWaterPS);drop(contactBloomPS);drop(compositePS);}
 };
 int main(){
+    backendPairedAssao=true;
+    for(unsigned mode=0;mode<4;++mode){
+        Device d;Renderer r;r.ext=&d;
+        d.failPaired=mode==1;d.failCaps=mode==2;if(mode==3)d.slots=511;
+        r.selectAO(4,0);
+        assert(r.resources(800,600,10)&&!r.failed);
+        assert(r.aoOnlyPS->code==(mode?kAssaoOnlyShader:kAssaoOnlyPairedShader));
+        assert(r.aoContactBloomPS->code==kAssaoContactBloomShader);
+        const auto count=d.shaders;
+        assert(r.resources(800,600,10)&&d.shaders==count&&d.capsQueries==1);
+        r.selectAO(4,1);
+        assert(r.resources(800,600,10)&&r.aoOnlyPS->code==kAssaoOnlyMediumShader&&d.capsQueries==1);
+    }
+    backendPairedAssao=false;
+    assert(alive==0&&textureBytes==0);
     {
         Device d;Renderer r;r.ext=&d;
         assert(r.resources(3840,2160,10,true));
@@ -215,7 +239,7 @@ int main(){
     assert(alive==0);
     std::cout<<"AO live switch and lazy HDR: 200 frame transitions, exact allocation bytes, retained targets, depth-format changes, failure/retry and lifetimes passed\n";
 }
-'''.replace('__SELECT__', extract('    void selectAO(')).replace('__DEPTH_USAGE__', extract('    DWORD depthSnapshotUsage()')).replace('__RESOURCES__', extract('    bool resources(UINT w, UINT h, D3DFORMAT format,')).replace('__FRAME__', ao_update)
+'''.replace('__SELECT__', extract('    void selectAO(')).replace('__DEPTH_USAGE__', extract('    DWORD depthSnapshotUsage()')).replace('__RESOURCES__', extract('    bool resources(UINT w, UINT h, D3DFORMAT format,').replace('#ifndef _WIN64', '#if 1')).replace('__FRAME__', ao_update)
 with tempfile.TemporaryDirectory(prefix='northlight-ao-live-') as tmp:
     cpp = Path(tmp) / 'ao_live.cpp'
     exe = Path(tmp) / 'ao_live.exe'

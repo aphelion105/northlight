@@ -21,7 +21,7 @@ def main():
     actor_names = {"AOActorPrepare", "HBAOActorContactBloom", "GTAOActorContactBloom", "HBAOActorOnly", "GTAOActorOnly"}
     names = actor_names | {"AO", "AOContactBloom", "HDAOContactBloom", "HBAOPlusContactBloom", "GTAOContactBloom", "ContactBloom", "AOBlur", "AOBlurNoWater", "Composite", "RainMaskMRT", "RainColorMRT", "RainScrub", "RainForeground", "TideglassCoverage", "TideglassRetainRain", "TideglassForeground", "TideglassLitForeground"}
     names |= {method + "ContactBloom" + quality for method in ("HDAO", "HBAOPlus", "GTAO") for quality in ("Medium", "Low")}
-    only_entries = [("AOOnly", "kAoOnlyShader", "ps_3_0")]
+    only_entries = [("AOOnly", "kAoOnlyShader", "ps_3_0"), ("ASSAOOnlyPaired", "kAssaoOnlyPairedShader", "ps_3_0")]
     only_entries += [(method + "Only" + quality, "k" + symbol + "Only" + quality + "Shader", "ps_3_0")
                      for method, symbol in (("HDAO", "Hdao"), ("HBAOPlus", "HbaoPlus"), ("GTAO", "Gtao"), ("ASSAO", "Assao"))
                      for quality in ("", "Medium", "Low")]
@@ -72,7 +72,12 @@ def main():
             source, source_key = "water_distance.hlsl", "water_distance_sha256"
         compile_entry = not selected or entry in selected or entry not in previous["shaders"]
         if compile_entry:
-            data, words = compiler.compile(fp.SHADERS / source, entry, target, output)
+            source_path = fp.SHADERS / source
+            if entry == "ASSAOOnlyPaired":
+                # Keep the paired High kernel out of all legacy shader permutations.
+                source_path = compiler.dir / "assao_paired.hlsl"
+                source_path.write_bytes(b"#define NORTHLIGHT_ASSAO_PAIRED 1\n" + (fp.SHADERS / source).read_bytes())
+            data, words = compiler.compile(source_path, entry, target, output)
         else:
             data, words = bytecode(output, target)
             if hashlib.sha256(data).hexdigest() != previous["shaders"][entry]["sha256"]:

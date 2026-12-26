@@ -48,11 +48,13 @@ constexpr int S_OK=0;
 namespace NorthlightUpload {std::atomic<bool> ReadBackNoOverwrite{false};bool fresh=false;void configureFreshBuffers(bool on){fresh=on;}}
 bool materialCacheAsyncReadback=false,backendHdrBaseComposite=false,backendPointPipelinePrewarm=false;
 bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false,backendPointCopyClear=false;
+#define NORTHLIGHT_WATER
+bool backendTideglassScalar=false,backendPairedAssao=false;
 template<class... A> void logf(const char*,A...){}
 struct Info {bool dxvk;std::string dxvkVersion;};
 struct Attempt {Info info;};
 struct Result {bool fallback;};
-void load(bool module,const Result& result,const Attempt& last){LOADER}
+void load(bool module,const Result& result,const Attempt& last,NorthlightBackend::Kind selectedBackend){LOADER}
 bool material(float expansion){struct {float legacyExpansion;} hdrFrameSettings{expansion};return MATERIAL;}
 struct World {bool hdr=false,zeroWeight=false,clearCopy=false;unsigned warms=0;
  void setPointCopyClearEnabled(bool on){clearCopy=on;}
@@ -76,12 +78,16 @@ int main(){
   const bool module=mask&1,fallback=mask&2,dxvk=mask&4,loaded=module&&!fallback&&dxvk;
   NorthlightUpload::ReadBackNoOverwrite.store(lock);
   materialCacheAsyncReadback=backendHdrBaseComposite=backendPointPipelinePrewarm=false;
-  load(module,{fallback},{{dxvk,c.version}});
-  Device d;d.selectedBackend=NorthlightBackend::Kind(kind);d.setup();const auto hr=d.warmPointPipelinesAtDeviceInit();
+  Device d;d.selectedBackend=NorthlightBackend::Kind(kind);
+  load(module,{fallback},{{dxvk,c.version}},d.selectedBackend);
+  d.setup();const auto hr=d.warmPointPipelinesAtDeviceInit();
   assert(NorthlightUpload::fresh==loaded);
   assert(d.state.hdr==(loaded&&c.hdr));assert(d.state.warms==unsigned(loaded&&c.warm));
   assert(hr==(loaded&&c.warm?42:S_OK));assert(materialCacheAsyncReadback==(loaded&&c.readback));
   const bool expanded=loaded&&std::string(c.version)=="v3.2";
+  const bool packaged32=sizeof(void*)==4&&expanded&&d.selectedBackend==NorthlightBackend::Kind::Dxvk;
+  assert(backendTideglassScalar==packaged32);
+  assert(backendPairedAssao==packaged32);
   assert(backendHdrExpandedMaterial==expanded);
   assert(d.state.clearCopy==(loaded&&std::string(c.version)=="v3.2"));
   assert(backendTemporalZeroWeight==expanded&&d.state.zeroWeight==expanded);

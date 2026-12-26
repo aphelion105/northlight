@@ -19,7 +19,8 @@ for name, record in manifest['shaders'].items():
 
 # The shared underwater programs read the noise table on s14. Only the
 # surface uses the phase table on s15. Underwater foam keeps its original sine.
-for name, samplers in (('ps_puddle_host', 16), ('ps_surface_detail', 16), ('ps_underwater_foam', 15),
+for name, samplers in (('ps_surface_depth_scalar', 2), ('ps_puddle_host', 16),
+                       ('ps_surface_detail', 16), ('ps_underwater_foam', 15),
                        ('ps_underwater_scenery', 15), ('ps_underwater_shared', 15)):
     record = manifest['shaders'][name]
     assert record['target'] == 'ps_3_0' and record['compiler_sha256'] == DLL_SHA256

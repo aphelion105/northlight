@@ -1,6 +1,9 @@
 #include "surface_depth.h"
 #include "screen_pass.h"
 #include "ps_surface_depth.h"
+#ifndef _WIN64
+#include "ps_surface_depth_scalar.h"
+#endif
 #include "vs_fullscreen.h"
 #include <cmath>
 #include <initializer_list>
@@ -23,9 +26,22 @@ void SurfaceDepth::ReleaseAll()
     ReleaseDefaultPool();
     Release(m_vertex);
     Release(m_pixel);
+#ifndef _WIN64
+    Release(m_scalar);
+    m_scalarFailed = false;
+#endif
     Release(m_declaration);
     m_device = nullptr;
 }
+#ifndef _WIN64
+bool SurfaceDepth::SupportsScalarMask(IDirect3DDevice9* device)
+{
+    if (!device || (m_device && m_device != device) || m_scalarFailed) return false;
+    m_device = device;
+    if (!m_scalar) m_scalarFailed = FAILED(p_ps_surface_depth_scalar.Create(device, &m_scalar));
+    return m_scalar != nullptr;
+}
+#endif
 bool SurfaceDepth::Ensure(IDirect3DDevice9* device, UINT width, UINT height)
 {
     if (m_device && m_device != device) return false;
@@ -61,8 +77,17 @@ IDirect3DTexture9* SurfaceDepth::Build(IDirect3DDevice9* device, IDirect3DTextur
     if (!std::isfinite(parameters[0]) || !std::isfinite(parameters[1])) return nullptr;
     D3DSURFACE_DESC scene = {}, coverage = {};
     if (FAILED(opaque->GetLevelDesc(0, &scene)) || FAILED(mask->GetLevelDesc(0, &coverage)) ||
-        !scene.Width || !scene.Height || scene.Width != coverage.Width || scene.Height != coverage.Height ||
-        coverage.Format != D3DFMT_G32R32F || !Ensure(device, scene.Width, scene.Height)) return nullptr;
+        !scene.Width || !scene.Height || scene.Width != coverage.Width || scene.Height != coverage.Height) return nullptr;
+    bool supported = coverage.Format == D3DFMT_G32R32F;
+#ifndef _WIN64
+    const bool scalar = coverage.Format == D3DFMT_R32F;
+    if (scalar) supported = SupportsScalarMask(device);
+#endif
+    if (!supported || !Ensure(device, scene.Width, scene.Height)) return nullptr;
+    auto* pixel = m_pixel;
+#ifndef _WIN64
+    if (scalar) pixel = m_scalar;
+#endif
     ScreenPassState saved;
     if (!saved.Capture(device, m_state)) return nullptr;
     bool ok = SetScreenPassState(device, m_vertex, m_declaration);
@@ -71,7 +96,7 @@ IDirect3DTexture9* SurfaceDepth::Build(IDirect3DDevice9* device, IDirect3DTextur
     ok = SUCCEEDED(device->SetRenderTarget(0, m_surface)) && ok;
     const D3DVIEWPORT9 viewport = {0, 0, scene.Width, scene.Height, 0, 1};
     const float grid[4] = {1.0f / scene.Width, 1.0f / scene.Height, nearPlane, farPlane};
-    ok = SUCCEEDED(device->SetViewport(&viewport)) && SUCCEEDED(device->SetPixelShader(m_pixel)) &&
+    ok = SUCCEEDED(device->SetViewport(&viewport)) && SUCCEEDED(device->SetPixelShader(pixel)) &&
          SUCCEEDED(device->SetPixelShaderConstantF(0, parameters, 1)) &&
          SUCCEEDED(device->SetPixelShaderConstantF(1, grid, 1)) && ok;
     for (DWORD i = 0; i < 2; ++i) {

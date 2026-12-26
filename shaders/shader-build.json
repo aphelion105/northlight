@@ -1,7 +1,7 @@
 {
-  "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783",
+  "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782",
   "rain_source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a",
-  "actor_source_sha256": "3c58cb394af113218e6dcc29ef56c5de782127a0bc890db7111d8e926b784a93",
+  "actor_source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69",
   "water_distance_sha256": "6b41da3272f69d9b79964b6f5bbf3a8546b5e8d09ecf7a99d7b2d8f34fc77405",
   "target": "ps_3_0",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
@@ -39,7 +39,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOContactBloom": {
       "bytes": 5784,
@@ -73,7 +73,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ContactBloom": {
       "bytes": 804,
@@ -92,7 +92,7 @@
         "mov": 3,
         "add": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOContactBloom": {
       "bytes": 4360,
@@ -127,7 +127,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusContactBloom": {
       "bytes": 5196,
@@ -163,7 +163,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOContactBloom": {
       "bytes": 7868,
@@ -198,7 +198,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOContactBloomMedium": {
       "bytes": 4540,
@@ -233,7 +233,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusContactBloomMedium": {
       "bytes": 5196,
@@ -269,7 +269,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOContactBloomMedium": {
       "bytes": 7892,
@@ -304,7 +304,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOContactBloomLow": {
       "bytes": 4540,
@@ -339,7 +339,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusContactBloomLow": {
       "bytes": 5148,
@@ -375,7 +375,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOContactBloomLow": {
       "bytes": 7892,
@@ -410,7 +410,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOBlur": {
       "bytes": 6000,
@@ -445,7 +445,7 @@
         "exp": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOBlurNoWater": {
       "bytes": 5268,
@@ -479,7 +479,7 @@
         "exp": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "Composite": {
       "bytes": 5756,
@@ -516,7 +516,7 @@
         "log": 2,
         "pow": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOActorPrepare": {
       "bytes": 4344,
@@ -548,7 +548,7 @@
         "endif": 6,
         "endrep": 1
       },
-      "source_sha256": "3c58cb394af113218e6dcc29ef56c5de782127a0bc890db7111d8e926b784a93"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "HBAOActorContactBloom": {
       "bytes": 6212,
@@ -586,7 +586,7 @@
         "break": 3,
         "endrep": 3
       },
-      "source_sha256": "3c58cb394af113218e6dcc29ef56c5de782127a0bc890db7111d8e926b784a93"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "GTAOActorContactBloom": {
       "bytes": 7512,
@@ -624,7 +624,7 @@
         "break": 3,
         "endrep": 4
       },
-      "source_sha256": "3c58cb394af113218e6dcc29ef56c5de782127a0bc890db7111d8e926b784a93"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "HBAOActorOnly": {
       "bytes": 5680,
@@ -660,7 +660,7 @@
         "break": 3,
         "endrep": 3
       },
-      "source_sha256": "3c58cb394af113218e6dcc29ef56c5de782127a0bc890db7111d8e926b784a93"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "GTAOActorOnly": {
       "bytes": 6996,
@@ -696,7 +696,7 @@
         "break": 3,
         "endrep": 4
       },
-      "source_sha256": "3c58cb394af113218e6dcc29ef56c5de782127a0bc890db7111d8e926b784a93"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "RainMaskMRT": {
       "bytes": 264,
@@ -912,7 +912,41 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
+    },
+    "ASSAOOnlyPaired": {
+      "bytes": 8044,
+      "sha256": "a9dd59e3a9904c4e6fe2ce8adaacf09a08c1032219b4a21f4bac5e5bc953a7ab",
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
+      "static_instruction_slots": 476,
+      "temporary_registers": 18,
+      "samplers": [
+        1,
+        3
+      ],
+      "instructions": {
+        "rcp": 23,
+        "mad": 2,
+        "frc": 7,
+        "add": 128,
+        "mov": 25,
+        "mul": 138,
+        "max": 9,
+        "min": 3,
+        "texldl": 10,
+        "cmp": 61,
+        "if": 2,
+        "else": 2,
+        "endif": 2,
+        "dp2add": 3,
+        "dp3": 19,
+        "rsq": 11,
+        "dp4": 1,
+        "sincos": 1,
+        "rep": 1,
+        "endrep": 1
+      },
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOOnly": {
       "bytes": 3844,
@@ -945,7 +979,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOOnlyMedium": {
       "bytes": 4016,
@@ -978,7 +1012,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOOnlyLow": {
       "bytes": 4016,
@@ -1011,7 +1045,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusOnly": {
       "bytes": 4656,
@@ -1045,7 +1079,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusOnlyMedium": {
       "bytes": 4656,
@@ -1079,7 +1113,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusOnlyLow": {
       "bytes": 4632,
@@ -1113,7 +1147,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOOnly": {
       "bytes": 7348,
@@ -1146,7 +1180,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOOnlyMedium": {
       "bytes": 7372,
@@ -1179,7 +1213,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOOnlyLow": {
       "bytes": 7388,
@@ -1212,7 +1246,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOOnly": {
       "bytes": 7664,
@@ -1246,7 +1280,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOOnlyMedium": {
       "bytes": 7400,
@@ -1280,7 +1314,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOOnlyLow": {
       "bytes": 6076,
@@ -1313,7 +1347,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOContactBloom": {
       "bytes": 8380,
@@ -1349,7 +1383,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOContactBloomMedium": {
       "bytes": 8092,
@@ -1385,7 +1419,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOContactBloomLow": {
       "bytes": 6632,
@@ -1420,7 +1454,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "c2668120e5669fcf49559fedf4f1e24896e2cc0e8224f5e5c51637f391edb783"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "WaterCorrectDistance": {
       "bytes": 428,

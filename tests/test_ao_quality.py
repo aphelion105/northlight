@@ -39,6 +39,16 @@ def main():
     high = source.split('AssaoHighPattern[12] = {', 1)[1].split('};', 1)[0]
     indices = [int(index) for index in re.findall(r'AssaoPattern\[(\d+)\]', high)]
     assert sorted(indices) == list(range(12)), indices
+    # Two pattern lookups and four depth samples per iteration retain all
+    # twelve pairs in the same order as the regular High implementation.
+    for parity, name in enumerate(('Even', 'Odd')):
+        pattern = source.split('Assao' + name + 'Pattern[6]={', 1)[1].split('};', 1)[0]
+        taps = [int(index) for index in re.findall(r'AssaoHighPattern\[(\d+)\]', pattern)]
+        assert taps == list(range(parity, 12, 2)), (name, taps)
+    paired = (fp.COMPILED / 'ASSAOOnlyPaired.bin.asm').read_text()
+    constants = dict(re.findall(r'\bdefi\s+(i\d+),\s*(\d+),', paired))
+    [(register, body)] = re.findall(r'\brep\s+(i\d+)\b(.*?)\bendrep\b', paired, re.S)
+    assert int(constants[register]) == 6 and len(re.findall(r'\btexldl\b.*?\bs1\b', body)) == 4
     executables = {}
     for stand in ('ao_methods_gpu', 'gtao_grazing_gpu', 'ao_grid_gpu'):
         exe = output / (stand + '.exe')
@@ -46,6 +56,11 @@ def main():
                         '-Wno-return-type', *fp.include_flags(), str(ROOT / 'tests' / (stand + '.cpp')),
                         '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
         executables[stand] = exe
+    if backend.name.lower() == 'dxvk_d3d9.dll':
+        with (output / 'ASSAO-High-paired-grid.log').open('w') as log:
+            subprocess.run([str(executables['ao_grid_gpu']), str(fp.COMPILED / 'ASSAOOnly.bin'),
+                            str(fp.COMPILED / 'ASSAOOnlyPaired.bin'), str(backend)],
+                           cwd=output, stdout=log, check=True, timeout=120)
     for quality in ('', 'Medium', 'Low'):
         with (output / ('ASSAO-' + (quality or 'High') + '-grid.log')).open('w') as log:
             subprocess.run([str(executables['ao_grid_gpu']),

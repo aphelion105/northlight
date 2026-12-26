@@ -158,6 +158,12 @@ static std::string materialCacheBackendIdentity;
 static bool materialCacheAsyncReadback=false;
 static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false,backendPointCopyClear=false;
 static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
+#ifndef _WIN64
+static bool backendPairedAssao=false;
+#endif
+#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+static bool backendTideglassScalar=false;
+#endif
 #include "renderer_log.h"
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
 #define NORTHLIGHT_LIVE_QA
