@@ -3186,10 +3186,21 @@ public:
     NorthlightTone::TimeWeights appearanceTime()const{
         return NorthlightTone::clockWeights(celestialValid?celestial.dayFraction*24.f:-1.f);
     }
+#if defined(_WIN32) && !defined(_WIN64)
+    bool canSeedHdr(UINT w,UINT h)const{
+        // A resize releases the appearance input when render creates its resources.
+        return pipelineActive&&!menuDomain&&width==w&&height==h&&!needsDiagnosticFallback();
+    }
+    NorthlightWorldAppearance::Stage stageGrade(IDirect3DSurface9* target,IDirect3DPixelShader9* copy)const{
+        if(!pipelineActive||!paletteFrameValid||menuDomain)return {};
+        return appearance.stage(target,copy,appearanceKeys,appearanceTime());
+    }
+#endif
     template<class State,class Quad>
-    bool gradeScene(IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,bool hdr,State state,Quad quad){
+    bool gradeScene(IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,bool hdr,State state,Quad quad,
+                    const NorthlightWorldAppearance::Stage& staged={}){
         if(!paletteFrameValid||menuDomain)return false;
-        return appearance.draw(d,target,nameDepth,appearanceKeys,appearanceTime(),hdr,state,quad);
+        return appearance.draw(d,target,nameDepth,appearanceKeys,appearanceTime(),hdr,state,quad,staged);
     }
     const NorthlightCelestialProfiles::Profile& celestialPalette(const char* map,const float* camera){
         // Freeze once per frame: early disc, late halo, direct/GI and fog cannot

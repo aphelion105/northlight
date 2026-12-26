@@ -92,6 +92,12 @@ try:
     if regional_fog_gpu:includes+=['-DNORTHLIGHT_REGIONAL_FOG_GPU_TEST=1']
     screen_input='composite.prepareScreenInput(' in selected_text
     if screen_input:includes+=['-DNORTHLIGHT_WORLD_SCREEN_INPUT_TEST=1']
+    staged_grade=machine==0x14c and 'NorthlightWorldAppearance::Stage stageGrade(' in selected_text
+    if staged_grade:
+        includes+=['-DNORTHLIGHT_STAGED_GRADE_TEST=1']
+        for name in ('world_appearance.h','hdr_frame.h','grade_lut_worker.h'):
+            item=sourceRoot/fp.src(name).relative_to(fp.REPO)
+            inputs[str(item)]=sha(item)
     early_room_mask='void setEarlyRoomMask(' in selected_text
     if early_room_mask:includes+=['-DNORTHLIGHT_EARLY_ROOM_MASK_TEST=1']
     resource_owner='composite.prepareScratch(d,' in selected_text
@@ -177,6 +183,7 @@ try:
             assert 'WORLD_LOCAL_SURFACE_PASS ' in log
         if screen_input:
             assert 'WORLD_SCREEN_INPUT_PASS ' in log
+        if staged_grade and not samples:assert 'WORLD_STAGED_GRADE_PASS exact=1 names=preserved failedDraws=2 eviction=1' in log
         if early_room_mask:assert 'WORLD_EARLY_ROOM_MASK_PASS ' in log
         if shared_frame:
             assert 'WORLD_SHARED_FRAME_PASS ' in log
