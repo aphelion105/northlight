@@ -2053,7 +2053,7 @@ void updateLiveFog(Device* dev,nlvk::Fog& out){
             if(!ramp||!colour)continue;
             float r[4],c[4];std::memcpy(r,ramp,16);std::memcpy(c,colour,16);
             nlvk::Fog f;
-            if(!nlvk::fogFromRows(r,c,f))continue;
+            if(!nlvk::fogFromRows(r,c,f)||nlvk::blackModelFog(f,l.value))continue;
             if(f.on){l.value=f;found=true;}
             else if(!sawFlat){flat=f;sawFlat=true;}
         }

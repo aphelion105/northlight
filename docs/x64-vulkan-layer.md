@@ -1494,7 +1494,10 @@ family that gets no class.
 - **Not every model draw carries the world's fog.** Additive models carry a
   black fog colour, some blended models grey, and the sky dome a flat
   (switched-off) ramp. Reading the fog from any model draw made it flicker
-  between on and off. Depth-writing models carry the real fog.
+  between on and off. Depth-writing models carry the real fog, but a few
+  recent draws still hold a camera position or a direction in the ramp's row.
+  `nlvk::fogFromRows` rejects a ramp that spans or ends within a yard, and
+  `nlvk::blackModelFog` a black colour on the ramp already held.
 - **The AO snapshot buffer** is a diagnostic-only host-visible staging buffer
   freed via `freeShot` when the world size changes (after the previous shot has
   retired) and on device destruction.

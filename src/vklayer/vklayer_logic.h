@@ -488,14 +488,20 @@ inline bool applyAoLine(AoSettings& s,const char* line){
 struct Fog {float x=0,y=1,power=1,r=0,g=0,b=0;bool on=false;};
 // Accepts the two rows of an M2 draw: a finite, falling ramp (x < 0) with a power in (0, 64], or a flat one
 // (x = 0, y >= 1: the game's fog is off, T = 1), and a colour in [0, 1]. Anything else leaves out unchanged.
+// Some draws keep a position or a direction in c30, so a ramp must also span a yard or more and end a yard or more ahead.
 inline bool fogFromRows(const float vs30[4],const float ps2[4],Fog& out){
     for(int i=0;i<3;++i)if(!std::isfinite(vs30[i])||!std::isfinite(ps2[i]))return false;
     if(!(vs30[2]>0.f&&vs30[2]<=64.f))return false;
     const bool flat=vs30[0]==0.f&&vs30[1]>=1.f;
-    if(!flat&&!(vs30[0]<0.f))return false;
+    if(!flat&&!(vs30[0]<0.f&&vs30[0]>=-1.f&&vs30[1]>=-vs30[0]))return false;
     for(int i=0;i<3;++i)if(ps2[i]<0.f||ps2[i]>1.f)return false;
     out=Fog{vs30[0],vs30[1],vs30[2],ps2[0],ps2[1],ps2[2],!flat};
     return true;
+}
+// Additive models carry the world's ramp with a black colour. last: the reading held so far.
+inline bool blackModelFog(const Fog& f,const Fog& last){
+    const auto black=[](const Fog& v){return v.r==0.f&&v.g==0.f&&v.b==0.f;};
+    return f.on&&last.on&&black(f)&&!black(last)&&f.x==last.x&&f.y==last.y&&f.power==last.power;
 }
 // The visibility the game's fog leaves at view depth z (1: no fog).
 inline float fogVisibility(const Fog& f,float z){
