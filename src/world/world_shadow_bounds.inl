@@ -49,6 +49,13 @@
         }();
         const unsigned lights=replayBoundsPointShadowCount();
         pointBoundsValid=0;
+#if defined(_WIN32) && defined(__i386__)
+        // Keep the profile handoff trial's bytewise material comparison intact.
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)
+#endif
+            replayBoundsCache.enableShadowWeightSupport();
+#endif
         replayBoundsCache.beginFrame(diagnostics,replays.size(),lights>=4,replayCrowdBoundsOperations(),
             fixedReplayBoundsWork(),quality.coldLampBounds!=0,lights>0&&extendPointOperations);
         replayBoundsMetadata.beginFrame();

@@ -17,11 +17,11 @@ template<bool Upper> inline float outwardNormal(float value){
 struct SkinEnvelope {
     struct Bone {
         float low[3]={},high[3]={};bool used=false;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
         bool validationOnly=false;
 #endif
     };
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
     bool cameraSupport=false;
 #endif
     Bone bones[75];unsigned usedBones=0,paletteEnd=0;unsigned char order[75]={}; /* used bones in first-use order */double sumLow=INFINITY,sumHigh=-INFINITY,maxPosition[4]={0,0,0,1};
@@ -78,7 +78,7 @@ struct SkinEnvelope {
         for(unsigned slot=0;slot<4;++slot){const auto index=unsigned(indices[slot]);auto& b=bones[index];
             bool first=!b.used;
             if(first){order[usedBones++]=static_cast<unsigned char>(index);paletteEnd=std::max(paletteEnd,index+1);b.used=true;}
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
             // A zero coefficient still reads the palette. Keep its membership,
             // literal checks and arithmetic error bound, but it cannot enlarge
             // the positive-weight convex hull of this vertex.
@@ -181,7 +181,7 @@ private:
     }
     template<bool Aligned,bool Export=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
         output={};if(!constants||!validBasis(inverse))return false;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
         // Camera support never substitutes for the aligned replay envelope.
         if(cameraSupport&&(Aligned||!(sumHigh>0)))return false;
 #endif
@@ -214,7 +214,7 @@ private:
                 // Aligned bounds below compose the camera basis before extrema.
                 // Their view-axis box was discarded; keep only validation/maxima.
                 if constexpr(!Aligned){
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
                     if(b.validationOnly)continue;
 #endif
 #if defined(__SSE2__)
@@ -266,7 +266,7 @@ private:
             if((checkedBones++&7u)==0&&shouldStop&&shouldStop(stopContext))return false;any=true;
             for(unsigned axis=0;axis<3;++axis){const float* row=constants+4*(31+3*bone+axis);double lo=row[3],hi=row[3];
                 for(unsigned j=0;j<4;++j){if(!std::isfinite(row[j])||(row[j]!=0&&std::fabs(row[j])<std::numeric_limits<float>::min()))return false;largest[axis][j]=std::max(largest[axis][j],std::fabs(double(row[j])));}
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
                 if(b.validationOnly)continue;
 #endif
                 if constexpr(!Aligned){for(unsigned j=0;j<3;++j){double x=double(row[j])*b.low[j],y=double(row[j])*b.high[j];lo+=std::min(x,y);hi+=std::max(x,y);}

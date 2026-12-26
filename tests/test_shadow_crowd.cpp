@@ -328,6 +328,56 @@ static void entryBounds(){
         Budget budget;Bounds result;
         assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
         assert(cache.singleView(*key,source,shape));
+#if defined(_WIN32) && defined(__i386__)
+        {
+            // Standard client stream. Rotate camera and bone in opposite
+            // directions so view-space boxing used to expand a thin object.
+            auto typedShadow=std::make_shared<Mesh>();typedShadow->vertexCount=6;typedShadow->primitiveCount=2;
+            typedShadow->topology=D3DPT_TRIANGLELIST;
+            auto& data=typedShadow->streams[0];data.stride=20;data.bytes.resize(120);
+            for(unsigned i=0;i<6;++i){
+                const float point[]={i%2?-8.f:8.f,float(i%3)*.1f,0};
+                std::memcpy(data.bytes.data()+20*i,point,12);data.bytes[20*i+16]=i<3?0:74;
+            }
+            D3DVERTEXELEMENT9 layout[]={decl[0],decl[1],decl[2]};layout[1].Offset=16;
+            auto prepared=EnvelopeCache::prepareProgram(p,layout,3);assert(prepared);
+            Cache shadows;shadows.enableShadowWeightSupport();shadows.beginFrame(false);
+            Budget work;Bounds tight,wide;WorkInfo info;
+            const float rotated[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,0,0,0,1};
+            const float rotation[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0};
+            float rows[1024]={3,1};
+            for(unsigned first:{31u,253u})std::memcpy(rows+4*first,rotation,sizeof rotation);
+            tight.valid=true;
+            assert(shadows.calculateCheap(*prepared,*typedShadow,typedShadow,rows,rotated,work,tight,info)==Status::Budget);
+            assert(!tight.valid&&info.kind==WorkKind::Cold);
+            assert(shadows.calculatePreparedPhase(*prepared,*typedShadow,typedShadow,rows,rotated,work,tight,EnvelopeCache::Stage::All)==Status::Valid);
+            assert(cache.calculatePrepared(*prepared,*typedShadow,typedShadow,rows,rotated,work,wide)==Status::Valid);
+            assert(wide.high[1]>7&&tight.low[1]<=0&&tight.high[1]>=.2f&&tight.high[1]<.21f);
+            // Without the proven typed stream layout the original interval stays in use.
+            Bounds fallback;
+            assert(shadows.calculatePreparedPhase(*key,*source,source,rows,rotated,work,fallback,EnvelopeCache::Stage::All)==Status::Valid);
+            assert(cache.calculatePrepared(*key,*source,source,rows,rotated,work,wide)==Status::Valid);
+            assert(!std::memcmp(fallback.low,wide.low,12)&&!std::memcmp(fallback.high,wide.high,12));
+            for(unsigned pose=0;pose<128;++pose){
+                for(unsigned first:{31u,253u})for(unsigned j=0;j<12;++j)
+                    rows[4*first+j]=std::sin(float(pose+17*j+first))*(j%4==3?4000.f:3.f);
+                shadows.beginFrame(false);
+                assert(shadows.calculateCheap(*prepared,*typedShadow,typedShadow,rows,rotated,work,tight,info)==Status::Valid);
+                assert(info.paletteFirst==0&&info.paletteSpan==75);
+                std::vector<Position> points;
+                assert(worldPositions(p,*typedShadow,layout,3,rows,rotated,points)&&points.size()==6);
+                for(const auto& v:points){
+                    const float xyz[]={v.x,v.y,v.z};
+                    for(unsigned axis=0;axis<3;++axis)assert(tight.low[axis]<=xyz[axis]&&xyz[axis]<=tight.high[axis]);
+                }
+            }
+            Budget exhausted;exhausted.maxOperations=0;
+            assert(shadows.calculateCheap(*prepared,*typedShadow,typedShadow,rows,rotated,exhausted,tight,info)==Status::Budget&&!tight.valid);
+            rows[255*4+3]=NAN;
+            shadows.beginFrame(false);
+            assert(shadows.calculateCheap(*prepared,*typedShadow,typedShadow,rows,rotated,work,tight,info)!=Status::Valid&&!tight.valid);
+        }
+#endif
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         auto typed=std::make_shared<Mesh>();typed->vertexCount=6;typed->primitiveCount=2;
         typed->topology=D3DPT_TRIANGLELIST;
@@ -410,7 +460,7 @@ static void weightedEntryBounds(){
     }
     float bank[1024]={},basis[16]={};
     for(unsigned i=0;i<4;++i)basis[5*i]=1;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#if (defined(_WIN32) && defined(__i386__)) || (defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64))
     {
         SkinEnvelope tight,full;tight.cameraSupport=true;
         const Four a[3]={{2,0,0,1},{1,0,0,0},{0,1,74,0}};
@@ -430,6 +480,49 @@ static void weightedEntryBounds(){
         SkinEnvelope empty;empty.cameraSupport=true;
         assert(empty.add(zero)&&!empty.evaluate(rows,basis,box));
         assert(tight.add(zero)&&tight.evaluate(rows,basis,box)&&box.low[0]<=0&&box.high[0]>=5.5f);
+    }
+#endif
+#if defined(_WIN32) && defined(__i386__)
+    {
+        p.definitions={{0,{3,1,0,0}}};buildKernel(p);
+        auto key=EnvelopeCache::prepareProgram(p,decl,4);assert(key);
+        auto displaced=p;displaced.operations.push_back(p.operations.back());
+        assert(!SkinEnvelope::supports(displaced));
+        // Bone 74 is read by the shader but its weight is zero for every
+        // vertex. Its stale transform must not stretch the box behind the light.
+        float rows[1024]={};
+        for(unsigned row:{31u,34u,253u}){
+            for(unsigned axis=0;axis<3;++axis)rows[4*row+axis*5]=1;
+            rows[4*row+11]=row==253?-10.f:7.f;
+            if(row==253){rows[4*row+3]=-2;rows[4*row+7]=2;}
+        }
+        float matrices[6][16],center[3]={};
+        for(unsigned f=0;f<6;++f)assert(NorthlightPointShadow::faceMatrix(center,.1f,12,f,matrices[f],256));
+        const NorthlightPointShadow::FaceClip clip(matrices);
+        auto faces=[&](const Bounds& b){return clip.mask(b.low,b.high,b.valid);};
+        Cache cache;cache.enableShadowWeightSupport();cache.beginFrame(false);
+        Budget budget;Bounds box,wide;WorkInfo info;
+        assert(cache.calculatePreparedPhase(*key,*source,source,rows,basis,budget,box,EnvelopeCache::Stage::All)==Status::Valid);
+        SkinEnvelope reference;assert(reference.addMesh(p,*source,decl,4)&&reference.evaluate(rows,basis,wide));
+        assert(faces(wide)==63&&faces(box)!=0&&(faces(box)&(faces(box)-1))==0);
+        const auto initial=faces(box);
+        for(unsigned row:{31u,34u})rows[4*row+11]=-8;
+        cache.beginFrame(false);
+        assert(cache.calculateCheap(*key,*source,source,rows,basis,budget,box,info)==Status::Valid);
+        assert(info.weightedPaletteEnd==75&&faces(box)&&!(faces(box)&initial));
+        std::vector<Position> points;
+        assert(worldPositions(p,*source,decl,4,rows,basis,points)&&points.size()==3);
+        for(const auto& v:points){
+            const float xyz[]={v.x,v.y,v.z};
+            for(unsigned j=0;j<3;++j)assert(box.low[j]<=xyz[j]&&xyz[j]<=box.high[j]);
+        }
+        // Every inactive row component must still be checked before culling.
+        for(unsigned j=0;j<12;++j){
+            auto& lane=rows[253*4+j];const float previous=lane;lane=j%2?INFINITY:NAN;
+            cache.beginFrame(false);
+            assert(cache.calculateCheap(*key,*source,source,rows,basis,budget,box,info)!=Status::Valid);
+            assert(!box.valid&&faces(box)==63);lane=previous;
+        }
     }
 #endif
     for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)bank[4*row+i]=float(i+row)*.03f;

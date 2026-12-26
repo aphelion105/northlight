@@ -273,8 +273,14 @@ inline Status calculate(const NorthlightActorDeformation::Program& program,const
     for(unsigned axis=0;axis<3;++axis){output.low[axis]=std::nextafter(float(low[axis]),-std::numeric_limits<float>::infinity());output.high[axis]=std::nextafter(float(high[axis]),std::numeric_limits<float>::infinity());}
     output.valid=true;return Status::Valid;
 }
+// Keep the narrow support optional. Material bounds and pose handoff
+// diagnostics rely on the original envelope including all palette lanes.
+#if (defined(_WIN32) && defined(__i386__)) || (defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64))
+#define NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
+#endif
 #include "replay_skin_envelope.inl"
 #include "replay_envelopes.inl"
+#undef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
 using WorkInfo=EnvelopeCache::WorkInfo;
 using WorkKind=EnvelopeCache::Kind;
 using Prepared=EnvelopeCache::Prepared;
@@ -322,6 +328,9 @@ class Cache {
     void evict(){auto oldest=entries_.end();for(auto it=entries_.begin();it!=entries_.end();++it)if(oldest==entries_.end()||it->second.owner.expired()||it->second.touched<oldest->second.touched){oldest=it;if(it->second.owner.expired())break;}
         if(oldest!=entries_.end()){bytes_-=oldest->second.bytes;entries_.erase(oldest);}}
 public:
+#if defined(_WIN32) && defined(__i386__)
+    void enableShadowWeightSupport(){envelopes_.enableCameraSupport(true);}
+#endif
     void clear(){envelopeValid_=fallbackValid_=deferred_=0;replayCursor_=readyCursor_=heavyCursor_=buildCursor_=0;envelopes_.clear();entries_.clear();scratch_.clear();bytes_=0;clock_=hits_=misses_=avoidedVertices_=lookupNanoseconds_=0;lookupCalls_=0;}
     void beginFrame(bool diagnostics=true,size_t packets=0,bool manyPointShadows=false,bool crowdOperations=true,bool workOnly=false,bool coldLampBounds=false,bool extendPointOperations=false){
         envelopeValid_=fallbackValid_=deferred_=0;
