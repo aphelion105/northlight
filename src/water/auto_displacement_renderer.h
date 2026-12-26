@@ -119,7 +119,39 @@ class NorthlightAutoDisplacement {
     NorthlightShaderLookup::MaterialTable<IDirect3DVertexShader9*,Material> materials;
     std::vector<Texture>& textures=geometry.textures;
     std::unordered_map<const Mesh*,Bounds> bounds;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    // Upper nibble counts residents, lower nibble XORs four-bit address tags.
+    // Only empty buckets or singletons with a different tag prove absence.
+    // Saturation is sticky until clear. No owner or address is retained.
+    // A possible hit still needs the map and weak-owner check. The LRU links
+    // and unlinks exactly once per map entry. Touch only changes the order.
+    struct BoundsOrder {
+        NorthlightIntrusiveLRU::List<Bounds> order;
+        static constexpr unsigned Bits=14;
+        std::array<uint8_t,1u<<Bits> counts{};
+        static unsigned bucket(const Mesh* key)noexcept{
+            return (uint32_t(uintptr_t(key)>>3)*0x9e3779b9u)>>(32-Bits);
+        }
+        static unsigned tag(const Mesh* key)noexcept{return (uintptr_t(key)>>5)&15;}
+        bool absent(const Mesh* key)const noexcept{
+            const unsigned v=counts[bucket(key)];
+            return v<32&&v!=(16|tag(key));
+        }
+        void append(Bounds& b)noexcept{
+            auto& count=counts[bucket(b.key)];if(count<240)count=uint8_t((count+16)^tag(b.key));
+            order.append(b);
+        }
+        void remove(Bounds& b)noexcept{
+            auto& count=counts[bucket(b.key)];if(count<240)count=uint8_t((count-16)^tag(b.key));
+            order.remove(b);
+        }
+        void clear()noexcept{order.clear();counts.fill(0);}
+        Bounds* oldest()const noexcept{return order.oldest();}
+        void touch(Bounds& b)noexcept{order.touch(b);}
+    } boundsLRU;
+#else
     NorthlightIntrusiveLRU::List<Bounds> boundsLRU;
+#endif
     NorthlightReplayBounds::EnvelopeCache poseEnvelopes{true,[] {
         const char* value=std::getenv("NORTHLIGHT_TEST_POSE_CERTIFICATES");
         return value&&std::strcmp(value,"512")==0;
@@ -253,6 +285,9 @@ class NorthlightAutoDisplacement {
     unsigned earlyPoseBudgetRejects=0;
     unsigned poseKernelVertices[4]={},poseByteIndexVertices=0; // Completed fallback vertices, by evaluator (not budget refusals).
     auto cachedBounds(const std::shared_ptr<const Mesh>& source){
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        if(boundsLRU.absent(source.get())){++boundsMisses;return bounds.end();}
+#endif
         auto found=bounds.find(source.get());
         // Weak ownership avoids charging/retaining full geometry for a tiny bound.
         // Control-block identity still rejects expired snapshots and address reuse.
