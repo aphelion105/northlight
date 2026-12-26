@@ -15,10 +15,12 @@ int tideglassReflectionView(const Config& config){
 }
 
 unsigned tideglassReflectionPercent(const Config& config){
+    unsigned level=gpuBudgetLevel.load(std::memory_order_relaxed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* value=getenv("NORTHLIGHT_TEST_REFLECTION_RESOLUTION"))return unsigned(std::atoi(value));
+    if(const char* value=getenv("NORTHLIGHT_TEST_GPU_BUDGET_LEVEL"))level=unsigned(std::atoi(value));
 #endif
-    return config.reflectionResolution;
+    return NorthlightGpuBudget::reflectionPercent(config.reflectionResolution,level);
 }
 
 // Geometry for an owned reflection, held by the frame until its recording retires. Empty when there is none to show.

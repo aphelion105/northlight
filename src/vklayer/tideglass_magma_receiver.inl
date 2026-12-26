@@ -154,7 +154,7 @@ void tideglassMagmaFogRows(const nlvk::FrameState& state,float (*rows)[4]){
 }
 
 bool drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const Config& config,
-                            const VkViewport& viewport,const HostTarget& receiver,const HostTarget& halo){
+                            const VkViewport& viewport,const HostTarget& receiver,const HostTarget& halo,const TideglassGroundMap& ground){
     if(!config.enable||!config.lava||!state.hazeInputs)return false;
     const auto* patterns=magmaPatterns(dev,cb,frame);
     if(!patterns)return false;
@@ -165,6 +165,7 @@ bool drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     tideglassViewRows(rows,state,viewport,frame.world.key.w,frame.world.key.h);
     rows[9][0]=nlvk::liquidSeconds(config.testSeconds,GetTickCount64());
     tideglassMagmaFogRows(state,rows);
+    if(ground.bed.view)NorthlightTideglass::groundFieldRows(rows,ground.origin,ground.liquid);
     // The Native shader uses the screen-measured halo at shores when terrain is absent.
     // No motion map has been captured for this pass, so agitation stays zero.
     HostPass pass;
@@ -173,6 +174,7 @@ bool drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[0]={receiver.view};
     for(unsigned slot:{5u,6u,7u,8u})pass.textures[slot]={neutral->view,true};
+    if(ground.bed.view){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
     constexpr auto sampled=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     using M=MagmaPatterns;
     pass.textures[9]={patterns->images[M::Cells].sampled(),true,sampled,patterns->linear};
@@ -188,14 +190,14 @@ bool drawTideglassMagmaShade(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
         frame.usesMagmaPatterns=true;
     }
     static std::atomic<bool> logged{false};
-    if(!logged.exchange(true))logf("TIDEGLASS magma shade active source=Native patterns=authored shore=screen agitation=unavailable");
+    if(!logged.exchange(true))logf("TIDEGLASS magma shade active source=Native patterns=authored shore=%s agitation=unavailable",ground.bed.view?"ground":"screen");
     record(cb,"NORTHLIGHT_TIDEGLASS_MAGMA_SHADE");
     return true;
 }
 
 void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const Config& config,
                            const VkViewport& viewport,const HostTarget& receiver,const HostTarget& halo,
-                           const HostTarget& water,const HostTarget& effect,bool fel,bool mixed){
+                           const HostTarget& water,const HostTarget& effect,const TideglassGroundMap& ground,bool fel,bool mixed){
     if(!config.enable||!config.lava||!state.hazeInputs||&halo!=&frame.magmaGlowHalo||!frame.magmaGlowMips)return;
     const auto* neutral=tideglassMagmaNeutral(dev,cb,frame);
     const auto* scene=neutral?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
@@ -207,6 +209,7 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     rows[9][0]=1.f/halo.w;rows[9][1]=1.f/halo.h;rows[9][2]=4.f;
     rows[9][3]=.5f*viewport.height*state.projection.py;
     rows[91][0]=float(fel);rows[91][1]=float(mixed);
+    if(ground.bed.view)NorthlightTideglass::groundFieldRows(rows,ground.origin,ground.liquid);
     HostPass pass;
     pass.name="Tideglass magma glow";pass.code=tideglass_magma_glow_spv;pass.bytes=sizeof tideglass_magma_glow_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
@@ -215,19 +218,20 @@ void drawTideglassMagmaGlow(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     pass.textures[2]={scene->view};
     pass.textures[3]={frame.magmaGlowMips,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,dev->host.magmaGlowSampler};
     for(unsigned slot:{4u,5u,7u,8u})pass.textures[slot]={neutral->view,true};
+    if(ground.bed.view){pass.textures[7]=ground.bed;pass.textures[8]=ground.shore;}
     if(mixed)pass.textures[5]={frame.magmaGlowColourMips,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,dev->host.magmaGlowSampler};
     pass.textures[6]={water.view};pass.textures[15]={effect.view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return;
     static std::atomic<bool> logged{false};
-    if(!logged.exchange(true))logf("TIDEGLASS magma glow active source=Native shore=screen haloLevels=%u",frame.magmaGlowLevels);
+    if(!logged.exchange(true))logf("TIDEGLASS magma glow active source=Native shore=%s haloLevels=%u",ground.bed.view?"ground":"screen",frame.magmaGlowLevels);
     record(cb,"NORTHLIGHT_TIDEGLASS_MAGMA_GLOW");
 }
 
 const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                                            const nlvk::AoSettings& settings,const VkViewport& viewport,[[maybe_unused]] const HostTarget& replayed,
                                            const HostTarget& magma,const HostTarget& water,const HostTarget& effect,unsigned draws,bool bracket,[[maybe_unused]] bool colourBracket,
-                                           const HostTarget* fel,unsigned felDraws){
+                                           const HostTarget* fel,unsigned felDraws,const TideglassGroundMap& ground){
     if(frame.world.key.owner!=cb)return nullptr;
     const HostTarget *prefix=nullptr,*magmaBefore=nullptr,*magmaAfter=nullptr,*target;
     {
@@ -272,8 +276,8 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
 #endif
     // A glow around magma that kept its stock look would be half an effect.
     if(halo&&settings.water&&!projectedOnly&&!nativeColour&&
-       (!settings.tideglassMagmaShade||drawTideglassMagmaShade(dev,cb,frame,state,settings.water->config,viewport,*target,*halo))&&settings.tideglassMagmaGlow)
-        drawTideglassMagmaGlow(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,water,effect,fel!=nullptr,mixed);
+       (!settings.tideglassMagmaShade||drawTideglassMagmaShade(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,ground))&&settings.tideglassMagmaGlow)
+        drawTideglassMagmaGlow(dev,cb,frame,state,settings.water->config,viewport,*target,*halo,water,effect,ground,fel!=nullptr,mixed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(viewMode){
         const HostTarget *colourBefore=nullptr,*colourAfter=nullptr,*colourFinal=nullptr;

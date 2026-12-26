@@ -591,6 +591,8 @@ int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name,nlvk::Family 
     if(!t.open||t.owner[t.slot]!=cb)return -1;
     if(t.used[t.slot]>=HostTimer::Stages){
         t.overflow[t.slot]=true;
+        static std::atomic<bool> logged{false};
+        if(!logged.exchange(true))logf("EFFECTS gpu timing is full at %u passes, GpuBudgetMs misses the rest from %s",HostTimer::Stages,name);
         return -1;
     }
     const unsigned i=t.used[t.slot]++;
@@ -1255,6 +1257,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:dev->surfaceMaskVariants){
         dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
         if(entry.second.projected)dev->DestroyPipeline(device,entry.second.projected,nullptr);
+        if(entry.second.stock)dev->DestroyPipeline(device,entry.second.stock,nullptr);
     }
     for(const auto& entry:dev->nameMaskVariants)dev->DestroyPipeline(device,entry.second,nullptr);
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
@@ -1262,6 +1265,7 @@ void hostDeviceGone(Device* dev){
     for(const auto& entry:host.multiPasses)if(entry.pass)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->actorMaskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:dev->stockLiquidPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->framebuffers)if(entry.second.marker)dev->DestroyFramebuffer(device,entry.second.marker,nullptr);
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);

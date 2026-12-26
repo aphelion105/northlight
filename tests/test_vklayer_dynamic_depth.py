@@ -128,7 +128,7 @@ manifest.write_bytes(original.replace(b'name Diffuse_T1:0', b'name MapObjFixture
 try:
     no_copy_env = dynamic | {'NORTHLIGHT_TEST_DYNAMIC_DEPTH_NO_COPY': '1'}
     mixed_receiver = dict(receiver, water_scene='mixed', water_snapshot=1)
-    ((static_inline, static_log), (dynamic_inline, inline_log), (unmarked, unmarked_log),
+    ((static_inline, static_log), (dynamic_inline, inline_log), (unset_masks, unset_log),
      (_, writer_log), (_, stencil_off_log), (_, stencil_on_log),
      (_, mixed_static_log), (_, mixed_dynamic_log)) = run_parallel([
         (3, dict(test_env=static | inline, **receiver)),
@@ -147,9 +147,9 @@ assert ROOM_COMPOSITE in static_log, static_log[-3500:]
 assert ROOM_COMPOSITE in inline_log, inline_log[-3500:]
 assert static_inline[140][270] != static_inline[140][300], 'the draw after the inline effect did not render'
 assert dynamic_inline == static_inline, 'the draw after the receiver mark lost game depth state'
-assert 'DYNDEPTH clone' in unmarked_log, unmarked_log[-3500:]
-assert 'RECEIVERMARK composite' not in unmarked_log, 'receiver mark used unset dynamic stencil masks'
-assert unmarked[140][270] == static_inline[140][270], 'stencil mask fallback changed the following game draw'
+assert 'DYNDEPTH clone' in unset_log, unset_log[-3500:]
+assert ROOM_COMPOSITE in unset_log, 'stencil masks that the game never sets switched the marks off'
+assert unset_masks == static_inline, 'unset stencil masks changed the marks or the following game draw'
 assert 'DYNDEPTH clone P=' not in writer_log, 'the writer case created an effect copy'
 assert 'RECEIVERMARK fallback=client-pipeline-writes-0x70' in writer_log, 'the game stencil writer went undetected'
 for mixed_log in mixed_receiver_logs:

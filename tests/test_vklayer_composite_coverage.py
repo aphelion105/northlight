@@ -25,7 +25,7 @@ build = read('scripts/build_vulkan_layer.py')
 
 assert 'pass.textures[slot::EffectCoverage]={effect->view}' in composite, 'the composite is not given the effect mask'
 assert 'rows[79][0]=1.f' in composite, 'EffectCoverageInfo.x is not switched on'
-assert 'drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks,effect)' in layer, 'the call site passes no effect mask'
+assert 'drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks,state.fog,effect)' in layer, 'the call site passes no effect mask'
 assert "if table == 'Composite':" in build and 'coverageTransmission=1-saturate(effect.a);' in build, \
     "the layer's composite shader still reads coverage from .r"
 print('world composite coverage: ok')

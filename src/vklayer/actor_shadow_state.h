@@ -29,6 +29,8 @@ struct State {
     std::vector<VkPipelineLayout> retiredLayouts;
     std::unordered_map<VkPipeline,Variant> variants;
     std::unordered_map<VkPipeline,Variant> mirrorVariants;
+    // Colour and depth from the camera itself, for actors that stock slime hides.
+    std::unordered_map<VkPipeline,Variant> viewVariants;
     std::atomic<bool> drawn{false};
     std::atomic<bool> indirectDrawn{false};
 };

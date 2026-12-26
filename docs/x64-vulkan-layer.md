@@ -103,10 +103,11 @@ proxy, through the same settings service, and no longer from `northlight.debug.i
   swapchains (`B8G8R8A8` or `R8G8B8A8` with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`);
   float (scRGB) and other colour-space swapchains get no panel.
 - **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
-  controller. At level 3 the atmosphere volume marches 40 steps instead of 48.
-  Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
-  frame from a GPU-bound one and has no reflection-source cut, so the tracker
-  lists this key as Approximated.
+  controller. Tideglass reflections trace at 75% resolution or less at level 2,
+  and 50% or less at level 3. Level 3 also marches the atmosphere volume in 40
+  steps instead of 48. Level changes are logged as `GPUBUDGET`. The layer cannot
+  tell a CPU-bound frame from a GPU-bound one and has no lamp-reflection cut, so
+  the tracker lists this key as Approximated.
 - **`Diagnostics`.** At 0 (default) the log keeps startup, settings, error and
   first-use lines. Per-object traces (`PIPELINE`, `IMAGE`, …), repeated and
   periodic lines, and `PACING` need 1 (**Diagnostic logging** in the panel).
@@ -347,7 +348,8 @@ Working:
   and preserves later effects, dry pixels, and destination alpha.
   The wave, foam, clarity and blur keys act through the shared shader. Shore foam, shore
   waves and slime folds need `northlight-liquids-d3d11.bin`. World-cache terrain fills in
-  ground heights it lacks. `FineHighlights = 1`
+  ground heights it lacks, up to 320 yards above or below the camera as on D3D9: the ground
+  under floating Dalaran is not the bed of its canals. `FineHighlights = 1`
   selects the finer sun highlights and adds glints from up to four nearby lamps, which
   also needs `LocalLights`. The view into the water never takes color from something in front of it.
   Storms, and fog that ends within 800 yards, make the water duller. `OvercastWater` sets how much,
@@ -400,8 +402,8 @@ Working:
   quarter-resolution halo, but only if the shading succeeded. The `tideglassmagmabracket = 1` startup option in `northlight.debug.ini` tests
   ownership using depth captured immediately before and after the stock magma
   draws, and does nothing with `Lava` off. It is limited to a contiguous verified magma block in a compatible
-  mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
-  pending. The magma passes are gated (Tideglass).
+  mixed secondary command buffer. Banks and glow follow the ground heights near the
+  camera. Glow far from it and temporal stirring remain pending. The magma passes are gated (Tideglass).
 - **Tideglass ship wakes.** With `Surface` or `Underwater` on, the layer uses verified ship motion and the shared analytic wake shader. The stock
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
@@ -1366,6 +1368,13 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **Some world passes are drawn straight into the primary command buffer** (Dalaran
+  sewers). `splitWaterScene` sees only secondaries, so `captureDirectWater` ends such
+  a pass before its first liquid, copies the scene and resumes.
+- **The client reports an outdoor sky in the Dalaran sewers.** Take "under water" from
+  the camera's depth, not from the sky state.
+- **Reading mapped GPU memory one value at a time costs milliseconds.** Group the
+  reads with `NorthlightMappedRead::gather` or `copy`.
 - **An actor radius counted from the camera drops the player.** `ActorShadowCpuMs`
   can lower the radius to 12 yards, less than the camera's usual distance, and takes
   2 to 32 seconds per step to raise it. Lamp shadows therefore also count it from
@@ -1494,9 +1503,10 @@ family that gets no class.
   - `blob_shadow.inl`'s `boundSetHit`/`recordHit` only see images whose family
     arms `blobshadow::tracking` (`blobImageCreated`, `blobModule`) and
     registers in `blobTracked`.
-  - Check `world_composite.inl`'s neutral stubs (`LegacyFog`, `WaterMask`,
+  - Check `world_composite.inl`'s neutral stubs (`WaterMask`,
     `EffectCoverage`) before folding a pass into `WorldComposite`; stubbed
-    inputs skip masking and attenuation. The composite is given the effect mask
+    inputs skip masking and attenuation. `LegacyFog` carries the game's own fog,
+    so that only the surface behind it is relit. The composite is given the effect mask
     (`EffectCoverageInfo.x`) and reads coverage from `.a`: the layer's mask keeps
     alpha coverage in `.a` and additive light in rgb, unlike D3D9's `.r`, and
     `build_vulkan_layer.py` rewrites the read for the layer only. Without it a

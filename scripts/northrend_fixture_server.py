@@ -77,6 +77,10 @@ STORMWIND = 'stormwind-moon-floor'
 # Lower Trade District street. The surrounding stock WMO roofs supply the higher fog-field samples.
 STORMWIND_SPAWN = (-8867.96, 673.57, 97.9, 1.15)
 STORMWIND_TILE = '30_48'
+UNDERCITY = 'undercity-slime'
+# Over the outer canal, looking along it. Its slime lies at -64.5 yards, inside the city's WMO.
+UNDERCITY_SPAWN = (1436.0, 238.0, -60.0, .5 * math.pi)
+UNDERCITY_TILE = '31_29'
 THRONE = 'stormwind-throne'
 # Stormwind Keep, facing the throne from the end of the carpet.
 THRONE_SPAWN = (-8455.0, 349.5, 124.0, 5.32)
@@ -107,7 +111,7 @@ CLIENT_KEY = bytes.fromhex('c2b3723cc6aed9b5343c53ee2f4367ce')
 QUEST = 'quest'
 QUEST_STATUS = {2: 8, 3: 5}  # Available and incomplete quests use distinct native marker models.
 SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE, QUEST,
-          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, THRONE, GOLDSHIRE_INN,
+          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, UNDERCITY, THRONE, GOLDSHIRE_INN,
           GRIZZLY_TRANSMISSION)
 RAIN_STATE = 5  # Heavy rain in the 3.3.5 SMSG_WEATHER state table.
 SNOW_STATE = 8
@@ -171,7 +175,7 @@ def scene_roster(scene, crowd_size=DEFAULT_CROWD_SIZE):
     if scene == QUEST:
         crowd = crowd_roster(SMALL_BENCHMARK_CROWD)
         return {guid: crowd[source] for guid, source in zip(QUEST_STATUS, (7, 8))}
-    if scene in (SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, GRIZZLY_TRANSMISSION):
+    if scene in (SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, UNDERCITY, GRIZZLY_TRANSMISSION):
         roster = crowd_roster(SMALL_BENCHMARK_CROWD)
         spawn = spawn_for(scene)
         for guid, (name, pos, appearance, equipment) in roster.items():
@@ -328,7 +332,7 @@ def spawn_for(scene):
             'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, SUBMERGED: SUBMERGED_SPAWN,
             HARBOUR: HARBOUR_SPAWN, MAGMA: MAGMA_SPAWN, VALGARDE: VALGARDE_SPAWN,
             AURORA: AURORA_SPAWN, SEWERS: SEWERS_SPAWN, CANOPY: CANOPY_SPAWN, FELWOOD: FELWOOD_SPAWN,
-            STORMWIND: STORMWIND_SPAWN, THRONE: THRONE_SPAWN, GOLDSHIRE_INN: GOLDSHIRE_INN_SPAWN,
+            STORMWIND: STORMWIND_SPAWN, UNDERCITY: UNDERCITY_SPAWN, THRONE: THRONE_SPAWN, GOLDSHIRE_INN: GOLDSHIRE_INN_SPAWN,
             GRIZZLY_TRANSMISSION: GRIZZLY_TRANSMISSION_SPAWN}.get(scene, SPAWN)
 
 
@@ -347,6 +351,8 @@ def map_for(scene):
         return (0, 12, 'Azeroth')
     if scene in (STORMWIND, THRONE):
         return (0, 1519, 'Azeroth')
+    if scene == UNDERCITY:
+        return (0, 1497, 'Azeroth')
     if scene == FELWOOD:
         return (1, 2077, 'Kalimdor')
     return (1, 392, 'Kalimdor') if scene in (RATCHET_PAN, SUBMERGED, HARBOUR) else (MAP, ZONE, 'Northrend')

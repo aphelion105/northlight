@@ -70,7 +70,7 @@ void actorShadowVertex(Device* dev,VkShaderModule original,const nlvk::actor_spi
         store.emplace(original,shader);
         return true;
     };
-    if(make(dev->actorSun.vertex,nlvk::actor_shadow_spirv::vertex(code))&&dev->actorSun.shadows){
+    if(make(dev->actorSun.vertex,nlvk::actor_shadow_spirv::vertex(code))&&(dev->actorSun.shadows||dev->actorSun.mirror)){
         bool guardsProjection=false;
         const auto guarded=nlvk::actor_shadow_spirv::vertex(code,&guardsProjection);
         if(guardsProjection)make(dev->actorSun.guardedVertex,guarded);
@@ -167,13 +167,16 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
         }
         state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid,unculled,unculledIndirect});
     }
-    if(state.mirrorPass&&std::none_of(dynamic,end,[](VkDynamicState value){
+    if(!state.mirrorPass)return;
+    auto attachment=info.pColorBlendState->pAttachments[0];
+    blend.pAttachments=&attachment;
+    variant.renderPass=state.mirrorPass;
+    if(const auto view=make())
+        state.viewVariants.emplace(original,nlvk::actor_shadow::Variant{view,layout->second,makeGuarded()});
+    if(std::none_of(dynamic,end,[](VkDynamicState value){
            return value==VK_DYNAMIC_STATE_FRONT_FACE||value==VK_DYNAMIC_STATE_CULL_MODE;
        })){
-        auto attachment=info.pColorBlendState->pAttachments[0];
-        blend.attachmentCount=1;blend.pAttachments=&attachment;
         raster.frontFace=raster.frontFace==VK_FRONT_FACE_CLOCKWISE?VK_FRONT_FACE_COUNTER_CLOCKWISE:VK_FRONT_FACE_CLOCKWISE;
-        variant.renderPass=state.mirrorPass;
         if(const auto colourPipeline=make())
             state.mirrorVariants.emplace(original,nlvk::actor_shadow::Variant{colourPipeline,layout->second});
     }
@@ -192,6 +195,7 @@ void actorShadowDeviceGone(Device* dev){
     const auto destroy=[&](VkPipeline pipeline){dev->DestroyPipeline(dev->handle,pipeline,nullptr);};
     for(const auto& item:state.variants)nlvk::actor_shadow::destroyPipelines(item.second,destroy);
     for(const auto& item:state.mirrorVariants)nlvk::actor_shadow::destroyPipelines(item.second,destroy);
+    for(const auto& item:state.viewVariants)nlvk::actor_shadow::destroyPipelines(item.second,destroy);
     for(const auto& item:state.layouts)dev->DestroyPipelineLayout(dev->handle,item.second,nullptr);
     for(const auto layout:state.retiredLayouts)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
     for(const auto& item:state.vertex)dev->DestroyShaderModule(dev->handle,item.second,nullptr);

@@ -21,10 +21,14 @@ void captureTideglassSplashes(Device* dev,VkCommandBuffer cb,unsigned vertices,u
     if(input.offset>UINT64_MAX-offset-length)return;
     float age=0;
     const auto read=[&](unsigned from,unsigned count,RainVertex* out){
-        std::lock_guard<std::mutex> guard(objectLock);
+        // A new packet is about 435 KB of slow write-combined memory, so other threads get objectLock back first.
+        std::unique_lock<std::mutex> objects(objectLock);
         const auto* raw=bufferBytes(dev,input.buffer,input.offset+offset,length);
-        if(raw)std::memcpy(out,raw+from*sizeof *out,count*sizeof *out);
-        return raw!=nullptr;
+        if(!raw)return false;
+        std::shared_lock<std::shared_mutex> reading(mappedReads);
+        objects.unlock();
+        NorthlightMappedRead::copy(reinterpret_cast<unsigned char*>(out),raw+from*sizeof *out,count*sizeof *out);
+        return true;
     };
     {
         std::lock_guard<std::mutex> guard(objectLock);

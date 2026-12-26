@@ -13,6 +13,7 @@
 #include "../world/stock_precipitation_x64.h"
 #include "../world/stock_sky_cloud_x64.h"
 #include "../world/client_builds_x64.h"
+#include "../sky/weather_memory.h"
 #include "vklayer_logic.h"
 
 namespace nlvk {
@@ -357,6 +358,19 @@ inline NorthlightX64World::StockPrecipitationStatus readStockWeather(NorthlightX
         return verifyStockPrecipitation(get,image.world.base,image.text,image.data,image.readOnly,image.world.layout,*build);
     }();
     return probeStockPrecipitation(get,source,sample);
+}
+
+// One frame of weather for the fog, the sky and the water: the client's own value if it can be read, else the counted draws.
+// rain, snow: how much of a full storm the frame drew, 0 to 1.
+inline NorthlightWeather::Sample weatherSample(float rain,float snow,const NorthlightWeatherMemory::Reading& client){
+    using NorthlightWeather::Kind;
+    NorthlightWeather::Sample sample;
+    const float drawn=std::max(rain,snow);
+    if(drawn>0.f)sample.kind=rain>=snow?Kind::Rain:Kind::Snow;
+    sample.draws=drawn>0.f;
+    sample.primitives=uint32_t(drawn*NorthlightWeather::kFullPrimitives+.5f);
+    sample.memory=client.valid;sample.memoryKind=client.kind;sample.memoryIntensity=client.intensity;
+    return sample;
 }
 
 // The weather for the view from below. The rain draws don't count there, so it comes from the client's own value.

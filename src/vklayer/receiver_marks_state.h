@@ -1,6 +1,6 @@
 // State of the receiver marks (lights-gi step 9 Part B, receiver_marks.inl): D3D9 marks unlit, prelit and room receivers in the stencil
-// and runs WorldUnlitComposite/WorldPrelitComposite over them. The layer marks the WMO draws its classifier calls prelit/authored with a
-// stencil-writing twin of the client's pipeline and clears its bits after the room passes.
+// and runs WorldUnlitComposite/WorldPrelitComposite over them. The layer marks the WMO and M2 draws its classifier calls prelit/authored by
+// drawing them again into the stencil after the world pass, and clears its bits after the room passes.
 #pragma once
 #include <atomic>
 #include <map>
@@ -11,20 +11,19 @@
 #include <vulkan/vulkan.h>
 
 struct ReceiverMarks {
-    enum Fallback : unsigned {None, NoStencil, StoreOp, LoadDontCare, TwinFailed, DepthBind, ClientWriter, StencilClear, ResetSkipped, UnknownPass, Count};
-    std::unordered_map<VkPipeline,VkPipeline> twins;      // receiver pipeline -> its stencil-writing twin (classLock)
-    std::mutex lock;                                      // guards marked and the reset objects
-    std::unordered_map<VkCommandBuffer,unsigned> marked;  // levels recorded by each command buffer since it began
+    enum Fallback : unsigned {None, NoStencil, VariantFailed, DepthBind, ClientWriter, ResetSkipped, UnknownPass, Count};
+    std::unordered_map<VkPipeline,VkPipeline> variants;   // receiver pipeline -> the one that only writes the mark (classLock)
+    std::mutex lock;                                      // guards the reset objects
     std::atomic<unsigned> failure{None};                  // the first fallback: every receiver is ordinary from then on
     std::atomic<unsigned> logged{0};                      // fallback reasons already logged
-    std::atomic<bool> m2Logged{false},activeLogged{false},passLogged{false};
+    std::atomic<bool> activeLogged{false},passLogged{false};
     struct Reset {VkFormat depth;VkImageLayout layout;VkRenderPass pass;VkPipeline pipeline;};
-    std::vector<Reset> resets;                            // the stencil-clearing pass and pipeline per depth format and layout
+    std::vector<Reset> resets;                            // the stencil pass and its clearing pipeline per depth format and layout
 };
 // Evidence-only counters (NORTHLIGHT_VKLAYER_EVIDENCE=Lights): receiver-class pipeline decisions and WMO draws, summarised every 600 presents.
 struct ReceiverMarkStats {
     std::mutex lock;
-    unsigned pipelines = 0, twins = 0, byClass[2][2] = {};   // [wmo, model][twin, fallback]
+    unsigned pipelines = 0, variants = 0, byClass[2][2] = {};   // [wmo, model][variant, fallback]
     std::map<std::string, unsigned> reasons;
     std::atomic<unsigned> wmoDraws{0}, wmoMarked{0}, marksNow{0};
 };

@@ -189,10 +189,10 @@ These are the umbrella checks applied to this family. Prior accepted families re
 - [ ] AC-3 → steps 13–14. Every Dropped entry carries a written reason and the user's sign-off. (manual — leave unticked, report as pending)
 - [x] AC-4 → steps 1–3. Preserve out-of-scope entries and alternatives including water-host.ini [WaterIntegration] Enable.
 - [x] AC-5 → steps 2–12. Each accepted setting from file and panel matches reference range, default, preset and effect. Producer 1 survives file load and unrelated saves and is absent from selectable options.
-- [ ] AC-6 → steps 2–4, 13. Feature control remains in shared settings. No new diagnostic or environment feature switches. Old debug feature entries cannot override defaults.
+- [x] AC-6 → steps 2–4, 13. Feature control remains in shared settings. No new diagnostic or environment feature switches. Old debug feature entries cannot override defaults.
 - [ ] AC-7 → steps 2–4, 14. Existing files survive startup migrations and absent shared files retain the foundation's factory behavior.
 - [ ] AC-8 → steps 3–4, 14. Before acceptance only evidence can enable the family. Afterward shared defaults apply. Effects off always wins.
-- [ ] AC-9 → step 13. Benchmark on/off staging, isolated family control and activation witnesses pass.
+- [x] AC-9 → step 13. Benchmark on/off staging, isolated family control and activation witnesses pass.
 - [ ] AC-10 → steps 2–3, 14. Verify English Water panel edits, preset, reset, save, reload, monitor and diagnostics in game. (manual — leave unticked, report as pending)
 - [ ] AC-11 → steps 4–14. All pass variants have offscreen coverage. Same-pose A/B and matched user review cover D3D9 and the four Native exceptions. (manual — leave unticked, report as pending)
 - [ ] AC-12 → step 13. Each matched performance comparison meets the three-run 98 percent median FPS floor.
@@ -340,7 +340,7 @@ Keep each task's tests and generated changes with its implementation. Follow §2
   - *Satisfies* AC-1, AC-6, AC-9, AC-11, AC-16, AC-17
   - *Commit* `Stage isolated Tideglass comparisons and record run evidence`
 
-- [ ] **8.3 Run matched comparisons and collect visual, performance, and budget approval** — step 13, measured runs and review
+- [x] **8.3 Run matched comparisons and collect visual, performance, and budget approval** — step 13, measured runs and review
   - *Done when* Run harbour, ratchet, underwater, sewers slime, magma, and Native short-distance/puddle comparisons with matched controls. Retain failed attempts, require three alternating runs per backend, median average FPS at least 98% of D3D9, and reduced layer work under `GpuBudgetMs`. Present matched images to the user and record approval and any signed exceptions before opening the gate.
   - *Satisfies* AC-1, AC-3, AC-6, AC-9, AC-11, AC-12, AC-13, AC-16, AC-17
   - *Commit* `Record reviewed Tideglass comparison results`

@@ -119,17 +119,27 @@ void skyFreeVisReadback(Device* dev, SkyVisReadback& slot) {
     slot = {};
 }
 
-// Re-classifies a tracked SkyImage after either target mip uploads. Caller holds objectLock.
-void skyReclassifyLocked(Device* dev, SkyTrackedImage& img) {
+// Re-classifies a tracked SkyImage after either target mip uploads. The caller holds `objects` on objectLock; the match
+// against the sun and moon art decodes the texture, so it runs without the lock.
+void skyReclassify(Device* dev, VkImage image, std::unique_lock<std::mutex>& objects) {
+    auto& images = dev->skyTextures.images;
+    auto found = images.find(image);
+    if (found == images.end()) return;
     skyEnsureAssetsLocked(dev);
+    const SkyTrackedImage img = found->second;
+    objects.unlock();
     const auto c = nlvk::skytex::classifyUpload(
         img.skyHash, img.skyFormat, img.skyWidth, img.skyHeight,
-        img.skyBytes.empty() ? nullptr : img.skyBytes.data(), img.skyBytes.size(),
+        img.skyBytes ? img.skyBytes->data() : nullptr, img.skyBytes ? img.skyBytes->size() : 0,
         &dev->skyTextures.sunMatch, &dev->skyTextures.moonMatch,
         &dev->skyTextures.emissionCatalog,
         img.emissionHash, img.emissionFormat, img.emissionWidth, img.emissionHeight, 0u);
-    img.tag = c.tag;
-    img.billboardIdx = c.billboardIndex;
+    objects.lock();
+    found = images.find(image);
+    // An upload of the other mip can finish first; its own call then classifies both.
+    if (found == images.end() || found->second.skyHash != img.skyHash || found->second.emissionHash != img.emissionHash) return;
+    found->second.tag = c.tag;
+    found->second.billboardIdx = c.billboardIndex;
 }
 
 } // namespace
@@ -172,50 +182,49 @@ void skyImageGone(Device* dev, VkImage image) {
 // CmdCopyBufferToImage hook: hashes staged bytes for both skyMip (<= 128) and emissionMip (<= 32).
 void skyUpload(Device* dev, VkBuffer source, VkImage image, uint32_t count, const VkBufferImageCopy* regions) {
     if (!skyFamilyOn()) return;
-    std::lock_guard<std::mutex> g(objectLock);
-    auto found = dev->skyTextures.images.find(image);
-    if (found == dev->skyTextures.images.end()) return;
-    auto& img = found->second;
+    std::unique_lock<std::mutex> objects(objectLock);
+    auto& images = dev->skyTextures.images;
     bool updated = false;
     for (uint32_t i = 0; i < count; ++i) {
         const auto& r = regions[i];
         if (r.imageSubresource.baseArrayLayer || r.imageOffset.x || r.imageOffset.y || r.imageOffset.z ||
             r.imageExtent.depth != 1)
             continue;
+        auto found = images.find(image);
+        if (found == images.end()) return;
+        const auto& img = found->second;
         const int mip = int(r.imageSubresource.mipLevel);
-        if (mip == img.skyLevel && r.imageExtent.width == img.skyWidth && r.imageExtent.height == img.skyHeight) {
-            const size_t need = nlvk::weathertex::levelBytes(img.code, img.skyWidth, img.skyHeight, r.bufferRowLength);
-            const unsigned char* bytes = bufferBytes(dev, source, r.bufferOffset, need);
-            if (bytes) {
-                const size_t pitch = nlvk::weathertex::rowPitch(img.code, r.bufferRowLength);
-                const auto id = NorthlightTextureIdentity::identify(bytes, need, img.code, img.skyWidth, img.skyHeight, img.bgra, pitch);
-                if (id.format) {
-                    img.skyHash = id.hash;
-                    img.skyFormat = id.format;
-                    // Keep packed bytes only for small textures that could match .fcm sun/moon references.
-                    if (need <= 128u * 128u * 4u && r.bufferRowLength == 0)
-                        img.skyBytes.assign(bytes, bytes + need);
-                    else
-                        img.skyBytes.clear();
-                    updated = true;
-                }
-            }
+        const uint32_t width = r.imageExtent.width, height = r.imageExtent.height;
+        const bool sky = mip == img.skyLevel && width == img.skyWidth && height == img.skyHeight;
+        const bool emission = mip == img.emissionLevel && width == img.emissionWidth && height == img.emissionHeight;
+        if (!sky && !emission) continue;
+        const unsigned code = img.code;
+        const bool bgra = img.bgra;
+        const size_t need = nlvk::weathertex::levelBytes(code, width, height, r.bufferRowLength);
+        const size_t pitch = nlvk::weathertex::rowPitch(code, r.bufferRowLength);
+        NorthlightTextureIdentity::Identity id;
+        std::shared_ptr<const std::vector<uint8_t>> packed;
+        const bool read = readUpload(objects, dev, source, r.bufferOffset, need, [&](const unsigned char* bytes) {
+            id = NorthlightTextureIdentity::identify(bytes, need, code, width, height, bgra, pitch);
+            // Keep packed bytes only for small textures that could match .fcm sun/moon references.
+            if (sky && id.format && need <= 128u * 128u * 4u && r.bufferRowLength == 0)
+                packed = std::make_shared<const std::vector<uint8_t>>(bytes, bytes + need);
+        });
+        if (!read || !id.format) continue;
+        found = images.find(image);
+        if (found == images.end()) return;
+        if (sky) {
+            found->second.skyHash = id.hash;
+            found->second.skyFormat = id.format;
+            found->second.skyBytes = std::move(packed);
         }
-        if (mip == img.emissionLevel && r.imageExtent.width == img.emissionWidth && r.imageExtent.height == img.emissionHeight) {
-            const size_t need = nlvk::weathertex::levelBytes(img.code, img.emissionWidth, img.emissionHeight, r.bufferRowLength);
-            const unsigned char* bytes = bufferBytes(dev, source, r.bufferOffset, need);
-            if (bytes) {
-                const size_t pitch = nlvk::weathertex::rowPitch(img.code, r.bufferRowLength);
-                const auto id = NorthlightTextureIdentity::identify(bytes, need, img.code, img.emissionWidth, img.emissionHeight, img.bgra, pitch);
-                if (id.format) {
-                    img.emissionHash = id.hash;
-                    img.emissionFormat = id.format;
-                    updated = true;
-                }
-            }
+        if (emission) {
+            found->second.emissionHash = id.hash;
+            found->second.emissionFormat = id.format;
         }
+        updated = true;
     }
-    if (updated) skyReclassifyLocked(dev, img);
+    if (updated) skyReclassify(dev, image, objects);
 }
 
 // CreateGraphicsPipelines hook: records blend/writeMask/topology and builds skyLayers replay variants

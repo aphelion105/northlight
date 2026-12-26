@@ -30,42 +30,45 @@ void weatherImageGone(Device* dev,VkImage image){
 // CmdCopyBufferToImage hook: hashes the staged bytes of the picked mip. An unreadable upload leaves the image untagged.
 void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions){
     if(!screenWeatherFamilyOn())return;
-    std::lock_guard<std::mutex> g(objectLock);
-    auto& textures=dev->weatherLens.textures;
-    const auto found=textures.images.find(image);
-    if(found==textures.images.end())return;
-    auto& w=found->second;
+    std::unique_lock<std::mutex> objects(objectLock);
+    auto& images=dev->weatherLens.textures.images;
     for(uint32_t i=0;i<count;++i){
         const auto& r=regions[i];
+        auto found=images.find(image);
+        if(found==images.end())return;
+        auto& tracked=found->second;
+        const WeatherImage w=tracked;
         if(int(r.imageSubresource.mipLevel)!=w.level||r.imageSubresource.baseArrayLayer||r.imageOffset.x||r.imageOffset.y||r.imageOffset.z||
            r.imageExtent.width!=w.width||r.imageExtent.height!=w.height||r.imageExtent.depth!=1)continue;
-        w.tag=nlvk::weathertex::Tag::None;
-        w.hash=0;w.scene=nullptr;w.mood=0;
+        tracked.tag=nlvk::weathertex::Tag::None;
+        tracked.hash=0;tracked.scene=nullptr;tracked.mood=0;
         const bool mist=nlvk::weathertex::mistShape(w.code,w.width,w.height);
         const bool menu=dev->weatherLens.menu.glue.load(std::memory_order_relaxed);
         // The menu also logs unknown samples to help diagnose custom art.
-        // Outside it, read only one candidate block before doing the full
+        // Outside it, check one candidate block before doing the full
         // identity check. A menu texture can be uploaded before a scene switch.
         if(!mist&&!menu&&(std::min(w.width,w.height)<4||std::max(w.width,w.height)<8))continue;
         const size_t need=nlvk::weathertex::levelBytes(w.code,w.width,w.height,r.bufferRowLength);
-        const unsigned char* bytes=bufferBytes(dev,source,r.bufferOffset,need);
-        if(!bytes)continue;
         const auto pitch=nlvk::weathertex::rowPitch(w.code,r.bufferRowLength);
-        if(!mist&&!menu){
+        NorthlightTextureIdentity::Identity id;
+        const bool read=readUpload(objects,dev,source,r.bufferOffset,need,[&](const unsigned char* bytes){
             uint32_t key=0;
-            if(!NorthlightTextureIdentity::sample(bytes,need,w.code,w.width,w.height,w.bgra,pitch,key)||
-               !NorthlightMenu::backdropCandidate(key))continue;
-        }
-        const auto id=NorthlightTextureIdentity::identify(bytes,need,w.code,w.width,w.height,w.bgra,pitch);
-        if(!id.format)continue;
-        w.hash=id.hash;
-        if(mist)w.tag=nlvk::weathertex::Tag::Mist;
+            if(mist||menu||(NorthlightTextureIdentity::sample(bytes,need,w.code,w.width,w.height,w.bgra,pitch,key)&&
+                            NorthlightMenu::backdropCandidate(key)))
+                id=NorthlightTextureIdentity::identify(bytes,need,w.code,w.width,w.height,w.bgra,pitch);
+        });
+        if(!read||!id.format)continue;
+        found=images.find(image);
+        if(found==images.end())return;
+        auto& named=found->second;
+        named.hash=id.hash;
+        if(mist)named.tag=nlvk::weathertex::Tag::Mist;
         else if(const auto match=NorthlightMenu::backdropMatch(id.hash,id.format,id.w,id.h);match.scene){
-            w.tag=nlvk::weathertex::Tag::Backdrop;w.scene=match.scene;w.mood=unsigned(match.mood);
+            named.tag=nlvk::weathertex::Tag::Backdrop;named.scene=match.scene;named.mood=unsigned(match.mood);
         }
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-        else if(const char* knob=std::getenv("NORTHLIGHT_TEST_BACKDROP_HASH");knob&&w.hash==strtoull(knob,nullptr,16)){
-            w.tag=nlvk::weathertex::Tag::Backdrop;w.scene="ui_dwarf";w.mood=unsigned(NorthlightMenu::Mood::Day);   // a catalogued snow scene
+        else if(const char* knob=std::getenv("NORTHLIGHT_TEST_BACKDROP_HASH");knob&&named.hash==strtoull(knob,nullptr,16)){
+            named.tag=nlvk::weathertex::Tag::Backdrop;named.scene="ui_dwarf";named.mood=unsigned(NorthlightMenu::Mood::Day);   // a catalogued snow scene
         }
 #endif
     }

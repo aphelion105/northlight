@@ -591,6 +591,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
         surface = 'TIDEGLASS x64 water surface shaded frame=9 hdr=0 stream=1'
         underwater = 'TIDEGLASS x64 underwater view drawn frame=9 hdr=0 stream=1'
         magma = 'TIDEGLASS x64 magma surface captured frame=9 hdr=0 stream=1'
+        slime = 'TIDEGLASS x64 slime surface captured frame=9 hdr=0 stream=1'
         with TemporaryDirectory() as temporary, patch.object(bench.live, 'dxvk_adapter', return_value='test'):
             output = Path(temporary)
             args = Namespace(case='x64-dxvk', effects=1, dxvk_adapter=None)
@@ -600,7 +601,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 (output / 'water-core.log').write_text(core_log, encoding='ascii')
                 return bench.backend_evidence(args, output, scene)
             for scene, witness in (('ratchet', surface), ('harbour', surface), ('underwater', underwater),
-                                   ('sewers', underwater), ('magma', magma)):
+                                   ('sewers', underwater), ('magma', magma), ('undercity', slime)):
                 with self.subTest(scene=scene):
                     self.assertEqual(check(scene, adapter + [witness])['tideglass_witness'], witness)
                     with self.assertRaisesRegex(ValueError, f'did not draw the liquid of {scene}'):
@@ -1026,8 +1027,9 @@ class GameplayBenchmarkTests(unittest.TestCase):
             surface = 'TIDEGLASS surface active material=water prefix=verified\n'
             underwater = 'TIDEGLASS underwater active medium=slime depth=4.12 source=client\n'
             magma = 'TIDEGLASS magma shade active source=Native patterns=authored shore=screen agitation=unavailable\n'
+            slime = 'TIDEGLASS slime active map=Azeroth zone=1497 area=1497 source=client strength=1.00 highlights=0\n'
             for scene, witness in (('ratchet', surface), ('harbour', surface), ('underwater', underwater),
-                                   ('sewers', underwater), ('magma', magma)):
+                                   ('sewers', underwater), ('magma', magma), ('undercity', slime)):
                 for family, accepted in (('Tideglass', released), ('none', released + ', Tideglass')):
                     with self.subTest(scene=scene, family=family):
                         self.assertTrue(check(scene, family, shadows + witness, accepted=accepted)['layer_loaded'])
@@ -1581,7 +1583,7 @@ class TideglassComparisonTests(unittest.TestCase):
             if case == 'x64-dxvk':
                 (output / 'WowClient64_d3d9.log').write_text('info:  Found device: RTX 3080 (NVIDIA 621.1.0)\n')
                 (output / 'water-core.log').write_text(f'owned receiving body=0 continuations=2 complete_reach={yards}.0\n')
-            elif case == 'x64-vklayer' and draws:
+            elif case == 'x64-vklayer' and draws and yards:
                 (output / 'northlight.vulkan.log').write_text(
                     f'TIDEGLASS static mirror ready map=Kalimdor nodes=9 bytes=8 radius=700 reach=320 of {yards} details=0\n')
 
@@ -1677,6 +1679,23 @@ class TideglassComparisonTests(unittest.TestCase):
         on[0].with_name('game-screenshot.png').write_bytes(b'replaced')
         with self.assertRaisesRegex(ValueError, 'differs from its receipt'):
             tideglass_receipt.load(on[0])
+
+    def test_lava_needs_no_logged_reflection_distance(self):
+        self.inputs()
+        pair = lambda run: tideglass_receipt.verify_pair(*(tideglass_receipt.load(path) for path in (d3d9, run[0])))
+        d3d9, _ = self.attempt('x64-dxvk', 'd3d9', yards=816)
+        lava = ('TIDEGLASS liquid medium active map=Azeroth slime=0 magma=1',
+                'TIDEGLASS magma receiver active material=magma draws=6 prefix=verified',
+                'TIDEGLASS magma halo prepared 480x270 source=typed-receiver',
+                'TIDEGLASS ground heights active map=Azeroth terrain=1 liquid=1 slime=0')
+        self.assertEqual(pair(self.attempt('x64-vklayer', 'lava', yards=None, draws=lava))['reflection_distance'], 'far')
+        for name, yards, draws in (('water', None, (*lava, 'TIDEGLASS surface active material=water prefix=verified')),
+                                   ('puddles', None, (*lava, 'TIDEGLASS puddles active map=Azeroth sky=fog')),
+                                   ('slime', None, ('TIDEGLASS liquid medium active map=Azeroth slime=1 magma=1', *lava[1:])),
+                                   ('no-lava', None, lava[-1:]),
+                                   ('wrong-distance', 480, lava)):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'far not confirmed'):
+                pair(self.attempt('x64-vklayer', name, yards=yards, draws=draws))
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows benchmark main() required')
     def test_comparison_options_reject_other_backends_and_used_outputs(self):

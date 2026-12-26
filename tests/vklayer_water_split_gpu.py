@@ -45,5 +45,8 @@ def check_water_split(run, *, dynamic_depth=False):
         # Indoors the client can draw the learned world with only a few lists.
         _, log = pair(scene, reuse_world='submitted', world_secondaries=3)
         expect(f'{scene} with three lists', log, prefix)
+    for scene in ('ready', 'mixed'):
+        frame, log = pair(scene, {'NORTHLIGHT_TEST_WORLD_DIRECT': '1'}, reuse_world='submitted')
+        expect(f'{scene} drawn into the primary', log, 'direct-draws')
     assert not failures, failures
     print(f'Water split keeps its snapshot beside sky draws and replaced pipelines, dynamic depth={int(dynamic_depth)}')

@@ -240,6 +240,20 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
     return true;
 }
 
+// The blend that collects a liquid's own colour over a target cleared to (0,0,0,1): rgb = the colour it adds, a = the share of the
+// scene behind it that stays visible. False when the liquid's blend has no such split.
+inline bool stockLiquidBlend(const Blend& n,Blend& out){
+    using namespace blend;
+    if((n.writeMask&7)!=7)return false;
+    out=Blend{};out.enable=true;out.srcAlpha=Zero;
+    if(!n.enable||(n.srcColor==One&&n.dstColor==Zero&&n.colorOp==Add)){out.srcColor=One;out.dstColor=out.dstAlpha=Zero;return true;}
+    const auto foreground=foregroundBlend(n);
+    if(foreground==NorthlightForeground::Blend::Other)return false;
+    out.srcColor=n.srcColor;out.dstColor=n.dstColor;
+    out.dstAlpha=foreground==NorthlightForeground::Blend::Additive?One:OneMinusSrcAlpha;
+    return true;
+}
+
 // Only alpha and additive draws contribute a visible foreground on a clear mask.
 inline bool modelOverlay(const Blend& n,bool depthWrite){
     const auto blendMode=foregroundBlend(n);
@@ -640,16 +654,18 @@ inline bool fogHistoryAccepts(bool valid,uint64_t previousFrame,uint64_t frame,b
     return valid&&previousFrame+1==frame&&sameSize&&sameMap&&sameBudget&&!atlasDrawn&&previousDistance;
 }
 inline float fogHistoryWeight(bool accepted){return accepted?.85f:0.f;}
+inline void legacyFogRows(const Fog& fog,float (&range)[4],float (&colour)[4]){
+    range[0]=fog.x;range[1]=fog.y;range[2]=fog.power;range[3]=fog.on?1.f:0.f;
+    colour[0]=fog.r;colour[1]=fog.g;colour[2]=fog.b;colour[3]=0.f;
+}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;
     R::contactRows({width,height,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},s.strength,indirect,s.radius,c);
     c[R::Options][2]=float(s.debug);
     c[R::WaterInfo][0]=s.masks?1.f:0.f;
-    const bool useFog=s.fog&&fog.on;
-    const float fogRow[4]={fog.x,fog.y,fog.power,useFog?1.f:0.f},colour[4]={fog.r,fog.g,fog.b,0.f};
-    std::copy(fogRow,fogRow+4,c[R::LegacyFog]);
-    std::copy(colour,colour+4,c[R::LegacyFogColor]);
+    legacyFogRows(fog,c[R::LegacyFog],c[R::LegacyFogColor]);
+    if(!s.fog)c[R::LegacyFog][3]=0.f;
 }
 
 // ---- receiver classification (lights-gi step 9 Part B) -----------------------------------------------------------

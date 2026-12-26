@@ -39,6 +39,9 @@ int main(){
     {   // level map: level 0 is exactly the full image
         assert(B::cloudSteps(0)==40&&B::cloudSteps(1)==40&&B::cloudSteps(2)==40&&B::cloudSteps(3)==40);
         assert(B::fogSteps(0)==48&&B::fogSteps(2)==48&&B::fogSteps(3)==40);
+        for(unsigned setting:{50u,75u,100u}){
+            assert(B::reflectionPercent(setting,0)==setting&&B::reflectionPercent(setting,1)==setting);
+            assert(B::reflectionPercent(setting,2)==(setting<75?setting:75)&&B::reflectionPercent(setting,3)==50);}
         assert(B::spacingDelta(128,40,40)==0.f&&B::spacingDelta(128,48,48)==0.f&&B::spacingDelta(128,0,40)==0.f);
         for(unsigned n:{24u,32u,40u}){const float spacing=std::fma(128.f,1.f/40,B::spacingDelta(128,n,40));assert(std::fabs(spacing-128.f/float(n))<1e-4f);}
         {const float spacing=std::fma(128.f,1.f/48,B::spacingDelta(128,40,48));assert(std::fabs(spacing-3.2f)<1e-4f);}

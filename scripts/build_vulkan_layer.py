@@ -1161,11 +1161,6 @@ def compile_tideglass(tool, generated):
                 raise SystemExit('Tideglass: underwater surface height input changed')
             data = data.replace(native_level, 'float4 level = float4(cUnderwaterNativePlane.y, 1, 0, 0);')
         if name == 'underwater_ps.hlsl':
-            raw_depth = '    float raw = SampleRawDepth(sOpaqueDepth, pixel);'
-            if data.count(raw_depth) != 1:
-                raise SystemExit('Tideglass: underwater pixel input changed')
-            data = '[[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;\n' + data.replace(raw_depth,
-                '    if (any(tex2Dlod(standaloneEffectCoverage, float4((pixel + .5) * cTexelGrid.xy, 0, 0)) > 0)) discard;\n' + raw_depth)
             # The layer's own addition: D3D9 has no rain rings on the surface seen from below.
             slope = '-ShoreWaveSlope(hit.xy, hit.z, footprint) - wake.xy'
             if data.count(slope) != 1:
@@ -1262,9 +1257,11 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     const float2 typed = tex2Dlod(sDepth, float4(uv, 0, 0)).rg;
     const float depth = tex2Dlod(sOpaqueDepth, float4(uv, 0, 0)).r;
     if (typed.y != 0.0 || depth <= 0.0 || BeyondFarClip(depth) ||
-        tex2Dlod(standaloneWaterReceiver, float4(uv, 0, 0)).r < .5 ||
-        any(tex2Dlod(standaloneEffectCoverage, float4(uv, 0, 0)) > 0.0)) discard;
-    return tideglassMagmaGlow(raster.xy - 0.5);
+        tex2Dlod(standaloneWaterReceiver, float4(uv, 0, 0)).r < .5) discard;
+    const float4 effect = tex2Dlod(standaloneEffectCoverage, float4(uv, 0, 0));
+    const float uncovered = 1 - saturate(max(max(effect.r, effect.g), max(effect.b, effect.a)));
+    if (uncovered <= 0) discard;
+    return float4(lerp(tex2Dlod(sLavaScene, float4(uv, 0, 0)).rgb, tideglassMagmaGlow(raster.xy - 0.5).rgb, uncovered), 1);
 }
 ''', encoding='utf-8')
     compile_tideglass_fragment(tool, generated, magma_glow, 'tideglass_magma_glow')

@@ -482,7 +482,9 @@ void auroraIndirectCount(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,
         original(dev,cb);
         replayDraw(cb,cls,original,1,false);
     }
-    if(args.max)replayActorDraw(cb,0,0,0,ReplayIndirect{args.args,args.count,args.argsOffset,args.countOffset,args.max,args.stride,true},original);
+    const ReplayIndirect call{args.args,args.count,args.argsOffset,args.countOffset,args.max,args.stride,true};
+    if(args.max)replayActorDraw(cb,0,0,0,call,original);
+    if(args.max)replayReceiverDraw(cb,cls,0,0,call,original);
 }
 
 void auroraReplay(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPass resume){

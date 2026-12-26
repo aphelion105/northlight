@@ -9,8 +9,9 @@ import zlib
 from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, run_parallel,
                                  write_world_geometry,
                                  validation_logs, vk_validation)
+from vklayer_rain_gpu import check_effects_over_water  # noqa: E402
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_ground, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
+from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_budget, check_tideglass_ground, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
                                     check_tideglass_immersion, check_tideglass_puddles, check_tideglass_surface_controls, check_tideglass_surface_light, check_tideglass_underwater, check_tideglass_wetness, write_liquids)  # noqa: E402
 
@@ -101,9 +102,11 @@ for idx, scene in enumerate(_surface_scenes):
     assert stock[wet_y][wet_x][3] < 255, 'the wet pixel must exercise nonopaque alpha'
     assert all(a[3] == b[3] for a_row, b_row in zip(stock, surfaced) for a, b in zip(a_row, b_row))
     for label, x, y in (('sky', 252, 22), ('dry', 56, 156), ('liquid shader discard', 221, 130),
-                        ('opaque foreground', 204, 148), ('transparent overlay', 270, 139)):
+                        ('opaque foreground', 204, 148)):
         assert stock[y][x] == surfaced[y][x], (scene, label, stock[y][x], surfaced[y][x])
-    print(f'{scene}: visible water changes RGB and preserves alpha, discard, opaque foreground and transparent overlay')
+    # The ghost writes depth, so the water under it is no longer the visible surface.
+    assert (stock[139][270] == surfaced[139][270]) == (scene == 'surface-ghost'), (scene, stock[139][270], surfaced[139][270])
+    print(f'{scene}: visible water changes RGB and preserves alpha, discard and opaque foreground')
 
 # A depth test alone can hide the water beneath the ghost. Verify the
 # 45% foreground independently, including its exclusion from actor AO.
@@ -118,7 +121,8 @@ assert 'TIDEGLASS surface active' in log, log[-2400:]
 wet = pixels[165][242]
 assert all(abs(a-b)<=1 for a,b in zip(wet[:3], (166,102,51))), wet
 assert wet[:3]!=clear_water[165][242][:3] and wet[3]==clear_water[165][242][3]
-for x,y in ((221,130),(204,148),(270,139)):
+assert pixels[139][270]!=clear_water[139][270], 'stock water shows through the overlay'
+for x,y in ((221,130),(204,148)):
     assert pixels[y][x]==clear_water[y][x], (x,y,pixels[y][x],clear_water[y][x])
 assert volume_water[165][242][:3]!=wet[:3] and volume_water[165][242][3]==wet[3], (wet,volume_water[165][242],vol_log[-1200:])
 # The transparent overlay (alpha .45) is fogged by the share it does not cover (the opaque quad pixels stay unfogged above).
@@ -195,8 +199,11 @@ glow_pixels = [(x,y) for y in range(H) for x in range(W) if glowing_magma[y][x] 
 assert glow_pixels, 'the Native glow did not affect any adjacent receiver pixels'
 assert all(magma[y][x] == magma_off[y][x] for x,y in glow_pixels), 'scene glow painted magma itself'
 assert all(glowing_magma[y][x][3] == magma_off[y][x][3] for x,y in glow_pixels)
-for x,y in ((55,20),(40,135),(250,165),(270,139)):
+for x,y in ((55,20),(250,165),(270,139)):
     assert glowing_magma[y][x] == magma_off[y][x], (x,y,glowing_magma[y][x],magma_off[y][x])
+# The see-through quad fades the glow behind it, D3D9 does not cut it out.
+covered, plain = glowing_magma[135][40], magma_off[135][40]
+assert all(a >= b for a,b in zip(covered, plain)) and covered[2] > plain[2], (covered, plain)
 print(f'Tideglass stock screen magma glow: {len(glow_pixels)} adjacent opaque pixels lit')
 
 shaded_magma, shade_log = run(3, tideglass_magma_shade=1, magma_shade_sequence=1, **magma_options)
@@ -362,6 +369,7 @@ for height in (-1, -3, -2):
 print(f'Tideglass receiver planes selected {coverage} pixels in separate pools; the unmatched plane preserved every pixel')
 
 
+check_effects_over_water(run_parallel, fixture_dir, out / 'effects-over-water')
 check_tideglass_liquids(run, fixture_dir, out / 'tideglass-liquids')
 check_tideglass_magma(run_parallel, fixture_dir, out / 'tideglass-magma-controls')
 check_tideglass_surface_controls(run, fixture_dir, out / 'tideglass-surface-controls')
@@ -375,6 +383,7 @@ check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_d
 check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources')
 check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling')
 check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-actor-reflections')
+check_tideglass_budget(run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-budget')
 check_tideglass_ship_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-ship-reflections')
 
 
@@ -390,10 +399,10 @@ for medium in ('water', 'slime'):
     submerged, log = underwater_frame(medium, True)
     assert f'TIDEGLASS underwater active medium={medium}' in log, log[-1600:]
     y = H - 12
-    blue, green, red, _ = submerged[y][W * 3 // 4]
-    assert (blue > red if medium == 'water' else green > blue), (medium, blue, green, red)
-    assert submerged[y][W * 3 // 4] != dry[y][W * 3 // 4]
-    assert submerged[y][W // 4] == dry[y][W // 4], (medium, 'effect mask')
+    for x in (W // 4, W * 3 // 4):   # the left one lies under a see-through effect
+        blue, green, red, _ = submerged[y][x]
+        assert (blue > red if medium == 'water' else green > blue), (medium, x, blue, green, red)
+        assert submerged[y][x] != dry[y][x], (medium, x)
     assert all(a[3] == b[3] for row_a, row_b in zip(submerged, dry) for a, b in zip(row_a, row_b)), medium
     print(f'Tideglass under {medium}: absorption, masks and alpha verified')
 check_tideglass_immersion(run_parallel, fixture_dir)

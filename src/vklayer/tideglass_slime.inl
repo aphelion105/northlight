@@ -47,7 +47,7 @@ nlvk::RegionalSlime tideglassRegionalSlime(Device* dev,const nlvk::FrameState& s
 
 // Paints the slime over its stock pixels. Until the last pass draws, the frame keeps its stock slime.
 bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
-                        const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,
+                        const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,const HostTarget* foreground,
                         const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground){
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
@@ -60,6 +60,7 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
         neutral=hostTarget(dev,frame,"Tideglass neutral",1,1,VK_FORMAT_R8_UNORM);
     }
     if(!surface||!neutral)return false;
+    drawTideglassSubmergedActors(dev,cb,frame,journal,state,liquidViewport,prefixColor,prefixDepth);
     const auto* after=hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass);
     if(!after||!clearTideglassNeutral(dev,cb,frame,*neutral))return false;
 
@@ -68,7 +69,7 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     depth.bytes=sizeof tideglass_slime_depth_frag_spv;depth.target=surface;
     depth.textures[0]={liquids.view};
     depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
+    depth.textures[2]={prefixDepth->view};depth.textures[3]={foreground?neutral->view:effect.view};
     if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass))return false;
 
     const char* source="none";
@@ -111,6 +112,7 @@ bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     pass.bytes=fine?sizeof tideglass_slime_composite_fine_spv:sizeof tideglass_slime_composite_spv;
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,frame,pass,nlvk::Family::Tideglass))return false;
+    if(foreground)drawTideglassForeground(dev,cb,frame,*surface,*foreground);
 
     static std::atomic<uint64_t> loggedArea{~0ull};
     static std::atomic<unsigned> logged{0};

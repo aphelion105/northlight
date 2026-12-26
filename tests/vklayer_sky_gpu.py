@@ -287,6 +287,7 @@ def check_sky_gpu(out, fixture_dir, run, width, height, sky_rows):
     emission_bin.unlink(missing_ok=True)
     flash_base_opts = dict(directory=sky_layer, haze_scene='lunar-clear', ao_strength=0, haze=0, worldfog=0,
                            celestialeffects=0, catalogue_lamps=1, equipment_lights=1, extra_frames=2,
+                           test_env={'NORTHLIGHT_TEST_FOG_END': '5000'},   # the flash lights nothing behind full fog
                            quality={'LocalLights': 1, 'EquipmentLights': 1, 'SkyClouds': 0, 'HorizonHaze': 0, 'NightBrightness': 0})
     ((flash_missing_px, flash_missing_log), (flash_on_px, flash_on_log)) = run_batch([
         dict(sky_band='dome,flash', **flash_base_opts),

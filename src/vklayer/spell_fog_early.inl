@@ -66,7 +66,12 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
     if(!state.hazeInputs)return reject(resume?5:15,resume?"current camera or opaque register evidence unavailable":
                                                          "inline world pass: no previous-frame camera or opaque register evidence");
     state.serial=pass.earlySpellStamp;
-    const auto profile=settings.worldFog?atmosphereProfile(dev,state,true):NorthlightForever::Frame{};
+    float storm=0.f;
+    if(settings.worldFog){
+        std::lock_guard<std::mutex> guard(frameLock);
+        storm=NorthlightWeather::stormWeight(dev->climate.state(),settings.weather);
+    }
+    const auto profile=settings.worldFog?atmosphereProfile(dev,state,storm,true):NorthlightForever::Frame{};
     float bank[38][4]{};
     const bool regional=!profile.valid&&regionalWanted;
     if(!regional&&(!profile.valid||!fogVolumeBank(profile,state,bank)))return reject(6,"current atmosphere profile unavailable");

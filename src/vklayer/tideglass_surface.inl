@@ -1,5 +1,7 @@
 // Included after water_scene_copy.inl inside the Vulkan layer's namespace.
 #include "tideglass_surface_depth_frag.h"
+#include "tideglass_foreground_frag.h"
+#include "tideglass_foreground_apply_frag.h"
 #include "tideglass_surface_neutral_frag.h"
 #include "tideglass_surface_detail.h"
 #include "tideglass_surface_slopes.h"
@@ -154,8 +156,46 @@ bool clearTideglassNeutral(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
     return hostDraw(dev,cb,frame,clear,nlvk::Family::Tideglass);
 }
 
+const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
+                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed);
+
+// The effects in front of the liquids, apart from the stock liquid behind them. Null keeps the stock liquid under every effect.
+const HostTarget* tideglassForeground(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const HostTarget& effect){
+    unsigned draws=0;
+    const auto* liquid=drawExactDepthMask(dev,cb,frame,world,ReplayMask::StockLiquid,false,draws,false);
+    const auto* scene=liquid?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
+    HostPass split;
+    split.name="Tideglass foreground";split.code=tideglass_foreground_frag_spv;split.bytes=sizeof tideglass_foreground_frag_spv;
+    const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr;
+    if(scene){
+        std::lock_guard<std::mutex> guard(hostLock);
+        if(tideglassPrefix(frame,prefixColor,prefixDepth))
+            split.target=hostTarget(dev,frame,split.name,frame.world.key.w,frame.world.key.h,VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    if(split.target){
+        split.textures[0]={scene->view};split.textures[1]={prefixColor->view};
+        split.textures[2]={liquid->view};split.textures[3]={effect.view};
+        if(hostDraw(dev,cb,frame,split,nlvk::Family::Tideglass))return split.target;
+    }
+    static std::atomic<bool> logged{false};
+    if(!logged.exchange(true))logf("TIDEGLASS keeps the stock liquid under rain and other effects: a pass or its target was unavailable");
+    return nullptr;
+}
+
+void drawTideglassForeground(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& surface,const HostTarget& foreground){
+    HostPass apply;
+    apply.name="Tideglass foreground apply";
+    apply.code=tideglass_foreground_apply_frag_spv;apply.bytes=sizeof tideglass_foreground_apply_frag_spv;
+    apply.textures[0]={surface.view};apply.textures[1]={foreground.view};
+    apply.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_OP_ADD,
+                 VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
+                 VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT};
+    static std::atomic<bool> logged{false};
+    if(!hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass)&&!logged.exchange(true))logf("TIDEGLASS could not draw the effects over the liquid");
+}
+
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
-                         const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
+                         const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,const HostTarget* foreground,
                          const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
@@ -190,7 +230,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     depth.bytes=sizeof tideglass_surface_depth_frag_spv;depth.target=surface;
     depth.textures[0]={strictWater.view};
     depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
+    depth.textures[2]={prefixDepth->view};depth.textures[3]={foreground?neutral->view:effect.view};
     if(transmitted)depth.more[0]=receiver;
     if(!hostDraw(dev,cb,frame,depth,nlvk::Family::Tideglass)){
         if(!depth.more[0])return false;
@@ -282,6 +322,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             record(cb,"NORTHLIGHT_TIDEGLASS_EDGE_SMOOTHING_PASS");
         }else if(!skipLogged.exchange(true))logf("TIDEGLASS edge smoothing skipped: a pass or its target was unavailable");
     }
+    if(foreground)drawTideglassForeground(dev,cb,frame,*surface,*foreground);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);
 #endif

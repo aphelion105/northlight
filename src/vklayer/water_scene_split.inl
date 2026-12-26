@@ -26,7 +26,8 @@ nlvk::WaterCapturePlan waterPlan(Device* dev,const OpenPass& pass){
 void blockWaterScene(VkCommandBuffer cb,bool acrossPasses=false,bool blockPrimary=true){
     if(!waterSnapshotEnabled)return;
     if(auto* journal=replayOf(cb)){
-        journal->waterUnsupported=true;
+        // A directly drawn pass has its copy by the first liquid draw. What follows can't spoil it.
+        if(!journal->directWater||!journal->waterDraw)journal->waterUnsupported=true;
         return;
     }
     if(!blockPrimary)return;
@@ -108,7 +109,7 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
                     replaced=op.dynamicPipeline&&op.livePipeline!=op.pipeline;
                     if(!op.dynamicPipeline&&!dev->waterReplayPipelines.count(op.pipeline))return unavailable("unsupported graphics pipeline");
                 }
-                if(op.usesDrawPipeline&&op.kind!=ReplayOp::Actor&&
+                if(op.usesDrawPipeline&&op.kind!=ReplayOp::Actor&&op.kind!=ReplayOp::Receiver&&
                    (!dev->waterReplayPipelines.count(op.pipeline)||(replaced&&!replacementOf(op.pipeline))))
                     return unavailable("unavailable draw pipeline");
             }
@@ -194,4 +195,40 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
     if(!logged.exchange(true))logf("WATERSCENE captured prefix=%s",mixed?"mixed-secondary":"secondary-boundary");
     record(cb,mixed?"NORTHLIGHT_WATER_SCENE_SNAPSHOT mixed-secondary":"NORTHLIGHT_WATER_SCENE_SNAPSHOT secondary-boundary");
     return true;
+}
+
+// The same copy for a world pass that the client draws into the primary. Runs before its first liquid draw.
+void captureDirectWater(Device* dev,VkCommandBuffer cb){
+    if(!waterSnapshotForced&&!waterSurfaceWanted.load(std::memory_order_relaxed))return;
+    const auto* journal=replayOf(cb);
+    if(!journal||!journal->directWater||journal->waterDraw||journal->waterUnsupported)return;
+    OpenPass pass;
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        const auto open=dev->openPasses.find(cb);
+        if(open==dev->openPasses.end()||open->second.waterCaptured||open->second.waterBlocked)return;
+        const auto held=dev->pendingWorld.find(cb);   // an earlier pass of this frame has the copy
+        if(held!=dev->pendingWorld.end()&&held->second.merged.waterCaptured)return;
+        pass=open->second;
+    }
+    const auto resume=waterResumePass(dev,pass.rp);
+    WaterSceneCopy water;
+    if(!resume||!prepareWaterScene(dev,cb,pass,water))return;
+    RestoreState state{dev,cb,{}};
+    {
+        std::lock_guard<std::mutex> guard(replayLock);
+        if(primaryStateOps(dev,cb,state.ops))return;
+    }
+    dev->CmdEndRenderPass(cb);
+    snapshotWaterScene(dev,cb,water);
+    VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    info.renderPass=resume;info.framebuffer=pass.fb;info.renderArea=pass.area;
+    dev->CmdBeginRenderPass(cb,&info,VK_SUBPASS_CONTENTS_INLINE);
+    {
+        std::lock_guard<std::mutex> guard(passLock);
+        dev->openPasses.at(cb).waterCaptured=true;
+    }
+    static std::atomic<bool> logged{false};
+    if(!logged.exchange(true))logf("WATERSCENE captured prefix=direct-draws");
+    record(cb,"NORTHLIGHT_WATER_SCENE_SNAPSHOT direct-draws");
 }

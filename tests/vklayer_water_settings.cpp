@@ -226,7 +226,7 @@ static void demand() {
         nlvk::SharedWater slimeOnly;
         slimeOnly.surface = slimeOnly.lava = false;
         const auto slime = nlvk::captureDemand(settingsOf(slimeOnly, evidence), false);
-        CHECK(slime.waterScene && slime.waterJournal && !slime.actorMirror);
+        CHECK(slime.waterScene && slime.waterJournal && slime.actorMirror);
         const auto fogOnly = nlvk::captureDemand(settingsOf(dry, evidence), true);
         CHECK(!fogOnly.waterScene && fogOnly.waterJournal && !fogOnly.actorMirror);
     }

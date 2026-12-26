@@ -950,6 +950,21 @@ static void gpuBudgetFogSteps(){
     CHECK(!nlvk::fogFroxelHistory(3)&&!nlvk::fogFroxelHistory(NorthlightGpuBudget::MaxLevel));
 }
 
+static void clientWeather(){
+    using NorthlightWeather::Kind;
+    // The draws saturate at a full storm, so the client's own strength wins.
+    NorthlightWeatherMemory::Reading client;
+    client.valid=true;client.kind=Kind::Rain;client.intensity=.8f;
+    NorthlightWeather::Tracker read,drawn;
+    for(int i=0;i<200;++i){
+        read.frame(nlvk::weatherSample(1.f,0.f,client),.05f);
+        drawn.frame(nlvk::weatherSample(0.f,1.f,{}),.05f);
+    }
+    CHECK(read.state().kind==Kind::Rain&&std::abs(NorthlightWeather::stormWeight(read.state(),true)-.8f)<1e-4f);
+    CHECK(drawn.state().kind==Kind::Snow&&NorthlightWeather::stormWeight(drawn.state(),true)>.95f);
+    CHECK(nlvk::weatherSample(0.f,0.f,{}).kind==Kind::None);
+}
+
 static void submergedWeather(){
     using NorthlightWeather::Kind;
     nlvk::SubmergedWeather weather;
@@ -1794,7 +1809,7 @@ static void weatherTextures(){
 
 // lights-gi step 9 Part B: the receiver classifier. The WMO values are real draws from the ratchet and inn probe runs
 // (docs/plans/vulkan-layer-d3d9-parity/vulkan-layer-d3d9-parity.lights-gi.DECISIONS.md); the M2 bank is the layout of
-// tests/prelit_receiver_gpu.cpp (c10 = direct, c11 = ambient), whose rows the layer has not confirmed live yet.
+// tests/prelit_receiver_gpu.cpp (c10 = direct, c11 = ambient).
 static void receiverKinds(){
     using DC=nlvk::DrawClass;
     namespace R=NorthlightUnlitReceiver;
@@ -2591,7 +2606,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
