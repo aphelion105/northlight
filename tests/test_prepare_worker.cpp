@@ -496,10 +496,33 @@ static void handoffMeter(){
     std::printf("handoff meter: corrected within %.2f %% of the true cost over %u synthetic frames (clock reads 100-400 ns); raw inflated past 20 %% in all\n",100*worst,frames);
 }
 // Test processes: a throw on one index, or a stall (the watchdog).
-static std::atomic<std::size_t> throwAt{SIZE_MAX},stallAt{SIZE_MAX};static std::atomic<bool> stallHold{false}; /* 0.3.183: the stalled record waits on after 20 ms */
+static std::atomic<std::size_t> throwAt{SIZE_MAX},stallAt{SIZE_MAX};
+static std::atomic<bool> stallEntered{false},stallHold{false};
+// Synchronize on the actual record. A fixed delay can expire before the
+// worker starts, or after it returns if the test thread was descheduled.
+// Wake on each publish in these watchdog cases, including partial batches.
+static void armStall(std::size_t index){
+    assert(stallAt==SIZE_MAX);
+    stallEntered=false;stallHold=true;stallAt=index;
+}
+static void awaitStall(){
+    assert(stallAt!=SIZE_MAX);
+    for(unsigned i=0;i<2000&&!stallEntered;++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    assert(stallEntered);
+}
+template<class Worker> static void settleStall(Worker& worker){
+    stallHold=false;
+    for(unsigned i=0;i<2000&&!worker.settled();++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    assert(worker.settled());
+    stallAt=SIZE_MAX;
+}
 struct Faulty {template<class R> void operator()(State& s,const R& p,std::size_t index,Caches& c,const NorthlightActorPrepare::Frame& f,Output& out)const{
     if(index==throwAt.load())throw std::bad_alloc();
-    if(index==stallAt.load()){std::this_thread::sleep_for(std::chrono::milliseconds(20));while(stallHold.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));} /* the record is read after it */
+    if(index==stallAt.load()){
+        stallEntered=true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        while(stallHold.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     NorthlightActorPrepare::prepareRecord(s,p,index,c,f.inverseView,f.camera,out);}};
 static void delay(std::mt19937& rng){switch(rng()%6){case 0:NorthlightTestTimer::delay(std::chrono::microseconds(rng()%80));break;
     case 1:for(unsigned i=rng()%2000;i;--i)NorthlightActorPrepare::pause();break;case 2:std::this_thread::yield();break;default:break;}}
@@ -539,23 +562,21 @@ static void watchdog(World& world){
     std::mt19937 rng(1774);NorthlightActorPrepare::Worker<Rec,Faulty> worker;auto caches=std::make_unique<Caches>();
     auto replays=world.frame(rng,12);const auto p=published(replays);const std::size_t n=p.records.size();assert(n>4);const Camera c=camera(rng);
     std::vector<Output> reference(n);{auto r=std::make_unique<Caches>();prepare(p,0,n,*r,c.inverseView,c.camera,reference);}
-    stallAt=p.index[2];NorthlightActorPrepare::Frame frame;std::memcpy(frame.inverseView,c.inverseView,64);std::memcpy(frame.camera,c.camera,12);
+    worker.setWakeBatch(1);armStall(p.index[2]);NorthlightActorPrepare::Frame frame;std::memcpy(frame.inverseView,c.inverseView,64);std::memcpy(frame.camera,c.camera,12);
     bool ok=worker.begin(frame,*caches);assert(ok);for(std::size_t k=0;k<n;++k)worker.publish(p.records[k],p.index[k]);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    awaitStall();
     const auto start=std::chrono::steady_clock::now();const auto r=worker.stop();const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     assert(r.timedOut&&r.done==0&&worker.abandoned()&&!worker.ready()&&!worker.begin(frame,*caches)&&ms<15&&!worker.rearm()); /* not settled: no re-arm */
     assert(!worker.settled()); /* the record in flight is still being read: the caller keeps the records */
     std::vector<Output> out(n);auto fresh=std::make_unique<Caches>();prepare(p,0,n,*fresh,c.inverseView,c.camera,out);assert(equal(out,reference,n));
-    for(unsigned i=0;i<2000&&!worker.settled();++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    assert(worker.settled()); /* it finished that record, saw the stop and acknowledged: records and caches are free again */
-    stallAt=SIZE_MAX;
+    settleStall(worker);
     // Re-arm: the settled worker takes a new frame again; its outputs plus the join's tail equal inline.
     bool rearmed=worker.rearm();assert(rearmed&&!worker.abandoned()&&worker.ready()&&!worker.rearm());(void)rearmed;
     auto again=std::make_unique<Caches>();ok=worker.begin(frame,*again);assert(ok);for(std::size_t k=0;k<n;++k)worker.publish(p.records[k],p.index[k]);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));const auto r2=worker.stop();assert(!r2.timedOut&&r2.published==n);
     std::vector<Output> after(n);for(std::size_t k=0;k<r2.done;++k)after[k]=worker.outputs()[k];prepare(p,r2.done,n,*again,c.inverseView,c.camera,after);
     assert(equal(after,reference,n));(void)ok;
-    std::printf("watchdog: a 20 ms record returned stop() after %.2f ms, worker abandoned, frame prepared inline equal; settled, re-armed (not before), next frame equal (%u by the worker)\n",ms,r2.done);
+    std::printf("Watchdog returned from stop() after %.2f ms with a stalled record. Inline and re-armed frames matched (%u by the worker).\n",ms,r2.done);
 }
 // ---- The renderer side (world_shadow_experiment.inl's prepare block, pasted by test_prepare_worker.py):
 // captureModel's fill and publish, the join, the consumption in the selection, quiesce and endFrame, with
@@ -568,7 +589,11 @@ struct Renderer {
     // Declared before the program maps (0.3.179's original order): only the explicit join in ~Renderer,
     // as in ~WorldRenderer, keeps an abandoned worker from outliving them (shutdownOrder()).
     NorthlightActorPrepare::Worker<Rec,Faulty> prepareWorker; /* passes through unless a test stalls or throws */
-    bool joinFirst=true;~Renderer(){if(joinFirst)prepareWorker.join();}
+    // Release the held record just before the join. In the no-join control,
+    // reverse member destruction releases it after the program maps are gone.
+    struct ReleaseBeforeJoin {~ReleaseBeforeJoin(){stallHold=false;}} releaseBeforeJoin;
+    bool joinFirst=true;
+    ~Renderer(){if(joinFirst){stallHold=false;prepareWorker.join();}}
     std::unordered_map<IDirect3DVertexShader9*,std::shared_ptr<const Program>> actorPrograms;
     struct CaptureShader {std::shared_ptr<const Program> program;};std::unordered_map<IDirect3DVertexShader9*,CaptureShader> captureShaders;
     std::vector<std::shared_ptr<const Program>> retiredPrograms;
@@ -652,29 +677,29 @@ static void integration(World& world,unsigned frames,unsigned maxGroups){
 static void rearmCap(World& world){
     std::mt19937 rng(1777);Renderer r(world.declarationCache);auto referenceCaches=std::make_unique<Caches>();
     for(unsigned k=0;k<world.programs.size();++k)if(world.programs[k])r.actorPrograms[World::shader(k)]=r.captureShaders[World::shader(k)].program=world.programs[k];
-    r.prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;tickNow=1000;
+    r.prepareWorker.setWakeBatch(1);r.prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;tickNow=1000;
     auto frame=[&](bool stall){
         std::vector<std::unique_ptr<Rec>> records;
         do records=world.frame(rng,8);while(published(records).records.empty());
         const Camera c=camera(rng);std::memcpy(r.context.inverseView,c.inverseView,64);std::memcpy(r.context.camera,c.camera,12);
         for(std::size_t i=0;i<records.size();++i){auto rec=std::move(records[i]);rec->program=nullptr;rec->declCopy=nullptr;rec->declared=false;rec->elements.clear();
-            if(stall&&rec->shadowSelected&&rec->shadowSkinned&&stallAt.load()==SIZE_MAX)stallAt=i;
+            if(stall&&rec->shadowSelected&&rec->shadowSkinned&&stallAt.load()==SIZE_MAX)armStall(i);
             const bool handoff=rec->shadowSelected&&rec->shadowSkinned,timedHandoff=handoff&&r.prepareHandoffSample(); /* captureModel's M1 span */
             const auto handoffStart=timedHandoff?r.prepareMeter.start():std::chrono::steady_clock::time_point{};
             if(handoff)r.prepareFill(*rec,r.captureShaders[rec->originalShader]);
             r.replays.emplace_back(std::move(rec));r.preparePublish();if(timedHandoff)r.prepareMeter.stop(handoffStart);}
-        if(stall)std::this_thread::sleep_for(std::chrono::milliseconds(2)); /* the worker is inside the stalled record */
+        if(stall)awaitStall();
         r.prepareJoin();const std::string mode=r.prepareStats.mode;
         std::size_t tests=0,reused=0;r.actorShadowDraws.clear();r.prepareStable(tests,reused);
         const auto p=published(r.replays);const std::size_t n=p.records.size();std::vector<Output> reference(n);
         prepare(p,0,n,*referenceCaches,c.inverseView,c.camera,reference);assert(r.actorShadowDraws.size()==n);
         for(std::size_t k=0;k<n;++k){Output got;got.item=r.actorShadowDraws[k];got.tested=p.records[k]->boneKnown;got.after=reference[k].after;assert(NorthlightActorPrepare::same(got,reference[k]));}
         r.prepareQuiesce();r.prepareEndFrame();for(auto& rec:r.replays)r.recycleReplay(rec.release());r.replays.clear();
-        stallAt=SIZE_MAX;return mode;};
+        return mode;};
     for(unsigned cycle=0;cycle<5;++cycle){
         std::string mode=frame(true);assert(mode=="watchdog"&&r.prepareWorker.abandoned());
         mode=frame(false);assert(mode=="inline");
-        std::this_thread::sleep_for(std::chrono::milliseconds(40)); /* the stalled record ends: settled */
+        settleStall(r.prepareWorker);
         tickNow+=5000;mode=frame(false);assert(mode=="inline"&&r.prepareWorker.abandoned()); /* settled, but not 10 s yet */
         assert(r.prepareQuarantine.empty()&&!r.prepareAbandonedCaches&&r.prepareQuarantinedDecls.empty()&&r.prepareQuarantinedPrograms.empty()); /* released once settled */
         tickNow+=5001;mode=frame(false);assert(mode=="inline"); /* this frame's end re-arms (within the budget) */
@@ -691,15 +716,15 @@ static void rearmCap(World& world){
 static void programLifetime(World& world,bool counterfactual){
     std::mt19937 rng(1791);Renderer r(world.declarationCache);auto referenceCaches=std::make_unique<Caches>();
     for(unsigned k=0;k<world.programs.size();++k)if(world.programs[k]){auto own=std::make_shared<const Program>(*world.programs[k]);r.actorPrograms[World::shader(k)]=r.captureShaders[World::shader(k)].program=own;}
-    r.prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;tickNow=1000;
+    r.prepareWorker.setWakeBatch(1);r.prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;tickNow=1000;
     std::vector<std::unique_ptr<Rec>> records;do records=world.frame(rng,10);while(published(records).records.size()<4);
     const Camera c=camera(rng);std::memcpy(r.context.inverseView,c.inverseView,64);std::memcpy(r.context.camera,c.camera,12);
     IDirect3DVertexShader9* retired=nullptr;
     for(std::size_t i=0;i<records.size();++i){auto rec=std::move(records[i]);rec->program=nullptr;rec->declCopy=nullptr;rec->declared=false;rec->elements.clear();
-        if(rec->shadowSelected&&rec->shadowSkinned){if(stallAt.load()==SIZE_MAX&&r.captureShaders[rec->originalShader].program){stallAt=i;retired=rec->originalShader;}
+        if(rec->shadowSelected&&rec->shadowSkinned){if(stallAt.load()==SIZE_MAX&&r.captureShaders[rec->originalShader].program){armStall(i);retired=rec->originalShader;}
             r.prepareFill(*rec,r.captureShaders[rec->originalShader]);}
         r.replays.emplace_back(std::move(rec));r.preparePublish();}
-    std::this_thread::sleep_for(std::chrono::milliseconds(2)); /* the worker is inside the stalled record */
+    awaitStall();
     r.reregister(retired,!counterfactual); /* a new shader at the address: its program leaves the maps */
     r.prepareJoin();assert(std::string(r.prepareStats.mode)=="watchdog");
     std::size_t tests=0,reused=0;r.actorShadowDraws.clear();r.prepareStable(tests,reused); /* reads the retired program */
@@ -708,7 +733,7 @@ static void programLifetime(World& world,bool counterfactual){
     for(std::size_t k=0;k<n;++k){Output got;got.item=r.actorShadowDraws[k];got.tested=p.records[k]->boneKnown;got.after=reference[k].after;assert(NorthlightActorPrepare::same(got,reference[k]));}
     r.prepareQuiesce();r.prepareEndFrame();for(auto& rec:r.replays)r.recycleReplay(rec.release());r.replays.clear();r.prepareFrameRelease();
     assert(r.retiredPrograms.empty()&&!r.prepareQuarantinedPrograms.empty()); /* 0.3.183: pinned at the abandon; the worker is still inside a record that points at it */
-    std::this_thread::sleep_for(std::chrono::milliseconds(40));stallAt=SIZE_MAX;
+    settleStall(r.prepareWorker);
     r.prepareQuiesce();r.prepareEndFrame();r.prepareFrameRelease(); /* settled: quarantine recycled, then the programs go */
     assert(r.retiredPrograms.empty()&&r.prepareQuarantine.empty());
     std::printf("program lifetime: a program re-registered mid-frame stays alive for the frame's records and the abandoned worker's record, released once settled\n");
@@ -725,7 +750,7 @@ static void abandonedBound(World& world,Bound mode){
     std::mt19937 rng(1831);Renderer r(world.declarationCache);auto referenceCaches=std::make_unique<Caches>();
     for(unsigned k=0;k<world.programs.size();++k)if(world.programs[k]){auto own=std::make_shared<const Program>(*world.programs[k]);r.actorPrograms[World::shader(k)]=r.captureShaders[World::shader(k)].program=own;}
     r.keep=mode==Bound::All?Renderer::Keep::All:mode==Bound::Published?Renderer::Keep::Published:Renderer::Keep::Tagged;
-    r.prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;tickNow=1000;
+    r.prepareWorker.setWakeBatch(1);r.prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;tickNow=1000;
     auto capture=[&](std::vector<std::unique_ptr<Rec>>& records){
         for(std::size_t i=0;i<records.size();++i){auto rec=std::move(records[i]);rec->program=nullptr;rec->declCopy=nullptr;rec->declared=false;rec->elements.clear();
             if(rec->shadowSelected&&rec->shadowSkinned)r.prepareFill(*rec,r.captureShaders[rec->originalShader]);
@@ -747,9 +772,8 @@ static void abandonedBound(World& world,Bound mode){
     Rec& D=*records[0];Rec& S=*records[s];const std::vector<float> bank(S.constants,S.constants+1024);D.storage=bank;S.constants=D.storage.data(); /* D's group reads the same buffer */
     IDirect3DVertexShader9* retired=S.originalShader;IDirect3DVertexShader9* later=nullptr;for(unsigned k=0;k<world.programs.size()&&!later;++k)if(world.programs[k]&&World::shader(k)!=retired)later=World::shader(k);
     const Camera c=camera(rng);std::memcpy(r.context.inverseView,c.inverseView,64);std::memcpy(r.context.camera,c.camera,12);
-    stallAt=s;stallHold=true;capture(records);
-    for(unsigned i=0;i<2000&&r.prepareWorker.done()<sPublished;++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    std::this_thread::sleep_for(std::chrono::milliseconds(2)); /* the worker is inside S */
+    armStall(s);capture(records);
+    awaitStall();assert(r.prepareWorker.done()==sPublished);
     r.prepareJoin();assert(std::string(r.prepareStats.mode)=="watchdog"&&r.prepareUnsettled());
     if(mode==Bound::Unpinned)r.prepareQuarantinedPrograms.clear();
     const std::size_t nA=r.replays.size(),p0=r.prepareQuarantinedPrograms.size();
@@ -757,8 +781,7 @@ static void abandonedBound(World& world,Bound mode){
     std::vector<std::unique_ptr<Rec>> held;for(std::size_t i=r.replays.size();i--;)if(i!=s&&r.replays[i]->shadowSelected&&r.replays[i]->shadowSkinned){held.push_back(std::move(r.replays[i]));r.replays.erase(r.replays.begin()+std::ptrdiff_t(i));break;} /* retainSelected */
     r.reregister(retired,true); /* S's program leaves the maps after the abandon: retired */
     endFrame(held);
-    auto settle=[&]{stallHold=false;for(unsigned i=0;i<2000&&!r.prepareWorker.settled();++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));stallAt=SIZE_MAX;};
-    if(mode==Bound::Published||mode==Bound::Unpinned){settle();return;} /* ASan reports the worker's read of the freed donor or program */
+    if(mode==Bound::Published||mode==Bound::Unpinned){settleStall(r.prepareWorker);return;} /* ASan reports the worker's read of the freed donor or program */
     if(mode==Bound::Tagged)assert(r.prepareQuarantine.size()==nA&&r.retiredPrograms.empty()&&r.prepareQuarantinedDecls.size()==1&&r.prepareQuarantinedPrograms.size()==p0);
     for(unsigned f=0;f<32;++f){ /* inline: the worker is still held in S */
         do records=world.frame(rng,1+rng()%8);while(records.empty());const Camera d=camera(rng);std::memcpy(r.context.inverseView,d.inverseView,64);std::memcpy(r.context.camera,d.camera,12);
@@ -767,7 +790,7 @@ static void abandonedBound(World& world,Bound mode){
         endFrame(held);
         assert(r.prepareQuarantine.size()==nA); /* I1: the abandoned frame's replays only */
         assert(r.prepareQuarantinedDecls.size()<=1&&r.prepareQuarantinedPrograms.size()==p0&&r.retiredPrograms.empty()&&r.prepareUnsettled()); /* I2 */}
-    settle();assert(r.prepareWorker.settled());
+    settleStall(r.prepareWorker);
     do records=world.frame(rng,4);while(records.empty());std::memcpy(r.context.inverseView,c.inverseView,64);std::memcpy(r.context.camera,c.camera,12);capture(records);r.prepareJoin();select(c);endFrame(held);
     assert(r.prepareQuarantine.empty()&&r.prepareQuarantinedDecls.empty()&&r.prepareQuarantinedPrograms.empty()&&!r.prepareAbandonedCaches&&r.retiredPrograms.empty()); /* I4 */
     std::printf("abandoned bound: frame A's %zu replays (a never-published constant donor and a held replay included), 1 arena and %zu pinned programs held through 32 more frames and a re-register; all released at settle\n",nA,p0);
@@ -778,13 +801,13 @@ static void abandonedBound(World& world,Bound mode){
 static void shutdownOrder(World& world,bool counterfactual){
     std::mt19937 rng(1796);auto r=std::make_unique<Renderer>(world.declarationCache);r->joinFirst=!counterfactual;
     for(unsigned k=0;k<world.programs.size();++k)if(world.programs[k]){auto own=std::make_shared<const Program>(*world.programs[k]);r->actorPrograms[World::shader(k)]=r->captureShaders[World::shader(k)].program=own;}
-    r->prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;
+    r->prepareWorker.setWakeBatch(1);r->prepareWorker.setWatchdogMs(5);NorthlightRenderThreadProbe::on=false;
     std::vector<std::unique_ptr<Rec>> records;do records=world.frame(rng,10);while(published(records).records.size()<4);
     const Camera c=camera(rng);std::memcpy(r->context.inverseView,c.inverseView,64);std::memcpy(r->context.camera,c.camera,12);
     for(std::size_t i=0;i<records.size();++i){auto rec=std::move(records[i]);rec->program=nullptr;rec->declCopy=nullptr;rec->declared=false;rec->elements.clear();
-        if(rec->shadowSelected&&rec->shadowSkinned){if(stallAt.load()==SIZE_MAX&&r->captureShaders[rec->originalShader].program)stallAt=i;r->prepareFill(*rec,r->captureShaders[rec->originalShader]);}
+        if(rec->shadowSelected&&rec->shadowSkinned){if(stallAt.load()==SIZE_MAX&&r->captureShaders[rec->originalShader].program)armStall(i);r->prepareFill(*rec,r->captureShaders[rec->originalShader]);}
         r->replays.emplace_back(std::move(rec));r->preparePublish();}
-    std::this_thread::sleep_for(std::chrono::milliseconds(2)); /* the worker is inside the stalled record, before it reads the program */
+    awaitStall();
     r->prepareJoin();assert(std::string(r->prepareStats.mode)=="watchdog"&&r->prepareUnsettled());
     r.reset(); /* the process exits */
     stallAt=SIZE_MAX;

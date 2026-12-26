@@ -19,6 +19,9 @@ struct Event {uint64_t at;Request request;bool stopping=false,exiting=false;};
 struct Wake {
     std::vector<Event> events;size_t next=0;Request& request;bool& stopping;bool& builderExit;
     template<class Predicate> bool wait_for(std::unique_lock<std::mutex>& lock,std::chrono::milliseconds delay,Predicate predicate){
+        // A deferred build must give up its region before sleeping.
+        NorthlightGeometryMemory::GeometryClaim nextClaim;
+        assert(nextClaim.acquire(NorthlightGeometryMemory::ProcessReserve));
         assert(lock.owns_lock());if(predicate())return true;const auto deadline=tick+delay.count();
         while(next<events.size()&&events[next].at<=deadline){
             const auto& event=events[next++];assert(event.at>=tick);tick=event.at;request=event.request;stopping=event.stopping;builderExit=event.exiting;
@@ -40,6 +43,7 @@ struct Stand {
         const auto budget=NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB);
         NorthlightGeometryMemory::Sample memory;memory.valid=true;memory.available=budget.available-45*NorthlightGeometryMemory::MiB;memory.largest=580*NorthlightGeometryMemory::MiB;
         assert(!NorthlightGeometryMemory::admits(memory,budget));
+        assert(regionClaim.acquire(memory.available));
         deferBuild("build-deferred",memory,delay,&budget);assert(retry);
     }
 };

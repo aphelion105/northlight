@@ -24,7 +24,8 @@ p.add_argument('--light', nargs=4, type=float, action='append', metavar=('X', 'Y
 a = p.parse_args()
 if a.real_scene and not a.light:
     p.error('--real-scene requires --light; each sphere must be within 64 units of --center')
-processes(allow_game=False)
+allow_game = False if a.benchmark or a.real_scene else None
+processes(allow_game=allow_game)
 out = fp.output_dir() / 'point-shadow-spatial'
 out.mkdir(parents=True, exist_ok=True)
 inputs = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -55,7 +56,7 @@ report = {'pass': False, 'scope': 'Complete static cube submission, production p
           'real_scene': a.real_scene, 'map': a.map, 'center': a.center, 'lights': lights, 'inputs': inputs,
           'command': command, 'exe_sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'runs': []}
 for backend in a.backend or [fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']:
-    processes(allow_game=False)
+    processes(allow_game=allow_game)
     command = [str(exe), str(backend), str(fp.world_cache()) if a.real_scene else '-', *map(str, a.center), str(out / 'lights.txt'), a.map, str(int(a.benchmark))]
     run = subprocess.run(command, cwd=out, env={**fp.zig_env(), 'DISABLE_VULKAN_OBS_CAPTURE': '1', 'DXVK_LOG_PATH': str(out)}, capture_output=True, text=True, timeout=180)
     (out / (backend.parent.name + '.log')).write_text(run.stdout + run.stderr, encoding='utf-8')

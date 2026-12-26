@@ -54,9 +54,12 @@ def game_absent():
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--pairs', type=int, choices=range(1, 6), help='Optional alternating component timing pairs; five boundaries/case/process')
-parser.add_argument('--allow-running-game',action='store_true',help='Explicitly allow CPU correctness checks alongside WoW; excludes timing pairs')
+parser.add_argument('--allow-running-game', action='store_true',
+                    default=os.environ.get('NORTHLIGHT_TEST_ALLOW_RUNNING_GAME') == '1',
+                    help='Allow CPU correctness checks alongside WoW (also NORTHLIGHT_TEST_ALLOW_RUNNING_GAME=1). Timing pairs are excluded.')
 args = parser.parse_args()
-if args.allow_running_game and args.pairs:parser.error('--allow-running-game cannot be used for timing pairs')
+if args.allow_running_game and args.pairs:
+    parser.error('Timing pairs require game absence checks. Unset NORTHLIGHT_TEST_ALLOW_RUNNING_GAME and omit --allow-running-game.')
 out = fp.output_dir() / 'world-pressure-transition'
 out.mkdir(parents=True, exist_ok=True)
 source = fp.TESTS / 'test_world_pressure_transition.cpp'

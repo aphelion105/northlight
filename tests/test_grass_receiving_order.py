@@ -34,7 +34,11 @@ assert 'terrainShaders.count(shader)||captureShaders.count(shader)||wmoShaders.c
 assert 'if(vc.world||drawWaterVS)return;' in renderer  # native grass is not a fallback UI candidate
 shader=world_source_text(fp.tracked('world_effects.hlsl'))
 composite=shader.split('float4 worldCompositeInputs(',1)[1].split('float4 worldComposite(',1)[0]
-assert 'bool relight=surfaceLighting&&d<.99999&&liquid<=0;' in composite and 'if(relight)' in composite
+# Regular grass receives light on dry geometry. The separate water-light
+# variant also admits a submerged bottom with valid depth.
+assert 'bool waterLight=false' in composite
+assert 'bool bottom=waterLight&&d<.99999&&liquid>0;' in composite
+assert 'bool relight=surfaceLighting&&d<.99999&&(liquid<=0||bottom);' in composite and 'if(relight)' in composite
 assert 'return worldComposite(uv,pixel,true,false,FogBuffer,effect);' in shader
 assert 'return worldComposite(uv,pixel,false,false,FogBuffer,effect);' in shader
 assert 'GrassShadows' not in composite and 'DetailDoodad' not in composite  # receiving is independent of caster opt-in

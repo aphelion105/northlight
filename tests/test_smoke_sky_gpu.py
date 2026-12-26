@@ -33,7 +33,12 @@ end = renderer.index('    template<class Draw> HRESULT projectedDraw(', start)
 queue = renderer.index('    static HRESULT paintIndexedCoverage(', start)
 coverage = renderer.index('    template<class Draw> HRESULT effectCoverageDraw(', queue)
 assert start < queue < coverage < end
-methods = scope + renderer[start:queue] + renderer[coverage:end]
+# The tag bits and family shift belong to Device. Use the same values for
+# the synthetic shader bindings and the production draw path.
+tags = renderer.index('    static constexpr int kTagMask=')
+tag_declaration = renderer[tags:renderer.index(';', tags)+1]
+assert all(name in tag_declaration for name in ('kFamilyShift', 'kUnlitTag', 'kWaterTag', 'kDiffuseModelTag'))
+methods = tag_declaration + '\n' + scope + renderer[start:queue] + renderer[coverage:end]
 start = renderer.index('    template<class Draw> HRESULT rainMrtDraw(')
 end = renderer.index('    // renderEffects: the mask', start)
 methods += renderer[start:end]

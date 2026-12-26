@@ -501,23 +501,55 @@ struct WorldScreenEffectsTest {
         assert(images[0]==images[1]&&std::any_of(images[0].begin(),images[0].end(),[](unsigned char x){return x!=0;}));assert(SUCCEEDED(d->SetRenderTarget(0,old)));assert(SUCCEEDED(d->SetDepthStencilSurface(oldDepth)));assert(SUCCEEDED(state->Apply()));drop(oldDepth);drop(old);drop(target);drop(read);drop(vb);drop(ib32);drop(state);w.meshStore.cancel();w.releaseMeshPool();
         std::puts("WORLD_PAGE_INDEX16_IMAGE_PASS equal32=1 productionBuffer=1 activeUnchanged=1");
     }
-    // A 128 TiB x64 address space would require millions of 16 MiB
-    // reservations. Reserve large free ranges first, then use the same
-    // final steps as x86 so the driver and the contiguous witness still fit.
+    static uint64_t pressureGranularity(){
+        SYSTEM_INFO system{};GetSystemInfo(&system);
+        return system.dwAllocationGranularity;
+    }
+    // Fill large gaps first on x64. Once fragmented, even a process with
+    // hundreds of MiB free may have no single 16 MiB range left.
     static void reserveAddressSpace(std::vector<void*>& blocks,MEMORYSTATUSEX& status,uint64_t target){
         using namespace NorthlightGeometryMemory;
+        const auto step=pressureGranularity();
         uint64_t ceiling=sizeof(void*)==8?(1ull<<40):16*MiB;
-        while(status.ullAvailVirtual>target+65536){
-            const uint64_t remaining=(status.ullAvailVirtual-target)&~uint64_t(65535);
+        while(status.ullAvailVirtual>target+step){
+            const uint64_t remaining=(status.ullAvailVirtual-target)/step*step;
             while(ceiling>16*MiB&&(remaining<4ull*1024*MiB||ceiling>remaining/2))ceiling/=2;
-            auto* p=VirtualAlloc(nullptr,size_t(std::min(ceiling,remaining)),MEM_RESERVE,PAGE_NOACCESS);
-            if(!p&&ceiling>16*MiB){ceiling/=2;continue;}
+            const auto bytes=std::min(ceiling,remaining);
+            auto* p=VirtualAlloc(nullptr,size_t(bytes),MEM_RESERVE,PAGE_NOACCESS);
+#ifdef _WIN64
+            if(!p&&bytes>step){
+                ceiling=std::max(step,bytes/step/2*step);
+                continue;
+            }
+#endif
+            if(!p)std::fprintf(stderr,"PRESSURE_FIXTURE reserve=%llu available=%llu target=%llu error=%lu\n",
+                (unsigned long long)bytes,status.ullAvailVirtual,(unsigned long long)target,GetLastError());
             assert(p);blocks.push_back(p);
             status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));
         }
     }
+    // A previous case can still own driver mappings until its last draw
+    // completes. Drain only this fixture's device before imposing the VA cap.
+    static void drainPressureWork(WorldRenderer& w){
+#ifdef _WIN64
+        IDirect3DQuery9* done=nullptr;
+        assert(SUCCEEDED(w.d->CreateQuery(D3DQUERYTYPE_EVENT,&done))&&done);
+        assert(SUCCEEDED(done->Issue(D3DISSUE_END)));
+        const DWORD start=GetTickCount();
+        HRESULT hr;
+        while((hr=done->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE){
+            assert(GetTickCount()-start<30000);
+            Sleep(1);
+        }
+        assert(hr==S_OK);
+        drop(done);
+#else
+        (void)w;
+#endif
+    }
     static void coldGpuAtAddressPressure(WorldRenderer& w,bool legacyBudget,bool inject,unsigned& indexCreates,unsigned& failIndexAt){
         using namespace NorthlightGeometryMemory;namespace P=NorthlightWorldMeshPages;using NorthlightGI::WorldVertex;
+        drainPressureWork(w);
         auto pages=std::make_shared<P::Plan>();constexpr unsigned count=60,vertices=10000,indices=30000;
         for(unsigned n=0;n<count;++n){P::Page page;page.vertices.resize(vertices);page.indices.resize(indices);for(unsigned i=0;i<vertices;++i){page.vertices[i].position={float(i),float(n),0};page.vertices[i].normal={0,0,1};}for(unsigned i=0;i<indices;++i)page.indices[i]=uint16_t((i*7+n)%vertices);
             page.key=NorthlightMeshPageKey::keyOf(page.vertices.data(),page.vertices.size()*sizeof(WorldVertex),page.indices.data(),page.indices.size()*sizeof(uint16_t));pages->vertexBytes+=page.key.vertexBytes;pages->indexBytes+=page.key.indexBytes;pages->pages.push_back(std::move(page));
@@ -526,16 +558,47 @@ struct WorldScreenEffectsTest {
         auto payload=std::make_shared<NorthlightWorldMesh::UploadPayload>();payload->pages=pages;payload->materials.resize(1);payload->materials[0].bgra={255,255,255,255};payload->bytes=pages->cpuBytes()+4;plan->payload.set(payload);assert(!P::validateSealed(*plan));
         w.active=std::make_shared<WorldRenderer::Snapshot>();w.active->bvh=std::make_shared<NorthlightGI::BVH>();w.active->meshPlan=plan;w.active->map="pressure-test";w.active->serial=0;assert(!w.geometryTargetsReady&&w.meshStore.table().empty());payload.reset();pages.reset();
         struct Ballast {std::vector<void*> blocks;~Ballast(){for(auto p:blocks)assert(VirtualFree(p,0,MEM_RELEASE));}} ballast;MEMORYSTATUSEX status{};status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));
-        reserveAddressSpace(ballast.blocks,status,395*MiB);
-        uint64_t minimum=status.ullAvailVirtual;unsigned frames=0;bool completed=false,sawFailure=false;
+        constexpr uint64_t target=395*MiB,required=ProcessReserve+16*MiB;
+#ifdef _WIN64
+        // Keep the entire spendable part of the 395 MiB cap contiguous.
+        // Driver mappings can otherwise consume the only gap large enough
+        // for the probe atlas, even though aggregate availability is fine.
+        constexpr uint64_t span=target-required;
+        auto* witness=VirtualAlloc(nullptr,span,MEM_RESERVE,PAGE_NOACCESS);assert(witness);
+        assert(GlobalMemoryStatusEx(&status));
+        reserveAddressSpace(ballast.blocks,status,required);
+        assert(VirtualFree(witness,0,MEM_RELEASE));
+        assert(GlobalMemoryStatusEx(&status));
+        assert(status.ullAvailVirtual<=target+pressureGranularity());
+#else
+        reserveAddressSpace(ballast.blocks,status,target);
+#endif
+        const auto entry=status.ullAvailVirtual;
+        uint64_t minimum=entry;unsigned frames=0;bool completed=false,sawFailure=false;
+        auto checkReserve=[&](const char* stage){
+            assert(GlobalMemoryStatusEx(&status));
+            minimum=std::min<uint64_t>(minimum,status.ullAvailVirtual);
+            if(minimum<required)
+                std::fprintf(stderr,"PRESSURE_FIXTURE stage=%s available=%llu minimum=%llu frame=%u legacy=%u inject=%u\n",
+                    stage,status.ullAvailVirtual,(unsigned long long)minimum,frames,unsigned(legacyBudget),unsigned(inject));
+            assert(minimum>=required);
+        };
         if(inject)failIndexAt=indexCreates+3;
-        for(;frames<1000&&!completed;++frames){NorthlightStreaming::Budget budget(legacyBudget?2u<<20:4u<<20,legacyBudget?.5:2.0);completed=w.upload(budget);status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));minimum=std::min<uint64_t>(minimum,status.ullAvailVirtual);assert(minimum>=ProcessReserve+16*MiB);
+        for(;frames<1000&&!completed;++frames){
+            NorthlightStreaming::Budget budget(legacyBudget?2u<<20:4u<<20,legacyBudget?.5:2.0);
+            completed=w.upload(budget);checkReserve("upload");
             if(w.meshRetry.waiting&&!w.pendingMesh){assert(inject&&!sawFailure&&!completed&&w.meshStore.table().empty()&&plan->payload.live());sawFailure=true;failIndexAt=0;w.meshRetry.failedAt-=1000;}}
         assert(sawFailure==inject&&completed&&w.meshStore.table().size()==count&&!plan->payload.live()&&!w.geometryTargetsReady);
         for(auto id:w.meshStore.table()){D3DINDEXBUFFER_DESC desc{};assert(SUCCEEDED(w.meshBuffers[id].ib->GetDesc(&desc))&&desc.Format==D3DFMT_INDEX16);}
-        assert(w.geometryResources(256,160));status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));minimum=std::min<uint64_t>(minimum,status.ullAvailVirtual);assert(minimum>=ProcessReserve+16*MiB);
+        if(!w.geometryResources(256,160)){
+            const auto memory=w.geometryMemory();
+            std::fprintf(stderr,"PRESSURE_FIXTURE targets refused available=%llu largest=%llu legacy=%u inject=%u\n",
+                (unsigned long long)memory.available,(unsigned long long)memory.largest,unsigned(legacyBudget),unsigned(inject));
+            assert(false);
+        }
+        checkReserve("targets");
         NorthlightStreaming::Budget finalBudget;assert(w.upload(finalBudget));
-        std::printf("WORLD_COLD_GPU_PRESSURE_PASS entryMiB=395 minimumMiB=%llu pages=%u frames=%u budget=%s injectedFailure=%u recovered=1 sceneTargetsAfterMesh=1 reserveIntact=1\n",(unsigned long long)(minimum>>20),count,frames,legacyBudget?"previous":"cold",unsigned(inject));
+        std::printf("WORLD_COLD_GPU_PRESSURE_PASS entryMiB=%llu minimumMiB=%llu pages=%u frames=%u budget=%s injectedFailure=%u recovered=1 sceneTargetsAfterMesh=1 reserveIntact=1\n",(unsigned long long)(entry>>20),(unsigned long long)(minimum>>20),count,frames,legacyBudget?"previous":"cold",unsigned(inject));
         w.active.reset();w.clearMesh();w.releaseMeshPool();w.releaseGeometryTargets();w.meshRetry.clear();
     }
     static void reuseAtAddressPressure(WorldRenderer& w){
@@ -549,6 +612,7 @@ struct WorldScreenEffectsTest {
                 assert(w.meshStore.markWriting(id));assert(w.acquireMeshPage(id,true,k.vertexBytes));assert(w.acquireMeshPage(id,false,k.indexBytes));}
             w.meshStore.commit();
         };
+        drainPressureWork(w);
         create(first);create({key(999)});assert(w.meshStore.beginStaging(next));w.syncMeshBuffers();
         uint64_t vb=0,ib=0;auto has=[&](uint32_t id,bool vertex){return id<w.meshBuffers.size()&&(vertex?w.meshBuffers[id].vb!=nullptr:w.meshBuffers[id].ib!=nullptr);};
         assert(w.meshStore.stagingGrowth(has,vb,ib)&&vb==0&&ib==0);

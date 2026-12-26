@@ -81,7 +81,8 @@ with tempfile.TemporaryDirectory(prefix='northlight-0.3.152-') as tmp:
             r=subprocess.run([str(exe)],capture_output=True,text=True)
             out=(r.stdout+r.stderr).strip()
             ok=r.returncode==0 and marker in r.stdout and 'ThreadSanitizer' not in out and 'AddressSanitizer' not in out and 'runtime error' not in out
-            check(f'{name} [{label}]',ok,[l for l in out.splitlines() if marker in l or 'Sanitizer' in l or 'FAIL' in l][-1:][0][:300] if out else '')
+            detail=next((line for line in out.splitlines() if marker in line), '') if ok else f'exit={r.returncode} {out[-600:]}'
+            check(f'{name} [{label}]',ok,detail)
     # R5: identity to 0.3.151. The equality proof's random stream, hashing every plan digest and
     # every fake-D3D draw record (instance bytes), must give the hash base 0.3.151 gives with
     # this toolchain (Apple clang 21; the per-arch values differ by FP contraction only).
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-0.3.152-') as tmp:
     src=(HERE/'test_static_shadow_plan_equality.cpp').read_text()
     edits=[('static uint32_t rng=0x5eed137;','static uint32_t rng=0x5eed137;\nstatic uint64_t H=1469598103934665603ull;static void hs(const std::string& x){for(unsigned char c:x)H=(H^c)*1099511628211ull;}'),
            ('assert(x==y);','assert(x==y);hs(x);'),
-           ('drawRecords+=pair.fd.drawnRecords.size();','drawRecords+=pair.fd.drawnRecords.size();for(const auto& r:pair.fd.drawnRecords)hs(std::string(reinterpret_cast<const char*>(r.transform.data()),48)+std::to_string(r.firstIndex)+"/"+std::to_string(r.pixel)+"/"+std::to_string(r.primitives));'),
+           ('drawRecords+=sections.size();','drawRecords+=sections.size();for(const auto& r:sections)hs(std::string(reinterpret_cast<const char*>(r.transform.data()),48)+std::to_string(r.firstIndex)+"/"+std::to_string(r.pixel)+"/"+std::to_string(r.primitives));'),
            ('std::cout<<"plan equality: "','std::cout<<"HASH "<<H<<"\\n";std::cout<<"plan equality: "')]
     for a,b in edits:
         assert src.count(a)==1,f'equality proof changed: {a}';src=src.replace(a,b)
