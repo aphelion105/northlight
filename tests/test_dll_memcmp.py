@@ -16,7 +16,11 @@ lldb=subprocess.run(['lldb','-b','-o','settings set interpreter.stop-command-sou
     '-o','image lookup -n memcmp','-o','image lookup -n bcmp'],capture_output=True,text=True).stdout
 found=re.findall(r'Address: \S+\[0x([0-9a-f]+)\].*\n\s+Summary: \S+`(\w+) at ([\w.]+):\d+',lldb)
 memcmps={(a,f) for a,n,f in found if n=='memcmp'}
-dis=subprocess.run(['objdump','-d','--no-show-raw-insn',str(dll)],capture_output=True,text=True,check=True).stdout.splitlines()
+# GNU objdump omits unambiguous operand sizes by default. Keep the same
+# AT&T width checks as LLVM, including the 32-bit indirect jump spelling.
+version=subprocess.check_output(['objdump','--version'],text=True)
+options=['-M','suffix'] if 'GNU objdump' in version else []
+dis=subprocess.run(['objdump','-d',*options,'--no-show-raw-insn',str(dll)],capture_output=True,text=True,check=True).stdout.splitlines()
 address=next(iter(memcmps))[0] if len(memcmps)==1 else None
 calls=sum(1 for l in dis if address and re.search(rf'\bcall[lw]?\s+0x{address}\b',l))
 body=[]
@@ -29,7 +33,11 @@ if address:
         body.append(l)
 mnemonics={l.split('\t')[1].split()[0] for l in body if '\t' in l and len(l.split('\t'))>1 and l.split('\t')[1].strip()}
 ALLOWED={'pushl','popl','movl','movzbl','movb','cmpl','cmpb','addl','subl','xorl','orl','andl','notl','leal','shrl','testl','je','jne','jb','jae','ja','jbe',
-         'jmp','retl','cmovel','cmovnel','cmovbl','cmovael','nop','nopl','nopw','tzcntl','bsfl','movdqu','movdqa','pcmpeqb','pand','pmovmskb','sbbl','negl','incl','decl','shll','sete','setne','movzwl'}
+         'jmp','jmpl','retl','cmovel','cmovnel','cmovbl','cmovael','nop','nopl','nopw','tzcntl','bsfl','movdqu','movdqa','pcmpeqb','pand','pmovmskb','sbbl','negl','incl','decl','shll','sete','setne','movzwl'}
+# A 64-bit load into an XMM register is SSE2. Keep MMX movq out of the allowed set.
+qword_moves=[line for line in body if re.search(r'\t\s*movq\b',line)]
+if qword_moves and all(re.search(r'%xmm[0-7]\b',line) and '%mm' not in line for line in qword_moves):
+    ALLOWED.add('movq')
 def pe_tables(path):
     d=path.read_bytes();pe=struct.unpack_from('<I',d,0x3c)[0];nsec=struct.unpack_from('<H',d,pe+6)[0];opt=pe+24;osz=struct.unpack_from('<H',d,pe+20)[0]
     secs=[struct.unpack_from('<IIII',d,opt+osz+40*i+8) for i in range(nsec)]
