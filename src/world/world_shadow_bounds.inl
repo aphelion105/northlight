@@ -10,10 +10,11 @@
     bool replayBoundsResolved=false;unsigned replayBoundsRuns=0;
     bool replayBoundsDiagnostics=false;double replayBoundsKickMs=0;
     unsigned replayBoundsLogFrame=0;bool replayBoundsLogSeen=false;
+    bool pointDiagnosticFrame()const{return frames==0||frames%120==0;}
     bool replayBoundsDiagnosticSample(){
         // frames counts successful world composites and can stay at zero (or
         // a multiple of 120) while geometry is absent. Sample that value once.
-        if(!NorthlightDiagnostics::enabled()||(frames&&frames%120)||(replayBoundsLogSeen&&replayBoundsLogFrame==frames))return false;
+        if(!NorthlightDiagnostics::enabled()||!pointDiagnosticFrame()||(replayBoundsLogSeen&&replayBoundsLogFrame==frames))return false;
         replayBoundsLogSeen=true;replayBoundsLogFrame=frames;return true;
     }
     void replayBoundsBegin(){
@@ -49,6 +50,13 @@
         }();
         const unsigned lights=replayBoundsPointShadowCount();
         pointBoundsValid=0;
+#if defined(_WIN32) && defined(__i386__)
+        // Keep the profile handoff trial's bytewise material comparison intact.
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)
+#endif
+            replayBoundsCache.enableShadowWeightSupport();
+#endif
         replayBoundsCache.beginFrame(diagnostics,replays.size(),lights>=4,replayCrowdBoundsOperations(),
             fixedReplayBoundsWork(),quality.coldLampBounds!=0,lights>0&&extendPointOperations);
         replayBoundsMetadata.beginFrame();

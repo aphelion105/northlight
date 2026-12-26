@@ -268,7 +268,8 @@ inline bool visible(const NorthlightLocalLights::Light& l,const NorthlightLocalL
 }
 inline Picks selectMany(const NorthlightLocalLights::Light* lights,size_t count,const float* camera,unsigned limit,
                         const std::array<uint64_t,MaxLights>& previous={},float maxCameraDistance=48,bool firstOnly=false,
-                        const NorthlightLocalLightScissor::View* view=nullptr){
+                        const NorthlightLocalLightScissor::View* view=nullptr,
+                        const NorthlightLocalLightScissor::Rect* projected=nullptr){
     Picks out;limit=std::min(limit,MaxLights);std::array<double,MaxLights> scores{};
     if(!limit||!lights||!camera||!std::isfinite(maxCameraDistance)||maxCameraDistance<=0)return out;
     for(int i=0;i<3;++i)if(!std::isfinite(camera[i]))return out;
@@ -285,7 +286,7 @@ inline Picks selectMany(const NorthlightLocalLights::Light* lights,size_t count,
         if(distance2>reach*reach)continue;
         // Apply the same conservative visibility test as the draw pass before
         // spending a slot. A wholly offscreen cube cannot correct any pixel.
-        if(!visible(l,view))continue;
+        if(projected?!projected[i].area():!visible(l,view))continue;
         // Apparent influence weighted by brightness, bounded at the source.
         const double color=std::min(16.f,std::max(l.diffuse[0],std::max(l.diffuse[1],l.diffuse[2])));
         if(color<.005f)continue;
@@ -326,16 +327,22 @@ struct SelectionTracker {
     }
     void defer(unsigned slot){entries[slot].gain=0;}
     std::array<Slot,MaxLights> update(const NorthlightLocalLights::Light* lights,size_t count,const float* camera,
-                                    unsigned limit,uint32_t now,const NorthlightLocalLightScissor::View* view=nullptr,float maxCameraDistance=48){
+                                    unsigned limit,uint32_t now,const NorthlightLocalLightScissor::View* view=nullptr,float maxCameraDistance=48,
+                                    const NorthlightLocalLightScissor::Rect* projected=nullptr){
         limit=std::min(limit,MaxLights);
         const float step=initialized?std::min(uint32_t(now-updatedAt),100u)/FadeMs:1.f;
         updatedAt=now;initialized=true;
         if(!limit){entries={};last.clear();return {};}
         std::array<uint64_t,MaxLights> previous{};unsigned n=0;
         for(const auto& e:entries)if(e.occupied)previous[n++]=e.id;
-        const auto picks=selectMany(lights,count,camera,limit,previous,maxCameraDistance,false,view);
+        const auto picks=selectMany(lights,count,camera,limit,previous,maxCameraDistance,false,view,projected);
         std::array<uint64_t,MaxLights> desired;
         if(picks.count>8){for(unsigned i=0;i<picks.count;++i)desired[i]=lights[picks.index[i]].sourceId;std::sort(desired.begin(),desired.begin()+picks.count);}
+#if defined(_WIN32) && defined(__i386__)
+        // Visible, wanted slots survive both the cap adjustment and any hidden
+        // eviction below. An index hit proves the exact source is resident.
+        bool retainedIndex[MaxLights]={};
+#endif
         std::array<Slot,MaxLights> out{};bool wanted[MaxLights]={};unsigned resident=0;
         for(unsigned slot=0;slot<MaxLights;++slot){auto& e=entries[slot];if(!e.occupied)continue;
             int index=-1;
@@ -343,7 +350,7 @@ struct SelectionTracker {
             // Never subtract stale light from a source absent from LocalDirect.
             if(index<0||!NorthlightLocalLights::valid(lights[index])||!eligible(lights[index])){e={};continue;}
             // Off screen: its subtraction is scissored away, so hold the slot until HoldMs or a shortage, ready to return in full.
-            if(!visible(lights[index],view)){
+            if(projected?!projected[index].area():!visible(lights[index],view)){
                 e.gain=1;
                 if(!e.hidden){e.hidden=true;e.hiddenAt=now;}
                 if(now-e.hiddenAt>HoldMs){e={};continue;}
@@ -352,6 +359,9 @@ struct SelectionTracker {
             e.hidden=false;
             if(picks.count>8)wanted[slot]=std::binary_search(desired.begin(),desired.begin()+picks.count,e.id);
             else for(unsigned i=0;i<picks.count;++i)if(lights[picks.index[i]].sourceId==e.id){wanted[slot]=true;break;}
+#if defined(_WIN32) && defined(__i386__)
+            if(wanted[slot]&&unsigned(index)<MaxLights)retainedIndex[index]=true;
+#endif
             e.gain=wanted[slot]?std::min(1.f,e.gain+step):std::max(0.f,e.gain-step);
             if(!wanted[slot]&&e.gain<=0){e={};continue;}
             out[slot]={index,e.gain};++resident;
@@ -360,6 +370,9 @@ struct SelectionTracker {
         for(unsigned slot=MaxLights;resident>limit&&slot;){--slot;if(entries[slot].occupied&&!wanted[slot]){
             entries[slot]={};out[slot]={};--resident;}}
         for(unsigned i=0;i<picks.count;++i){const int index=picks.index[i];
+#if defined(_WIN32) && defined(__i386__)
+            if(projected&&unsigned(index)<MaxLights&&retainedIndex[index])continue;
+#endif
             bool retained=false;for(const auto& e:entries)if(e.occupied&&e.id==lights[index].sourceId){retained=true;break;}
             if(retained)continue;
             if(resident>=limit){   // a visible pick outranks the longest-hidden held source

@@ -319,6 +319,7 @@
         /* 0.3.212 (task 32): this frame's name marks: the composite quads draw with the world depth-stencil bound and reject marked pixels; no marks, or the feature off: exactly the old calls */
         const bool maskOn=nameMask.armed()&&nameMask.hasMarks()&&maskStencil&&worldDepth&&worldDebug==0;nameMask.composited=maskOn;
         IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];
+        NorthlightWorldAppearance::Stage stagedGrade{};
         if(linearHdr)hdrFrameSettings=effectiveHdrSettings();
         const bool inlineHdrBase=linearHdr&&!hdrWaterShaded&&!hdrWaterFinalized&&fold&&!maskOn&&!renderCelestialSky&&hdrFrameSettings.legacyExpansion==0&&
             (sceneFormat==D3DFMT_A8R8G8B8||sceneFormat==D3DFMT_X8R8G8B8);
@@ -334,7 +335,23 @@
             gpuProfile->mark("HDRBase");
             if(renderCelestialSky){renderCelestial(hdrFrame.surface());gpuProfile->mark("HDRCelestial");}
             hdrLegacyPrepared=true;
-            if(maskOn&&error(hdrFrame.copyBase(ext,outputTarget,&stateBlocks),"HDR base"))return;
+            if(maskOn){
+                IDirect3DSurface9* markedDepth=nullptr;
+#if defined(_WIN32) && !defined(_WIN64)
+                // World and the folded legacy fallback replace the zero-stencil
+                // region. A warm appearance pass can grade directly from this
+                // composition. No extra surface or second world pass is needed.
+                if(backendX86Dxvk32&&hdr.dxvk&&hdr.stream&&fold&&world->canSeedHdr(width,height)&&
+                   !nameMask.debug&&!frameMarkers&&!lightAudit&&!gpuDiagnosticFrame&&!frameParity.pending()&&worldDepthDescKnown&&
+                   worldDepthDesc.Format==D3DFMT_D24S8&&worldDepthDesc.Width==width&&worldDepthDesc.Height==height&&
+                   worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE&&hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE){
+                    markedDepth=worldDepth;
+                    stagedGrade=world->stageGrade(outputTarget,hdrFrame.copyShader());
+                    if(stagedGrade.source)outputTarget=stagedGrade.source;
+                }
+#endif
+                if(error(hdrFrame.copyBase(ext,outputTarget,&stateBlocks,markedDepth),"HDR base"))return;
+            }
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("HdrDecodeWorldSky","sdr-frame");
         auto legacyComposite=[&]{
             if (error(ext->SetRenderTarget(0,outputTarget),"composition render target")) return false;
@@ -439,9 +456,11 @@
                 unsigned(known),unsigned(draws.underwater),unsigned(draws.reflection));
         }
 #endif
+        if(stagedGrade.source)outputTarget=hdrPresentBack;
         if(world&&debugMode==0&&worldDebug==0&&world->gradeScene(outputTarget,maskOn?worldDepth:nullptr,linearHdr,
-             [&]{effectState();},[&]{return quad(width,height);}))
+             [&]{effectState();},[&]{return quad(width,height);},stagedGrade))
             gpuProfile->mark("WorldAppearance");
+        else if(stagedGrade.source&&error(stagedGrade.restore(ext,outputTarget),"HDR ungraded fallback"))return;
         if(linearHdr&&maskOn&&debugMode==0&&!nameMask.debug&&coverage&&effectCoverage.hasEmission()&&
            drawHdrNameContrast(outputTarget,scene.get(),coverage))
             gpuProfile->mark("HDRNameContrast");

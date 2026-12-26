@@ -48,7 +48,15 @@
                     {kAoOnlyShader,kHdaoOnlyShader,kHbaoPlusOnlyShader,kGtaoOnlyShader,kAssaoOnlyShader},
                     {kAoOnlyShader,kHdaoOnlyMediumShader,kHbaoPlusOnlyMediumShader,kGtaoOnlyMediumShader,kAssaoOnlyMediumShader},
                     {kAoOnlyShader,kHdaoOnlyLowShader,kHbaoPlusOnlyLowShader,kGtaoOnlyLowShader,kAssaoOnlyLowShader}};
-                if(error(ext->CreatePixelShader(shaders[aoQuality][aoMethod],&aoOnlyPS),"AO alpha shader"))return false;
+#ifndef _WIN64
+                if(backendX86Dxvk32&&aoMethod==4&&aoQuality==0){
+                    D3DCAPS9 caps{};
+                    // The paired High shader fits the SM3 minimum of 512 slots.
+                    if(SUCCEEDED(ext->GetDeviceCaps(&caps))&&caps.MaxPixelShader30InstructionSlots>=512&&
+                        FAILED(ext->CreatePixelShader(kAssaoOnlyPairedShader,&aoOnlyPS)))drop(aoOnlyPS);
+                }
+#endif
+                if(!aoOnlyPS&&error(ext->CreatePixelShader(shaders[aoQuality][aoMethod],&aoOnlyPS),"AO alpha shader"))return false;
             }
             if (!aoBlurPS && error(ext->CreatePixelShader(kAoBlurShader, &aoBlurPS), "AO blur shader")) return false;
             if(!aoBlurNoWaterPS&&!aoBlurNoWaterRefused&&FAILED(ext->CreatePixelShader(kAoBlurNoWaterShader,&aoBlurNoWaterPS))){drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=true;}

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 
 // Device-owned frame history. Workers only append fixed-size lifecycle events.
@@ -39,6 +40,31 @@ public:
         const auto* bytes=static_cast<const unsigned char*>(p);
         for(size_t i=0;i<n;++i){key^=bytes[i];key*=1099511628211ull;}
     }
+#if defined(_WIN32) && !defined(_WIN64)
+    // Retain the exact input bytes instead of multiplying a 64-bit FNV
+    // accumulator for every byte on x86. An oversized future layout disables
+    // reuse. Diagnostic group hashes keep their original representation.
+    struct VolumeKey {
+        std::array<unsigned char,1024> bytes{};
+        size_t used=0;
+        bool operator==(const VolumeKey& other)const{
+            return used<=bytes.size()&&used==other.used&&!std::memcmp(bytes.data(),other.bytes.data(),used);
+        }
+        bool operator!=(const VolumeKey& other)const{return !(*this==other);}
+    };
+    static void hash(VolumeKey& key,const void* p,size_t n){
+        if(key.used>key.bytes.size()||n>key.bytes.size()-key.used){
+            key.used=key.bytes.size()+1;
+            return;
+        }
+        std::memcpy(key.bytes.data()+key.used,p,n);
+        key.used+=n;
+    }
+    static VolumeKey volumeSeed(){return {};}
+#else
+    using VolumeKey=U;
+    static VolumeKey volumeSeed(){return HashSeed;}
+#endif
     void fog(Frame& f,const FogKeys& keys,bool reused){
         ++f.n[reused?FogReuses:FogUpdates];
         if(fogKnown_){

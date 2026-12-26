@@ -44,6 +44,25 @@ int main(){
     }
     for(unsigned i=0;i<16;i+=5)inverse[i]=1;
     auto view=NorthlightLocalLightScissor::view(inverse,projection,.1f,.1f,512,512);assert(view.valid);
+    {
+        namespace S=NorthlightLocalLightScissor;
+        SelectionTracker reference,reused;
+        for(unsigned frame=0;frame<128;++frame){
+            Light lights[32];S::Rect rects[32];
+            for(unsigned i=0;i<32;++i){
+                auto& light=lights[i];light=lamp(1+(i+frame)%32);
+                light.position[0]=float(int((light.sourceId+frame)%64)-32);
+                float sphere[]={light.position[0],light.position[1],light.position[2],light.attenuationEnd};
+                S::Bounds bounds;S::add(view,sphere,bounds);rects[i]=S::rect(view,bounds);
+            }
+            const auto before=reference.update(lights,32,camera,16,frame*64,&view);
+            const auto after=reused.update(lights,32,camera,16,frame*64,&view,48,rects);
+            for(unsigned i=0;i<MaxLights;++i){
+                assert(before[i].index==after[i].index&&before[i].gain==after[i].gain);
+                assert(reference.entries[i].hidden==reused.entries[i].hidden);
+            }
+        }
+    }
     // Both lamps cross the near plane. One is completely lateral, while
     // the other still touches screen rays despite its offscreen centre.
     for(unsigned axis:{0u,1u})for(float sign:{-1.f,1.f}){

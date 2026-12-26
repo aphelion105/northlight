@@ -307,6 +307,10 @@ float NewAOQuality(float2 uv, int method, int quality)
     // sample direction away from the view-space direction GTAO builds its slice plane from.
     float2 uvRadius = .5 * radius * Lighting.xy / p.z;
     uvRadius *= min(1, .25 / max(uvRadius.x, uvRadius.y));
+    // The outermost GTAO pair reaches .8 squared times the projected
+    // radius. Below .79 texel even this pair stays inside the .51 texel
+    // rejection threshold, including a margin for sin/cos rounding.
+    if (method == 3 && max(uvRadius.x / ImageAndClip.x, uvRadius.y / ImageAndClip.y) < .79) return 1;
     // SurfaceNormal forces n.z <= 0, which is wrong for visible faces pointing forward in view Z
     // (camera pitched up, terrain sloping away). Orient toward the eye (receiver-to-eye vector).
     normal *= dot(normal, p) > 0 ? -1 : 1;
@@ -679,15 +683,39 @@ float AssaoObscurance(float3 normal,float3 delta,float inverseRadiusSquared)
         *saturate(1-distanceSquared*inverseRadiusSquared);
 }
 
+#ifdef NORTHLIGHT_ASSAO_PAIRED
+// Two six-entry tables keep SM3's dynamic selection over half as many
+// constants. The unrolled pair of lookups preserves the High tap order.
+static const float3 AssaoEvenPattern[6]={
+    AssaoHighPattern[0],AssaoHighPattern[2],AssaoHighPattern[4],
+    AssaoHighPattern[6],AssaoHighPattern[8],AssaoHighPattern[10]
+};
+static const float3 AssaoOddPattern[6]={
+    AssaoHighPattern[1],AssaoHighPattern[3],AssaoHighPattern[5],
+    AssaoHighPattern[7],AssaoHighPattern[9],AssaoHighPattern[11]
+};
+#endif
+
 float ASSAOImpl(float2 uv,int quality)
 {
     uv=DepthTexelUV(uv,1/ImageAndClip.xy);
     float depth=ReadDepth(uv);
     if(depth>=SKY_DEPTH||IsWater(uv,depth)||Lighting.z<=0)return 1;
     float3 p=Position(uv,depth);
+#ifdef NORTHLIGHT_ASSAO_PAIRED
+    // DepthTexelUV already snapped the receiver one texel inside the viewport.
+    // Reuse its integer coordinates for the four detail samples in High.
+    float2 pixel=floor(uv/ImageAndClip.xy)+.5;
+    float4 left,right,top,bottom;
+    left=AOAtTexel((pixel-float2(1,0))*ImageAndClip.xy,true);
+    right=AOAtTexel((pixel+float2(1,0))*ImageAndClip.xy,true);
+    top=AOAtTexel((pixel-float2(0,1))*ImageAndClip.xy,true);
+    bottom=AOAtTexel((pixel+float2(0,1))*ImageAndClip.xy,true);
+#else
     float2 dx=float2(ImageAndClip.x,0),dy=float2(0,ImageAndClip.y);
     float4 left=AOSampleInside(uv-dx),right=AOSampleInside(uv+dx);
     float4 top=AOSampleInside(uv-dy),bottom=AOSampleInside(uv+dy);
+#endif
     float3 tx=abs(right.z-p.z)<abs(p.z-left.z)?right.xyz-p:p-left.xyz;
     float3 ty=abs(bottom.z-p.z)<abs(p.z-top.z)?bottom.xyz-p:p-top.xyz;
     float3 normal=SafeNormal(cross(tx,ty));normal*=dot(normal,p)>0?-1:1;
@@ -711,6 +739,32 @@ float ASSAOImpl(float2 uv,int quality)
             AssaoObscurance(normal,bottom.xyz-p,4*inverseRadiusSquared));
         obscurance=.5*dot(detail,edges);
     }
+#ifdef NORTHLIGHT_ASSAO_PAIRED
+    [loop]for(int band=0;band<6;++band)
+    [unroll]for(int j=0;j<2;++j){
+        float3 pattern=j==0?AssaoEvenPattern[band]:AssaoOddPattern[band];
+        float2 direction=float2(pattern.x*rotation.x-pattern.y*rotation.y,
+            pattern.x*rotation.y+pattern.y*rotation.x);
+        float2 offset=round(direction*uvRadius/ImageAndClip.xy);
+        // Reconstruct both opposite samples together, as in LinearDepth
+        // and Position. Off-screen depths still contribute to weightSum.
+        float4 coords=(pixel.xyxy+float4(offset,-offset))*ImageAndClip.xyxy;
+        float2 depths=float2(ReadDepth(coords.xy),ReadDepth(coords.zw));
+        float2 z=ImageAndClip.z*ImageAndClip.w/
+            max(ImageAndClip.w-depths*(ImageAndClip.w-ImageAndClip.z),.00001);
+        float4 xy=float4(coords.x*2-1,1-coords.y*2,coords.z*2-1,1-coords.w*2)*z.xxyy/Lighting.xyxy;
+        float3 da=float3(xy.xy,z.x)-p,db=float3(xy.zw,z.y)-p;
+        float2 weight=pattern.z*(.4+.6*saturate(2-max(0,-float2(da.z,db.z))/Options.y));
+        // An offset rounded to zero reads the receiver, so each side
+        // already has full weight. Mask its obscurance without branching.
+        float4 delta=abs(coords-.5);
+        float2 valid=max(delta.xz,delta.yw)<.5&&depths<SKY_DEPTH?1:0;
+        float2 validity=max(abs(offset.x),abs(offset.y))>0?valid:0;
+        obscurance+=dot(float2(AssaoObscurance(normal,da,inverseRadiusSquared),
+            AssaoObscurance(normal,db,inverseRadiusSquared))*validity,weight);
+        weightSum+=weight.x+weight.y;
+    }
+#else
     // DepthTexelUV centers the receiver one texel inside the viewport.
     // Keep integer offsets in pixels to avoid snapping each sample again.
     float2 pixel=floor(uv/ImageAndClip.xy)+.5;
@@ -733,6 +787,7 @@ float ASSAOImpl(float2 uv,int quality)
             AssaoObscurance(normal,db,inverseRadiusSquared))*float2(a.w,b.w),weight);
         weightSum+=weight.x+weight.y;
     }
+#endif
     float fade=1;
     if(quality<2)fade=saturate(1-saturate((1-edges.x-edges.y)*.35)-saturate((1-edges.z-edges.w)*.35));
     // Match Intel's multiplier, clamp and power; Lighting.z supplies the
@@ -745,5 +800,8 @@ float4 ASSAOContactBloom(float2 uv:TEXCOORD0):COLOR0{return float4(ContactBloomR
 float4 ASSAOContactBloomMedium(float2 uv:TEXCOORD0):COLOR0{return float4(ContactBloomRgb(uv),ASSAOImpl(uv,1));}
 float4 ASSAOContactBloomLow(float2 uv:TEXCOORD0):COLOR0{return float4(ContactBloomRgb(uv),ASSAOImpl(uv,2));}
 float4 ASSAOOnly(float2 uv:TEXCOORD0):COLOR0{return float4(0,0,0,ASSAOImpl(uv,0));}
+#ifdef NORTHLIGHT_ASSAO_PAIRED
+float4 ASSAOOnlyPaired(float2 uv:TEXCOORD0):COLOR0{return float4(0,0,0,ASSAOImpl(uv,0));}
+#endif
 float4 ASSAOOnlyMedium(float2 uv:TEXCOORD0):COLOR0{return float4(0,0,0,ASSAOImpl(uv,1));}
 float4 ASSAOOnlyLow(float2 uv:TEXCOORD0):COLOR0{return float4(0,0,0,ASSAOImpl(uv,2));}

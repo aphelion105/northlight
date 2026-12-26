@@ -118,16 +118,20 @@ float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool
             [loop]for(int sy=0;sy<9&&sy<extent;++sy){
                 float2 row=shadowTentAxis(first.y+sy,pixel.y,softReach,DepthParams.w);
                 // Only the unified resolve has room for a full row in SM3.
-                // Keep the tap order and exact extent in both variants.
                 if(expandRow){
                     [unroll]for(int sx=0;sx<9;++sx)if(sx<extent){
                         float2 col=shadowTentAxis(first.x+sx,pixel.x,softReach,DepthParams.w);
                         addNearShadowTap(col,row,uv,gradient,receiver,visibility,total);
                     }
                 }else{
-                    [loop]for(int sx=0;sx<9&&sx<extent;++sx){
-                        float2 col=shadowTentAxis(first.x+sx,pixel.x,softReach,DepthParams.w);
-                        addNearShadowTap(col,row,uv,gradient,receiver,visibility,total);
+                    // Issue three independent depth reads per loop. Columns past
+                    // the final partial group have zero tent weight because
+                    // first.x + extent > pixel.x + softReach. Keep raster order.
+                    [loop]for(int sx=0;sx<9&&sx<extent;sx+=3){
+                        [unroll]for(int j=0;j<3;++j){
+                            float2 col=shadowTentAxis(first.x+sx+j,pixel.x,softReach,DepthParams.w);
+                            addNearShadowTap(col,row,uv,gradient,receiver,visibility,total);
+                        }
                     }
                 }
             }

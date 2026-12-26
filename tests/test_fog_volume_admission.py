@@ -15,6 +15,9 @@ first = world.index('    bool optionalGeometryFits(')
 admission = world[first:world.index('    // largestFreeMiB', first)]
 harness = r'''
 #include "geometry_memory.h"
+namespace NorthlightStream { unsigned long long nowNs(){return 0;} }
+template<class... Args> void logf(const char*,Args...){}
+#include "world_update_profile.h"
 #include <cassert>
 #include <cstdio>
 struct Fixture {
@@ -31,6 +34,23 @@ OPTIONAL_ADMISSION
 METHOD
 };
 int main(){
+    using Profile=NorthlightWorldUpdateProfile;
+    unsigned char inputs[1024]={};
+    auto base=Profile::volumeSeed();
+    Profile::hash(base,inputs,sizeof inputs);
+    for(unsigned i=0;i<sizeof inputs;++i){
+        auto next=Profile::volumeSeed();
+        inputs[i]=1;
+        Profile::hash(next,inputs,i);
+        Profile::hash(next,inputs+i,sizeof inputs-i);
+        assert(next!=base);
+        inputs[i]=0;
+    }
+    auto same=base;
+    assert(same==base);
+    Profile::hash(same,inputs,1);
+    auto overflow=same;
+    assert(same!=base&&same!=overflow);
     Fixture f;assert(f.fogVolumeResources(3840,2160));assert(!f.reads&&f.fogVolume.creates==1);
     const auto identity=f.fogVolume.texture[0];f.memoryPressure=true;f.memory={0,0,false};
     for(unsigned frame=0;frame<10000;++frame)assert(f.fogVolumeResources(3840,2160)&&f.fogVolume.texture[0]==identity);

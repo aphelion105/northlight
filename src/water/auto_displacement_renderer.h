@@ -1159,7 +1159,10 @@ public:
             ++poseBudgetRejected;if(profile)profile->count(P::PoseBudget);
             return false;
         }
-        if(!args.vertices)source=geometrySource(source,decl.p,shader->second.id,domain);
+        // Without a replay identity, geometrySource would only retain and
+        // release the very same owner for each x86 draw.
+        if(!args.vertices&&(sizeof(void*)!=4||source->replayIdentity))
+            source=geometrySource(source,decl.p,shader->second.id,domain);
         const bool equivalent=args.vertices||(domain==1&&material==2);const uint64_t fingerprint=equivalent?sourceFingerprint(*source):0;
         // UP snapshots have fresh identities even when every byte is unchanged.
         // Reuse the proven source before rebuilding its bounds or skin envelope.

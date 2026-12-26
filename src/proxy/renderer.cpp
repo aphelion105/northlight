@@ -158,6 +158,9 @@ static std::string materialCacheBackendIdentity;
 static bool materialCacheAsyncReadback=false;
 static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false,backendPointCopyClear=false;
 static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
+#ifndef _WIN64
+static bool backendX86Dxvk32=false;
+#endif
 #include "renderer_log.h"
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
 #define NORTHLIGHT_LIVE_QA
@@ -2219,6 +2222,45 @@ private:
     bool receiverEnabled()const{
         return receiverMode!=ReceiverMode::Off&&(receiverMode!=ReceiverMode::Rotate||(frame&16u));
     }
+    bool profiledReceiverFrame=false;
+    bool canProfileReceiver()const{
+        if(!diagnostics()||!backendX86Dxvk32||!world||!hdr.active||!hdr.dxvk||!hdr.stream||!retainM2MaterialTargets||
+           !NorthlightBackend::isPackagedDxvk(selectedBackend)||!NorthlightEngine::accelerated()||
+           !NorthlightM2Draw::verifiedClient||receiverMode!=ReceiverMode::On||replayWork!=ReplayWork::On||
+           !replayWorkActive||!directModels||physicalModels||warmInputs!=ReplayWork::Off||fusedUploads==ReplayWork::Rotate)
+            return false;
+        // The profiler's rotating sample, the constant self-check and the
+        // mirror readback have separate owners. Leave all three paths intact.
+        const auto& settings=world->surfaceSettings();
+        return NorthlightQuality::renderProfile(settings)&&NorthlightRenderThreadProbe::profiling()&&
+            !sampled()&&!gateFrame&&!hookTimer&&!mirrorState.rawCounting&&
+            !NorthlightDrawCapture::constantCheckFrame(frame)&&!NorthlightMirrorAuditSchedule::scheduled(frame)&&
+            !NorthlightRenderThreadProbe::probing()&&!NorthlightQuality::replayProbe(settings)&&
+            !NorthlightQuality::shadowFate(settings)&&!settings.nameMaskDebug&&
+            !world->worldDiagnosticFrame()&&!world->auditIndices&&!world->auditForeground&&!particleCapture.auditPlan&&
+            !world->rotateIndices&&!world->rotateDrawBins&&!particleCapture.rotatePlan&&
+            !spellTraceWindow&&!spellTraceFrame&&
+            !NorthlightFrameParityClock::enabled()&&!NorthlightFrameParityClock::auditLightHistoryInterval()&&
+            !frameParity.pending()&&!qaScene&&!nativeCaptureDiagnostic&&materialProfile&&!materialProfile->deepSceneRequested();
+    }
+    bool receiverShader(IDirect3DVertexShader9* vs){
+        if(!diagnostics())return classifyVs(vs).skinned;
+        if(!profiledReceiverFrame)return false;
+        // A request can arrive after the frame latch. Do not consume it.
+        // Provisional slow-frame timestamps remain active on both paths.
+        if(!world||!materialProfile||gpuDiagnosticFrame||uiDrawDiagnostic.left||NorthlightM2Draw::current||
+           NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed)||
+           world->needsDiagnosticFallback()||materialProfile->recording()||
+           (gpuSceneProfile&&gpuSceneProfile->recording())||(gpuProfile&&gpuProfile->recording())){
+            profiledReceiverFrame=false;
+            return false;
+        }
+        if(!gpuFrameStarted||!terrain||!projectionValid||!worldDepth||!enabled||failed||debugMode||
+           menuScene||!world->hasContext()||mirrorState.vsFloatWriteObservation||spellQueryN||spellQueryUnknown)return false;
+        const auto& shader=classifyVs(vs);
+        return shader.skinned&&!shader.nativeShadow;
+    }
+
     static bool resolveReceiver(void* owner,const NorthlightM2Receiver::Input& in,NorthlightM2Receiver::Output& out){
         auto& self=*static_cast<Device*>(owner);
         auto& m=self.mirrorState;
@@ -2243,7 +2285,11 @@ private:
             // Keep the existing depth, target and shader checks. A declined
             // MRT draw still records its normal through the replay path.
             if(selectedBackend!=NorthlightBackend::Kind::Dxvk||!mirrorState.m2Receiver||
-               !mirrorState.heldByThisThread()||!mirrorState.active()||hdr.active)return false;
+               !mirrorState.heldByThisThread()||!mirrorState.active())return false;
+            // In HDR the receiver scope verifies the single-sample SDR legacy
+            // target before UI composition. Preserve cutout alpha on RT0 and
+            // write normals only for pixels that also update scene depth.
+            if(hdr.active&&(!backendX86Dxvk32||!hdr.dxvk||!hdr.stream||!hybridNormalDraw))return false;
 #else
             return false;
 #endif
@@ -2701,6 +2747,9 @@ private:
         in.worldShadows=world&&world->shadowsRequested();in.debugOff=debugMode==0&&worldDebug==0;
         drawGates=NorthlightDrawGates::latch(frameDrawGates,in);
         hookTimer=sampledDrawTimers()&&NorthlightRenderThreadProbe::profiling()?&cpuDrawHooks:nullptr;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        profiledReceiverFrame=canProfileReceiver();
+#endif
     }
     LONGLONG* sampledHookTimer()const{return hookTimer;}
     bool celestialEnabled()const{return enabled&&!failed&&world&&world->surfaceSettings().celestialEffects;}
@@ -4044,6 +4093,9 @@ private:
     bool uiTextVs(IDirect3DVertexShader9* vs,int entry)const{return (entry&kTagMask)==2||(entry&kUiTextTag)||(vs&&uiFallback.armed()&&reinterpret_cast<std::uintptr_t>(vs)==uiFallback.learnedVs());}
     void observeNativeShadow(IDirect3DVertexShader9* vs,const VsClass& vc){
         if(!vc.nativeShadow||!nativeShadowLimiter.take(diagnostics(),NorthlightRenderThreadProbe::profiling(),frame,*vc.nativeShadow))return;
+#ifdef NORTHLIGHT_M2_RECEIVER
+        profiledReceiverFrame=false;
+#endif
         const auto hash=vsHashes.find(vs);const bool active=mirrorState.active();
         const auto sample=NorthlightNativeShadow::sample(*vc.nativeShadow,mirrorState.vsFloat,mirrorState.vsFloatKnown,active,
             frame,drawCalls-frameStartDrawCalls,hash==vsHashes.end()?0:hash->second);
@@ -4695,11 +4747,17 @@ public:
             const auto config=NorthlightSettings::configOf(docs,"");nativeMoreLights->limits(config.nativeLightLimits[0],config.nativeLightLimits[1]);}
         // Shader parity and buffer lock flags are independent backend contracts.
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
+#ifndef _WIN64
+        world->setDryMaterialCompositeEnabled(backendX86Dxvk32);
+#endif
         if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();
 #ifndef NORTHLIGHT_REPLAY_STAND
         if(NorthlightBackend::orderedDraws(selectedBackend,presentation.stream))world->configureCrowdDraws();
 #endif
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
+#if defined(_WIN32) && defined(__i386__)
+        world->enableSparseActorFog(backendX86Dxvk32);
+#endif
         world->setPointCopyClearEnabled(backendPointCopyClear);
 #ifndef NORTHLIGHT_REPLAY_STAND
         world->setPointReplayReuse(true);
@@ -6605,9 +6663,15 @@ public:
         NorthlightM2Receiver::Plan receiver;
         receiver.stats=&receiverStats;
         receiver.warmInputs=warmInputsEnabled();
-        const bool prepare=hybrid&&receiverEnabled()&&modelNormalsNeeded&&!hdr.active&&
-            !diagnostics()&&mirrorState.active()&&mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&
-            classifyVs(mirrorState.vertexShader).skinned;
+        // The DXVK HDR host renders the ordinary world to its SDR legacy back
+        // buffer before the effects boundary. Keep overlays and HDR UI out.
+        IDirect3DSurface9* modelTarget=nullptr;
+        const bool prepare=hybrid&&receiverEnabled()&&modelNormalsNeeded&&
+            mirrorState.active()&&mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&
+            receiverShader(mirrorState.vertexShader)&&
+            (!hdr.active||(hdr.dxvk&&hdr.stream&&!hdrUiPhase&&!applied&&hdrLegacyBack&&
+                hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE&&
+                ext->peekRenderTarget(0,modelTarget)&&modelTarget==hdrLegacyBack));
         NorthlightM2Receiver::Scope receiverScope(mirrorState.m2Receiver,prepare?&receiver:nullptr);
 #endif
 #ifdef NORTHLIGHT_PROFILE_BUILD

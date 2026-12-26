@@ -12,6 +12,7 @@ struct MaterialCaptureStateTestAccess {
     static unsigned equal(const NorthlightAutoBump& b){return b.equalDepthQueued;}
     static unsigned queued(const NorthlightAutoBump& b){return b.queued;}
     static unsigned depthBarriers(const NorthlightAutoBump& b){return b.depthBarriers;}
+    static unsigned depthSeeds(const NorthlightAutoBump& b){return b.depthSeeds;}
     static unsigned textureBarriers(const NorthlightAutoBump& b){return b.textureBarriers;}
     static void failSnapshot(NorthlightAutoBump& b){assert(b.deferredSnapshots.configureBudget(1,0));}
     static unsigned refused(const NorthlightAutoBump& b){return b.deferredFallback;}
@@ -181,6 +182,13 @@ static Result run(Calls& calls,Fixture& f,const std::vector<unsigned char>& vsBy
         if(frame&&f.scenario==Fixture::SharedDepthCutout){
             assert(bump.occlusionTexture());
             assert((r.queued>0)==(scratch!=nullptr));
+            // One native draw and one colour capture per cutout. The private
+            // depth draw is needed only before another packet in that batch.
+            if(scratch&&sizeof(void*)==4){
+                const unsigned seeds=MaterialCaptureStateTestAccess::depthSeeds(bump);
+                assert(seeds&&seeds<=r.queued);
+                assert(r.draws==2*count+r.queued-seeds);
+            }
         }
         std::vector<unsigned char> occlusion;if(auto* t=bump.occlusionTexture()){Target target;target.t=t;target.w=Fixture::W;target.h=Fixture::H;target.bytes=4;target.format=D3DFMT_A8R8G8B8;ok(t->GetSurfaceLevel(0,&target.s));ok(d->CreateOffscreenPlainSurface(target.w,target.h,target.format,D3DPOOL_SYSTEMMEM,&target.read,nullptr));occlusion=pixels(target);drop(target.read);drop(target.s);}
         if(f.msaaColor)ok(d->StretchRect(f.msaaColor,nullptr,f.scene.s,nullptr,D3DTEXF_NONE));auto color=pixels(f.scene);

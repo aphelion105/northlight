@@ -97,6 +97,9 @@ public:
     void invalidateExposure(){historyReady=false;worldWasValid=false;restoredReady=false;}
     IDirect3DTexture9* texture()const{return linear.texture;}
     IDirect3DSurface9* surface()const{return linear.surface;}
+#if defined(_WIN32) && !defined(_WIN64)
+    IDirect3DPixelShader9* copyShader()const{return copy;}
+#endif
     void beginSkyResidual(){skyResidual=true;skyResolved=false;}
     IDirect3DSurface9* exposureSurface()const{return history[historyIndex].surface;}
     bool hasExposure()const{return historyReady&&worldWasValid;}
@@ -150,6 +153,12 @@ public:
                           IDirect3DSurface9* capturedSky,unsigned w,unsigned h,float minDepth,float maxDepth,
                           const Settings& settings,NorthlightStateBlockPool* pool=nullptr,bool materialize=true,
                           void (*audit)(void*,HRESULT,IDirect3DSurface9*)=nullptr,void* auditContext=nullptr){
+#if defined(_WIN32) && !defined(_WIN64)
+        // The inline compositor reads the original scene. Once the targets
+        // exist, no state changes or copies are needed without captured sky.
+        if(!materialize&&!capturedSky&&device&&linear.surface&&w==width&&h==height&&
+           history[1].surface&&!restoredReady)return S_OK;
+#endif
         SavedState saved(device,pool);if(!saved.ok)return E_FAIL;
         HRESULT hr=ensure(device,w,h);if(FAILED(hr))return hr;
         const bool preserveSky=capturedSky&&depth&&maxDepth>minDepth;
@@ -181,8 +190,24 @@ public:
         }
         return pass(device,linear.surface,decode,w,h,source,depth,legacyStatistics.texture,parameters,settings.legacyExpansion>0);
     }
-    HRESULT copyBase(IDirect3DDevice9* device,IDirect3DSurface9* target,NorthlightStateBlockPool* pool=nullptr){
+    HRESULT copyBase(IDirect3DDevice9* device,IDirect3DSurface9* target,NorthlightStateBlockPool* pool=nullptr,
+                     IDirect3DSurface9* markedDepth=nullptr){
         SavedState saved(device,pool);if(!saved.ok||!linear.texture)return E_FAIL;
+#if defined(_WIN32) && !defined(_WIN64)
+        // Both folded paths replace every pixel with stencil zero. Seed
+        // every other pixel, including rooms and unlit receivers. If the
+        // mask cannot be used, the normal pass disables it and copies all.
+        if(markedDepth&&SUCCEEDED(quadState(device,target,width,height,3))&&
+           SUCCEEDED(device->SetDepthStencilSurface(markedDepth))&&
+           SUCCEEDED(device->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE,FALSE))&&
+           SUCCEEDED(device->SetRenderState(D3DRS_STENCILMASK,0xff))&&
+           SUCCEEDED(device->SetRenderState(D3DRS_STENCILREF,0))&&
+           SUCCEEDED(device->SetRenderState(D3DRS_STENCILWRITEMASK,0))&&
+           SUCCEEDED(device->SetRenderState(D3DRS_STENCILFUNC,D3DCMP_NOTEQUAL))&&
+           SUCCEEDED(device->SetRenderState(D3DRS_STENCILENABLE,TRUE))&&
+           SUCCEEDED(device->SetPixelShader(copy))&&SUCCEEDED(device->SetTexture(0,linear.texture))&&
+           SUCCEEDED(drawQuad(device,width,height)))return S_OK;
+#endif
         return pass(device,target,copy,width,height,linear.texture);
     }
     // The caller binds stencil/name masks after the ordinary effect state.

@@ -6,8 +6,9 @@
 class NorthlightMirrorAuditSchedule {
     unsigned frame_=~0u,candidates_=0;
 public:
+    static constexpr bool scheduled(unsigned frame){return frame%120==60;}
     bool afterWorldCapture(unsigned frame,bool fullPaletteKnown){
-        if(frame%120!=60)return false;
+        if(!scheduled(frame))return false;
         if(frame_!=frame){frame_=frame;candidates_=0;}
         // Alternate broad state checks with full-palette captures. Otherwise
         // the early terrain draws can monopolize every sample in a busy city.

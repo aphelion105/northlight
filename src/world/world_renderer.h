@@ -650,7 +650,8 @@ private:
     // 0.3.199 (fog temporal): last frame's resolved half-resolution fog (swapped with fogBlurred after the pass, so one extra target is enough), valid only after a frame that ran the pass.
     NorthlightFogScreen fogScreen;
     NorthlightFogVolume fogVolume;
-    uint64_t fogVolumeKey=0,fogShadowRevision=0;
+    Updates::VolumeKey fogVolumeKey{};
+    uint64_t fogShadowRevision=0;
     std::shared_ptr<const NorthlightRegionalFog::Field> fogVolumeField;
     bool fogVolumeResources(unsigned w,unsigned h){
         if(fogVolume.texture[0])return true;
@@ -2398,6 +2399,11 @@ public:
         if(!composite.clearDiagnostic(d,target,w,h))return false;
         composited=true;lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;return true;
     }
+    // This counter advances on successful world composites, independently
+    // of the device profile and mirror audit schedules.
+    bool worldDiagnosticFrame()const{
+        return pointDiagnosticFrame()||NorthlightLocalLightTrace::scheduled(localSourceTraces,frames);
+    }
     bool needsDiagnosticFallback()const{return gpuNormalDiagnosticRequested||(gpuDiagnosticFrame&&!composited);}
 #ifdef NORTHLIGHT_REPLAY_STAND
     void capturePointCubes(const std::string& directory,unsigned frame,UINT width,UINT height){
@@ -2501,6 +2507,9 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
+#ifndef _WIN64
+    void setDryMaterialCompositeEnabled(bool enabled){composite.permitDryMaterial(enabled);}
+#endif
     bool preflightIndices=false,auditIndices=false,rotateIndices=false;
     unsigned indexRejects=0,indexChecked=0,indexDivergence=0;
     bool rotateDrawBins=false;
@@ -2535,6 +2544,10 @@ public:
         gpuScene->meshPages.useStaticDefaultPages();
         retainSceneTargets=true;
     }
+#if defined(_WIN32) && defined(__i386__)
+    bool sparseActorFog=false;
+    void enableSparseActorFog(bool enabled){sparseActorFog=enabled;}
+#endif
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
     void setPointCopyClearEnabled(bool enabled){pointCopyClear=enabled;}
     void setPointReplayReuse(bool enabled){pointReplayReuse=enabled;}
@@ -3175,10 +3188,21 @@ public:
     NorthlightTone::TimeWeights appearanceTime()const{
         return NorthlightTone::clockWeights(celestialValid?celestial.dayFraction*24.f:-1.f);
     }
+#if defined(_WIN32) && !defined(_WIN64)
+    bool canSeedHdr(UINT w,UINT h)const{
+        // A resize releases the appearance input when render creates its resources.
+        return pipelineActive&&!menuDomain&&width==w&&height==h&&!needsDiagnosticFallback();
+    }
+    NorthlightWorldAppearance::Stage stageGrade(IDirect3DSurface9* target,IDirect3DPixelShader9* copy)const{
+        if(!pipelineActive||!paletteFrameValid||menuDomain)return {};
+        return appearance.stage(target,copy,appearanceKeys,appearanceTime());
+    }
+#endif
     template<class State,class Quad>
-    bool gradeScene(IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,bool hdr,State state,Quad quad){
+    bool gradeScene(IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,bool hdr,State state,Quad quad,
+                    const NorthlightWorldAppearance::Stage& staged={}){
         if(!paletteFrameValid||menuDomain)return false;
-        return appearance.draw(d,target,nameDepth,appearanceKeys,appearanceTime(),hdr,state,quad);
+        return appearance.draw(d,target,nameDepth,appearanceKeys,appearanceTime(),hdr,state,quad,staged);
     }
     const NorthlightCelestialProfiles::Profile& celestialPalette(const char* map,const float* camera){
         // Freeze once per frame: early disc, late halo, direct/GI and fog cannot
@@ -5393,7 +5417,7 @@ public:
         if(frames==1||frames%600==0){if(frames==1||NorthlightDiagnostics::enabled())logf("SHADOW reuse nearInterval=%u farInterval=%u nearReuses=%u farReuses=%u captureSkippedFrames=%u captureDeferrals=%u captureSkip=%u",
             quality.nearShadowInterval,quality.farShadowInterval,nearReuses,farReuses,captureSkippedFrames,captureDeferrals,unsigned(NorthlightQuality::captureSkipPossible(quality,NorthlightQuality::actorShadowWork(quality,applyDirectionalShadows))));
             nearReuses=farReuses=captureSkippedFrames=captureDeferrals=0;}
-        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u roomDistance=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores),unsigned(composition.roomDistance));
+        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u roomDistance=%u dryMaterial=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores),unsigned(composition.roomDistance),unsigned(composition.dryMaterial));
         if(lightingClock){
             const bool imported=atmosphere.imported.valid;
             const unsigned rays=spellWanted?NorthlightSpellFog::kSamples:0;

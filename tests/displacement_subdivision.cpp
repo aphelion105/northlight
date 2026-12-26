@@ -90,7 +90,43 @@ static void benchmark(const char* name,const Fixture& f,unsigned factor,unsigned
     const double a=times[0][times[0].size()/2],b=times[1][times[1].size()/2];
     std::printf("SUBDIVISION_BENCH name=%s baselineMs=%.6f currentMs=%.6f ratio=%.4f\n",name,a,b,b/a);
 }
+static void edgeSamples(){
+    for(bool gpu:{false,true}){
+        // The triangle cap reduces this odd factor from three to one.
+        Fixture dense(45,false);
+        compare(dense,3,true,gpu,false,0);
+        // Share an edge across more than two faces. Reverse both winding
+        // and first arrival, and reject the final degenerate triangle.
+        Fixture varied(3,false);
+        varied.mesh.indices.insert(varied.mesh.indices.end(),{0,1,4,0,1,5,0,1,7,0,0,1});
+        varied.mesh.primitiveCount=unsigned(varied.mesh.indices.size()/3);
+        for(unsigned factor=2;factor<15;++factor){
+            compare(varied,factor,false,gpu,false,0);
+            std::reverse(varied.mesh.indices.begin(),varied.mesh.indices.end());
+            compare(varied,factor,false,gpu,false,0);
+        }
+    }
+}
+#if defined(__i386__) && defined(__SSE2__)
+static void channelRounding(){
+    const auto saved=_mm_getcsr();
+    for(unsigned mode=0;mode<8;++mode){
+        _mm_setcsr((saved&~0xe040u)|((mode&3u)<<13)|((mode&4u)?0x8040u:0));
+        for(unsigned type:{4u,5u,8u})for(int i=-1;i<257;++i){
+            const float m=(i+.5f)/(type==5?1.f:255.f);
+            G::Four values={m,std::nextafter(m,-INFINITY),std::nextafter(m,INFINITY),float(i)};
+            unsigned char a[4],b[4];
+            assert(R::encode(a,type,values)&&G::encode(b,type,values)&&!std::memcmp(a,b,4));
+        }
+    }
+    _mm_setcsr(saved);
+}
+#endif
 int main(int argc,char** argv){
+    edgeSamples();
+#if defined(__i386__) && defined(__SSE2__)
+    channelRounding();
+#endif
     bool timing=false;std::vector<const char*> fixtures;
     for(int i=1;i<argc;++i){if(!std::strcmp(argv[i],"--benchmark"))timing=true;else fixtures.push_back(argv[i]);}
     for(unsigned side:{1u,8u,32u})for(bool seams:{false,true})for(bool duplicate:{false,true}){

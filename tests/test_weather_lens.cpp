@@ -213,7 +213,31 @@ static void wetRunoff(){
     assert(shrank && spent && !s.count);
 }
 
+static void groupedContacts(){
+    // A crossing head or a diagonal trail may be the only candidate in
+    // any lane. The last bead swaps into its slot and must be retested.
+    for(unsigned lane=0;lane<4;++lane)for(bool trail:{false,true}){
+        State s;
+        s.count=14;
+        for(unsigned j=0;j<s.count;++j)s.drops[j]=drop(.03f*j,.1f);
+        auto& host=s.drops[0];
+        host=drop(.6f,.6f);
+        if(trail){
+            host.runLength=.18f;host.seed=0;host.vx=host.vy=.2f;
+        }else{
+            host.previousX=host.previousY=.4f;
+        }
+        s.drops[5+lane]=drop(.5f,.5f);
+        s.drops[s.count-1]=drop(.6f,.6f);
+        const double before=mass(s);
+        s.merge(trail);
+        assert(s.count==12&&s.merges==2&&std::abs(mass(s)-before)<1e-9);
+        assert(host.water>.00029f);
+    }
+}
+
 int main(){
+    groupedContacts();
     wetRunoff();
     cameraResponse();
     rainImpacts();

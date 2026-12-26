@@ -98,11 +98,27 @@ static void arrangeTests(){
         std::vector<Light> l;const unsigned n=1+rng()%Slots;for(unsigned i=0;i<n;++i)l.push_back(lamp(i+1,x(rng),x(rng)*.3f,z(rng),e(rng)));
         Selection t=fill(l);
         for(unsigned i=n;i<Slots;++i){t.color[i]={123,456,789,321};t.sources[i].sourceId=9000+i;}
-        const auto c=content(t);const auto res=B::arrange(t,v);
+        S::Rect projected[Slots];
+        const auto c=content(t);const auto res=B::arrange(t,v,projected);
         for(unsigned i=n;i<Slots;++i)assert((t.color[i]==std::array<float,4>{123,456,789,321})&&t.sources[i].sourceId==9000+i);
         assert(res.after<=res.before&&content(t)==c);
         sourcesAligned(t);
         if(!res.arranged)assert(t.position==fill(l).position);
+        const auto equal=[](S::Rect a,S::Rect b){
+            return a.left==b.left&&a.right==b.right&&a.top==b.top&&a.bottom==b.bottom;
+        };
+        for(unsigned i=0;i<n;++i){
+            S::Bounds lampBounds;S::add(v,t.position[i].data(),lampBounds);
+            assert(equal(projected[i],S::rect(v,lampBounds)));
+            // Fog coefficients are published after the arrangement.
+            if((trial+i)%3==0)t.fog[i][0]=0;
+        }
+        S::Rect fog[Slots/FogBatchSize],direct[Slots/DirectBatchSize];
+        S::Rect expectedFog[Slots/FogBatchSize],expectedDirect[Slots/DirectBatchSize];
+        S::pairedBatchRects<FogBatchSize>(v,t.position,n,expectedFog,expectedDirect,&t.fog);
+        B::projectedBatches(t,projected,fog,direct);
+        for(unsigned i=0;i<n;i+=FogBatchSize)assert(equal(fog[i/FogBatchSize],expectedFog[i/FogBatchSize]));
+        for(unsigned i=0;i<n;i+=DirectBatchSize)assert(equal(direct[i/DirectBatchSize],expectedDirect[i/DirectBatchSize]));
     }
 }
 static void wideTests(){

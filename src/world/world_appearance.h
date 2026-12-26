@@ -50,9 +50,48 @@ public:
         attempted=0;layout={};
     }
 
+    // Retain the composition target until the last fallback. A failed
+    // allocation in another world pass can release all screen resources
+    // even if the dimensions have not changed. The frame owns the shader.
+    struct Stage {
+        IDirect3DSurface9* source=nullptr;
+        IDirect3DPixelShader9* copy=nullptr;
+
+#if defined(_WIN32) && !defined(_WIN64)
+        Stage()=default;
+        Stage(IDirect3DSurface9* target,IDirect3DPixelShader9* shader):source(target),copy(shader){
+            if(source)source->AddRef();
+        }
+        Stage(const Stage& other):Stage(other.source,other.copy){}
+        Stage& operator=(Stage other){
+            std::swap(source,other.source);copy=other.copy;
+            return *this;
+        }
+        ~Stage(){release(source);}
+#endif
+        HRESULT restore(IDirect3DDevice9* d,IDirect3DSurface9* target)const{
+            HRESULT hr=d->SetTexture(0,nullptr);
+            if(SUCCEEDED(hr))hr=d->SetRenderTarget(0,target);
+            return SUCCEEDED(hr)?d->StretchRect(source,nullptr,target,nullptr,D3DTEXF_NONE):hr;
+        }
+    };
+#if defined(_WIN32) && !defined(_WIN64)
+    Stage stage(IDirect3DSurface9* target,IDirect3DPixelShader9* copy,
+                const NorthlightTone::BakeKeys& keys,const NorthlightTone::TimeWeights& time)const{
+        // Warm frames only. Keep the existing worker publication and upload boundary.
+        if(!target||!copy||!surface||target==surface||!shader||keys!=requested||layout.Format!=D3DFMT_A16B16G16R16F||
+           !((tables[0]&&time.day>0)||(tables[1]&&time.dusk>0)||(tables[2]&&time.night>0)))return {};
+        if(!worker.ready(keys))return {};
+        D3DSURFACE_DESC desc{};
+        if(FAILED(target->GetDesc(&desc))||desc.MultiSampleType!=D3DMULTISAMPLE_NONE||
+           desc.Format!=layout.Format||desc.Width!=layout.Width||desc.Height!=layout.Height)return {};
+        return {surface,copy};
+    }
+#endif
+
     template<class State,class Quad>
     bool draw(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,
-              const NorthlightTone::BakeKeys& keys,const NorthlightTone::TimeWeights& time,bool hdr,State state,Quad quad){
+              const NorthlightTone::BakeKeys& keys,const NorthlightTone::TimeWeights& time,bool hdr,State state,Quad quad,const Stage& staged){
         if(requested!=keys){worker.request(keys);requested=keys;}
         if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return false;
         const auto result=worker.ready(keys);
@@ -69,6 +108,8 @@ public:
         if(!shader&&FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(kRegionalAppearance),&shader)))return false;
         D3DSURFACE_DESC desc{};
         if(!target||FAILED(target->GetDesc(&desc)))return false;
+        if(staged.source&&(surface!=staged.source||desc.Width!=layout.Width||desc.Height!=layout.Height||
+                           desc.Format!=layout.Format))return false;
         if(desc.Width!=layout.Width||desc.Height!=layout.Height||desc.Format!=layout.Format){
             release(surface);release(colour);layout=desc;
         }
@@ -76,7 +117,7 @@ public:
         if(!NorthlightWorldRenderTarget::ensure(d,desc.Width,desc.Height,desc.Format,colour,surface,check,
                                                 "appearance scene copy","appearance scene surface"))return false;
         state(); // The enclosing frame state owns restoration.
-        if(FAILED(d->StretchRect(target,nullptr,surface,nullptr,D3DTEXF_NONE))||
+        if((!staged.source&&FAILED(d->StretchRect(target,nullptr,surface,nullptr,D3DTEXF_NONE)))||
            FAILED(d->SetRenderTarget(0,target))||FAILED(d->SetTexture(0,colour))||
            FAILED(d->SetPixelShader(shader))||FAILED(d->SetPixelShaderConstantF(1,weights,1)))return false;
         for(unsigned i=0;i<tables.size();++i){
@@ -86,6 +127,21 @@ public:
                FAILED(d->SetSamplerState(slot,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR)))return false;
         }
         NameMaskCompositeBind mask(d,nameDepth);
+#if defined(_WIN32) && !defined(_WIN64)
+        if(staged.source){
+            if(!mask.bound)return false;
+            // Preserve the actual post-world names, including resolved alpha.
+            // POINT copies one FP16 texel. Keep the original LINEAR LUT input.
+            if(FAILED(d->SetRenderState(D3DRS_STENCILREF,NorthlightNameStencil::kBit))||
+               FAILED(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT))||
+               FAILED(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT))||
+               FAILED(d->SetPixelShader(staged.copy))||FAILED(quad())||
+               FAILED(d->SetRenderState(D3DRS_STENCILREF,0))||
+               FAILED(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR))||
+               FAILED(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR))||
+               FAILED(d->SetPixelShader(shader)))return false;
+        }
+#endif
         return SUCCEEDED(quad());
     }
 };

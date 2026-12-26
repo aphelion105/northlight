@@ -46,6 +46,7 @@
     "generated/ps_slime_undo.h": "ad4612c39a95368a23fa08dcb83c9b35f918ee86c34f3058736b4a9da30b1479",
     "generated/ps_snapshot.h": "5c0761345582385d01f8bf61ceabdda3e61423ab7144176e7d745f06db94635e",
     "generated/ps_surface_depth.h": "25466f6a2a222f5e7ed942a0b1c04b6f0579f6179a0f20b5f76ac59cf8e9edaa",
+    "generated/ps_surface_depth_scalar.h": "c958123390d9b35c4b7c9327ea8c457a86508e9f05fc045f68634a03cd490ad4",
     "generated/ps_surface_detail.h": "90ab00c35fb44f0e67b32275c3d2dd4199f3a686c649c7c346f1b8384809636d",
     "generated/ps_surface_detail_moments.h": "553994a9c07ee8cd2152b7f352371f49ef4ccf931ef056851a5a0b02842013fb",
     "generated/ps_underwater.h": "85e03dc297cbabfbc8e662c6ed9df5a67dbaa7cb206acaf3f0d8dd592238f0eb",
@@ -68,7 +69,7 @@
     "generated/vs_ring.h": "09df7272cccf050c35168f7e2d7fa69760f3fd6c0956d5704291007f0d0af454",
     "integrations/host_passes.h": "4b4843d7bcb06d796ca6df8a8ccd886aea4ca981da5c6fbb0c6643f58e6a21da",
     "integrations/host_settings.h": "013448d851182a0585fb11e5061293611af8d513afb584c29b636a032bf1e571",
-    "integrations/northlight/water_bridge.h": "da7c525eb2b973a04f288d8dca2f054a216db80da96ec0d12631aa8176fda6b9",
+    "integrations/northlight/water_bridge.h": "4f72b238e715ad6ed3f0de241cd572c78f9e99a6f7bb6a9566158a13870fa2c6",
     "shaders/ao_blur_ps.hlsl": "bcfd6a4dd395095f934994219fdca95948f85b259716fe7682f2183e6c44eada",
     "shaders/ao_ps.hlsl": "3b307a2da0f218886acf7973a90702ba728859f896f06c0e4fb100dc7691ef21",
     "shaders/common.hlsli": "4d00796044a00963c0920089bda7f0abe911f48f4ca8128455d15b0898faf82d",
@@ -132,7 +133,8 @@
     "shaders/slime_underwater_scenery_ps.hlsl": "887af3b0259a1f3f69a6099d7925cb546d17c9c97b45fd7876abd91e728c246f",
     "shaders/slime_undo_ps.hlsl": "7419ac970c763aa0c254f12da51073a280d7b227645ddf367abfd5dc288d6a9f",
     "shaders/snapshot_ps.hlsl": "7775aad53ee7bb7e57b6a3c86754c06a6409bfd279bc3a8deebec300842264ba",
-    "shaders/surface_depth_ps.hlsl": "e3f5ba2558d21410f1ace83b5de34ebfdca2928d95ad76748fcfc1e09e9c6001",
+    "shaders/surface_depth_ps.hlsl": "9dd32bba6bcca76b81b22e9bae5d5325ffad014c4a81353f90d334bef82956a6",
+    "shaders/surface_depth_scalar_ps.hlsl": "b8d9379edb94072d1a489302c6c496917b0423a841525b98653965601d4bfac7",
     "shaders/surface_detail_moments_ps.hlsl": "cbae5fa544d37e75a40722893b4fa4bc0e70001d22a36caea31d19bdeb2da49c",
     "shaders/surface_detail_ps.hlsl": "8cf8e929487df3dabe32bf2a8da3520c10bd18f769cf45d729708cd8ba9e79c0",
     "shaders/underwater_foam_ps.hlsl": "88f63b36901e4033976ab780caa5acf6237dce4b1b151c232ba6566f5bea3d39",
@@ -246,8 +248,8 @@
     "src/settings/config_reader.h": "b99d6be191f0f3330b17d924d1b2054826568c53e855702f91607dc5d7ccc8f5",
     "src/settings/reflection_distance.h": "59c7c67d828d558d4704f68dad2edf334a9ae48f13d021214ec9381124214fbe",
     "src/shader_program.h": "09fff07e17f18f4c6c0bb68a4415cdf083fdbce966718cea89ea8ee05fd4502a",
-    "src/surface_depth.cpp": "3e60cecca70c1451276d596bc13a621c1b6e01e54f10baefe65bfe9df6b62153",
-    "src/surface_depth.h": "b1cd06a371e154ee74b4b7d732f370617ab588820fde1945b918e76e705b8cc6",
+    "src/surface_depth.cpp": "301871b60bdf7c8296f8574bc61c2ffcf33a437694918aa0ed8337bc84e5a0ae",
+    "src/surface_depth.h": "a80a0acd46a5e3ed39fa512194d5b59bf9b85d96bf744d360267b6f5fe8c7b8b",
     "src/surface_fog.h": "1daa64790074d0fcf2072844d904bdbb6dfc390ed3cf0b6dad10484a02fc196b",
     "src/version.h": "2810c5dda05bdf3c78a3034115fdfc4589bd0140ced06e576d4198787cdb9176",
     "src/water_environment.h": "d2f1eb1fbda0e49958d48126137007460ba50e40e1631fdca5d1b4d2be12e994",
@@ -307,7 +309,8 @@
     "Classify missing textures during streaming with the existing material checks. Keep terrain mandatory and reject the entire optional model or building when its material is unavailable.",
     "Fade premultiplied mirror coverage over the full reflected path so distant fog cannot leave a silhouette against the sky.",
     "Use the native fog exponent at rasterized liquid depth, including water lamp highlights.",
-    "Read patched ADT cells with a stale MCSH flag only when both the shadow offset and size are zero."
+    "Read patched ADT cells with a stale MCSH flag only when both the shadow offset and size are zero.",
+    "Reconstruct binary water coverage during x86 surface depth conversion on supported DXVK hosts, preserving the original paired mask path."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {
@@ -806,10 +809,20 @@
     },
     "ps_surface_depth": {
       "dependencies": {
-        "shaders/surface_depth_ps.hlsl": "e3f5ba2558d21410f1ace83b5de34ebfdca2928d95ad76748fcfc1e09e9c6001"
+        "shaders/surface_depth_ps.hlsl": "9dd32bba6bcca76b81b22e9bae5d5325ffad014c4a81353f90d334bef82956a6"
       },
       "sha256": "25466f6a2a222f5e7ed942a0b1c04b6f0579f6179a0f20b5f76ac59cf8e9edaa",
       "source": "shaders/surface_depth_ps.hlsl",
+      "target": "ps_3_0"
+    },
+    "ps_surface_depth_scalar": {
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
+      "dependencies": {
+        "shaders/surface_depth_ps.hlsl": "9dd32bba6bcca76b81b22e9bae5d5325ffad014c4a81353f90d334bef82956a6",
+        "shaders/surface_depth_scalar_ps.hlsl": "b8d9379edb94072d1a489302c6c496917b0423a841525b98653965601d4bfac7"
+      },
+      "sha256": "a6b0decbce2956f71df1b25f6fd6ffca911d7e1f6c4c909f3bdfd3742923bebf",
+      "source": "shaders/surface_depth_scalar_ps.hlsl",
       "target": "ps_3_0"
     },
     "ps_surface_detail": {

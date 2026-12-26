@@ -5,6 +5,7 @@
 #include "composite_distance_gpu.cpp"
 #undef main
 #pragma clang diagnostic pop
+#include <array>
 #include "hdr_frame.h"
 #include "hdr_color.h"
 #pragma clang diagnostic push
@@ -289,6 +290,81 @@ static unsigned layerPoolOracle(IDirect3DDevice9* raw,IDirect3DSurface9* target,
     assert(color.layers==48&&d.creates==25);pool.clear();
     std::printf("HDR_LAYER_POOL_ORACLE cases=%u rgba=exact freshCreates=24 pooledCreates=1 changedConstantsRestored=true\n",cases);return cases;
 }
+#if defined(_WIN32) && !defined(_WIN64)
+static unsigned maskedBaseOracle(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSurface9* staging,IDirect3DPixelShader9* constant){
+    SavedState saved(d);assert(saved.ok);
+    NorthlightStateBlockPool pool(d);NorthlightHdr::Frame hdr;
+    ok(d->BeginScene());ok(hdr.ensure(d,W,H));ok(d->EndScene());
+    ok(NorthlightHdr::quadState(d,target,W,H,3));
+    using Pixel=std::array<std::uint16_t,4>;
+    using Pixels=std::vector<Pixel>;
+    const Pixel sentinel={0x3c00,0x3c00,0x3c00,0x3c00};
+    Pixels base(W*H),reference;
+    D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,0));
+    for(unsigned y=0;y<H;++y){
+        for(unsigned x=0;x<W;++x)base[y*W+x]={std::uint16_t(0x4000+x),0x2400,std::uint16_t(0xb000+y),std::uint16_t(0x3800+(x^y))};
+        std::memcpy(static_cast<char*>(lock.pBits)+y*lock.Pitch,base.data()+y*W,W*sizeof(Pixel));
+    }
+    ok(staging->UnlockRect());ok(d->UpdateSurface(staging,nullptr,hdr.surface(),nullptr));
+    auto read=[&]{
+        Pixels pixels(W*H);ok(d->GetRenderTargetData(target,staging));ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        for(unsigned y=0;y<H;++y)std::memcpy(pixels.data()+y*W,static_cast<char*>(lock.pBits)+y*lock.Pitch,W*sizeof(Pixel));
+        ok(staging->UnlockRect());return pixels;
+    };
+    IDirect3DSurface9* mask=nullptr;
+    ok(d->CreateDepthStencilSurface(W,H,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&mask,nullptr));
+    auto mark=[](unsigned x){return x==W-1?255u:x&&x<=8?1u<<(x-1):0u;};
+    for(bool sparse:{false,true}){
+        ok(d->SetDepthStencilSurface(mask));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_STENCIL,0xffffffff,1,0));
+        for(unsigned x=0;x<W;++x)if(mark(x)){
+            D3DRECT stripe{LONG(x),0,LONG(x+1),LONG(H)};
+            ok(d->Clear(1,&stripe,D3DCLEAR_STENCIL,0,1,mark(x)));
+        }
+        ok(d->SetDepthStencilSurface(nullptr));
+        ok(d->SetRenderState(D3DRS_STENCILFUNC,D3DCMP_NEVER));ok(d->SetRenderState(D3DRS_STENCILWRITEMASK,0x55));
+        ok(d->SetRenderState(D3DRS_STENCILPASS,D3DSTENCILOP_INVERT));ok(d->SetRenderState(D3DRS_STENCILENABLE,TRUE));
+        ok(d->BeginScene());
+        if(sparse)ok(hdr.copyBase(d,target,&pool,mask));else ok(hdr.copyBase(d,target,&pool));
+        ok(d->EndScene());
+        DWORD value=0;ok(d->GetRenderState(D3DRS_STENCILFUNC,&value));assert(value==D3DCMP_NEVER);
+        ok(d->GetRenderState(D3DRS_STENCILWRITEMASK,&value));assert(value==0x55);
+        ok(d->GetRenderState(D3DRS_STENCILPASS,&value));assert(value==D3DSTENCILOP_INVERT);
+        ok(d->GetRenderState(D3DRS_STENCILENABLE,&value));assert(value);
+        IDirect3DSurface9* bound=nullptr;const auto hr=d->GetDepthStencilSurface(&bound);
+        assert((SUCCEEDED(hr)||hr==D3DERR_NOTFOUND)&&!bound);
+        const auto seed=read();
+        for(unsigned i=0;i<W*H;++i)assert(seed[i]==(!sparse||mark(i%W)?base[i]:sentinel));
+
+        // A missing row must expose stale background. Full zero-stencil coverage must hide it.
+        ok(NorthlightHdr::quadState(d,target,W,H));ok(d->SetDepthStencilSurface(mask));
+        ok(d->SetRenderState(D3DRS_STENCILENABLE,TRUE));ok(d->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE,FALSE));
+        ok(d->SetRenderState(D3DRS_STENCILMASK,0xff));ok(d->SetRenderState(D3DRS_STENCILWRITEMASK,0));
+        ok(d->SetRenderState(D3DRS_STENCILFUNC,D3DCMP_EQUAL));ok(d->SetRenderState(D3DRS_STENCILREF,0));
+        const float black[4]={};ok(d->SetPixelShader(constant));ok(d->SetPixelShaderConstantF(0,black,1));
+        RECT clip{0,1,LONG(W),LONG(H)};ok(d->SetScissorRect(&clip));
+        for(bool gap:{true,false}){
+            ok(d->SetRenderState(D3DRS_SCISSORTESTENABLE,gap));
+            ok(d->BeginScene());ok(NorthlightHdr::drawQuad(d,W,H));ok(d->EndScene());
+            const auto pixels=read();
+            if(gap)assert(pixels[0]==(sparse?sentinel:base[0]));
+            else if(!sparse)reference=pixels;
+            else assert(reference==pixels);
+            for(unsigned i=0;i<W*H;++i)assert(pixels[i]==(mark(i%W)||(gap&&i<W)?seed[i]:Pixel{}));
+        }
+    }
+    // A changed nonzero bit can still pass a zero-only coverage check.
+    ok(d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE));ok(d->BeginScene());
+    for(unsigned x=0;x<W;++x)if(mark(x)){
+        RECT stripe{LONG(x),0,LONG(x+1),LONG(H)};ok(d->SetScissorRect(&stripe));
+        ok(d->SetRenderState(D3DRS_STENCILREF,mark(x)));ok(NorthlightHdr::drawQuad(d,W,H));
+    }
+    ok(d->EndScene());assert(read()==Pixels(W*H));
+    ok(d->SetDepthStencilSurface(nullptr));mask->Release();
+    std::puts("HDR_MASKED_BASE_ORACLE fp16=exact stencil=8bits state=restored negativeControl=missingRow");
+    return 2;
+}
+#endif
 static unsigned gradeOracle(IDirect3DDevice9* d,IDirect3DSurface9* source,IDirect3DSurface9* target,IDirect3DSurface9* readback,IDirect3DPixelShader9* constant,IDirect3DTexture9* encoded){
     NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;settings.autoExposure=false;settings.bloom=0;
     ok(d->BeginScene());ok(frame.prepareLegacy(d,encoded,nullptr,nullptr,W,H,0,1,settings));ok(d->EndScene());unsigned cases=0;
@@ -442,6 +518,9 @@ int main(int argc,char** argv){
     auto finish=[&](float dt=1.f/60,bool cut=false,bool validWorld=true){ok(device->BeginScene());ok(frame.finish(device,source,destination,settings,dt,validWorld,cut));ok(device->EndScene());};
     auto exposure=[&]{float value[4];sample(device,frame.exposureSurface(),scalar,value);return value[0];};
     prepare(white);unsigned cases=hdr10Oracle(device)+decodeOracle(device)+batchStateOracle(device,source,destination,white)+profileOracle(device,source,destination,white)+filterOracle(device)+uiStateOracle(device,destination,constant)+gradeOracle(device,source,destination,readback,constant,white);
+#if defined(_WIN32) && !defined(_WIN64)
+    cases+=maskedBaseOracle(device,destination,readback,constant);
+#endif
     float actual[4],reference[4];
     const float ordinary[]={1,1,1,1};fill(device,source,constant,ordinary);finish();sample(device,destination,readback,actual,W/2,H/2);
     assert(std::fabs(actual[0]*80-203)<.406);++cases;

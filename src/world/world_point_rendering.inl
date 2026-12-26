@@ -333,7 +333,7 @@
         pointSlot().faceKnown[face]=digests!=nullptr;pointSlot().faceSerial[face]=meshGeneration;
     }
     void pointLogSchedule(bool reused){
-        if(NorthlightDiagnostics::enabled()&&(frames==0||frames%120==0)){
+        if(NorthlightDiagnostics::enabled()&&pointDiagnosticFrame()){
             logf("POINT schedule updates=%u reuses=%u reused=%u crowd=%u periodMs=%u replayPackets=%zu draws=%u culled=%u",
                 pointUpdates,pointReuses,unsigned(reused),unsigned(pointReplayCount>=256),NorthlightPointShadow::RefreshSchedule::period(pointReplayCount,quality.pointShadowRefreshMs),replays.size(),pointDraws,pointCulled);
             pointUpdates=pointReuses=0;
@@ -840,7 +840,12 @@
         unsigned held=0,movingHeld=0,coldCubes=0;
         const bool coldTimed=NorthlightQuality::renderProfile(quality);const int64_t coldStarted=coldTimed?QpcClock::now():0;
         if(pointSelectionMap!=active->map){pointSelection.reset();pointTargets.keeps().trim();pointSelectionMap=active->map;}
-        const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance));
+        const NorthlightLocalLightScissor::Rect* projected=nullptr;
+#if defined(_WIN32) && defined(__i386__)
+        // Only the joined atmosphere pass owns projections in this exact slot order.
+        if(&lights==&atmosphere.lights&&atmosphere.projected)projected=atmosphere.lampRects;
+#endif
+        const auto picks=pointSelection.update(lights.sources.data(),lights.count,context.camera,NorthlightQuality::localShadowLimit(quality),visualTime(),&localScissorView,float(quality.pointShadowDistance),projected);
         unsigned selected=0,totalDraws=0,totalCulled=0;const unsigned updatesBefore=pointUpdates,reusesBefore=pointReuses;
         unsigned wanted=0;for(const auto& pick:picks)wanted+=pick.index>=0;
         const unsigned limit=std::min(NorthlightQuality::localShadowLimit(quality),NorthlightPointShadow::MaxLights);

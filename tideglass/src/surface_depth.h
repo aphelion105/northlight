@@ -13,6 +13,10 @@ public:
     SurfaceDepth(const SurfaceDepth&) = delete;
     SurfaceDepth& operator=(const SurfaceDepth&) = delete;
     ~SurfaceDepth() { ReleaseAll(); }
+#ifndef _WIN64
+    // Probe before skipping the host's R32F to G32R32F conversion.
+    bool SupportsScalarMask(IDirect3DDevice9* device);
+#endif
     IDirect3DTexture9* Build(IDirect3DDevice9* device, IDirect3DTexture9* opaqueDepth,
                             IDirect3DTexture9* distanceCoverage, float nearPlane, float farPlane,
                             float minimumDepth, float maximumDepth);
@@ -26,6 +30,10 @@ private:
     IDirect3DStateBlock9* m_state = nullptr;
     IDirect3DVertexShader9* m_vertex = nullptr;
     IDirect3DPixelShader9* m_pixel = nullptr;
+#ifndef _WIN64
+    IDirect3DPixelShader9* m_scalar = nullptr;
+    bool m_scalarFailed = false;
+#endif
     IDirect3DVertexDeclaration9* m_declaration = nullptr;
     UINT m_width = 0, m_height = 0;
 };

@@ -12,6 +12,41 @@ static void testMaterialSkinPose(Program program,bool benchmark){
     }
     assert(SkinEnvelope::supports(program));
     auto mesh=geometry(1200);
+    // Compare the typed material scan with per-element decoding, including
+    // normalized weights on a separate stream and invalid last vertices.
+    for(unsigned type:{unsigned(D3DDECLTYPE_FLOAT4),unsigned(D3DDECLTYPE_UBYTE4N)}){
+        auto source=geometry(257);
+        D3DVERTEXELEMENT9 layout[4];std::copy_n(declaration,4,layout);
+        if(type==D3DDECLTYPE_UBYTE4N){
+            layout[1].Type=D3DDECLTYPE_UBYTE4N;layout[1].Stream=1;layout[1].Offset=1;
+            auto& stream=source.streams[1];stream.stride=5;stream.bytes.resize(source.vertexCount*5);
+            for(unsigned i=0;i<stream.bytes.size();++i)stream.bytes[i]=static_cast<unsigned char>(i);
+        }
+        SkinEnvelope actual,expected;
+        assert(actual.addMesh(program,source,layout,4));
+        for(unsigned i=0;i<source.vertexCount;++i){
+            Four inputs[3];
+            for(unsigned k=0;k<3;++k){
+                const auto& stream=source.streams[layout[k].Stream];
+                assert(decodeElement(stream.bytes.data()+i*stream.stride+layout[k].Offset,layout[k].Type,inputs[k]));
+            }
+            assert(expected.add(inputs));
+        }
+        assert(actual.sumLow==expected.sumLow&&actual.sumHigh==expected.sumHigh);
+        assert(actual.usedBones==expected.usedBones&&actual.paletteEnd==expected.paletteEnd);
+        assert(!std::memcmp(actual.order,expected.order,sizeof actual.order));
+        assert(!std::memcmp(actual.maxPosition,expected.maxPosition,sizeof actual.maxPosition));
+        for(unsigned i=0;i<75;++i){
+            const auto& a=actual.bones[i];const auto& b=expected.bones[i];
+            assert(a.used==b.used&&!std::memcmp(a.low,b.low,sizeof a.low)&&!std::memcmp(a.high,b.high,sizeof a.high));
+        }
+        source.streams[0].bytes.back()=75;
+        assert(!SkinEnvelope{}.addMesh(program,source,layout,4));
+        source.streams[0].bytes.back()=0;
+        float invalid=NAN;
+        std::memcpy(source.streams[0].bytes.data()+32*(source.vertexCount-1),&invalid,4);
+        assert(!SkinEnvelope{}.addMesh(program,source,layout,4));
+    }
     // Sparse palette with both end bones. Changing a row in a gap is harmless.
     for(unsigned v=0;v<mesh.vertexCount;++v){
         auto* indices=mesh.streams[0].bytes.data()+32*v+28;
@@ -64,6 +99,42 @@ static void testMaterialSkinPose(Program program,bool benchmark){
     constants[4*255+3]=NAN;check(program,false);
     constants[4*255+3]=value;check(program,true);
     assert(owner->bytes()>=sizeof(Owner)+12*12*sizeof(float));
+
+#if defined(_WIN32) && defined(__i386__)
+    // This section uses bones 0..10 and 74. Definitions inside a gap
+    // must not evict its cached pose, including when that row is invalid.
+    auto unused=program;
+    unused.definitions.push_back({31+3*43,{NAN,0,0,1}});
+    check(unused,true);
+    // Compare the three-axis material calculation against the ordinary
+    // aligned envelope with every shader definition applied in order.
+    float tilted[16]={.8f,.6f,0,0, -.48f,.64f,.6f,0, .36f,-.48f,.8f,0, 0,0,0,1};
+    camera.set(tilted);assert(camera.known());
+    auto comparePalette=[&](const Program& p){
+        float rows[1024];std::memcpy(rows,constants,sizeof rows);
+        for(const auto& def:p.definitions)if(def.reg>=31&&def.reg<256)
+            std::memcpy(rows+4*def.reg,def.value.data(),16);
+        Bounds reference,actual,view;
+        const bool ok=owner->geometry().evaluate(rows,camera.inverse(),reference,nullptr,nullptr,true);
+        assert(owner->evaluate(p,constants,camera,actual,view,stats)==ok);
+        assert(actual.valid==reference.valid);
+        if(ok)assert(!std::memcmp(reference.low,actual.low,12)&&!std::memcmp(reference.high,actual.high,12));
+        return ok;
+    };
+    for(int rounding:{FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO}){
+        assert(std::fesetround(rounding)==0);
+        for(unsigned pose=0;pose<24;++pose){
+            palette(constants,pose);
+            assert(comparePalette(unused));
+            auto live=overridden;
+            live.definitions.push_back({31,{NAN,0,0,0}});
+            assert(!comparePalette(live));
+            live.definitions.push_back({31,{1,0,0,float(pose)}});
+            assert(comparePalette(live));
+        }
+    }
+    assert(std::fesetround(mode)==0);camera.set(basis);palette(constants,4);
+#endif
 
 #ifdef NORTHLIGHT_COMPARE_MATERIAL_BOUNDS
     if(benchmark){

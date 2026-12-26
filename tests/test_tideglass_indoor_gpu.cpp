@@ -143,6 +143,30 @@ int main(int argc,char** argv){
     ok(d->BeginScene());
     auto* merged=surface.Build(d,current,mask,nearZ,farZ,0,span);
     ok(d->EndScene());assert(merged);
+#ifndef _WIN64
+    // Compare every raw depth bit, including the dry seam repaired above.
+    Image scalar{size,size,D3DFMT_R32F,4,std::vector<unsigned char>(size*size*4)};
+    for(unsigned i=0;i<size*size;++i)std::memcpy(&scalar.pixels[i*4],&coverage.pixels[i*8],4);
+    auto* distance=gpu.tex(scalar);
+    auto pixels=[&](IDirect3DTexture9* image){
+        IDirect3DSurface9 *source{},*copy{};
+        ok(image->GetSurfaceLevel(0,&source));
+        ok(d->CreateOffscreenPlainSurface(size,size,D3DFMT_R32F,D3DPOOL_SYSTEMMEM,&copy,nullptr));
+        ok(d->GetRenderTargetData(source,copy));
+        D3DLOCKED_RECT lock{};
+        ok(copy->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::vector<unsigned char> bytes(size*size*4);
+        for(unsigned j=0;j<size;++j)
+            std::memcpy(&bytes[j*size*4],static_cast<const char*>(lock.pBits)+j*lock.Pitch,size*4);
+        ok(copy->UnlockRect());copy->Release();source->Release();
+        return bytes;
+    };
+    const auto reference=pixels(merged);
+    assert(surface.SupportsScalarMask(d));
+    ok(d->BeginScene());
+    auto* compact=surface.Build(d,current,distance,nearZ,farZ,0,span);
+    ok(d->EndScene());assert(compact==merged&&pixels(compact)==reference);
+#endif
     WaterHostResources resources{sizeof(WaterHostResources),merged,nullptr,mask};
     const water::SurfaceFog fog{20,200,5};
     auto legacy=compositeInput(d,11,resources,current,fog,0);

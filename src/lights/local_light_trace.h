@@ -5,6 +5,7 @@
 // Sampled submission ledger. Successful draw submission says nothing about a
 // light's pixel contribution; that requires the matching scene/depth capture.
 namespace NorthlightLocalLightTrace {
+inline constexpr bool scheduled(unsigned localSourceTraces,unsigned frames){return localSourceTraces<32&&frames%127==0;}
 // Ordered input hashes for paired runs. Keep submission diagnostics separate:
 // these include warm-up frames and require no GPU readback.
 inline bool auditInputs(){

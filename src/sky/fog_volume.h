@@ -7,7 +7,13 @@
 // The screen depth only participates in resolve, so receiver motion cannot drag history.
 struct NorthlightFogVolume {
     IDirect3DTexture9* texture[3]={};IDirect3DSurface9* surface[3]={};
-    IDirect3DPixelShader9* inject[10]={},*temporal=nullptr,*prefix=nullptr,*prefixFirst=nullptr,*resolve=nullptr;
+#if defined(_WIN32) && defined(__i386__)
+    static constexpr unsigned SparseActor=10,InjectCount=SparseActor+1;
+#else
+    static constexpr unsigned InjectCount=10;
+#endif
+    static constexpr unsigned NoisyActor=2;
+    IDirect3DPixelShader9* inject[InjectCount]={},*temporal=nullptr,*prefix=nullptr,*prefixFirst=nullptr,*resolve=nullptr;
     unsigned cellWidth=0,cellHeight=0,history=2,result=1;
     bool valid=false,refused=false,cacheReady=false;
     float previous[4]={};
@@ -30,15 +36,29 @@ struct NorthlightFogVolume {
         return !refused;
     }
     IDirect3DPixelShader9* injectShader(IDirect3DDevice9* d,unsigned variant){
-        if(variant>=10)return nullptr;
+        if(variant>=InjectCount)return nullptr;
         if(inject[variant]||(unsupported&(1u<<variant)))return inject[variant];
         if(!capabilities(d))return nullptr;
         static const DWORD* const code[]={kVolumeInjectShader,kVolumeInjectQuietShader,kVolumeInjectActorShader,kVolumeInjectActorQuietShader,
-            kVolumeInjectTransitionShader,kVolumeInjectQuietTransitionShader,kVolumeInjectActorTransitionShader,kVolumeInjectActorQuietTransitionShader,kVolumeInjectAmbientShader,kVolumeInjectAmbientQuietShader};
+            kVolumeInjectTransitionShader,kVolumeInjectQuietTransitionShader,kVolumeInjectActorTransitionShader,kVolumeInjectActorQuietTransitionShader,kVolumeInjectAmbientShader,kVolumeInjectAmbientQuietShader
+#if defined(_WIN32) && defined(__i386__)
+            ,kVolumeInjectActorZeroShader
+#endif
+        };
         static const unsigned slots[]={kVolumeInjectShaderSlots,kVolumeInjectQuietShaderSlots,kVolumeInjectActorShaderSlots,kVolumeInjectActorQuietShaderSlots,
-            kVolumeInjectTransitionShaderSlots,kVolumeInjectQuietTransitionShaderSlots,kVolumeInjectActorTransitionShaderSlots,kVolumeInjectActorQuietTransitionShaderSlots,kVolumeInjectAmbientShaderSlots,kVolumeInjectAmbientQuietShaderSlots};
+            kVolumeInjectTransitionShaderSlots,kVolumeInjectQuietTransitionShaderSlots,kVolumeInjectActorTransitionShaderSlots,kVolumeInjectActorQuietTransitionShaderSlots,kVolumeInjectAmbientShaderSlots,kVolumeInjectAmbientQuietShaderSlots
+#if defined(_WIN32) && defined(__i386__)
+            ,kVolumeInjectActorZeroShaderSlots
+#endif
+        };
+        static_assert(sizeof(code)/sizeof(code[0])==InjectCount&&sizeof(slots)/sizeof(slots[0])==InjectCount);
         const HRESULT hr=slots[variant]>shaderSlots?D3DERR_NOTAVAILABLE:d->CreatePixelShader(code[variant],&inject[variant]);
-        if(FAILED(hr)){drop(inject[variant]);if(temporary(hr))retryAt=GetTickCount()+1000;else unsupported|=1u<<variant;}
+        if(FAILED(hr)){
+            drop(inject[variant]);
+            // Optional shader failure must not delay the ordinary atlas.
+            if(variant<10&&temporary(hr))retryAt=GetTickCount()+1000;
+            else unsupported|=1u<<variant;
+        }
         return inject[variant];
     }
     bool resources(IDirect3DDevice9* d,unsigned w,unsigned h){

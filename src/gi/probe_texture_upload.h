@@ -53,7 +53,8 @@ public:
             for(const auto& entry:*bank)if(identities_[slot++]!=identity(payload(entry)))return true;
         return false;
     }
-    Dirty write(void* bits,size_t pitch,unsigned n,const Atlas& primary,unsigned layers=1,const Atlas& secondary={}){
+    Dirty write(void* bits,size_t pitch,unsigned n,const Atlas& primary,unsigned layers=1,const Atlas& secondary={},
+                const std::vector<unsigned>* changedSlots=nullptr){
         const auto layout=NorthlightGI::LocalProbeVisibility::atlas(n,layers);
         Dirty dirty{layout.width,layout.height,0,0};
         constexpr Tile::Texel missing={0,0,0,Tile::Missing};
@@ -63,12 +64,10 @@ public:
                 std::memcpy(pixels+y*pitch+x*sizeof(missing),missing.data(),sizeof(missing));
             dirty={0,0,layout.width,layout.height};
         }
-        size_t slot=0;
-        for(const auto* bank:{&primary,&secondary})for(const auto& entry:*bank){
-            const size_t i=slot++;
+        auto writeTile=[&](size_t i,const NorthlightGI::ProbeAtlasEntry& entry){
             const auto* p=payload(entry);
             const auto next=identity(p);
-            if(ready_?next==identities_[i]:!p)continue;
+            if(ready_?next==identities_[i]:!p)return;
             const unsigned x=unsigned(i%layout.columns)*Side,y=unsigned(i/layout.columns)*Side;
             bool tileChanged=false;
             for(unsigned row=0;row<Side;++row){
@@ -76,12 +75,28 @@ public:
                 for(unsigned col=0;col<Side;++col)texels[col]=p?p->texel(row*Side+col):missing;
                 auto* target=pixels+(y+row)*pitch+x*sizeof(missing);
                 // A fresh object can still contain the same packed planes.
+#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+                // Two overlapping 48-byte comparisons cover the complete
+                // nine-texel row without reading into the following tile.
+                static_assert(sizeof(texels)==72&&sizeof(Tile::Texel)==8);
+                if(ready_&&NorthlightProbeBlend::sameCoefficients(target,texels.data())&&
+                   NorthlightProbeBlend::sameCoefficients(target+24,texels.data()+3))continue;
+#else
                 if(ready_&&!std::memcmp(target,texels.data(),sizeof(texels)))continue;
+#endif
                 std::memcpy(target,texels.data(),sizeof(texels));
                 tileChanged=true;
             }
             if(tileChanged)dirty.include(x,y,Side);
             identities_[i]=next;
+        };
+        if(ready_&&changedSlots){
+            for(unsigned i:*changedSlots)
+                writeTile(i,i<primary.size()?primary[i]:secondary[i-primary.size()]);
+        }else{
+            size_t slot=0;
+            for(const auto* bank:{&primary,&secondary})
+                for(const auto& entry:*bank)writeTile(slot++,entry);
         }
         ready_=true;return dirty;
     }
