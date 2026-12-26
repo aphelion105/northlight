@@ -2500,6 +2500,9 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
+#ifndef _WIN64
+    void setDryMaterialCompositeEnabled(bool enabled){composite.permitDryMaterial(enabled);}
+#endif
     bool preflightIndices=false,auditIndices=false,rotateIndices=false;
     unsigned indexRejects=0,indexChecked=0,indexDivergence=0;
     bool rotateDrawBins=false;
@@ -5396,7 +5399,7 @@ public:
         if(frames==1||frames%600==0){if(frames==1||NorthlightDiagnostics::enabled())logf("SHADOW reuse nearInterval=%u farInterval=%u nearReuses=%u farReuses=%u captureSkippedFrames=%u captureDeferrals=%u captureSkip=%u",
             quality.nearShadowInterval,quality.farShadowInterval,nearReuses,farReuses,captureSkippedFrames,captureDeferrals,unsigned(NorthlightQuality::captureSkipPossible(quality,NorthlightQuality::actorShadowWork(quality,applyDirectionalShadows))));
             nearReuses=farReuses=captureSkippedFrames=captureDeferrals=0;}
-        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u roomDistance=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores),unsigned(composition.roomDistance));
+        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u roomDistance=%u dryMaterial=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores),unsigned(composition.roomDistance),unsigned(composition.dryMaterial));
         if(lightingClock){
             const bool imported=atmosphere.imported.valid;
             const unsigned rays=spellWanted?NorthlightSpellFog::kSamples:0;

@@ -4698,6 +4698,9 @@ public:
             const auto config=NorthlightSettings::configOf(docs,"");nativeMoreLights->limits(config.nativeLightLimits[0],config.nativeLightLimits[1]);}
         // Shader parity and buffer lock flags are independent backend contracts.
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
+#ifndef _WIN64
+        world->setDryMaterialCompositeEnabled(backendX86Dxvk32);
+#endif
         if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();
 #ifndef NORTHLIGHT_REPLAY_STAND
         if(NorthlightBackend::orderedDraws(selectedBackend,presentation.stream))world->configureCrowdDraws();

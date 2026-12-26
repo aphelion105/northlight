@@ -28,6 +28,8 @@ def gates(text):
         begin = text.index('    const bool loadedDxvk=')
     end = text.index('    NorthlightStream::dxvk311EventPayload.store(', begin)
     setup = re.search(r'world->setHdrBaseCompositeEnabled\([^\n]+', text).group()
+    dry = re.search(r'world->setDryMaterialCompositeEnabled\([^\n]+', text)
+    if dry: setup += '\n#ifndef _WIN64\n' + dry.group() + '\n#endif\n'
     zero_weight = re.search(r'world->setTemporalZeroWeightEnabled\([^\n]+', text)
     setup += '\n' + (zero_weight.group() if zero_weight else 'world->setTemporalZeroWeightEnabled(false);')
     fog = re.search(r'world->enableSparseActorFog\([^\n]+', text)
@@ -64,6 +66,8 @@ struct World {bool hdr=false,zeroWeight=false,clearCopy=false;unsigned warms=0;
  void enableSparseActorFog(bool on){sparseActorFog=on;}
  void setPointCopyClearEnabled(bool on){clearCopy=on;}
  void setHdrBaseCompositeEnabled(bool on){hdr=on;}
+ bool dry=false;
+ void setDryMaterialCompositeEnabled(bool on){dry=on;}
  void setTemporalZeroWeightEnabled(bool on){zeroWeight=on;}
  HRESULT warmPointPipelinesAtDeviceInit(){++warms;return 42;}
 };
@@ -92,6 +96,7 @@ int main(){
   const bool expanded=loaded&&std::string(c.version)=="v3.2";
   const bool packaged32=sizeof(void*)==4&&expanded&&d.selectedBackend==NorthlightBackend::Kind::Dxvk;
   assert(backendX86Dxvk32==packaged32);
+  assert(d.state.dry==packaged32);
   assert(d.state.sparseActorFog==packaged32);
   assert(backendHdrExpandedMaterial==expanded);
   assert(d.state.clearCopy==(loaded&&std::string(c.version)=="v3.2"));

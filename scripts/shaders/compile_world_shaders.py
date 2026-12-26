@@ -26,7 +26,7 @@ ENTRIES = (("WorldAOCompositeHdr", "ps_3_0"), ("FogCloudsAmbient", "ps_3_0"), ("
            ("WorldWaterPrelitComposite", "ps_3_0"),
            ("WorldWaterPrelitCompositeHdr", "ps_3_0"),
            ("WorldWaterMaterialCompositeHdr", "ps_3_0"),
-           ("WorldMaterialCompositeHdr", "ps_3_0"), ("WorldPrelitComposite", "ps_3_0"), ("WorldPrelitCompositeDistance", "ps_3_0"), ("WorldPrelitCompositeHdr", "ps_3_0"),
+           ("WorldMaterialCompositeHdr", "ps_3_0"), ("WorldDryMaterialCompositeHdr", "ps_3_0"), ("WorldPrelitComposite", "ps_3_0"), ("WorldPrelitCompositeDistance", "ps_3_0"), ("WorldPrelitCompositeHdr", "ps_3_0"),
            ("MaterialAudit", "ps_3_0"), ("ShadowVS", "vs_3_0"), ("ShadowCacheVS", "vs_3_0"),
            ("ShadowPS", "ps_3_0"), ("ShadowReplayPS", "ps_3_0"), ("ShadowUnion", "ps_3_0"),
            ("ActorTilesWide", "ps_3_0"), ("WorldFogActorTiled", "ps_3_0"), ("FogCloudsActorTiled", "ps_3_0"), ("MoonFloorFog", "ps_3_0"), ("MoonFloorFogActor", "ps_3_0"), ("MoonFloorFogActorTiled", "ps_3_0"),
@@ -74,6 +74,12 @@ def main():
         compile_entry=not selected or entry in selected
         if compile_entry:
             entry_source=fp.SHADERS/"world_normals.hlsl" if entry in NORMAL_ENTRIES else source
+            if entry=="WorldDryMaterialCompositeHdr":
+                # Other shader compilers stage private include copies in compiler.dir.
+                # Resolve this wrapper's includes against the live shader tree.
+                entry_source=compiler.dir/"world-dry"/"world_dry_material.hlsl"
+                entry_source.parent.mkdir(exist_ok=True)
+                entry_source.write_bytes(b"#define NORTHLIGHT_DRY_COMBINED_TENT 1\n"+source.read_bytes())
             data,words=compiler.compile(entry_source,entry,target,output)
         else:
             data,words=bytecode(output,target)
@@ -82,7 +88,7 @@ def main():
         extended=entry in {"ForeverFogActor","ForeverFogActorNoNoise","WorldFogActor","FogCloudsActor",
                            "TemporalLightMerged","TemporalLightMergedZeroWeight"}
         tiled=entry.startswith(("WorldWater","MoonFloorFog","ForeverFogActorTiled")) or entry in {"WorldFogActorTiled","FogCloudsActorTiled","WorldMaterialCompositeHdr","WorldRidgeMaterialCompositeHdr","WorldFogActor","FogCloudsActor"}
-        tiled|=entry in {"TemporalLightMergedNative","WorldGIDetail"}
+        tiled|=entry in {"TemporalLightMergedNative","WorldGIDetail","WorldDryMaterialCompositeHdr"}
         extended|=entry in {"WorldLightingMoonCloud","WorldFog","FogClouds"}
         shared=entry in {"UnifiedDirectionalShadow","WorldWaterMaterialCompositeHdr"}
         stats=validate_assembly(asm,target,slot_limit=1024 if shared else 768 if tiled else 600 if extended else 512)

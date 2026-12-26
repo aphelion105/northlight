@@ -3,7 +3,7 @@
 #include "hdr_pipeline_gpu.cpp"
 
 int main(int argc,char** argv){
-    assert(argc==6);const bool capture=std::strcmp(argv[4],"-")!=0;
+    assert(argc==6||argc==7);const bool capture=std::strcmp(argv[4],"-")!=0;
     const bool control=std::strcmp(argv[5],"control")==0;
     HWND window=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(window);
     HMODULE library=LoadLibraryA(argv[1]);assert(library);
@@ -15,6 +15,11 @@ int main(int argc,char** argv){
         DeviceMeter meter(raw);
         IDirect3DPixelShader9* variants[2]={};
         for(unsigned i=0;i<2;++i){auto code=read(argv[2+i]);ok(raw->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&variants[i]));}
+        IDirect3DPixelShader9* dry=nullptr;
+        if(argc==7){
+            const auto code=read(argv[6]);
+            ok(raw->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&dry));
+        }
         for(unsigned test=0;test<(capture?6u:5u);++test){
             const bool captured=test==5;
             const char* names[]={"authored-1080","authored-4k","authored-4k-msaa2","expansion2-1080-msaa4","odd-sky-names","capture-4k-msaa2"};const char* name=names[test];
@@ -36,6 +41,14 @@ int main(int argc,char** argv){
             auto* combined=graph.combined;
             auto draw=[&](bool merge,bool oracle=false){graph.combined=variants[merge?1:0];graph.frame(2,oracle);graph.combined=combined;};
             draw(false,true);const auto before=graph.pixels();draw(true,true);const auto after=graph.pixels();
+            if(dry){
+                // Exercise the identical HDR graph, including sky gaps and MSAA.
+                graph.combined=dry;graph.frame(2,true);graph.combined=combined;
+                const auto pixels=graph.pixels();
+                assert(pixels==after);
+                std::printf("{\"event\":\"dry\",\"case\":\"%s\",\"components\":%zu}\n",name,pixels.size());
+                std::fflush(stdout);
+            }
             const float gain=graph.bank[73][0];graph.bank[73][0]=0;draw(false,true);const auto without=graph.pixels();graph.bank[73][0]=gain;
             double error=0,contribution=0;unsigned alpha=0,nonfinite=0,outside=0,changed=0;
             for(std::size_t i=0;i<before.size();++i){
@@ -75,6 +88,7 @@ int main(int argc,char** argv){
             }
             }
         }
+        if(dry)dry->Release();
         variants[0]->Release();variants[1]->Release();
     }
     raw->Release();api->Release();FreeLibrary(library);DestroyWindow(window);
