@@ -107,9 +107,11 @@ static void earlyShadowChoice(){
             outputs[i].item=item;draws.push_back(item);
         }
         assert(start(frame)&&!start(frame));
+        assert(choice.pendingFor(frame,count)&&!choice.pendingFor(frame+1,count)&&!choice.pendingFor(frame,count+1));
         auto expected=draws;
         const auto check=Policy::choose(expected,referenceScratch,65536,reference,false,pivot,Policy::active(),&radius);
         assert(take(frame,count)&&!take(frame,count));
+        assert(!choice.pendingFor(frame,count));
         assert(history.size()==reference.size()&&history.selfHold()==reference.selfHold());
         assert(result.kept==check.kept&&result.dropped==check.dropped&&result.toggles==check.toggles);
         assert(scratch.actors.size()==referenceScratch.actors.size());

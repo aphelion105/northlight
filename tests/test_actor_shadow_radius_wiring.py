@@ -24,6 +24,21 @@ for needle in ('actorJob','appendActor','packets','finishActorScene','Northlight
 writes=set(re.findall(r'replays\[[^\]]*\]->(\w+)=',ex))|set(re.findall(r'\bp->(\w+)=(?!=)',ex))|set(re.findall(r'auto& r=\*replays\[[^;]*;r\.(\w+)=',ex))|set(re.findall(r'\bstored\.(\w+)=(?!=)',ex))
 assert writes<= {'shadowSelected','fateClass','boneKnown','bone'},writes # 0.3.176 (S2): the stored rigid bone for rigid memory
 assert 'r.fateClass=f;r.fateDistance=' in ex # fate diagnostics only
+# A speculative snapshot is taken only after depth succeeds. The two
+# retries can observe completion but cannot dispatch a second choice.
+effects=fp.src('device_frame_effects.inl').read_text()
+pos=effects.index('world->requestActorChoice()')
+for marker in ('submitSceneBeforeEffects();','if (!resolveDepth()) return;','tryChoice();',
+               'mark("MaterialCapture")','tryChoice();','mark("ModelNormals")','tryChoice();'):
+    pos=effects.index(marker,pos+1)
+assert effects.count('tryChoice();')==3
+assert 'if(!pendingChoice||!world||!world->actorChoiceReady())return;' in effects
+assert effects.index('pendingChoice=false;')<effects.index('world->startActorChoice();')
+handoff=ex[ex.index('    bool requestActorChoice(){'):ex.index('    void selectShadowReplays(){')]
+assert 'prepareWorker.requestTail();' in handoff and 'prepareJoin()' not in handoff and 'prepareWorker.stop()' not in handoff
+assert handoff.index('if(prepareWorker.done()!=count)return false;')<handoff.index('prepareWorker.outputs()')
+assert 'crowdChoice->pendingFor(prepareFrameSerial,replays.size())' in w
+assert 'preparedChoice&&!prepareStats.resync&&crowdChoice->adopt(' in ex
 # Radius 0: no Radius reaches choose(), and the stable selection runs only when the quota ranks.
 assert 'radius.active()?&radius:nullptr' in ex
 assert 'const bool radius=NorthlightActorShadowSelection::Enabled&&effectiveActorShadowRadius();' in ex and 'if(!radius)transition(budget&&actorBytes>budget);' in ex

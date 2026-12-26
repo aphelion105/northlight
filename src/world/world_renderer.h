@@ -4803,7 +4803,14 @@ public:
             replayBoundsWorker.pending()&&crowdBounds->matches(rendererFrame,replays.size(),context.inverseView);
         if(!overlap){
             if(crowdBounds)crowdBounds->cancel();
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+            // A completed preparation snapshot can drive selection even on
+            // frames where a predicted bounds pass was unavailable.
+            replayBoundsBegin(!memoryPressure&&jobsOn()&&!replayBoundsWorker.pending()&&
+                crowdChoice&&crowdChoice->pendingFor(prepareFrameSerial,replays.size()));
+#else
             replayBoundsBegin();
+#endif
         }
         if(!pipelineActive)return debug?emptyDiagnosticView(targetSurface,w,h,debug):false;
         const bool hdrMode=hdrBase&&debug==0;

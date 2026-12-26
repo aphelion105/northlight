@@ -52,6 +52,9 @@ public:
         jobs.kick(done_,[](void* p){static_cast<Choice*>(p)->run();},this);
         return true;
     }
+    bool pendingFor(unsigned frame,std::size_t captured)const{
+        return pending_&&frame_==frame&&captured_==captured;
+    }
     void cancel(NorthlightJobs::System& jobs){
         if(pending_){jobs.wait(done_);pending_=false;}
     }

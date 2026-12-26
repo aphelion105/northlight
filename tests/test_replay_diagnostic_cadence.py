@@ -7,7 +7,7 @@ import subprocess, tempfile
 
 source=fp.src('world_shadow_bounds.inl').read_text()
 start=source.index('    unsigned replayBoundsLogFrame=')
-end=source.index('    void replayBoundsBegin(){',start)
+end=source.index('    void replayBoundsBegin(',start)
 sampler=source[start:end]
 assert source.count('const bool diagnostics=replayBoundsDiagnosticSample();')==2
 # Extract the device and world policies. Only state and platform services are fakes.

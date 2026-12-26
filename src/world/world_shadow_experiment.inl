@@ -1,5 +1,29 @@
     // Moving shadow casters are selected every frame, independently of environment cadence.
     NorthlightActorShadowSelection::Tuning selectionTuning()const{return NorthlightActorShadowSelection::active();}
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+    bool requestActorChoice(){
+        if(!crowdBounds||!jobsOn()||memoryPressure||captureSampled||shadowSelectionDone||
+           menuDomain||!pipelineActive||!effects.shadows||!quality.actorShadows||!actorShadowOriginValid||
+           actorShadowBudgetMiB||!selectionTuning().stableIdentity||!effectiveActorShadowRadius()||
+           replayBoundsWorker.pending()||prepareFrame!=PrepareFrame::Worker||prepareWorker.published()<1024)return false;
+        prepareWorker.requestTail();
+        return true;
+    }
+    bool actorChoiceReady()const{
+        return prepareWorker.done()==prepareWorker.published();
+    }
+    bool startActorChoice(){
+        if(shadowSelectionDone||memoryPressure||prepareFrame!=PrepareFrame::Worker)return false;
+        const auto count=prepareWorker.published();
+        // done() acquires the worker's publication of this immutable prefix.
+        // Choice copies the records here. Neither this snapshot nor a failed
+        // depth resolve closes preparation or suppresses later capture.
+        if(prepareWorker.done()!=count)return false;
+        if(!crowdChoice)crowdChoice.reset(new(std::nothrow) NorthlightCrowdShadow::Choice);
+        return crowdChoice&&crowdChoice->start(replayJobs_,prepareFrameSerial,replays.size(),prepareWorker.outputs(),
+            count,actorShadowHistory,0,float(effectiveActorShadowRadius()),context.camera,actorShadowOrigin);
+    }
+#endif
     void selectShadowReplays(){
         prepareJoin(); /* 0.3.177 (r83): first; every render-thread cache use of the frame follows it */
         if(shadowSelectionDone)return;shadowSelectionDone=true;
