@@ -244,7 +244,7 @@ After Phase 0 proceed only on costs that recur in matched captures. If neither r
 - [x] **6.1 Skip actors that no lamp can reach** — P3.1, only if 5.2 still shows a repeatable actor cost. Index placement origins only if placement scans dominate
   - *Done when* face masks and placement exclusions are identical for boundary, multi-instance and zoomed-out watched actors, and the CPU saving is measured
   - *Commit* `Skip actors outside every lamp's range in the Vulkan layer`
-- [ ] **6.2 Give lamp actor merges a dedicated pipeline** — P3.2, only if profiling supports it, with the Phase 2 resource and fallback rules
+- [x] **6.2 Give lamp actor merges a dedicated pipeline** — P3.2, only if profiling supports it, with the Phase 2 resource and fallback rules
   - *Done when* merged faces and images match the host path, preparation time, locks and GPU time are compared with it, validation is clean, and `hostDeviceGone` destroys the new objects
   - *Commit* `Use a dedicated pipeline for lamp actor shadow merges`
 - [ ] **6.3 Compare Phase 3 in Duskwood** — Verification & Guardrails, Duskwood A/B after Phase 3, only if 6.1 or 6.2 ran

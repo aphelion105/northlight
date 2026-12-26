@@ -804,8 +804,10 @@ time after `of`:
 - `visit`: walking the recorded actor commands.
 - `culled list`: finding this frame's draws in the client's GPU culling input.
 - `roots`: reading each actor's position and axes from the client's buffers.
-- `lamp tests`: the radius limit, each lamp's reach and the merge limit.
-- `draw`: actor depth passes and merges.
+- `lamp tests`: the radius and lamp range limits, each lamp's reach and the merge limit.
+- `draw`: actor depth passes and merges. Merges use their own pipeline
+  and the face constants already uploaded, or the effect host if it is unavailable
+  (`merge=dedicated` or `merge=host` on the `POINTSHADOW actors active` line).
 
 Its counts are window totals: `draws` and `instances` with readable positions,
 `culled items` read from the culling input, and `placed models tested` against
