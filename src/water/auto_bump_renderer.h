@@ -1348,7 +1348,8 @@ public:
         saved.stencilEnabled=stencil;
         ExtensionDevice::MaterialCaptureState inputs;
 #ifdef NORTHLIGHT_M2_RECEIVER
-        const bool recycle=directInputs&&domain==4&&modes[3]==1;
+        const bool recycle=directInputs&&domain==4&&
+            (modes[3]==1||(modes[3]==3&&retainFusedM2Target&&useSceneDepthScratch));
         const bool knownInputs=drawStateSource&&drawStateSource->knownMaterialCaptureState(inputs,
             recycle?&spareColor.p:nullptr,recycle?&spareDepth.p:nullptr);
         if(recycle&&knownInputs)saved.recycleOwner=this;
@@ -1437,7 +1438,15 @@ public:
                 sharedPOM.prepare(geometry->draw,geometry->indices,geometry->format,geometry->vertices,geometry->stride,width,heightPixels,material==6);}
         if(sharing&&domain!=4&&!sharedShaders[terrainIndex]&&FAILED(createCaptureShader(sharedCodes[terrainIndex],&sharedShaders[terrainIndex])))sharing=false;
         if(sharing&&!sharedBinding.bind(sharedPOM,false))sharing=false;
-        if(domain==4){model=modelCapture(native,alpha,sharing,normalOnly);if(!model&&(sharing||normalOnly)){sharedBinding.restore();sharing=false;model=modelCapture(native,alpha);}if(!model)return;saved.constantBase=model->constant;saved.normalStage=14;}
+        if(domain==4){
+            model=modelCapture(native,alpha,sharing,normalOnly);
+            if(!model&&(sharing||normalOnly)){
+                sharedBinding.restore();sharing=false;normalOnly=false;
+                model=modelCapture(native,alpha);
+            }
+            if(!model)return;
+            saved.constantBase=model->constant;saved.normalStage=14;
+        }
         if(sharing){saved.constantCount=6;saved.stateCount=16;for(unsigned i=14;i<16;++i)if(FAILED(d->GetRenderState(saved.states[i].key,&saved.states[i].value)))return;}
         saved.constantCount=9;
         // An opaque native wall does not consume diffuse/vertex alpha. Use
@@ -1543,7 +1552,12 @@ public:
             float view[12];if(FAILED(d->GetVertexShaderConstantF(0,view,3)))return;
             for(unsigned r=0;r<3;++r)for(unsigned c=0;c<3;++c)bank[24+r*4+c]=view[c*4+r];
         }
-        if(domain==4&&modes[3]==1){
+        // Geometry mode still uses the normal-only capture on an unchanged
+        // M2 mesh. Only fuse after displacement and batch admission have run.
+        const bool originalModel=sizeof(void*)==4&&domain==4&&modes[3]==3&&
+            retainFusedM2Target&&!multisampled&&!canDefer&&
+            !displacement.prepared()&&!sharing&&normalOnly;
+        if(domain==4&&(modes[3]==1||originalModel)){
             const bool depthCompatible=!useSceneDepthScratch||(retainFusedM2Target&&!multisampled&&!canDefer);
             const bool drawCompatible=model&&geometry&&!userMemory&&!alpha&&!s[5].value&&!stencil&&privateDepthSupported(zfunc);
             if(allowFusedM2&&depthCompatible&&drawCompatible&&

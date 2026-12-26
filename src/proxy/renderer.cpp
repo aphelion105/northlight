@@ -6611,9 +6611,15 @@ public:
         NorthlightM2Receiver::Plan receiver;
         receiver.stats=&receiverStats;
         receiver.warmInputs=warmInputsEnabled();
-        const bool prepare=hybrid&&receiverEnabled()&&modelNormalsNeeded&&!hdr.active&&
+        // The DXVK HDR host renders the ordinary world to its SDR legacy back
+        // buffer before the effects boundary. Keep overlays and HDR UI out.
+        IDirect3DSurface9* modelTarget=nullptr;
+        const bool prepare=hybrid&&receiverEnabled()&&modelNormalsNeeded&&
             !diagnostics()&&mirrorState.active()&&mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&
-            classifyVs(mirrorState.vertexShader).skinned;
+            classifyVs(mirrorState.vertexShader).skinned&&
+            (!hdr.active||(hdr.dxvk&&hdr.stream&&!hdrUiPhase&&!applied&&hdrLegacyBack&&
+                hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE&&
+                ext->peekRenderTarget(0,modelTarget)&&modelTarget==hdrLegacyBack));
         NorthlightM2Receiver::Scope receiverScope(mirrorState.m2Receiver,prepare?&receiver:nullptr);
 #endif
 #ifdef NORTHLIGHT_PROFILE_BUILD
