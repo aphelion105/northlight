@@ -8,16 +8,21 @@ import hashlib,json,subprocess,tempfile
 
 HERE=Path(__file__).resolve().parent
 OUT=fp.output_dir()
-FILES=['async_memory_diagnostics.h','renderer.cpp','test_async_memory_diagnostics.cpp','test_async_memory_diagnostics.py']
+FILES=['async_memory_diagnostics.h','geometry_memory.h','process_memory_windows.h','renderer.cpp','test_async_memory_diagnostics.cpp','test_async_memory_diagnostics.py']
 hashes={n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in FILES}
 source=fp.src('renderer.cpp').read_text()
 begin=source.index('static NorthlightMemoryDiagnostics::Sample queryMemoryDiagnostic(')
 end=source.index('template<class T> static void drop',begin)
 walker=source[begin:end]
+# Exercise the real hint publisher without requiring the Win32 allocation API.
+admission=fp.src('process_memory_windows.h').read_text()
+first=admission.index('inline std::atomic<uintptr_t> hintFirst')
+publisher=admission[first:admission.index('inline uint64_t locateFreeBlock(',first)]
 fixture=r'''
 #include "async_memory_diagnostics.h"
 #include "geometry_memory.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cassert>
 #include <cstdio>
@@ -40,13 +45,19 @@ static size_t VirtualQuery(const void* address,MEMORY_BASIC_INFORMATION* output,
  return 0;
 }
 static DWORD GetTickCount(){return 1234;}
+namespace NorthlightMemoryAdmission {
+'''+publisher+r'''
+}
 '''+walker+r'''
 int main(){
  regions={{0,100,MEM_FREE},{100,50,MEM_COMMIT},{150,200,MEM_FREE}};
  auto sample=queryMemoryDiagnostic(nullptr);assert(sample.valid&&sample.availableVirtual==9000&&sample.totalVirtual==10000&&sample.availablePhysical==8000);
  assert(sample.largestFree==200&&sample.totalFree==300&&sample.regions==3&&sample.tick==1234&&calls==4);
+ using namespace NorthlightMemoryAdmission;
+ assert(hintFirst.load()==150&&hintLast.load()==349);
  calls=0;regions={{0,0xffffffffu,MEM_FREE},{0xffffffffu,1,MEM_FREE}};
  sample=queryMemoryDiagnostic(nullptr);assert(sample.valid&&sample.regions==2&&sample.totalFree==0x100000000ull&&sample.largestFree==0xffffffffu&&calls==2);
+ assert(hintFirst.load()==0&&hintLast.load()==0xfffffffeu);
  calls=0;regions={{0,0,MEM_COMMIT}};sample=queryMemoryDiagnostic(nullptr);assert(sample.valid&&sample.regions==1&&sample.totalFree==0&&calls==1);
  // task 42: Wine's API value ignores reserve-only regions; the walked free total wins once the overstatement passes BiasFloor.
  calls=0;apiAvailable=2656ull<<20;regions={{0,389u<<20,MEM_FREE},{389u<<20,1900u<<20,MEM_COMMIT}};sample=queryMemoryDiagnostic(nullptr);

@@ -13,10 +13,14 @@ with tempfile.TemporaryDirectory(prefix='northlight-point-clip-') as tmp:
   subprocess.run([str(exe)],check=True)
 renderer=fp.src('world_point_rendering.inl').read_text()
 assert 'const NorthlightPointShadow::FaceClip clip(faceMatrices,pointSlot().selected,faces);' in renderer
-assert 'if((faces&(1u<<face))&&!NorthlightPointShadow::faceMatrix(' in renderer
+project=renderer.index('const auto project=[&](unsigned mask)')
+assert project < renderer.index('if((mask&(1u<<f))&&!NorthlightPointShadow::faceMatrix(',project) < renderer.index('if(!project(63))')
+assert 'if(!preclassify&&!project(faces))' in renderer
 assert 'pointMeshBounds.mask(i,batch,clip,faces)' in fp.src('world_point_mesh.inl').read_text()
 assert 'pointMeshBounds.mask(i,batch,clip,mask)' in renderer
-assert 'pointMask(batch.low,batch.high,clip,faces)' in renderer
+assert 'pointMask(batch.low,batch.high,view,mask)' in renderer
+assert 'classifyLive(NorthlightPointShadow::FaceClip(faceMatrices,light,63),63);' in renderer
+assert 'if(!preclassify)classifyLive(clip,faces);' in renderer
 assert 'pointReplayCasters.classify(clip,faces' in renderer
 assert 'clip.mask(caster.bounds,groupFaces)' in fp.src('point_replay_casters.h').read_text()
 assert 'const FaceClip clip(matrices);' in fp.src('point_light_shadow.h').read_text()

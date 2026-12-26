@@ -101,7 +101,9 @@ class PointReferenceTests(unittest.TestCase):
         self.assertIn('float occlusion=1-visibility;',src)
         self.assertIn('float3 contribution=LocalColor.rgb*(atten*atten*facing*LocalGain.x*(1-LocalGain.y*sunlit));',src)
         self.assertIn('float3 corrected=-contribution*(occlusion*relevance*LocalDepthInfo.z);',correction)
-        self.assertLess(correction.index('if(glint)'),correction.index('corrected+='))
+        self.assertLess(correction.index('if(submerged&&(!glint||LocalDepthInfo.y>.5))return 0;'),
+                        correction.index('if(glint&&!submerged)'))
+        self.assertLess(correction.index('if(glint&&!submerged)'),correction.index('corrected+='))
         self.assertIn('return float4(corrected,0);',correction)
         import random
         rng=random.Random(43);skipped=kept=0

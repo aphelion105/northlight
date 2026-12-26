@@ -82,6 +82,31 @@ static std::shared_ptr<Snapshot> finish(std::shared_ptr<Snapshot> s,bool prepare
  return s;
 }
 struct Pair {IDirect3DDevice9 fd,rd;GpuCache fast,reference;Pair(GpuCache::Limits l,bool strict):fast(l),reference(l){reference.referencePlans();if(strict)fast.roundRobinPlans();else fast.selfCheckPlans();fd.captureTransforms=rd.captureTransforms=true;}};
+// The generator emits one triangle per section. The fast plan can share
+// an instance span and draw adjacent opaque sections in one indexed call.
+// Recover the original section-major order without sorting any records.
+using Records=std::vector<IDirect3DDevice9::DrawRecord>;
+static Records sectionRecords(const Records& draws){
+ Records result;
+ for(size_t begin=0;begin<draws.size();){
+  const auto& first=draws[begin];assert(first.primitives);
+  size_t end=begin+1;
+  if(first.primitives>1){
+   assert(first.pixel==kStaticCasterOpaquePSShader[0]||first.pixel==kStaticCasterOpaqueFastPSShader[0]);
+   while(end<draws.size()){
+    const auto& next=draws[end];
+    if(next.vertices!=first.vertices||next.indices!=first.indices||next.pixel!=first.pixel||
+       next.firstIndex!=first.firstIndex||next.primitives!=first.primitives)break;
+    ++end;
+   }
+  }
+  for(unsigned section=0;section<first.primitives;++section)for(size_t i=begin;i<end;++i){
+   auto record=draws[i];record.firstIndex+=section*3;record.primitives=1;result.push_back(record);
+  }
+  begin=end;
+ }
+ return result;
+}
 int main(){
  size_t bounds=0;
  for(unsigned trial=0;trial<2000000;++trial){float m[16];const float e=random(1,89)*.01745329252f,z=random(-3.14f,3.14f);const Vec3 c{random(-17000,17000),random(-17000,17000),random(-3000,3000)};
@@ -93,7 +118,7 @@ int main(){
   assert(Old::depthFullyInside(lo,hi,mm,eps)==NorthlightShadowBounds::depthFullyInside(lo,hi,mm,eps));
   if(NorthlightShadowBounds::affineLightMatrix(mm)){assert(Old::clipReject(lo,hi,mm,1e-4f,true)==NorthlightShadowBounds::directionalClipRejectAffine(lo,hi,mm));assert(Old::depthFullyInside(lo,hi,mm)==NorthlightShadowBounds::depthFullyInsideAffine(lo,hi,mm));}
   ++bounds;}
- uint64_t selfChecks=0;size_t compared=0,planBytes=0,drawRecords=0,scenes=0;uint64_t fastBuilds=0,referenceBuilds=0;double fastMs=0,referenceMs=0;
+ uint64_t selfChecks=0;size_t compared=0,planBytes=0,drawRecords=0,physicalRecords=0,scenes=0;uint64_t fastBuilds=0,referenceBuilds=0;double fastMs=0,referenceMs=0;
  for(unsigned trial=0;trial<120;++trial){
   GpuCache::Limits l;l.uploadMs=1e9;l.uploadBytes=pick(2)?(1u<<30):unsigned(200+pick(4000));l.retainFrames=1+pick(40);if(!pick(6))l.planMetadataBytes=pick(2)?0:size_t(600+pick(4000));
   const bool strict=trial%2==0;Pair pair(l,strict);const Vec3 center{random(-17000,17000),random(-17000,17000),random(-200,400)};
@@ -139,15 +164,18 @@ int main(){
     if(x!=y){size_t k=0;while(k<x.size()&&k<y.size()&&x[k]==y[k])++k;std::cerr<<"DBG trial="<<trial<<" strict="<<strict<<" op="<<op<<" byte="<<k<<" sizes="<<x.size()<<"/"<<y.size()<<"\n";}
     assert(x==y);assert(pair.fast.planReady(m));assert(pair.fast.signature(m)==pair.reference.signature(m));++compared;planBytes+=x.size();}
    if(!pick(3)){const float* m=matrices[pick(unsigned(matrices.size()))].data();pair.fd.drawnRecords.clear();pair.rd.drawnRecords.clear();
-    assert(pair.fast.draw(&pair.fd,m)==pair.reference.draw(&pair.rd,m));assert(pair.fd.drawnRecords.size()==pair.rd.drawnRecords.size());
-    for(size_t i=0;i<pair.fd.drawnRecords.size();++i){const auto& a=pair.fd.drawnRecords[i];const auto& b=pair.rd.drawnRecords[i];assert(a.transform==b.transform&&a.firstIndex==b.firstIndex&&a.pixel==b.pixel&&a.primitives==b.primitives);}
-    drawRecords+=pair.fd.drawnRecords.size();
+    assert(pair.fast.draw(&pair.fd,m)==pair.reference.draw(&pair.rd,m));
+    const auto sections=sectionRecords(pair.fd.drawnRecords);
+    assert(sections.size()==pair.rd.drawnRecords.size());
+    for(size_t i=0;i<sections.size();++i){const auto& a=sections[i];const auto& b=pair.rd.drawnRecords[i];assert(a.transform==b.transform&&a.firstIndex==b.firstIndex&&a.pixel==b.pixel&&a.primitives==b.primitives);}
+    drawRecords+=sections.size();physicalRecords+=pair.fd.drawnRecords.size();
     GpuCache::ContentRecord ra,rb;pair.fast.record(m,ra);pair.reference.record(m,rb);assert(ra.valid==rb.valid&&ra.slices.size()==rb.slices.size());
     for(size_t i=0;i<ra.slices.size();++i)assert(ra.slices[i].key==rb.slices[i].key&&ra.slices[i].signature==rb.slices[i].signature&&ra.slices[i].revision==rb.slices[i].revision);}
   }
   assert(pair.fast.stats().planSelfCheckMismatches==0);selfChecks+=pair.fast.stats().planSelfChecks;
   ++scenes;pair.fast.reset();pair.reference.reset();
  }
+ assert(physicalRecords<drawRecords); // Ensure the randomized run exercised a merged span.
  assert(FakeResource::alive==0);
- std::cout<<"plan equality: "<<bounds<<" bounds tests equal to 0.3.136, "<<scenes<<" randomized scenes, "<<compared<<" field-identical plans ("<<planBytes/1024<<" KiB), "<<drawRecords<<" identical draw records, "<<selfChecks<<" in-cache self-checks without mismatch; builds fast="<<fastBuilds<<" reference="<<referenceBuilds<<" ms fast="<<fastMs<<" reference="<<referenceMs<<"\n";
+ std::cout<<"plan equality: "<<bounds<<" bounds tests equal to 0.3.136, "<<scenes<<" randomized scenes, "<<compared<<" field-identical plans ("<<planBytes/1024<<" KiB), "<<drawRecords<<" identical section records from "<<physicalRecords<<" submitted instances, "<<selfChecks<<" in-cache self-checks without mismatch; builds fast="<<fastBuilds<<" reference="<<referenceBuilds<<" ms fast="<<fastMs<<" reference="<<referenceMs<<"\n";
 }

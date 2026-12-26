@@ -88,7 +88,9 @@ checks={
    and {re.search(r'STDMETHODCALLTYPE (\w+)\(',l).group(1) for l in counted}=={'Clear','StretchRect','ColorFill','SetScissorRect','SetTextureStageState'}
    and all('if(m->rawCounting&&rawActive())m->countRaw(' in l for l in counted) and raw.count('#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API')==1,
  # per-frame times
- 'Present ticks and frame cost only with RenderProfile':'bool on=NorthlightRenderThreadProbe::profiling();' in ticks and ticks.count('QueryPerformanceCounter(')==3 and ticks.count('if(on)QueryPerformanceCounter(')==3
+ 'Present ticks and frame cost only with RenderProfile':'bool on=NorthlightRenderThreadProbe::profiling();' in ticks and ticks.count('QueryPerformanceCounter(')==ticks.count('if(on)QueryPerformanceCounter(')
+   and all('if(on)QueryPerformanceCounter(&'+field+');' in ticks for field in ('entry','finished','done','value'))
+   and all('ticks.stamp(ticks.'+field+');' in r for field in ('beforeWait','afterWait','afterHdr','afterDriver'))
    and 'CpuScope cpu(sampled()?&cpuEffects:nullptr);' in r and 'CpuScope frameCostScope(!sampled()&&NorthlightRenderThreadProbe::profiling()?&cpuEffects:nullptr);' in r
    and 'if(NorthlightRenderThreadProbe::profiling()&&cpuFrequency.QuadPart>0){namespace P=NorthlightRenderThreadProbe;' in r and 'if(t.on)frameCost.presented(' in r,
  'frame cost excludes sample and logging frames':'world&&world->lastFarDrawn()),sampledFrame);' in r and 'if(logged||previousDirty||pendingExcluded_){++excluded_;return;}' in probeH

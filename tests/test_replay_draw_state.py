@@ -85,8 +85,9 @@ render=world[world.index('bool render(IDirect3DSurface9* targetSurface'):]
 assert render.index('prepareWorldShadowState();')<render.index('if(!renderDirectional(')
 # The float-alpha guard sees every game texture creation.
 for method in ('CreateTexture', 'CreateVolumeTexture', 'CreateCubeTexture'):
-    line = next(l for l in proxy.splitlines() if f'HRESULT STDMETHODCALLTYPE {method}(' in l and 'ext->' in l)
-    assert 'NorthlightReplayDrawState::noteTextureFormat(Format);' in line, method
+    start=proxy.index(f'HRESULT STDMETHODCALLTYPE {method}(',proxy.index('class Device final'))
+    body=proxy[start:proxy.index('\n    HRESULT STDMETHODCALLTYPE ',start)]
+    assert body.index(f'ext->{method}(') < body.index('if(SUCCEEDED(hr))') < body.index('NorthlightReplayDrawState::noteTextureFormat(Format);'), method
 assert 'return shadowReplayDraw(*p,draw);' in world
 assert 'result=grouped?issue():alphaDraw(issue);' in owner
 assert 'NorthlightShadowAlpha::drawSequence(d,candidates.size()' in cube and 'shadowReplayDraw(*replays[candidates[at]],draw)' in cube
