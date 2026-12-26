@@ -110,7 +110,7 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
             // Replay with the captured liquid viewport origin, at the size of the rays, and use the actor pass's own D32 depth range.
             const VkViewport viewport{rows[0][0]*width/w,rows[0][1]*height/h,float(width),float(height),0,1};
             const auto snapshot=drawTideglassActorMirror(dev,cb,frame,world,state,ownership->plane.height,width,height,&viewport);
-            if(snapshot.draws){
+            if(snapshot.draws||snapshot.indirect){
                 const auto& p=state.projection;
                 const float a=p.farZ/(p.farZ-p.nearZ);
                 rows[49][0]=snapshot.height;rows[49][1]=a;rows[49][2]=-p.nearZ*a;rows[49][3]=96.f;
@@ -124,8 +124,8 @@ bool drawTideglassReflections(Device* dev,VkCommandBuffer cb,HostFrame& frame,co
                 actorDraw=hostDraw(dev,cb,frame,actors,nlvk::Family::Tideglass);
                 if(actorDraw){
                     static std::atomic<bool> actorLogged{false};
-                    if(!actorLogged.exchange(true))logf("TIDEGLASS actor reflection submitted flat-plane static-cache direct=%u height=%.3f faces=%u",
-                                                        snapshot.draws,snapshot.height,scene->faceCount);
+                    if(!actorLogged.exchange(true))logf("TIDEGLASS actor reflection submitted flat-plane static-cache direct=%u indirect=%u height=%.3f faces=%u",
+                                                        snapshot.draws,snapshot.indirect,snapshot.height,scene->faceCount);
                 }
             }
         }

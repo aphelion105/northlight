@@ -85,7 +85,7 @@ struct MenuLighting {
     }
 
     template<class Rows> bool capture(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,MenuFrame &frame,const DrawCall &draw,
-                                      bool first,ID3D11Buffer *native,const Rows &rows,unsigned slots,UINT constants) {
+                                      bool first,ID3D11Buffer *native,const Rows &rows,unsigned slots,UINT constants,UINT nativeFirst=0) {
         if (!point) return capture(ctx,frame,draw,first);
         if (!shadows || !frame.lit) return false;
         if (first) point->begin(ctx,frame);
@@ -95,7 +95,7 @@ struct MenuLighting {
             unprovenReceiver(dev,ctx,frame,draw,true);
             return false;
         }
-        if (casters.cubeCount) point->record(dev,ctx,frame,draw,native,rows,slots,constants);
+        if (casters.cubeCount) point->record(dev,ctx,frame,draw,native,rows,slots,constants,nativeFirst);
         return true;
     }
 

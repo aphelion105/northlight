@@ -3,6 +3,7 @@
 """Production cube tests with real stock and active-mod lamps on D3D9 and DXVK."""
 import argparse
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -101,7 +102,13 @@ def compile_gpu(out,source_root=None):
     root=Path(__file__).resolve().parents[2]
     includes=[str(source_root/Path(flag).relative_to(root)) if flag!='-I' and Path(flag).is_relative_to(root) and Path(flag).relative_to(root).parts[0]=='src' else flag for flag in fp.test_include_flags()]
     source=out/'lamp-gpu-stand.cpp'
-    source.write_text((fp.TESTS/'m2_lamp_self_shadow_gpu.cpp').read_text().replace('../src/proxy/renderer.cpp',(source_root/'src/proxy/renderer.cpp').as_posix()))
+    template = fp.TESTS / 'm2_lamp_self_shadow_gpu.cpp'
+    if source_root == root:
+        # Keep the evidence copy, but compile the same input for all three lamp fixtures.
+        shutil.copyfile(template, source)
+        source = template
+    else:
+        source.write_text(template.read_text().replace('../src/proxy/renderer.cpp', (source_root / 'src/proxy/renderer.cpp').as_posix()))
     cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,source,*(source_root/fp.src(s).relative_to(root) for s in sources),'-luser32','-luuid','-o',exe]
     fp.build_fixture(cmd,log=out/'compile.log',timeout=300)
     (out/'compile-command.json').write_text(json.dumps({'source_root':str(source_root),'command':list(map(str,cmd)),
@@ -189,6 +196,8 @@ def main():
     parser.add_argument('--benchmark-hard',action='store_true',help='Measure the hard-shadow consumer instead of PCSS')
     args=parser.parse_args()
     if args.allow_running_game and args.benchmark:parser.error('--allow-running-game is for correctness checks, not performance measurements')
+    if not args.benchmark and os.environ.get('NORTHLIGHT_TEST_ALLOW_RUNNING_GAME') == '1':
+        args.allow_running_game = True
     if args.city_regression:
         from city_lamp_fixtures import build
         city=build(fp.output_dir()/'city-fixtures')
@@ -209,25 +218,40 @@ def main():
     processes(args.allow_running_game)
     backends=args.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
     if args.benchmark:return benchmark(out,exe,args,backends)
-    results=[]
-    for i,backend in enumerate(backends):
-        settings=out/f'settings-{i}';settings.mkdir(exist_ok=True)
+    jobs = []
+    for i, backend in enumerate(backends):
         for case in cases:
-            processes(args.allow_running_game)
-            result=subprocess.run([str(exe),str(backend),str(settings)+os.sep,str(case),'fixture',str(out)],capture_output=True,text=True,env={**os.environ,'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1'},timeout=180,cwd=out)
-            (out/f'gpu-{i}-{case.name}.log').write_text(result.stdout+result.stderr)
-            print(result.stdout+result.stderr,flush=True);assert result.returncode==0
-            results.append({'backend':str(backend),'case':str(case),'mode':'fixture','exit_code':result.returncode})
+            jobs.append((i, backend, case, 'fixture', out / f'fixture-{i}-{case.name}'))
         for case in args.actor_case:
             mode=('actor-day-'+('soft' if args.actor_soft else 'hard')+('-legacy' if args.legacy_sun_gate else '')) if args.sunlit else ('actor-soft' if args.actor_soft else 'actor')
-            results.append(run_actor(exe,backend,settings,case,mode,out/f'actor-{i}-{case.name}',out,args.allow_running_game))
-        for mode,controls_cases in (('actor-floor-blocked',args.blocked_floor_case),('actor-floor-partial',args.partial_floor_case)):
-            for case in controls_cases:
-                results.append(run_actor(exe,backend,settings,case,mode,out/f'{mode}-{i}-{case.name}',out,args.allow_running_game))
+            jobs.append((i, backend, case, mode, out / f'actor-{i}-{case.name}'))
+        for mode, controls in (('actor-floor-blocked', args.blocked_floor_case), ('actor-floor-partial', args.partial_floor_case)):
+            for case in controls:
+                jobs.append((i, backend, case, mode, out / f'{mode}-{i}-{case.name}'))
         if args.city_regression:
-            stormwind=next(case for case in args.actor_case if case.name=='stormwind-street')
-            for mode in ('actor-day-soft','actor-day-hard'):
-                results.append(run_actor(exe,backend,settings,stormwind,mode,out/f'{mode}-{i}',out,args.allow_running_game))
+            stormwind = next(case for case in args.actor_case if case.name == 'stormwind-street')
+            for mode in ('actor-day-soft', 'actor-day-hard'):
+                jobs.append((i, backend, stormwind, mode, out / f'{mode}-{i}'))
+
+    def check(job):
+        i, backend, case, mode, work = job
+        settings = work / 'settings'
+        settings.mkdir(parents=True, exist_ok=True)
+        if mode != 'fixture':
+            return run_actor(exe, backend, settings, case, mode, work, out, args.allow_running_game)
+        processes(args.allow_running_game)
+        result = subprocess.run([exe, backend, str(settings) + os.sep, case, mode, work],
+                                capture_output=True, text=True, timeout=180, cwd=work,
+                                env={**os.environ, 'DXVK_LOG_PATH': str(work), 'DISABLE_VULKAN_OBS_CAPTURE': '1'})
+        (out / f'gpu-{i}-{case.name}.log').write_text(result.stdout + result.stderr)
+        print(result.stdout + result.stderr, flush=True)
+        result.check_returncode()
+        return {'backend': str(backend), 'case': str(case), 'mode': mode, 'exit_code': result.returncode}
+
+    # Custom cases can have identical folder names. Never race their readbacks.
+    workers = min(4, os.cpu_count() or 1) if len({job[-1] for job in jobs}) == len(jobs) else 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(check, jobs))
     (out/'validation.json').write_text(json.dumps({'pass':True,'game_launched':False,'allow_running_game':args.allow_running_game,'command':sys.argv,'source_root':str(args.source_root or fp.REPO),'results':results},indent=2)+'\n')
 
 if __name__=='__main__':main()

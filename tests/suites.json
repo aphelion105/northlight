@@ -8,7 +8,6 @@
       "test_scene_profile_analysis.py",
       "test_affected_tests.py",
       "test_build_source_identity.py",
-      "test_find_client_build_fields.py",
       "test_d3d11_actor_coverage.py",
       "test_player_water_core.py",
       "test_tideglass_native_shaders.py",
@@ -55,6 +54,14 @@
   "release-live": {
     "description": "Verify a Windows ZIP and exercise the packaged renderer on a trusted Windows GPU runner.",
     "tests": ["test_release_live_gate.py"]
+  },
+  "x64-clients": {
+    "description": "Synthetic x64 image checks and optional offline D3D9, D3D11 and Vulkan probes from NORTHLIGHT_X64_CLIENTS.",
+    "tests": [
+      "test_x64_client_signatures.py",
+      "test_d3d11_spell_phase.py",
+      "test_vklayer_frame_state.py"
+    ]
   },
   "architecture": {
     "description": "Compiled production contracts for frame demand, four Draw adapters, capture ownership and model-normal consumers. No game or GPU timings.",

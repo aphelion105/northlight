@@ -2,6 +2,7 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include "d3d11_contact.h"
+#include "d3d11_constant_ring.h"
 #include "atmosphere_parameters.h"
 #include "directional_shadow_parameters.h"
 #include "moon_cloud_field.h"
@@ -49,13 +50,14 @@
 using namespace reshade;
 using namespace nl11;
 namespace {
-enum class Shader { Other, Terrain, Model, Actor, Water, Boundary, UI, Magma, RainSplash, WorldGlow, Grass, RainStreak, SnowPoint };
+enum class Shader { Other, Terrain, Model, Actor, Water, Boundary, UI, Magma, RainSplash, WorldGlow, Grass, RainStreak, SnowPoint, DistanceFieldText };
 constexpr GUID shaderClass={0xd24334b2,0xec6f,0x4432,{0xa2,0x5c,0x52,0xc3,0x89,0xe3,0xce,0x71}};
 constexpr GUID bufferRows={0x1afca730,0xb081,0x44e7,{0xac,0x77,0xeb,0x2d,0x58,0xb5,0xa0,0x4e}};
 constexpr GUID weatherTexture={0xb62eb79b,0x26cf,0x4ba7,{0xab,0x3c,0xf5,0x46,0xca,0xca,0x0f,0x18}};
 constexpr GUID shaderFingerprint={0x8bc98e5d,0xaa7b,0x42c8,{0xb7,0x94,0x3f,0xdd,0x81,0xcf,0x96,0x64}};
 constexpr GUID shaderLights={0xc7579096,0xba56,0x4efa,{0x98,0xe4,0x91,0x28,0x8a,0x12,0xa6,0x44}};
 constexpr GUID receiverShader={0x49ccc441,0x18b6,0x4064,{0x91,0xf5,0xa2,0xdb,0x20,0xad,0x61,0xfc}};
+constexpr GUID normalDerivativeId={0x09d0b1c2,0xd730,0x44b7,{0x8e,0xb7,0xd9,0xa0,0x01,0x47,0xe3,0x8a}};
 constexpr GUID receiverPixel={0x70cd4643,0x4a2c,0x49fa,{0x91,0xdd,0xc3,0x0b,0x50,0x71,0xe7,0x94}};
 struct Rows { float c[31][4]; };
 struct ColorChainTimer {
@@ -239,6 +241,100 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     ComPtr<ID3D11DeviceContext1> context;
 };
 
+void mapConstants(api::device *d,api::resource res,uint64_t offset,uint64_t size,api::map_access access,void **data) {
+    if (d->get_api()!=api::device_api::d3d11 || !res.handle || !data || !*data || offset || size!=UINT64_MAX ||
+        (access!=api::map_access::write_discard && access!=api::map_access::write_only)) return;
+    const auto *s=d->get_private_data<Device>();
+    if (s && s->enabled && s->ready)
+        ConstantRing::map(reinterpret_cast<ID3D11Buffer *>(res.handle),data,access==api::map_access::write_discard);
+}
+void unmapConstants(api::device *d,api::resource res) {
+    if (d->get_api()==api::device_api::d3d11 && res.handle)
+        ConstantRing::unmap(reinterpret_cast<ID3D11Buffer *>(res.handle));
+}
+bool constantRows(ID3D11Buffer *buffer,UINT first,UINT count,Rows &rows) {
+    if (!buffer || !count) return false;
+    UINT size=sizeof rows;
+    if (!first && SUCCEEDED(buffer->GetPrivateData(bufferRows,&size,&rows))) return true;
+    const auto ring=ConstantRing::find(buffer);
+    return ring && ring->read(first,count,&rows,sizeof rows);
+}
+bool vertexRows(ID3D11DeviceContext1 *ctx,Rows &rows) {
+    ComPtr<ID3D11Buffer> buffer;
+    UINT first=0,count=0;
+    ctx->VSGetConstantBuffers1(0,1,&buffer,&first,&count);
+    return constantRows(buffer.Get(),first,count,rows);
+}
+// Translated shader instructions vary with the client's SM3 compiler. Use
+// vertex semantics and the register banks actually consumed by the shader.
+Shader translatedVertex(const api::shader_desc &shader,ReceiverKind &receiver) {
+    if (!materialVertexSignature(shader.code,shader.code_size)) return Shader::Other;
+    ComPtr<ID3D11ShaderReflection> reflection;
+    D3D11_SHADER_DESC desc{};
+    if (FAILED(D3DReflect(shader.code,shader.code_size,IID_PPV_ARGS(&reflection))) ||
+        FAILED(reflection->GetDesc(&desc))) return Shader::Other;
+    unsigned position=0,normal=0,color=0,tex=0,indices=0;
+    for (unsigned i=0;i<desc.InputParameters;++i) {
+        D3D11_SIGNATURE_PARAMETER_DESC param{};
+        if (FAILED(reflection->GetInputParameterDesc(i,&param))) return Shader::Other;
+        if (!_stricmp(param.SemanticName,"POSITION")) position=param.ReadWriteMask;
+        if (!_stricmp(param.SemanticName,"NORMAL")) normal=param.ReadWriteMask;
+        if (!_stricmp(param.SemanticName,"COLOR")) color=param.ReadWriteMask;
+        if (!_stricmp(param.SemanticName,"TEXCOORD")) ++tex;
+        if (!_stricmp(param.SemanticName,"BLENDINDICES")) indices=param.ReadWriteMask;
+    }
+    if (!position) return Shader::Other;
+    ComPtr<ID3DBlob> assembly;
+    if (FAILED(D3DDisassemble(shader.code,shader.code_size,0,nullptr,&assembly))) return Shader::Other;
+    const std::string_view code(static_cast<const char *>(assembly->GetBufferPointer()),assembly->GetBufferSize());
+    const auto reads=[&](unsigned row){return code.find("cb0["+std::to_string(row)+"]")!=code.npos;};
+    // The extended UI uses the shared pixel-grid constants for snapping.
+    if (!normal && color && tex==1 && desc.InputParameters==3 && reads(0) && reads(1) &&
+        reads(2) && reads(3) && reads(222) && !reads(4)) return Shader::UI;
+    const bool projection=reads(2)&&reads(3)&&reads(4)&&reads(5);
+    const bool indexed=code.find("cb0[r")!=code.npos;
+    if (indices && indexed && projection && reads(30)) return Shader::Actor;
+    if (normal && color && tex==1 && projection && reads(0) && reads(12) && reads(23) && reads(34) && !indexed)
+        return Shader::Grass;
+    if (normal && color && tex && projection && !reads(0) && reads(30) && reads(31) && reads(32) && reads(33)) {
+        if (code.find("mov o1.xyzw, v2.xyzw")!=code.npos && !reads(29))
+            receiver=ReceiverKind::BakedWmo;
+        return Shader::Model;
+    }
+    if (normal && desc.InputParameters==2 && projection && reads(0) && reads(1) && reads(6) && reads(7) && reads(12))
+        return Shader::Terrain;
+    if (indexed && !indices && color==8 && tex==1 && projection && reads(6))
+        return normal?Shader::RainStreak:Shader::RainSplash;
+    // Lava shares its pixel program with slime. Texture identity and the
+    // paired liquid pixel shader are checked again at draw time.
+    if (!normal && color && tex==1 && desc.InputParameters==3 && projection && reads(0) && reads(1) &&
+        reads(6) && reads(7) && reads(8) && reads(9) && reads(10) && reads(12) &&
+        code.find("add o3.xy,")!=code.npos && code.find("cb0[12].xy")!=code.npos)
+        return Shader::Magma;
+    return Shader::Other;
+}
+
+bool distanceFieldText(const api::shader_desc &shader,bool pixel) {
+    ComPtr<ID3D11ShaderReflection> reflection;
+    if (FAILED(D3DReflect(shader.code,shader.code_size,IID_PPV_ARGS(&reflection)))) return false;
+    D3D11_SHADER_INPUT_BIND_DESC bank{},atlas{};
+    return SUCCEEDED(reflection->GetResourceBindingDescByName("MSDFCB",&bank)) && bank.Type==D3D_SIT_CBUFFER &&
+           bank.BindPoint==4 && (!pixel || (SUCCEEDED(reflection->GetResourceBindingDescByName("atlas0",&atlas)) &&
+           atlas.Type==D3D_SIT_TEXTURE && atlas.BindPoint==12));
+}
+
+bool translatedUiPixel(const api::shader_desc &shader) {
+    ComPtr<ID3D11ShaderReflection> reflection;
+    D3D11_SHADER_DESC desc{};
+    if (FAILED(D3DReflect(shader.code,shader.code_size,IID_PPV_ARGS(&reflection))) ||
+        FAILED(reflection->GetDesc(&desc)) || desc.TextureNormalInstructions!=1 || desc.OutputParameters!=1) return false;
+    ComPtr<ID3DBlob> assembly;
+    if (FAILED(D3DDisassemble(shader.code,shader.code_size,0,nullptr,&assembly))) return false;
+    const std::string_view code(static_cast<const char *>(assembly->GetBufferPointer()),assembly->GetBufferSize());
+    return code.find("cb0[222].")!=code.npos && code.find("dcl_input_ps linear v1.xyzw")!=code.npos &&
+           code.find("dcl_input_ps linear v3.xy")!=code.npos;
+}
+
 Shader classify(const api::shader_desc &desc,uint64_t &fingerprint) {
     // Hash only executable instructions. Compiler metadata and signature chunks vary between builds.
     const auto *bytes=static_cast<const unsigned char *>(desc.code);
@@ -308,6 +404,15 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
         auto profile=std::make_unique<FogGpuProfile>();
         if (profile->init(d)) s->fogProfile=std::move(profile);
     }
+    {
+        const auto &image=NorthlightX64World::verifiedImage();
+        const auto &layout=image.world.layout;
+        char status[160];
+        std::snprintf(status,sizeof status,"CLIENT dynamic image=%d d3d11=%d sky=%d weather=%d spellPhase=%d",
+            int(image.world.base!=0),int(layout.d3d11Vtable!=0),int(layout.sky!=0),int(layout.weather!=0),
+            int(bool(SpellPhase::verified())));
+        log::message(log::level::info,status);
+    }
     s->nativeLights.init(d);
     wchar_t exe[32768];
     auto length=GetModuleFileNameW(nullptr,exe,32768);
@@ -357,8 +462,7 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     }
     const bool autoBump=setting(L"AutoBump",1)!=0;
     s->materialSpecular=autoBump && NorthlightQuality::foreverCelestial(appearanceQuality);
-    const bool treeLight=NorthlightQuality::foreverCelestial(appearanceQuality) &&
-        (appearanceQuality.treeCanopy || appearanceQuality.treeCrown);
+    const bool treeLight=NorthlightQuality::treeLighting(appearanceQuality);
     s->hideTerrainShadows=appearanceQuality.shadowProvider && appearanceQuality.disableOriginalTerrainShadows;
     s->nativeBlob.configure(appearanceQuality.blobShadows!=0,appearanceQuality.blobShadowStrength);
     if (s->enabled && (autoBump || treeLight || s->hideTerrainShadows || appearanceQuality.giStrength || appearanceQuality.shadowProvider || appearanceQuality.localLights)) {
@@ -575,6 +679,13 @@ void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipe
         (subs->type!=api::pipeline_subobject_type::vertex_shader && subs->type!=api::pipeline_subobject_type::pixel_shader)) return;
     uint64_t hash=0;
     auto kind=classify(*static_cast<const api::shader_desc *>(subs->data),hash);
+    auto receiver=receiverKind(hash);
+    if (kind==Shader::Other && subs->type==api::pipeline_subobject_type::vertex_shader)
+        kind=translatedVertex(*static_cast<const api::shader_desc *>(subs->data),receiver);
+    if (kind==Shader::Other && subs->type==api::pipeline_subobject_type::pixel_shader &&
+        translatedUiPixel(*static_cast<const api::shader_desc *>(subs->data))) kind=Shader::UI;
+    if (kind==Shader::Other && distanceFieldText(*static_cast<const api::shader_desc *>(subs->data),
+        subs->type==api::pipeline_subobject_type::pixel_shader)) kind=Shader::DistanceFieldText;
     if (kind==Shader::SnowPoint) {
         auto *s=d->get_private_data<Device>();
         if (s && s->weather && !s->weather->reportedSnowPipeline) {
@@ -591,7 +702,12 @@ void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipe
         const auto &shader=*static_cast<const api::shader_desc *>(subs->data);
         const bool compatible=materialVertexSignature(shader.code,shader.code_size);
         if (compatible) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(materialVertexLayout,sizeof compatible,&compatible);
-        const auto receiver=receiverKind(hash);
+        auto *s=d->get_private_data<Device>();
+        if (s && s->materials && compatible && (kind==Shader::Terrain || kind==Shader::Actor || kind==Shader::Model)) {
+            const auto key=s->materials->normalDerivative(hash,shader.code,shader.code_size);
+            if (key && key!=hash)
+                reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(normalDerivativeId,sizeof key,&key);
+        }
         if (receiver!=ReceiverKind::Ordinary)
             reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(receiverShader,sizeof receiver,&receiver);
     } else {
@@ -618,6 +734,10 @@ void bind(api::command_list *cmd,api::pipeline_stage stage,api::pipeline p) {
         if (s->materials) {
             uint64_t hash=0;size=sizeof hash;
             if (p.handle) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(shaderFingerprint,&size,&hash);
+            if (p.handle && !s->materials->receiverVertices.count(hash)) {
+                size=sizeof hash;
+                reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(normalDerivativeId,&size,&hash);
+            }
             const auto entry=s->materials->receiverVertices.find(hash);
             s->boundReceiverVertex=entry==s->materials->receiverVertices.end()?nullptr:&entry->second;
         }
@@ -933,15 +1053,16 @@ void observeWorld(Device &s) {
     if (count!=1 || vp.TopLeftX!=0 || vp.TopLeftY!=0 || vp.Width!=s.width || vp.Height!=s.height ||
         vp.MaxDepth<=vp.MinDepth || vp.MinDepth>=.999f) return;
     ComPtr<ID3D11Buffer> vs,ps;
-    ctx->VSGetConstantBuffers(0,1,&vs); ctx->PSGetConstantBuffers(0,1,&ps);
+    UINT vf=0,vc=0,pf=0,pc=0;
+    ctx->VSGetConstantBuffers1(0,1,&vs,&vf,&vc);
+    ctx->PSGetConstantBuffers1(0,1,&ps,&pf,&pc);
     if (!s.reportedBuffer && vs) {
         D3D11_BUFFER_DESC cb{}; vs->GetDesc(&cb);
         char text[100]; std::snprintf(text,sizeof text,"Terrain vertex constants: %u bytes, flags %u",cb.ByteWidth,cb.BindFlags);
         log::message(log::level::info,text); s.reportedBuffer=true;
     }
     Rows v{},p{};
-    UINT bytes=sizeof v;
-    if (!vs || FAILED(vs->GetPrivateData(bufferRows,&bytes,&v))) return;
+    if (!constantRows(vs.Get(),vf,vc,v)) return;
     if (!s.reportedRows) {
         char text[210];
         std::snprintf(text,sizeof text,"Terrain camera rows: %.3f %.3f %.3f %.3f %.3f %.3f, viewport %.4f..%.4f",
@@ -1090,27 +1211,24 @@ void observeWorld(Device &s) {
                 c[203][0]=wetness;c[203][1]=profile.sunTerrainIce;c[203][2]=profile.sunTerrainSnow;c[203][3]=profile.localSurfaceSpecular;
             }
         }
-        if (frame.hasSky && frame.camera && s.materials && s.materials->hasCanopy &&
+        if (celestial && s.materials && s.materials->hasCanopy &&
             (s.materials->treeCanopy || s.materials->treeCrown)) {
-            NorthlightCelestial::Context orbit;
-            if (NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit)) {
-                NorthlightCelestial::resolveRendererSky(orbit,frame.sky.direct,true,frame.scene.map);
-                const bool moon=orbit.moonWeight>orbit.sunWeight;
-                const auto &direction=moon?orbit.moon.direction:orbit.sun.direction;
-                const auto &color=moon?orbit.moonColor:orbit.sunColor;
-                const float gain=profile.foliageTransmission[moon]*(moon?orbit.moonWeight:orbit.sunWeight);
-                for (int i=0;i<3;++i) {
-                    frame.treeLight[1][i]=0;
-                    for (int j=0;j<3;++j) frame.treeLight[1][i]+=frame.world[3+i][j]*direction[j];
-                }
-                frame.treeLight[1][2]*=s.projectionSign;
-                if (s.materials->treeCrown)
-                    frame.treeLight[0][0]=gain*(moon?1.f:std::clamp((.8f-direction[2])*2.2f,0.f,1.f))*
-                        std::clamp(frame.treeLight[1][2],0.f,1.f)*.35f;
-                const float transmission=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).discGain():1.f;
-                for (int i=0;i<3;++i) frame.treeLight[2][i]=color[i]*transmission;
-                if (s.materials->treeCanopy) {frame.treeLight[1][3]=gain*.22f; frame.treeLight[2][3]=gain*(moon?.65f:.54f);}
+            const auto &orbit=resolvedOrbit;
+            const bool moon=orbit.moonWeight>orbit.sunWeight;
+            const auto &direction=moon?orbit.moon.direction:orbit.sun.direction;
+            const auto &color=moon?orbit.moonColor:orbit.sunColor;
+            const float gain=profile.foliageTransmission[moon]*(moon?orbit.moonWeight:orbit.sunWeight);
+            for (int i=0;i<3;++i) {
+                frame.treeLight[1][i]=0;
+                for (int j=0;j<3;++j) frame.treeLight[1][i]+=frame.world[3+i][j]*direction[j];
             }
+            frame.treeLight[1][2]*=s.projectionSign;
+            if (s.materials->treeCrown)
+                frame.treeLight[0][0]=gain*(moon?1.f:std::clamp((.8f-direction[2])*2.2f,0.f,1.f))*
+                    std::clamp(frame.treeLight[1][2],0.f,1.f)*.35f;
+            const float transmission=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).discGain():1.f;
+            for (int i=0;i<3;++i) frame.treeLight[2][i]=color[i]*transmission;
+            if (s.materials->treeCanopy) {frame.treeLight[1][3]=gain*.22f; frame.treeLight[2][3]=gain*(moon?.65f:.54f);}
         }
         frame.graded=s.appearance->prepare(s.device.Get(),profile,clock,frame.gradeWeights);
         frame.world[29][3]=1; // FogStrength neutral; the profile block below overrides it
@@ -1178,8 +1296,7 @@ void observeWorld(Device &s) {
         }
     }
     nlvk::Fog fog;
-    bytes=sizeof p;
-    if (ps && SUCCEEDED(ps->GetPrivateData(bufferRows,&bytes,&p))) nlvk::fogFromRows(v.c[terrain?12:30],p.c[2],fog);
+    if (constantRows(ps.Get(),pf,pc,p)) nlvk::fogFromRows(v.c[terrain?12:30],p.c[2],fog);
     NorthlightEffectRegisters::contactRows(screen,s.contactAO?s.settings.strength:0,
         s.contactAO && !s.settings.debug?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,s.frame.rows);
     s.frame.rows[2][0]=s.settings.debug || s.hdr?0:NorthlightEffectRegisters::ContactBloom;
@@ -1923,13 +2040,17 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
     }
     if (s->hdr && s->pixel!=Shader::UI) s->hdr->hud.finish(s->context.Get(),s->contact);
+    if (s->names && frame.hasScene && !frame.lensChecked && s->vertex==Shader::DistanceFieldText &&
+        s->pixel==Shader::DistanceFieldText && WorldNames::worldTarget(s->context.Get(),frame.color.Get(),frame.depth.Get(),s->width,s->height)) {
+        s->names->captureText(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get());
+        return false;
+    }
     if (s->names && s->names->labels.active && !frame.lensChecked && s->pixel!=Shader::UI)
         s->names->labels.observe(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),false,s->receiverReplay);
     if (s->water && s->vertex==Shader::RainSplash && !call.indexed && call.instances==1 && frame.camera && frame.hasScene &&
         s->water->settings.Get().rainRings>0 && !s->settings.debug) {
-        ComPtr<ID3D11Buffer> cb;UINT size=sizeof(Rows);Rows rows{};
-        s->context->VSGetConstantBuffers(0,1,&cb);
-        if (cb && SUCCEEDED(cb->GetPrivateData(bufferRows,&size,&rows)) &&
+        Rows rows{};
+        if (vertexRows(s->context.Get(),rows) &&
             s->water->splashes.capture(s->device.Get(),s->context.Get(),call.first,call.count,rows.c[6][0],GetTickCount64()*.001) &&
             !s->water->reportedSplash) {
             log::message(log::level::info,"Northlight D3D11 received native rain splash packet");
@@ -1943,10 +2064,9 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             const auto style=NorthlightAurora::style(frame.scene.map,emitter.strength,true,frame.sky.dayFraction,emitter.forever);
             const unsigned family=emitter.kind(s->device.Get(),s->context.Get(),call);
             if (family && s->projectionSign) {
-                ComPtr<ID3D11Buffer> buffer;UINT bytes=sizeof(Rows);Rows rows{};
-                s->context->VSGetConstantBuffers(0,1,&buffer);
+                Rows rows{};
                 nlvk::Projection projection;NorthlightWorldCamera::Camera camera;
-                if (buffer && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows)) && nlvk::projectionAt(rows.c[2],projection) &&
+                if (vertexRows(s->context.Get(),rows) && nlvk::projectionAt(rows.c[2],projection) &&
                     NorthlightWorldCamera::decodeBasis(frame.scene.pose,s->projectionSign,camera,nullptr)) {
                     const float p[]={projection.px,projection.py,s->projectionSign};
                     emitter.angular.observe(s->device.Get(),s->context.Get(),s->contact,call,family,emitter.batch,
@@ -1990,11 +2110,9 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 auto &model=frame.backdropModel;
                 const bool changed=model.color!=color || model.depth!=depth;
                 if (color && depth && (changed || (!model.lit && s->vertex==Shader::Actor))) {
-                    Rows rows{}; UINT bytes=sizeof rows;
-                    ComPtr<ID3D11Buffer> buffer;
-                    s->context->VSGetConstantBuffers(0,1,&buffer);
+                    Rows rows{};
                     nlvk::Projection projection;
-                    if (buffer && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows)) &&
+                    if (vertexRows(s->context.Get(),rows) &&
                         nlvk::projectionAt(rows.c[2],projection)) {
                         if (changed) {
                             model={};
@@ -2172,16 +2290,16 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
         if (backdrop.lit && s->vertex==Shader::Actor && s->pixel!=Shader::UI && s->receiverReplay) {
             ComPtr<ID3D11Buffer> buffer; Rows rows{};
-            UINT offset=0,constantCount=0,bytes=sizeof rows;
+            UINT offset=0,constantCount=0;
             if (s->nativeSlots) {
                 ComPtr<ID3D11RenderTargetView> color; ComPtr<ID3D11DepthStencilView> depth;
                 s->context->OMGetRenderTargets(1,&color,&depth);
                 if (color==backdrop.color && depth==backdrop.depth)
                     s->context->VSGetConstantBuffers1(0,1,&buffer,&offset,&constantCount);
             }
-            const unsigned slots=buffer && !offset && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows))?s->nativeSlots:0;
+            const unsigned slots=constantCount>=28 && constantRows(buffer.Get(),offset,constantCount,rows)?s->nativeSlots:0;
             if (s->menuLighting && s->menuLighting->capture(s->device.Get(),s->context.Get(),backdrop,call,
-                !backdrop.casterDraws,slots?buffer.Get():nullptr,rows,slots,constantCount))
+                !backdrop.casterDraws,slots?buffer.Get():nullptr,rows,slots,constantCount,offset))
                 ++backdrop.casterDraws;
             if (s->menuGeometry && (s->probeLighting || (s->weather && s->weather->backdrop))) {
                 if (!backdrop.geometryStarted) {
@@ -2230,10 +2348,10 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         return false;
     }
     if (s->pixel==Shader::UI && s->vertex==Shader::UI && frame.color && frame.hasScene && !frame.lensChecked) {
-        ComPtr<ID3D11Buffer> buffer;UINT first=0,count=0,bytes=sizeof(Rows);Rows rows{};
+        ComPtr<ID3D11Buffer> buffer;UINT first=0,count=0;Rows rows{};
         s->context->VSGetConstantBuffers1(0,1,&buffer,&first,&count);
-        if (buffer && first<28 && count>=4 && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows)) &&
-            WorldNames::matches(s->context.Get(),rows.c[first+3],frame.color.Get(),frame.depth.Get(),s->width,s->height)) {
+        if (count>=4 && constantRows(buffer.Get(),first,count,rows) &&
+            WorldNames::matches(s->context.Get(),rows.c[3],frame.color.Get(),frame.depth.Get(),s->width,s->height)) {
             if (s->names) s->names->capture(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get());
             return false;
         }
@@ -2473,9 +2591,9 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         (s->prelit.active || s->receiver!=ReceiverKind::Ordinary)) {
         receiver.authored=s->receiver==ReceiverKind::BakedWmo;
         if (s->receiver==ReceiverKind::RigidRoom && s->rigidPrelit && frame.hasSky) {
-            ComPtr<ID3D11Buffer> buffer;UINT first=0,count=0,bytes=sizeof(Rows);Rows rows{};
+            ComPtr<ID3D11Buffer> buffer;UINT first=0,count=0;Rows rows{};
             s->context->VSGetConstantBuffers1(0,1,&buffer,&first,&count);
-            if (buffer && !first && count>=12 && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows))) {
+            if (count>=12 && constantRows(buffer.Get(),first,count,rows)) {
                 float ambient[3],direct[3];
                 NorthlightWmoContext::rgb(frame.sky.packedAmbient,ambient);NorthlightWmoContext::rgb(frame.sky.packedDirect,direct);
                 receiver.authored=NorthlightUnlitReceiver::lightingOverride(rows.c[10],ambient,direct,true);
@@ -2494,15 +2612,15 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     UINT nativeFirst=0,nativeCount=0;
     if (s->equipmentLights && s->nativeSlots && frame.camera && frame.hasScene && !frame.done && !s->settings.debug) {
         ComPtr<ID3D11DepthStencilView> depth; ComPtr<ID3D11Buffer> buffer;
-        UINT bytes=sizeof(Rows); Rows values{};
+        Rows values{};
         s->context->OMGetRenderTargets(0,nullptr,&depth);
         s->context->VSGetConstantBuffers1(0,1,&buffer,&nativeFirst,&nativeCount);
-        if (depth==frame.depth && buffer && nativeFirst==0 && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&values))) {
+        if (depth==frame.depth && nativeCount>=28 && constantRows(buffer.Get(),nativeFirst,nativeCount,values)) {
             static const std::vector<NorthlightLocalLights::Light> empty;
             const auto &fixed=s->environment && s->environment->resident.map==frame.scene.map?s->environment->resident.lamps:empty;
             s->nativeLights.observe(values,s->nativeSlots,frame.world,fixed);
             nativeRestore=s->nativeLights.bind(s->device.Get(),s->context.Get(),buffer.Get(),values,s->nativeSlots,
-                frame.world,frame.pointLights.data(),unsigned(frame.world[52][0]),nativeCount);
+                frame.world,frame.pointLights.data(),unsigned(frame.world[52][0]),nativeCount,NativeLighting::Source::Tracked,nativeFirst);
         }
     }
     bool materialDrawn=false;
@@ -2668,6 +2786,8 @@ BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,LPVOID) {
         register_event<addon_event::bind_pipeline>(bind);
         register_event<addon_event::bind_viewports>(viewports);
         register_event<addon_event::update_buffer_region>(update);
+        register_event<addon_event::map_buffer_region>(mapConstants);
+        register_event<addon_event::unmap_buffer_region>(unmapConstants);
         register_event<addon_event::draw>(draw);
         register_event<addon_event::draw_indexed>(indexed);
         register_event<addon_event::begin_query>(beginParticleQuery);

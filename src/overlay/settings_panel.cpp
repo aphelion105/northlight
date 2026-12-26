@@ -86,8 +86,13 @@ const std::map<std::string,const char*> CelestialLabels={
 const std::map<std::string,std::vector<const char*>> Help={
     {"CelestialEffects",{"Replaces the sun, moon, glare and sky background independently of AO, shadows and other effects. Off preserves the native sky and skips Northlight sky capture and composition. HDR output remains separate."}},
     {"SkyClouds",{"Draws the procedural cloud layer in the sky. Native skybox clouds and cloud shadows still work when this is off."}},
+#ifdef _WIN64
+    {"TreeCanopy",{"Angle-dependent highlights and transmission on tree leaves. Works with both sky styles."}},
+    {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Works with both sky styles."}},
+#else
     {"TreeCanopy",{"Angle-dependent highlights and transmission on tree leaves. Requires the Forever sky style."}},
     {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Requires the Forever sky style."}},
+#endif
     {"Godrays",{"Directional sunlight and moonlight scattered through atmospheric fog. Off skips directional fog shading, shadow sampling and extra source passes while retaining fog density, ambient scattering and local lights. Requires Atmospheric fog."}},
     {"CelestialStyle",{"Default uses the game's sky colors and celestial placement. Forever uses imported colors in Eastern Kingdoms and Kalimdor and approximated regional sky colors in Northrend and Outland. Northrend shares the Forever sun and moon curves. Outland keeps its native sun visibility and skybox planets."}},
     {"ReflectionScenery",{"Reflect scenery as well as the sky. When off, only the sky is reflected."}},
@@ -950,11 +955,17 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::EndTable();
         }
         if(std::strcmp(g.id,"sky")==0&&!main.empty()){
+#ifdef _WIN64
+            const auto* enabled=draft.quality("CelestialEffects");
+            if(enabled&&draft.effective(*enabled)=="0"&&(byKey.count("TreeCanopy")||byKey.count("TreeCrown")))
+                W::hint("Tree lighting requires Enhanced sun, moon & sky.");
+#else
             const auto* sky=draft.quality("CelestialStyle");
             const auto* enabled=draft.quality("CelestialEffects");
             if(sky&&enabled&&(draft.effective(*sky)!="Forever"||draft.effective(*enabled)=="0")&&
                (byKey.count("TreeCanopy")||byKey.count("TreeCrown")))
                 W::hint("Tree lighting requires Enhanced sun, moon & sky and the Forever sky style.");
+#endif
             if(navigation.advanced)W::hint("Forever uses custom orbit and horizon size curves.");
         }
         if(std::strcmp(g.id,"local")==0){

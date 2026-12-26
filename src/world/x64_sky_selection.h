@@ -15,46 +15,128 @@ struct SkySelectionLayout {
     }
 };
 
-// The planet visibility check tests the primary sky and each of three blend
-// layers against the same opacity threshold. The initializer clears those
-// pointers, weights and flags together, sometimes using paired 32-bit stores.
+namespace SkyProof {
+
+struct Visibility {
+    uintptr_t primary=0,weight=0,layers[3]{},weights[3]{},flags[3]{};
+    uintptr_t threshold=0,ready=0;
+};
+
+// For every layer the missing mesh, missing resource and readiness checks
+// skip to the same destination. The returned target marks the next layer.
+inline bool resource(CodeCursor& c,uintptr_t origin,int mesh,uintptr_t& ready,uintptr_t& skip){
+    ClientOperand resource{};
+    uintptr_t absent=0,pending=0,call=0;
+    if(!c.registers(0x85,true,mesh,mesh)||!c.branch(4,origin,skip)||
+       !c.op(0x8b,true,resource)||resource.registers||resource.reg!=1||
+       resource.base!=mesh||resource.displacement!=0x30||!c.registers(0x85,true,1,1)||
+       !c.branch(4,origin,absent)||absent!=skip||!c.registers(0x33,false,8,8)||
+       !c.registers(0x33,false,2,2)||!c.call(origin,call)||!c.registers(0x85,false,0,0)||
+       !c.branch(4,origin,pending)||pending!=skip||(ready&&ready!=call))return false;
+    ready=call;
+    return true;
+}
+
+inline bool visibility(CodeCursor& c,uintptr_t origin,int mesh,Visibility& v){
+    if(c.at>=c.code.size())return false;
+    const auto visible=int(uint8_t(c.code[c.at++]))-0xb0;
+    ClientOperand level{},weight{},layer{},flag{};
+    uintptr_t skip=0;
+    if(visible<0||visible>3||!c.byte(1)||!c.op(0x0f10,false,level,0xf3))return false;
+    v.threshold=c.global(origin,level);
+    if(!resource(c,origin,mesh,v.ready,skip)||!c.op(0x0f10,false,weight,0xf3))return false;
+    v.weight=c.global(origin,weight);
+    if(!c.registers(0x33,false,0,0)||!c.registers(0x0f2f,false,weight.reg,level.reg)||
+       !c.registers(0x0fb6,false,visible,visible)||!c.registers(0x0f47,false,visible,0))return false;
+    for(unsigned i=0;i<3;++i){
+        c.padding();
+        if(origin+c.at!=skip||!c.op(0x8b,true,layer)||layer.base!=-1)return false;
+        v.layers[i]=c.global(origin,layer);
+        if(!resource(c,origin,layer.reg,v.ready,skip)||!c.op(0x0f10,false,weight,0xf3))return false;
+        v.weights[i]=c.global(origin,weight);
+        uintptr_t transparent=0;
+        if(!c.registers(0x0f2f,false,weight.reg,level.reg)||!c.branch(6,origin,transparent)||transparent!=skip)return false;
+        if(i<2){
+            if(!c.registers(0x33,false,0,0)||!c.registers(0x0fb6,false,visible,visible)||
+               !c.op(0x39,false,flag)||flag.reg!=0)return false;
+            v.flags[i]=c.global(origin,flag);
+            if(!c.registers(0x0f44,false,visible,0))return false;
+        }else{
+            uintptr_t hidden=0;
+            if(!c.op(0x83,false,flag)||flag.reg!=7||!c.byte(0))return false;
+            v.flags[i]=c.global(origin,flag);
+            if(!c.branch(4,origin,hidden)||hidden<=skip||origin+c.at!=skip)return false;
+        }
+    }
+    return true;
+}
+
+// The initializer clears the primary weight, writes the invalid sky ID
+// before the primary pointer, and clears both packed arrays. Match the
+// destinations as a set so scheduling of the stores cannot change identity.
+template<class Function>
+bool initialized(CodeView code,const Visibility& v,const Function& function){
+    unsigned matches=0;
+    forOpcode(code,"\xc7\x05",[&](uintptr_t at){
+        ClientOperand store{};
+        uint32_t invalid=0;
+        CodeCursor c{code.bytes,at-code.rva};
+        if(!c.op(0xc7,false,store)||!c.dword(invalid)||invalid!=UINT32_MAX||
+           c.global(code.rva,store)+8!=v.primary)return;
+        const auto init=function(at);
+        if(!init.contains(at,10))return;
+        const uintptr_t fields[]={v.primary,v.layers[0],v.layers[1],v.layers[2],v.weights[0],v.flags[0],v.weights[2],v.flags[2]};
+        int clear=-1;
+        unsigned written=0;
+        for(unsigned n=0;n<8;++n){
+            c.padding();
+            const bool pair=c.op(0x89,true,store);
+            if(!pair&&!c.op(0x89,false,store))return;
+            if(store.base!=-1||(clear>=0&&clear!=store.reg))return;
+            clear=store.reg;
+            const auto target=c.global(code.rva,store);
+            for(unsigned i=0;i<8;++i)if(target==fields[i]&&pair==(i<6))written|=1u<<i;
+        }
+        if(written!=255||!init.contains(at,code.rva+c.at-at))return;
+        for(auto address=at-init.rva>96?at-96:init.rva;address<at;++address){
+            CodeCursor weight{code.bytes,address-code.rva};
+            if(weight.op(0x89,false,store)&&store.reg==clear&&weight.global(code.rva,store)==v.weight&&
+               code.rva+weight.at<=at){++matches;return;}
+        }
+    });
+    return matches==1;
+}
+
+inline uintptr_t visibilityReader(CodeView code,Visibility& result,size_t& length){
+    uintptr_t reader=0;
+    unsigned matches=0;
+    forPointerLoad(code,[&](CodeCursor c,int mesh,uintptr_t primary){
+        const auto at=code.rva+c.at-7;
+        Visibility v{};
+        if(!visibility(c,code.rva,mesh,v))return;
+        v.primary=primary;
+        result=v;length=code.rva+c.at-at;reader=at;
+        ++matches;
+    });
+    return matches==1?reader:0;
+}
+} // namespace SkyProof
+
 template<class Function>
 SkySelectionLayout resolveSkySelection(CodeView code,CodeView ro,uintptr_t sky,const Function& function){
     if(!sky)return {};
-    const auto test=code.unique("\x48\x8b\x0d????\xb3\x01\xf3\x0f\x10\x35????\x48\x85\xc9\x74\x2a"
-        "\x48\x8b\x49\x30\x48\x85\xc9\x74\x21\x45\x33\xc0\x33\xd2\xe8????\x85\xc0\x74\x13"
-        "\xf3\x0f\x10\x05????\x33\xc0\x0f\x2f\xc6\x0f\xb6\xdb\x0f\x47\xd8");
-    const auto reset=code.unique("\xc7\x05????\xff\xff\xff\xff\x48\x89?????\x48\x89?????\x48\x89?????"
-        "\x48\x89?????\x48\x89?????\x48\x89?????\x89?????\x89?????");
-    if(!test||!reset||!function(test).contains(test,245)||!function(reset).contains(reset,64))return {};
-    const auto threshold=code.rip(test+9,4,8),ready=code.follow(test+36);
-    if(!ImageRange{ro.rva,ro.bytes.size()}.contains(threshold,4)||
-       operand<float>(ro.bytes,threshold-ro.rva)!=.99f||!ImageRange{code.rva,code.bytes.size()}.contains(ready,1))return {};
-    const auto write=reset+10;
-    const auto reg=uint8_t(code.bytes[write+2-code.rva]);
-    if(reg!=0x35&&reg!=0x1d)return {};
-    const unsigned before=reg==0x35?36:35;
-    if(write<before||!function(reset).contains(write-before,6)||!code.matches(write-before,"\x89?????")||
-       uint8_t(code.bytes[write-before+1-code.rva])!=reg)return {};
-    for(unsigned i=0;i<6;++i)if(uint8_t(code.bytes[write+7*i+2-code.rva])!=reg)return {};
-    for(unsigned i=0;i<2;++i)if(uint8_t(code.bytes[write+42+6*i+1-code.rva])!=reg)return {};
-    const auto primary=code.rip(test,3,7),weight=code.rip(test+45,4,8);
-    const auto layers=code.rip(write+7,3,7),weights=code.rip(write+14,3,7),flags=code.rip(write+21,3,7);
-    const SkySelectionLayout layout{primary-sky,weight-sky,layers-sky,weights-sky,flags-sky};
-    if(!layout.valid()||code.rip(reset,2,10)+8!=primary||code.rip(write,3,7)!=primary||
-       code.rip(write-before,2,6)!=weight||code.rip(write+28,3,7)!=layers+8||code.rip(write+35,3,7)!=layers+16||
-       code.rip(write+42,2,6)!=weights+8||code.rip(write+48,2,6)!=flags+8)return {};
-    for(unsigned i=0;i<3;++i){
-        const auto at=test+64+62*i;
-        if(!code.matches(at,"\x48\x8b\x05????\x48\x85\xc0\x74?\x48\x8b\x48\x30\x48\x85\xc9\x74?"
-            "\x45\x33\xc0\x33\xd2\xe8????\x85\xc0\x74?\xf3\x0f\x10\x05????\x0f\x2f\xc6\x76?")||
-           code.follow(at+26)!=ready||code.rip(at,3,7)!=layers+8*i||code.rip(at+35,4,8)!=weights+4*i)return {};
-        if(i<2){
-            if(!code.matches(at+48,"\x33\xc0\x0f\xb6\xdb\x39\x05????\x0f\x44\xd8")||
-               code.rip(at+53,2,6)!=flags+4*i)return {};
-        }else if(!code.matches(at+48,"\x83\x3d????\x00\x74?")||code.rip(at+48,2,7)!=flags+8)return {};
-    }
-    return layout;
+    SkyProof::Visibility v{};
+    size_t length=0;
+    const auto reader=SkyProof::visibilityReader(code,v,length);
+    if(!reader||!function(reader).contains(reader,length)||
+       !ImageRange{ro.rva,ro.bytes.size()}.contains(v.threshold,4)||
+       operand<float>(ro.bytes,v.threshold-ro.rva)!=.99f||
+       !ImageRange{code.rva,code.bytes.size()}.contains(v.ready,1))return {};
+    const SkySelectionLayout layout{v.primary-sky,v.weight-sky,v.layers[0]-sky,v.weights[0]-sky,v.flags[0]-sky};
+    if(!layout.valid())return {};
+    for(unsigned i=1;i<3;++i)
+        if(v.layers[i]!=v.layers[0]+8*i||v.weights[i]!=v.weights[0]+4*i||v.flags[i]!=v.flags[0]+4*i)return {};
+    return SkyProof::initialized(code,v,function)?layout:SkySelectionLayout{};
 }
 
 struct SkySelection {float dayFraction=0;uint64_t identity=0;};

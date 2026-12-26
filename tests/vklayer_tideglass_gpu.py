@@ -4,6 +4,8 @@ from shutil import copy2
 import struct
 import zlib
 
+from vklayer_fixture_files import stage_layer
+
 from vklayer_sky_gpu import _write_forever_atmosphere
 
 W, H = 320, 180
@@ -30,9 +32,7 @@ def write_liquids(path, cells):
 
 def check_tideglass_liquids(run, fixture_dir, root):
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     archive = root / 'northlight-liquids-d3d11.bin'
     (root / 'water.ini').write_text(SURFACE_INI, encoding='ascii')
     archive.unlink(missing_ok=True)
@@ -207,9 +207,7 @@ def fxaa(image, x, y):
 
 def check_tideglass_surface_controls(run, fixture_dir, root):
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     lamps = root / 'world-cache/lights/Kalimdor.fgl'
     lamps.parent.mkdir(parents=True, exist_ok=True)
     lamps.unlink(missing_ok=True)
@@ -334,9 +332,7 @@ def check_tideglass_surface_controls(run, fixture_dir, root):
 def check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_dir, root):
     """What lights the water: the sun in the sky, the sky itself, the scene exposure, and no second sun on the bed."""
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     # A small caster far to the side, so the sun shadows run and nothing here is in shade.
     write_world_geometry([(24, 40, 40), (24, 48, 40), (24, 48, 48), (24, 40, 48)], [(0, 1, 2, 0), (0, 2, 3, 0)],
                          cache_root=root / 'world-cache')
@@ -393,9 +389,7 @@ def check_tideglass_surface_light(run_parallel, write_world_geometry, fixture_di
 
 def check_tideglass_ripples(run, run_parallel, fixture_dir, root):
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     write_liquids(root / 'northlight-liquids-d3d11.bin', POOLS)
     away = (0, 0, 80)   # beyond the range of the contacts
 
@@ -517,9 +511,7 @@ def check_tideglass_ground(run_parallel, write_world_geometry, fixture_dir, root
     """The heights of the ground give water its shore foam, slime its folds and both the foam around what stands in them."""
     def client(name):
         home = root / name
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         return home
 
     for name, banks in (('shore', (6, 14)), ('nearer', (4.5, 10)), ('deep', (None, None))):
@@ -668,9 +660,7 @@ def check_tideglass_puddles(run_parallel, write_world_geometry, fixture_dir, roo
     ground = [(-90, 90, height), (-90, -90, height), (90, -90, height), (90, 90, height)]
     for name, category in (('terrain', 0), ('forever', 0), ('model', 2), ('bare', None)):
         home = root / name
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         if category is not None:
             write_world_geometry(ground, [(0, 1, 2, 0), (0, 2, 3, 0)], category=category, cache_root=home / 'world-cache')
             write_liquids(home / 'northlight-liquids-d3d11.bin', ((WATER, -30, -30, (80, 90)),))
@@ -781,9 +771,7 @@ def check_tideglass_slime(run_parallel, write_world_geometry, fixture_dir, root)
         """A client directory with these liquids. The archive and the world cache sit beside the layer."""
         if cells not in clients:
             home = clients[cells] = root / f'client-{len(clients)}'
-            (home / 'layer').mkdir(parents=True, exist_ok=True)
-            for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-                copy2(fixture_dir / name, home / 'layer' / name)
+            stage_layer(fixture_dir, home / 'layer')
             if cells:
                 write_liquids(home / 'northlight-liquids-d3d11.bin', cells)
             wall = 38
@@ -931,9 +919,7 @@ def check_tideglass_magma(run_parallel, fixture_dir, root):
     def case(lava, *, scene=pool, cells=upright, family='Tideglass', slime=0, env=None, **options):
         home = root / f'case-{case.count}'
         case.count += 1
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / name, home / 'layer' / name)
+        stage_layer(fixture_dir, home / 'layer')
         if callable(cells):
             cells(home / 'northlight-liquids-d3d11.bin')
         else:
@@ -1035,9 +1021,7 @@ def check_tideglass_underwater(run_parallel, write_world_geometry, fixture_dir, 
     """The view from below a level surface, with a red wall and the sky beyond it."""
     def client(name, scenery):
         home = root / name
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         write_liquids(home / 'northlight-liquids-d3d11.bin', ((SLIME, 4),) if name == 'slime' else ((WATER, 4),))
         if scenery:
             # Below the surface only, so nothing but the underside can show it.
@@ -1230,16 +1214,12 @@ def check_tideglass_underwater(run_parallel, write_world_geometry, fixture_dir, 
 def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixture_dir, root):
     """The pools can reflect the visible wall, a wider cached wall behind it, or the two boxes of the fixed scene."""
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     wall = 38
     write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)],
                          [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=root / 'world-cache')
     empty = root / 'empty'
-    (empty / 'layer').mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, empty / 'layer' / name)
+    stage_layer(fixture_dir, empty / 'layer')
 
     # One yard above the river, with the first box 20 yards ahead over the left pool and clear of the visible wall.
     river = {'NORTHLIGHT_TEST_CAMERA_MAP': 'Azeroth', 'NORTHLIGHT_TEST_CAMERA_POSITION': '-9439.75,-147.717,58.631',
@@ -1304,9 +1284,7 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
     def case(name, wall, category=2, **settings):
         """A cached wall this many yards ahead. The visible one stands too far off to reflect."""
         home = root / name
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         write_world_geometry([(wall, -wall, -.8), (wall, wall, -.8), (wall, wall, wall), (wall, -wall, wall)],
                              [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache', category=category)
         settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, WaveStrength=0, ReflectionSurfaceFlat=1,
@@ -1342,9 +1320,7 @@ def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiv
         """A cached wall this many yards ahead and an archive water plane at this height. The actor stands 24 yards away."""
         home = root / f'case-{case.count}'
         case.count += 1
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         write_world_geometry([(wall, -30, -.8), (wall, 30, -.8), (wall, 30, 30), (wall, -30, 30)],
                              [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache')
         receiver_archive(height, home)
@@ -1401,9 +1377,7 @@ def check_tideglass_budget(run_parallel, write_world_geometry, fixture_dir, root
     """GpuBudgetMs counts every pass of a busy frame, and its higher levels trace fewer reflection rays."""
     def case(name, percent=100, level=0, **options):
         home = root / name
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         write_world_geometry([(38, -30, -.8), (38, 30, -.8), (38, 30, 30), (38, -30, 30)],
                              [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache')
         (home / 'water.ini').write_text(SURFACE_INI + f'ReflectionProducer = 3\nReflectionResolution = {percent}\n', encoding='ascii')
@@ -1441,9 +1415,7 @@ def check_tideglass_ship_reflections(run_parallel, write_world_geometry, receive
         View 1 paints what was hit green, view 6 paints actors magenta and view 0 is the finished frame."""
         home = root / f'case-{case.count}'
         case.count += 1
-        (home / 'layer').mkdir(parents=True, exist_ok=True)
-        for file in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-            copy2(fixture_dir / file, home / 'layer' / file)
+        stage_layer(fixture_dir, home / 'layer')
         at = -40 if wall is None else wall
         write_world_geometry([(at, -30, -4), (at, 30, -4), (at, 30, 30), (at, -30, 30)], faces, cache_root=home / 'world-cache')
         # Facing down, so the light leaves it darker than the wall.
@@ -1533,9 +1505,7 @@ def check_tideglass_ship_reflections(run_parallel, write_world_geometry, receive
 def check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, root):
     """How far reflections reach, how strongly they show, and which receiver a reduced reflection belongs to."""
     layer = root / 'layer'
-    layer.mkdir(parents=True, exist_ok=True)
-    for name in ('northlight.vulkan.dll', 'northlight.vulkan.manifest.json'):
-        copy2(fixture_dir / name, layer / name)
+    stage_layer(fixture_dir, layer)
     write_world_geometry([(38, -30, -.8), (38, 30, -.8), (38, 30, 30), (38, -30, 30)],
                          [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=root / 'world-cache')
 

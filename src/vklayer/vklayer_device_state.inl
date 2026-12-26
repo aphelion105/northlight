@@ -11,6 +11,7 @@ struct ModuleClass {
     uint64_t hash=0;
     // SPIR-V of a stock fragment module spell fog may fold into (kept only while SpellFog is on).
     std::shared_ptr<const std::vector<uint32_t>> words;
+    nlvk::LiquidSurface liquid=nlvk::LiquidSurface::Unknown;
 };
 struct PassShape {
     std::vector<VkAttachmentDescription> attachments;

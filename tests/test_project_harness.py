@@ -195,6 +195,68 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(self.invoke('--suite','source',*arguments),0)
         return state['peak']
 
+    def test_blocked_consumer_does_not_hold_a_worker(self):
+        builder = self.tests / 'shared.py'
+        builder.write_text('')
+        self.test.write_text('# northlight-test: shared-build=shared.py slow\n')
+        self.add_test('test_unrelated.py')
+        unrelated = threading.Event()
+        built = threading.Event()
+
+        def run(command, env, **kwargs):
+            path = Path(command[-1])
+            if path == builder:
+                self.assertTrue(unrelated.wait(timeout=3))
+                built.set()
+            elif path == self.test:
+                self.assertTrue(built.is_set())
+                self.assertEqual(Path(env['NORTHLIGHT_TEST_SHARED_BUILD']), self.output / 'shared')
+            else:
+                self.assertNotIn('NORTHLIGHT_TEST_SHARED_BUILD', env)
+                unrelated.set()
+            return subprocess.CompletedProcess(command, 0)
+
+        self.run.side_effect = run
+        self.assertEqual(self.invoke('--suite', 'source', '-j', '2'), 0)
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_shared_build_failure_reaches_all_consumers_with_one_worker(self):
+        (self.tests / 'shared.py').write_text('')
+        tag = '# northlight-test: shared-build=shared.py'
+        self.test.write_text(tag)
+        self.add_test('test_serial.py', tag + ' timing prebuild\n')
+        self.add_test('test_unrelated.py')
+        invoked = []
+
+        def run(command, **kwargs):
+            invoked.append(Path(command[-1]).name)
+            return subprocess.CompletedProcess(command, int(invoked[-1] == 'shared.py'))
+
+        self.run.side_effect = run
+        self.assertEqual(self.invoke('--suite', 'source', '-j', '1'), 1)
+        self.assertEqual(invoked, ['shared.py', 'test_unrelated.py'])
+        tests = self.report()['tests']
+        for name in (self.test.name, 'test_serial.py'):
+            self.assertEqual(tests[name]['status'], 'FAIL')
+            self.assertIn('Shared build failed', tests[name]['note'])
+        self.assertEqual(tests['test_unrelated.py']['status'], 'PASS')
+
+    def test_parallel_generator_is_optional_and_respects_existing_trees(self):
+        import build_d3d11
+        ninja = self.root / 'ninja.exe'
+        ninja.touch()
+        with mock.patch.object(build_d3d11.shutil, 'which', return_value=str(ninja)):
+            flags, parallel = build_d3d11.build_generator(self.root, True, {})
+            self.assertEqual(flags[:2], ['-G', 'Ninja'])
+            self.assertTrue(parallel)
+            self.assertEqual(build_d3d11.build_generator(self.root, False, {}), (['-G', 'NMake Makefiles'], False))
+            (self.root / 'CMakeCache.txt').touch()
+            self.assertEqual(build_d3d11.build_generator(self.root, True, {}), ([], False))
+            (self.root / 'build.ninja').touch()
+            self.assertEqual(build_d3d11.build_generator(self.root, True, {}), ([], True))
+        with mock.patch.object(build_d3d11.shutil, 'which', return_value=None):
+            self.assertEqual(build_d3d11.build_generator(self.tests, True, {}), (['-G', 'NMake Makefiles'], False))
+
     def test_device_tests_overlap_by_default(self):
         self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n'),2)
 
@@ -431,11 +493,14 @@ class ProjectHarness(unittest.TestCase):
             runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
             self.assertEqual(self.invoke('--suite','source'),0)
             self.assertEqual(Path(calls[-1][2]['NORTHLIGHT_FIXTURE_CACHE']),self.root/'out/fixture-cache')   # fixed for every script
+            self.assertEqual(calls[-1][2]['NORTHLIGHT_TEST_CACHE_INPUTS'], self.report()['input_identity'])
         self.output=self.root/'out/run2'
         with mock.patch.dict(runner.os.environ):
+            runner.os.environ['NORTHLIGHT_TEST_CACHE_INPUTS'] = 'inherited'
             runner.os.environ['NORTHLIGHT_FIXTURE_CACHE']=str(self.root/'elsewhere')
             self.assertEqual(self.invoke('--suite','source','--strict'),0)
             self.assertEqual(Path(calls[-1][2]['NORTHLIGHT_FIXTURE_CACHE']),self.output/'fixture-cache')
+            self.assertNotIn('NORTHLIGHT_TEST_CACHE_INPUTS', calls[-1][2])
         self.output=self.root/'out/run3'
         with mock.patch.dict(runner.os.environ,{'NORTHLIGHT_FIXTURE_CACHE':'0'}):
             self.assertEqual(self.invoke('--suite','source','--strict'),0)
@@ -618,6 +683,42 @@ class FixtureBuild(unittest.TestCase):
         self.assertEqual(compiles, [])
         self.assertEqual(len(self.calls), 1)   # the link only
 
+    def test_layer_directories_share_only_the_dll_and_can_fall_back_to_copy(self):
+        from vklayer_fixture_files import stage_layer
+        dll = 'northlight.vulkan.dll'
+        manifest = 'northlight.vulkan.manifest.json'
+        old, fresh = self.root / 'old', self.root / 'fresh'
+        for folder in (old, fresh):
+            folder.mkdir()
+            (folder / dll).write_text(folder.name)
+            (folder / manifest).write_text('private')
+        stage_layer(old, self.out)
+        stage_layer(old, self.out)
+        (self.out / manifest).write_text('modified')
+        self.assertEqual((old / manifest).read_text(), 'private')
+        with mock.patch('vklayer_fixture_files.os.link', side_effect=OSError('different volumes')):
+            stage_layer(fresh, self.out)
+        self.assertEqual((old / dll).read_text(), 'old')
+        self.assertEqual((self.out / dll).read_text(), 'fresh')
+        self.assertFalse((self.out / dll).samefile(fresh / dll))
+
+    def test_standalone_object_is_cached_without_linking(self):
+        obj = self.out / 'a.o'
+        cmd = ['zig', 'c++', '-I', self.src, '-c', self.src / 'a.cpp', '-o', obj]
+        fp.build_fixture(cmd, env={})
+        self.assertIn('H1', obj.read_text())
+        obj.write_text('mutated output')
+        fp.build_fixture(cmd, env={})
+        self.assertIn('H1', obj.read_text())
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0].count('-c'), 1)
+        (self.src / 'h.h').write_text('updated')
+        fp.build_fixture(cmd, env={})
+        self.assertIn('updated', obj.read_text())
+        self.assertEqual(len(self.calls), 2)
+        with self.assertRaises(ValueError):
+            fp.build_fixture([*cmd, self.src / 'b.cpp'], env={})
+
     def test_link_keeps_the_flags_and_libraries(self):
         self.build(['-O2'])
         link = self.calls[-1]
@@ -673,6 +774,38 @@ class FixtureBuild(unittest.TestCase):
         self.calls.clear()
         fp.build_fixture(['zig', 'c++', '-I', str(folder), '-I', str(self.src), str(self.src / 'c.cpp'), '-o', str(folder / 'c.exe')], env={})
         return [c for c in self.calls if '-c' in c]
+
+    def test_distinct_generated_sources_survive_interleaved_prebuilds(self):
+        def generate(folder, text):
+            folder.mkdir(exist_ok=True)
+            source = folder / 'oracle.cpp'
+            source.write_text(text)
+            with mock.patch.dict(os.environ, {'NORTHLIGHT_TEST_OUTPUT_DIR': str(folder)}):
+                exe, compiles = self.build(sources=(source,))
+                self.assertEqual(exe.read_text(), text)
+                return len(compiles)
+
+        self.assertEqual(generate(self.root / 'build-gi', 'GI'), 1)
+        self.assertEqual(generate(self.root / 'build-shadow', 'SHADOW'), 1)
+        self.assertEqual(generate(self.root / 'run-gi', 'GI'), 0)
+        self.assertEqual(generate(self.root / 'run-shadow', 'SHADOW'), 0)
+
+    def test_replacing_entry_before_link_keeps_validated_object(self):
+        real = self.fake_run
+        other = self.out / 'second.exe'
+
+        def interleaved(command, **kwargs):
+            if '-c' not in command and command[-1] != str(other):
+                (self.src / 'h.h').write_text('second header')
+                fp.build_fixture([*original, '-o', other], env={})
+            return real(command, **kwargs)
+
+        original = ['zig', 'c++', '-I', self.src, self.src / 'a.cpp']
+        with mock.patch.object(fp.subprocess, 'run', interleaved):
+            first = fp.build_fixture([*original, '-o', self.out / 'first.exe'], env={})
+        self.assertIn('H1', first.read_text())
+        self.assertIn('second header', other.read_text())
+        self.assertFalse(list((self.root / 'cache').glob('.link-*')))
 
     def test_cache_off_runs_the_command_unchanged(self):
         command = ['zig', 'c++', '-O2', str(self.src / 'a.cpp'), str(self.src / 'b.cpp'), '-o', str(self.out / 'x.exe')]
@@ -791,6 +924,26 @@ class FixtureBuild(unittest.TestCase):
             with self.assertRaises(SystemExit) as stop:
                 fp.build_only_done()
         self.assertEqual(stop.exception.code, 0)
+
+    def test_build_tree_reuse_requires_the_same_configuration_and_source(self):
+        with mock.patch.dict(os.environ, {'NORTHLIGHT_TEST_CACHE_INPUTS': 'first'}):
+            with fp.fixture_workspace(['msvc', 'x64']) as first:
+                (first / 'obj').mkdir()
+                (first / 'obj/a.obj').write_bytes(b'x' * 100)
+                fp.prune_fixture_cache(limit=10)
+                self.assertTrue(first.is_dir())
+            with fp.fixture_workspace(['msvc', 'x64']) as same:
+                self.assertEqual(first, same)
+            with fp.fixture_workspace(['different compiler', 'x64']) as other:
+                self.assertNotEqual(first, other)
+            os.environ['NORTHLIGHT_TEST_CACHE_INPUTS'] = 'second'
+            with fp.fixture_workspace(['msvc', 'x64']) as other:
+                self.assertNotEqual(first, other)
+            fp.prune_fixture_cache(limit=10)
+            self.assertFalse(first.exists())
+            os.environ['NORTHLIGHT_FIXTURE_CACHE'] = '0'
+            with fp.fixture_workspace(['msvc', 'x64']) as folder:
+                self.assertEqual(folder, self.out)
 
     def test_prune_removes_the_least_recently_used_entries(self):
         cache = self.root / 'cache'

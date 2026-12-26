@@ -30,6 +30,18 @@ def environment():
     return dict(line.split('=', 1) for line in result.splitlines() if '=' in line and not line.startswith('='))
 
 
+def build_generator(out, gpu_test, env):
+    """Use Ninja for independent shader jobs when available. Keep existing CMake trees intact."""
+    if (out / 'CMakeCache.txt').is_file():
+        return [], gpu_test and (out / 'build.ninja').is_file()
+    if gpu_test:
+        bundled = fp.REPO / '.local/tools/northlight-host-python/bin/ninja.exe'
+        ninja = shutil.which('ninja', path=env.get('Path', env.get('PATH'))) or bundled
+        if Path(ninja).is_file():
+            return ['-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}'], True
+    return ['-G', 'NMake Makefiles'], False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=fp.out() / 'd3d11')
@@ -60,7 +72,8 @@ def main():
     if args.client and not args.engine:
         parser.error('--client requires --engine to build the stock shader translator')
     out = args.out.resolve()
-    configure = [cmake, '-S', fp.SRC / 'd3d11', '-B', out, '-G', 'NMake Makefiles', '-DCMAKE_BUILD_TYPE=Release',
+    generator, parallel = build_generator(out, args.gpu_test, env)
+    configure = [cmake, '-S', fp.SRC / 'd3d11', '-B', out, *generator, '-DCMAKE_BUILD_TYPE=Release',
                  '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',  # player tools need no separate VC runtime
                  f'-DRESHADE_INCLUDE={sdk.resolve()}', f'-DPython3_EXECUTABLE={sys.executable}',
                  f'-DWOWDECOMP_SOURCE={args.engine.resolve() if args.engine else ""}']
@@ -68,7 +81,8 @@ def main():
     targets = ['d3d11_contact_gpu' if args.gpu_test else 'NorthlightD3D11']
     if args.engine:
         targets.append('translate_d3d11')
-    subprocess.run([cmake, '--build', out, '--target', *targets], env=env, check=True)
+    jobs = ['--parallel', str(min(8, os.cpu_count() or 4))] if parallel else []
+    subprocess.run([cmake, '--build', out, *jobs, '--target', *targets], env=env, check=True)
     material_cache = args.material_cache
     liquid_cache = args.liquid_cache
     liquid_style_cache = args.liquid_style_cache

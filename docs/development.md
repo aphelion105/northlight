@@ -183,24 +183,15 @@ Stage `renderer/frd9-offscreen.dll` and `renderer/frd9-offscreen.assets.bin` as
 `d3d9.dll` and `northlight-assets.bin` in the benchmark runtime. For x64,
 use `python scripts/build_renderer.py --x64 --offscreen` and stage the pair
 from `out/x64-offscreen-proxy/`. The x64 D3D9 proxy resolves client fields
-from the loaded EXE and can run without `northlight-client-builds.json`.
-The Vulkan layer still uses its build catalog.
+from the loaded EXE. The D3D11 add-on and stock Vulkan layer use the same
+image inspection. None of these paths requires a client build catalog.
+[Offline x64 client checks](#offline-x64-client-checks) cover all three paths.
 See the [stress route](stress-route.md) for private desktop settings,
 recovery checks and the separate Dalaran measurement. This variant
 keeps the hidden HAL host needed by `--desktop private` and the normal
 Present timing code. It omits the per-draw profiling probes. Use
 `--profile-symbols` for diagnostic trials. The package check rejects both
 variants. Use the same build mode for both sides of a comparison.
-
-On Windows, run `python tests/test_x64_client_signatures.py path/to/WowClient64.exe`
-to check a new D3D9 client before launch. Supply more paths to check several
-builds together. The test maps each EXE as data, exercises the production
-resolvers and simulates damaged references without modifying the files.
-It requires the camera, matrices, sky, weather, native shadows, far clip and
-Tideglass inputs to resolve. At runtime a missing optional signature disables
-only the corresponding integration. Check the
-[compatibility results](investigations/d3d9-x64-signatures-20261222.md)
-for the additional in-game checks.
 
 The default x86 tests (for example `tests/test_renderer_assets_dll.py`) load
 `renderer/frd9.dll` and do not rebuild it. If one fails at startup (for example
@@ -530,10 +521,11 @@ DF24 scene depth scratch. With shared scratch, draws that qualify for deferred
 capture use that batch. Set `NORTHLIGHT_GAME_M2_FUSED_CAPTURE=0`
 before launch to compare replay. `NORTHLIGHT_X64_HDR_M2_FUSION=0` also remains
 available for HDR comparisons.
-The AMD64 proxy locates the map, camera, view stack and outdoor light from
-code signatures in the loaded D3D9 client. The signatures validate the object
-layout and resolve image-relative references. If the client layout cannot be
-verified, a recognized building draw can still supply projection and depth
+The AMD64 proxy locates the map, camera, view stack and outdoor light in the
+loaded client. The shared x64 reader checks runtime types, decodes the client
+accessors and verifies that the derived references point into the expected
+image sections. If the camera layout cannot be verified, a recognized
+building draw can still supply projection and depth
 for Contact AO on the main target. `WORLD context validated` confirms camera
 admission. With diagnostics enabled, `GI activated` reports the probe result
 the renderer picked up.
@@ -947,6 +939,42 @@ tags (`requires=`, `slow`, `timing`, `manual`, `known-fail=`), the skip rules, `
 and the rules for writing a test are in [tests/README.md](../tests/README.md). With no client,
 toolchain or archive you can still build the DLL (given zig) and run most tests, which are pure
 Python or native C++.
+
+### Offline x64 client checks
+
+On Windows, point the test suite at a client directory, a directory with
+one client per immediate subdirectory, or a semicolon-separated list of EXEs.
+Relative paths in the variable start at the repository root.
+The tests map each image as data. They never run client code or write to the
+EXE. Only the test suite reads this environment variable.
+
+```powershell
+$env:NORTHLIGHT_X64_CLIENTS = 'D:\clients\releases'
+python scripts/run_tests.py --agent --strict --require client --suite x64-clients
+Remove-Item Env:\NORTHLIGHT_X64_CLIENTS
+```
+
+An empty or missing path fails the run. With the variable unset, the suite
+runs synthetic fixtures only. Each test still accepts individual EXE paths
+as positional arguments.
+
+- `test_x64_client_signatures.py` checks D3D9 camera, matrices, lighting,
+  weather, shadow controls, far clip, Tideglass and failure isolation.
+- `test_d3d11_spell_phase.py` checks the D3D11 device type and verifies the
+  dry and submerged draws inside the same scene function.
+- `test_vklayer_frame_state.py` checks the renderer frame, update clock,
+  precipitation, lighting, cloud colours and density for Vulkan.
+
+The runtime derives image addresses from PE sections, RTTI, unwind ranges,
+named client settings and matching reads and writes. Instruction decoding
+checks the relationships between operands and control flow. A missing or
+ambiguous optional field disables its own reader. No executable fingerprint
+or external address list selects a layout. In-game rendering still needs
+separate verification.
+
+Check the
+[compatibility results](investigations/d3d9-x64-signatures-20261222.md)
+for the additional in-game checks.
 
 ### Offline GI transport benchmark
 

@@ -267,24 +267,12 @@ void logf(const char* format,...){
     logRaw(line);
 }
 
-void logClientBuild(){
+void logClientLayout(){
     using namespace NorthlightX64World;
-    const auto& selection=NorthlightClientBuilds::clientBuildSelection();
-    if(selection.failure){
-        logf("CLIENT BUILD manifest=northlight-client-builds.json sha256=%s entry=none (%s)",
-             selection.sha.empty()?"unavailable":selection.sha.c_str(),selection.failure);
-        return;
-    }
     const auto& image=verifiedImage();
-    auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
-    const auto passed=[&](const auto& proofs){return countStockCodeProofs(get,image.world.base,image.text,proofs);};
-    const auto& build=selection.build;
-    logf("CLIENT BUILD manifest=northlight-client-builds.json sha256=%s entry=loaded image=%s proofs (passed/total): shadow=%zu/%zu frame=%zu/%zu precipitation=%zu/%zu sky=%zu/%zu",
-         selection.sha.c_str(),image.world.base?"resolved":"unavailable",
-         passed(build.shadow.proofs),build.shadow.proofs.size(),
-         passed(build.frame.proofs),build.frame.proofs.size(),
-         passed(build.precipitation.proofs),build.precipitation.proofs.size(),
-         passed(build.sky.proofs),build.sky.proofs.size());
+    logf("CLIENT dynamic image=%d shadow=%d frame=%d weather=%d precipitation=%d cloudBands=%d",
+         int(image.world.base!=0),int(image.shadow.quality!=0),int(image.rendererFrame.base!=0),
+         int(image.world.layout.weather!=0),int(stockPrecipitationSource(image).frame.base!=0),int(image.cloudBands.valid()));
 }
 
 std::string fmt(const char* format,...){
@@ -658,7 +646,11 @@ void loadManifest(){
             if(named("rain"))weather=Kind::Rain;
             else if(stage=="vertex"&&named("snowpoint"))weather=Kind::Snow;
             else if(stage=="vertex"&&named("sand"))weather=Kind::Sand;
+            auto liquid=nlvk::liquidModule(stage,names);
+            const auto prior=spirvClasses.find(h);
+            if(prior!=spirvClasses.end()&&prior->second.liquid!=liquid)liquid=nlvk::LiquidSurface::Unknown;
             spirvClasses[h]={nlvk::shaderRecordClass(names),true,weather};
+            spirvClasses[h].liquid=liquid;
             ++read;
         }
         ++records;path.clear();names.clear();
@@ -825,6 +817,28 @@ void auroraAngularBindMask(Device* dev);
 void auroraFreeAngular(Device* dev);
 #include "aurora_mask.inl"
 void restoreEffectBind(Device* dev,VkCommandBuffer cb,VkPipeline fallback);
+// Secondary inheritance may name the LOAD sibling even when the primary
+// clears. Compare the tracked simple subpass contracts under objectLock.
+// The separate resume check still requires a LOAD pass with stored contents.
+bool compatibleScenePassLocked(Device* dev,VkRenderPass current,VkRenderPass inherited){
+    if(!current||!inherited)return false;
+    if(current==inherited)return true;
+    const auto a=dev->passShapes.find(current),b=dev->passShapes.find(inherited);
+    if(a==dev->passShapes.end()||b==dev->passShapes.end())return false;
+    const auto& x=a->second;const auto& y=b->second;
+    if(!x.waterLayout||!y.waterLayout)return false;
+    for(unsigned i=0;i<2;++i){
+        const auto& left=x.attachments[i];const auto& right=y.attachments[i];
+        if(left.flags!=right.flags||left.format!=right.format||left.samples!=right.samples)return false;
+    }
+    return std::equal(x.dependencies.begin(),x.dependencies.end(),y.dependencies.begin(),y.dependencies.end(),
+        [](const VkSubpassDependency& l,const VkSubpassDependency& r){
+            return l.srcSubpass==r.srcSubpass&&l.dstSubpass==r.dstSubpass&&l.srcStageMask==r.srcStageMask&&
+                l.dstStageMask==r.dstStageMask&&l.srcAccessMask==r.srcAccessMask&&l.dstAccessMask==r.dstAccessMask&&
+                l.dependencyFlags==r.dependencyFlags;
+        });
+}
+
 #include "aurora_draw.inl"
 #include "aurora_capture.inl"
 
@@ -2658,7 +2672,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
     {
         std::lock_guard<std::mutex> g(objectLock);
         if(surface){
-            uint64_t vertex=0,fragment=0;
+            auto vertex=nlvk::LiquidSurface::Unknown,fragment=nlvk::LiquidSurface::Unknown;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
             bool magmaVertex=false,magmaFragment=false;
 #endif
@@ -2666,8 +2680,8 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
                 const auto& stage=c.pStages[i];
                 const auto module=dev->moduleClasses.find(stage.module);
                 if(module==dev->moduleClasses.end())continue;
-                if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=module->second.hash;
-                if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT)fragment=module->second.hash;
+                if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=module->second.liquid;
+                if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT)fragment=module->second.liquid;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
                 const auto name=moduleLabel(dev,stage.module);
                 if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)magmaVertex=name.rfind("vertex:vsLiquidMagma:0",0)==0;
@@ -4359,6 +4373,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             }
         }
     }
+    // Reflection diagnostic colors encode hit classes. Capture before the
+    // lighting and weather passes tint them. The presented frame is unchanged.
+    if(liquidSurface&&s.tideglassSurface&&s.water){
+        const int view=tideglassReflectionView(s.water->config);
+        if(view==1||view==6)capture();
+    }
     StaticSunFrame sunShadows;
     const float underwaterScale=belowSurface?0.f:1.f;
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
@@ -4713,6 +4733,17 @@ VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
     return VK_NULL_HANDLE;
 }
 
+bool fullWorldTarget(Device* dev,const OpenPass& pass){
+    HostWorld target;
+    return hostWorld(dev,pass,target)&&
+        (target.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||target.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
+        !pass.area.offset.x&&!pass.area.offset.y&&pass.area.extent.width==target.key.w&&pass.area.extent.height==target.key.h;
+}
+
+// Short worker batches can contain the entire world. Only split those on a learned world target.
+bool canSplitWorld(Device* dev,const OpenPass& pass){
+    return pass.executes>=4||(pass.executes&&journalWorldPass(dev,pass.rp,pass.fb)&&fullWorldTarget(dev,pass));
+}
 #include "water_scene_split.inl"
 #include "spell_fog_early.inl"
 
@@ -4930,13 +4961,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                 if(l!=dev->replayLists.end()&&l->second->active&&!l->second->broken){models=l->second->modelCount;actors=l->second->actorDraws;}
             }
         }
-        bool fullTarget=false;
-        if(pass.executes<4&&(pass.executes||surfaces)){
-            HostWorld target;
-            fullTarget=hostWorld(dev,pass,target)&&
-                (target.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||target.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
-                !pass.area.offset.x&&!pass.area.offset.y&&pass.area.extent.width==target.key.w&&pass.area.extent.height==target.key.h;
-        }
+        const bool fullTarget=pass.executes<4&&(pass.executes||surfaces)&&fullWorldTarget(dev,pass);
         const auto proof=nlvk::worldProof(pass.executes,fullTarget,surfaces);
         std::lock_guard<std::mutex> g(objectLock);
         auto& known=dev->worldPasses;
@@ -6271,7 +6296,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
         wchar_t exe[MAX_PATH*2]={};
         GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
         logf("LAYER VK_LAYER_NORTHLIGHT loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,ver,captureAt,markerMode);
-        logClientBuild();
+        logClientLayout();
     });
     return VK_SUCCESS;
 }

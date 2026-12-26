@@ -492,11 +492,12 @@ void auroraReplay(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPa
     for(const auto secondary:pass.secondaries){
         ReplayList* list=nullptr;
         {
-            std::lock_guard<std::mutex> guard(replayLock);
+            std::scoped_lock guard(replayLock,objectLock);
             const auto found=dev->replayLists.find(secondary);
             if(found!=dev->replayLists.end())list=found->second.get();
+            if(!list||!compatibleScenePassLocked(dev,pass.rp,list->inheritedPass))continue;
         }
-        if(!list||!list->active||list->broken||!list->aurora.late.styled||list->inheritedPass!=pass.rp||
+        if(!list->active||list->broken||!list->aurora.late.styled||
            (list->inheritedFramebuffer&&list->inheritedFramebuffer!=pass.fb))continue;
         auto& current=list->aurora;
         const auto& call=current.lateCall;

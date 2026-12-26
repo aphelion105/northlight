@@ -290,13 +290,13 @@ bool auroraRadianceRecord(Device* dev,VkCommandBuffer cb,const OpenPass& pass,co
     ReplayList* list=nullptr;
     VkCommandPool cbPool=VK_NULL_HANDLE;
     {
-        std::lock_guard<std::mutex> guard(replayLock);
+        std::scoped_lock guard(replayLock,objectLock);
         for(const auto secondary:pass.secondaries){
             const auto found=dev->replayLists.find(secondary);
             if(found==dev->replayLists.end())continue;
             auto* candidate=found->second.get();
             if(!candidate||!candidate->active||candidate->broken||!candidate->aurora.angularDraw.angular||
-               candidate->inheritedPass!=pass.rp||(candidate->inheritedFramebuffer&&candidate->inheritedFramebuffer!=pass.fb))continue;
+               !compatibleScenePassLocked(dev,pass.rp,candidate->inheritedPass)||(candidate->inheritedFramebuffer&&candidate->inheritedFramebuffer!=pass.fb))continue;
             list=candidate;
             break;
         }

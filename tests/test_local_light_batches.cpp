@@ -108,8 +108,8 @@ static void arrangeTests(){
 static void wideTests(){
     const B::Rect all{0,0,640,360},left{0,0,40,40},right{600,320,640,360},none{};
     assert(B::wide(all,all));                  // two whole-target passes: one 16-lamp pass is cheaper
-    // The manifest's 305/417-slot programs cross the merge boundary here.
-    const B::Rect edgeA{0,0,100,10},edgeB{50,0,150,10},pastEdge{51,0,151,10};
+    // Two 100-pixel rows cost 200 * (307 + 40). A 459-slot pass wins at 151 pixels, loses at 152.
+    const B::Rect edgeA{0,0,100,10},edgeB{51,0,151,10},pastEdge{52,0,152,10};
     assert(B::wide(edgeA,edgeB)&&!B::wide(edgeA,pastEdge));
     assert(!B::wide(left,right));              // far apart: the joint rect is the whole target
     assert(!B::wide(none,none)&&!B::wide(left,none)); // one 8-lamp pass already covers it

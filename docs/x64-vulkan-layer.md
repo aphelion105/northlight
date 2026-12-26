@@ -1137,8 +1137,12 @@ it read their camera, projection and fog from there.
   Camera accessors supply the object-field displacements. The Gx matrix copy
   supplies the device pointer, stack index field and matrix array. Each frame
   checks the active object's type and rereads the camera pointer and view slot.
-  Sky lighting has its own signature checks. A client with a different compiler
-  or a new accessor implementation can require another recognized instruction sequence.
+  The sky getter and lighting writes must identify the same sky block.
+  The layer resolves frame state, precipitation and clouds separately and
+  reports each result in the `CLIENT dynamic` log entry. A change to the client
+  can invalidate one of these checks. Run the
+  [offline x64 client checks](development.md#offline-x64-client-checks)
+  to test a new EXE without launching it.
 - **View.** `decode` builds the view from the stack and the camera position,
   the same as the proxy. When the stack's top is not the world view the layer
   builds it from the camera's basis instead (`camera basis` in the log).

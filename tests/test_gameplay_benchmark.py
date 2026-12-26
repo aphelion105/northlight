@@ -474,7 +474,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'DXVK'):
                         bench.backend_evidence(args, output)
 
-    def test_only_x64_proxy_stages_the_supplied_shadow_catalog(self):
+    def test_no_backend_stages_a_legacy_build_catalog(self):
         with (TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
               patch.object(bench.live, 'stage_pe'), patch.object(bench.live, 'link_asset')):
             root = Path(temporary)
@@ -498,12 +498,8 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                  backend=runtime / 'd3d9.dll', render_profile=False)
                 receipt = {'runtime': {}}
                 bench.stage(args, 'crowd8', client, receipt)
-                if case in ('x64-native', 'x64-dxvk') and supplied:
-                    self.assertEqual((client / catalog.name).read_bytes(), catalog.read_bytes())
-                    self.assertEqual(receipt['runtime_sha256'][catalog.name], bench.live.digest(catalog))
-                else:
-                    self.assertFalse((client / catalog.name).exists())
-                    self.assertNotIn(catalog.name, receipt['runtime_sha256'])
+                self.assertFalse((client / catalog.name).exists())
+                self.assertNotIn(catalog.name, receipt['runtime_sha256'])
 
     def test_effect_options_require_a_supported_northlight_d3d9_case(self):
         with patch.dict(bench.CASES, {'future-backend': bench.CASES['native-d3d9ex']}):
@@ -1186,7 +1182,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                   'LOCALPROBEGI catalogue bounce map=Kalimdor points=2\n',
                                   'STATICSUN actors active map=Kalimdor direct draws=3\n',
                                   'STATICSUN actor indirect replay batches=58\n', 'WORLDFOG depth filter active\n',
-                                  'TIDEGLASS actor reflection submitted flat-plane static-cache direct=79 height=0.000 faces=231596\n',
+                                  'TIDEGLASS actor reflection submitted flat-plane static-cache direct=0 indirect=79 height=0.000 faces=231596\n',
                                   'TIDEGLASS magma shade active source=Native patterns=authored shore=screen agitation=unavailable\n',
                                   'TIDEGLASS ship wakes active map=Kalimdor boats=1\n'):
                         log.write_text(settings + evidence + extra)
