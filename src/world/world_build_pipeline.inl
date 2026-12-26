@@ -626,6 +626,15 @@
                 else next.atlasDelta={};
             };
             const float coarseRadius=result->geometryRadius>0?result->geometryRadius:NorthlightQuality::giGeometryRadius(quality);
+            NorthlightGI::SolvePool *coarsePool=nullptr,*coarseSlicePool=nullptr;
+#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            // Waking a pool for cheap geometry costs more than tracing the cells.
+            if(solvePool&&solvePool->helpers()>=2&&bvh->triangleCount()>=200000u){
+                coarsePool=solvePool.get();
+                // A 32-cell progress slice has much less work per wake-up.
+                if(bvh->triangleCount()>=1000000u)coarseSlicePool=coarsePool;
+            }
+#endif
             const auto refineCovered=[&](unsigned budget){
                 if(r.menu)return;
                 result->detailAtlas=detailProbes.refine(r.camera,lightingGeneration,r.map,solvePool.get(),
@@ -658,7 +667,7 @@
                             std::lock_guard<std::mutex> lock(mutex);
                             return stopping||builtGeometry!=nullptr||!compatiblePublication();
                         },[&](auto atlas){result->coarseAtlas=std::move(atlas);},
-                        [](){return GetTickCount();},32);
+                        [](){return GetTickCount();},32,coarseSlicePool);
                 }
                 // Every export owns its storage. Neither subsequent solves nor
                 // cancellation can modify an atlas already seen by rendering.
@@ -760,7 +769,7 @@
                     prepareDelta(*progress);
                     std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;
                     publishProbesLocked(std::move(progress),serial);
-                },[&](){return fixedGi?DWORD(0):GetTickCount();});
+                },[&](){return fixedGi?DWORD(0):GetTickCount();},0,coarsePool);
             if(fixedGi&&!publishObsolete){
                 std::lock_guard<std::mutex> lock(mutex);
                 if(stopping)return;
