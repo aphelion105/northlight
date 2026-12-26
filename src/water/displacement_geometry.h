@@ -3,6 +3,9 @@
 #include "wmo_vertex_color.h"
 #include <unordered_map>
 #include <memory_resource>
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace NorthlightDisplacementGeometry {
 using Mesh=NorthlightDrawSnapshot::Mesh;
@@ -33,6 +36,24 @@ struct Height {
 };
 inline bool encode(unsigned char* p,unsigned type,const Four& v){
     if(type<=3){std::memcpy(p,v.data(),(type+1)*4);return true;}
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+    if(type==4||type==5||type==8){
+        // Round nonnegative channels to the nearest byte, taking half ties
+        // upward. Adding 0.5 before truncation would misround nextafter(0.5,0).
+        auto channels=_mm_loadu_ps(v.data());
+        if(type!=5)channels=_mm_mul_ps(channels,_mm_set1_ps(255.f));
+        if(type==4)channels=_mm_shuffle_ps(channels,channels,_MM_SHUFFLE(3,0,1,2));
+        if(_mm_movemask_ps(_mm_cmpord_ps(channels,channels))==15){
+            const auto x=_mm_min_ps(_mm_max_ps(channels,_mm_setzero_ps()),_mm_set1_ps(255.f));
+            const auto base=_mm_cvttps_epi32(x);
+            const auto up=_mm_cmpge_ps(x,_mm_add_ps(_mm_cvtepi32_ps(base),_mm_set1_ps(.5f)));
+            const auto bytes=_mm_sub_epi32(base,_mm_castps_si128(up));
+            const auto words=_mm_packs_epi32(bytes,bytes);
+            const auto value=_mm_cvtsi128_si32(_mm_packus_epi16(words,words));
+            std::memcpy(p,&value,4);return true;
+        }
+    }
+#endif
     auto rounded=[](float x,float low,float high){return std::lround(std::clamp(x,low,high));};
     if(type==4){for(unsigned i=0;i<4;++i)p[i]=uint8_t(rounded(v[i==0?2:i==2?0:i]*255,0,255));return true;}
     if(type==5||type==8){for(unsigned i=0;i<4;++i)p[i]=uint8_t(rounded(v[i]*(type==8?255:1),0,255));return true;}
@@ -105,7 +126,19 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
     if(triangles.size()*factor*factor>32768)return false;
     // Both maps are scratch data for this build. Free their nodes together.
     std::pmr::monotonic_buffer_resource scratch;
-    std::pmr::unordered_map<uint64_t,unsigned> edges(&scratch);edges.reserve(triangles.size()*3);for(auto t:triangles)for(unsigned i=0;i<3;++i)++edges[edge(t[i],t[(i+1)%3])];
+    std::pmr::unordered_map<uint64_t,unsigned> edges(&scratch);edges.reserve(triangles.size()*3);
+#if defined(_WIN32) && defined(__i386__)
+    // Node addresses survive unordered_map rehashes. Each index is the edge opposite that corner.
+    std::vector<std::array<unsigned*,3>> edgeRefs(triangles.size());
+    for(size_t i=0;i<triangles.size();++i){const auto& t=triangles[i];
+        for(unsigned k=0;k<3;++k){
+            auto& count=edges[edge(t[(k+1)%3],t[(k+2)%3])];
+            ++count;edgeRefs[i][k]=&count;
+        }
+    }
+#else
+    for(auto t:triangles)for(unsigned i=0;i<3;++i)++edges[edge(t[i],t[(i+1)%3])];
+#endif
     std::vector<bool> rigid(triangles.size(),true);
     if(influences&&bones)for(size_t i=0;i<triangles.size();++i){const auto& t=triangles[i];
         for(auto* e:{weights,bones})if(e)for(unsigned k=1;k<3;++k)if(std::memcmp(in.streams[0].bytes.data()+size_t(t[0])*stride+e->Offset,in.streams[0].bytes.data()+size_t(t[k])*stride+e->Offset,NorthlightDrawSnapshot::declarationBytes(e->Type)))rigid[i]=false;
@@ -171,7 +204,22 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         auto faces=triangles;for(auto& face:faces)std::sort(face.begin(),face.end());std::sort(faces.begin(),faces.end());
         uniqueFaces=std::adjacent_find(faces.begin(),faces.end())==faces.end();
     }
-    std::pmr::unordered_map<Key,unsigned,Hash> vertices(&scratch);vertices.reserve(std::min(capacity,extraVertices));
+    std::pmr::unordered_map<Key,unsigned,Hash> vertices(&scratch);
+#if defined(_WIN32) && defined(__i386__)
+    // Counts have served the seam and skin tests. Assign each edge its own
+    // sample interval and keep the original boundary decision in bit zero.
+    // The existing 32768-vertex cap leaves UINT16_MAX free as a sentinel.
+    std::vector<uint16_t> edgeSamples;
+    std::array<unsigned,3> edgeBase{};
+    if(!centroid&&refined&&factor>1){
+        edgeSamples.assign(edges.size()*(factor-1),UINT16_MAX);
+        unsigned base=0;
+        for(auto& e:edges){e.second=(base<<1)|unsigned(e.second!=2);base+=factor-1;}
+    }
+    if(!uniqueFaces)vertices.reserve(std::min(capacity,extraVertices));
+#else
+    vertices.reserve(std::min(capacity,extraVertices));
+#endif
     // An original corner has one barycentric key per source vertex.
     std::vector<unsigned> originalVertices(in.vertexCount,UINT_MAX);
     // Original skinned corners are pinned and retain the complete native
@@ -197,7 +245,20 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         if(original!=UINT_MAX){
             auto& known=originalVertices[original];if(known!=UINT_MAX)return known;
             if(out.vertexCount>=32768)return UINT_MAX;known=out.vertexCount;
+#if defined(_WIN32) && defined(__i386__)
+        }else if(!w[0]||!w[1]||!w[2]){
+            // A non-corner edge sample has exactly two positive weights.
+            // Index it by the higher numbered endpoint's weight, so opposite
+            // windings share both the vertex and its first-written payload.
+            const unsigned k=!w[0]?0:!w[1]?1:2,a=(k+1)%3,b=(k+2)%3;
+            auto& known=edgeSamples[edgeBase[k]+w[t[a]>t[b]?a:b]-1];
+            if(known!=UINT16_MAX)return known;
+            if(out.vertexCount>=32768)return UINT_MAX;
+            known=uint16_t(out.vertexCount);
+        }else if(!uniqueFaces){
+#else
         }else if(!uniqueFaces||!w[0]||!w[1]||!w[2]){
+#endif
             std::array<std::pair<unsigned,unsigned>,3> sorted;
             for(unsigned k=0;k<3;++k)sorted[k]={w[k]?t[k]:UINT_MAX,w[k]};std::sort(sorted.begin(),sorted.end());
             Key key;for(unsigned k=0;k<3;++k){key.v[k*2]=sorted[k].first;key.v[k*2+1]=sorted[k].second;}
@@ -224,9 +285,27 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
         }
         Four direction={0,0,1,0};
         for(UINT e=0;e<elementCount&&elements[e].Stream!=0xff;++e){const auto& element=elements[e];if(&element==weights||&element==bones)continue;Four value={};
+#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+            auto sum=_mm_setzero_ps();
+            const auto* source=decoded.data()+size_t(e)*in.vertexCount;
+            for(unsigned k=0;k<3;++k)
+                sum=_mm_add_ps(sum,_mm_mul_ps(_mm_loadu_ps(source[t[k]].data()),_mm_set1_ps(bary[k])));
+            const auto bits=_mm_and_si128(_mm_castps_si128(sum),_mm_set1_epi32(0x7fffffff));
+            if(_mm_movemask_epi8(_mm_cmpgt_epi32(bits,_mm_set1_epi32(0x7f7fffff))))return UINT_MAX;
+            _mm_storeu_ps(value.data(),sum);
+            auto* p=dst+element.Offset;
+            switch(element.Type){
+                case D3DDECLTYPE_FLOAT1:std::memcpy(p,value.data(),4);break;
+                case D3DDECLTYPE_FLOAT2:std::memcpy(p,value.data(),8);break;
+                case D3DDECLTYPE_FLOAT3:std::memcpy(p,value.data(),12);break;
+                case D3DDECLTYPE_FLOAT4:std::memcpy(p,value.data(),16);break;
+                default:if(!encode(p,element.Type,value))return UINT_MAX;
+            }
+#else
             for(unsigned k=0;k<3;++k){const auto& a=decoded[size_t(e)*in.vertexCount+t[k]];for(unsigned c=0;c<4;++c)value[c]+=a[c]*(bary[k]);}
             for(float v:value)if(!std::isfinite(v))return UINT_MAX;
             if(!encode(dst+element.Offset,element.Type,value))return UINT_MAX;
+#endif
             if(&element==normal&&!terrain)direction=value;
         }
         if(!normal&&!terrain){direction={};for(unsigned k=0;k<3;++k)for(unsigned c=0;c<3;++c)direction[c]+=faceNormals[t[k]][c]*(bary[k]);}
@@ -274,7 +353,15 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             singleByteSkin=p[weights->Offset]&&!p[weights->Offset+1]&&!p[weights->Offset+2]&&!p[weights->Offset+3]&&
                 !p[bones->Offset+1]&&!p[bones->Offset+2]&&!p[bones->Offset+3];
         }
-        for(unsigned k=0;k<3;++k)triangleBoundary[k]=edges[edge(t[(k+1)%3],t[(k+2)%3])]!=2;
+        for(unsigned k=0;k<3;++k){
+#if defined(_WIN32) && defined(__i386__)
+            const auto value=*edgeRefs[ti][k];
+            edgeBase[k]=value>>1;
+            triangleBoundary[k]=edgeSamples.empty()?value!=2:value&1;
+#else
+            triangleBoundary[k]=edges[edge(t[(k+1)%3],t[(k+2)%3])]!=2;
+#endif
+        }
         if(color)for(unsigned corner=0;corner<3;++corner)for(unsigned input=0;input<color->count;++input)
             std::memcpy(cornerPayload.data()+color->offset(corner*color->count+input),in.streams[0].bytes.data()+size_t(t[corner])*stride+elements[colorElements[input]].Offset,color->inputBytes(input));
         const bool subdivide=refines(ti);
@@ -282,7 +369,18 @@ inline bool build(const Mesh& in,const D3DVERTEXELEMENT9* elements,UINT elementC
             if(!subdivide)out.indices.insert(out.indices.end(),{a,b,c});
             else{unsigned center=vertex(t,1,1);if(center==UINT_MAX){out={};return false;}out.indices.insert(out.indices.end(),{a,b,center,b,c,center,c,a,center});}continue;}
         for(unsigned i=0;i<=factor;++i)for(unsigned j=0;j<=factor-i;++j){unsigned v=vertex(t,i,j);if(v==UINT_MAX){out={};return false;}rows[i][j]=v;}
-        for(unsigned i=0;i<factor;++i)for(unsigned j=0;j<factor-i;++j){out.indices.insert(out.indices.end(),{rows[i][j],rows[i+1][j],rows[i][j+1]});if(j+1<factor-i)out.indices.insert(out.indices.end(),{rows[i+1][j],rows[i+1][j+1],rows[i][j+1]});}}
+#if defined(_WIN32) && defined(__i386__)
+        const auto start=out.indices.size();
+        out.indices.resize(start+3*factor*factor);
+        auto* write=out.indices.data()+start;
+        for(unsigned i=0;i<factor;++i)for(unsigned j=0;j<factor-i;++j){
+            *write++=rows[i][j];*write++=rows[i+1][j];*write++=rows[i][j+1];
+            if(j+1<factor-i){*write++=rows[i+1][j];*write++=rows[i+1][j+1];*write++=rows[i][j+1];}
+        }
+#else
+        for(unsigned i=0;i<factor;++i)for(unsigned j=0;j<factor-i;++j){out.indices.insert(out.indices.end(),{rows[i][j],rows[i+1][j],rows[i][j+1]});if(j+1<factor-i)out.indices.insert(out.indices.end(),{rows[i+1][j],rows[i+1][j+1],rows[i][j+1]});}
+#endif
+    }
     out.primitiveCount=unsigned(out.indices.size()/3);return true;
 }
 } // namespace NorthlightDisplacementGeometry

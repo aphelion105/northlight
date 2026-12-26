@@ -9,6 +9,10 @@
         float spellTau[2][NorthlightSpellFog::kSamples]={};bool spellValid=false; /* SpellFog: the optical depth along the view axis at kDistance, without / with the clouds' term (the same sigma as the veil) */
         NorthlightLocalLightScissor::Rect directRects[NorthlightLocalLightSelection::Slots/NorthlightLocalLightSelection::DirectBatchSize],
             fogRects[NorthlightLocalLightSelection::Slots/NorthlightLocalLightSelection::FogBatchSize];
+#if defined(_WIN32) && defined(__i386__)
+        NorthlightLocalLightScissor::Rect lampRects[NorthlightLocalLightSelection::Slots];
+        bool projected=false;
+#endif
         NorthlightLocalLightTrace::InputHash authoredLightAudit;
         double lightAuditDelta=0;
         bool lightAuditContinuous=false;
@@ -38,6 +42,9 @@
     void atmosphereWork(AtmosphereFrame& a,float nearZ,UINT w,UINT h,int debug){
         auto& c=a.c;auto& localLights=a.lights;const auto wx=weatherEffects();
         a.imported=foreverFog.available()?skyEnvironment:NorthlightForever::Frame{};
+#if defined(_WIN32) && defined(__i386__)
+        a.projected=false;
+#endif
         for(auto& layer:a.imported.layer)layer.p[1]*=1+(std::max(layer.p[2],0.f)-1)*layer.flag[0]*(1-(celestialValid?celestial.sunWeight:1.f));
         if(quality.localLights&&quality.localLightLimit){
         // 0.3.197: tracked selection. A camera jump (teleport), a long gap (F10 off, loading) or F12 debug snap the
@@ -78,7 +85,13 @@
         // each batch's rect of the direct (8) and fog (4) passes.
         localScissorView=NorthlightLocalLightScissor::view(context.inverseView,projection,nearZ,LampFogNear,w,h);
         a.lights=active?localLightTracker.update(*currentLights,context.camera,quality.localLightLimit,float(selectDt),selectContinuous,debug==0?&localScissorView:nullptr,equipmentLightsOn()?particleLights.output.data():nullptr,equipmentLightsOn()?particleLights.outputCount:0,equipmentLightsOn()?particleLights.immediate.data():nullptr,equipmentLightsOn()?particleLights.immediateCount:0,visualTime()) /* one shared dynamic cap; particles carry current-frame alpha */:NorthlightLocalLightSelection::Selection{};
-        {const auto arranged=NorthlightLocalLightBatches::arrange(localLights,localScissorView); /* screen-coherent batches (the passes are sums) */
+        {
+#if defined(_WIN32) && defined(__i386__)
+         a.projected=localScissorView.valid&&NorthlightLocalLightScissor::Enabled;
+         const auto arranged=NorthlightLocalLightBatches::arrange(localLights,localScissorView,a.projected?a.lampRects:nullptr);
+#else
+         const auto arranged=NorthlightLocalLightBatches::arrange(localLights,localScissorView);
+#endif
          if(NorthlightDiagnostics::enabled()){localOffscreenSum+=localLightTracker.offscreen;localArranged+=arranged.arranged;localArrangeBefore+=arranged.before;localArrangeAfter+=arranged.after;}} /* counted with selectUs */
         if(NorthlightDiagnostics::enabled()){const double us=double(QpcClock::now()-selectT0)*1e6/(captureFrequency.QuadPart>0?double(captureFrequency.QuadPart):1.);localSelectUsSum+=us;localSelectUsMax=std::max(localSelectUsMax,us);++localSelectFrames;} /* selectUs on LOCAL direct */
         localLightQpc=selectNow;localLightCamera=vec(context.camera);if(active&&localLightMap!=active->map)localLightMap=active->map;
@@ -177,5 +190,11 @@
             }
         }
         static_assert(NorthlightLocalLightSelection::DirectBatchSize==2*NorthlightLocalLightSelection::FogBatchSize,"paired scissor batches");
+#if defined(_WIN32) && defined(__i386__)
+        if(a.projected){
+            NorthlightLocalLightBatches::projectedBatches(localLights,a.lampRects,a.fogRects,a.directRects);
+            return;
+        }
+#endif
         NorthlightLocalLightScissor::pairedBatchRects<NorthlightLocalLightSelection::FogBatchSize>(localScissorView,localLights.position,localLights.count,a.fogRects,a.directRects,&localLights.fog);
     }

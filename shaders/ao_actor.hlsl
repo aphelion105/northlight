@@ -63,11 +63,14 @@ float4 SideArc(float4 h,float cosine,float sine) {
 }
 float ActorGTAO(float2 uv) {
     uv=DepthTexelUV(uv,1/ImageAndClip.xy);
-    float d=ReadDepth(uv);if(d>=SKY_DEPTH || IsWater(uv,d))return 1;
-    float4 prepared=tex2Dlod(Ambient,float4(uv,0,0));
-    float3 p=Position(uv,d),n=prepared.xyz*rsqrt(max(dot(prepared.xyz,prepared.xyz),1e-12));
-    bool protectedReceiver=prepared.a>.5;
+    float d=ReadDepth(uv);
+    float3 p=Position(uv,d);
     float2 uvRadius=.5*Options.y*Lighting.xy/p.z;
+    // Same sub-texel rejection as NewAOQuality, before actor preparation reads.
+    if(d>=SKY_DEPTH || IsWater(uv,d) || all(uvRadius<.79*ImageAndClip.xy))return 1;
+    float4 prepared=tex2Dlod(Ambient,float4(uv,0,0));
+    float3 n=prepared.xyz*rsqrt(max(dot(prepared.xyz,prepared.xyz),1e-12));
+    bool protectedReceiver=prepared.a>.5;
     uvRadius*=min(1,.25/max(uvRadius.x,uvRadius.y));
     float3 view=-p*rsqrt(max(dot(p,p),1e-12));
     float2 direction=AORotation(uv,.78539816339);

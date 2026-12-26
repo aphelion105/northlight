@@ -843,7 +843,42 @@ void DisplacementStateTestAccess::primitiveLimit(){
     assert(!g.prepare(&d.vs,1,1,args)&&g.primitiveRejected==1&&g.readsThisFrame==1&&d.texture.levels>0&&!g.buildsThisFrame);
     std::puts("MATERIAL_PRIMITIVE_LIMIT_PASS over8192_zero_height_reads zero_uv zero_build existing_hit_preserved boundary8192_retained");
 }
+#if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+struct MaterialDiskGpuTestAccess {
+    static void exhaust(NorthlightAutoNormalCache& cache){cache.attempts=cache.AttemptLimit;}
+};
+#endif
 struct MaterialCaptureStateTestAccess {
+#if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+    static void heldMiss(){
+        LimitBackend d;DeviceMirror m;NorthlightAutoBump b(&d);
+        d.surface.samples=D3DMULTISAMPLE_NONE;
+        b.width=b.heightPixels=d.surface.size;
+        assert(b.sceneColor.read(&d.surface));
+        m.targetKnown[0]=m.textureKnown[0]=m.depthKnown=m.viewportKnown=true;
+        m.targets[0]=m.depth=&d.surface;m.textures[0]=&d.texture;
+        m.viewport={0,0,b.width,b.heightPixels,0,1};
+        for(unsigned t=1;t<DeviceMirror::Targets;++t)m.targetAbsent[t]=true;
+        m.renderStateKnown[D3DRS_ALPHATESTENABLE]=m.renderStateKnown[D3DRS_ALPHABLENDENABLE]=true;
+        m.renderStates[D3DRS_ALPHATESTENABLE]=m.renderStates[D3DRS_ALPHABLENDENABLE]=FALSE;
+        MaterialDiskGpuTestAccess::exhaust(b.normals);
+        auto miss=[&]{return b.heldModelRefusal(m,D3DCMP_GREATER);};
+        assert(!miss());
+        MirrorGuard hold(m.gate);assert(miss());
+        auto fallback=[&](auto& field,auto value){
+            const auto saved=field;field=value;assert(!miss());field=saved;assert(miss());
+        };
+        fallback(m.recording,true);fallback(m.viewportWrites,1u);fallback(m.viewport.Width,1u);
+        fallback(m.targetWrites,1u);fallback(m.targetAbsent[2],false);fallback(m.depthKnown,false);
+        fallback(m.textureKnown[0],false);fallback(m.renderStateKnown[D3DRS_ALPHABLENDENABLE],false);
+        fallback(m.renderStates[D3DRS_ALPHABLENDENABLE],TRUE);
+        fallback(m.renderStateKnown[D3DRS_ALPHATESTENABLE],false);
+        fallback(b.sceneColor.desc.MultiSampleType,D3DMULTISAMPLE_2_SAMPLES);
+        m.renderStates[D3DRS_ALPHATESTENABLE]=TRUE;
+        assert(miss()&&b.heldModelRefusal(m,D3DCMP_GREATEREQUAL)&&!b.heldModelRefusal(m,D3DCMP_LESS));
+        assert(d.texture.levels==0&&d.texture.refs==1);
+    }
+#endif
     static void inactiveNativeProfile(){
         struct ProfileDevice:CaptureBackend {
             unsigned creates=0,live=0,timestamps=0;
@@ -1040,6 +1075,9 @@ struct MaterialCaptureStateTestAccess {
 };
 void DisplacementStateTestAccess::capture(){
     MaterialCaptureStateTestAccess::effectiveRange();
+#if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+    MaterialCaptureStateTestAccess::heldMiss();
+#endif
     using namespace NorthlightWaterShaderPatch;using namespace NorthlightActorDeformation;
     for(unsigned domain:{1u,4u})for(bool skinned:{false,true})for(auto samples:{D3DMULTISAMPLE_NONE,D3DMULTISAMPLE_2_SAMPLES}){
         CaptureBackend d;d.surface.samples=samples;{

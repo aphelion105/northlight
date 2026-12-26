@@ -490,7 +490,7 @@ checks={
    and 'now-resourceMemoryProfileAt<10000' in w,
  'partial windows require diagnostics or explicit benchmark intervals':'if(!frameIntervalsEnabled()||!have)return;' in r[r.index('void flushFrameIntervals('):r.index('void finishFrameImpl()')],
  'native shadow observations require the diagnostic/profiling limiter':'if(!vc.nativeShadow||!nativeShadowLimiter.take(diagnostics(),NorthlightRenderThreadProbe::profiling(),frame,*vc.nativeShadow))return;' in r,
- 'source logs require admission and a bounded budget':'if(!trace.enabled)return;' in w[w.index('void reportLocalSources('):w.index('IDirect3DVertexBuffer9* vertices=nullptr;',w.index('void reportLocalSources('))] and 'localSourceTraces<32&&frames%127==0' in bank and 'sourceTrace.begin(NorthlightDiagnostics::enabled()&&NorthlightQuality::renderProfile(quality)&&' in bank,
+ 'source logs require admission and a bounded budget':'if(!trace.enabled)return;' in w[w.index('void reportLocalSources('):w.index('IDirect3DVertexBuffer9* vertices=nullptr;',w.index('void reportLocalSources('))] and 'localSourceTraces<32&&frames%127==0' in fp.src('local_light_trace.h').read_text() and 'NorthlightLocalLightTrace::scheduled(localSourceTraces,frames)||captureSampled' in bank and 'sourceTrace.begin(NorthlightDiagnostics::enabled()&&NorthlightQuality::renderProfile(quality)&&' in bank,
  'normal GPU diagnostics consume explicit requests and automatic shadow captures stop at four':'gpuDiagnosticCaptures==~0u||gpuNormalDiagnosticRequested' in w and 'normalDiagnosticCapture=debug==0&&gpuNormalDiagnosticRequested;' in w and 'if(normalDiagnosticCapture)gpuNormalDiagnosticRequested=false;' in w and 'debug==1&&gpuDiagnosticArmed&&gpuDiagnosticCaptures<4' in w and 'if(world->diagnosticCaptureInLastRender()){' in r,
  'capture activation is creation-only':r.count('logf("NATIVE capture active=')==1 and 'if(captureReason){\n            target->setNativeCaptureDiagnostic(true);' in r,
  'canonical source membership is established at construction, with no silent private fallback':
@@ -512,8 +512,9 @@ checks={
    and 'bool recording()const {return timing()&&!slots_[active_].candidate;}' in fp.src('gpu_profile.h').read_text(),
  'world capture: raw sample frame in, diagnostics gated inside':(lambda route:
    len(re.findall(r'world->capture(?:UP)?\([^;]+;',route))==2
-   and all(re.search(r',vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame\(frame\)(?:,bounds,&source\.mesh,source\.declaration,&source\.pose,&source\.bank)?\);$',call) for call in re.findall(r'world->capture(?:UP)?\([^;]+;',route))
-   and route.count(',vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame),bounds,&source.mesh,source.declaration,&source.pose,&source.bank);')==1
+   and route.count('inline constexpr bool constantCheckFrame(unsigned frame){return frame%120==0;}')==1
+   and all(re.search(r',vs,constantCheckFrame\(frame\),NorthlightRenderThreadProbe::sampleFrame\(frame\)(?:,bounds,&source\.mesh,source\.declaration,&source\.pose,&source\.bank)?\);$',call) for call in re.findall(r'world->capture(?:UP)?\([^;]+;',route))
+   and route.count(',vs,constantCheckFrame(frame),NorthlightRenderThreadProbe::sampleFrame(frame),bounds,&source.mesh,source.declaration,&source.pose,&source.bank);')==1
    and w.count('constantSelfCheck=selfCheck;sample=sample&&NorthlightDiagnostics::enabled();')==2)(fp.src('draw_capture_route.h').read_text()),
  'constant self-check keeps its own cadence and samples profile counters independently':
    '},readFloatRows,sample?&constantEpochProfile:nullptr,constantSelfCheck,constantSelfCheckState,readFloatRows,borrowFloatRows))' in w,
@@ -537,7 +538,7 @@ checks={
    and 'if(!rigidEventTokens||rigidEventLines>=RigidEventLines){++rigidEventSuppressed;continue;}' in t)(fp.src('world_rigid_memory.inl').read_text()),
  'celestial mask counters (0.3.175): on the gated CELESTIAL line, the clock only with RenderProfile':(lambda t:'const int64_t started=NorthlightRenderThreadProbe::profiling()?QpcClock::now():0;' in t
    and 'if(NorthlightDiagnostics::enabled()&&(!m.lastLog||now-m.lastLog>=10000)){m.lastLog=now;' in t)(w),
- 'point/envelope diagnostics gated and sampled once per rendered frame':(lambda t:t.count('const bool diagnostics=replayBoundsDiagnosticSample();')==2 and 'if(!NorthlightDiagnostics::enabled()||(frames&&frames%120)||(replayBoundsLogSeen&&replayBoundsLogFrame==frames))return false;' in t)(fp.src('world_shadow_bounds.inl').read_text()),
+ 'point/envelope diagnostics gated and sampled once per rendered frame':(lambda t:t.count('const bool diagnostics=replayBoundsDiagnosticSample();')==2 and 'bool pointDiagnosticFrame()const{return frames==0||frames%120==0;}' in t and 'if(!NorthlightDiagnostics::enabled()||!pointDiagnosticFrame()||(replayBoundsLogSeen&&replayBoundsLogFrame==frames))return false;' in t)(fp.src('world_shadow_bounds.inl').read_text()),
 }
 for name,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+name)
 assert all(checks.values()),[name for name,ok in checks.items() if not ok]

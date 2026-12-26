@@ -102,6 +102,18 @@ static void check(DeviceMeter& d,unsigned samples,bool inlineBase){
         }
         std::printf("HDR_SKY_RESIDUAL_CASE samples=%u inline=%u iteration=%u error=%.7f huePreserved=1 headroom=1 noDoubleAdd=1\n",samples,unsigned(inlineBase),iteration,error);
     }
+#if defined(_WIN32) && !defined(_WIN64)
+    // An inline scene without a sky capture needs no draw or state restore.
+    // A resize must still allocate the new linear target.
+    ok(d.BeginScene());
+    const auto before=d.calls;
+    ok(frame.prepareLegacy(&d,resolved.texture,depth,nullptr,w,h,0,.94f,settings,nullptr,false));
+    assert(d.calls.targets==before.targets&&d.calls.draws==before.draws&&
+           d.calls.resolves==before.resolves&&d.calls.allocations==before.allocations);
+    ok(frame.prepareLegacy(&d,resolved.texture,depth,nullptr,w+1,h,0,.94f,settings,nullptr,false));
+    D3DSURFACE_DESC size{};ok(frame.surface()->GetDesc(&size));assert(size.Width==w+1&&size.Height==h);
+    ok(d.EndScene());
+#endif
     frame.reset();assert(!frame.surface());constant->Release();depth->Release();
 }
 #ifndef NORTHLIGHT_HDR_SKY_RESIDUAL_LIBRARY

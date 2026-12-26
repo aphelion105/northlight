@@ -3,6 +3,9 @@
     IDirect3DPixelShader9* tideglassForegroundPS=nullptr,*tideglassLitForegroundPS=nullptr;
     IDirect3DSurface9* tideglassBaselineTarget=nullptr;
     bool tideglassWaterDrawn=false,tideglassOverlayDrawn=false;
+#ifndef _WIN64
+    bool tideglassScalarReported=false;
+#endif
     IDirect3DTexture9* waterLayerCoverage=nullptr; // borrowed from the current coverage plane
     // On classic MSAA the auxiliary MRTs are unsafe. Save one resolved
     // colour copy before the first post-liquid overlay, on the GPU only.
@@ -132,6 +135,18 @@
         if(!mask||FAILED(mask->GetLevelDesc(0,&desc)))return nullptr;
         if(desc.Format==D3DFMT_G32R32F)return mask;
         if(desc.Format!=D3DFMT_R32F)return nullptr;
+#ifndef _WIN64
+        // Audited DXVK 3 samples R32F as (R,1,1,1). The depth shader
+        // reconstructs binary coverage in registers, avoiding a full-size RG target.
+        if(backendX86Dxvk32&&cooperativeWater.SupportsScalarMask()){
+            if(!tideglassScalarReported){
+                logf("TIDEGLASS x86 scalar surface depth R32F %ux%u stream=%u",
+                     desc.Width,desc.Height,unsigned(streamStats!=nullptr));
+                tideglassScalarReported=true;
+            }
+            return mask;
+        }
+#endif
         D3DSURFACE_DESC existing{};
         if(tideglassMask&&(FAILED(tideglassMask->GetLevelDesc(0,&existing))||
            desc.Width!=existing.Width||desc.Height!=existing.Height)){
@@ -298,7 +313,9 @@
             draw.indexed?count:0,args.indices,args.format};
         const auto read=[&]{return LiquidDrawBounds<NorthlightReplayCopies::Reader>(ext,liquidDraw,liquidBounds);};
 #ifndef _WIN64
-        if(selectedBackend==NorthlightBackend::Kind::Native&&mirrorState.gate.exclusive.load(std::memory_order_relaxed))
+        // Native and packaged DXVK both publish VB/IB range revisions
+        // at the replay position while the stream owns the mirror.
+        if(NorthlightBackend::supportsStreamedDraws(selectedBackend)&&mirrorState.gate.exclusive.load(std::memory_order_relaxed))
             return liquidCache.bounds(mirrorState,liquidDraw,NorthlightTrackedBuffers::captureMetadata,liquidBounds,read);
 #endif
         return read();

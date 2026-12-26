@@ -17,11 +17,11 @@ template<bool Upper> inline float outwardNormal(float value){
 struct SkinEnvelope {
     struct Bone {
         float low[3]={},high[3]={};bool used=false;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
         bool validationOnly=false;
 #endif
     };
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
     bool cameraSupport=false;
 #endif
     Bone bones[75];unsigned usedBones=0,paletteEnd=0;unsigned char order[75]={}; /* used bones in first-use order */double sumLow=INFINITY,sumHigh=-INFINITY,maxPosition[4]={0,0,0,1};
@@ -78,7 +78,7 @@ struct SkinEnvelope {
         for(unsigned slot=0;slot<4;++slot){const auto index=unsigned(indices[slot]);auto& b=bones[index];
             bool first=!b.used;
             if(first){order[usedBones++]=static_cast<unsigned char>(index);paletteEnd=std::max(paletteEnd,index+1);b.used=true;}
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
             // A zero coefficient still reads the palette. Keep its membership,
             // literal checks and arithmetic error bound, but it cannot enlarge
             // the positive-weight convex hull of this vertex.
@@ -102,6 +102,34 @@ struct SkinEnvelope {
             inputs[input.reg]=NorthlightActorDeformation::sampledInput(input,mesh,elements,count,mesh.vertexCount-1);
         }
         if(!inputs[0]||!inputs[1]||!inputs[2])return false;
+#if defined(_WIN32) && defined(__i386__)
+        // The last-vertex check above covers every read, including split streams.
+        // Specialize the common material layout just as the replay builder does.
+        if(inputs[0]->Type==D3DDECLTYPE_FLOAT3&&inputs[2]->Type==D3DDECLTYPE_UBYTE4&&
+           (inputs[1]->Type==D3DDECLTYPE_FLOAT4||inputs[1]->Type==D3DDECLTYPE_UBYTE4N)){
+            const std::uint8_t* first[3];size_t stride[3];
+            for(unsigned i=0;i<3;++i){
+                const auto& stream=mesh.streams[inputs[i]->Stream];
+                first[i]=stream.bytes.data()+inputs[i]->Offset;stride[i]=stream.stride;
+            }
+            const auto scan=[&](auto normalized){
+                constexpr bool bytes=decltype(normalized)::value;
+                for(unsigned vertex=0;vertex<mesh.vertexCount;++vertex){
+                    NorthlightActorDeformation::Four values[3];
+                    std::memcpy(values[0].data(),first[0]+vertex*stride[0],12);values[0][3]=1;
+                    const auto* weights=first[1]+vertex*stride[1];
+                    if constexpr(bytes)for(unsigned j=0;j<4;++j)values[1][j]=weights[j]*(1.f/255.f);
+                    else std::memcpy(values[1].data(),weights,16);
+                    const auto* indices=first[2]+vertex*stride[2];
+                    for(unsigned j=0;j<4;++j)values[2][j]=float(indices[j]);
+                    for(unsigned i=0;i<(bytes?1u:2u);++i)for(float f:values[i])if(!std::isfinite(f))return false;
+                    if(!add<true,bytes>(values))return false;
+                }
+                return true;
+            };
+            return inputs[1]->Type==D3DDECLTYPE_UBYTE4N?scan(std::true_type{}):scan(std::false_type{});
+        }
+#endif
         for(unsigned vertex=0;vertex<mesh.vertexCount;++vertex){
             NorthlightActorDeformation::Four values[3];
             for(unsigned r=0;r<3;++r){
@@ -139,6 +167,56 @@ struct SkinEnvelope {
 #endif
         return aligned?evaluateImpl<true>(constants,inverse,output,shouldStop,stopContext):evaluateImpl<false>(constants,inverse,output,shouldStop,stopContext);
     }
+#if defined(_WIN32) && defined(__i386__) && defined(NORTHLIGHT_X86_VARIANTS)
+    // Material-only aligned evaluation. XYZ are separate double lanes. Keep
+    // both summation orders, including +0 and the first endpoint on ties.
+    bool evaluatePacked(const float* constants,const float* inverse,Bounds& output)const{
+        if(inverse&&NorthlightSimd::use(NorthlightSimd::Level::Avx)){
+            bool identity=false;
+            for(unsigned axis=0;axis<3;++axis)identity|=inverse[axis]==float(axis==0)&&inverse[4+axis]==float(axis==1)&&inverse[8+axis]==float(axis==2);
+            if(!identity)return evaluateImpl<true,false,true>(constants,inverse,output,nullptr,nullptr);
+        }
+        return evaluate(constants,inverse,output,nullptr,nullptr,true);
+    }
+private:
+    struct PackedBounds {double low[4],high[4],scale[4];};
+    NORTHLIGHT_SIMD_KERNEL("avx,no-fma")
+    void packedExtrema(const float* constants,const float* inverse,PackedBounds& result)const{
+        auto lo=_mm256_set1_pd(INFINITY),hi=_mm256_set1_pd(-INFINITY),scale=_mm256_setzero_pd();
+        const auto sign=_mm256_set1_pd(-0.);
+        const auto epsilon=_mm256_set1_pd(16*std::numeric_limits<double>::epsilon());
+        const __m256d axis[]={_mm256_cvtps_pd(_mm_loadu_ps(inverse)),_mm256_cvtps_pd(_mm_loadu_ps(inverse+4)),_mm256_cvtps_pd(_mm_loadu_ps(inverse+8))};
+        for(unsigned n=0;n<usedBones;++n){
+            const auto& bone=bones[order[n]];
+            const auto* rows=constants+4*(31+3*order[n]);
+            __m256d coefficient[4],rounding=_mm256_setzero_pd();
+            for(unsigned k=0;k<4;++k){
+                auto sum=_mm256_setzero_pd(),products=_mm256_setzero_pd();
+                for(unsigned j=0;j<3;++j){
+                    const auto term=_mm256_mul_pd(axis[j],_mm256_set1_pd(rows[4*j+k]));
+                    sum=_mm256_add_pd(sum,term);
+                    products=_mm256_add_pd(products,_mm256_andnot_pd(sign,term));
+                }
+                coefficient[k]=sum;
+                rounding=_mm256_add_pd(rounding,_mm256_mul_pd(_mm256_mul_pd(products,_mm256_set1_pd(maxPosition[k])),epsilon));
+            }
+            auto a=coefficient[3],b=a;
+            for(unsigned k=0;k<3;++k){
+                const auto x=_mm256_mul_pd(coefficient[k],_mm256_set1_pd(bone.low[k]));
+                const auto y=_mm256_mul_pd(coefficient[k],_mm256_set1_pd(bone.high[k]));
+                a=_mm256_add_pd(a,_mm256_min_pd(y,x));
+                b=_mm256_add_pd(b,_mm256_max_pd(y,x));
+            }
+            lo=_mm256_min_pd(_mm256_sub_pd(a,rounding),lo);
+            hi=_mm256_max_pd(_mm256_add_pd(b,rounding),hi);
+            const auto extent=_mm256_max_pd(_mm256_andnot_pd(sign,b),_mm256_andnot_pd(sign,a));
+            scale=_mm256_max_pd(_mm256_add_pd(extent,rounding),scale);
+        }
+        _mm256_storeu_pd(result.low,lo);
+        _mm256_storeu_pd(result.high,hi);
+        _mm256_storeu_pd(result.scale,scale);
+    }
+#endif
 private:
     static bool validBasis(const float* inverse){
         if(!inverse)return false;
@@ -151,9 +229,9 @@ private:
         const float mid=float((lo+hi)*.5);
         return {mid,std::max(double(mid)-lo,hi-double(mid))};
     }
-    template<bool Aligned,bool Export=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
+    template<bool Aligned,bool Export=false,bool Packed=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
         output={};if(!constants||!validBasis(inverse))return false;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
         // Camera support never substitutes for the aligned replay envelope.
         if(cameraSupport&&(Aligned||!(sumHigh>0)))return false;
 #endif
@@ -186,7 +264,7 @@ private:
                 // Aligned bounds below compose the camera basis before extrema.
                 // Their view-axis box was discarded; keep only validation/maxima.
                 if constexpr(!Aligned){
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
                     if(b.validationOnly)continue;
 #endif
 #if defined(__SSE2__)
@@ -238,7 +316,7 @@ private:
             if((checkedBones++&7u)==0&&shouldStop&&shouldStop(stopContext))return false;any=true;
             for(unsigned axis=0;axis<3;++axis){const float* row=constants+4*(31+3*bone+axis);double lo=row[3],hi=row[3];
                 for(unsigned j=0;j<4;++j){if(!std::isfinite(row[j])||(row[j]!=0&&std::fabs(row[j])<std::numeric_limits<float>::min()))return false;largest[axis][j]=std::max(largest[axis][j],std::fabs(double(row[j])));}
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
                 if(b.validationOnly)continue;
 #endif
                 if constexpr(!Aligned){for(unsigned j=0;j<3;++j){double x=double(row[j])*b.low[j],y=double(row[j])*b.high[j];lo+=std::min(x,y);hi+=std::max(x,y);}
@@ -263,11 +341,19 @@ private:
             if constexpr(Export)view[axis].error=error;
         }
         if constexpr(Aligned){
+#if defined(_WIN32) && defined(__i386__) && defined(NORTHLIGHT_X86_VARIANTS)
+            PackedBounds packed;
+            if constexpr(Packed)packedExtrema(constants,inverse,packed);
+#endif
             // Compose before taking extrema. Transforming a view-axis AABB loses
             // axis correlation and changes the displacement fade as the camera turns.
             for(unsigned axis=0;axis<3;++axis){double lo=INFINITY,hi=-INFINITY,scale=0,error=0;
                 const bool identityAxis=inverse[axis]==float(axis==0)&&inverse[4+axis]==float(axis==1)&&inverse[8+axis]==float(axis==2);
                 for(unsigned j=0;j<3;++j)error+=std::fabs(double(inverse[4*j+axis]))*(64*std::numeric_limits<float>::epsilon()*magnitude[j]+1024*std::numeric_limits<float>::min()*(1+maxPosition[0]+maxPosition[1]+maxPosition[2]+maxPosition[3]));
+#if defined(_WIN32) && defined(__i386__) && defined(NORTHLIGHT_X86_VARIANTS)
+                if constexpr(Packed){lo=packed.low[axis];hi=packed.high[axis];scale=packed.scale[axis];}
+                else
+#endif
                 for(unsigned n=0;n<usedBones;++n){if(n&&(n&7u)==0&&shouldStop&&shouldStop(stopContext))return false;
                     const auto& bone=bones[order[n]];const float* rows=constants+4*(31+3*order[n]);double coefficient[4]={},rounding=0;
                     // View-depth requests use the identity basis. Read its one

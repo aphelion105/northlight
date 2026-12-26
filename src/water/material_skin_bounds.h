@@ -36,18 +36,31 @@ class NorthlightMaterialSkinBounds {
         return unsigned(std::fegetround());
 #endif
     }
-    static bool paletteOverrides(const Program& program){
-        for(const auto& def:program.definitions)if(def.reg>=31&&def.reg<256)return true;
+    static bool paletteOverrides(const Program& program,const Skin& geometry){
+        for(const auto& def:program.definitions)if(def.reg>=31&&def.reg<256){
+#if defined(_WIN32) && defined(__i386__)
+            // Each bone reads three consecutive rows, including zero-weight
+            // slots. A DEF outside this immutable section cannot change it.
+            if(!geometry.bones[(def.reg-31)/3].used)continue;
+#endif
+            return true;
+        }
         return false;
     }
-    // Keep the rare shader-defined palette and its 4 KiB stack frame off the hot path.
+    static bool evaluatePalette(const Skin& geometry,const float* constants,const float* basis,Bounds& out,bool aligned){
+#if defined(_WIN32) && defined(__i386__) && defined(NORTHLIGHT_X86_VARIANTS)
+        if(aligned)return geometry.evaluatePacked(constants,basis,out);
+#endif
+        return geometry.evaluate(constants,basis,out,nullptr,nullptr,aligned);
+    }
+    // Allocate a 4 KiB working bank only for a shader override on a live bone.
     __attribute__((noinline)) static bool withDefinitions(const Skin& geometry,const Program& program,
         const float* constants,const float* basis,Bounds& out,bool aligned){
         float effective[256*4];
         std::memcpy(effective+31*4,constants+31*4,(256-31)*16);
         for(const auto& def:program.definitions)if(def.reg>=31&&def.reg<256)
             std::memcpy(effective+4*def.reg,def.value.data(),16);
-        return geometry.evaluate(effective,basis,out,nullptr,nullptr,aligned);
+        return evaluatePalette(geometry,effective,basis,out,aligned);
     }
     bool sameRows(const float* constants)const{
         const float* saved=previousRows.get();
@@ -82,13 +95,13 @@ public:
     static bool evaluateUncached(const Skin& geometry,const Program& program,const float* constants,
         const float* basis,Bounds& out,bool aligned=false){
         if(!constants||!basis){out={};return false;}
-        if(paletteOverrides(program))return withDefinitions(geometry,program,constants,basis,out,aligned);
-        return geometry.evaluate(constants,basis,out,nullptr,nullptr,aligned);
+        if(paletteOverrides(program,geometry))return withDefinitions(geometry,program,constants,basis,out,aligned);
+        return evaluatePalette(geometry,constants,basis,out,aligned);
     }
     bool evaluate(const Program& program,const float* constants,const NorthlightMaterialViewBounds& camera,
                   Bounds& world,Bounds& view,Stats& stats){
         const float* basis=camera.inverse();
-        if(!previousRows||!constants||paletteOverrides(program)){
+        if(!previousRows||!constants||paletteOverrides(program,skin)){
             ++stats.evaluated;
             const bool valid=evaluateUncached(skin,program,constants,basis,world,true);
             view=valid?camera.inView(world):Bounds{};
@@ -102,7 +115,7 @@ public:
             return true;
         }
         ++stats.evaluated;
-        if(!skin.evaluate(constants,basis,world,nullptr,nullptr,true)){view={};return false;}
+        if(!evaluatePalette(skin,constants,basis,world,true)){view={};return false;}
         view=camera.inView(world);
         float* saved=previousRows.get();
         for(unsigned n=0;n<runCount;++n){

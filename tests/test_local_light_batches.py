@@ -40,6 +40,7 @@ assert cpu.index('localScissorView=NorthlightLocalLightScissor::view(')<cpu.inde
 assert 'selectContinuous,debug==0?&localScissorView:nullptr,' in cpu  # debug views keep the plain order
 assert cpu.index('NorthlightLocalLightBatches::arrange(localLights,localScissorView)')<cpu.index('NorthlightLocalLightScissor::pairedBatchRects<NorthlightLocalLightSelection::FogBatchSize>')
 assert cpu.index('NorthlightLocalLightBatches::arrange(localLights,localScissorView)')<cpu.index('localLights.fog[i][0]=sigmaAt(')
+assert cpu.index('NorthlightLocalLightBatches::arrange(localLights,localScissorView,a.projected?a.lampRects:nullptr)')<cpu.index('localLights.fog[i][0]=sigmaAt(')<cpu.index('NorthlightLocalLightBatches::projectedBatches(localLights,a.lampRects,a.fogRects,a.directRects)')
 local=fp.src('world_local_lighting.h').read_text()
 loop=local[local.index('bool drawDirect('):local.index('bool drawFog(')]
 assert 'NorthlightLocalLightBatches::wide(a,b)' in loop and 'localLights.directBatch<2*N>(firstLight)' in loop

@@ -1458,6 +1458,86 @@ static void verifyForeverFogShaders(IDirect3DDevice9* d,unsigned width,unsigned 
     std::puts("WORLD_FOREVER_FOG_SHADERS_PASS bytecode=exact lowCaps=base optionalRefusal=fallback reset=recreated");
 }
 #endif
+#ifdef NORTHLIGHT_STAGED_GRADE_TEST
+static void checkStagedGrade(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSurface9* depth,
+                             IDirect3DSurface9* readback,UINT w,UINT h){
+    // Reuse the HDR fixture with names, unlit, prelit and ordinary receivers.
+    SavedState saved(d);assert(saved.ok);
+    NorthlightHdr::Frame hdr;
+    screenOk(d->BeginScene());
+    screenOk(hdr.ensure(d,w,h));
+    screenOk(d->EndScene());
+    screenOk(d->StretchRect(target,nullptr,hdr.surface(),nullptr,D3DTEXF_NONE));
+    auto read=[&]{
+        screenOk(d->GetRenderTargetData(target,readback));
+        D3DLOCKED_RECT lock{};
+        screenOk(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::vector<unsigned short> image(w*h*4);
+        for(unsigned y=0;y<h;++y)
+            std::memcpy(image.data()+y*w*4,static_cast<char*>(lock.pBits)+y*lock.Pitch,w*8);
+        screenOk(readback->UnlockRect());
+        return image;
+    };
+    const auto ungraded=read();
+    NorthlightWorldAppearance grade;
+    NorthlightTone::Timeline timeline{};
+    for(unsigned i=0;i<timeline.size();++i){
+        timeline[i].vibrance=float(i+1)*.18f;
+        for(auto& angle:timeline[i].hueShift)angle=3.25f;
+    }
+    const auto keys=NorthlightTone::makeBakeKeys(timeline,.83f);
+    const NorthlightTone::TimeWeights time{1.f,0.f,0.f};
+    auto stage=[&]{return grade.stage(target,hdr.copyShader(),keys,time);};
+    auto submit=[&](const NorthlightWorldAppearance::Stage& input,unsigned fail){
+        screenOk(d->SetTexture(0,nullptr));
+        if(input.source){
+            screenOk(d->StretchRect(hdr.surface(),nullptr,input.source,nullptr,D3DTEXF_NONE));
+            screenOk(d->ColorFill(target,nullptr,0xffff00ff));
+        }
+        screenOk(d->BeginScene());
+        auto state=[&]{
+            screenOk(NorthlightHdr::quadState(d,target,w,h,4));
+            screenOk(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));
+            screenOk(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));
+        };
+        unsigned draws=0;
+        auto quad=[&]()->HRESULT{
+            return ++draws==fail?E_FAIL:NorthlightScreen::drawViewportQuad(d,w,h);
+        };
+        const bool drew=grade.draw(d,target,depth,keys,time,true,state,quad,input);
+        if(input.source&&!drew)screenOk(input.restore(d,target));
+        screenOk(d->EndScene());
+        if(drew)assert(draws==(input.source?2u:1u));
+        if(fail)assert(draws==fail);
+        return drew;
+    };
+    assert(!stage().source);
+    const auto limit=GetTickCount64()+15000;
+    while(!submit({},0)){assert(GetTickCount64()<limit);Sleep(2);}
+    const auto reference=read();
+    assert(reference!=ungraded);
+    for(unsigned y=0;y<h;++y)
+        assert(!std::memcmp(reference.data()+y*w*4,ungraded.data()+y*w*4,(w/4)*8));
+    assert(!grade.stage(target,nullptr,keys,time).source);
+    assert(!grade.stage(target,hdr.copyShader(),keys,{0,0,0}).source);
+    assert(!grade.stage(target,hdr.copyShader(),{},time).source);
+    for(unsigned fail=0;fail<3;++fail){
+        const auto input=stage();
+        assert(input.source&&input.source!=target&&input.copy);
+        assert(!grade.stage(input.source,input.copy,keys,time).source);
+        assert(submit(input,fail)==(fail==0));
+        assert(read()==(fail?ungraded:reference));
+    }
+    // Simulate world resource eviction after selecting the staging surface.
+    // The fallback still owns an operable FP16 target until the end of the frame.
+    NorthlightWorldAppearance::Stage retained{};
+    retained=stage();assert(retained.source);
+    grade.reset();assert(!stage().source);
+    assert(!submit(retained,0));assert(read()==ungraded);
+    retained={};assert(!retained.source);
+    std::puts("WORLD_STAGED_GRADE_PASS exact=1 names=preserved failedDraws=2 eviction=1");
+}
+#endif
 static bool renderChecked(WorldRenderer& world,IDirect3DDevice9* device,IDirect3DSurface9* out,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT format,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* water,IDirect3DTexture9* scene=nullptr,IDirect3DTexture9* ao=nullptr,unsigned frame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrCombineAllowed=true,bool hdrSkyBase=false,const SavedState* enclosingState=nullptr){
     screenOk(device->BeginScene());
 #ifdef NORTHLIGHT_WORLD_STATE_SCOPE_TEST
@@ -2402,6 +2482,9 @@ int main(int argc,char** argv){
             if(!mode||mode==6)hdrReference=image;
             for(unsigned i=0;i<image.size();++i){assert(std::isfinite(screenHalf(image[i])));assert(std::abs(screenHalf(image[i])-screenHalf(hdrReference[i]))<.004f);if(i%4==3)assert(image[i]==hdrReference[i]);}
         }
+#ifdef NORTHLIGHT_STAGED_GRADE_TEST
+        if(!msaa)checkStagedGrade(d,out,receiverDepth,readback,W,H);
+#endif
         // A failed draw restores native state and disables WorldRenderer until
         // its existing explicit recovery path is invoked.
         WorldScreenEffectsTest::fixtureContext(*world);meter.failCombinedDraw=true;

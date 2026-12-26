@@ -785,11 +785,12 @@ public:
                         frequencyKnown=viewportKnown=auxiliaryKnown=false;vertexKnown=indexKnown=false;auxiliaryWritesKnown=false;
                         return mesh->indexed?d->DrawIndexedPrimitiveUP(mesh->topology,0,mesh->vertexCount,mesh->primitiveCount,mesh->indices.data(),D3DFMT_INDEX32,mesh->streams[0].bytes.data(),mesh->streams[0].stride):d->DrawPrimitiveUP(mesh->topology,mesh->primitiveCount,mesh->streams[0].bytes.data(),mesh->streams[0].stride);
                     };
-                    // The immediate material pass sees the depth before this draw.
-                    // Reapply the cutout's depth separately for the next packet.
                     if(packet->splitDepth)step(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
                     if(SUCCEEDED(hr))hr=issue();
-                    if(packet->splitDepth&&SUCCEEDED(hr)){
+                    // Keep the cutout colour draw read-only even on the last packet.
+                    // Only later packets read its private Z. A new 1x batch reseeds
+                    // from native depth and the scene resolve overwrites scratch.
+                    if(packet->splitDepth&&SUCCEEDED(hr)&&(sizeof(void*)!=4||at+1<deferred.size())){
                         step(d->SetRenderState(D3DRS_ZWRITEENABLE,packet->states[0]));
                         step(d->SetRenderState(D3DRS_COLORWRITEENABLE,0));
                         if(attachAuxiliary)step(d->SetRenderState(D3DRS_COLORWRITEENABLE1,0));
@@ -839,6 +840,19 @@ public:
         if(deferredPacketLimit!=packets||deferredByteLimit!=bytes){deferredPacketLimit=packets;deferredByteLimit=bytes;
             logf("MATERIAL_MEMORY_POLICY episode=%u critical=%u replayLimitMiB=%zu packetLimit=%u packetMiB=%zu",unsigned(episode),unsigned(critical),deferredGPU.limit()>>20,packets,bytes>>20);}
     }
+#if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+    bool heldModelRefusal(const DeviceMirror& m,DWORD alphaFunc)const{
+        if(sceneColor.desc.MultiSampleType!=D3DMULTISAMPLE_NONE||width!=sceneColor.desc.Width||
+           heightPixels!=sceneColor.desc.Height||width<8||heightPixels<8)return false;
+        auto* diffuse=m.heldSceneDiffuse(sceneColor.owner,width,heightPixels);
+        if(!diffuse||!normals.cannotAdmit(diffuse,true)||!m.depthKnown||!m.depth||m.viewport.X||m.viewport.Y||
+           !m.renderStateKnown[D3DRS_ALPHABLENDENABLE]||m.renderStates[D3DRS_ALPHABLENDENABLE]||
+           !m.renderStateKnown[D3DRS_ALPHATESTENABLE])return false;
+        if(m.renderStates[D3DRS_ALPHATESTENABLE]&&alphaFunc!=D3DCMP_GREATER&&alphaFunc!=D3DCMP_GREATEREQUAL)return false;
+        for(unsigned i=1;i<DeviceMirror::Targets;++i)if(!m.targetAbsent[i]&&!m.targetDeferred(i))return false;
+        return true;
+    }
+#endif
     bool geometryPrepared()const{return displacement.prepared();}
     bool crowdCameraOnly()const{return modes[3]<=1;}
 #if defined(_WIN32)
@@ -1340,6 +1354,41 @@ public:
             materialAttempt.result=P::PlannedFused;return;
         }
 #endif
+        // Preserve the range and geometry handoff even if there is no
+        // normal-map budget left to record the material draw.
+        const auto prepareGeometry=[&](const NorthlightAutoDisplacement::Admission& admission,bool finalOwner){
+            if(domain>4||!geometryMode||!geometry||skipGeometry)return true;
+            // Keep a successful range preflight if preparation fails. With
+            // neither an earlier owner nor a replay, publish directly.
+            auto* output=finalOwner&&source&&!geometrySource.mesh&&!source->mesh?source:&geometrySource;
+            displacement.prepare(original,domain,material,*geometry,&admission,output,std::max(materialRange,geometryRange),
+                                 &geometrySource,domain==2?v->second.patched:nullptr,sourceHint,sourceMirror);
+            if(output!=source)handoff();
+            nearestDepth=displacement.nearestPreparedDepth();
+            farthestDepth=std::min(farthestDepth,displacement.farthestPreparedDepth());
+            if(displacement.rejectedDisplacementDetail())pomInRange=false;
+            if(needsCapture&&nearestDepth>materialRange){
+                materialAttempt.result=P::OutsideRange;++rangeTests;++rangeRejected;
+                if(profile)profile->count(P::RangeRejected);
+                return false;
+            }
+            return true;
+        };
+#if defined(NORTHLIGHT_M2_RECEIVER) && defined(__i386__)
+        // This draw has passed colour/depth admission. Only a complete
+        // snapshot of the same single-sample target can prove a final miss.
+        if(!equalDepthBatchAllowed&&memoryPressure&&domain==4&&geometryMode&&needsCapture&&
+           !useSceneDepthScratch&&knownRaster&&geometry&&!userMemory&&!geometry->vertices&&
+           sourceMirror&&pixel&&!nativeSource.p&&heldModelRefusal(*sourceMirror,alphaFunc)){
+            if(profile)profile->count(P::KnownCaptureState);
+            const NorthlightAutoDisplacement::Admission admission{z,depthWrite,0,
+                sourceMirror->renderStates[D3DRS_ALPHATESTENABLE],0,0,alphaFunc};
+            if(!prepareGeometry(admission,true))return;
+            materialAttempt.result=P::NormalRefused;
+            if(profile)profile->count(P::EarlyNormalRefused);
+            return;
+        }
+#endif
         // Admission above reads state and may create resources. The first
         // replay binding change needs an owned copy of the original shader.
         if(pixel&&!nativeSource.p){pixel->AddRef();nativeSource.p=pixel;}
@@ -1348,7 +1397,8 @@ public:
         saved.stencilEnabled=stencil;
         ExtensionDevice::MaterialCaptureState inputs;
 #ifdef NORTHLIGHT_M2_RECEIVER
-        const bool recycle=directInputs&&domain==4&&modes[3]==1;
+        const bool recycle=directInputs&&domain==4&&
+            (modes[3]==1||(modes[3]==3&&retainFusedM2Target&&useSceneDepthScratch));
         const bool knownInputs=drawStateSource&&drawStateSource->knownMaterialCaptureState(inputs,
             recycle?&spareColor.p:nullptr,recycle?&spareDepth.p:nullptr);
         if(recycle&&knownInputs)saved.recycleOwner=this;
@@ -1401,13 +1451,7 @@ public:
         // A distant proof needs no capture constants, samplers or private depth.
         // Resolve the target size first: reset() would discard prepared geometry.
         const NorthlightAutoDisplacement::Admission geometryAdmission{z,depthWrite,s[5].value,s[1].value,s[7].value,s[8].value,alphaFunc};
-        // Only getters separate the same draw's full skin snapshot from prepare.
-        // UP/rigid/cold preflights leave it empty and retain ordinary capture.
-        if(domain<=4&&geometryMode&&geometry&&!skipGeometry){displacement.prepare(original,domain,material,*geometry,&geometryAdmission,&geometrySource,std::max(materialRange,geometryRange),&geometrySource,domain==2?v->second.patched:nullptr,sourceHint,sourceMirror);
-            handoff();
-            nearestDepth=displacement.nearestPreparedDepth();farthestDepth=std::min(farthestDepth,displacement.farthestPreparedDepth());
-            if(displacement.rejectedDisplacementDetail())pomInRange=false;
-            if(needsCapture&&displacement.nearestPreparedDepth()>materialRange){materialAttempt.result=P::OutsideRange;++rangeTests;++rangeRejected;if(profile)profile->count(P::RangeRejected);return;}}
+        if(!prepareGeometry(geometryAdmission,false))return;
         if(!needsCapture){materialAttempt.result=P::NoContributionExit;++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
         // Mode 3 can still replace the native geometry. Keep its preparation
         // and same-draw geometry/pose/bank handoff even if capture is refused.
@@ -1437,7 +1481,15 @@ public:
                 sharedPOM.prepare(geometry->draw,geometry->indices,geometry->format,geometry->vertices,geometry->stride,width,heightPixels,material==6);}
         if(sharing&&domain!=4&&!sharedShaders[terrainIndex]&&FAILED(createCaptureShader(sharedCodes[terrainIndex],&sharedShaders[terrainIndex])))sharing=false;
         if(sharing&&!sharedBinding.bind(sharedPOM,false))sharing=false;
-        if(domain==4){model=modelCapture(native,alpha,sharing,normalOnly);if(!model&&(sharing||normalOnly)){sharedBinding.restore();sharing=false;model=modelCapture(native,alpha);}if(!model)return;saved.constantBase=model->constant;saved.normalStage=14;}
+        if(domain==4){
+            model=modelCapture(native,alpha,sharing,normalOnly);
+            if(!model&&(sharing||normalOnly)){
+                sharedBinding.restore();sharing=false;normalOnly=false;
+                model=modelCapture(native,alpha);
+            }
+            if(!model)return;
+            saved.constantBase=model->constant;saved.normalStage=14;
+        }
         if(sharing){saved.constantCount=6;saved.stateCount=16;for(unsigned i=14;i<16;++i)if(FAILED(d->GetRenderState(saved.states[i].key,&saved.states[i].value)))return;}
         saved.constantCount=9;
         // An opaque native wall does not consume diffuse/vertex alpha. Use
@@ -1543,7 +1595,12 @@ public:
             float view[12];if(FAILED(d->GetVertexShaderConstantF(0,view,3)))return;
             for(unsigned r=0;r<3;++r)for(unsigned c=0;c<3;++c)bank[24+r*4+c]=view[c*4+r];
         }
-        if(domain==4&&modes[3]==1){
+        // Geometry mode still uses the normal-only capture on an unchanged
+        // M2 mesh. Only fuse after displacement and batch admission have run.
+        const bool originalModel=sizeof(void*)==4&&domain==4&&modes[3]==3&&
+            retainFusedM2Target&&!multisampled&&!canDefer&&
+            !displacement.prepared()&&!sharing&&normalOnly;
+        if(domain==4&&(modes[3]==1||originalModel)){
             const bool depthCompatible=!useSceneDepthScratch||(retainFusedM2Target&&!multisampled&&!canDefer);
             const bool drawCompatible=model&&geometry&&!userMemory&&!alpha&&!s[5].value&&!stencil&&privateDepthSupported(zfunc);
             if(allowFusedM2&&depthCompatible&&drawCompatible&&

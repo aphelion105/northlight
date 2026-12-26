@@ -36,6 +36,11 @@ def main():
   sizes=[(256,192,16),(137,79,32)]+([(1920,1080,16),(3840,2160,16)] if a.benchmark else [])
   for w,h,bits in sizes:
    result=run(f'gpu-{w}-{bits}',[exe,out/'old.bin',out/'new.bin',backend,w,h,bits]);cases=[json.loads(x) for x in result.stdout.splitlines() if x.startswith('{')];assert len(cases)==9 and all(x['changed_bytes']==0 and x['nonfinite']==0 for x in cases);report['cases']+=cases
+  result=run('gpu-distant',[exe,out/'old.bin',out/'new.bin',backend,1920,1080,16,'--distant-footprints'])
+  distant=[json.loads(x) for x in result.stdout.splitlines() if x.startswith('{')]
+  assert len(distant)==9 and all(x['changed_bytes']==0 and x['nonfinite']==0 for x in distant)
+  assert distant[5]['shape']==5 and distant[5]['min_ao']==1
+  report['half_yard_radius_cases']=distant
   assert any(c['min_ao']<.995 for c in report['cases']),'Fixture contains no real occlusion'
   mutant=out/'disabled.hlsl';mutant.write_bytes(new.read_bytes()+b'\nfloat4 DisabledAO(float2 uv:TEXCOORD0):COLOR0{return float4(ContactBloomRgb(uv),1); }\n');compiler.compile(mutant,'DisabledAO','ps_3_0',out/'disabled.bin')
   result=run('negative-disabled-ao',[exe,out/'old.bin',out/'disabled.bin',backend,256,192,16],False);rows=[json.loads(x) for x in result.stdout.splitlines() if x.startswith('{')];assert result.returncode!=0 and any(x['changed_bytes']>0 for x in rows),'Disabled AO escaped the pixel oracle';report['negative_control_rejected']=True;report['pass']=True

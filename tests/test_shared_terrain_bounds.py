@@ -25,6 +25,7 @@ start = device.index('template<NorthlightWaterRenderer::UserPointer UserPointer,
 end=device.index('{',start)+1;depth=1
 while depth:depth+=(device[end]=='{')-(device[end]=='}');end+=1
 alpha=device[device.index('    bool hybridNormalAlpha()'):device.index('    bool nativeModelNormalDomain()')]
+preparation=device[device.index('        IDirect3DSurface9* modelTarget=nullptr;'):device.index('        NorthlightM2Receiver::Scope receiverScope(')]
 planner=device[device.index('    enum class NativeCapture {'):device.rindex('#endif',0,start)]
 route=planner+device[start:end]
 material=fp.src('auto_bump_renderer.h').read_text()
@@ -184,7 +185,8 @@ struct Bump {
 };
 struct Native {
  std::vector<std::string>* events;unsigned calls=0;
- bool peekRenderTarget(unsigned,IDirect3DSurface9*&)const{return false;}
+ IDirect3DSurface9* current=nullptr;
+ bool peekRenderTarget(unsigned index,IDirect3DSurface9*& out)const{assert(index==0);out=current;return current!=nullptr;}
  int DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count){
   assert(t==D3DPT_TRIANGLELIST&&base==-3&&min==7&&vertices==3&&start==1&&count==1);events->push_back("native");++calls;return 42;
  }
@@ -213,6 +215,13 @@ struct Route {
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
+ bool backendX86Dxvk32=false;
+ bool receiverEnabled()const{return true;}
+ bool receiverShader(IDirect3DVertexShader9*)const{return skinned;}
+ bool receiverScope(bool hybrid)const{
+  RECEIVER_PREPARATION
+  return prepare;
+ }
  bool indexedPairGate=false,particlePairGate=false;void* worldDepth=nullptr;
  bool standaloneM2Normals=false;
  struct IndexedPair {bool rejectsShader(IDirect3DVertexShader9*)const{return false;}} indexedPair{};
@@ -289,6 +298,38 @@ int main(){
   assert(r.hybridNormalAlpha()==(sizeof(void*)==4&&func!=0&&supported));
   m.renderStates[D3DRS_ALPHATESTENABLE]=0;
   assert(r.hybridNormalAlpha());
+ }
+ // The HDR receiver is scoped to the current single-sample legacy back buffer.
+ for(unsigned failure=0;failure<15;++failure)for(unsigned func:{2u,4u,5u,7u}){
+  IDirect3DSurface9 scene,other;
+  Native native{nullptr};
+  Route r{nullptr,nullptr,&native,nullptr};
+  auto& m=r.mirrorState;
+  Route::HybridDraw hybrid{};
+  r.hdr.active=r.hdr.dxvk=r.hdr.stream=true;
+  r.skinned=r.modelNormalsNeeded=r.backendX86Dxvk32=true;
+  native.current=r.hdrLegacyBack=&scene;r.hybridNormalDraw=&hybrid;
+  m.vertexShader=&vs;
+  m.renderStates[D3DRS_ALPHATESTENABLE]=1;
+  m.renderStates[D3DRS_ALPHAFUNC]=func;
+  switch(failure){
+  case 1:r.backendX86Dxvk32=false;break;
+  case 2:r.hdr.dxvk=false;break;
+  case 3:r.hdr.stream=false;break;
+  case 4:r.hdrUiPhase=true;break;
+  case 5:r.applied=true;break;
+  case 6:r.hdrLegacyBack=nullptr;break;
+  case 7:native.current=&other;break;
+  case 8:native.current=nullptr;break;
+  case 9:r.hdr.logical.MultiSampleType=2;break;
+  case 10:m.held=false;break;
+  case 11:r.skinned=false;break;
+  case 12:r.hybridNormalDraw=nullptr;break;
+  case 13:r.modelNormalsNeeded=false;break;
+  case 14:r.selectedBackend=NorthlightBackend::Kind::Dxvk2;break;
+  }
+  if(r.receiverScope(r.hybridNormalDraw!=nullptr))m.m2Receiver=&m.plan;
+  assert(r.hybridNormalAlpha()==(sizeof(void*)==4&&!failure&&(func==5||func==7)));
  }
  {CaptureDevice d;fill(d);World w(d);NorthlightCaptureMetadata::PositionBounds out;out.known=true;
   const auto capture=[&]{w.capture(D3DPT_TRIANGLELIST,-3,7,3,1,1,true,&vs,false,true,&out);};
@@ -386,7 +427,7 @@ int main(){
 publisher = publisher.replace('        if(positions)positions->known=false;',
                               '        ++calls;if(events)events->push_back("world");\n        if(positions)positions->known=false;')
 assert publisher.count('++calls;') == 1
-source = source.replace('PUBLISHER', publisher).replace('CAPTURE_NAMESPACE', capture_namespace).replace('ALPHA_RECEIVER',alpha).replace('ROUTE', route)
+source = source.replace('PUBLISHER', publisher).replace('CAPTURE_NAMESPACE', capture_namespace).replace('ALPHA_RECEIVER',alpha).replace('RECEIVER_PREPARATION',preparation).replace('ROUTE', route)
 source = '#include <map>\n'+source.replace('MAP_REFUSAL',material_method('modelMapUnavailable')).replace('NORMAL_ONLY',material_method('normalOnlyCaptureEmpty')).replace('WARM_MODEL',material_method('captureWarmModel'))
 with tempfile.TemporaryDirectory(prefix='shared-terrain-bounds-') as tmp:
     out = args.output or Path(tmp)

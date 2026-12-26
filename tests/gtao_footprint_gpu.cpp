@@ -12,8 +12,9 @@ static void pixel(Image& image,unsigned x,unsigned y,const float* value) {
 
 int main(int argc,char** argv) {
     assert(argc==7||argc==8);
-    const bool measureChanged=argc==8;
-    assert(!measureChanged||std::strcmp(argv[7],"--measure-changed-output")==0);
+    const bool measureChanged=argc==8&&std::strcmp(argv[7],"--measure-changed-output")==0;
+    const bool distant=argc==8&&std::strcmp(argv[7],"--distant-footprints")==0;
+    assert(argc==7||measureChanged||distant);
     const unsigned fullW=std::strtoul(argv[4],nullptr,10),fullH=std::strtoul(argv[5],nullptr,10);
     const unsigned W=std::max(1u,fullW/2),H=std::max(1u,fullH/2);
     const bool fp16=std::strtoul(argv[6],nullptr,10)==16;
@@ -48,7 +49,7 @@ int main(int argc,char** argv) {
             float z=4/(1+.25f*rx+.15f*ry);
             if(shape==1||shape==6)z=x<fullW/2?2.f:6.f;
             if(shape==2)z=3.2f+.12f*std::sin(x*.11f)*std::sin(y*.13f);
-            if(shape==5)z*=100; // all steps below the footprint gate at distance
+            if(shape==5)z*=distant?250.f:100.f; // At 1080p and radius .5 even the outer pair is sub-texel.
             if(shape==7)z*=20;  // mixed sub-texel and useful samples
             if(shape==8)z*=.25f;
             float raw=clipFar/(clipFar-clipNear)*(1-clipNear/z)*partition;
@@ -79,7 +80,7 @@ int main(int argc,char** argv) {
         }
         auto dt=texture(d,depth),at=texture(d,ambient),wt=texture(d,water);
         ok(d->SetTexture(0,at));ok(d->SetTexture(1,dt));ok(d->SetTexture(2,at));ok(d->SetTexture(3,wt));
-        float c[5][4]={{1.f/fullW,1.f/fullH,clipNear,clipFar},{1.2686f,1.9626f,.6f,0},{.08f,2,0,0},{0,1/partition,partition,0},{float(shape==4),0,0,0}};ok(d->SetPixelShaderConstantF(0,c[0],5));
+        float c[5][4]={{1.f/fullW,1.f/fullH,clipNear,clipFar},{1.2686f,1.9626f,.6f,0},{.08f,distant?.5f:2.f,0,0},{0,1/partition,partition,0},{float(shape==4),0,0,0}};ok(d->SetPixelShaderConstantF(0,c[0],5));
         for(unsigned samples:{0u}){
             if(fullW>256&&samples)continue;
             DWORD qualities=0;if(samples&&FAILED(api->CheckDeviceMultiSampleType(0,D3DDEVTYPE_HAL,D3DFMT_A16B16G16R16F,TRUE,D3DMULTISAMPLE_TYPE(samples),&qualities)))continue;

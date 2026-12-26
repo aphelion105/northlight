@@ -41,8 +41,11 @@ timing_state.add_argument('--timing-capture-hazard',action='store_true',help='Fi
 crowd=parser.add_mutually_exclusive_group()
 crowd.add_argument('--material-ownership',action='store_true',help='Verify retained pixel constants, sampler state and a mid-run observer on the two crowd shaders')
 crowd.add_argument('--crowd-mrt',action='store_true',help='Compare four scalar and instanced actor poses using the measured crowd shader pairs')
+parser.add_argument('--cutout-depth',action='store_true',help='Also verify DF24 cutout depth on x86 DXVK with --hybrid')
 args=parser.parse_args()
 crowd_fixture=args.crowd_mrt or args.material_ownership
+if args.cutout_depth and (args.x64 or not args.hybrid or args.capture_source or args.timing_draws or crowd_fixture):
+    parser.error('--cutout-depth needs an x86 --hybrid correctness run without capture or crowd overrides')
 if crowd_fixture and (args.reference_native or args.reference_packet_layout or args.timing_draws):
     parser.error('Crowd fixtures require the current renderer and a correctness run')
 if args.hybrid and (args.reference_native or args.reference_packet_layout):
@@ -87,6 +90,14 @@ def run(tag,command):
 
 exe=out/'native-models.exe'
 includes=['-DNORTHLIGHT_TEST_NORMAL_HYBRID'] if args.hybrid else []
+if args.cutout_depth:
+    sys.path.insert(0,str(ROOT/'scripts/shaders'))
+    from shader_compiler import Compiler
+    reader=fixture/'cutout-depth.hlsl'
+    reader.write_text('sampler2D s:register(s0);float4 Main(float2 uv:TEXCOORD0):COLOR0{return tex2D(s,uv).r;}\n')
+    Compiler().compile(reader,'Main','ps_3_0',fixture/'cutout-depth.bin')
+    env['DXVK_CONFIG']='d3d9.customVendorId = 1002; d3d9.supportDFFormats = True'
+    includes.append('-DNORTHLIGHT_TEST_CUTOUT_DEPTH')
 if args.material_ownership:includes.append('-DNORTHLIGHT_TEST_MATERIAL_OWNERSHIP')
 if args.crowd_mrt:includes.append('-DNORTHLIGHT_TEST_CROWD_MRT')
 packet_reference_scope=None
@@ -141,6 +152,8 @@ for i,path in enumerate(args.backend):
         assert 'MODEL_NORMAL_HYBRID_PASS' in text
         if not args.capture_source:
             assert 'MODEL_NORMAL_CUTOUT_PASS sdr=1 comparisons=2 color=exact normals=exact' in text
+            if args.cutout_depth:
+                assert 'MODEL_NORMAL_CUTOUT_DEPTH_PASS comparisons=2 df24=exact' in text
             assert 'MODEL_NORMAL_PAIR_PASS color=exact normals=exact' in text
             assert 'MODEL_NORMAL_RETAINED_PASS color=exact normals=exact' in text
             if not args.x64:
@@ -170,6 +183,7 @@ report['tests']={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdige
 report['timing']={'draws':args.timing_draws,'copies':args.timing_copies,'resolution':[3840,2160],'includes':'native submission, immutable queue capture, resident replay or MRT commit; timestamp interval may include command starvation','excludes':'remaining game/extension pipeline'}
 report['timing']['local']=args.timing_local
 report['hybrid_material_mrt']=args.hybrid
+report['cutout_depth']=args.cutout_depth
 report['timing']['blended_depth']=args.timing_blend
 report['timing']['srgb']=args.timing_srgb
 report['reference_packet_layout']=args.reference_packet_layout

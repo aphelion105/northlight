@@ -65,9 +65,13 @@ public:
         unsigned roomLightRetention=20;
         IDirect3DTexture9* waterDiffuse=nullptr;
     };
-    struct Result {bool ok,base,aoBase,nativeSurfaceShared,roomDistance=false;};
+    // dryMaterial reports 0 for the original shader, 1 for dry and 2 for dry with ridge lighting.
+    struct Result {bool ok,base,aoBase,nativeSurfaceShared,roomDistance=false;unsigned char dryMaterial=0;};
 
     void permitBase(bool enabled){baseAllowed_=enabled;}
+#ifndef _WIN64
+    void permitDryMaterial(bool enabled){dryMaterialAllowed_=enabled;}
+#endif
     void permitEarlyRoomMask(bool enabled){earlyRoomMask_=enabled;}
     void setNameMask(IDirect3DSurface9* depth){nameMaskDepth_=depth;}
     void setUnlitMask(IDirect3DSurface9* depth){unlitMaskDepth_=depth;}
@@ -188,6 +192,9 @@ public:
         releaseScratch();
         drop(finalPS_);drop(materialPS_);drop(unlitPS_);drop(prelitPS_);drop(probeLampsPS_);
         drop(hdrFinalPS_);drop(hdrUnlitPS_);drop(hdrMaterialPS_);drop(hdrCombinedPS_);
+#ifndef _WIN64
+        for(unsigned i=0;i<2;++i){drop(dryMaterialPS_[i]);dryMaterialTried_[i]=false;}
+#endif
         drop(hdrBasePS_);drop(hdrAOBasePS_);drop(hdrPrelitPS_);
         for(unsigned i=0;i<3;++i){drop(ridgePS_[i]);ridgeTried_[i]=false;}
         for(unsigned i=0;i<2;++i){drop(distancePS_[i]);distanceTried_[i]=false;}
@@ -283,7 +290,26 @@ public:
             distanceBound=distancePS_[variant]&&SUCCEEDED(d->SetTexture(15,in.currentDistance));
             if(distanceBound)mainShader=distancePS_[variant];
         }
-        d->SetPixelShader(mainShader);
+        unsigned char dryMaterial=0;
+#ifndef _WIN64
+        // Both combined paths already have the current distance at s15.
+        // Leave mainShader intact for fallback, including the ridge variant.
+        if(dryMaterialAllowed_&&in.hdr&&in.material.combined&&in.fog&&in.localLighting&&
+           in.dryRoom&&!in.waterDiffuse&&mainShader&&mainShader==(ridgeShader?ridgeShader:hdrCombinedPS_)){
+            const unsigned variant=unsigned(ridgeShader!=nullptr);
+            auto& shader=dryMaterialPS_[variant];
+            if(!dryMaterialTried_[variant]){
+                dryMaterialTried_[variant]=true;
+                const auto slots=variant?kWorldDryRidgeMaterialCompositeHdrShaderSlots:kWorldDryMaterialCompositeHdrShaderSlots;
+                const DWORD* code=variant?kWorldDryRidgeMaterialCompositeHdrShader:kWorldDryMaterialCompositeHdrShader;
+                D3DCAPS9 caps{};
+                if(SUCCEEDED(d->GetDeviceCaps(&caps))&&caps.MaxPixelShader30InstructionSlots>=slots&&
+                   FAILED(d->CreatePixelShader(code,&shader)))drop(shader);
+            }
+            if(shader&&SUCCEEDED(d->SetPixelShader(shader)))dryMaterial=variant?2:1;
+        }
+#endif
+        if(!dryMaterial)d->SetPixelShader(mainShader);
         NorthlightEffectCoverage::Capture::bind(d,in.effectCoverage,in.effectEmission);
         if(in.lightingCapture)in.lightingCapture->inputs(3,1u<<7,1u<<7);
 
@@ -392,7 +418,7 @@ public:
         d->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
         d->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
         d->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-        return {ok,baseComposite,aoBaseComposite,nativeSurfaceShared,roomDistance};
+        return {ok,baseComposite,aoBaseComposite,nativeSurfaceShared,roomDistance,dryMaterial};
     }
 
 private:
@@ -403,6 +429,10 @@ private:
     IDirect3DPixelShader9 *finalPS_=nullptr,*materialPS_=nullptr,*unlitPS_=nullptr,*prelitPS_=nullptr,*probeLampsPS_=nullptr;
     IDirect3DPixelShader9 *hdrFinalPS_=nullptr,*hdrUnlitPS_=nullptr,*hdrMaterialPS_=nullptr,*hdrCombinedPS_=nullptr;
     IDirect3DPixelShader9 *hdrBasePS_=nullptr,*hdrAOBasePS_=nullptr,*hdrPrelitPS_=nullptr;
+#ifndef _WIN64
+    IDirect3DPixelShader9* dryMaterialPS_[2]={};
+    bool dryMaterialAllowed_=false,dryMaterialTried_[2]={};
+#endif
     IDirect3DPixelShader9* ridgePS_[3]={};
     bool ridgeTried_[3]={};
     IDirect3DPixelShader9* distancePS_[2]={};

@@ -1,7 +1,7 @@
     void releaseFogVolume(){
         fogVolume.reset();
         fogVolumeField.reset();
-        fogVolumeKey=0;
+        fogVolumeKey={};
     }
 
     struct FogBoundSource {
@@ -41,7 +41,7 @@
     };
     struct FogVolumePass {
         bool volume,noise,reuse,moving;
-        uint64_t key;
+        Updates::VolumeKey key;
         const char* reason;
         unsigned variants[2];
         Updates::FogKeys groupKeys;
@@ -67,9 +67,20 @@
             if((!quality.godrays||!sourceActive[source])&&source!=firstSource)continue;
             volumeVariant[source]=variantFor(source,importedNoise);
             volumeFog=fogVolume.injectShader(d,volumeVariant[source])!=nullptr;
+#if defined(_WIN32) && defined(__i386__)
+            // The common expansion medium has a sparse regional field and no
+            // absolute layer. Leave all mixed/global and transition shaders alone.
+            if(volumeFog&&sparseActorFog&&volumeVariant[source]==NorthlightFogVolume::NoisyActor){
+                bool relative=true;
+                for(const auto& layer:in.imported.layer)
+                    if(layer.flag[3]>0&&layer.p[1]>0&&layer.flag[1]!=1.f)relative=false;
+                if(relative&&fogVolume.injectShader(d,NorthlightFogVolume::SparseActor))
+                    volumeVariant[source]=NorthlightFogVolume::SparseActor;
+            }
+#endif
         }
         if(volumeFog)volumeFog=fogVolumeResources(w,h);
-        Updates::U volumeKey=Updates::HashSeed;
+        auto volumeKey=Updates::volumeSeed();
         Updates::FogKeys groupKeys{};
         if(updateFrame)groupKeys.fill(Updates::HashSeed);
         auto group=Updates::Medium;
@@ -210,7 +221,7 @@
             }else ++fogVolume.reuses;
             if(updateFrame)updateProfile->fog(*updateFrame,groupKeys,volumeReuse);
             if(!fogVolume.composite(d,fogScreen.raw().surface,w/2,h/2))return false;
-            if(profileSampled())logf("FOG_VOLUME frame=%u grid=%ux%ux64 cached=%u updates=%u reuses=%u reason=%s",frames,fogVolume.cellWidth,fogVolume.cellHeight,unsigned(volumeReuse),fogVolume.updates,fogVolume.reuses,volumeReason);
+            if(profileSampled())logf("FOG_VOLUME frame=%u grid=%ux%ux64 cached=%u updates=%u reuses=%u reason=%s variants=%u,%u",frames,fogVolume.cellWidth,fogVolume.cellHeight,unsigned(volumeReuse),fogVolume.updates,fogVolume.reuses,volumeReason,volumeVariant[0],volumeVariant[1]);
             commands.afterAtlasResolve(textures[0],textures[2]);
             if(profile)profile->mark("FogAtlasResolve","FogMarch",volumeReuse?2:9);
         }else if(profile)profile->mark("FogMarch");

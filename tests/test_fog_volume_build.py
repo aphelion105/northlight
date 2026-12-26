@@ -32,7 +32,7 @@ world = fp.src('world_renderer.h').read_text()
 assert 'releaseFogVolume();' in world
 assert 'for(auto* texture:fogVolume.texture)inventory.texture(texture,PostTargets);' in world
 fog = fp.src('world_atmospheric_fog.inl').read_text()
-assert 'fogVolume.reset();\n        fogVolumeField.reset();\n        fogVolumeKey=0;' in fog
+assert 'fogVolume.reset();\n        fogVolumeField.reset();\n        fogVolumeKey={};' in fog
 assert 'effects.fog&&debug==0,fogActive,volumeFog,useHistory' in fog
 assert fog.index('fogVolume.injectShader(') < fog.index('fogVolume.injection(')
 assert fog.index('prepareFogVolume(in,regionalFogActive,fogActive,') < fog.index('if(!drawAtmosphericFog(')

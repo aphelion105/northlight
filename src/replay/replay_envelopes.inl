@@ -3,8 +3,8 @@
 // evaluates a pose and cannot spend either evaluation budget.
 class EnvelopeCache {
     const bool alignedSkin_;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
-    bool cameraSupport_=false;
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
+    bool cameraSupport_=false,shadowSingle_=false;
 #endif
     std::uint64_t readySkinPrograms_=0;
     using Key=std::shared_ptr<const std::vector<std::uint32_t>>;
@@ -67,6 +67,9 @@ private:
         size_t vertex=0,index=0,indexCount=0;bool unsupported=false,ready=false;
         std::uint64_t touched=0,programHash=0,lastEvaluationNs=0,serial=0;size_t bytes=0,baseBytes=0;
         unsigned constantFirst=0,constantCount=256,poseSlot[2]={NoPoseSlot,NoPoseSlot};
+#if defined(_WIN32) && defined(__i386__)
+        bool shadowSingle=false;
+#endif
         bool copyDefinitions=true,singleBone=false,rigidPositions=false; /* singleBone resolves its control DEF directly */
         unsigned rigidStride=0,paletteSpan=0,paletteFirst=256;bool rigidPeerTried=false;
     };
@@ -533,8 +536,8 @@ public:
         poses_(expandedPoses_?expandedPoses_.get():inlinePoses_.data()),
         poseCapacity_(expandedPoses_?ExpandedPoseCapacity:unsigned(inlinePoses_.size())),
         poseValues_(comparePoseValues?new(std::nothrow) PoseValues[poseCapacity_]:nullptr){}
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
-    void enableCameraSupport(){if(!alignedSkin_&&entries_.empty())cameraSupport_=true;}
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
+    void enableCameraSupport(bool shadows=false){if(!alignedSkin_&&entries_.empty()){cameraSupport_=true;shadowSingle_=shadows;}}
 #endif
     EnvelopeCache(const EnvelopeCache&)=delete;EnvelopeCache& operator=(const EnvelopeCache&)=delete;
     EnvelopeCache(EnvelopeCache&&)=delete;EnvelopeCache& operator=(EnvelopeCache&&)=delete;
@@ -787,6 +790,38 @@ private:
         for(const auto& def:p.definitions){if(def.reg>=256)return nullptr;std::memcpy(storage+4*def.reg,def.value.data(),16);}
         return storage;
     }
+#if defined(_WIN32) && defined(__i386__)
+    // Compose the audited single-bone DP4 and inverse view before taking
+    // extrema. Bounding XYZ in view space first loses the axis correlation
+    // of long, narrow objects when the camera rotates.
+    static bool singleWorld(const float* limits,const float* rows,const float* inverse,double low[3],double high[3]){
+        double extent[4]={0,0,0,1};
+        for(unsigned j=0;j<3;++j)extent[j]=std::max(std::fabs(limits[j]),std::fabs(limits[j+4]));
+        // The restricted domain leaves ample float range even for the sum
+        // of absolute products. Use the existing evaluator outside it.
+        for(unsigned j=0;j<3;++j)if(!(extent[j]<=1.e6))return false;
+        for(unsigned i=0;i<12;++i)if(!(std::fabs(rows[i])<=1.e6f))return false;
+        for(unsigned i=0;i<16;++i)if(!(std::fabs(inverse[i])<=1.e6f))return false;
+        double scale[3]={};
+        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<4;++j)
+            scale[i]+=std::fabs(rows[4*i+j])*extent[j];
+        for(unsigned axis=0;axis<3;++axis){
+            const double x=inverse[axis],y=inverse[4+axis],z=inverse[8+axis];
+            const double magnitude=std::fabs(x)*scale[0]+std::fabs(y)*scale[1]+std::fabs(z)*scale[2]+std::fabs(inverse[12+axis]);
+            // Two four-term dots, including float reassociation and matrix
+            // composition in double. Bound cancellation by the absolute sum.
+            const double error=64*std::numeric_limits<float>::epsilon()*magnitude+.001;
+            double lo=inverse[12+axis]+x*rows[3]+y*rows[7]+z*rows[11],hi=lo;
+            for(unsigned j=0;j<3;++j){
+                const double c=x*rows[j]+y*rows[4+j]+z*rows[8+j];
+                const double a=c*limits[j],b=c*limits[4+j];
+                lo+=std::min(a,b);hi+=std::max(a,b);
+            }
+            low[axis]=std::min(low[axis],lo-error);high[axis]=std::max(high[axis],hi+error);
+        }
+        return true;
+    }
+#endif
     template<bool CompactSingle,class Stop> static Status evaluateGroupsImpl(const NorthlightActorDeformation::Program& p,const Entry& e,
         const float* constants,const float* inverse,Budget& budget,Bounds& output,Stop&& stop,[[maybe_unused]] SkinEnvelope::ReplayView* replay=nullptr){
         double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY};
@@ -794,6 +829,19 @@ private:
             if(stop())return Status::Budget;
             budget.operations+=p.operations.size();detail::Vector inputs[CompactSingle?2:16]={};
             const auto& limits=pair.second.limits;
+#if defined(_WIN32) && defined(__i386__)
+            if constexpr(CompactSingle)if(e.shadowSingle&&e.paletteSpan&&e.paletteSpan<=75){
+                const auto control=e.copyDefinitions?NorthlightActorDeformation::Four{constants[0],constants[1]}:
+                    NorthlightActorDeformation::singleSkinControl(p,constants);
+                if(control[0]==3&&control[1]==1){
+                    // paletteSpan proves FLOAT3/UBYTE4 and one exact index per group.
+                    const float* pos=limits.data()+((*e.bindings)[0].reg?8:0);
+                    const unsigned bone=unsigned(limits[(*e.bindings)[0].reg?0:8]);
+                    if(singleWorld(pos,constants+4*(31+3*bone),inverse,low,high))continue;
+                }
+            }
+#endif
+
             const auto input=[&](size_t i,unsigned j){const float lo=limits[i*8+j],hi=limits[i*8+4+j],mid=float((double(lo)+hi)*.5);inputs[(*e.bindings)[i].reg][j]={mid,std::max(double(mid)-lo,double(hi)-mid)};};
             for(size_t i=0;i<e.bindings->size();++i)for(unsigned j=0;j<(CompactSingle&&(*e.bindings)[i].reg==1?1u:4u);++j)input(i,j);
             detail::Vector position;
@@ -821,6 +869,10 @@ private:
                 low[axis]=std::min(low[axis],double(world.value)-world.error);high[axis]=std::max(high[axis],double(world.value)+world.error);
             }
         }
+#if defined(_WIN32) && defined(__i386__)
+        if constexpr(CompactSingle)if(e.shadowSingle)for(unsigned axis=0;axis<3;++axis)
+            if(!(low[axis]>=-1000000&&high[axis]<=1000000))return Status::Unsupported;
+#endif
         for(unsigned axis=0;axis<3;++axis){output.low[axis]=detail::outwardNormal<false>(float(low[axis]));output.high[axis]=detail::outwardNormal<true>(float(high[axis]));}
         output.valid=true;return Status::Valid;
     }
@@ -912,8 +964,11 @@ private:
                 if(pending_){++stats_.pendingDeferred;return Status::Budget;}
                 Entry e;e.owner=owner;e.sourceAddress=owner.get();e.identity=identity(mesh);e.key=prepared?prepared->key_:std::make_shared<const std::vector<std::uint32_t>>(exactKey);e.programHash=prepared?prepared->hash_:programHash(p);
                 const bool supported=prepare(p,mesh,elements,count,e,prepared);
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_REPLAY_WEIGHT_SUPPORT
                 if(e.skin)e.skin->cameraSupport=cameraSupport_;
+#if defined(_WIN32) && defined(__i386__)
+                e.shadowSingle=shadowSingle_;
+#endif
 #endif
                 if(!supported){++stats_.invalid;e.unsupported=true;e.skin.reset();}
                 e.baseBytes=sizeof(Entry)+sizeof(*e.key)+e.key->capacity()*4+32+(e.bindings?sizeof(*e.bindings)+e.bindings->capacity()*sizeof(Binding)+32:0)+256+(e.identity?e.identity->bytes():0);

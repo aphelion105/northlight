@@ -1,7 +1,7 @@
 {
-  "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79",
+  "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782",
   "rain_source_sha256": "5cf0a60188808bff6706157e8a93f4ff69944bc182c5b9301618a54f1b2ffe2a",
-  "actor_source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe",
+  "actor_source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69",
   "water_distance_sha256": "6b41da3272f69d9b79964b6f5bbf3a8546b5e8d09ecf7a99d7b2d8f34fc77405",
   "target": "ps_3_0",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
@@ -39,7 +39,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOContactBloom": {
       "bytes": 5784,
@@ -73,7 +73,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ContactBloom": {
       "bytes": 804,
@@ -92,7 +92,7 @@
         "mov": 3,
         "add": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOContactBloom": {
       "bytes": 4360,
@@ -127,7 +127,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusContactBloom": {
       "bytes": 5196,
@@ -163,13 +163,13 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOContactBloom": {
-      "bytes": 7836,
-      "sha256": "03f2f5f78e5e665828250af8b8ddde3ae87eb5579987a6fd5a69ab8cddc413f8",
+      "bytes": 7868,
+      "sha256": "a5b5564a6713cedc398e5c883accc18538cebc221640c07869c4f5399c8f6dc3",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 505,
+      "static_instruction_slots": 511,
       "temporary_registers": 18,
       "samplers": [
         0,
@@ -180,25 +180,25 @@
         "texld": 5,
         "dp3": 20,
         "mad": 12,
-        "mul": 141,
-        "mov": 28,
+        "mul": 140,
+        "mov": 29,
         "add": 126,
         "rcp": 27,
         "frc": 6,
-        "max": 9,
+        "max": 10,
         "min": 9,
         "texldl": 8,
         "cmp": 34,
-        "if": 6,
-        "else": 4,
-        "endif": 6,
+        "if": 7,
+        "else": 5,
+        "endif": 7,
         "rsq": 14,
         "dp2add": 2,
         "sincos": 2,
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOContactBloomMedium": {
       "bytes": 4540,
@@ -233,7 +233,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusContactBloomMedium": {
       "bytes": 5196,
@@ -269,13 +269,13 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOContactBloomMedium": {
-      "bytes": 7844,
-      "sha256": "4541141e31b792476a03a196aa0a3e68b7c2e71dca6d117cf1308693baf446b3",
+      "bytes": 7892,
+      "sha256": "46cd919fd41d258a6da41c11f032a1db5ea3da43083dff010931b239a31c02be",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 504,
+      "static_instruction_slots": 511,
       "temporary_registers": 18,
       "samplers": [
         0,
@@ -287,24 +287,24 @@
         "dp3": 20,
         "mad": 12,
         "mul": 140,
-        "mov": 28,
+        "mov": 29,
         "add": 126,
         "rcp": 27,
         "frc": 6,
-        "max": 9,
+        "max": 10,
         "min": 9,
         "texldl": 8,
         "cmp": 34,
-        "if": 6,
-        "else": 4,
-        "endif": 6,
+        "if": 7,
+        "else": 5,
+        "endif": 7,
         "rsq": 14,
         "dp2add": 2,
         "sincos": 2,
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOContactBloomLow": {
       "bytes": 4540,
@@ -339,7 +339,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusContactBloomLow": {
       "bytes": 5148,
@@ -375,13 +375,13 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOContactBloomLow": {
-      "bytes": 7844,
-      "sha256": "9287f1a142c5571c73399f13c49b3d2564b9c440f5c6864f69752a7e3d810ccc",
+      "bytes": 7892,
+      "sha256": "5ad2e4962e0aa9c908b54c8a53479d1c6b39652d9e4c2e71143c5b513adc2a9b",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 504,
+      "static_instruction_slots": 511,
       "temporary_registers": 18,
       "samplers": [
         0,
@@ -393,24 +393,24 @@
         "dp3": 20,
         "mad": 12,
         "mul": 140,
-        "mov": 28,
+        "mov": 29,
         "add": 126,
         "rcp": 27,
         "frc": 6,
-        "max": 9,
+        "max": 10,
         "min": 9,
         "texldl": 8,
         "cmp": 34,
-        "if": 6,
-        "else": 4,
-        "endif": 6,
+        "if": 7,
+        "else": 5,
+        "endif": 7,
         "rsq": 14,
         "dp2add": 2,
         "sincos": 2,
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOBlur": {
       "bytes": 6000,
@@ -445,7 +445,7 @@
         "exp": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOBlurNoWater": {
       "bytes": 5268,
@@ -479,7 +479,7 @@
         "exp": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "Composite": {
       "bytes": 5756,
@@ -516,7 +516,7 @@
         "log": 2,
         "pow": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "AOActorPrepare": {
       "bytes": 4344,
@@ -548,7 +548,7 @@
         "endif": 6,
         "endrep": 1
       },
-      "source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "HBAOActorContactBloom": {
       "bytes": 6212,
@@ -586,13 +586,13 @@
         "break": 3,
         "endrep": 3
       },
-      "source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "GTAOActorContactBloom": {
-      "bytes": 7568,
-      "sha256": "22feb4fbea8fc4ea3099ece2603dc96c2a2fe9cdde7a4de0c4ccfc628ce23b6d",
+      "bytes": 7512,
+      "sha256": "948bafe160e9a3a655b75475abbb021fb6b0b70d709e09c750477a4a60633a85",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 507,
+      "static_instruction_slots": 503,
       "temporary_registers": 24,
       "samplers": [
         0,
@@ -603,17 +603,17 @@
       ],
       "instructions": {
         "mov": 41,
-        "mul": 103,
+        "mul": 100,
         "texld": 5,
         "dp3": 19,
         "mad": 12,
-        "add": 106,
-        "rcp": 25,
+        "add": 105,
+        "rcp": 24,
         "frc": 8,
         "max": 9,
         "min": 9,
         "texldl": 7,
-        "cmp": 41,
+        "cmp": 42,
         "if": 12,
         "else": 8,
         "endif": 12,
@@ -624,7 +624,7 @@
         "break": 3,
         "endrep": 4
       },
-      "source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "HBAOActorOnly": {
       "bytes": 5680,
@@ -660,13 +660,13 @@
         "break": 3,
         "endrep": 3
       },
-      "source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "GTAOActorOnly": {
-      "bytes": 7024,
-      "sha256": "d21f757d7cd5017595c6c86638a5fc27c584df704d59753d3637327da38609e0",
+      "bytes": 6996,
+      "sha256": "b43fdebcb71208855d03f9527d5a80238833b09074d5431988bcfb2addde72ac",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 482,
+      "static_instruction_slots": 480,
       "temporary_registers": 25,
       "samplers": [
         1,
@@ -675,16 +675,16 @@
         4
       ],
       "instructions": {
-        "rcp": 25,
+        "rcp": 24,
         "mad": 2,
         "frc": 8,
-        "add": 104,
-        "mov": 42,
-        "mul": 99,
+        "add": 103,
+        "mov": 43,
+        "mul": 97,
         "max": 9,
         "min": 9,
         "texldl": 7,
-        "cmp": 41,
+        "cmp": 42,
         "if": 12,
         "else": 8,
         "endif": 12,
@@ -696,7 +696,7 @@
         "break": 3,
         "endrep": 4
       },
-      "source_sha256": "c02a4eb978372a1eb76de3080488f7eb0e30640f7291b2574ea309a128e07abe"
+      "source_sha256": "a378ca362448967b5eb6200b0d499bc8354509d1ce3f0cf539ce362905a18f69"
     },
     "RainMaskMRT": {
       "bytes": 264,
@@ -912,7 +912,41 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
+    },
+    "ASSAOOnlyPaired": {
+      "bytes": 8044,
+      "sha256": "a9dd59e3a9904c4e6fe2ce8adaacf09a08c1032219b4a21f4bac5e5bc953a7ab",
+      "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
+      "static_instruction_slots": 476,
+      "temporary_registers": 18,
+      "samplers": [
+        1,
+        3
+      ],
+      "instructions": {
+        "rcp": 23,
+        "mad": 2,
+        "frc": 7,
+        "add": 128,
+        "mov": 25,
+        "mul": 138,
+        "max": 9,
+        "min": 3,
+        "texldl": 10,
+        "cmp": 61,
+        "if": 2,
+        "else": 2,
+        "endif": 2,
+        "dp2add": 3,
+        "dp3": 19,
+        "rsq": 11,
+        "dp4": 1,
+        "sincos": 1,
+        "rep": 1,
+        "endrep": 1
+      },
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOOnly": {
       "bytes": 3844,
@@ -945,7 +979,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOOnlyMedium": {
       "bytes": 4016,
@@ -978,7 +1012,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HDAOOnlyLow": {
       "bytes": 4016,
@@ -1011,7 +1045,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusOnly": {
       "bytes": 4656,
@@ -1045,7 +1079,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusOnlyMedium": {
       "bytes": 4656,
@@ -1079,7 +1113,7 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "HBAOPlusOnlyLow": {
       "bytes": 4632,
@@ -1113,14 +1147,14 @@
         "break": 1,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOOnly": {
-      "bytes": 7304,
-      "sha256": "f988e300e10e249d6723ce5807beeb5e95b64425dc13b9a3597aa948c64b776b",
+      "bytes": 7348,
+      "sha256": "5af5831beb762de48f86b97451482fe89f5ca30993327f2d5220a2fa8b2465ea",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 479,
-      "temporary_registers": 19,
+      "static_instruction_slots": 486,
+      "temporary_registers": 18,
       "samplers": [
         1,
         3
@@ -1130,15 +1164,15 @@
         "mad": 2,
         "frc": 6,
         "add": 124,
-        "mov": 28,
-        "mul": 137,
-        "max": 9,
+        "mov": 30,
+        "mul": 136,
+        "max": 10,
         "min": 9,
         "texldl": 8,
         "cmp": 34,
-        "if": 6,
-        "else": 4,
-        "endif": 6,
+        "if": 7,
+        "else": 5,
+        "endif": 7,
         "dp3": 15,
         "rsq": 14,
         "dp2add": 2,
@@ -1146,14 +1180,14 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOOnlyMedium": {
-      "bytes": 7328,
-      "sha256": "c63c201d7fc2f86cc0f6e67a30242077d44953671936ee5c138c5c83c4ba08b9",
+      "bytes": 7372,
+      "sha256": "88ded73fe1c6182ac36c13d632236135382556e2653e82e2239bdac450cea948",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 479,
-      "temporary_registers": 19,
+      "static_instruction_slots": 486,
+      "temporary_registers": 18,
       "samplers": [
         1,
         3
@@ -1163,15 +1197,15 @@
         "mad": 2,
         "frc": 6,
         "add": 124,
-        "mov": 28,
-        "mul": 137,
-        "max": 9,
+        "mov": 30,
+        "mul": 136,
+        "max": 10,
         "min": 9,
         "texldl": 8,
         "cmp": 34,
-        "if": 6,
-        "else": 4,
-        "endif": 6,
+        "if": 7,
+        "else": 5,
+        "endif": 7,
         "dp3": 15,
         "rsq": 14,
         "dp2add": 2,
@@ -1179,14 +1213,14 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "GTAOOnlyLow": {
-      "bytes": 7328,
-      "sha256": "c70975f64f2fd3f34f70cdf6a56137efbac18cac23638c7886c059f9965fd2e1",
+      "bytes": 7388,
+      "sha256": "b408b0831f441b99ce42eb86804f6a48b001b16c9b5e96f4f1500d1d288985ef",
       "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
-      "static_instruction_slots": 479,
-      "temporary_registers": 19,
+      "static_instruction_slots": 487,
+      "temporary_registers": 18,
       "samplers": [
         1,
         3
@@ -1196,15 +1230,15 @@
         "mad": 2,
         "frc": 6,
         "add": 124,
-        "mov": 28,
+        "mov": 30,
         "mul": 137,
-        "max": 9,
+        "max": 10,
         "min": 9,
         "texldl": 8,
         "cmp": 34,
-        "if": 6,
-        "else": 4,
-        "endif": 6,
+        "if": 7,
+        "else": 5,
+        "endif": 7,
         "dp3": 15,
         "rsq": 14,
         "dp2add": 2,
@@ -1212,7 +1246,7 @@
         "rep": 2,
         "endrep": 2
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOOnly": {
       "bytes": 7664,
@@ -1246,7 +1280,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOOnlyMedium": {
       "bytes": 7400,
@@ -1280,7 +1314,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOOnlyLow": {
       "bytes": 6076,
@@ -1313,7 +1347,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOContactBloom": {
       "bytes": 8380,
@@ -1349,7 +1383,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOContactBloomMedium": {
       "bytes": 8092,
@@ -1385,7 +1419,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "ASSAOContactBloomLow": {
       "bytes": 6632,
@@ -1420,7 +1454,7 @@
         "rep": 1,
         "endrep": 1
       },
-      "source_sha256": "42ecbe8782ba1177a53c4fbd6f416c77e6f8c00aa35abfded240ffc3dd88be79"
+      "source_sha256": "2517d5618ea0c1f736b3aabb9d91f9aa926a94dedf936979f0e885ed4063b782"
     },
     "WaterCorrectDistance": {
       "bytes": 428,

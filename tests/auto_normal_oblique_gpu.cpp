@@ -506,7 +506,15 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
     for(unsigned enabled=0;enabled<2;++enabled){f[73][0]=float(enabled)*.75f;d->SetPixelShaderConstantF(0,f[0],79);ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());save(d,output,folder+(enabled?"normal-on.fgr":"normal-off.fgr"));}
     // Compare the same native diffuse draw used by the game, with and without POM.
     bank[12][1]=bank[12][2]=1;std::memcpy(bank[25],macro,12);
+#ifdef NORTHLIGHT_M2_GEOMETRY_TEST
+    const auto* fusion=std::getenv("NORTHLIGHT_TEST_M2_GEOMETRY_FUSION");
+    const auto* scratch=std::getenv("NORTHLIGHT_TEST_M2_SCRATCH");
+    assert(fusion&&scratch&&model&&!samples);
+#else
+    constexpr bool fusion=false;
+#endif
     for(unsigned mode=1;mode<=(model?9u:8u);++mode){
+        if(fusion&&mode!=6&&mode!=8)continue;
         if(geometryRewrite&&mode!=6)continue;
         if(mode!=1&&std::getenv("NORTHLIGHT_TEST_TERRAIN_FOLD_ONLY"))continue;
         if(mode>=5&&std::getenv("NORTHLIGHT_TEST_WMO_BLEND"))continue; // Translucent displacement is intentionally unsupported.
@@ -525,6 +533,12 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
         if(pomOnly){settings.autoBumpStrength=0;settings.autoParallaxShadows=settings.autoCavity=0;if(std::getenv("NORTHLIGHT_TEST_POM_ONLY_DISABLED"))settings.autoParallaxDepth=0;bump.configure(settings);}
         if(argc>6){settings.autoDisplacementStrength=mode==8?0:unsigned(std::atoi(argv[6]));bump.configure(settings);}
         if(argc>7){settings.autoDisplacementDetail=unsigned(std::atoi(argv[7]));bump.configure(settings);}
+#ifdef NORTHLIGHT_M2_GEOMETRY_TEST
+        settings.autoCavity=1;
+        bump.configure(settings);
+        bump.retainNativeM2Target(true,*scratch=='1');
+        bump.setSceneDepthScratch(*scratch=='1',nullptr);
+#endif
         const float shadowLight[4]={light[0],light[1],light[2],1};bump.setLight(shadowLight);
         d->SetRenderTarget(0,drawSurface);d->SetDepthStencilSurface(zbuffer);d->SetViewport(&vp);d->SetVertexDeclaration(decl);d->SetVertexShader(vs);d->SetPixelShader(ps);d->SetVertexShaderConstantF(0,bank[0],43);
         if(model&&mode==9){float moved[4];std::memcpy(moved,bank[31],16);moved[3]+=.25f;d->SetVertexShaderConstantF(31,moved,1);}
@@ -540,7 +554,7 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
         if(grass){d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER);d->SetRenderState(D3DRS_ALPHAREF,127);}
         float nativeConstants[3][4]={};d->SetPixelShaderConstantF(0,nativeConstants[0],3);
         ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff18212d,1,0));ok(d->BeginScene());
-        const bool indexed=meshGrid||std::getenv("NORTHLIGHT_TEST_DEFERRED_RESIDENT")||deferredMutation||identicalRewrite||mode==6||mode==7||mode==9||(mode==5&&std::getenv("NORTHLIGHT_TEST_MODEL_OVERLAY"))||(mode>=2&&mode<=4&&std::getenv("NORTHLIGHT_TEST_SHARED_BUFFERED"));
+        const bool indexed=fusion||meshGrid||std::getenv("NORTHLIGHT_TEST_DEFERRED_RESIDENT")||deferredMutation||identicalRewrite||mode==6||mode==7||mode==9||(mode==5&&std::getenv("NORTHLIGHT_TEST_MODEL_OVERLAY"))||(mode>=2&&mode<=4&&std::getenv("NORTHLIGHT_TEST_SHARED_BUFFERED"));
         NorthlightAutoDisplacement::Args geometry{{D3DPT_TRIANGLESTRIP,0,0,0,0,2,false},nullptr,D3DFMT_UNKNOWN,floor,sizeof(V)};
         if(indexed){geometry={{D3DPT_TRIANGLELIST,0,0,sourceVertices,0,sourcePrimitives,true}};d->SetStreamSource(0,sourceVB,0,sizeof(V));d->SetIndices(sourceIB);}
         const bool bufferedStrip=std::getenv("NORTHLIGHT_TEST_DEFERRED_STRIP")!=nullptr;
@@ -650,7 +664,32 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
         }
         const auto modeCreates=captureDevice.vertexCreates;LARGE_INTEGER variantStart{},variantEnd{},variantHz{};
         if(std::getenv("NORTHLIGHT_TEST_VARIANT_AUDIT")){QueryPerformanceFrequency(&variantHz);QueryPerformanceCounter(&variantStart);}
-        const auto depthReads=captureDevice.reads,allocations=captureDevice.allocations;const auto clears=MaterialCaptureStateTestAccess::clears(bump);bump.beginDraw();if(mode==3&&std::getenv("NORTHLIGHT_TEST_SHARED_WRAP"))MaterialCaptureStateTestAccess::wrap(bump);bump.capture(vs,native,!indexed,&geometry,&captured);
+        const auto depthReads=captureDevice.reads,allocations=captureDevice.allocations;const auto clears=MaterialCaptureStateTestAccess::clears(bump);bump.beginDraw();
+#ifdef NORTHLIGHT_M2_GEOMETRY_TEST
+        bump.allowNativeM2Fusion(*fusion=='1',zbuffer,.1f);
+#endif
+        if(mode==3&&std::getenv("NORTHLIGHT_TEST_SHARED_WRAP"))MaterialCaptureStateTestAccess::wrap(bump);bump.capture(vs,native,!indexed,&geometry,&captured);
+#ifdef NORTHLIGHT_M2_GEOMETRY_TEST
+        bool submitted=false;
+        {
+            // Mode 6 replaces the geometry, mode 8 retains the original mesh.
+            const bool expected=*fusion=='1'&&mode==8&&!std::getenv("NORTHLIGHT_TEST_MATERIAL_ALPHA_TEST");
+            assert(bump.nativeMaterialPending()==expected);
+            if(expected){
+                unsigned calls=0;
+                ok(bump.nativeDraw([&]{
+                    return bump.submitNativeMaterial(native,nullptr,
+                        [](auto*,auto*)->IDirect3DVertexShader9*{return nullptr;},
+                        [&](auto*,auto*,auto*){++calls;return native();});
+                }));
+                assert(calls==1&&!bump.nativeMaterialPending());
+                submitted=true;
+            }
+            std::printf("M2_GEOMETRY_FUSION mode=%u fused=%u\n",mode,unsigned(submitted));
+        }
+#else
+        constexpr bool submitted=false;
+#endif
         if(std::getenv("NORTHLIGHT_TEST_RECEIVER_STENCIL")){DWORD stencil=0;ok(d->GetRenderState(D3DRS_STENCILENABLE,&stencil));assert(stencil==TRUE);}
         if(captured.known){assert(DisplacementStateTestAccess::capturedHits(MaterialCaptureStateTestAccess::geometry(bump))>0);std::printf("CAPTURED_BOUNDS_GPU mode=%u shared=1\n",mode);}
         if(mode==2){
@@ -699,7 +738,7 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
             debug.insert(debug.end(),{0x03000003,dst(0,result,1),src(0,result,0xff),src(0,result,0xaa),0x03000003,dst(0,result,2),src(0,result,0xaa),src(0,result,0xaa),0x02000001,dst(8,0),src(0,result,0xd2),65535});
             ok(d->CreatePixelShader(reinterpret_cast<DWORD*>(debug.data()),&hitMask));
         }
-        ok(bump.nativeDraw([&]{if(hitMask){assert(MaterialCaptureStateTestAccess::usingShared(bump));ok(d->SetPixelShader(hitMask));}
+        if(!submitted)ok(bump.nativeDraw([&]{if(hitMask){assert(MaterialCaptureStateTestAccess::usingShared(bump));ok(d->SetPixelShader(hitMask));}
             if(std::getenv("NORTHLIGHT_TEST_NATIVE_MATERIAL_SHADERS")){
                 auto inspect=[&](auto submit,IDirect3DVertexShader9* source=nullptr){IDirect3DVertexShader9* v=nullptr;IDirect3DPixelShader9* p=nullptr;ok(d->GetVertexShader(&v));ok(d->GetPixelShader(&p));UINT vb=0,pb=0;ok(v->GetFunction(nullptr,&vb));ok(p->GetFunction(nullptr,&pb));std::vector<uint32_t> vw(vb/4),pw(pb/4),out;ok(v->GetFunction(vw.data(),&vb));ok(p->GetFunction(pw.data(),&pb));
                     NorthlightNativeLocalPatch::VertexInfo vi;NorthlightNativeLocalPatch::PixelInfo pi;unsigned slot=0;const auto count=NorthlightEquipmentLightProof::analyze(vw.data(),vw.size());const bool vp=NorthlightNativeLocalPatch::vertex(vw.data(),vw.size(),&slot,1,out,vi),pp=vp&&NorthlightNativeLocalPatch::pixel(pw.data(),pw.size(),vi,reinterpret_cast<const uint32_t*>(kNativeLocalLighting1Shader),sizeof(kNativeLocalLighting1Shader)/4,out,pi);
@@ -855,6 +894,17 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
             drop(frequency);drop(start);drop(finish);drop(disjoint);return 0;
         }
         ok(d->EndScene());drop(hitMask);
+#ifdef NORTHLIGHT_M2_GEOMETRY_TEST
+        save(d,baseSurface,folder+"m2-native-"+std::to_string(mode)+".fgr");
+        if(mode==8){
+            IDirect3DSurface9* map=nullptr;
+            assert(bump.texture()&&bump.occlusionTexture());
+            ok(bump.texture()->GetSurfaceLevel(0,&map));
+            save(d,map,folder+"m2-capture.fgr");drop(map);
+            ok(bump.occlusionTexture()->GetSurfaceLevel(0,&map));
+            save(d,map,folder+"m2-occlusion.fgr");drop(map);
+        }
+#endif
         {IDirect3DBaseTexture9* restored=nullptr;ok(d->GetTexture(D3DVERTEXTEXTURESAMPLER0,&restored));assert(restored==white);drop(restored);
          for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV}){DWORD value=0;ok(d->GetSamplerState(D3DVERTEXTEXTURESAMPLER0,key,&value));assert(value==DWORD(key==D3DSAMP_MINFILTER||key==D3DSAMP_MAGFILTER?D3DTEXF_POINT:D3DTADDRESS_CLAMP));}}
         if(samples)referenceDepth([&]{return bump.geometryDraw(native);});

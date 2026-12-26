@@ -49,8 +49,11 @@ checks={
  # functional cadences
  'self-check keeps frame%120==0; the diagnostic sample is a separate flag':
    r.count('captureGameDraw<NorthlightWaterRenderer::')==4
-   and route.count('vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame)')==2
-   and w.count('constantSelfCheck=selfCheck;sample=sample&&NorthlightDiagnostics::enabled();')==2 and 'frame%120!=60' in read('mirror_audit_schedule.h'),
+   and route.count('inline constexpr bool constantCheckFrame(unsigned frame){return frame%120==0;}')==1
+   and route.count('vs,constantCheckFrame(frame),NorthlightRenderThreadProbe::sampleFrame(frame)')==2
+   and w.count('constantSelfCheck=selfCheck;sample=sample&&NorthlightDiagnostics::enabled();')==2
+   and 'static constexpr bool scheduled(unsigned frame){return frame%120==60;}' in read('mirror_audit_schedule.h')
+   and 'if(!scheduled(frame))return false;' in read('mirror_audit_schedule.h'),
  'sampler: RenderProfile=0 is frame%120==0, RenderProfile=1 the prime 127':
    'constexpr unsigned SamplePeriod=120,ProfilePeriod=127;' in probeH
    and 'return profile?profileFrame(frame):frame%SamplePeriod==0;' in probeH
@@ -88,8 +91,9 @@ checks={
    and {re.search(r'STDMETHODCALLTYPE (\w+)\(',l).group(1) for l in counted}=={'Clear','StretchRect','ColorFill','SetScissorRect','SetTextureStageState'}
    and all('if(m->rawCounting&&rawActive())m->countRaw(' in l for l in counted) and raw.count('#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API')==1,
  # per-frame times
- 'Present ticks and frame cost only with RenderProfile':'bool on=NorthlightRenderThreadProbe::profiling();' in ticks and ticks.count('QueryPerformanceCounter(')==ticks.count('if(on)QueryPerformanceCounter(')
-   and all('if(on)QueryPerformanceCounter(&'+field+');' in ticks for field in ('entry','finished','done','value'))
+ 'Present ticks and frame cost only with RenderProfile':'bool on=NorthlightRenderThreadProbe::profiling();' in ticks and ticks.count('QueryPerformanceCounter(')==4
+   and all(ticks.count('if(on)QueryPerformanceCounter(&'+field+');')==1 for field in ('entry','finished','done','value'))
+   and 'void stamp(LARGE_INTEGER& value){if(on)QueryPerformanceCounter(&value);}' in ticks
    and all('ticks.stamp(ticks.'+field+');' in r for field in ('beforeWait','afterWait','afterHdr','afterDriver'))
    and 'CpuScope cpu(sampled()?&cpuEffects:nullptr);' in r and 'CpuScope frameCostScope(!sampled()&&NorthlightRenderThreadProbe::profiling()?&cpuEffects:nullptr);' in r
    and 'if(NorthlightRenderThreadProbe::profiling()&&cpuFrequency.QuadPart>0){namespace P=NorthlightRenderThreadProbe;' in r and 'if(t.on)frameCost.presented(' in r,

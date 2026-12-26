@@ -94,6 +94,14 @@ public:
     bool AfterSurface(IDirect3DTexture9* depth, IDirect3DSurface9* boundDepth, bool drawn)
     { const bool captured=m_passes.AfterSurface({sizeof(WaterHostResources),depth,boundDepth},drawn); m_slime |= captured; return captured; }
     bool HasSurface() const { return m_liquid || m_slime; }
+#ifndef _WIN64
+    bool SupportsScalarMask()
+    {
+        // ABI 14's underwater test requires both positive R and nonzero G.
+        const auto* liquid = northlightWaterSettings.Module().Liquid();
+        return liquid && liquid->abi == 14 && m_depth.SupportsScalarMask(m_device);
+    }
+#endif
     bool SceneBeforeLiquid(IDirect3DTexture9*& colour, IDirect3DTexture9*& depth)
     { return m_passes.SceneBeforeLiquid(colour, depth); }
     bool CompositeSurfaces(IDirect3DTexture9* depth, IDirect3DSurface9* boundDepth)

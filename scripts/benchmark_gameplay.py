@@ -3472,7 +3472,7 @@ def main():
     parser.add_argument('--geometry-handoff', choices=('audit', 'rotate'),
                         help='Check or compare dynamic geometry sharing on x86 DXVK with --replay-work batch')
     parser.add_argument('--replay-seconds', choices=(10, 60, 120), default=10, type=int,
-                        help='Measure a longer private crowd window with accelerated defaults or --replay-work')
+                        help='Measure a longer private x86 DXVK window. Ratchet and crowd8 require accelerated defaults.')
     parser.add_argument('--replay-work', choices=('on', 'rotate', 'shaders', 'shader-rotate', 'batch', 'batch-rotate', 'instances', 'instances-rotate', 'direct', 'direct-rotate'),
                         help='Compare buffer uploads, shader lookup, opaque M2 batches, direct state reuse or physical instances on x86 DXVK')
     parser.add_argument('--m2-receiver', choices=('combined', 'rotate', 'audit', 'verify'),
@@ -3792,11 +3792,17 @@ def main():
                 or (args.m2_producer == 'rotate' and args.replay_seconds < 60)):
             parser.error(f'M2 producer requires accelerated direct replay or packed instances with --m2-receiver {receiver}'
                          ' and at least 60 seconds for rotation')
-    if (args.m2_material_mode or args.m2_engine_mode or args.m2_draw_batch or args.m2_receiver
-            or args.replay_work or args.replay_seconds != 10):
+    m2_comparison = (args.m2_material_mode or args.m2_engine_mode or args.m2_draw_batch
+                     or args.m2_receiver or args.replay_work)
+    if m2_comparison or args.replay_seconds != 10:
+        # Keep replay experiments on their original dense rosters. A longer
+        # default-path run only changes the duration of the fixture camera.
+        scenes = ('crowd128', 'crowd512') if m2_comparison else ('crowd8', 'crowd128', 'crowd512', 'ratchet')
         if (args.case != 'x86-dxvk' or args.desktop != 'private' or args.effects != 1
-                or not args.scene or any(name not in ('crowd128', 'crowd512') for name in args.scene)):
-            parser.error('M2 comparisons require private x86 DXVK crowd scenes with --effects 1')
+                or not args.scene or any(name not in scenes for name in args.scene)):
+            if m2_comparison:
+                parser.error('M2 comparisons require private x86 DXVK crowd scenes with --effects 1')
+            parser.error('Extended windows require private x86 DXVK crowd scenes or Ratchet with --effects 1')
         args.present_intervals = True
     if args.m2_material_runs and args.case!='x64-dxvk':
         parser.error('--m2-material-runs requires --case x64-dxvk')

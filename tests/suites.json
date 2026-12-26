@@ -186,6 +186,7 @@
       "test_d3d11_world_gpu.py",
       "test_prelit_receiver_gpu.py",
       "test_material_receiver_stencil_gpu.py",
+      "test_m2_geometry_fusion_gpu.py",
       "test_local_shadow_continuity_gpu.py",
       "test_local_source_shadows.py",
       "test_shared_directional_gpu.py",

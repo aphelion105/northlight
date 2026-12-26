@@ -16,6 +16,27 @@ static uint64_t freeAddressSpace(){
     return total;
 }
 
+#if defined(_WIN32) && defined(__i386__)
+static std::vector<uint16_t> actorAtlas(IDirect3DDevice9* d,NorthlightFogVolume& volume,unsigned variant){
+    const unsigned w=8*volume.cellWidth,h=8*volume.cellHeight;
+    IDirect3DSurface9* staging=nullptr;
+    ok(d->CreateOffscreenPlainSurface(w,h,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
+    ok(d->BeginScene());
+    assert(volume.target(d,volume.raw()));
+    assert(volume.injection(d,volume.injectShader(d,variant),100,true,true));
+    ok(d->EndScene());
+    ok(d->GetRenderTargetData(volume.surface[volume.raw()],staging));
+    D3DLOCKED_RECT lock{};
+    ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+    std::vector<uint16_t> pixels(w*h*4);
+    for(unsigned y=0;y<h;++y)
+        std::memcpy(&pixels[y*w*4],static_cast<const char*>(lock.pBits)+y*lock.Pitch,8*w);
+    ok(staging->UnlockRect());
+    staging->Release();
+    return pixels;
+}
+#endif
+
 // A regional field stores the TOP surface of a whole WMO column. A roof at
 // z=64 must not remove the authored global medium around a street at z=8.
 static void globalMediumOracle(IDirect3DDevice9* d){
@@ -24,6 +45,9 @@ static void globalMediumOracle(IDirect3DDevice9* d){
     for(auto* shader:volume.inject)assert(!shader);
     const auto slots=volume.shaderSlots;volume.shaderSlots=kVolumeInjectQuietShaderSlots;
     assert(!volume.injectShader(d,6)&&(volume.unsupported&(1u<<6)));
+#if defined(_WIN32) && defined(__i386__)
+    assert(!volume.injectShader(d,NorthlightFogVolume::SparseActor)&&!volume.waiting());
+#endif
     auto* quiet=volume.injectShader(d,1);assert(quiet&&quiet==volume.injectShader(d,1));
     volume.reset();assert(!volume.unsupported&&volume.resources(d,w,h)&&volume.shaderSlots==slots);
     const DWORD* code[]={kForeverFogShader,kForeverFogNoNoiseShader,kForeverFogActorShader,kForeverFogActorNoNoiseShader,kForeverFogTransitionShader,kForeverFogNoNoiseTransitionShader,kForeverFogActorTransitionShader,kForeverFogActorNoNoiseTransitionShader};
@@ -63,6 +87,12 @@ static void globalMediumOracle(IDirect3DDevice9* d){
                 ok(d->SetPixelShaderConstantF(0,c[0],116));ok(d->SetPixelShaderConstantF(116,bank[0],38));volume.grid(d,100);
                 ok(d->SetTexture(1,depth));ok(d->SetTexture(3,shadow[blocked]));ok(d->SetTexture(4,shadow[0]));
                 ok(d->SetTexture(7,shadow[blocked]));ok(d->SetTexture(9,shadow[0]));ok(d->SetTexture(13,field));
+#if defined(_WIN32) && defined(__i386__)
+                if(mode&&variant==NorthlightFogVolume::NoisyActor&&profile==2){
+                    const auto reference=actorAtlas(d,volume,variant);
+                    assert(reference==actorAtlas(d,volume,NorthlightFogVolume::SparseActor));
+                }
+#endif
                 ok(d->BeginScene());
                 if(mode){assert(volume.target(d,volume.raw()));assert(volume.injection(d,volume.injectShader(d,variant),100,(variant&1)==0,true));assert(volume.integrate(d,100,c[1],false));assert(volume.composite(d,output,ow,oh));}
                 else{ok(d->SetTexture(0,nullptr));ok(d->SetRenderTarget(0,output));ok(d->SetPixelShader(fallback[variant]));D3DVIEWPORT9 vp={0,0,ow,oh,0,1};ok(d->SetViewport(&vp));ok(NorthlightScreen::drawQuad(d,ow,oh));}

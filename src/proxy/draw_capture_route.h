@@ -5,6 +5,7 @@
 #include "render_thread_probe.h"
 
 namespace NorthlightDrawCapture {
+inline constexpr bool constantCheckFrame(unsigned frame){return frame%120==0;}
 // One draw owns its handoff through all captures, including water. Device
 // supplies the normal/water adapters and retains the submit and fault boundary.
 template<bool userMemory,class World,class Material,class Raw,class Allowed,class Normals,class Water>
@@ -25,8 +26,8 @@ void capture(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& 
 #ifdef NORTHLIGHT_REPLAY_STAND
         NorthlightCaptureWork::BufferReads reads(audit,NorthlightCaptureWork::Route::World);
 #endif
-        if constexpr(userMemory)world->captureUP(args.topology,args.minimum,args.vertices,args.primitives,geometry.indices,geometry.format,geometry.vertices,geometry.stride,args.indexed,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame));
-        else world->capture(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives,args.indexed,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame),bounds,&source.mesh,source.declaration,&source.pose,&source.bank);
+        if constexpr(userMemory)world->captureUP(args.topology,args.minimum,args.vertices,args.primitives,geometry.indices,geometry.format,geometry.vertices,geometry.stride,args.indexed,vs,constantCheckFrame(frame),NorthlightRenderThreadProbe::sampleFrame(frame));
+        else world->capture(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives,args.indexed,vs,constantCheckFrame(frame),NorthlightRenderThreadProbe::sampleFrame(frame),bounds,&source.mesh,source.declaration,&source.pose,&source.bank);
     };
     // An opaque hybrid draw may have an empty material capture. The caller
     // has already armed normals and ruled out water. Keep the world publisher.

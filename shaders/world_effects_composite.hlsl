@@ -99,6 +99,11 @@ float3 applyRidgeAtmosphere(float3 color,float3 fogPart,float2 centerUV,float2 r
 sampler2D WaterDiffuse : register(s13);
 sampler2D WaterBounce : register(s15);
 float4 WaterResponse : register(c155);
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+// The winning cell never leaves this invocation. Its depth was sampled
+// on the same half-resolution grid as the lighting and fog.
+static float3 normalSelection;
+#endif
 float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdrMode,sampler2D fogInput,out float3 effect,out float4 receiver,out float3 sourceColor,bool prelit=false,bool baseLighting=false,bool depthFromScene=true,bool noLighting=false,bool probeLamps=false,bool ridgeAtmosphere=false,bool waterLight=false) {
     // Fetches before any flow control use texld (1 slot; tex2Dlod costs 3-4): Scene and Depth have one level and no mip filter, so texld reads what tex2Dlod(.,0) does.
     float4 original=tex2D(Scene,uv);sourceColor=original.rgb;
@@ -141,6 +146,62 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         float center=bottom?viewDistance(d):viewZ;
         float centreLuma=dot(original.rgb,float3(.299,.587,.114)),depthBits=1.4427/max(.15,center*.01);
         float fogDepthScale=1/max(.2,viewZ*.02);
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+        // Preserve the four raster-order taps. A lit receiver never enters the
+        // extended sky search. Save the normal's winning cell while its depth
+        // is live so the material stage needs no second receiver search.
+        normalSelection=float3(0,0,1e20);
+        float4 fallbackLight=0,fallbackAOAndBase=0;
+        float3 fallbackLocal=0;
+        WorldTent tent=worldTent(base,dimensions,fraction);
+        // Keep the original tent's subtraction order for the high endpoints.
+        float4 axes=float4(1-fraction,1-abs(fraction-1));
+        tent.weights=axes.xzxz*axes.yyww;
+        [loop]for(int tap=0;tap<4;++tap){
+            float tentWeight;
+            float2 cell=nextWorldTap(tent,tentWeight);
+            float2 q=(cell+.5)/dimensions,tapUV=halfDepthTexelUV(cell);
+            float sampleZ=tex2Dlod(CurrentDistance,float4(q,0,0)).r;
+            float delta=abs(sampleZ-center);
+            [branch]if(relight){
+                float tapLuma=dot(tex2Dlod(Scene,float4(tapUV,0,0)).rgb,float3(.299,.587,.114));
+                float guide=abs(centreLuma-tapLuma)*rcp(mad(centreLuma+tapLuma,.0625,.00125)),bits=delta*depthBits;
+                float weight=tentWeight*exp2(-bits-guide);
+                float score=mad(bits,.25,guide);
+                float4 light=tex2Dlod(LightingBuffer,float4(q,0,0));
+                float3 lit=tex2Dlod(BaselineLighting,float4(q,0,0)).rgb;
+                float occlusion=tex2Dlod(AmbientOcclusion,float4(q,0,0)).a;
+                bounce=mad(light.rgb,weight,bounce);
+                float3 lamp=tex2Dlod(CurrentLocalLighting,float4(q,0,0)).rgb;local=mad(lamp,weight,local);
+                shadow=mad(light.a,weight,shadow);baseline=mad(lit,weight,baseline);ao=mad(occlusion,weight,ao);total+=weight;
+                if(score<closest){
+                    closest=score;fallbackLight=light;
+                    fallbackAOAndBase=float4(lit,occlusion);
+                    fallbackLocal=lamp;
+                }
+                float2 offset=(q-uv)*dimensions;
+                float normalScore=dot(offset,offset)+(delta>max(.025,viewZ*.0015)?100:0);
+                if(normalScore<normalSelection.z)normalSelection=float3(cell,normalScore);
+            }
+            float4 fogSample=tex2Dlod(fogInput,float4(q,0,0));
+            float fogWeight=tentWeight*exp(-delta*fogDepthScale);
+            fogSum=mad(fogSample,fogWeight,fogSum);fogTotal+=fogWeight;
+            if(delta<fogClosest){fogClosest=delta;fogFallbackUV=q;}
+        }
+        // The outer sky rings have zero tent weight. Only the fallback
+        // distance and coordinates depend on them, even on a narrow sky gap.
+        [branch]if(d>=.99999&&fogTotal<=.00001&&work.x<.5){
+            [loop]for(int tap=4;tap<12;++tap){
+                float row=floor(tap*.5),ring=floor(tap*.25);
+                float2 bit=float2(tap-row*2,row-ring*2);
+                float2 cell=clamp(base+bit*(1+ring*2)-ring,0,dimensions-1);
+                float2 q=(cell+.5)/dimensions;
+                float sampleZ=tex2Dlod(CurrentDistance,float4(q,0,0)).r;
+                float delta=abs(sampleZ-viewZ);
+                if(delta<fogClosest){fogClosest=delta;fogFallbackUV=q;}
+            }
+        }
+#else
         [branch]if(relight||!baseLighting){
         const bool searchSky=!prelit&&!baseLighting&&d>=.99999&&liquid<=0&&work.x<.5;
         WorldTent roomTent=worldTent(base,dimensions,fraction);
@@ -209,10 +270,14 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             }
         }
         }
-    // Retain only fallback coordinates across the loop; fetch colours only on fallback.
+#endif
+    // The sky fallback fetches fog only when the inner tent has no match.
     float4 fogFallback=float4(0,0,0,1);
     [branch]if(fogTotal<=.00001&&!baseLighting&&work.x<.5)fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
     float4 fog=baseLighting?float4(0,0,0,1):fogTotal>.00001?fogSum*(1/fogTotal):fogFallback;
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+    float3 fallbackBase=fallbackAOAndBase.xyz;float fallbackAO=fallbackAOAndBase.w;
+#else
     float4 fallbackLight=0;float3 fallbackBase=0;float fallbackAO=1;
     [branch]if(relight&&total<.02&&closest<1e20){
         [branch]if(bottom)fallbackLight=tex2Dlod(WaterBounce,float4(fallbackUV,0,0));
@@ -223,6 +288,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
             fallbackAO=tex2Dlod(AmbientOcclusion,float4(fallbackUV,0,0)).a;
         }
     }
+#endif
     // Native distance fog is already in Scene. AO belongs to its transported
     // surface term, never to atmospheric radiance in front of that surface.
     // Unknown fog is the identity. The same split also bounds relighting below.
@@ -260,7 +326,11 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     if(relight){
         // Thin receivers whose depth matches none of the four texels keep the
         // nearest-depth texel instead of losing their shadow and GI entirely.
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+        if(total<.02){bounce=fallbackLight.rgb;local=fallbackLocal;shadow=fallbackLight.a;baseline=fallbackBase;total=1;}
+#else
         if(total<.02){bounce=fallbackLight.rgb;[branch]if(!baseLighting&&work.y<.5)local=tex2Dlod(CurrentLocalLighting,float4(fallbackUV,0,0)).rgb;shadow=fallbackLight.a;baseline=fallbackBase;total=1;}
+#endif
         float inverseWeight=1/total; // The fallback above sets total to one when it is below .02.
         bounce*=inverseWeight*(prelit&&!bottom?PrelitDaylightInfo.x:1);shadow*=inverseWeight;
 
@@ -476,6 +546,11 @@ float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool 
     // A half-resolution normal may belong to the facade behind this pixel.
     // Keep normal, baseline and visibility on a depth-compatible receiver.
     float2 materialUV=uv;
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+    float2 nearestCell=floor(uv*ScreenSize.zw),normalCell=normalSelection.xy;
+    float2 normalUV=(normalCell+.5)/ScreenSize.zw;
+    float normalScore=normalSelection.z;
+#else
     float2 nearestCell=floor(uv*ScreenSize.zw),normalCell=nearestCell;
     float2 normalUV=uv,base=floor(uv*ScreenSize.zw-.5);float normalScore=1e20;
     [loop]for(int tap=0;tap<4;++tap){
@@ -491,6 +566,7 @@ float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool 
         float score=dot(offset,offset)+(gap>max(.025,z*.0015)?100:0);
         if(score<normalScore){normalScore=score;normalUV=candidate;normalCell=cell;}
     }
+#endif
     // A grazing plane can cross the half-resolution depth tolerance every
     // other row. The glint has its own full-resolution terrain/depth proof.
     [branch]if(normalScore>=100&&!terrainGlint)return color;
@@ -551,6 +627,12 @@ float4 WorldMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     return materialComposite(uv,true,color,effect,true,receiver,source);
 }
 
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+float4 WorldDryMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    return WorldMaterialCompositeHdr(uv,pixel);
+}
+#endif
+
 float4 WorldWaterComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     float3 effect,source;float4 receiver;
     float4 color=worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,false,false,true,false,false,false,true);
@@ -594,6 +676,12 @@ float4 WorldRidgeMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COL
     float4 color=worldCompositeInputs(uv,pixel,true,true,MaterialFog,effect,receiver,source,false,false,false,false,false,true);
     return materialComposite(uv,true,color,effect,true,receiver,source);
 }
+
+#ifdef NORTHLIGHT_DRY_COMBINED_TENT
+float4 WorldDryRidgeMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    return WorldRidgeMaterialCompositeHdr(uv,pixel);
+}
+#endif
 
 // Sampled diagnostic only: nine small occlusion queries count a regular grid,
 // using the same depth validity and near cutoff as MaterialComposite.

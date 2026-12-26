@@ -84,16 +84,25 @@ inline double cost(const Rect* rects,const unsigned* slot,unsigned count){
     return direct+fog;}
 struct Result {bool arranged=false;double before=0,after=0;};
 // Reorders s's slots [0, count) (position, colour, fog together). An invalid view keeps the order (every rect is the whole target).
-inline Result arrange(NorthlightLocalLightSelection::Selection& s,const NorthlightLocalLightScissor::View& v){
+inline Result arrange(NorthlightLocalLightSelection::Selection& s,const NorthlightLocalLightScissor::View& v,
+                      Rect* projected=nullptr){
     Result out;const unsigned count=std::min<unsigned>(s.count,NorthlightLocalLightSelection::Slots);
-    if(!v.valid||count<2)return out;
+    if(!v.valid||count<2){
+        if(projected)for(unsigned i=0;i<count;++i){
+            NorthlightLocalLightScissor::Bounds b;NorthlightLocalLightScissor::add(v,s.position[i].data(),b);
+            projected[i]=NorthlightLocalLightScissor::rect(v,b);
+        }
+        return out;
+    }
     // One fog group is also one direct group: permuting it cannot save a pixel.
     if(count<=NorthlightLocalLightSelection::FogBatchSize){Rect group{};
         for(unsigned i=0;i<count;++i){NorthlightLocalLightScissor::Bounds b;NorthlightLocalLightScissor::add(v,s.position[i].data(),b);
-            group=unite(group,NorthlightLocalLightScissor::rect(v,b));}
+            const auto lamp=NorthlightLocalLightScissor::rect(v,b);group=unite(group,lamp);
+            if(projected)projected[i]=lamp;}
         out.before=out.after=double(group.area())*(DirectSlots+Blend)+double(group.area())*(FogSlots+Blend);return out;
     }
-    std::array<Rect,NorthlightLocalLightSelection::Slots> rects;
+    std::array<Rect,NorthlightLocalLightSelection::Slots> scratch;
+    Rect* rects=projected?projected:scratch.data();
     std::array<std::uint64_t,NorthlightLocalLightSelection::Slots> key;
     std::array<unsigned,NorthlightLocalLightSelection::Slots> before,after;
     const long all=long(v.halfW)*long(v.halfH);
@@ -110,20 +119,42 @@ inline Result arrange(NorthlightLocalLightSelection::Selection& s,const Northlig
             rank=hilbert(cx,cy);
         }
         key[i]=cls<<40|std::uint64_t(rank)<<8|i;}
-    if(std::is_sorted(key.begin(),key.begin()+count)){out.after=out.before=cost(rects.data(),before.data(),count);return out;}
+    if(std::is_sorted(key.begin(),key.begin()+count)){out.after=out.before=cost(rects,before.data(),count);return out;}
     std::sort(after.begin(),after.begin()+count,[&](unsigned a,unsigned b){return key[a]<key[b];});
-    out.before=cost(rects.data(),before.data(),count);out.after=cost(rects.data(),after.data(),count);
+    out.before=cost(rects,before.data(),count);out.after=cost(rects,after.data(),count);
     if(!(out.after<out.before)){out.after=out.before;return out;}
     // Apply cycles of the verified permutation without copying inactive slots.
     for(unsigned i=0;i<count;++i){
         if(after[i]==i)continue;
         const auto position=s.position[i],color=s.color[i],fog=s.fog[i];const auto source=s.sources[i];
+        const auto lamp=rects[i];
         unsigned at=i;
         while(after[at]!=i){const unsigned from=after[at];
             s.position[at]=s.position[from];s.color[at]=s.color[from];s.fog[at]=s.fog[from];s.sources[at]=s.sources[from];
+            if(projected)projected[at]=projected[from];
             after[at]=at;at=from;
         }
         s.position[at]=position;s.color[at]=color;s.fog[at]=fog;s.sources[at]=source;after[at]=at;
+        if(projected)projected[at]=lamp;
     }
     out.arranged=true;return out;}
+
+// Projected rectangles are already padded and clipped. The monotone endpoint
+// rounding in rect() commutes with union. add() already rejects empty lamps.
+inline void projectedBatches(const NorthlightLocalLightSelection::Selection& s,const Rect* projected,Rect* fog,Rect* direct){
+    using namespace NorthlightLocalLightSelection;
+    const unsigned count=std::min(s.count,Slots);
+    for(unsigned first=0;first<count;first+=DirectBatchSize){
+        Rect pair{};
+        for(unsigned start=first;start<count&&start<first+DirectBatchSize;start+=FogBatchSize){
+            Rect glow{};
+            for(unsigned i=start;i<count&&i<start+FogBatchSize;++i){
+                pair=unite(pair,projected[i]);
+                if(s.fog[i][0]!=0)glow=unite(glow,projected[i]);
+            }
+            fog[start/FogBatchSize]=glow;
+        }
+        direct[first/DirectBatchSize]=pair;
+    }
+}
 } // namespace NorthlightLocalLightBatches

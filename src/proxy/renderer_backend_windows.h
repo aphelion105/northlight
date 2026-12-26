@@ -345,6 +345,11 @@ static HMODULE backend() {
     backendHdrBaseComposite=verifiedDxvk2||dxvk3;
     backendHdrExpandedMaterial=loadedDxvk&&NorthlightBackend::parityVerifiedDxvk3(last.info.dxvkVersion);
     backendTemporalZeroWeight=loadedDxvk&&NorthlightBackend::parityVerifiedDxvk3(last.info.dxvkVersion);
+#ifndef _WIN64
+    // These shader paths depend on rounding and R32F sampler expansion
+    // verified with this exact x86 driver. A runtime fallback must opt out.
+    backendX86Dxvk32=loadedDxvk&&selectedBackend==NorthlightBackend::Kind::Dxvk&&last.info.dxvkVersion=="v3.2";
+#endif
     backendPointPipelinePrewarm=verifiedDxvk1||verifiedDxvk2||dxvk3;
     backendPointCopyClear=NorthlightBackend::clearPointCopyDestination(loadedDxvk,last.info.dxvkVersion);
     materialCacheAsyncReadback=verifiedDxvk1||verifiedDxvk2||(loadedDxvk&&NorthlightBackend::auditedDxvk3(last.info.dxvkVersion));

@@ -59,7 +59,8 @@ def before_optimizations(source):
                           '            float2 bit=float2(tap-row*2,row-ring*2);',
                           'float ring=(!prelit&&!baseLighting)?floor(pair*.5):0;\n'
                           '            float2 bit=float2(sub,pair-ring*2);')
-    end = '    // Retain only fallback coordinates across the loop; fetch colours only on fallback.'
+    # Close the extra pair loop inside the original tent branch.
+    end = '#endif\n    // The sky fallback fetches fog only when the inner tent has no match.'
     source = replace_once(source, end, '        }\n' + end)
 
     # The test binds zero to both registers in every scenario. Specialize only

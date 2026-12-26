@@ -157,9 +157,14 @@ public:
         // A missing distant bank is already empty on a matching base. Only
         // materialize it if the full packer or the visibility mirror needs it.
         const bool checkVisibility=!patch||delta->visibility;
-        const Atlas empty(coarseBank||!checkVisibility?0:fine.size());
+        const std::vector<unsigned>* visibilitySlots=nullptr;
+#if defined(_WIN32) && !defined(_WIN64)
+        if(patch&&delta->visibility&&!delta->visibilitySlots.empty()&&delta->visibilitySlots.size()<=fine.size()/4)
+            visibilitySlots=&delta->visibilitySlots;
+#endif
+        const Atlas empty(coarseBank||!checkVisibility||visibilitySlots?0:fine.size());
         const auto& coarse=coarseBank?*coarseBank:empty;
-        if(checkVisibility&&!uploadVisibility(n,fine,coarse,check,countBytes?&work.channelBytes[6]:nullptr))return false;
+        if(checkVisibility&&!uploadVisibility(n,fine,coarse,visibilitySlots,check,countBytes?&work.channelBytes[6]:nullptr))return false;
         work.uploadBytes+=work.channelBytes[6];
         activation_.begin(map);
         coarseActivation_.begin(map);
@@ -320,12 +325,13 @@ private:
         return true;
     }
 
-    template<class Check> bool uploadVisibility(unsigned n,const Atlas& fine,const Atlas& coarse,const Check& check,uint64_t* bytes){
-        if(!localMirror_.changed(fine,coarse))return true;
-        if(!local_||!localMirror_.prepare(fine.size()+coarse.size()))return false;
+    template<class Check> bool uploadVisibility(unsigned n,const Atlas& fine,const Atlas& coarse,const std::vector<unsigned>* visibilitySlots,
+                                                const Check& check,uint64_t* bytes){
+        if(!visibilitySlots&&!localMirror_.changed(fine,coarse))return true;
+        if(!local_||!localMirror_.prepare(fine.size()*Layers))return false;
         D3DLOCKED_RECT lock{};
         if(!check(local_->LockRect(0,&lock,nullptr,D3DLOCK_NO_DIRTY_UPDATE),"probe local visibility upload"))return false;
-        const auto dirty=localMirror_.write(lock.pBits,size_t(lock.Pitch),n,fine,Layers,coarse);
+        const auto dirty=localMirror_.write(lock.pBits,size_t(lock.Pitch),n,fine,Layers,coarse,visibilitySlots);
         const RECT rect={LONG(dirty.left),LONG(dirty.top),LONG(dirty.right),LONG(dirty.bottom)};
         if(check(local_->UnlockRect(0),"probe local visibility unlock")&&
            (!dirty.right||check(local_->AddDirtyRect(&rect),"probe local visibility dirty"))){
