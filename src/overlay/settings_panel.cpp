@@ -1456,8 +1456,24 @@ struct SettingsPanel::State : Index::PanelUI {
             if(!vulkan)row("D3D presentation",Color::Muted,monitorAdapter.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":monitorAdapter.interval?"Interval "+std::to_string(monitorAdapter.interval):"Driver default");
             ImGui::EndTable();
         }
-        if(!compact&&timing.frame.effectFamilyTiming&&ImGui::CollapsingHeader("Cost by family")){
-            if(ImGui::BeginTable("monitor-families",5,ImGuiTableFlags_SizingStretchProp)){
+        if(!compact&&timing.frame.effectFamilyTiming){
+            bool showFamilies=false;
+            if(ImGui::BeginTable("monitor-family-header",2,ImGuiTableFlags_SizingStretchProp)){
+                ImGui::TableSetupColumn("header",ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("reset",ImGuiTableColumnFlags_WidthFixed,buttonWidth("Reset"));
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                showFamilies=ImGui::CollapsingHeader("Cost by family");
+                ImGui::TableSetColumnIndex(1);
+                bool hasMax=false;
+                for(unsigned i=0;i<P::FamilyCostCount;++i)if(familyGpuMaxMs[i]>0||familyCpuMaxMs[i]>0)hasMax=true;
+                ImGui::BeginDisabled(!hasMax);
+                if(ImGui::Button("Reset##family-max")){familyGpuMaxMs={};familyCpuMaxMs={};}
+                ImGui::EndDisabled();
+                Index::hint("Reset GPU MAX and CPU MAX values.");
+                ImGui::EndTable();
+            }
+            if(showFamilies&&ImGui::BeginTable("monitor-families",5,ImGuiTableFlags_SizingStretchProp)){
                 ImGui::TableSetupColumn("Family",ImGuiTableColumnFlags_WidthStretch);
                 const float valueWidth=ImGui::CalcTextSize("000.00 ms").x;
                 const auto column=[&](const char* name){ImGui::TableSetupColumn(name,ImGuiTableColumnFlags_WidthFixed,valueWidth);};
