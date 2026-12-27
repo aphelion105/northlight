@@ -36,6 +36,9 @@ approval mechanism (Codex: `exec_command` with `sandbox_permissions:
   is allowed explicitly. Prefer the existing folders.
 - Existing root Python entry points and installer paths are public
   compatibility contracts.
+- For routine checks, use `python scripts/run_tests.py --agent --discard-passed`
+  with the default output directory. Reserve `--output` and `--record` for runs
+  that need to persist. Omit `--discard-passed` when inspecting passing fixtures.
 - Enable the pre-commit hook once per clone with
   `git config core.hooksPath githooks`. It rejects files over 5 MB and game or
   binary payloads.

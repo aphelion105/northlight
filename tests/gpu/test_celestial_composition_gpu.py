@@ -21,7 +21,7 @@ cases=[('sky_layer_capture_gpu.cpp',[]),
        ('celestial_occlusion_gpu.cpp',['sky-before-CelestialDiscPS.bin','sky-before-CelestialVeilPS.bin']),
        ('celestial_cloud_order_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
        ('celestial_sky_restore_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
-       ('celestial_diffuse_bloom_gpu.cpp',['sky-opaque-CelestialVeilPS.bin','sky-hot-CelestialVeilPS.bin']),
+       ('celestial_diffuse_bloom_gpu.cpp',['sky-opaque-CelestialVeilPS.bin','sky-before-CelestialVeilPS.bin']),
        ('celestial_fog_occlusion_gpu.cpp',['sky-before-WorldFog.bin'])]
 def run_case(item):
     source,arguments=item
