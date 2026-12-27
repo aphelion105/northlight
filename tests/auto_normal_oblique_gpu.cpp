@@ -642,7 +642,28 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
                 }
                 ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));
                 for(unsigned stage=2;stage<16;++stage)ok(d->SetTexture(stage,nullptr));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_EQUAL));NorthlightSpellLayer::Layer layer;layer.attach(d);NorthlightSpellLayer::Config config;config.on=true;unsigned mirrorEntries=0;NorthlightSpellLayer::MirrorView mirror{};mirror.ctx=&mirrorEntries;mirror.enter=[](void* ctx){++*static_cast<unsigned*>(ctx);return true;};mirror.leave=[](void*){};config.source=&mirror;SyncedSlots synced{};synced.vsF[0]=~0ull;config.synced=&synced;layer.configure(config);layer.beginFrame(false);synced.vsF[0]=~0ull;
-                bool recorded=false;assert(probe.deferModelOverlay([&](unsigned vertices,unsigned primitives){recorded=true;assert(vertices>sourceVertices&&primitives>sourcePrimitives);auto args=NorthlightSpellLayer::DrawArgs::indexed(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);args.psMajor=3;args.deviceStateOnly=true;bool admitted=layer.defer(args,drawSurface,zbuffer,NorthlightSpellLayer::SubAdditive);if(!admitted)std::printf("M2_DEFER_FAIL event=%u reason=%s pending=%u armed=%u prim=%u verts=%u mode=%u\n",layer.eventSeq(),NorthlightSpellLayer::reasonName(layer.lastEvent().reason),layer.pending(),unsigned(layer.armed()),primitives,vertices,unsigned(layer.mode()));return admitted;}));assert(recorded&&layer.pending()==1&&mirrorEntries==0&&synced.vsF[0]==0);
+                bool recorded=false;
+                assert(probe.deferModelOverlay([&](unsigned vertices,unsigned primitives,IDirect3DTexture9* height,unsigned sampler){
+                    recorded=true;assert(vertices>sourceVertices&&primitives>sourcePrimitives);
+                    auto args=NorthlightSpellLayer::DrawArgs::indexed(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);
+                    args.psMajor=3;args.deviceStateOnly=true;
+                    if(height){
+                        using namespace NorthlightSpellLayer;
+                        assert(sampler<4&&isRenderTargetTexture(height));
+                        const auto rejected=layer.frameCounters().rtInPlace;
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive));
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive,{height,sampler^1u}));
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive,{white,sampler}));
+                        // Another resource bound for reading can still be overwritten.
+                        ok(d->SetTexture(3,base));
+                        assert(!layer.defer(args,drawSurface,zbuffer,SubAdditive,{height,sampler}));
+                        ok(d->SetTexture(3,nullptr));
+                        assert(layer.armed()&&!layer.pending()&&layer.frameCounters().rtInPlace==rejected+4);
+                        std::puts("M2_OVERLAY_HEIGHT_PASS protected_render_targets=4");
+                    }
+                    return layer.defer(args,drawSurface,zbuffer,NorthlightSpellLayer::SubAdditive,{height,sampler});
+                }));
+                assert(recorded&&layer.pending()==1&&mirrorEntries==0&&synced.vsF[0]==0);
                 float unrelated[4];ok(d->GetVertexShaderConstantF(100,unrelated,1));float other[4];std::copy(unrelated,unrelated+4,other);other[3]+=.125f;ok(d->SetVertexShaderConstantF(100,other,1));probe.beginDraw();assert(probe.prepareModelOverlay(glow,geometry));ok(d->SetVertexShaderConstantF(100,unrelated,1));
                 float old[4];ok(d->GetVertexShaderConstantF(31,old,1));float changed[4];std::copy(old,old+4,changed);changed[3]+=.125f;ok(d->SetVertexShaderConstantF(31,changed,1));probe.beginDraw();assert(!probe.prepareModelOverlay(glow,geometry));ok(d->SetVertexShaderConstantF(31,old,1));
                 if(std::strcmp(argv[5],"model4")==0){ok(d->GetVertexShaderConstantF(40,old,1));std::copy(old,old+4,changed);changed[3]+=.125f;ok(d->SetVertexShaderConstantF(40,changed,1));probe.beginDraw();assert(!probe.prepareModelOverlay(glow,geometry));ok(d->SetVertexShaderConstantF(40,old,1));}

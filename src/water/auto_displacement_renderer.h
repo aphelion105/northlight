@@ -1458,5 +1458,15 @@ public:
         return hr;
     }
     template<class Draw> HRESULT draw(Draw original,bool native=false){return drawBound(original,native,[&](unsigned vertices,unsigned primitives,IDirect3DVertexShader9*){return d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,vertices,0,primitives);});}
-    template<class Submit> bool deferModelOverlay(Submit submit){if(!preparedModelOverlay())return false;bool called=false,accepted=false;drawBound([]{return D3D_OK;},false,[&](unsigned vertices,unsigned primitives,IDirect3DVertexShader9*){called=true;accepted=submit(vertices,primitives);return D3D_OK;});if(called&&accepted)++modelOverlayDeferred;return called&&accepted;}
+    template<class Submit> bool deferModelOverlay(Submit submit){
+        if(!preparedModelOverlay())return false;
+        bool accepted=false;
+        drawBound([]{return D3D_OK;},false,[&](unsigned vertices,unsigned primitives,IDirect3DVertexShader9*){
+            // drawBound holds the exact binding until submit returns.
+            accepted=submit(vertices,primitives,current->height,activeNativeDisplacement->sampler);
+            return D3D_OK;
+        });
+        if(accepted)++modelOverlayDeferred;
+        return accepted;
+    }
 };
