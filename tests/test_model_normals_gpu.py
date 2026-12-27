@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client manual
-"""Replay the .9 HumanFemale camera fixture with native skinned receiver capture."""
+# northlight-test: requires=windows-gpu,zig,client,stormlib slow
+"""Replay a stock HumanFemale orbit or the archived .9 camera fixture."""
 import argparse
 import csv
 import hashlib
@@ -15,13 +15,14 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9, human_receiver, receiver_camera
 fp.use_source_modules()
 from extract_signatures import variants
 from world_scene_builder import Assets
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--fixture', type=Path, required=True)
-parser.add_argument('--backend', type=Path, required=True)
+parser.add_argument('--fixture', type=Path)
+parser.add_argument('--backend', type=Path)
 parser.add_argument('--output', type=Path)
 parser.add_argument('--quick', action='store_true')
 parser.add_argument('--no-timing', action='store_true', help='Run pixel/state oracles without GPU timestamps (unsupported native drivers).')
@@ -37,6 +38,16 @@ if args.shadow_only:args.shadow_slice=True;args.no_timing=True;args.quick=True
 if args.constants_only:args.no_timing=True;args.quick=True
 out = (args.output or fp.output_dir()/'model-normals').resolve()
 out.mkdir(parents=True, exist_ok=True)
+generated = args.fixture is None
+if generated:
+    args.fixture = human_receiver(out / 'stock')
+    if not args.constants_only:
+        receiver_camera(args.fixture)
+    args.no_timing = True
+if args.backend is None:
+    args.backend = default_d3d9()
+if args.no_timing and os.environ.get('NORTHLIGHT_TEST_ALLOW_RUNNING_GAME') == '1':
+    args.allow_running_game = True
 fixture = args.fixture.resolve()
 manifest = fixture/'inputs.json'
 if args.constants_only and not manifest.exists():
@@ -85,6 +96,10 @@ if not args.reference_header:env['NORTHLIGHT_TEST_VERTEX_SHARING']='1'
 exe = out/'model-normals.exe'
 includes = []
 slice_flags = [] if args.reference_header and not args.constants_only else ['-DNORTHLIGHT_MODEL_NORMALS_SLICE_TEST']
+if not args.reference_header and not args.constants_only:
+    # Observe the borrowed and copied register counts independently.
+    slice_flags.append('-DNORTHLIGHT_REPLAY_STAND')
+    env.pop('NORTHLIGHT_RETRACE_LEGACY_NORMAL_RANGE_BANK', None)
 if args.shadow_slice:slice_flags.append('-DNORTHLIGHT_SHADOW_SLICE_TEST')
 if args.shadow_only:slice_flags.append('-DNORTHLIGHT_SHADOW_SLICE_ONLY')
 if args.constants_only and args.reference_header and 'testPeakFloatBanks' not in args.reference_header.read_text():
@@ -96,9 +111,9 @@ if args.reference_header:
     reference = out/'reference-header';reference.mkdir(exist_ok=True)
     shutil.copyfile(args.reference_header, reference/'model_normal_renderer.h')
     includes = ['-I'+str(reference)]
-subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
                 *includes, *slice_flags, *fp.test_include_flags(), str(fp.TESTS/'model_normals_gpu.cpp'), str(fp.src('world_gi.cpp')),
-                '-luser32', '-o', str(exe)], env=env, check=True)
+                '-luser32', '-o', str(exe)], env=env)
 # Match the game's address space for the native 4K/MSAA readbacks, as the HDR oracle does.
 data=bytearray(exe.read_bytes());flags=struct.unpack_from('<I',data,0x3c)[0]+22
 struct.pack_into('<H',data,flags,struct.unpack_from('<H',data,flags)[0]|0x20);exe.write_bytes(data)
@@ -143,7 +158,12 @@ for tag, source in cases:
         groups.setdefault((row['elevation'], row['sample']), {})[int(row['frame'])] = values
     jumps = [tuple(abs(g[f+1][i]-g[f][i]) for i in range(3)) for g in groups.values() for f in g if f+1 in g]
     counts = [sum(j[i] > .25 for j in jumps) for i in range(3)]
-    assert len(jumps) == 4377
+    if generated:
+        # A fresh mesh has different silhouettes. Require at least the
+        # original number of visible adjacent-frame comparisons.
+        assert len(jumps) >= 4377, (tag, len(jumps))
+    else:
+        assert len(jumps) == 4377
     assert counts[2] <= counts[1]+5 and counts[2]*3 < counts[0], counts
     samples = [values for g in groups.values() for values in g.values()]
     errors = sorted(abs(v[2]-v[1]) for v in samples)

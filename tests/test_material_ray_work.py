@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig
 """Compare material ray output and GPU work against the full-work reference paths."""
 from pathlib import Path
 import argparse

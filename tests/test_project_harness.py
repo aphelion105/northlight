@@ -4,6 +4,8 @@
 import contextlib
 import io
 import json
+import os
+import struct
 import threading
 import time
 from pathlib import Path
@@ -17,11 +19,88 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 sys.path.insert(0, str(fp.SCRIPTS))
 import check_layout
+import duskwood_capture
 import run_tests as runner
 REAL_GIT_FILES=check_layout.git_files
 REAL_PROBE=runner.probe
 REAL_EXECUTE=runner.execute
 REAL_CHECK=check_layout.check
+
+
+class DuskwoodCapture(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        archive = Path(temp.name) / 'renderer'
+        self.root = archive / duskwood_capture.DIRECTORY
+        self.root.mkdir(parents=True)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.object(fp, 'archive', return_value=archive))
+        self.env = stack.enter_context(mock.patch.dict(os.environ, {duskwood_capture.OVERRIDE: ''}))
+
+    def populate(self, path, files=duskwood_capture.FILES):
+        path.mkdir(exist_ok=True)
+        for name in files:
+            (path / name).write_bytes(b'x')
+
+    def test_direct_and_nested_session(self):
+        self.assertIn('NORTHLIGHT_ARCHIVE', REAL_PROBE('duskwood'))
+        self.populate(self.root)
+        self.assertIsNone(REAL_PROBE('duskwood'))
+        self.assertEqual(self.root, duskwood_capture.resolve())
+        session = self.root / 'session-a'
+        session.mkdir()
+        for name in duskwood_capture.FILES:
+            (self.root / name).rename(session / name)
+        self.assertEqual(session, duskwood_capture.resolve())
+
+    def test_camera_analysis_detects_depth_crossings(self):
+        # A controlled format check for the automatic path. This unit case
+        # never supplies inputs to the archived Duskwood regression.
+        from test_camera_upstream_capture import compare
+
+        def depth(size, value):
+            return struct.pack('<5I', 0x31524746, size, size, 114, 4) + struct.pack('<f', value) * (size * size)
+
+        static, live = depth(1280, 2**-12), depth(1024, 1.)
+        for frame in (3, 4):
+            for cascade in (0, 1):
+                prefix = f'capture-{frame}-s0-c{cascade}-'
+                shift = 0. if frame == 3 else -(2**-11)
+                matrix = [float(i % 5 == 0) for i in range(16)]
+                working = matrix.copy()
+                working[14] = shift
+                info = dict(cached=matrix, geometry=1, working=working, offset=[0, 0, shift])
+                (self.root / (prefix + 'frame.json')).write_text(json.dumps(info))
+                (self.root / (prefix + 'static.fgr')).write_bytes(static)
+                (self.root / (prefix + 'live.fgr')).write_bytes(live)
+        self.assertIsNone(REAL_PROBE('duskwood'))
+        rows = compare(duskwood_capture.resolve())
+        self.assertEqual([row['cascade'] for row in rows], [0, 1])
+        for row in rows:
+            self.assertEqual(row['counts']['old'], 254**2)
+            self.assertEqual(row['counts']['retained_upstream'], 0)
+        # Reusing the first frame erases the crossing and must fail.
+        frame = self.root / 'capture-3-s0-c0-frame.json'
+        (self.root / 'capture-4-s0-c0-frame.json').write_bytes(frame.read_bytes())
+        with self.assertRaises(AssertionError):
+            compare(duskwood_capture.resolve())
+
+    def test_no_session_mixing_and_no_silent_fallback(self):
+        first, second = self.root / 'session-a', self.root / 'session-b'
+        names = duskwood_capture.FILES
+        self.assertEqual(len(set(names)), 12)
+        self.populate(first, names[:6])
+        self.populate(second, names[6:])
+        self.assertIsNotNone(REAL_PROBE('duskwood'))
+        self.populate(first)
+        self.populate(second)
+        self.assertIn('Multiple', REAL_PROBE('duskwood'))
+        self.env[duskwood_capture.OVERRIDE] = str(second)
+        self.assertEqual(second.resolve(), duskwood_capture.resolve())
+        (second / names[0]).write_bytes(b'')
+        self.assertIn(names[0], REAL_PROBE('duskwood'))
 
 
 class ProjectHarness(unittest.TestCase):
@@ -728,7 +807,11 @@ class FixtureBuild(unittest.TestCase):
 
     def test_changed_header_recompiles_only_its_users(self):
         self.build()
-        (self.src / 'h.h').write_text('H2')
+        # A generator can preserve both the size and modification time.
+        header = self.src / 'h.h'
+        before = header.stat()
+        header.write_text('H2')
+        os.utime(header, ns=(before.st_atime_ns, before.st_mtime_ns))
         exe, compiles = self.build()
         self.assertEqual([Path(c[-1]).name for c in compiles], ['a.cpp'])
         self.assertIn('H2', exe.read_text())
@@ -846,6 +929,28 @@ class FixtureBuild(unittest.TestCase):
         self.addCleanup(patch.stop)
         return denied
 
+    def test_cache_publication_retries_a_transient_denial_on_any_mount(self):
+        scratch, entry = self.root / 'scratch', self.root / 'entry'
+        scratch.mkdir()
+        (scratch / 'object').write_bytes(b'complete')
+        real = os.replace
+        calls = []
+
+        def busy_once(source, target):
+            calls.append((source, target))
+            if len(calls) == 1:
+                raise PermissionError('File is still open')
+            real(source, target)
+
+        with mock.patch.object(fp.os, 'replace', busy_once):
+            fp._publish_entry(scratch, entry)
+        self.assertEqual(calls, [(scratch, entry)] * 2)
+        self.assertEqual((entry / 'object').read_bytes(), b'complete')
+        with mock.patch.object(fp.os, 'replace', side_effect=PermissionError('Read only')) as blocked:
+            with self.assertRaises(PermissionError):
+                fp._publish_entry(entry, scratch, patience=0)
+        blocked.assert_called_once()
+
     def test_new_entry_held_open_by_another_program_is_still_cached(self):
         real, denied = self.fake_run, []
 
@@ -856,7 +961,8 @@ class FixtureBuild(unittest.TestCase):
             return result
         with mock.patch.object(fp.subprocess, 'run', watched):
             self.build(sources=('a.cpp',))
-        self.assertEqual(bool(denied[0]), os.name == 'nt')   # only Windows refuses the rename
+        if os.name == 'nt':
+            self.assertTrue(denied[0])  # A Windows mount can also refuse the rename under WSL.
         self.assertEqual(self.build(sources=('a.cpp',))[1], [])
 
     def test_stale_entry_held_open_by_another_program_is_replaced(self):
@@ -864,7 +970,8 @@ class FixtureBuild(unittest.TestCase):
         (self.src / 'h.h').write_text('H2')
         denied = self.hold_until_a_rename_is_denied(next((self.root / 'cache').glob('*/o.obj')))
         exe, compiles = self.build(sources=('a.cpp',))
-        self.assertEqual(bool(denied), os.name == 'nt')
+        if os.name == 'nt':
+            self.assertTrue(denied)
         self.assertEqual(len(compiles), 1)
         self.assertIn('H2', exe.read_text())
         self.assertEqual(self.build(sources=('a.cpp',))[1], [])

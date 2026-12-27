@@ -200,6 +200,9 @@ def probe(name):
         return None if r.returncode == 0 else 'Lua 5.1 test runtime missing (lupa.lua51)'
     if name == 'windows-exe':
         return None if os.name == 'nt' else 'The host cannot execute Windows test programs'
+    if name == 'duskwood':
+        from duskwood_capture import resolve
+        return found(resolve)
     if name == 'release-inputs':
         if os.name != 'nt':
             return 'The package live gate needs Windows'

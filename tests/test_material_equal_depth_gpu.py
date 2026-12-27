@@ -1,10 +1,11 @@
-# northlight-test: requires=windows-gpu,zig,client manual timing prebuild
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Actual stock M2 captures: fixed warm workload across pressure/recovery, paired GPU oracle."""
 from pathlib import Path
 from itertools import product
 import argparse,hashlib,json,os,re,shutil,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 fp.use_source_modules()
 import client_fixtures
 from world_scene_builder import Assets
@@ -24,7 +25,7 @@ struct AdmissionClock : std::chrono::steady_clock {
 '''+cpp
 
 p=argparse.ArgumentParser(__doc__)
-p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',type=Path,action='append',required=True);p.add_argument('--benchmark',action='store_true');p.add_argument('--negative-control',action='store_true')
+p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--benchmark',action='store_true');p.add_argument('--negative-control',action='store_true')
 p.add_argument('--headers',type=Path)
 p.add_argument('--x64',action='store_true',default=fp.test_arch()=='x64',help='Use an AMD64 test device and backend (default: the architecture of the client backends)')
 p.add_argument('--m2-preflight',action='store_true',help='Pair M2 pose/range admission across Normal, POM and Displacement with near/mixed/far poses')
@@ -34,7 +35,12 @@ p.add_argument('--m2-admission',action='store_true',help='Pair original and reus
 p.add_argument('--texture-intern',action='store_true',help='Compare duplicate texture insertion, keeping EQUAL batching enabled in both policies')
 p.add_argument('--draws',type=int,action='append',help='Packet benchmark draw counts; repeat for a matrix')
 p.add_argument('--rounds',type=int,default=20,help='Paired rounds for the texture-intern benchmark')
-a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);overlay=out/'overlay';overlay.mkdir(exist_ok=True)
+a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
+out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);overlay=out/'overlay';overlay.mkdir(exist_ok=True)
 allocation_test=a.texture_intern
 assert not a.preflight_source or a.m2_preflight
 assert not a.subdivision_sharing or a.preflight_source

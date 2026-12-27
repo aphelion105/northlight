@@ -29,7 +29,7 @@ template<class Submit,class Read,class ReadSurface,class Fill> void nativeLocalC
             for(unsigned y=80;y<176;++y)for(unsigned x=80;x<176;++x){const unsigned i=(y*256+x)*4;
                 const float alpha=write==Write::Clear?0.f:write==Write::Premultiplied?image[i+3]:1.f;
                 assert(std::fabs(mask[i+3]-alpha)<.001f);
-                for(unsigned c=0;c<3;++c){const float energy=write==Write::Additive||write==Write::Modulate?image[i+c]:0.f;assert(std::fabs(mask[i+c]-energy)<.001f);}
+                for(unsigned c=0;c<3;++c){const float energy=write==Write::Clear?0.f:image[i+c];assert(std::fabs(mask[i+c]-energy)<.001f);}
             }
             // A foreign/mismatched plan must never authorize unwrapping an MRT.
             if(write==Write::Clear){

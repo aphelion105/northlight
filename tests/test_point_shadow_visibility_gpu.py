@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,world-cache manual timing
+# northlight-test: requires=windows-gpu,zig,world-cache timing
 """Real cached scene point pass: exact visible cubes and optional paired timings; no game."""
 import argparse
 import hashlib
@@ -15,14 +15,19 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 
 p=argparse.ArgumentParser(__doc__)
-p.add_argument('--output',type=Path,required=True)
-p.add_argument('--backend',type=Path,action='append',required=True)
+p.add_argument('--output',type=Path)
+p.add_argument('--backend',type=Path,action='append')
 p.add_argument('--benchmark',action='store_true')
 p.add_argument('--map',default='Expansion01')
 p.add_argument('--center',type=float,nargs=3,default=(278.582,6001.27,144.73))
 a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
 assert a.map and all(c.isalnum() or c in "_ -'" for c in a.map), 'Invalid map name'
 assert all(math.isfinite(v) and abs(v)<100000 for v in a.center), 'Invalid scene center'
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -51,7 +56,7 @@ exe=out/'point-visibility.exe'
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
 command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'point_shadow_visibility_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
 report={'pass':False,'map':a.map,'center':a.center,'inputs':inputs,'cache_inputs':cache_inputs,'command':list(map(str,command)),'game_launched':False,'HDR':False,'benchmark':a.benchmark,'cases':[]}
-with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
+fp.build_fixture(command,env=env,log=(out/'compile.log'),timeout=300)
 for index,backend in enumerate(a.backend):
     guard.processes();run=out/str(index);run.mkdir();settings=run/'settings';settings.mkdir()
     (settings/'northlight-quality.ini').write_text('[Quality]\nPreset=Quality\n[Experimental]\nHDR=0\n')

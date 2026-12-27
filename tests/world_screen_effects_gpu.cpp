@@ -261,6 +261,17 @@ struct WorldScreenEffectsTest {
         w.context.camera[0]=w.context.inverseView[12]=float(frame%4)*.125f;
     }
     static void aliasReleased(WorldRenderer& w){w.active.reset();w.releaseGPU(true);assert(!fogTargets(w).scratch.texture&&!fogTargets(w).history.texture&&lightTargetsAbsent(w));}
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+    static void unshadowedSetup(WorldRenderer& w){
+        // Keep a lighting consumer even when no lights were selected. The
+        // weather-only fast path skips the lighting pass entirely.
+        w.quality.localLights=w.quality.localLightLimit=1;
+    }
+    static IDirect3DPixelShader9* lightingProgram(WorldRenderer& w,bool reference){
+        return reference?w.screenLighting.directional_:w.screenLighting.unshadowed_;
+    }
+    static IDirect3DTexture9* rawLight(WorldRenderer& w){return w.screenLighting.raw().texture;}
+#endif
     static void weatherBase(WorldRenderer& w,const float* c){
         w.setHdrBaseCompositeEnabled(std::getenv("NORTHLIGHT_BASE_BACKEND_VERIFIED")!=nullptr);
         w.pipelineActive=true;w.valid=true;w.traceContext=2;

@@ -46,18 +46,54 @@ Which tests cover which file is derived from the tests themselves, not kept in a
 The selection errs towards too many tests, never too few. The heuristic is documented at the top of
 `scripts/affected_tests.py` and checked by `tests/test_affected_tests.py`.
 
-## Manual optional AO comparison
+## Automated regressions
 
-Use test_ao_optional_layers_gpu.py with --reference set to the comparison
-commit and --backend set to the x86 D3D9 DLL. Repeat --backend to check
-both native D3D9 and DXVK. The runner compiles the full production source
-tree from the reference commit and the current tree. The current build
-checks capture demand, shader passes and dry and water-covered pixels in
-SDR and HDR. Use --correctness-only --compare-pixels for a comparison of
-all 26 captured frames per backend. Use a reference with the same intended
-compositor output for that comparison, such as 9ade1d90 for the December 6
-renderer work. Earlier revisions can differ in how the SDR path applies AO.
-Keep the GPU free of game processes during timing comparisons.
+Run the 64 standalone regressions through the same runner as the full suite.
+Use a full Git checkout so the comparison builds can read their pinned revisions
+locally. A missing Git object fails the comparison. The scripts never fetch code
+or write a reference into the client.
+
+```sh
+python scripts/run_tests.py --agent --require client --suite automated-regressions
+```
+
+The selection has 54 Windows cases, nine POSIX cases and one portable camera
+capture case. Run it on Windows and under WSL or another POSIX host. Check the
+per-test results across both reports. A single platform cannot pass every case.
+Windows needs Zig and D3D9. Set up the client, StormLib and world cache as for
+the full suite. Generated fixtures and candidate DLLs stay in each test's
+output directory. Explicit file and backend arguments are still supported.
+
+- Paired builds take sources and headers from the same commit. Some tests
+  compare a single production path with a deliberately disabled optimization.
+  For example, the terrain capacity control changes only the cache length to
+  512 entries. Pass the original archive with `--baseline` to reproduce that run.
+- Native model and light cases read the client's model and shader assets.
+  The normal test constructs a camera orbit, an occluder and an independent
+  geometric reference from the stock HumanFemale mesh. It measures the frontal
+  part of the head, keeps the full mesh for rasterization and checks that
+  disabling shadows fails the image comparison. Supply `--fixture` for the
+  original captured scene and its exact sample count.
+- The unshadowed lighting case renders the same SDR and HDR inputs with the
+  specialized shader and with the ordinary fallback. It verifies successful
+  draws and compares color, raw lighting and distance. Pass `--capture` to
+  replace the authored inputs with a complete scene, depth and camera bank.
+- The optional AO case compares all 26 frames against `82cba0af` using
+  `--correctness-only` and `--compare-pixels`. For timing, pass an explicit
+  `--reference` and keep the GPU free. Repeat `--backend` to compare native
+  D3D9 and DXVK. The fog clipping case measures timings only with `--benchmark`.
+
+### External recordings and private stage
+
+The following data cannot be regenerated from a stock client. A missing
+prerequisite produces a named skip. The last two tests are outside the 64-case
+selection.
+
+| Test | Required data |
+|---|---|
+| `test_camera_upstream_capture.py` | Set `NORTHLIGHT_DUSKWOOD_CAPTURE` to the 0.3.94 Duskwood session, or put it under `$NORTHLIGHT_ARCHIVE/renderer/runtime-diagnostics-0.3.94`. The loader accepts the directory itself or one complete child directory. For frames 3 and 4 and cascades 0 and 1 supply all 12 `capture-{frame}-s0-c{cascade}-{frame.json,static.fgr,live.fgr}` files from the same session. Use the override to disambiguate multiple sessions. |
+| `test_contact_normal_endpoints.py` | Under `$NORTHLIGHT_ARCHIVE/renderer/runtime-diagnostics-0.3.69` supply the original F12 wall and ground recording. It needs `capture-1-constants.f32` (272 floats, 1088 bytes) and `capture-1-{distance,normals,light}.fgr`. A later register bank is incompatible with the fitted geometry. |
+| `test_release_live_gate.py` | On Windows set `NORTHLIGHT_RELEASE_PACKAGE` to a matching x86 release ZIP and `NORTHLIGHT_LIVE_STAGE` to its private verified client stage, including `baseline.json`. Use `--output` under the stage, outside its client. This gate launches the isolated client. Keep these variables unset during ordinary offline runs. |
 
 ## The full suite
 
@@ -75,6 +111,9 @@ with everything it started, and an unexpected runner error fails only that test.
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
 ## Fixture build cache
+
+Each build checks the content of its inputs, even when a generator preserves the
+file sizes and timestamps. Compiles within one build share header digests.
 
 Most Zig GPU test fixtures compile through `fp.build_fixture(command, env=, log=, timeout=)`
 (`northlight_paths.py`). It compiles each source to an object (`-c -MD`) and links with the original
@@ -130,6 +169,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |
 | `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; shares the job pool like any other test |
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
+| `requires=duskwood` | One complete offline Duskwood session, as described above |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
 | `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
 | `shared-build=<script.py>` | Run a helper from `tests/` once in the job pool. Consumers get its completed output directory in `NORTHLIGHT_TEST_SHARED_BUILD` and must copy any mutable files into their own `fp.output_dir()`. A failed build fails all its consumers. |

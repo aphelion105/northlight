@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx manual  (needs --baseline)
+# northlight-test: requires=cxx
 """Reproduce the observed 778-draw cyclic terrain workload using real cache code.
-CPU fake D3D only; compares the backed-up header, never runs the game.
+CPU fake D3D only. Compare a 512-entry control or a supplied historical archive.
 """
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
@@ -9,7 +9,7 @@ import argparse, ast, json, subprocess, tarfile, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument('--baseline', type=Path, required=True)
+parser.add_argument('--baseline', type=Path)
 args = parser.parse_args()
 nodes = ast.parse((HERE / 'test_terrain_snapshot.py').read_text()).body
 values = {n.targets[0].id: ast.literal_eval(n.value) for n in nodes
@@ -42,10 +42,19 @@ int main(){
 report = {'game_launched': False, 'scope': '778 distinct immutable tracked draw contracts; exact vertex/index equality; fake D3D, not FPS', 'runs': []}
 with tempfile.TemporaryDirectory(prefix='terrain-capacity-') as temp:
     root = Path(temp)
-    with tarfile.open(args.baseline) as archive:
-        names = [m for m in archive.getmembers() if m.name.endswith('/renderer/terrain_capture_bounds.h')]
-        assert len(names) == 1
-        baseline = archive.extractfile(names[0]).read()
+    if args.baseline:
+        with tarfile.open(args.baseline) as archive:
+            names = [m for m in archive.getmembers() if m.name.endswith('/renderer/terrain_capture_bounds.h')]
+            assert len(names) == 1
+            baseline = archive.extractfile(names[0]).read()
+    else:
+        # The public history starts after the capacity increase. Isolate that
+        # variable on the production implementation and require actual misses.
+        import re
+        current = fp.src('terrain_capture_bounds.h').read_bytes()
+        baseline, count = re.subn(rb'constexpr size_t ContentEntries=\d+;', b'constexpr size_t ContentEntries=512;', current)
+        assert count == 1 and baseline != current
+    report['control'] = 'archive' if args.baseline else 'production cache with 512 entries'
     for name, header, expected in [('baseline-512', baseline, 0), ('current-bounded', fp.src('terrain_capture_bounds.h').read_bytes(), 778)]:
         directory = root / name
         directory.mkdir()

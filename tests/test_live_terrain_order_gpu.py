@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client manual timing
+# northlight-test: requires=windows-gpu,zig,client
 """Paired production terrain upload and pixel oracle, with a frozen pre-change header."""
 import argparse
 import hashlib
@@ -12,14 +12,25 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 from windows_gpu_guard import processes
+from historical_headers import HistoricalHeaders
 
 p=argparse.ArgumentParser(__doc__)
-p.add_argument('--output',type=Path,required=True)
-p.add_argument('--baseline-header',type=Path,required=True)
-p.add_argument('--backend',type=Path,action='append',required=True)
+p.add_argument('--output',type=Path)
+p.add_argument('--baseline-header',type=Path)
+p.add_argument('--backend',type=Path,action='append')
 p.add_argument('--timing',action='store_true')
-a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
+a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
+out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
+frozen = None
+if a.baseline_header is None:
+    frozen = HistoricalHeaders(out, 'a0437875', sources=True)
+    a.baseline_header = frozen.root / 'src/world/world_renderer.h'
 sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
 inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.cpp'),*fp.SRC.rglob('*.inl'),Path(__file__),ROOT/'tests/live_terrain_order_gpu.cpp',a.baseline_header.resolve(),*a.backend]}
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
@@ -28,10 +39,13 @@ games=processes();executables={};owners={};results=[]
 for label in ['baseline','current']:
     header=a.baseline_header if label=='baseline' else fp.src('world_renderer.h')
     exe=out/(label+'.exe');includes=['-I'+str(header.resolve().parent)] if label=='baseline' else []
+    historical = frozen and label == 'baseline'
+    root = frozen.root if historical else ROOT
+    flags = frozen.flags if historical else fp.test_include_flags()
     owners[label]='#include "live_terrain_indices.h"' in header.read_text(encoding='utf-8')
     if owners[label]:includes+=['-DNORTHLIGHT_LIVE_TERRAIN_INDEX_OWNER_TEST=1']
-    command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,*fp.test_include_flags(),ROOT/'tests/live_terrain_order_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
-    with (out/(label+'-compile.log')).open('w') as log:subprocess.run(list(map(str,command)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
+    command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,*flags,'-I'+str(fp.TESTS),ROOT/'tests/live_terrain_order_gpu.cpp',*(root/fp.src(s).relative_to(ROOT) for s in sources),'-luser32','-luuid','-o',exe]
+    fp.build_fixture(command,env=env,log=(out/(label+'-compile.log')),timeout=300)
     executables[label]=exe
 for index,backend in enumerate(a.backend):
     images={}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig,client
 """Production material codec: same surface, different camera rotations; no game."""
 import argparse, importlib.util, os, subprocess, sys
 from pathlib import Path
@@ -36,7 +36,7 @@ for key,name in [('TEMP','temp'),('TMP','temp'),('ZIG_LOCAL_CACHE_DIR','zig-loca
 (out/'dxvk.conf').write_text('dxvk.allowFse = False\nd3d9.presentInterval = 0\n')
 env.update(DISABLE_VULKAN_OBS_CAPTURE='1',DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DXVK_LOG_PATH=str(out))
 exe=out/'rotation.exe'
-subprocess.run(list(map(str,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),fp.TESTS/'material_frame_rotation_gpu.cpp','-luser32','-o',exe])),env=env,check=True)
+fp.build_fixture([fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),fp.TESTS/'material_frame_rotation_gpu.cpp','-luser32','-o',exe],env=env)
 guard.processes()
 backend=Path(os.environ.get('NORTHLIGHT_TEST_D3D9',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'))
 run=subprocess.run([str(exe),str(backend),str(out)+'/'],cwd=out,env=env,capture_output=True,text=True,timeout=120)

@@ -1,15 +1,21 @@
-# northlight-test: requires=windows-gpu,zig,client manual timing
+# northlight-test: requires=windows-gpu,zig,client timing
 """Actual material pose producer -> normal capture, old/new policy in one executable."""
 from pathlib import Path
 import argparse,hashlib,json,os,shutil,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 fp.use_source_modules()
 import client_fixtures
 from world_scene_builder import Assets
 from extract_signatures import variants
 from windows_gpu_guard import processes
-p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',type=Path,action='append',required=True);p.add_argument('--benchmark',action='store_true');p.add_argument('--range-shortcut',action='store_true',help='Compare r107 range publication/query with the shortcut; handoff stays enabled in both policies.');p.add_argument('--source-budget',action='store_true',help='Compare repeated-source CPU charging with separate warm consumers and disabled GPU residency.');p.add_argument('--indexed',action='store_true',help='Use indexed geometry in the source-budget fixture.');p.add_argument('--source-pattern',choices=['repeat','pairs','interleaved'],default='repeat');p.add_argument('--budget-negative-control',action='store_true');p.add_argument('--residency',choices=['disabled','warm'],default='disabled');a=p.parse_args();assert a.residency=='disabled' or a.source_budget;assert (a.source_pattern=='repeat' and not a.budget_negative_control) or a.source_budget;assert not (a.range_shortcut and a.source_budget);assert not a.indexed or a.source_budget
+p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--benchmark',action='store_true');p.add_argument('--range-shortcut',action='store_true',help='Compare r107 range publication/query with the shortcut; handoff stays enabled in both policies.');p.add_argument('--source-budget',action='store_true',help='Compare repeated-source CPU charging with separate warm consumers and disabled GPU residency.');p.add_argument('--indexed',action='store_true',help='Use indexed geometry in the source-budget fixture.');p.add_argument('--source-pattern',choices=['repeat','pairs','interleaved'],default='repeat');p.add_argument('--budget-negative-control',action='store_true');p.add_argument('--residency',choices=['disabled','warm'],default='disabled');a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
+assert a.residency=='disabled' or a.source_budget;assert (a.source_pattern=='repeat' and not a.budget_negative_control) or a.source_budget;assert not (a.range_shortcut and a.source_budget);assert not a.indexed or a.source_budget
 games=[p for p in processes() if p['name'].lower().startswith('wow')];out=a.output.resolve();out.mkdir(exist_ok=True,parents=True);overlay=out/'overlay';overlay.mkdir(exist_ok=True)
 source=fp.src('auto_displacement_renderer.h').read_text();marker='if(!reusePose&&(view.low[2]>48.f||view.high[2]<-48.f))publishPose(view);';assert source.count(marker)==1
 source=source.replace('class NorthlightAutoDisplacement {','extern bool northlightLocalPoseHandoff;\nclass NorthlightAutoDisplacement {',1).replace(marker,'if(northlightLocalPoseHandoff&&!reusePose&&(view.low[2]>48.f||view.high[2]<-48.f))publishPose(view);');(overlay/'auto_displacement_renderer.h').write_bytes(source.encode())

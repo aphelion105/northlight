@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,windows-gpu manual
+# northlight-test: requires=windows-gpu,zig,client
 """Normal-map capability memoization: actual D3D9 pixels and failure retry."""
 import subprocess,sys,os
 from pathlib import Path

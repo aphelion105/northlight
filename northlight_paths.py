@@ -465,7 +465,6 @@ def use_source_modules():
 FIXTURE_CACHE_LIMIT = 5 << 30   # bytes kept by prune_fixture_cache
 _TWO_TOKEN_FLAGS = {'-I', '-D', '-U', '-L', '-include', '-isystem', '-target', '-x'}
 _COMPILED_SUFFIXES = {'.cpp', '.cc', '.cxx', '.c'}
-_hash_memo = {}
 
 
 def fixture_cache_dir():
@@ -487,15 +486,6 @@ def build_only_done():
     the last build and before anything that touches a device, the client or a timer."""
     if os.environ.get('NORTHLIGHT_TEST_BUILD_ONLY') == '1':
         raise SystemExit(0)
-
-
-def _file_sha(path):
-    path = Path(path)
-    stat = path.stat()
-    stamp = (str(path), stat.st_mtime_ns, stat.st_size)
-    if stamp not in _hash_memo:
-        _hash_memo[stamp] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return _hash_memo[stamp]
 
 
 @lru_cache(maxsize=32)
@@ -604,6 +594,18 @@ class _Build:
         self.env, self.timeout, self.output, self.commands = env, timeout, [], []
         self.hits = self.misses = 0
         self._lock = threading.Lock()
+        self._hashes = {}
+
+    def file_sha(self, path):
+        # Share header digests only within this compile/link invocation.
+        # Generated inputs can be rewritten between builds with identical
+        # size and timestamps, including on coarse-grained filesystems.
+        path = Path(path)
+        stat = path.stat()
+        stamp = (str(path), stat.st_mtime_ns, stat.st_size)
+        if stamp not in self._hashes:
+            self._hashes[stamp] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return self._hashes[stamp]
 
     def count(self, hit):
         with self._lock:
@@ -646,8 +648,8 @@ def prune_fixture_cache(limit=FIXTURE_CACHE_LIMIT):
 def _publish_entry(scratch, entry, patience=10):
     """Move the finished folder `scratch` to `entry`, replacing a stale one.
 
-    Windows refuses to rename a folder while any program has a file in it open, and file watchers and
-    indexers open new files for a few milliseconds, so there a refusal is retried for `patience` seconds."""
+    File watchers can briefly block a rename on Windows volumes, including
+    when Python runs under WSL. Limit retries to `patience` seconds."""
     deadline = time.monotonic() + patience
     while True:
         if entry.exists():
@@ -656,18 +658,18 @@ def _publish_entry(scratch, entry, patience=10):
             os.replace(scratch, entry)
             return
         except PermissionError:
-            if os.name != 'nt' or time.monotonic() >= deadline:
+            if time.monotonic() >= deadline:
                 raise
         time.sleep(0.01)
 
 
-def _cache_key(source, flags):
+def _cache_key(build, source, flags):
     name = _normalize(str(source))
     # Many fixtures generate unrelated "oracle.cpp" files. Keep each variant
     # available to its serial measurement even if another prebuild ran later.
     identity = [ZIG_VERSION, flags, name]
     if '<out>' in name:
-        identity.append(_file_sha(source))
+        identity.append(build.file_sha(source))
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:32]
 
 
@@ -735,7 +737,7 @@ def _cached_object(build, cache, key, compile_command, system_root, target):
     def valid():
         try:
             deps = json.loads((entry / 'deps.json').read_text(encoding='utf-8'))
-            if (entry / 'o.obj').is_file() and all(_file_sha(_expand(p)) == h for p, h in deps.items()):
+            if (entry / 'o.obj').is_file() and all(build.file_sha(_expand(p)) == h for p, h in deps.items()):
                 os.utime(entry)
                 return _pin_object(entry / 'o.obj', target)
         except (OSError, ValueError):
@@ -752,7 +754,7 @@ def _cached_object(build, cache, key, compile_command, system_root, target):
         scratch.mkdir()
         try:
             build.run(compile_command(scratch / 'o.obj', scratch / 'o.d'))
-            deps = {_normalize(p): _file_sha(p)
+            deps = {_normalize(p): build.file_sha(p)
                     for p in _parse_depfile((scratch / 'o.d').read_text(encoding='utf-8', errors='replace'))
                     if not (system_root and os.path.normcase(p).startswith(system_root)) and Path(p).is_file()}
             (scratch / 'o.d').unlink()
@@ -809,7 +811,7 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
                     obj = Path(link_dir) / (uuid.uuid4().hex + '.obj')
                     build.run([command[0], 'c++', *compile_flags, quiet, '-c', '-o', obj, source])
                     return obj
-                key = _cache_key(source, key_flags)
+                key = _cache_key(build, source, key_flags)
                 return _cached_object(
                     build, cache, key,
                     lambda obj, dep: [command[0], 'c++', *compile_flags, quiet, '-c', '-MD', '-MF', dep, '-o', obj, source],

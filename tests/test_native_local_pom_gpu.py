@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,stormlib,zig,windows-gpu manual
+# northlight-test: requires=client,stormlib,zig,windows-gpu
 """Real native endpoint/POM composition: clear/dark cubes, shared hit/miss, state faults."""
 from pathlib import Path
 import json
