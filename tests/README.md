@@ -104,8 +104,13 @@ python3 scripts/run_tests.py --agent             # compact output for AI agents 
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
 ```
 
-Reports go to `out/test-output/<run>/<test>/` (logs in `out/test-output/<run>/logs/`). Nothing is
-written into the tree unless you pass `--record`. Each run saves per-test durations to
+Reports go to `out/test-output/<run>/<test>/` (logs in `out/test-output/<run>/logs/`).
+The runner keeps the eight most recent completed automatic runs for this checkout.
+It skips unfinished runs, older reports without ownership metadata and direct script output.
+Use `--output <new-directory>` or `--record <version>` to retain evidence indefinitely.
+For routine checks, `--discard-passed` removes passing tests' fixture directories after execution
+and keeps logs, reports and failure artifacts. It also works with `--output` and is
+incompatible with `--record`. Each run saves per-test durations to
 `out/test-durations.json`; the next run starts the longest tests first. A timed-out test is killed
 with everything it started, and an unexpected runner error fails only that test. `validate_*.py` and `verify_*.py` run only when
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
@@ -137,8 +142,8 @@ and falls back to NMake. Existing CMake trees retain their generator.
 
 `NORTHLIGHT_FIXTURE_CACHE`: unset uses `out/fixture-cache`; `0` disables it and the compile command
 runs exactly as written (a single invocation); a folder path uses that folder.
-`run_tests.py --strict` uses a fresh `<run>/fixture-cache`, so the gate stays a cold build (objects
-are still shared within the run). On ordinary runs, the D3D11 test reuses a locked CMake tree only
+`run_tests.py --strict` shares a fresh `<run>/fixture-cache` within the run and removes it
+on exit. On ordinary runs, the D3D11 test reuses a locked CMake tree only
 for the same checkout, runner input digest and build environment. CMake configures and builds the
 target on every invocation. All hardware checks run again, including on a cache hit. To clear the
 cache, delete `out/fixture-cache`.

@@ -474,6 +474,50 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(error.exception.code,2);self.assertEqual(sentinel.read_text(),'old evidence')
         self.run.assert_not_called()
 
+    def test_retention_only_retires_completed_automatic_runs_of_this_checkout(self):
+        parent = self.root / 'out/test-output'
+        self.output = parent / '20260101-000000-00000001'
+        self.assertEqual(self.invoke(), 0)
+        self.assertNotIn('automatic_run', self.report())
+        pending = parent / '20260101-000000-00000002'
+        pending.mkdir()
+        (pending / 'results.json').write_text('{')
+        other = parent / '20260101-000000-00000003'
+        other.mkdir()
+        (other / 'results.json').write_text(json.dumps({'automatic_run': dict(checkout='other', id=other.name)}))
+        with mock.patch.object(runner, 'KEEP_RUNS', 1), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner.main(['--agent']), 0)
+            saved = {self.output, pending, other}
+            old, = set(parent.iterdir()) - saved
+            self.assertEqual(runner.main(['--agent']), 0)
+            self.assertFalse(old.exists())
+            self.assertTrue(saved.issubset(parent.iterdir()))
+            latest, = set(parent.iterdir()) - saved
+            self.assertTrue((latest / 'results.json').is_file())
+            runner.prune_test_runs(old)  # A concurrent finisher was already retired.
+            self.assertTrue(latest.is_dir())
+            self.assertEqual(runner.main(['--record', 'sample', '--agent']), 0)
+            record, = (fp.RECORDS / 'validation-sample').iterdir()
+            self.assertNotIn('automatic_run', json.loads((record / 'results.json').read_text()))
+            self.assertTrue(latest.is_dir())
+
+    def test_discard_passed_preserves_reports_logs_and_failure_artifacts(self):
+        self.test.write_text('# northlight-test: shared-build=shared.py\n')
+        self.add_test('test_failure.py', '# northlight-test: shared-build=failed_shared.py\n')
+        def execute(command, env, **kwargs):
+            folder = Path(env['NORTHLIGHT_TEST_OUTPUT_DIR'])
+            folder.mkdir()
+            (folder / 'fixture.bin').touch()
+            return subprocess.CompletedProcess(command, int(folder.name == 'test_failure'))
+        self.run.side_effect = execute
+        self.assertEqual(self.invoke('--discard-passed'), 1)
+        self.assertFalse((self.output / 'test_sample').exists())
+        self.assertFalse((self.output / 'shared').exists())
+        self.assertTrue((self.output / 'failed_shared/fixture.bin').exists())
+        self.assertTrue((self.output / 'test_failure/fixture.bin').exists())
+        self.assertTrue((self.output / 'logs/test_sample.log').exists())
+        self.assertEqual(self.report()['counts']['PASS'], 1)
+
     def test_saved_pass_is_rejected_after_later_source_changes(self):
         self.assertEqual(self.invoke('--strict'),0)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -567,7 +611,10 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual([c[1] for c in calls],[False])
 
     def test_strict_gives_the_run_a_fresh_fixture_cache_unless_disabled(self):
-        calls=self.record_calls('# northlight-test:\n')
+        def populate(name, build, env):
+            if env['NORTHLIGHT_FIXTURE_CACHE'] != '0':
+                Path(env['NORTHLIGHT_FIXTURE_CACHE']).mkdir(exist_ok=True)
+        calls=self.record_calls('# northlight-test:\n', hook=populate)
         with mock.patch.dict(runner.os.environ):
             runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
             self.assertEqual(self.invoke('--suite','source'),0)
@@ -579,6 +626,9 @@ class ProjectHarness(unittest.TestCase):
             runner.os.environ['NORTHLIGHT_FIXTURE_CACHE']=str(self.root/'elsewhere')
             self.assertEqual(self.invoke('--suite','source','--strict'),0)
             self.assertEqual(Path(calls[-1][2]['NORTHLIGHT_FIXTURE_CACHE']),self.output/'fixture-cache')
+            self.assertFalse((self.output/'fixture-cache').exists())
+            self.assertTrue((self.root/'out/fixture-cache').is_dir())
+            self.assertEqual(os.environ['NORTHLIGHT_FIXTURE_CACHE'], str(self.root/'elsewhere'))
             self.assertNotIn('NORTHLIGHT_TEST_CACHE_INPUTS', calls[-1][2])
         self.output=self.root/'out/run3'
         with mock.patch.dict(runner.os.environ,{'NORTHLIGHT_FIXTURE_CACHE':'0'}):
@@ -652,6 +702,18 @@ class ProjectHarness(unittest.TestCase):
 
 
 class TestClientInputs(unittest.TestCase):
+    def test_posix_ignores_drive_paths_in_shared_ini(self):
+        settings = {'out': r'X:\scratch', 'tools': 'X:/tools', 'client': '/mnt/x/client'}
+        with mock.patch.object(fp, '_ini_cache', settings), mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(os, 'name', 'posix'):
+                self.assertIsNone(fp.setting('out'))
+                self.assertIsNone(fp.setting('tools'))
+                self.assertEqual(fp.setting('client'), '/mnt/x/client')
+                os.environ['NORTHLIGHT_OUT'] = 'build'
+                self.assertEqual(fp.setting('out'), 'build')
+            with mock.patch.object(os, 'name', 'nt'):
+                self.assertEqual(fp.setting('tools'), 'X:/tools')
+
     def test_config_visible_to_concurrent_probes(self):
         started, release = threading.Event(), threading.Event()
         real_read = fp.configparser.ConfigParser.read

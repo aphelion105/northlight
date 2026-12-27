@@ -938,7 +938,10 @@ python3 scripts/run_tests.py --agent             # compact output for AI agents 
 python3 scripts/run_tests.py                     # full test inventory; inspect skips and requirements
 ```
 
-Reports go to `<NORTHLIGHT_OUT>/test-output/<run>/<test>/`. Each run gets a unique directory.
+Reports go to `<NORTHLIGHT_OUT>/test-output/<run>/<test>/`. The runner keeps the last eight
+completed automatic runs per checkout. Use `--discard-passed` for routine checks to keep
+reports, logs and failure artifacts while clearing passing tests' fixtures. Use
+`--output <new-directory>` to keep a run outside automatic cleanup.
 `--record <version>` instead keeps that same structure under `renderer/records/validation-<version>/<run>/` (ignored by git; no test reads from it). The test
 tags (`requires=`, `slow`, `timing`, `manual`, `known-fail=`), the skip rules, `tests/discovery.txt`
 and the rules for writing a test are in [tests/README.md](../tests/README.md). With no client,
@@ -1000,7 +1003,8 @@ establish compatibility with the production renderer or in-game FPS.
 
 Nothing in the code names a machine path. Each setting comes from, in order, an environment
 variable, then `northlight.local.ini` (copy [northlight.local.ini.example](../northlight.local.ini.example);
-it is ignored by git), then a default. `python3 northlight_paths.py` prints what resolves.
+it is ignored by git), then a default. POSIX hosts, including WSL, ignore Windows drive
+paths in the shared INI file. `python3 northlight_paths.py` prints what resolves.
 
 | Variable | Default | Used for |
 |---|---|---|

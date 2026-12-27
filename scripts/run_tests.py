@@ -22,6 +22,7 @@ builds its fixtures earlier, in the pool (see tests/README.md, "Fixture build ca
 """
 import argparse
 import concurrent.futures as cf
+import contextlib
 import fnmatch
 import hashlib
 import heapq
@@ -47,6 +48,7 @@ TAG_LINE = re.compile(r'^#\s*northlight-test:(.*)$', re.M)
 known_fail = {}   # test name -> reason, from 'known-fail=<reason>'
 DISCOVERY = fp.TESTS / 'discovery.txt'
 SUITES = fp.TESTS / 'suites.json'
+KEEP_RUNS = 8
 
 
 def suites():
@@ -313,7 +315,32 @@ def discover(patterns, everything=None):
     return [p for p in everything if any(fnmatch.fnmatch(p.name, n) or fnmatch.fnmatch(p.stem, n) for n in names)]
 
 
+def prune_test_runs(current):
+    """Keep the newest completed automatic runs for this checkout, even with a shared output root."""
+    completed = []
+    for folder in current.parent.iterdir():
+        if not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}', folder.name):
+            continue
+        report = folder / 'results.json'
+        try:
+            if report.resolve(strict=True) != report or not report.is_file():
+                continue
+            data = json.loads(report.read_text(encoding='utf-8'))
+            if isinstance(data, dict) and data.get('automatic_run') == dict(checkout=str(fp.REPO), id=folder.name):
+                completed.append((report.stat().st_mtime_ns, folder))
+        except (OSError, ValueError, RuntimeError):
+            continue  # In progress, unreadable or concurrently retired.
+    for _, folder in sorted(completed, reverse=True)[KEEP_RUNS:]:
+        if folder != current:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def main(argv=None):
+    with contextlib.ExitStack() as cleanup:
+        return run_tests(argv, cleanup)
+
+
+def run_tests(argv, cleanup):
     started = time.perf_counter()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: tests/test_*.py)')
@@ -322,6 +349,7 @@ def main(argv=None):
     ap.add_argument('--list', action='store_true', help='list the selection without probing tools or running tests')
     ap.add_argument('--strict', action='store_true', help='require PASS for every selected test; no skips or known failures')
     ap.add_argument('--output', type=Path, help='new run directory (must not already exist)')
+    ap.add_argument('--discard-passed', action='store_true', help='remove passing test fixtures after the run, keeping logs and reports')
     ap.add_argument('--verify-report', type=Path, help='accept an existing PASS report only if it still matches this tree')
     ap.add_argument('--require', default=os.environ.get('NORTHLIGHT_REQUIRE', ''),
                     help='comma-separated requirements that must be available (FAIL instead of SKIP)')
@@ -333,10 +361,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.suite and args.patterns:
         ap.error('Choose a suite or test patterns, not both.')
-    if args.verify_report and (args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record):
+    if args.verify_report and (args.suite or args.patterns or args.list or args.update_discovery or args.output or args.record or args.discard_passed):
         ap.error('--verify-report is a separate read-only operation.')
     if args.record and args.output:
         ap.error('Choose --record or --output, not both.')
+    if args.record and args.discard_passed:
+        ap.error('--record keeps all test artifacts. Omit --discard-passed.')
     if args.update_discovery and (args.patterns or args.suite):
         ap.error('--update-discovery inventories the whole suite; do not combine it with a selection.')
     if args.jobs is not None and args.jobs < 1 or args.timeout < 1:
@@ -417,22 +447,20 @@ def main(argv=None):
         out_root.mkdir(parents=True, exist_ok=False)
     except FileExistsError:
         ap.error(f'Run directory already exists: {out_root}; choose a new path.')
-    if args.strict and os.environ.get('NORTHLIGHT_FIXTURE_CACHE') != '0':
-        os.environ['NORTHLIGHT_FIXTURE_CACHE'] = str(out_root / 'fixture-cache')   # a gate is a cold build
-    else:
-        if fp.fixture_cache_dir() is not None:   # fixed here: a script that moves NORTHLIGHT_OUT keeps the shared cache
-            os.environ['NORTHLIGHT_FIXTURE_CACHE'] = str(fp.fixture_cache_dir())
-            done = step('Pruning the fixture cache')
-            try:
-                fp.prune_fixture_cache()
-            except OSError:
-                pass
-            done()
+    fixture_cache = fp.fixture_cache_dir()
+    if fixture_cache is not None and args.strict:
+        fixture_cache = out_root / 'fixture-cache'   # a gate is a cold build
+        cleanup.callback(shutil.rmtree, fixture_cache, ignore_errors=True)
+    elif fixture_cache is not None:
+        done = step('Pruning the fixture cache')
+        with contextlib.suppress(OSError):
+            fp.prune_fixture_cache()
+        done()
     prefix = [] if args.no_nice or not shutil.which('nice') else ['nice', '-n', '15']
     done = step(f'Hashing {len(set(files))} input files')
     before = input_snapshot(files)
     # A CMake fixture can retain its build tree only across identical developer runs.
-    cache_inputs = input_identity(before) if not args.strict and fp.fixture_cache_dir() is not None else None
+    cache_inputs = input_identity(before) if not args.strict and fixture_cache is not None else None
     git_before = git_state()
     done()
 
@@ -502,6 +530,8 @@ def main(argv=None):
         t, flags = item
         folder = out_root / '.build' / t.stem if build_only else out_root / t.stem
         env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8')
+        # Pin the cache for children even when a test changes NORTHLIGHT_OUT.
+        env['NORTHLIGHT_FIXTURE_CACHE'] = str(fixture_cache) if fixture_cache is not None else '0'
         env.pop('NORTHLIGHT_TEST_CACHE_INPUTS', None)
         if cache_inputs:
             env['NORTHLIGHT_TEST_CACHE_INPUTS'] = cache_inputs
@@ -560,7 +590,7 @@ def main(argv=None):
         return 'timing' in item[1]
     history = load_durations()
     serial = [i for i in plan if exclusive(i)]
-    prebuild = [i for i in serial if 'prebuild' in i[1]] if fp.fixture_cache_dir() is not None else []
+    prebuild = [i for i in serial if 'prebuild' in i[1]] if fixture_cache is not None else []
     # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.
     pool = [(i, False) for i in plan if not exclusive(i)] + [(i, True) for i in prebuild]
     pool.sort(key=lambda p: (-history.get(p[0][0].name + ('#build' if p[1] else ''), 1e9 if 'slow' in p[0][1] else 0.0),
@@ -657,7 +687,23 @@ def main(argv=None):
                                  **builds.get(name, dict(build_seconds=0.0, fixture_cache_hits=0, fixture_cache_misses=0)),
                                  command=prefix + [sys.executable, '-u', str(paths_by_name[name])] if (out_root / 'logs' / (Path(name).stem + '.log')).is_file() else None)
                       for name, result in sorted(results.items())})
+    if args.discard_passed:
+        disposable = set(shared_builds)
+        for test, flags in plan:
+            if results[test.name][0] == 'PASS':
+                disposable.add(test)
+            else:
+                disposable.discard(shared_builder(flags))
+        for script in disposable:
+            folder = out_root / script.stem
+            if folder.parent == out_root and folder.name not in ('.', '..'):
+                shutil.rmtree(folder, ignore_errors=True)
+    if not args.output and not args.record:
+        report['automatic_run'] = dict(checkout=str(fp.REPO), id=run_id)
     (out_root / 'results.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    if 'automatic_run' in report:
+        with contextlib.suppress(OSError):
+            prune_test_runs(out_root)
     def display_path(path):
         return path.relative_to(fp.REPO) if fp.REPO in path.parents else path
 

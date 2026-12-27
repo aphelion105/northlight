@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from tempfile import TemporaryDirectory
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 REPO = Path(__file__).resolve().parent
 RENDERER = REPO / 'renderer'       # windows-package/, mac-package/, pipeline and packaging tools, the built DLL
@@ -75,7 +75,12 @@ def setting(name):
             except (configparser.Error, UnicodeDecodeError, OSError) as e:
                 print(f'northlight_paths: ignoring unreadable {LOCAL_INI.name}: {str(e).splitlines()[0]}', file=sys.stderr)
         _ini_cache = settings
-    return _ini_cache.get(name) or None
+    value = _ini_cache.get(name)
+    # WSL can share a checkout with Windows. A drive path would create a
+    # literal directory named after the Windows path under the current cwd.
+    if value and os.name != 'nt' and PureWindowsPath(value).drive and not value.startswith('/'):
+        return None
+    return value or None
 
 
 def _path(name):
