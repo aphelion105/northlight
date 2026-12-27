@@ -1311,12 +1311,12 @@ def check_tideglass_reflection_sources(run_parallel, write_world_geometry, fixtu
 
 def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixture_dir, root):
     """Cached scenery off the screen: how far it reaches, and indoor models only on request."""
-    def case(name, wall, category=2, **settings):
+    def case(name, wall, category=2, geometry=None, **settings):
         """A cached wall this many yards ahead. The visible one stands too far off to reflect."""
         home = root / name
         stage_layer(fixture_dir, home / 'layer')
-        write_world_geometry([(wall, -wall, -.8), (wall, wall, -.8), (wall, wall, wall), (wall, -wall, wall)],
-                             [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=home / 'world-cache', category=category)
+        write_world_geometry(*(geometry or ([(wall, -wall, -.8), (wall, wall, -.8), (wall, wall, wall), (wall, -wall, wall)],
+                                            [(0, 1, 2, 0), (0, 2, 3, 0)])), cache_root=home / 'world-cache', category=category)
         settings = dict(Enable=1, Surface=1, AnimationSeconds=2.75, TestRain=0, AntiAliasing=0, WaveStrength=0, ReflectionSurfaceFlat=1,
                         ReflectionProducer=3, ReflectionScenery=1, ReflectionDebug=1) | settings
         (home / 'water.ini').write_text('[Water]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items()), encoding='ascii')
@@ -1328,6 +1328,12 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
     cases = {(wall, reach): case(f'wall-{wall}-{reach}', wall, ReflectionDistance=reach) for wall in reaches for reach in (0, 1, 2)}
     cases |= {('indoor', wall, details): case(f'indoor-{wall}-{details}', wall, category=3, ReflectionSceneryDetails=details)
               for wall in (38, 240) for details in (0, 1)}
+
+    def walls(count):
+        # Along the right side of the view, where the tree lists the farthest wall first.
+        return ([(x, -10 - .005 * i, z) for i in range(count) for x, z in ((-400, -200), (400, -200), (0, 500))],
+                [(3 * i, 3 * i + 1, 3 * i + 2, 0) for i in range(count)])
+    cases |= {('walls', count): case(f'walls-{count}', 38, geometry=walls(count)) for count in (1, 12000)}
     results = dict(zip(cases, run_parallel(list(cases.values()))))
     image = {name: result[0] for name, result in results.items()}
 
@@ -1339,9 +1345,13 @@ def check_tideglass_reflection_scenery(run_parallel, write_world_geometry, fixtu
     for wall, details, shown in ((38, 0, False), (38, 1, True), (240, 0, False), (240, 1, False)):
         count = hits(('indoor', wall, details))
         assert (count > 200) == shown and (count == 0) != shown, (wall, details, count, results['indoor', wall, details][1][-2400:])
+    # Walls hidden behind the first one must not use up the steps a ray may take.
+    found = {count: hits(('walls', count)) for count in (1, 12000)}
+    assert found[1] > 200 and image['walls', 1] == image['walls', 12000], (found, results['walls', 12000][1][-2400:])
     log = results[470, 1][1]
     assert 'reach=480 of 480 details=0' in log and 'details=1' in results['indoor', 38, 1][1], log[-2400:]
-    print('Tideglass reflection scenery: cached walls reached to 480, 528 and 816 yards; indoor models only nearby and on request')
+    print('Tideglass reflection scenery: cached walls reached to 480, 528 and 816 yards; indoor models only nearby and on request; '
+          'thousands of hidden walls changed nothing')
 
 
 def check_tideglass_actor_reflections(run_parallel, write_world_geometry, receiver_archive, fixture_dir, root):

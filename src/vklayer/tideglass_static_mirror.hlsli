@@ -51,7 +51,9 @@ float4 mirrorDiffuse(bool ship,uint texels,MirrorMaterial material,float2 uv)
     return lerp(lerp(mirrorTap(ship,texels,material,base),mirrorTap(ship,texels,material,base+int2(1,0)),f.x),
                 lerp(mirrorTap(ship,texels,material,base+int2(0,1)),mirrorTap(ship,texels,material,base+1),f.x),f.y);
 }
+static const uint MirrorStack=32;
 // Offsets count from the model's first word. The direction may have any length, `best` counts in multiples of it.
+// Visits the nearest box first, so scenery behind a hit is never searched.
 bool traceMirror(bool ship,uint first,float3 origin,float3 direction,inout float best,out uint found,out float2 bary,out bool complete)
 {
     found=0;
@@ -61,18 +63,41 @@ bool traceMirror(bool ship,uint first,float3 origin,float3 direction,inout float
     const uint4 offsets=mirrorWords(ship,first)+first;
     const uint4 limits=mirrorWords(ship,first+4);
     if(limits.w!=1||limits.y==0||limits.z==0)return false;
-    const uint nodeCount=limits.y;
     const float3 inv=(direction<0?-1.:1.)/max(abs(direction),1.e-8);
-    [loop] for(uint node=0,visited=0;node<nodeCount;){
-        if(++visited>2048){best=limit;return false;}
-        const uint base=offsets.x+9*node;
-        const uint4 boxLo=mirrorWords(ship,base),boxHi=mirrorWords(ship,base+4);
-        const float3 a=(asfloat(boxLo.xyz)-origin)*inv,z=(asfloat(boxHi.xyz)-origin)*inv;
-        const float3 entry=min(a,z),leave=max(a,z);
-        if(max(max(entry.x,entry.y),max(entry.z,.02))>min(min(leave.x,leave.y),min(leave.z,best))){node=boxLo.w;continue;}
-        ++node;
-        const uint count=ship?shipModels.Load(4*(base+8)):reflectionBvh.Load(4*(base+8));
-        [loop] for(uint j=boxHi.w;j<boxHi.w+count;++j){
+    uint waiting[MirrorStack];
+    float entries[MirrorStack];
+    uint size=0,visited=0,node=0,end=limits.y;
+    bool hit=false;
+    [loop] for(;;){
+        // Siblings go on the stack with the nearest on top.
+        const uint bottom=size;
+        [loop] while(node<end){
+            if(++visited>2048||size==MirrorStack){best=limit;return false;}
+            const uint base=offsets.x+9*node;
+            const uint4 boxLo=mirrorWords(ship,base);
+            const float3 boxHi=asfloat(mirrorWords(ship,base+4).xyz);
+            const float3 a=(asfloat(boxLo.xyz)-origin)*inv,z=(boxHi-origin)*inv;
+            const float3 nearest=min(a,z),leave=max(a,z);
+            const float entry=max(max(nearest.x,nearest.y),max(nearest.z,.02));
+            if(entry<=min(min(leave.x,leave.y),min(leave.z,best))){
+                uint slot=size++;
+                [loop] for(;slot>bottom&&entries[slot-1]<entry;--slot){
+                    waiting[slot]=waiting[slot-1];
+                    entries[slot]=entries[slot-1];
+                }
+                waiting[slot]=node;
+                entries[slot]=entry;
+            }
+            node=boxLo.w;
+        }
+        if(!size)break;
+        --size;
+        if(entries[size]>best)continue;
+        const uint base=offsets.x+9*waiting[size];
+        const uint2 faces=mirrorWords(ship,base+5).zw;   // first and count
+        end=mirrorWords(ship,base).w;
+        node=faces.y?end:waiting[size]+1;
+        [loop] for(uint j=faces.x;j<faces.x+faces.y;++j){
             const uint4 tri=mirrorWords(ship,offsets.y+4*j);
             const MirrorVertex v0=loadVertex(ship,offsets.z+8*tri.x),v1=loadVertex(ship,offsets.z+8*tri.y),v2=loadVertex(ship,offsets.z+8*tri.z);
             const float3 e1=v1.position-v0.position,e2=v2.position-v0.position,p=cross(direction,e2),s=origin-v0.position;
@@ -81,14 +106,15 @@ bool traceMirror(bool ship,uint first,float3 origin,float3 direction,inout float
             const float3 q=cross(s,e1);
             const float2 uv=float2(dot(s,p),dot(direction,q))/det;
             const float t=dot(e2,q)/det;
-            if(min(uv.x,uv.y)<0||uv.x+uv.y>1||t<=.02||t>=best)continue;
+            // Of two faces in the same place the first in the list wins, whatever order the boxes came in.
+            if(min(uv.x,uv.y)<0||uv.x+uv.y>1||t<=.02||t>best||(t==best&&(!hit||j>found)))continue;
             const MirrorMaterial m=loadMaterial(ship,offsets.w+11*tri.w);
             if(m.cutoff>0&&mirrorDiffuse(ship,first+limits.x,m,v0.uv+uv.x*(v1.uv-v0.uv)+uv.y*(v2.uv-v0.uv)).a<m.cutoff)continue;
-            best=t;found=j;bary=uv;
+            best=t;found=j;bary=uv;hit=true;
         }
     }
     complete=true;
-    return best<limit;
+    return hit;
 }
 // Rows of toModel turn a world direction into the model's space.
 float3 shadeMirror(bool ship,uint first,uint found,float2 bary,float3x3 toModel)
