@@ -11,6 +11,8 @@ static void logf(const char* f,...){va_list a;va_start(a,f);std::vprintf(f,a);st
 #include "fixtures/material_normal_cache_reference.h"
 struct Device:ForwardIDirect3DDevice9{unsigned calls=0;bool fail=true;Device(IDirect3DDevice9* d):ForwardIDirect3DDevice9(d){}HRESULT STDMETHODCALLTYPE GetDeviceCaps(D3DCAPS9* c)override{++calls;if(fail){fail=false;return E_FAIL;}return real->GetDeviceCaps(c);}};
 template<class Cache>static unsigned run(IDirect3DDevice9* d,const std::vector<IDirect3DTexture9*>& sources,std::vector<uint64_t>& hashes){Device wrapped(d);Cache cache(&wrapped);assert(!cache.resolve(sources[0]));assert(wrapped.calls==1);
+ // Refusals are memoized for the frame. Retry the failed source next frame.
+ cache.endFrame();
  for(auto* source:sources){ok(d->BeginScene());auto* normal=cache.resolve(source);assert(normal);ok(d->EndScene());D3DSURFACE_DESC desc{};ok(normal->GetLevelDesc(0,&desc));IDirect3DSurface9 *surface=nullptr,*readback=nullptr;ok(normal->GetSurfaceLevel(0,&surface));ok(d->CreateOffscreenPlainSurface(desc.Width,desc.Height,desc.Format,D3DPOOL_SYSTEMMEM,&readback,nullptr));ok(d->GetRenderTargetData(surface,readback));D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));uint64_t hash=14695981039346656037ull;for(unsigned y=0;y<desc.Height;++y)for(unsigned x=0;x<desc.Width*4;++x)hash=(hash^static_cast<const unsigned char*>(lock.pBits)[size_t(y)*lock.Pitch+x])*1099511628211ull;ok(readback->UnlockRect());drop(surface);drop(readback);hashes.push_back(hash);cache.endFrame();}
  return wrapped.calls;
 }

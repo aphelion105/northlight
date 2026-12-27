@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,zig,windows-gpu manual
+# northlight-test: requires=windows-gpu,zig,client,stormlib
 """Native material sharing: exact captured readbacks, aliases and device fallback."""
 from pathlib import Path
 import argparse, hashlib, json, os, shutil, subprocess, sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path,required=True);ap.add_argument('--baseline',type=Path,required=True);ap.add_argument('--allow-game-process',action='store_true');args=ap.parse_args()
+from fixture_inputs import native_programs
+ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path);ap.add_argument('--baseline',type=Path);ap.add_argument('--allow-game-process',action='store_true',default=os.environ.get('NORTHLIGHT_TEST_ALLOW_RUNNING_GAME')=='1');args=ap.parse_args()
+if args.output is None:
+    args.output = fp.output_dir() / 'run'
 if not args.allow_game_process:
     processes=subprocess.check_output(['tasklist','/FO','CSV'],text=True).lower()
     assert 'wow.exe' not in processes,'Use --allow-game-process for isolated correctness while the client is open'
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
-baseline=args.baseline.resolve();override=out/'duplicate-headers';override.mkdir(exist_ok=True)
-for name in ['native_local_light_patch','native_local_light_renderer']:shutil.copyfile(baseline/f'{name}.before.h',override/f'{name}.h')
+from native_local_comparison import control_header
+override = out / 'duplicate-headers'
+if args.baseline is None:
+    control_header(override, duplicate_material=True)
+else:
+    override.mkdir(exist_ok=True)
+    for name in ('native_local_light_patch', 'native_local_light_renderer'):
+        shutil.copyfile(args.baseline / f'{name}.before.h', override / f'{name}.h')
+programs = native_programs(out / 'programs')
 sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
 files=[fp.src('native_local_light_patch.h'),fp.src('native_local_light_renderer.h'),Path(__file__),fp.TESTS/'native_local_sharing_checks.h',*[fp.TESTS/f'native_local_{kind}_gpu.cpp' for kind in ['light','pom','displacement','material_sharing']]]
 # Include all production headers in the guard; actual composition depends on POM/displacement helpers.
-files+=list((fp.REPO/'src').rglob('*.h'))
+files+=list((fp.REPO/'src').rglob('*.h')) + list(override.glob('*.h'))
 guard={str(p):sha(p) for p in set(files)}
 backends={'native':fp.system_d3d9(),**{name:fp.client_root()/f'renderer-backends/{name}/{name}_d3d9.dll' for name in ['dxvk','dxvk2']}}
 executables={};commands=[]
@@ -28,7 +38,7 @@ for kind in ['light','pom','displacement','material_sharing']:
 results=[]
 for backend,dll in backends.items():
  for kind in ['material_sharing','light','pom','displacement']:
-  families=['synthetic'] if kind=='material_sharing' else ['captured-m2'] if kind=='displacement' else ['m2','wmo']
+  families=['synthetic'] if kind=='material_sharing' else ['opaque-m2'] if kind=='displacement' else ['m2','wmo']
   for family in families:
    modes=['gpu','cpu'] if kind=='displacement' else ['default']
    for mode in modes:
@@ -39,9 +49,11 @@ for backend,dll in backends.items():
      if mode=='cpu':env['NORTHLIGHT_TEST_DISPLACEMENT_CPU']='1'
      cmd=[str(executables[kind,variant]),str(dll)]
      if kind!='material_sharing':
-      fixture=fp.REPO/'out/event-rootcause-20261107-r14/lamp'/('current/captured-m2' if kind=='displacement' else f'native-regression/{family}')
+      fixture = programs / ('opaque' if kind == 'displacement' else family)
       cmd+=list(map(str,[fixture/'native-vs.bin',fixture/'native-ps.bin',run,family,fp.COMPILED]))
      r=subprocess.run(cmd,cwd=run,env=env,capture_output=True,text=True,timeout=180);(run/'gpu.log').write_text(r.stdout+r.stderr);print(backend,kind,family,mode,variant,r.returncode,flush=True);r.check_returncode()
+     if kind != 'material_sharing':
+         assert digest.stat().st_size > 0, f'No image readbacks in {run}'
      digests.append(digest.read_bytes());results.append({'backend':backend,'kind':kind,'family':family,'mode':mode,'variant':variant,'readbacks':len(digests[-1].splitlines()),'digest_sha256':sha(digest),'log':str(run/'gpu.log')})
     if len(digests)==2:assert digests[0]==digests[1],f'Full-readback mismatch {backend}/{kind}/{family}/{mode}'
 dependencies=set()
@@ -50,6 +62,7 @@ for exe in executables.values():
  for path in guard:
   if path.replace('\\','/') in text.replace('\\','/'):dependencies.add(path)
 assert str(fp.src('native_local_light_patch.h')) in dependencies
+assert str(override / 'native_local_light_renderer.h') in dependencies
 exceptions={p:{'before':s,'after':sha(p),'included_by_test':p in dependencies} for p,s in guard.items() if sha(p)!=s}
 assert not any(item['included_by_test'] for item in exceptions.values()),'A compiled dependency changed during final matrix'
 

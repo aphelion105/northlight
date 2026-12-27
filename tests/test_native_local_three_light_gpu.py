@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,stormlib,zig,windows-gpu manual
+# northlight-test: requires=client,stormlib,zig,windows-gpu
 """Exact three-source native endpoints, physical-slot permutations and GPU displacement."""
 from pathlib import Path
 import hashlib

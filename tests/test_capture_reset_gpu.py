@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client manual
+# northlight-test: requires=windows-gpu,zig,client
 """Real production Reset: preserve bounded immutable captures and point shaders."""
 import argparse,hashlib,json,os,subprocess,sys
 from pathlib import Path
@@ -11,7 +11,7 @@ inputs={str(p):sha(p) for folder in (fp.SRC,fp.SHADERS) for p in folder.rglob('*
 path,index,digest,*_=client_fixtures.PROGRAMS['OneBoneVs3'];(out/'model.bin').write_bytes(client_fixtures._read([(path,index,digest)])[path,index])
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp'];exe=out/'capture-reset.exe'
 command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'capture_reset_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
-with (out/'compile.log').open('w') as f:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=f,stderr=subprocess.STDOUT,check=True,timeout=300)
+fp.build_fixture(command,env=fp.zig_env(),log=(out/'compile.log'),timeout=300)
 backends=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'];runs=[]
 for i,backend in enumerate(backends):
  run=out/str(i);run.mkdir();(run/'northlight-quality.ini').write_text('[Quality]\nDiagnostics=0\nEffects=0\nHDR=0\n');env={**os.environ,'NORTHLIGHT_QUALITY_FILE':str(run/'northlight-quality.ini'),'DXVK_LOG_PATH':str(run),'DISABLE_VULKAN_OBS_CAPTURE':'1'}

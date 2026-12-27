@@ -53,5 +53,5 @@ int main(int argc,char** argv){assert(argc>=3);const unsigned kind=unsigned(std:
         const Vec3 from=a+Vec3(0,0,2),direction={.01f,.02f,-1};const auto hit=b.trace(from,direction,.001f,10.f);
         add(hit.hit);add(hit.backFace);add(hit.distance);add(hit.position);add(hit.normal);add(hit.geometricNormal);add(hit.albedo);add(hit.triangle);const bool blocked=b.occluded(from,direction,10.f);add(blocked);
     }
-    std::printf("BVH_BUILD_PASS kind=%u mode=%s triangles=%zu tree=%016llx rays=%016llx buildMs=%.6f ownBytes=%zu refused=%u oom=%u\n",kind,mode.c_str(),triangles,(unsigned long long)tree,(unsigned long long)digest,buildMs,b.ownBytes(),refused,allocationFailures);
+    std::printf("BVH_BUILD_PASS kind=%u mode=%s triangles=%zu tree=%016llx rays=%016llx buildMs=%.6f ownBytes=%zu objectBytes=%zu sceneBytes=%zu refused=%u oom=%u\n",kind,mode.c_str(),triangles,(unsigned long long)tree,(unsigned long long)digest,buildMs,b.ownBytes(),sizeof(BVH),b.scene().retainedBytes(),refused,allocationFailures);
 }

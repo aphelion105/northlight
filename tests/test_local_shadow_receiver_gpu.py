@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig
 """Self-shadow stripes, grazing receivers and real blockers on all cube faces."""
 import argparse,ctypes,hashlib,importlib.util,json,os,subprocess,sys,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 sys.path.insert(0,str(fp.SCRIPTS/'shaders'))
 from shader_compiler import Compiler
-parser=argparse.ArgumentParser(__doc__);parser.add_argument('--backend',action='append',required=True);parser.add_argument('--compatible-compiler',action='store_true');parser.add_argument('--soft',action='store_true');parser.add_argument('--native',action='store_true');args=parser.parse_args()
+parser=argparse.ArgumentParser(__doc__);parser.add_argument('--backend',action='append');parser.add_argument('--compatible-compiler',action='store_true');parser.add_argument('--soft',action='store_true');parser.add_argument('--native',action='store_true');args=parser.parse_args()
+if args.backend is None:
+    args.backend = [str(default_d3d9())]
 if args.native and args.soft:parser.error('--native and --soft select different receiver paths')
 api=ctypes.WinDLL('kernel32',use_last_error=True);api.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p];api.CreateMutexW.restype=ctypes.c_void_p;api.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_ulong];api.ReleaseMutex.argtypes=[ctypes.c_void_p];api.CloseHandle.argtypes=[ctypes.c_void_p]
 mutex=api.CreateMutexW(None,0,'Local\\NorthlightOfflineGPU')

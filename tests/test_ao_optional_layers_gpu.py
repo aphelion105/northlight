@@ -1,13 +1,23 @@
-# northlight-test: requires=windows-gpu,zig,client manual timing
+# northlight-test: requires=windows-gpu,zig,client
 """Shared world compositor: optional pass counts, live switches and paired CPU/GPU timings."""
 from pathlib import Path
-import argparse,hashlib,json,math,os,re,statistics,struct,subprocess,sys,tarfile
+import argparse,hashlib,json,math,os,re,statistics,struct,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
+from historical_headers import HistoricalHeaders
 from windows_gpu_guard import processes
 
-p=argparse.ArgumentParser(__doc__);p.add_argument('--reference',required=True);p.add_argument('--output',type=Path,required=True)
-p.add_argument('--backend',action='append',type=Path,required=True);p.add_argument('--size',default='3840x2160');p.add_argument('--correctness-only',action='store_true');p.add_argument('--mode',type=int,default=0,choices=range(7));p.add_argument('--compare-pixels',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser(__doc__);p.add_argument('--reference');p.add_argument('--output',type=Path)
+p.add_argument('--backend',action='append',type=Path);p.add_argument('--size',default='3840x2160');p.add_argument('--correctness-only',action='store_true');p.add_argument('--mode',type=int,default=0,choices=range(7));p.add_argument('--compare-pixels',action='store_true');a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
+if a.reference is None:
+    a.reference = '82cba0af'
+    a.correctness_only = True
+    a.compare_pixels = True
 assert not a.compare_pixels or a.correctness_only
 processes(allow_game=None if a.correctness_only else False);out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
 width,height=map(int,a.size.split('x'));assert width>=640 and height>=360
@@ -23,27 +33,18 @@ def run(label,command,cwd=ROOT):
  if r.returncode:print((r.stdout+r.stderr)[-4500:],flush=True)
  r.check_returncode();print('PASS',label,flush=True);return r.stdout
 try:
- reference = subprocess.check_output(['git', 'rev-parse', '--verify', a.reference+'^{commit}'],
-                                     cwd=ROOT, text=True).strip()
- report['reference_commit'] = reference
- baseline = out/'reference'
- baseline.mkdir()
- # Compile all production files from the same commit, including transitive
- # headers. Mixing a historical WorldRenderer with current pass owners breaks
- # whenever a pass moves to its own header.
- archive = out/'reference.tar'
- subprocess.run(['git', 'archive', '--format=tar', '-o', str(archive), reference, 'src'], cwd=ROOT, check=True)
- with tarfile.open(archive) as source:
-  source.extractall(baseline, filter='data')
- archive.unlink()
+ frozen = HistoricalHeaders(out, a.reference, sources=True)
+ report['reference_commit'] = frozen.commit
+ baseline = frozen.root
  for mode, source_root in [('current', ROOT), ('reference', baseline)]:
   extra=['-DNORTHLIGHT_OPTIONAL_LAYER_REFERENCE=1'] if mode=='reference' else []
-  includes=[str(source_root/Path(flag).relative_to(ROOT)) if flag!='-I' else flag
-            for flag in fp.include_flags()]
-  run('compile-'+mode,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',
+  includes = frozen.flags if mode == 'reference' else fp.test_include_flags()
+  fp.build_fixture([fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',
       '-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*extra,*includes,
       '-I'+str(ROOT/'tests'),ROOT/'tests/ao_optional_layers_gpu.cpp',
-      *(source_root/fp.src(name).relative_to(ROOT) for name in sources),'-luser32','-luuid','-o',out/(mode+'.exe')])
+      *(source_root/fp.src(name).relative_to(ROOT) for name in sources),'-luser32','-luuid','-o',out/(mode+'.exe')],
+      env=env,log=out/('compile-'+mode+'.log'),timeout=600)
+  report['runs'].append(dict(label='compile-'+mode,exit_code=0))
  # Compile both binaries before any timed work; ABBA process ordering for each backend.
  for backend_index,backend in enumerate(a.backend):
   for index,mode in enumerate(['reference','current'] if a.correctness_only else ['reference','current','current','reference']):

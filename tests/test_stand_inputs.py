@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig,client manual
+# northlight-test: requires=windows-exe,zig,client
 """Dedicated Windows imported-context host; reads the client file, never executes it."""
 import argparse
 import hashlib
@@ -13,9 +13,11 @@ import northlight_paths as fp
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--output',type=Path)
     parser.add_argument('--client',type=Path,default=fp.client_root()/'Wow.exe')
     args=parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
     if os.name!='nt':raise SystemExit('Use the Windows CPU host; no game or graphics runtime is involved.')
     args.output.mkdir(parents=True,exist_ok=False)
     sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,stormlib,zig,windows-gpu manual
+# northlight-test: requires=client,stormlib,zig,windows-gpu
 """Native camera stability, smooth normals and exact near-cap legacy admission."""
 from pathlib import Path
 import argparse,hashlib,json,os,re,subprocess,sys
@@ -44,7 +44,7 @@ float4 ProbeNormal(float3 view:TEXCOORD1):COLOR0{float3 p,n;nativeLocalReceiver(
         for name,source in sources.items():
             if variant=='baseline' and name=='scale':continue
             command=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*(['-I',baseline] if variant=='baseline' else []),*fp.test_include_flags(),'-I',fp.TESTS,fp.TESTS/source,'-luser32','-o',out/f'{variant}-{name}.exe']
-            with (out/f'{variant}-{name}-compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
+            fp.build_fixture(command,env=fp.zig_env(),log=(out/f'{variant}-{name}-compile.log'),timeout=180)
     if hashes()!=before:raise RuntimeError('Production inputs changed during compilation')
     (out/'source-hashes.json').write_text(json.dumps(before,indent=2))
 if args.prepare_only:sys.exit(0)

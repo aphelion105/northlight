@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig,client
 """Exact MRT coverage for early material alpha rejection; hidden device, no game."""
 import argparse,hashlib,importlib.util,json,os,subprocess,sys
 from pathlib import Path
@@ -19,16 +19,30 @@ inputs={str(path):sha(path) for path in watched};compiler=Compiler(allow_compati
 vertex=out/'vertex.hlsl'
 vertex.write_text('''float4 Control:register(c0);struct O{float4 p:POSITION;float2 uv:TEXCOORD0;float2 mask:TEXCOORD1;float3 normal:TEXCOORD5;float4 clip:TEXCOORD7;float4 color:COLOR0;float4 fade:COLOR1;};O VS(float4 p:POSITION,float2 uv:TEXCOORD0){O o;o.p=p;o.uv=uv;o.mask=uv;o.normal=float3(0,0,1);o.clip=float4(p.xy*4,0,4);o.color=float4(1,1,1,Control.x);o.fade=Control.x;return o;}''')
 compiler.compile(vertex,'VS','vs_3_0',out/'vs.bin')
-for name,source in [('reference',baseline),('current',fp.SHADERS/'auto_bump_capture.hlsl')]:
+entries = ('BumpGrass', 'BumpTerrainLayer', 'BumpNative', 'BumpNormalGrass')
+current = (fp.SHADERS/'auto_bump_capture.hlsl').read_text()
+# Undo only the early-clip optimization. Keep newer foliage, material and
+# terrain output encodings identical on both sides of this exact MRT test.
+late = current
+for entry in entries:
+    definition = next(line for line in current.splitlines() if line.startswith(f'CaptureResult {entry}('))
+    assert definition.count('clip(alpha-BumpCapture.z);') == 1
+    assert 'clip(alpha-BumpCapture.z);' not in next(
+        line for line in baseline.read_text().splitlines() if line.startswith(f'CaptureResult {entry}('))
+    original = definition.replace('clip(alpha-BumpCapture.z);', '')
+    flag = 'alpha POM_ID_ARGUMENT,true' if 'POM_ID_ARGUMENT' in definition else 'alpha,true'
+    assert original.count(flag) == 1 and 'if(!alphaChecked)clip(alpha-BumpCapture.z);' in current
+    late = late.replace(definition, original.replace(flag, flag[:-4] + 'false'))
+for name,source in [('reference',late),('current',current)]:
     folder=out/name;folder.mkdir(exist_ok=True)
-    (folder/'auto_bump_capture.hlsl').write_bytes(source.read_bytes())
+    (folder/'auto_bump_capture.hlsl').write_text(source, encoding='utf-8')
     (folder/'auto_parallax.hlsl').write_bytes((fp.SHADERS/'auto_parallax.hlsl').read_bytes())
 exe=out/'micro.exe'
 subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'material_early_alpha_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 env=fp.zig_env();env.update(DXVK_LOG_PATH=str(out),DXVK_STATE_CACHE_PATH=str(out),DXVK_SHADER_CACHE_PATH=str(out))
 backend=Path(os.environ.get('NORTHLIGHT_TEST_D3D9',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'))
 runs=[]
-for entry in ['BumpGrass','BumpTerrainLayer','BumpNative','BumpNormalGrass']:
+for entry in entries:
     for name in ['reference','current']:
         compiler.compile(out/name/'auto_bump_capture.hlsl',entry,'ps_3_0',out/(name+'.bin'))
         validate_assembly(out/(name+'.bin.asm'),'ps_3_0')

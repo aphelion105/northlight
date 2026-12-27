@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig manual timing
+# northlight-test: requires=windows-gpu,zig timing
 """Pending normal maps reuse the bounded source index until the next frame."""
 from pathlib import Path
 import argparse,hashlib,json,os,re,statistics,subprocess,sys
@@ -7,9 +7,12 @@ sys.path[:0]=[str(ROOT),str(ROOT/'scripts'),str(ROOT/'tests')]
 import northlight_paths as fp
 from build_renderer import source_identity
 from windows_gpu_guard import processes
-p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',type=Path,action='append')
+p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append')
 p.add_argument('--reference',type=Path,help='Include a frozen auto_normal_cache.h for same-executable ABBA')
-a=p.parse_args();initial=processes();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
+a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+initial=processes();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
 identity=source_identity();sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 backends=a.backend or [fp.system_d3d9()]
 inputs=[Path(__file__),ROOT/'tests/material_pending_frame_gpu.cpp',ROOT/'tests/auto_normal_reuse_gpu.cpp',ROOT/'tests/composite_distance_gpu.cpp',ROOT/'tests/removal_distance_gpu.cpp',*backends]

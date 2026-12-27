@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib manual
+# northlight-test: requires=windows-gpu,zig,client,stormlib
 """Opaque Westguard barracks faces match fail-open replay after peer readiness."""
 import argparse
 import hashlib
@@ -10,13 +10,18 @@ import subprocess
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 fp.use_source_modules()
 from world_scene_builder import Assets, Builder
 
 p = argparse.ArgumentParser(__doc__)
-p.add_argument('--output', type=Path, required=True)
-p.add_argument('--backend', type=Path, action='append', required=True)
+p.add_argument('--output', type=Path)
+p.add_argument('--backend', type=Path, action='append')
 a = p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
 out = a.output.resolve()
 out.mkdir(parents=True, exist_ok=False)
 sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()

@@ -123,7 +123,16 @@ static void quad(Target& t){viewport(t);ok(d->SetVertexShader(nullptr));ok(d->Se
 static IDirect3DPixelShader9* ps(const std::string& p){auto b=read(p);IDirect3DPixelShader9* s=nullptr;ok(d->CreatePixelShader((DWORD*)b.data(),&s));return s;}
 static IDirect3DVertexShader9* vs(const std::string& p){auto b=read(p);IDirect3DVertexShader9* s=nullptr;ok(d->CreateVertexShader((DWORD*)b.data(),&s));return s;}
 static std::vector<unsigned char> capturedPixels(IDirect3DTexture9* texture,unsigned w,unsigned h){Target t;t.t=texture;t.w=w;t.h=h;t.bytes=8;t.format=D3DFMT_A16B16G16R16F;ok(texture->GetSurfaceLevel(0,&t.s));ok(d->CreateOffscreenPlainSurface(w,h,t.format,D3DPOOL_SYSTEMMEM,&t.read,nullptr));auto data=pixels(t);t.read->Release();t.s->Release();return data;}
-static void nearImage(const std::vector<unsigned char>& a,const std::vector<unsigned char>& b){assert(a.size()==b.size());for(size_t i=0;i<a.size();i+=2){unsigned short x,y;std::memcpy(&x,a.data()+i,2);std::memcpy(&y,b.data()+i,2);assert(std::fabs(half(x)-half(y))<.002f);}}
+static void nearImage(const char* label,const std::vector<unsigned char>& a,const std::vector<unsigned char>& b){
+    assert(a.size()==b.size());
+    for(size_t i=0;i<a.size();i+=2){
+        unsigned short x,y;std::memcpy(&x,a.data()+i,2);std::memcpy(&y,b.data()+i,2);
+        if(!(std::fabs(half(x)-half(y))<.002f)){
+            std::fprintf(stderr,"%s pixel=%zu channel=%zu expected=%g got=%g\n",label,i/8,(i%8)/2,half(x),half(y));
+            assert(false);
+        }
+    }
+}
 #include "model_normal_batch.inc"
 #include "model_normal_merge.inc"
 #include "model_normal_stream.inc"
@@ -267,11 +276,11 @@ int main(int argc,char**argv){
             if(frame==8)pixels(fixedNormals,dir+tag+"-fixed-normals.fgr");
             if(frame==8&&elevation==0){
                 auto baseline=pixels(normals),fixed=pixels(fixedNormals);ok(d->SetRenderTarget(0,guardNormals.s));
-                ok(d->SetPixelShader(noDistancePS));bind(13,modelNormals->texture());quad(guardNormals);nearImage(fixed,pixels(guardNormals));ok(d->SetPixelShader(fixedNormalPS));
-                modelInfo[0]=0;ok(d->SetPixelShaderConstantF(79,modelInfo,1));quad(guardNormals);nearImage(baseline,pixels(guardNormals));modelInfo[0]=1;ok(d->SetPixelShaderConstantF(79,modelInfo,1));bind(13,nullptr);
+                ok(d->SetPixelShader(noDistancePS));bind(13,modelNormals->texture());quad(guardNormals);nearImage("no distance",fixed,pixels(guardNormals));ok(d->SetPixelShader(fixedNormalPS));
+                modelInfo[0]=0;ok(d->SetPixelShaderConstantF(79,modelInfo,1));quad(guardNormals);nearImage("disabled",baseline,pixels(guardNormals));modelInfo[0]=1;ok(d->SetPixelShaderConstantF(79,modelInfo,1));bind(13,nullptr);
                 auto captured=capturedPixels(modelNormals->texture(),W,H);
                 for(unsigned invalid=0;invalid<3;++invalid){auto data=captured;for(size_t at=0;at<data.size();at+=8){unsigned short lanes[4];std::memcpy(lanes,data.data()+at,8);if(lanes[3]){if(invalid==0)lanes[3]+=16;else{lanes[0]=lanes[1]=lanes[2]=0;if(invalid==2)lanes[3]=0x3c00;}std::memcpy(data.data()+at,lanes,8);}}
-                    IDirect3DTexture9* stale=nullptr;ok(d->CreateTexture(W,H,1,0,D3DFMT_A16B16G16R16F,D3DPOOL_MANAGED,&stale,nullptr));D3DLOCKED_RECT lock{};ok(stale->LockRect(0,&lock,nullptr,0));for(unsigned y=0;y<H;++y)std::memcpy(static_cast<char*>(lock.pBits)+size_t(y)*lock.Pitch,data.data()+size_t(y)*W*8,W*8);ok(stale->UnlockRect(0));bind(13,stale);quad(guardNormals);nearImage(baseline,pixels(guardNormals));bind(13,nullptr);stale->Release();
+                    IDirect3DTexture9* stale=nullptr;ok(d->CreateTexture(W,H,1,0,D3DFMT_A16B16G16R16F,D3DPOOL_MANAGED,&stale,nullptr));D3DLOCKED_RECT lock{};ok(stale->LockRect(0,&lock,nullptr,0));for(unsigned y=0;y<H;++y)std::memcpy(static_cast<char*>(lock.pBits)+size_t(y)*lock.Pitch,data.data()+size_t(y)*W*8,W*8);ok(stale->UnlockRect(0));bind(13,stale);quad(guardNormals);nearImage(invalid==0?"stale depth":"invalid normal",baseline,pixels(guardNormals));bind(13,nullptr);stale->Release();
                 }
                 std::puts("MODEL_NORMALS_VALIDATION_PASS stale_depth zero_normal disabled no_distance");
             }

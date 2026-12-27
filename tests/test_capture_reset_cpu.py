@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig manual
+# northlight-test: requires=windows-exe,zig
 """Immutable source retention across Reset without stale-byte/prediction reuse."""
 import argparse,ast,hashlib,json,os,subprocess,sys
 from pathlib import Path

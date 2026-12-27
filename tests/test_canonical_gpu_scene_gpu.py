@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client,stormlib manual
+# northlight-test: requires=windows-gpu,zig,client,stormlib
 """Canonical native scene versus shipped peer layout, actual MRT/MSAA, no game."""
 import argparse,ast,hashlib,importlib.util,json,os,re,statistics,subprocess,sys
 from pathlib import Path
@@ -23,7 +23,7 @@ for key,name in [('TEMP','temp'),('TMP','temp'),('ZIG_LOCAL_CACHE_DIR','zig-loca
  (out/name).mkdir(exist_ok=True);env[key]=str(out/name)
 (out/'dxvk.conf').write_text('dxvk.allowFse = False\nd3d9.presentInterval = 0\n');env.update(DISABLE_VULKAN_OBS_CAPTURE='1',DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DXVK_LOG_PATH=str(out))
 exe=out/'canonical-scene.exe';command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra','-Werror','-I',str(headers),*fp.test_include_flags(),str(fp.TESTS/'canonical_gpu_scene_gpu.cpp'),'-luser32','-o',str(exe)]
-subprocess.run(command,env=env,check=True)
+fp.build_fixture(command,env=env)
 backend=Path(os.environ.get('NORTHLIGHT_TEST_D3D9',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'));base=[str(exe),str(backend),str(out)+'/',str(fixture)]
 guard.processes();result=subprocess.run(base,cwd=out,env=env,text=True,capture_output=True,timeout=240);exact=result.stdout;(out/'gpu.log').write_text(result.stdout+result.stderr)
 print(result.stdout+result.stderr,flush=True);result.check_returncode();assert 'CANONICAL_GPU_NATIVE_PASS' in exact and exact.count('GPU_SPARE_PIXELS_PASS')==6

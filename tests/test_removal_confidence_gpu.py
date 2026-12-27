@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual timing
+# northlight-test: requires=windows-gpu,zig,client timing
 """RemovalSmooth exact confidence/edge controls and warm GPU timestamp comparison."""
 import argparse, hashlib, json, os, struct, subprocess, sys
 from pathlib import Path
@@ -7,11 +7,19 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 from validate_removal_distance_gpu import fixture,image
 from validate_native_scene_trace import processes
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--baseline',type=Path,required=True);p.add_argument('--candidate',type=Path,required=True)
+from historical_headers import reference_file
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path);p.add_argument('--baseline',type=Path);p.add_argument('--candidate',type=Path)
 p.add_argument('--backend',type=Path,action='append',help='Explicit backend list; defaults to native D3D9 and installed DXVK 2/3.')
 p.add_argument('--capture-prefix',action='append',default=[],help='Additional frozen diagnostic inputs; raw pass equivalence, not full-scene replay.')
 a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+if a.baseline is None:
+    a.baseline = reference_file(out, '759f1efc', 'shaders/compiled/RemovalSmooth.bin')
+if a.candidate is None:
+    a.candidate = fp.COMPILED / 'RemovalSmooth.bin'
+assert a.candidate.read_bytes() != a.baseline.read_bytes(), 'Supply distinct shader programs'
 inputs={str(p):sha(p) for p in [Path(__file__),fp.TESTS/'removal_distance_gpu.cpp',fp.TESTS/'validate_removal_distance_gpu.py',a.baseline,a.candidate,fp.COMPILED/'WorldNormals.bin']}
 initial=processes();contended=any(p['name'].lower() in ('wow.exe','wow64.exe') for p in initial)
 exe=out/'removal.exe';cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',fp.TESTS/'removal_distance_gpu.cpp','-luser32','-o',exe]

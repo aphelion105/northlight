@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig
 """PCSS contact/width and real local resolve state, on native D3D9 and DXVK."""
 import argparse,ctypes,hashlib,json,os,subprocess,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 from scripts.shaders.shader_sources import world_source_text
 sys.path.insert(0,str(fp.SCRIPTS/'shaders'))
 from shader_compiler import Compiler,validate_assembly
 sys.path.insert(0,str(fp.TESTS))
 from validate_native_scene_trace import processes
-p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',action='append',required=True);p.add_argument('--benchmark',action='store_true');p.add_argument('--baseline-shaders',type=Path);p.add_argument('--fusion-only',action='store_true',help='Run the point-pass baseline comparison independently of the directional PCSS probe');a=p.parse_args()
+p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',action='append');p.add_argument('--benchmark',action='store_true');p.add_argument('--baseline-shaders',type=Path);p.add_argument('--fusion-only',action='store_true',help='Run the point-pass baseline comparison independently of the directional PCSS probe');a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [str(default_d3d9())]
 if a.fusion_only and (not a.baseline_shaders or a.benchmark):p.error('--fusion-only requires --baseline-shaders and excludes --benchmark')
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);initial_processes=processes()
 timing_valid=a.benchmark and os.environ.get('NORTHLIGHT_TEST_CORRECTNESS_ONLY')!='1' and not any(p['name'].lower() in ('wow.exe','wow64.exe') for p in initial_processes)
@@ -41,7 +46,7 @@ float4 PcssProbe(float2 uv:TEXCOORD0):COLOR0{
     env.update(DXVK_LOG_PATH=str(out),DISABLE_VULKAN_OBS_CAPTURE='1')
     exe=out/'pcss.exe'
     command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),str(fp.TESTS/'pcss_filters_gpu.cpp'),*(str(fp.src(s)) for s in sources),'-luser32','-luuid','-o',str(exe)]
-    with (out/'compile.log').open('w') as log:subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
+    fp.build_fixture(command,env=env,log=(out/'compile.log'),timeout=300)
     results=[]
     for index,backend in enumerate(a.backend):
         controls=[str((a.baseline_shaders/(name+'.bin')).resolve()) for name in ('LocalShadowResolve','LocalLightingSoft')] if a.baseline_shaders else []

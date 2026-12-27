@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx,client manual
+# northlight-test: requires=cxx,client
 """Actual raw PE / authored observations: strict stand provider and C ABI admission, no game execution."""
 import argparse
 import hashlib
@@ -19,9 +19,13 @@ def sha(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--client', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--client', type=Path)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
+    if args.client is None:
+        args.client = fp.client_root() / 'Wow.exe'
     if os.name == 'nt':
         raise SystemExit('Use the portable clang++/WSL CPU fixture; this does not load the DLL or create D3D.')
     args.output, args.client = args.output.resolve(), args.client.resolve()

@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig,client
 """Missing/occluded GI, sky orientation and normal confidence on real shaders."""
 import argparse
 import json
@@ -8,22 +8,28 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-from scripts.shaders.shader_sources import world_source_text
+from fixture_inputs import default_d3d9
+from scripts.shaders.shader_sources import world_source_at_ref, world_source_text
 sys.path[:0] = [str(fp.SCRIPTS/'shaders'), str(fp.TESTS)]
 from shader_compiler import Compiler
 import windows_gpu_guard
 
 p = argparse.ArgumentParser(__doc__)
-p.add_argument('--output', type=Path, required=True)
-p.add_argument('--baseline-source', type=Path, required=True)
-p.add_argument('--backend', type=Path, action='append', required=True)
+p.add_argument('--output', type=Path)
+p.add_argument('--baseline-source', type=Path)
+p.add_argument('--backend', type=Path, action='append')
 a = p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
 windows_gpu_guard.processes(allow_game=True)  # Correctness only; no timing claim.
 out = a.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 compiler = Compiler(allow_compatible_binary=True)
 for name, source in [('old', a.baseline_source), ('new', fp.SHADERS/'world_effects.hlsl')]:
-    text = world_source_text(source).replace('#include "auto_bump_normal.hlsl"', (fp.SHADERS/'auto_bump_normal.hlsl').read_text())
+    text = world_source_text(source) if source else world_source_at_ref(fp.REPO, '67d7b88c').decode('utf-8')
+    text = text.replace('#include "auto_bump_normal.hlsl"', (fp.SHADERS/'auto_bump_normal.hlsl').read_text())
     shader = out/(name+'.hlsl')
     query = '''
 float4 ProbeNormal:register(c116);

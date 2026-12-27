@@ -1,15 +1,20 @@
-# northlight-test: requires=windows-gpu,zig,client manual timing
+# northlight-test: requires=windows-gpu,zig,client timing
 """Paired private-depth seed -> actual WorldNormals; no game control."""
 import argparse,hashlib,json,os,shutil,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 fp.use_source_modules()
 import client_fixtures
 from world_scene_builder import Assets
 from extract_signatures import variants
 from windows_gpu_guard import processes
-p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',type=Path,action='append',required=True);p.add_argument('--timing',action='store_true');p.add_argument('--format',choices=['R32F','DF24','INTZ'],action='append');a=p.parse_args()
+p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--timing',action='store_true');p.add_argument('--format',choices=['R32F','DF24','INTZ'],action='append');a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.backend is None:
+    a.backend = [default_d3d9()]
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);games=processes()
 shutil.copyfile(client_fixtures.four_bone_body_vs3(),out/'body.bin');assets=Assets()
 try:
