@@ -21,20 +21,27 @@ struct PointCopyFaults:ForwardIDirect3DDevice9 {
  }
 };
 struct PointTerrainCoverageTest {
- static void staticContentDemand(IDirect3DDevice9* d){
+ static void staticContentDemand(IDirect3DDevice9* d,bool attached){
   WorldRenderer w(d);auto records=std::make_shared<NorthlightLocalShadowSignature::Records>();
   NorthlightLocalShadowSignature::Record record;record.low={-1,-1,0};record.high={1,1,0};record.content.words={123,456};record.content.triangles=2;records->push_back(record);
   w.uploadedLocalShadowRecords=records;w.meshGeneration=1;
   auto& slot=w.pointSlot();slot.selected={ {0,0,4},{1,1,1},1,12,42,3,NorthlightLocalLights::CastShadow};slot.cacheSource=42;
+  // The first stationary cube seeds six faces in one record walk. Attached
+  // lights and subsequent moves must not walk the scene for each position.
+  if(attached)slot.selected.flags|=NorthlightLocalLights::Attached;
+  const unsigned seed=attached?0u:1u;
   for(unsigned n=0;n<10000;++n){slot.selected.position[0]=float(n%100)*.001f;
    assert(w.pointStaticRebuild(slot.selected,true)==63);
-   for(unsigned face=0;face<6;++face)w.pointRememberStaticFace(face,true);
+   for(unsigned face=0;face<6;++face){
+    w.pointRememberStaticFace(face,true);
+    assert(slot.faceKnown[face]==(!attached&&n==0));
+   }
    slot.cacheValid=true;assert(w.pointStaticRebuild(slot.selected,false)==0);
   }
-  assert(!w.pointCold.contentPasses&&!w.pointCold.contentRecords);
-  ++w.meshGeneration;assert(w.pointStaticRebuild(slot.selected,false)==63);assert(w.pointCold.contentPasses==1);
+  assert(w.pointCold.contentPasses==seed&&w.pointCold.contentRecords==seed);
+  ++w.meshGeneration;assert(w.pointStaticRebuild(slot.selected,false)==63);assert(w.pointCold.contentPasses==seed+1);
   for(unsigned face=0;face<6;++face)w.pointRememberStaticFace(face,false);
-  ++w.meshGeneration;assert(w.pointStaticRebuild(slot.selected,false)==0);assert(w.pointCold.contentPasses==2);
+  ++w.meshGeneration;assert(w.pointStaticRebuild(slot.selected,false)==0);assert(w.pointCold.contentPasses==seed+2);
   auto changed=std::make_shared<NorthlightLocalShadowSignature::Records>(*records);(*changed)[0].content.words[0]++;
   w.uploadedLocalShadowRecords=changed;++w.meshGeneration;
   const auto expected=NorthlightPointShadow::staleFaces(slot.faceContent,slot.faceKnown,slot.faceSerial,w.pointFaceDigests(slot.selected),w.meshGeneration);
@@ -43,7 +50,7 @@ struct PointTerrainCoverageTest {
   for(unsigned face=0;face<6;++face)slot.faceSerial[face]=w.meshGeneration;
   assert(!w.pointStaticRebuild(slot.selected,false));
   w.uploadedLocalShadowRecords.reset();++w.meshGeneration;assert(w.pointStaticRebuild(slot.selected,false)==63);
-  std::puts("POINT_CONTENT_DEMAND_PASS movingPositions=10000 repeatedContentWalks=0 generations=exact changedContent=exact unknown=refresh");
+  std::printf("POINT_CONTENT_DEMAND_PASS movingPositions=10000 repeatedContentWalks=0 generations=exact changedContent=exact unknown=refresh attached=%u coldWalks=%u\n",unsigned(attached),seed);
  }
  static void directionalProofDemand(IDirect3DDevice9* d){
   WorldRenderer w(d);auto scene=std::make_shared<StaticShadow::Snapshot>();scene->map="proof-demand";scene->mapGeneration=1;
@@ -127,7 +134,7 @@ struct PointTerrainCoverageTest {
   original->Release();declaration->Release();std::puts("POINT_MOVING_LIGHT_CAPTURE_PASS triangles=99 minimum=100 poses=2 sameSource=1");
  }
  static void run(IDirect3DDevice9* d){
-  staticContentDemand(d);
+  staticContentDemand(d,false);staticContentDemand(d,true);
   directionalProofDemand(d);
   movingLightCapture(d);
   // One cached terrain blocker. The camera may see a different native portion

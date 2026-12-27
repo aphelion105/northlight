@@ -95,11 +95,11 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
                                   test_env={'NORTHLIGHT_TEST_HOST_POOL_SETS': '32'}))
 
     # Actor casters across 3 independent scene setups.
-    def make_actor_scene(name, right, up, **placement):
+    def make_actor_scene(name, right, up, lamps=None, **placement):
         layer, cache = private_layer(out, fixture_dir, name)
         write_tiles(cache, write_world_geometry, [(16, right - .5, up - .5), (16, right + .5, up - .5), (16, right + .5, up + .5),
                                                   (16, right - .5, up + .5)], **placement)
-        write_lamps(cache, [((20, right, up), (.9, .5, .3), 13, 40)])
+        write_lamps(cache, lamps or [((20, right, up), (.9, .5, .3), 13, 40)])
         return layer
 
     def actor_call(layer, actor_shadows, root, pose='static-sun-actor', env={}, frames=25, cpu_ms=0):
@@ -144,6 +144,17 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
             jobs[('a3_range', span, pose)] = actor_call(a3, 1, (-8.7, 3, 24), pose, env=env)
     jobs['a1_range_plain'] = actor_call(a1, 0, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_RANGE': '1,2'})
     jobs['a1_range'] = actor_call(a1, 1, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_RANGE': '1,2'})
+
+    # The dedicated merge pipeline against the effect host's path, over several faces of several cubes.
+    many = make_actor_scene('lamp-actor-many', 9.5, -3, [
+        ((20, 9.5, -3), (.3, .15, .1), 13, 40), ((22, 6.5, -4), (.1, .3, .1), 11, 41),
+        ((25, 12, -3), (.1, .1, .3), 15, 42), ((21, 11, -5.5), (.2, .2, .1), 9, 43)])
+    host_merge = {'NORTHLIGHT_TEST_LAMP_MERGE': 'host'}
+    jobs['many_plain'] = actor_call(many, 0, (9.5, -6.7, 24))
+    jobs[('merge', 'many', 'dedicated')] = actor_call(many, 1, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_HOST_POOL_SETS': '32'})
+    jobs[('merge', 'many', 'host')] = actor_call(many, 1, (9.5, -6.7, 24), env=host_merge)
+    jobs[('merge', 'direct', 'host')] = actor_call(a1, 1, (9.5, -6.7, 24), env=host_merge)
+    jobs[('merge', 'culled', 'host')] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-culled', env=host_merge)
 
     keys = list(jobs)
     results = dict(zip(keys, run_parallel([jobs[k] for k in keys])))
@@ -225,3 +236,17 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
         culled = verify_shaded(batched_plain, *results[('a3_cull', side, dynamic)], f'static-sun-actor-indirect-indexed {side}/{dynamic}')
         assert culled >= batched['indexed'], f'culling cut the lamp shadow in indirect-indexed {side}/{dynamic}: {culled} pixels, {batched["indexed"]} without it'
     print(f'lamp actors: {shaded} pixels shaded by a direct draw, {batched} by batched ones')
+
+    results[('merge', 'direct', 'dedicated')] = results['a1_cast']
+    results[('merge', 'culled', 'dedicated')] = results[('a3_cast', 'culled')]
+    merged = {}
+    for scene in ('many', 'direct', 'culled'):
+        (image, log), (host_image, host_log) = (results[('merge', scene, path)] for path in ('dedicated', 'host'))
+        lines = [re.search(r'POINTSHADOW actors active (.*) merge=(\w+)', text) for text in (log, host_log)]
+        assert all(lines) and [line[2] for line in lines] == ['dedicated', 'host'], (scene, lines)
+        assert lines[0][1] == lines[1][1], f'{scene}: the merge paths drew different faces: {lines[0][1]} and {lines[1][1]}'
+        assert image == host_image, f'{scene}: {darker(image, host_image, 0) + darker(host_image, image, 0)} pixels differ between the merge paths'
+        merged[scene] = int(re.search(r'faces=(\d+)', lines[0][1])[1])
+    shaded = darker(results[('merge', 'many', 'dedicated')][0], results['many_plain'][0])
+    assert 'lamps=4 ' in results[('merge', 'many', 'dedicated')][1] and shaded > 50, shaded
+    print(f'lamp actor merges: faces {merged} match the effect host path, {shaded} pixels shaded by 4 lamps')

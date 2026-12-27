@@ -15,7 +15,7 @@ import northlight_paths as fp
 
 HERE = Path(__file__).resolve().parent
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--output',type=Path,default=fp.REPO/'out/replay-cold-completion/validation.json')
+parser.add_argument('--output',type=Path,default=fp.output_dir()/'replay-cold-completion/validation.json')
 args=parser.parse_args()
 paths=[fp.src(name) for name in ('replay_bounds.h','replay_bounds_budget.h','replay_envelopes.inl','replay_bounds_job.h','replay_bounds_schedule.h')]+[Path(__file__),HERE/'test_replay_cold_completion.cpp']
 sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
@@ -25,7 +25,9 @@ def literal(path, name):
     return next(ast.literal_eval(n.value) for n in ast.parse(path.read_text()).body
                 if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
 
-with tempfile.TemporaryDirectory(prefix='northlight-cold-completion-', dir=fp.REPO/'out') as temporary:
+output = args.output.resolve()
+output.parent.mkdir(exist_ok=True, parents=True)
+with tempfile.TemporaryDirectory(prefix='northlight-cold-completion-', dir=output.parent) as temporary:
     root = Path(temporary)
     (root/'d3d9.h').write_text(literal(HERE/'test_terrain_snapshot.py', 'stub'))
     fixture = literal(HERE/'test_actor_deformation.py', 'harness').split('int main(')[0]
@@ -60,7 +62,5 @@ with tempfile.TemporaryDirectory(prefix='northlight-cold-completion-', dir=fp.RE
         result.check_returncode()
         print(name, result.stdout, flush=True)
         report.append({'name': name, 'stdout': result.stdout})
-    output = args.output
-    output.parent.mkdir(exist_ok=True, parents=True)
     assert all(sha(Path(path))==digest for path,digest in inputs.items())
     output.write_text(json.dumps({'pass': True, 'inputs':inputs, 'runs': report, 'scope': 'Authored cold-wave workload; no gameplay FPS claim. Same source and current pose, unchanged time/operation/byte limits, certified interval evaluator.'}, indent=2)+'\n')

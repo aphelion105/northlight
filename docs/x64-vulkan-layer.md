@@ -410,7 +410,8 @@ Working:
   on D3D9 and D3D11, the client's own weather value drives them.
 - **Tideglass contact ripples.** Bodies moving through the water surface leave
   waves that spread and fade. `Ripples` in `[Water]` turns them on and
-  `RippleStrength` scales them. Contacts come from model draws, so every body has
+  `RippleStrength` scales them. With the Tideglass surface on, the client's own
+  wading rings (`ripples`) are hidden either way. Contacts come from model draws, so every body has
   the same size, and need `northlight-liquids-d3d11.bin`. They are off when the
   device lacks filtered 32-bit float targets,
   has more than one graphics queue family or runs world passes on several queues.
@@ -804,8 +805,10 @@ time after `of`:
 - `visit`: walking the recorded actor commands.
 - `culled list`: finding this frame's draws in the client's GPU culling input.
 - `roots`: reading each actor's position and axes from the client's buffers.
-- `lamp tests`: the radius limit, each lamp's reach and the merge limit.
-- `draw`: actor depth passes and merges.
+- `lamp tests`: the radius and lamp range limits, each lamp's reach and the merge limit.
+- `draw`: actor depth passes and merges. Merges use their own pipeline
+  and the face constants already uploaded, or the effect host if it is unavailable
+  (`merge=dedicated` or `merge=host` on the `POINTSHADOW actors active` line).
 
 Its counts are window totals: `draws` and `instances` with readable positions,
 `culled items` read from the culling input, and `placed models tested` against
@@ -922,6 +925,9 @@ Shaders:
    the client can draw everything inline from login on); its effects start with
    the next frame. A better proof drops the weaker guesses
    (`nlvk::WorldProof`: inline surfaces, 1 to 3 secondaries, 4 or more).
+   A pass with 1 to 3 secondaries on the world framebuffer that is not a learned
+   pair is still world when it drew terrain, WMOs or water, or follows a world
+   pass of its frame (`nlvk::scenePassInjects`).
    Menu scenes draw only models and are never learned this way. Destroying the framebuffer or render
    pass forgets the pair. A learned pass drawn inline is journaled in the
    primary, starting with the state the primary bound before it; the layer's
@@ -1430,6 +1436,11 @@ family that gets no class.
 - **Some world passes are drawn straight into the primary command buffer** (Dalaran
   sewers). `splitWaterScene` sees only secondaries, so `captureDirectWater` ends such
   a pass before its first liquid, copies the scene and resumes.
+- **River water lost Tideglass at some camera angles.** The client splits the world
+  into passes differently per view. A small pass left out of the world keeps stock
+  water, even though its scene copy succeeded. Look for passes that drew water but
+  got no effects. Two water passes in one frame share the first copy: a second one
+  already holds the first water and hides it.
 - **The client reports an outdoor sky in the Dalaran sewers.** Take "under water" from
   the camera's depth, not from the sky state.
 - **Reading mapped GPU memory one value at a time costs milliseconds.** Group the
@@ -1483,7 +1494,10 @@ family that gets no class.
 - **Not every model draw carries the world's fog.** Additive models carry a
   black fog colour, some blended models grey, and the sky dome a flat
   (switched-off) ramp. Reading the fog from any model draw made it flicker
-  between on and off. Depth-writing models carry the real fog.
+  between on and off. Depth-writing models carry the real fog, but a few
+  recent draws still hold a camera position or a direction in the ramp's row.
+  `nlvk::fogFromRows` rejects a ramp that spans or ends within a yard, and
+  `nlvk::blackModelFog` a black colour on the ramp already held.
 - **The AO snapshot buffer** is a diagnostic-only host-visible staging buffer
   freed via `freeShot` when the world size changes (after the previous shot has
   retired) and on device destruction.
@@ -1552,7 +1566,11 @@ family that gets no class.
   framebuffer, log one token per pass in `passEnded` (render pass, primary,
   inline or secondaries, executes, the world decision, scene and sky draws)
   and one per `flushWorld`, and count the shapes per second: the client mixes
-  several layouts from one camera angle to the next.
+  several layouts from one camera angle to the next. About 1.5 world passes
+  per present in `FRAMESTATE stats` means the prediction of the inline tail
+  flips every frame, so the effects go in before the tail in one frame and
+  after it in the next. It is kept per inline pass, because without the scene
+  copy the UI pass follows the tail directly.
 - **Layer host and hook boundaries:**
   - Passes that feed `sampleContactBloom` or must survive `drawContactAo` run
     before the `preAo` copy (`vk_layer_northlight.cpp`); AO composites from

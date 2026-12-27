@@ -522,6 +522,9 @@ void DisplacementStateTestAccess::poseHandoff(const char* path,const std::vector
         std::vector<double> times[2];unsigned cheap[2]={},exact[2]={};
         for(unsigned round=0;round<12;++round)for(bool fast:{false,true,true,false}){
             g.endFrame();
+            // Count all 400 draws even if the host preempts this thread.
+            // The cold leg still exhausts the 4096 coarse attempts below.
+            g.poseEnvelopes.beginFrame(false,0,false,true,true);
             if(!fast){NorthlightReplayBounds::Bounds scratch;for(unsigned i=0;i<5000;++i)g.poseEnvelopes.coarsePrepared(*metadata,source.mesh,g.constants,g.materialView.inverse(),8,scratch);}
             const auto start=std::chrono::steady_clock::now();
             for(unsigned draw=0;draw<400;++draw){assert(!g.prepare(&device.vs,4,1,args,nullptr,&source));assert(source.pose.outsideRange&&!g.prepared());}
@@ -722,7 +725,11 @@ void DisplacementStateTestAccess::poseHandoff(const char* path,const std::vector
     std::vector<double> costs[2];unsigned envelopes[2]={};
     LARGE_INTEGER frequency{};assert(QueryPerformanceFrequency(&frequency));
     for(unsigned round=0;round<8;++round)for(bool fast:{false,true,true,false}){
-        g.endFrame();LARGE_INTEGER begin{},end{};assert(QueryPerformanceCounter(&begin));
+        g.endFrame();
+        // Compare the same 400 draws under the operation budget, even when
+        // another test preempts this thread during the timed region.
+        g.poseEnvelopes.beginFrame(false,0,false,true,true);
+        LARGE_INTEGER begin{},end{};assert(QueryPerformanceCounter(&begin));
         for(unsigned i=0;i<N;++i)assert(!g.prepare(&device.vs,4,1,args,nullptr,&source,fast?48.f:INFINITY));
         assert(QueryPerformanceCounter(&end));envelopes[fast]=unsigned(g.poseEnvelopes.stats().ready);
         if(fast)assert(g.modelRangeProof.culled==N&&!envelopes[fast]&&!g.poseVerticesThisFrame);

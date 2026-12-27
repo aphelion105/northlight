@@ -43,9 +43,9 @@ bool hostAddPool(Device* dev){
 #endif
     // The compute sets (hostComputeSet) draw their combined image samplers, Regs buffer and storage image from these pools too.
     VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxSets},
-                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,MaxSets}};
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,MaxSets},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,MaxSets}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=4;pc.pPoolSizes=sizes;
+    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=5;pc.pPoolSizes=sizes;
     VkDescriptorPool pool=VK_NULL_HANDLE;
     if(dev->CreateDescriptorPool(dev->handle,&pc,nullptr,&pool)!=VK_SUCCESS)return false;
     dev->host.pools.push_back(pool);
@@ -1124,6 +1124,7 @@ void freeStockAppearanceUpload(Device* dev,HostFrame::AppearanceUpload& upload){
 
 void hostFreeFrame(Device* dev,HostFrame& f){
     if(f.actorSunSet)dev->FreeDescriptorSets(dev->handle,dev->actorSun.pool,1,&f.actorSunSet);
+    if(f.lampMergeSet)dev->FreeDescriptorSets(dev->handle,f.lampMergePool,1,&f.lampMergeSet);
     for(const auto& s:f.sets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& s:f.computeSets)if(s.set)dev->FreeDescriptorSets(dev->handle,s.pool,1,&s.set);
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
@@ -1244,6 +1245,7 @@ void hostDeviceGone(Device* dev){
         cubes.library.clear();
         const VkDevice vk=dev->handle;
         for(auto framebuffer:cubes.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
+        for(auto framebuffer:cubes.merge.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
         for(auto view:cubes.faceViews)if(view)dev->DestroyImageView(vk,view,nullptr);
         for(auto view:cubes.cubeViews)if(view)dev->DestroyImageView(vk,view,nullptr);
         if(cubes.depthView)dev->DestroyImageView(vk,cubes.depthView,nullptr);
@@ -1258,6 +1260,9 @@ void hostDeviceGone(Device* dev){
         if(cubes.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.setLayout,nullptr);
         if(cubes.sampler)dev->DestroySampler(vk,cubes.sampler,nullptr);
         if(cubes.pass)dev->DestroyRenderPass(vk,cubes.pass,nullptr);
+        if(cubes.merge.layout)dev->DestroyPipelineLayout(vk,cubes.merge.layout,nullptr);
+        if(cubes.merge.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.merge.setLayout,nullptr);
+        cubes.merge={};
         cubes.alphaUploaded=VK_NULL_HANDLE;cubes.alphaResident=false;
         cubes.tried=false;cubes.ok=false;
     }

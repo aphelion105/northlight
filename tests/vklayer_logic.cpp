@@ -215,6 +215,26 @@ static void fog(){
     for(const float* r:{rising,zeroPower,hugePower,nanRow,flatLow})CHECK(!nlvk::fogFromRows(r,colour,f));
     CHECK(!nlvk::fogFromRows(ramp,bright,f));
     CHECK(f.on==before.on&&f.x==before.x&&f.y==before.y);
+    // Draws that keep something else in c30 (log 2026-12-26): a camera position or a direction, never a fog ramp.
+    const float black[4]={0.f,0.f,0.f,0.f},green[4]={0.f,1.f,0.f,0.f};
+    const float position[4]={-9970.49f,-333.96f,25.82f,0.f},direction[4]={-.752589f,-.54786f,.3653f,0.f};
+    const float northern[4]={-100.f,5000.f,30.f,0.f},upward[4]={-.75f,.55f,.37f,0.f};
+    for(const float* r:{position,northern})CHECK(!nlvk::fogFromRows(r,black,f));
+    for(const float* r:{direction,upward})CHECK(!nlvk::fogFromRows(r,green,f));
+    CHECK(f.on==before.on&&f.x==before.x&&f.y==before.y);
+    // Fog that starts behind the camera has y below 1, and dense fog a steep ramp. Both are real.
+    const float behind[4]={-1.f/40.f,.75f,1.f,0.f},dense[4]={-.2f,1.2f,1.f,0.f};
+    for(const float* r:{behind,dense})CHECK(nlvk::fogFromRows(r,colour,f)&&f.on);
+}
+// Additive models carry the world's ramp with a black colour. Such a reading must not replace the coloured one.
+static void blackModelFog(){
+    const nlvk::Fog world{-.002331f,1.2821f,1.f,.2863f,.4471f,.5333f,true};
+    nlvk::Fog additive=world;additive.r=additive.g=additive.b=0.f;
+    CHECK(nlvk::blackModelFog(additive,world));
+    CHECK(!nlvk::blackModelFog(world,world)&&!nlvk::blackModelFog(additive,additive));
+    CHECK(!nlvk::blackModelFog(additive,nlvk::Fog{}));       // nothing read yet
+    nlvk::Fog cave=additive;cave.x=-.01f;
+    CHECK(!nlvk::blackModelFog(cave,world));                 // another ramp: a place with black fog
 }
 
 using nlvk::DrawClass;
@@ -228,6 +248,9 @@ static void prepassInjects(){
     CHECK(nlvk::prepassInjects(0,3,0)&&nlvk::prepassInjects(0,0,2));  // models or actors drawn inline
     CHECK(!nlvk::prepassInjects(0,0,0));                    // terrain and WMOs only: the world pass follows with the models
     CHECK(!nlvk::prepassInjects(2,3,1));                    // a pass that executed secondaries is not a pre-pass
+    CHECK(nlvk::scenePassInjects(2,true,1,true));           // two lists of the world in the pass that loads it
+    CHECK(!nlvk::scenePassInjects(2,true,1,false));         // models alone: a menu scene
+    CHECK(!nlvk::scenePassInjects(2,true,0,true)&&!nlvk::scenePassInjects(2,false,1,true)&&!nlvk::scenePassInjects(0,true,1,true));
     // Only passes on a learned world framebuffer are journaled; a portrait or minimap pass (64x64) is not.
     const std::vector<std::uintptr_t> world={0xf0};
     CHECK(nlvk::worldFramebuffer(world,0xf0));
@@ -328,6 +351,22 @@ static void frameWorldPasses(){
         CHECK(f.finish(cb)==A::None);
         f.begin(cb,true,false);f.end(cb,true,true,false,0,0);
         CHECK(f.begin(cb,true,true)==A::Flush);
+    }
+    {   // The world tail (models, sky) followed directly by the UI pass, without the client's scene copy between them. Each
+        // inline pass keeps its own prediction: the tail is held and the UI is flushed before, every frame after the first.
+        nlvk::FrameWorldPasses f;
+        for(int frame=0;frame<6;++frame){
+            unsigned runs=0;
+            const auto count=[&](A a){if(a==A::Flush||a==A::Reinject)++runs;return a;};
+            count(f.begin(cb,true,false));count(f.end(cb,true,true,false,3,0));
+            const A tailBegin=count(f.begin(cb,true,true)),tailEnd=count(f.end(cb,true,false,true,40,2));
+            const A uiBegin=count(f.begin(cb,true,true)),uiEnd=count(f.end(cb,true,false,true,0,0));
+            count(f.finish(cb));
+            if(!frame)continue;
+            CHECK(tailBegin==A::None);CHECK(tailEnd==A::Defer);
+            CHECK(uiBegin==A::Flush);CHECK(uiEnd==A::None);
+            CHECK(runs==1);
+        }
     }
     {   // Layout C: 750 inline with models and sky > barrier to transfer + blit > small passes on other framebuffers >
         // 2d0 inline on the world framebuffer (glow composite + UI) > the swapchain pass.
@@ -3034,7 +3073,7 @@ int main(int argc,char** argv){
     spellFogFold();
     spellFogClasses();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();framePacingLampActorSteps();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();submergedWeather();clientWeather();framePacing();framePacingWorldRecord();framePacingPointShadowWork();framePacingLampActorSteps();gpuStageWindow();froxelHistory();sharedQuality();rows();fog();blackModelFog();hazeHold();prepassInjects();worldProof();frameWorldPasses();maskDraws();staticMirrorRange();mirrorModels();mirrorRequests();mirrorBuilds();shipRows();shipModels();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();pointCasterLibrary();catalogueLamps();receiverKinds();skyFrameState();fogFrameMedium();skyTextures();skyFlashSample();auroraAngularAndProbeGi();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

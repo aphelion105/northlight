@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=client,stormlib
-"""Installed lantern posts give the swinging housing to their own lamp and keep the post as a caster."""
+"""Stock lantern posts give the swinging housing to their own lamp and keep the post as a caster."""
 import sys
 import unittest
 from pathlib import Path
@@ -12,7 +12,9 @@ from world_scene_builder import Assets,Builder
 
 class SwingingLantern(unittest.TestCase):
     def test_housing_is_owned_and_post_is_not(self):
-        assets=Assets()
+        # The exact material flags and triangle count describe the stock M2s.
+        # Installed replacement models can split the housing differently.
+        assets=Assets(archives='stock')
         try:
             for name in (r'world\generic\human\passive doodads\lampposts\duskwoodlamppost.m2',
                          r'world\azeroth\elwynn\passivedoodads\lamppost\lamppost.m2'):

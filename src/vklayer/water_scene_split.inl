@@ -14,11 +14,19 @@ nlvk::WaterCapturePlan waterPlan(Device* dev,const OpenPass& pass){
     });
 }
 
-void blockWaterScene(VkCommandBuffer cb,bool acrossPasses=false,bool blockPrimary=true){
+// Whether an earlier world pass of this frame holds the copy made before the first water.
+bool waterCapturedEarlier(Device* dev,VkCommandBuffer cb){
+    std::lock_guard<std::mutex> guard(passLock);
+    const auto held=dev->pendingWorld.find(cb);
+    return held!=dev->pendingWorld.end()&&held->second.merged.waterCaptured;
+}
+
+// finished: the command leaves nothing open and no state the journal misses, so a directly drawn pass can still be split.
+void blockWaterScene(VkCommandBuffer cb,bool acrossPasses=false,bool blockPrimary=true,bool finished=false){
     if(!waterSnapshotEnabled)return;
     if(auto* journal=replayOf(cb)){
         // A directly drawn pass has its copy by the first liquid draw. What follows can't spoil it.
-        if(!journal->directWater||!journal->waterDraw)journal->waterUnsupported=true;
+        if(!journal->directWater||!(journal->waterDraw||finished))journal->waterUnsupported=true;
         return;
     }
     if(!blockPrimary)return;
@@ -63,6 +71,7 @@ MagmaDrawBlock magmaDrawBlock(Device* dev,const ReplayList& list){
 bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_t count,const VkCommandBuffer* batch,MagmaBlockCapture& capture){
     if(!waterSnapshotForced&&!waterSurfaceWanted.load(std::memory_order_relaxed))return false;
     if(!pass.legacySecondary||pass.waterCaptured||pass.waterBlocked||!canSplitWorld(dev,pass))return false;
+    if(waterCapturedEarlier(dev,cb))return false;
     const size_t batchStart=pass.secondaries.size()-count;
     const ReplayList* mixed=nullptr;
     MagmaDrawBlock magma;
@@ -188,17 +197,18 @@ bool splitWaterScene(Device* dev,VkCommandBuffer cb,const OpenPass& pass,uint32_
 // The same copy for a world pass that the client draws into the primary. Runs before its first liquid draw.
 void captureDirectWater(Device* dev,VkCommandBuffer cb){
     if(!waterSnapshotForced&&!waterSurfaceWanted.load(std::memory_order_relaxed))return;
-    const auto* journal=replayOf(cb);
+    auto* journal=replayOf(cb);
     if(!journal||!journal->directWater||journal->waterDraw||journal->waterUnsupported)return;
+    // A query has to end in the render pass instance it began in.
+    if(journal->activeQueries){journal->waterUnsupported=true;return;}
     OpenPass pass;
     {
         std::lock_guard<std::mutex> guard(passLock);
         const auto open=dev->openPasses.find(cb);
         if(open==dev->openPasses.end()||open->second.waterCaptured||open->second.waterBlocked)return;
-        const auto held=dev->pendingWorld.find(cb);   // an earlier pass of this frame has the copy
-        if(held!=dev->pendingWorld.end()&&held->second.merged.waterCaptured)return;
         pass=open->second;
     }
+    if(waterCapturedEarlier(dev,cb))return;
     const auto resume=waterResumePass(dev,pass.rp);
     WaterSceneCopy water;
     if(!resume||!prepareWaterScene(dev,cb,pass,water))return;

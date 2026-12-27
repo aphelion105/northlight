@@ -8,17 +8,15 @@ p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,default=f
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 files=[fp.src(n) for n in ('command_queue.h','stream_wait.h','stream_stats.h','stream_idle_profile.h')]+[Path(__file__),fp.TESTS/'sparse_publish.cpp'];inputs={str(p):sha(p) for p in files}
 source=fp.src('command_queue.h').read_text(encoding='utf-8')
-branch='''        else if(sleeping_.load()){
-            if(idleTracking_){own(diagnosticPartialBatches_);own(diagnosticPartialCommands_,sinceCmds_);}
-            publishLazy(); // A sleeping replay needs the ready prefix, not a full batch.
-        }
-'''
+# Disable only the sleeper check in the control. Responsive publication
+# and the automatic batch thresholds must match the production queue.
+branch='else if(sleeping_.load())'
 assert source.count(branch)==1
 seam='unsigned wakeSignals()const{return wakeSignals_;}'
 assert source.count(seam)==1
 runs=[]
 for name,partial in [('control',False),('production',True)]:
- folder=out/name;folder.mkdir(exist_ok=True);text=source if partial else source.replace(branch,'')
+ folder=out/name;folder.mkdir(exist_ok=True);text=source if partial else source.replace(branch,'else if(false)')
  text=text.replace(seam,seam+'\n    void testSparseSleep(){sleeping_.store(true);}\n    bool testSparseSleeping()const{return sleeping_.load();}')
  (folder/'command_queue.h').write_text(text,encoding='utf-8')
  exe=folder/'check.exe';command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wall','-Wextra','-Werror','-DNORTHLIGHT_EXPECT_PARTIAL='+str(int(partial)),'-I'+str(folder),'-I'+str(fp.src('command_queue.h').parent),fp.TESTS/'sparse_publish.cpp','-o',exe]

@@ -199,6 +199,8 @@ struct TideglassGroundHeights {
 struct HostFrame {
     bool ok=false;HostWorld world;
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
+    VkDescriptorSet lampMergeSet=VK_NULL_HANDLE;
+    VkDescriptorPool lampMergePool=VK_NULL_HANDLE;   // the pool lampMergeSet came from
     VkImageView depth=VK_NULL_HANDLE;   // the world depth's depth aspect, for sampling
     VkImageView depthStencil=VK_NULL_HANDLE;   // both aspects, to bind it as a read-only attachment (receiver marks); null without stencil
     VkBuffer regs=VK_NULL_HANDLE;

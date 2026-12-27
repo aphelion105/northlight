@@ -42,6 +42,16 @@ struct PointShadowCubes {
     VkEvent alphaUploaded=VK_NULL_HANDLE;
     bool alphaResident=false;
 
+    // The merge of actor depth into a face (lamp_actor_shadow.inl). It reads the face's record in `constants`.
+    struct ActorMerge {
+        bool tried=false;
+        VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
+        VkPipelineLayout layout=VK_NULL_HANDLE;
+        VkRenderPass pass=VK_NULL_HANDLE;   // owned by the effect host, like the pipeline
+        VkPipeline pipeline=VK_NULL_HANDLE; // null: merges take the effect host's path
+        std::array<VkFramebuffer,MaxSlots*Faces> framebuffers{};
+    } merge;
+
     // The static casters of each slot (the layer's caster mirror, cropped to the light's range) and its refresh state.
     struct Slot {
         uint64_t source=0;bool bound=false;

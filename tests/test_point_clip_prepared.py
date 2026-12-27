@@ -21,7 +21,8 @@ assert 'if(!preclassify&&!project(faces))return pointCheck(E_FAIL,"cube projecti
 assert 'pointMeshBounds.mask(i,batch,clip,faces)' in fp.src('world_point_mesh.inl').read_text()
 assert 'pointMeshBounds.mask(i,batch,clip,mask)' in renderer
 assert 'pointMask(batch.low,batch.high,view,mask)' in renderer
-assert 'classifyLive(NorthlightPointShadow::FaceClip(faceMatrices,light,63),63)' in renderer
+assert 'classifyLive(NorthlightPointShadow::FaceClip(faceMatrices,light,63),63);' in renderer
+assert renderer.index('const auto project=[&](unsigned mask)') < renderer.index('if(!project(63))')
 assert 'if(!preclassify)classifyLive(clip,faces);' in renderer
 assert 'pointReplayCasters.classify(clip,faces' in renderer
 assert 'clip.mask(caster.bounds,groupFaces)' in fp.src('point_replay_casters.h').read_text()

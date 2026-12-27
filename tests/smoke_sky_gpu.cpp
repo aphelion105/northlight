@@ -63,7 +63,6 @@ struct Fixture {
     unsigned debugMode=0,worldDebug=0,spellQueryN=0;
     int selectedBackend=0;
     unsigned width=16,height=8;
-    static constexpr unsigned kUnlitTag=256,kFamilyShift=4;
     std::unordered_map<IDirect3DVertexShader9*,unsigned> vsTags;
     float worldMinDepth=0,worldMaxDepth=.94f;
     IDirect3DSurface9* hdrPresentBack;
@@ -77,13 +76,13 @@ struct Fixture {
     bool worldDepthBound(){return depthBound;}
     bool hdrBackTarget(){return backTarget;}
     bool diagnostics(){return false;}
+    void logCoverageRejection(bool){assert(!diagnostics()&&effectCoverage.rejectedErases());}
     bool rainMrtBegin(){return testRainMask;}
     void rainMrtUnbind(){ok(ext->SetRenderTarget(1,nullptr));}
     void rainMrtEnd(){ok(ext->SetPixelShader(nullptr));}
     void hdrLayerDiagnostic(const char*){}
     template<class F> void extensionWork(const char*,F work){work();}
     HRESULT hdrBindBack(IDirect3DSurface9* target){D3DVIEWPORT9 vp{};ok(ext->GetViewport(&vp));ok(ext->SetRenderTarget(0,target));return ext->SetViewport(&vp);}
-    static constexpr unsigned kWaterTag=512;
     struct Water {bool isMrtDraw()const{return false;}} waterState;
     Water* water=&waterState;
     bool tideglassWaterDrawn=false,tideglassOverlayDrawn=false;

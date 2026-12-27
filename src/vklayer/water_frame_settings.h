@@ -65,12 +65,16 @@ inline CaptureCapability captureCapability(const AoSettings& s, Evidence evidenc
 // What the recordings capture right now.
 struct CaptureDemand {
     bool waterScene = false, waterJournal = false, actorMirror = false;
+    uint32_t hiddenClasses = 0;   // draw classes left out of the frame
 };
 inline CaptureDemand captureDemand(const AoSettings& s, bool spellFog) {
     CaptureDemand d;
     d.waterScene = s.wantsWaterScene();
     d.waterJournal = d.waterScene || spellFog;
     d.actorMirror = s.tideglassActorMirror || s.tideglassSlime;
+    d.hiddenClasses = s.hideClasses;
+    // The client's wading rings belong to its own water surface.
+    if (s.tideglassSurface) d.hiddenClasses |= drawClassBit(DrawClass::Ripples);
     return d;
 }
 

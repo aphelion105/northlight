@@ -94,6 +94,7 @@ checks={
  'Present ticks and frame cost only with RenderProfile':'bool on=NorthlightRenderThreadProbe::profiling();' in ticks and ticks.count('QueryPerformanceCounter(')==4
    and all(ticks.count('if(on)QueryPerformanceCounter(&'+field+');')==1 for field in ('entry','finished','done','value'))
    and 'void stamp(LARGE_INTEGER& value){if(on)QueryPerformanceCounter(&value);}' in ticks
+   and all('ticks.stamp(ticks.'+field+');' in r for field in ('beforeWait','afterWait','afterHdr','afterDriver'))
    and 'CpuScope cpu(sampled()?&cpuEffects:nullptr);' in r and 'CpuScope frameCostScope(!sampled()&&NorthlightRenderThreadProbe::profiling()?&cpuEffects:nullptr);' in r
    and 'if(NorthlightRenderThreadProbe::profiling()&&cpuFrequency.QuadPart>0){namespace P=NorthlightRenderThreadProbe;' in r and 'if(t.on)frameCost.presented(' in r,
  'frame cost excludes sample and logging frames':'world&&world->lastFarDrawn()),sampledFrame);' in r and 'if(logged||previousDirty||pendingExcluded_){++excluded_;return;}' in probeH

@@ -140,6 +140,82 @@ ActorSelection lampFaceSelection(const std::vector<ActorCommand>& commands,const
     return out;
 }
 
+HostPass lampMergePass(){
+    HostPass pass;
+    pass.name="lamp actor merge";pass.code=lamp_actor_merge_frag_spv;pass.bytes=sizeof lamp_actor_merge_frag_spv;
+    pass.loadTarget=true;
+    pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,
+                VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,VK_COLOR_COMPONENT_R_BIT};
+    return pass;
+}
+
+// The objects every merge shares, made on first use. False: merges take the effect host's path. Under hostLock.
+bool lampMergeReady(Device* dev){
+    using nlvk::PointShadowCubes;
+    auto& c=dev->pointCubes;
+    auto& merge=c.merge;
+    if(merge.tried)return merge.pipeline!=VK_NULL_HANDLE;
+    merge.tried=true;
+    const VkDevice device=dev->handle;
+    const VkDescriptorSetLayoutBinding bindings[2]={
+        {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
+        {RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
+    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=2;dl.pBindings=bindings;
+    VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=1;plc.pSetLayouts=&merge.setLayout;
+    merge.pass=hostRenderPass(dev,VK_FORMAT_R32_SFLOAT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    bool ok=merge.pass&&dev->CreateDescriptorSetLayout(device,&dl,nullptr,&merge.setLayout)==VK_SUCCESS&&
+            dev->CreatePipelineLayout(device,&plc,nullptr,&merge.layout)==VK_SUCCESS;
+    for(unsigned i=0;ok&&i<c.slots*PointShadowCubes::Faces;++i){
+        VkFramebufferCreateInfo fc{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fc.renderPass=merge.pass;fc.attachmentCount=1;fc.pAttachments=&c.faceViews[i];fc.width=fc.height=PointShadowCubes::Size;fc.layers=1;
+        ok=dev->CreateFramebuffer(device,&fc,nullptr,&merge.framebuffers[i])==VK_SUCCESS;
+    }
+    if(ok){
+        auto pass=lampMergePass();
+        pass.extraLayout=merge.layout;
+        merge.pipeline=hostPipeline(dev,pass,merge.pass,VK_FORMAT_R32_SFLOAT);
+    }
+    if(!merge.pipeline)logf("POINTSHADOW actor merge pipeline unavailable: using the effect host");
+    return merge.pipeline!=VK_NULL_HANDLE;
+}
+
+// The frame's merge inputs: its actor depth and the cubes' constants. Null when they cannot be made. Under hostLock.
+VkDescriptorSet lampMergeSet(Device* dev,HostFrame& frame,VkImageView depth){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* path=std::getenv("NORTHLIGHT_TEST_LAMP_MERGE");path&&!std::strcmp(path,"host"))return VK_NULL_HANDLE;
+#endif
+    if(!lampMergeReady(dev))return VK_NULL_HANDLE;
+    if(frame.lampMergeSet)return frame.lampMergeSet;
+    const auto& c=dev->pointCubes;
+    const VkDescriptorSet set=hostAllocateSet(dev,c.merge.setLayout,frame.lampMergePool);
+    if(!set)return VK_NULL_HANDLE;
+    const VkDescriptorImageInfo image{c.sampler,depth,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    const VkDescriptorBufferInfo buffer{c.constants,0,32};
+    VkWriteDescriptorSet writes[2]{};
+    for(auto& w:writes){w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;w.dstSet=set;w.descriptorCount=1;}
+    writes[0].dstBinding=0;writes[0].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes[0].pImageInfo=&image;
+    writes[1].dstBinding=RegsBinding;writes[1].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;writes[1].pBufferInfo=&buffer;
+    dev->UpdateDescriptorSets(dev->handle,2,writes,0,nullptr);
+    return frame.lampMergeSet=set;
+}
+
+// drawPointShadows uploaded the constants of every refreshed face earlier in this recording.
+void recordLampMerge(Device* dev,VkCommandBuffer cb,VkDescriptorSet set,unsigned index){
+    using nlvk::PointShadowCubes;
+    const auto& merge=dev->pointCubes.merge;
+    const VkRect2D bounds{{0,0},{PointShadowCubes::Size,PointShadowCubes::Size}};
+    const VkViewport viewport{0,0,float(PointShadowCubes::Size),float(PointShadowCubes::Size),0,1};
+    const VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,merge.pass,merge.framebuffers[index],bounds,0,nullptr};
+    const uint32_t offset=uint32_t(index*PointCubeRecord+PointCubePixel);
+    dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
+    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,merge.pipeline);
+    dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,merge.layout,0,1,&set,1,&offset);
+    dev->CmdSetViewport(cb,0,1,&viewport);dev->CmdSetScissor(cb,0,1,&bounds);
+    dev->CmdDraw(cb,3,1,0,0);
+    dev->CmdEndRenderPass(cb);
+}
+
 // Draws the actors into the faces `cubes` refreshed this frame. Returns the number of faces merged.
 unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const std::vector<PointCubeWork>& cubes) try {
@@ -177,6 +253,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
 
     const HostTarget* depth=nullptr;
     VkFramebuffer framebuffer=VK_NULL_HANDLE;
+    VkDescriptorSet mergeSet=VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> guard(hostLock);
         for(const auto& item:frame.targets)if(!std::strcmp(item.first,"lamp actor depth"))depth=&item.second;
@@ -192,6 +269,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
         if(!depth->view)return 0;
         framebuffer=hostFramebuffer(dev,frame,dev->actorSun.pass,{depth->view},PointShadowCubes::Size,PointShadowCubes::Size);
         if(!framebuffer||!actorReplaySet(dev,frame))return 0;
+        mergeSet=lampMergeSet(dev,frame,depth->view);
     }
     HostStage timing(dev,cb,"point shadow actors",nlvk::Family::Lights);
     constexpr float size=float(PointShadowCubes::Size);
@@ -210,28 +288,32 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
                                                    PointShadowCubes::Size,PointShadowCubes::Size,matrix,false,nullptr,nlvk::Family::Lights,
                                                    &viewport,&selection,SplitPass::Detail);
             if(!draws.direct&&!draws.indirect)continue;
-            HostTarget target;
-            target.view=c.faceViews[lamp.slot*PointShadowCubes::Faces+face];
-            target.w=target.h=PointShadowCubes::Size;target.format=VK_FORMAT_R32_SFLOAT;
-            HostPass pass;
-            pass.name="lamp actor merge";pass.code=lamp_actor_merge_frag_spv;pass.bytes=sizeof lamp_actor_merge_frag_spv;
-            pass.target=&target;pass.loadTarget=true;pass.rows=&cube.sphere;pass.rowCount=1;
-            pass.textures[0]={depth->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-            pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,
-                        VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,VK_COLOR_COMPONENT_R_BIT};
-            HostDrawState prepared;
-            {
-                std::lock_guard<std::mutex> guard(hostLock);
-                if(!hostPrepareDraw(dev,frame,pass,prepared))continue;
+            const unsigned index=lamp.slot*PointShadowCubes::Faces+face;
+            if(mergeSet)recordLampMerge(dev,cb,mergeSet,index);
+            else{
+                HostTarget target;
+                target.view=c.faceViews[index];
+                target.w=target.h=PointShadowCubes::Size;target.format=VK_FORMAT_R32_SFLOAT;
+                float rows[2][4]{};
+                std::copy_n(cube.sphere,4,rows[1]);
+                auto pass=lampMergePass();
+                pass.target=&target;pass.rows=rows;pass.rowCount=2;
+                pass.textures[0]={depth->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+                HostDrawState prepared;
+                {
+                    std::lock_guard<std::mutex> guard(hostLock);
+                    if(!hostPrepareDraw(dev,frame,pass,prepared))continue;
+                }
+                hostRecordDraw(dev,cb,frame,pass,prepared);
             }
-            hostRecordDraw(dev,cb,frame,pass,prepared);
             c.actorsDrawn[lamp.slot]=true;
             framePacing.count(nlvk::FramePacing::ActorFacesMerged);
             ++faces;
         }
     }
     if(faces&&!c.actorsLogged.exchange(true))
-        logf("POINTSHADOW actors active map=%s lamps=%zu faces=%u draws=%zu culled=%zu of %u items",state.map,lamps.size(),faces,casters.draws.size(),direct.size(),culledItems);
+        logf("POINTSHADOW actors active map=%s lamps=%zu faces=%u draws=%zu culled=%zu of %u items merge=%s",state.map,lamps.size(),faces,casters.draws.size(),direct.size(),culledItems,
+             mergeSet?"dedicated":"host");
     return faces;
 }catch(const std::bad_alloc&){
     return 0;

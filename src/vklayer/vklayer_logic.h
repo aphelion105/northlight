@@ -488,14 +488,20 @@ inline bool applyAoLine(AoSettings& s,const char* line){
 struct Fog {float x=0,y=1,power=1,r=0,g=0,b=0;bool on=false;};
 // Accepts the two rows of an M2 draw: a finite, falling ramp (x < 0) with a power in (0, 64], or a flat one
 // (x = 0, y >= 1: the game's fog is off, T = 1), and a colour in [0, 1]. Anything else leaves out unchanged.
+// Some draws keep a position or a direction in c30, so a ramp must also span a yard or more and end a yard or more ahead.
 inline bool fogFromRows(const float vs30[4],const float ps2[4],Fog& out){
     for(int i=0;i<3;++i)if(!std::isfinite(vs30[i])||!std::isfinite(ps2[i]))return false;
     if(!(vs30[2]>0.f&&vs30[2]<=64.f))return false;
     const bool flat=vs30[0]==0.f&&vs30[1]>=1.f;
-    if(!flat&&!(vs30[0]<0.f))return false;
+    if(!flat&&!(vs30[0]<0.f&&vs30[0]>=-1.f&&vs30[1]>=-vs30[0]))return false;
     for(int i=0;i<3;++i)if(ps2[i]<0.f||ps2[i]>1.f)return false;
     out=Fog{vs30[0],vs30[1],vs30[2],ps2[0],ps2[1],ps2[2],!flat};
     return true;
+}
+// Additive models carry the world's ramp with a black colour. last: the reading held so far.
+inline bool blackModelFog(const Fog& f,const Fog& last){
+    const auto black=[](const Fog& v){return v.r==0.f&&v.g==0.f&&v.b==0.f;};
+    return f.on&&last.on&&black(f)&&!black(last)&&f.x==last.x&&f.y==last.y&&f.power==last.power;
 }
 // The visibility the game's fog leaves at view depth z (1: no fog).
 inline float fogVisibility(const Fog& f,float z){
@@ -567,6 +573,9 @@ inline WorldProof worldProof(unsigned executes,bool fullTarget,unsigned surfaceD
 // strongest: the best proof among the pairs already learned. A learned pass replaces every weaker one.
 inline bool learnsWorldPass(WorldProof proof,WorldProof strongest){return proof==WorldProof::Proven||proof>strongest;}
 inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){return !executes&&(models||actors);}
+// A pass of a few worker secondaries on the world framebuffer, when a stronger proof already learned another render pass.
+// inWorld: it drew terrain, WMOs or water, or follows a world pass of its frame. Models alone can be a menu scene.
+inline bool scenePassInjects(unsigned executes,bool fullTarget,unsigned sceneDraws,bool inWorld){return executes&&fullTarget&&sceneDraws&&inWorld;}
 
 // Where the layer's effects go in: once per frame, after the frame's last world pass. Every pass of a frame on the world
 // framebuffer is recorded in one primary (log 2026-12-18): a clearing pass (inline), the world passes that execute worker
@@ -576,7 +585,7 @@ inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){re
 //  - the Begin of a pass on another framebuffer;
 //  - a barrier or copy that takes a world image out of its pass layout (transfer: the scene copy);
 //  - the end of the primary (finish);
-//  - the Begin of an inline pass on the world framebuffer, when the last such pass begun with passes held drew no scene
+//  - the Begin of an inline pass on the world framebuffer, when the pass in the same place last frame drew no scene
 //    (an overlay: the UI when the client draws no glow). One that drew scene draws (the inline tail) is held too.
 // That prediction is wrong only when the layout changes: a held inline pass that draws no scene gets the effects at its
 // end (this frame only), and after a flush an inline pass that drew the sky gets them again at its end (Reinject).
@@ -591,7 +600,8 @@ public:
         if(!worldFramebuffer)return flush(p->second);
         if(!inlineContents)return Action::None;
         p->second.probe=true;
-        if(inlineTail_){p->second.heldInline=true;return Action::None;}
+        const auto place=p->second.probes++;
+        if(place<inlineTails_.size()&&inlineTails_[place]){p->second.heldInline=true;return Action::None;}
         return flush(p->second);
     }
     // A render pass ended. world: the layer classes it as a world pass (learned pair, pre-pass or proven).
@@ -601,7 +611,8 @@ public:
         auto& p=primaries_[primary];
         if(p.probe){
             p.probe=false;
-            inlineTail_=sceneDraws!=0;
+            if(inlineTails_.size()<p.probes)inlineTails_.resize(p.probes);
+            inlineTails_[p.probes-1]=sceneDraws!=0;
             if(p.heldInline){
                 p.heldInline=false;
                 if(!sceneDraws)return flush(p);
@@ -632,10 +643,13 @@ public:
     void forget(std::uintptr_t primary){primaries_.erase(primary);}
 private:
     // probe: an inline pass on the world framebuffer begun with passes held; heldInline: it was held, not flushed.
-    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;};
+    // probes: how many of them this primary has begun.
+    struct Primary {bool pending=false,flushed=false,probe=false,heldInline=false;std::size_t probes=0;};
     static Action flush(Primary& p){p.pending=false;p.flushed=true;return Action::Flush;}
     std::unordered_map<std::uintptr_t,Primary> primaries_;
-    bool inlineTail_=false;   // the last probe drew scene: the next one is held (all primaries draw the same frames)
+    // Whether the nth probe drew scene last time (all primaries draw the same frames). Keep one entry per place: the UI
+    // can follow the tail directly, and a shared one would flip every frame.
+    std::vector<bool> inlineTails_;
 };
 // Whether a barrier to newLayout takes a world attachment out of its pass layout: the client moves the world colour to
 // COLOR_ATTACHMENT_OPTIMAL (2) and back to its final layout before every Begin on the world framebuffer, also between two

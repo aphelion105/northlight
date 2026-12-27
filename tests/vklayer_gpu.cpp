@@ -959,7 +959,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(model.hostCount)std::memset(model.hostCount,0,sizeof(uint32_t));   // the last frame's GPU copy filled it
     // NORTHLIGHT_TEST_WORLD_DIRECT draws the world straight into the primary, as the client does in some buildings.
     const bool direct=std::getenv("NORTHLIGHT_TEST_WORLD_DIRECT")!=nullptr;
-    if(direct&&!directQueryPool){
+    // NORTHLIGHT_TEST_WORLD_PREPASS_QUERY draws and asks for visibility in the inline pass that clears the world, then
+    // executes the secondaries in a second pass that loads it.
+    const bool prepassQuery=std::getenv("NORTHLIGHT_TEST_WORLD_PREPASS_QUERY")!=nullptr;
+    if((direct||prepassQuery)&&!directQueryPool){
         VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         info.queryType=VK_QUERY_TYPE_OCCLUSION;info.queryCount=1;
         VKCHECK(vkCreateQueryPool(device,&info,nullptr,&directQueryPool));
@@ -1552,14 +1555,44 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         std::fill_n(secondaries,secondaryCount,cb);
         vkCmdResetQueryPool(cb,directQueryPool,0,1);
         vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        // The client asks what is visible after its water. "query-first" asks before it, "query-open" all the way through.
+        const char* order=std::getenv("NORTHLIGHT_TEST_WORLD_DIRECT");
+        const bool queryFirst=!std::strcmp(order,"query-first"),queryOpen=!std::strcmp(order,"query-open");
+        if(queryFirst||queryOpen)vkCmdBeginQuery(cb,directQueryPool,0,0);
+        if(queryFirst)vkCmdEndQuery(cb,directQueryPool,0);
         if(recordWorld())return 1;
-        // The client asks what is visible after its water.
-        vkCmdBeginQuery(cb,directQueryPool,0,0);
-        vkCmdEndQuery(cb,directQueryPool,0);
+        if(!queryFirst&&!queryOpen)vkCmdBeginQuery(cb,directQueryPool,0,0);
+        if(!queryFirst)vkCmdEndQuery(cb,directQueryPool,0);
         vkCmdEndRenderPass(cb);   // held: the layer injects its passes at the readback barrier below
         std::copy(lists.begin(),lists.end(),secondaries);
     }else{
-    vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    VkRenderPassBeginInfo worldBegin=rbi;
+    if(prepassQuery){
+        if(!effectPipe||!resumedPass)FAIL("NORTHLIGHT_TEST_WORLD_PREPASS_QUERY needs the quad shaders and a scene with a LOAD pass");
+        const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+        const Quad wall{{-1.f,-1.f,-.9f,-.9f},{.5f,.5f,.5f,1.f},.9f};
+        vkCmdResetQueryPool(cb,directQueryPool,0,1);
+        vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdSetViewport(cb,0,1,&viewport);
+        vkCmdSetScissor(cb,0,1,&scissor);
+        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+        setFixtureDepth(cb,VK_FALSE);
+        vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof wall,&wall);
+        vkCmdBeginQuery(cb,directQueryPool,0,0);
+        vkCmdDraw(cb,4,1,0,0);
+        vkCmdEndQuery(cb,directQueryPool,0);
+        if(!std::strcmp(std::getenv("NORTHLIGHT_TEST_WORLD_PREPASS_QUERY"),"water")){
+            // Water of its own, clear of the water that the secondaries draw.
+            const Quad pool{{-.9f,.6f,-.5f,.9f},{.75f,.25f,.5f,.625f},.35f};
+            vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
+            setFixtureDepth(cb,VK_TRUE);
+            vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof pool,&pool);
+            vkCmdDraw(cb,4,1,0,0);
+        }
+        vkCmdEndRenderPass(cb);
+        worldBegin.renderPass=resumedPass;worldBegin.clearValueCount=0;worldBegin.pClearValues=nullptr;
+    }
+    vkCmdBeginRenderPass(cb,&worldBegin,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
     // The stale control records the model and valid rows but never executes its command buffer.
     const auto* equipmentBank=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK");
     const bool stale=(hazePose&&!std::strcmp(hazePose,"stale-rows"))||

@@ -13,6 +13,7 @@ import numpy as np
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
 import northlight_paths as fp
 fp.use_source_modules()
+from build_packages import dxvk_files
 from extract_signatures import variants
 from world_scene_builder import Assets, decode_blp
 from windows_gpu_guard import processes
@@ -108,6 +109,16 @@ def compare(out, exe, vertex, backend, scratch):
     return cases
 
 
+def x86_dxvk(folder):
+    # Fusing an unchanged mesh is x86 only, so an x64 client's DXVK cannot stand in here.
+    installed = fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'
+    if fp.pe_arch(installed) == 'x86':
+        return installed
+    pinned = folder / installed.name
+    pinned.write_bytes(dxvk_files()[0])
+    return pinned
+
+
 def main():
     processes()
     out = fp.output_dir() / 'm2-geometry-fusion'
@@ -120,7 +131,7 @@ def main():
                       *fp.test_include_flags(), str(fp.TESTS / 'auto_normal_oblique_gpu.cpp'),
                       '-luser32', '-luuid', '-o', str(exe)])
     backends = {
-        'dxvk': fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll',
+        'dxvk': x86_dxvk(out),
         'native': Path(os.environ['SystemRoot']) / 'SysWOW64/d3d9.dll',
     }
     results = {}

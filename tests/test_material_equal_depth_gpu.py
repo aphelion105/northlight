@@ -12,6 +12,17 @@ from extract_signatures import variants
 from windows_gpu_guard import processes
 sys.path.insert(0,str(ROOT/'scripts/shaders'))
 from shader_compiler import Compiler,validate_assembly
+
+def fixed_admission_clock(cpp):
+  # Keep the geometry workload identical in both legs of a paired test.
+  # GPU timestamps and the measured capture interval still use real clocks.
+  return '''#include <chrono>
+struct AdmissionClock : std::chrono::steady_clock {
+    static time_point now() { return time_point{}; }
+};
+#define NORTHLIGHT_REPLAY_BOUNDS_CLOCK AdmissionClock
+'''+cpp
+
 p=argparse.ArgumentParser(__doc__)
 p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',type=Path,action='append',required=True);p.add_argument('--benchmark',action='store_true');p.add_argument('--negative-control',action='store_true')
 p.add_argument('--headers',type=Path)
@@ -58,7 +69,7 @@ if a.m2_admission:
  source=source.replace(old,'rangeAttempted=northlightReadOnlyPolicy==2;',1)
  old='domain==4&&(coarseOnly||deferredAllowed||source)?&geometrySource:nullptr';assert source.count(old)==1
  source=source.replace(old,'domain==4&&(coarseOnly||(deferredAllowed&&northlightReadOnlyPolicy==2))?&geometrySource:nullptr',1)
- cpp=test_cpp.read_text(encoding='utf-8')
+ cpp=fixed_admission_clock(test_cpp.read_text(encoding='utf-8'))
  old='unsigned trial=0;trial<(benchmark||negative?1:26);++trial){const unsigned scenario=trial<25?trial:Fixture::SharedDepthCutout;';assert cpp.count(old)==1
  cpp=cpp.replace(old,'unsigned scenario: {6u,23u,24u}){',1)
  test_cpp=out/'m2-admission-gpu.cpp';test_cpp.write_text(cpp,encoding='utf-8',newline='\n')
@@ -106,17 +117,12 @@ if a.m2_preflight:
  cpp=cpp.replace('assert(bump.finishCaptures());','assert(bump.finishCaptures()&&receiver.finishCaptures());',1)
  cpp=cpp.replace('r.normal.insert(r.normal.end(),normal.begin(),normal.end());','auto receiverImage=capturedPixels(receiver.texture(),Fixture::W,Fixture::H);r.normal.insert(r.normal.end(),receiverImage.begin(),receiverImage.end());r.normal.insert(r.normal.end(),normal.begin(),normal.end());',1)
  if a.preflight_source:
-  # Both legs must admit the same geometry to isolate snapshot ownership.
-  # GPU timestamps and the measured capture interval still use real clocks.
-  cpp='''#include <chrono>
-struct AdmissionClock : std::chrono::steady_clock {
-    static time_point now() { return time_point{}; }
-};
-#define NORTHLIGHT_REPLAY_BOUNDS_CLOCK AdmissionClock
-'''+cpp
+  cpp=fixed_admission_clock(cpp)
   source=header.read_text(encoding='utf-8').replace('class NorthlightAutoBump {','extern unsigned northlightReadOnlyPolicy;\nclass NorthlightAutoBump {',1)
-  marker='std::max(materialRange,geometryRange),&geometrySource';assert source.count(marker)==1
-  source=source.replace(marker,'std::max(materialRange,geometryRange),northlightReadOnlyPolicy==2?&geometrySource:nullptr',1)
+  # Toggle only the admission snapshot argument, independent of line wrapping.
+  source,changes=re.subn(r'(std::max\(materialRange,geometryRange\),\s*)&geometrySource\b',
+                         r'\1(northlightReadOnlyPolicy==2?&geometrySource:nullptr)',source)
+  assert changes==1,changes
   (overlay/'auto_displacement_renderer.h').write_text(fp.src('auto_displacement_renderer.h').read_text(encoding='utf-8'),encoding='utf-8',newline='\n')
   # Bone 0 triggers the far scheduling hint while other bones cross the range.
   # The preflight must retain this draw and its full, current source snapshot.

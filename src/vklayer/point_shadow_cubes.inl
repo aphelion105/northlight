@@ -6,7 +6,7 @@
 // Actors are merged into the refreshed faces afterwards (lamp_actor_shadow.inl).
 // Not built (DECISIONS): alpha-tested casters, the static-face cache.
 
-constexpr VkDeviceSize PointCubeRecord=512;   // per face: the face matrix at +0, LocalMaterial/LocalSphere at +256
+constexpr VkDeviceSize PointCubeRecord=512,PointCubePixel=256;   // per face: the face matrix at +0, LocalMaterial/LocalSphere at +PointCubePixel
 
 bool pointCubesCreate(Device* dev,unsigned slots){
     using nlvk::PointShadowCubes;
@@ -319,7 +319,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 const VkDeviceSize at=VkDeviceSize(item.slot*PointShadowCubes::Faces+face)*PointCubeRecord;
                 dev->CmdUpdateBuffer(cb,c.constants,at,64,matrix);
                 float pixel[8];std::memcpy(pixel,material,16);std::memcpy(pixel+4,item.sphere,16);
-                dev->CmdUpdateBuffer(cb,c.constants,at+256,32,pixel);
+                dev->CmdUpdateBuffer(cb,c.constants,at+PointCubePixel,32,pixel);
             }
         }
         VkMemoryBarrier uploaded{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -339,7 +339,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.pipeline);
                 dev->CmdSetViewport(cb,0,1,&viewport);dev->CmdSetScissor(cb,0,1,&bounds);
                 const VkDescriptorSet sets[2]={c.set,item.casters->set};
-                const uint32_t offsets[2]={uint32_t(VkDeviceSize(index)*PointCubeRecord+256),uint32_t(VkDeviceSize(index)*PointCubeRecord)};   // bindings 16, 18
+                const uint32_t offsets[2]={uint32_t(VkDeviceSize(index)*PointCubeRecord+PointCubePixel),uint32_t(VkDeviceSize(index)*PointCubeRecord)};   // bindings 16, 18
                 dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.layout,0,2,sets,2,offsets);
                 const auto& spans=item.casters->cubeOffsets;
                 const uint32_t first=spans[face],count=spans[face+1]-first;

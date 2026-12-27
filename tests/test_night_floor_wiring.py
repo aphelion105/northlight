@@ -14,10 +14,10 @@ checks['hlsl: one c19 declaration (GridOrigin), no NightFloor alias']=(len(re.fi
 start = hlsl.index('float4 worldCompositeInputs(')
 comp = hlsl[start:hlsl.index('\n}\n', start)]
 a = comp.find('color=max(color,mad(-limit,transported,original.rgb));')
-b = comp.find('if(!prelit)color=mad(albedoT,GridOrigin.rgb,color);')
+b = comp.find('if(!prelit&&!bottom)color=mad(albedoT,GridOrigin.rgb,color);')
 c = comp.find('if(PassInfo.z==1)')
 code = re.sub(r'//[^\n]*', '', comp)
-checks['hlsl: ambient after the removal bound, before debug views; excluded for prelit surfaces; GridOrigin.rgb only there']=(0 <= a < b < c and
+checks['HLSL applies c19 ambient once after removal and before debug views on unlit dry receivers']=(0 <= a < b < c and
     code.count('GridOrigin.rgb')==1 and 'GridOrigin.x' not in code and '.435' not in code)
 # night_floor.h's ArtLayerNightAmbient is 1/factor-1 of the art layer's night ambient (build_lighting.py, a multi-key band at night).
 import build_lighting

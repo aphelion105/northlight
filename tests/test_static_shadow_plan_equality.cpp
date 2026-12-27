@@ -99,6 +99,7 @@ static size_t expandOpaque(IDirect3DDevice9& device,const std::vector<unsigned>&
   }
   for(unsigned p=0;p<first.primitives;++p)for(unsigned j=0;j<count;++j){
    auto row=records[cursor+j];
+   assert(row.vertices==first.vertices&&row.indices==first.indices);
    assert(row.firstIndex==first.firstIndex&&row.primitives==first.primitives&&row.pixel==first.pixel);
    row.firstIndex+=p*3;row.primitives=1;logical.push_back(row);
   }
@@ -120,7 +121,7 @@ int main(){
   assert(Old::depthFullyInside(lo,hi,mm,eps)==NorthlightShadowBounds::depthFullyInside(lo,hi,mm,eps));
   if(NorthlightShadowBounds::affineLightMatrix(mm)){assert(Old::clipReject(lo,hi,mm,1e-4f,true)==NorthlightShadowBounds::directionalClipRejectAffine(lo,hi,mm));assert(Old::depthFullyInside(lo,hi,mm)==NorthlightShadowBounds::depthFullyInsideAffine(lo,hi,mm));}
   ++bounds;}
- uint64_t selfChecks=0;size_t compared=0,planBytes=0,drawRecords=0,scenes=0;uint64_t fastBuilds=0,referenceBuilds=0;double fastMs=0,referenceMs=0;
+ uint64_t selfChecks=0;size_t compared=0,planBytes=0,drawRecords=0,physicalRecords=0,scenes=0;uint64_t fastBuilds=0,referenceBuilds=0;double fastMs=0,referenceMs=0;
  for(unsigned trial=0;trial<120;++trial){
   GpuCache::Limits l;l.uploadMs=1e9;l.uploadBytes=pick(2)?(1u<<30):unsigned(200+pick(4000));l.retainFrames=1+pick(40);if(!pick(6))l.planMetadataBytes=pick(2)?0:size_t(600+pick(4000));
   const bool strict=trial%2==0;Pair pair(l,strict);const Vec3 center{random(-17000,17000),random(-17000,17000),random(-200,400)};
@@ -171,17 +172,20 @@ int main(){
     const auto fastPrev=pair.fast.stats().mergedDraws,referencePrev=pair.reference.stats().mergedDraws;
     assert(pair.fast.draw(&pair.fd,m)==pair.reference.draw(&pair.rd,m));
     pair.fd.instanceCounts=pair.rd.instanceCounts=nullptr;
+    physicalRecords+=pair.fd.drawnRecords.size();
     expanded+=expandOpaque(pair.fd,fastCounts,pair.fast.stats().mergedDraws-fastPrev);
     expanded+=expandOpaque(pair.rd,referenceCounts,pair.reference.stats().mergedDraws-referencePrev);
-    assert(pair.fd.drawnRecords.size()==pair.rd.drawnRecords.size());
-    for(size_t i=0;i<pair.fd.drawnRecords.size();++i){const auto& a=pair.fd.drawnRecords[i];const auto& b=pair.rd.drawnRecords[i];assert(a.transform==b.transform&&a.firstIndex==b.firstIndex&&a.pixel==b.pixel&&a.primitives==b.primitives);}
-    drawRecords+=pair.fd.drawnRecords.size();
+    const auto& sections=pair.fd.drawnRecords;
+    assert(sections.size()==pair.rd.drawnRecords.size());
+    for(size_t i=0;i<sections.size();++i){const auto& a=sections[i];const auto& b=pair.rd.drawnRecords[i];assert(a.transform==b.transform&&a.firstIndex==b.firstIndex&&a.pixel==b.pixel&&a.primitives==b.primitives);}
+    drawRecords+=sections.size();
     GpuCache::ContentRecord ra,rb;pair.fast.record(m,ra);pair.reference.record(m,rb);assert(ra.valid==rb.valid&&ra.slices.size()==rb.slices.size());
     for(size_t i=0;i<ra.slices.size();++i)assert(ra.slices[i].key==rb.slices[i].key&&ra.slices[i].signature==rb.slices[i].signature&&ra.slices[i].revision==rb.slices[i].revision);}
   }
   assert(pair.fast.stats().planSelfCheckMismatches==0);selfChecks+=pair.fast.stats().planSelfChecks;
   ++scenes;pair.fast.reset();pair.reference.reset();
  }
+ assert(physicalRecords<drawRecords); // Ensure the randomized run exercised a merged span.
  assert(FakeResource::alive==0&&expanded>0);
- std::cout<<"plan equality: "<<bounds<<" bounds tests equal to 0.3.136, "<<scenes<<" randomized scenes, "<<compared<<" field-identical plans ("<<planBytes/1024<<" KiB), "<<drawRecords<<" identical logical draw records, "<<expanded<<" combined batches, "<<selfChecks<<" in-cache self-checks without mismatch; builds fast="<<fastBuilds<<" reference="<<referenceBuilds<<" ms fast="<<fastMs<<" reference="<<referenceMs<<"\n";
+ std::cout<<"plan equality: "<<bounds<<" bounds tests equal to 0.3.136, "<<scenes<<" randomized scenes, "<<compared<<" field-identical plans ("<<planBytes/1024<<" KiB), "<<drawRecords<<" identical section records from "<<physicalRecords<<" submitted instances, "<<selfChecks<<" in-cache self-checks without mismatch; builds fast="<<fastBuilds<<" reference="<<referenceBuilds<<" ms fast="<<fastMs<<" reference="<<referenceMs<<"\n";
 }

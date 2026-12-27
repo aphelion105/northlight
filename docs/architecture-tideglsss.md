@@ -21,8 +21,8 @@ and additive light over wet pixels still in front of the final opaque depth.
 Classic D3D9 with MSAA compares two GPU colour resolves and keeps the native
 pixel where a later overlay changed it. The separate rain layer is applied
 once. D3D11 and linked Vulkan finish ordinary water at the liquid batch.
-The stock Vulkan layer protects depth-tested blended models and ripples
-through the effect mask. D3D9 and the Vulkan layer keep a faded model's
+The stock Vulkan layer protects depth-tested blended models through the effect
+mask and, with the Tideglass surface on, hides the client's `WaterRipples`. D3D9 and the Vulkan layer keep a faded model's
 source-over colour in front of water even when the draw writes depth.
 A depth-only model prepass and its blended colour pass supply no opaque
 actor material. Across all hosts, mirror coverage fades over the combined
