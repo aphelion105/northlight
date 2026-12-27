@@ -451,8 +451,9 @@ Working:
   preserves protected water, transparent effects and the destination alpha.
 - **Stock M2 point lights in fog.** Set `EquipmentLights = 1` (with `LocalLights` and `WorldFog`) to
   scatter one point light from the current opaque world draw in the same
-  atmosphere as the catalogue lamps. The stock layer accepts a verified
-  single-point permutation of the Diffuse M2 vertex shader. Authored catalogue
+  atmosphere as the catalogue lamps. The stock layer reads every point light of
+  the Diffuse M2 vertex shaders: a permutation number ending in 3, 5, 7 or 9 has
+  1, 2, 3 or 4, any other has none. Authored catalogue
   lights keep their existing slots, and a matching authored light takes
   precedence over the captured point light. The game's direct lighting is
   left intact.
@@ -1443,6 +1444,13 @@ family that gets no class.
   water, even though its scene copy succeeded. Look for passes that drew water but
   got no effects. Two water passes in one frame share the first copy: a second one
   already holds the first water and hides it.
+- **Torches carried by NPCs lit the ground only now and then.** The layer finds them only
+  in the constants of nearby model draws, so skipping a kind of draw loses the light.
+  Read inline and secondary world passes, direct and indirect (GPU-culled) draws, and
+  every light slot.
+- **Carried lights cast no shadow.** Static casters keyed by the exact light position
+  never finish loading for a light that moves every frame. `held_light_crop.h` loads a
+  wider area and keeps it while the carrier walks.
 - **The client reports an outdoor sky in the Dalaran sewers.** Take "under water" from
   the camera's depth, not from the sky state.
 - **Reading mapped GPU memory one value at a time costs milliseconds.** Group the
