@@ -1,0 +1,219 @@
+# Effect Parity
+
+**Northlight 0.4.1 · Tideglass 0.2.0 · December 25, 2026**
+
+The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choose-your-download) at `22a33717`. **Next** marks work seen only in a local development build on December 26.
+
+[Lighting](#lighting-and-shadows) · [Sky and weather](#sky-fog-and-weather) · [Surfaces](#surfaces-and-foliage) · [Water](#water-and-reflections) · [Display](#colour-display-and-menus) · [Settings](#controls-and-presets)
+
+## Which column should I read?
+
+| Column | What you run | Main differences |
+| --- | --- | --- |
+| **D3D9 x86** | Original `Wow.exe` on Windows | The original renderer, including optional Accelerated mode on build 12340. Memory pressure can temporarily pause water and lens effects. |
+| **D3D9 x64** | `WowClient64.exe -d3d` | Broad effect coverage, live draw distance and a choice of HDR10 or scRGB on Windows. |
+| **D3D11** | `WowClient64.exe -d3d11` | Use ReShade with full add-on support. Includes material displacement, Tideglass and windowed scRGB. |
+| **VK layer** | Stock `WowClient64.exe -vulkan` | Lighting, weather and colour grading work in SDR. Tideglass and some material effects need [a launch option](#stock-vulkan-preview). |
+| **Native VK** | Source-linked `WowClientNorthlight64.exe -vulkan` | Build the client yourself. Includes material relief and scRGB support. Embedded water needs matching shader inputs. |
+
+**Using DXVK?** Read the D3D9 column for your game executable, even when DXVK sends the finished work to Vulkan. System D3D9, DXVK 3.2 and DXVK 2.7.1 share Northlight's D3D9 effects. The source-linked client's D3D9 and D3D9Ex modes also use the x64 D3D9 renderer. The last three columns all require a 64-bit client.
+
+**How to read the tables**
+
+| Mark | Meaning |
+| --- | --- |
+| **Yes** | Implemented and available in this edition with the relevant settings and data. Some effects start off or appear only in certain scenes. |
+| **Limited** | Available with the restriction described below the table. |
+| **Preview** | Implemented behind an experimental launch option on stock Vulkan. |
+| **Next** | Available in a local development build only. Neither the release nor the public branch included it at the time of comparison. |
+| **—** | No Northlight implementation available for this path in this build. The game may still draw its own effect. |
+| **?** | Support could not be established for this specific path. |
+
+This compares what each renderer can do. Two **Yes** entries can still look different. For example, [D3D11 water colour differs from D3D9 in matched captures](x64-d3d11.md#coverage). The tables reflect code and integration documentation. They do not certify every combination in game.
+
+## Lighting and shadows
+
+| Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Contact darkening in corners and under objects (AO) | Yes | Yes | Yes | Yes | Yes |
+| Screen-space colour bounce | Yes | Yes | Yes | Yes | Yes |
+| Indirect light from world probes (GI) | Yes | Yes | Yes | Yes | Yes |
+| Moving characters contribute to indirect light | Yes | Yes | Yes | Yes | Yes |
+| Preserve baked room lighting | Yes | Yes | Yes | Limited | Yes |
+| Night brightness adjustment | Yes | Yes | Yes | Yes | Yes |
+| Street lamps and indoor fixtures illuminate surfaces | Yes | Yes | Yes | Yes | Yes |
+| Glowing windows light nearby surfaces at night | **Next** | **Next** | **Next** | Yes | — |
+| Weapons and equipment emit light | Yes | Yes | Yes | Limited | Yes |
+| Spells and particles illuminate nearby surfaces | Yes | Yes | Yes | — | Yes |
+| Lightning flashes illuminate the world | Yes | Yes | Yes | Yes | Yes |
+
+**Light from windows** fades in at dusk and out at dawn. It needs an up-to-date lights cache. The December 25 D3D9 and D3D11 downloads can show bright windows without the extra light on nearby stone. Street lamps take priority when the local light budget fills up.
+
+**Stock Vulkan** preserves baked light on recognised indoor surfaces. Equipment lights depend on the game's fog data for the model. A weapon can glow without lighting its surroundings when that data is missing. Both local lights and GI run without a preview switch.
+
+| Shadows | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Sun and moon shadows from terrain and buildings | Yes | Yes | Yes | Yes | Yes |
+| Soft edges and fine detail near the player | Yes | Yes | Yes | Yes | Yes |
+| Moving shadows from characters and mounts | Yes | Yes | Yes | Yes | Yes |
+| Nearby grass casts shadows | Yes | Yes | Yes | — | Yes |
+| Scenery and characters cast shadows under lamps | Yes | Yes | Yes | Limited | Yes |
+| Optional shadows from held lights in the world | Yes | Yes | — | Limited | ? |
+| Hide the game's terrain shadow layer | Yes | Yes | Yes | Yes | Yes |
+| Hide or lighten round shadows under characters | Yes | Yes | Yes | Yes | Yes |
+
+- **Stock Vulkan** requires the game's **Shadow Quality** at **0** for Northlight directional shadows. Local shadows update animated casters on up to 48 cube faces per frame. Cut-out scenery can cast solid rectangles.
+- **Held light shadows** are off by default. Enable them under **Light & shadows** and adjust **Held light caster gap** if the hand blocks the torch. A light attached to a character can illuminate a wall even when it casts no shadow.
+- **Grass shadows** require character shadows. On D3D9 the extra grass capture also needs the command stream.
+
+## Sky, fog and weather
+
+| Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Enhanced sun and moon, regional sky colours | Yes | Yes | Yes | Yes | Yes |
+| Forever sky and atmosphere profiles | Yes | Yes | Yes | Yes | Yes |
+| Aurora glow | Yes | Yes | Yes | Yes | Yes |
+| Moving cloud shadows on the ground | Yes | Yes | Yes | Yes | ? |
+| Extra procedural clouds in the sky | Yes | Yes | Yes | Yes | Yes |
+| Regional fog and horizon haze | Yes | Yes | Yes | Yes | Yes |
+| Low drifting fog banks | Yes | Yes | Yes | Yes | Yes |
+| Sun and moon shafts through fog | Yes | Yes | Yes | Yes | Yes |
+| Light from lamps scatters in fog | Yes | Yes | Yes | Yes | Yes |
+| Fog on spells and translucent effects | Yes | Yes | Yes | Yes | Yes |
+| Rain, snow and sand respond to local weather | Yes | Yes | Yes | Yes | Yes |
+| Drops and running water on the lens | Yes | Yes | Yes | Yes | Yes |
+| Snow, frost and blowing sand on the lens | Yes | Yes | Yes | Yes | Yes |
+| Wind and camera movement affect lens weather | Yes | Yes | Yes | Yes | Yes |
+
+**Clouds and fog banks have separate switches.** On D3D9 and D3D11, compatible skybox clouds still shade the landscape with **Show procedural sky clouds** off. Turn on `SkyClouds` to add the visible procedural layer. `FogClouds` controls the low banks. Native VK uses the client's own `skyClouds` console variable for volumetric clouds. Their shadows on the ground remain unconfirmed.
+
+**Weather depends on the scene.** On stock Vulkan, reading the client's weather helps drive the lens. The layer can also recognise precipitation draws. Spell fog changes how a spell blends into the distance. It can work even where the spell emits no light.
+
+## Surfaces and foliage
+
+| Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Generated normal detail on terrain and buildings | Yes | Yes | Yes | — | Yes |
+| Surface detail on grass and models | Yes | Yes | Yes | — | Yes |
+| Parallax relief and texture self-shadowing | Yes | Yes | Yes | — | Yes |
+| Geometry displacement on eligible surfaces | Yes | Yes | Yes | — | Yes |
+| Darkening in cracks and recesses | Yes | Yes | Yes | Preview | Yes |
+| Tree canopy lighting and light through crowns | Yes | Yes | Yes | — | Yes |
+| Weather-dependent terrain sheen | Yes | Yes | Yes | Preview | Yes |
+| Sun, moon and local lamp glints on solid surfaces | Yes | Yes | Yes | — | Yes |
+| Wet stone, snow and ice highlights | Yes | Yes | Yes | — | Yes |
+
+Use **Surfaces & water** for relief. The active material mode, distance and type of surface determine how much detail appears. Displacement can change a silhouette. Parallax changes the apparent depth within a texture. Native VK needs compatible tessellation shaders for displacement.
+
+On x64 D3D9 and D3D11, tree lighting follows the active sun and moon with either **Default** or **Forever**. Keep **Enhanced sun, moon & sky** enabled. On x86, tree lighting still requires **Forever**. The **Forever** profiles supply surface highlights. D3D11 also needs matching material data. On the VK layer, the **Materials** preview covers building cavities and terrain sheen. Water highlights have their own switch under Tideglass.
+
+## Water and reflections
+
+These rows assume **Tideglass 0.2.0** is installed and enabled. A D3D9 install without Tideglass keeps the game's liquids. For Native VK, include [the matching Tideglass shader inputs](native-vulkan.md#2-build-the-renderer-and-x64-client) when building the client.
+
+| Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Waves, refraction, shore and crest foam | Yes | Yes | Yes | Preview | Yes |
+| Sky reflections | Yes | Yes | Yes | Preview | Yes |
+| Reflections of terrain and buildings outside the view | Yes | Yes | Yes | Preview | Yes |
+| Moving characters in reflections | Yes | Yes | Yes | Preview | Yes |
+| Moving ships and zeppelins in reflections | Yes | Yes | ? | Preview | Yes |
+| Ship wakes | Yes | Yes | Yes | Preview | Yes |
+| Contact ripples from swimmers and objects | Yes | Yes | Yes | Preview | Yes |
+| Rain rings on water | Yes | Yes | Yes | Preview | Yes |
+| Nearby rings follow individual rain impacts | ? | Yes | Yes | Preview | Yes |
+| Reflective puddles that fill and dry on land | Yes | Yes | Yes | Preview | Yes |
+| Fine highlights from the sky and lamps | Yes | Yes | Yes | Preview | Yes |
+| Underwater scenery, visibility and daylight | Yes | Yes | Yes | Preview | Yes |
+| Regional slime colour and strength | Yes | Yes | Yes | Preview | Yes |
+| Magma surface and glow | Yes | Yes | Yes | Preview | Yes |
+| Tideglass edge smoothing | Yes | Yes | — | Preview | Yes |
+
+**When water looks different**
+
+- **Only the sky reflects.** Check **Reflect scenery** and the graphics preset. On the VK layer, choose **World** for cached scenery outside the camera view. **Host view** uses the current scene. **Sky** skips scenery. Ships need models in `world-cache/transports`.
+- **A ship leaves a wake but has no reflection.** Wakes use a track of positions. Reflecting the hull requires its model and pose. D3D11 has the wake path. A separate transport mirror could not be confirmed.
+- **Some ripples are missing.** D3D11 uses visible depth crossings. D3D9 x64 and the layer compare moving actors with nearby liquid tiles. The x86 water core samples the client directly. Turn on **Contact ripples** to restore the saved strength. Distant rain rings can still be simulated.
+- **A puddle loses a reflection when you turn.** Puddles trace the visible scene and fade towards the sky at the edge. A river can still reflect a building behind you.
+- **Shorelines or liquid types are wrong.** The VK layer uses `northlight-liquids-d3d11.bin` beside the executable for shore distances, liquid types and the water plane used by character reflections. The D3D11 installer and the x64 D3D9 installer with Tideglass can build this file from your game archives.
+
+### Stock Vulkan preview
+
+Use the [stock Vulkan installer](x64-vulkan-layer.md#build-and-install) and keep `gxDxgiPresent` at `0`. To try both previews, open PowerShell in the game folder and launch the game from that window.
+
+```powershell
+$env:NORTHLIGHT_VKLAYER_EVIDENCE = 'Materials,Tideglass'
+.\WowClient64.exe -vulkan
+```
+
+Use just `Tideglass` for water or `Materials` for building cavities and terrain sheen. Keep `Effects=1` and the individual effects enabled. Changing `water.ini` alone leaves the preview closed. To return to the regular path, close the game and start it from a new shell without the variable.
+
+## Colour, display and menus
+
+| Effect | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Regional colour grading for day, dusk and night | Yes | Yes | Yes | Yes | Yes |
+| Bloom in SDR | Yes | Yes | Yes | Yes | Yes |
+| Preserve world names and nameplates | Yes | Yes | Yes | Yes | Yes |
+| Special handling for grey quest markers | Yes | Yes | Yes | ? | ? |
+| Weather on supported character selection backgrounds | Yes | Yes | Yes | Limited | Limited |
+| Lighting and shadows on character selection backgrounds | Yes | Yes | Yes | — | ? |
+| scRGB HDR output on Windows | Yes | Yes | Limited | — | Yes |
+| HDR10 output on Windows | Yes | Yes | — | — | — |
+| HDR exposure adaptation and separate interface brightness | Yes | Yes | Yes | — | Yes |
+
+**Character selection** depends on a recognised backdrop. Stock Vulkan adds precipitation and snow on the lens there. Native VK has a dedicated snow path. D3D11 can also light a supported backdrop, including indirect light, shadows, fog and bloom. In-world support alone does not establish menu support.
+
+**HDR** requires a compatible display, driver and Windows HDR configuration. D3D11 supports windowed scRGB. Native VK requires an scRGB swapchain. On stock Vulkan, `HDRBloomStrength` and `HDRWideBloom` affect SDR glow. Neither enables HDR output.
+
+## Controls and presets
+
+| Control | D3D9 x86 | D3D9 x64 | D3D11 | VK layer | Native VK |
+| --- | --- | --- | --- | --- | --- |
+| Settings | Ctrl+Shift+F11 | Ctrl+Shift+F11 | ReShade | Ctrl+Shift+F11 | Ctrl+Shift+F11 |
+| Preview changes and hold Compare | Yes | Yes | — | Yes | Yes |
+| Change draw distance in game | Yes | Yes | — | — | Yes |
+| Edit individual light emitters in the panel | — | — | — | Yes | — |
+| Expand the client's light slots per model or terrain chunk | — | — | — | — | Limited |
+| Accelerated client engine mode | Limited | — | — | — | — |
+
+- **Index** opens on **Overview**. Search by label or INI key with **Ctrl+K**. **Advanced** reveals more controls. Use **Revert** to discard edits or **Save** to keep them. An **R** means restart. See the [settings guide](../renderer/docs/settings-menu.md).
+- **D3D11** uses **Northlight → Save and apply** in ReShade. Restart after changing HDR output.
+- **D3D9** offers **Game default** or 250 to 10,000 yards in steps of 250. **Accelerated** is optional on the original Windows build 12340. Select it under **Overview → Game engine**, save and restart.
+- **Stock Vulkan** offers **Advanced → Light & shadows → Light emitters** for individual fixtures with matching metadata. Adjust intensity and distance or exclude the emitter's own model.
+- **Native VK** offers **Expand native light slots** for models, buildings and terrain where the installed shader package supports them. **Keep off-screen lights** lets a source keep lighting the scene after it leaves the view.
+
+### What changes with a preset?
+
+These are [shared quality defaults](../src/core/quality_settings.h) where the renderer implements the setting. Overrides and regional profiles can change the result. A preset cannot turn on a gated Vulkan family.
+
+| Setting | Quality | Balanced | Performance |
+| --- | --- | --- | --- |
+| Ambient occlusion method | ASSAO | HBAO+ | SSAO |
+| Indirect light distance | 76 yd | 52 yd | 36 yd |
+| Maximum local lights | 64 | 40 | 24 |
+| Maximum shadowed local lights | 64 | 40 | 16 |
+| Equipment lights and grass shadows | On | Off | Off |
+| Fine character shadows, drifting fog banks and spell fog | On | On | Off |
+| Rain, snow and sand on the lens | On | On | Off |
+| Surface detail on eligible geometry | Displacement | Parallax | Off |
+| Water reflections when applying a supported preset | Full resolution | 75% resolution | Sky only |
+
+### Platform and driver limits
+
+- **System D3D9 on Windows.** The renderer needs readable scene depth. With INTZ but no RESZ, set `SET gxMultisample "1"` in `WTF/Config.wtf`. Native multisampled depth also requires RESZ.
+- **[Linux with Wine or Proton](../README.md#install-on-linux-wine-or-proton).** The package uses the Windows D3D9 renderer through DXVK. The game must load the local `d3d9.dll`. In-game coverage on Linux is unverified.
+- **[macOS with WoWSilicon](../README.md#install-on-macos-wowsilicon).** Use its DXVK patch and the preloaded D3D9 module. The Windows HDR and engine options above apply only to the listed Windows builds.
+
+## How to verify a row
+
+Start with the [release notes](release%20notes/release-0.4.1.md) for the install path and the [changelog](changelog.md) for changes since the last download. Check the renderer that actually draws the effect before changing a cell.
+
+| Path | Implementation and evidence |
+| --- | --- |
+| D3D9 | [Renderer integration](development.md#renderer-integration-paths), [world effects](../src/world/world_renderer.h), [water handoff](../src/proxy/device_tideglass.inl) |
+| D3D11 | [Coverage and image tests](x64-d3d11.md#coverage), [add-on](../src/d3d11/d3d11_addon.cpp), [water](../src/d3d11/d3d11_water.h), [puddles](../src/d3d11/d3d11_puddles.h) |
+| Stock Vulkan | [Feature switches](../src/vklayer/vklayer_logic.h), [settings mapping](../src/vklayer/shared_quality.h), [comparison tracker](x64-vulkan-parity.md), [individual keys](vulkan.parity.keys.md) |
+| Native Vulkan | [Build guide](native-vulkan.md), [client integration patch](../scripts/integrations/wowdecomp/northlight-x64.patch), [rendering and water paths](architecture-tideglsss.md) |
+
+When updating this guide, check the release tag, required assets and normal launch settings separately. Keep **Next** until the feature ships. Use the Vulkan comparison tracker for visual differences and capture results.
