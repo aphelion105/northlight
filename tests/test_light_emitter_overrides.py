@@ -69,6 +69,7 @@ class EmitterMetadataTests(unittest.TestCase):
             self.assertTrue(out['fgm_roundtrip'])
             self.assertTrue(out['overrides_precedence'])
             self.assertTrue(out['json_roundtrip'])
+            self.assertTrue(out['carried_types'])
 
 
 if __name__ == '__main__':

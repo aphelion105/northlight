@@ -1761,6 +1761,21 @@ static void equipmentLights(){
         CHECK(light.flags==(attached?L::CastShadow|L::Attached:0u));
         CHECK(particles.immediateCount==0);
     }
+    // The light emitters panel lists the light as the game sends it and edits what is drawn.
+    NorthlightLightOverrides::CarriedLights carried;
+    NorthlightLightOverrides::Store edits;
+    publish(equipment,particles,selection,fixed,&native,1,camera,1100,.05f,true,&carried,&edits);
+    CHECK(carried.live.size()==1&&carried.types.known.size()==1);
+    const float shown=particles.output[0].diffuse[0],reach=particles.output[0].attenuationEnd;
+    NorthlightLightOverrides::Override edit;
+    edit.hasIntensity=edit.hasDistance=true;edit.intensity=2.f;edit.distance=20.f;
+    edits.setType(carried.types.known[0].id,edit);
+    publish(equipment,particles,selection,fixed,&native,1,camera,1150,.05f,true,&carried,&edits);
+    CHECK(particles.outputCount==1&&particles.output[0].diffuse[0]>shown*1.5f&&particles.output[0].attenuationEnd==20.f);
+    CHECK(L::valid(particles.output[0])&&carried.live[0].light.attenuationEnd==reach);
+    edit.intensity=0;edits.setType(carried.types.known[0].id,edit);
+    publish(equipment,particles,selection,fixed,&native,1,camera,1200,.05f,true,&carried,&edits);
+    CHECK(particles.outputCount==1&&!L::valid(particles.output[0])&&carried.live.size()==1);
     // An authored lamp at the same place and hue replaces the observation.
     L::Light authored{};std::copy_n(native.position,3,authored.position);std::copy_n(native.color,3,authored.diffuse);authored.kind=3;authored.attenuationEnd=8.f;
     fixed.push_back(authored);

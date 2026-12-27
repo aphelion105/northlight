@@ -3,6 +3,7 @@
 """Vulkan weather, cached geometry, shadows, local lights and indirect lighting."""
 from pathlib import Path
 from shutil import copy2
+import json
 import os
 import re
 import struct
@@ -511,6 +512,13 @@ equipment_lamp_options = dict(lamp_options, equipment_fog_hash=shader_hash('mode
 # The client records the world straight into the primary when little is visible.
 two_lights = {'NORTHLIGHT_TEST_EQUIPMENT_LIGHTS': '2'}   # the model shader reads two point lights
 inline_world = dict(reuse_world='submitted', test_env={'NORTHLIGHT_TEST_WORLD_DIRECT': '1'})
+def carried_light_edit(name, override):
+    """A settings folder whose light emitter overrides edit the fixture's carried light."""
+    root = out / 'carried-light' / name
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'northlight-light-overrides.json').write_text(
+        json.dumps({'version': 1, 'types': {'carried:ff401a:0.5,0.7,0.03': override}, 'instances': {}}), encoding='ascii')
+    return root
 
 ((plain, plain_log), (clear, clear_log), (lit, lamp_log), (final, final_log), (final_one, _),
  (ao_plain, _), (ao_final, ao_final_log), (one, one_log), (no_token_frame, no_token_log), (flash_frame, flash_log),
@@ -523,7 +531,8 @@ inline_world = dict(reuse_world='submitted', test_env={'NORTHLIGHT_TEST_WORLD_DI
  (inv_clear, _), (inv_dark, inv_log), (unex_clear, _), (unex_dark, unex_log),
  (eq_inline_off, _), (eq_inline_on, eq_inline_log), (eqf_inline_off, _), (eqf_inline_on, eqf_inline_log),
  (eq_second_off, _), (eq_second_on, eq_second_log), (eq_second_one, eq_second_one_log),
- (_, eq_ind_log), (_, eq_cull_log)) = run_parallel([
+ (_, eq_ind_log), (_, eq_cull_log),
+ (eq_edit_dark, _), (eq_edit_near, _), (eqf_edit_dark, _)) = run_parallel([
     (3, dict(catalogue_lamps=0, **lamp_options)),
     (3, dict(catalogue_lamps=0, local_lighting_view=1, **lamp_options)),
     (3, dict(catalogue_lamps=1, local_lighting_view=1, **lamp_options)),
@@ -567,6 +576,12 @@ inline_world = dict(reuse_world='submitted', test_env={'NORTHLIGHT_TEST_WORLD_DI
                **dict(equipment_lamp_options, haze_scene=f'static-sun-actor-indirect-{kind}',
                       equipment_fog_hash=shader_hash('actor-shadow.vert.spv'))))
       for kind in ('indexed', 'culled')],
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid',
+             settings_root=carried_light_edit('dark', {'intensity': 0}), **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid',
+             settings_root=carried_light_edit('near', {'distance': 8}), **equipment_lamp_options)),
+    (3, dict(equipment_fog=1, equipment_fog_bank='valid',
+             settings_root=carried_light_edit('fog-dark', {'intensity': 0}), **equipment_options)),
 ])
 
 assert 'LOCALLIGHTS' not in clear_log and clear == plain, 'a gate that is off produced a local-lighting buffer'
@@ -661,6 +676,11 @@ assert sum(px[2] > ref[2] + 4 for row, control in zip(eq_second_on, eq_second_of
 assert 'EQUIPMENTLIGHTS' not in eq_second_one_log and eq_second_one == eq_second_off, 'a one-light shader read a light it does not use'
 for kind, i_log in (('indexed', eq_ind_log), ('culled', eq_cull_log)):
     assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in i_log, (f'an {kind} indirect draw lost its equipment light', i_log[-2400:])
+assert eq_edit_dark == eq_off, 'a carried light that was turned off still lit the scene'
+assert eqf_edit_dark == eqf_clear, 'a carried light that was turned off still lit the fog'
+eq_near_lit = sum(px[2] > ref[2] + 4 for row, control in zip(eq_edit_near, eq_off) for px, ref in zip(row, control))
+assert 0 < eq_near_lit < eq_lit, ('a shorter distance did not shrink the carried light', eq_near_lit, eq_lit)
+print(f'carried light edits: off is dark in the scene and in fog; 8 yards light {eq_near_lit} of {eq_lit} pixels')
 print('equipment lights: read from indirect draws, with the commands written by the CPU and by the culling shader')
 
 # The nearer blue source lights the receiver. Only the red lamp initially casts a shadow.
@@ -767,7 +787,7 @@ print(f'attached light: {held_shaded} receiver pixels shaded by a caster; the in
 walk_shaded = sum(any(px[i] < ref[i] - 4 for i in range(3)) for row, control in zip(walk_cast, walk_plain) for px, ref in zip(row, control))
 assert abs(walk_shaded - held_shaded) < held_shaded * .2, (f'a moving light shaded {walk_shaded} pixels, a still one {held_shaded}', walk_log[-1500:])
 print(f'moving attached light: {walk_shaded} receiver pixels shaded')
-check_lamp_shadows(run, write_world_geometry, fixture_dir, out)
+check_lamp_shadows(run, write_world_geometry, fixture_dir, out, shader_hash('actor-shadow.vert.spv'))
 
 # The reflector is offscreen and present only in the world cache. The GPU sees
 # its bounced light through the CPU-solved probes surrounding the receiver.

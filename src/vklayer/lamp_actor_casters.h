@@ -43,16 +43,30 @@ inline bool inSight(const NorthlightGI::Vec3& root,const NorthlightGI::Vec3& eye
     }
     return false;
 }
+// True for whoever carries one of the lamps in `lit`: the light is inside their body box.
+template<class Cubes> bool carriesLamp(const NorthlightGI::Vec3& root,const Cubes& lit){
+    const auto low=bodyLow(root),high=bodyHigh(root);
+    return std::any_of(lit.begin(),lit.end(),[&](const auto& cube){
+        const auto& at=cube.light.position;
+        return (cube.light.flags&NorthlightLocalLights::Attached)&&at[0]>=low.x&&at[0]<=high.x&&at[1]>=low.y&&at[1]<=high.y&&
+            at[2]>=low.z&&at[2]<=high.z;
+    });
+}
 // Keeps the draws within `radius` of the camera or of anyone in its line of sight. Counted from the camera alone, zooming out
-// drops the player. `forward` has unit length.
-inline void limitRadius(Casters& casters,const NorthlightGI::Vec3& eye,const NorthlightGI::Vec3& forward,float radius){
+// drops the player. `forward` has unit length. A torch's carrier stays at any distance: next to the light, their missing shadow
+// shows from far away.
+template<class Cubes> void limitRadius(Casters& casters,const NorthlightGI::Vec3& eye,const NorthlightGI::Vec3& forward,float radius,
+                                       const Cubes& lit){
     if(radius<=0)return;
     std::vector<NorthlightGI::Vec3> centres{eye};
     // One body has many draws with the same root.
     for(const auto& root:casters.roots)if(squaredDistance(root,centres.back())>0&&inSight(root,eye,forward))centres.push_back(root);
     casters.draws.erase(std::remove_if(casters.draws.begin(),casters.draws.end(),[&](const Caster& draw){
-        for(uint32_t k=0;k<draw.count;++k)for(const auto& centre:centres)
-            if(squaredDistance(casters.roots[draw.first+k],centre)<=radius*radius)return false;
+        for(uint32_t k=0;k<draw.count;++k){
+            const auto& root=casters.roots[draw.first+k];
+            for(const auto& centre:centres)if(squaredDistance(root,centre)<=radius*radius)return false;
+            if(carriesLamp(root,lit))return false;
+        }
         return true;
     }),casters.draws.end());
 }

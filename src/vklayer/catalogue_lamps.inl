@@ -90,9 +90,11 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
         lamps.particles.observeSky(*skyFlash);
         lamps.particles.projectSky(state.inverseView,state.position);
     }
+    if(!equipment)emitterControl.clearCarried();
     if(equipment){
-        nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,fixed,equipment->banks.data(),equipment->count,
-                                     state.position,tick,dt,attachedShadows);
+        emitterControl.withCarried(overridesFile,[&](auto& carried,const auto& store){
+            nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,fixed,equipment->banks.data(),equipment->count,
+                                         state.position,tick,dt,attachedShadows,&carried,&store);});
         lamps.equipmentOn=true;
     }else if(skyFlash){
         lamps.particles.publish(nullptr,0,fixed,state.position,lamps.tracker,dt);

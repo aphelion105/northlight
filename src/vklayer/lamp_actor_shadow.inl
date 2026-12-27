@@ -6,7 +6,7 @@
 // Only draws with readable roots become casters. Takes objectLock.
 nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                                             std::vector<ActorCommand>& commands,std::vector<uint32_t>& subDraws,std::deque<ReplayOp>& direct,uint32_t& culledItems,
-                                            nlvk::PacingSteps& steps){
+                                            nlvk::PacingSteps& steps,const std::vector<PointCubeWork>& cubes){
     namespace A=nlvk::actor_selection;
     nlvk::lamp_actors::Casters out;
     float radius=0;
@@ -111,7 +111,7 @@ nlvk::lamp_actors::Casters lampActorCasters(Device* dev,const OpenPass& world,co
     framePacing.count(nlvk::FramePacing::ActorInstances,unsigned(out.roots.size()));
     framePacing.count(nlvk::FramePacing::ActorCulledItems,culledItems);
     nlvk::lamp_actors::limitRadius(out,{state.position[0],state.position[1],state.position[2]},
-                                   {state.inverseView[8],state.inverseView[9],state.inverseView[10]},radius);
+                                   {state.inverseView[8],state.inverseView[9],state.inverseView[10]},radius,cubes);
     return out;
 }
 
@@ -228,7 +228,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
     std::vector<uint32_t> subDraws;
     std::deque<ReplayOp> direct;
     uint32_t culledItems=0;
-    auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps);
+    auto casters=lampActorCasters(dev,world,state,settings,commands,subDraws,direct,culledItems,steps,cubes);
     nlvk::lamp_actors::dropUnreachable(casters,cubes);
     size_t placementTests=0;
     std::vector<nlvk::lamp_actors::Lamp> lamps;

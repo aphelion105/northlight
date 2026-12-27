@@ -105,12 +105,17 @@ bool appendEquipmentFog(Device* dev,const OpenPass& pass,const nlvk::FrameState&
     const auto report=[&](const char* reason){reportEquipmentFog(dev,state,seen,pass.earlySpellStamp,frame,reason);};
     if(lights.count>=std::min(limit,64u)){report("catalogue-budget");return false;}
 
-    Native nearest{};
+    NorthlightLocalLights::Light nearest{};
+    const auto overridesFile=settingsRoot()/L"northlight-light-overrides.json";
     float best=NorthlightEquipmentLights::MaxDistance*NorthlightEquipmentLights::MaxDistance;
     if(const char* why=readEquipmentBanks(dev,pass,state,seen,nlvk::equipment_fog::ReadLimit,frame,[&](const Native& light){
         if(nlvk::equipment_fog::matchesAuthored(light,lights)){++seen.duplicate;return;}
         const float distance=NorthlightEquipmentLights::distance2(light.position,state.position);
-        if(distance<best){best=distance;nearest=light;}
+        if(distance>=best)return;
+        auto edited=NorthlightEquipmentLights::light(light,1,1.f);
+        nlvk::lightEmitterControl().withCarried(overridesFile,[&](auto& carried,const auto& store){
+            NorthlightLightOverrides::editCarried(edited,light,carried.types,store);});
+        if(NorthlightLocalLights::valid(edited)){best=distance;nearest=edited;}
     })){report(why);return false;}
     if(best>=NorthlightEquipmentLights::MaxDistance*NorthlightEquipmentLights::MaxDistance){report("no-eligible-bank");return false;}
     if(frame!=spellFogOpenFrame(false)){report("frame-advanced");return false;}

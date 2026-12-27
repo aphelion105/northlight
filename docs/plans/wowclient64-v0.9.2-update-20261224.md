@@ -19,7 +19,9 @@ Client folder: `D:\Games\wow64`. Update folder: `D:\Games\wow64\WowClient64-v0.9
 
 - **Vulkan only.** The installed `D:\Games\wow64\d3d9.dll` is a Northlight build from
   21 December, before `f4fc849e`. It relies on an address list that does not include v0.9.2.
-  Before using `Launch-D3D9.cmd` with v0.9.2, install a newer Northlight x64 D3D9 build.
+  Start v0.9.2 only with `Launch-Vulkan.cmd`. `Launch-D3D9.cmd`, `Launch-D3D9Ex.cmd` and a
+  plain start of `WowClient64.exe` (the saved `gxApi` is `D3D9Ex`) load that old build. To
+  use them, install a newer Northlight x64 D3D9 build first.
 - **No backup step.** This is the owner's decision. The update folder does not contain the
   old executable, so going back to `aa791f98…` needs another copy of that client.
 
@@ -55,7 +57,7 @@ Copy-Item -Path 'D:\Games\wow64\WowClient64-v0.9.2-c5de6c80-Update\*' -Destinati
 ```
 
 The hash must be `1E28F195…D5EC8693`. The layer's log does not name the executable, and the
-old client produces the same log lines, so this is the only proof that the update is in place.
+old client produces the same log lines, so a good layer log does not prove the update is in place.
 
 ### 3. Build and install the layer
 
@@ -68,21 +70,26 @@ run while the game is open.
 
 ### 4. Launch and read the log
 
-Start `Launch-Vulkan.cmd`, enter the world with the game's own shadows off, and check
+Start `Launch-Vulkan.cmd`. In `D:\Games\wow64\Logs\wow_client.log`, the `reason=session-start`
+line should show `source=c5de6c80c8af` (v0.9.1 shows `source=0e8926cd210c`).
+
+Enter the world with the game's own shadows off, and check
 `D:\Games\wow64\northlight\northlight.vulkan.log` for:
 
 - `CLIENT dynamic image=1 shadow=1 frame=1 weather=1 precipitation=1 cloudBands=1`
 - `STATICSUN native owned=1 readable=1`
 
 A `0` in the first line names the lookup that failed. `image=0` means the layer found no
-client data at all. `precipitation` also needs `frame` and `weather`, so look at those first:
+client data at all. `precipitation` also needs `frame`, `weather` and the game's update
+counter. The counter has no field in this line; `python tests/test_vklayer_frame_state.py <exe>`
+prints it as `tick=` (`1d52758` on v0.9.2).
 
 | Field | Effects that depend on it |
 | --- | --- |
 | `shadow` | Northlight sun shadows (`StaticShadows`) |
 | `frame` | Early spell fog, equipment fog and equipment lights |
 | `precipitation`, `cloudBands` | Volumetric clouds |
-| `weather` | Rain, snow and sand on the lens |
+| `weather` | Volumetric clouds, through `precipitation`. Rain, snow and sand on the lens keep working, but use weather guessed from the draws |
 
 ### 5. Check the effects in the game
 
@@ -104,7 +111,7 @@ proposed. The risks come from reading code, not from a failure.
 | Shadow draws re-sorted, far shadow culling | Only matters while the game's own shadows are on | One pass with the game's Very High shadows |
 | New settings panel exposes render scale, sharpening and Hi-Z culling (skipping hidden objects on the GPU) | More players will use a scaled world image or GPU-written terrain draws | Render scale 75 and each Hi-Z mode |
 | MSAA layout tracking fix | None expected. The layer's effects already skip multisampled passes | Start once with MSAA on, confirm no crash |
-| Device loss at startup switches the next launch to D3D9Ex | A crash caused by the layer could look like "Northlight stopped loading". The next launch would then use the old `d3d9.dll` | Check `gxApi` and the client log for `early startup device loss` |
+| Device loss at startup switches the next launch to D3D9Ex | A crash caused by the layer could look like "Northlight stopped loading" on a start without a backend switch, which then uses `d3d9.dll`. `Launch-Vulkan.cmd` passes `-vulkan`, which overrides the saved `gxApi` in v0.9.1 | Check the client log for `early startup device loss` and for `requested_backend=` |
 
 The remaining items (audio, saved variables, bug reporter, creature overrides, CPU culling,
 library upgrades, cloud texture upload timing) touch nothing the layer was found to use.

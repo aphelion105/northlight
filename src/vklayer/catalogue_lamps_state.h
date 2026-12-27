@@ -6,6 +6,7 @@
 #include "../lights/equipment_lights.h"
 #include "../lights/particle_lights.h"
 #include "../lights/light_emitter_overrides.h"
+#include "../lights/carried_light_types.h"
 #include "lamp_arrivals.h"
 #include "tideglass_static_mirror_state.h"
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace nlvk {
 // The decoded equipment light banks one world pass read (equipment_lights.inl).
@@ -112,6 +114,7 @@ struct LightEmitterControlState {
     std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> baseLights;
     std::shared_ptr<const NorthlightLightOverrides::Metadata> metadata;
     bool metadataMissing=false;
+    NorthlightLightOverrides::CarriedLights carried;
 
     void ensureLoadedLocked(const std::filesystem::path& file){
         if(loaded)return;
@@ -132,6 +135,17 @@ struct LightEmitterControlState {
         std::lock_guard<std::mutex> lock(mutex);
         ensureLoadedLocked(file);
         region.applyOverrides(store);
+    }
+
+    template<class F> void withCarried(const std::filesystem::path& file,F&& use){
+        std::lock_guard<std::mutex> lock(mutex);
+        ensureLoadedLocked(file);
+        use(carried,std::as_const(store));
+    }
+
+    void clearCarried(){
+        std::lock_guard<std::mutex> lock(mutex);
+        carried.live.clear();
     }
 
     void publishRegion(const CatalogueLamps::Region& region){

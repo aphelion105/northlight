@@ -18,6 +18,7 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 ### Major changes
 
 - `[A]` Glowing windows now light nearby surfaces as they do on the Vulkan layer. The light fades in at dusk and out at dawn, even when the camera stays still. Nearby street lamps keep priority. `D3D9 x86 and x64` `D3D11`
+- `[A]` **Light emitters** now lists torches and lanterns carried by NPCs. Adjust the intensity and distance of each type under **By object type**. The game does not name these lights, so the list shows their colour, and lights with the same colour and falloff change together. `Vulkan layer`
 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>

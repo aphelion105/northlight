@@ -58,12 +58,13 @@ static void reaching(){
     swinging.axes[0]=Turned;
     assert(!reach(light,swinging,model({0,0,2.5f}),256).faces);
 }
+struct Lit {NorthlightLocalLights::Light light;};
 static void radius(){
     // The camera at the origin looks along +X and slightly down at a player 15 yards away.
     const Vec3 eye(0,0,6),forward(.95f,0,-.3122f);
     const auto kept=[&](std::initializer_list<Vec3> roots,float yards){
         auto casters=at(roots);
-        limitRadius(casters,eye,forward,yards);
+        limitRadius(casters,eye,forward,yards,std::vector<Lit>{});
         std::vector<size_t> commands;
         for(const auto& draw:casters.draws)commands.push_back(draw.command);
         return commands;
@@ -81,10 +82,25 @@ static void radius(){
     // One instance inside keeps the whole draw.
     Casters instanced;
     instanced.roots={distant,player};instanced.axes={Upright,Upright};instanced.draws={{0,0,0,2}};
-    limitRadius(instanced,eye,forward,12);
+    limitRadius(instanced,eye,forward,12,std::vector<Lit>{});
     assert(instanced.draws.size()==1);
 }
-struct Lit {NorthlightLocalLights::Light light;};
+static void carriers(){
+    using Kept=std::vector<size_t>;
+    const Vec3 eye(0,0,6),forward(.95f,0,-.3122f);
+    auto torch=lamp(20,30,2),lantern=lamp(40,30,2);
+    torch.flags|=NorthlightLocalLights::Attached;
+    // The torch is in the first one's hand. The second stands next to them, the third beside a fixed lamp.
+    const auto kept=[&](const std::vector<Lit>& lamps){
+        auto casters=at({{20.8f,30,0},{24,30,0},{40.8f,30,0}});
+        limitRadius(casters,eye,forward,12,lamps);
+        Kept commands;
+        for(const auto& draw:casters.draws)commands.push_back(draw.command);
+        return commands;
+    };
+    assert((kept({{torch},{lantern}})==Kept{0}));
+    assert(kept({{lantern}}).empty()&&kept({}).empty());
+}
 static std::vector<size_t> inRange(Casters casters,const std::vector<Lit>& lamps){
     dropUnreachable(casters,lamps);
     std::vector<size_t> commands;
@@ -130,7 +146,7 @@ static void unreachable(){
     assert(!reach(one[0].light,instanced,model({2,0,0}),256).faces&&reach(one[0].light,instanced,model({60,0,0}),256).faces);
     // Zoomed out, the watched player is kept by the radius limit and then by the lamp beside them.
     auto watched=at({{14.25f,0,0},{14.25f,8,0},{3,6,0}});
-    limitRadius(watched,Vec3(0,0,6),Vec3(.95f,0,-.3122f),12);
+    limitRadius(watched,Vec3(0,0,6),Vec3(.95f,0,-.3122f),12,std::vector<Lit>{});
     assert(watched.draws.size()==3&&(inRange(watched,{{lamp(20,0,2,4)}})==Kept{0}));
     // Overlapping lamps, bodies of several draws and placed models, on a grid that crosses every range.
     Casters crowd;
@@ -183,4 +199,4 @@ static void projection(){
         }
     }
 }
-int main(){reaching();radius();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, lamp range, face budget, projection");}
+int main(){reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection");}

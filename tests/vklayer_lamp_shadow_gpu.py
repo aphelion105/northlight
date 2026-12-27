@@ -38,7 +38,8 @@ def darker(image, reference, limit=4):
 from vklayer_gpu_harness import manifest_shaders, run_parallel
 
 
-def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
+def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader):
+    """`actor_shader` is the hash of the actor's vertex shader, whose draws carry the light of a carried torch."""
     jobs = {}
 
     # Building camera: building draws pick the frame's camera, also when the game culls them on the GPU.
@@ -102,12 +103,12 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
         write_lamps(cache, lamps or [((20, right, up), (.9, .5, .3), 13, 40)])
         return layer
 
-    def actor_call(layer, actor_shadows, root, pose='static-sun-actor', env={}, frames=25, cpu_ms=0):
+    def actor_call(layer, actor_shadows, root, pose='static-sun-actor', env={}, frames=25, cpu_ms=0, **options):
         return (3, dict(directory=layer, haze_scene=pose, local_lighting_view=1, ao_strength=0, haze=0, static_shadows=0, day_fraction=0,
                         catalogue_lamps=1, point_shadows=1, point_shadow_slots=4, point_shadow_distance=48, catalogue_point_shadow='wait',
                         actor_shadows=actor_shadows, extra_frames=frames,
                         quality={'WorldShadows': 1, 'ShadowStrength': 0, 'ActorShadowCpuMs': cpu_ms},
-                        test_env={'NORTHLIGHT_TEST_ACTOR_ROOT': ','.join(map(str, root)), **env}))
+                        test_env={'NORTHLIGHT_TEST_ACTOR_ROOT': ','.join(map(str, root)), **env}, **options))
 
     a1 = make_actor_scene('lamp-actor-1', 9.5, -3)
     jobs['a1_plain'] = actor_call(a1, 0, (9.5, -6.7, 24))
@@ -119,6 +120,15 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
     jobs['a1_away'] = actor_call(a1, 1, (9.5, -6.7, 60))
     jobs['a1_limited'] = actor_call(a1, 1, (9.5, -6.7, 24), frames=60, cpu_ms=1)
     jobs['a1_watched'] = actor_call(a1, 1, (1.5, -1, 28), frames=60, cpu_ms=1)
+
+    # A torch in the actor's hand, and no other lamp in reach. The bystander stands four yards from the torch.
+    carried_layer = make_actor_scene('lamp-actor-carried', 9.5, -3, [((20, 9.5, 90), (.9, .5, .3), 13, 40)])
+    carried = dict(equipment_lights=1, attached_light_shadows=1, equipment_fog_hash=actor_shader, equipment_fog_bank='valid',
+                   env={'NORTHLIGHT_TEST_EQUIPMENT_POINT': '9.5,-3,20'})
+    jobs['carried_plain'] = actor_call(carried_layer, 0, (9.5, -6.7, 21), **carried)
+    jobs['carried_cast'] = actor_call(carried_layer, 1, (9.5, -6.7, 21), **carried)
+    jobs['carried_limited'] = actor_call(carried_layer, 1, (9.5, -6.7, 21), frames=60, cpu_ms=1, **carried)
+    jobs['carried_bystander'] = actor_call(carried_layer, 1, (9.5, -6.7, 24), frames=60, cpu_ms=1, **carried)
 
     a2 = make_actor_scene('lamp-actor-2', 9.5, -3, category=1, translation=(24, 9.5, -6.7), scene_hash='2' * 64)
     jobs['a2_placed'] = actor_call(a2, 1, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_TURNED': '0'})
@@ -212,6 +222,11 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out):
     assert results['a1_away'][0] == plain, 'an actor out of the lamp range was drawn into its cube'
     assert results['a1_limited'][0] == plain, 'an actor past the lowered shadow radius still cast from a lamp'
     assert darker(results['a1_watched'][0], plain) > 50, 'the lowered shadow radius dropped the actor the camera looks at'
+    carried_plain, _ = results['carried_plain']
+    carried_shaded = verify_shaded(carried_plain, *results['carried_cast'], 'the light of a carried torch')
+    assert darker(results['carried_limited'][0], carried_plain) > 50, 'the lowered shadow radius dropped the carrier from the light of their own torch'
+    assert darker(results['carried_bystander'][0], carried_plain) == 0, 'a bystander past the lowered shadow radius still cast from a torch'
+    print(f'carried torch: its carrier shades {carried_shaded} pixels, also past the lowered shadow radius')
     assert results['a2_placed'][0] == results['a2_unshadowed'][0], 'a placed model was drawn into the cube a second time'
     verify_shaded(results['a2_turned_plain'][0], *results['a2_turned_cast'], 'turned=1')
 

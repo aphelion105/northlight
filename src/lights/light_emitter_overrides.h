@@ -29,6 +29,8 @@ inline constexpr float MaxIntensity = 50.f;
 inline constexpr float MinDistance = 0.25f;
 inline constexpr float MaxDistance = 200.f;
 
+inline constexpr uint8_t CarriedCategory = 6; // runtime only, never in .fgm files
+
 inline const char* categoryName(uint8_t category) {
     switch (category) {
     case 1: return "WMO light";
@@ -36,6 +38,7 @@ inline const char* categoryName(uint8_t category) {
     case 3: return "WMO window";
     case 4: return "M2 light";
     case 5: return "M2 emitter";
+    case CarriedCategory: return "Carried light";
     default: return "Light";
     }
 }

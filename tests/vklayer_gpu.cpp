@@ -217,6 +217,7 @@ struct ModelData {
             // Fixture view is +world X with right +Y and up +Z.
             const float color[]={1.f,.25f,.1f,std::strcmp(equipment,"invalid")?1.f:0.f};
             float point[]={std::strcmp(equipment,"duplicate")?-11.f:0.f,-4.f,24.f,1.f};
+            if(const char* at=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_POINT"))std::sscanf(at,"%f,%f,%f",point,point+1,point+2);
             if(const char* walk=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_WALK")){
                 // Yards per frame along world X. The last extra frame ends at the place of a light that never moved.
                 static int left=std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES"));

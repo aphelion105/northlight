@@ -343,6 +343,7 @@ void layerLightEmitters(float scale) {
     bool hasCamera = false;
     std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> baseLights;
     std::shared_ptr<const Metadata> meta;
+    CarriedLights carried;
     bool metaMissing = false;
     bool dirty = false;
     std::string loadError;
@@ -355,6 +356,7 @@ void layerLightEmitters(float scale) {
         hasCamera = control.hasCamera;
         baseLights = control.baseLights;
         meta = control.metadata;
+        carried = control.carried;
         metaMissing = control.metadataMissing;
         dirty = control.dirty;
         loadError = control.loadError;
@@ -428,7 +430,9 @@ void layerLightEmitters(float scale) {
     ImGui::SameLine();
     if (ImGui::Button("Clear")) filterText[0] = '\0';
 
-    if (!baseLights || baseLights->empty()) {
+    static const std::vector<NorthlightLocalLights::Light> noLights;
+    const auto& placedLights = baseLights ? *baseLights : noLights;
+    if (placedLights.empty() && carried.live.empty()) {
         ImGui::TextDisabled("Enter the world to inspect and adjust nearby light emitters.");
         ImGui::PopID();
         return;
@@ -465,7 +469,7 @@ void layerLightEmitters(float scale) {
             Override ov;
         };
         std::map<std::string, TypeRow> grouped;
-        for (const auto& l : *baseLights) {
+        for (const auto& l : placedLights) {
             const float d = distToCamera(l);
             if (nearbyOnly && hasCamera && d > nearbyRadius) continue;
             uint64_t uid = 0;
@@ -500,6 +504,28 @@ void layerLightEmitters(float scale) {
                 row.sampleIntensity = baseIntensity(l);
                 row.sampleDistance = l.attenuationEnd;
             }
+        }
+        for (const auto& c : carried.live) {
+            const float d = distToCamera(c.light);
+            if (nearbyOnly && hasCamera && d > nearbyRadius) continue;
+            const auto type = std::find_if(carried.types.known.begin(), carried.types.known.end(),
+                [&](const CarriedType& t) { return t.id == c.typeId; });
+            if (type == carried.types.known.end()) continue;
+            auto& row = grouped[c.typeId];
+            if (row.count == 0) {
+                row.typeId = c.typeId;
+                row.displayName = carriedName(*type);
+                row.category = CarriedCategory;
+                row.sampleIntensity = type->intensity;
+                row.sampleDistance = c.light.attenuationEnd;
+                const auto it = storeCopy.byType.find(c.typeId);
+                if (it != storeCopy.byType.end()) {
+                    row.overridden = true;
+                    row.ov = it->second;
+                }
+            }
+            ++row.count;
+            row.nearest = std::min(row.nearest, d);
         }
         std::vector<TypeRow> rows;
         rows.reserve(grouped.size());
@@ -546,6 +572,10 @@ void layerLightEmitters(float scale) {
                         ImGui::TextUnformatted(r.typeId.c_str());
                         ImGui::Text("Category: %s | Instances in range: %u", categoryName(r.category), r.count);
                         ImGui::Text("Base intensity: %.2f | Base distance: %.1f yd", r.sampleIntensity, r.sampleDistance);
+                        if (r.category == CarriedCategory) {
+                            ImGui::TextUnformatted("A torch, lantern or other light that moves with a character.");
+                            ImGui::TextUnformatted("The game does not name these, so lights with the same colour and falloff share one row.");
+                        }
                         ImGui::EndTooltip();
                     }
 
@@ -586,6 +616,8 @@ void layerLightEmitters(float scale) {
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                         ImGui::SetTooltip("%s", canSkipSelf
                             ? "Stop this M2 model from casting shadows into its own light."
+                            : r.category == CarriedCategory
+                            ? "Not available for carried lights. Held light caster gap keeps the hand from blocking them."
                             : "Only available for M2 models (WMO lights share the building mesh).");
                     }
 
@@ -624,8 +656,8 @@ void layerLightEmitters(float scale) {
             Override instanceOv;
         };
         std::vector<InstanceRow> rows;
-        rows.reserve(baseLights->size());
-        for (const auto& l : *baseLights) {
+        rows.reserve(placedLights.size() + carried.live.size());
+        for (const auto& l : placedLights) {
             const float d = distToCamera(l);
             if (nearbyOnly && hasCamera && d > nearbyRadius) continue;
             uint64_t uid = 0;
@@ -662,6 +694,32 @@ void layerLightEmitters(float scale) {
             }
             rows.push_back(std::move(r));
         }
+        for (const auto& c : carried.live) {
+            const float d = distToCamera(c.light);
+            if (nearbyOnly && hasCamera && d > nearbyRadius) continue;
+            const auto type = std::find_if(carried.types.known.begin(), carried.types.known.end(),
+                [&](const CarriedType& t) { return t.id == c.typeId; });
+            if (type == carried.types.known.end()) continue;
+            InstanceRow r{};
+            r.sourceId = c.light.sourceId;
+            r.hexId = formatSourceId(c.light.sourceId);
+            r.typeId = c.typeId;
+            r.displayName = carriedName(*type);
+            r.category = CarriedCategory;
+            r.distance = d;
+            r.baseInt = type->intensity;
+            r.baseDist = c.light.attenuationEnd;
+            const auto it = storeCopy.byType.find(c.typeId);
+            if (it != storeCopy.byType.end()) {
+                r.hasTypeOverride = true;
+                r.effective = it->second;
+            }
+            if (modifiedOnly && !r.hasTypeOverride) continue;
+            if (!query.empty() && !containsCaseInsensitive(r.displayName, query) &&
+                !containsCaseInsensitive(r.typeId, query) && !containsCaseInsensitive(r.hexId, query))
+                continue;
+            rows.push_back(std::move(r));
+        }
         std::sort(rows.begin(), rows.end(), [](const InstanceRow& a, const InstanceRow& b) {
             return a.distance != b.distance ? a.distance < b.distance : a.sourceId < b.sourceId;
         });
@@ -688,7 +746,11 @@ void layerLightEmitters(float scale) {
                     ImGui::PushID(i);
 
                     ImGui::TableSetColumnIndex(0);
-                    if (r.hasInstanceOverride)
+                    const bool isCarried = r.category == CarriedCategory;
+                    if (isCarried) {
+                        if (r.hasTypeOverride) ImGui::TextColored(ImVec4(.78f, .92f, .72f, 1.f), "%s", r.displayName.c_str());
+                        else ImGui::TextUnformatted(r.displayName.c_str());
+                    } else if (r.hasInstanceOverride)
                         ImGui::TextColored(ImVec4(.55f, .88f, 1.f, 1.f), "%s [%s]", r.displayName.c_str(), r.hexId.substr(0, 8).c_str());
                     else if (r.hasTypeOverride)
                         ImGui::TextColored(ImVec4(.78f, .92f, .72f, 1.f), "%s [%s]", r.displayName.c_str(), r.hexId.substr(0, 8).c_str());
@@ -713,22 +775,33 @@ void layerLightEmitters(float scale) {
                     const bool canSkipSelf = isM2Category(r.category);
                     bool changed = false;
                     Override nextOv = r.instanceOv;
+                    // Carried lights get a new ID each time they come into view, so an instance edit could not be found again.
+                    const auto carriedTip = [&] {
+                        if (isCarried && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("Switch to By object type to edit carried lights. The game gives them no lasting ID.");
+                    };
 
                     ImGui::TableSetColumnIndex(2);
+                    ImGui::BeginDisabled(isCarried);
                     ImGui::SetNextItemWidth(-1.f);
                     if (ImGui::DragFloat("##int", &intensityVal, 0.05f, MinIntensity, MaxIntensity, "%.2f")) {
                         nextOv.hasIntensity = true;
                         nextOv.intensity = clampIntensity(intensityVal);
                         changed = true;
                     }
+                    ImGui::EndDisabled();
+                    carriedTip();
 
                     ImGui::TableSetColumnIndex(3);
+                    ImGui::BeginDisabled(isCarried);
                     ImGui::SetNextItemWidth(-1.f);
                     if (ImGui::DragFloat("##dist", &distanceVal, 0.25f, MinDistance, MaxDistance, "%.1f yd")) {
                         nextOv.hasDistance = true;
                         nextOv.distance = clampDistance(distanceVal);
                         changed = true;
                     }
+                    ImGui::EndDisabled();
+                    carriedTip();
 
                     ImGui::TableSetColumnIndex(4);
                     ImGui::BeginDisabled(!canSkipSelf);
@@ -741,6 +814,8 @@ void layerLightEmitters(float scale) {
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                         ImGui::SetTooltip("%s", canSkipSelf
                             ? "Stop this M2 model from casting shadows into its own light."
+                            : r.category == CarriedCategory
+                            ? "Not available for carried lights. Held light caster gap keeps the hand from blocking them."
                             : "Only available for M2 models (WMO lights share the building mesh).");
                     }
 

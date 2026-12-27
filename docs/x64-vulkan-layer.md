@@ -1482,6 +1482,9 @@ family that gets no class.
   live (per object type or per instance) and persist to
   `northlight-light-overrides.json` in the game folder. Without `<map>.fgm`,
   lights can still be tuned by hex ID until the lights cache is rebuilt.
+  Lights in the draw banks (NPC torches and lanterns, but also any other uncached
+  model light) have no name or lasting ID: `src/lights/carried_light_types.h` types
+  them by colour and falloff, and only the type can be edited.
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
 - **Scanning mapped memory freezes the client.** The client's host-visible

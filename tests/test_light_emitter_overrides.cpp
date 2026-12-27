@@ -1,3 +1,4 @@
+#include "carried_light_types.h"
 #include "light_emitter_overrides.h"
 #include <cassert>
 #include <cmath>
@@ -119,6 +120,62 @@ int main(int argc, char** argv) {
     assert(!reloaded.loadJson(badJson, &err));
     assert(reloaded.byType.size() == 2);
 
-    std::printf("{\"fgm_roundtrip\":true,\"overrides_precedence\":true,\"json_roundtrip\":true}\n");
+    // 4. Carried lights: grouped by colour and falloff, edited per type
+    using NorthlightEquipmentLights::Native;
+    const Native torch{{1, 2, 3}, {2.f, 1.2f, .4f}, {0.f, .7f, .03f}};
+    Native flicker = torch;
+    for (float& c : flicker.color) c *= .2f;
+    flicker.color[1] += .01f;
+    const Native lantern{{4, 5, 6}, {.4f, .6f, 1.f}, {0.f, .7f, .03f}};
+    Native wide = torch;
+    wide.attenuation[1] = .2f;
+
+    Store carriedStore;
+    CarriedTypes types;
+    const std::string torchId = types.of(torch, carriedStore)->id;
+    assert(types.of(flicker, carriedStore)->id == torchId);
+    assert(types.of(lantern, carriedStore)->id != torchId);
+    assert(types.of(wide, carriedStore)->id != torchId);
+    assert(types.known.size() == 3);
+    assert(categoryName(CarriedCategory) == std::string("Carried light") && !isM2Category(CarriedCategory));
+    assert(carriedName(*types.of(torch, carriedStore)) == "Carried light, orange #FF9933");
+    assert(carriedName(*types.of(lantern, carriedStore)) == "Carried light, blue #6699FF");
+
+    // An edit scales the whole type, so a flickering torch keeps flickering.
+    const auto lit = NorthlightEquipmentLights::light(torch, 1, 1.f);
+    const auto dim = NorthlightEquipmentLights::light(flicker, 2, 1.f);
+    assert(baseIntensity(dim) < baseIntensity(lit));
+    Override bright{};
+    bright.hasIntensity = true;
+    bright.intensity = 3.f;
+    bright.hasDistance = true;
+    bright.distance = 20.f;
+    carriedStore.setType(torchId, bright);
+    auto litEdit = lit, dimEdit = dim, otherEdit = NorthlightEquipmentLights::light(lantern, 3, 1.f);
+    const auto otherBase = otherEdit;
+    editCarried(litEdit, torch, types, carriedStore);
+    editCarried(dimEdit, flicker, types, carriedStore);
+    editCarried(otherEdit, lantern, types, carriedStore);
+    assert(std::fabs(baseIntensity(litEdit) - 3.f) < 1e-4f && std::fabs(litEdit.attenuationEnd - 20.f) < 1e-4f);
+    assert(std::fabs(baseIntensity(dimEdit) / baseIntensity(litEdit) - baseIntensity(dim) / baseIntensity(lit)) < 1e-4f);
+    assert(baseIntensity(otherEdit) == baseIntensity(otherBase) && otherEdit.attenuationEnd == otherBase.attenuationEnd);
+
+    // The saved type is found again in a later session, whichever frame of the flicker comes first.
+    Store later;
+    assert(later.parseJson(carriedStore.toJson(), &err));
+    CarriedTypes laterTypes;
+    assert(laterTypes.of(flicker, later)->id == torchId);
+    // Loading it after the light was seen drops the name the light had until then.
+    CarriedTypes earlyTypes;
+    assert(earlyTypes.of(flicker, Store{})->id != torchId);
+    assert(earlyTypes.of(flicker, later)->id == torchId && earlyTypes.known.size() == 1);
+    // Damaged names in the file are ignored.
+    Store damaged;
+    for (const char* id : {"carried:", "carried:ff9933", "carried:zz9933:0,0.7,0.03", "carried:000000:0,0.7,0.03", "carried:ff9933:0,nan,1"})
+        damaged.setType(id, bright);
+    CarriedTypes damagedTypes;
+    assert(damagedTypes.of(torch, damaged)->id == torchId && damagedTypes.known.size() == 1);
+
+    std::printf("{\"fgm_roundtrip\":true,\"overrides_precedence\":true,\"json_roundtrip\":true,\"carried_types\":true}\n");
     return 0;
 }

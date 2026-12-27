@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../lights/carried_light_types.h"
 #include "../lights/equipment_lights.h"
 #include "../lights/particle_lights.h"
 #include <string>
@@ -44,9 +45,8 @@ inline bool matchesAuthored(const NorthlightEquipmentLights::Native& light,
 }
 
 inline bool append(NorthlightLocalLightSelection::Selection& destination,
-                   const NorthlightEquipmentLights::Native& source,const float* camera){
+                   const NorthlightLocalLights::Light& light,const float* camera){
     if(destination.count>=destination.sources.size())return false;
-    const auto light=NorthlightEquipmentLights::light(source,1,1.f);
     const auto selection=NorthlightLocalLightSelection::select({light},camera,1);
     if(!selection.count)return false;
     const unsigned at=destination.count++;
@@ -58,14 +58,17 @@ inline bool append(NorthlightLocalLightSelection::Selection& destination,
 
 // D3D9's per-frame equipment flow (world_atmosphere_frame.inl:62-76) for draw banks only, with no scene or particle input:
 // observe, publish, drop what the static lamps or the selection now hold, then the particle stage that orders the output.
+// `carried` (null: no light emitters panel) lists the lights and edits them with the overrides in `edits`.
 inline void publish(NorthlightEquipmentLights::Tracker& equipment,NorthlightParticleLights::Frame& particles,
                     NorthlightLocalLightSelection::Tracker& selection,const std::vector<NorthlightLocalLights::Light>& fixed,
                     const NorthlightEquipmentLights::Native* banks,unsigned count,const float* camera,
-                    std::uint32_t now,float dt,bool attachedShadows){
+                    std::uint32_t now,float dt,bool attachedShadows,
+                    NorthlightLightOverrides::CarriedLights* carried=nullptr,const NorthlightLightOverrides::Store* edits=nullptr){
     equipment.nextFrame();
     equipment.attachedShadows=attachedShadows;
     for(unsigned i=0;i<count;++i)equipment.observe(banks[i],now,fixed,camera);
     equipment.publish(now,&fixed);
+    if(carried&&edits)carried->apply(equipment,*edits);
     if(equipment.suppressedCount){
         auto ids=equipment.suppressed;
         std::sort(ids.begin(),ids.begin()+equipment.suppressedCount);

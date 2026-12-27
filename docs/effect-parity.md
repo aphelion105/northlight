@@ -180,7 +180,7 @@ Use just `Tideglass` for water or `Materials` for building cavities and terrain 
 - **Index** opens on **Overview**. Search by label or INI key with **Ctrl+K**. **Advanced** reveals more controls. Use **Revert** to discard edits or **Save** to keep them. An **R** means restart. See the [settings guide](../renderer/docs/settings-menu.md).
 - **D3D11** uses **Northlight → Save and apply** in ReShade. Restart after changing HDR output.
 - **D3D9** offers **Game default** or 250 to 10,000 yards in steps of 250. **Accelerated** is optional on the original Windows build 12340. Select it under **Overview → Game engine**, save and restart.
-- **Stock Vulkan** offers **Advanced → Light & shadows → Light emitters** for individual fixtures with matching metadata. Adjust intensity and distance or exclude the emitter's own model.
+- **Stock Vulkan** offers **Advanced → Light & shadows → Light emitters** for individual fixtures with matching metadata. Adjust intensity and distance or exclude the emitter's own model. Torches and lanterns carried by NPCs are listed by colour and edited per type, not one by one.
 - **Native VK** offers **Expand native light slots** for models, buildings and terrain where the installed shader package supports them. **Keep off-screen lights** lets a source keep lighting the scene after it leaves the view.
 
 ### What changes with a preset?
