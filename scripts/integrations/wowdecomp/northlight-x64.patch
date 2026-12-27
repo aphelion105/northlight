@@ -14642,10 +14642,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..d1d83a4
+index 0000000..d750475
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6297 @@
+@@ -0,0 +1,6298 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -19218,6 +19218,7 @@ index 0000000..d1d83a4
 +    }
 +    if (!GxEffects::BeginReceiverStencil(ambient, direct, normalTarget, captureAOActors, authored,
 +                                         quality.giPreserveRigidRoomLight != 0)) return false;
++    NorthlightNativeClient::beginVulkanReceiverLight(authored ? CMap::mapName : nullptr, ambient, direct);
 +    GxEffects::SetSurfaceWeatherCapture(material);
 +    return true;
 +}

@@ -2382,6 +2382,12 @@ static void receiverKinds(){
     CHECK(nlvk::receiverKind(DC::Model,scaledDirect,forestAmbient,forestDirect,false,false,false)==0);
     const float playerRoom[8]={.50588214f,.53333312f,.65882325f,0,.28235301f,.29803929f,.36862752f,0};
     const float roomAmbient[3]={.2f,.2f,.2f},roomDirect[3]={.12f,.45f,.8f};
+    R::OutdoorLightHistory history;
+    history.update("Azeroth",forestAmbient,forestDirect,10);
+    history.update("Azeroth",roomAmbient,roomDirect,26);
+    CHECK(nlvk::receiverKind(DC::Model,scaledDirect,roomAmbient,roomDirect,false,true,true,false,&history)==0);
+    CHECK(nlvk::receiverKind(DC::Model,scaledDirect,roomAmbient,roomDirect,true,true,true,false,&history)==5);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,true,true,false,&history)==5);
     CHECK(R::roomAmbientLevel(playerRoom)==R::RoomSharedTint);
     // A rigid M2 with GIPreserveRigidRoomLight off takes the room level (probe occlusion); on, or skinned, the plain authored kind.
     CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,false,false)==5+R::RoomSharedTint);

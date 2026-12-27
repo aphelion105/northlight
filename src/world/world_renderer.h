@@ -438,6 +438,7 @@ private:
     unsigned probeBlendPublishes=0,probeBlendSlots=0,probeCoarseReuses=0; // 0.3.197: per LOCAL log interval
     bool valid=false,failed=false,reportedContext=false;
     std::uint64_t materialLightRevision=0;
+    NorthlightUnlitReceiver::OutdoorLightHistory outdoorLightHistory;
     struct AuthoredLightingMemo {
         std::uint64_t revision=~std::uint64_t{0};
         float bank[8]{};
@@ -2770,7 +2771,7 @@ public:
         if(memo.revision!=materialLightRevision||std::memcmp(memo.bank,values,sizeof memo.bank)){
             memo.revision=materialLightRevision;
             std::memcpy(memo.bank,values,sizeof memo.bank);
-            memo.authored=NorthlightUnlitReceiver::lightingOverride(memo.bank,context.ambient,context.direct,model);
+            memo.authored=NorthlightUnlitReceiver::lightingOverride(memo.bank,context.ambient,context.direct,model,&outdoorLightHistory);
             memo.roomLevel=memo.authored?NorthlightUnlitReceiver::roomAmbientLevel(memo.bank):0;
         }
         if(memo.authored&&roomLevel)*roomLevel=memo.roomLevel;
@@ -3489,6 +3490,11 @@ public:
         if(!reportedContext){logf("WORLD context validated: map=\"%s\" camera=(%.2f %.2f %.2f) sun=(%.3f %.3f %.3f)",map,camera[0],camera[1],camera[2],context.lightDirection[0],context.lightDirection[1],context.lightDirection[2]);reportedContext=true;}
         {   // The camera's liquid type from the proven predictor reads (wmo_context.h); unproven frames hold the state for UnderwaterFade::HoldMs.
             const bool known=global&&global->predictors;const DWORD now=GetTickCount();
+            // A shader fallback can provide the context even after a global read.
+            if(global&&!menu&&std::equal(context.ambient,context.ambient+3,global->ambient)&&
+               std::equal(context.direct,context.direct+3,global->direct))
+                outdoorLightHistory.update(map,context.ambient,context.direct,now);
+            else outdoorLightHistory={};
             underwaterFade.update(map,known,known&&global->liquidType!=0,now);
             if(underwaterFade.underwater!=underwaterLogged&&(DWORD(now-underwaterLogAt)>250||NorthlightDiagnostics::enabled())){underwaterLogAt=now;underwaterLogged=underwaterFade.underwater;logf("WORLD underwater %s liquid=%u",underwaterFade.underwater?"on":"off",known?global->liquidType:0u);} // a flip suppressed by the rate limit is logged later, once the state still differs
         }

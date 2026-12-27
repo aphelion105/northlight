@@ -728,12 +728,13 @@ inline bool wmoAmbientOverride(const float* bank,const float* ambient){
     return difference>.02f;
 }
 inline unsigned receiverKind(DrawClass cls,const float* bank,const float* ambient,const float* direct,bool menu,bool skinned,
-                             bool preserveRigidRoomLight,bool unlit=false){
+                             bool preserveRigidRoomLight,bool unlit=false,
+                             const NorthlightUnlitReceiver::OutdoorLightHistory* history=nullptr){
     namespace R=NorthlightUnlitReceiver;
     if(cls!=DrawClass::Wmo&&cls!=DrawClass::Model)return 0;
     if(unlit)return R::receiverMaskKind(false,false,0);
     const bool model=cls==DrawClass::Model;
-    if(!(model?R::lightingOverride(bank,ambient,direct,true):wmoAmbientOverride(bank,ambient)))return 0;
+    if(!(model?R::lightingOverride(bank,ambient,direct,true,menu?nullptr:history):wmoAmbientOverride(bank,ambient)))return 0;
     // D3D9 passes the family number (DrawClass::Model is family 3) and only rigid models take a room level.
     const unsigned level=model&&R::modelRoomProbeOcclusion(menu,3,skinned,preserveRigidRoomLight)?R::roomAmbientLevel(bank):0;
     return R::receiverMaskKind(!model,true,level);

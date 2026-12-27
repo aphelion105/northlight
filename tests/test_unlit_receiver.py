@@ -71,6 +71,71 @@ int main(){
  float modelBank[8];std::copy_n(bank+4,4,modelBank);std::copy_n(bank,4,modelBank+4);
  assert(!lightingOverride(modelBank,ambient,direct,true));assert(lightingOverride(modelBank,ambient,direct,false));
  modelBank[4]+=.1f;assert(lightingOverride(modelBank,ambient,direct,true));
+ // Outdoor models can still use the previous byte colours at the start of rain.
+ // The client multiplies by a reciprocal while the scene decoder divides.
+ constexpr float byte=1.f/255.f;
+ const float rainAmbient[]={95.f/255,125.f/255,155.f/255},rainDirect[]={254.f/255,110.f/255,0};
+ float doodad[]={255*byte*.5f,111*byte*.5f,0,0,96*byte,126*byte,156*byte,0};
+ assert(!lightingOverride(doodad,rainAmbient,rainDirect,true));
+ assert(lightingOverride(doodad,rainAmbient,rainDirect,false));
+ doodad[5]=127*byte;
+ assert(lightingOverride(doodad,rainAmbient,rainDirect,true));
+ doodad[5]=126*byte;doodad[1]+=5*byte;
+ assert(lightingOverride(doodad,rainAmbient,rainDirect,true));
+ // Cover both anchor rows and both directions across the full byte range.
+ for(int delta:{-1,1})for(int channel=0;channel<256;++channel){
+  if(channel+delta<0||channel+delta>255)continue;
+  const float tint[]={float(channel)/255,.5f,.75f};
+  float halfDirect[]={.5f,.25f,.125f,0,(channel+delta)*byte,.5f,.75f,0};
+  float moreAmbient[]={(channel+delta)*byte,.5f,.75f,0,1.125f,.5625f,.28125f,0};
+  const float reference[]={1.f,.5f,.25f};
+  assert(!lightingOverride(halfDirect,tint,reference,true));
+  assert(!lightingOverride(moreAmbient,reference,tint,true));
+  if(channel+2*delta<0||channel+2*delta>255)continue;
+  halfDirect[4]=moreAmbient[0]=(channel+2*delta)*byte;
+  assert(lightingOverride(halfDirect,tint,reference,true));
+  assert(lightingOverride(moreAmbient,reference,tint,true));
+ }
+ // At rain reversal, some draws retained the last outdoor bank, while
+ // others had updated only the direct term. Neither is a room override.
+ const float beforeAmbient[]={80*byte,83*byte,102*byte},beforeDirect[]={119*byte,102*byte,88*byte};
+ const float afterAmbient[]={78*byte,78*byte,95*byte},afterDirect[]={101*byte,101*byte,101*byte};
+ const float delayed[]={60*byte,51*byte,44*byte,0,80*byte,84*byte,102*byte,0};
+ const float mixed[]={50.5f*byte,50.5f*byte,50.5f*byte,0,80*byte,83*byte,102*byte,0};
+ const float tinted[]={52*byte,40*byte,31*byte,0,80*byte,83*byte,102*byte,0};
+ const float nearbyRoom[]={101*byte,101*byte,101*byte,0,75*byte,88*byte,107*byte,0};
+ const float nearbyDirect[]={101*byte,96*byte,101*byte,0,80*byte,83*byte,102*byte,0};
+ OutdoorLightHistory history;
+ const auto isRoom=[&](const float* bank){return lightingOverride(bank,afterAmbient,afterDirect,true,&history);};
+ history.update("Azeroth",beforeAmbient,beforeDirect,10);
+ assert(isRoom(delayed));
+ history.update("Azeroth",afterAmbient,afterDirect,26);
+ assert(lightingOverride(delayed,afterAmbient,afterDirect,true)&&!isRoom(delayed));
+ assert(lightingOverride(mixed,afterAmbient,afterDirect,true)&&!isRoom(mixed));
+ assert(lightingOverride(delayed,afterAmbient,afterDirect,false,&history));
+ assert(isRoom(tinted));
+ for(const auto* nearMiss:{nearbyRoom,nearbyDirect}){
+  assert(lightingOverride(nearMiss,beforeAmbient,beforeDirect,true));
+  assert(lightingOverride(nearMiss,afterAmbient,afterDirect,true));
+  assert(isRoom(nearMiss));
+ }
+ history.update("Azeroth",afterAmbient,afterDirect,42);
+ assert(!isRoom(delayed));
+ history.update("Azeroth",afterAmbient,afterDirect,42+OutdoorLightHistory::HoldMs);
+ assert(isRoom(delayed));
+ history.update("Azeroth",beforeAmbient,beforeDirect,1000);
+ history.update("Azeroth",afterAmbient,afterDirect,1001+OutdoorLightHistory::HoldMs);
+ assert(isRoom(delayed));
+ history.update("Azeroth",beforeAmbient,beforeDirect,~0u-8);
+ history.update("Azeroth",afterAmbient,afterDirect,7);
+ assert(!isRoom(delayed));
+ history.update("Azeroth",beforeAmbient,beforeDirect,8);
+ history.update("Northrend",afterAmbient,afterDirect,9);
+ assert(isRoom(delayed));
+ history.update("Northrend",beforeAmbient,beforeDirect,10);
+ history.update(nullptr,nullptr,nullptr,11);
+ history.update("Northrend",afterAmbient,afterDirect,12);
+ assert(isRoom(delayed));
  // The same Kalimdor player body used full and half direct light across two captures.
  const float captureAmbient[]={.3882353f,.34509805f,.4745098f};
  const float fullDirect[]={.99607843f,.80784315f,.2784314f};

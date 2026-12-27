@@ -81,6 +81,7 @@ struct VulkanEmissionShader {
 };
 bool vulkanEmissionShader(const std::uint8_t* vertex, unsigned vertexBytes, const std::uint8_t* pixel,
                           unsigned pixelBytes, VulkanEmissionShader& out) noexcept;
+void beginVulkanReceiverLight(const char* map, const float* ambient, const float* direct) noexcept;
 int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct) noexcept;
 struct VulkanRoomGI {
     float ambientShare[7];

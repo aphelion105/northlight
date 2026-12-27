@@ -1,12 +1,60 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace NorthlightUnlitReceiver {
+// The client multiplies by a reciprocal and folds sunlight into the M2
+// rows. A one-byte difference from the decoded sky can round up.
+inline constexpr float ModelColorStep=1.f/255.f,ModelRoundoff=1e-6f;
+inline float lightPeak(const float* rgb){return *std::max_element(rgb,rgb+3);}
+inline bool scaledOutdoorTerm(const float* native,const float* scene){
+    const float a=lightPeak(native),b=lightPeak(scene);
+    if(!(a>.02f&&b>.02f))return false;
+    const float scale=a/b;
+    const float tolerance=ModelColorStep*(1.f+scale)+ModelRoundoff;
+    return std::fabs(native[0]-scene[0]*scale)<=tolerance&&
+           std::fabs(native[1]-scene[1]*scale)<=tolerance&&
+           std::fabs(native[2]-scene[2]*scale)<=tolerance;
+}
+// A weather change can replace the outdoor palette before all M2 draws
+// refresh their cached light. Only compare with an observed outdoor bank.
+// Never carry per-object classifications or defer the actual sky update.
+struct OutdoorLightHistory {
+    struct Bank {float ambient[3]{},direct[3]{};unsigned seen=0;};
+    Bank current{},previous{};
+    char map[64]{};
+    bool valid=false,recent=false;
+    static constexpr unsigned HoldMs=100;
+    void update(const char* scene,const float* ambient,const float* direct,unsigned now){
+        if(!scene||!*scene||std::strlen(scene)>=sizeof map){valid=recent=false;return;}
+        if(!valid||std::strcmp(scene,map)){
+            std::copy_n(scene,std::strlen(scene)+1,map);
+            valid=recent=false;
+        }else if(now-current.seen>HoldMs)valid=recent=false;
+        if(valid&&(!std::equal(ambient,ambient+3,current.ambient)||!std::equal(direct,direct+3,current.direct))){
+            previous=current;recent=true;
+        }
+        std::copy_n(ambient,3,current.ambient);
+        std::copy_n(direct,3,current.direct);
+        current.seen=now;valid=true;
+        recent=recent&&now-previous.seen<=HoldMs;
+    }
+    bool matchesModel(const float* native,const float* ambient,const float* direct)const{
+        // The direct term may already be current while ambient still lags.
+        // Require a byte-accurate ambient anchor even for unscaled models.
+        if(!recent||lightPeak(previous.ambient)<=.02f||
+           !std::equal(ambient,ambient+3,current.ambient)||!std::equal(direct,direct+3,current.direct))return false;
+        for(unsigned i=0;i<3;++i)
+            if(std::fabs(native[4+i]-previous.ambient[i])>ModelColorStep+ModelRoundoff)return false;
+        return scaledOutdoorTerm(native,previous.direct)||scaledOutdoorTerm(native,current.direct);
+    }
+};
 // A lit shader may receive a room/group override instead of world lighting.
 // Those native colours are already in the framebuffer; outdoor subtraction
 // cannot recover them. Compare only RGB, never the packed neighbouring W lane.
-inline bool lightingOverride(const float* native,const float* ambient,const float* direct,bool model=false){
+inline bool lightingOverride(const float* native,const float* ambient,const float* direct,bool model=false,
+                             const OutdoorLightHistory* history=nullptr){
     // M2 uses c10=direct,c11=ambient; WMO uses the opposite order.
     const float* rows[]={native+4*unsigned(model),native+4*unsigned(!model)};
     const float* scene[]={ambient,direct};
@@ -18,31 +66,24 @@ inline bool lightingOverride(const float* native,const float* ambient,const floa
     }
     if(std::max(differences[0],differences[1])<=.02f)return false;
     if(model){
-        constexpr float colorStep=1.f/255.f;
         constexpr float playerAmbientBoost=1.6f;
-        constexpr float playerAmbientStep=colorStep*playerAmbientBoost+1e-6f;
-        const auto peak=[](const float* rgb){return *std::max_element(rgb,rgb+3);};
+        constexpr float playerAmbientStep=ModelColorStep*playerAmbientBoost+ModelRoundoff;
         // The player interpolates between half and full regional direct light.
         // On movement, the draw and the scene can use adjacent 8-bit colours.
-        const float regionalDirect=peak(direct);
-        const float playerDirect=regionalDirect>0?std::clamp(peak(rows[1])/regionalDirect,.5f,1.f):1.f;
+        const float regionalDirect=lightPeak(direct);
+        const float playerDirect=regionalDirect>0?std::clamp(lightPeak(rows[1])/regionalDirect,.5f,1.f):1.f;
         bool outdoorPlayer=true;
         for(unsigned i=0;i<3;++i)
             outdoorPlayer&=std::fabs(rows[0][i]-ambient[i]*playerAmbientBoost)<=playerAmbientStep&&
-                           std::fabs(rows[1][i]-direct[i]*playerDirect)<=colorStep*(1.f+playerDirect);
+                           std::fabs(rows[1][i]-direct[i]*playerDirect)<=ModelColorStep*(1.f+playerDirect)+ModelRoundoff;
         if(outdoorPlayer)return false;
         // Outdoor M2s can scale one light term without replacing its RGB tint.
         // Require the other term to be present and unchanged at byte precision.
         const unsigned scaled=differences[0]>differences[1]?0:1;
         const unsigned anchor=1-scaled;
-        if(differences[anchor]<=colorStep&&peak(scene[anchor])>.02f&&
-           peak(scene[scaled])>.02f&&peak(rows[scaled])>.02f){
-            const float scale=peak(rows[scaled])/peak(scene[scaled]);
-            const float tolerance=colorStep*(1.f+scale);
-            if(std::fabs(rows[scaled][0]-scene[scaled][0]*scale)<=tolerance&&
-               std::fabs(rows[scaled][1]-scene[scaled][1]*scale)<=tolerance&&
-               std::fabs(rows[scaled][2]-scene[scaled][2]*scale)<=tolerance)return false;
-        }
+        if(differences[anchor]<=ModelColorStep+ModelRoundoff&&lightPeak(scene[anchor])>.02f&&
+           scaledOutdoorTerm(rows[scaled],scene[scaled]))return false;
+        if(history&&history->matchesModel(native,ambient,direct))return false;
     }
     return true;
 }
