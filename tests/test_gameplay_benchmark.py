@@ -2105,6 +2105,16 @@ class StressRouteTests(unittest.TestCase):
         shared = 'CSTREAM preferred L3 mask=0xffff scope=process-default laneMask=0x0'
         self.assertEqual(bench.cache_placement_evidence([split, split], 'split')['lane_mask'], '0x5000')
         self.assertEqual(bench.cache_placement_evidence([shared], 'shared')['worker_mask'], '0xffff')
+        replay = shared.replace('laneMask=0x0', 'laneMask=0xfffc')
+        self.assertEqual(bench.cache_placement_evidence([replay], 'replay')['lane_mask'], '0xfffc')
+        non_adjacent = replay.replace('0xfffc', '0x7ffe')
+        self.assertEqual(bench.cache_placement_evidence([non_adjacent], 'replay')['lane_mask'], '0x7ffe')
+        for bad in [shared, split, replay.replace('0xfffc', '0xffff'), replay.replace('0xfffc', '0xfff8'),
+                    replay.replace('0xfffc', '0x1fffc'), replay.replace('0xfffc', '0xfff9')]:
+            with self.assertRaises(ValueError):
+                bench.cache_placement_evidence([bad], 'replay')
+        with self.assertRaises(ValueError):
+            bench.cache_placement_evidence([replay], 'shared')
         for lines in ([], [shared], [shared, split], [split.replace('5000', '4000')],
                       [split.replace('5000', '4001')], [split.split(' laneMask')[0]]):
             with self.assertRaises(ValueError):

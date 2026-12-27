@@ -374,7 +374,17 @@ def cache_placement_evidence(lines, requested):
     if len(masks) != 1:
         raise ValueError('Missing or inconsistent CPU set masks')
     workers, lanes = masks.pop()
-    if not workers or workers & lanes or bin(lanes).count('1') != (2 if requested == 'split' else 0):
+    if requested == 'replay':
+        # Only replay receives a subset. Its complement must contain CPU 0
+        # and at most one non-adjacent sibling on the same core.
+        excluded = workers ^ lanes
+        width = bin(excluded).count('1')
+        valid = (not (lanes & ~workers) and excluded & 1 and width in (1, 2)
+                 and bin(workers).count('1') >= 8 * width)
+    else:
+        valid = (requested in ('shared', 'split') and not (workers & lanes)
+                 and bin(lanes).count('1') == (2 if requested == 'split' else 0))
+    if not workers or not valid:
         raise ValueError(f'Unexpected CPU set masks for {requested}')
     return {'requested': requested, 'worker_mask': hex(workers), 'lane_mask': hex(lanes)}
 
@@ -3472,8 +3482,8 @@ def main():
                         help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
     parser.add_argument('--m2-sampler-deltas', action='store_true',
                         help='Keep the M2 pixel constant bank through compatible sampler changes on x64 DXVK')
-    parser.add_argument('--cache-placement', choices=('shared', 'split'),
-                        help='Require a shared large L3 or a dedicated CPU set for the game and replay threads within it')
+    parser.add_argument('--cache-placement', choices=('shared', 'split', 'replay'),
+                        help='Verify large L3 placement for all threads, a split pair, or the replay thread alone')
     parser.add_argument('--cpu-simd', choices=('auto', 'baseline', *X86_SIMD_LEVELS),
                         help='Limit the x86/x64 D3D9 proxy CPU instruction set and verify the startup report')
     parser.add_argument('--engine-mode', choices=('off', 'standard', 'accelerated'),

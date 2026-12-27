@@ -7048,7 +7048,8 @@ public:
         const bool preferCache=selectedBackend==NorthlightBackend::Kind::Native||
             (NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend));
         if(NorthlightEngine::enabled()&&preferCache&&!useWineVirtualMemoryBias()){
-            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load());
+            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load(),
+                NorthlightEngine::accelerated()&&NorthlightBackend::isPackagedDxvk(selectedBackend));
             if(mask&&(NorthlightDiagnostics::enabled()||NorthlightEngine::accelerated()))
                 logf("CSTREAM preferred L3 mask=0x%lx scope=process-default laneMask=0x%lx",
                      static_cast<unsigned long>(mask),static_cast<unsigned long>(target->cachePlacement.laneMask()));

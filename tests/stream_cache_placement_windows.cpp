@@ -1,4 +1,5 @@
 #include "stream_cache_placement.h"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 
@@ -62,6 +63,28 @@ int main(){
         group[i].ProcessorMask=3u<<(2*i);
     }
     std::swap(group[0],group[7]);
+    const auto replay=layout(group,8,0xffff,Policy::Replay);
+    assert(replay.workers==0xffff&&replay.lanes==0xfffc);
+    assert(!replayMask(group,8,0x3fff));
+    assert(!replayMask(group,8,0xfffc));
+    assert(!replayMask(group,7,0xffff));
+    assert(!replayMask(nullptr,8,0xffff));
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION other[9]{};
+    for(unsigned i=0;i<8;++i){
+        other[i].Relationship=RelationProcessorCore;
+        other[i].ProcessorMask=ULONG_PTR{1}<<i;
+    }
+    assert(replayMask(other,8,255)==254);
+    for(unsigned i=0;i<8;++i)other[i].ProcessorMask|=ULONG_PTR{1}<<(31-i);
+    assert(replayMask(other,8,0xff0000ffu)==0x7f0000feu);
+    std::reverse(other,other+8);
+    assert(replayMask(other,8,0xff0000ffu)==0x7f0000feu);
+    other[8]=other[1];
+    assert(!replayMask(other,9,0xff0000ffu));
+    other[0].ProcessorMask=0x80;
+    assert(!replayMask(other,8,0xfe0000ffu));
+    other[0].ProcessorMask=0x1000080;
+    assert(!replayMask(other,8,0xfe0000ffu));
     const auto split=layout(group,8,0xffff,Policy::Split);
     assert(split.workers==0xfff&&split.lanes==0x5000);
     group[2].ProcessorMask=group[3].ProcessorMask;
@@ -113,6 +136,28 @@ int main(){
         placement.reset();
         assert(selection(queryProcess,process)==chosen.Mask);
         assert(setProcess(process,nullptr,0));
+        assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",nullptr));
+        const auto ordered=NorthlightCacheTopology::placement(process,Policy::Replay);
+        assert(placement.start(caller,worker,true)==hint);
+        assert(selection(queryProcess,process)==hint);
+        assert(selection(query,handle)==ordered.lanes&&placement.laneMask()==ordered.lanes);
+        assert(!selection(query,GetCurrentThread()));
+        placement.reset();
+        assert(!selection(queryProcess,process)&&!selection(query,handle));
+        if(ordered.lanes){
+            assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"replay"));
+            assert(placement.start(caller,worker)==hint&&placement.laneMask()==ordered.lanes);
+            assert(select(handle,&chosen,1));
+            placement.reset();
+            assert(selection(query,handle)==chosen.Mask);
+            assert(!placement.start(caller,worker,true)&&!selection(queryProcess,process));
+            assert(select(handle,nullptr,0));
+            std::puts("PASS replay CPU set ownership and replacement");
+        }
+        assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"shared"));
+        assert(placement.start(caller,worker,true)==hint&&!placement.laneMask());
+        assert(!selection(query,handle)&&!selection(query,GetCurrentThread()));
+        placement.reset();
         assert(SetEnvironmentVariableW(L"NORTHLIGHT_CACHE_PLACEMENT",L"cores"));
         const auto physical=NorthlightCacheTopology::placement(process,Policy::Cores).workers;
         assert(physical&&(physical&hint)==physical);
