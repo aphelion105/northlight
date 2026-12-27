@@ -592,7 +592,8 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
         }
         const float preserved[16]={.13f,.24f,.35f,.46f,.57f,.68f,.79f,.81f,.92f,.12f,.23f,.34f,.45f,.56f,.67f,.78f};ok(d->SetVertexShaderConstantF(252,preserved,4));
         float allConstants[256*4];ok(d->GetVertexShaderConstantF(0,allConstants,256));
-#ifdef NORTHLIGHT_MATERIAL_MIRROR
+// The frozen grass reference has no model overlay API. Its grass draws never enter this block.
+#if defined(NORTHLIGHT_MATERIAL_MIRROR) && !defined(NORTHLIGHT_FROZEN_GRASS_CONTROL)
         if(model&&mode==5){
             MaterialConstantMeter reads(d);NorthlightAutoDisplacement probe(&reads);probe.configure(settings);
             // Buffered fixtures need the same immutable source identity contract as the host.
