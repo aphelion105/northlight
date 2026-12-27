@@ -35,6 +35,12 @@ public:
 // Per-frame accounting (timed frames only): jobs run, ns on workers, ns run by a waiting thread, ns inside wait().
 struct Stats {unsigned jobs=0,inlineJobs=0;std::int64_t workerNs=0,helpedNs=0,waitNs=0;};
 class System {
+#ifdef NORTHLIGHT_TEST_JOB_WRAP
+    friend struct WrapTest;
+#endif
+    // Wrapped positions can straddle the sign bit within one trip around
+    // the ring. Subtract as unsigned and test the high half of the distance.
+    static constexpr std::size_t HalfRange=~std::size_t{0}/2+1;
     using Clock=std::chrono::steady_clock;
     struct Job {void (*fn)(void*)=nullptr;void* arg=nullptr;Counter* counter=nullptr;};
     struct Cell {std::atomic<std::size_t> sequence{0};Job job;};
@@ -47,18 +53,18 @@ class System {
     bool push(const Job& job){
         std::size_t pos=tail_.load(std::memory_order_relaxed);Cell* cell;
         for(;;){cell=&cells_[pos&(Capacity-1)];const std::size_t seq=cell->sequence.load(std::memory_order_acquire);
-            const std::intptr_t dif=std::intptr_t(seq)-std::intptr_t(pos);
+            const std::size_t dif=seq-pos;
             if(dif==0){if(tail_.compare_exchange_weak(pos,pos+1,std::memory_order_relaxed))break;}
-            else if(dif<0)return false; /* full */
+            else if(dif>=HalfRange)return false; /* full */
             else pos=tail_.load(std::memory_order_relaxed);}
         cell->job=job;cell->sequence.store(pos+1,std::memory_order_release);return true;
     }
     bool pop(Job& job){
         std::size_t pos=head_.load(std::memory_order_relaxed);Cell* cell;
         for(;;){cell=&cells_[pos&(Capacity-1)];const std::size_t seq=cell->sequence.load(std::memory_order_acquire);
-            const std::intptr_t dif=std::intptr_t(seq)-std::intptr_t(pos+1);
+            const std::size_t dif=seq-(pos+1);
             if(dif==0){if(head_.compare_exchange_weak(pos,pos+1,std::memory_order_relaxed))break;}
-            else if(dif<0)return false; /* empty */
+            else if(dif>=HalfRange)return false; /* empty */
             else pos=head_.load(std::memory_order_relaxed);}
         job=cell->job;cell->sequence.store(pos+Capacity,std::memory_order_release);
         queued_.fetch_sub(1,std::memory_order_seq_cst);return true;

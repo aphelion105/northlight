@@ -1,4 +1,5 @@
 // 0.3.200 (jobs): native test of job_system.h (built by test_job_system.py at -O2, ASan+UBSan and TSan).
+#define NORTHLIGHT_TEST_JOB_WRAP 1
 #include "job_system.h"
 #include "parallel_ranges.h"
 #include "replay_worker_budget.h"
@@ -102,7 +103,48 @@ static void concurrentOwners(unsigned workers){
     s.shutdown();
 }
 
+namespace NorthlightJobs {
+struct WrapTest {
+    static void run(std::size_t start){
+        System pool;
+        pool.head_.store(start);
+        pool.tail_.store(start);
+        for(unsigned i=0;i<Capacity;++i){
+            const auto pos=start+i;
+            pool.cells_[pos&(Capacity-1)].sequence.store(pos);
+        }
+        // Check the empty consumer, then hold the only worker to force
+        // a full producer queue and a synchronous fallback across wrap.
+        System::Job empty;
+        assert(!pool.pop(empty));
+        assert(pool.start(3)&&pool.workers()==1);
+        std::atomic<bool> entered{false},release{false};
+        Counter held,queued;
+        auto pause=[&]{entered=true;while(!release.load())std::this_thread::yield();};
+        assert(pool.kick(held,pause));
+        while(!entered.load())std::this_thread::yield();
+        std::atomic<long> sum{0};
+        Add add{&sum,1};
+        for(unsigned pass=0;pass<3;++pass){
+            for(unsigned i=0;i<Capacity;++i)assert(pool.kick(queued,add));
+            assert(!pool.kick(queued,add)&&sum==long(pass*(Capacity+1)+1));
+            assert(pool.wait(queued)&&sum==long((pass+1)*(Capacity+1)));
+            assert(!pool.pop(empty));
+        }
+        release=true;
+        assert(pool.wait(held));
+        pool.shutdown();
+    }
+};
+}
+
 int main(){
+    constexpr std::size_t sign=~std::size_t{0}/2+1;
+    for(const auto boundary:{sign,std::size_t{0}}){
+        NorthlightJobs::WrapTest::run(boundary-1);
+        NorthlightJobs::WrapTest::run(boundary-NorthlightJobs::Capacity/2);
+    }
+    std::puts("job queue sequence wrap ok");
     for(auto count:{1u,5u,6u,8u})concurrentOwners(count);
     std::puts("concurrent range owners ok");
 #if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
