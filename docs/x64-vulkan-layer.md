@@ -1458,7 +1458,8 @@ family that gets no class.
 - **An actor radius counted from the camera drops the player.** `ActorShadowCpuMs`
   can lower the radius to 12 yards, less than the camera's usual distance, and takes
   2 to 32 seconds per step to raise it. Lamp shadows therefore also count it from
-  whoever is in the camera's line of sight (`limitRadius`).
+  whoever is in the camera's line of sight (`limitRadius`). NPCs with torches lost
+  their own shadow the same way, so a light's carrier is exempt (`carriesLamp`).
 - **A lamp whose housing has no owner tag lights nothing.** Its static shadow cube
   sees the housing on every side, so the lamp works only with `PointShadows = 0`.
   The world cache builder sets the tag (`renderer/m2_light_geometry.py`), so a fix
