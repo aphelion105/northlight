@@ -1502,6 +1502,44 @@ def check_tideglass_ship_reflections(run_parallel, write_world_geometry, receive
     print(f"Tideglass ship reflections: {len(hits['ship'])} pixels follow the pose from one load, nearest hit wins, missing models show the sky")
 
 
+def check_tideglass_reflected_fog_clouds(run_parallel, fixture_dir, root):
+    """Fog clouds over the water show in its mirror too, in front of scenery and where it mirrors only the sky."""
+    layer = root / 'layer'
+    stage_layer(fixture_dir, layer)
+
+    def case(clouds, reflections, percent=100):
+        home = root / f'clouds{clouds}-reflections{reflections}-{percent}'
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'water.ini').write_text(
+            '[Water]\nEnable = 1\nSurface = 1\nAnimationSeconds = 2.75\nWaveStrength = 0\nTestRain = 0\nSpecular = 0\nScatter = 0\n'
+            f'OvercastWater = 0\nAntiAliasing = 0\nReflectionSurfaceFlat = 1\nReflectionProducer = 0\nReflectionResolution = {percent}\n',
+            encoding='ascii')
+        return 3, dict(directory=layer, settings_root=home, water_scene='reflection', haze_scene='rain-clouds', tideglass_surface=1,
+                       tideglass_reflections=reflections, fogclouds=clouds, fogclouddensity=200, rainfog=2, rain_lens=0,
+                       ao_strength=0, haze=0, depth_max=1)
+
+    names = [(0, 0), (1, 0), (0, 1), (1, 1), (0, 1, 50), (1, 1, 50)]
+    results = dict(zip(names, run_parallel([case(*name) for name in names])))
+    image = {name: result[0] for name, result in results.items()}
+    marker = 'TIDEGLASS reflected fog clouds active'
+    for name, (_, log) in results.items():
+        assert 'TIDEGLASS surface active material=water prefix=verified' in log, (name, log[-1800:])
+        assert ('FOGCLOUDS active' in log) == bool(name[0]), (name, log[-1800:])
+
+    assert marker not in results[1, 0][1]
+    grid = [(x, y) for y in range(H) for x in range(W)]
+    for percent in ((), (50,)):
+        clear, fogged = image[(0, 1, *percent)], image[(1, 1, *percent)]
+        # Without a mirrored object both settings show the same sky, so only a mirrored cloud can tell them apart.
+        sky = [(x, y) for x, y in grid if clear[y][x] == image[0, 0][y][x]]
+        mirrored = [(x, y) for x, y in sky if fogged[y][x] != image[1, 0][y][x]]
+        assert len(mirrored) > 200, (percent, len(sky), len(mirrored))
+        assert all(y > H // 3 for _, y in mirrored), percent
+        assert all(fogged[y][x][3] == clear[y][x][3] for x, y in grid), percent
+        assert marker in results[(1, 1, *percent)][1] and marker not in results[(0, 1, *percent)][1], percent
+        print(f'Tideglass reflected fog clouds: {len(mirrored)} sky-reflecting water pixels changed at {percent or 100}')
+
+
 def check_tideglass_reflection_sampling(run_parallel, write_world_geometry, fixture_dir, root):
     """How far reflections reach, how strongly they show, and which receiver a reduced reflection belongs to."""
     layer = root / 'layer'

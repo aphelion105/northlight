@@ -194,9 +194,14 @@ void drawTideglassForeground(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     if(!hostDraw(dev,cb,frame,apply,nlvk::Family::Tideglass)&&!logged.exchange(true))logf("TIDEGLASS could not draw the effects over the liquid");
 }
 
+struct FogCloudInputs;
+bool drawTideglassReflectedClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                                  const FogCloudInputs& clouds,const HostPass& water,const float (&waterRows)[96][4]);
+
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,const HostTarget* foreground,
-                         const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting){
+                         const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting,
+                         const FogCloudInputs* clouds){
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
@@ -290,6 +295,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(needPlane)ownership=drawTideglassReceiverOwnership(dev,cb,frame,state,pass,c);
         if(!drawTideglassReflections(dev,cb,frame,pass,journal,state,config,reflection,scenery,movingActor,
                                 ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]))c[55][2]=0;
+        else if(clouds&&!tideglassReflectionView(config))drawTideglassReflectedClouds(dev,cb,frame,state,settings,*clouds,pass,c);
     }
     const bool fine=config.fineHighlights&&config.specular>0;
     pass.name="Tideglass surface";pass.target=nullptr;

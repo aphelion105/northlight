@@ -1,6 +1,5 @@
 // The camera's smoothed dense/lush zone and the cloud wind. D3D9 smooths these every frame
-// (world_atmosphere_frame.inl:91-100); under fogParity the frame calls this once, otherwise
-// drawFogClouds does, so there is one smoother either way.
+// (world_atmosphere_frame.inl:91-100). Call it once a frame.
 struct FogCloudZone{
     bool valid=false;
     float dense=0.f,lush=0.f;
@@ -28,13 +27,21 @@ FogCloudZone fogCloudZone(Device* dev,const nlvk::FrameState& state,const Northl
     return out;
 }
 
-bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
-                   const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
-                   const FogReceivers& receivers,const HostTarget& effect,
-                   const FogCloudZone* smoothed=nullptr,const nlvk::FogFrame* fogFrame=nullptr,const FogShaftInputs* shafts=nullptr){
+// What the clouds are made of this frame, for the direct view and for their reflection in water.
+struct FogCloudInputs{
+    const NorthlightRegionalFog::Field& terrain;
+    const NorthlightWeatherEffects::Frame& climate;
+    const FogCloudZone& zone;
+    const nlvk::FogFrame* fog=nullptr;
+    const FogShaftInputs* shafts=nullptr;
+};
+
+// The rows and textures of the cloud march. `rows` must outlive the pass. False when there is no cloud to draw.
+bool prepareFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                      const FogCloudInputs& in,float (&rows)[112][4],HostPass& pass,float& coverage){
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
-    const auto zone=smoothed?*smoothed:fogCloudZone(dev,state,terrain,climate);
+    const auto& [terrain,climate,zone,fogFrame,shafts]=in;
     if(!zone.valid)return false;
     const float dense=zone.dense,lush=zone.lush;
     Wind wind=zone.wind;
@@ -54,7 +61,6 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
     if(!field)return false;
     const auto& p=state.projection;
     const auto& key=f.world.key;
-    float rows[112][4]{};
     NorthlightEffectRegisters::cameraRows({key.w,key.h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
     rows[7][1]=1.f;
@@ -75,8 +81,6 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
     rows[111][2]=medium.fogStrength; // RegionalField.glsl scales the cloud ground fog by it
     const auto heights=globalHeightBounds(terrain);
     rows[19][0]=heights[0]-.25f;rows[19][1]=heights[1]+rows[62][0]+.25f;rows[19][2]=.38f;
-    HostPass pass;
-    pass.name="fog clouds";pass.code=AtmosphereVolumeClouds_frag_spv;pass.bytes=sizeof AtmosphereVolumeClouds_frag_spv;
     pass.rows=rows;pass.rowCount=std::size(rows);
     pass.textures[13]={field};pass.textures[14]=noise;
     if(fogFrame&&shafts){
@@ -85,7 +89,16 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
         const auto binding=bindFogShadowSources(f,pass,rows,*shafts,*fogFrame,s,false);
         fogShaftLight(rows,*shafts,*fogFrame,s,binding,climate,NorthlightAtmosphere::ShaftGain);
     }
-    if(!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
-    if(!dev->fogCloudsActive.exchange(true))logf("FOGCLOUDS active map=%s coverage=%.3f density=%u",state.map,cloud.coverage,s.fogCloudDensity);
+    coverage=cloud.coverage;
+    return true;
+}
+
+bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                   const FogCloudInputs& clouds,const FogReceivers& receivers,const HostTarget& effect){
+    float rows[112][4]{},coverage=0.f;
+    HostPass pass;
+    pass.name="fog clouds";pass.code=AtmosphereVolumeClouds_frag_spv;pass.bytes=sizeof AtmosphereVolumeClouds_frag_spv;
+    if(!prepareFogClouds(dev,cb,f,state,s,clouds,rows,pass,coverage)||!drawAtmospherePass(dev,cb,f,pass,receivers,effect))return false;
+    if(!dev->fogCloudsActive.exchange(true))logf("FOGCLOUDS active map=%s coverage=%.3f density=%u",state.map,coverage,s.fogCloudDensity);
     return true;
 }

@@ -2,6 +2,9 @@
 #include "water_ps.hlsl"
 #undef main
 #include "tideglass_reflection_cell.hlsli"
+#ifdef REFLECTED_CLOUDS
+#include "world_effects_transfer.hlsl"
+#endif
 
 [[vk::binding(15, 0)]] sampler2D sMirrorReceiver;
 
@@ -11,7 +14,10 @@ static const float kSurfaceCurve = .01;
 
 float4 resolved(float4 ray)
 {
-#ifdef REFLECTION_HIT
+#ifdef REFLECTED_CLOUDS
+    // Linear fog into the game's display colours, premultiplied like the scenery it covers.
+    return ray.a > 0 ? float4(hdrEncode(ray.rgb / ray.a) * ray.a, ray.a) : 0;
+#elif defined(REFLECTION_HIT)
     if (ray.z <= 0) return 0;
     return float4(ray.y < -2.5 ? 6 : ray.y < -1.5 ? 4 : ray.y < 0 ? 5 : 3, ray.z, 0, 0);
 #else

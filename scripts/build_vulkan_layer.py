@@ -108,6 +108,8 @@ def compile_shaders(tool, generated):
         (layer / 'stock_terrain_weather.frag', 'AutoNoShadow', ['-DNORTHLIGHT_STOCK_TERRAIN_WEATHER=3', '-DNORTHLIGHT_NO_TERRAIN_SHADOW=1']),
         (atmosphere[0], 'Clouds', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1',
                                    '-DNORTHLIGHT_VKLAYER_FOG_CLOUDS=1']),
+        (atmosphere[0], 'ReflectedClouds', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1',
+                                            '-DNORTHLIGHT_VKLAYER_FOG_CLOUDS=1', '-DNORTHLIGHT_VKLAYER_FOG_REFLECTION=1']),
         (atmosphere[0], 'Terrain', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1']),
         (atmosphere[0], 'Noise', ['-DNORTHLIGHT_VKLAYER_NOISE=1']),
         (atmosphere[0], 'TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
@@ -1379,6 +1381,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
 
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_cloud_rays.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection_resolve.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_underwater_mirror.hlsl',
@@ -1388,7 +1391,9 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     compile_tideglass_fragment(tool, generated, water / 'tideglass_receiver_plane.hlsl', 'tideglass_receiver_plane')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_underwater_mirror.hlsl', 'tideglass_underwater_mirror')
     compile_tideglass_fragment(tool, generated, water / 'tideglass_reflection.hlsl', 'tideglass_reflection')
-    for shader, variant in (('tideglass_reflection_color', ''), ('tideglass_reflection_hit', '#define REFLECTION_HIT 1\n')):
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_cloud_rays.hlsl', 'tideglass_cloud_rays')
+    for shader, variant in (('tideglass_reflection_color', ''), ('tideglass_reflection_hit', '#define REFLECTION_HIT 1\n'),
+                            ('tideglass_reflected_clouds', '#define REFLECTED_CLOUDS 1\n')):
         wrapper = water / (shader + '.hlsl')
         wrapper.write_text(variant + '#include "tideglass_reflection_resolve.hlsl"\n', encoding='utf-8')
         compile_tideglass_fragment(tool, generated, wrapper, shader)

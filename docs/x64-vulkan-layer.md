@@ -369,6 +369,8 @@ Working:
   `ReflectionScenery = 0` under World, and while World or the test scene has no geometry to show.
   Reflected sky, also on slime, keeps the colors last seen on screen, by height and side of the sun.
   Before any were seen, or when world passes run on several queues, it takes the fog color.
+  Fog clouds reflect too, on water but not slime, while `ScreenReflections` is on. They are drawn before the
+  shadow maps, so the sun lights them unshadowed.
   `Reflection` and `NearReflection` set the strength when looking down. At a glancing angle the
   water stays a mirror, even at 0. `ReflectionDistance` lets scenery reflect up to 528 yards
   away (`0`, Standard), 480 (`1`, Short) or 816 (`2`, Far). `ReflectionResolution` traces the

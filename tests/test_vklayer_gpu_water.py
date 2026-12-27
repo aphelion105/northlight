@@ -14,7 +14,7 @@ from vklayer_gpu_harness import (BLACK, H, SKY_ROWS, W, fixture_dir, out, run, r
                                  validation_logs, vk_validation)
 from vklayer_rain_gpu import check_effects_over_water  # noqa: E402
 from vklayer_water_split_gpu import check_water_split  # noqa: E402
-from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_budget, check_tideglass_ground, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
+from vklayer_tideglass_gpu import (check_tideglass_actor_reflections, check_tideglass_budget, check_tideglass_ground, check_tideglass_liquids, check_tideglass_magma, check_tideglass_reflected_fog_clouds, check_tideglass_reflection_sampling, check_tideglass_reflection_scenery,
                                    check_tideglass_reflection_sources, check_tideglass_ripples, check_tideglass_ship_reflections, check_tideglass_slime,
                                     check_tideglass_immersion, check_tideglass_puddles, check_tideglass_surface_controls, check_tideglass_surface_light, check_tideglass_underwater, check_tideglass_wetness, write_liquids)  # noqa: E402
 
@@ -405,6 +405,7 @@ with ThreadPoolExecutor(max_workers=5) as checks:
         checks.submit(check_tideglass_slime, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-slime'),
         checks.submit(check_tideglass_reflection_scenery, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-scenery'),
         checks.submit(check_tideglass_reflection_sources, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sources'),
+        checks.submit(check_tideglass_reflected_fog_clouds, run_parallel, fixture_dir, out / 'tideglass-reflected-fog-clouds'),
         checks.submit(check_tideglass_reflection_sampling, run_parallel, write_world_geometry, fixture_dir, out / 'tideglass-reflection-sampling'),
         checks.submit(check_tideglass_actor_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-actor-reflections'),
         checks.submit(check_tideglass_ship_reflections, run_parallel, write_world_geometry, receiver_archive, fixture_dir, out / 'tideglass-ship-reflections'),

@@ -27,6 +27,9 @@ layout(set = 0, binding = 13) uniform sampler2D region;
 #if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_NOISE)
 layout(set = 0, binding = 14) uniform sampler3D noiseVolume;
 #endif
+#ifdef NORTHLIGHT_VKLAYER_FOG_REFLECTION
+layout(set = 0, binding = 12) uniform sampler2D mirrorRays; // xyz: reflected direction * reach, w: eye to water
+#endif
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 
 #if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_TERRAIN)
@@ -167,6 +170,18 @@ vec4 importedFog(vec3 ray, vec3 viewRay, vec3 eye, float end) {
 }
 
 #if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_FOG_CLOUDS)
+#ifdef NORTHLIGHT_VKLAYER_FOG_REFLECTION
+// The march starts on the water, but the noise stays relative to the camera and the near fade counts the whole path.
+vec3 waterPoint;
+float waterDistance;
+#define CLOUD_NOISE_POINT(relative) (waterPoint + (relative))
+#define CLOUD_PATH(t) (waterDistance + (t))
+#define CLOUD_START max(3.5 - waterDistance, 0.0)
+#else
+#define CLOUD_NOISE_POINT(relative) (relative)
+#define CLOUD_PATH(t) (t)
+#define CLOUD_START 3.5
+#endif
 vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
     vec2 origin = regs.c[31].xy;
     vec2 extent = vec2(textureSize(region, 0) - 1) * regs.c[31].z;
@@ -174,7 +189,7 @@ vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
     vec3 q0 = (vec3(origin, regs.c[19].x) - eye) * invRay;
     vec3 q1 = (vec3(origin + extent, regs.c[19].y) - eye) * invRay;
     vec3 entry = min(q0, q1), leave = max(q0, q1);
-    float start = max(3.5, max(entry.x, entry.y));
+    float start = max(CLOUD_START, max(entry.x, entry.y));
     float end = min(surface, min(leave.x, min(leave.y, leave.z)));
     if (start >= end || entry.z > surface) return vec4(0.0);
     vec3 axis = abs(ray);
@@ -197,13 +212,13 @@ vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
         vec4 field = regionalField(p, coverage, inside);
         float height = p.z - field.x;
         if (height < 0.0 || coverage <= 0.0) continue;
-        float fade = coverage * smoothstep(3.5, 15.5, t);
+        float fade = coverage * smoothstep(3.5, 15.5, CLOUD_PATH(t));
         if (height < regs.c[62].x) {
-            float large = textureLod(noiseVolume, relative * regs.c[63].y + regs.c[60].yzw, 0.0).r;
+            float large = textureLod(noiseVolume, CLOUD_NOISE_POINT(relative) * regs.c[63].y + regs.c[60].yzw, 0.0).r;
             if (large > regs.c[61].x) {
                 float low = clamp(1.0 - height / max(large * regs.c[62].z + regs.c[59].y, 0.001), 0.0, 1.0);
                 if (low > 0.0) {
-                    float small = textureLod(noiseVolume, relative * regs.c[63].z + regs.c[61].yzw, 0.0).r;
+                    float small = textureLod(noiseVolume, CLOUD_NOISE_POINT(relative) * regs.c[63].z + regs.c[61].yzw, 0.0).r;
                     float shape = clamp(large * regs.c[63].w + small * regs.c[63].x + regs.c[62].y, 0.0, 1.0);
                     float zone = mix(1.0, 0.7, clamp((field.w - 1.25) / 3.75, 0.0, 1.0));
                     float absorbed = 1.0 - exp(-shape * low * low * zone * regs.c[62].w * fade * (b - a));
@@ -286,6 +301,14 @@ void main() {
         ? importedFog(ray, vec3(0.0), eye, min(waterFogRange, regs.c[41].w)).a
         : movingClouds(ray, vec3(0.0), eye, waterFogRange).a;
     volume = vec4(-log(max(1.0 - opacity, 0.001)), 0.0, 0.0, 0.0);
+#elif defined(NORTHLIGHT_VKLAYER_FOG_REFLECTION)
+    vec4 mirror = texelFetch(mirrorRays, ivec2(gl_FragCoord.xy), 0);
+    float reach = length(mirror.xyz);
+    if (mirror.w <= 0.0 || reach <= 0.0) { volume = vec4(0.0); return; }
+    vec3 viewRay = normalize(vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0));
+    waterDistance = mirror.w;
+    waterPoint = waterDistance * (viewRay.x * regs.c[3].xyz + viewRay.y * regs.c[4].xyz + viewRay.z * regs.c[5].xyz);
+    volume = movingClouds(mirror.xyz / reach, vec3(0.0), regs.c[6].xyz + waterPoint, min(reach, 128.0 - waterDistance));
 #else
 #ifdef SPELL_FOG_CURVE
 #ifdef NORTHLIGHT_VKLAYER_EARLY_SPELL_FOG

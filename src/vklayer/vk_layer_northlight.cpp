@@ -3867,6 +3867,7 @@ bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk:
 }
 
 #include "fog_clouds.inl"
+#include "tideglass_reflected_clouds.inl"
 #include "celestial_veil.inl"
 #include "sky_clouds.inl"
 #include "sky_textures.inl"
@@ -4237,11 +4238,18 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // fogParity: D3D9 smooths the dense zone every frame, whether or not fog clouds draw, and resolves one medium for every fog pass.
     FogCloudZone fogCloudFrame;
     nlvk::FogFrame fogFrame;
-    if(s.fogParity&&skyFrame.valid){
-        if(local)fogCloudFrame=fogCloudZone(dev,state,*local,climate);
+    const bool fogParity=s.fogParity&&skyFrame.valid;
+    if(local&&(fogParity||clouds))fogCloudFrame=fogCloudZone(dev,state,*local,climate);
+    if(fogParity){
         fogFrame=nlvk::resolveFogFrame(skyFrame,state,fogCloudFrame.valid?fogCloudFrame.dense:0.f);
     }
     const nlvk::FogFrame* fog=fogFrame.valid?&fogFrame:nullptr;
+    FogShaftInputs shafts;
+    if(fog){
+        shafts.sky=&skyFrame;
+        shafts.cloud={moonClouds.transmission(state.position,0),moonClouds.transmission(state.position,1)};
+        shafts.underwater=(!underwater&&submerged.depth<=0.f)?1.f:0.f;
+    }
     const auto auroraGiSource=auroraRadiancePoll(dev,state,s);
     if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s),skyFrame,moonClouds,auroraGiSource);
     const bool appearanceWanted=stockAppearanceWanted(dev,state,s,skyFrame,fullSdr);
@@ -4336,6 +4344,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if((puddles||(liquidSurface&&s.tideglassSurface))&&s.water&&state.camera)
         prepareTideglassSplashes(dev,cb,*f,state,s.water->config.rainRings,ground);
     if(liquidSurface){
+        // The water is drawn before this frame's shadow maps, so the sun lights the mirrored clouds unshadowed.
+        const StaticSunFrame unshadowed;
+        auto mirrorShafts=shafts;
+        mirrorShafts.sun=&unshadowed;
+        std::optional<FogCloudInputs> mirrorClouds;
+        if(clouds)mirrorClouds.emplace(FogCloudInputs{*local,climate,fogCloudFrame,fog,fog?&mirrorShafts:nullptr});
         if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
         else{
             unsigned waterDraws=0;
@@ -4356,7 +4370,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                 if(mixed&&!resolved)rejectSurface(10,"visible liquids could not be separated");
                 else if(s.tideglassSurface&&waterDraws&&
                         !drawTideglassSurface(dev,cb,*f,pass,state,s,resolved?*liquids.waterSlime:*visible,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground,
-                                              localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr))
+                                              localLighting?s.lights.limit:0,receivers.surface,worldLighting?&lighting:nullptr,mirrorClouds?&*mirrorClouds:nullptr))
                     rejectSurface(8,"Tideglass inputs or render targets unavailable");
                 if(s.tideglassSlime&&resolved&&media->slime&&
                    !drawTideglassSlime(dev,cb,*f,pass,state,s,*liquids.waterSlime,*effect,foreground,surfaceViewport,waterRain,storm,skyFrame,ground))
@@ -4501,12 +4515,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const NorthlightForever::Frame* lampProfile=nullptr;
     NorthlightForever::Frame lampScaled;
     bool ridgeApplied=false;
-    FogShaftInputs shafts;
-    if(fog){
-        shafts.sun=&sunShadows;shafts.sky=&skyFrame;
-        shafts.cloud={moonClouds.transmission(state.position,0),moonClouds.transmission(state.position,1)};
-        shafts.underwater=(!underwater&&submerged.depth<=0.f)?1.f:0.f;
-    }
+    shafts.sun=&sunShadows;
     // Every fog pass blends over the scene, so the clouds must already be in it.
     if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,skyFrame,moonClouds,cloudSeconds,*water,*effect,skyLayersRes.layers,skyLayersRes.suppressedMask)){
         if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
@@ -4539,8 +4548,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_REGIONAL_FOG_PASS");
     }
-    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,*local,climate,receivers,*effect,
-                                                   fog?&fogCloudFrame:nullptr,fog,fog?&shafts:nullptr))
+    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,
+                                                   FogCloudInputs{*local,climate,fogCloudFrame,fog,fog?&shafts:nullptr},receivers,*effect))
         record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
     if(lampField){
         auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};
