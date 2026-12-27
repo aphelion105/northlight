@@ -92,15 +92,24 @@ def stats(frames, elapsed_ms):
             'worst_ms': slowest[0]}
 
 
-def read_timing(events, scene, seconds=10):
+def read_timing(events, scene, seconds=10, *, westfall=None):
     duration_ms = seconds * 1000
     fixture_scene, count = SCENES[scene]
-    roster = fixture.scene_roster(fixture_scene, count)
     quest_givers = fixture.QUEST_STATUS if fixture_scene == fixture.QUEST else ()
-    spawn = fixture.spawn_record(roster, b''.join(fixture.crowd_packets(roster, quest_givers)))
+    if westfall:
+        if scene != 'crowd512' or count != westfall.count:
+            raise ValueError('Unexpected scene for Westfall NPCs')
+        spawn = westfall.stamp
+    else:
+        roster = fixture.scene_roster(fixture_scene, count)
+        spawn = fixture.spawn_record(roster, b''.join(fixture.crowd_packets(roster, quest_givers)))
     arm = f'BENCH_ARM actors={count}'
     if events.count(spawn) != 1 or events.count(arm) != 1 or events.index(spawn) >= events.index(arm):
         raise ValueError('The loopback server did not arm the expected equipped roster')
+    if westfall:
+        names = [e for e in events[events.index(spawn) + 1:events.index(arm)] if e.startswith('NPC_TEMPLATE ')]
+        if sorted(names) != sorted(f'NPC_TEMPLATE entry={entry}' for entry in westfall.templates):
+            raise ValueError('Incomplete or unexpected Westfall creature queries')
     if quest_givers and any(f'QUEST_GIVER_STATUS guid={guid} status={status}' not in events[:events.index(arm)]
                             for guid, status in quest_givers.items()):
         raise ValueError('The loopback server did not give each quest NPC its expected status')
@@ -132,8 +141,13 @@ def read_timing(events, scene, seconds=10):
         raise ValueError('Frame count or elapsed time differs from the timing payload')
     if abs((ticks['done'] - ticks['start']) / 1e6 - elapsed) > 600:
         raise ValueError('Invalid timing markers for the requested window')
-    report = {'roster_sha256': spawn.rsplit('=', 1)[1], 'actors_queried': count,
+    report = {'roster_sha256': spawn.rsplit('=', 1)[1],
               'phase_tick_ns': ticks, 'timing': stats(frames, elapsed)}
+    if westfall:
+        report.update(scene_variant='westfall-npcs', npc_templates_queried=len(westfall.templates),
+                      actors_spawned=westfall.count, fixture_sha256=westfall.digest, observer=westfall.observer)
+    else:
+        report['actors_queried'] = count
     if rotating:
         midpoint = sum(frames[:turn])
         if (not 0 < turn < len(frames) or midpoint < 4999 or midpoint - frames[turn - 1] > 5000.001 or
@@ -1314,7 +1328,7 @@ def stage(args, scene, client, report):
     moon_art = Path('world-cache/celestial/moon.fct')
     base_game = game if not native else 'Wow.exe'
     scene_id, _ = SCENES[scene]
-    world = fixture.map_for(scene_id)[2]
+    world = 'Azeroth' if getattr(args, 'westfall_npcs', None) else fixture.map_for(scene_id)[2]
     tiles = live.RATCHET_TILES if scene in ('ratchet', 'underwater', 'harbour') else None
     if scene == 'magma':
         tiles = {f'{x}_{y}' for x in range(30,37) for y in range(43,50)}
@@ -2519,6 +2533,11 @@ def measure(args, scene, output, client, report):
     if menu_weather:
         menu_race = 3
     command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, '--gameplay-benchmark']
+    westfall = None
+    if getattr(args, 'westfall_npcs', None):
+        from forever_m2_fixture import WestfallCrowd
+        westfall = WestfallCrowd(args.westfall_npcs)
+        command += ['--westfall-npcs', str(args.westfall_npcs.resolve())]
     stress = scene == stress_route.SCENE
     if stress:
         roster = stress_route.catalog(client, args.locale)
@@ -2897,7 +2916,7 @@ def measure(args, scene, output, client, report):
                 layer_snapshot(client, process)
                 validation_report(args, output, report)
             return
-        timing, frames = read_timing(events, scene, getattr(args, 'replay_seconds', 10))
+        timing, frames = read_timing(events, scene, getattr(args, 'replay_seconds', 10), westfall=westfall)
         ticks = timing['phase_tick_ns']
         observed = [(focused, size) for tick, focused, size in focus if ticks['start'] <= tick <= ticks['done']]
         check_window(report, observed, expected_size, foreground=foreground)
@@ -3565,6 +3584,8 @@ def main():
     parser.add_argument('--evidence-family', type=evidence_family, default='1', metavar='1|none|FAMILY[,FAMILY...]',
                         help='NORTHLIGHT_VKLAYER_EVIDENCE for x64-vklayer evidence captures: 1 (every family), none (leave it '
                              'unset, only accepted families run) or a family list (' + ', '.join(EVIDENCE_FAMILIES) + ')')
+    parser.add_argument('--westfall-npcs', type=Path, metavar='SCENE.JSON',
+                        help='Use the archived Forever Westfall creature layout for x86 DXVK crowd512')
     parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1,
                         help='Repeat the route with warm renderer and asset caches')
     parser.add_argument('--stress-max-frame-ms', type=float, help='Fail if any checkpoint frame exceeds this budget')
@@ -3573,6 +3594,13 @@ def main():
     parser.add_argument('--stress-require-recovery', action='store_true',
                         help='Require GI and shadow recovery, Ratchet water draws on x86 SDR D3D9, and actor casters in crowd128')
     args = parser.parse_args()
+    if args.westfall_npcs:
+        dxvk = args.case == 'x86-dxvk' or (args.case == 'stock-x86' and args.backend)
+        if (args.scene != ['crowd512'] or not dxvk or args.desktop != 'private'
+                or args.check_player_shadow or args.spell_visual_kit is not None):
+            parser.error('Westfall NPCs require private x86 DXVK crowd512 without Dalaran shadow checks or spell overrides')
+        if not args.westfall_npcs.is_file():
+            parser.error('Westfall NPCs require scene.json from forever_m2_fixture.py')
     if args.dxvk_hdr and not args.case.endswith('-dxvk'):
         parser.error('--dxvk-hdr requires x86-dxvk or x64-dxvk')
     if args.dxvk2 and not args.case.endswith('-dxvk'):
