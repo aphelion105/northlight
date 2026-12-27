@@ -4,6 +4,8 @@ Press **Ctrl+Shift+F11** to open Index in the D3D9 proxies, the Vulkan layer or 
 
 In the standalone panel, set `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` to disable the window at device creation. `SettingsOverlayKey` accepts F1 through F12 and an exact combination of Ctrl, Shift and Alt. Ctrl+Shift with F4, F7 through F10 or F12 is reserved.
 
+See [Effect Parity](../../docs/effect-parity.md) for the effects, controls and preview options available on each renderer.
+
 ## Find a setting
 
 Index opens on **Lighting & AO**. Select a destination directly in the sidebar. Narrow windows put the same destinations in a dropdown. Each page keeps its scroll position and expanded groups. Back and Forward also work with **Alt+Left** and **Alt+Right**.
