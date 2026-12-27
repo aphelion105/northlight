@@ -28,6 +28,7 @@ struct FrameState {
     // The outdoor light: direction towards the light (world space), direct and ambient colours, day fraction.
     bool sky=false;
     float lightDirection[3]={},direct[3]={},ambient[3]={},dayFraction=0;
+    NorthlightUnlitReceiver::OutdoorLightHistory outdoorLightHistory;
     bool outdoorFog=false;
     bool submergedOutdoors=false;           // outdoorFog is off only because the camera is in a liquid
     float fogGround=0,storm=0;

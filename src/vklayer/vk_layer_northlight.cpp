@@ -2140,7 +2140,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     menuBackdropFrame(dev,r);
     std::lock_guard<std::mutex> g(frameLock);
     // A failed sky read with the camera read keeps the last good sky for a while rather than clearing every sky-gated effect.
-    dev->skyHold.use(next,dev->frameState.serial+1);
+    const bool heldSky=dev->skyHold.use(next,dev->frameState.serial+1);
     if(worldFog)requireDryFogCamera(next);
     float viewRows[2][4];const float (*drawn)[2][4];
     next.projectionLive=updateLiveProjection(dev,next.projection,viewRows,drawn);
@@ -2148,6 +2148,12 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     // Supply the test camera and sky before they gate opaque fog reads.
     nlvk::applyGpuFixture(next);
 #endif
+    // Recording and replay use the same immutable pair of outdoor banks.
+    // A held sky is useful for effects but is not a new lighting sample.
+    if(next.camera&&next.sky&&!heldSky){
+        next.outdoorLightHistory=dev->frameState.outdoorLightHistory;
+        next.outdoorLightHistory.update(next.map,next.ambient,next.direct,unsigned(fixtureClockMs()));
+    }
     // Prefer the opaque draws that wrote this pass's depth. The device-wide ring
     // can contain later draws bound with a different camera or descriptor set.
     OpaqueDrawCamera opaqueCamera;

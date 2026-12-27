@@ -42,6 +42,37 @@ int main(int argc,char** argv){
         for(float coverage:{0.f,.5f,1.f})
             assert(std::fabs(sigma(mixed,0,0,0,coverage)-.001f*(1+coverage))<1e-7f);
     }
+    // Both Elwynn weather keys contain fog, but only the storm supplies noise.
+    // A changing wavelength sweeps the texture over a stationary forest.
+    {
+        Table weather;Key dry,wet;dry.param=1;wet.param=2;
+        auto& a=dry.layer[2];auto& b=wet.layer[2];
+        a.flag[3]=b.flag[3]=b.flag[2]=1;a.p[1]=.1f;b.p[1]=1;
+        b.p[11]=1;b.p[14]=-1;b.p[20]=5;b.p[21]=6;b.p[22]=.5f;b.p[23]=1;
+        weather.keys={dry,wet};
+        Light region;region.params[0]=1;region.params[2]=2;
+        float eye[3]={-9438.78f,70.97f,57.81f};
+        Transition transition;
+        for(unsigned i=0;i<=480;++i){
+            const float storm=float(i<=240?i:480-i)/240;
+            const auto target=weather.condition(region,900,storm);
+            assert(std::fabs(target.layer[2].flag[2]-storm)<1e-6f);
+            assert(std::fabs(target.layer[2].p[1]-(.1f+.9f*storm))<1e-6f);
+            const auto f=transition.update(target,"Azeroth",eye,i/60.);
+            if(!i)continue;
+            float c[38][4];constants(f,c,128,1);
+            assert(c[34][2]>0&&c[34][2]<=1);
+            assert(c[24][2]==1.f/500&&c[31][2]==1.f/600);
+            assert(f.layer[2].p[11]==1&&f.layer[2].p[14]==-1);
+            assert(std::fabs(c[32][2]-1.f/3)<1e-6f&&std::fabs(c[33][2]-2.f/3)<1e-6f);
+        }
+        // Weighted spatial blends must account for the noise already present
+        // in each incoming weather mix, independently of accumulation order.
+        auto faint=weather.condition(region,900,.25f),full=weather.condition(region,900,1);
+        full.layer[2].p[20]=10;
+        Frame ab,ba;add(ab,faint,.5f);add(ab,full,.5f);add(ba,full,.5f);add(ba,faint,.5f);
+        assert(ab.layer[2].p[20]==9&&ba.layer[2].p[20]==9);
+    }
     // Absent and zero-density layers cannot shorten the shared empty prefix.
     Frame prefix;float packed[38][4];constants(prefix,packed,128,1);assert(packed[34][3]==128);
     prefix.layer[0].flag[3]=1;prefix.layer[0].p[0]=12;

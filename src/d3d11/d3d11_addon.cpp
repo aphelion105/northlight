@@ -162,6 +162,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     CloudLayer clouds;
     FrameCapture capture;
     Frame frame;
+    NorthlightUnlitReceiver::OutdoorLightHistory outdoorLightHistory;
     api::swapchain *chain=nullptr;
     UINT width=0,height=0,frames=0;
     bool reportedTerrain=false,reportedRows=false,reportedBuffer=false;
@@ -933,6 +934,9 @@ void observeScene(Device &s) {
     unsigned char bytes[SkySize];
     frame.hasSky=frame.hasScene && readSkyWith(get,worldImage(),bytes) &&
         NorthlightWmoContext::decodeSkyLighting(bytes,sizeof bytes,frame.scene.pose,SkyDirection,SkyDirect,SkyAmbient,frame.sky);
+    // Keep the native bank before the sky effects adjust the float colours.
+    if (frame.hasSky) s.outdoorLightHistory.update(frame.scene.map,frame.sky.ambient,frame.sky.direct,GetTickCount());
+    else s.outdoorLightHistory={};
     if (s.water && frame.hasScene) s.water->observe(frame.scene.map,frame.scene.pose);
     if (frame.hasScene) {
         s.nativeLights.begin(frame.scene.map);
@@ -2605,7 +2609,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             if (count>=12 && constantRows(buffer.Get(),first,count,rows)) {
                 float ambient[3],direct[3];
                 NorthlightWmoContext::rgb(frame.sky.packedAmbient,ambient);NorthlightWmoContext::rgb(frame.sky.packedDirect,direct);
-                receiver.authored=NorthlightUnlitReceiver::lightingOverride(rows.c[10],ambient,direct,true);
+                receiver.authored=NorthlightUnlitReceiver::lightingOverride(rows.c[10],ambient,direct,true,&s->outdoorLightHistory);
             }
         }
         if (receiver.authored || s->prelit.active) {
@@ -2741,6 +2745,7 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         if (s->names) s->names->labels.frame();
         s->receiverNormals.frame();
         s->contact.targets.fogHistory.endFrame();
+        if (!s->frame.checkedScene) s->outdoorLightHistory={};
         s->frame={};
         if (s->overlay) s->overlay->endFrame();
         if (s->overlay && s->overlay->reload) {

@@ -7300,8 +7300,13 @@ bool vulkanEmissionShader(const std::uint8_t* vertex, unsigned vertexBytes, cons
     }
 }
 
+static thread_local NorthlightUnlitReceiver::OutdoorLightHistory vulkanReceiverLight;
+void beginVulkanReceiverLight(const char* map, const float* ambient, const float* direct) noexcept {
+    vulkanReceiverLight.update(map, ambient, direct, GetTickCount());
+}
+
 int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct) noexcept {
-    return NorthlightUnlitReceiver::lightingOverride(bank, ambient, direct, true) ?
+    return NorthlightUnlitReceiver::lightingOverride(bank, ambient, direct, true, &vulkanReceiverLight) ?
         static_cast<int>(NorthlightUnlitReceiver::roomAmbientLevel(bank)) : -1;
 }
 

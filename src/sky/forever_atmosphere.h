@@ -31,7 +31,19 @@ inline void add(Frame& out,const Frame& in,float w){
         const float before=a.flag[3],added=b.flag[3]*w,total=before+added;
         if(added<=0)continue;
         for(unsigned c=0;c<4;++c)for(unsigned j=0;j<3;++j)a.color[c][j]=(a.color[c][j]*before+b.color[c][j]*added)/total;
-        for(unsigned j=0;j<24;++j)if(j!=1)a.p[j]=(a.p[j]*before+b.p[j]*added)/total;
+        // A clear layer can have density but no noise. Fade the noise mask
+        // (flag[2]) without shrinking the storm's wavelengths towards zero:
+        // foreverNoise divides world coordinates by those wavelengths.
+        const float noiseBefore=before*a.flag[2],noiseAdded=added*b.flag[2];
+        const float noiseTotal=noiseBefore+noiseAdded;
+        const float noiseMix=noiseTotal>0?noiseAdded/noiseTotal:0;
+        for(unsigned j=0;j<24;++j)if(j!=1){
+            // Both octaves' wind, wavelength and relative contribution.
+            if(noiseTotal>0&&((j>=11&&j<=16)||j>=20)){
+                if(noiseBefore<=0)a.p[j]=b.p[j];
+                else a.p[j]+=(b.p[j]-a.p[j])*noiseMix;
+            }else a.p[j]=(a.p[j]*before+b.p[j]*added)/total;
+        }
         // Density carries presence once; an absent layer must not dilute its
         // colour/shape as well, or a weather transition fades quadratically.
         a.p[1]+=b.p[1]*w;

@@ -167,7 +167,8 @@ void endFrame(unsigned long long frame){
 
 // The room level that a light bank gives, or -1 when the object takes the outdoor light.
 int roomLevel(nlvk::DrawClass cls,const float* bank,const nlvk::FrameState& state){
-    const unsigned kind=nlvk::receiverKind(cls,bank,state.ambient,state.direct,false,cls==nlvk::DrawClass::Model,true);
+    const unsigned kind=nlvk::receiverKind(cls,bank,state.ambient,state.direct,false,cls==nlvk::DrawClass::Model,true,
+                                          false,&state.outdoorLightHistory);
     if(kind<4)return -1;
     // Kind 4 here is an authored WMO bank.
     const unsigned level=kind==4?NorthlightUnlitReceiver::authoredLevel(true):kind-5;
