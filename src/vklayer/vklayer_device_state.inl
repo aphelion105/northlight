@@ -10,6 +10,7 @@ struct ModuleClass {
     NorthlightWeather::Kind weather=NorthlightWeather::Kind::None;
     uint64_t hash=0;
     unsigned pointLights=0;
+    nlvk::ModelLighting modelLighting=nlvk::ModelLighting::Unknown;
     // SPIR-V of a stock fragment module spell fog may fold into (kept only while SpellFog is on).
     std::shared_ptr<const std::vector<uint32_t>> words;
     nlvk::LiquidSurface liquid=nlvk::LiquidSurface::Unknown;
@@ -102,6 +103,7 @@ struct ReplayOp {
     bool dynamicPipeline=false;
     bool usesDrawPipeline=false;
     bool felMagma=false;       // a liquid draw that samples a fel magma texture (ReplayMask::FelMagma)
+    bool rigidReceiver=false,unlitReceiver=false;
     bool skyFlashDraw=false;   // true when additive SkyLightning draw (ReplayMask::SkyFlash)
 };
 struct ReplayList {

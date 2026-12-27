@@ -649,7 +649,10 @@ void loadManifest(){
             auto liquid=nlvk::liquidModule(stage,names);
             const auto prior=spirvClasses.find(h);
             if(prior!=spirvClasses.end()&&prior->second.liquid!=liquid)liquid=nlvk::LiquidSurface::Unknown;
+            auto lighting=stage=="vertex"?nlvk::modelVertexLighting(names):nlvk::ModelLighting::Unknown;
+            if(prior!=spirvClasses.end()&&prior->second.modelLighting!=lighting)lighting=nlvk::ModelLighting::Unknown;
             spirvClasses[h]={nlvk::shaderRecordClass(names),true,weather};
+            spirvClasses[h].modelLighting=lighting;
             spirvClasses[h].liquid=liquid;
             if(stage=="vertex")spirvClasses[h].pointLights=nlvk::equipment_fog::pointLights(names);
             ++read;
@@ -846,7 +849,7 @@ bool compatibleScenePassLocked(Device* dev,VkRenderPass current,VkRenderPass inh
 void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
 void logFrameStats(const Device* dev);
-namespace receivermarks{bool recordable(Device*);bool canWriteMarks(const VkGraphicsPipelineCreateInfo&);void drawWithStencil(Device*,VkPipeline);bool checkClientWriter(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&);void pipeline(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&,nlvk::DrawClass);void forget(Device*,VkPipeline);void gone(Device*);void endFrame(unsigned long long);}   // receiver_marks.inl
+namespace receivermarks{bool recordable(Device*,bool&,bool&);bool canWriteMarks(const VkGraphicsPipelineCreateInfo&);void drawWithStencil(Device*,VkPipeline);bool checkClientWriter(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&);void pipeline(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&,nlvk::DrawClass);void forget(Device*,VkPipeline);void gone(Device*);void endFrame(unsigned long long);}   // receiver_marks.inl
 void terrainAutoFree(Device* dev);
 void terrainShadowFree(Device* dev);
 void spellConsumerFree(Device* dev);
@@ -2520,13 +2523,16 @@ template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_
 }
 // The draws that receivermarks::mark can repeat. A zero count leaves the instance range to the indirect command.
 template<class F> void replayReceiverDraw(VkCommandBuffer cb,nlvk::DrawClass c,uint32_t first,uint32_t count,const ReplayIndirect& indirect,F&& f){
-    if((c!=nlvk::DrawClass::Wmo&&c!=nlvk::DrawClass::Model&&c!=nlvk::DrawClass::Liquid)||boundCb!=cb||!receivermarks::recordable(deviceOf(cb)))return;
+    bool rigid=false,unlit=false;
+    if((c!=nlvk::DrawClass::Wmo&&c!=nlvk::DrawClass::Model&&c!=nlvk::DrawClass::Liquid)||boundCb!=cb||!receivermarks::recordable(deviceOf(cb),rigid,unlit))return;
     auto* l=replayOf(cb);
     if(!l||!l->set3)return;
     l->ops.push_back({ReplayOp::Receiver,boundEffectPipeline,std::forward<F>(f),{l->set3,first},count});
     l->ops.back().usesDrawPipeline=true;
     l->ops.back().indirect=indirect;
     l->ops.back().receiver=c;
+    l->ops.back().rigidReceiver=rigid;
+    l->ops.back().unlitReceiver=unlit;
     ++l->receiverDraws;
 }
 template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct,bool felMagma){
@@ -4338,7 +4344,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         maskFb=hostFramebuffer(dev,*f,maskRp,{effect->view,water->view,world.key.depth},w,h);
         if(!maskFb)return;
     }
-    const ReceiverFrame receiverMarks=worldLighting?receivermarks::mark(dev,cb,*f,pass,state,belowSurface):ReceiverFrame{};
+    const ReceiverFrame receiverMarks=worldLighting?receivermarks::mark(dev,cb,*f,pass,state,belowSurface,s.gi.preserveRigidRoomLight):ReceiverFrame{};
     hostDepthBarrier(dev,cb,world,true);
     ReplayStats r;
     {

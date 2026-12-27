@@ -3,7 +3,7 @@
 #include "../world/receiver_light_bank.h"
 
 namespace nl11 {
-enum class ReceiverKind { Ordinary, BakedWmo, RigidRoom };
+enum class ReceiverKind { Ordinary, BakedWmo, RigidRoom, PosedRoom, LitWmo, Emissive };
 inline ReceiverKind receiverKind(uint64_t signature) {
     switch (signature) {
 #include "d3d11_prelit_ids.inl"
@@ -13,7 +13,7 @@ inline ReceiverKind receiverKind(uint64_t signature) {
 
 struct PrelitReceivers {
     static constexpr auto format=DXGI_FORMAT_R16G16B16A16_FLOAT;
-    ComPtr<ID3D11BlendState> coverage[2];
+    ComPtr<ID3D11BlendState> coverage[2],weighted,negative;
     ComPtr<ID3D11DepthStencilState> readDepth[8];
     Texture mask,rigidMask;
     D3D11_TEXTURE2D_DESC dims{};
@@ -53,7 +53,13 @@ struct PrelitReceivers {
             target.BlendEnable=!i;
             if (FAILED(dev->CreateBlendState(&blend,&coverage[i]))) return false;
         }
-        return true;
+        target.BlendEnable=TRUE;
+        target.SrcBlend=target.SrcBlendAlpha=D3D11_BLEND_BLEND_FACTOR;
+        if (FAILED(dev->CreateBlendState(&blend,&weighted))) return false;
+        // A signed replay distinguishes self-lit pixels in the existing FP16 target.
+        target.SrcBlend=target.SrcBlendAlpha=D3D11_BLEND_ONE;
+        target.BlendOp=target.BlendOpAlpha=D3D11_BLEND_OP_REV_SUBTRACT;
+        return SUCCEEDED(dev->CreateBlendState(&blend,&negative));
     }
     void frame() {active=invalid=rigidActive=questActive=false;marked=0;recordColor=nullptr;recordDepth=nullptr;}
     void invalidate() {if (active) invalid=true;}
@@ -72,7 +78,9 @@ struct PrelitReceivers {
         mask=std::move(tex);rigidMask={};dims=next;return true;
     }
     void observe(ID3D11Device1 *dev,ID3D11DeviceContext *ctx,const DrawCall &call,ID3D11RenderTargetView *world,
-                 ID3D11DepthStencilView *worldDepth,bool authored,bool replayable,bool rigid=false,bool quest=false) {
+                 ID3D11DepthStencilView *worldDepth,bool authored,bool replayable,
+                 unsigned level=NorthlightUnlitReceiver::RoomSharedTint,bool quest=false,
+                 ReceiverKind kind=ReceiverKind::Ordinary) {
         if (active && (recordColor!=world || recordDepth!=worldDepth)) frame();
         if (invalid || !call.count || !call.instances || (!authored && !active && !quest)) return;
         ID3D11RenderTargetView *views[8]{};
@@ -99,7 +107,10 @@ struct PrelitReceivers {
             const auto &rt=blendDesc.RenderTarget[0];
             if (!(rt.RenderTargetWriteMask&7) || !samples) return;
             if (blendDesc.AlphaToCoverageEnable) {invalidate();return;}
-            authored=authored && !rt.BlendEnable && (rt.RenderTargetWriteMask&7)==7;
+            const bool roomLayer=kind==ReceiverKind::LitWmo && rt.BlendOp==D3D11_BLEND_OP_ADD &&
+                ((rt.SrcBlend==D3D11_BLEND_SRC_ALPHA && rt.DestBlend==D3D11_BLEND_ZERO) ||
+                 (rt.SrcBlend==D3D11_BLEND_INV_SRC_ALPHA && rt.DestBlend==D3D11_BLEND_ONE));
+            authored=authored && (!rt.BlendEnable || roomLayer) && (rt.RenderTargetWriteMask&7)==7;
         }
         if (!authored && !active && !quest) return;
         ComPtr<ID3D11GeometryShader> geometry;ctx->GSGetShader(&geometry,nullptr,nullptr);
@@ -117,12 +128,16 @@ struct PrelitReceivers {
         // Use the final native coverage before its depth commit. Every later opaque
         // owner updates the same private labels, including an equal-depth overwrite.
         ctx->OMSetDepthStencilState(read.Get(),0);
-        const auto replay=[&](Texture &target,bool label) {
+        const auto replay=[&](Texture &target,bool label,float weight=1.f,bool emissive=false) {
             ctx->OMSetRenderTargets(1,target.rtv.GetAddressOf(),worldDepth);
-            ctx->OMSetBlendState(coverage[label].Get(),nullptr,samples);
+            const float scale[4]={weight,weight,weight,weight};
+            ctx->OMSetBlendState(emissive?negative.Get():label && weight<1?weighted.Get():coverage[label].Get(),scale,samples);
             call.submitNative(ctx);
         };
-        rigid=authored && rigid;
+        // Shared room tints use the WMO mask. Other authored models record
+        // their retained fraction in the second replay of the same pixels.
+        const bool emissive=authored && kind==ReceiverKind::Emissive;
+        const bool rigid=emissive || (authored && level<NorthlightUnlitReceiver::RoomSharedTint);
         if (rigid && !rigidActive) {
             if (rigidMask.rtv || rigidMask.create(dev,dims.Width,dims.Height,format,format,dims.SampleDesc,true)) {
                 const float zero[4]{};ctx->ClearRenderTargetView(rigidMask.rtv.Get(),zero);
@@ -130,7 +145,8 @@ struct PrelitReceivers {
             } else authored=false;
         }
         replay(mask,authored || quest);
-        if (rigidActive && (!quest || writesDepth)) replay(rigidMask,rigid);
+        if (rigidActive && (!quest || writesDepth))
+            replay(rigidMask,rigid,rigid?1.f-NorthlightUnlitReceiver::RoomAmbientShare[level]:1.f,emissive);
         ctx->OMSetRenderTargets(1,&world,worldDepth);
         ctx->OMSetDepthStencilState(state.Get(),stencil);
         ctx->OMSetBlendState(blend.Get(),factor,samples);

@@ -15,12 +15,49 @@ struct NativeLighting {
         D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
         partial=SUCCEEDED(d->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof options)) && options.ConstantBufferPartialUpdate;
     }
+    struct ReceiverInputs {bool modelSun=false,wmoSun=false,emissive=false;};
+    static ReceiverInputs receiverInputs(std::string_view source,const void *code,size_t size) {
+        const auto reads=[&](const char *operand){return source.find(operand)!=source.npos;};
+        const bool c10=reads("cb0[10]"),c11=reads("cb0[11]"),direction=reads("cb0[12]");
+        ReceiverInputs inputs;
+        inputs.modelSun=c10 && c11 && direction;
+        if (!reads("cb0[28]") || !reads("cb0[29]")) return inputs;
+        if (inputs.modelSun) {
+            // The WMO normal uses the opposite light direction to M2. Its
+            // multiply-add scales c11 (direct) and adds c10 (ambient).
+            const auto operation=[&](std::string_view op,std::string_view a,std::string_view b={}) {
+                for (auto pos=source.find(op);pos!=source.npos;pos=source.find(op,pos+op.size())) {
+                    const auto line=source.substr(pos,source.find('\n',pos)-pos);
+                    const auto first=line.find(a);
+                    if (first!=line.npos && (b.empty() || line.find(b,first+a.size())!=line.npos)) return true;
+                }
+                return false;
+            };
+            inputs.wmoSun=operation("dp3_sat ","-cb0[12].xyz") && operation("mad_sat ",", cb0[11].xyz",", cb0[10].xyz");
+        } else if (!c10 && !c11 && !direction && !reads("cb0[17]") && reads("add_sat o")) {
+            // Only a constant material sum written to COLOR0 proves
+            // self illumination. A secondary colour or a temporary does not.
+            ComPtr<ID3D11ShaderReflection> reflection;
+            D3D11_SHADER_DESC desc{};
+            if (FAILED(D3DReflect(code,size,IID_PPV_ARGS(&reflection))) || FAILED(reflection->GetDesc(&desc))) return inputs;
+            for (UINT i=0;i<desc.OutputParameters;++i) {
+                D3D11_SIGNATURE_PARAMETER_DESC output{};
+                if (FAILED(reflection->GetOutputParameterDesc(i,&output)) || output.SemanticIndex ||
+                    _stricmp(output.SemanticName,"COLOR")) continue;
+                const auto sum="add_sat o"+std::to_string(output.Register)+".xyzw, cb0[28].xyzw, cb0[29].xyzw";
+                inputs.emissive=source.find(sum)!=source.npos;
+                break;
+            }
+        }
+        return inputs;
+    }
     // These are the engine's LocalLights registers. Only shaders in the known
     // model family that consume both the positions and denominator are admitted.
-    static unsigned slots(const void *code,size_t size) {
+    static unsigned slots(const void *code,size_t size,ReceiverInputs *receiver=nullptr) {
         ComPtr<ID3DBlob> assembly;
         if (FAILED(D3DDisassemble(code,size,0,nullptr,&assembly))) return 0;
         std::string_view source(static_cast<const char *>(assembly->GetBufferPointer()),assembly->GetBufferSize());
+        if (receiver) *receiver=receiverInputs(source,code,size);
         for (unsigned row:{25u,26u,27u})
             if (source.find("cb0["+std::to_string(row)+"]")==source.npos) return 0;
         unsigned count=0;

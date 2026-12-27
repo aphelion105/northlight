@@ -92,13 +92,12 @@
                     drawRenderState(D3DRS_ALPHATESTENABLE)&&sb()==D3DBLEND_SRCALPHA&&db()==D3DBLEND_INVSRCALPHA&&
                     drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD;
                 if(terrain&&!nameMask.disabled&&worldDebug==0){
-                // An authored WMO uses the room light bank. Keep the protected
-                // stencil for characters and props that preserve native lighting.
+                // Models carrying the room tint share the WMO's baked fill.
+                // Distinct or interpolated banks keep the protected stencil.
                 unsigned roomLevel=NorthlightUnlitReceiver::authoredLevel(receiver.wmo&&receiver.family!=3);
-                const bool modelRoomOcclusion=NorthlightUnlitReceiver::modelRoomProbeOcclusion(
-                    menuScene,receiver.family,receiver.skinned,world->surfaceSettings().giPreserveRigidRoomLight!=0);
                 const bool authoredReceiver=receiver.authoredLighting&&!(receiver.entry&(kUnlitTag|kPrelitTag))&&
-                    world->authoredReceiverLighting(receiver.family==3,modelRoomOcclusion?&roomLevel:nullptr);
+                    world->authoredReceiverLighting(receiver.family==3,!menuScene&&receiver.family==3?&roomLevel:nullptr,
+                                                    receiver.skinned,world->surfaceSettings().giPreserveRigidRoomLight!=0);
                 if((nameMask.armed()&&drawUiHashVS)||nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks||authoredReceiver||(receiver.entry&(kUnlitTag|kPrelitTag))){
                     const bool sampledTimed=sampledDrawTimers()&&(++nameDecideCalls&7)==1;if(sampledTimed)++nameDecideTimed;
                     CpuScope decision(sampledTimed?&cpuNameDecide:nullptr);nameMaskDecide(drawWaterVS,grassCutout,zw,ab,sb,db,cw,viewport);

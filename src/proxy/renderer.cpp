@@ -7300,14 +7300,28 @@ bool vulkanEmissionShader(const std::uint8_t* vertex, unsigned vertexBytes, cons
     }
 }
 
-static thread_local NorthlightUnlitReceiver::OutdoorLightHistory vulkanReceiverLight;
-void beginVulkanReceiverLight(const char* map, const float* ambient, const float* direct) noexcept {
-    vulkanReceiverLight.update(map, ambient, direct, GetTickCount());
+struct VulkanReceiverFrame {
+    NorthlightUnlitReceiver::OutdoorLightHistory history;
+    float inverseView[12]{}, sun[3]{};
+    bool directionKnown=false;
+};
+static thread_local VulkanReceiverFrame vulkanReceiverLight;
+void beginVulkanReceiverLight(const char* map, const float* ambient, const float* direct,
+                              const float* inverseView, const float* sun) noexcept {
+    auto& frame=vulkanReceiverLight;
+    frame.history.update(map, ambient, direct, GetTickCount());
+    frame.directionKnown=map && *map && inverseView && sun;
+    if (frame.directionKnown) {
+        std::copy_n(inverseView, 12, frame.inverseView);
+        std::copy_n(sun, 3, frame.sun);
+    }
 }
 
-int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct) noexcept {
-    return NorthlightUnlitReceiver::lightingOverride(bank, ambient, direct, true, &vulkanReceiverLight) ?
-        static_cast<int>(NorthlightUnlitReceiver::roomAmbientLevel(bank)) : -1;
+int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct,
+                         bool skinned, bool preserveRigidRoomLight) noexcept {
+    const auto& frame=vulkanReceiverLight;
+    return NorthlightUnlitReceiver::modelRoomReceiver(bank, ambient, direct, false, skinned,
+        preserveRigidRoomLight, &frame.history, frame.directionKnown ? bank+8 : nullptr, frame.inverseView, frame.sun);
 }
 
 VulkanRoomGI vulkanRoomGI(unsigned retention) noexcept {

@@ -587,6 +587,32 @@ static void testPrelitReceivers(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Con
     check(owners.init(dev),"Private prelit ownership mask");
     check(receiverKind(0xe6ce0df14ac1c9e7ull)==ReceiverKind::BakedWmo &&
           receiverKind(0x07c12fac03ee6bb9ull)==ReceiverKind::Ordinary,"Known baked WMO versus unproved MapObj shader");
+    if (samples==1) {
+        const char vertex[]=R"(
+            cbuffer Rows:register(b0) {float4 c[30];}
+            struct Output {float4 pos:SV_Position;float4 uv:TEXCOORD0;float4 color:COLOR0;float4 extra:COLOR1;};
+            Output Room(float4 p:POSITION) {
+                float3 light=saturate(mad(saturate(dot(-c[12].xyz,p.xyz)),c[11].xyz,c[10].xyz));
+                Output o={p,p,float4(saturate(c[28].xyz*light+c[29].xyz),1),float4(0,0,0,0)};return o;
+            }
+            Output Glow(float4 p:POSITION) {Output o={p,p,saturate(c[28]+c[29]),float4(0,0,0,0)};return o;}
+            Output Secondary(float4 p:POSITION) {Output o={p,p,p,saturate(c[28]+c[29])};return o;}
+        )";
+        auto inputs=[&](const char *entry) {
+            ComPtr<ID3DBlob> code;
+            check(SUCCEEDED(D3DCompile(vertex,sizeof vertex,nullptr,nullptr,nullptr,entry,"vs_5_0",0,0,&code,nullptr)),
+                  "Native lighting vertex inputs");
+            NativeLighting::ReceiverInputs reads;
+            NativeLighting::slots(code->GetBufferPointer(),code->GetBufferSize(),&reads);
+            return reads;
+        };
+        check(inputs("Room").wmoSun && inputs("Glow").emissive && !inputs("Secondary").emissive,
+              "Translated room sunlight and constant-only COLOR0 emission");
+        const auto reversed=NativeLighting::receiverInputs(
+            "dp3_sat r3.z, -cb0[12].xyzx, r2.xyzx\nmad_sat r5.xyz, r3.zzzz, cb0[10].xyzx, cb0[11].xyzx\n"
+            "mad r0.xyz, cb0[28].xyzx, r5.xyzx, cb0[29].xyzx",nullptr,0);
+        check(reversed.modelSun && !reversed.wmoSun,"Reversed M2 bank cannot claim a WMO");
+    }
     const char shaders[]=R"(
         struct PSOut {float4 rgb:SV_Target;float depth:SV_Depth;};
         PSOut Baked(float4 p:SV_Position) {clip(48-p.x);PSOut o={float4(.5,.5,.5,.6),.99};return o;}
@@ -602,12 +628,14 @@ static void testPrelitReceivers(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Con
     ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());ctx->OMSetDepthStencilState(state.Get(),0);
     const DrawCall draw{3,1,0,0,0,false};
+    ComPtr<ID3D11PixelShader> layer;
     for (const char *entry:{"Baked","Coplanar","Hidden"}) {
         ComPtr<ID3DBlob> blob;ComPtr<ID3D11PixelShader> shader;
         check(SUCCEEDED(D3DCompile(shaders,sizeof shaders,nullptr,nullptr,nullptr,entry,"ps_5_0",0,0,&blob,nullptr)) &&
               PrelitReceivers::replayable(blob->GetBufferPointer(),blob->GetBufferSize()) &&
               SUCCEEDED(dev->CreatePixelShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,&shader)),"Native coverage replay shader");
         ctx->PSSetShader(shader.Get(),nullptr,0);
+        if (entry[0]=='B') layer=shader;
         owners.observe(dev,ctx,draw,f.scene.rtv.Get(),f.depth.Get(),entry[0]=='B',true);
         draw.submit(ctx);
     }
@@ -645,12 +673,42 @@ static void testPrelitReceivers(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Con
         return f.pixel(8,32);
     };
     const auto lit=daylight(1),blocked=daylight(0);
+    const float originalX=f.world[14][0];
     f.world[14][0]=2;
     const auto outside=daylight(1);
+    f.world[14][0]=originalX;
     printf("Authored daylight at %ux MSAA: lit %d, blocked %d, outside coverage %d\n",samples,lit[0],blocked[0],outside[0]);
     check(lit[0]>blocked[0]+10 && unchanged(blocked[0]) && unchanged(outside[0]) && unchanged(lit[1]),
           "Baked surface adds daylight only when a live cascade proves exposure");
-    owners.frame();check(!owners.view(f.scene.rtv.Get(),f.depth.Get()),"Receiver labels expire at the frame boundary");ctx->ClearState();
+    owners.frame();check(!owners.view(f.scene.rtv.Get(),f.depth.Get()),"Receiver labels expire at the frame boundary");
+    ctx->ClearState();ctx->RSSetViewports(1,&vp);
+    ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->PSSetShader(layer.Get(),nullptr,0);
+    ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());ctx->OMSetDepthStencilState(state.Get(),0);
+    auto replay=[&](D3D11_BLEND source,D3D11_BLEND dest,ReceiverKind kind) {
+        D3D11_BLEND_DESC bs{};auto &rt=bs.RenderTarget[0];rt.BlendEnable=source!=D3D11_BLEND_ONE;
+        rt.SrcBlend=source;rt.DestBlend=dest;rt.SrcBlendAlpha=rt.DestBlendAlpha=D3D11_BLEND_ONE;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=7;
+        ComPtr<ID3D11BlendState> blend;
+        check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"Room layer blend state");
+        ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
+        owners.observe(dev,ctx,draw,f.scene.rtv.Get(),f.depth.Get(),true,true,
+                       NorthlightUnlitReceiver::RoomSharedTint,false,kind);
+    };
+    replay(D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_INV_SRC_ALPHA,ReceiverKind::LitWmo);
+    replay(D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_ZERO,ReceiverKind::PosedRoom);
+    check(!owners.marked,"Transparent WMO and blended models do not own opaque room pixels");
+    replay(D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_ZERO,ReceiverKind::LitWmo);
+    replay(D3D11_BLEND_INV_SRC_ALPHA,D3D11_BLEND_ONE,ReceiverKind::LitWmo);
+    check(owners.marked==2,"Depth-writing WMO base and complement passes preserve room coverage");
+    replay(D3D11_BLEND_ONE,D3D11_BLEND_ZERO,ReceiverKind::Emissive);
+    check(owners.marked==3 && owners.rigidActive,"Self-lit pixels carry a signed replay");
+    ctx->ClearState();f.clear();f.world[195][2]=1;
+    check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,
+          shadow.srv.Get(),shadow.srv.Get(),nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+          owners.view(f.scene.rtv.Get(),f.depth.Get()),owners.rigidMask.srv.Get()),"Self-lit composite");
+    check(unchanged(f.pixel(8,32)[0]),"Emissive layer survives a daylit coplanar overwrite without relighting");
+    ctx->ClearState();
 }
 
 static void testReceiverNormals(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
@@ -1240,6 +1298,24 @@ static void testProbeLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     fill(0,{0,0,0});fill(1,{0,0,0});check(atlas.upload(dev,"fixture",2,banks,4),"Resident dark room probes");
     const auto occluded=sample(4.5f,mask.srv.Get());
     const auto protectedRoom=sample(4.5f,mask.srv.Get(),mask.srv.Get());
+    Texture retained;
+    check(retained.create(dev,f.size,f.size,format,format,{1,0},true),"Model retention mask");
+    const auto model=[&](const float *bank,bool skinned,bool preserve) {
+        const float ambient[]={.196078f,.305882f,.258824f},direct[]={0,.360784f,.478431f};
+        const int level=NorthlightUnlitReceiver::modelRoomReceiver(bank,ambient,direct,false,skinned,preserve);
+        check(level>=0,"Known interior bank");
+        const float keep=level==NorthlightUnlitReceiver::RoomSharedTint?0.f:1.f-NorthlightUnlitReceiver::RoomAmbientShare[level];
+        const float value[]={keep,keep,keep,keep};ctx->ClearRenderTargetView(retained.rtv.Get(),value);
+        return sample(4.5f,mask.srv.Get(),retained.srv.Get());
+    };
+    const float barrel[]={112.f/255,107.f/255,121.f/255,0,89.f/255,85.f/255,96.f/255,0};
+    const float actor[]={170.f/255,153.f/255,123.f/255,0,96.f/255,87.f/255,70.f/255,0};
+    const float mixed[]={.823529f,.745098f,.784313f,0,.376471f,.341177f,.275f,0};
+    const auto partial=model(mixed,false,false);
+    check(model(barrel,false,true)==occluded && model(actor,true,true)==occluded &&
+          model(mixed,true,false)==protectedRoom && model(mixed,false,true)==protectedRoom &&
+          partial[1]>occluded[1]+3 && partial[1]<protectedRoom[1]-3,
+          "Normalized model fill follows the WMO, mixed banks keep their grade");
     f.world[66][2]=NorthlightUnlitReceiver::removableFill(100);
     check(sample(4.5f,mask.srv.Get())==preserved,"Full room retention preserves occluded fill");
     printf("Authored probe response: baked %d, green bounce %d, dark room %d, protected rigid %d\n",

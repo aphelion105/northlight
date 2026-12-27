@@ -173,6 +173,40 @@ int main(){
  assert(roomAmbientLevel(strawRoom)==RoomSharedTint);
  const float mixedRoom[]={.823529f,.745098f,.784313f,0,.376471f,.341177f,.275f,0};
  assert(roomAmbientLevel(mixedRoom)==RoomAmbientQuarter&&RoomAmbientShare[RoomAmbientQuarter]==.25f);
+ // Wintergarde: WMO barrels, the seasonal tree and a posed character all
+ // carry the room lightmap split. Keep their emissive draw layers separate.
+ const float barrel[]={112*byte,107*byte,121*byte,0,89*byte,85*byte,96*byte,0};
+ const float tree[]={168*byte,156*byte,161*byte,0,96*byte,89*byte,92*byte,0};
+ const float actor[]={170*byte,153*byte,123*byte,0,96*byte,87*byte,70*byte,0};
+ for(const auto* model:{barrel,tree,actor}){
+  const auto level=roomAmbientLevel(model);
+  assert(modelRoomLevel(model,level,false)==authoredLevel(true));
+  assert(modelRoomLevel(model,level,true)==authoredLevel(true));
+  for(bool skinned:{false,true})for(bool preserve:{false,true}){
+   assert(modelRoomReceiver(model,ambient,direct,false,skinned,preserve)==int(RoomSharedTint));
+   assert(modelRoomReceiver(model,ambient,direct,true,skinned,preserve)==0);
+  }
+ }
+ assert(modelRoomLevel(authoredRatchet,roomAmbientLevel(authoredRatchet),false)==0);
+ assert(modelRoomLevel(mixedRoom,roomAmbientLevel(mixedRoom),false)==0);
+ assert(modelRoomLevel(mixedRoom,roomAmbientLevel(mixedRoom),true)==RoomAmbientQuarter);
+ // Stormwind: a vendor and a keg retained different ambient but both used
+ // the current outdoor sun, at full and half direct strength respectively.
+ const float outdoorDirect[]={174*byte,120*byte,82*byte};
+ const float vendor[]={174*byte,120*byte,82*byte,0,102*byte,118*byte,144*byte,0};
+ const float keg[]={87*byte,60*byte,41*byte,0,87*byte,97*byte,107*byte,0};
+ const float view[]={-.331985f,.943285f,0,0,0,0,1,0,-.943285f,-.331985f,0,0};
+ const float sun[]={.611580f,.611581f,.501935f},sunRow[]={-.373859f,-.501935f,.779930f};
+ const float missingSun[]={0,0,0};
+ const float wrongRow[]={-.06927f,-.9f,-.43035f};
+ for(const auto* model:{vendor,keg}){
+  assert(modelUsesRegionalSun(model,sunRow,view,sun,outdoorDirect));
+  assert(modelRoomReceiver(model,ambient,outdoorDirect,false,true,true,nullptr,sunRow,view,sun)==-1);
+  assert(modelRoomReceiver(model,ambient,outdoorDirect,false,true,true,nullptr,wrongRow,view,sun)==0);
+  assert(!modelUsesRegionalSun(model,wrongRow,view,sun,outdoorDirect));
+  assert(!modelUsesRegionalSun(model,missingSun,view,missingSun,outdoorDirect));
+ }
+ assert(!modelUsesRegionalSun(barrel,sunRow,view,sun,outdoorDirect));
  const float brighterDirect[]={4,1,1,0,1,1,1,0};
  assert(roomAmbientLevel(brighterDirect)==0);
  assert(roomStencilMask(1u<<RoomAmbientQuarter)==(AuthoredBit|PrelitBit|Bit));

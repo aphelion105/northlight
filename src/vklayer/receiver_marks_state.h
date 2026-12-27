@@ -12,7 +12,8 @@
 
 struct ReceiverMarks {
     enum Fallback : unsigned {None, NoStencil, VariantFailed, DepthBind, ClientWriter, ResetSkipped, UnknownPass, Count};
-    std::unordered_map<VkPipeline,VkPipeline> variants;   // receiver pipeline -> the one that only writes the mark (classLock)
+    struct Variant {VkPipeline pipeline;bool rigid,unlit;};
+    std::unordered_map<VkPipeline,Variant> variants;   // receiver pipeline -> the one that only writes the mark (classLock)
     std::mutex lock;                                      // guards the reset objects
     std::atomic<unsigned> failure{None};                  // the first fallback: every receiver is ordinary from then on
     std::atomic<unsigned> logged{0};                      // fallback reasons already logged

@@ -441,8 +441,8 @@ private:
     NorthlightUnlitReceiver::OutdoorLightHistory outdoorLightHistory;
     struct AuthoredLightingMemo {
         std::uint64_t revision=~std::uint64_t{0};
-        float bank[8]{};
-        bool authored=false;
+        float bank[12]{};
+        bool authored=false,protectMixed=false;
         unsigned roomLevel=0;
     } authoredLightingMemo[2];
     unsigned traceContext=0; /* 0.3.200 (frame trace): this frame's context path: 0 none, 1 terrain+global light, 2 terrain native light (camera disagreed), 3 WMO */
@@ -2759,20 +2759,32 @@ public:
     bool authoredReceiver(IDirect3DVertexShader9* shader,bool model,unsigned* roomLevel=nullptr){
         return authoredLightingShader(shader,model,wmoShaders.count(shader)!=0)&&authoredReceiverLighting(model,roomLevel);
     }
-    bool authoredReceiverLighting(bool model,unsigned* roomLevel){
+    bool authoredReceiverLighting(bool model,unsigned* roomLevel,bool skinned=false,bool preserveRigidRoomLight=false){
         if(!hasContext())return false;
-        float native[8];const auto* mirror=constantEpochSource.mirror;
+        const unsigned rows=model?3u:2u;
+        float native[12];const auto* mirror=constantEpochSource.mirror;
         const float* values=native;
-        if(mirror&&mirror->active()&&mirror->vsFloatKnown[10]&&mirror->vsFloatKnown[11])values=mirror->vsFloat[10];
-        else if(FAILED(d->GetVertexShaderConstantF(10,native,2)))return false;
+        if(mirror&&mirror->active()&&mirror->vsFloatKnown[10]&&mirror->vsFloatKnown[11]&&
+           (!model||mirror->vsFloatKnown[12]))values=mirror->vsFloat[10];
+        else if(FAILED(d->GetVertexShaderConstantF(10,native,rows)))return false;
         // Reuse only the arithmetic. The live bank and shader proof still
         // describe this draw, including fallback reads with the mirror off.
         auto& memo=authoredLightingMemo[model];
-        if(memo.revision!=materialLightRevision||std::memcmp(memo.bank,values,sizeof memo.bank)){
+        const auto bytes=rows*4*sizeof(float);
+        const bool protectMixed=model&&(skinned||preserveRigidRoomLight);
+        if(memo.revision!=materialLightRevision||memo.protectMixed!=protectMixed||std::memcmp(memo.bank,values,bytes)){
             memo.revision=materialLightRevision;
-            std::memcpy(memo.bank,values,sizeof memo.bank);
-            memo.authored=NorthlightUnlitReceiver::lightingOverride(memo.bank,context.ambient,context.direct,model,&outdoorLightHistory);
-            memo.roomLevel=memo.authored?NorthlightUnlitReceiver::roomAmbientLevel(memo.bank):0;
+            std::memcpy(memo.bank,values,bytes);
+            memo.protectMixed=protectMixed;
+            if(model){
+                const int level=NorthlightUnlitReceiver::modelRoomReceiver(memo.bank,context.ambient,context.direct,
+                    menuDomain,skinned,preserveRigidRoomLight,&outdoorLightHistory,memo.bank+8,context.inverseView,context.lightDirection);
+                memo.authored=level>=0;
+                memo.roomLevel=memo.authored?unsigned(level):0;
+            }else{
+                memo.authored=NorthlightUnlitReceiver::lightingOverride(memo.bank,context.ambient,context.direct);
+                memo.roomLevel=memo.authored?NorthlightUnlitReceiver::roomAmbientLevel(memo.bank):0;
+            }
         }
         if(memo.authored&&roomLevel)*roomLevel=memo.roomLevel;
         return memo.authored;

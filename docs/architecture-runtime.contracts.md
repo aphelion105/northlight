@@ -163,16 +163,29 @@ visibility also gates this daylight. Missing coverage/resources retain authored
 lighting. GI replaces outdoor ambient on ordinary lit receivers, clamping its
 correction before the probe residency fade. Measured probe occlusion can also
 attenuate transported baked RGB without subtracting the outdoor light bank.
-Posed M2 receivers with a proven room override use the baked receiver path when
-the native ambient and directional terms carry the same room tint. This lets
-probe occlusion affect both terms, with removal capped at 80% of the native
-room light so materials remain legible where probes measure very little bounce.
-Different-coloured terms limit probe occlusion to the native ambient share.
-The original draw marks that share using the existing stencil bits, rounded
-down to one quarter, one third or two thirds across RGB. Rigid M2 doodads and
-the WMO around them preserve their baked room light. The diffuse room term in
-the probes adds indirect light without representing the full baked room bank.
-[Inn props](inn-rigid-m2-room-fill-20261127.md)
+A rigid prop or posed M2 carrying a normalized room lightmap shares
+the WMO's `GIRoomLightRetention` setting. Both native terms must carry the
+same tint, with ambient capped at 96 and either that cap or the client's
+directional floor of 112 or 168 present in the byte values. Mixed banks
+on posed actors keep their native fill. Clearing `GIPreserveRigidRoomLight`
+also admits other rigid banks, using the existing stencil grades for their
+ambient share. A matching regional sun direction and proportional direct
+colour identify outdoor models even while their ambient colour interpolates.
+The shared `modelRoomReceiver` handler expects M2 direct at c10 and ambient
+at c11, opposite the WMO order. It returns -1 for outdoor lighting, 0 to
+protect a distinct native bank and a positive room grade otherwise. In D3D9
+and Vulkan, draw ownership selects the corresponding room grade. D3D11
+replays a normalized room tint into the same mask as a baked WMO. For mixed
+banks it weights the second replay by the retained fraction and the lighting
+shader recovers that fraction for each covered sample. Each backend excludes
+self-lit layers before applying the M2 room rule.
+D3D11 also checks the translated WMO sunlight operation and compares its
+ambient and direct bank with the regional sky. A distinct bank receives
+the same room grade on opaque draws and on the two depth-writing passes
+of a complementary WMO blend. A constant-only material sum on an actor's
+primary colour output marks self illumination. Its negative replay in the
+existing floating-point mask excludes relighting while retaining scene fog.
+See the [earlier inn investigation](investigations/inn-rigid-m2-room-fill-20261127.md).
 The prelit compositor handles only the grades present in the frame. GI brightness controls
 added indirect radiance independently of measured occlusion; current local and
 directional light remain separate. Missing probes and zero prelit mix preserve
