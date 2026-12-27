@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client manual
+# northlight-test: requires=windows-gpu,zig,client
 """Stock native alpha coverage versus exact production shadow MRT and frozen old shaders."""
 import argparse
 import hashlib
@@ -12,17 +12,22 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 fp.use_source_modules()
 from world_scene_builder import Assets
 from extract_signatures import variants
 import windows_gpu_guard
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--backend',type=Path,action='append',required=True)
-parser.add_argument('--output',type=Path,required=True)
-parser.add_argument('--allow-running-game',action='store_true',help='Explicit correctness-only run; records the concurrent game and makes no timing claim')
+parser.add_argument('--backend',type=Path,action='append')
+parser.add_argument('--output',type=Path)
+parser.add_argument('--allow-running-game',action='store_true',default=os.environ.get('NORTHLIGHT_TEST_ALLOW_RUNNING_GAME')=='1',help='Explicit correctness-only run; records the concurrent game and makes no timing claim')
 parser.add_argument('--timing',action='store_true',help='Measure alternating individual and grouped draws with a GPU completion query')
 args=parser.parse_args()
+if args.backend is None:
+    args.backend = [default_d3d9()]
+if args.output is None:
+    args.output = fp.output_dir() / 'run'
 if args.timing and args.allow_running_game:parser.error('--timing requires an idle game client')
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()

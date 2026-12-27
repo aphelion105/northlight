@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx,zig,client manual
+# northlight-test: requires=cxx,zig,client
 """Run only imported-context cases on the actual stream/replayer with a fake D3D target."""
 import argparse
 import hashlib
@@ -16,14 +16,20 @@ import test_command_stream as stream
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--client',type=Path,required=True)
-    args=parser.parse_args();args.output.mkdir(parents=True,exist_ok=False)
+    parser.add_argument('--output',type=Path)
+    parser.add_argument('--client',type=Path)
+    args=parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
+    if args.client is None:
+        args.client = fp.client_root() / 'Wow.exe'
+    args.output.mkdir(parents=True,exist_ok=False)
     sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     inputs=[Path(__file__),args.client,fp.TESTS/'test_stand_replay.cpp',fp.TESTS/'test_command_stream.cpp',
             fp.TESTS/'test_command_stream.py',fp.TESTS/'command_stream_targets.h',fp.TESTS/'command_stream_scenarios.h',
             *[p for p in fp.src('stream_device.h').parent.iterdir() if p.suffix in ('.h','.inl')],fp.src('client_image.h')]
     before={str(p.resolve()):sha(p) for p in inputs};records=[]
+    stream.write_native_shadow_stub(args.output)
     (args.output/'d3d9_stub.h').write_text('#ifndef FALSE\n#define FALSE 0\n#endif\n'+stream.stub())
     (args.output/'cs_generated.inc').write_text(stream.generated_cpp())
     env=os.environ.copy();env['PYTHONDONTWRITEBYTECODE']='1'

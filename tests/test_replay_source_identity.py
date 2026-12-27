@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig,windows-exe,client,stormlib manual
+# northlight-test: requires=zig,windows-exe,client,stormlib
 """Exact immutable source-envelope reuse across reconstructed rotation captures."""
 from pathlib import Path
 import argparse,hashlib,json,re,shutil,struct,subprocess,sys

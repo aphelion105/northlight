@@ -78,7 +78,21 @@ struct PipelineOffTest {
             d.masterEnabled=true;d.refreshPipeline();d.autoBump->configure(q);d.contactAO=true;d.frameDrawGates=gates;d.latchDrawGates();
             if(!d.enabled||d.modelNormalsNeeded!=(mode==1||mode==2))std::printf("ACTIVE_CONFIG_MISMATCH mode=%u gates=%u enabled=%u normalDemand=%u effects=%u ao=%u materials=%u local=%u\n",mode,gates,unsigned(d.enabled),unsigned(d.modelNormalsNeeded),q.effects,q.contactAO,q.autoBump,q.localLights);
             assert(d.enabled&&d.modelNormalsNeeded==(mode==1||mode==2));d.applied=mode==3;d.failed=mode==4;
-            d.SetVertexShader(nullptr);d.SetPixelShader(nullptr);meter.submit=false;meter.draws=meter.reads=0;const auto before=d.drawCalls;
+            d.SetVertexShader(nullptr);d.SetPixelShader(nullptr);meter.submit=false;meter.draws=meter.reads=0;
+#ifdef NORTHLIGHT_COMPARE_DRAW_ROUTES
+            // The first active draw initializes cached device state. Count
+            // that work separately so a getter in the hot loop cannot hide
+            // behind a revision-dependent change in initialization order.
+            const auto cold=d.drawCalls;
+            assert(d.DrawPrimitive(D3DPT_TRIANGLELIST,0,1)==D3D_OK);
+            assert(d.DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,3,0,1)==D3D_OK);
+            assert(d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(Vertex))==D3D_OK);
+            assert(d.DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,3,1,indices,D3DFMT_INDEX16,v,sizeof(Vertex))==D3D_OK);
+            assert(meter.draws==4&&d.drawCalls-cold==4&&meter.reads<=2);
+            std::printf("ACTIVE_ROUTE_SETUP mode=%u gates=%u round=%u reads=%llu\n",mode,gates,round,(unsigned long long)meter.reads);
+            meter.draws=meter.reads=0;
+#endif
+            const auto before=d.drawCalls;
             const auto start=std::chrono::steady_clock::now();
             for(unsigned i=0;i<iterations;++i){
                 assert(d.DrawPrimitive(D3DPT_TRIANGLELIST,0,1)==D3D_OK);

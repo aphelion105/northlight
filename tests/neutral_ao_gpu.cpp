@@ -1,4 +1,9 @@
 // Actual Device::renderEffects and HDR finish, including their late fallback.
+#define NORTHLIGHT_PROBE_ATLAS_OWNER_TEST 1
+#define NORTHLIGHT_REGIONAL_FOG_GPU_TEST 1
+#define NORTHLIGHT_SHADOW_PROGRAM_OWNER_TEST 1
+#define NORTHLIGHT_WORLD_RENDER_TARGET_OWNER_TEST 1
+#define NORTHLIGHT_FOG_VOLUME_TEST 1
 #define main unused_screen_effects_main
 #include "world_screen_effects_gpu.cpp"
 #undef main

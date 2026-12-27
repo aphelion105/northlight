@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client manual
+# northlight-test: requires=windows-gpu,zig,client
 """Check selective displacement sampler writes and restoration after device failures."""
 import argparse
 import hashlib
@@ -13,8 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--output', type=Path, required=True)
+parser.add_argument('--output', type=Path)
 args = parser.parse_args()
+if args.output is None:
+    args.output = fp.output_dir() / 'run'
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=False)
 

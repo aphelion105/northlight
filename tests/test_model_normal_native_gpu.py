@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client manual
+# northlight-test: requires=windows-gpu,zig,client,stormlib
 """Production native normal MRT, replay rollback, material/light composition."""
 import argparse
 import hashlib
@@ -14,6 +14,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9, human_receiver, model_programs
 fp.use_source_modules()
 from world_scene_builder import Assets
 from extract_signatures import fnv1a64, variants
@@ -21,9 +22,9 @@ from extract_m2_shader_families import collect
 import windows_gpu_guard
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--fixture',type=Path,required=True,help='Prepared stock human-0.mesh receiver fixture')
-parser.add_argument('--backend',type=Path,action='append',required=True)
-parser.add_argument('--output',type=Path,required=True)
+parser.add_argument('--fixture',type=Path,help='Prepared stock human-0.mesh receiver fixture')
+parser.add_argument('--backend',type=Path,action='append')
+parser.add_argument('--output',type=Path)
 parser.add_argument('--x64',action='store_true',help='Build the AMD64 device host')
 parser.add_argument('--hybrid',action='store_true',help='Also exercise direct MRT writes mixed with depth-tested fallback')
 parser.add_argument('--timing-draws',type=int,action='append',default=[],help='Additionally measure complete 4K capture/submission paths (resident geometry)')
@@ -43,6 +44,11 @@ crowd.add_argument('--material-ownership',action='store_true',help='Verify retai
 crowd.add_argument('--crowd-mrt',action='store_true',help='Compare four scalar and instanced actor poses using the measured crowd shader pairs')
 parser.add_argument('--cutout-depth',action='store_true',help='Also verify DF24 cutout depth on x86 DXVK with --hybrid')
 args=parser.parse_args()
+if args.backend is None:
+    args.backend = [default_d3d9()]
+    args.x64 = args.x64 or fp.test_arch() == "x64"
+if args.output is None:
+    args.output = fp.output_dir() / 'run'
 crowd_fixture=args.crowd_mrt or args.material_ownership
 if args.cutout_depth and (args.x64 or not args.hybrid or args.capture_source or args.timing_draws or crowd_fixture):
     parser.error('--cutout-depth needs an x86 --hybrid correctness run without capture or crowd overrides')
@@ -54,12 +60,13 @@ if args.x64 and args.reference_native:
     parser.error('--reference-native uses the x86 native normal renderer')
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
 fixture=out/'fixture';fixture.mkdir()
-shutil.copyfile(args.fixture/'human-0.mesh',fixture/'human-0.mesh')
+if args.fixture is None:
+    human_receiver(fixture)
+else:
+    shutil.copyfile(args.fixture/'human-0.mesh',fixture/'human-0.mesh')
 assets=Assets(archives='stock')
 try:
-    programs={i:code for i,_,code in variants(assets.read('shaders\\vertex\\vs_3_0\\diffuse_t1.bls'))}
-    for name,index in [('rigid',1),('skinned',11),('weighted',21),('weighted4',51)]:
-        (fixture/('model-vs3-'+name+'.bin')).write_bytes(programs[index])
+    model_programs(assets, fixture)
     (fixture/'ModelAlphaPS.bin').write_bytes(next(variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_mod.bls')))[2])
     if args.hybrid:
         (fixture/'terrain-vs3.bin').write_bytes(next(variants(assets.read(r'shaders\vertex\vs_3_0\terrain.bls')))[2])

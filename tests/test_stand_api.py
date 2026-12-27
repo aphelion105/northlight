@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig,client manual
+# northlight-test: requires=windows-exe,zig,client
 """Load the dedicated x86 DLL in a private CPU host; never create a graphics device."""
 import argparse
 import hashlib
@@ -18,12 +18,24 @@ MODES=('valid','before-open','before-snapshot','wrong-thread','corrupt','order',
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--dll',type=Path,required=True)
+    parser.add_argument('--output',type=Path)
+    parser.add_argument('--dll',type=Path)
     parser.add_argument('--client',type=Path,default=fp.client_root()/'Wow.exe')
     parser.add_argument('--modes',nargs='+',choices=MODES,default=MODES)
     args=parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
     if os.name!='nt':raise SystemExit('This scenario requires the Windows x86 CPU host.')
+    if args.dll is None:
+        # Keep the stand, asset bundle and map separate from an installed renderer.
+        sys.path.insert(0, str(fp.SCRIPTS))
+        import build_renderer
+        build_dir = fp.output_dir() / 'stand-build'
+        build_dir.mkdir(parents=True, exist_ok=True)
+        args.dll = build_dir / build_renderer.STAND_DLL.name
+        build_renderer.STAND_DLL = args.dll
+        os.environ['NORTHLIGHT_OUT'] = str(build_dir)
+        build_renderer.main(['--stand-replay'])
     if b'NORTHLIGHT STAND REPLAY BUILD' not in args.dll.read_bytes():
         raise SystemExit('Only a dedicated stand DLL is accepted.')
     args.output.mkdir(parents=True,exist_ok=False)

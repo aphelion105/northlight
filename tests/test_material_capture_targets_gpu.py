@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig,client
 """Production material flush, exact MRT pixels and paired target-continuity timings; no game."""
 import argparse,hashlib,importlib.util,json,os,re,statistics,subprocess,sys
 from pathlib import Path
@@ -19,6 +19,10 @@ if 'independentCaptureWrites' not in old:
  old=old.replace('    bool occlusionUnavailable=false;','    bool independentCaptureWrites=false;\n    bool occlusionUnavailable=false;',1)
  needle='            if(SUCCEEDED(hr)){P::Scope draw(profile,P::CaptureDraw,packet->tag);'
  assert old.count(needle)==1;old=old.replace(needle,'            if(SUCCEEDED(hr)&&FAILED(d->SetViewport(&packet->viewport)))return false;\n'+needle,1)
+# The shared GPU cache now packs absolute indices. Adapt the old consumer
+# to the placement contract or it applies the vertex base a second time.
+old=old.replace('mesh.topology,INT(placement.vertexBase),0,mesh.vertexCount,placement.indexStart',
+                'mesh.topology,placement.baseVertex(),placement.minimumVertex(),mesh.vertexCount,placement.indexStart')
 (reference/'auto_bump_renderer.h').write_bytes(old.encode())
 if '#include "material_palette_replay.inl"' in old:
  (reference/'material_palette_replay.inl').write_bytes(subprocess.check_output(['git','show',a.reference+':src/water/material_palette_replay.inl'],cwd=fp.REPO))
@@ -43,7 +47,7 @@ watched=[header,fp.src('material_palette_replay.inl'),fp.src('model_normal_palet
 for name,include in [('reference',reference),('current',header.parent)]:
  folder=out/name;folder.mkdir(exist_ok=True);folders[name]=folder
  for binary in ['vs.bin','ps.bin']:(folder/binary).write_bytes((out/binary).read_bytes())
- exe=folder/'targets.exe';extra=['-DNORTHLIGHT_EXPECT_STATE_REUSE=1'] if name=='current' else [];subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*extra,'-I',str(include),'-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'material_capture_targets_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True);executables[name]=exe
+ exe=folder/'targets.exe';extra=['-DNORTHLIGHT_EXPECT_STATE_REUSE=1'] if name=='current' else [];fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*extra,'-I',str(include),'-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'material_capture_targets_gpu.cpp'),'-luser32','-o',str(exe)],env=env);executables[name]=exe
  exact_env={**env,'NORTHLIGHT_MATERIAL_INSTANCE_ROWS':'1' if name=='current' else '0'}
  guard.processes();r=subprocess.run([str(exe),str(backend),str(folder)+'/', 'exact'],cwd=folder,env=exact_env,text=True,capture_output=True,timeout=240);(folder/'exact.log').write_text(r.stdout+r.stderr);r.check_returncode();assert 'CAPTURE_TARGET_GPU_PASS' in r.stdout
  if name=='current':

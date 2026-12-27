@@ -66,10 +66,23 @@ int main(int argc,char** argv){
  IDirect3DQuery9 *event=nullptr,*start=nullptr,*end=nullptr,*freq=nullptr,*disjoint=nullptr;ok(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMP,&start));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMP,&end));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ,&freq));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT,&disjoint));
  auto draw=[&](unsigned n){ok(d->BeginScene());for(unsigned i=0;i<n;++i)ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());};
  std::vector<unsigned char> output[2];std::vector<double> times[2];
+#ifdef NORTHLIGHT_WORLD_PIXEL_CHECK
+ for(unsigned block=0;block<2;++block){
+  const unsigned modeIndex=block;
+  ok(d->SetPixelShader(ps[modeIndex]));
+  draw(1);
+#else
  for(unsigned block=0;block<(scenario<0?16u:20u);++block){unsigned modeIndex=((block+1)/2)%2;ok(d->SetPixelShader(ps[modeIndex]));draw(64);wait(event);ok(disjoint->Issue(D3DISSUE_BEGIN));ok(start->Issue(D3DISSUE_END));draw(64);ok(end->Issue(D3DISSUE_END));ok(freq->Issue(D3DISSUE_END));ok(disjoint->Issue(D3DISSUE_END));wait(event);UINT64 a=0,b=0,f=0;BOOL bad=FALSE;assert(start->GetData(&a,sizeof a,0)==S_OK&&end->GetData(&b,sizeof b,0)==S_OK&&freq->GetData(&f,sizeof f,0)==S_OK&&disjoint->GetData(&bad,sizeof bad,0)==S_OK&&!bad&&b>=a&&f);times[modeIndex].push_back(double(b-a)/double(f)*1000/64);
+#endif
   if(block<2){ok(d->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));output[modeIndex].resize(size_t(W)*H*8);for(unsigned y=0;y<H;++y)std::memcpy(output[modeIndex].data()+size_t(y)*W*8,(char*)lock.pBits+y*lock.Pitch,W*8);ok(staging->UnlockRect());}}
  size_t changed=0,alpha=0,nonfinite=0;double maximum=0;for(size_t i=0;i<size_t(W)*H*4;++i){uint16_t a,b;std::memcpy(&a,output[0].data()+2*i,2);std::memcpy(&b,output[1].data()+2*i,2);double e=std::fabs(double(half(a))-half(b));maximum=std::max(maximum,e);nonfinite+=!std::isfinite(e);changed+=a!=b;alpha+=i%4==3&&a!=b;}
+#ifdef NORTHLIGHT_WORLD_PIXEL_CHECK
+ std::printf("{\"shader\":\"%s\",\"changed\":%llu,\"alpha_changes\":%llu,\"nonfinite\":%llu,\"max_abs\":%.9g,\"timing\":false}\n",
+             mode.c_str(),(unsigned long long)changed,(unsigned long long)alpha,(unsigned long long)nonfinite,maximum);
+ std::fflush(stdout);assert(!alpha&&!nonfinite&&maximum==0);
+#else
  for(auto& t:times)std::sort(t.begin(),t.end());const size_t middle=times[0].size()/2;std::printf("{\"shader\":\"%s\",\"old_ms\":%.6f,\"new_ms\":%.6f,\"ratio\":%.4f,\"components\":%llu,\"changed\":%llu,\"alpha_changes\":%llu,\"nonfinite\":%llu,\"max_abs\":%.9g,\"constant_register_count\":%u,\"constant_bank_stage\":\"unversioned\",\"depth_reconstructed\":%s,\"synthetic_depth_override\":%s,\"invented_fog_environment\":%s,\"per_source_bank_missing\":true,\"material_inputs_complete\":false,\"authentic_source_replay\":false,\"whole_scene_replay\":false}\n",mode.c_str(),times[0][middle],times[1][middle],times[1][middle]/times[0][middle],(unsigned long long)size_t(W)*H*4,(unsigned long long)changed,(unsigned long long)alpha,(unsigned long long)nonfinite,maximum,bank.count,depthReconstructed?"true":"false",scenario>=7?"true":"false",!ao&&!blur?"true":"false");std::fflush(stdout);assert(!alpha&&!nonfinite&&maximum<=1.0/1024);
+#endif
  if(scenario>=0)assert(!changed&&maximum==0);
  d->SetPixelShader(nullptr);for(unsigned i=0;i<16;++i)d->SetTexture(i,nullptr);for(auto* t:owned)t->Release();if(noise)noise->Release();for(auto* p:ps)p->Release();for(auto* q:{event,start,end,freq,disjoint})q->Release();target->Release();staging->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);return 0;
 }

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client,stormlib manual
+# northlight-test: requires=windows-gpu,zig,client,stormlib
 """Actual material raw-submit boundary; private geometry/POM bypass and exact images."""
 from pathlib import Path
 import argparse,os,re,shutil,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9, terrain_material
 fp.use_source_modules()
 from world_scene_builder import Assets
 from extract_signatures import variants
-p=argparse.ArgumentParser(__doc__);p.add_argument('--fixture',required=True,type=Path);p.add_argument('--backend',required=True,type=Path);a=p.parse_args()
+p=argparse.ArgumentParser(__doc__);p.add_argument('--fixture',type=Path);p.add_argument('--backend',type=Path);a=p.parse_args()
+if a.backend is None:
+    a.backend = default_d3d9()
+if a.fixture is None:
+    a.fixture = terrain_material(fp.output_dir() / 'material')
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True);exe=out/'native-material-boundary.exe'
 subprocess.run(list(map(str,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])),env=fp.zig_env(),check=True,timeout=240)
 files=[*a.fixture.glob('source.fgr*'),a.fixture/'PreviewBase.bin']

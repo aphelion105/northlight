@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client manual
+# northlight-test: requires=windows-gpu,zig,client
 """Validate all stock terrain shadow consumers and Terrain0 color preservation."""
 import argparse
 import hashlib
@@ -12,15 +12,20 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 fp.use_source_modules()
 from extract_signatures import variants,fnv1a64
 from world_scene_builder import Assets
 import windows_gpu_guard
 
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--backend',type=Path,action='append',required=True)
-parser.add_argument('--output',type=Path,required=True)
+parser.add_argument('--backend',type=Path,action='append')
+parser.add_argument('--output',type=Path)
 args=parser.parse_args()
+if args.backend is None:
+    args.backend = [default_d3d9()]
+if args.output is None:
+    args.output = fp.output_dir() / 'run'
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
 env={**fp.zig_env(),'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()

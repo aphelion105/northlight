@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx manual  (requires a prior probe_blend.h)
+# northlight-test: requires=cxx
 """Compare the optimized GI publication with a preserved header; no game or GPU.
 
-Usage: python tests/test_probe_blend_equivalence.py path/to/prior/probe_blend.h
+Usage: python tests/test_probe_blend_equivalence.py [path/to/prior/probe_blend.h]
 """
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from historical_headers import reference_file
 import shutil
 import subprocess
 import tempfile
 
 args=[a for a in sys.argv[1:] if a!='--benchmark']
 benchmark='--benchmark' in sys.argv[1:]
-if not args:raise SystemExit('Usage: test_probe_blend_equivalence.py prior/probe_blend.h [--benchmark]')
-prior=Path(args[0]).resolve()
+prior = Path(args[0]).resolve() if args else reference_file(
+    fp.output_dir(), 'be081f88', 'src/gi/probe_blend.h')
 with tempfile.TemporaryDirectory(prefix='northlight-probe-blend-') as tmp:
     folder=Path(tmp)
     shutil.copy2(prior,folder/'probe_blend_reference.h')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,client manual
+# northlight-test: requires=windows-gpu,zig,client
 """Check crystal/portal overlay depth across camera rotations on a hidden D3D9 device."""
 import argparse
 import json
@@ -9,16 +9,19 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 sys.path[:0] = [str(fp.RENDERER), str(fp.REPO/'scripts/shaders')]
 from world_scene_builder import Assets, array, decode_blp, string
 from extract_signatures import variants
 from shader_compiler import Compiler
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--backend', required=True)
+parser.add_argument('--backend')
 parser.add_argument('--model', choices=('crystal', 'portal'), default='crystal')
 parser.add_argument('--baseline-headers', type=Path, help='optional saved production headers for a negative run')
 args = parser.parse_args()
+if args.backend is None:
+    args.backend = str(default_d3d9())
 out = fp.output_dir()
 assets = Assets()
 try:

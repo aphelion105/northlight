@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx manual  (needs a prior header argument)
+# northlight-test: requires=cxx
 """Compare immediate snapshots with a preserved prior header; no game process.
 
 Usage: python3 test_terrain_capture_optimization.py <prior terrain_snapshot.h>
 Both implementations run against the same mutable fake D3D API and 145-vertex,
-256-triangle ADT topology. The baseline must be captured before the optimization.
+256-triangle ADT topology. The default control is the first public snapshot.
+Pass a path to compare an older, pre-public implementation.
 """
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
 import ast,hashlib,json,subprocess,sys,tempfile
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-old=Path(sys.argv[1]).resolve()
+from historical_headers import reference_file
+old = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else reference_file(
+    fp.output_dir(), '90bcd597', 'src/world/terrain_capture_bounds.h')
 tree=ast.parse((HERE/'test_terrain_snapshot.py').read_text())
 strings={node.targets[0].id:ast.literal_eval(node.value) for node in tree.body
          if isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name)
@@ -98,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-terrain-opt-') as temp:
         print(name+': '+result.stdout.strip());runs[name]=json.loads(result.stdout)
 report={'baseline_sha256':hashlib.sha256(old.read_bytes()).hexdigest(),
         'optimized_sha256':hashlib.sha256(fp.src('terrain_capture_bounds.h').read_bytes()).hexdigest(),
-        'fixture':'256 draw contracts,each145 vertices/256 triangles;mutable fake D3D;native ARM64 timings are not game/Wine timings',
+        'fixture':'256 draw contracts,each145 vertices/256 triangles;mutable fake D3D;host CPU timings only',
         'tests':'buffer and UP equality; growing/shrinking scratch; malformed index and partial nonfinite remap recovery;COM/lock balance',
         'runs':runs,'game_launched':False}
 (fp.output_dir()/'terrain-capture-optimization-validation.json').write_text(json.dumps(report,indent=2)+'\n')

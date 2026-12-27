@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig
 """Compare the production sky replay scope with the previous full-state wrapper."""
 
 from source_units import source_text
@@ -6,12 +6,18 @@ import argparse, hashlib, json, os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--backend',type=Path,action='append',required=True)
-    args=parser.parse_args();out=args.output.resolve()
+    parser.add_argument('--output',type=Path)
+    parser.add_argument('--backend',type=Path,action='append')
+    args=parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
+    if args.backend is None:
+        args.backend = [default_d3d9()]
+    out=args.output.resolve()
     if fp.is_client(out):parser.error('Use an isolated test output directory.')
     out.mkdir(parents=True,exist_ok=False)
     source=source_text(fp.src('renderer.cpp'), encoding='utf-8')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client manual timing
+# northlight-test: requires=windows-gpu,zig,client,stormlib timing
 """Exact captured PS recipes: factory/creation/first-draw/real EVENT attribution."""
 import argparse
 import hashlib
@@ -12,13 +12,16 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import native_programs
 from validate_native_scene_trace import processes
 
 p = argparse.ArgumentParser(description=__doc__)
-p.add_argument('--output', type=Path, required=True)
+p.add_argument('--output', type=Path)
 p.add_argument('--backend', type=Path, action='append')
 p.add_argument('--header-override', type=Path, help='Experimental generated helper header, outside production')
 a = p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
 out = a.output.resolve(); out.mkdir(parents=True, exist_ok=False)
 sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
 def fnv(path):
@@ -26,9 +29,10 @@ def fnv(path):
     for c in path.read_bytes(): h = ((h ^ c)*1099511628211) & ((1 << 64)-1)
     return f'{h:016x}'
 
-vs = fp.REPO/'out/native-pom-r10-verified/m2/native-vs.bin'
-recipes = {'ac008ac06cd451a9': fp.REPO/'out/native-pom-r10-verified/m2/native-ps.bin',
-           '777239a63edea3a1': fp.REPO/'out/event-rootcause-20261107-r14/lamp/diagnose/captured-m2/native-ps.bin'}
+programs = native_programs(out / 'programs')
+vs = programs / 'm2/native-vs.bin'
+recipes = {'ac008ac06cd451a9': programs / 'm2/native-ps.bin',
+           '777239a63edea3a1': programs / 'opaque/native-ps.bin'}
 assert fnv(vs) == 'e8d455338d8ae2ff'
 assert all(fnv(path) == key for key,path in recipes.items())
 inputs = {str(path):sha(path) for path in [*[f for f in fp.SRC.rglob('*') if f.is_file()], vs, *recipes.values(), Path(__file__), fp.TESTS/'native_local_light_gpu.cpp', fp.TESTS/'native_event_cold_checks.h', fp.TESTS/'native_local_sampler_read_checks.h']}

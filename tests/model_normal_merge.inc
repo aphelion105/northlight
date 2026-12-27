@@ -187,7 +187,10 @@ static void normalMerge(IDirect3DVertexShader9* shader,IDirect3DVertexDeclaratio
             ok(d->BeginScene());
             for(unsigned draw=0;draw<3;++draw){auto current=std::array<float,1024>{};std::memcpy(current.data(),bank,sizeof bank);
                 current[11*4]=draw==0||trial==2&&draw==2?.2f:.8f;
-                if(draw==2)current[31*4+3]-=3;
+                // Shift the alpha control into its own visible patch. Moving
+                // only the first bone by three units clips a rigid receiver
+                // entirely and tears multi-bone poses in the close camera.
+                if(draw==2)for(unsigned bone=0;bone<75;++bone)current[(31+3*bone)*4+3]-=.5f;
                 ok(d->SetVertexShaderConstantF(0,current.data(),256));ok(d->SetPixelShader(draw==2?alpha:pixel));
                 ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,draw==2));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,128));
                 const auto& mesh=meshes[0];const NorthlightDrawSnapshot::Draw geometry{D3DPT_TRIANGLELIST,0,0,vertexCount,0,mesh->primitiveCount,true};

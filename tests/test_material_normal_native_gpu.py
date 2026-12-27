@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig,client
 """Compare the M2 normal-only capture with the generic capture at disabled POM."""
 import argparse
 import hashlib

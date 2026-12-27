@@ -30,6 +30,15 @@ static void normalRange(IDirect3DVertexShader9* shader){
     float inverse[16]={};for(unsigned i=0;i<4;++i)inverse[i*5]=1;
     CaptureCalls calls(d);DeviceMirror mirror;ExtensionDevice extension(&calls,&mirror);MirrorGuard held(mirror.gate);
     auto normals=std::make_unique<NorthlightModelNormals>(&extension);normals->setDeferredCapture(true);normals->setTrustedPoseSource(extension.trustedConstantSource());
+    // A held mirror can lend the four projection and three bone rows directly.
+    // Older header overrides acquired the same seven rows by copying.
+    const auto rangeRows=[&]{
+#ifdef NORTHLIGHT_REPLAY_STAND
+        return normals->captureWork().rangeHandoff;
+#else
+        return size_t(normals->testRangeRegisters());
+#endif
+    };
     NorthlightModelNormalRange::Cache producerRange;
     unsigned cases=0,totalCulled=0,viewportCases=0,viewportCulled=0;
     for(unsigned scenario=0;scenario<(kind==Envelope?13u:kind==Single?4u:2u);++scenario){
@@ -71,6 +80,12 @@ static void normalRange(IDirect3DVertexShader9* shader){
                     NorthlightConstantEpoch::Stamp stamp;stamp.requestHeld=true;assert(extension.constantStamp(stamp)&&stamp.held);
                     loan={bank[0],stamp.reset,stamp.floats,stamp.booleans,stamp.integers,0,mode==RangeBank::Partial?6u:256u};
                     if(mode==RangeBank::Stale)ok(extension.SetVertexShaderConstantF(31,bank[31],1));
+                    // A stale or incomplete handoff must never override the
+                    // near pose stored on the device and in its mirror.
+                    if(mode!=RangeBank::Current){
+                        bank[33][3]=80;
+                        mirror.vsFloatKnown[2]=false; // Also force a real device fallback.
+                    }
                 }
                 normals->capture(shader,[&]{return extension.DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,source->streams[0].bytes.data(),48);},true,&geometry,nullptr,D3DFMT_UNKNOWN,nullptr,0,&source,declaration.p,(kind==Envelope||proof.outsideRange)?&proof:nullptr,nullptr,nullptr,false,loan.bank?&loan:nullptr);
             };
@@ -97,6 +112,7 @@ static void normalRange(IDirect3DVertexShader9* shader){
             mirror.pixelShaderKnown=false;
             const auto textureReads=calls.textureReads,samplerReads=calls.samplerReads,pixelReads=calls.pixelReads;
             const auto rangeRegisters=normals->testRangeRegisters(),viewportReads=calls.viewportReads;
+            const auto rows=rangeRows();
             capture(viewport?(side==4?-20.f:20.f):nearDraw?20.f:80.f,false);
             const unsigned culled=enabled&&!nearDraw&&!stale&&!noClip&&!wireframe?1u:0u;
             if(culled)assert(calls.textureReads==textureReads&&calls.samplerReads==samplerReads);
@@ -105,7 +121,12 @@ static void normalRange(IDirect3DVertexShader9* shader){
             if(viewport&&!culled)assert(calls.pixelReads>pixelReads);
             if(promoted&&stale)assert(calls.pixelReads>pixelReads);
             if(culled&&kind==Single)assert(normals->testRangeRegisters()==rangeRegisters&&calls.viewportReads==viewportReads);
-            if(culled&&kind==Rigid)assert(normals->testRangeRegisters()-rangeRegisters==7);
+            if(culled&&kind==Rigid){
+                assert(rangeRows()-rows==7);
+#ifdef NORTHLIGHT_REPLAY_STAND
+                assert(normals->testRangeRegisters()==rangeRegisters);
+#endif
+            }
             assert(normals->testRangeCulled()==culled&&normals->testPendingPackets()==2-culled);totalCulled+=culled;viewportCulled+=viewport?culled:0;
             assert(normals->finishCaptures());ok(extension.EndScene());assert(normals->texture());
             auto image=capturedPixels(normals->texture(),W,H);
@@ -120,12 +141,19 @@ static void normalRange(IDirect3DVertexShader9* shader){
             }
             if(enabled&&scenario==0&&kind==Single){
                 normals->endFrame();ok(extension.BeginScene());capture(80,false,257);
-                assert(normals->testRangeCulled()==1&&normals->testRangeRegisters()==7&&normals->finishCaptures());ok(extension.EndScene());
+                assert(normals->testRangeCulled()==1&&rangeRows()==7&&normals->finishCaptures());ok(extension.EndScene());
             }
             if(enabled&&scenario==0&&kind!=Envelope)for(auto mode:{RangeBank::Current,RangeBank::Stale,RangeBank::Partial}){
                 normals->endFrame();ok(extension.BeginScene());capture(2,true,256,mode);
                 assert(normals->testPendingPackets()==1&&!normals->testRangeCulled());
+#ifdef NORTHLIGHT_REPLAY_STAND
+                std::printf("MODEL_NORMALS_RANGE_BANK kind=%u mode=%u copies=%u borrowed=%zu\n",
+                    unsigned(kind),unsigned(mode),normals->testRangeRegisters(),rangeRows());
+                const bool valid=mode==RangeBank::Current;
+                assert(normals->testRangeRegisters()==(valid?0u:256u)&&rangeRows()==(valid?7u:0u));
+#else
                 assert((normals->testRangeRegisters()==0)==(mode==RangeBank::Current));
+#endif
                 assert(normals->finishCaptures());ok(extension.EndScene());
                 assert(capturedPixels(normals->texture(),W,H)==anchorOnly);
             }
@@ -179,21 +207,46 @@ static void normalBatch(IDirect3D9* api,CaptureCalls& calls,IDirect3DVertexShade
     std::vector<double> times[2],cpu[2];unsigned targetSets[2]={};
     // ABBA; two warm rounds and four retained pairs. Native and captured output
     // both use each draw's current constants and current private source bytes.
-    for(unsigned round=0;round<6;++round)for(bool batch:{false,true,true,false}){
+    for(unsigned round=0;round<(gpuTiming?6u:1u);++round)for(bool batch:{false,true,true,false}){
         normals->endFrame();pendingNotices=0;normals->setDeferredCapture(batch,+[](void* p){++*static_cast<unsigned*>(p);},&pendingNotices);
         ok(d->SetVertexShaderConstantF(0,constants[0],256));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0,1,0));
         background();
         if(gpuTiming){ok(frequency->Issue(D3DISSUE_END));ok(begin->Issue(D3DISSUE_END));}LARGE_INTEGER t0{},t1{},hz{};QueryPerformanceFrequency(&hz);QueryPerformanceCounter(&t0);
         const unsigned sets=calls.targetSets,viewportReads=calls.viewportReads,registerReads=calls.vertexRegistersRead;
         ok(d->BeginScene());
+        unsigned rollovers=0,poseRetries=0;
+#ifdef NORTHLIGHT_REPLAY_STAND
+        size_t drawBytes=0;
+#endif
         for(unsigned i=0;i<N;++i){
             auto pose=constants[31];const float old=pose[3];pose[3]=old+float(i%7)*.017f;
             ok(d->SetVertexShaderConstantF(31,pose,1));pose[3]=old;
             bytes=source;
             float x;std::memcpy(&x,vertices,4);x+=float(i%3)*.001f;std::memcpy(vertices,&x,4);
             const auto packets=normals->testPendingPackets();const unsigned notices=pendingNotices;
+#ifdef NORTHLIGHT_REPLAY_STAND
+            const auto before=normals->captureWork();
+#endif
             normals->capture(shader,draw,true,&geometry,indices,D3DFMT_INDEX32,vertices,48);
-            if(batch&&normals->testPendingPackets()>packets)assert(pendingNotices==notices&&!normals->pendingTextures());
+            if(batch){
+                const auto queued=normals->testPendingPackets();
+                const bool flushed=queued==1&&packets;
+                if(flushed)++rollovers;
+                else assert(queued==packets+1);
+#ifdef NORTHLIGHT_REPLAY_STAND
+                // The snapshot budget can flush before pose capture. The
+                // packet budget is checked after the pose. Use geometry bytes
+                // to tell the two cases apart independently of register reads.
+                const auto after=normals->captureWork();
+                const size_t charged=after.chargedBytes-before.chargedBytes;
+                if(i==0){drawBytes=charged;assert(drawBytes>indexCount*sizeof(unsigned));}
+                const bool repeated=flushed&&charged==2*drawBytes;
+                assert(charged==drawBytes||repeated||(flushed&&charged==drawBytes+indexCount*sizeof(unsigned)));
+                poseRetries+=repeated;
+                assert(after.floatGets-before.floatGets==(1u+unsigned(repeated))*floatCount);
+#endif
+                assert(pendingNotices==notices+unsigned(flushed)&&!normals->pendingTextures());
+            }
             ok(draw());
             // Reusing an UP array after capture must never change its replay.
             std::fill(bytes.begin()+12,bytes.end(),0);
@@ -201,12 +254,19 @@ static void normalBatch(IDirect3D9* api,CaptureCalls& calls,IDirect3DVertexShade
         if(batch)assert(normals->testPendingPackets()&&!normals->pendingTextures());
         const auto beforeRegisters=calls.vertexRegistersWritten;
         assert(normals->finishCaptures());ok(d->EndScene());
-        if(batch)assert(calls.vertexRegistersRead-registerReads==N*floatCount);
+        if(batch){
+            assert(rollovers<N/22);
+            const auto expectedReads=(N+poseRetries)*floatCount;
+            if(round==0)std::printf("MODEL_NORMALS_BATCH rows=%u expected=%u rollovers=%u poseRetries=%u viewport=%u writes=%u\n",
+                calls.vertexRegistersRead-registerReads,expectedReads,rollovers,poseRetries,calls.viewportReads-viewportReads,
+                calls.vertexRegistersWritten-beforeRegisters);
+            assert(calls.vertexRegistersRead-registerReads==expectedReads);
+        }
         if(batch)assert(calls.viewportReads-viewportReads>=N&&calls.viewportReads-viewportReads<N+N/8);
         if(batch)assert(calls.vertexRegistersWritten>beforeRegisters&&calls.vertexRegistersWritten-beforeRegisters<N*4);
         QueryPerformanceCounter(&t1);double gpuMs=0;
         if(gpuTiming){ok(end->Issue(D3DISSUE_END));ok(d->Present(nullptr,nullptr,nullptr,nullptr));const auto b=wait(begin),e=wait(end),f=wait(frequency);gpuMs=double(e-b)*1000/double(f);}
-        if(round>=2){times[batch].push_back(gpuMs);cpu[batch].push_back(double(t1.QuadPart-t0.QuadPart)*1000/hz.QuadPart);}
+        if(round>=2||!gpuTiming){times[batch].push_back(gpuMs);cpu[batch].push_back(double(t1.QuadPart-t0.QuadPart)*1000/hz.QuadPart);}
         targetSets[batch]=calls.targetSets-sets;
         assert(normals->texture());
         if(round==0){auto image=capturedPixels(normals->texture(),W,H);if(!batch)expected=std::move(image);else assert(expected==image);}

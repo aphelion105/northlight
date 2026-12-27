@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx,zig,client manual
+# northlight-test: requires=cxx,zig,client
 """Typed per-packet alias C ABI and actual queued replayer; fake D3D, no GPU or game."""
 import argparse
 import hashlib
@@ -22,9 +22,13 @@ def sha(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--client', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--client', type=Path)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
+    if args.client is None:
+        args.client = fp.client_root() / 'Wow.exe'
     if os.name == 'nt':
         raise SystemExit('Use the portable clang++/WSL CPU fixture with the generated D3D stub.')
     args.output = args.output.resolve()
@@ -36,6 +40,7 @@ def main():
                     fp.REPO / 'northlight_paths.py', Path(stream.gf.__file__), stream.gf.SDK)}
     for name in dependencies:
         initial.setdefault(name, sha(Path(name)))
+    stream.write_native_shadow_stub(args.output)
     (args.output / 'd3d9_stub.h').write_text('#ifndef FALSE\n#define FALSE 0\n#endif\n' + stream.stub())
     (args.output / 'cs_generated.inc').write_text(stream.generated_cpp())
     generated = {path.name: sha(path) for path in args.output.iterdir() if path.is_file()}

@@ -1,9 +1,10 @@
-# northlight-test: requires=windows-gpu,zig manual
+# northlight-test: requires=windows-gpu,zig
 """Compare additive COUNT2 sky against native UVs, then optionally time it at 4K."""
 import argparse, hashlib, json, os, struct, subprocess, sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import default_d3d9
 from windows_gpu_guard import processes
 
 def game_open():
@@ -14,10 +15,15 @@ def game_open():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--backend',type=Path,action='append',required=True)
+    parser.add_argument('--output',type=Path)
+    parser.add_argument('--backend',type=Path,action='append')
     parser.add_argument('--benchmark',action='store_true')
-    args=parser.parse_args();out=args.output.resolve()
+    args=parser.parse_args()
+    if args.output is None:
+        args.output = fp.output_dir() / 'run'
+    if args.backend is None:
+        args.backend = [default_d3d9()]
+    out=args.output.resolve()
     if fp.is_client(out):parser.error('Use an isolated test output directory.')
     out.mkdir(parents=True,exist_ok=False)
     source=Path(__file__).with_name('hdr_additive_transform_gpu.cpp');exe=out/'hdr-additive.exe'

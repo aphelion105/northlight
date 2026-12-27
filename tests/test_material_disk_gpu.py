@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,windows-gpu manual
+# northlight-test: requires=windows-exe,zig,windows-gpu
 """Actual GPU maps survive separate processes without regeneration or blocking readback."""
 import argparse,hashlib,json,os,subprocess,sys,tempfile
 from pathlib import Path

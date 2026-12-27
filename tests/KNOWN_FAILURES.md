@@ -13,7 +13,6 @@ tests were deleted, six harnesses were updated to HEAD, four aborting native tes
 (stale expectations and one clock-freeze harness bug; none was a production bug), and one
 script bug was fixed. See the commit messages.
 
-Not listed here: 3 tests that fail only when a prerequisite is missing. They are tagged instead,
-so the runner reports a reasoned SKIP:
-
-- `manual`, needs command-line arguments: `test_camera_upstream_capture.py`, `test_terrain_cache_capacity.py`, `test_terrain_capture_optimization.py`.
+Missing external captures and private release inputs are prerequisites. See
+[automated regressions](README.md#automated-regressions) for the required files.
+The terrain capacity and capture comparisons now prepare their own controls.

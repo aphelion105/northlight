@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-# northlight-test: manual  (needs a capture directory argument)
+# northlight-test: requires=duskwood
 """Offline regression from the 0.3.94 Duskwood camera captures 3/4.
 
 The counterfactual changes only cached-depth handling. It does not simulate
 fresh GPU rasterization or claim a complete visual acceptance test.
 """
-import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
-import northlight_paths as fp; fp.use_source_modules()
 import collections
 import json
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import northlight_paths as fp
+fp.use_source_modules()
 from analyze_world_diagnostics import Buffer
+from duskwood_capture import resolve
 
 
 def compare(root):
@@ -61,4 +63,4 @@ def compare(root):
 
 
 if __name__ == '__main__':
-    print(json.dumps(compare(Path(sys.argv[1])), indent=2))
+    print(json.dumps(compare(Path(sys.argv[1]) if len(sys.argv) > 1 else resolve()), indent=2))

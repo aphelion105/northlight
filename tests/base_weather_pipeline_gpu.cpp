@@ -24,6 +24,11 @@ void northlightBaseStage(const char* prefix,const char* stage,unsigned long long
     }else baseRowCount=0;
     before=baseCounts;previous=Clock::now();
 }
+#define NORTHLIGHT_PROBE_ATLAS_OWNER_TEST 1
+#define NORTHLIGHT_REGIONAL_FOG_GPU_TEST 1
+#define NORTHLIGHT_SHADOW_PROGRAM_OWNER_TEST 1
+#define NORTHLIGHT_WORLD_RENDER_TARGET_OWNER_TEST 1
+#define NORTHLIGHT_FOG_VOLUME_TEST 1
 #define main northlight_unused_screen_main
 #include "world_screen_effects_gpu.cpp"
 #undef main
@@ -44,7 +49,18 @@ struct BaseBlock:IDirect3DStateBlock9 {
 struct BaseMeter:ForwardIDirect3DDevice9 {
     using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;
     bool failNextDraw=false;
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+    IDirect3DPixelShader9 *bound=nullptr,*watched=nullptr;
+    unsigned lightingDraws=0;
+#endif
     HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out)override{
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+        // The first resize releases the shader owner and clears its refusal
+        // state. Inject the failure during creation, after that reset.
+        if(code==kWorldLightingUnshadowedShader&&std::getenv("NORTHLIGHT_NEUTRAL_PCF")){
+            *out=nullptr;return D3DERR_INVALIDCALL;
+        }
+#endif
         const char* path=std::getenv("NORTHLIGHT_BASE_SHADER");
         if(path&&(code==kWorldBaseCompositeHdrShader
 #ifdef NORTHLIGHT_AO_BASE_TEST
@@ -57,9 +73,21 @@ struct BaseMeter:ForwardIDirect3DDevice9 {
         }
         return real->CreatePixelShader(code,out);
     }
-    HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* p)override{baseShaderBound|=p&&p==baseWatchedShader;return real->SetPixelShader(p);}
-    HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE t,IDirect3DStateBlock9** out)override{IDirect3DStateBlock9* p=nullptr;const auto hr=real->CreateStateBlock(t,&p);if(SUCCEEDED(hr)&&p){++baseCounts.captures;*out=new BaseBlock(p);}else *out=p;return hr;}
-    HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE t,UINT n,const void* p,UINT s)override{++baseCounts.draws;if(failNextDraw){failNextDraw=false;return E_FAIL;}return real->DrawPrimitiveUP(t,n,p,s);}
+    HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* p)override{
+        baseShaderBound|=p&&p==baseWatchedShader;
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+        bound=p;
+#endif
+        return real->SetPixelShader(p);
+    }
+    HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE t,IDirect3DStateBlock9** out)override{IDirect3DStateBlock9* p=nullptr;const auto hr=real->CreateStateBlock(t,&p);if(SUCCEEDED(hr)&&p){*out=new BaseBlock(p);}else *out=p;return hr;}
+    HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE t,UINT n,const void* p,UINT s)override{++baseCounts.draws;if(failNextDraw){failNextDraw=false;return E_FAIL;}
+        const auto hr=real->DrawPrimitiveUP(t,n,p,s);
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+        if(SUCCEEDED(hr)&&watched&&watched==bound)++lightingDraws;
+#endif
+        return hr;
+    }
     HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9* a,const RECT* ar,IDirect3DSurface9* b,const RECT* br,D3DTEXTUREFILTERTYPE f)override{++baseCounts.copies;return real->StretchRect(a,ar,b,br,f);}
     HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD n,IDirect3DSurface9* p)override{++baseCounts.targets;baseCounts.mrtBinds+=n>0&&p;return real->SetRenderTarget(n,p);}
     HRESULT STDMETHODCALLTYPE Clear(DWORD n,const D3DRECT* rects,DWORD flags,D3DCOLOR color,float z,DWORD stencil)override{++baseCounts.clears;return real->Clear(n,rects,flags,color,z,stencil);}
@@ -128,7 +156,18 @@ int main(int argc,char** argv){
         IDirect3DTexture9* copy=nullptr;IDirect3DSurface9 *copySurface=nullptr,*target=nullptr,*readback=nullptr;
         screenOk(d->CreateTexture(W,H,1,D3DUSAGE_RENDERTARGET,D3DFORMAT(sceneImage.header[3]),D3DPOOL_DEFAULT,&copy,nullptr));screenOk(copy->GetSurfaceLevel(0,&copySurface));
         screenOk(d->CreateRenderTarget(W,H,format,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));screenOk(d->CreateOffscreenPlainSurface(W,H,format,D3DPOOL_SYSTEMMEM,&readback,nullptr));
-        for(unsigned frame=0;frame<40;++frame){
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+        const bool reference=std::getenv("NORTHLIGHT_NEUTRAL_PCF")!=nullptr;
+        WorldScreenEffectsTest::unshadowedSetup(*world);
+        constexpr unsigned frameCount=4;
+#else
+        constexpr unsigned frameCount=40;
+#endif
+        for(unsigned frame=0;frame<frameCount;++frame){
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+            meter.watched=WorldScreenEffectsTest::lightingProgram(*world,reference);
+            meter.lightingDraws=0;
+#endif
             screenOk(d->SetDepthStencilSurface(nullptr));screenOk(d->SetRenderTarget(0,target));D3DVIEWPORT9 viewport{0,0,W,H,0,1};screenOk(d->SetViewport(&viewport));
             assert(profile.beginFrame(frame+1000*hdr,true));const auto begin=std::chrono::steady_clock::now();
             screenOk(d->StretchRect(input,nullptr,copySurface,nullptr,D3DTEXF_NONE));profile.mark("SceneCopy1x");
@@ -147,10 +186,17 @@ int main(int argc,char** argv){
             }profile.mark("CallerStateRestore");screenOk(d->EndScene());profile.endFrame();
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();wait();profile.poll();basePrintRows();
             std::printf("BASE_FRAME frame=%u hdr=%u warm=%u cpuMs=%.9f\n",frame+1000*hdr,unsigned(hdr),unsigned(frame<16),ms);
-            if(frame==39){screenOk(d->GetRenderTargetData(target,readback));D3DLOCKED_RECT lock{};screenOk(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::string name=std::string(argv[6])+(hdr?"-hdr.fgr":"-sdr.fgr");FILE* file=std::fopen(name.c_str(),"wb");assert(file);const unsigned header[]={0x31524746,W,H,unsigned(format),hdr?8u:4u};assert(std::fwrite(header,20,1,file)==1);for(unsigned y=0;y<H;++y)assert(std::fwrite(static_cast<char*>(lock.pBits)+y*lock.Pitch,W*header[4],1,file)==1);std::fclose(file);screenOk(readback->UnlockRect());
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+            if(frame)assert(meter.watched&&meter.lightingDraws>0);
+#endif
+            if(frame+1==frameCount){screenOk(d->GetRenderTargetData(target,readback));D3DLOCKED_RECT lock{};screenOk(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::string name=std::string(argv[6])+(hdr?"-hdr.fgr":"-sdr.fgr");FILE* file=std::fopen(name.c_str(),"wb");assert(file);const unsigned header[]={0x31524746,W,H,unsigned(format),hdr?8u:4u};assert(std::fwrite(header,20,1,file)==1);for(unsigned y=0;y<H;++y)assert(std::fwrite(static_cast<char*>(lock.pBits)+y*lock.Pitch,W*header[4],1,file)==1);std::fclose(file);screenOk(readback->UnlockRect());
                 const std::string prefix=std::string(argv[6])+(hdr?"-hdr":"-sdr");
                 // Weather-only composition no longer allocates lighting/fog histories.
                 auto* distance=WorldScreenEffectsTest::currentDistance(*world);auto* fog=WorldScreenEffectsTest::rawFog(*world);
+#ifdef NORTHLIGHT_TEST_UNSHADOWED
+                assert(distance);
+                baseDumpAuxiliary(d,WorldScreenEffectsTest::rawLight(*world),prefix+"-lighting.fgr");
+#endif
                 if(distance)baseDumpAuxiliary(d,distance,prefix+"-distance.fgr");
                 if(fog)baseDumpAuxiliary(d,fog,prefix+"-fog.fgr");
                 std::printf("BASE_AUXILIARY hdr=%u distance=%u fog=%u\n",unsigned(hdr),unsigned(distance!=nullptr),unsigned(fog!=nullptr));

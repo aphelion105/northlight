@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-# northlight-test: requires=zig,windows-gpu,client manual
+# northlight-test: requires=windows-gpu,zig,client,stormlib
 """Compare complete material images with current terrain bounds shared or independently read."""
 import argparse,hashlib,importlib.util,json,os,shutil,subprocess,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+from fixture_inputs import terrain_material
 p=argparse.ArgumentParser(description=__doc__)
-p.add_argument('--assets',type=Path,default=fp.out()/'oblique')
-p.add_argument('--output',type=Path,default=fp.out()/'shared-terrain-bounds-gpu')
-a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
+p.add_argument('--assets',type=Path)
+p.add_argument('--output',type=Path)
+a=p.parse_args()
+if a.output is None:
+    a.output = fp.output_dir() / 'run'
+if a.assets is None:
+    a.assets = terrain_material(a.output / 'material')
+a.output.mkdir(parents=True,exist_ok=True)
 spec=importlib.util.spec_from_file_location('guard',fp.TESTS/'validate_native_scene_trace.py');guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
 inputs=[*a.assets.glob('source.fgr*'),*[a.assets/n for n in ('terrain-vs.bin','terrain-ps.bin','PreviewBase.bin')]]
 assert inputs and all(f.is_file() for f in inputs),'Prepare the MPQ-derived oblique material assets first'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=client,stormlib,zig,windows-gpu manual
+# northlight-test: requires=client,stormlib,zig,windows-gpu
 """Exact real-client native single-light endpoints; no WoW or client writes."""
 from pathlib import Path
 import os
