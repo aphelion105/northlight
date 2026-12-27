@@ -1,5 +1,6 @@
 #pragma once
 
+#include "held_light_crop.h"
 #include "../lights/local_light_selection.h"
 #include "../lights/local_light_batches.h"
 #include "../lights/equipment_lights.h"
@@ -85,19 +86,7 @@ struct CatalogueLamps {
 };
 
 struct CataloguePointCasters {
-    struct Key {
-        std::string map;
-        uint64_t source=0;
-        std::array<float,4> pose{};
-        bool skipOwnModel=false;
-        uint64_t skipUid=0;
-        std::string skipModelKey;
-        friend uint64_t casterTag(const Key& key){return key.source;}
-        bool operator==(const Key& other)const{
-            return source==other.source&&pose==other.pose&&map==other.map&&
-                   skipOwnModel==other.skipOwnModel&&skipUid==other.skipUid&&skipModelKey==other.skipModelKey;
-        }
-    };
+    using Key=PointCasterKey;
     struct Build {static_mirror::Arena arena;std::string rejection;uint32_t triangles=0;};
     Key pendingKey,residentKey,rejectedKey;
     std::future<Build> pending;
@@ -105,6 +94,9 @@ struct CataloguePointCasters {
     uint64_t retryAt=0;
     std::atomic<bool> drew{false};
     std::atomic<bool> noEligible{false};
+
+    // The crop to ask for, for a held light with `light` as its exact key.
+    Key follow(const Key& light)const{return held_crop::follow(light,pending.valid()?&pendingKey:nullptr,residentKey,rejectedKey);}
 };
 
 // Shared state between the Vulkan layer's catalogueLamps and the in-game Light Emitters UI.

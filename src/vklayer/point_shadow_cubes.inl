@@ -256,7 +256,10 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         // The static casters, cropped to this light's range around it.
         nlvk::CataloguePointCasters::Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
         key.skipOwnModel=nlvk::lightEmitterControl().resolveSkipOwnModel(light.sourceId,key.skipUid,key.skipModelKey);
-        const auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,key);
+        const bool held=light.flags&NorthlightLocalLights::Attached;
+        auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,held?slot.casters.follow(key):key);
+        if(!casters&&held&&nlvk::held_crop::holds(slot.casters.residentKey,key,nlvk::held_crop::Slack))
+            casters=slot.casters.resident;
         const bool ready=casters&&casters->faceCount;
         const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;
         if(!ready){framePacing.count(Pacing::SlotsWithoutCasters);slot.schedule.invalidate();c.tracker.defer(slotIndex);continue;}

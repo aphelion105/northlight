@@ -22,8 +22,8 @@ void reportEquipmentFog(Device* dev,const nlvk::FrameState& state,const Equipmen
 template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,
                                                  EquipmentFogObservation& seen,unsigned readLimit,uint64_t frame,F&& each){
     using namespace nlvk::equipment_fog;
-    if(!state.hazeInputs||!pass.legacySecondary)return "world-scope";
-    if(!pass.earlySpellStamp||pass.earlySpellStamp!=frame)return "primary-frame";
+    if(!state.hazeInputs)return "world-scope";
+    if(!frame||(pass.legacySecondary&&pass.earlySpellStamp!=frame))return "primary-frame";
     std::scoped_lock guard(replayLock,objectLock);
     const auto bytes=[&](const SetBinding& binding,VkDeviceSize relative,size_t size){
         if(relative>binding.range||size>binding.range-relative||relative>UINT64_MAX-binding.offset)
@@ -35,24 +35,47 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
             return static_cast<const unsigned char*>(nullptr);
         return bufferBytes(dev,binding.buffer,binding.offset+relative,size);
     };
+    struct Draw {const ReplayOp* op;uint32_t first,count;};
+    std::vector<Draw> draws;
+    std::vector<CulledDraws> culled;
+    std::vector<const ReplayOp*> culledOps;
+    std::vector<nlvk::actor_selection::IndirectCommand> commands;
+    const auto add=[&](const ReplayOp& op,uint32_t first,uint32_t count){
+        // Instance zero reads the registers of the draw itself.
+        if(!first||!count||count>64){++seen.instance;return;}
+        draws.push_back({&op,first,count});
+    };
     for(const auto cb:pass.secondaries){
         const auto journal=dev->replayLists.find(cb);
         if(journal==dev->replayLists.end())continue;
         const auto& list=*journal->second;
         if(!list.active||list.broken||!list.oneTime||!compatibleScenePassLocked(dev,pass.rp,list.inheritedPass)||
            (list.inheritedFramebuffer&&list.inheritedFramebuffer!=pass.fb))continue;
-        if(list.earlySpellStamp!=pass.earlySpellStamp){++seen.stale;continue;}
+        if(list.earlySpellStamp!=frame){++seen.stale;continue;}
         ++seen.journals;
         for(const auto& op:list.ops){
             if(op.kind!=ReplayOp::Actor||!op.equipmentBank)continue;
             ++seen.entries;
-            if(!op.instances){++seen.indirect;continue;}
-            if(op.instances!=1||!op.actor.instance){++seen.instance;continue;}
-            if(seen.reads==readLimit)break;
+            if(op.instances){add(op,op.actor.instance,op.instances);continue;}
+            ++seen.indirect;
+            if(op.indirect.indexed&&op.indirect.count&&culledOnGpu(dev,op.indirect)){
+                culled.push_back({&op.indirect});culledOps.push_back(&op);
+            }else if(op.indirect.args&&indirectCommands(dev,op.indirect,commands)){
+                for(const auto& command:commands)add(op,command.firstInstance,command.instances);
+            }else ++seen.missing;
+        }
+    }
+    for(size_t i=0;i<culled.size();++i){
+        if(!culled[i].searched)readCulledDraws(dev,culled,i);
+        for(const auto& draw:culled[i].draws)add(*culledOps[i],draw.firstInstance,draw.instances);
+    }
+    for(const auto& draw:draws){
+        const auto [records,rows]=actorRows(dev,*draw.op);
+        if(!records||!rows){++seen.missing;continue;}
+        for(uint32_t instance=draw.first;instance<draw.first+draw.count;++instance){
+            if(seen.reads==readLimit)return nullptr;
             ++seen.reads;
-            const auto [records,rows]=actorRows(dev,op);
-            if(!records||!rows){++seen.missing;continue;}
-            const auto* record=bytes(*records,VkDeviceSize(op.actor.instance)*160+152,4);
+            const auto* record=bytes(*records,VkDeviceSize(instance)*160+152,4);
             uint32_t block=0;if(record)std::memcpy(&block,record,4);
             if(!block){++seen.missing;continue;}
             const auto* projection=bytes(*rows,(VkDeviceSize(block)+ProjectionRow)*16,64);
@@ -62,12 +85,14 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
             const auto* data=bytes(*rows,(VkDeviceSize(block)+BankRow)*16,sizeof bank);
             if(!data){++seen.missing;continue;}
             std::memcpy(bank,data,sizeof bank);
-            if(bank[0]==0&&bank[1]==0&&bank[2]==0){++seen.neutral;continue;}
-            NorthlightEquipmentLights::Native light;
-            if(!decode(bank,state.inverseView,state.position,light)){++seen.invalid;continue;}
-            each(light);
+            for(unsigned slot=0;slot<draw.op->equipmentBank;++slot){
+                const float* colour=bank+4*slot;
+                if(colour[0]==0&&colour[1]==0&&colour[2]==0){++seen.neutral;continue;}
+                NorthlightEquipmentLights::Native light;
+                if(!decodeLight(bank,slot,state.inverseView,state.position,light)){++seen.invalid;continue;}
+                each(light);
+            }
         }
-        if(seen.reads>=readLimit)break;
     }
     return nullptr;
 }
@@ -75,21 +100,20 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
 bool appendEquipmentFog(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,
                         NorthlightLocalLightSelection::Selection& lights,unsigned limit){
     using NorthlightEquipmentLights::Native;
-    constexpr unsigned ReadLimit=16;
     EquipmentFogObservation seen;
-    const uint64_t frame=state.hazeInputs&&pass.legacySecondary?spellFogOpenFrame(false):0;
+    const uint64_t frame=state.hazeInputs?spellFogOpenFrame(false):0;
     const auto report=[&](const char* reason){reportEquipmentFog(dev,state,seen,pass.earlySpellStamp,frame,reason);};
     if(lights.count>=std::min(limit,64u)){report("catalogue-budget");return false;}
 
     Native nearest{};
     float best=NorthlightEquipmentLights::MaxDistance*NorthlightEquipmentLights::MaxDistance;
-    if(const char* why=readEquipmentBanks(dev,pass,state,seen,ReadLimit,frame,[&](const Native& light){
+    if(const char* why=readEquipmentBanks(dev,pass,state,seen,nlvk::equipment_fog::ReadLimit,frame,[&](const Native& light){
         if(nlvk::equipment_fog::matchesAuthored(light,lights)){++seen.duplicate;return;}
         const float distance=NorthlightEquipmentLights::distance2(light.position,state.position);
         if(distance<best){best=distance;nearest=light;}
     })){report(why);return false;}
     if(best>=NorthlightEquipmentLights::MaxDistance*NorthlightEquipmentLights::MaxDistance){report("no-eligible-bank");return false;}
-    if(pass.earlySpellStamp!=spellFogOpenFrame(false)){report("frame-advanced");return false;}
+    if(frame!=spellFogOpenFrame(false)){report("frame-advanced");return false;}
     const bool accepted=nlvk::equipment_fog::append(lights,nearest,state.position);
     report(accepted?"accepted":"source-range");
     return accepted;

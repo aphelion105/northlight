@@ -5,8 +5,9 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                                                          nlvk::PointCasterLibrary<nlvk::CataloguePointCasters::Key,DeviceArena>& library,
                                                          const std::shared_ptr<nlvk::PointCasterGeometry>& geometry,
                                                          const nlvk::CataloguePointCasters::Key& wanted){
-    constexpr uint32_t FaceLimit=16384;
-    constexpr uint64_t ByteLimit=8ull*1024*1024;
+    // The wider crop of a held light lists many triangles in several faces.
+    const uint32_t FaceLimit=wanted.slack?32768:16384;
+    const uint64_t ByteLimit=(wanted.slack?16ull:8ull)*1024*1024;
     bool wait=false,reference=false;
     uint32_t faceLimit=FaceLimit,delay=0;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -39,6 +40,11 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             // A finished build is kept even when this slot moved on: its lamp may come back.
             if(!built.arena.words.empty()){
                 if(auto uploaded=uploadStaticMirror(dev,built.arena)){
+                    if(key.slack){
+                        // Not for the library: a walking carrier would push the uploads of the lamps out of it.
+                        if(key==wanted){cache.residentKey=key;cache.resident=std::move(uploaded);}
+                        return;
+                    }
                     logf("CATALOGUEPOINTSHADOW caster cache ready map=%s id=%llu triangles=%u bytes=%llu faceRefs=%u",key.map.c_str(),
                          (unsigned long long)key.source,built.triangles,(unsigned long long)uploaded->bytes,uploaded->faceCount);
                     const uint64_t bytes=uploaded->bytes;
@@ -66,7 +72,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,delay,geometry,reference,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,byteLimit=ByteLimit,delay,geometry,reference,slack=wanted.slack,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
                 nlvk::CataloguePointCasters::Build built;
                 if(delay)Sleep(delay);
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
@@ -77,7 +83,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                 // the same complete-tile, face and allocation limits.
                 if(files.empty())built.rejection="missing required tiles";
                 else if(NorthlightGI::loadInstancedScenes(files,NorthlightFiles::pathUtf8(root/"models"),
-                        low,high,scene,built.rejection,15,[](uint64_t bytes){return bytes<=2*ByteLimit;},
+                        low,high,scene,built.rejection,15,[byteLimit](uint64_t bytes){return bytes<=2*byteLimit;},
                         {},{},nullptr,geometry->sources.provider())){
                     built.triangles=uint32_t(scene.triangles.size());
                     NorthlightLocalLights::Light light{};
@@ -118,14 +124,16 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                         const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
                         const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
                         const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};
-                        const unsigned faces=reference?63:NorthlightPointShadow::staticCasterFaces(clip,light,lo,hi);
+                        const float low[3]={lo.x,lo.y,lo.z},high[3]={hi.x,hi.y,hi.z};
+                        const unsigned faces=reference?63:slack?nlvk::held_crop::faces(light.position,slack,low,high):
+                            NorthlightPointShadow::staticCasterFaces(clip,light,lo,hi);
                         for(unsigned f=0;f<6;++f)if(faces&(1u<<f)){
                             // Preserve the per-draw and total work limits. Never truncate a shadow.
                             if(lists[f].size()==faceLimit){built.rejection="triangle limit exceeded";return built;}
                             lists[f].push_back(i);
                         }
                     }
-                    built.arena=packRasterCasters(here,scene,nullptr,extent.x,ByteLimit,built.rejection,&lists);
+                    built.arena=packRasterCasters(here,scene,nullptr,extent.x,byteLimit,built.rejection,&lists);
                     const auto placedModel=[&](const NorthlightGI::WorldPlacementCoverage& placement){
                         if(placement.category==1||placement.category==3)built.arena.placedModels.push_back(placement);
                     };

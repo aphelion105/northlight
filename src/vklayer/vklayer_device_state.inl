@@ -9,6 +9,7 @@ struct ModuleClass {
     bool listed=false;
     NorthlightWeather::Kind weather=NorthlightWeather::Kind::None;
     uint64_t hash=0;
+    unsigned pointLights=0;
     // SPIR-V of a stock fragment module spell fog may fold into (kept only while SpellFog is on).
     std::shared_ptr<const std::vector<uint32_t>> words;
     nlvk::LiquidSurface liquid=nlvk::LiquidSurface::Unknown;
@@ -89,7 +90,7 @@ struct ReplayOp {
     ReplayRun run;
     HazeDraw actor{};
     uint32_t instances=0;
-    bool equipmentBank=false;
+    uint8_t equipmentBank=0;   // point lights the draw's vertex shader reads
     bool nameDraw=false;       // a Draw of the world-name program (AoBloom name mask), with the viewport it was recorded under
     VkViewport nameViewport{};
     nlvk::DrawClass receiver{};   // what a Receiver draw is

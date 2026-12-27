@@ -8,6 +8,7 @@
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
 #include "equipment_fog.h"
+#include "held_light_crop.h"
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "frame_pacing.h"
@@ -1523,6 +1524,7 @@ static void evidenceFamilies();
 static void shadowSettings();
 static void lightsGiSettings();
 static void equipmentLights();
+static void heldLightCasters();
 static void sharedQuality(){
     std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
                              "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
@@ -1652,7 +1654,7 @@ static void sharedQuality(){
     }
     evidenceFamilies();
     liquidClock();
-    shadowSettings();lightsGiSettings();equipmentLights();
+    shadowSettings();lightsGiSettings();equipmentLights();heldLightCasters();
 }
 
 static void lightsGiSettings(){
@@ -1699,6 +1701,35 @@ static void lightsGiSettings(){
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
 }
 
+// A held light keeps its shadow casters while it walks, and asks for the next crop before it leaves them.
+static void heldLightCasters(){
+    using namespace nlvk::held_crop;
+    nlvk::PointCasterKey light,none;light.map="Azeroth";light.source=7;light.pose={10.4f,-3.2f,5.f,9.5f};
+    const auto first=follow(light,nullptr,none,none);
+    CHECK(first.slack==Slack&&first.pose[0]==10.f&&first.pose[1]==-3.f&&first.pose[3]==14.f);
+    light.pose[0]=11.9f;CHECK(follow(light,nullptr,first,none)==first&&follow(light,nullptr,none,first)==first);
+    light.pose[0]=12.5f;
+    const auto next=follow(light,nullptr,first,none);
+    CHECK(!(next==first)&&holds(next,light,Follow)&&holds(first,light,Slack));
+    light.pose[0]=15.5f;CHECK(follow(light,&next,first,none)==next&&!holds(first,light,Slack));   // one load at a time
+    light.pose[3]=11.f;CHECK(!holds(next,light,Slack));
+    light.source=8;CHECK(follow(light,&next,first,none).source==8);
+    CHECK(!holds(light,light,Slack));   // the crop of a lamp fits one place only
+    // Every face a light inside the crop needs must be listed.
+    const float centre[3]={};
+    unsigned state=1;
+    const auto random=[&](float low,float high){state=state*1103515245u+12345u;return low+(high-low)*float(state>>16&0x7fff)/32767.f;};
+    for(unsigned i=0;i<4000;++i){
+        const float at[3]={random(-4,4),random(-4,4),random(-4,4)},point[3]={random(-15,15),random(-15,15),random(-15,15)};
+        const float d[3]={point[0]-at[0],point[1]-at[1],point[2]-at[2]};
+        unsigned axis=0;
+        for(unsigned k=1;k<3;++k)if(std::fabs(d[k])>std::fabs(d[axis]))axis=k;
+        CHECK((nlvk::held_crop::faces(centre,4.f,point,point)>>(2*axis+(d[axis]<0)))&1u);
+    }
+    const float low[3]={9,-1,-1},high[3]={10,1,1};
+    CHECK(nlvk::held_crop::faces(centre,1.f,low,high)==1u);
+}
+
 // Lights-gi step 10: a decoded draw bank becomes D3D9's equipment light, and AttachedLightShadows marks it through publish.
 static void equipmentLights(){
     using namespace nlvk::equipment_fog;
@@ -1709,9 +1740,12 @@ static void equipmentLights(){
     bank[16]=-3;bank[17]=2;bank[18]=5;bank[19]=1;       // slot 0 view-space position
     bank[32]=.5f;bank[36]=.7f;bank[40]=.03f;            // the constant, linear and quadratic denominators
     NorthlightEquipmentLights::Native native;
-    CHECK(decode(bank,inverseView,camera,native)&&native.position[0]==-3.f&&native.position[1]==2.f&&native.position[2]==5.f);
+    CHECK(decodeLight(bank,0,inverseView,camera,native)&&native.position[0]==-3.f&&native.position[1]==2.f&&native.position[2]==5.f);
     float invalid[BankFloats];std::memcpy(invalid,bank,sizeof bank);invalid[3]=0;
-    CHECK(!decode(invalid,inverseView,camera,native));
+    CHECK(!decodeLight(invalid,0,inverseView,camera,native)&&!decodeLight(bank,1,inverseView,camera,native));
+    CHECK(pointLights({"Diffuse_T1:13"})==1&&pointLights({"Diffuse_T1:15"})==2&&pointLights({"Diffuse_T1_Env:27"})==3&&pointLights({"Diffuse_Env:9"})==4);
+    CHECK(!pointLights({"Diffuse_T1:11"})&&!pointLights({"Diffuse_T1:10","Diffuse_T1:20"})&&!pointLights({"Diffuse_T1:13","Diffuse_T1:15"}));
+    CHECK(pointLights({"Diffuse_T1:13","Diffuse_T1_T1:13"})==1&&!pointLights({})&&!pointLights({"MapObjDiffuse_T1:13"})&&!pointLights({"Diffuse_T1:"}));
     static NorthlightEquipmentLights::Tracker equipment;
     static NorthlightParticleLights::Frame particles;
     static NorthlightLocalLightSelection::Tracker selection;

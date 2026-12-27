@@ -2,20 +2,33 @@
 
 #include "../lights/equipment_lights.h"
 #include "../lights/particle_lights.h"
+#include <string>
+#include <vector>
 
 namespace nlvk::equipment_fog {
-// Translated stock Diffuse_T1:13 consumes one point light through c17,
-// c21 and the x lanes of c25–c27.
-constexpr bool singlePointShader(uint64_t hash){
-    return hash==0x4cd00b681436dedbull;
+// How many point lights a stock model vertex shader reads (colours from c17, positions from c21, one lane each of c25-c27).
+// The last digit of its permutation says so: 3, 5, 7 and 9 for one to four. Other shaders leave old lights in those registers.
+inline unsigned pointLights(const std::vector<std::string>& names){
+    unsigned lights=0;
+    for(size_t i=0;i<names.size();++i){
+        const auto& name=names[i];
+        const auto colon=name.find(':');
+        if(name.compare(0,8,"Diffuse_")||colon==std::string::npos||colon+1==name.size()||
+           name.find_first_not_of("0123456789",colon+1)!=std::string::npos)return 0;
+        const unsigned digit=unsigned(name.back()-'0'),count=digit%2?digit/2:0;
+        if(i&&count!=lights)return 0;
+        lights=count;
+    }
+    return lights;
 }
+constexpr unsigned ReadLimit=128; // model instances whose bank one pass reads
 constexpr uint32_t BankRow=34; // ReadVertexReg(c) reads shadowBase + 17 + c.
 constexpr size_t BankFloats=44;
 
-inline bool decode(const float* bank,const float* inverseView,const float* position,
-                   NorthlightEquipmentLights::Native& light){
-    return bank[3]==1.f&&bank[19]==1.f&&
-        NorthlightEquipmentLights::decode(bank,0,inverseView,position,light);
+inline bool decodeLight(const float* bank,unsigned slot,const float* inverseView,const float* position,
+                        NorthlightEquipmentLights::Native& light){
+    return slot<4&&bank[4*slot+3]==1.f&&bank[16+4*slot+3]==1.f&&
+        NorthlightEquipmentLights::decode(bank,slot,inverseView,position,light);
 }
 
 // NorthlightEquipmentLights::light marks its output with this id prefix. The cache can hold kind 2 records too, so kind alone no longer says "equipment".

@@ -501,11 +501,16 @@ flash_layer, flash_cache = private_layer('lamp-flash')
 fog_options = dict(lamp_options, worldfog=1, fognoise=0, catalogue_lamps=0, haze_scene='catalogue-fog')
 regional_fog_options = dict(fog_options, worldfog=0, regionalfog=1, haze_scene='catalogue-fog-regional')
 missing_fog = dict(fog_options, haze_scene='catalogue-fog-no-terrain')
-equipment_hash = 14695981039346656037
-for byte in (shaders/'model.vert.spv').read_bytes():
-    equipment_hash = ((equipment_hash ^ byte) * 1099511628211) & ((1 << 64) - 1)
-equipment_options = dict(fog_options, equipment_fog_hash=f'{equipment_hash:016x}')
-equipment_lamp_options = dict(lamp_options, equipment_fog_hash=f'{equipment_hash:016x}', extra_frames=12)
+def shader_hash(name):
+    value = 14695981039346656037
+    for byte in (shaders/name).read_bytes():
+        value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return f'{value:016x}'
+equipment_options = dict(fog_options, equipment_fog_hash=shader_hash('model.vert.spv'))
+equipment_lamp_options = dict(lamp_options, equipment_fog_hash=shader_hash('model.vert.spv'), extra_frames=12)
+# The client records the world straight into the primary when little is visible.
+two_lights = {'NORTHLIGHT_TEST_EQUIPMENT_LIGHTS': '2'}   # the model shader reads two point lights
+inline_world = dict(reuse_world='submitted', test_env={'NORTHLIGHT_TEST_WORLD_DIRECT': '1'})
 
 ((plain, plain_log), (clear, clear_log), (lit, lamp_log), (final, final_log), (final_one, _),
  (ao_plain, _), (ao_final, ao_final_log), (one, one_log), (no_token_frame, no_token_log), (flash_frame, flash_log),
@@ -515,7 +520,10 @@ equipment_lamp_options = dict(lamp_options, equipment_fog_hash=f'{equipment_hash
  (eqf_inv_c, _), (eqf_inv_d, eqf_inv_log), (eqf_unx_c, _), (eqf_unx_d, eqf_unx_log),
  (eqf_dup_c, _), (eqf_dup_d, eqf_dup_log),
  (eq_off, eq_off_log), (eq_on, eq_log),
- (inv_clear, _), (inv_dark, inv_log), (unex_clear, _), (unex_dark, unex_log)) = run_parallel([
+ (inv_clear, _), (inv_dark, inv_log), (unex_clear, _), (unex_dark, unex_log),
+ (eq_inline_off, _), (eq_inline_on, eq_inline_log), (eqf_inline_off, _), (eqf_inline_on, eqf_inline_log),
+ (eq_second_off, _), (eq_second_on, eq_second_log), (eq_second_one, eq_second_one_log),
+ (_, eq_ind_log), (_, eq_cull_log)) = run_parallel([
     (3, dict(catalogue_lamps=0, **lamp_options)),
     (3, dict(catalogue_lamps=0, local_lighting_view=1, **lamp_options)),
     (3, dict(catalogue_lamps=1, local_lighting_view=1, **lamp_options)),
@@ -548,6 +556,17 @@ equipment_lamp_options = dict(lamp_options, equipment_fog_hash=f'{equipment_hash
     (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='invalid', **equipment_lamp_options)),
     (3, dict(catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='unexecuted', **equipment_lamp_options)),
     (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='unexecuted', **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='valid', **inline_world, **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid', **inline_world, **equipment_lamp_options)),
+    (3, dict(equipment_fog=0, equipment_fog_bank='valid', **inline_world, **equipment_options)),
+    (3, dict(equipment_fog=1, equipment_fog_bank='valid', **inline_world, **equipment_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='second', test_env=two_lights, **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='second', test_env=two_lights, **equipment_lamp_options)),
+    (3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='second', **equipment_lamp_options)),
+    *[(3, dict(catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='indirect',
+               **dict(equipment_lamp_options, haze_scene=f'static-sun-actor-indirect-{kind}',
+                      equipment_fog_hash=shader_hash('actor-shadow.vert.spv'))))
+      for kind in ('indexed', 'culled')],
 ])
 
 assert 'LOCALLIGHTS' not in clear_log and clear == plain, 'a gate that is off produced a local-lighting buffer'
@@ -631,6 +650,18 @@ for bank, b_clear, b_dark, b_log in (('invalid', inv_clear, inv_dark, inv_log),
                                      ('unexecuted', unex_clear, unex_dark, unex_log)):
     assert b_dark == b_clear and 'EQUIPMENTLIGHTS' not in b_log, bank
 print(f'equipment lights: {eq_lit} receiver pixels lit by one light bank with Fog off; invalid and unexecuted banks add none')
+assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in eq_inline_log, ('an inline world pass lost its equipment lights', eq_inline_log[-2400:])
+eq_inline_lit = sum(px[2] > ref[2] + 4 for row, control in zip(eq_inline_on, eq_inline_off) for px, ref in zip(row, control))
+assert eq_inline_lit == eq_lit, (eq_inline_lit, eq_lit)
+assert 'STOCKM2FOGLIGHT active map=Kalimdor medium=imported' in eqf_inline_log, eqf_inline_log[-2400:]
+assert eqf_inline_on != eqf_inline_off, 'an inline world pass lost its equipment fog light'
+print(f'equipment lights in an inline world pass: {eq_inline_lit} receiver pixels lit')
+assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in eq_second_log, ('a two-light shader lost its second light', eq_second_log[-2400:])
+assert sum(px[2] > ref[2] + 4 for row, control in zip(eq_second_on, eq_second_off) for px, ref in zip(row, control)) == eq_lit
+assert 'EQUIPMENTLIGHTS' not in eq_second_one_log and eq_second_one == eq_second_off, 'a one-light shader read a light it does not use'
+for kind, i_log in (('indexed', eq_ind_log), ('culled', eq_cull_log)):
+    assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in i_log, (f'an {kind} indirect draw lost its equipment light', i_log[-2400:])
+print('equipment lights: read from indirect draws, with the commands written by the CPU and by the culling shader')
 
 # The nearer blue source lights the receiver. Only the red lamp initially casts a shadow.
 point_shadow_quad = [(26, -13.2, -5.2), (26, -10.8, -5.2), (26, -10.8, -2.8), (26, -13.2, -2.8)]
@@ -666,14 +697,17 @@ for tile in ('31_31', '31_32', '32_31', '32_33', '33_31', '33_32', '33_33', '31_
     copy2(attached_cache / 'Kalimdor/32_32.fg3', attached_cache / f'Kalimdor/{tile}.fg3')
 (attached_cache / 'lights/Kalimdor.fgl').write_bytes(struct.pack('<4s3I', b'FGL1', 2, 48, 0))
 attached_options = dict(point_shadow_options, directory=attached_layer, catalogue_lamps=1, equipment_lights=1,
-                        equipment_fog_hash=f'{equipment_hash:016x}', equipment_fog_bank='valid', extra_frames=14,
+                        equipment_fog_hash=shader_hash('model.vert.spv'), equipment_fog_bank='valid', extra_frames=14,
                         catalogue_point_shadow='wait', point_shadows=1, point_shadow_slots=4, point_shadow_distance=48,
                         quality={'WorldShadows': 1, 'ShadowStrength': 0})
+# The carrier walks five yards while the casters load in the background.
+walking_options = dict(attached_options, catalogue_point_shadow=None, extra_frames=50,
+                       test_env={'NORTHLIGHT_TEST_EQUIPMENT_WALK': '0.1', 'NORTHLIGHT_TEST_EXTRA_FRAME_SLEEP_MS': '10'})
 
 ((base, _), (unshadowed, _), (shadowed, ps_log),
  (serial, _), (concurrent, worker_log), (unclipped, full_log),
  (one, one_log), (budget, budget_log), (_, six_log), (_, cycle_log), (incomplete, incomplete_log),
- (held_plain, _), (held_cast, held_log), (held_inner, _), (held_wide, _)) = run_parallel([
+ (held_plain, _), (held_cast, held_log), (held_inner, _), (held_wide, _), (walk_plain, _), (walk_cast, walk_log)) = run_parallel([
     (3, dict(catalogue_lamps=0, **point_shadow_options)),
     (3, dict(catalogue_lamps=1, **point_shadow_options)),
     (3, dict(recreate=True, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='repeat', **point_shadow_options)),
@@ -689,6 +723,8 @@ attached_options = dict(point_shadow_options, directory=attached_layer, catalogu
     (3, dict(attached_light_shadows=1, attached_shadow_inner=0, **attached_options)),
     (3, dict(attached_light_shadows=1, attached_shadow_inner=150, **attached_options)),
     (3, dict(attached_light_shadows=1, attached_shadow_inner=300, **attached_options)),
+    (3, dict(attached_light_shadows=0, **walking_options)),
+    (3, dict(attached_light_shadows=1, attached_shadow_inner=0, **walking_options)),
 ])
 
 assert unshadowed != base and unshadowed[:SKY_ROWS] == base[:SKY_ROWS], 'the composite did not light the lamps'
@@ -728,6 +764,9 @@ assert held_shaded > 100, f'the attached light cast no shadow: {held_shaded}'
 assert held_inner == held_plain, 'a caster inside AttachedShadowInner still shaded the receiver'
 assert held_wide == held_cast, 'AttachedShadowInner at or past the light range changed the shadow'
 print(f'attached light: {held_shaded} receiver pixels shaded by a caster; the inner sphere removes it')
+walk_shaded = sum(any(px[i] < ref[i] - 4 for i in range(3)) for row, control in zip(walk_cast, walk_plain) for px, ref in zip(row, control))
+assert abs(walk_shaded - held_shaded) < held_shaded * .2, (f'a moving light shaded {walk_shaded} pixels, a still one {held_shaded}', walk_log[-1500:])
+print(f'moving attached light: {walk_shaded} receiver pixels shaded')
 check_lamp_shadows(run, write_world_geometry, fixture_dir, out)
 
 # The reflector is offscreen and present only in the world cache. The GPU sees

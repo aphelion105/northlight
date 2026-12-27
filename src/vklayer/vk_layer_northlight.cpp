@@ -505,7 +505,7 @@ struct Device {
     std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
     std::unordered_set<uint64_t> terrainShadowLogged;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
-    std::unordered_map<VkPipeline,bool> fogSources;  // opaque model pipelines and exact light bank
+    std::unordered_map<VkPipeline,uint8_t> fogSources;  // opaque model pipelines and the point lights they read
     std::unordered_map<VkShaderModule,std::string> modules;
     std::unordered_map<VkPipeline,std::string> pipelines;
     std::unordered_set<VkPipeline> terrainWeatherPipelines;
@@ -651,6 +651,7 @@ void loadManifest(){
             if(prior!=spirvClasses.end()&&prior->second.liquid!=liquid)liquid=nlvk::LiquidSurface::Unknown;
             spirvClasses[h]={nlvk::shaderRecordClass(names),true,weather};
             spirvClasses[h].liquid=liquid;
+            if(stage=="vertex")spirvClasses[h].pointLights=nlvk::equipment_fog::pointLights(names);
             ++read;
         }
         ++records;path.clear();names.clear();
@@ -1342,11 +1343,14 @@ void fixtureLiveVariant(Device* dev,VkPipeline original,const VkGraphicsPipeline
 #include "terrain_weather_auto.inl"
 #include "spell_fog_consumer.inl"
 
-bool stockEquipmentBank(uint64_t hash){
+uint8_t stockEquipmentBank(const ModuleClass& vertex){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-    if(const char* exact=getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_HASH"))return hash==strtoull(exact,nullptr,16)&&hash;
+    if(const char* exact=getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_HASH")){
+        const char* lights=getenv("NORTHLIGHT_TEST_EQUIPMENT_LIGHTS");
+        return vertex.hash&&vertex.hash==strtoull(exact,nullptr,16)?uint8_t(lights?atoi(lights):1):uint8_t(0);
+    }
 #endif
-    return nlvk::equipment_fog::singlePointShader(hash);
+    return uint8_t(vertex.pointLights);
 }
 
 thread_local VkPipeline boundPipeline=VK_NULL_HANDLE;   // the pipeline last bound by this recording thread
@@ -1380,7 +1384,7 @@ void registerGraphicsPipelines(Device* dev,uint32_t count,const VkGraphicsPipeli
          const auto weather=vertex.weather==NorthlightWeather::Kind::None?pixel.weather:vertex.weather;
          if(weather!=NorthlightWeather::Kind::None)dev->weatherPipelines.emplace(out[i],weather);
          if(cls==nlvk::DrawClass::Model&&opaqueActorPipeline(c))
-             dev->fogSources.emplace(out[i],stockEquipmentBank(vertex.hash));}
+             dev->fogSources.emplace(out[i],stockEquipmentBank(vertex));}
 
         label+=" class=";label+=nlvk::drawClassName(cls);
         const auto* ds=depth;
@@ -2207,7 +2211,8 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
 thread_local VkPipeline boundEffectPipeline=VK_NULL_HANDLE;
-thread_local bool boundFogSource=false,boundEquipmentBank=false,boundModelEffect=false;
+thread_local bool boundFogSource=false,boundModelEffect=false;
+thread_local uint8_t boundEquipmentBank=0;
 thread_local NorthlightWeather::Kind boundWeather=NorthlightWeather::Kind::None;
 std::atomic<uint32_t> hiddenClasses{0};
 std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
@@ -2218,7 +2223,7 @@ void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     bool fog=false;
     {std::shared_lock<std::shared_mutex> r(classLock);auto i=dev->pipelineClasses.find(pipeline);if(i!=dev->pipelineClasses.end())c=i->second;
      const auto source=dev->fogSources.find(pipeline);
-     fog=source!=dev->fogSources.end();boundEquipmentBank=fog&&source->second;
+     fog=source!=dev->fogSources.end();boundEquipmentBank=fog?source->second:0;
      boundModelEffect=false;
      if(c==nlvk::DrawClass::Model&&!fog){
          const auto mask=dev->maskVariants.find(pipeline);
@@ -2481,7 +2486,7 @@ void replayPipeline(VkCommandBuffer cb,VkPipeline p,VkPipeline live,bool dynamic
 }
 template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,uint32_t primitives,const ReplayIndirect& indirect,F&& f){
     if(boundCb!=cb||!boundFogSource)return;
-    const bool equipment=boundEquipmentBank&&equipmentFogWanted.load(std::memory_order_relaxed);
+    const uint8_t equipment=equipmentFogWanted.load(std::memory_order_relaxed)?boundEquipmentBank:0;
     if(!equipment&&!actorReplayWanted.load(std::memory_order_relaxed))return;
     auto* l=replayOf(cb);
     if(equipment&&equipmentFogTraceWanted.load(std::memory_order_relaxed)){
@@ -4702,6 +4707,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         if(const auto l=dev->replayLists.find(cb);l!=dev->replayLists.end())l->second->surfaceDraws=0;
     }
     if(replayEnabled&&journalWorldPass(dev,b->renderPass,b->framebuffer)){
+        const uint64_t inlineStamp=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&equipmentFogWanted.load(std::memory_order_relaxed)?spellFogOpenFrame(true):0;
         // Journal this primary's inline draws for the mask replay; passEnded switches it off again. The journal starts
         // with the state the primary set before the pass, so draws relying on it replay, and the state can be restored.
         std::lock_guard<std::mutex> g(replayLock);
@@ -4710,6 +4716,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->skyLayerDraws=0;l->felDraws=0;l->receiverDraws=0;l->sceneDraws=0;l->skyFlashDraws=0;l->skyPreserveNative=l->skyDomeSeen=l->skyForegroundSeen=false;l->activeQueries=0;l->dynamicTopology=VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;l->modelCount=l->buildingCount=l->buildingBatchCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=l->waterViewportChanged=l->waterUnsupported=false;
         l->directWater=contents==VK_SUBPASS_CONTENTS_INLINE&&!b->pNext&&!blocked&&dev->waterSceneDevice&&waterJournalWanted.load(std::memory_order_relaxed);
+        l->earlySpellStamp=inlineStamp;
         l->active=true;
     }
 }
@@ -5429,7 +5436,7 @@ void prepareDrawDepth(Device* dev,VkCommandBuffer cb){
     std::shared_lock<std::shared_mutex> lock(classLock);
     const auto fog=dev->fogSources.find(effect);
     boundFogSource=fog!=dev->fogSources.end();
-    boundEquipmentBank=boundFogSource&&fog->second;
+    boundEquipmentBank=boundFogSource?fog->second:0;
     const auto mask=dev->maskVariants.find(effect);
     boundModelEffect=boundClass==nlvk::DrawClass::Model&&!boundFogSource&&
         mask!=dev->maskVariants.end()&&mask->second.kind==MaskKind::Effect;

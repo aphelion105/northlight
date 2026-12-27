@@ -216,11 +216,24 @@ struct ModelData {
         if(const char* equipment=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK")){
             // Fixture view is +world X with right +Y and up +Z.
             const float color[]={1.f,.25f,.1f,std::strcmp(equipment,"invalid")?1.f:0.f};
-            const float point[]={std::strcmp(equipment,"duplicate")?-11.f:0.f,-4.f,24.f,1.f};
-            const float falloff[]={.5f,0,0,0, .7f,0,0,0, .03f,0,0,0};
-            std::memcpy(bytes+RowOffset+16*(block+34),color,sizeof color);
-            std::memcpy(bytes+RowOffset+16*(block+38),point,sizeof point);
-            std::memcpy(bytes+RowOffset+16*(block+42),falloff,sizeof falloff);
+            float point[]={std::strcmp(equipment,"duplicate")?-11.f:0.f,-4.f,24.f,1.f};
+            if(const char* walk=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_WALK")){
+                // Yards per frame along world X. The last extra frame ends at the place of a light that never moved.
+                static int left=std::atoi(std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES"));
+                point[2]+=float(std::atof(walk))*float(left--);
+            }
+            // "second": the light is the shader's second one. "indirect": only the actor of the indirect batch has it.
+            const uint32_t slot=std::strcmp(equipment,"second")?0:1;
+            uint32_t lit=block;
+            if(!std::strcmp(equipment,"indirect")){
+                lit=8;
+                std::memcpy(bytes+160+152,&lit,sizeof lit);
+                std::memcpy(bytes+RowOffset+16*(lit+19),projection,sizeof projection);
+            }
+            float falloff[12]{};falloff[slot]=.5f;falloff[4+slot]=.7f;falloff[8+slot]=.03f;
+            std::memcpy(bytes+RowOffset+16*(lit+34+slot),color,sizeof color);
+            std::memcpy(bytes+RowOffset+16*(lit+38+slot),point,sizeof point);
+            std::memcpy(bytes+RowOffset+16*(lit+42),falloff,sizeof falloff);
         }
         if(indirectShadow){
             const uint32_t foreignBlock=12;
