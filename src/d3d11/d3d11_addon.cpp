@@ -706,7 +706,13 @@ void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipe
     }
     if (subs->type==api::pipeline_subobject_type::vertex_shader && (kind==Shader::Actor || kind==Shader::Model)) {
         const auto &desc=*static_cast<const api::shader_desc *>(subs->data);
-        const auto slots=NativeLighting::slots(desc.code,desc.code_size);
+        NativeLighting::ReceiverInputs reads;
+        const auto slots=NativeLighting::slots(desc.code,desc.code_size,&reads);
+        if (receiver==ReceiverKind::Ordinary) {
+            if (kind==Shader::Actor && reads.modelSun) receiver=ReceiverKind::PosedRoom;
+            if (kind==Shader::Actor && reads.emissive) receiver=ReceiverKind::Emissive;
+            if (kind==Shader::Model && reads.wmoSun) receiver=ReceiverKind::LitWmo;
+        }
         if (slots) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(shaderLights,sizeof slots,&slots);
     }
     if (subs->type==api::pipeline_subobject_type::vertex_shader) {
@@ -2579,8 +2585,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             }
         }
     }
-    struct ReceiverSubmission {Device *owner;bool authored;};
-    ReceiverSubmission receiver{s,false};
+    struct ReceiverSubmission {Device *owner;int level;};
+    ReceiverSubmission receiver{s,-1};
     DrawCall finalCall=call;
     if (s->boundMaterial && !s->boundMaterial->receiverCode.empty() && !frame.done && frame.color && frame.depth &&
         frame.camera && frame.hasScene && !s->settings.debug && (s->shadowStrength>0 || s->probeLighting || frame.world[52][0]>0)) {
@@ -2603,22 +2609,31 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     }
     if (s->prelitEnabled && !s->prelit.invalid && !frame.done && frame.color && frame.depth && frame.hasScene && !s->settings.debug &&
         (s->prelit.active || s->receiver!=ReceiverKind::Ordinary)) {
-        receiver.authored=s->receiver==ReceiverKind::BakedWmo;
-        if (s->receiver==ReceiverKind::RigidRoom && s->rigidPrelit && frame.hasSky) {
+        if (s->receiver==ReceiverKind::BakedWmo) receiver.level=NorthlightUnlitReceiver::RoomSharedTint;
+        if (s->receiver==ReceiverKind::Emissive) receiver.level=0;
+        if ((s->receiver==ReceiverKind::RigidRoom || s->receiver==ReceiverKind::PosedRoom ||
+             s->receiver==ReceiverKind::LitWmo) && frame.hasSky) {
             ComPtr<ID3D11Buffer> buffer;UINT first=0,count=0;Rows rows{};
             s->context->VSGetConstantBuffers1(0,1,&buffer,&first,&count);
             if (count>=12 && constantRows(buffer.Get(),first,count,rows)) {
                 float ambient[3],direct[3];
                 NorthlightWmoContext::rgb(frame.sky.packedAmbient,ambient);NorthlightWmoContext::rgb(frame.sky.packedDirect,direct);
-                receiver.authored=NorthlightUnlitReceiver::lightingOverride(rows.c[10],ambient,direct,true,&s->outdoorLightHistory);
+                if (s->receiver==ReceiverKind::LitWmo) {
+                    if (NorthlightUnlitReceiver::lightingOverride(rows.c[10],ambient,direct))
+                        receiver.level=NorthlightUnlitReceiver::authoredLevel(true);
+                } else {
+                    receiver.level=NorthlightUnlitReceiver::modelRoomReceiver(rows.c[10],ambient,direct,false,
+                        s->receiver==ReceiverKind::PosedRoom,s->rigidPrelit,&s->outdoorLightHistory,
+                        count>=13?rows.c[12]:nullptr,frame.camera?frame.world[3]:nullptr,frame.sky.lightDirection);
+                }
             }
         }
-        if (receiver.authored || s->prelit.active) {
+        if (receiver.level>=0 || s->prelit.active) {
             finalCall.observer=&receiver;
             finalCall.observe=[](void *data,ID3D11DeviceContext *ctx,const DrawCall &draw) {
                 auto &record=*static_cast<ReceiverSubmission *>(data);auto &s=*record.owner;
-                s.prelit.observe(s.device.Get(),ctx,draw,s.frame.color.Get(),s.frame.depth.Get(),record.authored,s.receiverReplay,
-                    s.receiver==ReceiverKind::RigidRoom);
+                s.prelit.observe(s.device.Get(),ctx,draw,s.frame.color.Get(),s.frame.depth.Get(),record.level>=0,s.receiverReplay,
+                    record.level>=0?unsigned(record.level):0,false,s.receiver);
             };
         }
     }

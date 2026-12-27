@@ -100,8 +100,8 @@ inline constexpr unsigned long RoomRef[]={AuthoredBit,AuthoredBit|PrelitBit,Auth
 // Vertex colors can include authored fixtures that the probes cannot replace.
 inline constexpr float RoomAmbientShare[]={0.f,1.f/3.f,2.f/3.f,.8f,.25f,.8f};
 inline constexpr unsigned RoomLevelCount=sizeof(RoomRef)/sizeof(RoomRef[0]);
-// Posed M2s already receive interpolated room lighting from the client.
-// Preserve that bank while the prelit pass adds incoming light.
+// Only explicitly unprotected rigid props admit a mixed bank. A verified
+// lightmap tint can instead follow the room's own retention (see below).
 inline constexpr bool modelRoomProbeOcclusion(bool menuScene,unsigned family,bool skinned,bool preserveRigidRoomLight){
     return !menuScene&&family==3&&!skinned&&!preserveRigidRoomLight;
 }
@@ -114,7 +114,6 @@ inline unsigned long roomStencilMask(unsigned levels,bool unlit=false){
     return mask;
 }
 // A WMO with its own light bank has no regional sun component to protect.
-// Posed models keep their own bank. Only eligible rigid models override level 0.
 inline constexpr unsigned authoredLevel(bool roomWmo){return roomWmo?RoomSharedTint:0;}
 inline constexpr float retainedFill(unsigned percent){return float(percent)*.01f;}
 inline constexpr float removableFill(unsigned percent){return 1.f-retainedFill(percent);}
@@ -153,5 +152,48 @@ inline unsigned roomAmbientLevel(const float* bank){
         }
     }
     return !level&&quarter?RoomAmbientQuarter:level;
+}
+// CMapStaticEntity::AdjustLightmap splits a room colour into directional
+// and ambient rows. The directional floor is 112 for WMO props and 168 for
+// sampled entities. Brighter tints cap ambient at 96. Require both the tint
+// and that normalization, so interpolated actor colours keep their own fill.
+inline unsigned modelRoomLevel(const float* bank,unsigned level,bool allowMixed){
+    if(allowMixed)return level;
+    if(level!=RoomSharedTint)return 0;
+    const float direct=lightPeak(bank),ambient=lightPeak(bank+4);
+    constexpr float step=ModelColorStep+ModelRoundoff;
+    if(ambient>96*ModelColorStep+step||direct<112*ModelColorStep-step||direct>1.f+ModelRoundoff)return 0;
+    return ambient>=96*ModelColorStep-step||std::fabs(direct-112*ModelColorStep)<=step||
+           std::fabs(direct-168*ModelColorStep)<=step?RoomSharedTint:0;
+}
+// A moving entity can interpolate ambient independently of the regional sun.
+// Prove the same sun in view space and a matching native direct colour before
+// treating that draw as an outdoor receiver. c12 points away from the light.
+inline bool modelUsesRegionalSun(const float* bank,const float* direction,const float* inverseView,
+                                 const float* sun,const float* direct){
+    const float peak=lightPeak(direct);
+    if(!(peak>.02f))return false;
+    const float scale=lightPeak(bank)/peak;
+    if(!(scale>=.5f-ModelRoundoff&&scale<=1.f+ModelRoundoff))return false;
+    const float length2=direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2];
+    if(!(std::fabs(length2-1.f)<=.001f))return false;
+    for(unsigned i=0;i<3;++i){
+        const float* row=inverseView+4*i;
+        const float expected=row[0]*sun[0]+row[1]*sun[1]+row[2]*sun[2];
+        if(!(std::fabs(expected+direction[i])<=.001f&&std::fabs(bank[i]-direct[i]*scale)<=ModelRoundoff))return false;
+    }
+    return true;
+}
+// M2 c10/c11 carry direct and ambient respectively. A negative result is an
+// outdoor draw, zero preserves the native fill, and positive levels select
+// the same room contribution across all rendering backends.
+inline int modelRoomReceiver(const float* bank,const float* ambient,const float* direct,bool menu,bool skinned,
+                             bool preserveRigidRoomLight,const OutdoorLightHistory* history=nullptr,
+                             const float* direction=nullptr,const float* inverseView=nullptr,const float* sun=nullptr){
+    if(!lightingOverride(bank,ambient,direct,true,menu?nullptr:history))return -1;
+    if(menu)return 0;
+    if(direction&&inverseView&&sun&&modelUsesRegionalSun(bank,direction,inverseView,sun,direct))return -1;
+    const bool allowMixed=modelRoomProbeOcclusion(false,3,skinned,preserveRigidRoomLight);
+    return int(modelRoomLevel(bank,roomAmbientLevel(bank),allowMixed));
 }
 }

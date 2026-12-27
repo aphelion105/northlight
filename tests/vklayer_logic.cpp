@@ -2387,16 +2387,42 @@ static void receiverKinds(){
     history.update("Azeroth",roomAmbient,roomDirect,26);
     CHECK(nlvk::receiverKind(DC::Model,scaledDirect,roomAmbient,roomDirect,false,true,true,false,&history)==0);
     CHECK(nlvk::receiverKind(DC::Model,scaledDirect,roomAmbient,roomDirect,true,true,true,false,&history)==5);
-    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,true,true,false,&history)==5);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,true,true,false,&history)==5+R::RoomSharedTint);
     CHECK(R::roomAmbientLevel(playerRoom)==R::RoomSharedTint);
-    // A rigid M2 with GIPreserveRigidRoomLight off takes the room level (probe occlusion); on, or skinned, the plain authored kind.
+    // A sampled room tint with a 168/255 directional peak uses the room's retention even on a posed model.
+    // Other mixed banks still respect the rigid-prop setting and the skinning proof.
+    const float mixed[8]={.4f,.35f,.2f,0,.24f,.21f,.21f,0};
+    CHECK(nlvk::receiverKind(DC::Model,mixed,roomAmbient,roomDirect,false,false,false)==6);
+    CHECK(nlvk::receiverKind(DC::Model,mixed,roomAmbient,roomDirect,false,false,true)==5);
+    CHECK(nlvk::receiverKind(DC::Model,mixed,roomAmbient,roomDirect,false,true,false)==5);
     CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,false,false)==5+R::RoomSharedTint);
-    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,false,true)==5);
-    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,true,false)==5);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,false,true)==5+R::RoomSharedTint);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,true,false)==5+R::RoomSharedTint);
     CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,true,false,false)==5);   // a menu scene keeps the plain kind
     const float rugAmbient[3]={.23529f,.28627f,.33333f},rugDirect[3]={.15686f,.22353f,.29020f};
     const float rugRoom[8]={.68235f,.58039f,.50980f,0,.37647f,.31765f,.28235f,0};
-    CHECK(nlvk::receiverKind(DC::Model,rugRoom,rugAmbient,rugDirect,false,true,true)==5);
+    CHECK(nlvk::receiverKind(DC::Model,rugRoom,rugAmbient,rugDirect,false,true,true)==5+R::RoomSharedTint);
+    CHECK(nlvk::receiverRoomLevel(DC::Wmo,4)==int(R::RoomSharedTint));
+    CHECK(nlvk::receiverRoomLevel(DC::Model,4)==3);
+    CHECK(nlvk::receiverRoomLevel(DC::Model,5+R::RoomSharedTint)==int(R::RoomSharedTint));
+    CHECK(nlvk::receiverRoomLevel(DC::Model,0)==-1);
+    using Mode=nlvk::ModelLighting;
+    CHECK(nlvk::modelVertexLighting({"Diffuse_T1:1","Diffuse_T1:3"})==Mode::Lit);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_T1:0","Diffuse_T1","Diffuse_T1:2","Diffuse_T1:8"})==Mode::Unlit);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_T1:10","Diffuse_T1:18"})==Mode::Unlit);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_Env_T2:88"})==Mode::Unlit);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_Env_T2:89"})==Mode::Lit);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_T1:1","Diffuse_T1:0"})==Mode::Unknown);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_T1:1","Diffuse_T1"})==Mode::Unknown);
+    CHECK(nlvk::modelVertexLighting({"Diffuse_T1:0","Diffuse_T2"})==Mode::Unknown);
+    CHECK(nlvk::modelVertexLighting({})==Mode::Unknown);
+    for(const char* alias:{"Diffuse_T1","Diffuse_T1:","Diffuse_T1:-1","Diffuse_T1:x0","Diffuse_T1:90","Diffuse_T1:00",
+                           "Diffuse_unknown:0","Diffuse_Proj_Proj:0","Combiners_Mod:1","CDiffuse_T1:2"})
+        CHECK(nlvk::modelVertexLighting({alias})==Mode::Unknown);
+    const float actor[8]={.12f,.45f,.8f,0,.33f,.21f,.54f,0};
+    const float rotated[12]={0,1,0,0,-1,0,0,0,0,0,1,0},sun[3]={0,1,0},ray[3]={-1,0,0};
+    CHECK(nlvk::receiverKind(DC::Model,actor,roomAmbient,roomDirect,false,true,true,false,nullptr,ray,rotated,sun)==0);
+    CHECK(nlvk::receiverKind(DC::Model,actor,roomAmbient,roomDirect,false,true,true,false,nullptr,sun,rotated,sun)==5);
     // The shared constants moved to src/world/receiver_light_bank.h.
     CHECK(R::Bit==0x40&&R::PrelitBit==0x20&&R::AuthoredBit==0x10&&R::roomStencilMask(1u<<3)==R::PrelitBit);
     CHECK(R::roomStencilMask(1u|(1u<<3))==(R::AuthoredBit|R::PrelitBit)&&R::RoomLevelCount==6);

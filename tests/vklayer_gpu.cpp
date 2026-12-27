@@ -208,10 +208,11 @@ struct ModelData {
         }
         if(const char* bank=std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
             // The WMO bank of draw 1: row 27 = native ambient rgb (the test's value), row 28 = the direct row, always (0,0,0,.5) like stock draws.
-            float ambient[4]={0,0,0,0};std::sscanf(bank,"%f,%f,%f",ambient,ambient+1,ambient+2);
-            const float direct[]={0,0,0,.5f};
-            std::memcpy(bytes+RowOffset+16*(block+27),ambient,sizeof ambient);
-            std::memcpy(bytes+RowOffset+16*(block+28),direct,sizeof direct);
+            // The M2 fixture supplies both rows in the opposite order, direct then ambient.
+            float first[4]={},second[4]={0,0,0,.5f};
+            std::sscanf(bank,"%f,%f,%f,%f,%f,%f",first,first+1,first+2,second,second+1,second+2);
+            std::memcpy(bytes+RowOffset+16*(block+27),first,sizeof first);
+            std::memcpy(bytes+RowOffset+16*(block+28),second,sizeof second);
         }
         if(const char* equipment=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK")){
             // Fixture view is +world X with right +Y and up +Z.

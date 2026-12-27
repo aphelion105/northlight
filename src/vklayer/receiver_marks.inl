@@ -4,7 +4,7 @@
 // its world pass and draws most walls from GPU-filled batches, so the marks are written afterwards: each room draw is replayed with
 // an EQUAL depth test into stencil bits 0x70. The world composite skips marked pixels, the room passes (world_composite.inl) redraw
 // them, and a last pass clears bits 0x70 again.
-// There is no unlit hash list. Every M2 keeps its room level at 0, as posed models do on D3D9.
+// Only proven lit M2 vertex programs have fresh direct, ambient and directional rows.
 // Any state the marks cannot rely on is a fallback: logged once as RECEIVERMARK fallback=<reason>, every receiver ordinary from then on.
 namespace receivermarks {
 using NorthlightUnlitReceiver::RoomRef;
@@ -24,7 +24,7 @@ void forget(Device* dev,VkPipeline pipeline){
         std::unique_lock<std::shared_mutex> w(classLock);
         const auto i=dev->marks.variants.find(pipeline);
         if(i==dev->marks.variants.end())return;
-        variant=i->second;dev->marks.variants.erase(i);
+        variant=i->second.pipeline;dev->marks.variants.erase(i);
     }
     dev->DestroyPipeline(dev->handle,variant,nullptr);
 }
@@ -90,9 +90,18 @@ std::string make(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateI
         if(!replayableDynamic(s))return "fallback:dynamic-state-not-replayed";
         dynamic.push_back(s);
     }
-    VkFormat format=VK_FORMAT_UNDEFINED;bool known=false;
+    VkFormat format=VK_FORMAT_UNDEFINED;bool known=false,unlit=false;
     {
         std::lock_guard<std::mutex> g(objectLock);
+        if(cls==nlvk::DrawClass::Model){
+            auto mode=nlvk::ModelLighting::Unknown;
+            for(uint32_t s=0;s<c.stageCount;++s)if(c.pStages[s].stage==VK_SHADER_STAGE_VERTEX_BIT){
+                const auto module=dev->moduleClasses.find(c.pStages[s].module);
+                if(module!=dev->moduleClasses.end())mode=module->second.modelLighting;
+            }
+            if(mode==nlvk::ModelLighting::Unknown)return "fallback:no-model-light-bank";
+            unlit=mode==nlvk::ModelLighting::Unlit;
+        }
         const auto i=dev->passShapes.find(c.renderPass);
         if(i!=dev->passShapes.end()&&i->second.depth<0)known=true;   // a pass without a depth attachment: no stencil aspect
         else if(i!=dev->passShapes.end()&&size_t(i->second.depth)<i->second.attachments.size()){
@@ -117,15 +126,25 @@ std::string make(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateI
         fallback(dev,ReceiverMarks::VariantFailed,attachment);
         return "fallback:variant-creation-failed";
     }
-    {std::unique_lock<std::shared_mutex> w(classLock);dev->marks.variants[original]=variant;}
-    if(!dev->marks.activeLogged.exchange(true))logf("RECEIVERMARK room marks available (%s) unlit=none",attachment.c_str());
+    bool rigid=false;
+    if(cls==nlvk::DrawClass::Model&&!nlvk::hasDynamicState(c.pDynamicState,VK_DYNAMIC_STATE_VERTEX_INPUT_EXT)&&c.pVertexInputState){
+        std::vector<uint32_t> locations;
+        for(uint32_t i=0;i<c.pVertexInputState->vertexAttributeDescriptionCount;++i)
+            locations.push_back(c.pVertexInputState->pVertexAttributeDescriptions[i].location);
+        rigid=nlvk::rigidVertexInputs(locations.data(),locations.size());
+    }
+    {std::unique_lock<std::shared_mutex> w(classLock);dev->marks.variants[original]={variant,rigid,unlit};}
+    if(!dev->marks.activeLogged.exchange(true))logf("RECEIVERMARK room marks available (%s)",attachment.c_str());
     return "variant";
 }
 // Whether the draw being recorded can be replayed as a room mark.
-bool recordable(Device* dev){
+bool recordable(Device* dev,bool& rigid,bool& unlit){
     if(!wanted.load(std::memory_order_relaxed)||dev->marks.failure.load(std::memory_order_relaxed))return false;
     std::shared_lock<std::shared_mutex> r(classLock);
-    return dev->marks.variants.count(boundEffectPipeline)!=0;
+    const auto i=dev->marks.variants.find(boundEffectPipeline);
+    if(i==dev->marks.variants.end())return false;
+    rigid=i->second.rigid;unlit=i->second.unlit;
+    return true;
 }
 
 ReceiverMarkStats stats;
@@ -166,13 +185,10 @@ void endFrame(unsigned long long frame){
 }
 
 // The room level that a light bank gives, or -1 when the object takes the outdoor light.
-int roomLevel(nlvk::DrawClass cls,const float* bank,const nlvk::FrameState& state){
-    const unsigned kind=nlvk::receiverKind(cls,bank,state.ambient,state.direct,false,cls==nlvk::DrawClass::Model,true,
-                                          false,&state.outdoorLightHistory);
-    if(kind<4)return -1;
-    // Kind 4 here is an authored WMO bank.
-    const unsigned level=kind==4?NorthlightUnlitReceiver::authoredLevel(true):kind-5;
-    return level<NorthlightUnlitReceiver::RoomLevelCount?int(level):-1;
+int roomLevel(const ReplayOp& op,const float* bank,const nlvk::FrameState& state,bool preserveRigidRoomLight){
+    const unsigned kind=nlvk::receiverKind(op.receiver,bank,state.ambient,state.direct,false,!op.rigidReceiver,
+        preserveRigidRoomLight,false,&state.outdoorLightHistory,state.camera?bank+8:nullptr,state.inverseView,state.lightDirection);
+    return nlvk::receiverRoomLevel(op.receiver,kind);
 }
 
 // The bytes of a binding when all of them are mapped, else 0. Under objectLock.
@@ -191,7 +207,7 @@ struct RoomDraw {
 // The room draws of one command buffer, in order. A batch is split, because each of its draws has its own light.
 // below: the camera is under water. D3D9 draws the surface above it from a scene without the lighting composite, so its marks keep
 // that light away. The client still reports an outdoor sky under the Dalaran sewers, so this cannot depend on being indoors.
-void roomDraws(Device* dev,const ReplayList& list,const nlvk::FrameState& state,bool below,std::vector<RoomDraw>& out){
+void roomDraws(Device* dev,const ReplayList& list,const nlvk::FrameState& state,bool below,bool preserveRigidRoomLight,std::vector<RoomDraw>& out){
     // The client keeps this data in video memory, where a single read takes about a microsecond. So the reads are grouped.
     struct Drawn {
         RoomDraw room;
@@ -207,11 +223,14 @@ void roomDraws(Device* dev,const ReplayList& list,const nlvk::FrameState& state,
     std::vector<CulledDraws> culled;
     for(const auto& op:list.ops)if(op.kind==ReplayOp::Receiver){
         ops.push_back(&op);
-        if(!op.instances&&op.indirect.indexed&&op.indirect.count&&culledOnGpu(dev,op.indirect))culled.push_back({&op.indirect});
+        if(!op.unlitReceiver&&!op.instances&&op.indirect.indexed&&op.indirect.count&&culledOnGpu(dev,op.indirect))culled.push_back({&op.indirect});
     }
     for(size_t i=0;i<culled.size();++i)if(!culled[i].searched)readCulledDraws(dev,culled,i);
     size_t next=0;
     for(const auto* op:ops){
+        // Every instance uses this same unlit shader. Replay the original
+        // draw intact, including GPU culling, without consulting any bank.
+        if(op->unlitReceiver){drawn.push_back({{op},nullptr,nullptr,0});continue;}
         const bool onGpu=next<culled.size()&&culled[next].call==&op->indirect;
         const auto* batch=onGpu?&culled[next++].draws:nullptr;
         if(op->receiver==nlvk::DrawClass::Liquid){
@@ -274,7 +293,8 @@ void roomDraws(Device* dev,const ReplayList& list,const nlvk::FrameState& state,
     for(auto& d:drawn)if(d.record)pieces.push_back({d.record,&d.block});
     NorthlightMappedRead::gather<4>(pieces);
 
-    struct Bank {const unsigned char* bytes;float values[8];};
+    // Vertex registers c10 through c12 start at block + 17 + 10.
+    struct Bank {const unsigned char* bytes;float values[12];};
     static thread_local std::vector<Bank> banks;
     static thread_local std::unordered_map<uint64_t,uint32_t> known;
     banks.clear();known.clear();
@@ -292,7 +312,7 @@ void roomDraws(Device* dev,const ReplayList& list,const nlvk::FrameState& state,
     for(const auto& d:drawn){
         if(d.record){
             const auto& bank=banks[d.block];
-            const int level=bank.bytes?roomLevel(d.room.op->receiver,bank.values,state):-1;
+            const int level=bank.bytes?roomLevel(*d.room.op,bank.values,state,preserveRigidRoomLight):-1;
             if(level<0)continue;
             // Neighbours with the same light stay one draw.
             if(d.room.draw.indexCount&&!out.empty()){
@@ -362,7 +382,7 @@ bool reset(Device* dev,VkCommandBuffer cb,HostFrame& f){
 }
 
 // Marks the rooms this world pass drew. Runs outside a render pass, with the depth still in the client's layout.
-ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& pass,const nlvk::FrameState& state,bool below){
+ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& pass,const nlvk::FrameState& state,bool below,bool preserveRigidRoomLight){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     ReceiverFrame out;
     if(dev->marks.failure.load(std::memory_order_relaxed))return out;
@@ -379,7 +399,7 @@ ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& p
         if(!list||!list->active||list->broken||!list->receiverDraws)continue;
         recorded+=list->receiverDraws;
         Rooms entry{list,{}};
-        roomDraws(dev,*list,state,below,entry.draws);
+        roomDraws(dev,*list,state,below,preserveRigidRoomLight,entry.draws);
         if(!entry.draws.empty())rooms.push_back(std::move(entry));
     }
     if(rooms.empty())return out;
@@ -396,16 +416,16 @@ ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& p
                 if(!bound){
                     std::shared_lock<std::shared_mutex> r(classLock);
                     const auto variant=dev->marks.variants.find(op.pipeline);
-                    if(variant!=dev->marks.variants.end())bound=variant->second;
+                    if(variant!=dev->marks.variants.end())bound=variant->second.pipeline;
                     if(bound)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,bound);
                 }
                 if(!bound)continue;
-                dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,uint32_t(RoomRef[room.level]));
+                dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,uint32_t(op.unlitReceiver?NorthlightUnlitReceiver::Bit:RoomRef[room.level]));
                 const auto& d=room.draw;
                 if(!d.indexCount)op.run(dev,cb);
                 else if(op.indirect.indexed)dev->CmdDrawIndexed(cb,d.indexCount,d.instanceCount,d.firstIndex,d.vertexOffset,d.firstInstance);
                 else dev->CmdDraw(cb,d.indexCount,d.instanceCount,d.firstIndex,d.firstInstance);
-                out.levels|=1u<<room.level;++marked;
+                out.levels|=op.unlitReceiver?ReceiverUnlit:1u<<room.level;++marked;
             }
             if(op.kind==ReplayOp::Receiver)bound=VK_NULL_HANDLE;   // the next draw can use another pipeline
         }
@@ -419,7 +439,7 @@ ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& p
     return out;
 }
 void gone(Device* dev){
-    for(const auto& e:dev->marks.variants)dev->DestroyPipeline(dev->handle,e.second,nullptr);
+    for(const auto& e:dev->marks.variants)dev->DestroyPipeline(dev->handle,e.second.pipeline,nullptr);
     for(const auto& e:dev->marks.resets){if(e.pipeline)dev->DestroyPipeline(dev->handle,e.pipeline,nullptr);dev->DestroyRenderPass(dev->handle,e.pass,nullptr);}
 }
 }   // namespace receivermarks

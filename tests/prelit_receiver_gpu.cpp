@@ -128,15 +128,19 @@ struct PipelineOffTest {
             // shares the WMO INVSRCALPHA/ONE layer admission.
             assert(receiver.wmo==!skinned);worldBlendPair=receiver.wmo;
         }
-        const bool probeRoom=!model||(!skinned&&!preserveRigidRoomLight);
+        // The character and the rigid prop use the same normalized interior
+        // lightmap as the room. Distinct interpolated banks stay protected.
+        const float barrel[]={112.f/255,107.f/255,121.f/255,0,89.f/255,85.f/255,96.f/255,0};
+        const float tree[]={168.f/255,156.f/255,161.f/255,0,96.f/255,89.f/255,92.f/255,0};
         D3DVIEWPORT9 vp{0,0,width,height,0,.94f};screenOk(device.SetViewport(&vp));
         screenOk(device.SetRenderState(D3DRS_ZENABLE,TRUE));screenOk(device.SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));
         screenOk(device.SetRenderState(D3DRS_STENCILENABLE,FALSE));
         // Captured WMO pairs use SRCALPHA/ZERO, then INVSRCALPHA/ONE.
         // The authored room bank can be on either layer. Exercise the real
         // draw admission and scoped stencil states, not a prefilled mask.
-        const float* banks[]={model?playerRoom:room,outdoor,halfDirectPlayer,ratchetFirst,ratchetSecond};
-        for(unsigned variant=0;variant<(model&&skinned?10u:7u);++variant){
+        const float* banks[]={model?playerRoom:room,outdoor,halfDirectPlayer,barrel,tree,ratchetFirst,ratchetSecond};
+        for(unsigned variant=0;variant<(model?(skinned?12u:10u):7u);++variant){
+            const bool probeRoom=variant<10;
             screenOk(device.SetVertexShaderConstantF(10,banks[variant<6?0:variant-5],2));
             screenOk(device.SetRenderState(D3DRS_ZWRITEENABLE,variant==3?FALSE:TRUE));
             screenOk(device.SetRenderState(D3DRS_ALPHABLENDENABLE,(model&&variant!=1)||(baked&&variant==0)?FALSE:TRUE));
@@ -190,8 +194,8 @@ struct PipelineOffTest {
         drop(device.worldDepth);depth->Release();shader->Release();
         world.quality.giPreserveRigidRoomLight=previousPreserve;
         if(baked)std::puts("BAKED_WMO_LAYER_ADMISSION_PASS blendPair=1 opaque=1");
-        else if(model&&!skinned)std::printf("RIGID_M2_ROOM_ADMISSION_PASS preserve=%d probeMask=%d\n",preserveRigidRoomLight,probeRoom);
-        else std::puts(model?"TOWER_PLAYER_ROOM_ADMISSION_PASS posedM2=1 probeMask=0 outdoorUnchanged=1":
+        else if(model&&!skinned)std::printf("RIGID_M2_ROOM_ADMISSION_PASS preserve=%d lightmapProbeMask=1\n",preserveRigidRoomLight);
+        else std::puts(model?"TOWER_PLAYER_ROOM_ADMISSION_PASS posedM2=1 lightmapProbeMask=1 mixedBankProtected=1 outdoorUnchanged=1":
                              "ROOM_LAYER_ADMISSION_PASS capturedBlendPair=1 scopedStates=1 negativeControls=5");
     }
     static __attribute__((noinline)) bool receiver(WorldRenderer& world,IDirect3DVertexShader9* shader,bool model){return world.authoredReceiver(shader,model);}

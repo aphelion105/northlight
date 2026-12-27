@@ -81,8 +81,11 @@ struct VulkanEmissionShader {
 };
 bool vulkanEmissionShader(const std::uint8_t* vertex, unsigned vertexBytes, const std::uint8_t* pixel,
                           unsigned pixelBytes, VulkanEmissionShader& out) noexcept;
-void beginVulkanReceiverLight(const char* map, const float* ambient, const float* direct) noexcept;
-int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct) noexcept;
+void beginVulkanReceiverLight(const char* map, const float* ambient, const float* direct,
+                              const float* inverseView, const float* sun) noexcept;
+// The source-linked client provides vertex constants c10 through c12.
+int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct,
+                         bool skinned, bool preserveRigidRoomLight) noexcept;
 struct VulkanRoomGI {
     float ambientShare[7];
 };

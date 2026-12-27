@@ -708,15 +708,38 @@ inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsign
 }
 
 // ---- receiver classification (lights-gi step 9 Part B) -----------------------------------------------------------
-// The stencil mark kind D3D9 would give one WMO or M2 draw (NorthlightUnlitReceiver::receiverMaskKind: 3 unlit, 4 prelit,
-// 5 + room level authored), or 0 for an ordinary receiver, which is never marked. `bank` is the draw's two light rows in D3D9's
-// order, c10 then c11 (8 floats); ambient and direct are the frame's sky values. `unlit` stands in for D3D9's bytecode tag
-// kUnlitTag: the layer has no unlit hash list, so no live draw passes it yet.
+// CM2Scene::ComputeElementShaders and CM2SceneRender use bit zero of a
+// stock Diffuse vertex permutation for local lighting on opaque surfaces.
+// Unlit programs leave c10-c12 stale. They need the unlit pass without
+// a bank read. Never infer unlit from missing or ambiguous metadata.
+enum class ModelLighting : uint8_t {Unknown,Lit,Unlit};
+inline ModelLighting modelVertexLighting(const std::vector<std::string>& names){
+    using M=ModelLighting;
+    M result=M::Unknown;
+    for(const auto& name:names){
+        const auto colon=name.find(':');
+        const auto family=name.substr(0,colon);
+        // Vertex families used by the stock M2 material combiner.
+        if(family!="Diffuse_T1"&&family!="Diffuse_T2"&&family!="Diffuse_Env"&&family!="Diffuse_T1_Env"&&
+           family!="Diffuse_T1_T2"&&family!="Diffuse_Env_T2"&&family!="Diffuse_Env_Env")return M::Unknown;
+        if(colon==std::string::npos){
+            // The manifest also lists a bare family alongside its zero record.
+            if(std::find(names.begin(),names.end(),name+":0")==names.end())return M::Unknown;
+            continue;
+        }
+        // Stock permutations span 3 shadow modes, 3 bone modes, 5 light counts and 2 lighting modes (0..89).
+        const auto perm=name.substr(colon+1);
+        if(perm.empty()||perm.size()>2||perm.find_first_not_of("0123456789")!=std::string::npos||
+           (perm.size()==2&&(perm.front()=='0'||perm.front()>'8')))return M::Unknown;
+        const M mode=((perm.back()-'0')&1)?M::Lit:M::Unlit;
+        if(result!=M::Unknown&&result!=mode)return M::Unknown;
+        result=mode;
+    }
+    return result;
+}
 // WMO (Approximation versus D3D9, user decision): the override is the ambient row only, row 27 = c10 against the frame ambient
 // at D3D9's .02 threshold. D3D9 also compares the direct row and requires a bytecode proof of authored lighting; the layer
 // has neither, and the direct test fires on stock draws with direct = (0,0,0,.5). A frame with ambient (0,0,0) never marks.
-// An authored WMO is prelit (user decision), kind 4. M2 follows D3D9: lightingOverride(model) and, for rigid models with
-// GIPreserveRigidRoomLight off, the room level.
 inline bool wmoAmbientOverride(const float* bank,const float* ambient){
     if(ambient[0]==0.f&&ambient[1]==0.f&&ambient[2]==0.f)return false;
     float difference=0.f;
@@ -729,15 +752,21 @@ inline bool wmoAmbientOverride(const float* bank,const float* ambient){
 }
 inline unsigned receiverKind(DrawClass cls,const float* bank,const float* ambient,const float* direct,bool menu,bool skinned,
                              bool preserveRigidRoomLight,bool unlit=false,
-                             const NorthlightUnlitReceiver::OutdoorLightHistory* history=nullptr){
+                             const NorthlightUnlitReceiver::OutdoorLightHistory* history=nullptr,
+                             const float* direction=nullptr,const float* inverseView=nullptr,const float* sun=nullptr){
     namespace R=NorthlightUnlitReceiver;
     if(cls!=DrawClass::Wmo&&cls!=DrawClass::Model)return 0;
     if(unlit)return R::receiverMaskKind(false,false,0);
-    const bool model=cls==DrawClass::Model;
-    if(!(model?R::lightingOverride(bank,ambient,direct,true,menu?nullptr:history):wmoAmbientOverride(bank,ambient)))return 0;
-    // D3D9 passes the family number (DrawClass::Model is family 3) and only rigid models take a room level.
-    const unsigned level=model&&R::modelRoomProbeOcclusion(menu,3,skinned,preserveRigidRoomLight)?R::roomAmbientLevel(bank):0;
-    return R::receiverMaskKind(!model,true,level);
+    if(cls==DrawClass::Wmo)return wmoAmbientOverride(bank,ambient)?R::receiverMaskKind(true,true,0):0;
+    const int level=R::modelRoomReceiver(bank,ambient,direct,menu,skinned,preserveRigidRoomLight,history,direction,inverseView,sun);
+    return level<0?0:R::receiverMaskKind(false,true,unsigned(level));
+}
+inline int receiverRoomLevel(DrawClass cls,unsigned kind){
+    namespace R=NorthlightUnlitReceiver;
+    if(kind<4)return -1;
+    // Kind 4 denotes both WMO prelighting and M2 level 3. Only WMO gets room retention here.
+    const unsigned level=kind==4?(cls==DrawClass::Wmo?R::authoredLevel(true):3u):kind-5;
+    return level<R::RoomLevelCount?int(level):-1;
 }
 
 } // namespace nlvk

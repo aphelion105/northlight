@@ -2874,7 +2874,7 @@ index 6a98b13..3d58bee 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1548,917 @@ namespace
+@@ -1208,6 +1548,919 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -2934,7 +2934,8 @@ index 6a98b13..3d58bee 100644
 +#endif
 +    float g_roomAmbient[3] = {};
 +    float g_roomDirect[3] = {};
-+    float g_roomBank[8] = {};
++    float g_roomBank[12] = {};
++    bool g_roomBankSkinned = false;
 +    int g_roomLevel = -1;
 +    bool g_roomBankKnown = false;
 +
@@ -3544,14 +3545,15 @@ index 6a98b13..3d58bee 100644
 +int gxvk::vk::effects::ModelRoomLevel(const float* bank)
 +{
 +#ifdef WOWDECOMP_NORTHLIGHT
-+    if (!g_roomBankKnown || std::memcmp(g_roomBank, bank, sizeof g_roomBank) != 0)
++    if (!g_roomBankKnown || g_roomBankSkinned != g_receiverModelSkinned ||
++        std::memcmp(g_roomBank, bank, sizeof g_roomBank) != 0)
 +    {
 +        std::memcpy(g_roomBank, bank, sizeof g_roomBank);
-+        g_roomLevel = NorthlightNativeClient::vulkanModelRoomLevel(bank, g_roomAmbient, g_roomDirect);
++        g_roomBankSkinned = g_receiverModelSkinned;
++        g_roomLevel = NorthlightNativeClient::vulkanModelRoomLevel(bank, g_roomAmbient, g_roomDirect,
++                                                                   g_roomBankSkinned, g_preserveRigidRoomLight);
 +        g_roomBankKnown = true;
 +    }
-+    if (g_roomLevel >= 0 && g_preserveRigidRoomLight && !g_receiverModelSkinned)
-+        return 0;
 +#endif
 +    return g_roomLevel;
 +}
@@ -3792,7 +3794,7 @@ index 6a98b13..3d58bee 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2486,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2488,140 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -7463,7 +7465,7 @@ index f6cc7d4..d16a706 100644
  #include "Engine/Source/Model2/M2Cache.h"
  #include "Engine/Source/Model2/M2Light.h"
  #include "Engine/Source/Model2/M2Model.h"
-@@ -449,6 +454,140 @@ void CM2SceneRender::SetupMaterial() {
+@@ -449,6 +454,157 @@ void CM2SceneRender::SetupMaterial() {
      CShaderEffect::SetEmissive(color);
  }
  
@@ -7563,6 +7565,23 @@ index f6cc7d4..d16a706 100644
 +    }
 +};
 +
++class ScopedModelReceiver {
++    bool active;
++
++public:
++    ScopedModelReceiver(bool vulkan, bool lit, const M2SkinSection& section) : active(vulkan) {
++        if (active)
++            GxEffects::SetModelReceiver(lit ? GxEffects::ModelReceiver::Lit : GxEffects::ModelReceiver::Unlit,
++                                        section.m_boneInfluences != 0);
++    }
++
++    void Finish() {
++        if (active) GxEffects::SetModelReceiver(GxEffects::ModelReceiver::None);
++        active = false;
++    }
++    ~ScopedModelReceiver() { Finish(); }
++};
++
 +class ScopedModelRelief {
 +    bool active = false;
 +
@@ -7604,7 +7623,7 @@ index f6cc7d4..d16a706 100644
  // VERIFY: aeedaf63 manual
  // OFFSET: 0x008203B0
  void CM2SceneRender::DrawBatch() {
-@@ -504,13 +643,49 @@ void CM2SceneRender::DrawBatch() {
+@@ -504,13 +660,47 @@ void CM2SceneRender::DrawBatch() {
      batch.m_start = M2ProcessedIndexStart(this->m_curSkinSection);
      batch.m_count = this->m_curSkinSection->m_indexCount;
  
@@ -7638,9 +7657,7 @@ index f6cc7d4..d16a706 100644
 +            GxEffects::SetAuroraMaterial(true, &source);
 +        }
 +        const bool vulkan = g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan;
-+        if (vulkan)
-+            GxEffects::SetModelReceiver(this->m_curLocalLighting ? GxEffects::ModelReceiver::Lit : GxEffects::ModelReceiver::Unlit,
-+                                        this->m_curSkinSection->m_boneInfluences != 0);
++        ScopedModelReceiver receiver(vulkan, this->m_curLocalLighting != 0, *this->m_curSkinSection);
 +        ScopedModelRelief relief(vulkan && !aurora, this->m_curLocalLighting != 0, *this->m_curModel,
 +            *this->m_data, *this->m_curSkinSection, *this->m_curBatch, true);
 +        ScopedOutlandPlanet planet(*this->m_curModel, *this->m_data, *this->m_curSkinSection,
@@ -7649,13 +7666,13 @@ index f6cc7d4..d16a706 100644
 +        submit();
 +#ifdef WOWDECOMP_NORTHLIGHT
 +        relief.Finish();
-+        if (vulkan) GxEffects::SetModelReceiver(GxEffects::ModelReceiver::None);
++        receiver.Finish();
 +        if (aurora) GxEffects::SetAuroraMaterial(false);
 +#endif
          this->DrawRetailGlow(batch);
      } else if (sharedVertices) {
          CGxMatrixStack& world = g_theGxDevicePtr->m_xforms[GxXform_World];
-@@ -522,7 +697,7 @@ void CM2SceneRender::DrawBatch() {
+@@ -522,7 +712,7 @@ void CM2SceneRender::DrawBatch() {
          batch.m_maxIndex = this->m_curSkinSection->m_vertexCount + this->m_curSkinSection->m_vertexStart - 1;
          // Not in the original binary: the unit outline re-draws a recorded unit's batch into its mask first.
          CUnitOutline::StampBatch(batch, this->m_curModel);
@@ -7664,7 +7681,7 @@ index f6cc7d4..d16a706 100644
  
          CGxMatrixStack& restore = g_theGxDevicePtr->m_xforms[GxXform_World];
          restore.m_dirty = 1;
-@@ -533,7 +708,7 @@ void CM2SceneRender::DrawBatch() {
+@@ -533,7 +723,7 @@ void CM2SceneRender::DrawBatch() {
          batch.m_maxIndex = this->m_curSkinSection->m_vertexCount - 1;
          // Not in the original binary: the unit outline re-draws a recorded unit's batch into its mask first.
          CUnitOutline::StampBatch(batch, this->m_curModel);
@@ -7673,7 +7690,7 @@ index f6cc7d4..d16a706 100644
      }
  }
  
-@@ -658,6 +833,9 @@ void CM2SceneRender::DrawBatchProj() {
+@@ -658,6 +848,9 @@ void CM2SceneRender::DrawBatchProj() {
      this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
      CShaderEffect::SetTexMtx_TexGen(GxTexGen_EyeLinear, texMatrix, 0);
      CShaderEffect::SetTexMtx_TexGen(GxTexGen_EyeLinear, depthMatrix, 1);
@@ -7683,18 +7700,21 @@ index f6cc7d4..d16a706 100644
      this->m_scene->m_projectTextureCallback(box, imColor, this->m_curLocalLighting, this->m_scene->m_projectTextureParam, (this->m_curModel->m_fFlags >> 2) & 1);
      g_theGxDevicePtr->XformSetView(s_identity);
 
-@@ -737,6 +915,10 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
+@@ -737,6 +930,13 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
              batch.m_count = instances * this->m_curSkinSection->m_indexCount;
              batch.m_maxIndex = static_cast<uint16_t>(instances * this->m_curShared->m_skinData->m_vertices.m_count - 1);
              CUnitOutline::StampBatch(batch, this->m_curModel);
 +#ifdef WOWDECOMP_NORTHLIGHT
-+            ScopedModelRelief relief(g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan, this->m_curLocalLighting != 0,
++            // DrawBatchDoodad uploads one light bank for every copy of this material.
++            const bool vulkan = g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan;
++            ScopedModelReceiver receiver(vulkan, this->m_curLocalLighting != 0, *this->m_curSkinSection);
++            ScopedModelRelief relief(vulkan, this->m_curLocalLighting != 0,
 +                *elements[indices[done]].m_model, *this->m_data, *this->m_curSkinSection, *this->m_curBatch, instances == 1);
 +#endif
              g_theGxDevicePtr->Draw(&batch, 1);
          }
      } else {
-@@ -792,6 +974,9 @@ void CM2SceneRender::DrawRibbon() {
+@@ -792,6 +992,9 @@ void CM2SceneRender::DrawRibbon() {
      this->SetupMaterial();
      this->SetupBillboardView(C3Vector(0.0f, 0.0f, 0.0f));
      CShaderEffect::SetTexMtx_Identity(0);
@@ -7704,7 +7724,7 @@ index f6cc7d4..d16a706 100644
      this->m_curModel->m_ribbonEmitters[this->m_curElement->m_index]->Render(static_cast<const C44Matrix*>(this->m_curModel->m_frameOfReference));
      g_theGxDevicePtr->XformSetView(s_identity);
 
-@@ -811,6 +996,9 @@ void CM2SceneRender::RenderBatchedParticle(CParticleEmitter2* emitter, CGxBuf* b
+@@ -811,6 +1014,9 @@ void CM2SceneRender::RenderBatchedParticle(CParticleEmitter2* emitter, CGxBuf* b
      effect->SetCurrent();
      this->SetupLighting();
      this->SetupMaterial();
@@ -7714,7 +7734,7 @@ index f6cc7d4..d16a706 100644
      CParticleEmitter2::RenderParticleVertices(buf, format, vertexCount, indexCount);
  }
 
-@@ -972,6 +1160,9 @@ uint32_t CM2SceneRender::DrawParticle(uint32_t index, M2Element* elements, uint3
+@@ -972,6 +1178,9 @@ uint32_t CM2SceneRender::DrawParticle(uint32_t index, M2Element* elements, uint3
      this->SetupLighting();
      this->SetupMaterial();
      this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
@@ -14645,7 +14665,7 @@ new file mode 100644
 index 0000000..d750475
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6298 @@
+@@ -0,0 +1,6305 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "color_transfer.h"
 +#include "benchmark_present_windows.h"
@@ -19218,7 +19238,14 @@ index 0000000..d750475
 +    }
 +    if (!GxEffects::BeginReceiverStencil(ambient, direct, normalTarget, captureAOActors, authored,
 +                                         quality.giPreserveRigidRoomLight != 0)) return false;
-+    NorthlightNativeClient::beginVulkanReceiverLight(authored ? CMap::mapName : nullptr, ambient, direct);
++    C44Matrix view;
++    GxXformView(view);
++    const auto inverse = view.AffineInverse();
++    const float axes[] = {inverse.a0, inverse.a1, inverse.a2, 0.0f,
++                          inverse.b0, inverse.b1, inverse.b2, 0.0f,
++                          inverse.c0, inverse.c1, inverse.c2, 0.0f};
++    const float sun[] = {-light.m_dir.x, -light.m_dir.y, -light.m_dir.z};
++    NorthlightNativeClient::beginVulkanReceiverLight(authored ? CMap::mapName : nullptr, ambient, direct, axes, sun);
 +    GxEffects::SetSurfaceWeatherCapture(material);
 +    return true;
 +}

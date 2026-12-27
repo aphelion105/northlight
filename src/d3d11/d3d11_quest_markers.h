@@ -111,7 +111,7 @@ struct QuestMarkers {
         if (prelit && variant && replayable) {
             SpellFog::Binding label;
             if (fog.bind(dev,ctx,*variant,bs.RenderTarget[0].BlendEnable?-5:-4,label))
-                prelit->observe(dev,ctx,call,world,worldDepth,false,true,false,true);
+                prelit->observe(dev,ctx,call,world,worldDepth,false,true,0,true);
         }
         ctx->GSSetShader(neutralFog.Get(),nullptr,0);
         SpellFog::Binding tone;

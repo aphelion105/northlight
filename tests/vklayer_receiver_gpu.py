@@ -15,6 +15,12 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     wmo = original.replace(b'name Diffuse_T1:0', b'name MapObjFixture:0')
     assert wmo != original, 'the model vertex record changed'
     wmo_shaders = manifest_shaders('receiver-wmo', wmo)
+    lit_model = manifest_shaders('receiver-lit-model', original.replace(b'name Diffuse_T1:0', b'name Diffuse_T1:1'))
+    unlit_model = manifest_shaders('receiver-unlit-model', original.replace(
+        b'name Diffuse_T1:0', b'name Diffuse_T1:0\nname Diffuse_T1\nname Diffuse_T1:2'))
+    mixed_model = manifest_shaders('receiver-mixed-model', original.replace(
+        b'name Diffuse_T1:0', b'name Diffuse_T1:0\nname Diffuse_T1:1'))
+    rug = '.68235,.58039,.50980,.37647,.31765,.28235'
     water_shaders = manifest_shaders('receiver-water', original.replace(b'name Diffuse_T1:0', b'name vsLiquidFixture:0'))
 
     def kwargs_for(bank, fixture=None, as_wmo=True, as_water=False, keep_marks=None, stencil_out=None, **extra):
@@ -40,12 +46,17 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     # The game keeps no stencil after its world pass, and it draws most walls from batches that the GPU fills.
     same_specs = ('store-dont-care', 'load-dont-care', 'batch', 'batch-culled')
     s_model, s_front, s_above, s_below, s_same = {}, {}, {}, {}, [{} for _ in same_specs]
+    s_rug, s_unlit, s_mixed = {}, {}, {}
     results = run_parallel([
         (3, kwargs_for(ORDINARY)),
         (3, kwargs_for(OVERRIDE, stencil_out=s_ov_reset)),
         (3, kwargs_for(OVERRIDE, keep_marks=True, stencil_out=s_ov_keep)),
         (3, kwargs_for(ORDINARY, keep_marks=True, stencil_out=s_ord_keep)),
-        (3, kwargs_for(OVERRIDE, as_wmo=False, keep_marks=True, stencil_out=s_model)),
+        (3, kwargs_for(OVERRIDE, as_wmo=False, keep_marks=True, stencil_out=s_model, shaders_dir=lit_model)),
+        (3, kwargs_for(rug, as_wmo=False, keep_marks=True, stencil_out=s_rug, shaders_dir=lit_model)),
+        (3, kwargs_for(rug, as_wmo=False, keep_marks=True, stencil_out=s_unlit, shaders_dir=unlit_model)),
+        (3, kwargs_for(ORDINARY, as_wmo=False, shaders_dir=unlit_model)),
+        (3, kwargs_for(rug, as_wmo=False, keep_marks=True, stencil_out=s_mixed, shaders_dir=mixed_model)),
         (3, kwargs_for(ORDINARY, 'front')),
         (3, kwargs_for(OVERRIDE, 'front', keep_marks=True, stencil_out=s_front)),
         (3, kwargs_for(ORDINARY, as_wmo=False, as_water=True, keep_marks=True, stencil_out=s_above)),
@@ -53,7 +64,9 @@ def check_receiver_marks(run, manifest, original, options, W, H):
         *((3, kwargs_for(OVERRIDE, fixture, keep_marks=True, stencil_out=stencil)) for fixture, stencil in zip(same_specs, s_same)),
         *((3, kwargs_for(OVERRIDE, fixture)) for fixture, _ in refused_specs),
     ])
-    (ordinary, ordinary_log), (marked, marked_log), _, _, (model, model_log), (front_ordinary, _), (front, front_log), _, _, *others = results
+    (ordinary, ordinary_log), (marked, marked_log), _, _, (model, model_log), (_, rug_log), *remaining = results
+    (glass, glass_log), (different_bank, _), _, *remaining = remaining
+    (front_ordinary, _), (front, front_log), _, _, *others = remaining
     same_results, refused_results = others[:len(same_specs)], others[len(same_specs):]
 
     assert any('room marks available' in m for m in marks(ordinary_log)), marks(ordinary_log)
@@ -80,6 +93,14 @@ def check_receiver_marks(run, manifest, original, options, W, H):
     # A character or prop with a room's light keeps it as well, at the level D3D9 gives posed models.
     assert any('RECEIVERMARK composite rooms=1 unlit=0 ok=1' in m for m in marks(model_log)), marks(model_log)
     assert [i for i, s in enumerate(s_model['data']) if s & 0x70 == 0x10] == marked_texels
+    # A lit M2 rug receives the room's retention. Unlit shaders leave the same stale bank untouched.
+    assert any(ROOM_COMPOSITE in m for m in marks(rug_log)), marks(rug_log)
+    assert [i for i, s in enumerate(s_rug['data']) if s & 0x70 == 0x60] == marked_texels
+    # Only the opaque unlit draw keeps its original lighting, irrespective of stale c10-c12.
+    assert any('RECEIVERMARK composite rooms=0 unlit=1 ok=1' in m for m in marks(glass_log)), marks(glass_log)
+    assert [i for i, s in enumerate(s_unlit['data']) if s & 0x70 == 0x40] == marked_texels
+    assert not differing(glass, different_bank), 'an unlit M2 reused a stale room bank'
+    assert not any(s & 0x70 for s in s_mixed['data']), 'a mixed vertex shader inherited an unlit mark'
     # The room light must not darken a water surface seen from below. Seen from above, water takes the ordinary light.
     assert not any(s & 0x70 for s in s_above['data']), 'water seen from above was marked'
     assert [i for i, s in enumerate(s_below['data']) if s & 0x70 == 0x60] == marked_texels, 'water seen from below was not marked'

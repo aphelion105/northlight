@@ -33,21 +33,26 @@ float localVisibilityInRange(int2 slots,float farZ,float3 delta,float3 normal,fl
 #include "d3d11_cascade_filter.hlsli"
 #include "d3d11_dual_surface.hlsl"
 
-bool protectedReceiver(float2 uv,bool rigid=false) {
+bool protectedReceiver(float2 uv,out float removable) {
     const uint mode=uint(nlRegisters[195].x);
+    removable=1;
     if (!mode) return false;
     int2 pixel=int2(floor(uv/ImageClip.xy));
-    if (rigid && nlRegisters[195].z<.5) return false;
-    if (mode==1) {
-        const float4 value=rigid?RigidReceiver.Load(int3(pixel,0)):PrelitReceiver.Load(int3(pixel,0));
-        return value.a>=0 && any(value!=0);
-    }
-    bool covered=true;
     [loop] for (uint sample=0;sample<mode;++sample) {
-        const float4 value=rigid?RigidReceiverSamples.Load(pixel,sample):PrelitReceiverSamples.Load(pixel,sample);
-        covered=covered && value.a>=0 && any(value!=0);
+        const float4 value=mode==1?PrelitReceiver.Load(int3(pixel,0)):PrelitReceiverSamples.Load(pixel,sample);
+        if (value.a<0 || !any(value!=0)) return false;
+        float share=GIResponse.z;
+        if (nlRegisters[195].z>.5) {
+            // The same native replay writes both masks. Its RGB and alpha
+            // divide out, leaving only the retained share of a mixed bank.
+            const float4 kept=mode==1?RigidReceiver.Load(int3(pixel,0)):RigidReceiverSamples.Load(pixel,sample);
+            if (dot(value,kept)<0) share=-1;
+            else if (any(kept!=0))
+                share=saturate(1-dot(abs(kept),1)/max(1e-7,dot(abs(value),1)));
+        }
+        removable=min(removable,share);
     }
-    return covered;
+    return true;
 }
 
 float3 menuPointDelta(float2 uv,uint light) {
@@ -153,7 +158,9 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     float2 center=uv+.5*ImageClip.xy;
     float3 lit=worldHdrDecode(color.rgb);
     float visibility=1;
-    const bool prelit=protectedReceiver(uv);
+    float roomRemoval;
+    const bool prelit=protectedReceiver(uv,roomRemoval);
+    const bool emissive=prelit && roomRemoval<0;
     if (nlRegisters[195].y>.5) {
         if (!prelit) discard;
         return 0;
@@ -168,7 +175,6 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     }
     if (captured.w>0) normal=float4(captured.xyz,1);
     float3 detail=captured.w<0?captured.xyz:normal.xyz;
-    bool rigid=prelit && protectedReceiver(uv,true);
     const bool dual=nlRegisters[205].x>.5 && d<.99999;
     float2 bodyVisibility=1;
     float3 dualIrradiance=0;
@@ -180,7 +186,7 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
         float2 shadow=1-saturate((1-geometry)*shadowParameters().x);
         dualIrradiance=dualSurfaceIrradiance(detail,cloud*(prelit?shadow*known:lerp(1,shadow,GridInfo.z*(1-saturate(WeatherInfo.z)))));
     }
-    if (prelit && d<.99999 && (GridInfo.w>.5 || DirectLight.w>.5)) {
+    if (prelit && !emissive && d<.99999 && (GridInfo.w>.5 || DirectLight.w>.5)) {
         float3 position=worldPosition(center,d);
         float4 response=0;
         if (GridInfo.w>.5 && GIResponse.x>0) worldGIValue(position,normal,false,response,GIResponse.w>.5);
@@ -201,7 +207,7 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
         float3 transported=worldHdrDecode(max(color.rgb-(1-fog)*LegacyFogColor.rgb,0));
         float3 material=boundedAlbedo(transported,max(.15,ambient),fog);
         lit=mad(material,response.rgb,lit);
-        if (!rigid) lit-=GIResponse.z*saturate(response.a)*transported;
+        lit-=roomRemoval*saturate(response.a)*transported;
     }
     if (!prelit && GridInfo.w>.5 && d<.99999) {
         float3 position=worldPosition(center,d);
@@ -237,14 +243,14 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
         lit*=1-min(directRemovalLimit(),share*occlusion)*fog;
     }
     float3 glint=0,glintEye=0;
-    if (materialResponse.x) {
+    if (materialResponse.x && !emissive) {
         float3 offset=viewPosition(center,d);
         float3 relative=offset.x*InverseView[0].xyz+offset.y*InverseView[1].xyz+offset.z*InverseView[2].xyz;
         glintEye=-normalize(relative);
         float reflectedVisibility=dual?(nlRegisters[199].w>0?bodyVisibility.x:bodyVisibility.y):visibility;
         glint=celestialSurfaceSpecular(distance,relative,normal.xyz,detail,materialResponse)*reflectedVisibility;
     }
-    if (LocalLightInfo.x>0 && d<.99999) {
+    if (!emissive && LocalLightInfo.x>0 && d<.99999) {
         float3 position=worldPosition(center,d),n=detail;
         float3 incident=0;
         [loop] for (int i=0;i<int(LocalLightInfo.x);++i) {
