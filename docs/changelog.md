@@ -14,6 +14,12 @@ Link separate release notes only for details that need more space.
 Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. -->
 
 <a name="unreleased"></a>
+
+## Unreleased
+
+- `[C]` Fog glows more brightly around torches, lanterns and lamp posts. Overlapping lights share a brightness limit.
+- `[A]` Adjust **Point light scatter (%)** under **Atmosphere → Global fog and haze**. The default is 100%. Set it to 0% to remove the glow while keeping surfaces lit, or raise it up to 200% for a stronger glow.
+
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>
 

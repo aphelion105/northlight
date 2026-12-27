@@ -22,6 +22,7 @@ backends = args.backend or [fp.system_d3d9(),
     fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 inputs = [Path(__file__), fp.TESTS / 'lighting_gpu_support.h', fp.TESTS / 'local_fog_gpu.cpp', fp.TESTS / 'world_lighting_gi_gpu.cpp',
+          ROOT / 'src/sky/atmosphere_parameters.h',
           fp.TESTS / 'composite_distance_gpu.cpp', fp.COMPILED / 'LocalFog.bin', fp.COMPILED / 'LocalFogCombine.bin', *backends]
 hashes = {str(p): sha(p) for p in inputs}
 exe = out / 'lighting-gi.exe'

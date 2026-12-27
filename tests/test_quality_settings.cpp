@@ -207,6 +207,10 @@ int main(){
     assert(!d.qaSceneCapture&&!parse("[Quality]\nPreset=Balanced\n").qaSceneCapture&&
            !parse("[Quality]\nPreset=Performance\n").qaSceneCapture);
     assert(parse("[Quality]\nQaSceneCapture=1\nDiagnostics=0\n").qaSceneCapture==1);
+    assert(d.pointLightFogScatter==100);
+    assert(parse("[Quality]\nPointLightFogScatter=0\n").pointLightFogScatter==0);
+    assert(parse("[Quality]\nPointLightFogScatter=200\n").pointLightFogScatter==200);
+    assert(parse("[Quality]\nPointLightFogScatter=201\n").pointLightFogScatter==100);
     s=parse("[Quality]\nShadowFateDiagnostics=1\n");assert(!shadowFate(s)&&describe(s).find("shadowFateEffective=0")!=std::string::npos);
     s=parse("[Quality]\nShadowFateDiagnostics=1\nDiagnostics=1\n");assert(shadowFate(s)&&describe(s).find("shadowFateEffective=1")!=std::string::npos);
     s=parse("[Quality]\nShadowFateDiagnostics=1\nDiagnostics=0\n");assert(s.diagnostics==0&&!shadowFate(s)&&describe(s).find("Diagnostics=0(file)")!=std::string::npos&&describe(s).find("shadowFateEffective=0")!=std::string::npos);

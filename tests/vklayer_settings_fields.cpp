@@ -19,6 +19,9 @@ int main() {
     auto hostEnable = field(NorthlightSettings::WaterHostFile, "Enable");
     CHECK(!nlvk::availableLayerSetting(hostEnable, nlvk::Evidence::all()));
     CHECK(hostEnable.hidden);
+    auto scatter = field(0, "PointLightFogScatter");
+    CHECK(nlvk::availableLayerSetting(scatter, nlvk::Evidence{}));
+    CHECK(!scatter.hidden);
     auto running = field(0, "AOStrength");
     CHECK(nlvk::availableLayerSetting(running, nlvk::Evidence{}));
     CHECK(!running.hidden);

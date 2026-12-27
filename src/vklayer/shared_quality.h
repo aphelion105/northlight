@@ -54,6 +54,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.fogNoise=true;
     s.fogClouds=worldFog&&q.fogClouds;
     s.fogCloudDensity=q.fogCloudDensity;
+    s.pointLightFogScatter=q.pointLightFogScatter;
     s.godrays=worldFog&&q.godrays;
     s.rainFog=weather?q.rainFog:0;
     s.nightBrightness=active?q.nightBrightness:0;

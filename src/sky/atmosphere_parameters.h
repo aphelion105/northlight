@@ -5,14 +5,18 @@ namespace NorthlightAtmosphere {
 constexpr float DryAir = .0017f;
 constexpr float LampNear = 3.5f;
 constexpr float LampInvFade = 1.f / 12;
-constexpr float LampScatter = .25f;
-constexpr float LampAbsorption = .12f;
+// Boost faint halos more than bright cores. The soft cap applies to all overlapping lamps together.
+constexpr float LampScatter = .5f;
+constexpr float LampAbsorption = .18f;
 constexpr float ShaftGain = 1.2f;
 
-inline void lampRow(float (&row)[4], float gain, float weather = 1.f) {
+inline float lampScatter(unsigned percent) {
+    return LampScatter * (.01f * percent);
+}
+inline void lampRow(float (&row)[4], float gain, float weather = 1.f, unsigned scatterPercent = 100) {
     row[0] = LampNear;
     row[1] = LampInvFade;
-    row[2] = LampScatter * gain * weather;
+    row[2] = lampScatter(scatterPercent) * gain * weather;
     row[3] = LampAbsorption * gain * weather;
 }
 

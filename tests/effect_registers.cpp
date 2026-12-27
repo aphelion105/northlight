@@ -119,7 +119,20 @@ static void airAndClouds(){
         CHECK(!std::memcmp(vk.volume,direct.volume,sizeof vk.volume) && c[22][3]==-1);
     }
     A::lampRow(c[58],.8f,.5f);
-    CHECK(c[58][0]==3.5f && c[58][1]==1.f/12 && closeTo(c[58][2],.1f) && closeTo(c[58][3],.048f));
+    CHECK(c[58][0]==3.5f && c[58][1]==1.f/12 && closeTo(c[58][2],.2f) && closeTo(c[58][3],.072f));
+    // The slider changes scattering while keeping the soft cap fixed.
+    A::lampRow(c[58],1.f,1.f,0);
+    CHECK(c[58][2]==0 && c[58][3]>0);
+    A::lampRow(c[58],1.f,1.f,200);
+    CHECK(closeTo(c[58][2],1.f) && closeTo(c[58][3],.18f));
+    // Compare a dim halo and a bright lamp core with the previous defaults.
+    A::lampRow(c[58],1.f);
+    for(float light:{.02f,1.f}){
+        const float peak=light*c[58][2],cap=c[58][3];
+        const float glow=peak*cap/(cap+peak);
+        const float previous=light*.25f*.12f/(.12f+light*.25f);
+        CHECK(glow>=1.5f*previous && glow<.18f);
+    }
     CHECK(closeTo(A::FirstSample+A::SecondSample,1) && closeTo(A::FirstSample*A::SecondSample,1.f/6));
 
     using namespace NorthlightRegionalFog;

@@ -237,7 +237,7 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     bool godrays=true,fogCelestial=true,fogForever=true,reportedDualFog=false,reportedMoonFloor=false,reportedFogActors=false;
     bool fogFroxels=false,reportedFroxels=false,reportedFroxelReuse=false,reportedFroxelReprojection=false;
     bool reportedDualSurface=false;
-    unsigned nightBrightness=50;
+    unsigned nightBrightness=50,pointLightFogScatter=100;
     Shader vertex=Shader::Other,pixel=Shader::Other;
     ComPtr<ID3D11Device1> device;
     ComPtr<ID3D11DeviceContext1> context;
@@ -448,6 +448,7 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
         appearanceQuality=NorthlightQuality::load(&qualityFile,nullptr,settingIssues);
     }
     s->nightBrightness=appearanceQuality.nightBrightness;
+    s->pointLightFogScatter=appearanceQuality.pointLightFogScatter;
     s->equipmentLights=appearanceQuality.equipmentLights!=0;
     auto setting=[&](const wchar_t *key,int fallback){
         const std::wstring_view wide(key);
@@ -1036,10 +1037,10 @@ struct ScreenLamps {
         return true;
     }
 };
-void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field) {
+void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field,unsigned scatterPercent) {
     using namespace NorthlightSpellFog;
     auto &c=frame.world;
-    NorthlightAtmosphere::lampRow(c[58],c[52][1]);
+    NorthlightAtmosphere::lampRow(c[58],c[52][1],1.f,scatterPercent);
     const auto medium=worldMedium(c,c[59][3]);
     for (unsigned i=0;i<unsigned(c[52][0]);++i) {
         const auto *p=frame.lamps.position[i];
@@ -1485,7 +1486,7 @@ void apply(Device &s) {
             frame.fogLighting.moonFloor=s.environment->floorMap.Get();
             frame.fogLighting.floorMin=s.environment->resident.floorMin;
         }
-        if (frame.world[52][0]>0) prepareLampFog(frame,*s.environment->resident.fog);
+        if (frame.world[52][0]>0) prepareLampFog(frame,*s.environment->resident.fog,s.pointLightFogScatter);
     }
     const CloudLayer *clouds=nullptr;
     NorthlightCelestial::Context orbit;

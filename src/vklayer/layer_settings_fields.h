@@ -14,7 +14,7 @@ inline const std::set<std::string>& running() {
         "Preset", "Effects", "GpuBudgetMs", "RenderProfile", "Diagnostics",
         "ContactAO", "AOStrength", "AORadius", "AOMethod", "AOQuality",
         "HorizonHaze", "HorizonHazeStart", "HorizonHazeBand", "HorizonHazeTerrain",
-        "WorldFog", "FogClouds", "FogCloudDensity", "Godrays", "RainFog", "NightBrightness",
+        "WorldFog", "PointLightFogScatter", "FogClouds", "FogCloudDensity", "Godrays", "RainFog", "NightBrightness",
         "Weather", "RainLens", "RainLensStrength", "RainLensSize", "RainRivulets",
         "SnowLens", "SnowLensStrength", "SnowLensSize", "SnowFrost", "SnowFrostStrength",
         "SandLens", "SandLensStrength", "SandLensSize",

@@ -66,7 +66,7 @@ inline bool availableVulkanSetting(Field& field, const NorthlightNativeClient::V
         "HorizonHaze","HorizonHazeStart","HorizonHazeBand","HorizonHazeTerrain","CelestialEffects","CelestialStyle","AuroraStrength",
         "Diagnostics","RenderProfile","DiagReplayProbe","ShadowFateDiagnostics","SpellTrace","MemMap","FrameDrawGates",
         "ReplayJobs","CommandStream","StreamFramesAhead","StreamOcclusionLocal","StreamFrameSkip",
-        "NameMask","NameMaskDebug","Godrays","FogClouds","FogCloudDensity","Weather","WeatherMemory","RainFog","RainDropSize","SnowFlakeSize","RainLens","RainLensStrength","RainLensSize",
+        "NameMask","NameMaskDebug","Godrays","PointLightFogScatter","FogClouds","FogCloudDensity","Weather","WeatherMemory","RainFog","RainDropSize","SnowFlakeSize","RainLens","RainLensStrength","RainLensSize",
         "RainRivulets","SnowLens","SnowLensStrength","SnowLensSize","SnowFrost","SnowFrostStrength",
         "SandLens","SandLensStrength","SandLensSize","WeatherWindDirection","WeatherWindStrength","WeatherCameraMotion"};
     return std::find(std::begin(keys),std::end(keys),key)!=std::end(keys);

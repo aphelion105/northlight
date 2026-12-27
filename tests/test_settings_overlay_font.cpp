@@ -175,7 +175,7 @@ static bool checkReShadeIndex(const char* root){
         panel.quality.preset!=NorthlightQuality::Preset::Balanced||panel.quality.celestialStyle!=0)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;
-    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=56){
+    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=57){
         std::fprintf(stderr,"ReShade controls=%zu status=%s\n",panel.controls.size(),panel.status.c_str());return false;
     }
     for(const auto& item:I::Pages){
@@ -183,6 +183,11 @@ static bool checkReShadeIndex(const char* root){
         if(panel.navigation.has(item.page)!=available)return false;
         if(available){panel.navigation.visit(item.page);frame(780);frame(350);}
     }
+    const auto scatter=std::find_if(panel.controls.begin(),panel.controls.end(),[](const auto& c){
+        return std::strcmp(c.key,"PointLightFogScatter")==0;
+    });
+    if(scatter==panel.controls.end()||scatter->page!=I::Page::Atmosphere||scatter->advanced||
+       !scatter->integer||scatter->low!=0||scatter->initial!=100||scatter->high!=200)return false;
     std::snprintf(panel.searchText.data(),panel.searchText.size(),"WorldFog");
     frame(780);
     if(panel.hits.empty()||panel.controls[panel.hits.front().second].page!=I::Page::Atmosphere)return false;

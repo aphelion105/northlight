@@ -1,5 +1,6 @@
 // GPU oracle for additive lamp scattering and its batch-independent bound.
 #include "lighting_gpu_support.h"
+#include "atmosphere_parameters.h"
 int main(int argc,char** argv){
  assert(argc==3);const unsigned W=97,H=65;
  auto window=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -15,7 +16,7 @@ int main(int argc,char** argv){
  for(auto ptr:{&target})ok(d->CreateRenderTarget(W,H,D3DFMT_A32B32G32R32F,D3DMULTISAMPLE_NONE,0,FALSE,ptr,nullptr));
  ok(d->CreateOffscreenPlainSurface(W,H,D3DFMT_A32B32G32R32F,D3DPOOL_SYSTEMMEM,&back,nullptr));
  float c[128][4]{};c[0][0]=.5f/W;c[0][1]=.5f/H;c[0][2]=.2f;c[0][3]=1000;c[1][0]=c[1][1]=c[1][2]=1;c[2][0]=1;
- for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[21][3]=100;c[33][0]=2*W;c[33][1]=2*H;c[33][2]=W;c[33][3]=H;c[58][0]=3.5f;c[58][1]=1.f/12;c[58][2]=.25f*.9f;c[58][3]=.12f*.9f;
+ for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[21][3]=100;c[33][0]=2*W;c[33][1]=2*H;c[33][2]=W;c[33][3]=H;
  auto quad=[&]{const Vertex v[]={{-.5f,-.5f,0,1,0,0},{float(W)-.5f,-.5f,0,1,1,0},{-.5f,float(H)-.5f,0,1,0,1},{float(W)-.5f,float(H)-.5f,0,1,1,1}};ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof v[0]));};
  auto render=[&](unsigned count,unsigned batch,float sigma){
   ok(d->SetTexture(9,nullptr));ok(d->SetRenderTarget(0,acc));D3DVIEWPORT9 vp{0,0,W,H,0,1};ok(d->SetViewport(&vp));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
@@ -28,6 +29,13 @@ int main(int argc,char** argv){
   for(unsigned y=0;y<H;++y)std::memcpy(out.data()+size_t(y)*W*4,(char*)lock.pBits+y*lock.Pitch,W*16);ok(back->UnlockRect());return out;
  };
  unsigned cases=0;float error=0;const size_t center=(size_t(H/2)*W+W/2)*4;
+ auto glow=[&](unsigned percent){
+  NorthlightAtmosphere::lampRow(c[58],.9f,1.f,percent);
+  return render(1,1,.0055f)[center];
+ };
+ const float off=glow(0),normal=glow(100),high=glow(200);
+ assert(off==0 && normal>0 && high>normal && high<c[58][3]);
+ NorthlightAtmosphere::lampRow(c[58],.9f);
  auto atanFast=[](float x){return x<=1?x*(.785398f+.273f*(1-x)):1.570796f-(1/x)*(.785398f+.273f*(1-1/x));};
  // The center half-resolution texel uses full-resolution raster position (W,H).
  const float root=12,core=.75f;

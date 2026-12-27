@@ -61,7 +61,7 @@
         // Same soft ramp, shifted 0.5 world units closer.
         // Isotropic scattering is much weaker than the diffuse surface response.
         // Keep the real medium/range; do not amplify it into a luminous sphere.
-        NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain());
+        NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain(),quality.pointLightFogScatter);
         const float airFloor=atmosphere.airFloor; /* atmosphereWork: .0017f plus the rain's extra, thinned in dense zones */
         c[59][2]=std::max(wx.shadowSoften(),1.f-underwaterFade.scale()); /* underwater: the sun correction goes to 0 and the shadow softens fully (the rain path), alpha and baseline keep the true visibility */ c[59][3]=airFloor; /* 0.3.198 (rain): direct shadow softening (0 when dry), air extinction floor (WorldFog) */
         if(regionalFog.field()){c[31][0]=regionalFog.field()->originX;c[31][1]=regionalFog.field()->originY;}

@@ -414,7 +414,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
         unsigned geometryBuildLanes=0;
         int brightness=0;
     } gi;
-    unsigned hazeStart=75,hazeBand=6,rainFog=1,fogCloudDensity=100;
+    unsigned hazeStart=75,hazeBand=6,rainFog=1,fogCloudDensity=100,pointLightFogScatter=100;
     bool hazeTerrain=true,hazeEdge=true,hazeSolar=true;
     bool skyClouds=false,skyCloudVolume=false,foreverCelestial=false;
     bool celestialEffects=false;

@@ -93,6 +93,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"TreeCanopy",{"Angle-dependent highlights and transmission on tree leaves. Requires the Forever sky style."}},
     {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Requires the Forever sky style."}},
 #endif
+    {"PointLightFogScatter",{"Adjusts how brightly fog glows around torches, lanterns and other local lights. 100% is normal. 0% removes the glow while keeping surfaces lit."}},
     {"Godrays",{"Directional sunlight and moonlight scattered through atmospheric fog. Off skips directional fog shading, shadow sampling and extra source passes while retaining fog density, ambient scattering and local lights. Requires Atmospheric fog."}},
     {"CelestialStyle",{"Default uses the game's sky colors and celestial placement. Forever uses imported colors in Eastern Kingdoms and Kalimdor and approximated regional sky colors in Northrend and Outland. Northrend shares the Forever sun and moon curves. Outland keeps its native sun visibility and skybox planets."}},
     {"ReflectionScenery",{"Reflect scenery as well as the sky. When off, only the sky is reflected."}},

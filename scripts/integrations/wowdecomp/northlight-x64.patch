@@ -17067,7 +17067,7 @@ index 0000000..d750475
 +        S::Bounds bounds;
 +        S::add(view, p.data(), bounds);
 +        if (!S::rect(view, bounds).area()) return true;
-+        for (unsigned c = 0; c < 3; ++c) lamp.colour[c] *= sigma * NorthlightAtmosphere::LampScatter * gain;
++        for (unsigned c = 0; c < 3; ++c) lamp.colour[c] *= sigma * NorthlightAtmosphere::lampScatter(quality.pointLightFogScatter) * gain;
 +        return false;
 +    });
 +    if (end == lamps.begin()) return false;
