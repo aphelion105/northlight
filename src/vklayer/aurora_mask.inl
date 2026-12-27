@@ -114,6 +114,7 @@ bool auroraMask(Device* dev){
 }
 
 void auroraUploadMask(Device* dev,VkCommandBuffer cb){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     std::lock_guard<std::mutex> guard(dev->aurora.pipelineLock);
     auto& mask=dev->aurora.mask;
     if(!mask.uploaded||dev->aurora.maskResident.load(std::memory_order_relaxed))return;
@@ -158,6 +159,7 @@ void auroraMaskCommands(Device* dev,VkCommandPool pool,uint32_t count,const VkCo
 
 template<class HasCommand,class Submit>
 VkResult auroraMaskSubmit(Device* dev,VkQueue queue,const HasCommand& hasCommand,const Submit& submit){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     auto& mask=dev->aurora.mask;
     bool uploads=false;
     if(dev->aurora.maskSupported){

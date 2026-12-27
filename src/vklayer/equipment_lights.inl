@@ -1,6 +1,7 @@
 // Lights-gi step 10: D3D9's equipment lights from the actor replay light banks. Read before catalogueLamps, whose Tracker::update
 // takes the published lights; the bank read needs the world pass's fog and projection rows (state.hazeInputs, see the decisions log).
 unsigned readEquipmentLights(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,nlvk::EquipmentBanks& out){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     EquipmentFogObservation seen;
     out.count=0;
     const uint64_t frame=state.hazeInputs?spellFogOpenFrame(false):0;

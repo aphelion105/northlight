@@ -16,6 +16,7 @@ LensWeather lensWeather(LensWeather draws,const nlvk::FrameState& state,const nl
 
 bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
                   const nlvk::AoSettings& settings,NorthlightWeather::Kind kind,float intensity,const HostTarget& mask){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::ScreenWeather);
     using NorthlightWeather::Kind;
     const bool snowy=kind==Kind::Snow,sandy=kind==Kind::Sand;
     const float aspect=float(f.world.key.w)/f.world.key.h;

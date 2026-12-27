@@ -6,6 +6,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
                       const NorthlightRegionalFog::Field& field,
                       const NorthlightForever::Frame* imported,const NorthlightSpellFog::March& medium,
                       const NorthlightWeatherEffects::Frame& climate,const FogReceivers& receivers,const HostTarget& effect){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     namespace Scissor=NorthlightLocalLightScissor;
     if(!selected.count)return false;
     const auto [width,height]=std::pair{frame.world.key.w,frame.world.key.h};

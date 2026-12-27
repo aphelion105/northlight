@@ -12,6 +12,7 @@ struct TideglassCamera {
 };
 
 NorthlightWeather::State underwaterWeather(Device* dev,const nlvk::FrameState& state,const NorthlightWeather::State& drawn){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!state.outdoorFog&&!state.submergedOutdoors)return {};
     NorthlightX64World::StockPrecipitationSample sample;
     bool read=nlvk::readStockWeather(sample)==NorthlightX64World::StockPrecipitationStatus::Ready;
@@ -27,6 +28,7 @@ NorthlightWeather::State underwaterWeather(Device* dev,const nlvk::FrameState& s
 
 // The fog, the lens and the sky need this with every water effect off as well.
 TideglassCamera underwaterCamera(Device* dev,const nlvk::FrameState& frame,const nlvk::AoSettings& settings){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     using namespace NorthlightTideglassX64;
     if(settings.debug||!settings.masks||!frame.camera||!frame.sky||!frame.projectionLive)return {};
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -128,6 +130,7 @@ bool drawTideglassUnderwaterMirror(Device* dev,VkCommandBuffer cb,HostFrame& fra
 bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                             const nlvk::AoSettings& settings,const TideglassCamera& camera,
                             const VkViewport& airViewport,float trackedRain,const TideglassGroundMap& ground,float storm,const nlvk::SkyFrame& sky){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!settings.water)return false;
     const auto& config=settings.water->config;
     const bool slime=camera.camera==WaterHostLiquidSlime;

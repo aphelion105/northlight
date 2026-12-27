@@ -319,6 +319,7 @@ void auroraDescriptors(Device* dev,uint32_t count,const VkWriteDescriptorSet* wr
 }
 
 void auroraWorld(Device* dev,const nlvk::FrameState& frame,const nlvk::AoSettings& settings){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     const auto style=NorthlightAurora::style(frame.map,settings.aurora,
                                             settings.live&&!settings.debug&&frame.camera&&frame.sky,
                                             frame.dayFraction,settings.foreverCelestial);
@@ -488,6 +489,7 @@ void auroraIndirectCount(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,
 }
 
 void auroraReplay(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkRenderPass resume){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if(!resume)return;
     for(const auto secondary:pass.secondaries){
         ReplayList* list=nullptr;

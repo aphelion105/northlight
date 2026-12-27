@@ -222,6 +222,7 @@ std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::Fra
 
 // World scenery is switched off. The memory goes back once no recorded frame uses it.
 void releaseStaticMirror(Device* dev){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!dev->host.staticMirror.used.load(std::memory_order_relaxed))return;
     std::lock_guard<std::mutex> g(hostLock);
     dev->host.staticMirror.disable();

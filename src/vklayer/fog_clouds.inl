@@ -7,6 +7,7 @@ struct FogCloudZone{
 };
 FogCloudZone fogCloudZone(Device* dev,const nlvk::FrameState& state,const NorthlightRegionalFog::Field& terrain,
                           const NorthlightWeatherEffects::Frame& climate){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
     FogCloudZone out;
@@ -95,6 +96,7 @@ bool prepareFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fr
 
 bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                    const FogCloudInputs& clouds,const FogReceivers& receivers,const HostTarget& effect){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     float rows[112][4]{},coverage=0.f;
     HostPass pass;
     pass.name="fog clouds";pass.code=AtmosphereVolumeClouds_frag_spv;pass.bytes=sizeof AtmosphereVolumeClouds_frag_spv;

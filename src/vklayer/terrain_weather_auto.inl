@@ -303,6 +303,7 @@ void terrainAutoWorld(Device* dev,VkCommandBuffer primary,const OpenPass& pass){
 }
 
 void terrainAutoSubmit(Device* dev,VkCommandBuffer primary,std::vector<TerrainWeatherAutoState::Reference>& activated){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Materials);
     if(!terrainWeatherAuto.load(std::memory_order_relaxed))return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);
@@ -329,6 +330,7 @@ void terrainAutoSubmit(Device* dev,VkCommandBuffer primary,std::vector<TerrainWe
 }
 
 void terrainAutoSubmitResult(Device* dev,const std::vector<TerrainWeatherAutoState::Reference>& activated,VkResult result){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Materials);
     if(activated.empty()||(result!=VK_SUCCESS&&result!=VK_ERROR_OUT_OF_HOST_MEMORY&&result!=VK_ERROR_OUT_OF_DEVICE_MEMORY))return;
     auto& state=dev->terrainAuto;
     std::lock_guard<std::mutex> guard(state.lock);

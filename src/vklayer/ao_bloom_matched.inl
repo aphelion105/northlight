@@ -51,6 +51,7 @@ BloomSample sampleWideBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
 float contactBloomGain(const nlvk::AoSettings& s){return NorthlightEffectRegisters::ContactBloom*s.bloomStrength;}
 
 BloomSample sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& scene,const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     if(s.wideBloom){
         const auto wide=sampleWideBloom(dev,cb,frame,scene);
         if(wide.texture)return wide;
@@ -77,6 +78,7 @@ BloomSample sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
 // effects the original scene copy is still current and can be reused.
 void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const BloomSample& glow,
                            const nlvk::AoSettings& s,const HostTarget* scene=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     if(!scene)scene=hostSceneCopy(dev,cb,frame,nlvk::Family::AoBloom,"bloom scene");
     if(!scene)return;
     HostPass composite;
@@ -100,6 +102,7 @@ void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 }
 
 void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     const auto* scene=hostSceneCopy(dev,cb,frame,nlvk::Family::AoBloom,"bloom scene");
     if(!scene)return;
     const auto glow=sampleContactBloom(dev,cb,frame,*scene,s);
@@ -112,6 +115,7 @@ void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame,const
 bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
                    const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
                    float indirect,const HostTarget* pre,const HostTarget* composite=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::AoBloom);
     if(s.debug==nlvk::ActorMaskView){
         if(!actorMask)return false;
         HostPass view;

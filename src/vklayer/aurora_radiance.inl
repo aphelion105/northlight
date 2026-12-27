@@ -182,6 +182,7 @@ void auroraRadianceForgetCommands(Device* dev,VkCommandPool pool,uint32_t count,
 
 template<typename HasCommand>
 void auroraRadianceOnSubmit(Device* dev,VkQueue queue,const HasCommand& hasCommand,VkResult submitResult){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if(submitResult!=VK_SUCCESS)return;
     std::lock_guard<std::mutex> g(hostLock);
     auto& a=dev->aurora.angular;
@@ -203,6 +204,7 @@ static std::uint16_t auroraFixtureFloatToHalf(float value){
 #endif
 
 std::shared_ptr<const NorthlightAuroraSource::Snapshot> auroraRadiancePoll(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     std::lock_guard<std::mutex> g(hostLock);
     auto& a=dev->aurora.angular;
     const uint64_t nowMs=GetTickCount64();
@@ -280,6 +282,7 @@ std::shared_ptr<const NorthlightAuroraSource::Snapshot> auroraRadiancePoll(Devic
 }
 
 bool auroraRadianceRecord(Device* dev,VkCommandBuffer cb,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if(!s.skyParity||!s.gi.on||!s.aurora||!dev->aurora.angularEnabled.load(std::memory_order_relaxed)||!dev->aurora.geometryShader||!state.camera||!state.projectionLive)return false;
     const uint64_t nowMs=GetTickCount64();
     {

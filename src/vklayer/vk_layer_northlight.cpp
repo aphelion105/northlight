@@ -1803,16 +1803,23 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "water_scene_copy.inl"
 #include "tideglass_static_mirror.inl"
 // Wall-clock milliseconds and steady time, optionally advanced by the offscreen GPU fixture instead of sleeping.
+// NORTHLIGHT_TEST_FIXED_CLOCK: only the fixture's steps move the time, however long a frame takes.
 inline uint64_t fixtureClockMs(){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    static const uint64_t first=GetTickCount64();
+    const uint64_t now=getenv("NORTHLIGHT_TEST_FIXED_CLOCK")?first:GetTickCount64();
     if(const char* add=getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS"))
-        return GetTickCount64()+std::strtoull(add,nullptr,10);
-#endif
+        return now+std::strtoull(add,nullptr,10);
+    return now;
+#else
     return GetTickCount64();
+#endif
 }
 inline std::chrono::steady_clock::time_point fixtureSteadyNow(){
-    const auto now=std::chrono::steady_clock::now();
+    auto now=std::chrono::steady_clock::now();
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    static const auto first=now;
+    if(getenv("NORTHLIGHT_TEST_FIXED_CLOCK"))now=first;
     if(const char* add=getenv("NORTHLIGHT_TEST_CLOCK_OFFSET_MS"))
         return now+std::chrono::milliseconds(std::strtoull(add,nullptr,10));
 #endif
@@ -3390,6 +3397,7 @@ void dumpShot(Device* dev){
 
 // storm: the tracked weather's weight. The client's own sky value (state.storm) can stay at its calm level through a storm.
 NorthlightForever::Frame atmosphereProfile(Device* dev,const nlvk::FrameState& state,float storm,bool publishedOnly=false){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* fixture=getenv("NORTHLIGHT_TEST_HAZE_SCENE");fixture&&!getenv("NORTHLIGHT_TEST_ATMOSPHERE_TABLE"))
         return nlvk::gpuAtmosphere(fixture);
@@ -3428,6 +3436,7 @@ NorthlightForever::Frame atmosphereProfile(Device* dev,const nlvk::FrameState& s
 }
 
 nlvk::SkyFrame resolveLayerSkyFrame(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& s,float storm){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if(!s.skyParity||!state.camera||!state.sky)return {};
     const auto table=layerCelestialTable();
     std::lock_guard<std::mutex> guard(frameLock);
@@ -3543,6 +3552,7 @@ VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,const N
 }
 
 std::shared_ptr<const NorthlightRegionalFog::Field> fogTerrain(Device* dev,const nlvk::FrameState& state,bool publishedOnly=false){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE"))return nlvk::gpuAtmosphereTerrain(pose);
 #endif
@@ -3745,6 +3755,7 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
                   std::shared_ptr<const NorthlightRegionalFog::Field>* lampField,
                   const nlvk::FogFrame* fogMedium=nullptr,const nlvk::SkyFrame* sky=nullptr,
                   std::array<float,2> cloud={1.f,1.f},NorthlightForever::Frame* lampScaled=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     float bank[38][4],moonBank[38][4]{};
     const bool medium=fogMedium&&fogMedium->valid&&sky&&sky->valid;
     nlvk::FogSources sources;
@@ -3842,6 +3853,7 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
 
 bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
                         const nlvk::AoSettings& s,const nlvk::SkyFrame& sky,const float (&ambient)[3],const HostTarget& water,const HostTarget& effect){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     const uint32_t w=f.world.key.w,h=f.world.key.h;
     const auto& p=state.projection;
     float rows[34][4]{};
@@ -3883,6 +3895,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
                      const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
                      const FogReceivers& receivers,const HostTarget& effect,NorthlightSpellFog::March* lampMedium,
                      const nlvk::FogFrame* fog=nullptr,const FogShaftInputs* shafts=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     const uint32_t w=f.world.key.w,h=f.world.key.h;
     float rows[112][4]{};
     const bool medium=fog&&fog->valid;
@@ -3924,6 +3937,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
 bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                      const NorthlightWeatherEffects::Frame& climate,const FogReceivers& receivers,const HostTarget& effect,
                      nlvk::SkyFrame& skyFrame,float underwaterScale,bool fogOn){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     const auto& p=state.projection;
     const auto& fog=state.fog;
     const float parameters[]={fog.x,fog.y,fog.power,1.f},rgb[]={fog.r,fog.g,fog.b};
@@ -4098,6 +4112,7 @@ static nlvk::NativeShadow readNativeShadow(){
 }
 // Once per frame, from drawWorldEffects. ownsDirectional is only read when the family could hide anything.
 void terrainShadowUpdate(const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     const bool hide=s.shadow.provider&&s.shadow.disableOriginalTerrain&&
                     nlvk::hideOriginalTerrainShadows(s,nlvk::nativeShadowOwned(readNativeShadow()));
     if(terrainShadowHidden.exchange(hide,std::memory_order_relaxed)!=hide)logf("TERRAINSHADOW hidden=%d",int(hide));
@@ -4239,7 +4254,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&shadowSourceReady&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     const double cloudSeconds=cloudAnimationSeconds(dev);
-    const auto moonClouds=nlvk::updateLayerMoonClouds(state,s,skyFrame,cloudSeconds);
+    const auto moonClouds=[&]{
+        const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
+        return nlvk::updateLayerMoonClouds(state,s,skyFrame,cloudSeconds);
+    }();
     // fogParity: D3D9 smooths the dense zone every frame, whether or not fog clouds draw, and resolves one medium for every fog pass.
     FogCloudZone fogCloudFrame;
     nlvk::FogFrame fogFrame;
@@ -6079,6 +6097,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
     };
     hostObserveWorldQueue(dev,queue,hasCommand);
     const auto submit=[&]{
+        const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Other);   // the wrappers below run this in their own family
         std::vector<TerrainWeatherAutoState::Reference> activated;
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
@@ -6114,6 +6133,7 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
     };
     hostObserveWorldQueue(dev,queue,hasCommand);
     const auto submit=[&]{
+        const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Other);   // the wrappers below run this in their own family
         std::vector<TerrainWeatherAutoState::Reference> activated;
         if(terrainWeatherAuto.load(std::memory_order_relaxed))
             for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)

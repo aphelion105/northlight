@@ -1,8 +1,43 @@
 #include "performance_monitor.h"
+#include "effect_cpu_costs.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <thread>
+static void familyCpuTimes(){
+    using namespace NorthlightPerformance;
+    const auto work=[]{std::this_thread::sleep_for(std::chrono::milliseconds(20));};
+    const auto at=[](const EffectCpuCosts& c,Family f){return c.byFamilyMs[unsigned(f)];};
+    FamilyCpuTotals totals{};
+    {const CpuFamilyScope unmeasured(Family::Fog);work();}
+    {FamilyCpuClock off(totals,false);const CpuFamilyScope fog(Family::Fog);work();}
+    assert(takeCpuCosts(totals).totalMs==0);
+
+    const auto start=std::chrono::steady_clock::now();
+    {
+        FamilyCpuClock clock(totals,true);
+        work();
+        {
+            const CpuFamilyScope fog(Family::Fog);
+            work();
+            {const CpuFamilyScope sky(Family::Sky);work();}
+            {FamilyCpuClock nested(totals,true);work();}
+            clock.pause();work();clock.resume();
+        }
+        std::thread([&]{const CpuFamilyScope other(Family::Gi);work();}).join();
+    }
+    const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    const auto costs=takeCpuCosts(totals);
+    assert(at(costs,Family::Sky)>=19&&at(costs,Family::Fog)>=38&&at(costs,Family::Other)>=38);
+    assert(at(costs,Family::Gi)==0);
+    assert(costs.totalMs<=wall-19); // no family counts twice and the pause is left out
+    double sum=0;
+    for(double ms:costs.byFamilyMs)sum+=ms;
+    assert(std::abs(sum-costs.totalMs)<1e-6);
+    assert(takeCpuCosts(totals).totalMs==0);
+}
 int main(){
+    familyCpuTimes();
     using namespace NorthlightPerformance;History h;Frame f;f.at=1;f.streamed=true;
     h.add(0,1000,true,f);for(unsigned i=1;i<=1000;++i)h.add(i*10,1000,true,f);
     auto t=h.read();assert(t.samples==1000&&t.fps==100&&t.low1==100&&t.low01==100&&t.graphCount==240);
@@ -41,11 +76,13 @@ int main(){
     vk.effectsGpuMs=costs.totalMs;
     vk.effectsGpuByFamilyMs=costs.byFamilyMs;
     vk.effectsGpuPartial=true;
+    vk.effectsCpuByFamilyMs[unsigned(Family::Sky)]=.5;
     h.add(tick+=10,1000,true,vk);
     h.graph(t);
     assert(t.frame.effectFamilyTiming&&t.frame.effectsCpuMs==.75&&t.frame.effectsGpuMs==1.875);
     assert(t.frame.effectsGpuByFamilyMs==costs.byFamilyMs);
     assert(t.frame.effectsGpuPartial);
+    assert(t.frame.effectsCpuByFamilyMs==vk.effectsCpuByFamilyMs);
     assert(t.frame.eventWaitMs<0&&t.frame.queueIdleMs<0);
     h.add(tick+=2001,1000,true,f);assert(h.read().fps<0);
     h.add(tick+=10,1000,true,f);assert(h.read().fps==100);

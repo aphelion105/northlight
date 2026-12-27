@@ -30,6 +30,7 @@ std::vector<NorthlightGI::Vec3> readActorRoots(Device* dev,const OpenPass& world
 
 // The roots the probe request carries: walked at most every 200 ms, the last set held between walks; empty when the key is off.
 const std::vector<NorthlightGI::Vec3>& actorProbeRoots(Device* dev,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     auto& gi=dev->probeGi;
     if(!settings.gi.dynamicProbes){gi.roots.clear();gi.rootsAt={};return gi.roots;}
     const auto now=fixtureSteadyNow();

@@ -49,6 +49,7 @@ nlvk::RegionalSlime tideglassRegionalSlime(Device* dev,const nlvk::FrameState& s
 bool drawTideglassSlime(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                         const nlvk::AoSettings& settings,const HostTarget& liquids,const HostTarget& effect,const HostTarget* foreground,
                         const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;
     const unsigned w=frame.world.key.w,h=frame.world.key.h;

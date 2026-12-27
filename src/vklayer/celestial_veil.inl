@@ -80,6 +80,7 @@ CelestialBodiesResult drawCelestialBodies(
     const NorthlightWeatherEffects::Frame& climate, float underwaterScale,
     const HostTarget& water, const HostTarget& effect,
     const HostTarget* skyLayers, bool foreverSkyReplaced, uint32_t suppressedMask) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     using namespace NorthlightCelestialGlow;
     CelestialBodiesResult res;
     if (!s.skyParity || !sky.valid) return res;
@@ -267,6 +268,7 @@ CelestialBodiesResult drawCelestialBodies(
 bool drawSolarVeil(Device* dev, VkCommandBuffer cb, HostFrame& frame,
                    const CelestialBodiesResult& celestialRes, const nlvk::SkyFrame& sky,
                    const HostTarget& water, const HostTarget& effect, bool hasSkyLayers) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if (!celestialRes.sunVeilValid || hasSkyLayers) return false;
     const float hazeAtSun = NorthlightCelestialGlow::hazeAtSun(
         sky.hazeConstants.haze[3], sky.hazeConstants.shape[2],

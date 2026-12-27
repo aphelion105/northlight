@@ -508,7 +508,8 @@ def shader_hash(name):
         value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
     return f'{value:016x}'
 equipment_options = dict(fog_options, equipment_fog_hash=shader_hash('model.vert.spv'))
-equipment_lamp_options = dict(lamp_options, equipment_fog_hash=shader_hash('model.vert.spv'), extra_frames=12)
+# These frames are compared pixel by pixel, so a slow frame must not change how far the light has faded in.
+equipment_lamp_options = dict(lamp_options, equipment_fog_hash=shader_hash('model.vert.spv'), extra_frames=12, fixed_clock=1)
 # The client records the world straight into the primary when little is visible.
 two_lights = {'NORTHLIGHT_TEST_EQUIPMENT_LIGHTS': '2'}   # the model shader reads two point lights
 inline_world = dict(reuse_world='submitted', test_env={'NORTHLIGHT_TEST_WORLD_DIRECT': '1'})

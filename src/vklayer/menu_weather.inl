@@ -49,6 +49,7 @@ HostTexture hostMenuZeroMask(Device* dev,VkCommandBuffer cb){
 }
 
 bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::AoSettings& s,bool depthBarrierOwned){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::ScreenWeather);
     using NorthlightWeather::Kind;
     if(!screenWeatherFamilyOn()||!s.weather||s.debug||!s.live)return false;
     auto& m=dev->weatherLens.menu;
@@ -154,6 +155,7 @@ bool drawMenuWeatherFrame(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk
 }
 
 void drawMenuWeatherPass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::ScreenWeather);
     nlvk::AoSettings s;
     {std::lock_guard<std::mutex> g(aoLock);s=aoSettings;}
     if(!screenWeatherFamilyOn()||!s.weather||s.debug||!s.live)return;

@@ -99,6 +99,7 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
 
 bool appendEquipmentFog(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,
                         NorthlightLocalLightSelection::Selection& lights,unsigned limit){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     using NorthlightEquipmentLights::Native;
     EquipmentFogObservation seen;
     const uint64_t frame=state.hazeInputs?spellFogOpenFrame(false):0;

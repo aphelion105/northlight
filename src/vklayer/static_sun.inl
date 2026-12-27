@@ -87,6 +87,7 @@ bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Devic
 
 bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                    const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,StaticSunFrame& output){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     const bool skyDual=settings.skyParity&&sky.valid;
     const bool active[2]={
         skyDual?sky.sourceActive[0]:(state.lightDirection[2]>.15f),
@@ -283,6 +284,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
                              const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
                              const NorthlightWeatherEffects::Frame& climate,float underwaterScale,
                              const HostTarget& water,StaticSunFrame& output,StaticSunApplyWork& work){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     if(!output.anyReady())return false;
     const bool skyDual=settings.skyParity&&sky.valid;
     const unsigned domIdx=(output.sources[0].mapsReady&&(!output.sources[1].mapsReady||!skyDual||sky.sourceWeights[0]>=sky.sourceWeights[1]))?0u:1u;
@@ -340,6 +342,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
 // Composite half of the apply: shades the scene with the visibility the first half produced.
 bool drawStaticSunResolve(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const HostTarget& water,const HostTarget& effect,const StaticSunFrame& output,StaticSunApplyWork& work){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     const auto& dom=output.sources[work.dominantSource];
     const HostTarget *nearMap=dom.nearMap,*farMap=dom.farMap,*normals=output.normals,*visibility=output.visibility;
     if(!nearMap||!normals||!visibility)return false;
@@ -366,6 +369,7 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
                         const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
                         const NorthlightWeatherEffects::Frame& climate,float underwaterScale,
                         const HostTarget& water,const HostTarget& effect,StaticSunFrame& output){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     StaticSunApplyWork work;
     return drawStaticSunVisibility(dev,cb,frame,state,settings,sky,climate,underwaterScale,water,output,work)&&
            drawStaticSunResolve(dev,cb,frame,state,settings,water,effect,output,work);

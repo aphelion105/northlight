@@ -83,6 +83,7 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
                    const NorthlightMoonClouds::Field& moonClouds,double seconds,
                    const HostTarget& water,const HostTarget& effect,
                    const HostTarget* skyLayers=nullptr,uint32_t suppressedMask=0){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     NorthlightCelestial::Context fallbackOrbit;
     const bool useSkyFrame=settings.skyParity&&sky.valid;
     const NorthlightCelestial::Context* orbit=nullptr;

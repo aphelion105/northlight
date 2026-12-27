@@ -387,6 +387,7 @@ BlobDraw blobIndirect(Device* dev,VkCommandBuffer cb,bool indexed,VkBuffer buffe
 // Once per world pass (drawWorldEffects, before this frame's decision): D3D9's effective strength and filter state,
 // and the 600-present log.
 void blobShadowUpdate(const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Shadows);
     const bool on=shadowsFamilyOn();
     const unsigned effective=nlvk::blob::effectiveStrength(s.shadow.blobShadows,s.shadow.blobStrength);
     bool terrainShadow=blobshadow::terrainShadowLast.load(std::memory_order_relaxed);

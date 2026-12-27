@@ -319,7 +319,7 @@ struct HostTimer {
     // Completed queries since the last present and the latest published group, under hostLock.
     NorthlightPerformance::EffectGpuCosts pendingGpu,lastGpu;
     unsigned long long lastGpuTick=0;
-    std::atomic<std::int64_t> pendingCpuTicks{0};
+    NorthlightPerformance::FamilyCpuTotals pendingCpu{};
     NorthlightGpuBudget::Controller budget;unsigned long long lastQpc=0,budgetChanges=0,budgetPresents=0;double budgetMsSum=0;unsigned budgetSamples=0;
 };
 

@@ -42,6 +42,7 @@ void auroraBegin(Device* dev,VkCommandBuffer cb){
 }
 
 void auroraAtSubmit(Device* dev,VkCommandBuffer cb){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     using namespace nlvk::aurora;
     if(!replayEnabled)return;
     std::lock_guard<std::mutex> guard(objectLock);
@@ -110,6 +111,7 @@ bool auroraCreateReadback(Device* dev,nlvk::aurora::Readback& read,VkDeviceSize 
 }
 
 void auroraRecordPass(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if(!auroraCaptureEnabled||!capturing.load(std::memory_order_relaxed))return;
     nlvk::aurora::Witness witness;
     {

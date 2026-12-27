@@ -59,6 +59,7 @@ void captureTideglassSplashes(Device* dev,VkCommandBuffer cb,unsigned vertices,u
 
 void prepareTideglassSplashes(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                                float share,TideglassGroundMap& ground){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!dev->host.splashFormat||!(share>0)||frame.world.key.owner!=cb)return;
     std::vector<WaterSplash> drops;
     {

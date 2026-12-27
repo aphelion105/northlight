@@ -8,6 +8,7 @@ struct TideglassLiquids {
 
 // Null until the archive has loaded this map. The last window stays in use while the next one loads.
 std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> tideglassLiquidMedia(Device* dev,const nlvk::FrameState& state){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     using NorthlightLiquidArchive::LiquidMedia;
     if(!state.camera||!state.map[0])return {};
     std::lock_guard<std::mutex> guard(hostLock);
@@ -45,6 +46,7 @@ std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia> tideglassLiquidMedia
 bool drawTideglassLiquids(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const VkViewport& viewport,
                           const std::shared_ptr<const NorthlightLiquidArchive::LiquidMedia>& media,
                           const HostTarget& visibleWater,const HostTarget* visibleMagma,bool projected,TideglassLiquids& liquids){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     using NorthlightLiquidArchive::LiquidMedia;
     const auto& p=state.projection;
     if(frame.world.key.owner!=cb||!state.projectionLive||!(p.px>0&&p.py>0&&p.nearZ>0&&p.farZ>p.nearZ))return false;

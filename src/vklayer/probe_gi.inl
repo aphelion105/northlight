@@ -238,6 +238,7 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
                     const std::vector<NorthlightGI::Vec3>& actors,const nlvk::SkyFrame& skyFrame,
                     const NorthlightMoonClouds::Field& moonClouds,
                     const std::shared_ptr<const NorthlightAuroraSource::Snapshot>& aurora){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     using namespace probegi;
     auto& gi=dev->probeGi;
     if(!NorthlightLocalLights::safeMap(state.map))return;
@@ -593,6 +594,7 @@ struct ProbeGiFrame {
 };
 
 ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float now){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Gi);
     ProbeGiFrame frame;
     if(!settings.gi.on)return frame;
     nlvk::PacingScope frameTime(framePacing,nlvk::FramePacing::GiFrame);

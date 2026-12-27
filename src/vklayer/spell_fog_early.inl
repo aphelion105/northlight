@@ -32,6 +32,7 @@ bool recordEarlySpellFog(Device* dev,VkCommandBuffer cb,const OpenPass& pass,VkR
     const bool regionalWanted=settings.fogParity&&settings.regionalFog;
     if(!(settings.worldFog||regionalWanted)||!settings.live||!settings.masks||settings.debug)return reject(3,"world fog inactive");
     const EffectCpuScope effectCpu(dev);
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     HostWorld world;
     if(!hostWorld(dev,pass,world)||!world.sampledColor||world.area.offset.x||world.area.offset.y||
        world.area.extent.width!=world.key.w||world.area.extent.height!=world.key.h||

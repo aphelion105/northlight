@@ -27,6 +27,7 @@ int localReflectedLamp(const NorthlightLocalLightSelection::Selection& lamps,con
 const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                                     const nlvk::AoSettings& settings,const nlvk::SkyFrame& sky,
                                     const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     using namespace nlvk::worldlighting::localDirect;
     using Rect=NorthlightLocalLightScissor::Rect;
     constexpr unsigned N=NorthlightLocalLightSelection::DirectBatchSize;

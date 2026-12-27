@@ -25,9 +25,16 @@ checks = {
         'ms>0||i==unsigned(P::Family::Other)' not in panel and
         'if(!frameFresh||timing.frame.effectsGpuMs<0)ImGui::TextDisabled("No recent effect GPU timings.")' not in panel and
         '"n/a"' in panel,
-    'Family table has a per-session max column tracked on refresh':
-        'TableSetupColumn("Max"' in panel and 'familyMaxMs' in panel and
-        'std::max(familyMaxMs' in panel,
+    'Family table has CPU, GPU MAX and CPU MAX columns':
+        'BeginTable("monitor-families",5' in panel and
+        all(f'column("{name}"' in panel for name in ('GPU', 'CPU', 'GPU MAX', 'CPU MAX')) and
+        'effectsCpuByFamilyMs' in panel and 'familyGpuMaxMs' in panel and 'familyCpuMaxMs' in panel,
+    'Every timed pass charges its CPU time to the family of its GPU time':
+        'sample.effectsCpuByFamilyMs=cpu.byFamilyMs' in host and
+        all('CpuFamilyScope cpuFamily(family);' in host[host.index(start):host.index(start) + 260]
+            for start in ('bool hostDraw(', 'bool hostDispatch(', 'const HostTarget* hostSceneCopy(',
+                          'HostTexture hostImmutableTexture(')) and
+        'nlvk::CpuFamilyScope cpuFamily;' in host,
     'Static sun and sky copies pass their family through to the timer':
         'Family::Shadows,"scene","static sun copy"' in sun and
         'Family::Sky, "sky scene", "sky scene copy"' in sky and

@@ -11,6 +11,7 @@ NorthlightLocalLightScissor::View catalogueLampView(const nlvk::FrameState& stat
 NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height,
                                                         const nlvk::EquipmentBanks* equipment=nullptr,bool attachedShadows=false,
                                                         const NorthlightParticleLights::Sample* skyFlash=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     if(!NorthlightLocalLights::safeMap(state.map))return {};
     constexpr float RefreshDistance=48.f,MaxDistance=64.f;
     const auto overridesFile=settingsRoot()/L"northlight-light-overrides.json";

@@ -118,6 +118,7 @@ TideglassShips bindTideglassShips(Device* dev,HostFrame& frame,const nlvk::Frame
 }
 
 void releaseTideglassShips(Device* dev){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(!dev->ships.used.load(std::memory_order_relaxed))return;
     std::lock_guard<std::mutex> guard(dev->ships.lock);
     std::lock_guard<std::mutex> hostGuard(hostLock);

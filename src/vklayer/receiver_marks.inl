@@ -354,6 +354,7 @@ bool beginCleared(Device* dev,VkCommandBuffer cb,HostFrame& f){
     return true;
 }
 bool reset(Device* dev,VkCommandBuffer cb,HostFrame& f){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     if(!beginCleared(dev,cb,f))return false;
     dev->CmdEndRenderPass(cb);
     return true;
@@ -361,6 +362,7 @@ bool reset(Device* dev,VkCommandBuffer cb,HostFrame& f){
 
 // Marks the rooms this world pass drew. Runs outside a render pass, with the depth still in the client's layout.
 ReceiverFrame mark(Device* dev,VkCommandBuffer cb,HostFrame& f,const OpenPass& pass,const nlvk::FrameState& state,bool below){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     ReceiverFrame out;
     if(dev->marks.failure.load(std::memory_order_relaxed))return out;
     struct Rooms {const ReplayList* list;std::vector<RoomDraw> draws;};

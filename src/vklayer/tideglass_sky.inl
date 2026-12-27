@@ -48,6 +48,7 @@ const HostTarget* rememberTideglassSky(Device* dev,VkCommandBuffer cb,HostFrame&
 
 // The colours count as kept only once the commands that wrote them were submitted.
 template<class HasCommand> void tideglassSkyOnSubmit(Device* dev,const HasCommand& hasCommand,VkResult result){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     std::lock_guard<std::mutex> guard(hostLock);
     auto& memory=dev->host.tideglassSky;
     if(!memory.recording.cb||!hasCommand(memory.recording.cb))return;

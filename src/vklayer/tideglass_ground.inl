@@ -87,6 +87,7 @@ void updateTideglassGround(Device* dev,const nlvk::FrameState& state){
 
 // Call it outside a render pass. Every caller in one frame gets the same heights.
 TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     auto& ground=dev->host.tideglassGround;
     if(!state.camera||!NorthlightLocalLights::safeMap(state.map)||frame.world.key.owner!=cb||
        !std::all_of(state.position,state.position+3,[](float v){return std::isfinite(v)&&std::abs(v)<100000.f;}))return {};
@@ -144,6 +145,7 @@ TideglassGroundMap tideglassGroundMap(Device* dev,VkCommandBuffer cb,HostFrame& 
 
 // Once a frame, whether or not any liquid is on screen.
 void updateTideglassWetness(Device* dev,const nlvk::FrameState& state,const Config& config,float trackedRain){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const auto frameId=worldFrame();
     auto now=GetTickCount64();
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE

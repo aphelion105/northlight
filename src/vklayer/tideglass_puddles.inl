@@ -10,6 +10,7 @@ NorthlightTideglass::GroundWetness tideglassWetness(Device* dev){
 bool drawTideglassPuddles(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const TideglassGroundMap& ground,const HostTarget* actor,const HostTarget& liquids,const HostTarget& effect,
                           const nlvk::SkyFrame& sky,float storm){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const auto reject=[](unsigned reason,const char* why){
         static std::atomic<unsigned> observed{0};
         if(!(observed.fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))logf("TIDEGLASS puddles skipped: %s",why);

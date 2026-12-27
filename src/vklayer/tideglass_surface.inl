@@ -161,6 +161,7 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
 
 // The effects in front of the liquids, apart from the stock liquid behind them. Null keeps the stock liquid under every effect.
 const HostTarget* tideglassForeground(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const HostTarget& effect){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     unsigned draws=0;
     const auto* liquid=drawExactDepthMask(dev,cb,frame,world,ReplayMask::StockLiquid,false,draws,false);
     const auto* scene=liquid?hostSceneCopy(dev,cb,frame,nlvk::Family::Tideglass):nullptr;
@@ -202,6 +203,7 @@ bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,const HostTarget* foreground,
                          const VkViewport& liquidViewport,float trackedRain,float storm,const nlvk::SkyFrame& sky,const TideglassGroundMap& ground,unsigned lampLimit,const HostTarget*& fogSurface,WorldLightingFrame* lighting,
                          const FogCloudInputs* clouds){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     const auto& world=frame.world;
     if(!tideglassSurfaceReady(frame,cb,state,settings,liquidViewport))return false;
     const auto& config=settings.water->config;

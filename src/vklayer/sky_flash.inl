@@ -131,6 +131,7 @@ void hostForgetReadbacks(Device* dev, VkCommandPool pool, uint32_t count, const 
 
 template <typename HasCommand>
 void skyReadbacksOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasCommand, VkResult submitResult) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if (submitResult != VK_SUCCESS) return;
     std::lock_guard<std::mutex> g(hostLock);
     const auto submit = [&](SkyReadback& slot) {
@@ -147,6 +148,7 @@ void skyReadbacksOnSubmit(Device* dev, VkQueue queue, const HasCommand& hasComma
 // Polls both ping-pong 80x45 readback slots without stalling and extracts the peak flash lobe.
 // Called at the start of drawWorldEffects before catalogueLamps (does not touch dev->catalogueLamps).
 std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64_t frameNow) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     std::lock_guard<std::mutex> g(hostLock);
     SkyFlashSlot* latest = nullptr;
     for (auto& slot : dev->skyTextures.flashSlots) {
@@ -181,6 +183,7 @@ std::optional<NorthlightParticleLights::Sample> pollSkyFlash(Device* dev, uint64
 // schedules an async transfer-to-host readback synchronized by a submit-time VkFence.
 bool recordSkyFlash(Device* dev, VkCommandBuffer cb, const OpenPass& pass,
                     const nlvk::FrameState& state, uint64_t frameNow) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     bool hasFlash = false;
     {
         std::lock_guard<std::mutex> g(replayLock);

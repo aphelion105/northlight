@@ -560,31 +560,20 @@ NorthlightPerformance::Frame gpuBudgetFrame(Device* dev,unsigned budgetMs,bool p
         sample.effectsGpuByFamilyMs=t.lastGpu.byFamilyMs;
         sample.effectsGpuPartial=t.lastGpu.partial;
     }
-    const auto ticks=t.pendingCpuTicks.exchange(0,std::memory_order_relaxed);
-    if(freq.QuadPart>0&&NorthlightPerformance::store().active())
-        sample.effectsCpuMs=double(ticks)*1000.0/double(freq.QuadPart);
+    const auto cpu=NorthlightPerformance::takeCpuCosts(t.pendingCpu);
+    if(NorthlightPerformance::store().active()){
+        sample.effectsCpuMs=cpu.totalMs;
+        sample.effectsCpuByFamilyMs=cpu.byFamilyMs;
+    }
     return sample;
 }
 
 // Count elapsed CPU time on the recording/submitting threads. The app's driver
 // submit and capture diagnostics are outside these intervals.
-class EffectCpuScope {
-    std::atomic<std::int64_t>& ticks;
-    const bool enabled;
-    LARGE_INTEGER start{};
+class EffectCpuScope : public NorthlightPerformance::FamilyCpuClock {
 public:
     EffectCpuScope(Device* dev,bool effectWork=true)
-        :ticks(dev->host.timer.pendingCpuTicks),enabled(effectWork&&NorthlightPerformance::store().active()){resume();}
-    EffectCpuScope(const EffectCpuScope&)=delete;
-    ~EffectCpuScope(){pause();}
-    void resume(){if(enabled)QueryPerformanceCounter(&start);}
-    void pause(){
-        if(!start.QuadPart)return;
-        LARGE_INTEGER end;
-        QueryPerformanceCounter(&end);
-        ticks.fetch_add(end.QuadPart-start.QuadPart,std::memory_order_relaxed);
-        start={};
-    }
+        :FamilyCpuClock(dev->host.timer.pendingCpu,effectWork&&NorthlightPerformance::store().active()){}
 };
 // Starts a world pass's passes: reads the slot's last results and resets its queries. Under hostLock.
 void hostBeginFrame(Device* dev,VkCommandBuffer cb){
@@ -633,8 +622,9 @@ void hostStageEnd(Device* dev,VkCommandBuffer cb,int q){
 }
 // Times work the host does not draw itself (the mask replay).
 struct HostStage {   // no name: the caller's stage times it
+    const nlvk::CpuFamilyScope cpuFamily;
     Device* dev;VkCommandBuffer cb;int q;
-    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):dev(d),cb(c){if(!name){q=-1;return;}std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
+    HostStage(Device* d,VkCommandBuffer c,const char* name,nlvk::Family family):cpuFamily(family),dev(d),cb(c){if(!name){q=-1;return;}std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name,family);}
     ~HostStage(){hostStageEnd(dev,cb,q);}
 };
 
@@ -722,6 +712,7 @@ bool hostUploadImmutable(Device* dev,HostImmutableTexture& state,const void* byt
 
 HostTexture hostImmutableTexture(Device* dev,VkCommandBuffer cb,HostImmutableTexture& state,nlvk::Family family,const char* stage,
                                   const char* residentLine=nullptr){
+    const nlvk::CpuFamilyScope cpuFamily(family);
     const HostTexture texture{state.image.view,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,state.wrap};
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -932,6 +923,7 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
 
 // Records one pass. Outside a render pass; false (nothing recorded) when an object cannot be made.
 bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p,nlvk::Family family){
+    const nlvk::CpuFamilyScope cpuFamily(family);
     HostDrawState draw;
     int q;
     {
@@ -1038,6 +1030,7 @@ bool hostStorageConfirmed(Device* dev,HostStorage& s){
 
 // Records one dispatch. Outside a render pass; false (nothing recorded) when storage images, the pipeline or a set are unavailable.
 bool hostDispatch(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostCompute& c,nlvk::Family family){
+    const nlvk::CpuFamilyScope cpuFamily(family);
     VkPipeline pipeline=VK_NULL_HANDLE;VkDescriptorSet set=VK_NULL_HANDLE;
     int q=-1;bool signal=false;
     {
@@ -1096,6 +1089,7 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
 // passName: the pass is timed by name, so callers that must be told apart give their copy its own.
 const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,nlvk::Family family,
                                 const char* targetName="scene",const char* passName="scene copy"){
+    const nlvk::CpuFamilyScope cpuFamily(family);
     const HostWorld& w=f.world;
     if(!w.sampledColor)return nullptr;
     const HostTarget* scene;

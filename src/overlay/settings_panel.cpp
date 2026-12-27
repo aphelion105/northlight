@@ -589,7 +589,7 @@ struct SettingsPanel::State : Index::PanelUI {
     NorthlightPerformance::Hardware hardware;
     NorthlightPerformance::Timing timing;
     std::array<std::string,6> monitorSummary;bool monitorBoardMemory=false;
-    uint64_t monitorReadAt=0;bool monitoringHud=false;NorthlightPerformance::FamilyGpuTimes familyMaxMs{};
+    uint64_t monitorReadAt=0;bool monitoringHud=false;NorthlightPerformance::FamilyTimes familyGpuMaxMs{},familyCpuMaxMs{};
 
     bool locked()const{return saving||awaitingSnapshot||deletingAppearancePreset||!snapshot;}
     // ---- Service ----
@@ -1404,13 +1404,17 @@ struct SettingsPanel::State : Index::PanelUI {
         namespace P=NorthlightPerformance;P::store().touch(monitorAdapter.owner);
         if(!hardwareSampler)hardwareSampler=std::make_unique<P::HardwareSampler>(monitorAdapter);
         const auto now=P::nowMs();const bool refresh=!monitorReadAt||now-monitorReadAt>=250;
-        if(refresh){P::store().read(monitorAdapter.owner,timing);hardwareSampler->read(hardware);monitorReadAt=now;
-            if(timing.frame.effectFamilyTiming&&now>=timing.frame.at&&now-timing.frame.at<=2000&&timing.frame.effectsGpuMs>=0)
-                for(unsigned i=0;i<P::FamilyCostCount;++i){const double ms=timing.frame.effectsGpuByFamilyMs[i];if(std::isfinite(ms))familyMaxMs[i]=std::max(familyMaxMs[i],ms);}
-        }
+        if(refresh){P::store().read(monitorAdapter.owner,timing);hardwareSampler->read(hardware);monitorReadAt=now;}
         P::store().graph(monitorAdapter.owner,timing);
         const bool fresh=hardware.at&&now>=hardware.at&&now-hardware.at<=3000;
         const bool frameFresh=timing.frame.at&&now>=timing.frame.at&&now-timing.frame.at<=2000;
+        const bool familyFresh=frameFresh&&timing.frame.effectFamilyTiming;
+        const bool familyGpuFresh=familyFresh&&timing.frame.effectsGpuMs>=0,familyCpuFresh=familyFresh&&timing.frame.effectsCpuMs>=0;
+        const auto trackMax=[](P::FamilyTimes& highest,const P::FamilyTimes& times){
+            for(unsigned i=0;i<P::FamilyCostCount;++i)if(std::isfinite(times[i]))highest[i]=std::max(highest[i],times[i]);
+        };
+        if(familyGpuFresh)trackMax(familyGpuMaxMs,timing.frame.effectsGpuByFamilyMs);
+        if(familyCpuFresh)trackMax(familyCpuMaxMs,timing.frame.effectsCpuByFamilyMs);
         auto metric=[](double v,const char* suffix="",unsigned precision=0){char text[64];if(v<0||!std::isfinite(v))return std::string("--")+suffix;std::snprintf(text,sizeof text,"%.*f%s",int(precision),v,suffix);return std::string(text);};
         const auto gib=[&](uint64_t bytes){return metric(double(bytes)/1073741824.," GiB",1);};
         const auto row=[](const char* name,const ImVec4& color,const std::string& text){ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);ImGui::TextColored(color,"%s",name);ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted(text.c_str());};
@@ -1452,16 +1456,19 @@ struct SettingsPanel::State : Index::PanelUI {
             ImGui::EndTable();
         }
         if(!compact&&timing.frame.effectFamilyTiming&&ImGui::CollapsingHeader("Cost by family")){
-            const bool familyFresh=frameFresh&&timing.frame.effectsGpuMs>=0;
-            if(ImGui::BeginTable("monitor-families",3,ImGuiTableFlags_SizingStretchProp)){
-                ImGui::TableSetupColumn("Family",ImGuiTableColumnFlags_WidthStretch,2.5f);
-                ImGui::TableSetupColumn("GPU",ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Max",ImGuiTableColumnFlags_WidthStretch);
+            if(ImGui::BeginTable("monitor-families",5,ImGuiTableFlags_SizingStretchProp)){
+                ImGui::TableSetupColumn("Family",ImGuiTableColumnFlags_WidthStretch);
+                const float valueWidth=ImGui::CalcTextSize("000.00 ms").x;
+                const auto column=[&](const char* name){ImGui::TableSetupColumn(name,ImGuiTableColumnFlags_WidthFixed,valueWidth);};
+                column("GPU");column("CPU");column("GPU MAX");column("CPU MAX");
                 ImGui::TableHeadersRow();
                 for(unsigned i=0;i<P::FamilyCostCount;++i){
-                    const double ms=timing.frame.effectsGpuByFamilyMs[i];
-                    row(P::familyName(P::Family(i)),Color::Muted,familyFresh&&ms>=0&&std::isfinite(ms)?metric(ms," ms",2):std::string("n/a"));
-                    ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted(familyMaxMs[i]>0?metric(familyMaxMs[i]," ms",2).c_str():"n/a");
+                    const auto cost=[&](bool known,double ms){return known&&ms>=0&&std::isfinite(ms)?metric(ms," ms",2):std::string("n/a");};
+                    const auto cell=[](int index,const std::string& text){ImGui::TableSetColumnIndex(index);ImGui::TextUnformatted(text.c_str());};
+                    row(P::familyName(P::Family(i)),Color::Muted,cost(familyGpuFresh,timing.frame.effectsGpuByFamilyMs[i]));
+                    cell(2,cost(familyCpuFresh,timing.frame.effectsCpuByFamilyMs[i]));
+                    cell(3,cost(familyGpuMaxMs[i]>0,familyGpuMaxMs[i]));
+                    cell(4,cost(familyCpuMaxMs[i]>0,familyCpuMaxMs[i]));
                 }
                 ImGui::EndTable();
             }

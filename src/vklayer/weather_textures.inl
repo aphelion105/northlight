@@ -90,6 +90,7 @@ void weatherPipelineGone(Device* dev,VkPipeline pipeline){
 // Once per world pass (drawWorldEffects): is it raining? The verified weather sample, falling back to the native draw counts,
 // as the lens does (lensWeather). Not outdoorWeather(): that runs only for the fog keys. The draws of the next frame read it.
 void weatherUpdate(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Materials);
     auto& t=dev->weatherLens.textures;
     const bool raining=screenWeatherFamilyOn()&&s.weather&&lensWeather(worldWeather(dev,pass),state,s,true).rain>0.f;
     if(raining)t.rainFrame.store(worldFrame(),std::memory_order_relaxed);

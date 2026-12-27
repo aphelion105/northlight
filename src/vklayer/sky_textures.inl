@@ -541,6 +541,7 @@ void skyRecordLayerDraw(VkCommandBuffer cb, VkPipeline effect, SkyDrawAction act
 
 // Polls async nativeSkyVisibility readbacks and advances per-body smoothers into SkyFrame.
 void pollSkyVisibility(Device* dev, nlvk::SkyFrame& sky, double nowSec, float storm) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     std::lock_guard<std::mutex> g(hostLock);
     auto& st = dev->skyTextures;
     for (unsigned body = 0; body < 2; ++body) {
@@ -574,6 +575,7 @@ SkyLayersFrameResult drawSkyLayersAndForeverDome(
     Device* dev, VkCommandBuffer cb, HostFrame& f, const OpenPass& pass,
     const nlvk::FrameState& state, const nlvk::AoSettings& s, nlvk::SkyFrame& sky, bool fullSdr,
     uint64_t skyPassIndex) {
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     SkyLayersFrameResult res;
     if (!s.skyParity || !sky.valid || !fullSdr || s.debug) return res;
 

@@ -112,6 +112,7 @@ void uploadStockAppearance(Device* dev,VkCommandBuffer cb,HostFrame::AppearanceU
 void drawStockRegionalAppearance(Device* dev,VkCommandBuffer cb,const OpenPass& pass,HostWorld world,
                                  const nlvk::FrameState& state,const nlvk::AoSettings& s,
                                  const nlvk::SkyFrame& sky,bool fullSdr,HostFrame* existingFrame,bool ownTiming){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Sky);
     if(!stockAppearanceWanted(dev,state,s,sky,fullSdr))return;
     const auto look=stockAppearanceLook(dev,sky);
     if(!look.grade)return;

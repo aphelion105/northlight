@@ -250,6 +250,7 @@ VkResult synchronizeMagmaPatterns(Device* dev,VkQueue queue,VkSemaphore semaphor
 }
 
 template<class HasCommand,class Submit> VkResult submitMagmaPatterns(Device* dev,VkQueue queue,const HasCommand& hasCommand,const Submit& submit){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     auto& host=dev->host;
     if(!host.magmaQueueSyncUsed.load(std::memory_order_acquire))return submit();
     VkSemaphore wait=VK_NULL_HANDLE,signal=VK_NULL_HANDLE;

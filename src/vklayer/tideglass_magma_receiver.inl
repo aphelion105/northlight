@@ -232,6 +232,7 @@ const HostTarget* drawTideglassMagmaReceiver(Device* dev,VkCommandBuffer cb,Host
                                            const nlvk::AoSettings& settings,const VkViewport& viewport,[[maybe_unused]] const HostTarget& replayed,
                                            const HostTarget& magma,const HostTarget& water,const HostTarget& effect,unsigned draws,bool bracket,[[maybe_unused]] bool colourBracket,
                                            const HostTarget* fel,unsigned felDraws,const TideglassGroundMap& ground){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     if(frame.world.key.owner!=cb)return nullptr;
     const HostTarget *prefix=nullptr,*magmaBefore=nullptr,*magmaAfter=nullptr,*target;
     {

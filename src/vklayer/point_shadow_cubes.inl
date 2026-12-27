@@ -218,6 +218,7 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
 // Returns the number of slots whose cube was subtracted.
 unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
                           const nlvk::SkyFrame& sky,const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,const HostTarget& local){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Lights);
     using nlvk::PointShadowCubes;
     const nlvk::PacingScope shadowTime(framePacing,nlvk::FramePacing::PointShadowCpu);
     const auto& config=settings.lights;

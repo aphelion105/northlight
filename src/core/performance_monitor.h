@@ -18,7 +18,7 @@ struct Frame {
     unsigned sceneWidth=0,sceneHeight=0;uint64_t at=0;
     bool effectFamilyTiming=false;
     bool effectsGpuPartial=false;
-    FamilyGpuTimes effectsGpuByFamilyMs{};
+    FamilyTimes effectsGpuByFamilyMs{},effectsCpuByFamilyMs{};
 };
 struct Timing {
     static constexpr unsigned GraphSize=240;

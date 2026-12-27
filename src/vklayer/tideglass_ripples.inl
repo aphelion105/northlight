@@ -250,6 +250,7 @@ TideglassRippleSurface advanceTideglassRipples(Device* dev,VkCommandBuffer cb,Ho
 
 // A recorded step becomes the state of the waves only once its command buffer was submitted.
 template<class HasCommand> void tideglassRipplesOnSubmit(Device* dev,const HasCommand& hasCommand,VkResult result){
+    const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Tideglass);
     std::lock_guard<std::mutex> guard(hostLock);
     for(auto& grid:dev->host.tideglassRipples.grids){
         // A replaced recording still writes the textures when it is submitted after all.

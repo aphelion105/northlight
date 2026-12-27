@@ -5,7 +5,7 @@ namespace NorthlightPerformance {
 // Count is the number of configurable families. The extra timing bucket covers shared work.
 enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count,Other=Count};
 inline constexpr unsigned FamilyCostCount=unsigned(Family::Count)+1;
-using FamilyGpuTimes=std::array<double,FamilyCostCount>;
+using FamilyTimes=std::array<double,FamilyCostCount>;
 
 inline const char* familyName(Family family){
     static constexpr const char* names[FamilyCostCount]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
@@ -17,7 +17,7 @@ inline const char* familyName(Family family){
 struct EffectGpuCosts {
     // Sum of measured pass durations. GPU execution can overlap between passes.
     double totalMs=-1;
-    FamilyGpuTimes byFamilyMs{};
+    FamilyTimes byFamilyMs{};
     bool partial=false;
 
     void add(Family family,double ms){
