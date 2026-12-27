@@ -12,6 +12,7 @@ holds the offline asset builders (MPQ patches, world cache) and their validation
 The repository holds no game files: every tool that needs game data reads it from your own
 3.3.5a client. Licensed under the [MIT License](LICENSE).
 
+Compare effects across D3D9, D3D11 and both Vulkan editions in [Effect Parity](docs/effect-parity.md).
 See [changelog](docs/changelog.md) for unreleased changes. Historical release notes
 and validation records are not part of the public source.
 
@@ -23,7 +24,7 @@ keep all three files together when installing a DLL update manually.
 
 ## What Northlight adds
 
-Every effect below is on by default and is drawn on top of the game's own frame.
+This overview covers D3D9. Available effects and defaults depend on the renderer and quality preset.
 
 - **Sun and moon.** Its own sun and moon discs on an orbit that follows the game's clock; the game's
   sun and moon billboards are hidden. The sun glows in the game's own sun colour for the zone and
