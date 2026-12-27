@@ -617,6 +617,12 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
                 ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));
                 ok(d->SetVertexShader(glow));probe.beginDraw();
                 auto unrelatedDraw=geometry;unrelatedDraw.draw.start+=3;reads.calls=reads.registers=0;
+                assert(probe.possibleOverlay(geometry.draw)&&!probe.possibleOverlay(unrelatedDraw.draw));
+                auto miss=geometry.draw;miss.base++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.minimum++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.vertices++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.primitives++;assert(!probe.possibleOverlay(miss));
+                miss=geometry.draw;miss.topology=D3DPT_TRIANGLESTRIP;assert(!probe.possibleOverlay(miss));
                 assert(!probe.prepareModelOverlay(glow,unrelatedDraw)&&!reads.calls&&!reads.registers);
                 std::puts("M2_OVERLAY_PREFLIGHT_PASS unrelated_draw_zero_constant_reads");
                 const bool overlayPrepared=probe.prepareModelOverlay(glow,geometry);if(!overlayPrepared)DisplacementStateTestAccess::overlayDiagnostic(probe,vs,glow);assert(overlayPrepared);
@@ -644,7 +650,7 @@ int NORTHLIGHT_OBLIQUE_ENTRY(int argc,char** argv){
                 for(size_t at=1;at<altered.size()/4;){auto* words=reinterpret_cast<DWORD*>(altered.data());const unsigned op=words[at]&65535;if(op==65535)break;const unsigned size=op==65534?(words[at]>>16)&32767:(words[at]>>24)&15;
                     if(op==81&&NorthlightShadowShader::regIndex(words[at+1])==0){for(unsigned lane=0;lane<4;++lane){float value;std::memcpy(&value,words+at+2+lane,4);value+=.125f;std::memcpy(words+at+2+lane,&value,4);}changedLiteral=true;break;}at+=size+1;}
                 assert(changedLiteral);IDirect3DVertexShader9* different=nullptr;ok(d->CreateVertexShader(reinterpret_cast<DWORD*>(altered.data()),&different));probe.registerMaterial(different,reinterpret_cast<DWORD*>(altered.data()),altered.size()/4,4);ok(d->SetVertexShader(different));probe.beginDraw();assert(!probe.prepareModelOverlay(different,geometry));ok(d->SetVertexShader(glow));drop(different);
-                probe.beginDraw();assert(probe.prepareModelOverlay(glow,geometry));probe.endFrame();probe.beginDraw();assert(!probe.prepareModelOverlay(glow,geometry));
+                probe.beginDraw();assert(probe.prepareModelOverlay(glow,geometry));probe.endFrame();probe.beginDraw();assert(!probe.possibleOverlay(geometry.draw)&&!probe.prepareModelOverlay(glow,geometry));
                 ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_EQUAL));ok(d->CreateQuery(D3DQUERYTYPE_OCCLUSION,&query));ok(query->Issue(D3DISSUE_BEGIN));layer.replay();ok(query->Issue(D3DISSUE_END));DWORD replayPixels=0;HRESULT replayStatus=S_FALSE;for(unsigned i=0;i<5000&&replayStatus==S_FALSE;++i){replayStatus=query->GetData(&replayPixels,sizeof replayPixels,D3DGETDATA_FLUSH);if(replayStatus==S_FALSE)Sleep(1);}ok(replayStatus);assert(replayPixels==synchronizedPixels&&layer.pending()==0&&layer.frameCounters().replaySkipped==0);drop(query);ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));
                 ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->SetVertexShader(vs));drop(glow);std::printf("M2_OVERLAY_SYNC_GPU_PASS originalPixels=%lu synchronizedPixels=%lu changed_pose_refused frame_reset\n",(unsigned long)originalPixels,(unsigned long)synchronizedPixels);
             }

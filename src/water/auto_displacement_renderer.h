@@ -1387,14 +1387,25 @@ public:
         entry->height=gpuHeight;if(gpuHeight)gpuHeight->AddRef();
         entry->source=source;entry->sourceDecl=decl.p;entry->sourceDecl->AddRef();entry->texture=static_cast<IDirect3DTexture9*>(tex.p);entry->texture->AddRef();entry->texture1=static_cast<IDirect3DTexture9*>(tex1.p);if(entry->texture1)entry->texture1->AddRef();entry->detail=detail;entry->program=shader->second.id;entry->domain=domain;entry->material=material;entry->uvConstants=uvScratch;entry->address=address;entry->heightVersion=revision;entry->heightVersion1=revision1;entry->used=++clock;entry->baseFrame=uint64_t(frames)+1;current=entry.get();userDraw=args.vertices!=nullptr;indexedUserDraw=userDraw&&args.draw.indexed;retain(std::move(entry));if(!shared)++builds;return true;
     }
+    static bool sameOverlayRange(const NorthlightDrawSnapshot::Draw& a,const NorthlightDrawSnapshot::Draw& b){
+        return a.primitives==b.primitives&&a.start==b.start&&a.vertices==b.vertices&&
+               a.minimum==b.minimum&&a.base==b.base&&a.topology==b.topology;
+    }
+    // A synchronized overlay requires the same indexed range. A possible
+    // match still needs the original program, source and pose checks.
+    bool possibleOverlay(const NorthlightDrawSnapshot::Draw& draw)const{
+        return std::any_of(modelOverlays.rbegin(),modelOverlays.rend(),
+            [&](const auto& item){return sameOverlayRange(item->draw,draw);});
+    }
     bool prepareModelOverlay(IDirect3DVertexShader9* original,const Args& args){
         if(modelOverlays.empty()||args.vertices||!args.draw.indexed||args.draw.topology!=D3DPT_TRIANGLELIST)return false;
         auto shader=shaders.find(original);if(shader==shaders.end()||shader->second.modelPosition.empty())return false;
         DWORD z=0,write=0,blend=0;
         // Blend factors change colour, not the surface an attached effect follows.
         if(FAILED(d->GetRenderState(D3DRS_ZENABLE,&z))||FAILED(d->GetRenderState(D3DRS_ZWRITEENABLE,&write))||FAILED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!z||write||!blend)return false;
-        const auto matches=[&](const std::unique_ptr<ModelOverlay>& item){const auto& a=item->draw;const auto& b=args.draw;
-            return a.topology==b.topology&&a.base==b.base&&a.minimum==b.minimum&&a.vertices==b.vertices&&a.start==b.start&&a.primitives==b.primitives&&item->position==shader->second.modelPosition;};
+        const auto matches=[&](const std::unique_ptr<ModelOverlay>& item){
+            return sameOverlayRange(item->draw,args.draw)&&item->position==shader->second.modelPosition;
+        };
         const auto first=std::find_if(modelOverlays.rbegin(),modelOverlays.rend(),matches);
         if(first==modelOverlays.rend()){++modelOverlayPreflightRejected;return false;}
         NorthlightDrawSnapshot::Ref<IDirect3DVertexDeclaration9> decl;if(FAILED(d->GetVertexDeclaration(decl.out()))||!decl.p)return false;

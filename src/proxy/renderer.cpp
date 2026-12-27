@@ -2143,13 +2143,16 @@ private:
         return hybridNormalDraw&&hybridNormalDraw->emptyLayer&&
             hybridNormalDraw->emptyLayer==mirrorState.vertexShader&&mirrorState.vertexShaderKnown&&
             mirrorState.active()&&!mirrorState.targetWrites&&mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&
-            !mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&autoBump->plainLayer(mirrorState.vertexShader);
+            !mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&autoBump->plainLayer(mirrorState.vertexShader,hdr.active&&sizeof(void*)==4);
     }
     bool submitPlainLayer(){
-        if(indexedPairGate||particlePairGate||hdr.active||hdrSkyReplaying||hdrUiPhase||auroraDrawProven||
+        if(indexedPairGate||particlePairGate||(hdr.active&&sizeof(void*)!=4)||hdrSkyReplaying||hdrUiPhase||auroraDrawProven||
            skyPlanet.ready()||questMarkerDraw||spellTraceFrame||!enabled||applied||failed||!nativeLocalDomain||
            !projectionValid||debugMode||worldDebug||diagnostics()||!plainLayer())return false;
         const auto& tag=classifyVs(mirrorState.vertexShader);
+        if(hdr.active){
+            if(!tag.skinned||!ordinaryHdrActor())return false;
+        }
         return tag.wmo||tag.skinned;
     }
     bool ordinaryHdrActor(){
@@ -2463,7 +2466,7 @@ private:
         const auto& a=geometry.draw;
         if(!a.indexed||a.topology!=D3DPT_TRIANGLELIST||!vs||!world||!autoBump||!modelNormals||
            !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||drawWaterVS||applied||!enabled||failed||
-           hdr.active||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
+           (hdr.active&&sizeof(void*)!=4)||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
            !mirrorState.active()||!mirrorState.heldByThisThread()||mirrorState.targetWrites||
            !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||
            !mirrorState.renderStateKnown[D3DRS_COLORWRITEENABLE])
@@ -2471,8 +2474,11 @@ private:
         const bool write=mirrorState.renderStates[D3DRS_ZWRITEENABLE]!=0;
         const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
         const auto surface=NorthlightActorDraw::surface(write,blend,mirrorState.renderStates[D3DRS_COLORWRITEENABLE]);
+        // Keep HDR UI, weather and all non-model shaders on their original path.
+        if(hdr.active&&(surface!=NorthlightActorDraw::Surface::Overlay||mirrorState.vertexShader!=vs||
+           !hybridNormalDraw||!classifyVs(vs).skinned||!nativeLocalDomain||!terrain||!ordinaryHdrActor()))return NativeCapture::Full;
         if(surface==NorthlightActorDraw::Surface::Overlay&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
-           autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives)){
+           autoBump->readOnlyMaterialEmpty(vs,hdr.active?&a:nullptr)&&world->blendedCaptureEmpty(vs,a.primitives)){
             if(hybridNormalDraw)hybridNormalDraw->emptyLayer=vs;
             return NativeCapture::Empty;
         }

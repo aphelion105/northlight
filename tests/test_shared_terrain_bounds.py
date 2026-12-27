@@ -138,21 +138,29 @@ struct DeviceMirror {
  unsigned pixelShader=1;
  bool active()const{return live;}
  bool heldByThisThread()const{return held;}
- bool bound=true,declaration=true,indices=true,scene=true;
+ bool bound=true,declaration=true,indices=true,scene=true,opaque=true;
  struct Stream {bool buffer=true;} streams[1]{};
  bool knownIndexedStreamZero(IDirect3DVertexShader9*,bool)const{return bound;}
  const bool* heldSceneDiffuse(bool,unsigned,unsigned)const{return scene?&scene:nullptr;}
+ bool heldOpaqueMaterial(bool depth,DWORD&,DWORD&)const{return opaque&&depth&&live&&held;}
  const DeviceMirror* constantMirror()const{return this;}
 };
 struct Bump {
  std::vector<std::string>* events;unsigned calls=0;bool hint=false,activeValue=true;
  bool active()const{return activeValue;}
  bool overlay=false;
- bool readOnlyMaterialEmpty(IDirect3DVertexShader9*)const{return !overlay;}
+ bool overlayRange=false;
+ bool readOnlyMaterialEmpty(IDirect3DVertexShader9*,const decltype(Geometry::draw)* range=nullptr)const{
+  return !overlay&&(!overlayRange||(range&&range->indexed&&range->base==-3&&range->start==1));
+ }
  struct Vertex {unsigned kind=4;bool patched=true;};
  std::map<IDirect3DVertexShader9*,Vertex> vertices{};
  unsigned modes[4]={0,0,0,1},modelMinPixels=0,width=32,heightPixels=32;
- struct {struct {unsigned Width=32,Height=32;} desc;bool owner=true;} sceneColor{};
+ struct {struct {unsigned Width=32,Height=32,MultiSampleType=0;} desc;bool owner=true;} sceneColor{};
+ bool retainFusedM2Target=true,useSceneDepthScratch=true;
+ struct {bool normal=false;} fusedM2{};
+ struct {bool p=true;} spareColor{},spareDepth{};
+ HELD_GEOMETRY
  bool captureNeeded(unsigned kind)const{return kind==4;}
  const DeviceMirror* drawStateSource=nullptr;
  struct {bool available=false;bool cannotAdmit(const bool*,bool model)const{return model&&!available;}} normals{};
@@ -207,7 +215,7 @@ struct Route {
  HybridDraw* hybridNormalDraw=nullptr;
  struct ShaderClass{bool skinned;unsigned family;bool terrain=false;};
  bool skinned=false,streamStats=false,drawWaterVS=false,worldDebug=false,debugMode=false;
- bool diagnostics()const{return false;}
+ bool diagnostics()const{return diagnostic;}
  DeviceMirror mirrorState{};
  ShaderClass classifyVs(IDirect3DVertexShader9* vs)const{return {skinned,0,world&&world->lookupShader(vs).terrain};}
  unsigned drawRenderState(unsigned key)const{return mirrorState.renderStates[key];}
@@ -216,6 +224,8 @@ struct Route {
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
  bool backendX86Dxvk32=false;
+ bool nativeLocalDomain=true,terrain=true,ordinary=true,diagnostic=false;
+ bool ordinaryHdrActor()const{return ordinary;}
  bool receiverEnabled()const{return true;}
  bool receiverShader(IDirect3DVertexShader9*)const{return skinned;}
  bool receiverScope(bool hybrid)const{
@@ -284,6 +294,28 @@ int main(){
   assert(b.captureWarmModel(&vs,geometry,m)==(i<2));
   assert(b.plans==unsigned(i<2||i==19)&&m.plan.calls==unsigned(i<2));
   assert(b.profilePrimitives==(i<2?3u:0u));
+ }
+ for(unsigned i=0;i<17;++i){
+  Bump b{};DeviceMirror m{};m.m2Receiver=&m.plan;
+  switch(i){
+   case 1:b.directInputs=false;break;
+   case 2:b.retainFusedM2Target=false;break;
+   case 3:b.useSceneDepthScratch=false;break;
+   case 4:b.allowFusedM2=false;break;
+   case 5:m.m2Receiver=nullptr;break;
+   case 6:b.fusedM2.normal=true;break;
+   case 7:b.spareColor.p=false;break;
+   case 8:b.sceneColor.owner=false;break;
+   case 9:b.sceneColor.desc.Width++;break;
+   case 10:b.sceneColor.desc.Height++;break;
+   case 11:b.sceneColor.desc.MultiSampleType=1;break;
+   case 12:m.scene=false;break;
+   case 13:m.opaque=false;break;
+   case 14:b.spareDepth.p=false;break;
+   case 15:m.live=false;break;
+   case 16:m.held=false;break;
+  }
+  assert(b.heldModelGeometry(m)==(i==0));
  }
  // The DXVK alpha path must stay confined to the prepared skinned draw.
  for(auto kind:{NorthlightBackend::Kind::Native,NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2,NorthlightBackend::Kind::Legacy})
@@ -357,15 +389,32 @@ int main(){
  }
 #if defined(_WIN32)
  for(auto kind:{NorthlightBackend::Kind::Native,NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2})
- for(unsigned i=0;i<32;++i){
+ for(unsigned i=0;i<45;++i){
   CaptureDevice d;fill(d);World w(d);std::vector<std::string> events;w.events=&events;w.terrain=false;
   Bump bump{&events};Native native{&events};Route r{&w,&bump,&native,&events};
   Route::HybridDraw hybrid{};r.hybridNormalDraw=&hybrid;r.modelNormalsNeeded=r.skinned=r.streamStats=true;
   r.selectedBackend=kind;r.worldDepth=&d;
   bump.vertices[&vs]={};bump.drawStateSource=&r.mirrorState;
   auto& raster=r.mirrorState.renderStates;
-  raster[D3DRS_ZWRITEENABLE]=i>=8;raster[D3DRS_ALPHABLENDENABLE]=i<8;
+  raster[D3DRS_ZWRITEENABLE]=i>=8&&i<32;raster[D3DRS_ALPHABLENDENABLE]=i<8||i>=32;
+  if(i>=32){
+   r.hdr.active=r.hdr.dxvk=r.hdr.stream=true;
+   r.mirrorState.vertexShader=&vs;r.ordinary=kind==NorthlightBackend::Kind::Dxvk;
+   bump.overlayRange=true;
+  }
   switch(i){
+   case 33:r.ordinary=false;break;
+   case 34:r.terrain=false;break;
+   case 35:r.nativeLocalDomain=false;break;
+   case 36:r.skinned=false;break;
+   case 37:r.mirrorState.vertexShader=nullptr;break;
+   case 38:r.hybridNormalDraw=nullptr;break;
+   case 39:r.diagnostic=true;break;
+   case 40:w.prop=true;break;
+   case 41:bump.overlay=true;break;
+   case 42:r.normals.started=false;break;
+   case 43:r.mirrorState.targetWrites=true;break;
+   case 44:raster[D3DRS_ZWRITEENABLE]=1;break;
    case 1:w.prop=true;break;
    case 2:bump.overlay=true;break;
    case 3:r.drawWaterVS=true;break;
@@ -403,8 +452,9 @@ int main(){
   assert(r.receiverStats.warmMaterials==unsigned(i==27));
   assert(r.mirrorState.plan.calls==unsigned(i==27));
   assert(vs.refs==refs+worldOnly&&hybrid.shader.p==(worldOnly?&vs:nullptr));
-  assert(hybrid.emptyLayer==(i==0?&vs:nullptr));
-  if(i==0)assert(events.empty());
+  const bool empty=i==0||(i==32&&sizeof(void*)==4&&kind==NorthlightBackend::Kind::Dxvk);
+  assert(hybrid.emptyLayer==(empty?&vs:nullptr));
+  if(empty)assert(events.empty());
   else if(worldOnly)assert(events==std::vector<std::string>{"world"}&&w.models==1);
   else assert((events==std::vector<std::string>{"bump","native","normals","world","water"}));
  }
@@ -428,6 +478,7 @@ publisher = publisher.replace('        if(positions)positions->known=false;',
                               '        ++calls;if(events)events->push_back("world");\n        if(positions)positions->known=false;')
 assert publisher.count('++calls;') == 1
 source = source.replace('PUBLISHER', publisher).replace('CAPTURE_NAMESPACE', capture_namespace).replace('ALPHA_RECEIVER',alpha).replace('RECEIVER_PREPARATION',preparation).replace('ROUTE', route)
+source = source.replace('HELD_GEOMETRY',material_method('heldModelGeometry'))
 source = '#include <map>\n'+source.replace('MAP_REFUSAL',material_method('modelMapUnavailable')).replace('NORMAL_ONLY',material_method('normalOnlyCaptureEmpty')).replace('WARM_MODEL',material_method('captureWarmModel'))
 with tempfile.TemporaryDirectory(prefix='shared-terrain-bounds-') as tmp:
     out = args.output or Path(tmp)
