@@ -29,6 +29,11 @@ checks = {
         'BeginTable("monitor-families",5' in panel and
         all(f'column("{name}"' in panel for name in ('GPU', 'CPU', 'GPU MAX', 'CPU MAX')) and
         'effectsCpuByFamilyMs' in panel and 'familyGpuMaxMs' in panel and 'familyCpuMaxMs' in panel,
+    'Cost by family header has a reset button for GPU MAX and CPU MAX':
+        'BeginTable("monitor-family-header",2' in panel and
+        'CollapsingHeader("Cost by family")' in panel and
+        'Button("Reset##family-max")' in panel and
+        'familyGpuMaxMs={};familyCpuMaxMs={};' in panel,
     'Every timed pass charges its CPU time to the family of its GPU time':
         'sample.effectsCpuByFamilyMs=cpu.byFamilyMs' in host and
         all('CpuFamilyScope cpuFamily(family);' in host[host.index(start):host.index(start) + 260]
