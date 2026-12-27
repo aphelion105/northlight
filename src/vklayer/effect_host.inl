@@ -1246,6 +1246,7 @@ void hostDeviceGone(Device* dev){
         if(cubes.depthView)dev->DestroyImageView(vk,cubes.depthView,nullptr);
         if(cubes.alphaView)dev->DestroyImageView(vk,cubes.alphaView,nullptr);
         if(cubes.alphaUploaded)dev->DestroyEvent(vk,cubes.alphaUploaded,nullptr);
+        for(auto event:cubes.facesDrawn)if(event)dev->DestroyEvent(vk,event,nullptr);
         for(auto image:{cubes.colour,cubes.depth,cubes.alpha})if(image)dev->DestroyImage(vk,image,nullptr);
         for(auto memory:{cubes.colourMemory,cubes.depthMemory,cubes.alphaMemory,cubes.constantsMemory})if(memory)dev->FreeMemory(vk,memory,nullptr);
         if(cubes.constants)dev->DestroyBuffer(vk,cubes.constants,nullptr);
@@ -1259,6 +1260,7 @@ void hostDeviceGone(Device* dev){
         if(cubes.merge.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.merge.setLayout,nullptr);
         cubes.merge={};
         cubes.alphaUploaded=VK_NULL_HANDLE;cubes.alphaResident=false;
+        cubes.facesDrawn={};cubes.keptFaces={};
         cubes.tried=false;cubes.ok=false;
     }
     host.staticMirror.cancel();

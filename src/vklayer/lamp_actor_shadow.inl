@@ -325,6 +325,7 @@ unsigned drawLampActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Op
                                                    &viewport,&selection,SplitPass::Detail);
             if(!draws.direct&&!draws.indirect)continue;
             const unsigned index=lamp.slot*PointShadowCubes::Faces+face;
+            c.keptFaces.forget(lamp.slot,1u<<face);
             if(mergeSet)recordLampMerge(dev,cb,mergeSet,index);
             else{
                 HostTarget target;

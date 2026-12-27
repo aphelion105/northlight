@@ -440,6 +440,8 @@ struct Device {
     FrameStats frameStats;
     nlvk::SkyHold skyHold;
     nlvk::DrawCameraHold drawCamera;
+    nlvk::SceneryCamera sceneryCamera;
+    std::vector<std::weak_ptr<const nlvk::static_mirror::DeviceArena>> sceneryCasters;   // the lamp casters its placements come from
     nlvk::HazeInputsHold hazeHold;
     std::atomic<bool> hazeActive{false};
     std::atomic<bool> worldFogActive{false};
@@ -2136,9 +2138,10 @@ void requireDryFogCamera(nlvk::FrameState& state){
 
 void logFrameStats(const Device* dev){
     const auto& st=dev->frameStats;
-    logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu older=%llu held=%llu solved=%llu unmatched=%llu none=%llu buildings=%llu",
-         dev->frameState.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawAge[2],st.drawAge[3],st.drawAge[4],st.drawUnmatched,st.drawNone,st.buildings);
+    logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu drawCamera current=%llu previous=%llu older=%llu held=%llu solved=%llu unmatched=%llu none=%llu buildings=%llu scenery=%llu",
+         dev->frameState.serial,st.stack,st.basis,st.failed,st.sky,st.drawAge[0],st.drawAge[1],st.drawAge[2],st.drawAge[3],st.drawAge[4],st.drawUnmatched,st.drawNone,st.buildings,st.scenery);
 }
+#include "scenery_camera_rows.inl"
 nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueInputs,bool worldFog,bool cloudInputs){
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
@@ -2168,9 +2171,10 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     const bool read=attempted&&readHazeCandidate(dev,pass,found,&opaqueCamera);
     nlvk::BuildingRows buildings[8];
     const unsigned buildingCount=next.camera?readBuildingRows(dev,pass,buildings):0;
+    if(next.camera){sceneryPlacements(dev,next);readSceneryRows(dev,pass);}
     const int drawAge=opaqueCamera.valid
-        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection,buildings,buildingCount)
-        :dev->drawCamera.use(next,drawn,nullptr,buildings,buildingCount);
+        ?dev->drawCamera.use(next,&opaqueCamera.rows,&opaqueCamera.projection,buildings,buildingCount,&dev->sceneryCamera)
+        :dev->drawCamera.use(next,drawn,nullptr,buildings,buildingCount,&dev->sceneryCamera);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     if(getenv("NORTHLIGHT_TEST_BUILDING"))logf("FRAMESTATE fixture buildings=%u picked=%d",buildingCount,int(dev->drawCamera.byBuilding()));
 #endif
@@ -2192,6 +2196,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
         if(dev->drawCamera.byBuilding())++st.buildings;
+        if(dev->drawCamera.byScenery())++st.scenery;
         if(drawAge>=0)++st.drawAge[drawAge];
         else if(drawAge==nlvk::DrawCameraHold::NoDraw)++st.drawNone;
         else ++st.drawUnmatched;

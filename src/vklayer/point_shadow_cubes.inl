@@ -3,8 +3,9 @@
 // drawn with D3D9's caster shaders (LocalShadowArenaVS = LocalShadowVS over the static caster mirror, LocalShadowPS), the face matrix of
 // point_shadow_clip.h and a shared 256x256 depth image; faces are cleared to 1 first, as D3D9 does. The LocalLighting* passes then subtract
 // the occluded part of every shadowed light from the local-lighting buffer. Refresh timing comes from point_shadow_schedule.h (step 12).
+// A refresh draws only the faces that do not hold their scenery already (lamp_kept_faces.h).
 // Actors are merged into the refreshed faces afterwards (lamp_actor_shadow.inl).
-// Not built (DECISIONS): alpha-tested casters, the static-face cache.
+// Not built (DECISIONS): alpha-tested casters.
 
 constexpr VkDeviceSize PointCubeRecord=512,PointCubePixel=256;   // per face: the face matrix at +0, LocalMaterial/LocalSphere at +PointCubePixel
 
@@ -42,6 +43,7 @@ bool pointCubesCreate(Device* dev,unsigned slots){
        !view(c.alphaView,c.alpha,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_R8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,0,1))return false;
     VkEventCreateInfo ev{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
     if(dev->CreateEvent(device,&ev,nullptr,&c.alphaUploaded)!=VK_SUCCESS)return false;
+    for(auto& event:c.facesDrawn)if(dev->CreateEvent(device,&ev,nullptr,&event)!=VK_SUCCESS)return false;
 
     // One subpass: the face (cleared to 1, left readable) and the shared depth (cleared, discarded).
     const VkAttachmentDescription attachments[2]={
@@ -154,7 +156,7 @@ bool pointCubesEnsure(Device* dev,unsigned slots){
 }
 
 struct PointCubeWork {
-    unsigned slot=0,faces=0;
+    unsigned slot=0,faces=0,redraw=0;   // redraw: the faces that need their scenery drawn again
     std::shared_ptr<const DeviceArena> casters;
     NorthlightLocalLights::Light light{};
     float sphere[4]{};   // LocalSphere
@@ -229,6 +231,11 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(!pointCubesEnsure(dev,config.shadowLimit))return 0;
     }
     if(!c.ok)return 0;
+    for(unsigned i=0;i<c.facesDrawn.size();++i)
+        if(c.keptFaces.recordings[i].waiting&&dev->GetEventStatus(dev->handle,c.facesDrawn[i])==VK_EVENT_SET){
+            dev->ResetEvent(dev->handle,c.facesDrawn[i]);
+            c.keptFaces.executed(i);
+        }
     const uint32_t now=uint32_t(fixtureClockMs());
     const auto view=catalogueLampView(state,frame.world.key.w,frame.world.key.h);
     if(c.trackerMap!=state.map){
@@ -285,14 +292,18 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
             if(NorthlightPointShadow::holdDecision(input,budget).hold){framePacing.count(Pacing::SlotsHeld);slot.heldLastTime=true;continue;}
         }
         slot.heldLastTime=false;
+        const bool fresh=changed||!slot.schedule.usable;
         // No cold limit here: a skipped cube leaves its lamp unshadowed, and turning the camera brings in many at once.
         const unsigned weights[6]={};
         const auto choice=NorthlightPointShadow::chooseFaces(slot.schedule,slot.cycle,config.facesPerFrame,weights,changed,casters!=nullptr,now,generation);
         framePacing.count(Pacing::FacesNotScheduled,PointShadowCubes::Faces-nlvk::lamp_actors::faceCount(choice.faces));
-        PointCubeWork item{slotIndex,choice.faces,casters,light};
+        PointCubeWork item{slotIndex,choice.faces,choice.faces,casters,light};
         const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);
         item.sphere[0]=light.attenuationEnd*light.attenuationEnd;item.sphere[1]=1.f/PointShadowCubes::Size;
         item.sphere[2]=inner>0&&inner<light.attenuationEnd?inner*inner:0.f;item.sphere[3]=NorthlightPointShadow::cubeDepthScale(light.attenuationEnd);
+        if(fresh||!std::equal(slot.sphere.begin(),slot.sphere.end(),item.sphere))c.keptFaces.forget(slotIndex,63);
+        std::copy_n(item.sphere,4,slot.sphere.begin());
+        item.redraw&=~unsigned(c.keptFaces.kept[slotIndex]);
         work.push_back(std::move(item));
         const bool finished=choice.cycling?slot.cycle.advance():true;
         if(finished)slot.schedule.commit(now,light,generation);
@@ -303,7 +314,8 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
     // Face passes. Constants first (CmdUpdateBuffer is not allowed inside a render pass), then one pass per face.
     if(!work.empty()){
         HostStage timing(dev,cb,"point shadow faces",nlvk::Family::Lights);
-        if(!c.alphaResident){
+        const bool redraws=std::any_of(work.begin(),work.end(),[](const auto& item){return item.redraw!=0;});
+        if(redraws&&!c.alphaResident){
             if(c.alphaUploaded&&dev->GetEventStatus(dev->handle,c.alphaUploaded)==VK_EVENT_SET)c.alphaResident=true;
             else{
                 VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -313,59 +325,70 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
                 if(c.alphaUploaded)dev->CmdSetEvent(cb,c.alphaUploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
             }
         }
-        VkMemoryBarrier beforeUpdate{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        beforeUpdate.srcAccessMask=VK_ACCESS_UNIFORM_READ_BIT;beforeUpdate.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&beforeUpdate,0,nullptr,0,nullptr);
-        for(const auto& item:work){
-            const auto& light=item.light;
-            const float material[4]={1.f,1.f,1.f,-1.f};   // opaque: no alpha test
-            for(unsigned face=0;face<PointShadowCubes::Faces;++face){
-                if(!(item.faces&(1u<<face)))continue;
-                float matrix[16];
-                if(!NorthlightPointShadow::faceMatrix(light.position,NorthlightPointShadow::CubeNear,light.attenuationEnd,face,matrix,PointShadowCubes::Size))continue;
-                const VkDeviceSize at=VkDeviceSize(item.slot*PointShadowCubes::Faces+face)*PointCubeRecord;
-                dev->CmdUpdateBuffer(cb,c.constants,at,64,matrix);
-                float pixel[8];std::memcpy(pixel,material,16);std::memcpy(pixel+4,item.sphere,16);
-                dev->CmdUpdateBuffer(cb,c.constants,at+PointCubePixel,32,pixel);
-            }
-        }
-        VkMemoryBarrier uploaded{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        uploaded.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;uploaded.dstAccessMask=VK_ACCESS_UNIFORM_READ_BIT;
-        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,1,&uploaded,0,nullptr,0,nullptr);
-        VkClearValue clears[2]{};clears[0].color.float32[0]=clears[0].color.float32[1]=clears[0].color.float32[2]=clears[0].color.float32[3]=1.f;
-        clears[1].depthStencil={1.f,0};
-        const VkViewport viewport{0,float(PointShadowCubes::Size),float(PointShadowCubes::Size),-float(PointShadowCubes::Size),0,1};   // D3D9's y-up clip space
-        const VkRect2D bounds{{0,0},{PointShadowCubes::Size,PointShadowCubes::Size}};
         unsigned faces=0;
-        for(const auto& item:work){
-            for(unsigned face=0;face<PointShadowCubes::Faces;++face){
-                if(!(item.faces&(1u<<face)))continue;
-                const unsigned index=item.slot*PointShadowCubes::Faces+face;
-                const VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,c.pass,c.framebuffers[index],bounds,2,clears};
-                dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
-                dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.pipeline);
-                dev->CmdSetViewport(cb,0,1,&viewport);dev->CmdSetScissor(cb,0,1,&bounds);
-                const VkDescriptorSet sets[2]={c.set,item.casters->set};
-                const uint32_t offsets[2]={uint32_t(VkDeviceSize(index)*PointCubeRecord+PointCubePixel),uint32_t(VkDeviceSize(index)*PointCubeRecord)};   // bindings 16, 18
-                dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.layout,0,2,sets,2,offsets);
-                const auto& spans=item.casters->cubeOffsets;
-                const uint32_t first=spans[face],count=spans[face+1]-first;
-                if(count)dev->CmdDraw(cb,count*3,1,first*3,0);
-                dev->CmdEndRenderPass(cb);
-                ++faces;
+        if(redraws){
+            VkMemoryBarrier beforeUpdate{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            beforeUpdate.srcAccessMask=VK_ACCESS_UNIFORM_READ_BIT;beforeUpdate.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+            dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                    VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&beforeUpdate,0,nullptr,0,nullptr);
+            for(const auto& item:work){
+                const auto& light=item.light;
+                const float material[4]={1.f,1.f,1.f,-1.f};   // opaque: no alpha test
+                for(unsigned face=0;face<PointShadowCubes::Faces;++face){
+                    if(!(item.redraw&(1u<<face)))continue;
+                    float matrix[16];
+                    if(!NorthlightPointShadow::faceMatrix(light.position,NorthlightPointShadow::CubeNear,light.attenuationEnd,face,matrix,PointShadowCubes::Size))continue;
+                    const VkDeviceSize at=VkDeviceSize(item.slot*PointShadowCubes::Faces+face)*PointCubeRecord;
+                    dev->CmdUpdateBuffer(cb,c.constants,at,64,matrix);
+                    float pixel[8];std::memcpy(pixel,material,16);std::memcpy(pixel+4,item.sphere,16);
+                    dev->CmdUpdateBuffer(cb,c.constants,at+PointCubePixel,32,pixel);
+                }
             }
-            std::lock_guard<std::mutex> guard(hostLock);
-            auto& pins=frame.staticMirrorPins;
-            if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
+            VkMemoryBarrier uploaded{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            uploaded.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;uploaded.dstAccessMask=VK_ACCESS_UNIFORM_READ_BIT;
+            dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,1,&uploaded,0,nullptr,0,nullptr);
+            VkClearValue clears[2]{};clears[0].color.float32[0]=clears[0].color.float32[1]=clears[0].color.float32[2]=clears[0].color.float32[3]=1.f;
+            clears[1].depthStencil={1.f,0};
+            const VkViewport viewport{0,float(PointShadowCubes::Size),float(PointShadowCubes::Size),-float(PointShadowCubes::Size),0,1};   // D3D9's y-up clip space
+            const VkRect2D bounds{{0,0},{PointShadowCubes::Size,PointShadowCubes::Size}};
+            const unsigned recording=c.keptFaces.begin();
+            for(const auto& item:work){
+                for(unsigned face=0;face<PointShadowCubes::Faces;++face){
+                    if(!(item.redraw&(1u<<face)))continue;
+                    const unsigned index=item.slot*PointShadowCubes::Faces+face;
+                    const VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,c.pass,c.framebuffers[index],bounds,2,clears};
+                    dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
+                    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.pipeline);
+                    dev->CmdSetViewport(cb,0,1,&viewport);dev->CmdSetScissor(cb,0,1,&bounds);
+                    const VkDescriptorSet sets[2]={c.set,item.casters->set};
+                    const uint32_t offsets[2]={uint32_t(VkDeviceSize(index)*PointCubeRecord+PointCubePixel),uint32_t(VkDeviceSize(index)*PointCubeRecord)};   // bindings 16, 18
+                    dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.layout,0,2,sets,2,offsets);
+                    const auto& spans=item.casters->cubeOffsets;
+                    const uint32_t first=spans[face],count=spans[face+1]-first;
+                    if(count)dev->CmdDraw(cb,count*3,1,first*3,0);
+                    dev->CmdEndRenderPass(cb);
+                    ++faces;
+                }
+                if(!item.redraw)continue;
+                c.keptFaces.drew(item.slot,item.redraw);
+                std::lock_guard<std::mutex> guard(hostLock);
+                auto& pins=frame.staticMirrorPins;
+                if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
+            }
+            dev->CmdSetEvent(cb,c.facesDrawn[recording],VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
         }
         framePacing.count(Pacing::SlotsRecorded,unsigned(work.size()));
         framePacing.count(Pacing::FacesRecorded,faces);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        logf("POINTSHADOW fixture faces drawn=%u of %zu",faces,work.size()*PointShadowCubes::Faces);
+#endif
         const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-        const int key=faces<work.size()*PointShadowCubes::Faces;   // a partial (cycling) refresh is logged once, like the first one
+        unsigned covered=0;
+        for(const auto& item:work)covered+=nlvk::lamp_actors::faceCount(item.faces);
+        const int key=covered<work.size()*PointShadowCubes::Faces;   // a partial (cycling) refresh is logged once, like the first one
         const int before=c.logged.exchange(key);
         if(before<0||(NorthlightDiagnostics::enabled()&&(before!=key||(present&&present%600==0))))
-            logf("POINTSHADOW refresh map=%s slots=%u faces=%u limit=%u",state.map,unsigned(work.size()),faces,config.shadowLimit);
+            logf("POINTSHADOW refresh map=%s slots=%u faces=%u limit=%u",state.map,unsigned(work.size()),covered,config.shadowLimit);
     }
     if(!work.empty())drawLampActors(dev,cb,frame,world,state,settings,work);
 

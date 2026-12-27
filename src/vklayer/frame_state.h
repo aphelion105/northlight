@@ -2,6 +2,7 @@
 // read from client memory with the backend-neutral readers in src/world, plus the projection and fog the
 // layer reads from the draw rows. vk_layer_northlight.cpp fills one FrameState per world pass.
 #pragma once
+#include "scenery_camera.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -97,8 +98,6 @@ inline bool drawRowsHoldCamera(const float (&rows)[2][4],const Projection& p){
     }
     return true;
 }
-// Vertex registers c31 to c33 of a building (WMO) draw: its world x view matrix, one row per view axis.
-struct BuildingRows {float m[3][4];};
 // A placed building never moves, so the world matrix its draws give back is right only under the camera they were drawn with.
 // Placements are learned from frames whose camera is certain. A steady turn makes every wrong camera look consistent too.
 class BuildingPlacements {
@@ -199,9 +198,10 @@ public:
     // Building draws at a known placement decide before c0 and c1 do. They also recognise the read before the previous one (2)
     // and the last read they picked (3), which covers a run of reads of a camera that was never drawn.
     // When no read fits, the camera is worked out from a building at a known placement (Solved).
-    int use(FrameState& s,const float (*rows)[2][4],const Projection* drawProjection=nullptr,const BuildingRows* buildings=nullptr,unsigned buildingCount=0){
+    int use(FrameState& s,const float (*rows)[2][4],const Projection* drawProjection=nullptr,const BuildingRows* buildings=nullptr,unsigned buildingCount=0,
+            const SceneryCamera* scenery=nullptr){
         const Projection& projection=drawProjection?*drawProjection:s.projection;
-        byRows_=byBuilding_=false;
+        byRows_=byBuilding_=byScenery_=false;
         if(!s.camera){consecutive_=older_=picked_=stillOnStack_=false;still_=0;return NoDraw;}
         Read now{s.source,{},{},{},{}};
         std::memcpy(now.map,s.map,sizeof now.map);
@@ -222,6 +222,8 @@ public:
         stillOnStack_=(still_&&stillOnStack_)||now.source==FrameState::Source::Stack;
         if(const int building=buildingAge(now,follows,buildings,buildingCount);building>=0){age=building;byBuilding_=true;}
         Read solved=now;
+        // Placed models do the same out of sight of buildings. They need no learning.
+        if(scenery&&!byBuilding_)if(const int seen=sceneryAge(*scenery,follows,solved);seen>=0){age=seen;byScenery_=true;}
         if(age<0&&follows){
             age=solve(buildings,buildingCount,solved,age);
             // Nothing to go by: the previous read, unless it jumped away from the last frame and this one did not.
@@ -229,10 +231,10 @@ public:
         }
         const Read drawn=age==Solved?solved:age==3?lastPicked_:age==2?beforePrevious_:age==1||(age<0&&follows)?previous_:now;
         lastDrawn_=drawn;
-        if(byBuilding_||age==Solved){lastPicked_=drawn;picked_=true;}
+        if(byBuilding_||byScenery_||age==Solved){lastPicked_=drawn;picked_=true;}
         // Reads that stayed equal for this long cover the render thread's lag, but one has to come from the view stack: the
         // basis alone can stay on a pitch the game never draws. A solved camera teaches nothing, its rounding would add up.
-        if(byBuilding_||(age!=Solved&&still_>=3&&stillOnStack_))placements_.learn(buildings,buildingCount,drawn.inverseView);
+        if(byBuilding_||(age!=Solved&&(byScenery_||(still_>=3&&stillOnStack_))))placements_.learn(buildings,buildingCount,drawn.inverseView);
         s.source=drawn.source;
         std::memcpy(s.view,drawn.view,sizeof s.view);std::memcpy(s.inverseView,drawn.inverseView,sizeof s.inverseView);
         std::memcpy(s.position,drawn.position,sizeof s.position);
@@ -246,6 +248,7 @@ public:
     }
     bool byRows()const{return byRows_;}           // c0 and c1 matched a read in the last call
     bool byBuilding()const{return byBuilding_;}   // building draws picked the read in the last call
+    bool byScenery()const{return byScenery_;}     // placed models picked the read or gave the camera in the last call
 private:
     struct Read {FrameState::Source source;float view[16],inverseView[16],position[3];char map[64];};
     static bool sameCamera(const Read& a,const Read& b){
@@ -260,6 +263,22 @@ private:
         if(!placements_.solve(rows,count,read.position,solved.view,solved.inverseView))return unknown;
         const Read* reads[3]={&read,&previous_,older_?&beforePrevious_:nullptr};
         for(const int age:{1,0,2})if(reads[age]&&viewTurn(solved.view,reads[age]->view)<=.002f)return age;
+        std::memcpy(solved.position,solved.inverseView+12,sizeof solved.position);
+        read=solved;
+        return Solved;
+    }
+    // Same as solve(), from the placed models: the read that fits them best, or the camera they give.
+    int sceneryAge(const SceneryCamera& scenery,bool follows,Read& read)const{
+        const Read* reads[4]={&read,follows?&previous_:nullptr,follows&&older_?&beforePrevious_:nullptr,picked_?&lastPicked_:nullptr};
+        int best=-1;
+        SceneryCamera::Fit most{SceneryCamera::Needed-1,0};
+        for(const int age:{1,0,2,3})if(reads[age]){
+            const auto fit=scenery.fit(reads[age]->inverseView);
+            if(fit.count>most.count||(best>=0&&fit.count==most.count&&fit.error<most.error-.002f)){most=fit;best=age;}
+        }
+        if(best>=0)return best;
+        Read solved=read;
+        if(!scenery.solve(read.position,solved.view,solved.inverseView))return -1;
         std::memcpy(solved.position,solved.inverseView+12,sizeof solved.position);
         read=solved;
         return Solved;
@@ -282,7 +301,7 @@ private:
     unsigned still_=0;   // calls in a row that read the same camera
     bool stillOnStack_=false,picked_=false;   // stillOnStack_: one of those reads came from the view stack
     bool held_=false,consecutive_=false,older_=false;   // consecutive_: previous_ is from the last call; older_: beforePrevious_ from the one before
-    bool byRows_=false,byBuilding_=false;
+    bool byRows_=false,byBuilding_=false,byScenery_=false;
 };
 
 enum class WorldRead {Ok,NoClient,NoVulkanDevice,Scene,AttachedCamera,View};

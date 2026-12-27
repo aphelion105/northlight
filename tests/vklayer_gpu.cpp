@@ -198,6 +198,18 @@ struct ModelData {
                 for(unsigned row=0;row<3;++row)std::memcpy(bytes+RowOffset+16*(block+row),axes[*turned=='1'][row],sizeof axes[0][row]);
             }
         }
+        if(const char* models=std::getenv("NORTHLIGHT_TEST_SCENERY")){
+            // Instances 2 and 3 show two more models along the world axes, at "right,up,forward;right,up,forward".
+            float at[2][3]={};
+            std::sscanf(models,"%f,%f,%f;%f,%f,%f",at[0],at[0]+1,at[0]+2,at[1],at[1]+1,at[1]+2);
+            for(uint32_t i=0;i<2;++i){
+                const uint32_t bones=49+3*i;
+                const float palette[3][4]={{0,1,0,at[i][0]},{0,0,1,at[i][1]},{1,0,0,at[i][2]}};
+                static_assert(RowOffset+16*55<=IndexOffset);
+                std::memcpy(bytes+RowOffset+16*bones,palette,sizeof palette);
+                std::memcpy(bytes+160*(2+i)+148,&bones,sizeof bones);
+            }
+        }
         if(std::getenv("NORTHLIGHT_TEST_BUILDING")){
             // A building has no bones. Its c31 to c33 hold world x view, here along the world axes.
             // Draw 2 keeps bones: the batched scenes also draw it directly, and only the batch may show a building.
@@ -1880,6 +1892,16 @@ int main(int argc,char** argv){
             const bool dropped=roots[at]=='!';
             _putenv_s("NORTHLIGHT_TEST_ACTOR_ROOT",roots.substr(at+dropped,end-at-dropped).c_str());
             if(render(device,family,argv[1],shaders,colorOnly,!dropped))return 1;
+            at=end+1;
+        }
+    }
+    if(const char* path=std::getenv("NORTHLIGHT_TEST_LAST_CAMERAS")){
+        // One frame per camera position "x,y,z", separated by ';'. The draws stay those of the camera at the origin.
+        const std::string cameras=path;
+        for(size_t at=0;at<cameras.size();){
+            const size_t end=std::min(cameras.find(';',at),cameras.size());
+            _putenv_s("NORTHLIGHT_TEST_CAMERA_POSITION",cameras.substr(at,end-at).c_str());
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
             at=end+1;
         }
     }

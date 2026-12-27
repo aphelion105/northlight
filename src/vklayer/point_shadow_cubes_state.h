@@ -5,6 +5,7 @@
 #include "../core/point_shadow_masks.h"
 #include "catalogue_lamps_state.h"
 #include "point_caster_library.h"
+#include "lamp_kept_faces.h"
 #include "../gi/scene_source_cache.h"
 #include <array>
 #include <memory>
@@ -46,6 +47,8 @@ struct PointShadowCubes {
     VkPipeline pipeline=VK_NULL_HANDLE;
     VkEvent alphaUploaded=VK_NULL_HANDLE;
     bool alphaResident=false;
+    LampKeptFaces<MaxSlots> keptFaces;
+    std::array<VkEvent,LampKeptFaces<MaxSlots>::Recordings> facesDrawn{};   // set once the GPU ran that recording
 
     // The merge of actor depth into a face (lamp_actor_shadow.inl). It reads the face's record in `constants`.
     struct ActorMerge {
@@ -66,6 +69,7 @@ struct PointShadowCubes {
         NorthlightPointShadow::RefreshSchedule schedule;
         NorthlightPointShadow::FaceCycle cycle;
         bool heldLastTime=false;
+        std::array<float,4> sphere{};   // LocalSphere of the last refresh
     };
     std::array<Slot,MaxSlots> perSlot;
     NorthlightPointShadow::SelectionTracker tracker;

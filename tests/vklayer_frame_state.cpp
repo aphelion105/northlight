@@ -757,13 +757,93 @@ static void testUndrawnPitch(){
     CHECK(between({&drawn,&undrawn,&drawn,&drawn},120.f)==0);
 }
 
+// Out of sight of buildings, the placed models tell which camera drew the frame.
+static void testSceneryCamera(){
+    using namespace nlvk;
+    const auto camera=[](float pitch){
+        FrameState s;s.camera=true;s.source=FrameState::Source::Basis;s.projectionLive=true;s.projection={1.104f,1.9626f,.2f,2478.f};
+        std::strcpy(s.map,"Azeroth");
+        // An orbit around a point 12 yards ahead.
+        const float c=std::cos(pitch),sn=std::sin(pitch);
+        const float axes[3][3]={{0,-1,0},{-sn,0,c},{c,0,sn}},at[3]={-10930.f-12.f*c,-365.f,42.f-12.f*sn};
+        for(unsigned k=0;k<3;++k){
+            float moved=0;
+            for(unsigned i=0;i<3;++i){s.view[4*i+k]=s.inverseView[4*k+i]=axes[k][i];moved-=at[i]*axes[k][i];}
+            s.view[12+k]=moved;s.inverseView[12+k]=s.position[k]=at[k];
+        }
+        s.view[15]=s.inverseView[15]=1;
+        return s;
+    };
+    struct Model {float yaw,scale,at[3];};
+    const Model models[]={{.3f,1.f,{-10920,-370,41}},{1.7f,1.3f,{-10911,-362,42}},{0,.8f,{-10900,-380,40}},{2.4f,1.f,{-10890,-351,43}}};
+    const auto matrix=[](const Model& m,float (&out)[9]){
+        const float c=std::cos(m.yaw)*m.scale,sn=std::sin(m.yaw)*m.scale;
+        const float values[9]={c,-sn,0, sn,c,0, 0,0,m.scale};
+        std::memcpy(out,values,sizeof values);
+    };
+    const auto rowsOf=[&](const FrameState& s,const Model& m){
+        float world[9];matrix(m,world);
+        BuildingRows out;
+        for(unsigned k=0;k<3;++k)for(unsigned column=0;column<4;++column){
+            double value=0;
+            for(unsigned w=0;w<3;++w)value+=(column==3?double(m.at[w])-s.position[w]:world[3*w+column])*s.view[4*w+k];
+            out.m[k][column]=float(value);
+        }
+        return out;
+    };
+    SceneryCamera scenery;
+    for(const auto& m:models){float world[9];matrix(m,world);scenery.place(world,m.at);scenery.place(world,m.at);}
+    CHECK(scenery.placements.size()==4);
+    const Model npc{.9f,1.f,{-10919.6f,-370.2f,41}};   // stands at the first model
+    const auto draw=[&](const FrameState& s,unsigned count){
+        scenery.rows.clear();
+        scenery.add(rowsOf(s,npc));
+        for(unsigned i=0;i<count;++i){scenery.add(rowsOf(s,models[i]));scenery.add(rowsOf(s,models[i]));}
+    };
+    const auto same=[](const FrameState& a,const FrameState& b){
+        float turned=0,moved=0;
+        for(unsigned k=0;k<12;++k)turned=std::max({turned,std::fabs(a.view[k]-b.view[k]),std::fabs(a.inverseView[k]-b.inverseView[k])});
+        for(unsigned k=0;k<3;++k)moved=std::max({moved,std::fabs(a.position[k]-b.position[k]),std::fabs(a.inverseView[12+k]-b.inverseView[12+k]),
+                                                std::fabs(a.view[12+k]-b.view[12+k])});
+        return turned<=1e-4f&&moved<=.01f;
+    };
+    draw(camera(-.5f),4);
+    CHECK(scenery.rows.size()==5);
+    // Pitching down: the reads run ahead of the draws by 0 to 2 frames, or skip the drawn camera.
+    const auto pitch=[&](unsigned count,bool use){
+        DrawCameraHold hold;
+        unsigned right=0;
+        const float ages[]={1,1,1,0,1,2,.5f,1,1.5f,0,2,1};
+        for(unsigned i=0;i<12;++i){
+            const FrameState drawn=camera(-.5f-.02f*(float(i)-ages[i]));
+            draw(drawn,count);
+            FrameState s=camera(-.5f-.02f*float(i));
+            hold.use(s,nullptr,nullptr,nullptr,0,use?&scenery:nullptr);
+            right+=same(s,drawn);
+        }
+        return right;
+    };
+    CHECK(pitch(4,true)==12);
+    CHECK(pitch(4,false)<=6);
+    CHECK(pitch(3,true)==12);
+    CHECK(pitch(2,true)==pitch(2,false));   // too few to be sure
+    // Another set of models says nothing: the previous read stays.
+    DrawCameraHold hold;
+    FrameState s=camera(-.5f);
+    draw(camera(-.9f),4);
+    hold.use(s,nullptr,nullptr,nullptr,0,&scenery);
+    s=camera(-.52f);
+    const int age=hold.use(s,nullptr,nullptr,nullptr,0,&scenery);
+    CHECK(age==DrawCameraHold::NoDraw&&!hold.byScenery()&&same(s,camera(-.5f)));
+}
+
 int wmain(int argc,wchar_t** argv){
     CHECK(!stockPrecipitationSource({}).frame.base);
     if(argc==3&&!std::wcscmp(argv[1],L"--stock-precipitation"))CHECK(checkClient(argv[2],true));
     else if(argc==3&&!std::wcscmp(argv[1],L"--stock-frame"))CHECK(checkClient(argv[2],false,true));
     else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i],true));
     testTypes();testOffsets();testSkyHold();
-    testFrameState();testWorldRenderCamera();testDrawCamera();testBuildingCamera();testUndrawnPitch();
+    testFrameState();testWorldRenderCamera();testDrawCamera();testBuildingCamera();testUndrawnPitch();testSceneryCamera();
     testStockPrecipitation();
     testStockCloudInputs();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}

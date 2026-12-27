@@ -162,6 +162,37 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
         jobs[('a3_boxes', name)] = actor_call(a3, 1, (-8.7, 3, 24), 'static-sun-actor-indirect-culled',
                                               env={'NORTHLIGHT_TEST_CULL_BOXES': ';'.join(centres)})
 
+    # Kept faces: a lamp's scenery is drawn again only where an actor was. A '!' frame is recorded but never submitted.
+    here, away = '9.5,-6.7,24', '9.5,-6.7,60'
+    walks = {'stays': [here] * 6, 'leaves': [here] * 3 + [away], 'left': [here] * 3 + [away] * 6,
+             'returns': [away] * 6 + [here], 'dropped': [here] * 3 + ['!' + away, away],
+             'dropped_later': [here] * 3 + ['!' + away] + [away] * 5, 'dropped_merge': [away] * 6 + ['!' + here, away]}
+    for name, steps in walks.items():
+        for cast in (0, 1):
+            jobs[('kept', name, cast)] = actor_call(a1, cast, (9.5, -6.7, 24), env={'NORTHLIGHT_TEST_ACTOR_PATH': ';'.join(steps)})
+
+    # The camera read runs ahead of the draws, away from any building. The three placed models tell which camera drew them.
+    models = [(24, 9.5, -6.7), (27, 14, -5), (22, 5, -6)]
+    scenery_layer, scenery_cache = private_layer(out, fixture_dir, 'lamp-scenery')
+    placements = b''
+    for number, (x, right, up) in enumerate(models):
+        quad = [(16, right + dx, up + 3.7 + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))]
+        write_world_geometry(quad, FACES, cache_root=scenery_cache, category=1, translation=(x, right, up), scene_hash=str(4 + number) * 64)
+        placement = (scenery_cache / 'Kalimdor/32_32.fg3').read_bytes()[12:]
+        placements += placement[:32] + struct.pack('<I', 1 + number) + placement[36:]   # an id of its own
+    for column in range(31, 34):
+        for row in range(31, 34):
+            (scenery_cache / f'Kalimdor/{column}_{row}.fg3').write_bytes(struct.pack('<4s2I', b'FGS3', 3, len(models)) + placements)
+    write_lamps(scenery_cache, [((20, 9.5, -3), (.9, .5, .3), 13, 40)])
+    palettes = [f'{right},{up},{x}' for x, right, up in models]
+    boxes_of = [f'{x},{right},{up}' for x, right, up in models]
+    scenery_env = {'NORTHLIGHT_TEST_ACTOR_TURNED': '0', 'NORTHLIGHT_TEST_SCENERY': ';'.join(palettes[1:]),
+                   'NORTHLIGHT_TEST_CULL_BOXES': ';'.join([boxes_of[0], boxes_of[1], boxes_of[0], boxes_of[2]])}
+    for name, last in (('still', '0,0,0;0,0,0;0,0,0'), ('ahead', '0,0,0;0,.4,0;0,.8,0')):
+        for cast in (0, 1):
+            jobs[('scenery', name, cast)] = actor_call(scenery_layer, cast, (9.5, -6.7, 24), 'static-sun-actor-indirect-culled',
+                                                       env={**scenery_env, 'NORTHLIGHT_TEST_LAST_CAMERAS': last})
+
     # One draw of several instances. In a batch instance 2 has no bones, so a draw that holds it has no position.
     ranges = {'0,2': True, '1,2': False, '2,2': False}
     range_poses = ('static-sun-actor-indirect-indexed', 'static-sun-actor-indirect-culled')
@@ -191,6 +222,15 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     for method in building_methods:
         _, log = results[('building', method)]
         assert re.search(r'FRAMESTATE fixture buildings=[1-9]\d* picked=1', log), (method, re.findall('FRAMESTATE fixture.*', log)[-3:])
+
+    # Assert scenery camera.
+    assert results[('scenery', 'still', 1)][0] == results[('scenery', 'still', 0)][0], 'a placed model cast as an actor'
+    assert sum(max(px[:3]) > 8 for row in results[('scenery', 'still', 0)][0] for px in row) > 200, 'the lamp lights nothing'
+    moved = [darker(results[('scenery', 'ahead', cast)][0], results[('scenery', 'still', cast)][0], 0)
+             + darker(results[('scenery', 'still', cast)][0], results[('scenery', 'ahead', cast)][0], 0) for cast in (0, 1)]
+    assert moved[0] > 50, 'the camera path does not move the picture'   # without actor shadows no model draw is read
+    assert moved[1] == 0, f'a camera read ahead of the draws changed {moved[1]} pixels'
+    print(f'scenery camera: three placed models correct a camera that is off by {moved[0]} pixels')
 
     # Assert cold burst.
     first, log = results['burst_first']
@@ -262,6 +302,22 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     print(f'carried torch: its carrier shades {carried_shaded} pixels, also past the lowered shadow radius')
     assert results['a2_placed'][0] == results['a2_unshadowed'][0], 'a placed model was drawn into the cube a second time'
     verify_shaded(results['a2_turned_plain'][0], *results['a2_turned_cast'], 'turned=1')
+
+    def drawn_faces(log):
+        return [int(faces) for faces in re.findall(r'POINTSHADOW fixture faces drawn=(\d+) of 6', log)]
+    for name, steps in walks.items():
+        walk_plain, plain_log = results[('kept', name, 0)]
+        walk_cast, walk_log = results[('kept', name, 1)]
+        if steps[-1] == here:
+            assert darker(walk_cast, walk_plain) == shaded, f'{name}: {darker(walk_cast, walk_plain)} pixels shaded, {shaded} without kept faces'
+        else:
+            assert walk_cast == walk_plain, f'{name}: {darker(walk_cast, walk_plain)} pixels keep the shadow of an actor that left'
+        assert drawn_faces(plain_log)[0] == 6 and drawn_faces(plain_log)[-1] == 0, (name, drawn_faces(plain_log))
+    touched = drawn_faces(results[('kept', 'stays', 1)][1])
+    assert 0 < touched[-1] < 6, touched
+    left = drawn_faces(results[('kept', 'left', 1)][1])
+    assert left[-1] == 0, left
+    print(f'kept lamp faces: {touched[-1]} of 6 are redrawn under a standing actor, none after it left')
 
     batched = {}
     for pose in ('indexed', 'nonindexed', 'culled'):

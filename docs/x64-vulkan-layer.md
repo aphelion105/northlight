@@ -795,6 +795,7 @@ not it was submitted:
 
 - `passes`: world passes that selected shadowed lamps. A slot is one lamp's cube.
 - `recorded slots`, `faces`: cubes refreshed and their static face passes.
+  A face is redrawn only after an actor was merged into it or its scenery changed.
 - `skipped slots`: `no casters` (still loading, or nothing in range), `not due`
   (`PointShadowRefreshMs`) and `held` (deferred by `ShadowRefreshCpuMs` or
   `PointShadowAdaptiveRefresh`).
@@ -1177,6 +1178,12 @@ it read their camera, projection and fog from there.
   or when a known building picked the read: in a steady turn a wrong camera
   looks consistent too.
 
+  Without one, placed models (M2) decide (`nlvk::SceneryCamera`): bone 0 of their
+  draws against the placements in the shadowed lamps' casters. At least three must
+  agree, because a character can stand at a placed model. This needs `PointShadows`
+  and `ActorShadows`. A camera one frame off made lamps cast their own lantern as an
+  actor, so lamp shadows flickered while the camera pitched.
+
   Otherwise vertex `c0` and `c1` decide. They hold only the camera's rotation, so:
   - the previous read wins when it matches, including a tie while the camera
     moves without turning (its position is the drawn one);
@@ -1201,10 +1208,10 @@ it read their camera, projection and fog from there.
   diagnostics` (the device, the stack and the pose) when the view is rejected;
   and stats every 3600 passes. The stats count the reads by source and the draw
   camera results: `drawCamera current=... previous=... older=... held=...
-  solved=... unmatched=... none=... buildings=...`. `held` is the last camera
-  that building draws picked. `solved` is a camera worked out from a building
-  because no read fitted. `buildings` is how many of the first four were picked
-  by building draws.
+  solved=... unmatched=... none=... buildings=... scenery=...`. `held` is the last
+  camera that building or model draws picked. `solved` is a camera worked out from
+  them because no read fitted. `buildings` is how many of the first four were picked
+  by building draws, `scenery` how many of the first five by placed models.
 - **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
   `frameState`. Wrong views make them swim.
 

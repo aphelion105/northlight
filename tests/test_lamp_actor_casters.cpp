@@ -1,4 +1,5 @@
 #include "lamp_actor_casters.h"
+#include "lamp_kept_faces.h"
 #include <cassert>
 #include <cstdio>
 using namespace nlvk::lamp_actors;
@@ -257,4 +258,30 @@ static void boxes(){
     std::printf("boxes: %zu of %zu draws read\n",read,total);
 }
 
-int main(){boxes();reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection, boxes");}
+static void keptFaces(){
+    using Faces=nlvk::LampKeptFaces<4>;
+    Faces faces;
+    // Drawn is not enough: the GPU has to run the recording.
+    const unsigned first=faces.begin();faces.drew(1,63);
+    assert(!faces.kept[1]);
+    faces.executed(first);
+    assert(faces.kept[1]==63&&!faces.kept[0]&&!faces.recordings[first].waiting);
+    // An actor joins two faces. Drawing them again is what brings them back, also while an older recording still waits.
+    const unsigned older=faces.begin();faces.drew(1,63);
+    faces.forget(1,5);
+    const unsigned newer=faces.begin();faces.drew(1,5);
+    assert(faces.kept[1]==58);
+    faces.executed(older);assert(faces.kept[1]==58);
+    faces.executed(newer);assert(faces.kept[1]==63);
+    // An actor drawn in the same recording as the scenery.
+    const unsigned both=faces.begin();faces.drew(2,63);faces.forget(2,8);
+    faces.executed(both);assert(faces.kept[2]==55);
+    // A dropped recording never counts, and its entry is used again.
+    Faces dropped;
+    const unsigned lost=dropped.begin();dropped.drew(0,63);
+    for(unsigned i=1;i<Faces::Recordings;++i)dropped.begin();
+    assert(dropped.begin()==lost);
+    dropped.executed(lost);assert(!dropped.kept[0]);
+}
+
+int main(){keptFaces();boxes();reaching();radius();carriers();unreachable();budget();projection();std::puts("PASS lamp actor casters: reach, placed models, radius, carriers, lamp range, face budget, projection, boxes, kept faces");}
