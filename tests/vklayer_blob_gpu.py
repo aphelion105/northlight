@@ -32,7 +32,7 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
     settings_root = out / 'blob-settings-root'
     settings_root.mkdir(exist_ok=True)
 
-    def render(name, blob_shadows, strength, *, terrain_shadow=False, family=True, path='record'):
+    def render(name, blob_shadows, strength, *, terrain_shadow=False, family=True, path='record', effects=1):
         image = out / f'blob-{path}-{name}.bgra'
         call_settings = settings_root / f'{path}-{name}'
         call_settings.mkdir(exist_ok=True)
@@ -51,9 +51,9 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
         if terrain_shadow:
             env['NORTHLIGHT_TEST_BLOB_TERRAIN_SHADOW'] = '1'
         (call_settings / 'northlight-quality.ini').write_text(
-            '[Quality]\nBlobShadows=%d\nBlobShadowStrength=%d\nActorShadows=1\nWorldShadows=1\nShadowStrength=0\nAutoCavity=0\nAOStrength=0\n'
+            '[Quality]\nEffects=%d\nBlobShadows=%d\nBlobShadowStrength=%d\nActorShadows=1\nWorldShadows=1\nShadowStrength=0\nAutoCavity=0\nAOStrength=0\n'
             'HorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\nLocalLights=0\nGI=0\nSkyClouds=0\n'
-            'AuroraStrength=0\nCelestialEffects=0\nSpellFog=0\n' % (blob_shadows, strength), encoding='ascii')
+            'AuroraStrength=0\nCelestialEffects=0\nSpellFog=0\n' % (effects, blob_shadows, strength), encoding='ascii')
         run = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode == 0, (name, run.stdout, run.stderr)
         log = log_path.read_text(encoding='utf-8', errors='replace')
@@ -69,6 +69,8 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
             ((path, 'strength0'), ('strength0', 1, 0), {'terrain_shadow': True, 'family': True, 'path': path}),
             ((path, 'strength100'), ('strength100', 1, 100), {'terrain_shadow': True, 'family': True, 'path': path}),
             ((path, 'no-terrain-shadow'), ('no-terrain-shadow', 1, 50), {'terrain_shadow': False, 'family': True, 'path': path}),
+            ((path, 'effects-off'), ('effects-off', 0, 100), {'terrain_shadow': True, 'path': path, 'effects': 0}),
+            ((path, 'effects-off-blobs-on'), ('effects-off-blobs-on', 1, 50), {'terrain_shadow': True, 'path': path, 'effects': 0}),
             ((path, 'strength50'), ('strength50', 1, 50), {'terrain_shadow': True, 'path': path}),
         ]
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
@@ -88,6 +90,8 @@ def check_blob_decal(out, exe, runtime, *, validation_logs):
             'strength0': bytes([background]) * 3,
             'strength100': bytes(3),
             'no-terrain-shadow': bytes(3),
+            'effects-off': bytes(3),   # the client's own decal stays, whatever BlobShadows says
+            'effects-off-blobs-on': bytes(3),
         }
         for name, expected in expected_right.items():
             left, right, log = results[(path, name)]

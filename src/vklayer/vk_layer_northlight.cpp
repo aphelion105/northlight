@@ -1222,6 +1222,7 @@ std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d);
 bool replayableDynamic(VkDynamicState s);
 extern bool replayEnabled;
 bool shadowsFamilyOn();
+extern std::atomic<bool> layerEffectsOn;
 bool screenWeatherFamilyOn();
 bool skyFamilyOn();
 bool tideglassFamilyOn();

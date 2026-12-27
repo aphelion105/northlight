@@ -17,7 +17,7 @@ enum class Action {Draw,Skip,Faint};
 inline unsigned effectiveStrength(bool blobShadows,unsigned strength){return blobShadows?std::min(strength,100u):0u;}
 
 // D3D9's blobFilterActive (src/proxy/renderer.cpp:2108): `!BlobShadows`, or Northlight's terrain shadow is
-// active with ActorShadows on. False with the Shadows family off, where the settings sit at their off-defaults.
+// active with ActorShadows on. False with Effects=0 or the Shadows family off, where the settings sit at their off-defaults.
 inline bool filterActive(bool familyOn,bool blobShadows,bool terrainShadowActive,bool actorShadows){
     return familyOn&&(!blobShadows||(terrainShadowActive&&actorShadows));
 }

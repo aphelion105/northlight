@@ -19,6 +19,7 @@ Keep published anchors intact. The 0.4.1 commit history is a one-time snapshot. 
 
 - `[C]` Fog glows more brightly around torches, lanterns and lamp posts. Overlapping lights share a brightness limit.
 - `[A]` Adjust **Point light scatter (%)** under **Atmosphere → Global fog and haze**. The default is 100%. Set it to 0% to remove the glow while keeping surfaces lit, or raise it up to 200% for a stronger glow.
+- `[F]` Vulkan: turning Northlight effects off now brings back the game's round shadows under characters and stops the extra per-draw work that hid them.
 
 <a name="041--tideglass-020-2026-11-29"></a>
 <a name="original-041-release"></a>

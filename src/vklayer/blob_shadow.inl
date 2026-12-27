@@ -395,7 +395,7 @@ void blobShadowUpdate(const nlvk::AoSettings& s){
     if(const char* knob=std::getenv("NORTHLIGHT_TEST_BLOB_TERRAIN_SHADOW"))terrainShadow=*knob=='1';   // the fixture has no terrain shadow pass
     logf("BLOBSHADOW fixture family=%d blobShadows=%d actorShadows=%d terrain=%d effective=%u",on?1:0,s.shadow.blobShadows?1:0,s.actorShadows?1:0,terrainShadow?1:0,effective);
 #endif
-    const bool active=nlvk::blob::filterActive(on,s.shadow.blobShadows,terrainShadow,s.actorShadows);
+    const bool active=nlvk::blob::filterActive(on&&layerEffectsOn.load(std::memory_order_relaxed),s.shadow.blobShadows,terrainShadow,s.actorShadows);
     blobshadow::strength.store(effective,std::memory_order_relaxed);
     blobshadow::filtering.store(active,std::memory_order_relaxed);
     static unsigned frames=0;
