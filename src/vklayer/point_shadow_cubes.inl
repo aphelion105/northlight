@@ -277,7 +277,11 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         if(slot.schedule.usable&&slot.schedule.complete){
             NorthlightPointShadow::HoldInput input;
             input.previous=&slot.schedule;input.now=now;input.refreshMs=config.refreshMs;input.frame=c.frame;input.slot=slotIndex;
-            input.previouslyHeld=slot.heldLastTime;input.lightChanged=changed;input.adaptiveRefresh=config.adaptiveRefresh;
+            input.previouslyHeld=slot.heldLastTime;input.lightChanged=changed;
+            input.adaptiveRefresh=config.adaptiveRefresh&&config.facesPerFrame==PointShadowCubes::Faces;
+            const std::array<std::array<float,4>,1> sphere={{{light.position[0],light.position[1],light.position[2],light.attenuationEnd}}};
+            if(view.valid)input.screenArea=NorthlightLocalLightScissor::batchRect(view,sphere,1).area();
+            input.fullArea=uint64_t(view.halfW)*view.halfH;
             if(NorthlightPointShadow::holdDecision(input,budget).hold){framePacing.count(Pacing::SlotsHeld);slot.heldLastTime=true;continue;}
         }
         slot.heldLastTime=false;

@@ -796,7 +796,8 @@ not it was submitted:
 - `passes`: world passes that selected shadowed lamps. A slot is one lamp's cube.
 - `recorded slots`, `faces`: cubes refreshed and their static face passes.
 - `skipped slots`: `no casters` (still loading, or nothing in range), `not due`
-  (`PointShadowRefreshMs`) and `held` (deferred by the refresh budget).
+  (`PointShadowRefreshMs`) and `held` (deferred by `ShadowRefreshCpuMs` or
+  `PointShadowAdaptiveRefresh`).
 - `faces not scheduled`: faces a refreshed cube left for later
   (`PointShadowFacesPerFrame` below 6).
 - `lamp actor faces`: refreshed faces an actor `reached`, those `merged`, and those

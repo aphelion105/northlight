@@ -62,6 +62,17 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     jobs['burst_settled'] = (3, dict(point_shadows=1, extra_frames=6, **burst_options))
     jobs['burst_unshadowed'] = (3, dict(point_shadows=0, **burst_options))
 
+    # Adaptive refresh: a lamp that covers little of the screen keeps its shadow map for every second frame.
+    for name, end in (('small', 6), ('large', 13)):
+        reuse_layer, reuse_cache = private_layer(out, fixture_dir, f'lamp-reuse-{name}')
+        write_tiles(reuse_cache, write_world_geometry, [(26, -13.2, -5.2), (26, -10.8, -5.2), (26, -10.8, -2.8), (26, -13.2, -2.8)])
+        write_lamps(reuse_cache, [((24, -12, -4), (.95, 0, 0), end, 40)])
+        reuse_options = dict(burst_options, directory=reuse_layer, extra_frames=20, fixed_clock=1, point_shadow_refresh_ms=0)
+        jobs[('reuse', name, 'unshadowed')] = (3, dict(reuse_options, point_shadows=0))
+        for adaptive, faces in ((0, 6), (1, 6), (1, 3)):
+            jobs[('reuse', name, adaptive, faces)] = (3, dict(reuse_options, point_shadows=1, point_shadow_adaptive=adaptive,
+                                                              point_shadow_faces_per_frame=faces))
+
     # Casters ahead: the casters of a lamp behind the camera are loaded before it turns into view.
     ahead_layer, ahead_cache = private_layer(out, fixture_dir, 'lamp-ahead')
     ahead_quads = [(x, right, up) for x in (26, -20) for right, up in ((-13.2, -5.2), (-10.8, -5.2), (-10.8, -2.8), (-13.2, -2.8))]
@@ -184,6 +195,21 @@ def check_lamp_shadows(run, write_world_geometry, fixture_dir, out, actor_shader
     assert shaded > 20, shaded
     assert first == settled, 'some lamps lit their first frame without a shadow'
     print(f'lamp burst: 5 lamps shadowed in their first frame, {shaded} pixels shaded')
+
+    # Assert adaptive refresh.
+    redraws = {}
+    for name in ('small', 'large'):
+        always, _ = results[('reuse', name, 0, 6)]
+        assert darker(always, results[('reuse', name, 'unshadowed')][0]) > 20, name
+        for adaptive, faces in ((0, 6), (1, 6), (1, 3)):
+            image, log = results[('reuse', name, adaptive, faces)]
+            assert image == always, f'{name}: adaptive={adaptive} faces={faces} changed the shadow of a still scene'
+            redraws[name, adaptive, faces] = int(re.search(r'PACING gpu stages .*point shadow faces [\d.]+ \((\d+)\)', log)[1])
+    every = redraws['small', 0, 6]
+    assert every > 15, redraws
+    assert every // 2 <= redraws['small', 1, 6] <= every // 2 + 1, redraws
+    assert {count for key, count in redraws.items() if key != ('small', 1, 6)} == {every}, redraws
+    print(f'lamp reuse: a small lamp is redrawn {redraws["small", 1, 6]} times instead of {every}, a large one every time')
 
     # Assert casters ahead.
     _, ahead_log = results['ahead']
