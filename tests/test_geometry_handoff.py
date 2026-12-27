@@ -50,6 +50,7 @@ SNAPSHOT
  std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> sceneLightIndex=std::make_shared<NorthlightEquipmentLights::StaticLightIndex>();
  std::shared_ptr<const PreparedCommit> scenePrepared=std::make_shared<PreparedCommit>();
  std::vector<NorthlightLocalLights::Light> rawSceneLights;
+ std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> sceneWindows=std::make_shared<std::vector<NorthlightLocalLights::Light>>(1);
  std::shared_ptr<Snapshot> published,previousLighting,result=std::make_shared<Snapshot>();
  void run(){for(unsigned iteration=0;iteration<1;++iteration){Request r=original;
 HANDOFF
@@ -76,6 +77,7 @@ int main(){
   f.request.geometryCenter=f.request.camera;f.concurrentSolves=5;f.stallMs=40;f.published=old;f.run();
   assert(f.published!=old&&f.published->bvh==f.bvh&&f.published->meshPlan==f.scenePlan);
   assert(f.published->buildId==7);
+  assert(f.published->windows==f.sceneWindows);
   assert(!f.concurrentSolves&&!f.stallMs);
   assert(f.published->center.x==0&&f.published->map=="Azeroth"&&f.published->serial==17&&f.published->atlas.size()==2);
   assert(old->bvh!=f.bvh&&old->center.x==0&&old->serial==17); // immutable fallback

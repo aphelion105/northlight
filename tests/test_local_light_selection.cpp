@@ -34,6 +34,30 @@ static void windowsYieldToLamps(){
     assert(out.count==1&&out.sources[0].sourceId==2);
     t.reset();out=t.update({window(1,5),lampScore(2,25)},camera,1,1.f/60,false);
     assert(out.count==1&&out.sources[0].sourceId==1);
+    // Both Direct3D paths use one immutable window list throughout the day.
+    const std::vector<Light> windows={window(1,20)},fixed={lampScore(2,25)};
+    const auto at=[&](float hour){return WindowSources{&windows,NorthlightRegionalFog::nightFactor(hour/24.f)};};
+    assert(select(fixed,camera,1,at(23)).sources[0].sourceId==2);
+    assert(select({lampScore(2,40)},camera,1,at(23)).sources[0].sourceId==1);
+    assert(!select({},camera,4,at(12)).count&&!select({},camera,4,at(-1)).count);
+    t.reset();
+    for(float hour:{18.f,19.f,20.f,0.f,7.f,8.f}){
+        const auto timed=at(hour);
+        const auto picked=select(fixed,camera,4,timed);
+        const auto tracked=t.update(fixed,camera,4,1.f/60,false,nullptr,nullptr,0,nullptr,0,0,timed);
+        const float expected=hour==19||hour==7?.5f:hour==18||hour==8?0.f:1.f;
+        assert(picked.count==(expected?2u:1u)&&tracked.count==picked.count);
+        assert(picked.color==tracked.color&&picked.position==tracked.position);
+        if(expected){
+            assert(picked.sources[0].sourceId==1&&picked.sources[0].flags&NorthlightLocalLights::CastShadow);
+            assert(picked.color[0][0]==expected&&tracked.sources[0].diffuse[1]==.5f*expected);
+        }
+        assert(picked.sources[picked.count-1].sourceId==2&&picked.color[picked.count-1][0]==1.f);
+    }
+    assert(windows[0].diffuse[0]==1.f);
+    t.reset();
+    assert(t.update({},camera,1,1.f/60,false,nullptr,nullptr,0,nullptr,0,0,at(23)).count==1);
+    assert(!t.update({},camera,1,1.f/60,true,nullptr,nullptr,0,nullptr,0,0,at(12)).count);
 }
 static float shownOf(const Tracker& t,std::uint64_t id){for(unsigned i=0;i<t.count;++i)if(t.entries[i].id==id)return t.entries[i].shown;return 0.f;}
 static bool selectedOf(const Tracker& t,std::uint64_t id){for(unsigned i=0;i<t.count;++i)if(t.entries[i].id==id)return t.entries[i].selected;return false;}

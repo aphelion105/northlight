@@ -430,7 +430,7 @@
                 built->plan=plan;built->prepared=std::move(prepared);built->bvh=replacement;built->map=r.map;built->center=center;built->radius=giGeometryRadius;
                 float eye[]={center.x,center.y,center.z};
                 built->lightAttachments=lightAttachmentCache.load(r.map);
-                if(lightCache.loadLights(r.map,eye,520,built->rawLights))for(auto& light:built->rawLights)if(!(light.flags&NorthlightLocalLights::RequiresNative))
+                if(lightCache.loadLights(r.map,eye,520,built->rawLights,built->windows))for(auto& light:built->rawLights)if(!(light.flags&NorthlightLocalLights::RequiresNative))
                     built->lights.push_back({vec(light.position),vec(light.diffuse)*3.14159265f,light.attenuationStart,light.attenuationEnd});
                 if(NorthlightDiagnostics::enabled())logf("GI local lights map=\"%s\" count=%zu (indirect only; authored direct light retained)",r.map.c_str(),built->lights.size());
                 built->fog=fogRegion&&fogRegion->map==r.map?fogRegion->field:nullptr;

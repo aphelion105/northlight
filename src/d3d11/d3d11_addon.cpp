@@ -961,7 +961,7 @@ void selectWorldLights(Device &s,bool includeSky) {
         const auto &flashes=s.skyEmission->angular.flashes;
         sources.insert(sources.end(),flashes.output.begin(),flashes.output.begin()+flashes.outputCount);
     }
-    const auto picked=NorthlightLocalLightSelection::select(sources,eye,env.limit);
+    const auto picked=NorthlightLocalLightSelection::select(sources,eye,env.limit,{&resident.windows,frame.hasSky?night:0.f});
     if (s.particleLights && !s.particleLights->reported) {
         const auto &lights=s.particleLights->lights;
         const auto end=lights.immediate.begin()+lights.immediateCount;
@@ -1291,7 +1291,7 @@ void observeWorld(Device &s) {
                 }
                 if (!frame.fogLighting.count) frame.fogLighting.count=1;
             }
-            if (!resident.lamps.empty() || s.particleLights || (s.equipmentLights && s.nativeLights.tracker.count))
+            if (!resident.lamps.empty() || !resident.windows.empty() || s.particleLights || (s.equipmentLights && s.nativeLights.tracker.count))
                 selectWorldLights(s,false);
         }
     }
