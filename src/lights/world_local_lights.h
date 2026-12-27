@@ -119,7 +119,16 @@ public:
     // Radius-intersection selection includes sources just outside maxDistance
     // whose authored influence extends into the requested region.
     bool loadLights(const std::string& map,const float* camera,float maxDistance,std::vector<Light>& output,bool nightOnly=false) {
+        return query(map,camera,maxDistance,output,nightOnly,nullptr);
+    }
+    bool loadLights(const std::string& map,const float* camera,float maxDistance,std::vector<Light>& output,std::vector<Light>& windows) {
+        return query(map,camera,maxDistance,output,true,&windows);
+    }
+private:
+    bool query(const std::string& map,const float* camera,float maxDistance,std::vector<Light>& output,bool includeWindows,
+               std::vector<Light>* windows) {
         output.clear();
+        if(windows)windows->clear();
         if(!safeMap(map)||!camera||!std::isfinite(maxDistance)||maxDistance<0||maxDistance>100000)return false;
         for(int i=0;i<3;++i)if(!std::isfinite(camera[i])||std::fabs(camera[i])>=100000)return false;
         if(map!=map_) {
@@ -128,7 +137,8 @@ public:
             lights_.swap(candidate);map_=map;
         }
         for(const auto& l:lights_) {
-            if((l.flags&NightOnly)&&!nightOnly)continue;
+            const bool window=l.flags&NightOnly;
+            if(window&&!includeWindows)continue;
             const double radius=double(maxDistance)+l.attenuationEnd;
             const double dx=l.position[0]-camera[0];
             if(std::fabs(dx)>radius)continue;
@@ -137,7 +147,8 @@ public:
             double d2=0;
             d2+=dx*dx;
             d2+=dy*dy;d2+=dz*dz;
-            if(d2<=radius*radius)output.push_back(l);
+            // Separate clock-driven sources never enter static GI, heat or equipment matching.
+            if(d2<=radius*radius)(window&&windows?*windows:output).push_back(l);
         }
         // Source IDs retain deterministic order when camera moves; do not churn
         // the GI light signature by sorting the same lights by camera distance.

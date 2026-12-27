@@ -25,6 +25,19 @@ static_assert(Slots%DirectBatchSize==0&&Slots%FogBatchSize==0,"whole batches");
 inline constexpr float FadeSeconds=.4f;    // full 0<->1 change
 inline constexpr float StickyBias=4.f;     // world units subtracted from an incumbent's score
 inline constexpr float WindowPenalty=12.f;  // world units; a facade has many windows, so nearby lamps keep their slots
+// Worker-owned regions keep the full-night colours. Apply the clock only to
+// selected sources, so a change at dusk never reloads the region or rebuilds
+// its static equipment index. Callers with pre-scaled lights use the default.
+struct WindowSources {
+    const std::vector<NorthlightLocalLights::Light>* lights=nullptr;
+    float gain=1.f;
+    WindowSources()=default;
+    WindowSources(const std::vector<NorthlightLocalLights::Light>* region,float night){
+        gain=night>0.f?std::round(std::min(night,1.f)*64.f)/64.f:0.f;
+        if(gain>0.f&&region&&!region->empty())lights=region;
+    }
+    float factor(const NorthlightLocalLights::Light& l)const{return (l.flags&NorthlightLocalLights::NightOnly)?gain:1.f;}
+};
 inline constexpr float MinBandWidth=1.f;   // score width guard for exact ties
 inline constexpr float MaxGapSeconds=.25f; // a longer gap (F10 off, loading, hitch) snaps the factors to their targets
 inline unsigned capBand(unsigned limit){return std::max(1u,limit/4);}  // 32->8, 64->16, 8->2
@@ -81,25 +94,33 @@ struct Selection {
 };
 // `limit` (northlight-quality.ini LocalLightLimit, clamped to Capacity) keeps the closest lights;
 // Limit (32) selects exactly what 0.3.136..0.3.139 did.
-inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit=Limit){
+inline Selection select(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit=Limit,WindowSources windows={}){
     limit=std::min(limit,Capacity);
     if(!limit)return {};
     struct Pick {float score;const NorthlightLocalLights::Light* light;};
-    const auto before=[](const Pick& a,const Pick& b){return a.score!=b.score?a.score<b.score:a.light->sourceId<b.light->sourceId;};
+    const auto before=[](const Pick& a,const Pick& b){
+        const auto rank=[](const Pick& p){return p.score+((p.light->flags&NorthlightLocalLights::NightOnly)?WindowPenalty:0.f);};
+        const float x=rank(a),y=rank(b);
+        return x!=y?x<y:a.light->sourceId<b.light->sourceId;
+    };
     std::array<Pick,Capacity> picks{};unsigned count=0,worst=0;
-    for(const auto& l:lights){
-        if(!NorthlightLocalLights::valid(l)||l.attenuationEnd<=.11f)continue;
+    const auto consider=[&](const NorthlightLocalLights::Light& l){
+        if(!NorthlightLocalLights::valid(l)||l.attenuationEnd<=.11f)return;
         float d2=0;for(unsigned i=0;i<3;++i){const float d=l.position[i]-camera[i];d2+=d*d;}
-        Pick p{std::sqrt(d2)-l.attenuationEnd,&l};if(p.score>=VisibilityEnd)continue;
+        Pick p{std::sqrt(d2)-l.attenuationEnd,&l};if(p.score>=VisibilityEnd)return;
         if(count<limit){picks[count]=p;if(count&&before(picks[worst],p))worst=count;++count;}
         else if(before(p,picks[worst])){picks[worst]=p;worst=unsigned(std::max_element(picks.begin(),picks.begin()+limit,before)-picks.begin());}
-    }
+    };
+    for(const auto& l:lights)consider(l);
+    if(windows.lights)for(const auto& l:*windows.lights)consider(l);
     // Deterministic closest-first batches, including equal-distance ties.
-    std::sort(picks.begin(),picks.begin()+count,before);
+    std::sort(picks.begin(),picks.begin()+count,[](const Pick& a,const Pick& b){
+        return a.score!=b.score?a.score<b.score:a.light->sourceId<b.light->sourceId;
+    });
     Selection out;out.count=count;if(count)out.nearest=picks[0].score;
     for(unsigned i=0;i<count;++i){const auto& l=*picks[i].light;
         out.position[i]={l.position[0],l.position[1],l.position[2],l.attenuationEnd};
-        const float gain=visibilityGain(picks[i].score);
+        const float gain=visibilityGain(picks[i].score)*windows.factor(l);
         // Complete the selected influence sphere even for scaled bonfires.
         out.fogDistance=std::max(out.fogDistance,picks[i].score+2*l.attenuationEnd);
         out.color[i]={l.diffuse[0]*gain,l.diffuse[1]*gain,l.diffuse[2]*gain,transport(l)};
@@ -164,11 +185,11 @@ struct Tracker {
         return lo<count&&entries[lo].id==id&&entries[lo].selected;
     }
     unsigned offscreen=0;                               // lights in the last update's candidates ranked off-screen (view given)
-    Selection update(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit,float dtSeconds,bool continuous,const NorthlightLocalLightScissor::View* view=nullptr,const NorthlightLocalLights::Light* additional=nullptr,unsigned additionalCount=0,const std::uint64_t* immediate=nullptr,unsigned immediateCount=0,uint32_t sourceTime=0){
+    Selection update(const std::vector<NorthlightLocalLights::Light>& lights,const float* camera,unsigned limit,float dtSeconds,bool continuous,const NorthlightLocalLightScissor::View* view=nullptr,const NorthlightLocalLights::Light* additional=nullptr,unsigned additionalCount=0,const std::uint64_t* immediate=nullptr,unsigned immediateCount=0,uint32_t sourceTime=0,WindowSources windows={}){
         offscreen=0;
         limit=std::min(limit,Capacity);
         if(!limit)reset();
-        Selection out;fading=0;if(!limit||(!count&&lights.empty()&&(!additional||!additionalCount)))return out;
+        Selection out;fading=0;if(!limit||(!count&&lights.empty()&&!windows.lights&&(!additional||!additionalCount)))return out;
         const float dt=dtSeconds>0.f?std::min(dtSeconds,MaxGapSeconds):0.f,step=dt/FadeSeconds;
         struct Pick {float score,biased;const NorthlightLocalLights::Light* light;};
         const auto better=[](const Pick& a,const Pick& b){return a.biased!=b.biased?a.biased<b.biased:a.light->sourceId<b.light->sourceId;};
@@ -196,6 +217,7 @@ struct Tracker {
             else if(better(p,heap[0])){std::pop_heap(heap.begin(),heap.begin()+cap,better);heap[cap-1]=p;std::push_heap(heap.begin(),heap.begin()+cap,better);}
         };
         for(const auto& l:lights)consider(l);
+        if(windows.lights)for(const auto& l:*windows.lights)consider(l);
         for(unsigned i=0;additional&&i<additionalCount;++i)consider(additional[i]);
         std::sort_heap(heap.begin(),heap.begin()+n,better);
         const bool saturated=n>limit;const unsigned selected=saturated?limit:n;
@@ -215,7 +237,7 @@ struct Tracker {
         std::array<Fade,Slots> fade;unsigned fades=0;
         const auto leaving=[&](unsigned index){const Entry& e=entries[index];
             const float shown=e.shown-step;
-            if(!continuous||!(shown>1e-6f))return;
+            if(!continuous||!(shown>1e-6f)||!windows.factor(e.light))return;
             float d2=0;for(unsigned i=0;i<3;++i){const float d=e.light.position[i]-camera[i];d2+=d*d;}
             const float score=std::sqrt(d2)-e.light.attenuationEnd;
             if(score<VisibilityEnd)fade[fades++]={index,score,shown};}; // 1e-6: float residue of 1-k*step is gone, not fading
@@ -242,7 +264,7 @@ struct Tracker {
         std::sort(tail.begin(),tail.begin()+fades,[&](unsigned char a,unsigned char b){return fade[a].score!=fade[b].score?fade[a].score<fade[b].score:entries[fade[a].index].id<entries[fade[b].index].id;});
         out.count=selected+fades;
         const auto emit=[&](unsigned slot,const NorthlightLocalLights::Light& l,float score,float gain){
-            gain*=NorthlightLocalLights::pulseGain(l,sourceTime);
+            gain*=NorthlightLocalLights::pulseGain(l,sourceTime)*windows.factor(l);
             auto& source=out.sources[slot];
             source=l;
             out.position[slot]={source.position[0],source.position[1],source.position[2],l.attenuationEnd};

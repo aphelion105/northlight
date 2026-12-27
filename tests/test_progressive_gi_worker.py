@@ -76,6 +76,7 @@ PUBLISH_METHOD
  std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> sceneLightIndex=std::make_shared<NorthlightEquipmentLights::StaticLightIndex>();
  std::shared_ptr<const PreparedCommit> scenePrepared=std::make_shared<PreparedCommit>();
  std::vector<NorthlightLocalLights::Light> rawSceneLights;
+ std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> sceneWindows=std::make_shared<std::vector<NorthlightLocalLights::Light>>(1);
  std::vector<NorthlightGI::PointLight> sceneLights;
  std::vector<NorthlightGI::ProbeAtlasEntry> displayFallback;
  std::shared_ptr<Snapshot> published,previousLighting;
@@ -118,6 +119,7 @@ int main(){
  assert(earlyCoarse);
  assert(cold.published->lightAttachments==cold.sceneLightAttachments);
  assert(cold.published->localLightIndex==cold.sceneLightIndex);
+ assert(cold.published->windows==cold.sceneWindows);
  unsigned patches=0;
  for(size_t i=1;i<cold.observed.size();++i){
   const auto& next=*cold.observed[i].value;

@@ -19,7 +19,7 @@ struct Environment {
         std::vector<std::array<float,4>> floor;
         float floorMin=1e20f;
         unsigned floorCells=0;
-        std::vector<NorthlightLocalLights::Light> lamps,flames;
+        std::vector<NorthlightLocalLights::Light> lamps,flames,windows;
         const Noise *noise=nullptr;
     };
     std::string root;
@@ -60,10 +60,10 @@ struct Environment {
             }
         }
         float position[]={eye.x,eye.y,eye.z};
-        if ((limit || heatEnabled) && lights.loadLights(map,position,(limit?NorthlightLocalLightSelection::VisibilityEnd:8.f)+RefreshDistance,result.lamps)) {
+        if ((limit || heatEnabled) && lights.loadLights(map,position,(limit?NorthlightLocalLightSelection::VisibilityEnd:8.f)+RefreshDistance,result.lamps,result.windows)) {
             if (heatEnabled) for (const auto& lamp:result.lamps)
                 if (lamp.flags&NorthlightLocalLights::FirePulse) result.flames.push_back(lamp);
-            if (!limit) result.lamps.clear();
+            if (!limit) { result.lamps.clear(); result.windows.clear(); }
             result.lamps.erase(std::remove_if(result.lamps.begin(),result.lamps.end(),[](auto &light) {
                 return (light.flags&NorthlightLocalLights::RequiresNative)!=0;
             }),result.lamps.end());

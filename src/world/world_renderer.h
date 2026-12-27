@@ -2556,6 +2556,11 @@ public:
     void setStaggerColdCaptures(bool enabled){staggerColdCaptures=enabled;}
     bool modelNormalsSampleGrid=false;
     void setModelNormals(IDirect3DTexture9* texture,bool sampleGrid=false){modelNormals=texture;modelNormalsSampleGrid=sampleGrid;}
+    NorthlightLocalLightSelection::WindowSources windowSources()const{
+        const auto* windows=active?active->windows.get():nullptr;
+        const float night=windows&&celestialValid?NorthlightRegionalFog::nightFactor(celestial.dayFraction):0.f;
+        return {windows,night};
+    }
     static constexpr float MoonTerrainSpecularDistance=128.f;
     float sunSurfaceSpecularGain(float wetness=0)const{
         if(!hasContext()||!celestialValid||!paletteFrameValid||!NorthlightQuality::foreverCelestial(quality)||
@@ -2606,10 +2611,12 @@ public:
             const V camera=vec(context.camera);
             const unsigned limit=std::min(4u,unsigned(quality.localLightLimit));
             const V delta=camera-tideglassLampCamera;
-            if(tideglassLampScene.lock()!=active||NorthlightGI::dot(delta,delta)>4.f||tideglassLampLimit!=limit){
+            const auto windows=windowSources();
+            if(tideglassLampScene.lock()!=active||NorthlightGI::dot(delta,delta)>4.f||tideglassLampLimit!=limit||tideglassWindowGain!=windows.gain){
                 tideglassLampScene=active;tideglassLampCamera=camera;tideglassLampLimit=limit;
+                tideglassWindowGain=windows.gain;
                 tideglassLamps={};
-                const auto selected=NorthlightLocalLightSelection::select(active->localLights,context.camera,limit);
+                const auto selected=NorthlightLocalLightSelection::select(active->localLights,context.camera,limit,windows);
                 for(unsigned i=0;i<selected.count;++i){
                     std::copy_n(selected.position[i].data(),4,tideglassLamps.positions[i]);
                     std::copy_n(selected.color[i].data(),4,tideglassLamps.colours[i]);
@@ -2623,6 +2630,7 @@ private:
     std::weak_ptr<const Snapshot> tideglassLampScene;
     V tideglassLampCamera{};
     unsigned tideglassLampLimit=0;
+    float tideglassWindowGain=0;
     WaterLampSamples tideglassLamps{};
 public:
 #endif

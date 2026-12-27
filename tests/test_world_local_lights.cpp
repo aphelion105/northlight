@@ -30,6 +30,11 @@ int main(int argc,char** argv) {
         Cache windows(fixture);const float eye[3]={};
         assert(windows.loadLights("Windows",eye,20,lit)&&lit.size()==1);
         assert(windows.loadLights("Windows",eye,20,lit,true)&&lit.size()==2);
+        std::vector<Light> separate;
+        assert(windows.loadLights("Windows",eye,20,lit,separate));
+        assert(lit.size()==1&&lit[0].sourceId==1&&separate.size()==1&&separate[0].sourceId==2);
+        assert(separate[0].diffuse[0]==window.diffuse[0]);
+        assert(!windows.loadLights("Missing",eye,20,lit,separate)&&lit.empty()&&separate.empty());
     }
     for(int i=0;i<10;++i) {
         std::vector<Light> preserved=lights;

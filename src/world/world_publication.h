@@ -27,6 +27,7 @@ protected:
         std::shared_ptr<const NorthlightGI::DetailProbeVolume> detailAtlas;
         NorthlightGI::ProbeAtlasDelta atlasDelta;
         std::vector<NorthlightLocalLights::Light> localLights;
+        std::shared_ptr<const std::vector<NorthlightLocalLights::Light>> windows;
         std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> localLightIndex;
         std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;
         V origin, center;
