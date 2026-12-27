@@ -254,15 +254,29 @@ int main(int argc,char** argv){
             return field.section=="Appearance"&&field.key=="Palette";
         });
         assert(palette!=fields.end()&&palette->saved=="Default"&&palette->apply==ApplyMode::FrameBoundary);
-        for(const std::string preset:{"Vibrant","Atmospheric"}){
-            const auto changes=palette->id()+"\t"+preset+"\n";
-            const auto selected=applyChanges(docs,fields,changes);
-            const auto config=configOf(selected,"",true,"",assets);
-            assert(config.celestial.palette==preset&&config.celestial.needsLiveZone());
-            const auto graded=[](const auto& profile){return profile.toneStrength>0;};
-            assert(graded(config.celestial.fallback)||std::any_of(config.celestial.zones.begin(),config.celestial.zones.end(),
-                [&](const auto& zone){return graded(zone.second);}));
+        const auto presets=NorthlightAppearancePresets::load(assets);
+        for(const std::string preset:{"Default","Vibrant","Atmospheric"}){
+            const auto* entry=presets.find(preset);
+            assert(preset=="Default"||entry);
+            const auto& expected=(preset=="Default"?original.celestial:entry->table).fallbackFor("Azeroth");
+            const auto selected=applyChanges(docs,fields,palette->id()+"\t"+preset+"\n");
             assert(explicitValue(selected[2],"Appearance","Palette")==preset);
+            for(const std::string sky:{"Default","Forever"}){
+                const auto styled=applyChanges(selected,fields,"Q\tQuality\tCelestialStyle\t"+sky+"\n");
+                assert(explicitValue(styled[0],"Quality","CelestialStyle")==sky);
+                assert(styled[2].bytes()==selected[2].bytes());
+                const auto config=configOf(styled,"",true,"",assets);
+                assert(config.quality.celestialStyle==unsigned(sky=="Forever")&&config.celestial.palette==preset);
+                const auto& actual=config.celestial.fallbackFor("Azeroth");
+                assert(actual.toneStrength==expected.toneStrength);
+                assert(actual.grade[0].vibrance==expected.grade[0].vibrance);
+                assert(actual.grade[2].vibrance==expected.grade[2].vibrance);
+                if(preset=="Default")continue;
+                assert(config.celestial.needsLiveZone());
+                const auto graded=[](const auto& profile){return profile.toneStrength>0;};
+                assert(graded(config.celestial.fallback)||std::any_of(config.celestial.zones.begin(),config.celestial.zones.end(),
+                    [&](const auto& zone){return graded(zone.second);}));
+            }
         }
     }
     {

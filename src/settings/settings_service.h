@@ -14,7 +14,15 @@ namespace NorthlightSettings {
 // Renderer side: a pending config for the frame boundary. preview=true marks a draft that is not in the INIs.
 struct Update{Config config;std::string revision;std::shared_ptr<const Config> runtime;bool preview=false;};
 // Menu side (in-process; all calls are non-blocking and thread-safe, the worker thread does every file access).
-struct Snapshot{std::string revision,activeRevision;std::vector<Field> fields;std::string hdrProfile;std::vector<std::string> presetErrors;bool canSkipIntroduction=false;};
+struct Snapshot{
+    std::string revision,activeRevision;
+    std::vector<Field> fields;
+    std::string hdrProfile;
+    std::vector<std::string> presetErrors;
+    bool canSkipIntroduction=false;
+    // The menu options can also include unavailable saved or active names.
+    bool vibrant=false,atmospheric=false;
+};
 struct Change{std::string id,value;}; // value: literal, "~" = remove the override (inherit), "@factory"
 struct Status{
     enum class State{Idle,Busy,Saved,Error} state=State::Idle;
@@ -85,8 +93,10 @@ class Service {
         std::lock_guard<std::mutex> lock(mutex);update=std::move(pending);previewing=preview;
     }
     void publishSnapshot(const std::string& revision,const std::string& activeRev,std::vector<Field> fields,
-                         std::vector<std::string> presetErrors={},bool canSkipIntroduction=false){
-        const bool needed=restartNeeded(fields);auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,std::move(presetErrors),canSkipIntroduction});
+                         const NorthlightAppearancePresets::Catalog& presets,bool canSkipIntroduction=false){
+        const bool needed=restartNeeded(fields);
+        auto s=std::make_shared<Snapshot>(Snapshot{revision,activeRev,std::move(fields),hdrProfile,presets.errors,
+            canSkipIntroduction,presets.find("Vibrant")!=nullptr,presets.find("Atmospheric")!=nullptr});
         std::lock_guard<std::mutex> lock(mutex);latest=std::move(s);restart=needed;
     }
     // The snapshot (read-only view of the current files) is still delivered; saving stays blocked until the user resolves the leftovers.
@@ -95,7 +105,7 @@ class Service {
     }
     Status doSnapshot(){
         auto l=load();std::string activeRev;{std::lock_guard<std::mutex> lock(mutex);activeRev=activeRevision;}
-        publishSnapshot(l.revision,activeRev,std::move(l.fields),std::move(l.presets.errors),
+        publishSnapshot(l.revision,activeRev,std::move(l.fields),l.presets,
                         needsIntroduction()&&Introduction::hasPreviousSettings(l.docs[0],l.docs[1]));
         Status s;if(!l.problem.empty()){s.state=Status::State::Error;s.message=blocked(l.problem);}return s;
     }
@@ -129,7 +139,7 @@ class Service {
         store.commit(l.images,after); // throws before anything is published; on failure the files are unchanged
         publish(config,revision,runtime,false);
         Documents base;{std::lock_guard<std::mutex> lock(mutex);base=initial;}
-        publishSnapshot(revision,revision,fieldsOf(next,base,*runtime,l.profile,l.presets),l.presets.errors);
+        publishSnapshot(revision,revision,fieldsOf(next,base,*runtime,l.profile,l.presets),l.presets);
         Status s;s.state=Status::State::Saved;{std::lock_guard<std::mutex> lock(mutex);s.message=restart?"Saved; some changes apply after a restart":"Saved";}return s;
     }
     Status doSavePreset(const PresetSave& job){
@@ -162,7 +172,7 @@ class Service {
     }
     void republishPresets(){
         auto latest=load();std::string activeRev;{std::lock_guard<std::mutex> lock(mutex);activeRev=activeRevision;}
-        publishSnapshot(latest.revision,activeRev,std::move(latest.fields),latest.presets.errors);
+        publishSnapshot(latest.revision,activeRev,std::move(latest.fields),latest.presets);
     }
     Status doDeletePreset(const PresetDelete& job){
         std::string error;if(!NorthlightAppearancePresets::validName(job.name,error))throw std::runtime_error(error);

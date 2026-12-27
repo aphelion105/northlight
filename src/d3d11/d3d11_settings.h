@@ -1,6 +1,10 @@
 #pragma once
 #include "settings_store.h"
 #include "settings_introduction.h"
+#ifdef small
+#undef small // Windows RPC headers define this name before the portable fog code.
+#endif
+#include "settings_schema.h"
 #include "quality_settings.h"
 #include "hdr_settings_contract.h"
 #include "../overlay/settings_index_ui.h"
@@ -40,6 +44,9 @@ struct SettingsOverlay : Index::PanelUI {
     bool showIntroduction=true,canSkipIntroduction=false;
     bool welcomeDrawn=false;
     std::optional<NorthlightQuality::Settings> previewQuality;
+    std::optional<NorthlightCelestialProfiles::Table> previewAppearance;
+    std::string savedPalette;
+    bool vibrant=false,atmospheric=false;
     std::string shortcut="Home";
     bool shortcutLoaded=false;
     // ReShade exposes the binding as four NUL-separated numeric strings.
@@ -103,6 +110,11 @@ struct SettingsOverlay : Index::PanelUI {
             }
         }
         canSkipIntroduction=NorthlightSettings::Introduction::hasPreviousSettings(docs[0],docs[1]);
+        const auto presets=NorthlightAppearancePresets::load(directory);
+        vibrant=presets.find("Vibrant")!=nullptr;
+        atmospheric=presets.find("Atmospheric")!=nullptr;
+        const auto palette=NorthlightSettings::Document(next[2].raw).values()["appearance"]["palette"];
+        savedPalette=palette.empty()?"Default":NorthlightSettings::canonicalOption(palette,"Default,Vibrant,Atmospheric");
         saved=std::move(next); edits.clear(); describe(); loaded=true;
     }
     void save() {
@@ -301,7 +313,7 @@ struct SettingsOverlay : Index::PanelUI {
         }
     }
     void cancelWelcomePreview(bool leaveSetup=true){
-        if(previewQuality){previewQuality.reset();reload=true;}
+        if(previewQuality){previewQuality.reset();previewAppearance.reset();reload=true;}
         if(leaveSetup)introduction.cancel();
     }
     void endFrame(){
@@ -316,7 +328,8 @@ struct SettingsOverlay : Index::PanelUI {
         const bool hasSky=std::any_of(controls.begin(),controls.end(),[](const auto& c){return c.isSkyStyle();});
         const Index::IntroductionUI::Options initial{NorthlightQuality::name(quality.preset),
             hasSky?NorthlightQuality::celestialStyleName(quality.celestialStyle):nullptr,
-            canSkipIntroduction,quality.effects&&quality.celestialEffects};
+            canSkipIntroduction,quality.effects&&quality.celestialEffects,
+            hasSky?savedPalette.c_str():nullptr,vibrant,atmospheric,quality.effects!=0};
         const auto action=introduction.choose(initial,false,status.c_str());
         if(action==Action::None)return;
         status.clear();
@@ -333,19 +346,35 @@ struct SettingsOverlay : Index::PanelUI {
             };
             set("Preset",selected.preset);
             set("CelestialStyle",selected.sky);
+            NorthlightSettings::Document appearance;
+            std::optional<NorthlightCelestialProfiles::Table> profiles;
+            if(selected.palette){
+                appearance=NorthlightSettings::Document(saved[2].raw);
+                const std::string palette=selected.palette;
+                appearance.set("Appearance","Palette",&palette);
+                std::istringstream input(appearance.text());
+                std::string error;
+                if(!NorthlightCelestialProfiles::parse(input,profiles.emplace(),error))
+                    throw std::runtime_error("Celestial: "+error);
+                if(!NorthlightSettings::applyAppearancePreset(*profiles,directory))
+                    throw std::runtime_error("Selected appearance preset is unavailable");
+            }
             if(action==Action::Preview){
                 std::istringstream input(qualityFile.text());
                 std::vector<std::string> warnings;
                 previewQuality=NorthlightQuality::load(&input,nullptr,warnings);
+                previewAppearance=std::move(profiles);
                 reload=true;
                 return;
             }
             auto after=saved;
-            after[0]={true,qualityFile.bytes()};
+            if(selected.preset||selected.sky)after[0]={true,qualityFile.bytes()};
+            if(selected.palette)after[2]={true,appearance.bytes()};
             store.commit(saved,after);
             // The preview already uses the selected settings. A pending
             // reload, if any, can now consume the saved file directly.
             previewQuality.reset();
+            previewAppearance.reset();
             read();
         }
         showIntroduction=false;introduction.finish();

@@ -542,7 +542,7 @@ struct SettingsPanel::State : Index::PanelUI {
     bool appearancePresetDeleteModal=false,deletingAppearancePreset=false;
     bool applyingIntroduction=false,previewingIntroduction=false;
     ImVec2 welcomeCenter{.5f,.5f};
-    std::string introductionError;
+    std::string introductionError,introductionPalette;
     std::string appearancePresetToDelete,savedLook;
     std::string region="default",note;                 // region: the selected key in the shared picker
     struct RegionChoice { std::string key,appearance,shadow,slime,label,group,search; };
@@ -606,6 +606,9 @@ struct SettingsPanel::State : Index::PanelUI {
             // between searches and the allocator can reuse its address.
             searchEntries.clear();searchResults.clear();searchDirty=true;
             snapshot=latest;draft.bind(&snapshot->fields);
+            // Preset filenames can differ in case from the built-in button labels.
+            if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette"))
+                introductionPalette=NorthlightSettings::canonicalOption(palette->saved,"Default,Vibrant,Atmospheric");
             indexSections();
             if(moved){for(const auto& change:restore)for(const auto& field:snapshot->fields)if(field.id()==change.first){draft.set(field,change.second);break;}wantPreview=true;}
             if(awaitingSnapshot){draft.clear();live.clear();awaitingSnapshot=false;}
@@ -1173,9 +1176,12 @@ struct SettingsPanel::State : Index::PanelUI {
                 const auto* sky=draft.quality("CelestialStyle");
                 const auto* effects=draft.quality("Effects");
                 const auto* celestial=draft.quality("CelestialEffects");
+                const auto* palette=draft.field(D::Celestial,"Appearance","Palette");
+                const bool enabled=!effects||effects->saved!="0";
                 const Index::IntroductionUI::Options saved{
                     preset->saved.c_str(),sky&&sky->available?sky->saved.c_str():nullptr,snapshot->canSkipIntroduction,
-                    (!effects||effects->saved!="0")&&(!celestial||celestial->saved!="0")};
+                    enabled&&(!celestial||celestial->saved!="0"),palette&&palette->available?introductionPalette.c_str():nullptr,
+                    snapshot->vibrant,snapshot->atmospheric,enabled};
                 const auto action=introduction.choose(saved,applyingIntroduction,introductionError.c_str());
                 const auto selected=introduction.changes(saved,action);
                 std::vector<NorthlightSettings::Change> edits;
@@ -1188,6 +1194,7 @@ struct SettingsPanel::State : Index::PanelUI {
                     });
                 }
                 if(selected.sky)edits.push_back({sky->id(),selected.sky});
+                if(selected.palette)edits.push_back({palette->id(),NorthlightSettings::canonicalOption(selected.palette,palette->options)});
                 if(action==Action::Preview){
                     introductionError.clear();
                     if(edits.empty()){

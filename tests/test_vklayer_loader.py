@@ -96,6 +96,10 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
     archive = package.build(published)
     with zipfile.ZipFile(archive) as built:
         assert not any('NorthlightSceneWarmup' in name for name in built.namelist())
+        previous = {name: built.read(name) for name in built.namelist() if not name.startswith('app/client-config/')}
+    with zipfile.ZipFile(archive, 'w') as old:
+        for name, data in previous.items():
+            old.writestr(name, data)
     with zipfile.ZipFile(archive, 'a') as old:
         old.writestr('payload/northlight/northlight-client-builds.json', b'legacy')
     package.build(published)
@@ -163,7 +167,11 @@ with patch.object(package, 'refresh_cache') as refresh:
     package.install(pkg, client, cache_only=True)
     refresh.assert_called_once_with(client.resolve())
     assert not (client / 'version.dll').exists() and not (client / 'WTF/Config.wtf').exists()
+    assert not (client / 'appearance-presets').exists() and not (client / 'celestial-profiles.ini').exists()
 package.install(pkg, client)
+for name in ('celestial-profiles.ini', 'appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini'):
+    assert (client / name).read_bytes() == (fp.REPO / 'client-config' / name).read_bytes()
+    (client / name).write_bytes(b'player edit')
 addon = client / 'Interface/AddOns/NorthlightSceneWarmup'
 assert not addon.exists()
 legacy = {name: hashlib.sha256(name.encode()).hexdigest() for name in package.windows.LEGACY_SCENE_FILES}
@@ -186,6 +194,7 @@ with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy):
 for name in legacy:
     assert not (addon / name).exists() and not (client / 'northlight' / name).exists()
 assert config.stat().st_mtime_ns == config_mtime
+assert all((client / name).read_bytes() == b'player edit' for name in package.windows.APPEARANCE_FILES)
 assert (client / 'northlight' / 'northlight.debug.ini').read_text(encoding='ascii') == 'strength = 50\n'
 # Install a previously built package without toolchain dependencies. Only the
 # CVar values may change, even with multiple assignments and arbitrary bytes
@@ -222,6 +231,7 @@ def refuse_config(source, target):
 
 
 stage_old_addon()
+(client / 'appearance-presets/Vibrant.ini').unlink()
 with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy), patch.object(package.windows, 'replace_file', refuse_config):
     try:
         package.install(pkg, client)
@@ -229,6 +239,8 @@ with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy), patch.object(packag
     except PermissionError:
         pass
 assert config.read_bytes() == settings
+assert not (client / 'appearance-presets/Vibrant.ini').exists()
+assert (client / 'celestial-profiles.ini').read_bytes() == b'player edit'
 assert layer_dll.read_bytes() == installed
 
 with patch.object(package.windows, 'windows_running', return_value=['WowClient64.exe']):

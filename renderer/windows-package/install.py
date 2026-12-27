@@ -30,6 +30,8 @@ DXVK2 = 'renderer-backends/dxvk2/dxvk2_d3d9.dll'   # DXVK 2.7.1, the alternative
 LEGACY_DXVK3_MARKER = 'renderer-backends/dxvk/northlight-dxvk3-init.pending'
 DXVK_FOLDERS = {'dxvk': 'renderer-backends/dxvk/', 'dxvk2': 'renderer-backends/dxvk2/'}
 CONFIG = 'northlight-renderer.ini'
+BUNDLED_LOOKS = ('appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini')
+APPEARANCE_FILES = {name: 'client-config/' + name for name in ('celestial-profiles.ini', *BUNDLED_LOOKS)}
 # Only the exact files shipped in the first December 12 build may be retired.
 LEGACY_SCENE_FILES = {
     'NorthlightSceneWarmup.lua': '3fdea0d69fde467dbc901cd84b5f08e0ca6ab3ed88a74ff7aabe81243960f368',
@@ -665,11 +667,10 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
     if proxy and backend is not None and not keep_ini and CONFIG not in [e['path'] for e in manifest]:
         manifest = manifest+[{'path':CONFIG, 'sha256':None}]
     emit('Verifying package and comparing installed files...', flush=True)
-    bundled_looks = {'appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini'}
     recorded = {}
     for _, record in transactions(client):
         for entry in record.get('files', ()):
-            if entry['path'] in bundled_looks or entry['path'] in leave_out:
+            if entry['path'] in BUNDLED_LOOKS or entry['path'] in leave_out:
                 recorded.setdefault(entry['path'], set()).update(afters(entry))
     for e in manifest:
         if e['path'] == CONFIG and keep_ini: continue
@@ -698,7 +699,7 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
         old = sha(dst) if dst.exists() else None
         # Existing settings keep ordinary overrides. New Quality feature bundles migrate once;
         # the complete result is backed up and installed through this same transaction.
-        if e['path'] in bundled_looks and dst.exists():
+        if e['path'] in BUNDLED_LOOKS and dst.exists():
             if old != e['sha256'] and old not in recorded.get(e['path'], ()):
                 emit('Keeping your edited', e['path'], flush=True)
                 continue
@@ -727,14 +728,20 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
     staged.update(extra_staged)
     return plan+extra_entries+proxy_entry, staged, foreign
 
-def extra_plan(client, extra):
-    """Stage generated cache files independently of renderer deployment."""
+def extra_plan(client, extra, *, preserve=()):
+    """Stage generated files and seed missing settings without replacing player edits."""
     plan, staged = [], {}
     for name, data in (extra or {}).items():
         dst = safe_path(client, name)
+        if name in preserve and dst.exists():
+            continue
         old, new = (sha(dst) if dst.exists() else None), hashlib.sha256(data).hexdigest()
         if old != new:
-            staged[name] = data; plan.append({'path':name, 'before':old, 'after':new, 'source':'staged'})
+            staged[name] = data
+            entry = {'path':name, 'before':old, 'after':new, 'source':'staged'}
+            if name in preserve:
+                entry['preserve'] = True
+            plan.append(entry)
     return plan, staged
 
 def install(client, package=PACKAGE, use_existing=False, backend=None, extra=None, version='__RELEASE_VERSION__'):

@@ -313,22 +313,27 @@ On first open, the shared panel walks through three steps.
 
 1. Preview Performance, Balanced or Quality. **Continue** opens the next step
    without writing settings or marking setup complete.
-2. Preview **Default** or **Forever** under **Sky & lighting**. **Back** keeps
-   both choices. **Save and continue** commits the preset and sky style together,
-   preserving other overrides. Disabled effects stay off. Hosts without a sky
-   style control omit this step and save the preset on **Continue**.
+2. Under **Sky & lighting**, pair **Default** or **Forever** with a **Colour correction**
+   profile. **Default** uses the local regional settings. **Vibrant** and **Atmospheric**
+   appear when their preset files are installed and valid. **Saved** restores a
+   custom profile that was active when setup opened. This is the same `[Appearance]`
+   `Palette` setting as **Appearance preset** in Overview. **Back** keeps the preview.
+   **Save and continue** commits the quality preset, sky and profile together.
+   Other overrides stay intact and disabled effects stay off. Hosts without a sky
+   style control omit this step and save the quality preset on **Continue**.
 3. The last screen shows the shortcut for reopening settings.
 
 **Skip** appears on the first step only with previous custom settings in
 `northlight-quality.ini` or `northlight-renderer.ini`. The shipped templates,
 installer backend selection and automatic HDR defaults do not count as edits.
-Skip discards both previews and goes straight to the shortcut. Closing the menu
-before confirming discards both previews and leaves setup unfinished.
+Skip discards the preview and goes straight to the shortcut. Closing the menu
+before confirming discards the preview and leaves setup unfinished.
 
 D3D9 and Vulkan use the settings service to preview changes at a frame boundary.
 Some lighting settings, including GI distance and rays per probe, require a restart
 to match the saved preset. ReShade uses the D3D11 resource reload path with an
-in-memory quality profile. Leaving the Northlight tab cancels its preview.
+in-memory quality profile and regional appearance table. Leaving the Northlight
+tab cancels its preview.
 
 All hosts use the same installation-local acknowledgement file,
 `northlight-introduction.done`. Remove it with the client closed to replay setup.
