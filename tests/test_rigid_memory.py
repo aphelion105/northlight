@@ -33,7 +33,14 @@ checks['at most 4096 replays, outside quota/radius/fate']=('if(replays.size()+e.
     and 'p->shadowSkinned=p->shadowSelected=true;' in inject)
 release=w[w.index('void releaseGPU(bool keepMesh=false)'):w.index('void reset(bool preserveCaptureSources=false)')]
 reset=w[w.index('void reset(bool preserveCaptureSources=false)'):w.index('std::vector<std::string> deferredLines;')]
-checks['cleared in releaseGPU (reset() calls it), trimMemory, on a map change and with shadows off']=('staticCasters.settle();\n        rigidMemoryClear();' in release
+# The x86 scratch storage is released only after the plan workers have joined.
+# The rigid replay cleanup must remain outside that architecture guard.
+steps=[line.strip() for line in release.splitlines() if line.strip()]
+start=steps.index('staticCasters.settle();')
+checks['settle workers, free x86 projections and clear rigid replays on every backend']=(
+    steps[start:start+5]==['staticCasters.settle();','#if defined(_WIN32) && defined(__i386__)',
+                          'directionalCacheMesh.releaseDirtyProjections();','#endif','rigidMemoryClear();'])
+checks['cleared in releaseGPU (reset() calls it), trimMemory, on a map change and with shadows off']=(release.count('rigidMemoryClear();')==1
     and 'releaseGPU(true);' in reset and 'rigidMemoryClear(); /* 0.3.172' in g[g.index('MemoryTrim trimMemory('):g.index('void setMemoryPressure')]
     and 'if(lastRequest.map!=rigidMap){rigidMemoryClear();' in m and 'if(!effects.shadows){rigidMemoryClear();return;}' in m)
 checks['never the static cache']=all(n not in m for n in ('staticCasters','shadowCacheKey','invalidateShadowCache','staticSignature'))
