@@ -1,7 +1,8 @@
 #pragma once
 #include "job_system.h"
+#include "windows_worker_policy.h"
 #include <cstddef>
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_CPU) && (defined(__SSE2__) || defined(_M_X64))
 #include <xmmintrin.h>
 #endif
 
@@ -51,18 +52,26 @@ template<class Work> RangeResult parallelRanges(System& pool,std::size_t count,s
     return result;
 }
 
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_CPU)
 struct FloatMode {
-    // Retain only MXCSR control bits 6..15. This keeps both control words
-    // within the existing Win32 geometry plan's four-byte field.
+    // x64 uses SSE for floating point. The 32-bit client also needs x87.
+    // Keep both control words within the geometry plan's four-byte field.
     unsigned short x87=0,sse=0;
     static FloatMode current() noexcept{
         FloatMode mode;
+#if defined(__i386__)
         asm volatile("fnstcw %0":"=m"(mode.x87));
-#if defined(__SSE2__)
+#endif
+#if defined(__SSE2__) || defined(_M_X64)
         mode.sse=static_cast<unsigned short>(_mm_getcsr()&0xffc0u);
 #endif
         return mode;
+    }
+    bool exceptionsMasked()const{
+#if defined(__i386__)
+        if((x87&63u)!=63u)return false;
+#endif
+        return (sse&0x1f80u)==0x1f80u;
     }
     bool operator==(const FloatMode& m)const{return x87==m.x87&&sse==m.sse;}
     bool operator!=(const FloatMode& m)const{return !(*this==m);}
@@ -72,24 +81,30 @@ struct FloatMode {
 // modes. Apply the submitting thread's mode for each independent range and
 // restore the worker's state even when a failed range needs a serial retry.
 class ScopedFloatMode {
+#if defined(__i386__)
     unsigned char environment[28];
-#if defined(__SSE2__)
+#endif
+#if defined(__SSE2__) || defined(_M_X64)
     unsigned saved=_mm_getcsr();
 #endif
 public:
     explicit ScopedFloatMode(const FloatMode& mode)noexcept{
+#if defined(__i386__)
         asm volatile("fnstenv %0; fnclex; fldcw %1":"=m"(environment):"m"(mode.x87):"memory");
-#if defined(__SSE2__)
+#endif
+#if defined(__SSE2__) || defined(_M_X64)
         _mm_setcsr(mode.sse);
 #endif
     }
     ScopedFloatMode(const ScopedFloatMode&)=delete;
     ScopedFloatMode& operator=(const ScopedFloatMode&)=delete;
     ~ScopedFloatMode(){
-#if defined(__SSE2__)
+#if defined(__SSE2__) || defined(_M_X64)
         _mm_setcsr(saved);
 #endif
+#if defined(__i386__)
         asm volatile("fldenv %0"::"m"(environment):"memory");
+#endif
     }
 };
 template<class Work> RangeResult parallelFloatRanges(System& pool,std::size_t count,std::size_t grain,const Work& work){

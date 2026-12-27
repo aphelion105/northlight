@@ -14,7 +14,7 @@
     // thread's members, or a kicked slot's StaticDirtyJob (on the plan worker).
     struct DirtyWork {std::vector<StaticShadow::CasterBounds>& scratch;std::vector<NorthlightShadowBounds::TexelRect>& footprints;std::vector<NorthlightShadowBounds::TexelRect>& dirty;std::vector<NorthlightShadowBounds::TexelRect>& bounding;std::vector<size_t>& costs;
         unsigned& boundingChoices;unsigned& costFull;unsigned long long& calls;unsigned long long& fullCalls;
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         unsigned slot=4;NorthlightJobs::System* jobs=nullptr;
 #endif
     };
@@ -61,7 +61,7 @@
         const std::vector<const std::vector<NorthlightShadowBounds::TexelRect>*> candidates={nullptr,&w.dirty,w.bounding.empty()?&w.dirty:&w.bounding};
         try {plan.drawCalls(matrix,candidates,long(ShadowCacheSize),StaticCacheDirtyMargin,w.costs);}catch(...){return false;}
         const bool affine=NorthlightShadowBounds::affineLightMatrix(matrix);
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         if(!directionalCacheMesh.countDirty(w.slot,batches,meshGeneration,fixedTerrainChunks(),matrix,
             long(ShadowCacheSize),StaticCacheDirtyMargin,w.dirty,w.bounding,w.costs,w.jobs))
 #endif
@@ -76,7 +76,7 @@
         w.calls+=w.costs[1];w.fullCalls+=w.costs[0];
         return true;
     }
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     // Read settings and pressure on the renderer thread. The plan callback
     // borrows the pool only until StaticPlanJoin or releaseGPU settles it.
     NorthlightJobs::System* staticDirtyPool(){
@@ -104,7 +104,7 @@
             bool changedBounds(const float* m,const StaticShadow::GpuCache::ContentRecord& old,std::vector<StaticShadow::CasterBounds>& out,size_t& models)const{try{return view.changedBounds(m,old,out,models);}catch(...){threw=true;throw;}}
             void drawCalls(const float* m,const std::vector<const std::vector<NorthlightShadowBounds::TexelRect>*>& c,long size,long margin,std::vector<size_t>& out)const{try{view.drawCalls(m,c,size,margin,out);}catch(...){threw=true;throw;}}};
         try {staticCasters.kickPlans(staticSlotMatrix[order[0]],later,count-1,[this,order,count
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
             ,jobs=staticDirtyPool()
 #endif
         ](unsigned,const StaticShadow::GpuCache::DetachedView& view){
@@ -112,7 +112,7 @@
                     if(!job.eligible||std::memcmp(staticSlotMatrix[slot],view.matrix(),sizeof staticSlotMatrix[slot])||view.signature()==shadowCacheKey[slot].staticSignature)continue; /* same signature: no static change */
                     bool threw=false;
                     auto work=job.work();
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
                     work.slot=unsigned(slot);work.jobs=jobs;
 #endif
                     try {const bool result=dirtyRectsFrom(work,shadowCacheKey[slot],staticSlotMatrix[slot],true,false,Traced{view,threw});if(!threw){job.result=result;job.ready=true;}}catch(...){}

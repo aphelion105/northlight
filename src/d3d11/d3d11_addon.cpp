@@ -9,6 +9,7 @@
 #include "d3d11_shader_warmup.h"
 #include "../overlay/shader_warmup_overlay.h"
 #include "d3d11_appearance.h"
+#include "replay_worker_budget.h"
 #include "d3d11_shadows.h"
 #include "../vklayer/vklayer_logic.h"
 #include "d3d11_haze.h"
@@ -534,7 +535,8 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     }
     if (s->enabled) s->appearance=std::make_unique<Appearance>(root,
         panel && panel->previewAppearance?&*panel->previewAppearance:nullptr);
-    NorthlightQuality::Settings quality;
+    // Keep preset and INI origins, including an explicit GIThreads=1.
+    auto quality=appearanceQuality;
     quality.giStrength=std::clamp(setting(L"GIStrength",quality.giStrength),0,240);
     quality.giPrelitMix=std::clamp(setting(L"GIPrelitMix",quality.giPrelitMix),0,100);
     quality.giRoomLightRetention=std::clamp(setting(L"GIRoomLightRetention",quality.giRoomLightRetention),0,100);
@@ -546,26 +548,32 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
     quality.giChunkRadius=std::clamp(setting(L"GIChunkRadius",quality.giChunkRadius),1,3);
     quality.giFastBVH=setting(L"GIFastBVH",1)!=0;
     if (!setting(L"GI",1)) quality.giStrength=0;
+    const auto budget=NorthlightJobs::hostWorkerBudget(quality);
+    std::shared_ptr<GeometryJobs> geometryJobs;
+    if (s->enabled && budget.replayWorkers) {
+        try { geometryJobs=std::make_shared<GeometryJobs>(budget.replayWorkers); }
+        catch (const std::bad_alloc &) {} // Continue with the serial geometry path.
+    }
     s->probeLighting=quality.giStrength>0;
     s->dynamicProbes=s->probeLighting && setting(L"GIDynamicProbes",1);
     if (s->enabled && (s->dynamicProbes || (s->water && s->water->wantsMirror()))) {
-        auto capture=std::make_unique<ActorGeometry>();
+        auto capture=std::make_unique<ActorGeometry>(geometryJobs);
         if (capture->init(d)) s->actorGeometry=std::move(capture);
     }
     if (s->enabled && (s->probeLighting || s->weather)) {
-        auto capture=std::make_unique<ActorGeometry>();
+        auto capture=std::make_unique<ActorGeometry>(geometryJobs);
         if (capture->init(d)) s->menuGeometry=std::move(capture);
     }
     if (s->enabled && (s->probeLighting || s->weather || (s->water &&
         (s->water->wantsMirror() || s->water->settings.Get().puddles>0))))
-        s->probes=std::make_unique<Probes>(root/"world-cache",quality);
+        s->probes=std::make_unique<Probes>(root/"world-cache",quality,budget);
     s->shadowStrength=NorthlightDirectionalShadow::gain(appearanceQuality.shadowStrength);
     NorthlightDirectionalShadow::Tuning(appearanceQuality.shadowStrength,appearanceQuality.shadowSoftness,
                                        appearanceQuality.shadowContactRadius).write(s->shadowTuning);
     s->shadowTuning[3]=appearanceQuality.softShadows?2.f:1.f;
     s->grassShadows=appearanceQuality.grassShadows!=0;
     if (s->enabled && s->shadowStrength>0 && setting(L"WorldShadows",1)) {
-        s->shadows=std::make_unique<StaticShadows>(NorthlightFiles::pathUtf8(root/"world-cache"));
+        s->shadows=std::make_unique<StaticShadows>(NorthlightFiles::pathUtf8(root/"world-cache"),geometryJobs);
         s->shadows->precision=appearanceQuality.shadowDirectionSteps;
         if (!s->shadows->init(d)) {
             log::message(log::level::error,"Northlight D3D11 static shadow initialization failed");

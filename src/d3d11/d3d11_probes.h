@@ -1,5 +1,7 @@
 #pragma once
 #include "gi_solve_pool.h"
+#include "moving_probe_group.h"
+#include "replay_worker_budget.h"
 #include "d3d11_probe_atlas.h"
 #include "scene_source_cache.h"
 #include "world_dynamic_probes.h"
@@ -40,6 +42,15 @@ private:
     };
     std::filesystem::path root;
     NorthlightQuality::Settings settings;
+    const NorthlightJobs::WorkerBudget budget;
+    // At most one solve future owns the pool. acquire() joins it before
+    // another submission and the destructor joins it before freeing helpers.
+    std::unique_ptr<NorthlightGI::SolvePool> pool;
+    bool poolInitialized=false;
+    template<class Work> void solveSlots(size_t count,const Work& work) {
+        if (pool) pool->run(count,work);
+        else for (size_t i=0;i<count;++i) work(i);
+    }
     static constexpr size_t MiB=1024u*1024u;
     NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache;
@@ -89,6 +100,7 @@ private:
             provider=sources.provider();
             revision=[this](const std::string &path){return sources.findIdentity(path);};
         }
+        NorthlightJobs::GeometrySahScope lanes(budget.geometryBuildLanes);
         if (!cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),r.map,lo,hi,next,error,
                         [this](uint64_t){return !stop.load();},fast,provider,revision)) return false;
         geometry=std::make_shared<BVH>(std::move(next)); geometryMap=r.map; geometryCenter=r.eye;
@@ -116,7 +128,10 @@ private:
         const auto layout=probeLayoutFor(NorthlightQuality::giProbeGrid(settings));
         const unsigned n=layout.atlas;
         const float radius=NorthlightQuality::giGeometryRadius(settings);
-        SolvePool pool(settings.giThreads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
+        if (!poolInitialized) {
+            pool=makeSolvePool(budget.solverThreads);
+            poolInitialized=true;
+        }
         for (unsigned level=0;level<result.layers.size() && !stop.load();++level) {
             auto &layer=result.layers[level];
             layer.resize(layout.atlasSize());
@@ -126,7 +141,7 @@ private:
             const int ox=int(std::floor(r.eye.x/spacing))-int(layout.n/2)+1;
             const int oy=int(std::floor(r.eye.y/spacing))-int(layout.n/2)+1;
             const int oz=int(std::floor(r.eye.z/spacing))-int(layout.nz/2)+1;
-            pool.run(layout.count(),[&](size_t i){
+            solveSlots(layout.count(),[&](size_t i){
                 if (stop.load(std::memory_order_relaxed)) return;
                 ProbeGridKey key{ox+int(i%layout.n),oy+int(i/layout.n%layout.n),oz+int(i/(layout.n*layout.n))};
                 V position(key.x*spacing,key.y*spacing,key.z*spacing);
@@ -143,7 +158,7 @@ private:
             });
         }
         if (!stop.load() && !r.aurora)
-            result.detail=detailProbes.refine(r.eye,generation+1,r.map,&pool,*geometry,prepared,settings.giRays,
+            result.detail=detailProbes.refine(r.eye,generation+1,r.map,pool.get(),*geometry,prepared,settings.giRays,
                 [&]{return stop.load();},DetailProbeVolume::Count);
         if (!stop.load()) result.size=n;
         return result;
@@ -167,8 +182,11 @@ private:
             relight.skyRadiance=staticBank.request.ambient;relight.maxBounces=settings.giBounces;relight.aurora=r.aurora;
             const auto prepared=prepareLighting(relight);
             for(unsigned level=0;level<staticBank.layers.size();++level)
-                for(size_t i=0;i<responses[level].size();++i)if(staticBank.layers[level][i].occupied)
-                    staticBank.layers[level][i].probe=relightProbe(responses[level][i],prepared,&angularResponses[level][i]);
+                solveSlots(responses[level].size(),[&](size_t i){
+                    auto& slot=staticBank.layers[level][i];
+                    if(slot.occupied && !stop.load(std::memory_order_relaxed))
+                        slot.probe=relightProbe(responses[level][i],prepared,&angularResponses[level][i]);
+                });
             staticBank.request.aurora=r.aurora;++generation;dynamic.reset(r.moving?&r.moving->scene():nullptr);
         }
         Bank result=staticBank; result.request=r;
@@ -179,10 +197,9 @@ private:
         light.aurora=r.aurora;
         const auto prepared=prepareLighting(light);
         unsigned reused=0,computed=0;
-        dynamic.apply(result.layers[0],[&](ProbeGridKey key,V p,StaticPathRecord *paths) {
-            if (paths) return solveProbeMoving(*result.geometry,p,prepared,settings.giRays,probeSeed(key),*r.moving,*paths,generation);
-            return solveProbePrepared(*result.geometry,p,prepared,settings.giRays,probeSeed(key),r.moving.get());
-        },[&]{return stop.load();},reused,computed);
+        MovingSolveStats stats{};
+        MovingProbeGroup movingGroup(*result.geometry,r.moving.get(),prepared,settings.giRays,generation,stats,pool.get());
+        dynamic.apply(result.layers[0],std::ref(movingGroup),[&]{return stop.load();},reused,computed);
         result.movingProbes=reused+computed;
         return result;
     }
@@ -197,7 +214,8 @@ public:
     const GeometryPublication *geometryPublication(const char *map) const {
         return publishedGeometryBuild.id && resident.map==map?&publishedGeometryBuild:nullptr;
     }
-    Probes(std::filesystem::path path,const NorthlightQuality::Settings &q):root(std::move(path)),settings(q),
+    Probes(std::filesystem::path path,const NorthlightQuality::Settings &q,NorthlightJobs::WorkerBudget limits):
+        root(std::move(path)),settings(q),budget(limits),
         sources(q.giFastBVH?8*MiB:0),cache({(q.giFastBVH?24:32)*MiB}) {}
     ~Probes(){ stop=true; if (pending.valid()) pending.wait(); }
     const ComPtr<ID3D11ShaderResourceView> *acquire(ID3D11Device *d,const char *map,const float *eye,

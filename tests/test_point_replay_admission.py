@@ -37,7 +37,7 @@ struct Fixture{
     std::vector<size_t> pointReplayOrder;bool pointReplayOrderReady=false;
     size_t excludedLampReplay=SIZE_MAX;
     struct Lamp {struct {bool lampTriangles=true;} placed;};
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     NorthlightJobs::System replayJobs_;
     const std::thread::id owner=std::this_thread::get_id();
 #endif
@@ -46,7 +46,7 @@ struct Fixture{
     template<class Placed> void pointFinishShellBuilds(WorldTriangles&,const Placed&,int&){assert(false);}
     Lamp pointLampReplay(int,const std::vector<size_t>&){return {};}
     bool pointKeepLampReplay(size_t index,int,const Lamp&,int&,WorldTriangles* world){
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
         assert(std::this_thread::get_id()==owner);
 #endif
         assert(world&&world->initialized==1);return index!=excludedLampReplay;
@@ -81,7 +81,7 @@ struct Fixture{
         assert(cache.initialized==unsigned(withReplays));
     }
 };
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
 #include "actor_deformation.h"
 #include "shader_constant_usage.h"
 #include "quality_settings.h"
@@ -158,7 +158,7 @@ static void checkOrder(){
 }
 #endif
 int main(){
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     checkOrder();
 #endif
     unsigned cases=0;
@@ -201,7 +201,7 @@ int main(){
     grouped.newLoop(63,true);
     assert(grouped.pointCulled==64*6);
 
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     for(unsigned count:{512u,1024u,2047u,2048u,2049u,4096u,4097u}){
         Fixture batch;
         batch.policy=1;
@@ -235,9 +235,10 @@ out=fp.output_dir()/'point-replay-admission'
 out.mkdir(parents=True,exist_ok=True)
 cpp = out/'admission.cpp'
 cpp.write_text(harness, encoding='utf-8', newline='\n')
-exe = out/('admission.exe' if os.name == 'nt' else 'admission')
-compiler = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu'] if os.name == 'nt' else ['clang++']
-for fixed in ([False, True] if os.name == 'nt' else [False]):
+targets = [('x86', False), ('x86', True), ('x86_64', False), ('x86_64', True)] if os.name == 'nt' else [(None, False)]
+for arch, fixed in targets:
+    exe = out/(f'admission-{arch}.exe' if arch else 'admission')
+    compiler = [str(fp.zig()), 'c++', '-target', arch + '-windows-gnu'] if arch else ['clang++']
     flags = ['-DNORTHLIGHT_REPLAY_STAND=1'] if fixed else []
     subprocess.run([*compiler, '-std=c++17', '-O2', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
                     *flags, *fp.test_include_flags(), str(cpp), '-o', str(exe)], env=fp.zig_env(), check=True)

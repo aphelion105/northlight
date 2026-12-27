@@ -316,7 +316,10 @@
                 // Point transmission retains the existing retryable path.
                 const bool consumeTerrain=(chunkedLocal||spoolTerrain)&&pointTransmission.triangles.empty();
                 NorthlightWorldMesh::PlanOptions shadowOptions;shadowOptions.alphaOnly=true;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS) && defined(_WIN64)
+                // Reuse the dedicated geometry worker's topology and quality gates.
+                shadowOptions.fastCells=geometryBuildLanes!=0;
+#elif defined(NORTHLIGHT_WINDOWS_WORKERS)
                 shadowOptions.fastCells=NorthlightEngine::accelerated();
 #endif
                 bool shadowPlanBuilt=terrainLoaded&&(consumeTerrain

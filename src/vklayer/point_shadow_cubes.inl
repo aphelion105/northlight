@@ -164,7 +164,7 @@ unsigned drawLampActors(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const
 
 // Loads the casters of the nearest lamps in shadow distance that have none yet, on screen or not. A lamp that turns into view
 // before its casters are loaded shines through walls until they are.
-void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distance){
+void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distance,unsigned workers){
     using Key=nlvk::CataloguePointCasters::Key;
     auto& c=dev->pointCubes;
     bool duplicate=false;   // load what a slot is loading too, as when a lamp turns into view halfway through its load
@@ -204,7 +204,7 @@ void loadLampCastersAhead(Device* dev,const nlvk::FrameState& state,float distan
             if(!nearest)continue;
             load.rejectedKey={};
         }
-        cataloguePointCasters(dev,load,c.library,c.geometry,wanted);
+        cataloguePointCasters(dev,load,c.library,c.geometry,wanted,workers);
         load.resident.reset();load.residentKey={};   // the library keeps it
         if(!load.pending.valid()&&load.rejectedKey==wanted){
             if(c.aheadRejected.size()==256)c.aheadRejected.erase(c.aheadRejected.begin());
@@ -258,7 +258,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         nlvk::CataloguePointCasters::Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
         key.skipOwnModel=nlvk::lightEmitterControl().resolveSkipOwnModel(light.sourceId,key.skipUid,key.skipModelKey);
         const bool held=light.flags&NorthlightLocalLights::Attached;
-        auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,held?slot.casters.follow(key):key);
+        auto casters=cataloguePointCasters(dev,slot.casters,c.library,c.geometry,held?slot.casters.follow(key):key,config.casterWorkers);
         if(!casters&&held&&nlvk::held_crop::holds(slot.casters.residentKey,key,nlvk::held_crop::Slack))
             casters=slot.casters.resident;
         const bool ready=casters&&casters->faceCount;
@@ -293,7 +293,7 @@ unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const 
         const bool finished=choice.cycling?slot.cycle.advance():true;
         if(finished)slot.schedule.commit(now,light,generation);
     }
-    loadLampCastersAhead(dev,state,float(config.shadowDistance));
+    loadLampCastersAhead(dev,state,float(config.shadowDistance),config.casterWorkers);
     ++c.frame;
 
     // Face passes. Constants first (CmdUpdateBuffer is not allowed inside a render pass), then one pass per face.

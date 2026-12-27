@@ -222,12 +222,7 @@ def verify_installer(path):
             check(problems, b'\r' not in data and modes.get(name, 0) & 0o111, f'{name}: LF and executable')
             check(problems, b'"$PKG/runtime/bin/python3" -I -B -X utf8' in data and
                   b'xattr -dr com.apple.quarantine "$PKG"' in data, f'{name}: runtime or quarantine scope')
-            with tempfile.NamedTemporaryFile(suffix='.command', delete=False) as f:
-                f.write(data)
-            try:
-                check(problems, subprocess.run(['bash', '-n', f.name]).returncode == 0, f'{name}: bash -n')
-            finally:
-                os.unlink(f.name)
+            check(problems, shell_syntax('bash', data), f'{name}: bash -n')
     readme = files.get('README.txt', b'').decode('utf-8', 'replace')
     check(problems, '__RELEASE_VERSION__' not in readme and info['version'] in readme, 'README.txt version')
     for rel, data in files.items():
@@ -244,7 +239,8 @@ def verify_installer(path):
 
 def shell_syntax(shell, data):
     """`<shell> -n` accepts the script (a launcher must run under dash's sh as well as bash)."""
-    return subprocess.run([shell, '-n'], input=data, capture_output=True).returncode == 0
+    # Windows otherwise prefers the System32 WSL launcher over Git Bash on PATH.
+    return subprocess.run([shutil.which(shell) or shell, '-n'], input=data, capture_output=True).returncode == 0
 
 
 def runtime_zip():

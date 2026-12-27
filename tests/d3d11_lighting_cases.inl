@@ -6,6 +6,39 @@
 #include "d3d11_names.h"
 #include "ShadowQualityFixture.h"
 
+static void testActorPacketRanges(ID3D11Device1 *,ID3D11DeviceContext1 *) {
+    // Cross multiple worker boundaries in the middle of a draw, with an
+    // empty batch, a degenerate triangle and partial alpha-test coverage.
+    ActorPacket packet;
+    constexpr unsigned count=4099;
+    packet.batches={{0,1},{1,count-2},{count-1,1}};
+    for (unsigned i=0;i<count;++i) {
+        float x=float(i);
+        packet.vertices.push_back({{x,0,0},0x302010});
+        packet.vertices.push_back({{x+1,0,0},0x604020});
+        packet.vertices.push_back({{x,i==17?0.f:1.f,0},0x906030});
+        packet.vertices.push_back({{},0xc08040});
+        for (unsigned j=0;j<4;++j) packet.coverage.push_back(i && j!=1?0:65535);
+    }
+    GeometryJobs disabled(0),jobs(3);
+    check(!disabled.acquire(count,ActorPacket::Grain) && !jobs.acquire(12,ActorPacket::Grain),"Small and disabled capture paths");
+    auto *pool=jobs.acquire(count,ActorPacket::Grain);
+    check(pool && pool->workers(),"Start geometry workers");
+    auto serial=packet.decode(nullptr),parallel=packet.decode(pool);
+    const auto n=3*(count-2);
+    check(serial.triangles.size()==n && parallel.triangles.size()==n &&
+          serial.vertices.size()==3*n && parallel.vertices.size()==3*n &&
+          serial.materials.size()==2 && parallel.materials.size()==2,"Compacted packet dimensions");
+    check(parallel.triangles[n-1].material==1 && parallel.triangles[n-1].v2==3*n-1 &&
+          parallel.vertices[0].position.x==1 && parallel.vertices[1].position.x==1.5f &&
+          parallel.vertices[0].normal.z==1 && parallel.materials[0].rgba[4]==255 &&
+          parallel.materials[1].rgba[12]==0x40,"Packet order, winding and coverage");
+    check(!std::memcmp(serial.triangles.data(),parallel.triangles.data(),n*sizeof(NorthlightGI::WorldTriangle)) &&
+          !std::memcmp(serial.vertices.data(),parallel.vertices.data(),3*n*sizeof(NorthlightGI::WorldVertex)) &&
+          serial.materials[0].rgba==parallel.materials[0].rgba && serial.materials[1].rgba==parallel.materials[1].rgba,
+          "Actor geometry and material texels match serial decoding");
+}
+
 struct LightingFixture {
     static constexpr UINT size=64;
     ID3D11Device1 *dev;

@@ -21,8 +21,8 @@ source=source_text(fp.src('world_renderer.h'))
 work=source[source.index('    void work() {'):source.index('\n    bool check(HRESULT h,const char* s)')]
 begin=work.index('            // BEGIN REGION BUILD');end=work.index('            // END REGION BUILD')
 work=work[:begin]+'''            // FIXTURE REGION BUILD
-#if defined(_WIN32) && defined(__i386__)
-            assert(NorthlightEngine::geometrySahLanes==geometryBuildLanes);
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
+            assert(NorthlightJobs::geometrySahLanes==geometryBuildLanes);
 #endif
             {
                 if(!generations.canAdmit()){{std::lock_guard<std::mutex> lock(mutex);generationStall.deferred(GetTickCount());}deferBuild("generation-deferred",NorthlightGeometryMemory::Sample{},20);continue;}
@@ -61,7 +61,7 @@ fixture=r'''
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include "native_engine_mode.h"
+#include "windows_worker_policy.h"
 #endif
 #include "world_probe_progress.h"
 #include "probe_atlas_delta.h"
@@ -143,7 +143,7 @@ WORKER_METHODS
  void workerMeshEvent(const char*,uint64_t,uint64_t,unsigned,DWORD){}
  NorthlightGeometryMemory::StallWatch generationStall;
  bool boundedSceneEntry=false;
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
  unsigned geometryBuildLanes=8;
 #endif
  NorthlightQuality::Settings quality;std::string root="fixture/";
@@ -164,7 +164,7 @@ WORKER_METHODS
   if(exact)*exact=true;NorthlightGeometryMemory::Sample s;s.available=s.largest=uint64_t(3)<<30;s.valid=true;return s;}
  static void logGeometryMemory(const char*,NorthlightGeometryMemory::Sample,size_t=0,bool=true,const NorthlightGeometryMemory::Budget* =nullptr){}
  static void logCpuFootprint(const char*,const char*,uint64_t,const NorthlightMemoryFootprint::Counter& memory){assert(memory.complete());}
-WORK
+@WORK@
 };
 struct Harness {
  Fixture f;std::thread thread;std::map<uint64_t,V> cameras;
@@ -448,7 +448,7 @@ int main(){
   assert(entries==2&&ends==2); /* the end line is logged when the map changes back */std::puts("uncached map: one probe and one error snapshot per entry, camera moves start no build, continent builds again");}
  std::puts("PASS concurrent geometry build: moves solved on the previous generation during builds; settled atlas bit-identical to a sequential final-generation solve; still-camera deferral; stop mid-build; builder and worker faults join; map change, build failure and stale adoption during builds; orphaned staged upload released (0.3.156); same-map teleports recover with a still camera; 0.3.169 120/150 hold adopts without a stall; lead region idles without spinning");
 }
-'''.replace('SNAPSHOT',snapshot).replace('REQUEST',request).replace('PALETTE',palette).replace('FOG_REGION',fog_region).replace('ORPHANED',orphaned).replace('WORKER_METHODS',worker_methods).replace('WORK',work)
+'''.replace('SNAPSHOT',snapshot).replace('REQUEST',request).replace('PALETTE',palette).replace('FOG_REGION',fog_region).replace('ORPHANED',orphaned).replace('WORKER_METHODS',worker_methods).replace('@WORK@',work)
 windows=os.name=='nt'
 report={'status':'pass','game_launched':False,'platform':sys.platform,'sanitizers':not windows,'runs':[],'sha256':{n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in ['world_renderer.h','world_probe_progress.h','world_probe_cache.h','gi_solve_pool.h','world_gi.h','world_gi.cpp','world_mesh_plan.h','world_mesh_plan.cpp','scene_source_cache.h','test_concurrent_geometry_build.py']}}
 modes=([('O2',['-O2']),('debug',['-O0','-g'])] if windows else

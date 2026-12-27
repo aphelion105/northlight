@@ -1,4 +1,5 @@
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 // Pause exactly after tracing and before publishing the response.
 #include "world_gi.h"
 #include <thread>
@@ -149,7 +150,7 @@ using namespace NorthlightGI;
 // The relight cache frees its slots on release() (memory trim, map change) and allocates them again on the next
 // configure(); in between every solve is the plain solver, with identical results.
 int main(){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     checkConcurrentMiss();checkRelightGroup();checkStaticPass();
 #endif
     BVH bvh;std::string error;assert(bvh.build({},error));

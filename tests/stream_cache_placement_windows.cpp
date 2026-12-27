@@ -85,6 +85,12 @@ int main(){
     assert(!replayMask(other,8,0xfe0000ffu));
     other[0].ProcessorMask=0x1000080;
     assert(!replayMask(other,8,0xfe0000ffu));
+#if defined(_WIN64)
+    // An SMT sibling may be in the upper half of the 64-bit processor mask.
+    for(unsigned i=0;i<8;++i)other[i].ProcessorMask=(ULONG_PTR{1}<<i)|(ULONG_PTR{1}<<(63-i));
+    const auto wide=layout(other,8,0xff000000000000ffull,Policy::Replay);
+    assert(wide.workers==0xff000000000000ffull&&wide.lanes==0x7f000000000000feull);
+#endif
     const auto split=layout(group,8,0xffff,Policy::Split);
     assert(split.workers==0xfff&&split.lanes==0x5000);
     group[2].ProcessorMask=group[3].ProcessorMask;
@@ -195,5 +201,5 @@ int main(){
     }
     assert(SetEvent(event)&&WaitForSingleObject(handle,5000)==WAIT_OBJECT_0);
     CloseHandle(handle);CloseHandle(event);
-    std::printf("PASS optional Windows placement topology=%lx selected=%lx\n",static_cast<unsigned long>(topology),static_cast<unsigned long>(hint));
+    std::printf("PASS optional Windows placement topology=%llx selected=%llx\n",static_cast<unsigned long long>(topology),static_cast<unsigned long long>(hint));
 }

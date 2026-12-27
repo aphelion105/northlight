@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig
-"""Win32 SAH geometry worker budget, tree identity and actual allocation sizes."""
+"""Windows SAH geometry worker budget, tree identity and actual allocation sizes."""
 from pathlib import Path
 import subprocess
 import sys
@@ -55,11 +55,11 @@ body = r'''
 #include "replay_worker_budget.h"
 #include <thread>
 using namespace NorthlightGI;
-using namespace NorthlightEngine;
+using namespace NorthlightJobs;
 namespace NorthlightGI {
 struct LaneOracle {
     static constexpr size_t batch=sizeof(BVH::SahBatch);
-    static_assert(batch<=2678740,"Win32 plan exceeds the previous eight-slice scratch budget");
+    static_assert(sizeof(void*)!=4||batch<=2678740,"Win32 plan exceeds the previous eight-slice scratch budget");
     static void same(const BVH& a,const BVH& b){
         assert(a.root_==b.root_&&!memcmp(&a.rootLow_,&b.rootLow_,sizeof(Vec3))&&!memcmp(&a.rootHigh_,&b.rootHigh_,sizeof(Vec3)));
         assert(a.order_.size()==b.order_.size()&&a.pairs_.size()==b.pairs_.size());
@@ -90,7 +90,10 @@ static BVH build(bool paged,unsigned budget){
     assert(ok&&observedLanes==budget);
     if(budget){
         assert(std::count(sizes,sizes+used.load(),LaneOracle::batch)==1);
-        if(paged)assert(std::count(sizes,sizes+used.load(),65536u)>50);
+        if(paged){
+            constexpr auto block=AdaptiveGeometryArray<uint32_t>::blockSize()*sizeof(uint32_t);
+            assert(std::count(sizes,sizes+used.load(),block)>(sizeof(void*)==4?50:5));
+        }
     }
     return b;
 }
@@ -115,6 +118,9 @@ static void actorTrees(){
 }
 int main(){
     actorTrees();
+    assert(!makeSolvePool(0)&&!makeSolvePool(1));
+    auto active=makeSolvePool(3);
+    assert(active&&active->helpers()==2);
     using namespace NorthlightQuality;
     using NorthlightJobs::geometryBuildLanes;
     const auto q=preset(Preset::Quality);
@@ -133,7 +139,9 @@ int main(){
         worker.join();assert(geometrySahLanes==narrowLanes);
     }
     assert(!geometrySahLanes);
-    mode=Mode::Accelerated;
+#if defined(__i386__)
+    NorthlightEngine::mode=NorthlightEngine::Mode::Accelerated;
+#endif
     const auto serial=build(false,0);
     for(bool paged:{false,true}){
         std::vector<unsigned> original;
@@ -147,12 +155,13 @@ int main(){
             else assert(blocks==original&&tree.ownBytes()==retained);
         }
     }
-    std::puts("PASS Win32 SAH serial/8/12: exact trees, ray queries, allocations, topology and worker scope");
+    std::puts("PASS Windows SAH serial/8/12: exact trees, ray queries, allocations, topology and worker scope");
 }
 '''
 unit = out/'lane_oracle.cpp'
 unit.write_bytes((prefix+source+'\n'+body).encode())
-exe = out/'lane_oracle.exe'
-fp.build_fixture([fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
-                  *fp.test_include_flags(), unit, '-o', exe], timeout=180)
-subprocess.run([exe], check=True, timeout=60)
+for arch in ('x86', 'x86_64'):
+    exe = out/f'lane_oracle_{arch}.exe'
+    fp.build_fixture([fp.zig(), 'c++', '-target', f'{arch}-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+                      *fp.test_include_flags(), unit, '-o', exe], timeout=180)
+    subprocess.run([exe], check=True, timeout=60)

@@ -162,7 +162,7 @@
         bucket(NorthlightEffectsBuckets::TerrainSelection);
         // 0.3.200 (jobs): the replay culling is kicked once (replayCullKick; 0.3.217: from the first rendering slot, before its static and terrain draws), joined per slot and here.
         bool replayCullsKicked=false,directionalPalettesReady=false;struct CullSettle {WorldRenderer& r;~CullSettle(){r.replayCullSettle();}} cullSettle{*this};
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         // Snapshot both near slots before either early or normal kick. Bounds are read only after replayBoundsJoin().
         for(int source=0;source<2;++source){
             const bool want=jobs&&actorShadows&&sourceActive[source]&&actorFrameOn[source]&&!legacyReplay&&!memoryPressure&&
@@ -360,7 +360,7 @@
             // Original model transforms and bone palette survive; replace view->clip only.
             if(actorShadows){ /* 0.3.158: ActorShadows=0 draws no replays; terrain above and the union below stay */
             replayBoundsJoin(); /* 0.3.143: first pointBounds reader */
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
             // Stop before grouping to let an in-flight chunk finish before the next cascade is queued.
             if(replayCulls[slot].kicked)replayCulls[slot].inset.cancel();
 #endif
@@ -399,7 +399,7 @@
                 try{directionalReplayCandidates.reserve(replays.size());}
                 catch(const std::bad_alloc&){groupedReplays=false;++replayFallbacks;}
             }
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
             // Only the grouped loop keeps device calls out of the decision span.
             const size_t insetReady=cull&&nearSkip&&groupedReplays?
                 replayCulls[slot].inset.available(actorFrameMatrix[source],!legacyActorInset,replays.size()):0;
@@ -434,7 +434,7 @@
                 bool inActor=false;
                 const float* position=p->shadowSkinned?p->position():nullptr; /* once per replay: the hold and the diagnostics share it */
                 if(nearSkip){const float* matrix=actorFrameMatrix[source];const float extent=
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
                     index<insetReady?replayCulls[slot].inset.extents[index]:
 #endif
                     actorInset.extent(p->pointBounds.valid,p->pointBounds.low,p->pointBounds.high,NorthlightActorShadowMap::Stay);

@@ -272,6 +272,13 @@ def conditions(s,pos):
             else:depth-=1
     return out
 def indirect_gate(file,source,position,fmt):
+    if file=='renderer.cpp' and fmt.startswith('CSTREAM preferred L3 mask='):
+        # Only the original client also reports placement in Accelerated mode.
+        block=source[source.rfind('#ifdef _WIN64',0,position):position]
+        x64,_,x86=block.partition('#else')
+        return (block.rstrip().endswith('if(mask&&reportPlacement)') and
+                'const bool reportPlacement=NorthlightDiagnostics::enabled();' in x64 and
+                'const bool reportPlacement=NorthlightDiagnostics::enabled()||NorthlightEngine::accelerated();' in x86)
     if file=='renderer.cpp' and fmt.startswith('EFFECT_COVERAGE_REJECT frame='):
         return 'void logCoverageRejection(bool replay){\n        if(!diagnostics()||(coverageRejectLogs>=8&&!sampled()))return;' in source[:position]
     if file=='renderer.cpp' and fmt.startswith('FRAME present detail frame='):

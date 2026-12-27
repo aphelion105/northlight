@@ -112,7 +112,7 @@ static void hashBenchmark(){
     }
     assert(!hashAllocations);std::printf("PASS actor hash ABBA: materials=53 textureBytes=3473408 vertices=15900 hashAllocations=0 oldHashUs=%.3f newHashUs=%.3f oldResolveUs=%.3f newResolveUs=%.3f checksum=%llu\n",hashUs[0]/Rounds,hashUs[1]/Rounds,resolveUs[0]/Rounds,resolveUs[1]/Rounds,(unsigned long long)checksum);
 }
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
 static void actorSolvers(){
     using namespace NorthlightActorGeometry;
     ActorJob job;job.center={102,13,4};
@@ -150,7 +150,7 @@ static void actorSolvers(){
 }
 #endif
 int main(){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
     actorSolvers();
 #endif
     hashSemantics();hashBenchmark();

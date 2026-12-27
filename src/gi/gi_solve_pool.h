@@ -11,15 +11,18 @@
 #include <exception>
 #include <functional>
 #include <mutex>
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#include <memory>
+#include "windows_worker_policy.h"
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 #include "parallel_ranges.h"
 #endif
+#include "worker_description_windows.h"
 #include <thread>
 #include <array>
 #include <vector>
 #include <limits>
 #include "world_probe_progress.h"
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 #include "probe_local_visibility.h"
 #endif
 
@@ -38,7 +41,7 @@ public:
     template<class Job> void run(size_t count,const Job& job){
         if(!count)return;
         {std::lock_guard<std::mutex> lock(mutex_);
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         // Publish the submitting thread's mode with this generation.
         submittedMode_=NorthlightJobs::FloatMode::current();
 #endif
@@ -57,11 +60,11 @@ private:
         return false;
     }
     using Invoke=void(*)(const void*,size_t);
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     NorthlightJobs::FloatMode submittedMode_;
 #endif
     void work(const void* job,Invoke invoke){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         // One scope per participating thread, including the caller.
         NorthlightJobs::ScopedFloatMode restore(submittedMode_);
 #endif
@@ -85,7 +88,27 @@ private:
     const void* job_=nullptr;Invoke invoke_=nullptr;size_t count_=0;std::atomic<size_t> next_{0};unsigned active_=0;uint64_t generation_=0;
     std::exception_ptr error_;bool stopping_=false,fastClaim_=false;
 };
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+
+// The GI owner is one of the requested threads. SolvePool joins any
+// helpers it managed to start before reporting a creation failure.
+inline std::unique_ptr<SolvePool> makeSolvePool(unsigned threads)noexcept{
+    if(threads<=1)return {};
+    try{
+        return std::make_unique<SolvePool>(threads-1,[](){
+#if defined(NORTHLIGHT_WINDOWS_CPU) && !defined(NL_STUB)
+            NorthlightWorker::describe(L"Northlight GI helper");
+            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+        });
+    }catch(...){return {};}
+}
+
+// Small coarse slices need more geometry to amortize a worker wakeup.
+inline SolvePool* coarseSolvePool(SolvePool* pool,const BVH& geometry,bool slice=false){
+    return pool&&pool->helpers()>=2&&geometry.triangleCount()>=(slice?1000000u:200000u)?pool:nullptr;
+}
+
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 template<class Cache> struct StaticProbeSolve {
     Cache& relight;
     ProbeVisibilityCache& visibility;
@@ -134,7 +157,7 @@ unsigned prefetchProbeGroup(SolvePool& pool,const ProbeCache& cache,Vec3 origin,
     for(unsigned j=0;j<8&&cursor+j<order.size();++j){const Vec3 q=probeWindowPosition(origin,order[cursor+j]);ProbeGridKey k;
         if(probeGridKey(q,k)&&!cache.contains(k)){slots[n]=j;points[n]=q;keys[n]=k;++n;}}
     unsigned mask=0;for(unsigned i=0;i<n;++i)mask|=1u<<slots[i];
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     // Relight hits already serialize on one cache mutex. Complete the
     // group on the caller without waking helpers or crossing a boundary.
     if constexpr(std::is_same_v<Solve,StaticProbeSolve<ProbeRelightCache>>)
@@ -155,7 +178,7 @@ template<class SolveStatic,class Boundary,class InvalidKey,class Visit>
 bool solveProbePass(SolvePool* pool,ProbeCache& cache,Vec3 origin,const std::vector<unsigned>& order,SolveStatic solveStatic,
                     Boundary boundary,InvalidKey invalidKey,Visit visit){
     std::array<Probe,8> prefetched;unsigned prefetchedMask=0;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     // Only try the serial shortcut in a fresh lighting window. Disable it
     // for the rest of the pass on any miss, collision or repeated key.
     [[maybe_unused]] bool serialWarm=!pool&&cache.size()==0;
@@ -166,7 +189,7 @@ bool solveProbePass(SolvePool* pool,ProbeCache& cache,Vec3 origin,const std::vec
             // GIThreads>1: solve this group's uncached probes in parallel. A pure, per-key-seeded function, consumed
             // below in the original order and cache sequence.
             if(pool)prefetchedMask=prefetchProbeGroup(*pool,cache,origin,order,cursor,solveStatic,prefetched);
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
             else if constexpr(std::is_same_v<SolveStatic,StaticProbeSolve<ProbeRelightCache>>){
                 if(serialWarm){
                     prefetchedMask=solveStatic.serialGroup(cache,origin,order,cursor,prefetched);

@@ -53,7 +53,7 @@ class NorthlightAutoDisplacement {
     NorthlightMaterialProfile* profile=nullptr;
     friend struct DisplacementStateTestAccess;
     using Program=NorthlightActorDeformation::Program;
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     NorthlightJobs::System* geometryJobs=nullptr;
 #else
     static constexpr NorthlightJobs::System* geometryJobs=nullptr;
@@ -119,7 +119,7 @@ class NorthlightAutoDisplacement {
     NorthlightShaderLookup::MaterialTable<IDirect3DVertexShader9*,Material> materials;
     std::vector<Texture>& textures=geometry.textures;
     std::unordered_map<const Mesh*,Bounds> bounds;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
     // Upper nibble counts residents, lower nibble XORs four-bit address tags.
     // Only empty buckets or singletons with a different tag prove absence.
     // Saturation is sticky until clear. No owner or address is retained.
@@ -285,7 +285,7 @@ class NorthlightAutoDisplacement {
     unsigned earlyPoseBudgetRejects=0;
     unsigned poseKernelVertices[4]={},poseByteIndexVertices=0; // Completed fallback vertices, by evaluator (not budget refusals).
     auto cachedBounds(const std::shared_ptr<const Mesh>& source){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         if(boundsLRU.absent(source.get())){++boundsMisses;return bounds.end();}
 #endif
         auto found=bounds.find(source.get());
@@ -604,7 +604,7 @@ class NorthlightAutoDisplacement {
         const float a=range*range,b=a*.5625f;controls[3][0]=strength;controls[3][1]=-1/(a-b);controls[3][2]=a/(a-b);controls[3][3]=0;return true;
     }
 public:
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
     void setGeometryJobs(NorthlightJobs::System* pool){geometryJobs=pool;}
 #endif
 #ifdef NORTHLIGHT_M2_RECEIVER

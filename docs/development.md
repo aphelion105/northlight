@@ -360,6 +360,24 @@ launcher. The panel leaves their stored values alone during resets and preset ch
 - Support tracing uses `DiagReplayProbe`, `ShadowFateDiagnostics`, `MemMap` and `SpellTrace`.
 - QA recording uses `QaSceneCapture`. The save action remains available while recording.
 
+## CPU workers on Windows
+
+The D3D9 proxies, D3D11 add-on and Vulkan layer size CPU work from the
+cores available to the game. With `ReplayJobs=1`, large batches can use up
+to eight helpers. D3D9 splits mesh and shadow preparation, D3D11 splits
+model decoding and lamp shadow work, and the Vulkan layer splits large
+groups of triangles across helpers when building lamp shadows.
+
+All four paths and the source-linked Vulkan client use the same indirect
+lighting policy. With GI and replay jobs enabled and `GIThreads` left
+unset, eight or more available physical cores allow two to four solver
+threads. Unknown topology keeps the conservative defaults. On Balanced
+and Quality, large lighting geometry builds can also use spare cores.
+An explicit `GIThreads` value disables this extra scaling. Set
+`GIThreads=1` for a serial probe solve. Set `ReplayJobs=0` to opt out
+of automatic scaling and parallel batch preparation. Restart after
+editing these keys under `[Quality]` in `northlight-quality.ini`.
+
 ## Windows x86 client engine modes
 
 The 3.3.5a proxy reads `EngineMode` from the `[Renderer]` section of

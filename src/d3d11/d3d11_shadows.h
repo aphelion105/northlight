@@ -5,8 +5,8 @@
 #include "shadow_transition_math.h"
 #include "ProjectCaster.h"
 #include "point_light_shadow.h"
-#include "parallel_ranges.h"
-#include "../stream/stream_hooks.h"
+#include "point_shadow_masks.h"
+#include "d3d11_geometry_jobs.h"
 #include "PointProject.h"
 #include "PointCutout.h"
 #include "StaticCasterPS.h"
@@ -51,7 +51,7 @@ class StaticShadows {
     using Meshes=std::map<std::string,Mesh>;
     Meshes meshes,transmissionMeshes;
     std::vector<uint8_t> pointMasks,transmissionMasks;
-    NorthlightJobs::System pointJobs;
+    std::shared_ptr<GeometryJobs> geometryJobs;
     const std::string transmissionRoot;
     std::unique_ptr<StaticShadow::Streamer> transmission;
     bool checkedTransmission=false;
@@ -183,21 +183,14 @@ class StaticShadows {
     // scene revisions. Transmission geometry owns a separate placement list.
     void classifyPoints(const StaticShadow::Snapshot &scene,const NorthlightPointShadow::FaceClip &clip,
                                std::vector<uint8_t> &masks) {
-        try { masks.resize(scene.placements.size()); }
-        catch (const std::bad_alloc &) { masks.clear(); return; }
-        // The context and all six ordered draws stay on the owner. Only a
-        // large dirty cube warrants starting up to two CPU workers.
+        // The immediate context and all six ordered draws stay on the owner.
         constexpr size_t grain=1024;
-        if (masks.size()>=2*grain && !pointJobs.started()) {
-            const auto cores=NorthlightStream::cores();
-            if (cores>=4) pointJobs.start(4);
-        }
-        NorthlightJobs::parallelRanges(pointJobs,masks.size(),grain,[&](size_t first,size_t end) {
-            for (size_t i=first;i<end;++i) {
-                const auto &p=scene.placements[i];
-                const float lo[]={p.low.x,p.low.y,p.low.z},hi[]={p.high.x,p.high.y,p.high.z};
-                masks[i]=uint8_t(clip.mask(lo,hi,true));
-            }
+        const auto count=scene.placements.size();
+        auto *pool=geometryJobs?geometryJobs->acquire(count,grain):nullptr;
+        NorthlightPointShadow::classifyMasks(pool,count,grain,masks,[&](size_t i) {
+            const auto &p=scene.placements[i];
+            const float lo[]={p.low.x,p.low.y,p.low.z},hi[]={p.high.x,p.high.y,p.high.z};
+            return clip.mask(lo,hi,true);
         });
     }
 
@@ -277,7 +270,8 @@ public:
                SUCCEEDED(d->CreateShaderResourceView(texture.Get(),&sv,&cascade.view));
     }
 
-    explicit StaticShadows(std::string root):streamer(root),transmissionRoot(std::move(root)+"/lights/point-transmission") {}
+    explicit StaticShadows(std::string root,std::shared_ptr<GeometryJobs> jobs={}):streamer(root),
+        geometryJobs(std::move(jobs)),transmissionRoot(std::move(root)+"/lights/point-transmission") {}
     bool init(ID3D11Device *d) {
         D3D11_INPUT_ELEMENT_DESC attributes[]={
             {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
