@@ -127,6 +127,7 @@ PLAYER_APP_FILES = (
     'renderer/northlight_install.py',
     'renderer/instance_maps.py',
     'renderer/windows-package/install.py',
+    *windows.APPEARANCE_FILES.values(),
 )
 PLAYER_LAUNCHER = (
     '@echo off\r\n'
@@ -201,6 +202,10 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
                     previous = set(existing.namelist())
                     previous.discard('payload/northlight/northlight-client-builds.json')
                     previous.discard('northlight/northlight-client-builds.json')
+                    # Older player ZIPs shipped the installer without the appearance defaults.
+                    defaults = {'app/' + name for name in windows.APPEARANCE_FILES.values()}
+                    if 'Install.cmd' in previous and previous.isdisjoint(defaults):
+                        previous.update(defaults)
                     owned = previous in (
                         archive_members,
                         prior or None,
@@ -343,6 +348,10 @@ def install(package, folder, *, cache_only=False):
             paths.append('northlight/northlight.debug.ini')
         files = [(package / name, windows.safe_path(folder, name)) for name in (*paths, 'version.dll')]
         refresh_cache(folder)
+        for name, path in windows.APPEARANCE_FILES.items():
+            dest = windows.safe_path(folder, name)
+            if not dest.exists():
+                files.append((windows.safe_path(northlight_paths.REPO, path), dest))
 
         # Each replacement is atomic. Revert earlier copies if configuring the
         # game or replacing any file fails.

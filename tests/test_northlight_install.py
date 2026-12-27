@@ -417,19 +417,44 @@ class StandaloneX64(Base):
         (self.client / game).write_bytes(b'MZ' + bytes(58) + (64).to_bytes(4, 'little') +
                                          b'PE\x00\x00\x64\x86' + bytes(18) + b'\x0b\x02')
         inst = self.installer(yes=True)
-        names = [payload]
+        names = [payload, *('app/' + path for path in INSTALL.APPEARANCE_FILES.values())]
         if backend == 'd3d11':
             names.extend([x64.TRANSLATOR, *('app/' + path for path in x64.D3D11_FILES)])
         inst.pkg.info['sha256'] = {}
         for name in names:
             path = self.pkg_root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b'new')
-            inst.pkg.info['sha256'][name] = sha(b'new')
+            data = (fp.REPO / name[4:]).read_bytes() if name.startswith('app/client-config/') else b'new'
+            path.write_bytes(data)
+            inst.pkg.info['sha256'][name] = sha(data)
         (self.client / payload).write_bytes(b'old')
         (self.client / 'northlight-quality.ini').write_bytes(b'user settings')
         (self.client / 'd3d9.dll').write_bytes(b'preserve')
         return x64, inst, payload
+
+    def test_appearance_package_and_player_edits_survive_reinstall_and_restore(self):
+        import package_x64_backend as package
+        x64, inst, payload = self.prepare_backend('native-vulkan')
+        with patch.object(package.build_packages, 'windows_cache_runtime', return_value={}):
+            files = package.installer_files('native-vulkan', b'new')
+        hashes = json.loads(files['BUILD-INFO.json'])['sha256']
+        names = ('celestial-profiles.ini', 'appearance-presets/Vibrant.ini', 'appearance-presets/Atmospheric.ini')
+        for name in names:
+            path = 'app/client-config/' + name
+            self.assertEqual(files[path], (fp.REPO / 'client-config' / name).read_bytes())
+            self.assertEqual(hashes[path], sha(files[path]))
+        x64.install(inst, self.client, 'native-vulkan')
+        for name in names:
+            self.assertEqual((self.client / name).read_bytes(), files['app/client-config/' + name])
+        for name in names[:2]:
+            (self.client / name).write_bytes(b'player edit')
+        x64.install(inst, self.client, 'native-vulkan')
+        backup = next(folder for folder, record in INSTALL.transactions(self.client)
+                      if any(entry['path'] == payload for entry in record['files']))
+        INSTALL.restore(self.client, backup)
+        for name in names[:2]:
+            self.assertEqual((self.client / name).read_bytes(), b'player edit')
+        self.assertFalse((self.client / names[2]).exists())
 
     def test_native_uses_linked_executable_and_rebuilds_chosen_instances(self):
         x64, inst, payload = self.prepare_backend('native-vulkan')
@@ -481,6 +506,8 @@ class StandaloneX64(Base):
         self.assertEqual(built, list(x64.D3D11_BUILDERS) * 3)
         self.assertEqual(before[payload], b'new')
         self.assertEqual(before['northlight-quality.ini'], b'user settings')
+        for name, source in INSTALL.APPEARANCE_FILES.items():
+            self.assertEqual(before[name], (fp.REPO / source).read_bytes())
         self.assertNotIn('version.dll', before)
 
     def test_unknown_world_cache_is_preserved(self):

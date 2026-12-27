@@ -23,8 +23,9 @@ Extract the kit outside the game folder. Run **Install.cmd** from the kit and
 select the folder with `WowClientNorthlight64.exe`. This installs the paired
 renderer assets and refreshes the world, your selected instances and the
 enabled art layer. Linked game archives stay read-only. In that case the
-installer builds the emission catalogue locally. Existing settings and
-other graphics backends stay in place.
+installer builds the emission catalogue locally. It adds missing celestial
+profiles and the Vibrant and Atmospheric presets. Existing settings, edited
+presets and other graphics backends stay in place.
 
 ## Build from source
 
@@ -138,9 +139,6 @@ if (Test-Path (Join-Path $nativeOut 'Install.cmd')) {
     python scripts/install_x64_backend.py --native $nativeOut $stage
 }
 if ($LASTEXITCODE) { throw 'Northlight installation failed.' }
-if (!(Test-Path (Join-Path $stage 'appearance-presets'))) {
-    Copy-Item -LiteralPath (Join-Path $northlight 'client-config/appearance-presets') -Destination $stage -Recurse
-}
 
 $vulkanShaders = Join-Path $stage 'VulkanShaders'
 python scripts/integrations/wowdecomp/build_vulkan_retail_glow.py `

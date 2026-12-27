@@ -14,7 +14,8 @@ struct Appearance {
     ComPtr<ID3D11ShaderResourceView> volumes[3];
     bool loaded=false;
 
-    explicit Appearance(const std::filesystem::path &root) {
+    explicit Appearance(const std::filesystem::path &root,const NorthlightCelestialProfiles::Table *preview=nullptr) {
+        if (preview) { profiles=*preview; loaded=true; return; }
         std::string error;
         loaded=NorthlightCelestialProfiles::load(NorthlightFiles::pathUtf8(root/"celestial-profiles.ini"),profiles,error)
             && NorthlightSettings::applyAppearancePreset(profiles,root);

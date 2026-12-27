@@ -93,6 +93,18 @@ inline bool toggle(const char* id,bool& on){
     return clicked;
 }
 
+inline bool choiceButton(const char* label,bool selected,float width){
+    if(selected){
+        ImGui::PushStyleColor(ImGuiCol_Button,Ice);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Ice);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,Ice);
+        ImGui::PushStyleColor(ImGuiCol_Text,Ink);
+    }
+    const bool clicked=ImGui::Button(label,{width,0});
+    if(selected)ImGui::PopStyleColor(4);
+    return clicked&&!selected;
+}
+
 // Both choices stay visible, even in a narrow ReShade panel.
 inline bool skyStyle(bool& forever){
     const float gap=ImGui::GetStyle().ItemInnerSpacing.x;
@@ -105,15 +117,7 @@ inline bool skyStyle(bool& forever){
     ImGui::BeginGroup();
     for(bool choice:{false,true}){
         if(choice&&!stacked)ImGui::SameLine(0,gap);
-        const bool selected=choice==forever;
-        if(selected){
-            ImGui::PushStyleColor(ImGuiCol_Button,Ice);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Ice);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,Ice);
-            ImGui::PushStyleColor(ImGuiCol_Text,Ink);
-        }
-        if(ImGui::Button(choice?"Forever":"Default",{width,0}))next=choice;
-        if(selected)ImGui::PopStyleColor(4);
+        if(choiceButton(choice?"Forever":"Default",choice==forever,width))next=choice;
     }
     ImGui::EndGroup();
     if(next==forever)return false;
@@ -343,19 +347,24 @@ struct IntroductionUI {
         {"Quality","ASSAO and displacement\non supported surfaces."}
     };
     static constexpr Choice styles[]={
-        {"Default","Original sky colors and lighting\nwith the game's sun and moon paths."},
-        {"Forever","Regional sky and daylight colors\nwith custom sun and moon paths."}
+        {"Default","Original sky colours and lighting\nwith the game's sun and moon paths."},
+        {"Forever","Regional sky and daylight colours\nwith custom sun and moon paths."}
     };
     struct Options {
         const char* preset;
         const char* sky; // null when this host does not expose Sky style
         bool canSkip;
         bool skyEnabled;
+        const char* palette=nullptr;
+        bool vibrant=false,atmospheric=false;
+        bool effectsEnabled=true;
+        bool hasPalettes()const{return palette&&(vibrant||atmospheric||std::strcmp(palette,"Default")!=0);}
     };
     struct Selection {
         const char* preset=nullptr;
         const char* sky=nullptr;
-        bool empty()const{return !preset&&!sky;}
+        const char* palette=nullptr;
+        bool empty()const{return !preset&&!sky&&!palette;}
     };
     Selection selection; // only string literals, never pointers into a host snapshot
     Step step=Step::Quality;
@@ -371,12 +380,15 @@ struct IntroductionUI {
     Selection changes(const Options& saved,Action action)const{
         if(action==Action::Skip||action==Action::None)return {};
         const bool firstSave=action==Action::Save&&!saved.canSkip;
-        auto value=[&](const char* chosen,const char* original)->const char*{
+        auto value=[&](const char* chosen,const char* original,bool writeDefault)->const char*{
             if(!original)return nullptr;
             if(chosen&&std::strcmp(chosen,original)!=0)return chosen;
-            return firstSave?original:nullptr;
+            return writeDefault?original:nullptr;
         };
-        return {value(selection.preset,saved.preset),value(selection.sky,saved.sky)};
+        // A missing Palette already means Default. Leave the regional file
+        // untouched unless the player actually changes the look.
+        return {value(selection.preset,saved.preset,firstSave),value(selection.sky,saved.sky,firstSave),
+                value(selection.palette,saved.palette,false)};
     }
     static void center(float width){
         const float gap=ImGui::GetContentRegionAvail().x-width;
@@ -465,10 +477,40 @@ struct IntroductionUI {
         }
         return changed;
     }
+    bool colourCorrection(const Options& saved){
+        centeredText("Colour correction",Text);
+        const bool custom=std::strcmp(saved.palette,"Default")&&std::strcmp(saved.palette,"Vibrant")&&
+                          std::strcmp(saved.palette,"Atmospheric");
+        const int count=1+saved.vibrant+saved.atmospheric+custom;
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float minimum=ImGui::CalcTextSize(saved.atmospheric?"Atmospheric":"Vibrant").x+2*ImGui::GetStyle().FramePadding.x;
+        const bool stacked=width<count*minimum+(count-1)*gap;
+        const float button=stacked?width:std::floor((width-(count-1)*gap)/count);
+        const char* current=selection.palette?selection.palette:saved.palette;
+        bool changed=false;
+        // Keep the sky and palette Default buttons distinct. A custom
+        // profile can be restored without storing a pointer to the snapshot.
+        bool first=true;
+        auto option=[&](const char* label,const char* name){
+            if(!first&&!stacked)ImGui::SameLine();
+            first=false;
+            if(choiceButton(label,!std::strcmp(current,name?name:saved.palette),button)){
+                selection.palette=name;
+                changed=true;
+            }
+        };
+        option("Default##palette","Default");
+        if(saved.vibrant)option("Vibrant##palette","Vibrant");
+        if(saved.atmospheric)option("Atmospheric##palette","Atmospheric");
+        if(custom)option("Saved##palette",nullptr);
+        return changed;
+    }
     Action choose(const Options& saved,bool busy,const char* error){
         hasSkyStep=saved.sky!=nullptr;
         if(!hasSkyStep&&step==Step::Sky)step=Step::Quality;
         const bool sky=step==Step::Sky;
+        const bool colours=sky&&saved.hasPalettes();
         const bool next=!sky&&hasSkyStep;
         const bool skip=!sky&&saved.canSkip;
         const float em=ImGui::GetFontSize();
@@ -476,20 +518,26 @@ struct IntroductionUI {
         const float spacing=ImGui::GetStyle().ItemSpacing.x;
         title(sky?"Sky & lighting":"Welcome to Northlight");
         if(!sky)centeredText("Select a quality preset to preview it in the scene.",Muted);
-        else if(saved.skyEnabled)centeredText("Select a style to preview how daylight changes the scene.",Muted);
+        else if(!saved.effectsEnabled)centeredText("Effects are off. Your choices will apply when enabled.",Amber);
+        else if(saved.skyEnabled)centeredText(colours?"Preview a sky style and a colour profile together.":
+                                                     "Select a style to preview how daylight changes the scene.",Muted);
         else centeredText("Sky effects are off. Your style will apply when enabled.",Amber);
-        gap(.48f);
+        if(!colours)gap(.48f);
         ImGui::BeginDisabled(busy);
-        const bool changed=sky?cards(styles,saved.sky,selection.sky):cards(presets,saved.preset,selection.preset);
+        bool changed=sky?cards(styles,saved.sky,selection.sky):cards(presets,saved.preset,selection.preset);
+        if(colours&&colourCorrection(saved))changed=true;
         ImGui::EndDisabled();
         Action action=changed?Action::Preview:Action::None;
-        gap(.28f);
+        if(!colours)gap(.28f);
         if(error&&*error)centeredText(error,Amber);
         else{
             const char* preset=selection.preset?selection.preset:saved.preset;
             char summary[112];
             if(busy)std::snprintf(summary,sizeof summary,"Saving settings...");
-            else if(next)std::snprintf(summary,sizeof summary,"Next, choose a sky and lighting style.");
+            else if(next)std::snprintf(summary,sizeof summary,"%s",saved.hasPalettes()?
+                "Next, choose a sky style and colour profile.":"Next, choose a sky and lighting style.");
+            else if(colours)std::snprintf(summary,sizeof summary,"%s preset, %s sky, %s colours.",preset,
+                                         selection.sky?selection.sky:saved.sky,selection.palette?selection.palette:saved.palette);
             else if(sky)std::snprintf(summary,sizeof summary,"Save %s with the %s style.",preset,selection.sky?selection.sky:saved.sky);
             else std::snprintf(summary,sizeof summary,"Continue saves %s.",preset);
             centeredText(summary,Muted);

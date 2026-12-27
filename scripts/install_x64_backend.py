@@ -71,11 +71,14 @@ def build_d3d11(installer, client, locale, stage):
     return [*hashes, STATE]
 
 
-def install(installer, client, backend):
+def install(installer, client, backend, *, source_app=None):
     package = installer.pkg
     game, payload = BACKENDS[backend]
     package.x64, package.game_exe = True, game
     required = {payload, *package.info['sha256']}
+    if source_app is None:
+        source_app = package.root / 'app'
+        required.update('app/' + path for path in INSTALL.APPEARANCE_FILES.values())
     if backend == 'd3d11':
         required.update([TRANSLATOR, *('app/' + path for path in D3D11_FILES)])
     for name in required:
@@ -86,7 +89,10 @@ def install(installer, client, backend):
         with tempfile.TemporaryDirectory(dir=package.root) as scratch:
             stage = Path(scratch)
             names = build_d3d11(installer, client, locale, stage) if backend == 'd3d11' else []
-            changes, staged = INSTALL.extra_plan(client, {payload: (package.root / payload).read_bytes()})
+            extra = {payload: (package.root / payload).read_bytes()}
+            for name, path in INSTALL.APPEARANCE_FILES.items():
+                extra[name] = INSTALL.safe_path(source_app, path).read_bytes()
+            changes, staged = INSTALL.extra_plan(client, extra, preserve=INSTALL.APPEARANCE_FILES)
             for name in names:
                 path = INSTALL.safe_path(client, name)
                 before, after = sha(path) if path.exists() else None, sha(stage / name)
@@ -119,7 +125,7 @@ def main():
     installer = Installer(package, yes=True)
     installer.open_log(backend)
     try:
-        install(installer, installer.resolve_client(args.client), backend)
+        install(installer, installer.resolve_client(args.client), backend, source_app=None if APP.name == 'app' else APP)
     except (Failed, Refusal, ValueError, OSError) as exc:
         raise SystemExit(f'Northlight installation stopped: {exc}') from exc
     finally:

@@ -18,6 +18,15 @@ static bool checkReShadeIndex(const char* root){
     namespace I=NorthlightIndex;
     using Step=I::IntroductionUI::Step;
     NorthlightSettings::writeImage(std::filesystem::path(root)/"northlight-quality.ini","[Quality]\nGIStrength=87\nCelestialStyle=1\n");
+    const auto installProfiles=[](const std::filesystem::path& folder){
+        const auto presets=folder/"appearance-presets";
+        std::filesystem::create_directories(presets);
+        NorthlightSettings::writeImage(folder/"celestial-profiles.ini","[default]\nfog_strength=2\n[Appearance]\nPalette=Custom\n");
+        NorthlightSettings::writeImage(presets/"Custom.ini","[default]\ntone_curve_strength=0.25\n");
+        NorthlightSettings::writeImage(presets/"Vibrant.ini","[default]\ntone_curve_strength=0.5\n");
+        NorthlightSettings::writeImage(presets/"Atmospheric.ini","[default]\ntone_curve_strength=0.75\n");
+    };
+    installProfiles(root);
     nl11::SettingsOverlay panel(root);
     auto& io=ImGui::GetIO();
     io.DisplaySize={1280,800};
@@ -81,6 +90,34 @@ static bool checkReShadeIndex(const char* root){
         ImGui::ActivateItemByID(window->GetID("Continue"));frame(780,&host);frame(780,&host);
         if(host.showIntroduction||host.saved[0].raw.find("CelestialStyle")!=std::string::npos)return false;
     }
+    for(bool forever:{false,true})for(const std::string palette:{"Default","Vibrant","Atmospheric"}){
+        const auto folder=std::filesystem::path(root)/((forever?"forever-":"original-")+palette);
+        installProfiles(folder);
+        const std::string quality="[Quality]\nGIStrength=87\nCelestialStyle=1\n";
+        NorthlightSettings::writeImage(folder/"northlight-quality.ini",quality);
+        nl11::SettingsOverlay host(folder);
+        frame(780,&host);
+        auto* window=ImGui::FindWindowByName("Northlight");
+        const auto click=[&](const std::string& id){
+            ImGui::ActivateItemByID(window->GetID(id.c_str()));frame(780,&host);frame(780,&host);
+        };
+        const auto initial=host.saved;
+        click("Continue");click(palette+"##palette");
+        if(!host.previewQuality||!host.previewQuality->celestialStyle)return false;
+        click("Saved##palette");
+        if(host.previewAppearance||host.previewQuality||host.store.read()!=initial)return false;
+        click(palette+"##palette");
+        if(!forever)click("Default");
+        const float strength=palette=="Vibrant"?.5f:palette=="Atmospheric"?.75f:0;
+        if(!host.previewAppearance||host.previewAppearance->palette!=palette||
+           host.previewAppearance->fallback.toneStrength!=strength||host.previewAppearance->fallback.fogStrength!=2||
+           !host.previewQuality||host.previewQuality->celestialStyle!=unsigned(forever)||host.store.read()!=initial)return false;
+        click("Save and continue");
+        if(!host.introduction.showingShortcut()||host.previewAppearance||host.previewQuality||
+           host.savedPalette!=palette||host.quality.celestialStyle!=unsigned(forever)||
+           (forever&&host.saved[0].raw!=quality)||
+           host.saved[2].raw!="[default]\nfog_strength=2\n[Appearance]\nPalette="+palette+"\n")return false;
+    }
     frame(780);frame(780);
     auto* welcome=ImGui::FindWindowByName("Northlight");
     if(!welcome||!panel.showIntroduction||!panel.canSkipIntroduction)return false;
@@ -109,14 +146,16 @@ static bool checkReShadeIndex(const char* root){
        !choose("Quality",Preset::Quality)||!navigate("Continue",Step::Sky)||
        !choose("Default",Preset::Quality,false)||!navigate("Back",Step::Quality)||
        !choose("Performance",Preset::Performance,false)||!navigate("Continue",Step::Sky))return false;
+    if(!choose("Atmospheric##palette",Preset::Performance,false)||!panel.previewAppearance)return false;
     panel.endFrame(); // ReShade closed the tab without a click.
-    if(panel.previewQuality||!panel.reload||!panel.introduction.selection.empty()||!panel.showIntroduction)return false;
+    if(panel.previewQuality||panel.previewAppearance||!panel.reload||!panel.introduction.selection.empty()||!panel.showIntroduction)return false;
     panel.reload=false;
     if(panel.introduction.step!=Step::Quality||!choose("Balanced",Preset::Balanced)||
        !navigate("Continue",Step::Sky)||!choose("Default",Preset::Balanced,false)||
+       !choose("Vibrant##palette",Preset::Balanced,false)||!panel.previewAppearance||
        !navigate("Back",Step::Quality))return false;
     ImGui::ActivateItemByID(welcome->GetID("Skip"));frame(780);frame(780);
-    if(panel.previewQuality||!panel.reload||panel.store.read()!=before)return false;
+    if(panel.previewQuality||panel.previewAppearance||!panel.reload||panel.store.read()!=before)return false;
     panel.reload=false;
     if(panel.showIntroduction||panel.saved!=before||!NorthlightSettings::Introduction::seen(root))return false;
     if(nl11::SettingsOverlay(root).showIntroduction||!panel.introduction.showingShortcut())return false;
@@ -132,7 +171,7 @@ static bool checkReShadeIndex(const char* root){
        !navigate("Back",Step::Quality)||!choose("Balanced",Preset::Balanced,false)||
        !navigate("Continue",Step::Sky))return false;
     ImGui::ActivateItemByID(welcome->GetID("Save and continue"));frame(350);frame(350);
-    if(panel.showIntroduction||!panel.introduction.showingShortcut()||panel.previewQuality||
+    if(panel.showIntroduction||!panel.introduction.showingShortcut()||panel.previewQuality||panel.saved[2].raw!=before[2].raw||
         panel.quality.preset!=NorthlightQuality::Preset::Balanced||panel.quality.celestialStyle!=0)return false;
     ImGui::ActivateItemByID(welcome->GetID("OK"));frame(350);frame(780);
     panel.reload=false;

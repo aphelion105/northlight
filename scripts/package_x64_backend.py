@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 fp.use_source_modules()
 from renderer import build_packages
+from renderer.northlight_install import INSTALL
 from install_x64_backend import BACKENDS, D3D11_FILES, TRANSLATOR
 
 LAUNCHER = (
@@ -22,7 +23,7 @@ LAUNCHER = (
 
 def installer_files(backend, payload, *, translator=None, metadata=None):
     files = build_packages.windows_cache_runtime(backend + '-stormlib')
-    app = ['scripts/install_x64_backend.py']
+    app = ['scripts/install_x64_backend.py', *INSTALL.APPEARANCE_FILES.values()]
     if backend == 'd3d11':
         files[TRANSLATOR] = translator.read_bytes()
         if build_packages.pe_machine(files[TRANSLATOR]) != 0x8664:

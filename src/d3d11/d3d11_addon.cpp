@@ -532,7 +532,8 @@ void loadSwapchain(api::swapchain *chain,const SettingsOverlay *panel) {
             s->water.reset();
         }
     }
-    if (s->enabled) s->appearance=std::make_unique<Appearance>(root);
+    if (s->enabled) s->appearance=std::make_unique<Appearance>(root,
+        panel && panel->previewAppearance?&*panel->previewAppearance:nullptr);
     NorthlightQuality::Settings quality;
     quality.giStrength=std::clamp(setting(L"GIStrength",quality.giStrength),0,240);
     quality.giPrelitMix=std::clamp(setting(L"GIPrelitMix",quality.giPrelitMix),0,100);

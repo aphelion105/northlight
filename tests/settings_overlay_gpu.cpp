@@ -80,6 +80,9 @@ int main(int argc,char** argv){
     configured->setHdrStatus(true,0,"Private scRGB test target");
     const auto fresh=root/"first-run";
     std::filesystem::create_directories(fresh);
+    std::filesystem::create_directories(fresh/"appearance-presets");
+    for(const char* name:{"Vibrant.ini","Atmospheric.ini"})
+        std::filesystem::copy_file(path.parent_path()/name,fresh/"appearance-presets"/name);
     if(skipSetup){
         NorthlightSettings::writeImage(fresh/"northlight-quality.ini",NorthlightSettings::factoryQualityDocument().bytes());
         NorthlightSettings::writeImage(fresh/"northlight-renderer.ini","[Renderer]\nBackend=dxvk\nDxvkEngineNameWorkaround=1\n");
@@ -139,7 +142,9 @@ int main(int argc,char** argv){
         };
         capturePanel("welcome-fresh.fgr");
         const auto initial=NorthlightSettings::readImage(fresh/"northlight-quality.ini");
+        const auto profiles=fresh/"celestial-profiles.ini";
         select("Forever"); // Hidden on the first step.
+        select("Vibrant##palette");
         assert(!service->after(""));
         select("Continue");
         assert(welcome->Active&&service->needsIntroduction()&&!NorthlightSettings::Introduction::seen(fresh));
@@ -149,6 +154,21 @@ int main(int argc,char** argv){
         const auto styleOnly=service->after("");
         assert(styleOnly&&styleOnly->preview&&styleOnly->runtime->quality.celestialStyle==1);
         assert(styleOnly->runtime->quality.preset==NorthlightQuality::Preset::Quality);
+        const auto checkLook=[&](bool forever,const char* palette){
+            const auto update=service->after("");
+            assert(update&&update->runtime->quality.celestialStyle==unsigned(forever));
+            const auto& table=update->runtime->celestial;
+            assert((table.palette.empty()?"Default":table.palette)==palette);
+            assert((table.fallbackFor("Azeroth").toneStrength>0)==(table.palette=="Vibrant"||table.palette=="Atmospheric"));
+            assert(!NorthlightSettings::readImage(profiles).exists);
+        };
+        checkLook(true,"Default");
+        select("Vibrant##palette");checkLook(true,"Vibrant");
+        select("Default");checkLook(false,"Vibrant");
+        select("Atmospheric##palette");checkLook(false,"Atmospheric");
+        select("Default##palette");checkLook(false,"Default");
+        select("Atmospheric##palette");
+        select("Forever");checkLook(true,"Atmospheric");
         select("Back");
         select("Balanced");
         select("Skip"); // A hidden action must not accept keyboard activation either.
@@ -157,6 +177,7 @@ int main(int argc,char** argv){
         assert(preview&&preview->preview&&!service->snapshot()->canSkipIntroduction);
         assert(preview->runtime->quality.preset==NorthlightQuality::Preset::Balanced&&
                preview->runtime->quality.celestialStyle==1);
+        checkLook(true,"Atmospheric");
         assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
         capturePanel("welcome-fresh-balanced.fgr");
         select("Continue");
@@ -165,7 +186,7 @@ int main(int argc,char** argv){
         select("Default");
         assert(service->after("")->runtime->quality.celestialStyle==0&&
                service->after("")->runtime->quality.preset==NorthlightQuality::Preset::Balanced);
-        if(skipSetup)select("Forever");
+        if(skipSetup){select("Forever");select("Vibrant##palette");}
         else {select("Back");select("Quality");select("Continue");}
         assert(NorthlightSettings::readImage(fresh/"northlight-quality.ini")==initial);
         select("Save and continue");
@@ -180,6 +201,10 @@ int main(int argc,char** argv){
         assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(ini.raw),"Quality","CelestialStyle")==
                (skipSetup?"Forever":"Default"));
         assert(service->after("")->runtime->quality.celestialStyle==unsigned(skipSetup));
+        const auto savedLook=skipSetup?"Vibrant":"Atmospheric";
+        assert(NorthlightSettings::explicitValue(NorthlightSettings::Document(NorthlightSettings::readImage(profiles).raw),
+                                                 "Appearance","Palette")==savedLook);
+        assert(service->after("")->runtime->celestial.palette==savedLook);
         std::puts("WELCOME_FRESH_GPU_PASS skip=absent preview=1 continue=1 sky=1 back=1 steps=3");
     }
     overlay.reset();
@@ -194,6 +219,7 @@ int main(int argc,char** argv){
     auto* introduction=ImGui::FindWindowByName("##NorthlightWelcome");
     assert(introduction&&introduction->Active);
     const auto original=NorthlightSettings::readImage(qualityPath);
+    const auto originalProfiles=NorthlightSettings::readImage(root/"celestial-profiles.ini");
     toggle();assert(!overlay->visible());toggle();draw(0);draw(0);
     assert(introduction->Active&&!NorthlightSettings::Introduction::seen(root));
     assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
@@ -228,8 +254,11 @@ int main(int argc,char** argv){
     capturePanel("welcome-performance.fgr");
     clickWelcome("Continue");checkPreview(Preset::Performance);
     clickWelcome("Forever");checkPreview(Preset::Performance,true);
+    clickWelcome("Atmospheric##palette");settleService();
+    assert(service->after("")->runtime->celestial.palette=="Atmospheric");
     toggle();assert(overlay->visible());draw(0);toggle();draw(0);draw(0);
     checkPreview(initialPreset);
+    assert(service->after("")->runtime->celestial.palette.empty());
     clickWelcome("Continue");
     clickWelcome("Forever");checkPreview(initialPreset,true);
     clickWelcome("Back");
@@ -244,6 +273,7 @@ int main(int argc,char** argv){
         clickWelcome("Performance");checkPreview(Preset::Performance);
         clickWelcome("Continue");
         clickWelcome("Forever");checkPreview(Preset::Performance,true);
+        clickWelcome("Vibrant##palette");
         clickWelcome("Back");
         clickWelcome("Skip");
     }else{
@@ -263,6 +293,8 @@ int main(int argc,char** argv){
     const auto finalUpdate=service->after("");
     assert(finalUpdate&&!finalUpdate->preview&&finalUpdate->runtime->quality.preset==Preset::Quality);
     assert(finalUpdate->runtime->quality.celestialStyle==0);
+    assert(finalUpdate->runtime->celestial.palette.empty());
+    assert(NorthlightSettings::readImage(root/"celestial-profiles.ini")==originalProfiles);
     if(skipSetup)assert(NorthlightSettings::readImage(qualityPath).raw==original.raw);
     const NorthlightSettings::Document initialized(NorthlightSettings::readImage(qualityPath).raw);
     assert(NorthlightSettings::explicitValue(initialized,"Quality","Preset")=="Quality");

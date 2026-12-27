@@ -99,8 +99,9 @@ This overview covers D3D9. Available effects and defaults depend on the renderer
   fields is active. `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` turns it off; `[Renderer] SettingsOverlayKey`
   (default `Ctrl+Shift+F11`, F1-F12 with Ctrl/Shift/Alt) changes its key.
 - **First open.** Preview Performance, Balanced or Quality. Choose **Continue** to compare
-  the **Default** and **Forever** sky and lighting styles. **Back** keeps both selections
-  while you try another preset. **Save and continue** saves both choices together.
+  the **Default** and **Forever** skies. Under **Colour correction**, try **Default**,
+  **Vibrant** or **Atmospheric** with either sky. **Back** keeps your selections
+  while you try another quality preset. **Save and continue** saves all three choices.
   If you already have custom settings, **Skip** on the first screen keeps them.
   The last screen shows your settings shortcut, normally Ctrl+Shift+F11. On D3D11
   use the ReShade overlay shortcut (Home by default) and select **Northlight**.
