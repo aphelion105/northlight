@@ -17,7 +17,7 @@ harness=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.As
 (out/'actor_probe_program.h').write_text(harness[harness.index('std::vector<Word> code('):harness.index('int main(')])
 source=fp.src('world_renderer.h').read_text()
 assert 'packet.sharedPosition=it->second' in source and 'packet.sharedUV=uvProgram->second' in source
-for opt in ['2','0']:
-    exe=out/('actor-job-efficiency-O'+opt+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O'+opt,'-UNDEBUG','-std=c++17','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'test_actor_job_efficiency.cpp'),str(fp.src('world_gi.cpp')),'-o',str(exe)],env=fp.zig_env(),check=True)
-    p=subprocess.run([str(exe)],check=True,capture_output=True,text=True);(out/('O'+opt+'.log')).write_text(p.stdout);print(p.stdout,end='')
+for arch,opt in [('x86','2'),('x86','0'),('x86_64','2')]:
+    exe=out/('actor-job-efficiency-'+arch+'-O'+opt+'.exe')
+    subprocess.run([str(fp.zig()),'c++','-target',arch+'-windows-gnu','-O'+opt,'-UNDEBUG','-std=c++17','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'test_actor_job_efficiency.cpp'),str(fp.src('world_gi.cpp')),'-o',str(exe)],env=fp.zig_env(),check=True)
+    p=subprocess.run([str(exe)],check=True,capture_output=True,text=True);(out/(arch+'-O'+opt+'.log')).write_text(p.stdout);print(p.stdout,end='')

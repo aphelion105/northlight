@@ -1,6 +1,6 @@
 # Northlight 0.4.1 compared with lepola's 0.3.218 beta
 
-The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
+**December 25, 2026 snapshot.** This comparison covers all seven 0.4.1 archives built from [`22a33717`](https://github.com/aphelion105/northlight/commit/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b). The baseline is [lepola's Northlight 0.3.218 + Tideglass 0.2.0 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0), published on November 27, 2026. See the [0.4.1 release notes](release-0.4.1.md) for later updates under the same tag.
 
 The December 25 packages add [rain puddles, shoreline ripples and underwater lighting](../changelog.md#rain-puddles-and-underwater-lighting-2026-12-25). The December 24 packages include [Dalaran shadows, moving water and x86 memory changes](../changelog.md#dalaran-shadows-and-moving-water-2026-12-24). The earlier December 24 update covers [Dalaran lighting, water and lamp shadows](../changelog.md#dalaran-lighting-water-and-shadow-updates-2026-12-24). The December 22 packages include [ghost, shadow and x64 fixes](../changelog.md#ghosts-and-lighting-2026-12-22). Earlier updates cover [weather and Vulkan compatibility](../changelog.md#weather-and-vulkan-compatibility-2026-12-21), [first launch and settings](../changelog.md#first-launch-and-settings-2026-12-21), [crowds and capture stability](../changelog.md#crowds-and-capture-stability-2026-12-21) and [client optimizations and Vulkan fog](../changelog.md#client-optimizations-and-vulkan-fog-2026-12-20).
 
@@ -75,7 +75,7 @@ The December 25 packages add [rain puddles, shoreline ripples and underwater lig
 | Stock Windows x64 D3D11 | — | ReShade add-on for `WowClient64.exe -d3d11` |
 | Source-linked x64 Vulkan | — | Build kit for `WowClientNorthlight64.exe` with the Northlight static library, resource bundle and patches for wowdecomp `dc9d0a5` |
 
-Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Windows, Linux and macOS D3D9 downloads include Tideglass. The stock Vulkan layer, D3D11 add-on and source-linked build kit have their own capabilities and setup. See the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) and the [D3D11](../x64-d3d11.md), [stock Vulkan](../x64-vulkan-layer.md) and [source-linked Vulkan](../native-vulkan.md) guides.
+Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Windows, Linux and macOS D3D9 downloads include Tideglass. The stock Vulkan layer, D3D11 add-on and source-linked build kit have their own capabilities and setup. See the [D3D11](../x64-d3d11.md), [stock Vulkan](../x64-vulkan-layer.md) and [source-linked Vulkan](../native-vulkan.md) guides.
 
 ## D3D9 compatibility, HDR and presentation
 
@@ -126,15 +126,15 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,715 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,715 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The December 25 build of 0.4.1 includes 1,715 commits absent from the lepola beta, and the beta includes 133 commits absent from that build. Across all releases published through December 25 the counts are 1,715 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |
-| aphelion105 0.4.1, all seven archives including the Vulkan installer | [v0.4.1](https://github.com/aphelion105/northlight/tree/v0.4.1), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
+| aphelion105 0.4.1, all seven December 25 archives including the Vulkan installer | [`22a33717`](https://github.com/aphelion105/northlight/tree/22a33717d19c7a4f9e6aa6bff15960dab8c0dd3b) |
 | lepola 0.3.218 + Tideglass 0.2.0 beta, Windows, Linux and macOS | [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611), the [published release tag](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) |
 
-The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag matches all seven package revisions, including the stock Vulkan installer. Photo Mode and the benchmark server are internal development tools.
+Photo Mode and the benchmark server are internal development tools.
 
 - [Complete commit index in both directions](northlight-0.4.1-commit-index.md)
 - [Changes since the fork’s 0.3.218.17 release](../changelog.md#041--tideglass-020-2026-11-29)
-- [Archive checksums and source revisions](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+- [Latest 0.4.1 archive checksums and source revisions](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)

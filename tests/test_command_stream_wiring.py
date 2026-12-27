@@ -27,10 +27,13 @@ checks['GATE threads logs gameTid and replayTid from the hook atomics']=('frame=
 checks['inactive: every hook defaults to off']=all(x in hooks for x in ('inline thread_local const void* upIdentity=nullptr;','inline const void* (*innerOf)(const void*)=nullptr;','inline std::atomic<bool> streamActive{false};','return innerOf&&p?innerOf(p):p;'))
 checks['inactive: readSelf is the live read behind one thread_local null check']=ctx.count('NorthlightStream::activeSnapshot')==1 and 'inline thread_local GameSnapshot* activeSnapshot=nullptr;' in fp.src('snapshot_store.h').read_text() and 'return readSelfLive(address,output,size);' in ctx
 checks['inactive: celestial identities pass through innerOf (identity when null) before the registry map']=('map_(inner(exposed))' in disc and disc.count('map_(inner(exposed))')==2 and 'NorthlightStream::inner(reinterpret_cast<const void*>(exposed))' in disc)
-checks['core budgets read NorthlightStream::cores() at the three sites, no raw hardware_concurrency']=(
+# D3D11 and Vulkan use the shared host budget and have no D3D9 replay thread.
+core_reads = {p.name:p.read_text().count('std::thread::hardware_concurrency()')
+              for p in fp.sources({'.h','.inl','.cpp'})}
+checks['D3D9 core budgets reserve the replay thread through NorthlightStream::cores()']=(
     'const unsigned prepareCores=NorthlightStream::cores();' in exp and 'NorthlightQuality::giSolverThreads(solverQuality,NorthlightStream::cores());' in w and 'solverQuality.giThreads=quality.giThreads;' in w
     and 'NorthlightStaticPlanJob::Async&&NorthlightStream::cores()>2;' in gpu
-    and sum(p.read_text().count('std::thread::hardware_concurrency()') for p in fp.sources({'.h','.inl','.cpp'}))==1)
+    and {name:n for name,n in core_reads.items() if n}=={'stream_hooks.h':1,'replay_worker_budget.h':1})
 checks['UP identity: the stream value only replaces the vertex pointer in the shadow-fate key']=(w.count('NorthlightStream::upIdentity')==2 and 'NorthlightStream::upIdentity?NorthlightStream::upIdentity:userVertices' in w)
 dllmain=r[r.index('BOOL WINAPI DllMain('):]
 dllmain=dllmain[:dllmain.index('\n}\n')]

@@ -107,7 +107,7 @@ static void edgeSamples(){
         }
     }
 }
-#if defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
 static void channelRounding(){
     const auto saved=_mm_getcsr();
     for(unsigned mode=0;mode<8;++mode){
@@ -122,7 +122,7 @@ static void channelRounding(){
     _mm_setcsr(saved);
 }
 #endif
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
 static void parallelSubdivision(bool timing){
     const D3DVERTEXELEMENT9 layout[]={declaration[0],declaration[1],declaration[2],declaration[5],D3DDECL_END()};
     NorthlightWmoVertexColor::Layout lighting;
@@ -190,12 +190,12 @@ static void parallelSubdivision(bool timing){
 #endif
 int main(int argc,char** argv){
     edgeSamples();
-#if defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     channelRounding();
 #endif
     bool timing=false;std::vector<const char*> fixtures;
     for(int i=1;i<argc;++i){if(!std::strcmp(argv[i],"--benchmark"))timing=true;else fixtures.push_back(argv[i]);}
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     parallelSubdivision(timing);
 #endif
     for(unsigned side:{1u,8u,32u})for(bool seams:{false,true})for(bool duplicate:{false,true}){
@@ -255,7 +255,7 @@ int main(int argc,char** argv){
             std::memcpy(dst+20,src+12,12);std::memcpy(dst+32,src+24,8);}
         stream.stride=48;stream.bytes=std::move(bytes);
     };
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET) && defined(__SSE2__)
     {
         NorthlightJobs::System pool;
         assert(pool.startWithWorkers(5));pool.timing(true);

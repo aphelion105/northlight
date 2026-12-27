@@ -228,6 +228,7 @@ checks['CPU profile logs drawHooks and frameDrawGates']='drawHooks=%.3fms frameD
 HARNESS=r'''
 #include "extension_guard.h"
 #include "draw_gates.h"
+#include "windows_worker_policy.h"
 #include "shader_lookup_table.h"
 #include "world_draw_domain.h"
 #include "native_shadow_observation.h"
@@ -563,7 +564,7 @@ int main(){
      d.autoBump->materialDetail=true;assert(d.indexedPairAutoAllowed);
      d.latchDrawGates();assert(!d.indexedPairAutoAllowed&&d.modelNormalsNeeded);
      d.autoBump->materialDetail=false;d.latchDrawGates();assert(d.indexedPairAutoAllowed);
-     #if defined(_WIN32) && defined(__i386__)
+     #if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
      assert(d.autoBump->jobs==d.world);
      d.failed=true;d.latchDrawGates();assert(!d.autoBump->jobs);
      d.failed=false;d.latchDrawGates();assert(d.autoBump->jobs==d.world);

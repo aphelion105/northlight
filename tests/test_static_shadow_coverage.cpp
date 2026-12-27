@@ -50,7 +50,10 @@ struct CullWorker {
                 cache.capture(m,fast,n,2);assert(!cache.available(m,fast,n));
                 if(pass==0)cache.cancel();
                 std::thread([&]{
-                    auto mode=NorthlightJobs::FloatMode::current();mode.sse^=0x2000;mode.x87^=0x0800;
+                    auto mode=NorthlightJobs::FloatMode::current();mode.sse^=0x2000;
+#if defined(__i386__)
+                    mode.x87^=0x0800;
+#endif
                     NorthlightJobs::ScopedFloatMode restore(mode);
                     if(pass==1)cache.project(Stop{*this});else job();
                     assert(mode==NorthlightJobs::FloatMode::current());
@@ -60,6 +63,9 @@ struct CullWorker {
                 assert(!cache.available(m,!fast,n)&&!cache.available(m,fast,n-1));
                 m[15]=0;assert(!cache.available(m,fast,n));m[15]=1;
                 for(bool sse:{false,true}){
+#if !defined(__i386__)
+                    if(!sse)continue;
+#endif
                     auto other=NorthlightJobs::FloatMode::current();if(sse)other.sse^=0x4000;else other.x87^=0x0400;
                     NorthlightJobs::ScopedFloatMode restore(other);assert(!cache.available(m,fast,n));
                 }

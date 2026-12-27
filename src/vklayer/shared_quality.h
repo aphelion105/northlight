@@ -3,7 +3,7 @@
 #include "vklayer_logic.h"
 #include "../core/quality_settings.h"
 #include "../core/gpu_budget.h"
-#include "../stream/stream_hooks.h"
+#include "../core/replay_worker_budget.h"
 
 namespace nlvk {
 // GpuBudgetMs level -> atmosphere volume register c[7].w (AtmosphereVolume.frag: 40 selects 40 march steps, anything else 48).
@@ -120,6 +120,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     }
     // Gated: Lights, Gi
     const bool lights=on(Family::Lights)&&q.localLights&&q.localLightLimit;
+    const auto budget=NorthlightJobs::hostWorkerBudget(q);
     s.lights=AoSettings::LightSettings{};
     if(lights){
         auto& d=s.lights;
@@ -135,6 +136,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.facesPerFrame=q.pointShadowFacesPerFrame;
         d.adaptiveRefresh=q.pointShadowAdaptiveRefresh!=0;
         d.refreshCpuMs=q.shadowRefreshCpuMs;
+        if(d.pointShadows)d.casterWorkers=budget.replayWorkers;
     }
     // Lamp fog also needs the Fog family (a lamp-fog look must not ship before Fog is accepted).
     s.catalogueFog=lights&&worldFog&&on(Family::Fog);
@@ -151,7 +153,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.chunkRadius=q.giChunkRadius;
         d.moveStep=q.giProbeMoveStep;
         d.ahead=q.giProbeAhead;
-        d.threads=NorthlightQuality::giSolverThreads(q,NorthlightStream::cores());
+        d.threads=budget.solverThreads;
+        d.geometryBuildLanes=budget.geometryBuildLanes;
         d.brightness=q.giBrightness;
         d.prelitMix=q.giPrelitMix;
         d.roomLightRetention=q.giRoomLightRetention;

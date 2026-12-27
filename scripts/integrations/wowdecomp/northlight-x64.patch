@@ -25160,10 +25160,10 @@ index 0000000..af3d275
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbeActors.h b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.h
 new file mode 100644
-index 0000000..d1f2265
+index 0000000..f6df8d8
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbeActors.h
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,264 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -25300,7 +25300,8 @@ index 0000000..d1f2265
 +}
 +
 +inline bool BuildProbeActors(const ProbeActorPacket& packet, ProbeActorTextures& textures,
-+                            NorthlightGI::BVH& output, std::vector<uint32_t>& materialKeys) {
++                            NorthlightGI::BVH& output, std::vector<uint32_t>& materialKeys,
++                            NorthlightGI::SolvePool* pool) {
 +    NorthlightGI::WorldScene scene;
 +    std::vector<ProbeActorMatrix> worldBones;
 +    materialKeys.clear();
@@ -25424,15 +25425,15 @@ index 0000000..d1f2265
 +        }
 +    }
 +    std::string error;
-+    return !scene.triangles.empty() && output.build(std::move(scene), error);
++    return !scene.triangles.empty() && output.buildActor(std::move(scene), error, true, pool);
 +}
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
 new file mode 100644
-index 0000000..e780038
+index 0000000..5b4f028
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
-@@ -0,0 +1,756 @@
+@@ -0,0 +1,753 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbes.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAtmosphere.h"
@@ -25460,6 +25461,7 @@ index 0000000..e780038
 +#include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 +#include "world_gi.h"
 +#include "gi_solve_pool.h"
++#include "replay_worker_budget.h"
 +#include "quality_settings.h"
 +#include "scene_source_cache.h"
 +#include "world_dynamic_probes.h"
@@ -25787,7 +25789,7 @@ index 0000000..e780038
 +    const bool actorsChanged = worker.actorRevision != bank.region.actorRevision;
 +    if (actorsChanged) {
 +        NorthlightGI::BVH replacement;
-+        if (packet) NorthlightVulkan::BuildProbeActors(*packet, worker.actorTextures, replacement, worker.actorMaterialKeys);
++        if (packet) NorthlightVulkan::BuildProbeActors(*packet, worker.actorTextures, replacement, worker.actorMaterialKeys, worker.pool.get());
 +        else worker.actorMaterialKeys.clear();
 +        worker.actors = std::move(replacement);
 +        worker.actorRevision = bank.region.actorRevision;
@@ -25817,12 +25819,10 @@ index 0000000..e780038
 +            entry.probe.sh[j] = {(*bank.texels)[i][j], (*bank.texels)[i + count][j], (*bank.texels)[i + 2 * count][j]};
 +    }
 +    unsigned reused = 0, solved = 0;
-+    worker.dynamic.apply(entries, [&](NorthlightGI::ProbeGridKey key, Vec3 position, NorthlightGI::StaticPathRecord* path) {
-+        const auto seed = NorthlightGI::probeSeed(key);
-+        if (path) return NorthlightGI::solveProbeMoving(*worker.bvh, position, setup, region.rays, seed,
-+                                                       worker.actors, *path, worker.staticGeneration);
-+        return NorthlightGI::solveProbePrepared(*worker.bvh, position, setup, region.rays, seed, &worker.actors);
-+    }, [] { return false; }, reused, solved);
++    NorthlightGI::MovingSolveStats stats{};
++    NorthlightGI::MovingProbeGroup moving(*worker.bvh, &worker.actors, setup, region.rays,
++                                          worker.staticGeneration, stats, worker.pool.get());
++    worker.dynamic.apply(entries, std::ref(moving), [] { return false; }, reused, solved);
 +    if (!reused && !solved) return;
 +
 +    auto corrected = std::make_shared<std::vector<Texel>>(*bank.texels);
@@ -25894,11 +25894,12 @@ index 0000000..e780038
 +    return bank;
 +}
 +
-+Bank Solve(Region region, NorthlightGI::Lighting lighting, unsigned threads,
++Bank Solve(Region region, NorthlightGI::Lighting lighting, NorthlightJobs::WorkerBudget budget,
 +           std::shared_ptr<const NorthlightVulkan::ProbeActorPacket> actors = {}) {
 +    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 +    Bank bank;
 +    bank.region = std::move(region);
++    NorthlightJobs::GeometrySahScope lanes(budget.geometryBuildLanes);
 +    if (!EnsureProbeGeometry(bank.region)) {
 +        bank.status = "probe geometry unavailable";
 +        return bank;
@@ -25976,16 +25977,13 @@ index 0000000..e780038
 +            visibility->writeTile(unsigned(index), tile);
 +        }
 +    };
-+    if (threads > 1) {
-+        if (!worker.pool || worker.pool->helpers() != threads - 1)
-+            worker.pool = std::make_unique<NorthlightGI::SolvePool>(threads - 1, [] {
-+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-+            });
-+        worker.pool->run(probeCount, solve);
-+    } else {
++    if (budget.solverThreads <= 1) worker.pool.reset();
++    else if (!worker.pool || worker.pool->helpers() != budget.solverThreads - 1) {
 +        worker.pool.reset();
-+        for (unsigned i = 0; i < probeCount; ++i) solve(i);
++        worker.pool = NorthlightGI::makeSolvePool(budget.solverThreads);
 +    }
++    if (worker.pool) worker.pool->run(probeCount, solve);
++    else for (unsigned i = 0; i < probeCount; ++i) solve(i);
 +    if (carryRadiance || carryAurora) bank.reused = bank.region.sharedCells(previous);
 +    const auto firstValidity = texels->begin() + 3 * probeCount;
 +    const bool solved = std::any_of(firstValidity, texels->end(), [](const auto& validity) { return validity[0] > 0.0f; });
@@ -26150,8 +26148,8 @@ index 0000000..e780038
 +            }
 +        }
 +        submitted = requested;
-+        const auto threads = NorthlightQuality::giSolverThreads(quality, std::thread::hardware_concurrency());
-+        try { pending = std::async(std::launch::async, Solve, requested, std::move(lighting), threads, actorPacket); }
++        const auto budget = NorthlightJobs::hostWorkerBudget(quality);
++        try { pending = std::async(std::launch::async, Solve, requested, std::move(lighting), budget, actorPacket); }
 +        catch (const std::exception&) { ready = Bank{submitted, {}, "probe worker unavailable"}; }
 +    }
 +    auto& resident = nearCascade.bank;

@@ -1,5 +1,6 @@
 #pragma once
 #include "adaptive_geometry_array.h"
+#include "windows_worker_policy.h"
 #include "../sky/aurora_source.h"
 #include "../sky/moon_cloud_field.h"
 
@@ -311,7 +312,7 @@ struct RayHit {
     uint32_t triangle = UINT32_MAX;
 };
 
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 class SolvePool;
 #endif
 class BVH {
@@ -332,7 +333,7 @@ public:
     // every RayHit and Probe is then bit-identical to 0.3.137. fast=true builds
     // the SAH tree: equal-distance ties go to the lowest triangle index.
     bool build(WorldScene&& scene, std::string& error, bool fast = true,const AllocationAdmission& admit = {});
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     bool buildActor(WorldScene&& scene,std::string& error,bool fast,SolvePool* pool);
 #endif
     // Direction is normalized internally, so distances are in world units.
@@ -373,7 +374,7 @@ private:
     std::vector<uint32_t> regionOrder_;
     bool region_=false;size_t regionTriangles_=0;
     bool buildImpl(WorldScene&&,std::string&,bool,std::shared_ptr<const MaterialBank>,std::vector<uint32_t>,const AllocationAdmission& admit={}
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         ,SolvePool* actorPool=nullptr
 #endif
     );
@@ -414,13 +415,13 @@ private:
     struct WideBins;
     static Pair branch(const BuildBox (&child)[2],uint32_t left,uint32_t right);
     uint32_t sahSplit(uint32_t start,uint32_t count,const BuildBox&,BuildBox (&child)[2],const TriangleBox*,uint32_t depth,uint8_t* labels=nullptr
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
+#if defined(NORTHLIGHT_PARALLEL_SAH)
         ,const WideBins* prepared=nullptr
 #endif
     );
     template<class Output> uint32_t makeSah(uint32_t start,uint32_t count,const BuildBox&,const TriangleBox*,uint32_t depth,Output&);
-#if defined(_WIN32) && !defined(_WIN64) && defined(__SSE2__)
-#if defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_PARALLEL_SAH)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     bool actorSah(SolvePool&);
 #endif
     bool parallelSah(BuildBox&,TriangleBox*,const AllocationAdmission&);

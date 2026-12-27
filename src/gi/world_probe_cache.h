@@ -261,7 +261,7 @@ public:
             shape_=l;rays_=rays;mask_=mask;++epoch_;++stats_.resets;stats_.bytes=entries_.capacity()*sizeof(Entry)+angular_.capacity()*sizeof(AngularSkyResponse);ready_=true;
         }catch(...){std::vector<Entry>().swap(entries_);std::vector<AngularSkyResponse>().swap(angular_);stats_.bytes=0;ready_=false;} // allocation failure keeps the ordinary solver
     }
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 private:
     template<class> friend struct StaticProbeSolve;
     // A group is eligible only when every requested response is already
@@ -287,7 +287,7 @@ private:
 public:
 #endif
     Probe solve(const BVH& bvh,ProbeGridKey key,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed){
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         uint64_t generation=0;bool needsAngular=false;
 #endif
         bool cached=false;
@@ -301,20 +301,20 @@ public:
                  if(e.geometryEpoch==geometryEpoch_&&!e.response.fixed.valid&&e.response.fixed.samples==rays&&
                     e.response.fixed.maxDistance==prepared.values().maxDistance){++stats_.hits;++stats_.invalidHits;return e.response.fixed;}
              }
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
              generation=epoch_;needsAngular=angularStorage_;
 #endif
          }++stats_.misses;}
         if(!cached)return solveProbePrepared(bvh,position,prepared,rays,seed);
         ProbeResponse response;std::optional<AngularSkyResponse> angular;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
         if(needsAngular)angular.emplace();
 #else
         if(angularStorage_)angular.emplace();
 #endif
         Probe result=solveProbeResponse(bvh,position,prepared,rays,seed,response,angular?&*angular:nullptr);
         {std::lock_guard<std::mutex> lock(mutex_);
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
          // An in-flight trace belongs to its original configuration only.
          // A trim may also have freed every slot before this lock was taken.
          if(!ready_||epoch_!=generation)return result;

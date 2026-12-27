@@ -59,6 +59,7 @@ bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bo
     std::string error;
     const auto admit=[&](uint64_t bytes){return !stop.load(std::memory_order_relaxed)&&bytes<=96u*1024u*1024u;};
     const auto revision=[&](const std::string& path){return w.sources.findIdentity(path);};
+    NorthlightJobs::GeometrySahScope lanes(request.geometryBuildLanes);
     if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
                                request.fast,w.sources.provider(),revision)||geometry.scene().triangles.empty())return false;
     w.geometry=std::move(geometry);
@@ -82,6 +83,11 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         return false;
     }
     w.missingMap.clear();
+    if(r.threads!=w.poolThreads){
+        w.pool.reset();
+        w.pool=makeSolvePool(r.threads);
+        w.poolThreads=r.threads;
+    }
     const auto actorScene=[&]{return w.actorBvh?&w.actorBvh->scene():nullptr;};
     // Another actor set: its box BVH is built here, on the solver thread; a pose-only change keeps the static generation.
     if(r.actorHash!=w.actorHash){
@@ -89,7 +95,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         if(!r.actors.empty()){
             auto next=std::make_shared<BVH>();
             std::string error;
-            if(next->build(nlvk::actorBoxScene(r.actors),error,r.fast))w.actorBvh=next;
+            if(next->buildActor(nlvk::actorBoxScene(r.actors),error,r.fast,w.pool.get()))w.actorBvh=next;
             else logf("LOCALPROBEGI actor BVH rejected: %s",error.c_str());
         }
         if((w.actorHash!=0)!=!r.actors.empty())logf("LOCALPROBEGI actors map=%s count=%u",r.map.c_str(),unsigned(r.actors.size()));   // none <-> some
@@ -129,11 +135,6 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         if(heldNs>=1000000&&NorthlightDiagnostics::enabled())logf("LOCALPROBEGI fallback copy held the render thread's lock for %.2f ms",double(heldNs)/1e6);
     }
     if(!w.prepared.valid())return false;
-    if(r.threads!=w.poolThreads){
-        w.pool.reset();
-        if(r.threads>1)w.pool=std::make_unique<SolvePool>(r.threads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
-        w.poolThreads=r.threads;
-    }
     const auto origin=probeWindowOrigin(r.centre);
     unsigned validCount=0;
     // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
@@ -160,11 +161,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         std::lock_guard<std::mutex> lock(gi.mutex);
         gi.published=std::move(snapshot);++gi.serial;
     };
-    const auto solveStatic=[&](ProbeGridKey key,Vec3 p){
-        auto value=w.relight.solve(w.geometry,key,p,w.prepared,r.rays,probeSeed(key));
-        if(value.valid)value.localVisibility=w.visibility.get(w.geometry,key,p);
-        return value;
-    };
+    StaticProbeSolve<decltype(w.relight)> solveStatic{w.relight,w.visibility,w.geometry,w.prepared,r.rays};
     const auto order=probeSolveOrder(r.centre);
     uint64_t lastPublish=started;
     bool cancelled=false;
@@ -180,10 +177,8 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     // The static pass is complete: solve the moving correction (D3D9's final apply). An actor change cancels it, not the static pass.
     corrected=w.probeCache.atlas();
     unsigned dynamicReused=0,dynamicSolved=0;
-    const bool applied=w.dynamic.apply(corrected,
-        [&](ProbeGridKey key,Vec3 p,StaticPathRecord* paths){
-            if(paths&&w.actorBvh)return solveProbeMoving(w.geometry,p,w.prepared,r.rays,probeSeed(key),*w.actorBvh,*paths,w.generation,&w.moving);
-            return solveProbePrepared(w.geometry,p,w.prepared,r.rays,probeSeed(key),w.actorBvh.get());},
+    MovingProbeGroup moving(w.geometry,w.actorBvh.get(),w.prepared,r.rays,w.generation,w.moving,w.pool.get());
+    const bool applied=w.dynamic.apply(corrected,std::ref(moving),
         [&]{
             std::lock_guard<std::mutex> lock(gi.mutex);
             return gi.stopping||(gi.pending&&(!gi.request.sameSolve(r)||gi.request.actorHash!=r.actorHash));
@@ -194,7 +189,8 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     w.detail.refine(r.camera,w.generation,r.map,w.pool.get(),w.geometry,w.prepared,r.rays,superseded,DetailProbeVolume::Count);
     publish(true,w.coarse.atlas(r.map));
     w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
-                 [&](auto atlas){publish(true,atlas);},[]{return uint32_t(GetTickCount());});
+                 [&](auto atlas){publish(true,atlas);},[]{return uint32_t(GetTickCount());},
+                 0,coarseSolvePool(w.pool.get(),w.geometry));
     gi.solved.fetch_add(1);
     return true;
 }
@@ -272,6 +268,7 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     }
     request.rays=settings.gi.rays;request.bounces=settings.gi.bounces;request.fast=settings.gi.fastBvh;
     request.threads=std::max(1u,settings.gi.threads);
+    request.geometryBuildLanes=settings.gi.geometryBuildLanes;
     request.radius=288.f*float(std::clamp(settings.gi.chunkRadius,1u,3u));
     request.actors=actors;request.actorHash=nlvk::actorRootsHash(actors);
     std::lock_guard<std::mutex> lock(gi.mutex);

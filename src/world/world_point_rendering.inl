@@ -572,7 +572,7 @@
                     return NorthlightPointShadow::ReplayCasters::Source{i,bounds.low,bounds.high,bounds.valid,replay.shadowSkinned};
                 });
                 const auto counts=pointReplayCasters.classify(clip,faces,
-#if defined(_WIN32) && defined(__i386__)
+#if defined(NORTHLIGHT_WINDOWS_WORKER_TARGET)
                     world&&world->parallel?&replayJobs_:nullptr,
 #endif
                     [&](size_t i,unsigned mask){

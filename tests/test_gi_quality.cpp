@@ -31,7 +31,7 @@ template<class Solve> static unsigned window(ProbeCache& cache,Vec3 camera,Solve
     }
     return solved;
 }
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
 #include "parallel_ranges.h"
 #include <chrono>
 static void checkSolveFloatMode(){
@@ -85,7 +85,7 @@ static void checkSolveFloatMode(){
 }
 #endif
 int main(){
-#if defined(_WIN32) && defined(__i386__) && defined(__SSE2__) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+#if defined(NORTHLIGHT_WINDOWS_GI_WORKERS)
     checkSolveFloatMode();
 #endif
     // An empty tree returns a miss for zero and nonfinite ray directions too.

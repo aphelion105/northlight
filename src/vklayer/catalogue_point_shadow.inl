@@ -4,7 +4,7 @@
 std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::CataloguePointCasters& cache,
                                                          nlvk::PointCasterLibrary<nlvk::CataloguePointCasters::Key,DeviceArena>& library,
                                                          const std::shared_ptr<nlvk::PointCasterGeometry>& geometry,
-                                                         const nlvk::CataloguePointCasters::Key& wanted){
+                                                         const nlvk::CataloguePointCasters::Key& wanted,unsigned workers){
     // The wider crop of a held light lists many triangles in several faces.
     const uint32_t FaceLimit=wanted.slack?32768:16384;
     const uint64_t ByteLimit=(wanted.slack?16ull:8ull)*1024*1024;
@@ -72,7 +72,7 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
             const float range=wanted.pose[3],radius=range+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,byteLimit=ByteLimit,delay,geometry,reference,slack=wanted.slack,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,range,faceLimit,byteLimit=ByteLimit,delay,geometry,workers,reference,slack=wanted.slack,source=wanted.source,skipOwnModel=wanted.skipOwnModel,skipUid=wanted.skipUid,skipModelKey=wanted.skipModelKey]{
                 nlvk::CataloguePointCasters::Build built;
                 if(delay)Sleep(delay);
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
@@ -112,21 +112,33 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
                             }
                         }
                     }
-                    CubeLists lists;
-                    for(uint32_t i=0;i<built.triangles;++i){
+                    const auto classify=[&](size_t i)->unsigned{
                         const auto& t=scene.triangles[i];
-                        if(owned.contains(t.material))continue;
-                        if(!skippedRanges.empty()){
-                            bool skip=false;
-                            for(const auto& span:skippedRanges)if(i>=span.first&&i<span.second){skip=true;break;}
-                            if(skip)continue;
-                        }
+                        if(owned.contains(t.material))return 0;
+                        for(const auto& span:skippedRanges)if(i>=span.first&&i<span.second)return 0;
                         const auto a=scene.vertices[t.v0].position,b=scene.vertices[t.v1].position,c=scene.vertices[t.v2].position;
                         const NorthlightGI::Vec3 lo{std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
                         const NorthlightGI::Vec3 hi{std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};
                         const float low[3]={lo.x,lo.y,lo.z},high[3]={hi.x,hi.y,hi.z};
-                        const unsigned faces=reference?63:slack?nlvk::held_crop::faces(light.position,slack,low,high):
+                        return reference?63:slack?nlvk::held_crop::faces(light.position,slack,low,high):
                             NorthlightPointShadow::staticCasterFaces(clip,light,lo,hi);
+                    };
+                    // Only classify independent triangles in parallel. Merge in source
+                    // order so limits, rejection and the uploaded indices stay identical.
+                    constexpr size_t Grain=2048;
+                    std::vector<uint8_t> masks;
+                    if(workers&&!reference&&built.triangles>=2*Grain){
+                        std::call_once(geometry->startMasks,[&]{
+                            geometry->maskPool.startWithWorkers(workers,[]() noexcept{
+                                SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                            });
+                        });
+                        if(geometry->maskPool.workers())
+                            NorthlightPointShadow::classifyMasks(&geometry->maskPool,built.triangles,Grain,masks,classify);
+                    }
+                    CubeLists lists;
+                    for(uint32_t i=0;i<built.triangles;++i){
+                        const unsigned faces=masks.empty()?classify(i):masks[i];
                         for(unsigned f=0;f<6;++f)if(faces&(1u<<f)){
                             // Preserve the per-draw and total work limits. Never truncate a shadow.
                             if(lists[f].size()==faceLimit){built.rejection="triangle limit exceeded";return built;}

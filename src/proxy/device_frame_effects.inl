@@ -47,13 +47,13 @@
         const bool sceneSplit=gpuSceneProfile&&!gpuSceneSplit;
         if(sceneSplit){gpuSceneProfile->mark("GameScene");if(materialProfile)materialProfile->sceneBoundary();}
         if (!fullViewport(desc) || !resources(desc.Width, desc.Height, desc.Format)) return;
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         const bool requestChoice=world&&!debugMode&&!worldDebug&&world->requestActorChoice();
 #endif
         submitSceneBeforeEffects();
         if (!resolveDepth()) return;
         if(sceneSplit)gpuSceneProfile->mark("DepthResolve");
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         // Retry only unfinished preparation. A failed allocation or dispatch
         // is final for this attempt. No additional work in the draw path.
         bool pendingChoice=requestChoice;
@@ -79,7 +79,7 @@
             if(!autoBump->finishFusedM2(worldDepth,depthTex,nearZ,farZ,worldMinDepth,worldMaxDepth))return;
         }
         if(sceneSplit)gpuSceneProfile->mark("MaterialCapture");
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         tryChoice();
 #endif
         if(modelNormals){const NorthlightModelNormals::DepthSeed seed{depthTex,nearZ,farZ,worldMinDepth,worldMaxDepth};
@@ -100,7 +100,7 @@
                 [](const char* format,auto... args){logf(format,args...);});
         }
         if(sceneSplit){gpuSceneProfile->mark("ModelNormals");gpuSceneSplit=true;}
-#if defined(_WIN32) && defined(__i386__) && !defined(NORTHLIGHT_REPLAY_STAND)
+#if defined(NORTHLIGHT_WINDOWS_WORKERS)
         tryChoice();
 #endif
         // 0.3.200 (gpu budget): the frame timer brackets every effect pass (closed on every return path by the guard, after the profile's end).
