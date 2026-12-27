@@ -1436,6 +1436,11 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **Translucent effects vanished, or flashed for a frame (Draenei tubes).** Stock pixel
+  shaders write their colour one component at a time. `foldSpellFog` sent those writes to
+  the whole vector, and the driver accepted the invalid SPIR-V without an error. After
+  changing a rewriter, run `spirv-val` on its output for the client's own shaders
+  (`VulkanShaders/pixel/*.spv`); a fixture can miss their shape.
 - **Some world passes are drawn straight into the primary command buffer** (Dalaran
   sewers). `splitWaterScene` sees only secondaries, so `captureDirectWater` ends such
   a pass before its first liquid, copies the scene and resumes.

@@ -360,9 +360,10 @@ inline bool foldSpellFog(const uint32_t* code,size_t words,const uint32_t* donor
         bool changed=false;
         if(i.op==OpStore&&i.len>=3&&redirected.count(w[1])){
             if(redirected.count(w[2]))return false;
-            copy[1]=shadow;changed=true;
-        }else if(i.op==OpLoad&&i.len>=4&&redirected.count(w[3])){copy[3]=shadow;changed=true;}
-        else if((i.op==OpAccessChain||i.op==OpInBoundsAccessChain)&&i.len>=5&&redirected.count(w[3])){
+            if(w[1]==outVar){copy[1]=shadow;changed=true;}
+        }else if(i.op==OpLoad&&i.len>=4&&redirected.count(w[3])){
+            if(w[3]==outVar){copy[3]=shadow;changed=true;}
+        }else if((i.op==OpAccessChain||i.op==OpInBoundsAccessChain)&&i.len>=5&&redirected.count(w[3])){
             const auto type=def.find(w[1]);
             if(type==def.end()||type->second->op!=TypePointer)return false;
             copy[1]=intern(inst(TypePointer,{0,Private,code[type->second->at+3]}),1);

@@ -2892,6 +2892,26 @@ static std::vector<uint32_t> spellDonor(){return std::vector<uint32_t>(std::begi
 static bool foldFixture(const std::vector<uint32_t>& stock,unsigned blend,std::vector<uint32_t>& out){
     return nlvk::foldSpellFogForVersion(stock.data(),stock.size(),SpellFogDonor_frag_spv,SpellFogDonor13_frag_spv,blend,out);
 }
+// Every OpLoad and OpStore moves exactly the type its pointer points to.
+static bool spellMemoryTyped(const std::vector<uint32_t>& code){
+    namespace S=nlvk::spell_fog_spirv;
+    std::vector<S::Inst> insts;
+    if(!S::parse(code.data(),code.size(),insts))return false;
+    std::map<uint32_t,uint32_t> typeOf,pointee;
+    std::vector<uint8_t> ids;
+    int result;
+    for(const auto& i:insts){
+        const uint32_t* w=code.data()+i.at;
+        if(i.op==S::TypePointer&&i.len>=4)pointee[w[1]]=w[3];
+        else if(S::describe(w,i.op,i.len,ids,result)&&result==2)typeOf[w[2]]=w[1];
+    }
+    for(const auto& i:insts){
+        const uint32_t* w=code.data()+i.at;
+        if(i.op==S::OpLoad&&pointee[typeOf[w[3]]]!=w[1])return false;
+        if(i.op==S::OpStore&&pointee[typeOf[w[1]]]!=typeOf[w[2]])return false;
+    }
+    return true;
+}
 static void spellFogFold(){
     namespace S=nlvk::spell_fog_spirv;
     const auto stock=spellFixture();
@@ -2932,6 +2952,7 @@ static void spellFogFold(){
         CHECK(calls==1);          // the one fold call: nlFogSpell(rgb, blend)
         CHECK(idsInRange&&unique);
         CHECK(fragCoordListed);   // the imported FragCoord input is in the interface
+        CHECK(spellMemoryTyped(stock)&&spellMemoryTyped(out));
         CHECK(out[3]>stock[3]);
     }
     // SPIR-V 1.4 interfaces list every global: the Private shadow and the SpellMedium buffer join FragCoord.
