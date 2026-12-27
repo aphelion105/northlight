@@ -82,11 +82,14 @@ bool indirectCommands(Device* dev,const ReplayIndirect& in,std::vector<nlvk::act
     }
     const uint32_t size=in.indexed?20u:16u,stride=in.stride?in.stride:size;
     out.clear();
-    for(uint32_t i=0;i<n;++i){
-        const unsigned char* cmd=bufferBytes(dev,in.args,in.argsOffset+VkDeviceSize(i)*stride,size);
-        if(!cmd)return false;
-        out.push_back(nlvk::actor_selection::indirectCommand(cmd,in.indexed));
-    }
+    if(!n)return true;
+    const size_t need=size_t(n-1)*stride+size;
+    const unsigned char* mapped=bufferBytes(dev,in.args,in.argsOffset,need);
+    if(!mapped)return false;
+    static thread_local std::vector<unsigned char> commands;
+    commands.resize(need);
+    NorthlightMappedRead::copy(commands.data(),mapped,need);
+    for(uint32_t i=0;i<n;++i)out.push_back(nlvk::actor_selection::indirectCommand(commands.data()+size_t(i)*stride,in.indexed));
     return true;
 }
 

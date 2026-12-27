@@ -153,6 +153,7 @@
 #include "lens_weather_world.h"
 #include "../water/water_fog_range.h"
 #include "frame_pacing.h"   // present interval and hook-time diagnostics (tested alone)
+#include "gpu_timer_slots.h"
 #include "gpu_stage_window.h"   // GPU stage time per pacing window (tested alone)
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "blob_shadow.h"       // blob decal filter logic (tested alone)
@@ -4240,13 +4241,13 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool regional=regionalWanted&&local,clouds=cloudsWanted&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
     // Equipment lights (step 10) and sky lightning flashes (sky slice step 8): read outside hostLock before selection.
-    nlvk::EquipmentBanks equipmentBanks;
+    EquipmentRead equipmentRead;
     const bool equipmentLights=localLighting&&s.lights.equipment;
-    if(equipmentLights)readEquipmentLights(dev,pass,state,equipmentBanks);
+    if(equipmentLights)readEquipmentLights(dev,pass,state,equipmentRead);
     const uint64_t flashFrameNow=dev->skyTextures.worldPasses.load(std::memory_order_relaxed)+1;
     const auto skyFlashSample=(s.skyParity&&equipmentLights)?pollSkyFlash(dev,flashFrameNow):std::optional<NorthlightParticleLights::Sample>{};
     auto selectedLamps=localLighting||catalogueMedium?
-        catalogueLamps(dev,state,s.lights.limit,w,h,equipmentLights?&equipmentBanks:nullptr,s.lights.pointShadows&&s.lights.attachedShadows,
+        catalogueLamps(dev,state,s.lights.limit,w,h,equipmentLights?&equipmentRead.banks:nullptr,s.lights.pointShadows&&s.lights.attachedShadows,
                        skyFlashSample?&*skyFlashSample:nullptr):
         NorthlightLocalLightSelection::Selection{};
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
@@ -4589,7 +4590,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
     if(lampField){
         auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};
-        if(s.equipmentFog)appendEquipmentFog(dev,pass,state,fogLights,s.lights.limit);
+        if(s.equipmentFog)appendEquipmentFog(dev,pass,state,fogLights,s.lights.limit,equipmentLights?&equipmentRead:nullptr);
         if(drawCatalogueFog(dev,cb,*f,state,s,fogLights,*lampField,lampProfile,lampMedium,climate,receivers,*effect)){
             if(s.catalogueFog&&selectedLamps.count&&!dev->catalogueFogActive.exchange(true))
                 logf("CATALOGUEFOG active map=%s medium=%s",state.map,lampProfile?"imported":"regional");
@@ -5535,7 +5536,7 @@ void noteBuildingBatch(VkCommandBuffer cb,nlvk::DrawClass cls,const ReplayIndire
     if(!call.max||cls!=nlvk::DrawClass::Wmo||boundCb!=cb)return;
     if(auto* l=replayOf(cb);l&&l->set3&&l->buildingBatchCount<std::size(l->buildingBatches))l->buildingBatches[l->buildingBatchCount++]={l->set3,call};
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(cb,n));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -5547,7 +5548,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDevic
         if(n)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,false},draw);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(cb,n));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -5560,7 +5561,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
         if(n)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -5573,7 +5574,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
         if(restore)restoreEffectBind(dev,cb,restore);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -5586,7 +5587,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
         if(restore)restoreEffectBind(dev,cb,restore);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
     if(keep){
@@ -5598,7 +5599,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,Vk
         if(max)replayReceiverDraw(cb,cls,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){prepareDrawDepth(deviceOf(cb),cb);BlobScope blobScope(deviceOf(cb),cb,blobIndirect(cb,max));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
     if(keep){

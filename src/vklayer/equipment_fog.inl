@@ -69,36 +69,49 @@ template<class F> const char* readEquipmentBanks(Device* dev,const OpenPass& pas
         if(!culled[i].searched)readCulledDraws(dev,culled,i);
         for(const auto& draw:culled[i].draws)add(*culledOps[i],draw.firstInstance,draw.instances);
     }
+    static_assert(FirstRow==ProjectionRow);
+    struct Instance {const ReplayOp* op;const SetBinding* rows;};
+    std::vector<Instance> instances;
+    std::vector<const unsigned char*> blocks;   // where each instance names its rows
     for(const auto& draw:draws){
+        if(seen.reads==readLimit)break;
         const auto [records,rows]=actorRows(dev,*draw.op);
         if(!records||!rows){++seen.missing;continue;}
-        for(uint32_t instance=draw.first;instance<draw.first+draw.count;++instance){
-            if(seen.reads==readLimit)return nullptr;
-            ++seen.reads;
-            const auto* record=bytes(*records,VkDeviceSize(instance)*160+152,4);
-            uint32_t block=0;if(record)std::memcpy(&block,record,4);
-            if(!block){++seen.missing;continue;}
-            const auto* projection=bytes(*rows,(VkDeviceSize(block)+ProjectionRow)*16,64);
-            if(!projection){++seen.missing;continue;}
-            if(std::memcmp(projection,state.projectionRows,64)){++seen.projection;continue;}
-            float bank[BankFloats];
-            const auto* data=bytes(*rows,(VkDeviceSize(block)+BankRow)*16,sizeof bank);
-            if(!data){++seen.missing;continue;}
-            std::memcpy(bank,data,sizeof bank);
-            for(unsigned slot=0;slot<draw.op->equipmentBank;++slot){
-                const float* colour=bank+4*slot;
-                if(colour[0]==0&&colour[1]==0&&colour[2]==0){++seen.neutral;continue;}
-                NorthlightEquipmentLights::Native light;
-                if(!decodeLight(bank,slot,state.inverseView,state.position,light)){++seen.invalid;continue;}
-                each(light);
-            }
+        for(uint32_t i=0;i<draw.count&&seen.reads<readLimit;++i,++seen.reads){
+            instances.push_back({draw.op,rows});
+            blocks.push_back(bytes(*records,(VkDeviceSize(draw.first)+i)*160+152,4));
+        }
+    }
+    const auto read=nlvk::readMappedBlocks<BankSpan>(blocks,[&](size_t instance,uint32_t block){
+        return bytes(*instances[instance].rows,(VkDeviceSize(block)+FirstRow)*16,BankSpan);
+    });
+    for(size_t i=0;i<instances.size();++i){
+        const auto* data=read.at(i);
+        if(!data){++seen.missing;continue;}
+        if(std::memcmp(data,state.projectionRows,64)){++seen.projection;continue;}
+        float bank[BankFloats];
+        std::memcpy(bank,data+(BankRow-FirstRow)*16,sizeof bank);
+        for(unsigned slot=0;slot<instances[i].op->equipmentBank;++slot){
+            const float* colour=bank+4*slot;
+            if(colour[0]==0&&colour[1]==0&&colour[2]==0){++seen.neutral;continue;}
+            NorthlightEquipmentLights::Native light;
+            if(!decodeLight(bank,slot,state.inverseView,state.position,light)){++seen.invalid;continue;}
+            each(light);
         }
     }
     return nullptr;
 }
 
+// The equipment lights one world pass read, each once. Not complete: another reader must read the banks itself.
+struct EquipmentRead {
+    nlvk::EquipmentBanks banks;
+    EquipmentFogObservation seen;
+    uint64_t frame=0;
+    bool complete=false;
+};
+
 bool appendEquipmentFog(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,
-                        NorthlightLocalLightSelection::Selection& lights,unsigned limit){
+                        NorthlightLocalLightSelection::Selection& lights,unsigned limit,const EquipmentRead* read){
     const nlvk::CpuFamilyScope cpuFamily(nlvk::Family::Fog);
     using NorthlightEquipmentLights::Native;
     EquipmentFogObservation seen;
@@ -109,7 +122,7 @@ bool appendEquipmentFog(Device* dev,const OpenPass& pass,const nlvk::FrameState&
     NorthlightLocalLights::Light nearest{};
     const auto overridesFile=settingsRoot()/L"northlight-light-overrides.json";
     float best=NorthlightEquipmentLights::MaxDistance*NorthlightEquipmentLights::MaxDistance;
-    if(const char* why=readEquipmentBanks(dev,pass,state,seen,nlvk::equipment_fog::ReadLimit,frame,[&](const Native& light){
+    const auto consider=[&](const Native& light){
         if(nlvk::equipment_fog::matchesAuthored(light,lights)){++seen.duplicate;return;}
         const float distance=NorthlightEquipmentLights::distance2(light.position,state.position);
         if(distance>=best)return;
@@ -117,7 +130,11 @@ bool appendEquipmentFog(Device* dev,const OpenPass& pass,const nlvk::FrameState&
         nlvk::lightEmitterControl().withCarried(overridesFile,[&](auto& carried,const auto& store){
             NorthlightLightOverrides::editCarried(edited,light,carried.types,store);});
         if(NorthlightLocalLights::valid(edited)){best=distance;nearest=edited;}
-    })){report(why);return false;}
+    };
+    if(read&&read->complete&&read->frame==frame){
+        seen=read->seen;
+        std::for_each_n(read->banks.banks.begin(),read->banks.count,consider);
+    }else if(const char* why=readEquipmentBanks(dev,pass,state,seen,nlvk::equipment_fog::ReadLimit,frame,consider)){report(why);return false;}
     if(best>=NorthlightEquipmentLights::MaxDistance*NorthlightEquipmentLights::MaxDistance){report("no-eligible-bank");return false;}
     if(frame!=spellFogOpenFrame(false)){report("frame-advanced");return false;}
     const bool accepted=nlvk::equipment_fog::append(lights,nearest,state.position);

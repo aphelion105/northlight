@@ -422,6 +422,7 @@
       "test_vklayer_switches.py",
       "test_vklayer_capture_format.py",
       "test_vk_validation.py",
+      "test_vklayer_cpu_reads.py",
       "test_vklayer_composite_coverage.py",
       "test_vklayer_parity_inventory.py",
       "test_effect_registers.py",

@@ -8,11 +8,13 @@
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
 #include "equipment_fog.h"
+#include "mapped_blocks.h"
 #include "held_light_crop.h"
 #include "actor_selection.h"
 #include "frame_state.h"
 #include "frame_pacing.h"
 #include "gpu_stage_window.h"
+#include "gpu_timer_slots.h"
 #include "sky_state.h"
 #include "fog_state.h"
 #include "sky_textures.h"
@@ -1287,6 +1289,21 @@ static void framePacingLampActorSteps(){
     CHECK(has(window(false),idle));
 }
 
+// The GPU can still work on the last three frames while the next one is recorded, and a frame has three timed recordings.
+static void gpuTimerSlots(){
+    using nlvk::TimerSlot;
+    constexpr unsigned PerFrame=3,InFlight=3;
+    for(unsigned recording=nlvk::TimerSlots;recording<20*PerFrame;++recording){
+        const unsigned returning=(recording-nlvk::TimerSlots)/PerFrame,frame=recording/PerFrame;
+        const bool finished=returning+InFlight<frame;
+        CHECK(nlvk::timerSlot(true,finished,false,false)==TimerSlot::Complete);
+    }
+    // A recording the GPU is still working on keeps its slot, or its remaining times would be lost.
+    CHECK(nlvk::timerSlot(true,false,false,false)==TimerSlot::Busy);
+    CHECK(nlvk::timerSlot(true,false,true,false)==TimerSlot::Partial&&nlvk::timerSlot(true,false,false,true)==TimerSlot::Partial);
+    CHECK(nlvk::timerSlot(false,false,false,false)==TimerSlot::Busy&&nlvk::timerSlot(false,false,true,false)==TimerSlot::Abandoned);
+}
+
 // GPU stage times land in the window they were recorded in, whenever the results arrive.
 static void gpuStageWindow(){
     using W=nlvk::GpuStageWindow;
@@ -1741,6 +1758,32 @@ static void heldLightCasters(){
     }
     const float low[3]={9,-1,-1},high[3]={10,1,1};
     CHECK(nlvk::held_crop::faces(centre,1.f,low,high)==1u);
+}
+
+// Instances name a block by index; every block is copied once, whatever the number of instances that use it.
+static void mappedBlocks(){
+    alignas(64) unsigned char records[64*8]={},blocks[4*256];
+    for(size_t i=0;i<sizeof blocks;++i)blocks[i]=static_cast<unsigned char>(i*7+i/256);
+    const std::uint32_t named[]={3,1,3,0,2,9};   // 0: no block, 9: outside the buffer
+    std::vector<const unsigned char*> indices;
+    for(size_t i=0;i<std::size(named);++i){
+        std::memcpy(records+64*i+20,&named[i],4);
+        indices.push_back(records+64*i+20);
+    }
+    indices.push_back(nullptr);
+    unsigned located=0;
+    const auto read=nlvk::readMappedBlocks<200>(indices,[&](size_t instance,std::uint32_t index)->const unsigned char*{
+        CHECK(instance<std::size(named)&&index==named[instance]);
+        ++located;
+        return index<4?blocks+256*index+8:nullptr;
+    });
+    CHECK(located==5&&read.blocks.size()==3&&read.at(0)==read.at(2)&&read.at(0)!=read.at(1));
+    for(const size_t i:{0,1,4})CHECK(read.at(i)&&!std::memcmp(read.at(i),blocks+256*named[i]+8,200));
+    CHECK(!read.at(3)&&!read.at(5)&&!read.at(6));
+    CHECK(nlvk::readMappedBlocks<200>({},[](size_t,std::uint32_t){return static_cast<const unsigned char*>(nullptr);}).blocks.empty());
+    // The projection and the light bank of a draw come from one read.
+    using namespace nlvk::equipment_fog;
+    CHECK(FirstRow<BankRow&&BankSpan==(BankRow-FirstRow)*16+BankFloats*sizeof(float));
 }
 
 // Lights-gi step 10: a decoded draw bank becomes D3D9's equipment light, and AttachedLightShadows marks it through publish.
@@ -3167,6 +3210,8 @@ static void mixedDynamicDepthBatch(){
 }
 
 int main(int argc,char** argv){
+    mappedBlocks();
+    gpuTimerSlots();
     dynamicDepthKeys();
     mixedDynamicDepthBatch();
     NorthlightEffectRows::LastUpload<2> upload;

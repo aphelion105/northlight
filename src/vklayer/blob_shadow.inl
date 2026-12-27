@@ -357,31 +357,15 @@ BlobDraw blobDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance,uint32_t
 }
 
 // An indirect draw. When the decal is bound through set 0 or 1 every command of the call samples it, so the whole call is
-// hidden or faded; a decal named only by a per-draw record would need the call split, so those are only counted (log).
-BlobDraw blobIndirect(Device* dev,VkCommandBuffer cb,bool indexed,VkBuffer buffer,VkDeviceSize offset,uint32_t count,uint32_t stride,
-                      VkBuffer countBuffer,VkDeviceSize countOffset){
+// hidden or faded. A decal named only by a per-draw record stays as drawn: hiding it would need the call split.
+BlobDraw blobIndirect(VkCommandBuffer cb,uint32_t count){
     if(!blobshadow::filtering.load(std::memory_order_relaxed))return {};
     const auto& b=blobshadow::bind();
     if(b.cb!=cb||!b.pipeline)return {};
     std::lock_guard<std::mutex> g(objectLock);
     auto& s=blobshadow::state();
-    if(!s.blobImages)return {};
-    if(blobInlineHit(s,b,count,0,"indirect"))return blobDecide(s,b);
-    uint32_t n=count;
-    if(countBuffer){
-        const unsigned char* c=bufferBytes(dev,countBuffer,countOffset,4);
-        if(!c)return {};
-        uint32_t written;std::memcpy(&written,c,4);n=std::min(n,written);
-    }
-    const uint32_t size=indexed?20u:16u;
-    if(!stride)stride=size;
-    for(uint32_t i=0;i<n;++i){
-        const unsigned char* cmd=bufferBytes(dev,buffer,offset+VkDeviceSize(i)*stride,size);
-        if(!cmd)return {};
-        uint32_t firstInstance;std::memcpy(&firstInstance,cmd+(indexed?16:12),4);
-        blobRecordDecal(dev,s,b,firstInstance);   // a decal named only by a per-draw record cannot be split out of the call
-    }
-    return {};
+    if(!s.blobImages||!blobInlineHit(s,b,count,0,"indirect"))return {};
+    return blobDecide(s,b);
 }
 
 // Once per world pass (drawWorldEffects, before this frame's decision): D3D9's effective strength and filter state,

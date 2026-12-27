@@ -445,12 +445,12 @@ VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostText
 // ---- timing ----
 // Even WITH_AVAILABILITY may return the previous generation until the GPU
 // executes CmdResetQueryPool. Never read an abandoned or still queued reset.
-bool hostHarvest(Device* dev,unsigned slot){
+bool hostHarvest(Device* dev,unsigned slot,bool last=false){
     auto& t=dev->host.timer;
     if(!t.reset[slot])return true;
     const auto status=dev->GetEventStatus(dev->handle,t.reset[slot]);
     if(status!=VK_EVENT_SET){
-        if(status!=VK_EVENT_RESET||t.owner[slot])return false;
+        if(status!=VK_EVENT_RESET||nlvk::timerSlot(false,false,!t.owner[slot],last)==nlvk::TimerSlot::Busy)return false;
         t.stageWindow.abandon(std::exchange(t.tags[slot],{}));
         return true;
     }
@@ -463,6 +463,7 @@ bool hostHarvest(Device* dev,unsigned slot){
     const VkResult r=dev->GetQueryPoolResults(dev->handle,t.pool,slot*HostTimer::Stages*2,t.used[slot]*2,sizeof q,q,sizeof q[0],
                                               VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
     if(r!=VK_SUCCESS&&r!=VK_NOT_READY)return false;
+    if(nlvk::timerSlot(true,r==VK_SUCCESS,!t.owner[slot],last)==nlvk::TimerSlot::Busy)return false;
     t.pendingGpu.partial|=t.overflow[slot]||r==VK_NOT_READY;
     const bool tracked=t.tags[slot].recording!=0;
     if(tracked)stages.reserve(t.used[slot]);
@@ -1208,7 +1209,7 @@ void probeGiFree(Device* dev);   // probe_gi.inl
 void hostDeviceGone(Device* dev){
     auto& host=dev->host;
     const VkDevice device=dev->handle;
-    for(unsigned slot=0;slot<HostTimer::Slots;++slot)hostHarvest(dev,slot);
+    for(unsigned slot=0;slot<HostTimer::Slots;++slot)hostHarvest(dev,slot,true);
     hostLogTiming(dev,"device destroyed");
     if(host.timer.pool)for(const auto& line:host.timer.stageWindow.finish(presents.load()))logf("%s",line.c_str());
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);

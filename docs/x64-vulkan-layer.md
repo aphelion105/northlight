@@ -999,8 +999,8 @@ it.
   colour. `debug=8` checks it: AO runs, then the copy taken before it is put
   back, so the frame shows no AO when the copy works.
 - **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
-  replay), in four slots read back without waiting. The averages are logged
-  every 3600 effect runs (one per frame; the log still says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) with
+  replay), in 16 slots read back without waiting. The averages are logged
+  every 3600 timed recordings (up to three per frame; the log says world passes; `NORTHLIGHT_VKLAYER_EFFECT_TIMING_PERIOD` sets a shorter count) with
   `Diagnostics=1` or that variable set, and
   when the device is destroyed:
   `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
@@ -1436,6 +1436,14 @@ family that gets no class.
 
 ## Pitfalls already hit
 
+- **Effects cost 11 ms of CPU a frame, half of it single reads.** The client keeps draw
+  records, palettes and shader rows in video memory, where one CPU read takes about a
+  microsecond. Group such reads with `readMappedBlocks` (`mapped_blocks.h`) or
+  `NorthlightMappedRead::copy`, never per draw or instance, and least of all in a draw
+  hook: it holds `objectLock` while the recording threads wait.
+- **GPU pass times fell to 0 at high frame rates.** A frame has up to three timed
+  recordings and the GPU can be three frames behind, so `TimerSlots` must cover more
+  than four frames. `GpuBudgetMs` reads the same times.
 - **Translucent effects vanished, or flashed for a frame (Draenei tubes).** Stock pixel
   shaders write their colour one component at a time. `foldSpellFog` sent those writes to
   the whole vector, and the driver accepted the invalid SPIR-V without an error. After

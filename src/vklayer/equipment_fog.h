@@ -25,6 +25,8 @@ inline unsigned pointLights(const std::vector<std::string>& names){
 constexpr unsigned ReadLimit=128; // model instances whose bank one pass reads
 constexpr uint32_t BankRow=34; // ReadVertexReg(c) reads shadowBase + 17 + c.
 constexpr size_t BankFloats=44;
+constexpr uint32_t FirstRow=19; // the projection rows, a little before the bank
+constexpr size_t BankSpan=(BankRow-FirstRow)*16+BankFloats*sizeof(float);
 
 inline bool decodeLight(const float* bank,unsigned slot,const float* inverseView,const float* position,
                         NorthlightEquipmentLights::Native& light){

@@ -12,17 +12,8 @@ struct TideglassRippleSurface {
 // not written yet and the culling input is read instead. Takes objectLock: the caller must not hold hostLock.
 std::vector<float> tideglassActorRoots(Device* dev,const OpenPass& world,const nlvk::FrameState& state){
     namespace A=nlvk::actor_selection;
-    std::vector<float> roots;
+    std::vector<const ReplayOp*> written,culledOps;
     std::vector<CulledDraws> culled;
-    std::vector<const ReplayOp*> culledOps;
-    const auto addRecord=[&](const ReplayOp& op,VkDeviceSize instance){
-        const auto [records,rows]=actorRows(dev,op);
-        if(!records||!rows)return;
-        uint32_t bone=0;float root[3];
-        if(const auto* bytes=actorBinding(dev,*records,instance*160+148,4))std::memcpy(&bone,bytes,4);
-        if(bone&&A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(bone)*16,48),state.inverseView,root))
-            roots.insert(roots.end(),root,root+3);
-    };
     for(const auto secondary:world.secondaries){
         const ReplayList* list=nullptr;
         {
@@ -34,9 +25,7 @@ std::vector<float> tideglassActorRoots(Device* dev,const OpenPass& world,const n
         for(const auto& op:list->ops){
             if(op.kind!=ReplayOp::Actor)continue;
             if(!op.indirect.args){
-                if(!op.instances||!op.primitives||op.instances>64||!actorProjectionMatches(dev,op,state.projection))continue;
-                std::lock_guard<std::mutex> guard(objectLock);
-                for(uint32_t i=0;i<op.instances;++i)addRecord(op,VkDeviceSize(op.actor.instance)+i);
+                if(op.instances&&op.primitives&&op.instances<=64&&actorProjectionMatches(dev,op,state.projection))written.push_back(&op);
                 continue;
             }
             bool onGpu=false;
@@ -44,16 +33,60 @@ std::vector<float> tideglassActorRoots(Device* dev,const OpenPass& world,const n
                 std::lock_guard<std::mutex> guard(objectLock);
                 onGpu=culledOnGpu(dev,op.indirect);
             }
-            if(onGpu){culled.push_back({&op.indirect});culledOps.push_back(&op);continue;}
-            IndirectRead read;
-            if(readIndirect(dev,op,state,read))roots.insert(roots.end(),read.roots.begin(),read.roots.end());
+            if(onGpu){culled.push_back({&op.indirect});culledOps.push_back(&op);}
+            else written.push_back(&op);
         }
     }
-    std::lock_guard<std::mutex> guard(objectLock);
-    for(size_t i=0;i<culled.size();++i){
-        if(!culled[i].searched)readCulledDraws(dev,culled,i);
-        for(const auto& draw:culled[i].draws)
-            if(draw.instances<=64)for(uint32_t k=0;k<draw.instances;++k)addRecord(*culledOps[i],VkDeviceSize(draw.firstInstance)+k);
+    // A group counts only when all its roots are readable.
+    struct Group {size_t first,count;};
+    std::vector<Group> groups;
+    // One entry per instance. They point into tracked objects, so objectLock is held until the last read.
+    std::vector<const unsigned char*> bones;
+    std::vector<const SetBinding*> palettes;
+    std::vector<A::IndirectCommand> commands;
+    A::PaletteReads reads;
+    {
+        std::lock_guard<std::mutex> guard(objectLock);
+        const auto want=[&](const ActorRows& set,uint32_t first,uint32_t count){
+            if(!count||count>64)return Group{};
+            const Group group{bones.size(),count};
+            for(uint32_t i=0;i<count;++i){
+                bones.push_back(actorBinding(dev,*set.records,(VkDeviceSize(first)+i)*160+148,4));
+                palettes.push_back(set.rows);
+            }
+            return group;
+        };
+        const auto wantEach=[&](const ActorRows& set,uint32_t first,uint32_t count){
+            const auto group=want(set,first,count);
+            for(size_t i=0;i<group.count;++i)groups.push_back({group.first+i,1});
+        };
+        for(const auto* op:written){
+            const auto set=actorRows(dev,*op);
+            if(!set.records||!set.rows)continue;
+            if(!op->indirect.args){wantEach(set,op->actor.instance,op->instances);continue;}
+            if(!indirectCommands(dev,op->indirect,commands))continue;
+            for(const auto& command:commands)
+                if(const auto group=want(set,command.firstInstance,command.instances);group.count)groups.push_back(group);
+        }
+        for(size_t i=0;i<culled.size();++i){
+            if(!culled[i].searched)readCulledDraws(dev,culled,i);
+            const auto set=actorRows(dev,*culledOps[i]);
+            if(!set.records||!set.rows)continue;
+            for(const auto& draw:culled[i].draws)wantEach(set,draw.firstInstance,draw.instances);
+        }
+        reads=A::readPalettes(bones,state.inverseView,[&](size_t instance,uint32_t bone){
+            return actorBinding(dev,*palettes[instance],VkDeviceSize(bone)*16,48);
+        });
+    }
+    std::vector<float> roots;
+    roots.reserve(3*bones.size());
+    for(const auto& group:groups){
+        const auto start=roots.size();
+        for(size_t i=0;i<group.count;++i){
+            const auto* pose=reads.pose(group.first+i);
+            if(!pose){roots.resize(start);break;}
+            roots.insert(roots.end(),pose->root,pose->root+3);
+        }
     }
     return roots;
 }
