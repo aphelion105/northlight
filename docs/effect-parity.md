@@ -2,7 +2,7 @@
 
 **Northlight 0.4.1 · Tideglass 0.2.0 · December 25, 2026**
 
-The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choose-your-download) at `22a33717`. **Next** marks work seen only in a local development build on December 26.
+The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choose-your-download) at `22a33717`. **Next** marks [unreleased changes](changelog.md#unreleased) on `main`.
 
 [Lighting](#lighting-and-shadows) · [Sky and weather](#sky-fog-and-weather) · [Surfaces](#surfaces-and-foliage) · [Water](#water-and-reflections) · [Display](#colour-display-and-menus) · [Settings](#controls-and-presets)
 
@@ -25,7 +25,7 @@ The tables cover [the December 25 release](release%20notes/release-0.4.1.md#choo
 | **Yes** | Implemented and available in this edition with the relevant settings and data. Some effects start off or appear only in certain scenes. |
 | **Limited** | Available with the restriction described below the table. |
 | **Preview** | Implemented behind an experimental launch option on stock Vulkan. |
-| **Next** | Available in a local development build only. Neither the release nor the public branch included it at the time of comparison. |
+| **Next** | Implemented on `main` after the December 25 build. The 0.4.1 downloads do not include it. |
 | **—** | No Northlight implementation available for this path in this build. The game may still draw its own effect. |
 | **?** | Support could not be established for this specific path. |
 

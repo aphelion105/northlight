@@ -13,7 +13,7 @@ The December 25 packages add [rain puddles, shoreline ripples and underwater lig
 ## December 19 highlights
 
 * **Ambient occlusion and indoor lighting.** The five AO methods avoid redundant depth work. Lamps outside the view cost less to process, and the renderer reuses samples when combining indoor lighting with fog. Directional shadows keep the same filter radius and resolution. [Lighting and shadow changes](../changelog.md#ambient-occlusion-indoor-lighting-and-soft-shadows-2026-12-19)
-* **Local shadows.** All four rendering paths share faster shadow filtering and visibility tests. Both D3D9 clients can skip copying and drawing unchanged parts of a lamp’s shadow map. D3D11 keeps shadows when lamps change order. [Changes and measurements](../changelog.md#faster-local-shadows-and-a-vulkan-camera-fix-2026-12-19)
+* **Local shadows.** All four rendering paths share faster shadow filtering and visibility tests. Both D3D9 clients can skip copying and drawing unchanged parts of a lamp’s shadow map. D3D11 keeps shadows when lamps change order. [Shadow performance](../changelog.md#faster-local-shadows-and-a-vulkan-camera-fix-2026-12-19)
 * **Stock Vulkan.** Matching the camera that drew the scene prevents dark flashes on floors and black patches near wall torches during movement. [Camera fix](https://github.com/aphelion105/northlight/commit/2aa6d65a1a61a56617103ced56c84f09ba335f9b)
 
 ## December 18 highlights
@@ -28,7 +28,7 @@ The December 25 packages add [rain puddles, shoreline ripples and underwater lig
 
 ## December 17 highlights
 
-* **Windows Direct3D 9.** The NVIDIA window colour workaround now covers DXVK 2.7.1 as well as DXVK 3. Native D3D9 restores particle lighting when only part of a buffer is available. The release check also covers direct INTZ depth at 1× on drivers without RESZ. [Settings and limitations](../changelog.md#windows-hdr-native-direct3d-9-and-vulkan-skies-2026-12-17)
+* **Windows Direct3D 9.** The NVIDIA window colour workaround now covers DXVK 2.7.1 as well as DXVK 3. Native D3D9 restores particle lighting when only part of a buffer is available. The release check also covers direct INTZ depth at 1× on drivers without RESZ. [Display and compatibility](../changelog.md#windows-hdr-native-direct3d-9-and-vulkan-skies-2026-12-17)
 * **Sunlight and moving lights.** Solid objects block solar glare across D3D9, D3D11 and both Vulkan integrations. Equipment and particle lights stay steadier as you turn the camera. [Solar glare tests](https://github.com/aphelion105/northlight/pull/90)
 * **Water fog.** Tideglass applies the same distance fog as the surrounding terrain when game fog is enabled. [Moving lights and water tests](https://github.com/aphelion105/northlight/pull/89)
 * **Stock x64 Vulkan.** The experimental sky adds cloud shadows, separate sun and moon shadows at twilight, lightning on terrain and aurora colour in indirect light. [Settings and requirements](../changelog.md#experimental-sky-lighting-on-stock-x64-vulkan)
@@ -62,7 +62,7 @@ The December 25 packages add [rain puddles, shoreline ripples and underwater lig
 | Weather in motion | Running drops, loose crystals and windblown sand follow camera movement. Turn off **React to camera movement** under **Weather** to keep wind and natural settling. |
 | Softer highlights | **Wide soft bloom** smooths bright edges on diagonal surfaces. Stock Vulkan also offers wide bloom in SDR. |
 
-[Full December 13 changelog](../changelog.md#package-refresh-2026-12-13) · [Download guide](release-0.4.1.md#choose-your-download)
+[Settings and first launch](../changelog.md#package-refresh-2026-12-13) · [Download guide](release-0.4.1.md#choose-your-download)
 
 ## What is in the downloads
 
@@ -104,7 +104,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 ## Tideglass and additional x64 renderers
 
 - **Tideglass 0.2.0 is shared by both releases.** The lepola beta already advertised Ultra water, underwater shading, shore foam, slime, magma and moving-ship reflections. This release's changes include x64 D3D9 integration, discovery of water and transport inputs in newer clients, and preserved distant reflections through large cave mouths. The current x64 proxy has verified Valgarde ferry reflections. The D3D9 package metadata records the same Tideglass vendor revision, f3632529, in both releases and different water-core binary checksums. [Upstream water changes](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [x64 transport test](../investigations/x64-transport-reflections-20261129.md)
-- **Stock Vulkan.** The published layer has its own effect coverage, including D3D9-matched contact AO and bloom with world-name protection, Horizon Haze and weather. It reads shared quality and renderer settings. Directional shadows cover terrain, rigid models and animated characters when the game’s shadow quality is 0. The layer filters the client’s blob shadow decal. The experimental lighting path now includes equipment lights, static point shadows and near and distant GI probes. Local lights and probe GI still require the evidence switch. The Vulkan installer sets `gxDxgiPresent=0` on newer stock clients so the layer and overlay are visible. [Vulkan setup and feature gates](../x64-vulkan-layer.md)
+- **Stock Vulkan.** The published layer has its own effect coverage, including D3D9-matched contact AO and bloom with world-name protection, Horizon Haze and weather. It reads shared quality and renderer settings. Directional shadows cover terrain, rigid models and animated characters when the game’s shadow quality is 0. The layer filters the client’s blob shadow decal. The December 25 build supports equipment lights, local shadows and near and distant GI probes without the evidence switch. Tideglass still requires `NORTHLIGHT_VKLAYER_EVIDENCE=Tideglass`. The Vulkan installer sets `gxDxgiPresent=0` on newer stock clients so the layer and overlay are visible. [Vulkan setup and feature gates](../x64-vulkan-layer.md)
 - **Source-linked Vulkan.** The build kit provides embedded Tideglass, native Vulkan atmosphere and weather, probe and directional lighting work, diagnostics and the shared settings panel. Vulkan liquid composition uses scene depth for water, slime and magma, and supports ship wakes and near transport reflections through its own rendering path. Generate shaders from your original client archives before running the built client. [Native Vulkan build and launch](../native-vulkan.md)
 - **D3D11.** The separate ReShade add-on includes contact AO and bloom, world lighting and fog, actor and terrain shadow work, surface and liquid data, and its own HDR and material controls. It uses separate client-derived material and liquid data. With supported MSAA settings it can chain composition passes using fewer full-screen copies. Use the coverage table for supported effects and the live tests for scene and hardware limits. [D3D11 coverage and setup](../x64-d3d11.md)
 
@@ -136,5 +136,5 @@ The two release trees share a common ancestor, [`e19ffee6`](https://github.com/a
 The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag matches all seven package revisions, including the stock Vulkan installer. Photo Mode and the benchmark server are internal development tools.
 
 - [Complete commit index in both directions](northlight-0.4.1-commit-index.md)
-- [Detailed project changelog and dated updates](../changelog.md#041--tideglass-020-2026-11-29)
+- [Changes since the fork’s 0.3.218.17 release](../changelog.md#041--tideglass-020-2026-11-29)
 - [Archive checksums and source revisions](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)

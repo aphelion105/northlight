@@ -13,8 +13,9 @@ The repository holds no game files: every tool that needs game data reads it fro
 3.3.5a client. Licensed under the [MIT License](LICENSE).
 
 Compare effects across D3D9, D3D11 and both Vulkan editions in [Effect Parity](docs/effect-parity.md).
-See [changelog](docs/changelog.md) for unreleased changes. Historical release notes
-and validation records are not part of the public source.
+See the [changelog](docs/changelog.md) for what's new in each release.
+The [0.4.1 release notes](docs/release%20notes/release-0.4.1.md) cover downloads,
+upgrades and compatibility.
 
 Download this fork's releases: https://github.com/aphelion105/northlight/releases
 
